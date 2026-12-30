@@ -1975,13 +1975,13 @@ unsafe @ nurl_llty s t → s {
     // (A slice's one-word name in the drop lists, __slice_word: its type. Told by
     // its first two bytes, the second read only where the first is no NUL: as a
     // `nurl_str_starts` it was a tenth of this function's cost.)
-    : ( Slice u ) tp ( slice_of_str t )
-    ? && && == ( slice_byte tp 0 ) 37 == ( slice_byte tp 1 ) 115 != 0 ( nurl_str_starts t `%sl.` ) { ^ ( nurl_llty ( __slice_of_word t ) ) } {}
+    : *u tp # *u t
+    ? && && == # i . tp 0 37 == # i . tp 1 115 != 0 ( nurl_str_starts t `%sl.` ) { ^ ( nurl_llty ( __slice_of_word t ) ) } {}
     // (One pass by hand: a type is some ten bytes, and a search for each letter
     // and a length for the copy were three calls into libc for every one.)
     : ~ i __n 0
-    : ~ i __c ( slice_byte tp 0 )
-    ~ && != __c 0 ! && || == __c 117 == __c 118 && >= ( slice_byte tp + __n 1 ) 48 <= ( slice_byte tp + __n 1 ) 57 { = __n + __n 1 = __c ( slice_byte tp __n ) }
+    : ~ i __c # i . tp 0
+    ~ && != __c 0 ! && || == __c 117 == __c 118 && >= # i . tp + __n 1 48 <= # i . tp + __n 1 57 { = __n + __n 1 = __c # i . tp __n }
     ? == __c 0 { ^ # s ( nurl_strdup_n t __n ) } {}
     // (A type that is one of these words whole begins with its letter: most
     // that hold a `u` or a `v`, `%Vec__u8`, do not.)
@@ -51561,16 +51561,16 @@ unsafe @ nurl_str_len s str → i {
     ^ ( strlen # s str )
 }
 
-@ nurl_str_eq s a s b → i {
-    : ( Slice u ) ap ( slice_of_str a )
-    : ( Slice u ) bp ( slice_of_str b )
+unsafe @ nurl_str_eq s a s b → i {
+    : *u ap # *u a
+    : *u bp # *u b
     // Most compiler comparisons reject unlike token/type names. Check the
     // first two bytes inline so they do not pay an out-of-line strcmp call;
     // a non-NUL first byte proves byte 1 is readable in both C strings.
-    : i a0 & ( slice_byte ap 0 ) 255
-    ? != a0 & ( slice_byte bp 0 ) 255 { ^ 0 } {}
+    : i a0 & # i . ap 0 255
+    ? != a0 & # i . bp 0 255 { ^ 0 } {}
     ? == a0 0 { ^ 1 } {}
-    ? != & ( slice_byte ap 1 ) 255 & ( slice_byte bp 1 ) 255 { ^ 0 } {}
+    ? != & # i . ap 1 255 & # i . bp 1 255 { ^ 0 } {}
     : i c # i ( strcmp a b )
     ^ ? == c 0 1 0
 }
@@ -51582,23 +51582,23 @@ unsafe @ nurl_str_len s str → i {
     ^ 0
 }
 
-@ nurl_str_to_int s str → i {
+unsafe @ nurl_str_to_int s str → i {
     // (The walk reads ids back from its rows two million times a compile:
     // `[-]digits` of at most 18 digits, the common case, is read here, so
     // it cannot overflow; anything else — a leading space or `+`, a longer
     // number — is atoll's, whose answer it is in every case.)
-    : ( Slice u ) p ( slice_of_str str )
-    : i c0 & ( slice_byte p 0 ) 255
+    : *u p # *u str
+    : i c0 & # i . p 0 255
     : i neg ? == c0 45 1 0
     : ~ i k neg
-    : ~ i c & ( slice_byte p k ) 255
+    : ~ i c & # i . p k 255
     ? | < c 48 > c 57 { ^ ( atoll str ) } {}
     : ~ i v 0
     ~ & >= c 48 <= c 57 {
         ? >= - k neg 18 { ^ ( atoll str ) } {}
         = v + * v 10 - c 48
         = k + k 1
-        = c & ( slice_byte p k ) 255
+        = c & # i . p k 255
     }
     ^ ? == neg 1 - 0 v v
 }
@@ -51613,15 +51613,15 @@ unsafe @ nurl_str_len s str → i {
 // i64 MIN round-trips (its magnitude 2^63 wraps to i64 MIN, and negating that
 // wraps back to itself). Input is already validated as `[-]?digit+` by the
 // lexer, so non-digits are simply skipped.
-@ nurl_lex_parse_int_wrap s sv → i {
+unsafe @ nurl_lex_parse_int_wrap s sv → i {
     : i n ( nurl_str_len sv )
-    : ( Slice u ) sv_p ( slice_of_str sv )
+    : *u sv_p # *u sv
     : ~ i idx 0
     : ~ b neg F
-    ? & > n 0 == ( slice_byte sv_p 0 ) 45 { = neg T = idx 1 } {}
+    ? & > n 0 == ( nurl_str_at sv_p n 0 ) 45 { = neg T = idx 1 } {}
     : ~ i acc 0
     ~ < idx n {
-        : i c ( slice_byte sv_p idx )
+        : i c ( nurl_str_at sv_p n idx )
         ? & >= c 48 <= c 57 { = acc + * acc 10 - c 48 } {}
         = idx + idx 1
     }
@@ -51692,7 +51692,7 @@ unsafe @ nurl_str_at * u str i len i idx → i {
     ^ & # i . str idx 255
 }
 
-@ nurl_str_get s str i idx → i {
+unsafe @ nurl_str_get s str i idx → i {
     // The byte at `idx` is in range exactly when no NUL comes before it:
     // measure that far, not the whole string — a per-byte read in a loop
     // the optimiser cannot hoist strlen out of (one that also writes) was
@@ -51700,8 +51700,8 @@ unsafe @ nurl_str_at * u str i len i idx → i {
     ? < idx 0 { ^ 0 } {}
     : i n ( strnlen str + idx 1 )
     ? >= idx n { ^ 0 } {}
-    : ( Slice u ) p ( slice_of_str str )
-    : u b # u ( slice_byte p idx )
+    : *u p # *u str
+    : u b . p idx
     ^ & # i b 255
 }
 
@@ -53172,18 +53172,18 @@ unsafe @ nurl_sym_int2 i h s base s suffix → i {
     -1
 }
 
-@ __sym_vint s v → i {
-    : ( Slice u ) p ( slice_of_str v )
+unsafe @ __sym_vint s v → i {
+    : *u p # *u v
     : ~ i n 0
     // (A negative value is one too: a memo's `-1`, "ask again" —
     // __ty_memo_forget — read as 0 was an answer no question had given.)
-    : b neg == ( slice_byte p 0 ) 45
+    : b neg == # i . p 0 45
     : ~ i k ? neg 1 0
-    : ~ i c ( slice_byte p k )
+    : ~ i c # i . p k
     ~ & >= c 48 <= c 57 {
         = n + * n 10 - c 48
         = k + k 1
-        = c ( slice_byte p k )
+        = c # i . p k
     }
     ^ ? neg - 0 n n
 }
@@ -88998,8 +88998,8 @@ unsafe @ bck_paths_release → v {
 // a binding, and a walk over its bindings asked this of each.)
 unsafe @ bck_st_get s state i id → i {
     ? | < id 0 > ( strnlen state + id 1 ) id {
-        : ( Slice u ) sp ( slice_of_str state )
-        : i v - ( slice_byte sp id ) 48
+        : *u sp # *u state
+        : i v - # i . sp id 48
         // (A binding that may own its value is a borrow to every rule that
         // asks this: bck_st_may_own.)
         ^ ? == v BCK_MAYBE_OWNED BCK_BORROWED_SHARED v
@@ -89205,16 +89205,16 @@ unsafe @ bck_kc i idx → i {
 // strlen per call, which made finding field 4 of an R-byte record cost
 // O(R²) — and bck_field is called for every field of every statement
 // row the walk visits.
-@ bck_field s rec i idx → s {
+unsafe @ bck_field s rec i idx → s {
     // Walks to the field and across it only: the walk reads a row's early
     // fields (the kind, the binding) far more often than its tail.
     : i start ( __bck_field_off rec idx )
     // No such field — return a fresh empty string (consistent owned
     // return so callers free the result exactly once).
     ? < start 0 { ^ ( nurl_str_cat `` `` ) } {}
-    : ( Slice u ) rp ( slice_of_str rec )
+    : *u rp # *u rec
     : ~ i pos start
-    ~ & != 0 ( slice_byte rp pos ) != 9 ( slice_byte rp pos ) { = pos + pos 1 }
+    ~ & != 0 # i . rp pos != 9 # i . rp pos { = pos + pos 1 }
     // The scan already proved this exact span readable; __span_dup keeps
     // the owned-return contract without rescanning the record to clamp it.
     ^ ( __span_dup rec start pos )
@@ -89243,13 +89243,13 @@ unsafe @ __bck_field_span s rec i a i b → s {
 
 // Byte offset where tab-separated field `idx` of `rec` starts, or -1 when
 // the record has fewer fields. Walks to the field only — no strlen.
-@ __bck_field_off s rec i idx → i {
+unsafe @ __bck_field_off s rec i idx → i {
     ? == idx 0 { ^ 0 } {}
-    : ( Slice u ) rp ( slice_of_str rec )
+    : *u rp # *u rec
     : ~ i fno 0
     : ~ i pos 0
-    ~ != 0 ( slice_byte rp pos ) {
-        ? == ( slice_byte rp pos ) 9 {
+    ~ != 0 # i . rp pos {
+        ? == # i . rp pos 9 {
             = fno + fno 1
             ? == fno idx { ^ + pos 1 } {}
         } {}
@@ -89297,20 +89297,20 @@ unsafe @ __bck_field_span s rec i a i b → s {
     ^ ( __bck_field_is_from rec off lit + j 1 )
 }
 
-@ bck_field_int s rec i idx → i {
+unsafe @ bck_field_int s rec i idx → i {
     : i off ( __bck_field_off rec idx )
     ? < off 0 { ^ 0 } {}
-    : ( Slice u ) rp ( slice_of_str rec )
+    : *u rp # *u rec
     : ~ i p off
-    ~ == ( slice_byte rp p ) 32 { = p + p 1 }
+    ~ == # i . rp p 32 { = p + p 1 }
     : ~ i sign 1
-    ? == ( slice_byte rp p ) 45 { = sign -1 = p + p 1 } { ? == ( slice_byte rp p ) 43 { = p + p 1 } {} }
+    ? == # i . rp p 45 { = sign -1 = p + p 1 } { ? == # i . rp p 43 { = p + p 1 } {} }
     : ~ i v 0
-    : ~ i c ( slice_byte rp p )
+    : ~ i c # i . rp p
     ~ & >= c 48 <= c 57 {
         = v + * v 10 - c 48
         = p + p 1
-        = c ( slice_byte rp p )
+        = c # i . rp p
     }
     ^ * sign v
 }
@@ -117711,9 +117711,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
 // blanks.)
 @ __text_no_number s x b real → b {
     ? < ( nurl_str_len x ) 2 { ^ F } {}
-    : ( Slice u ) xv ( slice_of_str x )
-    : i c ( slice_byte xv 1 )
-    ? || != ( slice_byte xv 0 ) 96 || && >= c 48 <= c 57 || == c 43 == c 45 { ^ F } {}
+    : i c ( nurl_str_get x 1 )
+    ? || != ( nurl_str_get x 0 ) 96 || && >= c 48 <= c 57 || == c 43 == c 45 { ^ F } {}
     ? || == c 32 && >= c 9 <= c 13 { ^ F } {}
     ^ ! && real || == c 46 || || == c 105 == c 73 || == c 110 == c 78
 }
@@ -123546,9 +123545,9 @@ unsafe @ __lty_base_end s lty → i {
 // str_first_word: first space-delimited word in str.
 unsafe @ str_first_word s str → s {
     : i slen ( nurl_str_len str )
-    : ( Slice u ) p ( slice_of_str str )
+    : *u p # *u str
     : ~ i pos 0
-    ~ & < pos slen != 32 ( slice_byte p pos ) { = pos + pos 1 }
+    ~ & < pos slen != 32 # i . p pos { = pos + pos 1 }
     ^ # s ( nurl_strdup_n str pos )
 }
 
@@ -123643,10 +123642,10 @@ unsafe @ __span_dup s list i pos i end → s {
 // Nearly every list asked about is empty or a few dozen bytes. An empty
 // one is answered here, before either string is measured; the rest is
 // __str_word_find's.
-@ __str_word_at s list s word → i {
-    : ( Slice u ) lp ( slice_of_str list )
-    : ( Slice u ) wp ( slice_of_str word )
-    ? | == 0 ( slice_byte lp 0 ) == 0 ( slice_byte wp 0 ) { ^ -1 } {}
+unsafe @ __str_word_at s list s word → i {
+    : *u lp # *u list
+    : *u wp # *u word
+    ? | == 0 # i . lp 0 == 0 # i . wp 0 { ^ -1 } {}
     ^ ( __str_word_find list word )
 }
 
@@ -123675,15 +123674,15 @@ unsafe @ __str_word_find s list s word → i {
 
 // Return the 0-based index of `word` in space-separated `list`,
 // or -1 if `word` is not in `list`. Companion to str_contains_word.
-@ str_word_index s list s word → i {
+unsafe @ str_word_index s list s word → i {
     : i pos ( __str_word_at list word )
     ? < pos 0 { ^ -1 } {}
     // the word's index is the number of separators before it
-    : ( Slice u ) lp ( slice_of_str list )
+    : *u lp # *u list
     : ~ i idx 0
     : ~ i k 0
     ~ < k pos {
-        ? == 32 ( slice_byte lp k ) { = idx + idx 1 } {}
+        ? == 32 # i . lp k { = idx + idx 1 } {}
         = k + k 1
     }
     idx
@@ -129379,8 +129378,7 @@ unsafe @ __ha_line_end s text i p i flen → i {
 // or strnlen, a call per line of every function emitted).
 @ __ha_is_ffx s line → b {
     // `  ;ffx` and at least 7 bytes
-    : ( Slice u ) p ( slice_of_str line )
-    ^ & & & & & & != ( slice_byte p 0 ) 0 != ( slice_byte p 1 ) 0 == ( slice_byte p 2 ) 59 == ( slice_byte p 3 ) 102 == ( slice_byte p 4 ) 102 != ( slice_byte p 5 ) 0 != ( slice_byte p 6 ) 0
+    ^ & & & & & & != ( nurl_str_get line 0 ) 0 != ( nurl_str_get line 1 ) 0 == ( nurl_str_get line 2 ) 59 == ( nurl_str_get line 3 ) 102 == ( nurl_str_get line 4 ) 102 != ( nurl_str_get line 5 ) 0 != ( nurl_str_get line 6 ) 0
 }
 
 // `  ;ffx <ptr> <cond>`: the field-owner drops of `ptr` at a drop point
@@ -129430,8 +129428,7 @@ unsafe @ __ha_line_end s text i p i flen → i {
 
 @ __ha_is_dkr s line → b {
     // `  ;dk` and at least 7 bytes (the shape tests above __ha_is_ffx)
-    : ( Slice u ) p ( slice_of_str line )
-    ^ & & & & & & != ( slice_byte p 0 ) 0 != ( slice_byte p 1 ) 0 == ( slice_byte p 2 ) 59 == ( slice_byte p 3 ) 100 == ( slice_byte p 4 ) 107 != ( slice_byte p 5 ) 0 != ( slice_byte p 6 ) 0
+    ^ & & & & & & != ( nurl_str_get line 0 ) 0 != ( nurl_str_get line 1 ) 0 == ( nurl_str_get line 2 ) 59 == ( nurl_str_get line 3 ) 100 == ( nurl_str_get line 4 ) 107 != ( nurl_str_get line 5 ) 0 != ( nurl_str_get line 6 ) 0
 }
 
 // …a closure binding whose value slot is `ptr`: its env, where its owner
@@ -129904,22 +129901,19 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
 // `  ;jfs %slot` — an owned string binding's slot joins the frame table.
 @ __ha_is_jfs s line → b {
     // `  ;jfs` and at least 8 bytes (the shape tests above __ha_is_ffx)
-    : ( Slice u ) p ( slice_of_str line )
-    ^ & & & & & & & != ( slice_byte p 0 ) 0 != ( slice_byte p 1 ) 0 == ( slice_byte p 2 ) 59 == ( slice_byte p 3 ) 106 == ( slice_byte p 4 ) 102 == ( slice_byte p 5 ) 115 != ( slice_byte p 6 ) 0 != ( slice_byte p 7 ) 0
+    ^ & & & & & & & != ( nurl_str_get line 0 ) 0 != ( nurl_str_get line 1 ) 0 == ( nurl_str_get line 2 ) 59 == ( nurl_str_get line 3 ) 106 == ( nurl_str_get line 4 ) 102 == ( nurl_str_get line 5 ) 115 != ( nurl_str_get line 6 ) 0 != ( nurl_str_get line 7 ) 0
 }
 
 // `  ;jcs %value %slot` — a closure binding joins the closure frame table.
 @ __ha_is_jcs s line → b {
     // `  ;jcs` and at least 8 bytes (the shape tests above __ha_is_ffx)
-    : ( Slice u ) p ( slice_of_str line )
-    ^ & & & & & & & != ( slice_byte p 0 ) 0 != ( slice_byte p 1 ) 0 == ( slice_byte p 2 ) 59 == ( slice_byte p 3 ) 106 == ( slice_byte p 4 ) 99 == ( slice_byte p 5 ) 115 != ( slice_byte p 6 ) 0 != ( slice_byte p 7 ) 0
+    ^ & & & & & & & != ( nurl_str_get line 0 ) 0 != ( nurl_str_get line 1 ) 0 == ( nurl_str_get line 2 ) 59 == ( nurl_str_get line 3 ) 106 == ( nurl_str_get line 4 ) 99 == ( nurl_str_get line 5 ) 115 != ( nurl_str_get line 6 ) 0 != ( nurl_str_get line 7 ) 0
 }
 
 // `  ret …` — a return instruction.
 @ __ha_is_ret s line → b {
     // (the shape tests above __ha_is_ffx)
-    : ( Slice u ) p ( slice_of_str line )
-    ^ & & & & == ( slice_byte p 0 ) 32 == ( slice_byte p 1 ) 32 == ( slice_byte p 2 ) 114 == ( slice_byte p 3 ) 101 == ( slice_byte p 4 ) 116
+    ^ & & & & == ( nurl_str_get line 0 ) 32 == ( nurl_str_get line 1 ) 32 == ( nurl_str_get line 2 ) 114 == ( nurl_str_get line 3 ) 101 == ( nurl_str_get line 4 ) 116
 }
 
 // ── The crypto tiers' feature sets ─────────────────────────────────
@@ -158466,8 +158460,7 @@ unsafe @ defer_trait_impl i lex i impl_pos s tname s impl_nurl s impl_llvm s imp
 @ priv_is_private s fname → b {
     // (Asked of every name a body reads: byte by byte, each read only where
     // the one before it is no NUL, and no length of the whole name.)
-    : ( Slice u ) fp ( slice_of_str fname )
-    ? || || != ( slice_byte fp 0 ) 95 != ( slice_byte fp 1 ) 95 == ( slice_byte fp 2 ) 0 { ^ F } {}
+    ? || || != ( nurl_str_get fname 0 ) 95 != ( nurl_str_get fname 1 ) 95 == ( nurl_str_get fname 2 ) 0 { ^ F } {}
     // Already carries a file-scope marker: a generic instantiation's
     // synthesized `@ <resolved>__<Type>` source re-enters gen_fn_decl and
     // scan_fn_sigs — mangling it AGAIN would define a symbol no call site
@@ -158512,7 +158505,6 @@ unsafe @ defer_trait_impl i lex i impl_pos s tname s impl_nurl s impl_llvm s imp
     ? ( __names_value syms fname ) { ^ ( nurl_str_cat fname `` ) } {}
     : s owners ( nurl_sym_get g_priv_owner_ids fname )
     : i owners_n ( nurl_str_len owners )
-    : ( Slice u ) owners_p ( slice_of_str owners )
     ? == 0 ( nurl_str_len owners ) { ^ ( nurl_str_cat fname `` ) } {}
     : s fid ( priv_file_id )
     ? ( str_contains_word owners fid ) { ^ ( priv_mangle_for fname fid ) } {}
