@@ -169,8 +169,9 @@ $ `stdlib/core/char.nu`
 
 // The first `needle` at or after byte `from` of `haystack`, as an index
 // into `haystack`; -1 when there is none, or `from` is outside
-// [0, len]. The scan-every-match loop (`= from + at 1`) a caller would
-// otherwise write by stepping a raw pointer into the haystack.
+// [0, len]. Every call measures the haystack first, as an `s` has no length:
+// a loop over all the matches in a long text asks slice_find_bytes, which
+// reads from `from` on alone.
 @ nurl_str_find_from s haystack i from s needle → i {
     ? | < from 0 > from ( strlen haystack ) { ^ -1 } {}
     : s p # s ( strstr # s + # i haystack from needle )
@@ -303,10 +304,11 @@ $ `stdlib/core/char.nu`
 }
 
 // Return bytes [start, start+len); result is heap-allocated, NUL-terminated.
-// Clamps `start` and `len` into the actual string length — measured only as
-// far as start+len: a slice near the front of a long string costs the
-// slice, not the string (a whole-string strlen per slice made cutting a
-// buffer into its lines quadratic).
+// Clamps `start` and `len` into the actual string length, which it has to
+// measure as far as start+len: what is cut near the front of a long string
+// costs little, what lies far in costs all before it. A loop that cuts a text
+// into its lines or words has the text as a slice and takes string_from_slice,
+// which measures nothing.
 @ nurl_str_slice s str i start i n → s {
     : ~ i st start
     : ~ i k n
@@ -486,6 +488,9 @@ inline @ __string_short * u src i n i room → String {
 // is full, or its buffer is past `max` bytes.
 // Both are `raw`: a kind belongs to one element type (core/vec.nu,
 // "Recycling"), and kind 2 is the HTTP server's header Strings.
+// SAFETY: the caller names a kind that only string_stash fills, so the block
+// is a String's: length 0, a NUL at data[0], and nobody else's since the
+// stash gave it up.
 raw @ string_unstash i kind → String {
     : s ctl ( nurl_stash_pop kind )
     ? == # i ctl 0 { ^ ( string_new ) } {}
@@ -493,6 +498,10 @@ raw @ string_unstash i kind → String {
     ^ @ String { ctl }
 }
 
+// SAFETY: the caller names a kind that only Strings go into. `str` is owned
+// here; the stash takes its block, which is then forgotten, or refuses it and
+// `str` is dropped as usual. A buffer it can hold has room for the NUL
+// (capacity ≥ 1).
 raw @ string_stash i kind sink String str i max → v {
     : s ctl . str ctl
     : i cap ( nurl_peek ctl 2 )
@@ -754,6 +763,9 @@ inline @ string_from_slice ( Slice u ) s i from i n → String {
 
 // requires: the `n` bytes after the String's length were reserved with
 // string_reserve_at and written (its `unsafe` caller's half of the pair).
+// SAFETY: the caller reserved the `n` bytes and the NUL's behind them
+// (string_reserve_at) and has written the n: the new length and the NUL lie
+// in that room.
 raw @ string_commit String str i n → v {
     ? <= n 0 { ^ } {}
     : s ctl . str ctl
@@ -941,8 +953,14 @@ inline @ __string_room_at String str i n → *u {
     ^ != 0 ( nurl_str_starts ( string_data str ) prefix )
 }
 
+// (The String knows its length: the suffix alone is read, however long the
+// text before it, and a zero byte in it is a byte like any other.)
 @ string_ends_with String str s suffix → b {
-    ^ != 0 ( nurl_str_ends ( string_data str ) suffix )
+    : ( Slice u ) all ( string_bytes str )
+    : ( Slice u ) end ( slice_of_str suffix )
+    : i m . end len
+    ? > m . all len { ^ F } {}
+    ^ ( slice_bytes_eq ( slice_window [u] all - . all len m m ) end )
 }
 
 @ string_contains String str s needle → b {

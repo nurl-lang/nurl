@@ -202,7 +202,7 @@ $ `chat.nu`
     : s cs ( string_data c )
     : ~ i cut -1
     : ~ i at ( nurl_str_find cs `</think>` )
-    ~ >= at 0 { = cut + at 8 = at ( nurl_str_find_from cs cut `</think>` ) }
+    ~ >= at 0 { = cut + at 8 = at ( slice_find_bytes ( string_bytes c ) cut ( slice_of_str `</think>` ) ) }
     : i open ( nurl_str_find cs `<think>` )
     : ~ String rest ( string_clone c )
     ? >= cut 0 {

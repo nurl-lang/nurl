@@ -129,7 +129,7 @@ inline @ tel_on → b { ^ || ( trace_on ) ( metric_collecting ) }
     = . t span ? && known trust
     ( trace_async_span_from caller ( __scope ) ( http_method_word . t method ) TRACE_SERVER )
     ( trace_async_span_from ( span_context_none ) ( __scope ) ( http_method_word . t method ) TRACE_SERVER )
-    : TraceSpan s . . t span span
+    : TraceSpan s ( trace_async_ref . t span )
     ? ! ( trace_recording s ) { ^ } {}
     ? && known ! trust { ( trace_link s caller ( otel_attrs ) ) } {}
     ( trace_str s ATTR_HTTP_REQUEST_METHOD . t method )
@@ -177,7 +177,7 @@ inline @ tel_on → b { ^ || ( trace_on ) ( metric_collecting ) }
     ? > ( vec_len [String] . server names ) 0 { ( string_append . t server ( vec_at [String] . server names 0 ) ) } {}
     ( string_append . t route location )
     ? ! . t traced { ^ } {}
-    : TraceSpan s . . t span span
+    : TraceSpan s ( trace_async_ref . t span )
     ? ( trace_recording s ) {
         ( trace_text s ATTR_HTTP_ROUTE ( string_bytes location ) )
         : String name ( string_from ( http_method_word . t method ) )
@@ -189,7 +189,7 @@ inline @ tel_on → b { ^ || ( trace_on ) ( metric_collecting ) }
 
 @ tel_end inout Tel t i status → v {
     ? . t traced {
-        : TraceSpan s . . t span span
+        : TraceSpan s ( trace_async_ref . t span )
         ? ( trace_recording s ) {
             ( trace_int s ATTR_HTTP_RESPONSE_STATUS_CODE status )
             ? >= status 500 { ( trace_error s ( nurl_str_int status ) `` ) } {}
@@ -232,7 +232,7 @@ inline @ tel_rewrites Tel t → b { ^ && . t traced ( trace_crosses ) }
     = . t timed ( http_client_timed . t method ( string_data . server host ) . server port )
     ? ! . t traced { ^ } {}
     = . t ask ( trace_async_span_from ( trace_async_context . t span ) ( __scope ) ( http_method_word . t method ) TRACE_CLIENT )
-    : TraceSpan s . . t ask span
+    : TraceSpan s ( trace_async_ref . t ask )
     ? ( trace_recording s ) {
         ( trace_str s ATTR_HTTP_REQUEST_METHOD . t method )
         ( trace_text s ATTR_SERVER_ADDRESS ( string_bytes . server host ) )
@@ -259,8 +259,8 @@ inline @ tel_rewrites Tel t → b { ^ && . t traced ( trace_crosses ) }
     ? == status 0 { ( tel_unanswered t `protocol` ) ^ } {}
     ( http_client_timed_done . t timed status `1.1` )
     ? . t traced {
-        ( http_client_span_done . . t ask span status `1.1` )
-        ( trace_end . . t ask span )
+        ( http_client_span_done ( trace_async_ref . t ask ) status `1.1` )
+        ( trace_end ( trace_async_ref . t ask ) )
     } {}
     = . t timed ( http_client_timed_none )
 }
@@ -269,8 +269,8 @@ inline @ tel_rewrites Tel t → b { ^ && . t traced ( trace_crosses ) }
 @ tel_unanswered inout Tel t s why → v {
     ( http_client_timed_failed . t timed why )
     ? . t traced {
-        ( http_client_span_failed . . t ask span why )
-        ( trace_end . . t ask span )
+        ( http_client_span_failed ( trace_async_ref . t ask ) why )
+        ( trace_end ( trace_async_ref . t ask ) )
     } {}
     = . t timed ( http_client_timed_none )
 }

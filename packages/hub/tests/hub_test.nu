@@ -131,8 +131,10 @@ $ `src/hub.nu`
     : String mpB ( hub_manifest_path root `B` ) ( write_file ( string_data mpB ) ( string_data tb ) )
 
     // sharing rule: `shared` is referenced by B (≠A) → shared; uniqA is not
-    ( check ( _hub_blob_shared root shared `A` ) `GC: shared blob is seen as shared (kept on A rm)` )
-    ( check ! ( _hub_blob_shared root uniqA `A` ) `GC: unique blob is not shared (dropped on A rm)` )
+    : ( Dict b ) elsewhere ( _hub_blobs_elsewhere root `A` )
+    ( check ( dict_has [b] elsewhere shared ) `GC: shared blob is seen as shared (kept on A rm)` )
+    ( check ! ( dict_has [b] elsewhere uniqA ) `GC: unique blob is not shared (dropped on A rm)` )
+    ( check == 2 ( dict_len [b] elsewhere ) `GC: the other manifest's two blobs, once each` )
 
     ( dir_remove_all ( string_data root ) )
 

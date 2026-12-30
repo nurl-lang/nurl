@@ -19,7 +19,10 @@
 #               a failure, never as rejected or clean.
 #   MISMATCH  — the verdict is not the one the probe's `// map:` line
 #               promises (map.sh's table): a guard now refused, or a
-#               probe that runs clean where it should be refused.
+#               probe that runs clean where it should be refused. Or the
+#               compiler refused it for its spelling, a condition with a part
+#               too many (`? & a b c`): then its rule was never asked.
+#               tools/check_strict_arity.sh leaves the probes to this.
 # Exit status = the number of HOLEs, UNCHECKED probes and MISMATCHes
 # (at most 255).
 #
@@ -60,7 +63,9 @@ check_one() {
         # otherwise never reached the checker: with no stdlib/runtime.o, or
         # a linker that fails, every probe "was rejected" and the run
         # reported no holes.
-        if grep -qE '\.nu:[0-9]+:[0-9]+: error:' <<<"$out"; then
+        if grep -qE ': error: the condition (is .* is no part of it|of this .\?. ends before)' <<<"$out"; then
+            echo "MISMATCH  $f: refused for the arity of a condition, not by a rule: $(grep -m1 -oE 'error: the condition .{0,90}' <<<"$out")"
+        elif grep -qE '\.nu:[0-9]+:[0-9]+: error:' <<<"$out"; then
             echo "REJECTED  $f: $(grep -m1 -oE 'error: .{0,110}' <<<"$out")"
         else
             echo "UNCHECKED $f: the build failed without a compile error: $(grep -m1 -v '^\s*$' <<<"$out" | cut -c1-110)"
@@ -162,6 +167,7 @@ for i in "${!srcs[@]}"; do
     case "$line" in
         HOLE*)      holes=$((holes+1)) ;;
         UNCHECKED*) unchecked=$((unchecked+1)) ;;
+        MISMATCH*)  mismatched=$((mismatched+1)) ;;
     esac
     # (A twin has no row of its own: it is checked for holes only.)
     case "${labels[$i]}" in twin:*) continue ;; esac

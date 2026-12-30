@@ -111,6 +111,8 @@ $ `deps/yoloe/src/mask.nu`
 // hand them a buffer of exactly the size the protocol above names.
 
 // Blob `kind` as a fresh Vec u (the embedder memcpys it in).
+// SAFETY: the buffer is as large as the embedder says the blob is, and what it
+// writes is its word: the module's memory is its to write anyway.
 unsafe @ wd_load_blob i kind → ( Vec u ) {
     : i n ( host_blob_size kind )
     ? <= n 0 { ^ ( vec_new [u] ) } {}
@@ -119,19 +121,22 @@ unsafe @ wd_load_blob i kind → ( Vec u ) {
     ^ v
 }
 
+// SAFETY: both buffers have the size the protocol names.
 unsafe @ wd_frame ( Vec u ) rgb GpuHost ctl → i {
     ? | != ( vec_len [u] rgb ) * * WD_W WD_H 3 != ( gpu_host_bytes ctl ) * 544 4 { ^ 1 } {}
     ^ ( host_frame ( vec_data [u] rgb ) ( gpu_host_ptr ctl ) )
 }
 
+// SAFETY: nd boxes are in the buffer.
 unsafe @ wd_result GpuHost dets i nd i ms → v {
-    ? > * nd 24 ( gpu_host_bytes dets ) { ^ } {}
+    ? | < nd 0 > nd / ( gpu_host_bytes dets ) 24 { ^ } {}
     ( host_result ( gpu_host_ptr dets ) nd ms )
 }
 
-// Two integers in, none out: no memory.
+// SAFETY: two integers in, none out: no memory.
 unsafe @ wd_status i code i extra → v { ( host_status code extra ) }
 
+// SAFETY: no memory.
 unsafe @ wd_use_webgpu → b { ^ != 0 ( host_use_webgpu ) }
 
 @ main → i {

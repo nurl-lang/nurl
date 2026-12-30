@@ -1,5 +1,85 @@
 # Changelog
 
+## [0.32.0] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2038) where a closure gives a binding it captures a new value, `\ → v { = out ( txt ) }`, and is called more than once, or in a loop. The closure's package names the binding, and the first call, which replaces what the binding holds, ended the package with every other view of it. Where a function does nothing with such a closure but call it, its variable holds the environment, and each call is a call of the closure's code on the environment, the arguments and the captured bindings: what a call through the package runs (`Step.callc`). A view of the old value is still ended by the call. The stub of an assumed function names the closure's code for such a call, as its term would. Both the translator and the kernel's own (`C.Elab`) do so.
+
+### Known remaining
+
+- Such a closure handed to a function, or captured by another closure, has no proof yet: a function handed it cannot say what the call replaces (`NoRepl`).
+
+## [0.30.3] — 2026-12-30
+
+### Changed
+
+- **One more owner of a shared state is followed, whatever the state holds** (AGORA-2051). Where a state may hold a view, a closure's or a `dyn` object's, the core IR says of `shared_clone`, `arc_clone` or a type's `_share` that the result holds what the parameter views (`rviews=:%0`). `tv` took that for a borrow of the parameter, and had no answer on the function that hands the result on. It is a value of the caller's own. Of 323 programs, 611 more functions are `validated`, and none loses its answer.
+
+### Fixed
+
+- **An owned slice literal is followed from where it is made** (AGORA-2059). `[i | a b]` made for a call was met at its release alone: with no release, or one on one way of two, the function was `validated` though the block leaked. And with the literal in the panic journal over the join of a later argument's two ways, a right release was a mismatch, as in packages/nurllama. It is read as the result of a call that makes one now. Of 323 programs no function loses its answer.
+- What nurlc does not write in the copy of a closure's environment is refused there too
+  (AGORA-2055): a copy kept in its register while the next is made, a constant put over one
+  the journal holds, an address whose index has another width.
+- A slice of a new block that is not made as nurlc writes a literal has no answer (AGORA-2059):
+  two slices of one block were both released, and the second release was passed over. The copy
+  of an owned slice of numbers is read line for line.
+- A module that calls a function by a name of the checker's own, `@__tv.…`, has no answer there
+  (AGORA-2059); nurlc writes none.
+
+## [0.30.2] — 2026-12-30
+
+### Changed
+
+- **`tv` reads the copies nurlc writes now** (AGORA-2055): what such a copy has made is in the panic journal where the copy of a later part may panic. The captures of a new environment are held each in its place, by the release of its own type, till the last is copied; a `Vec` by the runtime, `nurl_vec_clone_held`, which is given the release of a `Vec` of that type. A copy with a registration left in it is read under the journal. The 26 functions that 0.29.3 gave no answer have one. Of 323 programs compiled by the compiler of this change, 215,261 functions are `validated`, where 214,939 were before both; one is not any more, the copy of a slice of closures.
+
+### Fixed
+
+- **The release of an owned slice panics where that of its elements may, and not elsewhere** (AGORA-2055): the function that `nurl_slice_drop_dtor` is handed was not read, so a right destructor of a struct with a slice in it was a mismatch.
+- The changelog of 0.29.3 did not say it: the raw text that a `dyn` method, or any call through a value, hands back is not followed (AGORA-2043).
+
+## [0.30.1] — 2026-12-30
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- **`fmodel` writes the tactics of the equations only before an equation** (AGORA-2063), and imports Lean's elaborator only there. Lean compiled them for three seconds in each file and checked the model in a quarter of one: a program with no equation of its own is checked in 0.25 s, 3.3 s before. What is proved is the same.
+
+### Changed
+
+- `tests/nurl-cert_test.sh` runs a part of its sections with `CERT_PART=A`, `B` or `C` (AGORA-2063).
+
+## [0.30.0] — 2026-12-29
+
+A bundle of 0.29.0 to 0.29.3 verifies against the `formal/` it was made with. To check a program against this release's, certify it again.
+
+### Added
+
+- **A slice of numbers in an option or a result** (AGORA-1625): `^ @ ? [i { T [i | n 7] }` had no term, nor had what calls or matches it. The slice moves into the option, a `match` lends it out, to be read, looped over and handed on, and the option's drop releases it.
+- **A slice of numbers that is owned on some calls and lent on others** (AGORA-1625): `@ pick b c [i a → [i { ? c { ^ a } {} ^ [i | 7 8] }` had no term, nor had what calls it. The slice of its own goes into a cell of the caller's, whose end is nurlc's release, as a `String`'s and a `Vec`'s did.
+- **Such an answer handed on** (AGORA-1625): `^ ( pick c a )`, of a slice, a `String` or a `Vec`, had no term. The call gets the function's own cell. So is a fresh value handed back by a name.
+- **The kernel makes these terms itself** (`C.Elab`): a program with a function that answers per call had to trust the translator for its whole term.
+- **Structs, enums and options owned on some calls and lent on others** (AGORA-2030), as a `String` and a `Vec` were; and the function may lend a payload that a `match` lends it: `?? ( json_obj_get o key ) { T v → { ^ v } … } ^ ( json_null )`.
+
+### Fixed
+
+- **A program that nurlc refuses was proved** (AGORA-2016). `: ~ String t s` followed by `( eat t )`, `eat` taking its parameter over: `t` is a borrow of `s`, which still releases the value, and nurlc refuses the call. The term gave `s` itself away, so `M.safe` was `proved` for code that would release it twice. So it was for a second name of a parameter, and for `: ~ String t ? c a b`. A function with such a call has no term now. nurlc refuses every program of these shapes that we tried.
+- **Two shapes of correct programs were refused** (AGORA-2030), `packages/agora` for both. A function as above: the core IR did not say that it answers per call, which the compiled code does. And raw text out of a temporary made in an arm, `( string_from ? c ( string_data ( name n ) ) `` )`: the term ended the temporary with the arm, nurlc with the statement.
+- **A literal handed back by a function that answers per call** (AGORA-2030) is a lend where nurlc marks its parts lent, `^ @ Pair { a b }` of two parameters, and the function's own where it is not marked, `^ @ Pair { ( mk ) ( mk ) }`; such a function had no term.
+- **The numbers of a `[u64` or an `[i32` that a struct holds** (AGORA-1625) have their own type in the values layer: `> . . o items 0 k` had no term there. The core IR names an unsigned element in a field's slice type now, as in a variable's.
+- **A slice handed on many times over** took the translator time that grew with every path: four functions of forty calls each, 94 seconds. Each function is asked once: under 10 milliseconds. The same for what a call lends, handed to a call again and again.
+- **A slice of `i8` in a result** (AGORA-1625) was read as raw text there, and its function had no term; in an option it had one.
+
+### Changed
+
+- **The kernel makes a term with a little less work** (AGORA-1407): the walk that looks for a payload read after its value was named collects no names until there is such a read. For `examples/find.nu`, 1 % fewer steps and 4 MB less memory than 0.29.3, the new cases included.
+
+### Known remaining
+
+- A slice that a returned struct or option borrows has no term yet, nor has an answer per call that a caller keeps in a binding it changes, a struct or a `Vec`: such a function is named as not translated.
+
 ## [0.29.3] — 2026-12-29
 
 ### Fixed

@@ -57,10 +57,10 @@ $ `stdlib/core/slice.nu`
 : ~ b g_sed_bad F
 : ~ b g_sed_ere F
 
-@ __sed_at s src i n → i { ^ ? < g_sed_pos n ( nurl_str_get src g_sed_pos ) 0 }
+@ __sed_at ( Slice u ) src_v → i { ^ ( slice_byte src_v g_sed_pos ) }
 
-@ __sed_skip_ws s src i n → v {
-    : ( Slice u ) src_v ( slice_of_str src )
+@ __sed_skip_ws ( Slice u ) src_v → v {
+    : i n ( slice_len [u] src_v )
     ~ & < g_sed_pos n | | == ( slice_byte src_v g_sed_pos ) 32 == ( slice_byte src_v g_sed_pos ) 9 == ( slice_byte src_v g_sed_pos ) 59 {
         = g_sed_pos + g_sed_pos 1
     }
@@ -68,8 +68,8 @@ $ `stdlib/core/slice.nu`
 
 // Read a delimited chunk starting just past the delimiter; `\<delim>`
 // escapes it, and the delimiter itself ends the chunk.
-@ __sed_chunk s src i n i delim String out → b {
-    : ( Slice u ) src_v ( slice_of_str src )
+@ __sed_chunk ( Slice u ) src_v i delim String out → b {
+    : i n ( slice_len [u] src_v )
     ( string_clear out )
     ~ < g_sed_pos n {
         : i c ( slice_byte src_v g_sed_pos )
@@ -106,11 +106,11 @@ $ `stdlib/core/slice.nu`
 }
 
 // One address, if there is one at the cursor.
-@ __sed_addr s src i n inout i kind inout i line inout Regex re → v {
-    : ( Slice u ) src_v ( slice_of_str src )
+@ __sed_addr ( Slice u ) src_v inout i kind inout i line inout Regex re → v {
+    : i n ( slice_len [u] src_v )
     = kind SED_ADDR_NONE
     = line 0
-    : i c ( __sed_at src n )
+    : i c ( __sed_at src_v )
     ? == c 36 {
         = kind SED_ADDR_LAST
         = g_sed_pos + g_sed_pos 1
@@ -129,7 +129,7 @@ $ `stdlib/core/slice.nu`
     ? == c 47 {
         = g_sed_pos + g_sed_pos 1
         : String pat ( string_new )
-        ? ! ( __sed_chunk src n 47 pat ) { = g_sed_bad T } {}
+        ? ! ( __sed_chunk src_v 47 pat ) { = g_sed_bad T } {}
         // A trailing `I` asks for a case-insensitive address.
         : ~ b icase F
         ? & < g_sed_pos n == ( slice_byte src_v g_sed_pos ) 73 {
@@ -144,8 +144,8 @@ $ `stdlib/core/slice.nu`
 
 // Text for `a` / `i` / `c`: either `a\` + newline + text, or the GNU
 // one-liner `a text`.
-@ __sed_text s src i n String out → v {
-    : ( Slice u ) src_v ( slice_of_str src )
+@ __sed_text ( Slice u ) src_v String out → v {
+    : i n ( slice_len [u] src_v )
     ( string_clear out )
     ? & < g_sed_pos n == ( slice_byte src_v g_sed_pos ) 92 { = g_sed_pos + g_sed_pos 1 } {}
     ? & < g_sed_pos n == ( slice_byte src_v g_sed_pos ) 10 { = g_sed_pos + g_sed_pos 1 } {}
@@ -168,8 +168,8 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-@ __sed_word s src i n String out → v {
-    : ( Slice u ) src_v ( slice_of_str src )
+@ __sed_word ( Slice u ) src_v String out → v {
+    : i n ( slice_len [u] src_v )
     ( string_clear out )
     ~ & < g_sed_pos n | == ( slice_byte src_v g_sed_pos ) 32 == ( slice_byte src_v g_sed_pos ) 9 {
         = g_sed_pos + g_sed_pos 1
@@ -184,11 +184,11 @@ $ `stdlib/core/slice.nu`
 
 @ __sed_parse s src ( Vec SedCmd ) out → v {
     : ( Slice u ) src_v ( slice_of_str src )
-    : i n ( nurl_str_len src )
+    : i n ( slice_len [u] src_v )
     = g_sed_pos 0
     ~ < g_sed_pos n {
-        ( __sed_skip_ws src n )
-        ~ & < g_sed_pos n == ( slice_byte src_v g_sed_pos ) 10 { = g_sed_pos + g_sed_pos 1 ( __sed_skip_ws src n ) }
+        ( __sed_skip_ws src_v )
+        ~ & < g_sed_pos n == ( slice_byte src_v g_sed_pos ) 10 { = g_sed_pos + g_sed_pos 1 ( __sed_skip_ws src_v ) }
         ? >= g_sed_pos n { ^ } {}
         // A comment runs to end of line.
         ? == ( slice_byte src_v g_sed_pos ) 35 {
@@ -200,17 +200,17 @@ $ `stdlib/core/slice.nu`
             : ~ i a2kind 0
             : ~ i a2line 0
             : ~ Regex a2re ( _grep_empty_regex )
-            ( __sed_addr src n a1kind a1line a1re )
-            ? & != a1kind SED_ADDR_NONE == ( __sed_at src n ) 44 {
+            ( __sed_addr src_v a1kind a1line a1re )
+            ? & != a1kind SED_ADDR_NONE == ( __sed_at src_v ) 44 {
                 = g_sed_pos + g_sed_pos 1
-                ( __sed_addr src n a2kind a2line a2re )
+                ( __sed_addr src_v a2kind a2line a2re )
             } {}
             : ~ b negate F
             ~ & < g_sed_pos n == ( slice_byte src_v g_sed_pos ) 33 {
                 = negate ! negate
                 = g_sed_pos + g_sed_pos 1
             }
-            ( __sed_skip_ws src n )
+            ( __sed_skip_ws src_v )
             ? >= g_sed_pos n { ^ } {}
             : i cmd ( slice_byte src_v g_sed_pos )
             = g_sed_pos + g_sed_pos 1
@@ -221,11 +221,11 @@ $ `stdlib/core/slice.nu`
             : ~ i sflags 0
             : ~ i soccur 0
             ? == cmd 115 {  // s
-                : i delim ( __sed_at src n )
+                : i delim ( __sed_at src_v )
                 = g_sed_pos + g_sed_pos 1
                 : String pat ( string_new )
-                ? ! ( __sed_chunk src n delim pat ) { = g_sed_bad T } {}
-                ? ! ( __sed_chunk src n delim arg1 ) { = g_sed_bad T } {}
+                ? ! ( __sed_chunk src_v delim pat ) { = g_sed_bad T } {}
+                ? ! ( __sed_chunk src_v delim arg1 ) { = g_sed_bad T } {}
                 // Flags run until the command separator.
                 : ~ b more T
                 ~ & more < g_sed_pos n {
@@ -246,16 +246,16 @@ $ `stdlib/core/slice.nu`
                 = has_re T
             } {
                 ? == cmd 121 {  // y
-                    : i delim ( __sed_at src n )
+                    : i delim ( __sed_at src_v )
                     = g_sed_pos + g_sed_pos 1
-                    ? ! ( __sed_chunk src n delim arg1 ) { = g_sed_bad T } {}
-                    ? ! ( __sed_chunk src n delim arg2 ) { = g_sed_bad T } {}
+                    ? ! ( __sed_chunk src_v delim arg1 ) { = g_sed_bad T } {}
+                    ? ! ( __sed_chunk src_v delim arg2 ) { = g_sed_bad T } {}
                 } {
                     ? | | == cmd 97 == cmd 105 == cmd 99 {  // a i c
-                        ( __sed_text src n arg1 )
+                        ( __sed_text src_v arg1 )
                     } {
                         ? | | | | == cmd 98 == cmd 116 == cmd 58 == cmd 114 == cmd 119 {  // b t : r w
-                            ( __sed_word src n arg1 )
+                            ( __sed_word src_v arg1 )
                         } {}
                     }
                 }

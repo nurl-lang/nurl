@@ -93,7 +93,7 @@ $ `stdlib/core/vec.nu`
     ^ ( vec_zeroed [i] * w h )
 }
 
-// The one place the framebuffer's address leaves NURL. Sound because the
+// SAFETY: the one place the framebuffer's address leaves NURL. Sound because the
 // host only reads, only `vec_len` pixels from the start of the Vec's own
 // buffer (it clamps to the window too), and only during this call — it
 // keeps nothing (canvas.h) — while `px` is borrowed for the whole call, so

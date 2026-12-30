@@ -10,6 +10,13 @@
 #  none is not taken into its caller, which LLVM would do to any that is called
 #  in one place, and then optimise the caller again with all of it; nor is what
 #  makes room in a Vec. Without the option none of this is in the module.
+#
+#  A large module comes in parts (--split=), each of which is machine code by
+#  itself, joined by a plain link (AGORA-2085). What a part has to itself is
+#  `internal`; and no part calls an `alwaysinline` function that it only
+#  declares: one that hands over registers of 32 bytes is marked so because its
+#  caller, compiled for a CPU that has them, looks for them in other places than
+#  it. Such a program answers as the one that was not cut.
 #  Exit 0 iff every assertion holds.
 # ============================================================
 set -u
@@ -78,5 +85,34 @@ says "what makes room in a Vec is cold" '__nurl_fn\.__vec_grow(_to)?__[a-z0-9_]*
 if ! grep -q '^define .*@main(' "$WORK/w.ll" || ! grep -q '^define .*@__nurl_fn.large(' "$WORK/w.ll"; then bad "nothing of it without the option" "no main, or no large"
 elif grep -qE '^define .*(noinline| cold) \{' "$WORK/w.ll"; then bad "nothing of it without the option" "$(grep -m1 -E '^define .*(noinline| cold) \{' "$WORK/w.ll")"
 else note "nothing of it without the option" ok; fi
+
+# ── In parts ──
+(cd "$ROOT" && "$NURLC" --whole-program --split=4 --split-out="$WORK/p" bench/additional/lib.nu) > "$WORK/p.ll" 2> "$WORK/w.err" \
+    || { echo "whole_program_ir: compiling in parts failed:"; cat "$WORK/w.err"; exit 1; }
+parts=$(ls "$WORK"/p.[0-9].ll 2>/dev/null | wc -l)
+if [ "$parts" -eq 4 ]; then note "a module of 3 MB comes in four parts" ok; else bad "a module of 3 MB comes in four parts" "$parts"; fi
+# (Not F of a pair F and F.ctl: that hands over pointers.)
+cat "$WORK"/p.[0-9].ll | grep '^define ' | grep -oE '@[A-Za-z0-9_.]+\.ctl\(' | sed 's/\.ctl(/(/' | sort -u > "$WORK/pairs"
+cat "$WORK"/p.[0-9].ll | grep '^define .*alwaysinline' | grep -oE '@[A-Za-z0-9_.]+\(' | sort -u | comm -23 - "$WORK/pairs" > "$WORK/inline"
+: > "$WORK/apart"; own=0
+for f in "$WORK"/p.[0-9].ll; do
+    grep '^declare ' "$f" | grep -oE '@[A-Za-z0-9_.]+\(' | sort -u | comm -12 - "$WORK/inline" > "$WORK/only"
+    grep -v '^declare ' "$f" | grep ' call ' | grep -oE '@[A-Za-z0-9_.]+\(' | sort -u | comm -12 - "$WORK/only" >> "$WORK/apart"
+    n=$(grep -c '^define internal ' "$f"); [ "$n" -gt 0 ] && own=$((own + 1))
+done
+if [ ! -s "$WORK/inline" ]; then bad "a part has what it must inline" "no function is alwaysinline"
+elif [ -s "$WORK/apart" ]; then bad "a part has what it must inline" "$(tr '\n' ' ' < "$WORK/apart")"
+else note "a part has what it must inline" ok; fi
+if [ "$own" -eq "$parts" ]; then note "what a part has to itself is internal" ok; else bad "what a part has to itself is internal" "in $own of $parts"; fi
+
+if [ -x "$ROOT/nurl.sh" ] && [ -f "$ROOT/stdlib/runtime.hot.bc" ]; then
+    for o in 0 3; do
+        (cd "$ROOT" && NURL_CACHE=0 NURL_SPLIT=$o ./nurl.sh examples/find.nu "$WORK/find$o") > "$WORK/b$o" 2>&1 || { bad "a program in parts is built" "$(tail -3 "$WORK/b$o")"; }
+        (cd "$ROOT" && "$WORK/find$o" 'fn [a-z]+' stdlib/core) > "$WORK/o$o" 2>&1
+    done
+    if ! grep -q '×3' "$WORK/b3" || grep -q '×' "$WORK/b0"; then bad "a program in parts answers as one of one part" "not cut as asked"
+    elif cmp -s "$WORK/o0" "$WORK/o3" && [ -s "$WORK/o0" ]; then note "a program in parts answers as one of one part" ok
+    else bad "a program in parts answers as one of one part" "$(diff "$WORK/o0" "$WORK/o3" | head -2)"; fi
+fi
 
 [ "$fails" -eq 0 ] && echo "whole_program_ir: all checks passed" || { echo "whole_program_ir: $fails check(s) failed"; exit 1; }

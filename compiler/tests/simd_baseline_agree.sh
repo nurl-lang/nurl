@@ -117,9 +117,9 @@ bad()  { note "$1" "FAIL — $2"; fails=$((fails + 1)); }
 # schedules and base64's sixteen digits a step are driven by hash_widths
 # and crc_base64_widths at every length where they change over; so are the
 # CRC folds, whose `off` leg walks the table; deflate_levels drives the parsers
-# and the loops of DEFLATE, zstd_levels the
+# and the loops of DEFLATE, csv_rows the rows of a CSV text, zstd_levels the
 # loops of Zstandard, both ways, regex_long the finders of ext/regex_table.nu.
-DRIVERS=(mlkem_vectors mldsa_vectors sha3x4_vectors chacha20_simd_agree aes_gcm_vectors chacha20poly1305_sweep rsa_pow2_agree p256_comb_agree x25519_base_agree hash_widths crc_base64_widths deflate_levels zstd_levels regex_long json_doc v256_narrow_lanes)
+DRIVERS=(mlkem_vectors mldsa_vectors sha3x4_vectors chacha20_simd_agree aes_gcm_vectors chacha20poly1305_sweep rsa_pow2_agree p256_comb_agree x25519_base_agree hash_widths crc_base64_widths deflate_levels csv_rows zstd_levels regex_long json_doc v256_narrow_lanes soa)
 
 # ── 0. What this host will actually dispatch to ─────────────────────
 # Without this the whole script is theatre on an AVX2-less machine: the
@@ -170,12 +170,14 @@ build_leg() {  # build_leg <test> <leg: on|off>
 # What only a wide body can contain, counted inside the .x86v3 clones
 # and the one-body tier functions (a `simd` function that reaches a
 # VAES or the IFMA tier has no clones: tier_bodies names them from the
-# IR): ymm registers, and the crypto tiers' AES, carry-less-multiply and
+# IR): ymm registers, any vector instruction in AVX's encoding (a body that
+# works on 16 bytes is that, and all of regex_long's are with clang 18), and the
+# crypto tiers' AES, carry-less-multiply and
 # IFMA instructions (an AES kernel is all xmm, and its `off` leg has no
 # tier at all). The baseline build has no such symbols, so its count is
 # 0 by construction — which is why the whole-binary count is checked
 # for it instead.
-WIDE_RE='ymm|aesenc|aesdec|pclmul|vpmadd52'
+WIDE_RE='ymm|[[:space:]]v[a-z0-9]+ .*%xmm|aesenc|aesdec|pclmul|vpmadd52'
 TIER_RE='\+(vaes|avx512ifma)'
 tier_bodies() {  # tier_bodies <ll>: names of one-body tier functions
     grep -E "^define .*@[^(]+\(.*$TIER_RE" "$1" | grep -vE '\.(tier|vabi)\(' |
@@ -237,7 +239,7 @@ for name in "${DRIVERS[@]}"; do
         n_off=$(grep -cE '^define .*(\.base|\.x86v3)\(' "$WORK/$name.off.ll")
         if (( w > 0 && b == 0 && n_clone > 0 && n_off == 0 )); then
             ok "$name: the two legs are different code" \
-               "$n_clone clone$( ((n_clone == 1)) || echo s), $w ymm vs 0"
+               "$n_clone clone$( ((n_clone == 1)) || echo s), $w wide instructions vs 0"
         else
             bad "$name: the two legs are different code" \
                 "wide-ymm=$w baseline-ymm=$b clones=$n_clone off-clones=$n_off"

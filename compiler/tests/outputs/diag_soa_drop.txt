@@ -1,0 +1,6 @@
+COMPILE FAIL
+ERRORS
+stdlib/std/soa.nu:49:5: error: 'Soa' takes a record apart and makes others of its fields, and 'Token' has a '% Drop', which would run for each of them. Keep such values whole, in a Vec.
+    : i fields & ( mem_field_kinds [P] Soa ) 255
+    ^
+compiler/tests/diag_soa_drop.nu:9:23: note: in 'soa_new [P = Token]', instantiated here — the error may depend on these type arguments

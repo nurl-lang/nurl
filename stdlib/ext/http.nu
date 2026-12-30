@@ -594,9 +594,9 @@ i timeout_ms i connect_timeout_ms
 // Used internally by the SSE parser to materialise frame field tokens.
 // (Measured once: a per-byte nurl_str_get measures the string each time,
 // and the push in the loop keeps the optimiser from hoisting it.)
-@ __sse_substr s p i from i n → String {
+// `pl`: the length of `p`, measured once for all its lines.
+@ __sse_substr s p i pl i from i n → String {
     : String out ( string_with_cap n )
-    : i pl ( nurl_str_len p )
     : ~ i k 0
     ~ < k n {
         ( string_push_char out ( nurl_str_at p pl + from k ) )
@@ -658,8 +658,8 @@ i timeout_ms i connect_timeout_ms
                         ? == ( nurl_str_at frame fl vstart ) 32 { = vstart + vstart 1 } {}
                     } {}
                     : i vlen ? found - i vstart 0
-                    : String fld ( __sse_substr frame ls fld_len )
-                    : String val ( __sse_substr frame vstart vlen )
+                    : String fld ( __sse_substr frame fl ls fld_len )
+                    : String val ( __sse_substr frame fl vstart vlen )
 
                     : s fp ( string_data fld )
                     ? != ( nurl_str_eq fp `event` ) 0 {

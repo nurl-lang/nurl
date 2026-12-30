@@ -16,7 +16,7 @@ python3 bench/additional/run.py --corpora /tmp/corpora --tree ../before --tree .
 ```
 
 `run.py` needs `clang` (or what `CLANG` names: the one the trees were built with), `lld` and `taskset`, and each tree built (`./build.sh --no-tests`): it takes
-`build/nurlc` and `stdlib/runtime.o` from it. Make the inputs once and use them for every run that is
+`build/nurlc` and the runtime from it, and builds the program as the tree's `nurl.sh` makes a release of it. Make the inputs once and use them for every run that is
 compared: `source.txt` is made of the checkout's own `stdlib`, the rest comes from fixed seeds.
 
 With two trees the last column is the first tree's time over the last one's: above 1 is a gain. Each

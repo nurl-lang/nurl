@@ -69,6 +69,8 @@ $ `stdlib/core/slice.nu`
 // record is bounded as a whole, __fill). Returns T when the socket is
 // ready, F on timeout or a missing fiber context.
 // requires: `raw` is a live runtime TCP handle (it is read as one).
+// SAFETY: only reads and waits: the runtime's record behind `raw` is the
+// caller's, who keeps it open for the call.
 raw @ _tls_io_wait i raw i want i ms0 → b {
     : i fd ( nurl_tcp_get_fd raw )
     : i ms ? >= ms0 0 ms0 ( nurl_tcp_timeout_ms raw )
@@ -85,6 +87,9 @@ raw @ _tls_io_wait i raw i want i ms0 → b {
 // free for other fibers); off a fiber the write blocks in the kernel,
 // which is what a synchronous client wants.
 // requires: `fd` is a live runtime TCP handle (it is read as one).
+// SAFETY: the bytes sent are dp[off .. n) of `data`, which is borrowed for
+// the call and not changed while the fiber is parked. `fd` as in
+// _tls_io_wait.
 raw @ _tls_sock_write i fd ( Vec u ) data → b {
     : *u dp ( vec_data [u] data )
     : i n ( vec_len [u] data )
@@ -109,6 +114,8 @@ raw @ _tls_sock_write i fd ( Vec u ) data → b {
 // `head` then `body` to the socket in one sendmsg per attempt
 // (nurl_tcp_write2), parking a fiber while the socket is full.
 // requires: `fd` is a live runtime TCP handle (it is read as one).
+// SAFETY: as _tls_sock_write, over two Vecs: `off` counts through `head`
+// first, and the first branch is taken only while it is inside it.
 raw @ _tls_sock_write2 i fd ( Vec u ) head ( Vec u ) body → b {
     : *u hp ( vec_data [u] head )
     : *u bp ( vec_data [u] body )
@@ -174,11 +181,15 @@ raw @ _tls_sock_write2 i fd ( Vec u ) head ( Vec u ) body → b {
 // requires: the word is given back, once, with __tt_release; the
 // transport holds nothing that can reach the TlsConn over it.
 // TODO(#248): the same known compromise as std/net's transport word.
+// SAFETY: the count behind the word is the transport's one owner until
+// __tt_release.
 raw @ __tt_word sink %TlsTransport t → i {
     ^ ( shared_into_word [TlsTransportBox] ( shared_new [TlsTransportBox] @ TlsTransportBox { t } ) )
 }
 
 // requires: `w` came from __tt_word and is given back only this once.
+// SAFETY: takes the count __tt_word gave, so the transport goes with its last
+// owner.
 raw @ __tt_release i w → v { : ( Shared TlsTransportBox ) _back ( shared_from_word [TlsTransportBox] w ) }
 
 @ __tt i w → %TlsTransport { ^ . ( rcbox_ptr [TlsTransportBox] w ) t }
@@ -344,15 +355,21 @@ raw : TlsConnImpl {
 // (std/net.nu's TcpConn keeps one): one more owner, which
 // `_tls_word_release` gives back.
 // requires: the word is given back, once, with _tls_word_release.
+// SAFETY: the clone's count goes into the word, one owner more until
+// _tls_word_release.
 raw @ _tls_word TlsConn h → i { ^ ( shared_into_word [TlsConnImpl] ( shared_clone [TlsConnImpl] . h ctl ) ) }
 
 // requires: `w` came from _tls_word and is given back only this once.
+// SAFETY: takes the count _tls_word gave.
 raw @ _tls_word_release i w → v { : ( Shared TlsConnImpl ) _back ( shared_from_word [TlsConnImpl] w ) }
 
 // A connection over socket `raw`. The connection owns the socket from
 // here: tls_close closes it, or else the last owner does. A `raw` of 0 is
 // no socket (a connection state built for a test).
 // requires: `raw` is 0 or a live runtime TCP handle nothing else closes.
+// SAFETY: the state is a zeroed box of its own, for which every field is
+// empty and valid, and each Vec is stored over such an empty one. The socket
+// is owned from here, which is why nothing else may close it.
 raw @ _tls_conn_new i raw → TlsConn {
     : ( Shared TlsConnImpl ) c__box ( shared_zero [TlsConnImpl] )
     : *TlsConnImpl c ( shared_ptr [TlsConnImpl] c__box )
@@ -1179,7 +1196,9 @@ raw @ _tls_conn_new i raw → TlsConn {
 // while the socket is full; a short send continues as further records of
 // the same type (handshake messages may span records; an alert is two
 // bytes). F — and the connection closed — on a send that fails.
-unsafe @ _tls_ktls_send inout TlsConnImpl c i ct * u p i n → b {
+// SAFETY: requires n bytes at p; the socket is the connection's own. Its two
+// callers pass a range of a Vec they have checked.
+raw @ _tls_ktls_send inout TlsConnImpl c i ct * u p i n → b {
     ( __tls_unarm c )
     : b on_fiber != ( nurl_fiber_current ) 0
     : ~ i off 0
@@ -1295,6 +1314,10 @@ unsafe @ _tls_ktls_send inout TlsConnImpl c i ct * u p i n → b {
 // straight from the socket into `dst`; an alert or a post-handshake
 // message arrives as a read of its own type and is handled as the
 // record layer handles it.
+// SAFETY: the kernel writes at most `max` bytes behind `dst`'s length, which
+// vec_reserve has just made room for, and nothing runs between the two that
+// could move it; the runtime reads nothing for max ≤ 0. The socket is the
+// connection's own.
 unsafe @ _tls_ktls_read_into inout TlsConnImpl c i peer ( Vec u ) dst i max → !i TlsErr {
     : i raw . c fd
     : b on_fiber != ( nurl_fiber_current ) 0
@@ -2791,6 +2814,8 @@ raw : CliHsImpl {
 // ns; 0 = none).
 // requires: `raw` is a live runtime TCP handle the TlsConn then owns (as
 // for every tls_attach*; a program reaches it through tcp_starttls_with).
+// SAFETY: hands `raw` on to the TlsConn, which owns it from there and closes
+// it on every path.
 raw @ tls_attach_with i raw s server_name TlsClient how i deadline_ns → !TlsConn TlsErr {
     ^ ( __tls_handshake_until raw server_name ( string_data . how alpn ) ( vec_new [u] ) how deadline_ns )
 }
@@ -3111,6 +3136,7 @@ raw @ tls_attach_with i raw s server_name TlsClient how i deadline_ns → !TlsCo
 // which is tls_attach_full. A deadline that passes fails the handshake.
 // requires: `raw` is a live runtime TCP handle the TlsConn then owns (as
 // for every tls_attach*; a program reaches it through tcp_starttls).
+// SAFETY: as tls_attach_with.
 raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i deadline_ns → !TlsConn TlsErr {
     : !TlsConn TlsErr r ( __tls_handshake_until raw server_name alpn sess ( __cli_no_terms ) deadline_ns )
     ? != verify 0 { ^ ( __verify_conn r server_name ) } {}

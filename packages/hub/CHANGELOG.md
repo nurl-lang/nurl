@@ -1,5 +1,11 @@
 # hub changelog
 
+## [0.3.4] — 2026-12-30
+
+### Performance
+
+- **`hub rm` reads the other models' manifests once** (AGORA-2070), not once for each file of the model it removes: 2.6 seconds with 60 models of 500 files in the cache, 0.02 now.
+
 ## [0.3.3] — 2026-12-23
 
 ### Fixed

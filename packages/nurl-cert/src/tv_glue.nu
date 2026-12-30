@@ -143,7 +143,7 @@ $ `tv_help.nu`
 // the method a library handle's is named by, `Mutex_drop`, `Shared_drop__T`? What its
 // one parameter is typed as is checked by the caller. A part of one
 // (`drop__T.but0`, `drop_glue__T`) is not.
-@ __tg_is_dtor TvCtx ctx LlMod m s callee s ty → b {
+@ _tg_is_dtor TvCtx ctx LlMod m s callee s ty → b {
     : String c ( string_from callee )
     ? ! ( string_starts_with c `__nurl_fn.` ) { ^ F } {}
     : String nm ( string_substr c 10 - ( string_len c ) 10 )
@@ -166,7 +166,7 @@ $ `tv_help.nu`
         // (a large value's copy by its address: of this type, where the line says of which)
         : ~ i pe 0
         : String at ? ( string_starts_with pt `ptr byval(` ) ?? ( ll_take_type ( slice_of_str ( string_data pt ) ) 10 pe ) { T t → t F → ( string_new ) } ( string_clone pt )
-        ? ! | ( nc_is pt `ptr` ) ( nc_is ( __tg_ll m at ) ty ) { ^ F } {}
+        ? ! | ( nc_is pt `ptr` ) ( string_eq ( __tg_ll m at ) ( __tg_ll m ( string_from ty ) ) ) { ^ F } {}
     } {}
     ? ( string_starts_with nm `drop__` ) { ^ ( nc_is mg ( string_data ( string_substr nm 6 - ( string_len nm ) 6 ) ) ) } {}
     // (…a method: one the core IR says takes its value, and the one that type's
@@ -371,7 +371,7 @@ $ `tv_help.nu`
                 } {}
                 ^ odd
             } {}
-            ^ ? & & == na 1 >= . v u TG_ALL ( __tg_is_dtor ctx m ( string_data cn ) ty ) ( __tg_line TG_DROP . v u ) odd
+            ^ ? & & == na 1 >= . v u TG_ALL ( _tg_is_dtor ctx m ( string_data cn ) ty ) ( __tg_line TG_DROP . v u ) odd
         }
         F → {}
     }

@@ -790,6 +790,11 @@ raw : __CProcResult { i res }
 
 @ output_stderr Output o → s { ^ # s ( vec_data [u] . ( __output_res o ) err ) }
 
+// …and as the bytes they are, every NUL included.
+@ output_stdout_bytes Output o → ( Slice u ) { ^ ( slice_prefix [u] ( slice_from_vec [u] . ( __output_res o ) out ) . ( __output_res o ) out_len ) }
+
+@ output_stderr_bytes Output o → ( Slice u ) { ^ ( slice_prefix [u] ( slice_from_vec [u] . ( __output_res o ) err ) . ( __output_res o ) err_len ) }
+
 @ output_stdout_len Output o → i { ^ . ( __output_res o ) out_len }
 
 @ output_stderr_len Output o → i { ^ . ( __output_res o ) err_len }

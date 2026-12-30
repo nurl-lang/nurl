@@ -1,6 +1,6 @@
 @ change inout i value → v { = value 1 }
 
-@ main → i {
+unsafe @ main → i {
     : ~ * i data # *i 0
     ( change . data 1.5 )
     ^ 0

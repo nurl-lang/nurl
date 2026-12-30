@@ -28,6 +28,13 @@ The test ROMs report their results over the serial port (`0xFF01`/
 ./examples/gameboy/gb nurlapi/static/gameboy_roms/10-bit_ops.gb 150000000
 ```
 
+`tests/core_test.nu` covers what no test ROM reaches (a ROM without a header,
+STAT with the LCD off, the highest MBC5 banks):
+
+```sh
+./nurl.sh examples/gameboy/tests/core_test.nu /tmp/gb_test && /tmp/gb_test
+```
+
 ## Fetching the single test ROMs
 
 `nurlapi/static/gameboy_roms/` holds the ROMs the browser demo offers, the
@@ -49,9 +56,15 @@ done
 * **MMU.** A single 64 KiB address space with MBC1, MBC3 and MBC5 bank
   switching. Writes below `0x8000` go to the mapper. The serial
   port, DIV-reset, and the timer are intercepted in `wr8`.
-* **State as module globals.** Registers, SP/PC, IME, the memory pointer,
-  and the captured serial output live as mutable globals — the natural
-  shape for a single-machine emulator.
+* **State as module globals.** Registers, SP/PC, IME and the chips' counters
+  are plain integers in mutable globals — the natural shape for a
+  single-machine emulator.
+* **Memory as checked slices.** A `GbMem` owns every block (address space,
+  cartridge ROM and RAM, frame buffer, audio ring) and a `Gb`, passed to
+  every function that reaches memory, views them. Each access is checked; an
+  index the emulated program chooses is masked to its block first. The core
+  and the native front-ends have no `unsafe` function; the browser front-end
+  has one per kind of host call.
 * **Exact integer semantics.** Every value is kept masked to its width
   (`& 0xFF` / `& 0xFFFF`) and every flag is computed explicitly
   (half-carry via the low-nibble add, etc.), which is what Blargg's

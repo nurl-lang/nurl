@@ -23,11 +23,12 @@
 #                bootstrap snapshot unable to compile current nurlc.nu.
 #                The build then proceeds normally with the new
 #                snapshot. Commit both `.nu` and `.ll` files together.
-#    --quick     Link the compiler from parallel parts, as stage 1 is. The
-#                link is most of a build (228 s of 273 s on four cores, 82 s
-#                in parts); the compiler retires about 1 % more
-#                instructions. For test jobs and work on the tree; a
-#                compiler that is shipped or measured is built without it.
+#    --quick     Link one compiler, stage 1, from parallel parts, and keep it
+#                once the fixed point holds. The link is most of a build
+#                (228 s on four cores, 42 s in parts); the compiler retires
+#                about 1 % more instructions. For test jobs and work on the
+#                tree; a compiler that is shipped or measured is built
+#                without it.
 #    --san       Build runtime.o + every stage binary with
 #                AddressSanitizer for generated memory accesses and
 #                ASan + UndefinedBehaviorSanitizer for the C runtime.
@@ -538,7 +539,9 @@ fi
 # same source and with the same switches as the runtime. A sanitized runtime has
 # none: nurl.sh links that one's programs in its own way.
 rm -f stdlib/runtime.hot.bc
-if [ -n "$LTO_FLAG" ] && [ "$(uname -s)" = Linux ] && (( SAN == 0 )); then
+ONE_PASS_OS=0
+case "$(uname -s)" in Linux|FreeBSD) ONE_PASS_OS=1 ;; esac
+if [ -n "$LTO_FLAG" ] && (( ONE_PASS_OS == 1 && SAN == 0 )); then
     step "runtime-hot" "$CLANG" -O2 -flto=thin -c stdlib/runtime_hot.c -o stdlib/runtime.hot.bc
     # (LLVM up to 16 passes them over when the program is IR, and says nothing. Such a
     # clang gets none, and links programs with the runtime's bitcode.)
@@ -650,6 +653,12 @@ export CLANG OPAQUE_FLAGS AS_NEEDED DL_LIB
 SPLIT_N="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 (( SPLIT_N > 16 )) && SPLIT_N=16
 (( SPLIT_N < 2 )) && SPLIT_N=0
+# A --quick build optimises the parts it publishes: four a processor, for
+# ThinLTO's backends each take one part, and the link waits for the largest
+# (4 processors: 58 s with 4 parts, 42 s with 16).
+if (( QUICK == 1 && SAN == 0 && SPLIT_N > 0 )); then
+    SPLIT_N=$(( SPLIT_N * 4 )); (( SPLIT_N > 16 )) && SPLIT_N=16
+fi
 if (( SAN == 1 )); then PART_FLAGS="$SAN_LDFLAGS"; else PART_FLAGS="-flto=thin"; fi
 
 # ── Optimisation level for the throwaway stages ──────────────
@@ -679,13 +688,28 @@ if (( SAN == 1 )); then PART_FLAGS="$SAN_LDFLAGS"; else PART_FLAGS="-flto=thin";
 # is this tree's compiler, instrumented and at -O2. It compiles itself, the
 # self-compile the build runs under ASan and UBSan, and once that gives the
 # IR it was linked from (the fixed point), a stage 2 would be the same
-# program: it is published in its place.
+# program: it is published in its place. A --quick build does the same: its
+# compiler is linked from parts either way.
 BOOT_OPT="-O0"
 BOOT_RT="stdlib/runtime.o"
 STAGE1_OPT="$BOOT_OPT"
+ONE_STAGE=0
+(( SAN == 1 || QUICK == 1 )) && ONE_STAGE=1
+(( ONE_STAGE == 1 )) && STAGE1_OPT="-O2"
+# -O0 is the middle end's level in an LTO link. lld generates the code at
+# level 2 whatever it says, and that is nearly all of the time (stage 0:
+# 60 s, 11 s at level 0), so a throwaway link asks for level 0 by name.
+BOOT_LD=""
+KEEP_LD=""
+if [ -n "$LTO_FLAG" ] && "$CLANG" -Wl,--version 2>/dev/null | grep -q LLD; then
+    BOOT_LD="-Wl,--lto-CGO0"
+    # The compiler that is kept is optimised as one module and its code then
+    # generated in four parts at once: 84 s in place of 120, and it retires the
+    # same instructions (6,372 M and 6,373 M over packages/nurlbox).
+    KEEP_LD="-Wl,--lto-partitions=4"
+fi
 if (( SAN == 1 )); then
     BOOT_RT="build/runtime.boot.o"
-    STAGE1_OPT="-O2"
     step "runtime for stage0" bash -c "'$CLANG' -O2 $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o '$BOOT_RT'"
 fi
 
@@ -708,7 +732,9 @@ stage_ir() {  # stage_ir <compiler> <ir-prefix>
 # module. `-flto=thin` replaces `-flto` for the split path — runtime.o
 # is bitcode and still needs an LTO link either way.
 link_stage() {  # link_stage <ir-prefix> <out> <opt-level>
-    local pre="$1" out="$2" opt="$3" objs="" pids="" rc=0 p
+    local pre="$1" out="$2" opt="$3" objs="" pids="" rc=0 p ld=""
+    if [ "$opt" = "$BOOT_OPT" ]; then ld="$BOOT_LD"
+    elif ! compgen -G "$pre.[0-9]*.ll" > /dev/null; then ld="$KEEP_LD"; fi
     if compgen -G "$pre.[0-9]*.ll" > /dev/null; then
         for p in "$pre".[0-9]*.ll; do
             objs="$objs ${p%.ll}.o"
@@ -718,14 +744,14 @@ link_stage() {  # link_stage <ir-prefix> <out> <opt-level>
         for p in $pids; do wait "$p" || rc=1; done
         (( rc == 0 )) || return 1
         # shellcheck disable=SC2086
-        "$CLANG" "$opt" $PART_FLAGS $OPAQUE_FLAGS -Wno-override-module $AS_NEEDED $objs stdlib/runtime.o \
+        "$CLANG" "$opt" $PART_FLAGS $OPAQUE_FLAGS -Wno-override-module $AS_NEEDED $ld $objs stdlib/runtime.o \
             -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS \
             -o "$out" || return 1
         # shellcheck disable=SC2086
         rm -f $objs "$pre".[0-9]*.ll
     else
         # shellcheck disable=SC2086
-        "$CLANG" "$opt" $LTO_FLAG $OPAQUE_FLAGS $SAN_LDFLAGS $AS_NEEDED "$pre.ll" stdlib/runtime.o \
+        "$CLANG" "$opt" $LTO_FLAG $OPAQUE_FLAGS $SAN_LDFLAGS $AS_NEEDED $ld "$pre.ll" stdlib/runtime.o \
             -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS \
             -o "$out" || return 1
     fi
@@ -741,8 +767,9 @@ check_san_ir() {
 # Stage 0 is the one link that cannot be split — the committed snapshot
 # is a single file by definition — so it is also the one that gains most
 # from $BOOT_OPT: 8.4 s to 1.6 s, link and emit together.
-step "stage0 link"   "$CLANG" $BOOT_OPT $LTO_FLAG $OPAQUE_FLAGS $AS_NEEDED compiler/nurlc_lastgood.ll "$BOOT_RT" -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS -o build/nurlc_lastgood.bin
-# Stage 1 is a throwaway (a sanitized build's is not, see STAGE1_OPT): its
+step "stage0 link"   "$CLANG" $BOOT_OPT $LTO_FLAG $OPAQUE_FLAGS $AS_NEEDED $BOOT_LD compiler/nurlc_lastgood.ll "$BOOT_RT" -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS -o build/nurlc_lastgood.bin
+# Stage 1 is a throwaway (a sanitized or a --quick build's is not, see
+# ONE_STAGE): its
 # only job is to emit stage 2's IR, and it is rebuilt on every single
 # build. Split it, and do not optimise it.
 # The split stays even at -O0: it is the cheaper link of the two (N
@@ -773,10 +800,8 @@ fi
 # the pull request failed in CI a quarter of an hour later (Agora #695).
 # A warning fails the build here, at no extra compile.
 stage2_ir() {
-    local parts=""
-    (( QUICK == 1 && SAN == 0 && SPLIT_N > 0 )) && parts="--split=$SPLIT_N --split-out=build/nurlc_self2"
     # shellcheck disable=SC2086
-    ./build/nurlc_self $SAN_NURL_FLAGS $parts compiler/nurlc.nu > build/nurlc_self2.ll 2> build/nurlc_self2.err
+    ./build/nurlc_self $SAN_NURL_FLAGS compiler/nurlc.nu > build/nurlc_self2.ll 2> build/nurlc_self2.err
     local rc=$?
     cat build/nurlc_self2.err
     return $rc
@@ -796,7 +821,7 @@ fi
 if (( SAN == 1 )); then
     step "stage2 sanitizer coverage" check_san_ir build/nurlc_self2.ll
 fi
-(( SAN == 1 )) || step "stage2 link"   link_stage build/nurlc_self2 build/nurlc_self2 -O2
+(( ONE_STAGE == 1 )) || step "stage2 link"   link_stage build/nurlc_self2 build/nurlc_self2 -O2
 
 # Fixed-point: nurlc_self must match nurlc_self2.
 if ! cmp -s build/nurlc_self.ll build/nurlc_self2.ll; then
@@ -806,7 +831,7 @@ if ! cmp -s build/nurlc_self.ll build/nurlc_self2.ll; then
     } >> "$LOG"
     fail "bootstrap fixed point"
 fi
-if (( SAN == 1 )); then
+if (( ONE_STAGE == 1 )); then
     step "stage2 is stage1" cp -p build/nurlc_self build/nurlc_self2
 fi
 
@@ -952,9 +977,14 @@ if (( RUN_TESTS == 1 )); then
     # asked when the wall clock is an hour off (AGORA-1960).
     # whole_program_ir: --whole-program makes every function internal, and a
     # large one that no loop calls is not taken into its caller (AGORA-2032).
+    # heap_rounds: a loop that builds and drops buffers does not buy their
+    # memory again each round (AGORA-2003).
     # runtime_baseline: the runtime of a release runs on a processor without AVX.
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling + clock of bounded waits + whole program IR + runtime baseline" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs alloc_threads copy_hook_on_demand no_randomness library_scaling cond_wait_clock whole_program_ir runtime_baseline
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling + clock of bounded waits + whole program IR + heap between rounds + runtime baseline" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs copy_hook_on_demand no_randomness library_scaling cond_wait_clock whole_program_ir heap_rounds runtime_baseline
+    # Alone, after them: its two threads have to be at the allocator at once,
+    # which they seldom are on a machine that all of these keep busy.
+    step "blocks freed by another thread" bash compiler/tests/alloc_threads.sh
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their

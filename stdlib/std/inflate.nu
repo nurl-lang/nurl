@@ -751,12 +751,12 @@ simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) 
     : ~ i n # i ( slice_at [u] wide k )
     ~ & < # u64 . a pos # u64 last_in < # u64 - . a at INFL_KEEP # u64 INFL_CHUNK {
         ( __infl_refill a src )
-        ? < n 128 {
+        ? < n 64 {
             ( __infl_leap a w wide k n )
             = k & # i . a bits 4095
             = n # i ( slice_at [u] wide k )
             // (56 bits, less 25 at most: enough for another.)
-            ? < n 128 {
+            ? < n 64 {
                 ( __infl_leap a w wide k n )
                 = k & # i . a bits 4095
                 = n # i ( slice_at [u] wide k )

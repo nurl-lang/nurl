@@ -726,7 +726,11 @@ simd v4 @ __chacha20_xor_wide ( Vec u ) key i ctr0 i nn0 i nn1 i nn2 * u dp * u 
 // every block is read before its output is written — so a record can be
 // encrypted where it lies. `ks` is 128 bytes of scratch overlapping
 // neither. Little-endian hosts only (the caller asks __le_words).
-unsafe @ __chacha20_xor_ptr ( Vec u ) key i counter i nn0 i nn1 i nn2 * u dp * u op i n * u ks → v {
+// SAFETY: requires n ≥ 0 bytes at dp and at op, the two equal or apart, and
+// 128 at ks, apart from both; the loops stop at n. The key is read through
+// __ld32, which checks. Its callers are the functions of this file that take
+// a Vec and check the range.
+raw @ __chacha20_xor_ptr ( Vec u ) key i counter i nn0 i nn1 i nn2 * u dp * u op i n * u ks → v {
     : v128 s0 ( nurl_v128_set32 1634760805 857760878 2036477234 1797285236 )
     : v128 s1 ( nurl_v128_set32 ( __ld32 key 0 ) ( __ld32 key 4 ) ( __ld32 key 8 ) ( __ld32 key 12 ) )
     : v128 s2 ( nurl_v128_set32 ( __ld32 key 16 ) ( __ld32 key 20 ) ( __ld32 key 24 ) ( __ld32 key 28 ) )
@@ -786,6 +790,8 @@ unsafe @ __chacha20_xor_ptr ( Vec u ) key i counter i nn0 i nn1 i nn2 * u dp * u
 // below for the vector path that handles every little-endian host.
 // requires: 0 ≤ doff, 0 ≤ n and n ≤ vec_len data − doff (chacha20_xor_range
 // checks it; the range is read through `vec_data` unchecked).
+// SAFETY: `out` and the 64 bytes of keystream behind it are its own; `data`
+// is read at doff + off, off < n.
 raw @ _chacha20_xor_range_scalar ( Vec u ) key i counter ( Vec u ) nonce ( Vec u ) data i doff i n → ( Vec u ) {
     : ( Vec u ) out ( __xor_out n 64 )
     ? == n 0 { ^ out } {}
@@ -1189,7 +1195,10 @@ inline @ __poly_block inout u64 h0 inout u64 h1 inout u64 h2 u64 t0 u64 t1 u64 p
 // pieces lie instead of concatenated into a buffer of its own. With
 // `wide` (the caller built __poly_wide_key's table at `st`), whole
 // 64-byte groups of a piece of 64 bytes or more go four blocks at a time.
-unsafe @ __poly_feed16 inout u64 h0 inout u64 h1 inout u64 h2 * u p i len u64 kr0 u64 kr1 u64 ks1 * u st b wide → v {
+// SAFETY: requires len ≥ 0 bytes at p and, with `wide`, 1504 bytes at st that
+// __poly_wide_key has filled; the last short block is loaded by its length.
+// Called by __ccp_mac.
+raw @ __poly_feed16 inout u64 h0 inout u64 h1 inout u64 h2 * u p i len u64 kr0 u64 kr1 u64 ks1 * u st b wide → v {
     : i full & len -16
     : ~ i off 0
     ? & wide >= full 64 {
@@ -1210,7 +1219,8 @@ unsafe @ __poly_feed16 inout u64 h0 inout u64 h1 inout u64 h2 * u p i len u64 kr
 
 // The tag: h mod p, plus s (the one-time key's second half, at `sp`),
 // mod 2^128 — 16 little-endian bytes to `out`.
-unsafe @ __poly_finish u64 h0 u64 h1 u64 h2 * u sp * u out → v {
+// SAFETY: requires 16 bytes at sp and at out. Called by __ccp_mac.
+raw @ __poly_finish u64 h0 u64 h1 u64 h2 * u sp * u out → v {
     // h mod p: h + 5 reaches 2^130 exactly when h ≥ p (h < 2p here), and
     // then the low 128 bits of h + 5 are h − p's. Constant-time select.
     : u64 g0 ( nurl_addc_lo h0 5 0 )
@@ -1283,32 +1293,34 @@ inline @ __pv_carry inout v256 from inout v256 into → v {
 }
 
 // d ← h · r per lane (s_i = 5·r_i: 2^130 ≡ 5): the five 64-bit column
-// sums, not yet carried back to 26-bit limbs (__pv_norm).
+// sums, not yet carried back to 26-bit limbs (__pv_norm). One sum after the
+// other: with all five open at once the registers do not suffice, and each group
+// of blocks cost twelve moves to the stack and back.
 inline @ __pv_prod inout v256 d0 inout v256 d1 inout v256 d2 inout v256 d3 inout v256 d4 v256 h0 v256 h1 v256 h2 v256 h3 v256 h4 v256 k0 v256 k1 v256 k2 v256 k3 v256 k4 v256 s1 v256 s2 v256 s3 v256 s4 → v {
     = d0 ( nurl_v256_mul32u h0 k0 )
-    = d1 ( nurl_v256_mul32u h0 k1 )
-    = d2 ( nurl_v256_mul32u h0 k2 )
-    = d3 ( nurl_v256_mul32u h0 k3 )
-    = d4 ( nurl_v256_mul32u h0 k4 )
     = d0 ( nurl_v256_add64 d0 ( nurl_v256_mul32u h1 s4 ) )
-    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h1 k0 ) )
-    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h1 k1 ) )
-    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h1 k2 ) )
-    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h1 k3 ) )
     = d0 ( nurl_v256_add64 d0 ( nurl_v256_mul32u h2 s3 ) )
-    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h2 s4 ) )
-    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h2 k0 ) )
-    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h2 k1 ) )
-    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h2 k2 ) )
     = d0 ( nurl_v256_add64 d0 ( nurl_v256_mul32u h3 s2 ) )
-    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h3 s3 ) )
-    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h3 s4 ) )
-    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h3 k0 ) )
-    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h3 k1 ) )
     = d0 ( nurl_v256_add64 d0 ( nurl_v256_mul32u h4 s1 ) )
+    = d1 ( nurl_v256_mul32u h0 k1 )
+    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h1 k0 ) )
+    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h2 s4 ) )
+    = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h3 s3 ) )
     = d1 ( nurl_v256_add64 d1 ( nurl_v256_mul32u h4 s2 ) )
+    = d2 ( nurl_v256_mul32u h0 k2 )
+    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h1 k1 ) )
+    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h2 k0 ) )
+    = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h3 s4 ) )
     = d2 ( nurl_v256_add64 d2 ( nurl_v256_mul32u h4 s3 ) )
+    = d3 ( nurl_v256_mul32u h0 k3 )
+    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h1 k2 ) )
+    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h2 k1 ) )
+    = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h3 k0 ) )
     = d3 ( nurl_v256_add64 d3 ( nurl_v256_mul32u h4 s4 ) )
+    = d4 ( nurl_v256_mul32u h0 k4 )
+    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h1 k3 ) )
+    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h2 k2 ) )
+    = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h3 k1 ) )
     = d4 ( nurl_v256_add64 d4 ( nurl_v256_mul32u h4 k0 ) )
 }
 
@@ -1346,7 +1358,9 @@ inline @ __pv_norm inout v256 d0 inout v256 d1 inout v256 d2 inout v256 d3 inout
 // itself, a broadcast of a limb the optimiser had proven small left the
 // loop as a vector whose bounds the backend could no longer see, and
 // every product cost three multiplies. r = (kr0, kr1), clamped.
-unsafe @ __poly_wide_key * u st u64 kr0 u64 kr1 → v {
+// SAFETY: requires 1504 bytes at st: four sets of 288 from byte 32, then 40
+// limbs from byte 1184.
+raw @ __poly_wide_key * u st u64 kr0 u64 kr1 → v {
     : u64 s1 + kr1 >> kr1 2
     : *u64 pp # *u64 + # i st 1184
     // pp[5(k−1) + i] = limb i of r^k, k = 1 … 8, by the scalar block
@@ -1376,7 +1390,9 @@ unsafe @ __poly_wide_key * u st u64 kr0 u64 kr1 → v {
 
 // One set at `at`: lane j gets r^(e_j) (exponents a, b, c, d), limbs from
 // the power table `pp` (__poly_wide_key).
-unsafe @ __pv_put_set i at * u64 pp i a i b i c i d → v {
+// SAFETY: requires 288 bytes at `at` and exponents 1 … 8 into the 40 limbs at
+// pp. Called by __poly_wide_key.
+raw @ __pv_put_set i at * u64 pp i a i b i c i d → v {
     : ~ i li 0
     ~ < li 5 {
         : u64 xa . pp + * - a 1 5 li
@@ -1441,7 +1457,9 @@ inline @ __pv_step inout v256 d0 inout v256 d1 inout v256 d2 inout v256 d3 inout
 // v3: in the baseline clone that answer is the constant 0, so the clone
 // is a bare return instead of this arithmetic in SSE2 halves that never
 // ran.
-unsafe simd v4 @ __poly_wide * u st * u p i n → i {
+// SAFETY: requires n ≥ 64 bytes at p and a table __poly_wide_key built at st;
+// it reads whole 64-byte groups, n / 64 of them.
+simd v4 raw @ __poly_wide * u st * u p i n → i {
     ? == 0 # i ( nurl_cpu_x86_v3 ) { ^ 0 } {}
     ? != 0 # i ( nurl_cpu_x86_v4 ) { ^ ( __poly_wide8 st p n ) } {}
     : *u64 sp # *u64 st
@@ -1491,7 +1509,8 @@ unsafe simd v4 @ __poly_wide * u st * u p i n → i {
 
 // Carried column vectors' lanes added up, back to radix 2^64, into the
 // accumulator at `sp`, its top word below 8 again.
-unsafe inline @ __pv_out * u64 sp v256 a0 v256 a1 v256 a2 v256 a3 v256 a4 → v {
+// SAFETY: requires three words at sp, which it writes.
+inline raw @ __pv_out * u64 sp v256 a0 v256 a1 v256 a2 v256 a3 v256 a4 → v {
     : u64 t0 + + + ( nurl_v256_get64 a0 0 ) ( nurl_v256_get64 a0 1 ) ( nurl_v256_get64 a0 2 ) ( nurl_v256_get64 a0 3 )
     : u64 t1 + + + ( nurl_v256_get64 a1 0 ) ( nurl_v256_get64 a1 1 ) ( nurl_v256_get64 a1 2 ) ( nurl_v256_get64 a1 3 )
     : u64 t2 + + + ( nurl_v256_get64 a2 0 ) ( nurl_v256_get64 a2 1 ) ( nurl_v256_get64 a2 2 ) ( nurl_v256_get64 a2 3 )
@@ -1610,7 +1629,9 @@ inline @ __pz_ldb i p → v512 { ^ ( nurl_v512_join256 ( nurl_v256_ld # s + p 32
 // take what is left (64 bytes at most, besides any partial block). A
 // third copy of the step for an odd 64-byte group would cost the clone
 // more to compile than those four blocks cost to run.
-unsafe inline @ __poly_wide8 * u st * u p i n → i {
+// SAFETY: as __poly_wide, in groups of 128 bytes, n / 128 of them, and none
+// when n < 128.
+inline raw @ __poly_wide8 * u st * u p i n → i {
     : *u64 sp # *u64 st
     : i t + # i st 32
     : ~ u64 q0 0
@@ -1841,7 +1862,10 @@ unsafe inline @ __poly_wide8 * u st * u p i n → i {
 // The MAC of `aad` (at `ap`, `al` bytes) and the ciphertext (at `cp`,
 // `cl` bytes) under the one-time key at `kp`: pad16 pieces, then the two
 // little-endian lengths. Tag to `out`; `st`, 1504 bytes of scratch.
-unsafe @ __ccp_mac * u kp * u ap i al * u cp i cl * u out * u st → v {
+// SAFETY: requires a 32-byte key at kp, al and cl bytes at ap and cp, 16 at
+// out and 1504 at st. Its callers hand it parts of one buffer whose offsets
+// they have checked, and scratch of the size __ccp_scratch reserves.
+raw @ __ccp_mac * u kp * u ap i al * u cp i cl * u out * u st → v {
     : u64 r0 & # u64 ( __ld64 kp 0 ) 0x0ffffffc0fffffff
     : u64 r1 & # u64 ( __ld64 kp 8 ) 0x0ffffffc0ffffffc
     : u64 s1 + r1 >> r1 2
@@ -1859,7 +1883,9 @@ unsafe @ __ccp_mac * u kp * u ap i al * u cp i cl * u out * u st → v {
 // The nonce for (iv, seq) at `np`; the one-time key block (counter 0) at
 // `kp`. F on a big-endian host, where the vector block kernel does not
 // apply — the caller takes the Vec path then.
-unsafe @ __ccp_setup ( Vec u ) key ( Vec u ) iv i seq * u np * u kp → b {
+// SAFETY: requires a 12-byte `iv`, 12 bytes at np and 64 at kp. Its callers
+// have checked the iv and hand it their scratch.
+raw @ __ccp_setup ( Vec u ) key ( Vec u ) iv i seq * u np * u kp → b {
     ? == 0 ( __le_words ) { ^ F } {}
     : *u ivp ( vec_data [u] iv )
     : ~ i b 0
@@ -1977,6 +2003,8 @@ unsafe @ __ccp_setup ( Vec u ) key ( Vec u ) iv i seq * u np * u kp → b {
 
 // A copy of `v[lo, hi)`.
 // requires: 0 ≤ lo ≤ hi ≤ vec_len v (the seal/open callers check it).
+// SAFETY: the range is copied from `v`'s own buffer into a Vec with room for
+// it.
 raw @ bytes_range_cc ( Vec u ) v i lo i hi → ( Vec u ) {
     : ( Vec u ) out ( vec_with_cap [u] - hi lo )
     ( bytes_extend_raw_cc out # *u + # i ( vec_data [u] v ) lo - hi lo )

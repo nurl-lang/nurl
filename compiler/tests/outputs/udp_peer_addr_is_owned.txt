@@ -1,0 +1,7 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+0 bytes before the first
+the first is still the first
+the second is the second

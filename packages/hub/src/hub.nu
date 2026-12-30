@@ -468,8 +468,7 @@ $ `pull.nu`
     // collect this handle's blobs, drop each that no other manifest shares
     ?? ( hub_manifest_read root ( string_data handle ) ) {
         T j → {
-            : ( Vec String ) shas ( vec_new [String] )
-            ( _hub_manifest_shas j shas )
+            : ( Vec String ) shas ( _hub_manifest_shas j )
             : ~ s rev ``
             ?? ( json_obj_get j `rev` ) { T v → { = rev ( json_str_data v ) } F → {} }
             : ~ s kind ``
@@ -479,18 +478,11 @@ $ `pull.nu`
             // remove the manifest first so the shared check ignores it
             : String mp ( hub_manifest_path root ( string_data handle ) )
             ( file_delete ( string_data mp ) )
-            : ~ i k 0
-            ~ < k ( vec_len [String] shas ) {
-                ?? ( vec_get [String] shas k ) {
-                    T sh → {
-                        ? ( _hub_blob_shared root ( string_data sh ) ( string_data handle ) ) {} {
-                            : String bp ( hub_blob_path root ( string_data sh ) )
-                            ( file_delete ( string_data bp ) )
-                        }
-                    }
-                    F → {}
+            : ( Dict b ) elsewhere ( _hub_blobs_elsewhere root ( string_data handle ) )
+            ~ sha shas {
+                ? ( dict_has [b] elsewhere ( string_data sha ) ) {} {
+                    ( file_delete ( string_data ( hub_blob_path root ( string_data sha ) ) ) )
                 }
-                = k + k 1
             }
             // drop the snapshot symlink farm for a repo
             ? ( nurl_str_eq kind `repo` ) {

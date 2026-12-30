@@ -195,6 +195,16 @@ $ `stdlib/core/vec.nu`
     ^ != 0 ( nurl_bytes_same # s . a data # s . b data n )
 }
 
+// How many bytes of `s` are `c`.
+@ slice_count_byte ( Slice u ) s i c → i { ^ ( nurl_count_byte # s . s data . s len c ) }
+
+// Where the first byte `c` is in `s` from `from` on, `to` where there is none
+// before that.
+@ _slice_index_byte ( Slice u ) s i from i to i c → i {
+    : ( Slice u ) w ( slice_window [u] s from - to from )
+    ^ + from ( nurl_scan_byte3 # s . w data . w len c c c )
+}
+
 // The first index at or past `from` where the bytes of `needle` occur in
 // the view, or -1 (also for a `from` outside it). An empty needle occurs
 // at `from`. memmem over memory both views own: linear in the view.
@@ -204,9 +214,8 @@ $ `stdlib/core/vec.nu`
     ? > # u64 from # u64 len { ^ -1 } {}
     ? > m - len from { ^ -1 } {}
     ? <= m 0 { ^ from } {}
-    : i base # i . s data
-    : i p # i ( memmem # s + base from - len from # s . needle data m )
-    ^ ? == p 0 -1 - p base
+    : i p ( nurl_byte_substr # s + # i . s data from - len from # s . needle data m )
+    ^ ? < p 0 -1 + from p
 }
 
 // Lexicographic order of two byte views (memcmp, then the shorter first):
@@ -513,6 +522,14 @@ inline @ slice_v128x4 ( Slice u ) s i off i stride → V128x4 {
     ^ @ V128x4 { ( nurl_v128_ld # *u p ) ( nurl_v128_ld # *u + p stride ) ( nurl_v128_ld # *u + p * 2 stride ) ( nurl_v128_ld # *u + p * 3 stride ) }
 }
 
+// (…of elements of eight bytes, two a row: `idx` and `stride` count those.)
+inline @ slice_v128x4_u64 ( Slice u64 ) s i idx i stride → V128x4 {
+    ? ! ( __slice_rows_fit idx stride 2 . s len ) { ( __slice_rows_panic idx stride 2 . s len ) } {}
+    : i p + # i . s data * 8 idx
+    : i step * 8 stride
+    ^ @ V128x4 { ( nurl_v128_ld # *u p ) ( nurl_v128_ld # *u + p step ) ( nurl_v128_ld # *u + p * 2 step ) ( nurl_v128_ld # *u + p * 3 step ) }
+}
+
 inline @ slice_v128x4_low8 ( Slice u ) s i off i stride → V128x4 {
     ? ! ( __slice_rows_fit off stride 8 . s len ) { ( __slice_rows_panic off stride 8 . s len ) } {}
     : i p + # i . s data off
@@ -563,6 +580,11 @@ inline @ slice_v256 ( Slice u ) s i off → v256 {
 inline @ slice_put_v256 ( Slice u ) s i off v256 x → v {
     ? | < . s len 32 > # u64 off # u64 - . s len 32 { ( __slice_word_panic off 32 . s len ) } {}
     ( nurl_v256_st # *u + # i . s data off x )
+}
+
+inline @ slice_v256_u64 ( Slice u64 ) s i idx → v256 {
+    ? | < . s len 4 > # u64 idx # u64 - . s len 4 { ( __slice_word_panic idx 4 . s len ) } {}
+    ^ ( nurl_v256_ld # *u + # i . s data * 8 idx )
 }
 
 inline @ slice_put_v256_u64 ( Slice u64 ) s i idx v256 x → v {

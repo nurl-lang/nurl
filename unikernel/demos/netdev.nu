@@ -24,9 +24,6 @@ $ `stdlib/net/arp.nu`
 $ `stdlib/net/icmp.nu`
 $ `stdlib/net/udp4.nu`
 $ `stdlib/net/stack.nu`
-$ `stdlib/hal/mmio.nu`
-$ `stdlib/hal/virtq.nu`
-$ `stdlib/hal/virtio.nu`
 $ `unikernel/drivers/virtionet.nu`
 
 // QEMU's user-mode network hands out this address space whatever the
@@ -41,7 +38,7 @@ $ `unikernel/drivers/virtionet.nu`
 
 // Move whatever the stack has queued onto the wire, then whatever the
 // wire has for us into the stack. One turn.
-unsafe @ pump * VirtioNet nic NetStack st PktBuf out → i {
+@ pump VirtioNet nic NetStack st PktBuf out → i {
     : i n ( pktbuf_count out )
     : ~ i k 0
     ~ < k n {
@@ -65,8 +62,8 @@ unsafe @ pump * VirtioNet nic NetStack st PktBuf out → i {
     ^ got
 }
 
-unsafe @ main → i {
-    : *VirtioNet nic ( vnet_open 64 )
+@ main → i {
+    : VirtioNet nic ( vnet_open 64 )
     ? ! ( vnet_ready nic ) {
         ( nurl_print `no virtio-net device\n` )
         ^ 1
@@ -122,6 +119,5 @@ unsafe @ main → i {
     ( nurl_print ? > ( stack_rx_frames st ) 0 `yes` `no` )
     ( nurl_print `\n` )
 
-    ( vnet_close nic )
     ^ ? resolved 0 1
 }
