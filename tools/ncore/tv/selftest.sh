@@ -2134,6 +2134,10 @@ pnc1 a_value_a_slot_took_over "$ONE" '' __nurl_fn.took
 pnc1 a_value_a_slot_took_over_released_by_its_register_too "validated 0," "{s/$TKR/  call void @__dropifv_Vec__i64(i1 true, %Vec__i64 $TKV)\n&/}" __nurl_fn.took
 pnc1 a_value_a_slot_took_over_read_by_its_register_after "validated 0," "{s/$TKR/&\n  %zz = call i64 @__nurl_fn.vec_len__i64(%Vec__i64 $TKV)/}" __nurl_fn.took
 pnc1 a_value_a_slot_took_over_in_a_second_slot "validated 0," "{s/^entry:/&\n  %zs = alloca %Vec__i64/; s/$TKR/  store %Vec__i64 $TKV, ptr %zs\n&\n  call void @__dropif_Vec__i64(i1 true, ptr %zs)/}" __nurl_fn.took
+# …and what is written in the program itself is nobody's to release
+TKC='%zl = getelementptr [4 x i8], [4 x i8]* @.zz, i64 0, i64 0'
+pnc1 a_text_of_the_program_freed "validated 0," "{s/$TKR/&\n  $TKC\n  call void @nurl_free(i8* %zl)/}" __nurl_fn.took
+pnc1 a_text_of_the_program_released_as_an_environment "validated 0," "{s/$TKR/&\n  $TKC\n  call void @nurl_closure_drop(i8* %zl)/}" __nurl_fn.took
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

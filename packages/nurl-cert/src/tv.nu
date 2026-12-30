@@ -6005,6 +6005,26 @@ $ `tv_init.nu`
     ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
 }
 
+// (AGORA-2134) Is the pointer `a` (an argument, its type first) the address of a global, or of a
+// place in one, however it is cast?
+@ __tv_static_addr TvPtrInfo pi String a i depth → b {
+    : String t ( string_trim a )
+    ? | ( string_ends_with t `)` ) ( string_contains t ` @` ) {
+        ^ && ( string_contains t `@` ) | ( string_contains t ` getelementptr ` ) | ( string_contains t ` bitcast ` ) ( string_starts_with ( ll_last_word ( string_data t ) ) `@` )
+    } {}
+    : i di ( ll_map_get . pi def_idx ( string_data ( ll_last_word ( string_data t ) ) ) )
+    ? | < di 0 > depth 16 { ^ F } {}
+    : String d ( vec_at [String] . pi def_rhs di )
+    ? ( string_starts_with d `bitcast ` ) {
+        : i to ( nurl_str_find ( string_data d ) ` to ` )
+        ^ && > to 8 ( __tv_static_addr pi ( string_substr d 8 - to 8 ) + depth 1 )
+    } {}
+    ? ! ( string_starts_with d `getelementptr ` ) { ^ F } {}
+    : ( Slice u ) s ( slice_of_str ( string_data d ) )
+    : ( Vec String ) ws ( ll_split_top s 14 ( slice_len [u] s ) )
+    ^ && > ( vec_len [String] ws ) 1 ( __tv_static_addr pi ( string_clone ( vec_at [String] ws 1 ) ) + depth 1 )
+}
+
 // (AGORA-2137) Is the line a call that its constant flag makes do nothing: a release of a value's
 // parts (`@__glueif_T(i1 false, ptr %p)`, whose body is asked for on its own), or of what was in
 // a place (`@__nurl_rawdrop.<n>`), or the taking of an element out of its Vec (the runtime's
@@ -11869,6 +11889,10 @@ $ `tv_init.nu`
                     // out is released by nobody there
                     ? && && && > ( string_len . line_call res ) 0 ( __tv_calls_for_raw pinfo ( string_data . line_call res ) ) ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache ( string_data . line_call res ) ) ( __tv_raw_untaken ctx f cur k ( string_data . line_call res ) journal meta ) {
                         ^ ( __tv_res_unsup fname `a raw text made for the function that nothing takes on some way out` )
+                    } {}
+                    // (AGORA-2134) what is written in the program itself is nobody's to release
+                    ? && && || ( _tv_raw_release ( string_data . line_call callee ) ) ( __tv_raw_gives ( string_data . line_call callee ) ) > ( vec_len [String] . line_call raw_args ) 0 ( __tv_static_addr pinfo ( vec_at [String] . line_call raw_args 0 ) 0 ) {
+                        ^ ( __tv_res_unsup fname `a release of a constant's address` )
                     } {}
                     // (AGORA-1973) so is a release of what a parameter lends, by any
                     // name; the parameters' slots are looked for at the first one
