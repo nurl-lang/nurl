@@ -81,6 +81,34 @@ class CompilerCleanupTest(unittest.TestCase):
         self.assertGreater(len(tags), 30)
         self.assertEqual(len({value for _, value in tags}), len(tags), sorted(tags, key=lambda t: int(t[1])))
 
+    def test_device_functions_that_take_an_address_are_raw(self):
+        # stdlib/hal's functions of a plain number that reaches memory are raw
+        # to a program by a list in nurlc.nu: mmio_write64 was not on it, and
+        # checked code wrote anywhere (AGORA-2096).
+        listed = set(re.search(r'@ __bck_raw_addr_call_l s base → b \{\s*\^ \( str_contains_word `([^`]*)`',
+                               (ROOT / 'compiler/nurlc.nu').read_text())[1].split())
+        bodies = {}
+        for path in sorted((ROOT / 'stdlib/hal').glob('*.nu')):
+            text = re.sub(r'`[^`]*`|//[^\n]*', '``', path.read_text())
+            for m in re.finditer(r'^((?:\w+ )*)@ (\w+) ([^{]*?)→ [^{]*\{', text, re.M):
+                depth, end = 1, m.end()
+                while depth:
+                    depth += {'{': 1, '}': -1}.get(text[end], 0)
+                    end += 1
+                bodies[m[2]] = (path.name, m[3].split(), text[m.end():end])
+        reach = {n for n, (_, _, body) in bodies.items() if '# *' in body}
+        self.assertIn('mmio_write32', reach)
+        while True:
+            more = {n for n, (_, _, body) in bodies.items()
+                    if any(re.search(r'\( %s\b' % c, body) for c in reach)} - reach
+            if not more:
+                break
+            reach |= more
+        # (esp32.nu's give the registers of one chip, at addresses of their own.)
+        open_ = sorted(n for n in reach - listed
+                       if not n.startswith('__') and bodies[n][0] != 'esp32.nu' and bodies[n][1][:1] == ['i'])
+        self.assertEqual(open_, [])
+
     def test_no_global_knows_a_lexer_by_its_address(self):
         # The next lexer may stand where a freed one stood, and what was kept of
         # the first is then an answer about the second (AGORA-1932). A global

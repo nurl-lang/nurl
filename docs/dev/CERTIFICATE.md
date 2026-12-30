@@ -44,9 +44,10 @@ tools under the certificate).
 | exit | `certify` | `verify` |
 |---|---|---|
 | 0 | the checker accepts the program and no M claim is `open` | every check passed |
-| 1 | otherwise: an error (Lean did not run or did not finish, a file could not be written), or an M claim left `open` | a check failed |
+| 1 | otherwise: an error (Lean did not run, or stopped with an error that is no refusal; a file could not be written), or an M claim left `open` | a check failed |
 | 2 | the translation does not cover the program | usage, or no bundle |
 | 3 | the checker refuses the program | |
+| 4 | undecided: a signal stopped Lean before it had checked the program | |
 
 **Profiles.** `kernel` (the default) has the Lean kernel decide every
 verdict (`decide +kernel`); its claims rest on Lean's three standard

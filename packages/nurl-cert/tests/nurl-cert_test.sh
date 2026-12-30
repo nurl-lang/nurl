@@ -7239,9 +7239,36 @@ EOFP
     else bad "in parts, an entry that the checker refuses is refused after its functions: $(tail -2 "$PT/x.out")"; fi
     # …and a program that is accepted is not proved to be refused.
     n=struct_fields_read; rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
-    printf '#!/bin/sh\nfor a in "$@"; do case "$a" in */All.lean) echo "{\\"fileName\\":\\"$a\\",\\"severity\\":\\"error\\",\\"data\\":\\"x\\",\\"pos\\":{\\"line\\":$(grep -n "^theorem fns2 " "$a" | cut -d: -f1),\\"column\\":0}}"; exit 1;; esac; done\nexec lean "$@"\n' > "$PT/liar"; chmod +x "$PT/liar"
-    "$PT/parts_unit$EXE" "$PT/liar" "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
-    if grep -qx 'not proved to be refused' "$PT/x.out"; then ok "an error that is no refusal is none"
+    # (a lean that says so of the second part; `lied` is there when it did)
+    if [ "$WIN" = 1 ]; then
+        LI="$PT/liar.cmd"; cat > "$LI" <<'EOF2'
+@echo off
+for %%a in (%*) do (
+  if /I "%%~nxa"=="All.lean" (
+    for /f "delims=:" %%n in ('findstr /N /B /C:"theorem fns2 " "%%~fa"') do (
+      echo {"fileName":"All.lean","severity":"error","data":"x","pos":{"line":%%n,"column":0}}
+      echo lied> "%~dp0lied"
+      exit /b 1
+    )
+  )
+)
+lean %*
+EOF2
+    else
+        LI="$PT/liar"; cat > "$LI" <<'EOF2'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in */All.lean)
+    n=$(grep -n '^theorem fns2 ' "$a" | cut -d: -f1)
+    echo "{\"fileName\":\"All.lean\",\"severity\":\"error\",\"data\":\"x\",\"pos\":{\"line\":$n,\"column\":0}}"
+    echo lied > "${0%/*}/lied"
+    exit 1;;
+esac; done
+exec lean "$@"
+EOF2
+        chmod +x "$LI"
+    fi
+    rm -f "$PT/lied"; "$PT/parts_unit$EXE" "$LI" "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+    if [ -e "$PT/lied" ] && grep -qx 'not proved to be refused' "$PT/x.out"; then ok "an error that is no refusal is none"
     else bad "an error that is no refusal is none: $(tail -2 "$PT/x.out")"; fi
 else bad "parts_unit.nu does not build"; tail -3 "$PT/build"; fi
 fi

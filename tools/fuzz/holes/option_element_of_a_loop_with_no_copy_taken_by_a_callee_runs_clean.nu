@@ -33,9 +33,9 @@ $ `stdlib/core/vec.nu`
 
 @ of_a_generic → i { : ~ i r 0 : ( Vec ? H ) v ( three ) ~ a v { = r + r ( keep_any [? H] a ) } ^ r }
 
-@ on_some_rounds → i {
+@ on_some_rounds b first → i {
     : ~ i r 0
-    : ~ b c F
+    : ~ b c first
     : ( Vec ? H ) v ( three )
     ~ a v { = r + r ( maybe a c ) = c ! c }
     ^ r
@@ -61,7 +61,8 @@ $ `stdlib/core/vec.nu`
 @ main → i {
     ( report ( of_a_vec ) 3 )
     ( report ( of_a_generic ) 3 )
-    ( report ( on_some_rounds ) 1 )
+    ( report ( on_some_rounds F ) 1 )
+    ( report ( on_some_rounds T ) 2 )
     ( report ( of_a_slice ) 2 )
     ( report ( a_field_of_one ) 2 )
     ^ 0

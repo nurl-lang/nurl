@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.13] — 2026-12-30
+
+### Changed
+
+- The word that `gk_launch_set_i64` and `gk_launch_set_f64` write stands among the
+  addresses of a recorded launch: it is written in one `unsafe` function that says
+  why it is no address, and no longer in checked code, which nurlc refuses now.
+
 ## [0.13.12] — 2026-12-30
 
 Requires gpu 0.19.11.
