@@ -21,6 +21,7 @@ minimumReleaseAgeExclude:
 # (GHSA-wp8c-jm64-5g84): hast-util-raw 9.2 is the first on parse5 8.1.
 overrides:
   undici@>=7.0.0 <7.30.1: ^7.30.1
+  ws@>=8.0.0 <8.23.2: ^8.23.2
   brace-expansion@<1.1.21: ^1.1.21
   brace-expansion@>=4.0.0 <5.0.12: ^5.0.12
   sharp@<0.35.5: ^0.35.5
