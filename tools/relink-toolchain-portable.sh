@@ -17,8 +17,10 @@
 #
 #  We deliberately DON'T use `-flto` here: monolithic/thin LTO of nurlc's
 #  large module fails on the arm64 release runner (silent exit after the
-#  frontend). Instead we recompile runtime.c from source with zig at the
-#  old target and link without LTO. To stay lean without LTO's dead-code
+#  frontend). nurlc comes as an object that clang optimised by a profile, with
+#  the runtime's short functions in it (profile-nurlc.sh); what is linked must
+#  compile nurlc.nu to the bytes of the fixed point. The others are compiled by
+#  zig, and runtime.c for all of them, at the old target. To stay lean without LTO's dead-code
 #  elimination, nurlpkg's runtime is built with ONLY the zlib/zstd back-ends
 #  it actually uses (not curl/openssl/sqlite/pq), and nurlc's with none —
 #  so each links against just what it needs. Floor lands ~glibc 2.25
@@ -26,6 +28,7 @@
 #
 #  Usage:  relink-toolchain-portable.sh <x86_64|aarch64> [glibc_version]
 #  Env:    NURL_BUNDLE_ZIG  dir containing the `zig` binary (default vendor/zig)
+#          CLANG            the clang that compiles nurlc (default clang)
 # ============================================================
 set -euo pipefail
 
@@ -45,14 +48,17 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 # nurlc is libc-only: recompile runtime.c with no back-end defines, link
-# without LTO straight to the old floor.
-# (-Wno-override-module: the IR names the build host's triple, and another is
-# what the relink is for)
+# without LTO straight to the old floor. (The object names no version of a libc
+# symbol: zig binds each to the old one, or fails to link.)
+"$ROOT/tools/profile-nurlc.sh" "$TMP/nurlc.o"
 echo "Relinking nurlc → $TARGET"
-"$ZIG" cc -O2 -target "$TARGET" -c "$ROOT/stdlib/runtime.c" -o "$TMP/rt-nurlc.o"
-"$ZIG" cc -O2 -target "$TARGET" -Wno-override-module -Wl,--as-needed \
-    "$ROOT/build/nurlc_self2.ll" "$TMP/rt-nurlc.o" -lm -lpthread \
-    -o "$ROOT/build/nurlc"
+"$ZIG" cc -O2 -ffunction-sections -fdata-sections -target "$TARGET" -c "$ROOT/stdlib/runtime.c" -o "$TMP/rt-nurlc.o"
+"$ZIG" cc -target "$TARGET" -Wl,--as-needed -Wl,--gc-sections \
+    "$TMP/nurlc.o" "$TMP/rt-nurlc.o" -lm -lpthread \
+    -o "$TMP/nurlc"
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$TMP/nurlc" compiler/nurlc.nu) | cmp - "$ROOT/build/nurlc_self2.ll" \
+    || { echo "ERROR: the relinked nurlc does not compile nurlc.nu to the bytes of the fixed point" >&2; exit 1; }
+install -m755 "$TMP/nurlc" "$ROOT/build/nurlc"
 
 # nurlpkg uses zlib + zstd (gzip/zstd of package tarballs) and nothing else
 # native. Build its runtime with ONLY those back-ends so the link stays lean
@@ -61,6 +67,8 @@ echo "Relinking nurlc → $TARGET"
 # zstd.h, without overriding zig's own target libc headers. zlib + zstd are
 # linked statically (full path — zig doesn't search system lib dirs in target
 # mode); their symbols are ancient, so they don't raise the floor.
+# (-Wno-override-module: the IR names the build host's triple, and another is
+# what the relink is for)
 echo "Relinking nurlpkg → $TARGET"
 "$ZIG" cc -O2 -target "$TARGET" -DNURL_HAVE_ZLIB -DNURL_HAVE_ZSTD \
     -idirafter /usr/include -idirafter "/usr/include/$MULTIARCH" \

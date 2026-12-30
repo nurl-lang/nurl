@@ -2,6 +2,13 @@
 
 All notable changes to this package are documented here.
 
+## [0.2.2] — 2026-12-30
+
+### Performance
+
+- **What is left of a piece of the stream is not copied for every event in it**
+  (AGORA-2070): a streamed reply takes 31 % fewer instructions.
+
 ## [0.2.1] — 2026-12-23
 
 ### Performance
