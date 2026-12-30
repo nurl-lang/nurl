@@ -83,6 +83,8 @@ jobs:
       # Never both.
       certify: ${{ steps.touches.outputs.certify }}
       interp: ${{ steps.touches.outputs.interp }}
+      # `lean`: formal/'s modules are not those main's Lake cache holds.
+      lean: ${{ steps.touches.outputs.lean }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -165,8 +167,31 @@ jobs:
             lib) certify=lib; interp=false ;;
             *) certify=true; interp=false ;;
           esac
-          { echo "certify=$certify"; echo "interp=$interp"; } >> "$GITHUB_OUTPUT"
+          lean=true
+          git diff --quiet "$BASE" HEAD -- 'formal/*.lean' formal/lean-toolchain formal/lakefile.toml formal/lake-manifest.json && lean=false
+          { echo "certify=$certify"; echo "interp=$interp"; echo "lean=$lean"; } >> "$GITHUB_OUTPUT"
           echo "scope: $scope (the certificates run: $certify; the interpreter gate alone: $interp)"
+
+  # formal/'s modules, built once for the Linux x86-64 jobs when the change is
+  # one of them: six minutes that each of the six jobs took. They find the
+  # build in the run's cache; without it each builds its own, as `lake build`
+  # does nothing for a module that is built and everything for one that is not.
+  lean:
+    name: formal/'s modules, for this run's other jobs
+    needs: changes
+    if: needs.changes.outputs.lean == 'true' && (needs.changes.outputs.certify != 'false' || needs.changes.outputs.interp == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/certify-setup
+        with:
+          toolchain: none
 
   # The toolchain and nurl-cert, built once for the Linux x86-64 jobs.
   toolchain:
@@ -204,10 +229,12 @@ jobs:
   # hour: each sets itself up (.github/actions/certify-setup, a minute)
   # and takes a part. nurl-cert's own certificate, one check of nine minutes
   # that is reported and not gated, is certify-coverage.yml's.
+  # (`lean` is skipped where main's cache will do, and a job that needs a
+  # skipped one is skipped too unless its `if` says what it asks of it)
   certify:
     name: certify programs, verify the bundles, tamper selftest (part ${{ matrix.part }})
-    needs: [changes, toolchain]
-    if: needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib'
+    needs: [changes, toolchain, lean]
+    if: ${{ !cancelled() && needs.toolchain.result == 'success' && (needs.lean.result == 'success' || needs.lean.result == 'skipped') && (needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -263,8 +290,8 @@ jobs:
 
   certify-parity:
     name: certify parity (values IR, interpreter, summaries, coverage)
-    needs: [changes, toolchain]
-    if: needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib'
+    needs: [changes, toolchain, lean]
+    if: ${{ !cancelled() && needs.toolchain.result == 'success' && (needs.lean.result == 'success' || needs.lean.result == 'skipped') && (needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
@@ -299,8 +326,8 @@ jobs:
 
   certify-elab:
     name: certify elab in Lean builds the translator's term (AGORA-1029, shard ${{ matrix.shard }}/2)
-    needs: [changes, toolchain]
-    if: needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib'
+    needs: [changes, toolchain, lean]
+    if: ${{ !cancelled() && needs.toolchain.result == 'success' && (needs.lean.result == 'success' || needs.lean.result == 'skipped') && (needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -327,8 +354,8 @@ jobs:
     # A change of compiler tests alone. In a run of the whole chain this is
     # the job above's step "The values IR's interpreter agrees with the binary".
     name: the interpreter gate (a change of compiler tests alone)
-    needs: [changes, toolchain]
-    if: needs.changes.outputs.interp == 'true'
+    needs: [changes, toolchain, lean]
+    if: ${{ !cancelled() && needs.toolchain.result == 'success' && (needs.lean.result == 'success' || needs.lean.result == 'skipped') && (needs.changes.outputs.interp == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
@@ -350,8 +377,8 @@ jobs:
 
   certify-fmodel:
     name: certify F.model over the certify corpus (model, differential, mutants)
-    needs: [changes, toolchain]
-    if: needs.changes.outputs.certify == 'true'
+    needs: [changes, toolchain, lean]
+    if: ${{ !cancelled() && needs.toolchain.result == 'success' && (needs.lean.result == 'success' || needs.lean.result == 'skipped') && (needs.changes.outputs.certify == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:

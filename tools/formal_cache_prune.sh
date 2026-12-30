@@ -22,10 +22,10 @@ n=0
 for d in "$B/lib/lean" "$B/ir"; do
     [ -d "$d" ] || continue
     while IFS= read -r -d '' f; do
+        # (no process for a file: on Windows two of them each took 99 s)
         rel="${f#"$d"/}"
-        dir="$(dirname "$rel")"; base="$(basename "$rel")"
-        mod="${base%%.*}"                  # A2Call.olean.private.hash -> A2Call
-        if [ "$dir" = . ]; then src="$FORMAL/$mod.lean"; else src="$FORMAL/$dir/$mod.lean"; fi
+        base="${rel##*/}"
+        src="$FORMAL/${rel%"$base"}${base%%.*}.lean"   # A2/Call.olean.private.hash -> A2/Call
         if [ ! -f "$src" ]; then rm -f "$f"; n=$((n + 1)); echo "removed $rel (no ${src#"$FORMAL"/})"; fi
     done < <(find "$d" -type f -print0)
 done

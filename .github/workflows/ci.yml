@@ -494,6 +494,8 @@ jobs:
         # clean (Agora #232). No toolchain.
         shell: bash
         run: python3 tools/tests/test_holes_check.py
+      - name: The FreeBSD packages (order, sum, a package that is not the one listed)
+        run: python3 tools/tests/test_ci_freebsd_pkgs.py
       - name: The ownership matrix makes the programs it says it makes
         shell: bash
         run: python3 tools/tests/test_ownmatrix.py
@@ -2034,6 +2036,12 @@ jobs:
       - name: ssh does not announce a new host key
         run: echo 'LogLevel ERROR' | sudo tee /etc/ssh/ssh_config.d/quiet.conf > /dev/null
 
+      # clang/LLVM 23 from ports' `latest` branch (the base system's clang is
+      # 18 and quarterly trails). Fetched here: `pkg install` in the VM makes a
+      # database of the whole repository first, 84 s a shard.
+      - name: The packages the VM installs
+        run: python3 tools/ci_freebsd_pkgs.py FreeBSD:14:amd64 build/freebsd-pkgs bash pkgconf sqlite3 llvm23
+
       - name: Build + bootstrap + test on FreeBSD
         uses: vmactions/freebsd-vm@v1
         with:
@@ -2044,12 +2052,15 @@ jobs:
           mem: 14336
           cpu: 4
           prepare: |
-            # clang/LLVM 23 from ports' `latest` branch (the base system's
-            # clang is 18 and quarterly trails); lld from the same LLVM as
-            # clang's linker, since the base lld cannot read its bitcode.
-            mkdir -p /usr/local/etc/pkg/repos
-            echo 'FreeBSD: { url: "pkg+http://pkg.FreeBSD.org/${ABI}/latest" }' > /usr/local/etc/pkg/repos/FreeBSD.conf
-            pkg install -y bash pkgconf sqlite3 llvm23
+            set -e
+            # (a package after everything it needs; the image has some)
+            for p in build/freebsd-pkgs/*.pkg; do
+              n="${p##*/}"; n="${n#*-}"
+              pkg info -e "${n%.pkg}" || pkg add "$p"
+            done
+            rm -r build/freebsd-pkgs
+            # lld from the same LLVM as clang's linker, since the base lld
+            # cannot read its bitcode.
             echo '-fuse-ld=lld' > /usr/local/llvm23/bin/clang.cfg
             echo '-fuse-ld=lld' > /usr/local/llvm23/bin/clang++.cfg
           run: |
@@ -2319,11 +2330,11 @@ jobs:
           [ "$CHANGES" = success ] && [ "$ONE" = success ] && [ "$TWO" = success ]
 
   sanitizers-corpus:
-    name: ASan + UBSan + LSan corpus (shard ${{ matrix.shard }}/5)
+    name: ASan + UBSan + LSan corpus (shard ${{ matrix.shard }}/6)
     needs: [changes, toolchain-san]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    # Each shard is the --san build (2.4 min) and a fifth of the corpus. The
+    # Each shard is a sixth of the corpus, on the run's --san toolchain. The
     # corpus grows by dozens of tests a day: when a shard nears ten minutes,
     # add one, long before the limit cancels it.
     timeout-minutes: 25
@@ -2332,7 +2343,7 @@ jobs:
       # one is worth reading on the same push.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6]
     container:
       image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
@@ -2364,15 +2375,15 @@ jobs:
         # Sharded round-robin over the sorted test names
         # (NURL_SAN_SHARD); the shards together are the whole corpus.
         env:
-          NURL_SAN_SHARD: ${{ matrix.shard }}/5
+          NURL_SAN_SHARD: ${{ matrix.shard }}/6
         run: ./compiler/tests/run_san_tests.sh
 
   sanitizers-corpus-result:
     name: ASan + UBSan + LSan corpus
     needs: [changes, sanitizers-corpus]
     # The shards' one required check. A skipped matrix job reports under
-    # its unexpanded name ("shard ${{ matrix.shard }}/5"), so requiring
-    # "shard 1/5" would hold every pull request without ci:full forever.
+    # its unexpanded name ("shard ${{ matrix.shard }}/6"), so requiring
+    # "shard 1/6" would hold every pull request without ci:full forever.
     # This job is skipped exactly when the shards are (a pull request's
     # fast run, a change with no code), and a skipped required check reads
     # as passed. Otherwise it fails unless every shard succeeded. A
