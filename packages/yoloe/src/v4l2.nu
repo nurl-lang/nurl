@@ -214,9 +214,9 @@ unsafe @ cam_wait_fds i fd i other → b {
 }
 
 // npix pixels of YUYV as packed RGB; F, and nothing is written, when either
-// side is too short.
+// side is too short or half a pair is asked for.
 @ yuyv_rgb ( Slice u ) src i npix ( Slice u ) rgb → b {
-    ? | | < npix 0 < ( slice_len [u] src ) * npix 2 < ( slice_len [u] rgb ) * npix 3 { ^ F } {}
+    ? | | | < npix 0 != 0 & npix 1 > npix / ( slice_len [u] src ) 2 > npix / ( slice_len [u] rgb ) 3 { ^ F } {}
     // each 4-byte group is two pixels: Y0 U Y1 V
     : i ngrp / npix 2
     : ~ i g 0

@@ -108,6 +108,8 @@ unsafe @ waits inout Tally t → v {
     ( check t ! ( yuyv_rgb ( slice_prefix [u] src 7 ) 4 dst ) `a frame that is too short is refused` )
     ( check t ! ( yuyv_rgb src 4 ( slice_prefix [u] dst 11 ) ) `and one there is no room for` )
     ( check t ! ( yuyv_rgb src -4 dst ) `and one of no size` )
+    ( check t ! ( yuyv_rgb src 3 dst ) `and half a pair` )
+    ( check t ! ( yuyv_rgb src 4611686018427387904 dst ) `and one whose bytes wrap` )
     ( check t & == 0 # i ( vec_at [u] rgb 0 ) ( yuyv_rgb src 4 dst ) `a whole one is converted` )
     ( check t & == 255 # i ( vec_at [u] rgb 0 ) == 255 # i ( vec_at [u] rgb 11 ) `to the last pixel` )
 }
