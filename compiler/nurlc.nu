@@ -64272,6 +64272,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     ? != 0 ( nurl_str_starts ty `%HashMap__` ) { ^ ( __ty_std_named ty `HashMap` ) } {}
     ? != 0 ( nurl_str_starts ty `%Set__` ) { ^ ( __ty_std_named ty `Set` ) } {}
     ? != 0 ( nurl_str_starts ty `%Deque__` ) { ^ ( __ty_std_named ty `Deque` ) } {}
+    ? != 0 ( nurl_str_starts ty `%Arc__` ) { ^ ( __ty_std_named ty `Arc` ) } {}
+    ? != 0 ( nurl_str_starts ty `%Shared__` ) { ^ ( __ty_std_named ty `Shared` ) } {}
     ^ F
 }
 

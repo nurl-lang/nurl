@@ -54,3 +54,9 @@
 - **Use after free: a signal after the listener given to
   `signal_install_shutdown` had gone** (AGORA-2094). The handler finds it
   stopped.
+- **A leak in the library's own code**: an arm of a `??` that hands on a value
+  whose type holds an `Arc` or a `Shared` kept what the arm itself owned for
+  ever (AGORA-2094). `tcp_listener_sites` leaked a listener's certificates at
+  each call.
+- `tcp_listener_pending` answers -1 on the unikernel, too, for a listener that
+  is closed while it waits (AGORA-2094).
