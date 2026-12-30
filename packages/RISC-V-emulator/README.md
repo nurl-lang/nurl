@@ -164,8 +164,8 @@ modifies itself is noticed without cost to any other page.
 
 Everything that touches raw memory is in `src/raw.nu`, blocks whose
 accessors mask the index so that no guest value can reach outside, and in
-`src/jit/native.nu`, where generated code is let loose on a machine; the
-pages it lives in are the package `x64`'s. `src/host.nu` has the calls that
+`src/jit/native.nu` and `src/jit/jit.nu`, where generated code is let loose
+on a machine; the pages it lives in are the package `x64`'s. `src/host.nu` has the calls that
 read and write the host's standard streams. The rest is safe NURL.
 
 ## Tests

@@ -640,6 +640,13 @@ the standard library — its `unsafe` and `raw` functions, its `unsafe % Send` /
 its foreign declarations (§7.2), one `file:line` each — the whole
 surface a reviewer has to trust.
 
+An `unsafe` whose body does none of the above guards nothing, and turns the
+ownership rules off for all of it: nurlc warns about it, at the function's
+declaration. Calling another `unsafe` function is no use of the word. A
+generic is judged by all its instances. A `raw` function (§3.3e), a drop hook
+(its `unsafe` seals the handle) and the code of a dependency (`deps/`) are not
+judged.
+
 `String`, `Vec`, `HashMap`, `Box` / `Rc` / `Arc`, channels and structs
 of them release themselves; ordinary code needs no `unsafe`.
 

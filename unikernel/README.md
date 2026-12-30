@@ -19,7 +19,7 @@ call must add it here in the same change
 | `fs/`, `drivers/virtioblk.nu` | the disk: the `nurl_disk_*` shim the VFS calls, the two block-device spellings (a virtio device, or none), and the driver |
 | `net/sockets.nu` | the socket ABI (`nurl_tcp_*`, `nurl_udp_*`, `nurl_dns_*`, `nurl_reactor_wait_*`) in NURL, over the sans-IO stack in `stdlib/net/` |
 | `boot/` | the guest: entry code, linker script, platform and thread-pointer file per architecture (`boot.S`, `link.ld`, `platform_x86.c`, `tls_guest.c` and their `_arm64` / `_riscv64` twins); shared C for the pages (`pagealloc.c`), the baked-in filesystem (`initfs.c`), the VFS (`vfs.c`, `vfs_disk.c`), the command line (`cmdenv.c`), the device tree (`fdt.c`), the PC console (`console.c`, `font8x16.c`), Multiboot2 (`multiboot2.c`) and `virtio_rng.c` |
-| `drivers/` | `virtionet.nu`, frames in and out over a virtio-net device; `virtioblk.nu` |
+| `drivers/` | `virtionet.nu`, frames in and out over a virtio-net device; `virtioblk.nu`; `virtdev.nu`, all of the raw access under both: the registers, and the rings and buffers the device is told of, behind functions that check every index |
 | `build_unikernel.sh` · `_arm64.sh` · `_riscv64.sh` | build a `.nu` into a bootable image: x86_64 PVH, AArch64 and RISC-V64 QEMU `virt` |
 | `run_qemu.sh` · `_arm64.sh` · `_riscv64.sh` | boot one image |
 | `run_qemu_tests.sh` · `run_qemu_arm64_tests.sh` · `run_qemu_riscv64_tests.sh` | run the guest gate of that architecture |
@@ -264,7 +264,7 @@ NURL_APPEND='vfs.fstab="bd0:/www:ext4:1"' unikernel/run_qemu.sh myserver.elf -t 
 line are trusted: they choose the image, its certificate and its clock. The
 network is not: every byte from virtio-net is parsed by `stdlib/net/`, which
 is fuzzed (`net_frame_fuzz`), and the driver clamps the lengths the device
-reports. There is no user/supervisor split inside the guest.
+reports (`tests/virtio_drivers.nu` plays one that lies). There is no user/supervisor split inside the guest.
 
 ## A disk, and state that outlives the machine
 
@@ -284,7 +284,9 @@ $ python3 unikernel/tests/fatread.py state.img /boots.txt
 `demos/disk.nu` contains no disk-aware call. The layers, bottom to top:
 
 - `drivers/virtioblk.nu` is the device: one queue, three descriptors per
-  request (a header, the data, one status byte), one request at a time.
+  request (a header, the data, one status byte), one request at a time. A
+  device that does not answer is reset and the disk is gone: until then it
+  could still write into the caller's buffer.
 - `stdlib/hal/blockdev.nu` declares four `nurl_blk_*` symbols, answered by a
   virtio device, by nothing, or by a file on a host, which is how the layers
   above are tested.

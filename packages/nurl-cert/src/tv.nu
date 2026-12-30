@@ -4799,7 +4799,8 @@ $ `tv_init.nu`
     : ~ i k 0
     ~ < k ( vec_len [String] ps ) {
         : String p ( vec_at [String] ps k )
-        ( string_push_str o ( string_data ? == k 1 ( ll_last_word ( string_data p ) ) ( __tv_no_blanks ( string_data p ) ) ) )
+        // (an index with its blank: `i128 0` is not `i12 80`)
+        ( string_push_str o ( string_data ? == k 1 ( ll_last_word ( string_data p ) ) p ) )
         ( string_push_char o 124 )
         = k + k 1
     }
@@ -4825,6 +4826,8 @@ $ `tv_init.nu`
     : ( HashMap String i ) place ( map_new [String i] )
     : ( HashMap String i ) known ( map_new [String i] )
     : ~ ( Vec i ) held ( vec_new [i] )
+    // (the copies in a register alone, put nowhere yet)
+    : ~ ( Vec String ) hand ( vec_new [String] )
     : ~ b over F
     : ~ i k 0
     ~ < k ( vec_len [LlBlock] . f blocks ) {
@@ -4835,6 +4838,12 @@ $ `tv_init.nu`
             : LlCall c ( ll_parse_call l )
             ? env {
                 : LlStore st ( ll_parse_store l )
+                // (nothing is written over a copy that the journal holds)
+                ? != . st status 0 {
+                    : i sp ? == . st status 1 ( ll_map_get place ( string_data . st ptr ) ) -1
+                    ? | < sp 0 ( tv_vec_has_i held sp ) { ^ T } {}
+                } {}
+                = hand ( __tv_hand_after hand l ( string_data . st val ) )
                 ? && == . st status 1 ( ll_is_reg ( string_data . st val ) ) {
                     ( vec_push [String] loose ( string_clone . st ptr ) )
                     ( vec_push [String] types ( string_clone . st ty ) )
@@ -4879,11 +4888,15 @@ $ `tv_init.nu`
                 } {}
             } {}
             ? && . c is_call ! ( __tv_call_args_nopanic c ) {
-                ? env { ? && ( __tv_can_panic ctx ( string_data . c callee ) ) | over > ( vec_len [String] loose ) 0 { ^ T } {} } {
+                ? env { ? && ( __tv_can_panic ctx ( string_data . c callee ) ) | over > + ( vec_len [String] loose ) ( vec_len [String] hand ) 0 { ^ T } {} } {
                     ? && ( nc_is . c callee `@nurl_vec_clone` ) > ( vec_len [String] . c raw_args ) 1 {
                         ? ( __tv_can_panic ctx ( string_data ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) ) ) { ^ T } {}
                     } {}
                 }
+            } {}
+            ? && env . c is_call {
+                : ~ i rse 0
+                ?? ( ll_lhs_reg ( slice_of_str l ) rse ) { T d → { ( vec_push [String] hand d ) } F → {} }
             } {}
             = j + j 1
         }
@@ -4892,7 +4905,44 @@ $ `tv_init.nu`
     ^ F
 }
 
+// The registers of `hand`, each with a copy put nowhere yet, after the line `l`: one stored
+// (`val`) is no longer, and one put into an aggregate is in its register.
+@ __tv_hand_after ( Vec String ) hand s l s val → ( Vec String ) {
+    : ~ ( Vec String ) out ( vec_new [String] )
+    : ~ i k 0
+    ~ < k ( vec_len [String] hand ) {
+        : String h ( vec_at [String] hand k )
+        ? ( nc_is h val ) {} {
+            : String part ( __tv_cn_cat3 ` ` ( string_data h ) `,` )
+            : ~ i e 0
+            : String into ? && >= ( nurl_str_find l ` = insertvalue ` ) 0 >= ( nurl_str_find l ( string_data part ) ) 0
+            ?? ( ll_lhs_reg ( slice_of_str l ) e ) { T d → d F → ( string_clone h ) }
+            ( string_clone h )
+            ( vec_push [String] out into )
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+// Does `f` name a function `@__tv.…`? Such a name is this checker's own (`__tv_slice_norm`
+// writes calls of one, and they are taken for what they are read as), never a program's.
+@ __tv_names_own LlFn f → b {
+    : ~ i k 0
+    ~ < k ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks k ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            ? ( string_contains ( vec_at [String] ls j ) `@__tv.` ) { ^ T } {}
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
 @ tv_check_fn LlFn f000 LlMod m TvCtx ctx b journal → TvFnRes {
+    ? ( __tv_names_own f000 ) { ^ ( __tv_res_unsup ( string_data . f000 name ) `a call of a name that is the checker's own` ) } {}
     // (AGORA-2024: what no run reaches is not asked about. Not where the core IR protects a
     // temporary or a binding of the function: such a one is known by how many calls, or how
     // many `if`s, the function has, and one gone would switch its protection off)
@@ -4937,6 +4987,167 @@ $ `tv_init.nu`
     ^ r
 }
 
+// (AGORA-2059) An owned slice literal, as nurlc writes it:
+//   %A = insertvalue { T*, i64 } undef, T* %p, 0
+//   %B = insertvalue { T*, i64 } %A, i64 <count>, 1
+// with `%p` a cast of a new block (`nurl_malloc`) of the same block of code, which nothing but
+// its elements' stores names. `%B` is a new value from there: read as the result of a call,
+// `@__tv.slice_literal`, that is its caller's on every call (tv_check_module says so in the
+// context), it is followed as any such result is. None where the function has no such literal.
+@ __tv_slice_norm LlFn f → ?LlFn {
+    : ~ b any F
+    : ~ i bi 0
+    ~ & ! any < bi ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) l0 . ( vec_at [LlBlock] . f blocks bi ) lines
+        : ~ i li 0
+        ~ & ! any < li ( vec_len [String] l0 ) {
+            ? ( string_contains ( vec_at [String] l0 li ) `*, i64 } undef, ` ) { = any T } {}
+            = li + li 1
+        }
+        = bi + bi 1
+    }
+    ? ! any { ^ @ ?LlFn { F } } {}
+    : ~ ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+    : ~ b made F
+    = bi 0
+    ~ < bi ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : ( Vec String ) ls . blk lines
+        : ~ ( Vec String ) out ( vec_new [String] )
+        : ~ i li 0
+        ~ < li ( vec_len [String] ls ) {
+            : String ty ? < + li 1 ( vec_len [String] ls ) ( __tv_slice_made f ls li ) ( string_new )
+            ? == 0 ( string_len ty ) { ( vec_push [String] out ( string_clone ( vec_at [String] ls li ) ) ) } {
+                : LlInsert ib ( ll_insertvalue ( string_data ( vec_at [String] ls + li 1 ) ) )
+                : String l ( string_from `  ` )
+                ( string_push_str l ( string_data . ib res ) )
+                ( string_push_str l ` = call ` )
+                ( string_push_str l ( string_data ty ) )
+                ( string_push_str l ` @__tv.slice_literal()` )
+                ( vec_push [String] out l )
+                = made T
+                = li + li 1
+            }
+            = li + li 1
+        }
+        ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . blk label ) out } )
+        = bi + bi 1
+    }
+    ? ! made { ^ @ ?LlFn { F } } {}
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
+}
+
+// Is a slice still made in `f` (__tv_slice_norm has read the literals) of a new block, whether
+// all of it or a copy of one: a value that nothing here follows, and whose release would be
+// passed over?
+@ __tv_slice_stray LlFn f → b {
+    // (most functions make no slice at all: asked first)
+    : ~ b any F
+    : ~ i q 0
+    ~ && ! any < q ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks q ) lines
+        : ~ i j 0
+        ~ && ! any < j ( vec_len [String] ls ) { = any ( string_contains ( vec_at [String] ls j ) `*, i64 } undef, ` ) = j + j 1 }
+        = q + q 1
+    }
+    ? ! any { ^ F } {}
+    // (the registers: 1 a new block, 2 a cast of one)
+    : ( HashMap String i ) of ( map_new [String i] )
+    : ~ i round 0
+    ~ < round 2 {
+        : ~ i b 0
+        ~ < b ( vec_len [LlBlock] . f blocks ) {
+            : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+            : ~ i j 0
+            ~ < j ( vec_len [String] ls ) {
+                : s l ( string_data ( vec_at [String] ls j ) )
+                ? == round 0 {
+                    : i mk ( nurl_str_find l ` = call i8* @nurl_malloc(` )
+                    : i cs ( nurl_str_find l ` = bitcast i8* ` )
+                    : ~ i e 0
+                    ? | >= mk 0 >= cs 0 {
+                        ?? ( ll_lhs_reg ( slice_of_str l ) e ) {
+                            T d → {
+                                ? >= mk 0 { ( ll_map_set of ( string_data d ) 1 ) } {
+                                    : ( Vec String ) ws ( string_split ( string_trim ( string_from l ) ) ` ` )
+                                    ? && > ( vec_len [String] ws ) 4 ( ll_map_has of ( string_data ( vec_at [String] ws 4 ) ) ) { ( ll_map_set of ( string_data d ) 2 ) } {}
+                                }
+                            }
+                            F → {}
+                        }
+                    } {}
+                } {
+                    ? >= ( nurl_str_find l `*, i64 } undef, ` ) 0 {
+                        : LlInsert ia ( ll_insertvalue l )
+                        ? && . ia ok ( ll_map_has of ( string_data . ia elt_reg ) ) { ^ T } {}
+                    } {}
+                }
+                = j + j 1
+            }
+            = b + b 1
+        }
+        = round + round 1
+    }
+    ^ F
+}
+
+// The type of the literal that lines `li` and the next make (__tv_slice_norm); `` where they
+// make none.
+@ __tv_slice_made LlFn f ( Vec String ) ls i li → String {
+    : String a ( string_trim ( vec_at [String] ls li ) )
+    : i ti ( nurl_str_find ( string_data a ) ` = insertvalue { ` )
+    : i ui ( nurl_str_find ( string_data a ) `*, i64 } undef, ` )
+    ? | < ti 0 < ui ti { ^ ( string_new ) } {}
+    : String ty ( string_substr a + ti 15 - + ui 8 + ti 15 )
+    : LlInsert ia ( ll_insertvalue ( string_data a ) )
+    : LlInsert ib ( ll_insertvalue ( string_data ( vec_at [String] ls + li 1 ) ) )
+    ? || || || ! . ia ok ! . ib ok ! ( string_eq . ib base_reg . ia res ) || ! ( nc_is . ia idx_key `0` ) ! ( nc_is . ib idx_key `1` ) { ^ ( string_new ) } {}
+    : s p ( string_data . ia elt_reg )
+    ? ! ( ll_is_reg p ) { ^ ( string_new ) } {}
+    // (`%p` a cast of a new block, both made above in these lines)
+    : ~ String raw ( string_new )
+    : ~ b fresh F
+    : ~ i k li
+    ~ && > k 0 ! fresh {
+        = k - k 1
+        : String l ( string_trim ( vec_at [String] ls k ) )
+        : ~ i e 0
+        ?? ( ll_lhs_reg ( slice_of_str ( string_data l ) ) e ) {
+            T d → {
+                : String rhs ( string_trim ( string_substr l e - ( string_len l ) e ) )
+                ? && ( nc_is d p ) ( string_starts_with rhs `bitcast i8* ` ) {
+                    : ( Vec String ) ws ( string_split rhs ` ` )
+                    = raw ( string_clone ( vec_at [String] ws 2 ) )
+                } {}
+                ? && > ( string_len raw ) 0 ( string_eq d raw ) { ? ( string_starts_with rhs `call i8* @nurl_malloc(` ) { = fresh T } { ^ ( string_new ) } } {}
+            }
+            F → {}
+        }
+    }
+    ? ! fresh { ^ ( string_new ) } {}
+    // (named by nothing but the places of its elements and this one literal, the block by this
+    // one cast alone, the half made pair by its other half: no second value has the block)
+    : String own ( string_clone . ia elt_reg )
+    ( string_push_str own ` = bitcast i8* ` )
+    ( string_push_str own ( string_data raw ) )
+    ( string_push_str own ` ` )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) bl . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] bl ) {
+            : s l ( string_data ( vec_at [String] bl j ) )
+            : b cast ( string_starts_with ( string_trim ( vec_at [String] bl j ) ) ( string_data own ) )
+            ? && ( ll_has_reg_tok l p ) && && < ( nurl_str_find l ` = getelementptr ` ) 0 ! cast ! ( string_eq ( vec_at [String] bl j ) ( vec_at [String] ls li ) ) { ^ ( string_new ) } {}
+            ? && ( ll_has_reg_tok l ( string_data raw ) ) & ! cast < ( nurl_str_find l ` = call i8* @nurl_malloc(` ) 0 { ^ ( string_new ) } {}
+            ? && ( ll_has_reg_tok l ( string_data . ia res ) ) & ! ( string_eq ( vec_at [String] bl j ) ( vec_at [String] ls li ) ) ! ( string_eq ( vec_at [String] bl j ) ( vec_at [String] ls + li 1 ) ) { ^ ( string_new ) } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ ty
+}
+
 @ __tv_check_whole LlFn f00 LlMod m TvCtx ctx b journal0 → TvFnRes {
     // (AGORA-1972) an environment's destructor: what it has in the journal is asked with
     // what it releases (tv_cenv.nu), and of an address the walk has nothing to say
@@ -4959,7 +5170,11 @@ $ `tv_init.nu`
     : LlFn f0 ? == . env status 1 . env fn f00
     // (AGORA-1261) a closure binding's owner slot read as its drop flag
     : ( HashMap String i ) clo_own ( map_new [String i] )
-    : LlFn f ?? ( __tv_clo_norm f0 clo_own ) { T g → g F → f0 }
+    : LlFn f1 ?? ( __tv_clo_norm f0 clo_own ) { T g → g F → f0 }
+    // (AGORA-2059) a slice literal read as a call that makes one
+    : LlFn f ?? ( __tv_slice_norm f1 ) { T g → g F → f1 }
+    : i flat ( __tv_clone_flat_slice f00 m ctx )
+    ? || == flat 2 && == flat 0 ( __tv_slice_stray f ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slice of a new block, not made as nurlc writes a literal` ) } {}
     : ~ String lax ( string_new )
     = g_tv_flagless F
     : TvFnRes r ( __tv_check_fn_lax f m ctx journal clo_own . env caps lax )
@@ -12044,12 +12259,49 @@ $ `tv_init.nu`
     ^ F
 }
 
+// (AGORA-2059) Is `f` nurlc's copy of an owned slice of elements with nothing to release: a new
+// block of the size of all of them, their bytes, and the pair of it and the count? Line for
+// line (but for blanks: a type is kept without). 0 no such function; 1 it is; 2 its name says
+// so, and it is another.
+@ __tv_clone_flat_slice LlFn f LlMod m TvCtx ctx → i {
+    ? || ! ( string_starts_with . f name `__nurl_clone_sl.` ) != 1 ( vec_len [String] . f params ) { ^ 0 } {}
+    : String ty ( __tv_no_blanks ( string_data ( vec_at [String] . f ptypes 0 ) ) )
+    ? || ! ( string_starts_with ty `{` ) ! ( string_ends_with ty `*,i64}` ) { ^ 0 } {}
+    : String e ( string_substr ty 1 - ( string_len ty ) 7 )
+    ? && ! ( __tv_scalar_only m ( string_data e ) 0 ) ( tv_owns ctx m ( string_data e ) ) { ^ 0 } {}
+    ? != 1 ( vec_len [LlBlock] . f blocks ) { ^ 2 } {}
+    : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
+    : String want ( string_from `%dp = extractvalue ` )
+    ( string_push_str want ( string_data ty ) )
+    ( string_push_str want ` %v, 0\n%n = extractvalue ` )
+    ( string_push_str want ( string_data ty ) )
+    ( string_push_str want ` %v, 1\n%g = getelementptr ` )
+    ( string_push_str want ( string_data e ) )
+    ( string_push_str want `, ptr null, i64 %n\n%sz = ptrtoint ptr %g to i64\n%raw = call i8* @nurl_malloc(i64 %sz)\n%cp = call i8* @memcpy(i8* %raw, ptr %dp, i64 %sz)\n%r0 = insertvalue ` )
+    ( string_push_str want ( string_data ty ) )
+    ( string_push_str want ` undef, ptr %raw, 0\n%r = insertvalue ` )
+    ( string_push_str want ( string_data ty ) )
+    ( string_push_str want ` %r0, i64 %n, 1\nret ` )
+    ( string_push_str want ( string_data ty ) )
+    ( string_push_str want ` %r\n` )
+    : String got ( string_new )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ls ) {
+        ( string_push_str got ( string_data ( __tv_no_blanks ( string_data ( vec_at [String] ls k ) ) ) ) )
+        ( string_push_str got `\n` )
+        = k + k 1
+    }
+    ^ ? && ( nc_is ( vec_at [String] . f params 0 ) `%v` ) ( string_eq got ( __tv_no_blanks ( string_data want ) ) ) 1 2
+}
+
 // (AGORA-2051) …of a value there may be none of, `{ i1, A }`, or one or the other, `{ i1, A, E }`:
 // the first field says which is there, and a body of three blocks asks it of `%v` and copies
 // in each way what is there. What is not (`A` where it is false, `E` where it is true) owns
 // nothing, as the type's destructor has it; so a way with nothing to copy hands `%v` back.
 @ __tv_clone_fresh LlMod m TvCtx ctx ( HashMap String i ) fidx LlFn f → b {
     ? != 1 ( vec_len [String] . f params ) { ^ F } {}
+    : i flat ( __tv_clone_flat_slice f m ctx )
+    ? != flat 0 { ^ == flat 1 } {}
     ? == 1 ( vec_len [LlBlock] . f blocks ) { ^ ( __tv_clone_blk m ctx fidx f ( vec_at [LlBlock] . f blocks 0 ) -1 ) } {}
     ? != 3 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
     : String ty ( string_trim ( vec_at [String] . f ptypes 0 ) )
@@ -12144,6 +12396,9 @@ $ `tv_init.nu`
 }
 
 @ tv_check_module LlMod m TvCtx ctx b want_journal ( HashMap String i ) only_fns b filter_only → ( Vec TvFnRes ) {
+    // (a slice literal, read as a call: __tv_slice_norm)
+    ( ll_map_set . ctx ret_fresh `__tv.slice_literal` 2 )
+    ( ll_map_set . ctx known_fn `__tv.slice_literal` 1 )
     : ~ i xi 0
     ~ < xi ( vec_len [LlFn] . m fns ) { ( ll_map_set . ctx fn_ix ( string_data . ( vec_at [LlFn] . m fns xi ) name ) xi ) = xi + xi 1 }
     ( tv_clone_fresh_scan m ctx )

@@ -170,12 +170,14 @@ build_leg() {  # build_leg <test> <leg: on|off>
 # What only a wide body can contain, counted inside the .x86v3 clones
 # and the one-body tier functions (a `simd` function that reaches a
 # VAES or the IFMA tier has no clones: tier_bodies names them from the
-# IR): ymm registers, and the crypto tiers' AES, carry-less-multiply and
+# IR): ymm registers, any vector instruction in AVX's encoding (a body that
+# works on 16 bytes is that, and all of regex_long's are with clang 18), and the
+# crypto tiers' AES, carry-less-multiply and
 # IFMA instructions (an AES kernel is all xmm, and its `off` leg has no
 # tier at all). The baseline build has no such symbols, so its count is
 # 0 by construction — which is why the whole-binary count is checked
 # for it instead.
-WIDE_RE='ymm|aesenc|aesdec|pclmul|vpmadd52'
+WIDE_RE='ymm|[[:space:]]v[a-z0-9]+ .*%xmm|aesenc|aesdec|pclmul|vpmadd52'
 TIER_RE='\+(vaes|avx512ifma)'
 tier_bodies() {  # tier_bodies <ll>: names of one-body tier functions
     grep -E "^define .*@[^(]+\(.*$TIER_RE" "$1" | grep -vE '\.(tier|vabi)\(' |
@@ -237,7 +239,7 @@ for name in "${DRIVERS[@]}"; do
         n_off=$(grep -cE '^define .*(\.base|\.x86v3)\(' "$WORK/$name.off.ll")
         if (( w > 0 && b == 0 && n_clone > 0 && n_off == 0 )); then
             ok "$name: the two legs are different code" \
-               "$n_clone clone$( ((n_clone == 1)) || echo s), $w ymm vs 0"
+               "$n_clone clone$( ((n_clone == 1)) || echo s), $w wide instructions vs 0"
         else
             bad "$name: the two legs are different code" \
                 "wide-ymm=$w baseline-ymm=$b clones=$n_clone off-clones=$n_off"

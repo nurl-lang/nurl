@@ -44,7 +44,7 @@ unsafe @ pages → v {
     ( nurl_code_free p LEN )
 }
 
-unsafe @ main → i {
+@ main → i {
     ( pages )
     ^ 0
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.14] — 2026-12-30
+
+### Fixed
+
+- `wd_result` takes no negative number of boxes, nor one whose size wraps.
+
+### Changed
+
+- The functions that hand a buffer to the page say why they are sound
+  (`// SAFETY:`).
+
 ## [0.3.13] — 2026-12-28
 
 ### Changed

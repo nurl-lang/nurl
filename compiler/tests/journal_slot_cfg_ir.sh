@@ -49,5 +49,6 @@ PUSH='call void @nurl_journal_push_drop2\('
 count "early: none, though a call that may panic comes later" early "$PUSH" eq 0
 count "across: kept, held across a call that may panic" across "$PUSH" ge 1
 count "divided: kept, a zero check branches to a panic" divided "$PUSH" ge 1
+count "handed: none, its release is never made" handed "$PUSH" eq 0
 
 [ "$fails" -eq 0 ] && echo "journal_slot_cfg_ir: all checks passed" || { echo "journal_slot_cfg_ir: $fails check(s) failed"; exit 1; }
