@@ -1075,7 +1075,7 @@ jobs:
           ./tools/check_golden_twins.sh "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
 
   build-packages:
-    name: "build gates: the library, the examples and the packages compile"
+    name: "build gates: packages compile, paths"
     needs: changes
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1096,43 +1096,6 @@ jobs:
 
       - name: Build the toolchain (the corpus runs in build-corpus)
         run: ./build.sh --no-tests --quick
-
-      - name: examples corpus frontend gate
-        # Frontend-compiles every examples/ + bench/ + duo/ program.
-        # Examples have rotted silently twice (immutability-migration
-        # misses in gameboy + c64) because nothing compiled them on
-        # PR; this catches parse/type/import regressions without
-        # linking or running anything.
-        run: ./tools/check_examples.sh
-
-      - name: documentation examples compile
-        # Every ```nurl block in docs/*.md, docs/stdlib/*.md, README.md
-        # and the package READMEs, wrapped into a program and run through
-        # `nurlc --check`; a block annotated expect-error must be rejected
-        # with that diagnostic, so the docs and the messages they quote
-        # cannot drift apart. MEMORY.md §2.11 had sat uncompilable (no vec
-        # import) because nothing compiled it. The controls prove the
-        # wrapping and the annotations.
-        run: |
-          ./tools/check_doc_examples.sh
-          python3 tools/tests/test_doc_examples.py
-
-      - name: every stdlib function compiles (--no-dce)
-        # A library function with no raw memory in it is safe code,
-        # checked as a program's function is (AGORA-1114). A program
-        # compiles only the library functions it reaches, and so does the
-        # corpus: this compiles every function of every library file, so
-        # a library function the tests never call that breaks a rule is
-        # refused here, not in the first program that calls it.
-        run: ./tools/stdlib_eager.sh
-
-      - name: stdlib symbol-collision gate
-        # NURL's flat namespace makes two stdlib modules that define the
-        # same top-level @ name collide when a program imports both (link
-        # error, or a silent link-order-dependent pick — the __u32 /
-        # __free_str_vec class). Assert every stdlib @-function name is
-        # globally unique.
-        run: ./tools/check_stdlib_symbols.sh
 
       - name: package imports resolve once installed (no packages/… self-imports, every deps/ import declared, every requirement met by the tree)
         # In this repo every build runs from the root, so a
@@ -1398,7 +1361,7 @@ jobs:
           if-no-files-found: error
 
   build-protocols:
-    name: "build gates: protocols and codecs"
+    name: "build gates: the library and the examples compile, protocols, codecs"
     needs: changes
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1419,6 +1382,43 @@ jobs:
 
       - name: Build the toolchain (the corpus runs in build-corpus)
         run: ./build.sh --no-tests --quick
+
+      - name: examples corpus frontend gate
+        # Frontend-compiles every examples/ + bench/ + duo/ program.
+        # Examples have rotted silently twice (immutability-migration
+        # misses in gameboy + c64) because nothing compiled them on
+        # PR; this catches parse/type/import regressions without
+        # linking or running anything.
+        run: ./tools/check_examples.sh
+
+      - name: documentation examples compile
+        # Every ```nurl block in docs/*.md, docs/stdlib/*.md, README.md
+        # and the package READMEs, wrapped into a program and run through
+        # `nurlc --check`; a block annotated expect-error must be rejected
+        # with that diagnostic, so the docs and the messages they quote
+        # cannot drift apart. MEMORY.md §2.11 had sat uncompilable (no vec
+        # import) because nothing compiled it. The controls prove the
+        # wrapping and the annotations.
+        run: |
+          ./tools/check_doc_examples.sh
+          python3 tools/tests/test_doc_examples.py
+
+      - name: every stdlib function compiles (--no-dce)
+        # A library function with no raw memory in it is safe code,
+        # checked as a program's function is (AGORA-1114). A program
+        # compiles only the library functions it reaches, and so does the
+        # corpus: this compiles every function of every library file, so
+        # a library function the tests never call that breaks a rule is
+        # refused here, not in the first program that calls it.
+        run: ./tools/stdlib_eager.sh
+
+      - name: stdlib symbol-collision gate
+        # NURL's flat namespace makes two stdlib modules that define the
+        # same top-level @ name collide when a program imports both (link
+        # error, or a silent link-order-dependent pick — the __u32 /
+        # __free_str_vec class). Assert every stdlib @-function name is
+        # globally unique.
+        run: ./tools/check_stdlib_symbols.sh
 
       - name: nproxy response cache, RFC 9111 conformance (ported cache-tests.fyi subset)
         # Builds nproxy and a scripted origin with build/nurlc and runs
@@ -1617,21 +1617,18 @@ jobs:
           if [ "$CODE" = true ]; then [ "$CORPUS" = success ] && [ "$ARC" = success ] && [ "$RUNNER" = success ]; else [ "$CORPUS" = skipped ]; fi
 
   unikernel-nolibc:
-    name: "unikernel: the corpus with no libc (shard ${{ matrix.shard }}/2)"
+    name: "unikernel: the corpus with no libc (shard ${{ matrix.shard }}/3)"
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    # Two round-robin shards of the corpus (NOLIBC_SHARD, as the sanitizer
-    # corpus has). One job took 18.6 min against a 20 min limit, the
-    # longest path of the merge queue. Under load it ran past the limit
-    # and was cancelled in every group of 2026-11-01's queue, where a
-    # cancelled non-required job blocks nothing and so went unseen.
-    # Halved, each shard has room, and the queue's critical path is
-    # shorter. The unit gates run once, in shard 1.
+    # Round-robin shards of the corpus (NOLIBC_SHARD, as the sanitizer
+    # corpus has), each far from the limit: a job that is not required and
+    # runs into it is cancelled, blocks nothing and goes unseen. The unit
+    # gates run once, in shard 1.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     timeout-minutes: 20
     container:
       image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
@@ -1672,7 +1669,7 @@ jobs:
         # that has not been done or, for the third-party libraries a
         # unikernel never links, work that never will be.
         env:
-          NOLIBC_SHARD: ${{ matrix.shard }}/2
+          NOLIBC_SHARD: ${{ matrix.shard }}/3
         run: ./unikernel/run_nolibc_tests.sh
 
       - name: Fetch cloud-hypervisor (the other PVH loader)
@@ -1842,8 +1839,8 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     # Shard 1 is build.sh as it is shipped, with the checks beside the
-    # corpus, and a seventh of the corpus; the others build with --quick and
-    # take two sevenths each (NURL_TEST_SHARD). `freebsd-result` is the
+    # corpus, and a thirteenth of the corpus; the others build with --quick and
+    # take four thirteenths each (NURL_TEST_SHARD). `freebsd-result` is the
     # required check over them.
     # GitHub has no native FreeBSD runners, so run a real FreeBSD VM inside
     # the Linux runner (QEMU). This builds nurlc/nurlpkg, checks the
@@ -1898,13 +1895,14 @@ jobs:
             "$CLANG" --version | head -1
             "$CLANG" --version | grep -q "clang version ${want%%.*}\." || { echo "llvm23 is not LLVM ${want%%.*}" >&2; exit 1; }
             if [ "${{ matrix.shard }}" = 1 ]; then
-              NURL_TEST_SHARD=1/7 ./build.sh
+              NURL_TEST_SHARD=1/13 ./build.sh
               ./tools/check_examples.sh
             else
               ./build.sh --no-tests --quick
               rc=0
-              for part in $((2 * ${{ matrix.shard }} - 2)) $((2 * ${{ matrix.shard }} - 1)); do
-                NURL_TEST_SHARD="$part/7" ./compiler/tests/run_tests.sh || rc=1
+              last=$((4 * ${{ matrix.shard }} - 3))
+              for part in $((last - 3)) $((last - 2)) $((last - 1)) "$last"; do
+                NURL_TEST_SHARD="$part/13" ./compiler/tests/run_tests.sh || rc=1
               done
               exit "$rc"
             fi
@@ -2167,22 +2165,20 @@ jobs:
           [ "$CHANGES" = success ] && [ "$ONE" = success ] && [ "$TWO" = success ]
 
   sanitizers-corpus:
-    name: ASan + UBSan + LSan corpus (shard ${{ matrix.shard }}/3)
+    name: ASan + UBSan + LSan corpus (shard ${{ matrix.shard }}/5)
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    # Each shard is the --san build (~3 min) plus a third of the corpus.
-    # Two shards took 19.2 / 15.0 min on 2026-11-01, against a 25 min
-    # limit, and the corpus grows by dozens of tests a day: the no-libc
-    # corpus ran into its limit the same way and was cancelled unseen.
-    # Three keep the room and shorten the queue's longest path.
+    # Each shard is the --san build (2.4 min) and a fifth of the corpus. The
+    # corpus grows by dozens of tests a day: when a shard nears ten minutes,
+    # add one, long before the limit cancels it.
     timeout-minutes: 25
     strategy:
-      # One shard's sanitizer report must not cancel the other's: both
-      # halves are worth reading on the same push.
+      # One shard's sanitizer report must not cancel the others': every
+      # one is worth reading on the same push.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     container:
       image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
@@ -2213,15 +2209,15 @@ jobs:
         # Sharded round-robin over the sorted test names
         # (NURL_SAN_SHARD); the shards together are the whole corpus.
         env:
-          NURL_SAN_SHARD: ${{ matrix.shard }}/3
+          NURL_SAN_SHARD: ${{ matrix.shard }}/5
         run: ./compiler/tests/run_san_tests.sh
 
   sanitizers-corpus-result:
     name: ASan + UBSan + LSan corpus
     needs: [changes, sanitizers-corpus]
     # The shards' one required check. A skipped matrix job reports under
-    # its unexpanded name ("shard ${{ matrix.shard }}/3"), so requiring
-    # "shard 1/3" would hold every pull request without ci:full forever.
+    # its unexpanded name ("shard ${{ matrix.shard }}/5"), so requiring
+    # "shard 1/5" would hold every pull request without ci:full forever.
     # This job is skipped exactly when the shards are (a pull request's
     # fast run, a change with no code), and a skipped required check reads
     # as passed. Otherwise it fails unless every shard succeeded. A

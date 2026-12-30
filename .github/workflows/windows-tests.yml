@@ -279,19 +279,19 @@ jobs:
           path: compiler/tests/outputs-windows/
           if-no-files-found: error
 
-  # The golden corpus in two halves: on one runner it took twelve of the
+  # The golden corpus in three shards: on one runner it took twelve of the
   # job's twenty-three minutes.
   windows-corpus:
-    name: windows golden corpus (shard ${{ matrix.shard }}/2)
+    name: windows golden corpus (shard ${{ matrix.shard }}/3)
     needs: changes
     if: ${{ !inputs.update_goldens && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') }}
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
-      # Both halves are worth reading on the same push.
+      # Every shard is worth reading on the same push.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -307,7 +307,7 @@ jobs:
         # pwsh 7 is preinstalled on windows-latest, so build.bat runs
         # run_tests.ps1; a missing pwsh now exits non-zero by design.
         env:
-          NURL_TEST_SHARD: ${{ matrix.shard }}/2
+          NURL_TEST_SHARD: ${{ matrix.shard }}/3
         run: call build.bat
         shell: cmd
 
@@ -336,3 +336,22 @@ jobs:
         run: |
           cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\tests\test_installer_unpack.ps1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # The one check over the three jobs, for whoever wants to require it: it is
+  # skipped exactly when they are, and fails unless each of them passed.
+  windows-result:
+    name: windows gate
+    needs: [changes, windows, windows-corpus, windows-installer]
+    if: ${{ always() && !inputs.update_goldens && (needs.changes.result != 'success' || github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every Windows job passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          DRIVER: ${{ needs.windows.result }}
+          CORPUS: ${{ needs.windows-corpus.result }}
+          INSTALLER: ${{ needs.windows-installer.result }}
+        run: |
+          echo "changes=$CHANGES windows=$DRIVER windows-corpus=$CORPUS windows-installer=$INSTALLER"
+          for r in "$CHANGES" "$DRIVER" "$CORPUS" "$INSTALLER"; do [ "$r" = success ] || exit 1; done

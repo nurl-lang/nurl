@@ -10,7 +10,7 @@ Requires NURL 0.106.0.
 
 ### Changed
 
-- `tests/nurl-cert_test.sh` runs half of its sections with `CERT_PART=A` or `B` (AGORA-2063).
+- `tests/nurl-cert_test.sh` runs a part of its sections with `CERT_PART=A`, `B` or `C` (AGORA-2063).
 
 ## [0.29.3] — 2026-12-29
 

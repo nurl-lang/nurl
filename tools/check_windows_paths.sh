@@ -41,16 +41,15 @@ files="$(git ls-files)"
 # The base name up to the FIRST dot is what Win32 matches on, so
 # `con.tar.gz` is as reserved as `con`.
 reserved='^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$'
-while IFS= read -r path; do
-    base="${path##*/}"
-    stem="${base%%.*}"
-    if printf '%s' "$stem" | tr 'a-z' 'A-Z' | grep -qE "$reserved"; then
-        say "FAIL: $path"
-        say "      '$stem' is a reserved DOS device name — git cannot check this"
-        say "      out on Windows and the job dies at the checkout step."
-        fail=1
-    fi
-done <<< "$files"
+while IFS=$'\t' read -r stem path; do
+    [ -n "$path" ] || continue
+    say "FAIL: $path"
+    say "      '$stem' is a reserved DOS device name — git cannot check this"
+    say "      out on Windows and the job dies at the checkout step."
+    fail=1
+done <<< "$(printf '%s\n' "$files" | awk -v reserved="$reserved" '
+    { stem = $0; sub(/.*\//, "", stem); sub(/\..*/, "", stem)
+      if (toupper(stem) ~ reserved) print stem "\t" $0 }')"
 
 # ── characters Win32 will not accept in a name ──────────────────
 if bad="$(printf '%s\n' "$files" | grep -nE '[<>:"|?*]|[[:cntrl:]]')"; then

@@ -163,7 +163,7 @@ jobs:
       # Both halves are worth reading on the same push.
       fail-fast: false
       matrix:
-        part: [A, B]
+        part: [A, B and C]
     container:
       # The image ci.yml's build jobs use (containers/ci/Dockerfile): clang,
       # zstd and the FFI libraries the toolchain build needs.
@@ -173,7 +173,6 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     env:
       NURL_CERT: ${{ github.workspace }}/build/nurl-cert
-      CERT_PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/certify-setup
@@ -185,22 +184,28 @@ jobs:
         run: packages/nurl-cert/tests/translate_test.sh
       - name: Certify and verify every certify program; the tamper selftest
         if: matrix.part == 'A'
+        env:
+          CERT_PART: A
         run: packages/nurl-cert/tests/nurl-cert_test.sh
-      # Each is one check after another, so the two share the runner.
-      - name: The selftest's other half; the phase D LLVM drop validator and Lean kernel selftest (AGORA-1017)
-        if: matrix.part == 'B'
+      # Each is one check after another, so the three share the runner.
+      - name: The selftest's other parts; the phase D LLVM drop validator and Lean kernel selftest (AGORA-1017)
+        if: matrix.part != 'A'
         shell: bash
         env:
           NURL_TV_REQUIRE_LEAN: "1"
         run: |
-          bash tools/ncore/tv/selftest.sh > build/tv-selftest.log 2>&1 & tv=$!
+          bash tools/ncore/tv/selftest.sh > build/tv.log 2>&1 & tv=$!
+          CERT_PART=C packages/nurl-cert/tests/nurl-cert_test.sh > build/c.log 2>&1 & c=$!
           rc=0
-          packages/nurl-cert/tests/nurl-cert_test.sh || rc=1
-          trc=0; wait "$tv" || trc=$?
-          echo "::group::tools/ncore/tv/selftest.sh: exit $trc"
-          cat build/tv-selftest.log
-          echo "::endgroup::"
-          [ "$trc" = 0 ] || { echo "::error::tools/ncore/tv/selftest.sh failed (exit $trc)"; rc=1; }
+          CERT_PART=B packages/nurl-cert/tests/nurl-cert_test.sh || rc=1
+          for one in "$c c.log the selftest's part C" "$tv tv.log tools/ncore/tv/selftest.sh"; do
+            read -r pid log what <<< "$one"
+            one_rc=0; wait "$pid" || one_rc=$?
+            echo "::group::$what: exit $one_rc"
+            cat "build/$log"
+            echo "::endgroup::"
+            [ "$one_rc" = 0 ] || { echo "::error::$what failed (exit $one_rc)"; rc=1; }
+          done
           exit "$rc"
 
   certify-parity:

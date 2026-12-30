@@ -112,6 +112,8 @@ is_held_elsewhere() {
         compiler/tests/*) ;;
         *) return 1 ;;
     esac
+    # (one that a host may skip, for what it `requires`, is compiled nowhere there)
+    grep -q '^// requires:' "$1" && return 1
     local golden="$ROOT_DIR/compiler/tests/outputs/$(basename "$1" .nu).txt"
     [[ "$1" == "compiler/tests/$(basename "$1")" && -f "$golden" && "$(head -n 1 "$golden")" == "COMPILE OK" ]]
 }

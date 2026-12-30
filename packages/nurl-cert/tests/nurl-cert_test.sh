@@ -8,10 +8,11 @@
 #  Needs: build/nurlc, Lean's lean (and lake) on PATH, formal/ built (lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3).
 #  Env:   NURL_CERT  a built nurl-cert (default: build it into build/)
 #         JOBS       parallel certify runs (default: nproc)
-#         CERT_PART  A or B: that half of the sections only, for two runners
-#                    at once (default: all of them). A: the certify programs
-#                    and every section that reads their bundles. B: the rest.
-#                    Never both in one checkout: 3k changes a file of formal/.
+#         CERT_PART  A, B or C: that part of the sections only (default: all
+#                    of them). A: the certify programs and every section that
+#                    reads their bundles. B: what a run can enter (3e). C: the
+#                    rest. B and C may run at once in one checkout, A beside
+#                    neither: 3k changes a file of formal/.
 #
 #  1. The certify programs (tools/ncore/certify/*.nu): each one whose name
 #     does not end in _refused gets a bundle whose M.safe and M.leak are
@@ -113,7 +114,7 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 # nothing, AGORA-1032)
 mkdir -p "$ROOT/build"
 TMP="$(mktemp -d "$ROOT/build/nurl-cert-test.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
-case "${CERT_PART:=}" in ""|A|B) ;; *) echo "CERT_PART must be A or B (got '$CERT_PART')" >&2; exit 2 ;; esac
+case "${CERT_PART:=}" in ""|A|B|C) ;; *) echo "CERT_PART must be A, B or C (got '$CERT_PART')" >&2; exit 2 ;; esac
 part() { [ -z "$CERT_PART" ] || [ "$CERT_PART" = "$1" ]; }
 fail=0
 pass=0
@@ -5686,7 +5687,7 @@ if [ "$lerc" = 0 ] && grep -q "M.safe proved" "$LE/out" && grep -q "term: Cert.e
 else bad "a function of 2000 statements with early returns (certify rc $lerc)"; tail -5 "$LE/out"; tail -5 "$LE/vout" 2> /dev/null; fi
 fi
 
-if part B; then   # (to the next `if part`)
+if part C; then   # (to the next `if part`)
 echo "== 3j. a bundle is replaced whole (AGORA-1089)"
 # certify writes the new bundle into <out>.new and renames it over <out>
 # only when its manifest is there: a certify that stops early leaves the
@@ -5864,7 +5865,7 @@ fi
 rm -rf "$LB"
 fi
 
-if part B; then   # (to the next `if part`)
+if part C; then   # (to the next `if part`)
 echo "== 3f. F.model: the functional model in the bundle (AGORA-1022)"
 FM="$TMP/fmodel"; mkdir -p "$FM"
 cat > "$FM/fm.nu" <<'EOF'
@@ -6826,7 +6827,8 @@ echo "== 4. every manifest against docs/dev/certificate.schema.json"
 if python3 -c "import jsonschema" 2> /dev/null; then
     manifests=()
     part A && manifests+=("$TMP"/progs/*/*.cert/manifest.json "$B/manifest.json" "$E/manifest.json" "$P/fast.cert/manifest.json" "$TMP/cov/two_gaps.cert/manifest.json" "$CC/cond.cert/manifest.json" "$CC/cond_refused.cert/manifest.json" "$CC/tcond.cert/manifest.json" "$CC/tcond_refused.cert/manifest.json" "$TMP/pkg/main.cert/manifest.json" ${BB_MANIFEST:+"$BB_MANIFEST"})
-    part B && manifests+=("$TMP"/ncap/*.cert/manifest.json "$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$UR/function_with_no_term.cert/manifest.json" "$UR/function_with_no_term_starts_a_thread.cert/manifest.json" "$UR/global_with_no_term.cert/manifest.json" "$WB/manifest.json")
+    part B && manifests+=("$TMP"/ncap/*.cert/manifest.json)
+    part C && manifests+=("$FM/fm.cert/manifest.json" "$FM/nomodel.cert/manifest.json" "$UR/unreached_functions_left_out.cert/manifest.json" "$UR/reached_through_no_call.cert/manifest.json" "$UR/function_with_no_term.cert/manifest.json" "$UR/function_with_no_term_starts_a_thread.cert/manifest.json" "$UR/global_with_no_term.cert/manifest.json" "$WB/manifest.json")
     if python3 - "$ROOT/docs/dev/certificate.schema.json" "${manifests[@]}" <<'EOF2'
 import json, sys, jsonschema
 schema = json.load(open(sys.argv[1]))
@@ -6890,7 +6892,7 @@ if "$C" report "$CC/cond_refused.cert" > "$R/ref.md" 2> /dev/null \
 else bad "a refused bundle's report claims nothing above open"; sed 's/^/        /' "$R/ref.md"; fi
 fi
 
-if part B; then   # (to the next `if part`)
+if part C; then   # (to the next `if part`)
 # a bundle with --model: F.model proved appears in What it does
 if "$C" report "$FM/fm.cert" > "$R/fm.md" 2> /dev/null && grep -qF -- '- **F.model** (proved' "$R/fm.md"; then
     ok "a bundle with --model reports F.model proved"
@@ -6949,7 +6951,7 @@ EOFP
 else bad "parts_unit.nu does not build"; tail -3 "$PT/build"; fi
 fi
 
-if part B; then   # (to the next `if part`)
+if part C; then   # (to the next `if part`)
 echo "== 5z. a lent parameter changed in place (AGORA-1316)"
 MK="$TMP/marks"; mkdir -p "$MK"
 # A payload handed to a function that pushes into it: its parameter is

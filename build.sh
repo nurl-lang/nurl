@@ -698,8 +698,13 @@ ONE_STAGE=0
 # level 2 whatever it says, and that is nearly all of the time (stage 0:
 # 60 s, 11 s at level 0), so a throwaway link asks for level 0 by name.
 BOOT_LD=""
+KEEP_LD=""
 if [ -n "$LTO_FLAG" ] && "$CLANG" -Wl,--version 2>/dev/null | grep -q LLD; then
     BOOT_LD="-Wl,--lto-CGO0"
+    # The compiler that is kept is optimised as one module and its code then
+    # generated in four parts at once: 84 s in place of 120, and it retires the
+    # same instructions (6,372 M and 6,373 M over packages/nurlbox).
+    KEEP_LD="-Wl,--lto-partitions=4"
 fi
 if (( SAN == 1 )); then
     BOOT_RT="build/runtime.boot.o"
@@ -726,7 +731,8 @@ stage_ir() {  # stage_ir <compiler> <ir-prefix>
 # is bitcode and still needs an LTO link either way.
 link_stage() {  # link_stage <ir-prefix> <out> <opt-level>
     local pre="$1" out="$2" opt="$3" objs="" pids="" rc=0 p ld=""
-    [ "$opt" = "$BOOT_OPT" ] && ld="$BOOT_LD"
+    if [ "$opt" = "$BOOT_OPT" ]; then ld="$BOOT_LD"
+    elif ! compgen -G "$pre.[0-9]*.ll" > /dev/null; then ld="$KEEP_LD"; fi
     if compgen -G "$pre.[0-9]*.ll" > /dev/null; then
         for p in "$pre".[0-9]*.ll; do
             objs="$objs ${p%.ll}.o"
@@ -971,7 +977,10 @@ if (( RUN_TESTS == 1 )); then
     # large one that no loop calls is not taken into its caller (AGORA-2032).
     # runtime_baseline: the runtime of a release runs on a processor without AVX.
     step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling + clock of bounded waits + whole program IR + runtime baseline" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs alloc_threads copy_hook_on_demand no_randomness library_scaling cond_wait_clock whole_program_ir runtime_baseline
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots import_cycle lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs copy_hook_on_demand no_randomness library_scaling cond_wait_clock whole_program_ir runtime_baseline
+    # Alone, after them: its two threads have to be at the allocator at once,
+    # which they seldom are on a machine that all of these keep busy.
+    step "blocks freed by another thread" bash compiler/tests/alloc_threads.sh
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their
