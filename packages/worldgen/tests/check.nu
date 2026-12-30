@@ -175,5 +175,10 @@ $ `src/worldgen.nu`
     ( stand_checks kit w )
     ( path_checks w )
     ( plant_checks )
+    // land as flat as land can be: every way out of it rises above its highest place
+    : Flow flat ( flow_of ( vec_zeroed [f32] 262144 ) 512 2.0 3 0.5 )
+    : ~ i out 0
+    ~ d . flat down { ? < d # i32 0 { = out + out 1 } {} }
+    ( check == out 2044 `level land drains over its edge` )
     ^ g_bad
 }

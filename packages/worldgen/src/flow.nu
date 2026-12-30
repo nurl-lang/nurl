@@ -119,7 +119,9 @@ $ `deps/vmath/src/vmath.nu`
     ^ @ Flow { fillv downv orderv areav }
 }
 
-inline @ __wait ( Slice i32 ) head ( Slice i32 ) tail ( Slice i32 ) next i step i k → v {
+inline @ __wait ( Slice i32 ) head ( Slice i32 ) tail ( Slice i32 ) next i step0 i k → v {
+    // (a lake's way out is lifted a little each step, and may end above the highest land)
+    : i step ? < step0 _STEPS step0 - _STEPS 1
     : i32 me # i32 + k 1
     : i last # i ( slice_at [i32] tail step )
     ? == last 0 { ( slice_put [i32] head step me ) } { ( slice_put [i32] next - last 1 me ) }
