@@ -136,9 +136,9 @@ $ `h264_idct.nu`
     }
 }
 
-inline @ __mb_kind inout H4Scene sc i addr → i { ^ # i ( slice_at [i32] . . sc m kind addr ) }
+inline @ _h4_mb_kind inout H4Scene sc i addr → i { ^ # i ( slice_at [i32] . . sc m kind addr ) }
 
-inline @ __mb_is inout H4Scene sc b there i addr i flags → i { ^ ? & there != 0 & ( __mb_kind sc addr ) flags 1 0 }
+inline @ _h4_mb_is inout H4Scene sc b there i addr i flags → i { ^ ? & there != 0 & ( _h4_mb_kind sc addr ) flags 1 0 }
 
 // Set the work on macroblock `addr` and see what is beside it.
 @ _h4_begin inout H4Work k inout H4Scene sc i addr → v {
@@ -162,7 +162,7 @@ inline @ __mb_is inout H4Scene sc b there i addr i flags → i { ^ ? & there != 
 }
 
 // Note down what the macroblock came to.
-@ __mb_note inout H4Work k inout H4Scene sc → v {
+@ _h4_mb_note inout H4Work k inout H4Scene sc → v {
     ( slice_put [i32] . . sc m slice . k addr # i32 . k slice )
     ( slice_put [i32] . . sc m kind . k addr # i32 . k kind )
     ( slice_put [i32] . . sc m cbp . k addr # i32 . k cbp )
@@ -170,20 +170,20 @@ inline @ __mb_is inout H4Scene sc b there i addr i flags → i { ^ ? & there != 
     ( slice_put [u] . . sc m chroma_mode . k addr # u . k mode_chroma )
 }
 
-@ __mb_fill ( Slice u ) v i at i n i x → v {
+@ _h4_mb_fill ( Slice u ) v i at i n i x → v {
     : ( Slice u ) o ( slice_window [u] v at n )
     : ~ i k 0
     ~ < k n { ( slice_put [u] o k # u x ) = k + k 1 }
 }
 
 // No coefficients at all.
-@ __mb_no_counts inout H4Work k inout H4Scene sc → v {
-    ( __mb_fill . . sc m count * . k seat 24 24 0 )
+@ _h4_mb_no_counts inout H4Work k inout H4Scene sc → v {
+    ( _h4_mb_fill . . sc m count * . k seat 24 24 0 )
     ( slice_put [i32] . . sc m coded . k addr # i32 0 )
 }
 
 // It does not move: predicted from no other picture.
-@ __mb_no_motion inout H4Scene sc i at → v {
+@ _h4_mb_no_motion inout H4Scene sc i at → v {
     : ( Slice i32 ) o ( slice_window [i32] . . sc r motion at H4_MOTION )
     : ~ i j 0
     ~ < j 32 { ( slice_put [i32] o j # i32 0 ) = j + j 1 }
@@ -245,16 +245,16 @@ inline @ __mb_is inout H4Scene sc b there i addr i flags → i { ^ ? & there != 
         = . k kind | | | H4_SKIP H4_DIRECT * 15 H4_DIRECT8 ? . sc direct8 H4_QUARTERS 0
         ( __mb_direct k sc 15 )
     }
-    ( __mb_no_counts k sc )
-    ( __mb_fill . . sc m mode * . k seat 16 16 2 )
-    ? . sc cabac { ( __mb_fill . . sc m mvd * . k seat 64 64 0 ) } {}
-    ( __mb_note k sc )
+    ( _h4_mb_no_counts k sc )
+    ( _h4_mb_fill . . sc m mode * . k seat 16 16 2 )
+    ? . sc cabac { ( _h4_mb_fill . . sc m mvd * . k seat 64 64 0 ) } {}
+    ( _h4_mb_note k sc )
 }
 
 // Whether the macroblock is a skipped one; arithmetic-coded slices say so of
 // each.
 @ _h4_bin_skipped inout H4Cabac c inout H4Work k inout H4Scene sc → b {
-    : i beside + ? & . . k near left == 0 & ( __mb_kind sc - . k addr 1 ) H4_SKIP 1 0 ? & . . k near top == 0 & ( __mb_kind sc - . k addr . sc w ) H4_SKIP 1 0
+    : i beside + ? & . . k near left == 0 & ( _h4_mb_kind sc - . k addr 1 ) H4_SKIP 1 0 ? & . . k near top == 0 & ( _h4_mb_kind sc - . k addr . sc w ) H4_SKIP 1 0
     ^ != 0 ( _h4_bin c + ? == . sc kind H4_P 11 24 beside )
 }
 
@@ -265,7 +265,7 @@ inline @ __mb_is inout H4Scene sc b there i addr i flags → i { ^ ? & there != 
 // 20, `side` 2). -1 where there is no block.
 : H4Counts { i left i top }
 
-inline @ __mb_counts inout H4Work k inout H4Scene sc i first i side i x i y → H4Counts {
+inline @ _h4_mb_counts inout H4Work k inout H4Scene sc i first i side i x i y → H4Counts {
     : i at + * . k seat 24 first
     ^ @ H4Counts {
         ? > x 0 # i ( slice_at [u] . . sc m count + at - + * y side x 1 ) ? . . k near left # i ( slice_at [u] . . sc m count + - at 24 + * y side - side 1 ) -1
@@ -297,14 +297,14 @@ simd @ __mb_block inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c
 }
 
 // Whether the neighbours have coefficients in the DC block `bit` of cbp.
-@ __mb_dc_beside inout H4Work k inout H4Scene sc i bit → H4Counts {
+@ _h4_mb_dc_beside inout H4Work k inout H4Scene sc i bit → H4Counts {
     ^ @ H4Counts {
         ? . . k near left & >> # i ( slice_at [i32] . . sc m cbp - . k addr 1 ) bit 1 -1
         ? . . k near top & >> # i ( slice_at [i32] . . sc m cbp - . k addr . sc w ) bit 1 -1
     }
 }
 
-@ __mb_set_count inout H4Work k inout H4Scene sc i place i n → v { ( slice_put [u] . . sc m count + * . k seat 24 place # u ? > n 16 16 n ) }
+@ _h4_mb_set_count inout H4Work k inout H4Scene sc i place i n → v { ( slice_put [u] . . sc m count + * . k seat 24 place # u ? > n 16 16 n ) }
 
 // The luma coefficients. F for damage.
 @ __mb_luma inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c → b {
@@ -312,7 +312,7 @@ simd @ __mb_block inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c
     : i list ? intra 0 3
     : b whole != 0 & . k kind H4_I16
     ? whole {
-        : H4Counts dc ? . sc cabac ( __mb_dc_beside k sc 8 ) ( __mb_counts k sc 0 4 0 0 )
+        : H4Counts dc ? . sc cabac ( _h4_mb_dc_beside k sc 8 ) ( _h4_mb_counts k sc 0 4 0 0 )
         : i n ( __mb_block k sc b c @ H4Block { 0 16 16 24 } . dc left . dc top . sc plain )
         ? < n 0 { ^ F } {}
         ? > n 0 {
@@ -330,14 +330,14 @@ simd @ __mb_block inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c
                 : ( Slice i32 ) out ( slice_window [i32] ( slice_from_vec [i32] . k coef ) * 64 q 64 )
                 = any ( _h4_cabac_block c 5 . sc field 64 ( slice_window [i] . sc scan8 0 64 ) ( _h4_scale8 . sc scales ? intra 0 1 . k qp ) 6 . sc places8 ( slice_from_vec [i] . k levels ) out )
                 : i place + * 2 & q 1 * 4 & q 2
-                ( __mb_set_count k sc place any ) ( __mb_set_count k sc + place 1 any )
-                ( __mb_set_count k sc + place 4 any ) ( __mb_set_count k sc + place 5 any )
+                ( _h4_mb_set_count k sc place any ) ( _h4_mb_set_count k sc + place 1 any )
+                ( _h4_mb_set_count k sc + place 4 any ) ( _h4_mb_set_count k sc + place 5 any )
             } {
                 : ~ i j 0
                 ~ < j 4 {
                     : i x + * 2 & q 1 & j 1
                     : i y + & q 2 >> j 1
-                    : H4Counts near ( __mb_counts k sc 0 4 x y )
+                    : H4Counts near ( _h4_mb_counts k sc 0 4 x y )
                     : ~ i n 0
                     ? != 0 & . k kind H4_DCT8 {
                         // the four parts of an 8 x 8 block
@@ -349,7 +349,7 @@ simd @ __mb_block inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c
                         = n ( __mb_block k sc b c one . near left . near top scale )
                     }
                     ? < n 0 { ^ F } {}
-                    ( __mb_set_count k sc + * 4 y x n )
+                    ( _h4_mb_set_count k sc + * 4 y x n )
                     = any + any n
                     ? > n 0 { = coded | coded << 1 + * 4 y x } {}
                     = j + j 1
@@ -370,7 +370,7 @@ simd @ __mb_block inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c
     : b intra != 0 & . k kind H4_INTRA
     : ~ i comp 0
     ~ < comp 2 {
-        : H4Counts dc ( __mb_dc_beside k sc + 9 comp )
+        : H4Counts dc ( _h4_mb_dc_beside k sc + 9 comp )
         : i n ( __mb_block k sc b c @ H4Block { 3 47 4 24 } . dc left . dc top . sc plain )
         ? < n 0 { ^ F } {}
         ? > n 0 {
@@ -389,10 +389,10 @@ simd @ __mb_block inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c
         : i first + 16 * 4 comp
         : ~ i j 0
         ~ < j 4 {
-            : H4Counts near ( __mb_counts k sc first 2 & j 1 >> j 1 )
+            : H4Counts near ( _h4_mb_counts k sc first 2 & j 1 >> j 1 )
             : i n ( __mb_block k sc b c @ H4Block { 4 32 15 + first j } . near left . near top scale )
             ? < n 0 { ^ F } {}
-            ( __mb_set_count k sc + first j n )
+            ( _h4_mb_set_count k sc + first j n )
             = j + j 1
         }
         = comp + comp 1
@@ -402,7 +402,7 @@ simd @ __mb_block inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c
 
 // The quantiser's change, then all coefficients there are.
 simd @ __mb_residual inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c → b {
-    ( __mb_no_counts k sc )
+    ( _h4_mb_no_counts k sc )
     ? & == 0 . k cbp == 0 & . k kind H4_I16 { = . k qp_moved F ^ T } {}
     : i delta ? . sc cabac ( _h4_bin_qp c . k qp_moved ) ( _h4_se b )
     ? | < delta -26 > delta 25 { ^ F } {}
@@ -421,9 +421,9 @@ simd @ __mb_residual inout H4Work k inout H4Scene sc inout H4Bits b inout H4Caba
     : i base * . k seat 16
     // Where a neighbour is no longer to be seen every guess is the mean. (Two
     // macroblocks may be to the left, of a pair of the other kind.)
-    : b left & . . k near left ! & . sc constrained == 0 & ( __mb_kind sc ? . . k near left - . k addr 1 . k addr ) H4_INTRA
+    : b left & . . k near left ! & . sc constrained == 0 & ( _h4_mb_kind sc ? . . k near left - . k addr 1 . k addr ) H4_INTRA
     : b low ? . . k near mixed . . k near low left
-    : b top & . . k near top ! & . sc constrained == 0 & ( __mb_kind sc ? . . k near top - . k addr . sc w . k addr ) H4_INTRA
+    : b top & . . k near top ! & . sc constrained == 0 & ( _h4_mb_kind sc ? . . k near top - . k addr . sc w . k addr ) H4_INTRA
     : ~ i j 0
     ~ < j 16 {
         : i x | & j 1 & >> j 1 2
@@ -445,13 +445,13 @@ simd @ __mb_residual inout H4Work k inout H4Scene sc inout H4Bits b inout H4Caba
 }
 
 @ __mb_intra inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c i kind → b {
-    ( __mb_no_motion sc . k words )
-    ? & . sc cabac != . sc kind H4_I { ( __mb_fill . . sc m mvd * . k seat 64 64 0 ) } {}
+    ( _h4_mb_no_motion sc . k words )
+    ? & . sc cabac != . sc kind H4_I { ( _h4_mb_fill . . sc m mvd * . k seat 64 64 0 ) } {}
     = . k cbp 0
     ? == kind 0 {
         = . k kind H4_NXN
         ? . sc dct8 {
-            : b eight ? . sc cabac != 0 ( _h4_bin c + 399 + ( __mb_is sc . . k near left - . k addr 1 H4_DCT8 ) ( __mb_is sc . . k near top - . k addr . sc w H4_DCT8 ) ) ( _h4_flag b )
+            : b eight ? . sc cabac != 0 ( _h4_bin c + 399 + ( _h4_mb_is sc . . k near left - . k addr 1 H4_DCT8 ) ( _h4_mb_is sc . . k near top - . k addr . sc w H4_DCT8 ) ) ( _h4_flag b )
             ? eight { = . k kind | H4_NXN H4_DCT8 } {}
         } {}
         ( __mb_directions k sc b c )
@@ -460,7 +460,7 @@ simd @ __mb_residual inout H4Work k inout H4Scene sc inout H4Bits b inout H4Caba
         : i n - kind 1
         = . k mode16 & n 3
         = . k cbp | << % / n 4 3 4 ? >= n 12 15 0
-        ( __mb_fill . . sc m mode * . k seat 16 16 2 )
+        ( _h4_mb_fill . . sc m mode * . k seat 16 16 2 )
     }
     = . k mode_chroma 0
     ? ! . sc grey {
@@ -474,7 +474,7 @@ simd @ __mb_residual inout H4Work k inout H4Scene sc inout H4Bits b inout H4Caba
     } {}
     ? == kind 0 { ? ! ( __mb_pattern k sc b c T ) { ^ F } {} } {}
     ? ! ( __mb_residual k sc b c ) { ^ F } {}
-    ( __mb_note k sc )
+    ( _h4_mb_note k sc )
     ^ T
 }
 
@@ -497,7 +497,7 @@ simd @ __mb_residual inout H4Work k inout H4Scene sc inout H4Bits b inout H4Caba
 // Of a B macroblock's kinds 1 to 21: how it is cut, 0 not at all, 1 into an
 // upper and a lower half, 2 into a left and a right one; and which lists
 // each half uses, 1 the first, 2 the second, 3 both.
-@ __mb_b_kind i kind → i {
+@ _h4_b_kind i kind → i {
     ? <= kind 3 { ^ * 4 kind } {}
     // from 4 on in pairs, one for each way to cut (table 7-14)
     : i at * 2 / - kind 4 2
@@ -508,13 +508,13 @@ simd @ __mb_residual inout H4Work k inout H4Scene sc inout H4Bits b inout H4Caba
 @ __mb_ref inout H4Work k inout H4Scene sc i at inout H4Bits b inout H4Cabac c i list i x i y → i {
     : i n ? == list 0 . sc refs0 . sc refs1
     ? == n 1 { ^ 0 } {}
-    : i got ? . sc cabac ( _h4_bin_ref c ( __mb_ref_beside k sc at list x y ) ) ? == n 2 ? ( _h4_flag b ) 0 1 ( _h4_ue b )
+    : i got ? . sc cabac ( _h4_bin_ref c ( _h4_mb_ref_beside k sc at list x y ) ) ? == n 2 ? ( _h4_flag b ) 0 1 ( _h4_ue b )
     ^ ? < got n got -1
 }
 
 // Which of the two neighbours refer further than to the first picture, by a
 // reference of their own.
-@ __mb_ref_beside inout H4Work k inout H4Scene sc i at i list i x i y → i {
+@ _h4_mb_ref_beside inout H4Work k inout H4Scene sc i at i list i x i y → i {
     : ~ i out 0
     : i qx >> x 1
     : i qy >> y 1
@@ -527,7 +527,7 @@ simd @ __mb_residual inout H4Work k inout H4Scene sc inout H4Bits b inout H4Caba
             : i words ? inside at ? left - at H4_MOTION - at * H4_MOTION . sc w
             : i q ? left + * 2 qy ^^ qx 1 + * 2 ^^ qy 1 qx
             : i word # i ( slice_at [i32] . . sc r motion + + + words H4_REFS * list 4 q )
-            : i kind ? inside . k kind ( __mb_kind sc addr )
+            : i kind ? inside . k kind ( _h4_mb_kind sc addr )
             ? & & >= word 0 > & word 31 0 == 0 & kind << H4_DIRECT8 q { = out + out + 1 way } {}
         } {}
         = way + way 1
@@ -537,20 +537,20 @@ simd @ __mb_residual inout H4Work k inout H4Scene sc inout H4Bits b inout H4Caba
 
 // How much the vectors to the left and above differed from their guesses,
 // in x (`part` 0) or y.
-@ __mb_mvd_beside inout H4Work k inout H4Scene sc i list i x i y i part → i {
+@ _h4_mb_mvd_beside inout H4Work k inout H4Scene sc i list i x i y i part → i {
     : i base + + * . k seat 64 * list 32 part
     : i a ? > x 0 # i ( slice_at [u] . . sc m mvd + base * 2 - + * y 4 x 1 ) ? . . k near left # i ( slice_at [u] . . sc m mvd + - base 64 * 2 + * y 4 3 ) 0
     : i d ? > y 0 # i ( slice_at [u] . . sc m mvd + base * 2 + * - y 1 4 x ) ? . . k near top # i ( slice_at [u] . . sc m mvd + - base * 64 . sc w * 2 + 12 x ) 0
     ^ + a d
 }
 
-inline @ __mb_size i v → i { : i a ? < v 0 - 0 v v ^ ? > a 100 100 a }
+inline @ _h4_mb_size i v → i { : i a ? < v 0 - 0 v v ^ ? > a 100 100 a }
 
 // Read the vector of the partition at (x, y) and write it down.
 simd @ __mb_vector inout H4Work k inout H4Scene sc i at inout H4Bits b inout H4Cabac c i list i x i y i w i h i ref → v {
     : i32 guess ( _h4_guess . . sc r motion @ H4Spot { at * H4_MOTION . sc w . k near } list x y w h ref )
-    : i dx ? . sc cabac ( _h4_bin_mvd c 40 ( __mb_mvd_beside k sc list x y 0 ) ) ( _h4_se b )
-    : i dy ? . sc cabac ( _h4_bin_mvd c 47 ( __mb_mvd_beside k sc list x y 1 ) ) ( _h4_se b )
+    : i dx ? . sc cabac ( _h4_bin_mvd c 40 ( _h4_mb_mvd_beside k sc list x y 0 ) ) ( _h4_se b )
+    : i dy ? . sc cabac ( _h4_bin_mvd c 47 ( _h4_mb_mvd_beside k sc list x y 1 ) ) ( _h4_se b )
     ( _h4_set_mv . . sc r motion at list x y w h ( _h4_mv + ( _h4_mv_x guess ) dx + ( _h4_mv_y guess ) dy ) )
     ? . sc cabac {
         : i base + * . k seat 64 * list 32
@@ -558,8 +558,8 @@ simd @ __mb_vector inout H4Work k inout H4Scene sc i at inout H4Bits b inout H4C
         ~ < j + y h {
             : ~ i i2 x
             ~ < i2 + x w {
-                ( slice_put [u] . . sc m mvd + base * 2 + * j 4 i2 # u ( __mb_size dx ) )
-                ( slice_put [u] . . sc m mvd + + base * 2 + * j 4 i2 1 # u ( __mb_size dy ) )
+                ( slice_put [u] . . sc m mvd + base * 2 + * j 4 i2 # u ( _h4_mb_size dx ) )
+                ( slice_put [u] . . sc m mvd + + base * 2 + * j 4 i2 1 # u ( _h4_mb_size dy ) )
                 = i2 + i2 1
             }
             = j + j 1
@@ -703,8 +703,8 @@ inline @ __mb_digit s digits i at → i { ^ - ( slice_byte ( slice_of_str digits
 
 @ __mb_inter inout H4Work k inout H4Scene sc inout H4Bits b inout H4Cabac c i kind → b {
     : i at . k words
-    ? . sc cabac { ( __mb_fill . . sc m mvd * . k seat 64 64 0 ) } {}
-    ( __mb_fill . . sc m mode * . k seat 16 16 2 )
+    ? . sc cabac { ( _h4_mb_fill . . sc m mvd * . k seat 64 64 0 ) } {}
+    ( _h4_mb_fill . . sc m mode * . k seat 16 16 2 )
     = . k mode_chroma 0
     = . k kind 0
     : ~ b eight T
@@ -727,7 +727,7 @@ inline @ __mb_digit s digits i at → i { ^ - ( slice_byte ( slice_of_str digits
                 ? < got 0 { ^ F } {}
                 = eight == got 1
             } {
-                : i how ( __mb_b_kind kind )
+                : i how ( _h4_b_kind kind )
                 ? ! ( __mb_halves k sc at b c & how 3 & >> how 2 3 & >> how 4 3 ) { ^ F } {}
             }
         }
@@ -735,11 +735,11 @@ inline @ __mb_digit s digits i at → i { ^ - ( slice_byte ( slice_of_str digits
     ? eight { = . k kind | . k kind H4_QUARTERS } {}
     ? ! ( __mb_pattern k sc b c F ) { ^ F } {}
     ? & & . sc dct8 eight != 0 & . k cbp 15 {
-        : b on ? . sc cabac != 0 ( _h4_bin c + 399 + ( __mb_is sc . . k near left - . k addr 1 H4_DCT8 ) ( __mb_is sc . . k near top - . k addr . sc w H4_DCT8 ) ) ( _h4_flag b )
+        : b on ? . sc cabac != 0 ( _h4_bin c + 399 + ( _h4_mb_is sc . . k near left - . k addr 1 H4_DCT8 ) ( _h4_mb_is sc . . k near top - . k addr . sc w H4_DCT8 ) ) ( _h4_flag b )
         ? on { = . k kind | . k kind H4_DCT8 } {}
     } {}
     ? ! ( __mb_residual k sc b c ) { ^ F } {}
-    ( __mb_note k sc )
+    ( _h4_mb_note k sc )
     ^ T
 }
 
@@ -752,11 +752,11 @@ inline @ __mb_digit s digits i at → i { ^ - ( slice_byte ( slice_of_str digits
     : ~ i kind 0
     ? . sc cabac {
         ? == . sc kind H4_I {
-            : i beside + ? & . . k near left == 0 & ( __mb_kind sc ? . . k near left - . k addr 1 . k addr ) H4_NXN 1 0 ? & . . k near top == 0 & ( __mb_kind sc ? . . k near top - . k addr . sc w . k addr ) H4_NXN 1 0
+            : i beside + ? & . . k near left == 0 & ( _h4_mb_kind sc ? . . k near left - . k addr 1 . k addr ) H4_NXN 1 0 ? & . . k near top == 0 & ( _h4_mb_kind sc ? . . k near top - . k addr . sc w . k addr ) H4_NXN 1 0
             = kind ( _h4_bin_intra_kind c beside )
         } {
             ? == . sc kind H4_P { = kind ( _h4_bin_p_kind c ) } {
-                : i beside + ? & . . k near left == 0 & ( __mb_kind sc ? . . k near left - . k addr 1 . k addr ) | H4_SKIP H4_DIRECT 1 0 ? & . . k near top == 0 & ( __mb_kind sc ? . . k near top - . k addr . sc w . k addr ) | H4_SKIP H4_DIRECT 1 0
+                : i beside + ? & . . k near left == 0 & ( _h4_mb_kind sc ? . . k near left - . k addr 1 . k addr ) | H4_SKIP H4_DIRECT 1 0 ? & . . k near top == 0 & ( _h4_mb_kind sc ? . . k near top - . k addr . sc w . k addr ) | H4_SKIP H4_DIRECT 1 0
                 = kind ( _h4_bin_b_kind c beside )
             }
         }
@@ -766,17 +766,17 @@ inline @ __mb_digit s digits i at → i { ^ - ( slice_byte ( slice_of_str digits
     ? < intra 0 { ^ ? ( __mb_inter k sc b c kind ) 1 0 } {}
     ? < intra 25 { ^ ? ( __mb_intra k sc b c intra ) 1 0 } {}
     // raw samples
-    ( __mb_no_motion sc . k words )
-    ? & . sc cabac != . sc kind H4_I { ( __mb_fill . . sc m mvd * . k seat 64 64 0 ) } {}
-    ( __mb_fill . . sc m mode * . k seat 16 16 2 )
-    ( __mb_fill . . sc m count * . k seat 24 24 16 )
+    ( _h4_mb_no_motion sc . k words )
+    ? & . sc cabac != . sc kind H4_I { ( _h4_mb_fill . . sc m mvd * . k seat 64 64 0 ) } {}
+    ( _h4_mb_fill . . sc m mode * . k seat 16 16 2 )
+    ( _h4_mb_fill . . sc m count * . k seat 24 24 16 )
     ( slice_put [i32] . . sc m coded . k addr # i32 65535 )
     : i qp . k qp
     = . k kind H4_PCM
     = . k cbp + 47 1792
     = . k mode_chroma 0
     = . k qp 0
-    ( __mb_note k sc )
+    ( _h4_mb_note k sc )
     = . k qp qp
     = . k qp_moved F
     ^ 2

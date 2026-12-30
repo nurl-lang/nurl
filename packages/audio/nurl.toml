@@ -1,6 +1,6 @@
 [package]
 name = "audio"
-version = "0.9.2"
-nurl-version = "0.73.0"
-description = "Audio for speech models in pure NURL: a WAV reader and writer that treats files as untrusted input (8-bit unsigned, 16/24/32-bit PCM, 32/64-bit float), windowed-sinc resampling, whisper's log-mel spectrogram (checked against a numpy reference and Hugging Face's WhisperFeatureExtractor) and the vocos mel, an inverse STFT, energy-based voice activity detection with an adaptive noise floor and a map back to original sample positions, and an MPEG-1/2/2.5 Layer III encoder (constant bitrate, no psychoacoustic model). CLI: audio info|mel|resample|vad|tone|mp3."
+version = "0.9.3"
+nurl-version = "0.106.0"
+description = "Audio for speech models in pure NURL: a WAV reader and writer that treats files as untrusted input (8-bit unsigned, 16/24/32-bit PCM, 32/64-bit float), windowed-sinc resampling, whisper's log-mel spectrogram (checked against a numpy reference and Hugging Face's WhisperFeatureExtractor) and the vocos mel, an inverse STFT, energy-based voice activity detection with an adaptive noise floor and a map back to original sample positions, an MPEG-1/2/2.5 Layer III encoder (constant bitrate, no psychoacoustic model), and a streaming AAC-LC encoder (32 to 48 kHz, one or two channels, 32 to 160 kbit/s for each; block switching, masking thresholds, mid/side stereo, a bit reservoir). CLI: audio info|mel|resample|vad|tone|mp3|aac."
 license = "MIT OR Apache-2.0"

@@ -1,0 +1,10 @@
+[package]
+name = "scene3d"
+version = "0.1.0"
+nurl-version = "0.107.0"
+license = "MIT OR Apache-2.0"
+description = "A 3-D scene as data, in pure NURL: meshes, physically based materials, textures, a tree of nodes, cameras, lights, skins, morph targets, animations, Gaussian splats, volumes and scattered instances. What file formats read into and write from, what generators and simulations build, and what a renderer draws. Poses a scene at any time, skins its meshes, and makes the normals, tangents and shapes a mesh lacks."
+
+[dependencies]
+vmath = { path = "../vmath", version = "^0.1" }
+image = { path = "../image", version = "^0.8" }

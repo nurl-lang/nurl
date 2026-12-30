@@ -617,6 +617,36 @@ $ `panics.nu`
             = ri + ri 1
         }
     } {}
+    // (AGORA-2139) what a `validated` function's `unsafe` code releases on its author's word
+    : ~ i loose 0
+    : ~ i loose_in 0
+    = ri 0
+    ~ < ri nr {
+        : TvFnRes r ( vec_at [TvFnRes] res ri )
+        : s rn ( string_data . r name )
+        : i fi ? && == . r status 0 ( tr_unsafe ctx rn ) ( ll_map_get . ctx fn_ix rn ) -1
+        : i n ? >= fi 0 ( tr_loose ( vec_at [LlFn] . m fns fi ) ) 0
+        ? > n 0 {
+            = loose + loose n
+            = loose_in + loose_in 1
+            ? verb {
+                : String w ( string_from `assumed: ` )
+                ( string_push_str w rn )
+                ( string_push_str w ` (unsafe) releases what nothing here follows: ` )
+                ( string_push_int w n )
+                ( nurl_println ( string_data w ) )
+            } {}
+        } {}
+        = ri + ri 1
+    }
+    ? && > loose 0 ! verb {
+        : String w ( string_from `assumed: ` )
+        ( string_push_int w loose )
+        ( string_push_str w ` releases of memory nothing here follows, in unsafe code: functions ` )
+        ( string_push_int w loose_in )
+        ( string_push_str w ` (-v names them)` )
+        ( nurl_println ( string_data w ) )
+    } {}
     : String lean_out ( __opt p `emit-lean` `` `` )
     ? > ( string_len lean_out ) 0 {
         : String prof ( __opt p `profile` `` `kernel` )

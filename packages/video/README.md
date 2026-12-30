@@ -1,14 +1,15 @@
 # video
 
 Video files as frames, in pure NURL: a pull API that hands out decoded
-pictures from memory, upright and in the right colours, and a command that
-writes them as JPEG files.
+pictures from memory, upright and in the right colours, a writer that makes
+films of pictures and sound (H.264 and AAC in MP4), and a command for both.
 
 ```
 video frames walk.avi --fps 10        # -> walk_frames/000000.jpg ...
 video frames trip.mp4 --out frames/   # a phone's clip, H.264 inside
 video probe  walk.avi                 # what is in the file
-video join   seen/ --out seen.mp4 --fps 10   # images as a video
+video join   seen/ --out seen.mp4 --fps 10   # images as a video, Motion JPEG
+video join   shots/ --out film.mp4 --fps 24 --crf 20 --audio score.wav   # as H.264, with sound
 video walk.avi                        # shorthand for `frames`, fps 10
 ```
 
@@ -126,7 +127,8 @@ $ `deps/video/src/mjpeg.nu`
 | `vid_h264_codec` | `src/h264.nu` |
 
 Patents on H.264 may be in force in some countries. A program that lists its
-codecs without `vid_h264_codec` contains nothing of the decoder.
+codecs without `vid_h264_codec` contains nothing of the decoder, and one that
+does not import `film.nu` or `h264_enc.nu` nothing of the encoder.
 
 A new codec implements `VidDecoder` and `VidCodec` (`src/decode.nu`), a new
 container `VidDemuxer` (`src/demux.nu`); neither knows the other.
@@ -185,7 +187,75 @@ recorded, or of any other video the frame on screen every `1 / fps` seconds.
 `vid_extract_count` writes frames spread over the whole video, the
 long side at most `maxside`.
 
-## Writing a video
+## Writing a film
+
+```nurl
+$ `deps/video/src/film.nu`
+
+// `shade k` makes picture k, `hear k` the sound that goes with it.
+@ film s path i w i h i n ( @ Image i ) shade ( @ ( Vec f ) i ) hear → !i VideoErr {
+    : ~ VidFilmHow how ( vid_film_how )
+    = . how crf 20.0
+    = . how rate 48000
+    : ~ VidFilm f \ ( vid_film path w h 24 1 how )
+    : ~ i k 0
+    ~ < k n {
+        \ ( vid_film_image f ( shade k ) )
+        \ ( vid_film_sound f ( hear k ) )
+        = k + k 1
+    }
+    ^ ( vid_film_finish f )
+}
+```
+
+| Call | |
+| --- | --- |
+| `( vid_film path w h num den how )` → `!VidFilm VideoErr` | begin a film of `num / den` pictures a second, `.mp4`, `.m4v` or `.mov` |
+| `( vid_film_image f image )` → `!v VideoErr` | one more picture: grey, RGB or RGBA (whose alpha is not looked at) |
+| `( vid_film_planes f samples )` → `!v VideoErr` | …as 4:2:0 samples of BT.709 in the limited range: Y, Cb, Cr, without gaps |
+| `( vid_film_sound f samples )` → `!v VideoErr` | more sound, a `( Vec f )` from -1 to 1, the channels' samples by turns; as it comes or all at once |
+| `( vid_film_finish f )` → `!i VideoErr` | complete the file; how many pictures it has |
+| `( vid_film_how )` → `VidFilmHow` | the settings to begin with |
+
+| `VidFilmHow` | | |
+| --- | --- | --- |
+| `crf` | 21.0 | constant quality, 1 to 51: lower is better and larger. The numbers mean about what x264's do |
+| `threads` | 0 | how many may run at once; 0: one for each processor |
+| `keyint` | 0 | pictures from one that decoding can begin at to the next, 250 at most; 0: ten seconds of them |
+| `rate`, `channels` | 0, 2 | of the sound: 32000, 44100 or 48000 samples a second, 1 or 2 channels; rate 0 is a silent film |
+| `kbps` | 0 | of the sound, 32 to 160 for each channel; 0: 96 for each |
+
+- **The stream** is H.264, High profile, 8 bits, 4:2:0, progressive, which
+  browsers, phones and televisions play. BT.709 in the limited range is said in
+  the stream and in the file. With chroma of half the size a picture has an
+  even number of rows and columns: the last one of an odd size is there twice.
+- **The tables lie in front** (`moov` before `mdat`), so that a player on the
+  network begins at once, and pictures and sound lie side by side, half a second
+  of each by turns, however they were given.
+- **Memory does not grow with the film**, but for a few dozen bytes a picture. The
+  encoder looks 36 pictures ahead and has some more in work: about 1 GB for
+  1920 × 1080 on 12 threads. What is coded waits in a file beside the film, so the
+  disk holds the film twice while it is finished.
+- **The same pictures give the same file**, whatever the number of threads.
+- **Dark, even places** get finer quantisers than the rest: in a sky at night
+  a step of one level is seen.
+- The file has its name only once it is finished. Until then it is in a
+  directory of its own beside its place, `video.part.` and six letters, which a
+  writer that is dropped before removes.
+
+`h264_enc.nu` is the encoder without a container: `h264_encoder`, `h264_push`,
+`h264_packet` and `h264_end` turn pictures into NAL units.
+
+What the encoder does: pictures that refer to nothing where the scene changes,
+P and B pictures in pyramids of up to four, chosen by what they leave to be
+coded; three references, weighted where the picture fades; blocks of 16 to 8
+samples a side to a quarter of a sample; 4 × 4 and 8 × 8 transforms; the choice
+among them by squared error and bits; levels chosen by the same measure;
+quantisers by how busy a block is and by how much later pictures take from it.
+It does not cut blocks smaller than 8 × 8, code interlaced pictures, or keep to a
+bit rate.
+
+## Writing Motion JPEG
 
 ```nurl
 $ `deps/video/src/writer.nu`
@@ -211,11 +281,9 @@ $ `deps/video/src/writer.nu`
 | `( vid_writer_like path stream w h quality )`, `( vid_write_frame w frame image )` | pictures that are shown when the frames of another video are: exactly in MP4, at its average rate in AVI |
 | `( vid_writer_finish w )` → `!i VideoErr` | complete the file; how many pictures it has |
 
-The codec is Motion JPEG: every picture stands alone. VLC, mpv and ffmpeg play
-it in all three containers; browsers do not. Until it is finished the file is
-in a directory of its own beside its place, `video.part.` and six letters, which
-a writer that is dropped before removes. An AVI
-file ends at 4 GB, an MP4 does not.
+Every picture stands alone. VLC, mpv and ffmpeg play it in all three
+containers; browsers do not. The file has its name only once it is finished, as
+a film has. An AVI file ends at 4 GB, an MP4 does not.
 
 ## Damaged and hostile files
 
@@ -236,6 +304,11 @@ in scope decode to the published samples, the others are refused. Streams that
 x264 codes with random settings are held against ffmpeg's decode, and so are
 interlaced ones that `tests/h264_fields.py` writes bit by bit, with pictures of
 one field, of a frame and of macroblock pairs in any order.
+
+Films made at random (`tests/encode.nu`) are decoded by ffmpeg and by this
+package, and both have to give the samples the encoder expected; films made of
+images and a WAV (`tests/film_check.py`) are asked for their times, colours and
+sound, to the sample.
 
 Other fixtures are made on the spot (`tests/make_avi.py`, and ffmpeg where it is
 installed). Packets are compared with ffprobe's, byte for byte, and every way

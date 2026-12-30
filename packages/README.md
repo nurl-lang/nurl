@@ -109,6 +109,8 @@ it does, which NURL it needs and how to use it.
 | [`map-anything`](map-anything/README.md) | P | metric 3-D reconstruction from pictures |
 | [`lingbot-map`](lingbot-map/README.md) | P | 3-D reconstruction from a stream of video frames |
 | [`recon-kit`](recon-kit/README.md) | L | what the two reconstruction packages share: the web service, 3-D output, voxel fusion |
+| [`vmath`](vmath/README.md) | L | vectors, transforms, noise, colour and curves for 3-D |
+| [`scene3d`](scene3d/README.md) | L | a 3-D scene as data: what formats read, generators build and renderers draw |
 | [`ply`](ply/README.md) | P | writes and shows PLY point clouds |
 | [`glb`](glb/README.md) | L | writes meshes and points as binary glTF |
 | [`octree`](octree/README.md) | L | an octree over points, for level of detail |
