@@ -22,8 +22,10 @@
 @ nurl_ping → i { ^ 42 }
 
 // 32-bit memory-mapped write: *(volatile u32*)addr = val
+// SAFETY: the ESP32's peripheral registers are the 512 KiB at 0x3FF00000. The
+// address is cut to a word of that range, so no argument reaches memory.
 unsafe @ poke i addr i32 val → v {
-    : *i32 p # *i32 addr
+    : *i32 p # *i32 + 0x3FF00000 & addr 0x7FFFC
     = . p 0 val
 }
 
