@@ -60,16 +60,19 @@ $ `stdlib/ext/canvas.nu`
 
 // Copy the 384x272 colour-index framebuffer into the canvas surface (one
 // i64 per pixel; the low 32 bits carry the ARGB value).
-unsafe @ blit ( Vec i ) fb → v {
-    : *u src # *u g_fb
+@ blit inout C64 m ( Vec i ) fb → v {
+    : ( Slice u ) src ( slice_prefix [u] . m fb 104448 )
+    : ( Slice i ) dst ( slice_prefix [i] ( slice_from_vec [i] fb ) 104448 )
     : ~ i i 0
     ~ < i 104448 {
-        ( vec_put [i] fb i ( pal_argb & # i . src i 255 ) )
+        ( slice_put [i] dst i ( pal_argb ( slice_byte src i ) ) )
         = i + i 1
     }
 }
 
-// Pull a fixed-size ROM bank from the host into a NURL buffer.
+// A fixed-size ROM bank from the host.
+// SAFETY: the host call takes and gives numbers only; the bytes go into a
+// Vec of this function's own.
 unsafe @ pull_rom i bank i n → ( Vec u ) {
     : ( Vec u ) buf ( vec_with_cap [u] n )
     : ~ i i 0
@@ -77,44 +80,73 @@ unsafe @ pull_rom i bank i n → ( Vec u ) {
     ^ buf
 }
 
-unsafe @ main → i {
-    ( c64_alloc )
+// The .prg the page has queued, empty when there is none.
+// SAFETY: as pull_rom.
+unsafe @ pull_prg → ( Vec u ) {
+    : i n ( host_prg_pending )
+    : ( Vec u ) buf ( vec_new [u] )
+    : ~ i i 0
+    ~ < i n { ( vec_push [u] buf # u ( host_prg_byte i ) ) = i + i 1 }
+    ^ buf
+}
+
+// The .d64 the page has queued, empty when there is none.
+// SAFETY: as pull_rom.
+unsafe @ pull_disk → ( Vec u ) {
+    : i n ( host_disk_pending )
+    : ( Vec u ) buf ( vec_new [u] )
+    : ~ i i 0
+    ~ < i n { ( vec_push [u] buf # u ( host_disk_byte i ) ) = i + i 1 }
+    ^ buf
+}
+
+// The keyboard matrix and the RESTORE key as they are now.
+// SAFETY: both host calls take and give numbers only; the matrix is written
+// through a checked slice.
+unsafe @ keys_poll inout C64 m → v {
+    : ~ i col 0
+    ~ < col 8 { ( put . m kb col ( host_kb_col col ) ) = col + col 1 }
+    = g_restore & ( host_restore ) 1
+}
+
+// Hand this frame's SID samples to Web Audio.
+// SAFETY: the host reads n samples from the address during this call and
+// keeps nothing; n is cut to the ring here and `m` is borrowed for the call,
+// so all of them lie in a live buffer. A JS host takes a sample block by
+// address only.
+unsafe @ audio_drain inout C64 m → v {
+    : i cap ( slice_len [i] . m audio )
+    : i n ? > g_audio_len cap cap ? < g_audio_len 0 0 g_audio_len
+    ( host_audio # i ( slice_data [i] . m audio ) n )
+    = g_audio_len 0
+}
+
+@ main → i {
+    : C64Mem mem ( c64_memory )
+    : ~ C64 m ( c64_on mem )
     // Load the three ROMs from the host, then cold-boot.
-    : ( Vec u ) kbuf ( pull_rom 0 8192 ) ( load_kernal ( vec_data [u] kbuf ) 8192 )
-    : ( Vec u ) bbuf ( pull_rom 1 8192 ) ( load_basic ( vec_data [u] bbuf ) 8192 )
-    : ( Vec u ) cbuf ( pull_rom 2 4096 ) ( load_chargen ( vec_data [u] cbuf ) 4096 )
-    ( c64_boot )
+    ( load_kernal m ( slice_from_vec [u] ( pull_rom 0 8192 ) ) )
+    ( load_basic m ( slice_from_vec [u] ( pull_rom 1 8192 ) ) )
+    ( load_chargen m ( slice_from_vec [u] ( pull_rom 2 4096 ) ) )
+    ( c64_boot m )
 
     : ( Vec i ) fb ( canvas_open 384 272 )
-    : *u kb # *u g_kb
     : ~ i running 1
     ~ != running 0 {
-        // Refresh the keyboard matrix from the host.
-        : ~ i col 0
-        ~ < col 8 { = . kb col # u & ( host_kb_col col ) 255 = col + col 1 }
-        = g_restore & ( host_restore ) 1
+        ( keys_poll m )
         // A .prg queued by the host? Pull it in and autostart it.
-        : i pn ( host_prg_pending )
-        ? > pn 0 {
-            : ( Vec u ) pb ( vec_with_cap [u] pn )
-            : ~ i k 0
-            ~ < k pn { ( vec_push [u] pb # u ( host_prg_byte k ) ) = k + k 1 }
-            ( prg_autostart ( vec_data [u] pb ) pn )
-        } {}
+        : ( Vec u ) prg ( pull_prg )
+        ? > ( vec_len [u] prg ) 0 { ( prg_autostart m ( slice_from_vec [u] prg ) ) } {}
         // A .d64 queued by the host? Attach it (drive 8) and autostart.
-        : i dn ( host_disk_pending )
-        ? > dn 0 {
-            : ( Vec u ) db ( vec_with_cap [u] dn )
-            : ~ i j 0
-            ~ < j dn { ( vec_push [u] db # u ( host_disk_byte j ) ) = j + j 1 }
-            ( disk_attach ( vec_data [u] db ) dn )
-            ( disk_autostart )
+        : ( Vec u ) d64 ( pull_disk )
+        ? > ( vec_len [u] d64 ) 0 {
+            ( disk_attach m ( slice_from_vec [u] d64 ) )
+            ( disk_autostart m )
         } {}
-        ( run_one_frame )  // also rasterises the frame (framebuffer + collisions)
-        ( blit fb )
+        ( run_one_frame m )  // also rasterises the frame (framebuffer + collisions)
+        ( blit m fb )
         ( canvas_present fb )
-        ( host_audio # i g_audio g_audio_len )  // drain this frame's SID samples
-        = g_audio_len 0
+        ( audio_drain m )
         ( canvas_sleep 20 )
         ? ( canvas_should_close ) { = running 0 } {}
     }

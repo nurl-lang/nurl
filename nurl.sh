@@ -433,7 +433,8 @@ if [ "$SPLIT_N" -lt 2 ]; then SPLIT_N=0; fi
 ONE_PASS=0
 case "${CLI_OPT:-${NURL_OPT:--O2}}" in
     -O2|-O3)
-        if [ "$(uname -s)" = Linux ] && [ -z "${NURL_LTO:-}" ] && [ "$SAN" = 0 ] \
+        _os="$(uname -s)"
+        if { [ "$_os" = Linux ] || [ "$_os" = FreeBSD ]; } && [ -z "${NURL_LTO:-}" ] && [ "$SAN" = 0 ] \
            && [ "$DEBUG_INFO" -eq 0 ] && [ "$COVERAGE" -eq 0 ] && [ "$CERTIFY" -eq 0 ] \
            && [ "$EMIT_IR" -eq 0 ] && [ "$EMIT_ASM" -eq 0 ] \
            && [ ! -x "${NURL_ZIG:-$SCRIPT_DIR/zig/zig}" ]; then
