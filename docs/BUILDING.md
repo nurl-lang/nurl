@@ -68,7 +68,7 @@ clang -c stdlib\runtime.c -o stdlib\runtime.o      # Windows
 > `stdlib/runtime.o` is not checked in. `./build.sh` compiles it with LTO,
 > so after a build it is LLVM bitcode; the build also writes
 > `stdlib/runtime.native.o`, a plain object for non-LTO linking, and on
-> Linux `stdlib/runtime.hot.bc`, the few functions of it that a program has
+> Linux and FreeBSD `stdlib/runtime.hot.bc`, the few functions of it that a program has
 > in its own code ([One pass](#one-pass)).
 
 ## Step 2 — Bootstrap the self-hosting compiler
@@ -223,7 +223,7 @@ or for linking a NURL object into a C program by hand.
 
 ## One pass
 
-On Linux with clang, `nurl.sh` compiles a program once, to machine code, and
+On Linux and FreeBSD with clang, `nurl.sh` compiles a program once, to machine code, and
 links it with the runtime's machine code. No LLVM runs in the linker, so
 nothing is optimised twice, and the 650 KB of the runtime's bitcode are not
 read for the few functions a program needs of it. What a link-time

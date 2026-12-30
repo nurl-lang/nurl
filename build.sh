@@ -539,7 +539,9 @@ fi
 # same source and with the same switches as the runtime. A sanitized runtime has
 # none: nurl.sh links that one's programs in its own way.
 rm -f stdlib/runtime.hot.bc
-if [ -n "$LTO_FLAG" ] && [ "$(uname -s)" = Linux ] && (( SAN == 0 )); then
+ONE_PASS_OS=0
+case "$(uname -s)" in Linux|FreeBSD) ONE_PASS_OS=1 ;; esac
+if [ -n "$LTO_FLAG" ] && (( ONE_PASS_OS == 1 && SAN == 0 )); then
     step "runtime-hot" "$CLANG" -O2 -flto=thin -c stdlib/runtime_hot.c -o stdlib/runtime.hot.bc
     # (LLVM up to 16 passes them over when the program is IR, and says nothing. Such a
     # clang gets none, and links programs with the runtime's bitcode.)

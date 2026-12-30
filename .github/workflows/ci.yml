@@ -655,9 +655,7 @@ jobs:
         if: matrix.shard == 2
         run: |
           ./build.sh --no-tests --quick
-          rc=0
-          for part in 2/3 3/3; do NURL_TEST_SHARD="$part" ./compiler/tests/run_tests.sh || rc=1; done
-          exit "$rc"
+          NURL_TEST_SHARD=2-3/3 ./compiler/tests/run_tests.sh
 
       - name: Named types defined before they are parameters (LLVM 23)
         # LLVM 18 resolves a forward reference to a named struct anywhere
@@ -1075,7 +1073,7 @@ jobs:
           ./tools/check_golden_twins.sh "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
 
   build-packages:
-    name: "build gates: packages compile, paths"
+    name: "build gates: packages compile, altered and generated programs"
     needs: changes
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1157,6 +1155,27 @@ jobs:
         # reserved characters, trailing dots or spaces, and paths that
         # differ only in case.
         run: ./tools/check_windows_paths.sh
+
+      - name: An import alias of a library module changes no answer
+        # tools/metamorph/library_alias.py: the hole probes, the corpus and the
+        # examples, each with and without an alias on its library imports: the
+        # same module, or the same refusal. Every 8th here, half a minute on
+        # four cores; fuzz.yml compares all of them every week.
+        run: ./tools/metamorph/library_alias.py --shard 1/8
+
+      - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
+        # tools/fuzz/typematrix.py: every construct with a value of every
+        # type in its places. A fixed 1/23 of the 140 000 programs here,
+        # about a minute; fuzz.yml compiles all of them every week. An
+        # accepted module goes through llvm-as; a refusal must point into
+        # the source, and the code it says to write must compile.
+        run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
+
+      - name: Altered programs (one slip each, and LLVM or a message answers)
+        # tools/fuzz/alter.py: programs of the tree with one word changed.
+        # The same 4 000 each time, whatever tests come or go beside them;
+        # fuzz.yml takes 60 000 others every week.
+        run: python3 tools/fuzz/alter.py --n 4000
 
   build-gates-2:
     name: "build gates: formatting, diagnostics, tooling, coverage"
@@ -1294,27 +1313,6 @@ jobs:
         # and, worse, would have absorbed the regression if it came back.
         # Two seconds, and it uses the build/nurlc from ./build.sh above.
         run: ./tools/metamorph/spellings.py
-
-      - name: An import alias of a library module changes no answer
-        # tools/metamorph/library_alias.py: the hole probes, the corpus and the
-        # examples, each with and without an alias on its library imports: the
-        # same module, or the same refusal. Every 8th here, half a minute on
-        # four cores; fuzz.yml compares all of them every week.
-        run: ./tools/metamorph/library_alias.py --shard 1/8
-
-      - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
-        # tools/fuzz/typematrix.py: every construct with a value of every
-        # type in its places. A fixed 1/23 of the 140 000 programs here,
-        # about a minute; fuzz.yml compiles all of them every week. An
-        # accepted module goes through llvm-as; a refusal must point into
-        # the source, and the code it says to write must compile.
-        run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
-
-      - name: Altered programs (one slip each, and LLVM or a message answers)
-        # tools/fuzz/alter.py: programs of the tree with one word changed.
-        # The same 4 000 each time, whatever tests come or go beside them;
-        # fuzz.yml takes 60 000 others every week.
-        run: python3 tools/fuzz/alter.py --n 4000
 
       - name: trait declaration-order and method ABI gate
         run: ./tools/metamorph/trait_order.py
@@ -1839,8 +1837,8 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     # Shard 1 is build.sh as it is shipped, with the checks beside the
-    # corpus, and a thirteenth of the corpus; the others build with --quick and
-    # take four thirteenths each (NURL_TEST_SHARD). `freebsd-result` is the
+    # corpus, and a twenty-fifth of it; the others build with --quick and take
+    # eight twenty-fifths each (NURL_TEST_SHARD). `freebsd-result` is the
     # required check over them.
     # GitHub has no native FreeBSD runners, so run a real FreeBSD VM inside
     # the Linux runner (QEMU). This builds nurlc/nurlpkg, checks the
@@ -1890,16 +1888,12 @@ jobs:
             "$CLANG" --version | head -1
             "$CLANG" --version | grep -q "clang version ${want%%.*}\." || { echo "llvm23 is not LLVM ${want%%.*}" >&2; exit 1; }
             if [ "${{ matrix.shard }}" = 1 ]; then
-              NURL_TEST_SHARD=1/13 ./build.sh
+              NURL_TEST_SHARD=1/25 ./build.sh
               ./tools/check_examples.sh
             else
               ./build.sh --no-tests --quick
-              rc=0
-              last=$((4 * ${{ matrix.shard }} - 3))
-              for part in $((last - 3)) $((last - 2)) $((last - 1)) "$last"; do
-                NURL_TEST_SHARD="$part/13" ./compiler/tests/run_tests.sh || rc=1
-              done
-              exit "$rc"
+              last=$((8 * ${{ matrix.shard }} - 7))
+              NURL_TEST_SHARD="$((last - 7))-$last/25" ./compiler/tests/run_tests.sh
             fi
 
   freebsd-result:
