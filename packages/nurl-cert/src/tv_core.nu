@@ -137,7 +137,7 @@ $ `shape.nu`
     // (AGORA-1952) and, of an enum, its payloads, a variant's after another's
     // (aligned with parts; none for any other type)
     ( Vec ( Vec TvPay ) ) pays
-    // (…and every enum, written so, owning or not)
+    // (…and every enum, written so, owning or not -> how many variants it has)
     ( HashMap String i ) enum_ty
     // (AGORA-1969, --sums) llvm fn whose result is owned on some calls (ret_dyn) ->
     // the parameters it lends its result out of on the others, as lend_of
@@ -148,6 +148,8 @@ $ `shape.nu`
     // (AGORA-1970) llvm fn whose callers ask at run time who owns its result -> 1 + the
     // number of the key they ask with (`@.__nurl_retdyn.N`)
     ( HashMap String i ) asked
+    // (AGORA-2140) the functions that do not return (tv_end.nu), filled at the first question
+    ( HashMap String i ) stops
 }
 
 @ tv_capture_changed TvCtx ctx s fnm i k → b {
@@ -194,6 +196,7 @@ $ `shape.nu`
         ( map_new [String i] )
         ( vec_new [( Vec String )] )
         ( vec_new [( Vec TvPay )] )
+        ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
@@ -627,7 +630,7 @@ $ `shape.nu`
                     : i fk + 7 ( nurl_str_to_int ( string_data ( vec_at [String] cols 6 ) ) )
                     : i vk ? < + fk 1 nc + + fk 2 * 2 ( nurl_str_to_int ( string_data ( vec_at [String] cols + fk 1 ) ) ) nc
                     ? & < + vk 1 nc ( nc_is ( vec_at [String] cols vk ) `V` ) {
-                        ? > ( nurl_str_to_int ( string_data ( vec_at [String] cols + vk 1 ) ) ) 0 { ( ll_map_set . ctx enum_ty ( string_data ( tg_norm ( string_data ( vec_at [String] cols 1 ) ) ) ) 1 ) } {}
+                        ? > ( nurl_str_to_int ( string_data ( vec_at [String] cols + vk 1 ) ) ) 0 { ( ll_map_set . ctx enum_ty ( string_data ( tg_norm ( string_data ( vec_at [String] cols 1 ) ) ) ) ( nurl_str_to_int ( string_data ( vec_at [String] cols + vk 1 ) ) ) ) } {}
                     } {}
                 } {}
                 ? ( string_starts_with ( vec_at [String] cols 3 ) `1` ) {
@@ -2014,14 +2017,15 @@ $ `shape.nu`
             : i wa ( vec_at [i] . fn wstart li )
             : i wz ( vec_at [i] . fn wstart + li 1 )
             : i nw - wz wa
-            : String lv ( string_from `v` )
-            ? >= nw 2 { ( string_push_str lv ( string_data ( vec_at [String] . fn words + wa 1 ) ) ) } {}
-            ? & & >= nw 4 & ( nc_is ( vec_at [String] . fn words wa ) `let` ) ( nc_is ( vec_at [String] . fn words + wa 2 ) `closure` ) ! ( ll_map_has assigned ( string_data lv ) ) {
+            : b is_let && >= nw 4 ( nc_is ( vec_at [String] . fn words wa ) `let` )
+            : String lv ? is_let ( string_from `v` ) ( string_new )
+            ? is_let { ( string_push_str lv ( string_data ( vec_at [String] . fn words + wa 1 ) ) ) } {}
+            ? && && is_let ( nc_is ( vec_at [String] . fn words + wa 2 ) `closure` ) ! ( ll_map_has assigned ( string_data lv ) ) {
                 ( ll_map_set clo_of ( string_data lv ) ( vec_len [String] clo_names ) )
                 ( vec_push [String] clo_names ( string_clone ( vec_at [String] . fn words + wa 3 ) ) )
             } {}
             // `let N use vM`: one more name of vM's closure (AGORA-1057)
-            ? & & == nw 4 & ( nc_is ( vec_at [String] . fn words wa ) `let` ) ( nc_is ( vec_at [String] . fn words + wa 2 ) `use` ) ! ( ll_map_has assigned ( string_data lv ) ) {
+            ? && && && is_let == nw 4 ( nc_is ( vec_at [String] . fn words + wa 2 ) `use` ) ! ( ll_map_has assigned ( string_data lv ) ) {
                 : i uc ( ll_map_get clo_of ( string_data ( vec_at [String] . fn words + wa 3 ) ) )
                 ? >= uc 0 { ( ll_map_set clo_of ( string_data lv ) uc ) } {}
             } {}
@@ -2089,12 +2093,17 @@ $ `shape.nu`
     : ( Slice u ) at_nurl ( slice_of_str `@nurl_` )
     : ~ i la ( slice_find_bytes lt 0 at_nurl )
     ~ >= la 0 {
+        // (the name itself: a callee is the first on its line, so a line whose first name is known
+        // has nothing new)
+        : ~ i lz + la 1
+        ~ && < lz ltn ( ll_is_reg_ch ( slice_byte lt lz ) ) { = lz + lz 1 }
+        : String first ( ll_cut lt + la 1 - - lz la 1 )
+        : b known || ( ll_map_has ext_seen ( string_data first ) ) ( ll_map_has . cc fn_idx ( string_data first ) )
         // the line that holds it
         : ~ i ls la
-        ~ & > ls 0 != ( slice_byte lt - ls 1 ) 10 { = ls - ls 1 }
-        : ~ i lz la
-        ~ & < lz ltn != ( slice_byte lt lz ) 10 { = lz + lz 1 }
-        : String l ( ll_cut lt ls - lz ls )
+        ~ && && ! known > ls 0 != ( slice_byte lt - ls 1 ) 10 { = ls - ls 1 }
+        ~ && < lz ltn != ( slice_byte lt lz ) 10 { = lz + lz 1 }
+        : String l ? known ( string_new ) ( ll_cut lt ls - lz ls )
         = la ? >= lz ltn -1 ( slice_find_bytes lt lz at_nurl )
         ? ( string_contains l `call ` ) {
             : LlCall pc ( ll_parse_call ( string_data l ) )
