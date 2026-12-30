@@ -1,0 +1,34 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_pointer_as_a_string.nu:11:26: error: this function returns 's' (a raw string), and the value is '*u' (a pointer). Write '# s p' if what it points at really is that type — nothing checks it. If the declaration is what is wrong, it is '→ *u'.
+@ result * u p → s { ^ p }
+                       ^
+compiler/tests/diag_pointer_as_a_string.nu:13:31: error: value of type '*u' (a pointer) cannot initialise / assign a binding of type 's' (a raw string). Write '# s p' if what it points at really is that type — nothing checks it.
+@ binding * u p → i { : s t p ^ ( takes t ) }
+                            ^
+compiler/tests/diag_pointer_as_a_string.nu:15:36: error: argument 1 ('t') to 'takes' is '*u' (a pointer), and the parameter is 's' (a raw string). Write '# s p' if what it points at really is that type — nothing checks it.
+@ argument * u p → i { ^ ( takes p ) }
+                                 ^
+compiler/tests/diag_pointer_as_a_string.nu:17:39: error: field 0 ('name') of struct literal 'Named' is 's' (a raw string), and the value is '*u' (a pointer). Write '# s p' if what it points at really is that type — nothing checks it.
+@ field * u p → Named { ^ @ Named { p } }
+                                    ^
+compiler/tests/diag_pointer_as_a_string.nu:19:41: error: cannot assign a value of type '*u' (a pointer) to 't' of type 's' (a raw string). Write '# s p' if what it points at really is that type — nothing checks it.
+@ assigned * u p → s { : ~ s t `` = t p ^ t }
+                                      ^
+compiler/tests/diag_pointer_as_a_string.nu:21:54: error: argument 2 to 'vec_push' is '*u' (a pointer), and the parameter is 's' (a raw string). Write '# s p' if what it points at really is that type — nothing checks it.
+@ element * u p ( Vec s ) v → v { ( vec_push [s] v p ) }
+                                                   ^
+compiler/tests/diag_pointer_as_a_string.nu:23:30: error: this function returns 's' (a raw string), and the value is '*u' (a pointer). Write '# s ? c `x` p' if what it points at really is that type — nothing checks it. If the declaration is what is wrong, it is '→ *u'.
+@ joined * u p b c → s { ^ ? c `x` p }
+                           ^
+compiler/tests/diag_pointer_as_a_string.nu:25:33: error: this function returns 's' (a raw string), and the value is '*u' (a pointer). Write '# s ?? k { T n → `x` F → p }' if what it points at really is that type — nothing checks it. If the declaration is what is wrong, it is '→ *u'.
+@ matched * u p ? i k → s { ^ ?? k { T n → `x` F → p } }
+                              ^
+compiler/tests/diag_pointer_as_a_string.nu:27:49: error: this function returns 's' (a raw string), and the value is '*u' (a pointer). Write '# s p' if what it points at really is that type — nothing checks it. If the declaration is what is wrong, it is '→ *u'.
+@ closure * u p → i { : ( @ s ) f \ → s { ^ p } ^ ( takes ( f ) ) }
+                                            ^
+compiler/tests/diag_pointer_as_a_string.nu:29:27: error: this function returns 's' (a raw string), and the value is '*i' (a pointer). Write '# s p' if what it points at really is that type — nothing checks it. If the declaration is what is wrong, it is '→ *i'.
+@ of_ints * i p → s { ^ p }
+                        ^
+error: aborting due to 10 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

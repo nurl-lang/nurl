@@ -2277,19 +2277,6 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
     ^ src
 }
 
-// Check `body` and run `nblocks` blocks of `block` threads of it over `c`'s
-// device buffers and scalars — nothing is copied: the kernel reads and
-// writes the buffers where they live. F — nothing launched — when the body
-// is outside the subset (gk_checked_error says why), a binding is not a
-// device buffer or a scalar, a buffer is empty, or one the kernel only
-// reads overlaps one it writes; F as well on a device error.
-// The kernel `body` builds to over `c`'s bindings, checked (cached by
-// name, bindings and body); none (an empty source, gk_checked_error c says
-// why) when it is refused.
-@ __gkc_dev_build GpuKit kit inout GkCall c s kname s body i nblocks i block → ( Arc GkcBuilt ) {
-    ^ ( __gkc_dev_build_g kit c kname body F \ → String { ^ ( string_from body ) } nblocks block )
-}
-
 // Which of the reads that depend on a buffer's alignment `body` makes: 1
 // for LD4, 2 for LDQ.
 @ __gkc_wide_reads s body → i { ^ + ? >= ( nurl_str_find body `LD4` ) 0 1 0 ? >= ( nurl_str_find body `LDQ` ) 0 2 0 }
@@ -2557,13 +2544,17 @@ unsafe @ __gkc_dev_build_g GpuKit kit inout GkCall c s kname s ident b tagged ( 
 // this kit's device; its words are their addresses and lengths. The buffers are
 // device memory that is freed only behind the kernels that run (cuda_free,
 // cuda_host_unregister), and a graph holds them (__gkc_held).
-unsafe @ gk_run_checked_dev GpuKit kit inout GkCall c s kname s body i nblocks i block → b {
-    : ( Arc GkcBuilt ) hit ( __gkc_dev_build kit c kname body nblocks block )
+unsafe @ __gkc_run_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ String ) mk i nblocks i block → b {
+    : ( Arc GkcBuilt ) hit ( __gkc_dev_build_g kit c kname ident tagged mk nblocks block )
     : GkcBuilt hb ( arc_get [GkcBuilt] hit )
     ? == 0 ( string_len . hb src ) { ^ F } {}
     : ( Vec i ) args ( __gkc_dev_args c )
     ? == nblocks 0 { ^ T } {}
     ^ ( _gk_run_held kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args ( __gkc_held kit . c db . c hb . c qb ) ( __gkc_pieces . c qb ) )
+}
+
+@ gk_run_checked_dev GpuKit kit inout GkCall c s kname s body i nblocks i block → b {
+    ^ ( __gkc_run_g kit c kname body F \ → String { ^ ( string_from body ) } nblocks block )
 }
 
 // gk_run_checked_dev with the body made only when it is not cached yet:
@@ -2578,14 +2569,8 @@ unsafe @ gk_run_checked_dev GpuKit kit inout GkCall c s kname s body i nblocks i
 // as the first. Memory safety does not rest on it — whatever runs was
 // checked against these very bindings (a second body that reads with LD4
 // or LDQ where the first did not is refused).
-// SAFETY: as gk_run_checked_dev.
-unsafe @ gk_run_checked_dev_tagged GpuKit kit inout GkCall c s kname s tag ( @ String ) mk i nblocks i block → b {
-    : ( Arc GkcBuilt ) hit ( __gkc_dev_build_g kit c kname tag T mk nblocks block )
-    : GkcBuilt hb ( arc_get [GkcBuilt] hit )
-    ? == 0 ( string_len . hb src ) { ^ F } {}
-    : ( Vec i ) args ( __gkc_dev_args c )
-    ? == nblocks 0 { ^ T } {}
-    ^ ( _gk_run_held kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args ( __gkc_held kit . c db . c hb . c qb ) ( __gkc_pieces . c qb ) )
+@ gk_run_checked_dev_tagged GpuKit kit inout GkCall c s kname s tag ( @ String ) mk i nblocks i block → b {
+    ^ ( __gkc_run_g kit c kname tag T mk nblocks block )
 }
 
 // ── Recorded launches ─────────────────────────────────────────────────
@@ -2697,19 +2682,15 @@ unsafe @ __gkc_record_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ S
 // record has no such scalar. Any value is safe: a scalar is never an
 // address, and every index the kernel forms from it is still checked
 // against the buffers the record holds.
-@ gk_launch_set_i64 inout GkLaunch l s name i x → b {
+// SAFETY: the word is a scalar's (__gkc_launch_scalar), never an address's.
+unsafe @ gk_launch_set_i64 inout GkLaunch l s name i x → b {
     : i k ( __gkc_launch_scalar l name )
     ? < k 0 { ^ F } {}
-    ( vec_put [i] . l args k ( gpu_arg_i64 x ) )
+    ( vec_put [i] . l args k x )
     ^ T
 }
 
-@ gk_launch_set_f64 inout GkLaunch l s name f x → b {
-    : i k ( __gkc_launch_scalar l name )
-    ? < k 0 { ^ F } {}
-    ( vec_put [i] . l args k ( f64_to_bits x ) )
-    ^ T
-}
+@ gk_launch_set_f64 inout GkLaunch l s name f x → b { ^ ( gk_launch_set_i64 l name ( f64_to_bits x ) ) }
 
 // Launch `nblocks` blocks from now on (the block size was built in). F
 // when nblocks is negative.
