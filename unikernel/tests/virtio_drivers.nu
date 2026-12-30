@@ -33,7 +33,10 @@ $ `unikernel/drivers/virtioblk.nu`
 
 unsafe @ nurl_boot_cmdline → s { ^ ( string_data g_line ) }
 
-unsafe @ reg i off → i { ^ ( mmio_read32 + g_base off ) }
+// A 32-bit word of memory (mmio_read32 widens with the sign).
+unsafe @ word i at → i { ^ & ( mmio_read32 at ) 4294967295 }
+
+@ reg i off → i { ^ ( word + g_base off ) }
 
 unsafe @ set_reg i off i val → v { ( mmio_write32 + g_base off # i32 val ) }
 
@@ -91,12 +94,12 @@ unsafe @ t_blk → v {
         ( pb `blk: past the end is refused` ! ( vblk_read d 1000 p 1 ) )
         ( pb `blk: a sector whose sum wraps is refused` ! ( vblk_read d 9223372036854775807 p 1 ) )
         ( pb `blk: a sector below 0 is refused` ! ( vblk_read d -1 p 1 ) )
-        ( pb `blk: and the device heard of none` == 0 ( mmio_read32 avail ) )
+        ( pb `blk: and the device heard of none` == 0 ( word avail ) )
 
         // Never answered: the device is off its queues before `buf` is back.
         = . d patience 1000
         ( pb `blk: an unanswered read fails` ! ( vblk_read d 0 p 1 ) )
-        ( pb `blk: the device was asked` == 65536 ( mmio_read32 avail ) )
+        ( pb `blk: the device was asked` == 65536 ( word avail ) )
         ( pb `blk: and reset` == 0 ( reg ( vio_reg_status ) ) )
         ( pb `blk: the disk is gone` ! ( vblk_ready d ) )
         ( pb `blk: later reads fail at once` ! ( vblk_read d 0 p 1 ) )
@@ -149,7 +152,7 @@ unsafe @ t_net → v {
         }
         : VirtioNet nic @ VirtioNet { v 1 T }
 
-        : i buf3 | ( mmio_read32 + rx_desc 48 ) << ( mmio_read32 + rx_desc 52 ) 32
+        : i buf3 | ( word + rx_desc 48 ) << ( word + rx_desc 52 ) 32
         ( put_byte + buf3 12 77 )
         ( put_byte + buf3 2047 99 )
         : ( Vec u ) in ( vec_new [u] )
@@ -186,9 +189,9 @@ unsafe @ t_net → v {
             = k + k 1
         }
         ( pb `net: a queue of eight holds eight` == sent 8 )
-        : i first % ( mmio_read32 + + tx_desc ( vq_avail_off 8 ) 4 ) 65536
-        : i pkt | ( mmio_read32 + tx_desc * 16 first ) << ( mmio_read32 + tx_desc + 4 * 16 first ) 32
-        ( pb `net: header, then the frame` && == ( byte_at pkt ) 0 && == ( byte_at + pkt 12 ) 42 == ( mmio_read32 + tx_desc + 8 * 16 first ) 62 )
+        : i first % ( word + + tx_desc ( vq_avail_off 8 ) 4 ) 65536
+        : i pkt | ( word + tx_desc * 16 first ) << ( word + tx_desc + 4 * 16 first ) 32
+        ( pb `net: header, then the frame` && == ( byte_at pkt ) 0 && == ( byte_at + pkt 12 ) 42 == ( word + tx_desc + 8 * 16 first ) 62 )
         ( complete tx_used 0 first 0 )
         ( pb `net: a finished one makes room` ( vnet_tx nic frame 0 60 ) )
     }
