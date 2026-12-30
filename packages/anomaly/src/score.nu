@@ -78,13 +78,13 @@ $ `stdlib/std/sysinfo.nu`
 @ __ag_set i state ? GpuKit kit → v { ( locked_set [AgState] g_ag @ AgState { state kit } ) }
 
 // The path-walk kernel, in gpukit's checked subset. One thread per row
-// (`gid`); per tree, descend by the same comparison the pure walker uses
+// (`gid`, which starts at `first + gid * step`: rows may overlap); per tree, descend by the same comparison the pure walker uses
 // and accumulate depth + c(leaf) — nothing else, so the f64 sum is
 // bit-identical to the host loop. Both children are read and one kept by
 // a mask (`!(x < split)`: NaN goes right, as in the walker) — no branch on
 // the data to mispredict.
 @ __ag_kernel_body → s {
-    ^ `long long base = gid * n_cols;
+    ^ `long long base = first + gid * step;
 double total = 0.0;
 for (long long t = 0; t < n_trees; t++) {
     long long node = LD(roots, t);
@@ -149,11 +149,11 @@ ST(out, gid, total);`
     : ~ GkCall c ( gk_call_new )
     : ( Vec f ) e0 ( vec_new [f] )
     : ( Vec i ) e1 ( vec_new [i] )
-    ( __ag_bind c ( slice_from_vec [f] e0 ) ( slice_from_vec [i] e1 ) ( slice_from_vec [f] e0 ) ( slice_from_vec [i] e1 ) ( slice_from_vec [i] e1 ) ( slice_from_vec [f] e0 ) ( slice_from_vec [i] e1 ) 0 0 0 0 )
+    ( __ag_bind c ( slice_from_vec [f] e0 ) ( slice_from_vec [i] e1 ) ( slice_from_vec [f] e0 ) ( slice_from_vec [i] e1 ) ( slice_from_vec [i] e1 ) ( slice_from_vec [f] e0 ) ( slice_from_vec [i] e1 ) @ IfRows { 0 0 0 } 0 0 )
     ^ ( gk_run_checked kit c `anomaly_paths` ( __ag_kernel_body ) 0 256 )
 }
 
-@ __ag_bind inout GkCall c ( Slice f ) xs ( Slice i ) feat ( Slice f ) split ( Slice i ) left ( Slice i ) right ( Slice f ) cleaf ( Slice i ) roots i n_rows i n_cols i n_trees i n_out → v {
+@ __ag_bind inout GkCall c ( Slice f ) xs ( Slice i ) feat ( Slice f ) split ( Slice i ) left ( Slice i ) right ( Slice f ) cleaf ( Slice i ) roots IfRows at i n_trees i n_out → v {
     ( gk_call_view_f c `xs` xs )
     ( gk_call_view_i c `feat` feat )
     ( gk_call_view_f c `split` split )
@@ -161,8 +161,8 @@ ST(out, gid, total);`
     ( gk_call_view_i c `right` right )
     ( gk_call_view_f c `cleaf` cleaf )
     ( gk_call_view_i c `roots` roots )
-    ( gk_call_i64 c `n_rows` n_rows )
-    ( gk_call_i64 c `n_cols` n_cols )
+    ( gk_call_i64 c `first` . at first )
+    ( gk_call_i64 c `step` . at step )
     ( gk_call_i64 c `n_trees` n_trees )
     ( gk_call_out_f c `out` ( vec_zeroed [f] n_out ) )
 }
@@ -210,6 +210,10 @@ ST(out, gid, total);`
     ^ ( iforest_score_rows_par . vm forest scaled n_rows ( sys_cpu_count ) )
 }
 
+// The rows of a matrix from row `from` on, for an isolation forest that takes
+// them where they are.
+@ anom_rows i from i n_rows i n_cols → IfRows { ^ @ IfRows { * from n_cols n_cols n_rows } }
+
 // Map a path-length total to the iforest score, matching __score_ptr's
 // arithmetic (and its degenerate branches) exactly.
 @ __ag_total_to_score f total i n_trees f c_psi → f {
@@ -222,6 +226,11 @@ ST(out, gid, total);`
 // Accelerated path. None when the accelerator is unavailable or any step
 // fails (caller falls back; failures after a good probe are reported).
 @ anom_scores_gpu VerModel vm ( Vec f ) scaled i n_rows i n_cols → ?( Vec f ) {
+    ^ ( __ag_scores_at vm scaled ( anom_rows 0 n_rows n_cols ) )
+}
+
+@ __ag_scores_at VerModel vm ( Vec f ) scaled IfRows at → ?( Vec f ) {
+    : i n_rows . at count
     ? ( __ag_ensure ) {} { ^ @ ?( Vec f ) { F } }
     : IForest fo . vm forest
     : i n_trees ( vec_len [i] . fo roots )
@@ -241,7 +250,7 @@ ST(out, gid, total);`
     // copied on the host); the kernel is checked and compiled once.
     : GpuKit kit ( __ag_kit )
     : ~ GkCall c ( gk_call_new )
-    ( __ag_bind c ( slice_from_vec [f] scaled ) ( slice_from_vec [i] . fo feature ) ( slice_from_vec [f] . fo split ) ( slice_from_vec [i] . fo left ) ( slice_from_vec [i] . fo right ) ( slice_from_vec [f] cleaf ) ( slice_from_vec [i] . fo roots ) n_rows n_cols n_trees n_rows )
+    ( __ag_bind c ( slice_from_vec [f] scaled ) ( slice_from_vec [i] . fo feature ) ( slice_from_vec [f] . fo split ) ( slice_from_vec [i] . fo left ) ( slice_from_vec [i] . fo right ) ( slice_from_vec [f] cleaf ) ( slice_from_vec [i] . fo roots ) at n_trees n_rows )
     : b ok ( gk_run_checked kit c `anomaly_paths` ( __ag_kernel_body ) n_rows 256 )
     : ( Vec f ) totals ( gk_call_take_f c `out` )
 
@@ -264,23 +273,32 @@ ST(out, gid, total);`
 // Raw iforest scores for every row of an already-standardised matrix,
 // through the best available engine. Bit-identical on all engines.
 @ anom_scores VerModel vm ( Vec f ) scaled i n_rows i n_cols → ( Vec f ) {
-    ? >= n_rows ANOM_GPU_MIN_ROWS {
-        : ?( Vec f ) got ( anom_scores_gpu vm scaled n_rows n_cols )
+    ^ ( __ag_scores vm scaled ( anom_rows 0 n_rows n_cols ) )
+}
+
+@ __ag_scores VerModel vm ( Vec f ) scaled IfRows at → ( Vec f ) {
+    ? >= . at count ANOM_GPU_MIN_ROWS {
+        : ?( Vec f ) got ( __ag_scores_at vm scaled at )
         ?? got {
             T out → { ^ out }
             F _ → {}
         }
     } {}
-    ^ ( anom_scores_cpu vm scaled n_rows n_cols )
+    ^ ( iforest_score_rows_at . vm forest scaled at ( sys_cpu_count ) )
 }
 
 // decision_function for every row: -score - offset, same expression as
 // anom_decision.
 @ anom_decisions VerModel vm ( Vec f ) scaled i n_rows i n_cols → ( Vec f ) {
-    : ( Vec f ) ss ( anom_scores vm scaled n_rows n_cols )
+    ^ ( anom_decisions_at vm scaled ( anom_rows 0 n_rows n_cols ) )
+}
+
+// …of the rows `at` of `scaled`: the tail of a matrix, or its windows.
+@ anom_decisions_at VerModel vm ( Vec f ) scaled IfRows at → ( Vec f ) {
+    : ( Vec f ) ss ( __ag_scores vm scaled at )
     : f off . vm offset
     : ~ i r 0
-    ~ < r n_rows {
+    ~ < r . at count {
         ( vec_put [f] ss r - - 0.0 ( vec_at [f] ss r ) off )
         = r + r 1
     }
@@ -310,9 +328,16 @@ ST(out, gid, total);`
 // (offset pinned at -0.5), else offset_ is the 100*c percentile of the
 // training set's score_samples — so `predict == -1` flags ~c of training.
 @ anom_train_version ( Vec f ) scaled i n_rows i n_cols VerCfg cfg → VerModel {
+    ^ ( anom_train_version_at scaled ( anom_rows 0 n_rows n_cols ) n_cols cfg )
+}
+
+// …over the rows `at` of `scaled`, which are not copied: the last days of the
+// ring, or every window of 100 rows in it.
+@ anom_train_version_at ( Vec f ) scaled IfRows at i n_cols VerCfg cfg → VerModel {
+    : i n_rows . at count
     : ~ i samp . cfg max_samples
     ? > samp n_rows { = samp n_rows } {}
-    : IForest fo ( iforest_train scaled n_rows n_cols . cfg n_estimators samp ANOM_SEED )
+    : IForest fo ( iforest_train_at scaled at n_cols . cfg n_estimators samp ANOM_SEED )
     : ~ VerModel vm @ VerModel {
         ( string_from ( string_data . cfg vname ) )
         fo
@@ -322,7 +347,7 @@ ST(out, gid, total);`
         T
     }
     ? >= . cfg contamination 0.0 {
-        : ( Vec f ) raw ( anom_scores vm scaled n_rows n_cols )
+        : ( Vec f ) raw ( __ag_scores vm scaled at )
         : ( Vec f ) ss ( vec_with_cap [f] n_rows )
         : ( Slice f ) rp ( slice_from_vec [f] raw )
         : ~ i r 0

@@ -30,6 +30,10 @@
 //                                          ( Vec f ) of length n_cols.
 //   ( iforest_score_row forest data row ) → f   score row `row` of a
 //                                          row-major ( Vec f ) matrix.
+//   ( iforest_train_at data rows n_cols n_trees sample_size seed ) → IForest
+//   ( iforest_score_rows_at forest data rows nt ) → ( Vec f )
+//       the same for rows that stand anywhere in `data` (IfRows): a part of a
+//       matrix, or its windows, without a copy.
 //   ( iforest_avg_path n )           → f   c(n), exported for thresholding.
 //   ( iforest_n_trees f ) / ( iforest_sample_size f ) → i   accessors.
 //   ( iforest_free forest )          → v   early release (optional)
@@ -66,6 +70,17 @@ $ `stdlib/std/arc.nu`
     ( Vec i ) left  // left child index, or -1
     ( Vec i ) right  // right child index, or -1
     ( Vec i ) size  // subsample size that reached this node
+}
+
+// Rows in a ( Vec f ): `count` of them, row r being the values from
+// `first + r * step` on, as many as the forest has columns. A row-major matrix
+// is { 0 n_cols n_rows }, its rows from k on { k * n_cols, n_cols, n_rows - k },
+// and rows may overlap: windows of W matrix rows, one starting S rows after the
+// other, are { 0, S * n_cols, … } with W * n_cols columns. Nothing is copied.
+: IfRows {
+    i first
+    i step
+    i count
 }
 
 // ── Path-length normaliser c(n) ───────────────────────────────────────
@@ -108,28 +123,37 @@ $ `stdlib/std/arc.nu`
 
 // ── Subsampling ───────────────────────────────────────────────────────
 //
-// Draw `psi` distinct row indices from [0, n) without replacement via a
-// partial Fisher–Yates shuffle, then truncate. Returns an owned ( Vec i ).
-@ __subsample Rng g i n i psi → ( Vec i ) {
-    : ( Vec i ) all ( vec_iota 0 n )
+// Draw `psi` distinct rows without replacement via a partial Fisher–Yates
+// shuffle of `all`, the numbers from 0 on, which is as it was again on return:
+// a tree costs its sample, whatever the number of rows. The result is where
+// each row starts in the data.
+@ __subsample Rng g ( Vec i ) all IfRows at i psi → ( Vec i ) {
+    : i n ( vec_len [i] all )
     : ~ i m psi
     ? > m n { = m n } {}
+    : ( Vec i ) out ( vec_with_cap [i] m )
+    : ( Vec i ) swapped ( vec_with_cap [i] m )
     : ~ i k 0
     ~ < k m {
         : i j + k ( rng_below g - n k )  // pick from [k, n)
         ( vec_swap [i] all k j )
+        ( vec_push [i] swapped j )
+        ( vec_push [i] out + . at first * ( vec_at [i] all k ) . at step )
         = k + k 1
     }
-    : b _t ( vec_truncate [i] all m )
-    ^ all
+    ~ > k 0 {
+        = k - k 1
+        ( vec_swap [i] all k ( vec_at [i] swapped k ) )
+    }
+    ^ out
 }
 
 // ── Tree construction ─────────────────────────────────────────────────
 //
-// Build one subtree from the row indices `idx` (which this call OWNS: they
+// Build one subtree from the rows `idx` (which this call OWNS: they
 // go when it returns — at most depth × psi indices are alive at once, a
 // few KB at the default psi of 256) and return its node index. `dp` is the
-// row-major data; feature q of row r is dp[r*n_cols + q].
+// data; feature q of the row that starts at r is dp[r + q].
 @ __build_node IForest fo ( Slice f ) dp i n_cols sink ( Vec i ) idx i depth i height_limit Rng g → i {
     : i m ( vec_len [i] idx )
 
@@ -158,11 +182,11 @@ $ `stdlib/std/arc.nu`
     ~ & < q 0 < tries max_tries {
         : i cand ( rng_below g n_cols )
         : i r0 ( slice_at [i] idxp 0 )
-        : ~ f lo ( slice_at [f] dp + * r0 n_cols cand )
+        : ~ f lo ( slice_at [f] dp + r0 cand )
         : ~ f hi lo
         : ~ i a 1
         ~ < a m {
-            : f v ( slice_at [f] dp + * ( slice_at [i] idxp a ) n_cols cand )
+            : f v ( slice_at [f] dp + ( slice_at [i] idxp a ) cand )
             ? < v lo { = lo v } {}
             ? > v hi { = hi v } {}
             = a + a 1
@@ -186,7 +210,7 @@ $ `stdlib/std/arc.nu`
     : ~ i b 0
     ~ < b m {
         : i row ( slice_at [i] idxp b )
-        : f v ( slice_at [f] dp + * row n_cols q )
+        : f v ( slice_at [f] dp + row q )
         ? < v p { ( vec_push [i] li row ) } { ( vec_push [i] ri row ) }
         = b + b 1
     }
@@ -205,6 +229,13 @@ $ `stdlib/std/arc.nu`
 // ── Training ──────────────────────────────────────────────────────────
 
 @ iforest_train ( Vec f ) data i n_rows i n_cols i n_trees i sample_size i seed → IForest {
+    ^ ( iforest_train_at data @ IfRows { 0 n_cols n_rows } n_cols n_trees sample_size seed )
+}
+
+// iforest_train over the rows `at` of `data`: the forest is the one that
+// iforest_train makes of a matrix with those rows.
+@ iforest_train_at ( Vec f ) data IfRows at i n_cols i n_trees i sample_size i seed → IForest {
+    : i n_rows . at count
     : ~ i psi sample_size
     ? > psi n_rows { = psi n_rows } {}
     ? < psi 1 { = psi 1 } {}
@@ -225,10 +256,11 @@ $ `stdlib/std/arc.nu`
     : i hlim ( __height_limit psi )
     : Rng g ( rng_seed seed )
     : ( Slice f ) dp ( slice_from_vec [f] data )
+    : ( Vec i ) all ( vec_iota 0 n_rows )
 
     : ~ i t 0
     ~ < t n_trees {
-        : ( Vec i ) idx ( __subsample g n_rows psi )
+        : ( Vec i ) idx ( __subsample g all at psi )
         : i root ( __build_node fo dp n_cols idx 0 hlim g )
         ( vec_push [i] . fo roots root )
         = t + t 1
@@ -343,11 +375,10 @@ inline @ __path_len_c IfCols c ( Slice f ) cl i root ( Slice f ) xs i base → f
     ^ + # f depth ( slice_at [f] cl node )
 }
 
-// Scores of rows [lo, hi) of `data` into `out`.
-@ __if_score_span IForest fo ( Vec f ) cleaf ( Vec f ) data i lo i hi ( Vec f ) out → v {
+// Scores of the rows [lo, hi) of `at` into `out`.
+@ __if_score_span IForest fo ( Vec f ) cleaf ( Vec f ) data IfRows at i lo i hi ( Vec f ) out → v {
     : i nt ( vec_len [i] . fo roots )
     : f cpsi . fo c_psi
-    : i nc . fo n_cols
     : ( Slice i ) rts ( slice_from_vec [i] . fo roots )
     : IfCols cols ( __if_cols fo )
     : ( Slice f ) cl ( slice_from_vec [f] cleaf )
@@ -358,7 +389,7 @@ inline @ __path_len_c IfCols c ( Slice f ) cl i root ( Slice f ) xs i base → f
             : ~ f total 0.0
             : ~ i k 0
             ~ < k nt {
-                = total + total ( __path_len_c cols cl ( slice_at [i] rts k ) xs * r nc )
+                = total + total ( __path_len_c cols cl ( slice_at [i] rts k ) xs + . at first * r . at step )
                 = k + k 1
             }
             ( vec_push [f] out ( float_pow 2.0 - 0.0 / / total # f nt cpsi ) )
@@ -370,34 +401,52 @@ inline @ __path_len_c IfCols c ( Slice f ) cl i root ( Slice f ) xs i base → f
 // The scores of the first `n_rows` rows of `data` (n_cols values each),
 // equal to iforest_score_row's for each; a row past the data scores 0.5.
 @ iforest_score_rows IForest fo ( Vec f ) data i n_rows → ( Vec f ) {
-    : i have / ( vec_len [f] data ) ? > . fo n_cols 0 . fo n_cols 1
-    : i n ? > n_rows have have n_rows
+    ^ ( __if_score_all fo data @ IfRows { 0 . fo n_cols n_rows } )
+}
+
+// How many of the rows `at` the data holds, for a forest of n_cols columns.
+@ __if_rows_there ( Vec f ) data IfRows at i n_cols → i {
+    : i last - ( vec_len [f] data ) + . at first n_cols
+    ? | < . at first 0 < last 0 { ^ 0 } {}
+    ? <= . at step 0 { ^ . at count } {}
+    : i have + / last . at step 1
+    ^ ? > . at count have have . at count
+}
+
+@ __if_score_all IForest fo ( Vec f ) data IfRows at → ( Vec f ) {
+    : i n_rows . at count
+    : i n ( __if_rows_there data at . fo n_cols )
     : ( Vec f ) out ( vec_with_cap [f] n_rows )
-    ( __if_score_span fo ( __if_cleaf fo ) data 0 n out )
+    ( __if_score_span fo ( __if_cleaf fo ) data at 0 n out )
     : ~ i r n
     ~ < r n_rows { ( vec_push [f] out 0.5 ) = r + r 1 }
     ^ out
 }
 
-: __IfJob { IForest fo ( Vec f ) cleaf ( Vec f ) data i n i per }
+: __IfJob { IForest fo ( Vec f ) cleaf ( Vec f ) data IfRows at i n i per }
 
 // iforest_score_rows over `nt` worker threads (the rows split into
 // chunks; the same scores, in order). Below a few thousand rows the
 // threads cost more than they save, and it scores on this one.
 @ iforest_score_rows_par IForest fo ( Vec f ) data i n_rows i nt → ( Vec f ) {
-    ? | <= nt 1 < n_rows 4096 { ^ ( iforest_score_rows fo data n_rows ) } {}
-    : i have / ( vec_len [f] data ) ? > . fo n_cols 0 . fo n_cols 1
-    : i n ? > n_rows have have n_rows
+    ^ ( iforest_score_rows_at fo data @ IfRows { 0 . fo n_cols n_rows } nt )
+}
+
+// iforest_score_rows_par of the rows `at` of `data`.
+@ iforest_score_rows_at IForest fo ( Vec f ) data IfRows at i nt → ( Vec f ) {
+    : i n_rows . at count
+    ? | <= nt 1 < n_rows 4096 { ^ ( __if_score_all fo data at ) } {}
+    : i n ( __if_rows_there data at . fo n_cols )
     : i nch * nt 8
     : i per / + n - nch 1 nch
-    : ( Arc __IfJob ) ja ( arc_new [__IfJob] @ __IfJob { fo ( __if_cleaf fo ) ( vec_clone [f] data ) n per } )
+    : ( Arc __IfJob ) ja ( arc_new [__IfJob] @ __IfJob { fo ( __if_cleaf fo ) ( vec_clone [f] data ) at n per } )
     : ( Vec ( Vec f ) ) parts ( par_map_index [( Vec f )] nch nt \ i c → ( Vec f ) {
         : __IfJob j ( arc_get [__IfJob] ja )
         : i lo * c . j per
         : ~ i hi + lo . j per
         ? > hi . j n { = hi . j n } {}
         : ( Vec f ) o ( vec_new [f] )
-        ? < lo hi { ( __if_score_span . j fo . j cleaf . j data lo hi o ) } {}
+        ? < lo hi { ( __if_score_span . j fo . j cleaf . j data . j at lo hi o ) } {}
         ^ o
     } )
     : ( Vec f ) out ( vec_with_cap [f] n_rows )

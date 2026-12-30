@@ -138,8 +138,61 @@ $ `src/score.nu`
     ( check == . vm offset -0.5 `contamination: auto offset = -0.5` )
 }
 
+// ── Rows where they are ───────────────────────────────────────────────
+
+// One value per row: are they the same, to the bit?
+@ same_values ( Vec f ) a ( Vec f ) c → b {
+    ? != ( vec_len [f] a ) ( vec_len [f] c ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( vec_len [f] a ) {
+        ? != ( vec_at [f] a k ) ( vec_at [f] c k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// A forest over the windows of a matrix, or over its tail, is the one over a
+// copy of those rows, and so is every decision of it. `rows` of 2 columns,
+// windows of 5 rows that start 3 apart; more of them than one thread scores.
+@ test_views i rows → v {
+    : ( Vec f ) data ( vec_with_cap [f] * rows 2 )
+    : ~ i r 4711
+    : ~ i k 0
+    ~ < k * rows 2 {
+        = r % + * r 1103515245 12345 2147483648
+        ( vec_push [f] data / # f % / r 65536 2000 100.0 )
+        = k + k 1
+    }
+    : VerCfg cfg ( test_cfg 0.1 0.0 )
+
+    : i nwin + / - rows 5 3 1
+    : ( Vec f ) copied ( vec_with_cap [f] * nwin 10 )
+    = k 0
+    ~ < k nwin { ( vec_extend_range [f] copied data * k 6 10 ) = k + k 1 }
+    : IfRows wins @ IfRows { 0 6 nwin }
+    : VerModel a ( anom_train_version copied nwin 10 cfg )
+    : VerModel c ( anom_train_version_at data wins 10 cfg )
+    ( check == . a offset . c offset `views: a forest of windows has the copy's offset` )
+    ( check ( same_values ( anom_decisions a copied nwin 10 ) ( anom_decisions_at c data wins ) ) `views: and its decisions` )
+    ( check ( same_values ( iforest_score_rows_at . a forest copied @ IfRows { 0 10 nwin } 1 ) ( iforest_score_rows_at . c forest data wins 4 ) ) `views: on one thread or four` )
+
+    : i from / rows 3
+    : ( Vec f ) tail ( vec_new [f] )
+    ( vec_extend_range [f] tail data * from 2 * - rows from 2 )
+    : IfRows last ( anom_rows from - rows from 2 )
+    : VerModel e ( anom_train_version tail - rows from 2 cfg )
+    : VerModel g ( anom_train_version_at data last 2 cfg )
+    ( check & == . e offset . g offset ( same_values ( anom_decisions e tail - rows from 2 ) ( anom_decisions_at g data last ) ) `views: a forest of the last rows is the copy's` )
+
+    // (rows that the data does not hold are no points: no information)
+    : ( Vec f ) past ( iforest_score_rows_at . g forest data @ IfRows { * - rows 2 2 2 4 } 1 )
+    ( check & & != ( vec_at [f] past 1 ) 0.5 == ( vec_at [f] past 2 ) 0.5 == ( vec_at [f] past 3 ) 0.5 `views: rows past the end score 0.5` )
+}
+
 @ main → i {
     ( test_batch_outliers )
+    ( test_views 300 )
+    ( test_views 15000 )
     ( test_determinism )
     ( test_contamination )
     : String summary ( string_from `model_test: ` )

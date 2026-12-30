@@ -420,6 +420,100 @@ $ `src/dynamic.nu`
     ( check == ( store_exists st `mech` ) F `mech: deleted model gone` )
 }
 
+// ── Scenario E: a text column of many values (AGORA-2066, AGORA-2152) ─
+//
+// Row k of 600: a number, and a station: one of 20 that are all as common, but
+// on every hundredth row the rare one.
+
+@ station_row i k s station → Json {
+    : Json o ( json_obj_new )
+    ( json_obj_set o `v` ( json_float + 10.0 / # f % * k 37 101 101.0 ) )
+    ( json_obj_set o `station` ( json_str_lit station ) )
+    ( json_obj_set o `timestamp` ( json_int + T0 * k 60 ) )
+    ^ o
+}
+
+@ station_name i k → String {
+    ? == % k 100 99 { ^ ( string_from `rare` ) } {}
+    : String s ( string_from `st` )
+    ( string_push_int s % k 20 )
+    ^ s
+}
+
+// What range_guard says of a point: its decision value, and whether it flags.
+: GuardSays { b flags f score }
+
+@ guard_says inout Model mo Json raw → GuardSays {
+    ?? ( model_detect_only mo raw ) {
+        T vd → {
+            : ~ i k 0
+            ~ < k ( vec_len [VerVerdict] . vd versions ) {
+                : VerVerdict vv ( vec_at [VerVerdict] . vd versions k )
+                ? == ( nurl_str_eq ( string_data . vv vvname ) ANOM_GUARD_NAME ) 1 { ^ @ GuardSays { . vv anomaly . vv score } } {}
+                = k + k 1
+            }
+        }
+        F e → { ( pline ( string_data e ) ) }
+    }
+    ^ @ GuardSays { F 999.0 }
+}
+
+@ test_stations Store st → v {
+    : ( Vec Json ) recs ( vec_new [Json] )
+    : ( Vec Json ) idrecs ( vec_new [Json] )
+    : ~ i k 0
+    ~ < k 600 {
+        ( vec_push [Json] recs ( station_row k ( string_data ( station_name k ) ) ) )
+        : String id ( string_from `order ` )
+        ( string_push_int id k )
+        ( vec_push [Json] idrecs ( station_row k ( string_data id ) ) )
+        = k + k 1
+    }
+    : ~ Model mo ( model_open_at st `stations` + T0 36000 )
+    : ImportReport rep ( model_import_at mo recs + T0 36000 )
+    ( check . rep trained `stations: trained` )
+    ( check == ( vec_len [String] . . mo meta feats ) 22 `stations: a feature for each of 21 stations` )
+    : ~ i flagged 0
+    = k 0
+    ~ < k 20 {
+        ? . ( guard_says mo ( station_row k ( string_data ( station_name k ) ) ) ) flags { = flagged + flagged 1 } {}
+        = k + k 1
+    }
+    ( check == flagged 0 `stations: range_guard flags none of 20 that are all as common` )
+    // One on 1 row in 100 is sqrt(0.99 / 0.01) deviations out.
+    : GuardSays g ( guard_says mo ( station_row 7 `rare` ) )
+    ( check . g flags `stations: and the one that is rare` )
+    ( check < ( float_abs + . g score ( float_sqrt 99.0 ) ) 0.000001 `stations: by how rare it is` )
+    // A model opened again says the same.
+    : ~ Model again ( model_open_at st `stations` + T0 36000 )
+    : GuardSays g2 ( guard_says again ( station_row 7 `rare` ) )
+    ( check & . g2 flags == . g2 score . g score `stations: the same after a reload` )
+    ( check ! . ( guard_says again ( station_row 3 `st3` ) ) flags `stations: for a common one too` )
+
+    // A number of its own on every row: the column is left out, and the model
+    // is about the number.
+    : ~ Model ids ( model_open_at st `orders` + T0 36000 )
+    : ImportReport irep ( model_import_at ids idrecs + T0 36000 )
+    ( check . irep trained `orders: trained` )
+    ( check & == ( vec_len [String] . . ids meta feats ) 1 == ( vec_len [String] ( meta_left_out . ids meta ) ) 1 `orders: a column of order numbers is left out` )
+    ( check ! . ( guard_says ids ( station_row 3 `order 9999` ) ) flags `orders: a new order is nothing out of the ordinary` )
+
+    // And with nothing but that column there is nothing to learn: the model
+    // says so, and does not read its whole ring again for each new point.
+    : ~ Model only ( model_open_at st `only` T0 )
+    = k 0
+    ~ < k 60 {
+        : Json o ( json_obj_new )
+        : String id ( string_from `order ` )
+        ( string_push_int id k )
+        ( json_obj_set o `station` ( json_str_lit ( string_data id ) ) )
+        ?? ( model_ingest_at only o + T0 * k 60 ) { T vd → {} F e → { ( pline ( string_data e ) ) } }
+        = k + k 1
+    }
+    ( check & ! ( model_is_trained only ) > . only next_train_at 60 `only orders: not trained, and not tried at each point` )
+    ( check ( string_starts_with ( model_untrained_why only ) `Nothing to train on` ) `only orders: says why` )
+}
+
 @ main → i {
     : ~ String root ( string_from `./anomaly_dyn_test` )
     ?? ( env_get `ANOMALY_TEST_DIR` ) {
@@ -434,6 +528,7 @@ $ `src/dynamic.nu`
     ( test_mechanics st )
     ( test_extreme st )
     ( test_corrupt_meta st )
+    ( test_stations st )
 
     : !v IoErr fin ( dir_remove_all ( string_data root ) )
     ?? fin { T _ → {} F _ → {} }

@@ -95,6 +95,9 @@ $ `deps/iforest/src/iforest.nu`
 | `( iforest_train data n_rows n_cols n_trees sample_size seed )` | `IForest` (an owning struct, released with its owner) |
 | `( iforest_score forest point )` | `f` — score of a `( Vec f )` of length `n_cols` |
 | `( iforest_score_row forest data row )` | `f` — score row `row` of a row-major matrix, no copy |
+| `( iforest_score_rows forest data n_rows )` | `( Vec f )` — the scores of the first `n_rows` rows, faster than row by row and the same; `iforest_score_rows_par … nt` on `nt` threads |
+| `( iforest_train_at data rows n_cols n_trees sample_size seed )` | `IForest` over the `IfRows { first step count }` of `data`: row r is the `n_cols` values from `first + r * step` on. The tail of a matrix, or its sliding windows, without a copy |
+| `( iforest_score_rows_at forest data rows nt )` | `( Vec f )` — the scores of such rows, on `nt` threads |
 | `( iforest_avg_path n )` | `f` — `c(n)`, the path-length normaliser (for custom thresholds) |
 | `( iforest_n_trees forest )` / `( iforest_sample_size forest )` | `i` |
 | `( iforest_free forest )` | `v` — early release (optional) |

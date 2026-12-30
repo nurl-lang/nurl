@@ -99,6 +99,7 @@ $ `stdlib/std/arc.nu`
     ( Vec i ) times
     ( Vec VerModel ) forests
     Scaler sc
+    ( Vec f ) hot_z  // how far out a category's 1 is, per feature (anomaly_hot_z): made with `sc`
     AeModel ae
     b ae_stale  // the net names features the current encoding no longer makes
     FcModel fc  // the forecast version (src/forecast.nu); untrained handle when none
@@ -203,7 +204,7 @@ $ `stdlib/std/arc.nu`
     // from the store below.)
     : ~ Model mo @ Model { ( store_open_org ( string_data . st root ) ( store_org st ) ) ( string_from name )
         ( meta_new name `` ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [VerModel] )
-        @ Scaler { ( vec_new [f] ) ( vec_new [f] ) } ( ae_empty ) F ( fc_new ) 0 ANOM_MIN_POINTS ANOM_MAX_POINTS }
+        @ Scaler { ( vec_new [f] ) ( vec_new [f] ) } ( vec_new [f] ) ( ae_empty ) F ( fc_new ) 0 ANOM_MIN_POINTS ANOM_MAX_POINTS }
 
     : ~ b loaded F
     ? ( store_exists st name ) {
@@ -303,6 +304,7 @@ $ `stdlib/std/arc.nu`
 
     // Scaler from persisted metadata (empty scaler if never trained).
     = . mo sc ( meta_scaler . mo meta )
+    = . mo hot_z ( anomaly_hot_z . mo meta . mo sc )
 
     // The autoencoder version, if one has been trained for this model.
     ?? ( store_load_ae . mo store name ) {
@@ -464,6 +466,7 @@ $ `stdlib/std/arc.nu`
     : i n end
     ? < n need { ^ @ ?( Vec f ) { F } } {}
     : ( Vec f ) out ( vec_new [f] )
+    : ( Vec CatBlock ) blocks ( anomaly_blocks . mo meta . . mo meta feats )
     : ~ b ok T
     : ~ i k - n need
     ~ & ok < k n {
@@ -475,7 +478,7 @@ $ `stdlib/std/arc.nu`
                         : !EncPoint String er ( anomaly_preprocess_ro . mo meta j )
                         ?? er {
                             T pt → {
-                                : ( Vec f ) row ( anomaly_project pt . . mo meta feats )
+                                : ( Vec f ) row ( anomaly_project pt . . mo meta feats blocks )
                                 ( scaler_apply . mo sc row )
                                 ( vec_extend [f] out row )
                             }
@@ -558,6 +561,8 @@ $ `stdlib/std/arc.nu`
     : ( Vec f ) x ( vec_with_cap [f] * n nfeat )
     : ( Vec i ) ok ( vec_with_cap [i] n )
     : ( Vec f ) ae_x ( vec_with_cap [f] * n ae_nfeat )
+    : ( Vec CatBlock ) blocks ( anomaly_blocks . mo meta . . mo meta feats )
+    : ( Vec CatBlock ) ae_blocks ( anomaly_blocks . mo meta . cae feats )
     // The forecast version replays a copy of its models over the rows:
     // a restart ANOM_FC_BURN rows before the window (the diffuse start
     // has faded by then), then every row, each row's z-scores kept when
@@ -590,11 +595,11 @@ $ `stdlib/std/arc.nu`
                         : !EncPoint String er ( anomaly_preprocess_ro . mo meta j )
                         ?? er {
                             T p → {
-                                : ( Vec f ) row ( anomaly_project p . . mo meta feats )
+                                : ( Vec f ) row ( anomaly_project p . . mo meta feats blocks )
                                 ( scaler_apply . mo sc row )
                                 ( vec_extend [f] x row )
                                 ? > ae_nfeat 0 {
-                                    : ( Vec f ) araw ( anomaly_project p . cae feats )
+                                    : ( Vec f ) araw ( anomaly_project p . cae feats ae_blocks )
                                     ( vec_extend [f] ae_x araw )
                                 } {}
                                 ? > fc_nw 0 {
@@ -635,10 +640,8 @@ $ `stdlib/std/arc.nu`
         = k + k 1
     }
     // Every forest over the whole matrix at once. A point-wide forest takes
-    // the matrix as it is; a timevector forest takes each row's window —
-    // the W−1 rows before it and itself, all encoded here — laid out in
-    // batches sized to a few megabytes, so the accelerated path scores
-    // them too and nothing is walked a row at a time.
+    // the matrix as it is; a timevector forest takes each row's window — the
+    // W−1 rows before it and itself, which is a stretch of the same matrix.
     : ( Vec ( Vec f ) ) dfs ( vec_new [( Vec f )] )
     : ( Vec ( Vec i ) ) dfs_ok ( vec_new [( Vec i )] )
     : i nf ( vec_len [VerModel] . mo forests )
@@ -656,50 +659,23 @@ $ `stdlib/std/arc.nu`
                     } {
                         : i W / . vm n_cols nfeat
                         : i need - W 1
-                        : i wcols . vm n_cols
                         : ~ i r 0
                         ~ < r n { ( vec_push [f] d 0.0 ) ( vec_push [i] dok 0 ) = r + r 1 }
-                        : ~ i per / 4194304 wcols
-                        ? < per 1 { = per 1 } {}
-                        : ( Vec f ) batch ( vec_with_cap [f] * per wcols )
-                        : ( Vec i ) rows ( vec_with_cap [i] per )
-                        = r 0
-                        ~ <= r n {
-                            // Row r belongs to the batch when its whole
-                            // window is encoded; a full batch, or the end,
-                            // is scored and scattered back.
-                            : ~ b take F
-                            ? < r n {
-                                ? >= r need {
-                                    = take T
-                                    : ~ i q - r need
-                                    ~ & take <= q r {
-                                        ? == ( vec_at [i] ok q ) 1 {} { = take F }
-                                        = q + q 1
-                                    }
+                        ? > n need {
+                            : ( Vec f ) got ( anom_decisions_at vm x ( anom_rows 0 - n need nfeat ) )
+                            // (a row has a decision when its whole window is
+                            // encoded: `run` rows in a row are, up to this one)
+                            : ~ i run 0
+                            = r 0
+                            ~ < r n {
+                                = run ? == ( vec_at [i] ok r ) 1 + run 1 0
+                                ? >= run W {
+                                    ( vec_put [f] d r ( vec_at [f] got - r need ) )
+                                    ( vec_put [i] dok r 1 )
                                 } {}
-                            } {}
-                            ? take {
-                                : i w0 * - r need nfeat
-                                : ~ i c 0
-                                ~ < c wcols { ( vec_push [f] batch ( vec_at [f] x + w0 c ) ) = c + c 1 }
-                                ( vec_push [i] rows r )
-                            } {}
-                            : i nb ( vec_len [i] rows )
-                            ? & > nb 0 | >= nb per == r n {
-                                : ( Vec f ) got ( anom_decisions vm batch nb wcols )
-                                : ~ i q 0
-                                ~ < q nb {
-                                    : i at ( _mlp_iget rows q )
-                                    ( vec_set [f] d at ( _mlp_fget got q ) )
-                                    ( vec_set [i] dok at 1 )
-                                    = q + q 1
-                                }
-                                ( vec_clear [f] batch )
-                                ( vec_clear [i] rows )
-                            } {}
-                            = r + r 1
-                        }
+                                = r + r 1
+                            }
+                        } {}
                     }
                 } {}
             }
@@ -759,12 +735,12 @@ $ `stdlib/std/arc.nu`
 // exclusive: rows [0, end) are its past and everything from `end` on is
 // future the verdict must not see.
 @ __an_score_enc_upto inout Model mo EncPoint p i end b absorb → Verdict {
-    : ( Vec f ) x ( anomaly_project p . . mo meta feats )
+    : ( Vec f ) x ( anomaly_project p . . mo meta feats ( anomaly_blocks . mo meta . . mo meta feats ) )
     ( scaler_apply . mo sc x )
     : AeModel cae . mo ae
     : ~ ( Vec f ) araw ( vec_new [f] )
     ? & . cae trained ! . mo ae_stale {
-        = araw ( anomaly_project p . cae feats )
+        = araw ( anomaly_project p . cae feats ( anomaly_blocks . mo meta . cae feats ) )
     } {}
     : ~ ( Vec f ) fraw ( vec_new [f] )
     ? . . mo fc trained {
@@ -901,13 +877,20 @@ $ `stdlib/std/arc.nu`
     // point as a whole and a single reading at ten sigma is one coordinate
     // among many to it; this version is the univariate check the forests
     // structurally cannot make, and it names the feature. Its decision
-    // value is -max|z|, so the margin IS the sigma count of the line.
+    // value is -max|z|, so the margin IS the sigma count of the line. A
+    // category counts for how rare one as rare as it is (anomaly_hot_z).
     ? & ( meta_version_enabled . mo meta ANOM_GUARD_NAME F ) > ( vec_len [f] . . mo sc mean ) 0 {
         : ~ f gz 0.0
         : ~ i gi -1
         : ~ i j 0
         ~ < j nfeat {
-            : f az ( float_abs ( vec_at [f] x j ) )
+            : f xj ( vec_at [f] x j )
+            : ~ f az ( float_abs xj )
+            // (a category's 1 is above its mean, its 0 below)
+            ? & > xj 0.0 < j ( vec_len [f] . mo hot_z ) {
+                : f hz ( vec_at [f] . mo hot_z j )
+                ? ! ( float_is_nan hz ) { = az hz } {}
+            } {}
             ? | < gi 0 > az gz { = gz az = gi j } {}
             = j + j 1
         }
@@ -1599,6 +1582,18 @@ $ `stdlib/std/arc.nu`
 
 // ── Training ──────────────────────────────────────────────────────────
 
+// Why a train of the model came to nothing.
+@ model_untrained_why Model mo → String {
+    : ( Vec i ) kinds . . mo meta kinds
+    : ~ b texts & > ( vec_len [i] kinds ) 0 >= ( vec_len [String] . mo lines ) . mo min_points
+    : ~ i k 0
+    ~ & texts < k ( vec_len [i] kinds ) {
+        ? != ( vec_at [i] kinds k ) COL_CATEGORICAL { = texts F } {}
+        = k + k 1
+    }
+    ^ ( string_from ? texts `Nothing to train on: every column is a text that is another one on each point` `Not enough data to train` )
+}
+
 // Retrain every enabled version from the ring, as of `now`. Re-encodes the
 // raw ring (so new categories/columns learned since the last train enter
 // the feature order), refreshes the authoritative feature order, refits the
@@ -1660,18 +1655,29 @@ $ `stdlib/std/arc.nu`
         = . . mo meta train_span - tmax tmin
     }
 
-    // Freeze the (possibly grown) feature order, project the full matrix.
+    // Which categories have a feature, by these rows; then freeze the feature
+    // order and project the full matrix.
+    : ( Vec ( Vec String ) ) cats0 ( vec_clone [( Vec String )] . . mo meta cats )
+    ( meta_settle_cats . mo meta encs )
+    ? == ( vec_len [String] ( meta_derived_feats . mo meta ) ) 0 {
+        // Every column is a text that says nothing (model_untrained_why). The
+        // model stays as it was, and asks again when the next train is due.
+        = . . mo meta cats cats0
+        = . mo next_train_at + . . mo meta n_seen ( __an_sched_step mo )
+        ^ 0
+    } {}
     ( meta_refresh_feats . mo meta )
     : i nfeat ( vec_len [String] . . mo meta feats )
     ? <= nfeat 0 {
         ^ 0
     } {}
+    : ( Vec CatBlock ) blocks ( anomaly_blocks . mo meta . . mo meta feats )
     : ( Vec f ) big ( vec_with_cap [f] * ne nfeat )
     = k 0
     ~ < k ne {
         ?? ( vec_get [EncPoint] encs k ) {
             T p → {
-                : ( Vec f ) row ( anomaly_project p . . mo meta feats )
+                : ( Vec f ) row ( anomaly_project p . . mo meta feats blocks )
                 ( vec_extend [f] big row )
             }
             F _ → {}
@@ -1714,6 +1720,7 @@ $ `stdlib/std/arc.nu`
     ( meta_set_scaler . mo meta snew )
     ( scaler_apply_matrix snew big ne nfeat )
     = . mo sc snew
+    = . mo hot_z ( anomaly_hot_z . mo meta . mo sc )
 
     // Per enabled forest version: pick window rows, train, persist. The
     // `autoencoder` VerCfg is skipped — it has no forest (see
@@ -1753,9 +1760,10 @@ $ `stdlib/std/arc.nu`
                     : i cnt - ne from
 
                     ? > . vc window_size 0 {
-                        // timevector: flatten each run of W consecutive
-                        // rows (stepped by S) into ONE window vector of
-                        // W·nfeat features and train the forest on those.
+                        // timevector: each run of W consecutive rows
+                        // (stepped by S) is ONE window vector of W·nfeat
+                        // features, read where the rows are; the forest is
+                        // trained on those.
                         // The ring is ingest-ordered (timestamps ascend),
                         // so consecutive rows ARE the time sequence.
                         : i W . vc window_size
@@ -1763,23 +1771,8 @@ $ `stdlib/std/arc.nu`
                         ? < S 1 { = S 1 } {}
                         ? >= cnt W {
                             : i nwin + / - cnt W S 1
-                            : i wdim * W nfeat
-                            : ( Vec f ) wins ( vec_zeroed [f] * nwin wdim )
-                            : ~ i wi 0
-                            ~ < wi nwin {
-                                : i base + from * wi S
-                                : ~ i r2 0
-                                ~ < r2 W {
-                                    : ~ i c2 0
-                                    ~ < c2 nfeat {
-                                        ( vec_put [f] wins + * wi wdim + * r2 nfeat c2 ( vec_at [f] big + * + base r2 nfeat c2 ) )
-                                        = c2 + c2 1
-                                    }
-                                    = r2 + r2 1
-                                }
-                                = wi + wi 1
-                            }
-                            : VerModel vm ( anom_train_version wins nwin wdim vc )
+                            : IfRows wins @ IfRows { * from nfeat * S nfeat nwin }
+                            : VerModel vm ( anom_train_version_at big wins * W nfeat vc )
                             ( store_save_forest . mo store ( string_data . mo mname ) vm )
                             ( vec_push [VerModel] . mo forests vm )
                         } {}
@@ -1787,18 +1780,7 @@ $ `stdlib/std/arc.nu`
                         // version simply has no forest this round (its
                         // verdict is absent, never silently wrong).
                     } {
-                        : ( Vec f ) sub ( vec_zeroed [f] * cnt nfeat )
-                        : ~ i r 0
-                        ~ < r cnt {
-                            : ~ i c 0
-                            ~ < c nfeat {
-                                ( vec_put [f] sub + * r nfeat c ( vec_at [f] big + * + from r nfeat c ) )
-                                = c + c 1
-                            }
-                            = r + r 1
-                        }
-
-                        : VerModel vm ( anom_train_version sub cnt nfeat vc )
+                        : VerModel vm ( anom_train_version_at big ( anom_rows from cnt nfeat ) nfeat vc )
                         ( store_save_forest . mo store ( string_data . mo mname ) vm )
                         ( vec_push [VerModel] . mo forests vm )
                     }
@@ -2188,12 +2170,13 @@ $ `stdlib/std/arc.nu`
     ? <= nfeat 0 {
         ^ ( string_from `no numeric features` )
     } {}
+    : ( Vec CatBlock ) blocks ( anomaly_blocks . mo meta afeats )
     : ( Vec f ) raw ( vec_with_cap [f] * ne nfeat )
     = k 0
     ~ < k ne {
         ?? ( vec_get [EncPoint] encs k ) {
             T p → {
-                : ( Vec f ) row ( anomaly_project p afeats )
+                : ( Vec f ) row ( anomaly_project p afeats blocks )
                 ( vec_extend [f] raw row )
             }
             F _ → {}
@@ -3868,7 +3851,7 @@ $ `stdlib/std/arc.nu`
     : !EncPoint String er ( anomaly_preprocess_ro . mo meta raw )
     ?? er {
         T p → {
-            : ( Vec f ) araw ( anomaly_project p . cae feats )
+            : ( Vec f ) araw ( anomaly_project p . cae feats ( anomaly_blocks . mo meta . cae feats ) )
             : ( Vec f ) errs ( ae_feature_errors cae araw )
             : ( Vec f ) recon ( ae_reconstruct cae araw )
             : i d ( vec_len [f] errs )
@@ -3958,6 +3941,7 @@ $ `stdlib/std/arc.nu`
     ( vec_clear [String] . mo lines )
     ( vec_clear [i] . mo times )
     = . mo sc ( meta_scaler . mo meta )
+    = . mo hot_z ( anomaly_hot_z . mo meta . mo sc )
     ( fc_clear . mo fc )
     ( store_delete_fc . mo store ( string_data . mo mname ) )
     = . mo next_train_at . mo min_points
