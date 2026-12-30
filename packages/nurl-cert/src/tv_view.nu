@@ -1,0 +1,246 @@
+// tv_view.nu — a value read in place out of memory, for the drop validator (tv.nu)
+//
+// `: Header h . data i` reads an element where it lies: `load T, T* %p`, stored in a slot of the
+// frame that has no drop flag and no release. The memory owns the value yet, and the slot is a view
+// of it, where
+//
+//   - %p is the address of no slot of the function, and nothing is stored there or given it: the
+//     value stays in its place;
+//   - the function lets no memory go that nothing in it follows (tv_raw.nu: what lay there would be
+//     nobody's);
+//   - and the value is only read, by whatever name: a number taken out of it, a call that borrows
+//     it, a copy made of it, another slot that is a view the same way. Given to a function that
+//     takes it over, handed back, put into a value or into memory, it has left its place, and the
+//     walk's answer for the slot stands (AGORA-2164).
+//
+// That the memory outlives the view is not asked here, as it is not of a slot with a flag.
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/hashmap.nu`
+$ `util.nu`
+$ `llvm_ir.nu`
+$ `tv_core.nu`
+$ `tv_glue.nu`
+$ `tv_raw.nu`
+
+: s VW_LETS_GO `@nurl_free @nurl_free_nonnull @nurl_block_free @nurl_realloc @nurl_closure_drop @nurl_closure_drop_nonnull @nurl_vec_drop @nurl_vec_drop_dtor @nurl_slice_drop_dtor @nurl_rc_release @nurl_arc_release @nurl_arc_weak_release`
+
+// Is slot `sl` of `f`, given `sv`, loaded from `place`, a view of what lies there?
+@ tv_place_view LlMod m TvCtx ctx LlFn f ( HashMap String i ) def_idx ( Vec String ) def_rhs s sl s sv s place → b {
+    ? | ! ( __vw_stays f def_idx def_rhs place ) > ( tr_loose f ) 0 { ^ F } {}
+    ^ ( __vw_slot_read m ctx f sl 0 )
+}
+
+// Does what lies at `place` stay there?
+@ __vw_stays LlFn f ( HashMap String i ) def_idx ( Vec String ) def_rhs s place → b {
+    : ~ String at ( string_from place )
+    : ~ i hops 0
+    : ~ b more T
+    ~ more {
+        : i di ( ll_map_get def_idx ( string_data at ) )
+        ? < di 0 { = more F } {
+            : String d ( string_trim ( vec_at [String] def_rhs di ) )
+            ? ( string_starts_with d `alloca ` ) { ^ F } {}
+            ? | ( string_starts_with d `getelementptr ` ) ( string_starts_with d `bitcast ` ) {
+                : String base ( __vw_base d def_idx )
+                ? == 0 ( string_len base ) { ^ F } {}
+                = at base
+            } { = more F }
+        }
+        = hops + hops 1
+        ? > hops 32 { ^ F } {}
+    }
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : s l ( string_data ( vec_at [String] ls j ) )
+            ? >= ( nurl_str_find l `call ` ) 0 {
+                : LlCall c ( ll_parse_call l )
+                ? && ( ll_has_reg_tok l place ) . c is_call { ^ F } {}
+            } {}
+            : LlStore st ( ll_parse_store l )
+            ? && == . st status 1 | ( nc_is . st ptr place ) ( nc_is . st val place ) { ^ F } {}
+            // (nor emptied by the same address worked out again: a value is moved out so)
+            ? && && == . st status 1 ( nc_is . st val `zeroinitializer` ) ! ( __vw_is_slot f . st ptr ) { ^ F } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ T
+}
+
+// The register that `getelementptr T, T* %p, …` or `bitcast T* %p to U*` starts from.
+@ __vw_base String d ( HashMap String i ) def_idx → String {
+    : ( Slice u ) t ( slice_of_str ( string_data d ) )
+    ? ( string_starts_with d `getelementptr ` ) {
+        : ( Vec String ) ps ( ll_split_top t 14 ( slice_len [u] t ) )
+        ^ ? < ( vec_len [String] ps ) 2 ( string_new ) ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) )
+    } {}
+    : i to ( nurl_str_find ( string_data d ) ` to ` )
+    ^ ? < to 0 ( string_new ) ( ll_last_word ( string_data ( string_substr d 0 to ) ) )
+}
+
+// Is slot `sl` only read from, and each value read out of it (__vw_only_read)?
+@ __vw_slot_read LlMod m TvCtx ctx LlFn f s sl i depth → b {
+    ? > depth 6 { ^ F } {}
+    // (a field's address: the line that makes it reads nothing by it)
+    : String def ( string_from sl )
+    ( string_push_str def ` = getelementptr ` )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : s l ( string_data ( vec_at [String] ls j ) )
+            ? && && ( ll_has_reg_tok l sl ) ! ( string_starts_with ( string_trim ( vec_at [String] ls j ) ) ( string_data def ) ) ! ( string_starts_with ( string_trim ( vec_at [String] ls j ) ) `;` ) {
+                : LlAlloca pa ( ll_parse_alloca l )
+                : LlStore st ( ll_parse_store l )
+                ? ! | == . pa status 1 && == . st status 1 && ( nc_is . st ptr sl ) ! ( nc_is . st val sl ) {
+                    ? ! ( __vw_reads m ctx f l sl depth ) { ^ F } {}
+                } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ T
+}
+
+// Is line `l`, which names the address `p`, a load from it whose value is only read, or a field's
+// address, only read from the same way?
+@ __vw_reads LlMod m TvCtx ctx LlFn f s l s p i depth → b {
+    : LlLoad pl ( ll_parse_load l )
+    ? == . pl status 1 { ^ && ( nc_is . pl ptr p ) | ! ( __vw_owns m ctx ( string_data . pl ty ) ) ( __vw_only_read m ctx f ( string_data . pl reg ) + depth 1 ) } {}
+    : ~ i rs 0
+    : String r ?? ( ll_lhs_reg ( slice_of_str l ) rs ) { T x → x F → ( string_new ) }
+    ? | == 0 ( string_len r ) < ( nurl_str_find l ` = getelementptr ` ) 0 { ^ F } {}
+    ^ ( __vw_slot_read m ctx f ( string_data r ) + depth 1 )
+}
+
+// Is a value of type `ty` one that owns, or an address?
+@ __vw_owns LlMod m TvCtx ctx s ty → b {
+    ? | | != 0 ( nurl_str_ends ty `*` ) != 0 ( nurl_str_eq ty `ptr` ) ( tv_owns ctx m ty ) { ^ T } {}
+    : String n ( tg_norm ty )
+    ^ | ( tg_owns ctx ( string_data n ) ) ( __vw_has_owner m ctx ty 0 )
+}
+
+// …or a struct with one in it that has no name of its own (an option)?
+@ __vw_has_owner LlMod m TvCtx ctx s ty i depth → b {
+    ? > depth 8 { ^ T } {}
+    : ( Vec String ) fs ( __vw_fields m ty )
+    : ~ i k 0
+    ~ < k ( vec_len [String] fs ) {
+        : String fty ( string_trim ( vec_at [String] fs k ) )
+        : s ft ( string_data fty )
+        ? | | | != 0 ( nurl_str_ends ft `*` ) != 0 ( nurl_str_eq ft `ptr` ) ( tv_owns ctx m ft ) ( __vw_has_owner m ctx ft + depth 1 ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+@ __vw_fields LlMod m s ty → ( Vec String ) {
+    : i ni ( ll_map_get . m type_idx ty )
+    : String body ? >= ni 0 ( string_trim ( vec_at [String] . m type_body ni ) ) ( string_from ty )
+    ? | ! ( string_starts_with body `{` ) ! ( string_ends_with body `}` ) { ^ ( vec_new [String] ) } {}
+    ^ ( ll_split_top ( slice_of_str ( string_data body ) ) 1 - ( string_len body ) 1 )
+}
+
+// Is the value `r` only read, by every line that names it?
+@ __vw_only_read LlMod m TvCtx ctx LlFn f s r i depth → b {
+    ? > depth 6 { ^ F } {}
+    : String def ( string_from r )
+    ( string_push_str def ` = ` )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( string_trim ( vec_at [String] ls j ) )
+            ? && && ( ll_has_reg_tok ( string_data l ) r ) ! ( string_starts_with l `;` ) ! ( string_starts_with l ( string_data def ) ) {
+                ? ! ( __vw_line_reads m ctx f l r depth ) { ^ F } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ T
+}
+
+// Does line `l` only read the value `r`?
+@ __vw_line_reads LlMod m TvCtx ctx LlFn f String l s r i depth → b {
+    : s ls ( string_data l )
+    : LlStore st ( ll_parse_store ls )
+    ? == . st status 1 {
+        // (into another slot, a view the same way)
+        ^ && && ( nc_is . st val r ) ( __vw_is_slot f . st ptr ) ( __vw_slot_read m ctx f ( string_data . st ptr ) + depth 1 )
+    } {}
+    ? ( string_contains l `call ` ) { ^ ( __vw_call_reads ctx ls r ) } {}
+    : ~ i rs 0
+    : String o ?? ( ll_lhs_reg ( slice_of_str ls ) rs ) { T x → x F → ( string_new ) }
+    ? == 0 ( string_len o ) { ^ F } {}
+    : String d ( string_substr l rs - ( string_len l ) rs )
+    ? | ( string_starts_with d `icmp ` ) ( string_starts_with d `ptrtoint ` ) { ^ ( string_starts_with d `icmp ` ) } {}
+    // (read through: what an address in it leads to)
+    ? ( string_starts_with d `load ` ) {
+        : LlLoad pl ( ll_parse_load ls )
+        ^ && == . pl status 1 | ! ( __vw_owns m ctx ( string_data . pl ty ) ) ( __vw_only_read m ctx f ( string_data o ) + depth 1 )
+    } {}
+    ? | ( string_starts_with d `getelementptr ` ) ( string_starts_with d `bitcast ` ) { ^ ( __vw_only_read m ctx f ( string_data o ) + depth 1 ) } {}
+    ? ! ( string_starts_with d `extractvalue ` ) { ^ F } {}
+    : String ty ( __vw_part m d )
+    ^ && > ( string_len ty ) 0 | ! ( __vw_owns m ctx ( string_data ty ) ) ( __vw_only_read m ctx f ( string_data o ) + depth 1 )
+}
+
+// The type of what `extractvalue T %v, 1, 0` takes out; empty where it is not to be told.
+@ __vw_part LlMod m String d → String {
+    : ( Slice u ) t ( slice_of_str ( string_data d ) )
+    : ( Vec String ) ps ( ll_split_top t 13 ( slice_len [u] t ) )
+    : ~ i e 0
+    : ~ String ty ?? ( ll_take_type ( slice_of_str ( string_data ( string_trim ( vec_at [String] ps 0 ) ) ) ) 0 e ) { T x → x F → ( string_new ) }
+    : ~ i k 1
+    ~ < k ( vec_len [String] ps ) {
+        : ( Vec String ) fs ( __vw_fields m ( string_data ty ) )
+        : i ix ( _tv_parse_uint ( string_data ( string_trim ( vec_at [String] ps k ) ) ) )
+        ? | < ix 0 >= ix ( vec_len [String] fs ) { ^ ( string_new ) } {}
+        = ty ( string_trim ( vec_at [String] fs ix ) )
+        = k + k 1
+    }
+    ^ ty
+}
+
+@ __vw_is_slot LlFn f String p → b {
+    : String def ( string_clone p )
+    ( string_push_str def ` = alloca ` )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            ? ( string_starts_with ( string_trim ( vec_at [String] ls j ) ) ( string_data def ) ) { ^ T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// Does the call on line `l` only read `r`: a copy made by nurlc, the runtime, or a function that
+// takes it over at none of the places it is given it?
+@ __vw_call_reads TvCtx ctx s l s r → b {
+    : LlCall c ( ll_parse_call l )
+    ? ! && && . c is_call . c has_callee ( string_starts_with . c callee `@` ) { ^ F } {}
+    ? ( string_starts_with . c callee `@__nurl_clone_` ) { ^ T } {}
+    ? ( string_starts_with . c callee `@nurl_` ) { ^ ! ( _tv_is_word VW_LETS_GO ( string_data . c callee ) ) } {}
+    : i si ( ll_map_get . ctx sink_of ( string_data ( string_substr . c callee 1 - ( string_len . c callee ) 1 ) ) )
+    ? < si 0 { ^ F } {}
+    ? != ( vec_at [i] . ctx sink_arity si ) ( vec_len [String] . c raw_args ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( vec_len [String] . c raw_args ) {
+        ? && ( ll_has_reg_tok ( string_data ( vec_at [String] . c raw_args k ) ) r ) ( tv_vec_has_i ( vec_at [( Vec i )] . ctx sink_idxs si ) k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}

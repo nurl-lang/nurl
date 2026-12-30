@@ -18,6 +18,7 @@ $ `tv_env.nu`
 $ `tv_end.nu`
 $ `tv_raw.nu`
 $ `tv_box.nu`
+$ `tv_view.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -8642,7 +8643,9 @@ $ `tv_init.nu`
                                             ? & g_tv_flagless | != -1 ( __tv_member_owner sv . pinfo def_idx . pinfo def_rhs load_src_idx load_src_ptr . pinfo local slot_idx borrowed ) & >= lsi 0 ( __tv_keeps_whole pinfo slot_idx flag_names slot_uncond ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) {
                                                 ( ll_map_set fl_view sl 1 )
                                             } {
-                                                = all_bor F
+                                                // (AGORA-2164: or what memory holds, read in its place and
+                                                // left there: a view of that)
+                                                ? ! && && g_tv_flagless >= lsi 0 ( tv_place_view m ctx f . pinfo def_idx . pinfo def_rhs sl sv ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) { = all_bor F } {}
                                             }
                                         } {}
                                     } {}

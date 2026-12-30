@@ -2184,6 +2184,18 @@ bxc a_handle_whose_block_goes_twice "validated 0," '{s/^  call void @__nurl_fn\.
 bxc a_handle_whose_block_goes_as_another_type "validated 0," '{s/rcbox_release__MutexImpl/rcbox_release__CondImpl/}' $BXS $BXS
 bxc a_box_never_freed "validated 0," '{/@nurl_free(/d}' $BXB $BXB
 bxc a_box_freed_with_its_value_in_it "validated 0," '{/zeroinitializer, ptr/d}' $BXB $BXB
+# (AGORA-2164) A value read in place out of memory: its slot, with no flag, is a view, while the value
+# stays where it lies and is only read
+VRP="$D/a_value_read_in_place.nu"
+"$NURLC" "$VRP" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$VRP" > "$TMP/pnc.core"
+VRF=__nurl_fn.found.ctl; VRS='^  \(store %Row \(%r[0-9]*\), %Row\* \(%r[0-9]*\)\)$'; VRG='s/^  \(%r[0-9]*\) = getelementptr %Row, %Row\* \(.*\)$/&\n  %zg = getelementptr %Row, %Row* \2/'
+pnc1 a_value_read_in_place "$ONE" '' $VRF
+pnc1 a_value_read_in_place_released_by_its_slot "validated 0," "{s/$VRS/&\n  call void @__dropif_Row(i1 true, ptr \3)/}" $VRF
+pnc1 a_value_read_in_place_released_by_its_register "validated 0," "{s/$VRS/&\n  call void @__dropifv_Row(i1 true, %Row \2)/}" $VRF
+pnc1 a_value_read_in_place_given_to_one_that_takes_it "validated 0," "{s/$VRS/&\n  call void @__nurl_fn.drop__Row(%Row \2)/}" $VRF
+pnc1 a_value_read_in_place_put_elsewhere "validated 0," "{s/$VRS/&\n  store %Row \2, ptr %zq/}" $VRF
+pnc1 a_value_read_in_place_and_the_place_emptied "validated 0," "{$VRG; s/$VRS/&\n  store %Row zeroinitializer, ptr %zg/}" $VRF
+pnc1 a_value_read_in_place_and_memory_freed "validated 0," "{s/$VRS/&\n  %zi = inttoptr i64 64 to i8*\n  call void @nurl_free(i8* %zi)/}" $VRF
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

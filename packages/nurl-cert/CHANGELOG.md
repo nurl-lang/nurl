@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.12] — 2026-12-30
+
+### Changed
+
+- **A value read in place out of memory is a view of it** (AGORA-2164): `: Header h . data i`, or each element of a `~ row rows` loop. The slot it is put in has no drop flag, and the walk took it for an owner that leaks. It is a view where the value stays in its place and is only read: the place is not written, emptied by another address or given to a call, no memory is freed that nothing in the function follows, and no function takes the value over. Of 323 programs, 1,182 more functions are `validated`, and none fewer.
+
 ## [0.33.11] — 2026-12-30
 
 ### Changed
