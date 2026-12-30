@@ -328,10 +328,13 @@ jobs:
           # clang bitcode in runtime.o, which an older LLVM cannot read.
           id="$(dist/nurl/zig/zig cc --version | head -1)"
           rt="dist/nurl/stdlib/runtime.$(printf '%s' "$id" | cksum | cut -d' ' -f1).o"
-          test -f "$rt" || { echo "archive has no runtime for its zig ($id): $rt" >&2; exit 1; }
+          for f in "$rt" "${rt%.o}.native.o" "${rt%.o}.hot.bc"; do
+            test -f "$f" || { echo "archive has no runtime for its zig ($id): $f" >&2; exit 1; }
+          done
           printf '$ `stdlib/core/io.nu`\n@ main \xe2\x86\x92 i { ( nurl_print `ok\\n` ) ^ 0 }\n' > /tmp/s.nu
-          CLANG=/nonexistent/clang ./dist/nurl/bin/nurl /tmp/s.nu /tmp/s
+          CLANG=/nonexistent/clang ./dist/nurl/bin/nurl /tmp/s.nu /tmp/s | tee /tmp/s.log
           [ "$(/tmp/s)" = "ok" ]
+          grep -q 'one pass' /tmp/s.log || { echo "the bundled zig did not build in one pass" >&2; exit 1; }
           # nurl-cert ships with it, and with the proof's sources it checks a
           # program against; the shim finds both by itself.
           ./dist/nurl/bin/nurl-cert --version
