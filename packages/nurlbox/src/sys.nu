@@ -222,8 +222,7 @@ $ `stdlib/core/slice.nu`
 // One `\`-escape at `i` (which points at the backslash), appended to
 // `out`; returns the index just past it. Shared by printf's format
 // string and by its %b conversion.
-@ __pf_one_escape String out s text i i i to → i {
-    : ( Slice u ) text_v ( slice_of_str text )
+@ __pf_one_escape String out ( Slice u ) text_v i i i to → i {
     ? >= + i 1 to {
         ( string_push_char out 92 )
         ^ + i 1
@@ -274,7 +273,7 @@ $ `stdlib/core/slice.nu`
     : ~ i i from
     ~ < i to {
         ? == ( slice_byte text_v i ) 92 {
-            = i ( __pf_one_escape out text i to )
+            = i ( __pf_one_escape out text_v i to )
         } {
             ( string_push_char out ( slice_byte text_v i ) )
             = i + i 1
@@ -344,7 +343,7 @@ $ `stdlib/core/slice.nu`
         ~ < i fl {
             : i c ( slice_byte fmt_v i )
             ? == c 92 {
-                = i ( __pf_one_escape out fmt i fl )
+                = i ( __pf_one_escape out fmt_v i fl )
             } {
                 ? == c 37 {
                     ? & < + i 1 fl == ( slice_byte fmt_v + i 1 ) 37 {

@@ -501,9 +501,9 @@ unsafe @ lsp_def LspTable t s key s val → v { ( nurl_sym_def ( __lsp_table t )
         : ~ i pos 0
         : ~ b found F
         ~ & <= pos n ! found {
-            : i next ( __index_of_byte ( string_data paths ) pos n sep )
+            : i next ( __index_of_byte_v ( string_bytes paths ) pos n sep )
             : i end ? < next 0 n next
-            : String dir ( __substr ( string_data paths ) pos end )
+            : String dir ( __substr_v ( string_bytes paths ) pos end )
             : String candidate ( path_join ( string_data dir ) command )
             : ~ i trial 0
             ~ & < trial ? == sep 59 2 1 ! found {
@@ -594,13 +594,14 @@ unsafe @ lsp_def LspTable t s key s val → v { ( nurl_sym_def ( __lsp_table t )
         F e → { ( json_arr_push diags ( __build_diagnostic 1 1 1 ( nurl_str_cat `cannot execute compiler: ` ( process_err_name e ) ) ) ) }
         T out → {
             : s stderr_s ( output_stderr out )
-            : i n ( nurl_str_len stderr_s )
+            : ( Slice u ) stderr_v ( slice_of_str stderr_s )
+            : i n . stderr_v len
             : ~ i pos 0
             : ~ b reported_error F
             ~ < pos n {
-                : i nl ( __index_of_byte stderr_s pos n 10 )
+                : i nl ( __index_of_byte_v stderr_v pos n 10 )
                 : i end ? < nl 0 n nl
-                : String line ( __substr stderr_s pos end )
+                : String line ( __substr_v stderr_v pos end )
                 : ?Json dr ( __parse_diag_line ( string_data line ) ( string_data path ) content )
                 ?? dr {
                     T d → {
@@ -1371,21 +1372,22 @@ unsafe @ lsp_def LspTable t s key s val → v { ( nurl_sym_def ( __lsp_table t )
     : s uri ( __extract_uri params )
     ? > ( nurl_str_len uri ) 0 {
         : s tsv ( lsp_get LtDefsByUri uri )
-        : i n ( nurl_str_len tsv )
+        : ( Slice u ) tsv_v ( slice_of_str tsv )
+        : i n . tsv_v len
         : ~ i pos 0
         ~ < pos n {
             // Each triplet = name \t line \t kind separated by tabs;
             // triplets in the TSV are also tab-separated. Read three
             // tab-delimited fields, build a SymbolInformation, append.
-            : i t1 ( __index_of_byte tsv pos n 9 )
+            : i t1 ( __index_of_byte_v tsv_v pos n 9 )
             ? < t1 0 { = pos n } {
-                : i t2 ( __index_of_byte tsv + t1 1 n 9 )
+                : i t2 ( __index_of_byte_v tsv_v + t1 1 n 9 )
                 ? < t2 0 { = pos n } {
-                    : i t3 ( __index_of_byte tsv + t2 1 n 9 )
+                    : i t3 ( __index_of_byte_v tsv_v + t2 1 n 9 )
                     : i end ? >= t3 0 t3 n
-                    : String name ( __substr tsv pos t1 )
-                    : String line_s ( __substr tsv + t1 1 t2 )
-                    : String kind_s ( __substr tsv + t2 1 end )
+                    : String name ( __substr_v tsv_v pos t1 )
+                    : String line_s ( __substr_v tsv_v + t1 1 t2 )
+                    : String kind_s ( __substr_v tsv_v + t2 1 end )
                     : !i ParseErr lr ( string_to_int line_s )
                     : !i ParseErr kr ( string_to_int kind_s )
                     ?? lr {
@@ -1686,13 +1688,13 @@ unsafe @ lsp_def LspTable t s key s val → v { ( nurl_sym_def ( __lsp_table t )
                                                 : s content ( lsp_get LtDocs uri )
                                                 : String prefix ( __prefix_at content ln cn )
                                                 : String names ( __all_names )
-                                                : s tsv ( string_data names )
-                                                : i nt ( nurl_str_len tsv )
+                                                : ( Slice u ) tsv_v ( string_bytes names )
+                                                : i nt . tsv_v len
                                                 : ~ i tpos 0
                                                 ~ < tpos nt {
-                                                    : i tend ( __index_of_byte tsv tpos nt 9 )
+                                                    : i tend ( __index_of_byte_v tsv_v tpos nt 9 )
                                                     : i sep ? >= tend 0 tend nt
-                                                    : String name ( __substr tsv tpos sep )
+                                                    : String name ( __substr_v tsv_v tpos sep )
                                                     ? ( __starts_with ( string_data name ) ( string_data prefix ) ) {
                                                         : s defs_val ( lsp_get LtDefs ( string_data name ) )
                                                         ? > ( nurl_str_len defs_val ) 0 {
@@ -1844,13 +1846,13 @@ unsafe @ lsp_def LspTable t s key s val → v { ( nurl_sym_def ( __lsp_table t )
         F _ → {}
     }
     : String names ( __all_names )
-    : s tsv ( string_data names )
-    : i nt ( nurl_str_len tsv )
+    : ( Slice u ) tsv_v ( string_bytes names )
+    : i nt . tsv_v len
     : ~ i tpos 0
     ~ < tpos nt {
-        : i tend ( __index_of_byte tsv tpos nt 9 )
+        : i tend ( __index_of_byte_v tsv_v tpos nt 9 )
         : i sep ? >= tend 0 tend nt
-        : String name ( __substr tsv tpos sep )
+        : String name ( __substr_v tsv_v tpos sep )
         ? ( __ci_contains ( string_data name ) query ) {
             : s defs_val ( lsp_get LtDefs ( string_data name ) )
             ? > ( nurl_str_len defs_val ) 0 {
@@ -2034,12 +2036,13 @@ unsafe @ lsp_def LspTable t s key s val → v { ( nurl_sym_def ( __lsp_table t )
 // Sweep every open document for references to `name`, appending to `out`.
 @ __refs_all_docs s name Json out → v {
     : s list ( lsp_get LtDocUris `list` )
-    : i n ( nurl_str_len list )
+    : ( Slice u ) list_v ( slice_of_str list )
+    : i n . list_v len
     : ~ i pos 0
     ~ < pos n {
-        : i nl ( __index_of_byte list pos n 10 )
+        : i nl ( __index_of_byte_v list_v pos n 10 )
         : i end ? < nl 0 n nl
-        : String duri ( __substr list pos end )
+        : String duri ( __substr_v list_v pos end )
         : s dc ( lsp_get LtDocs ( string_data duri ) )
         ? > ( nurl_str_len dc ) 0 { ( __collect_refs_in_doc ( string_data duri ) dc name out ) } {}
         = pos ? < nl 0 n + nl 1
@@ -2182,12 +2185,13 @@ unsafe @ lsp_def LspTable t s key s val → v { ( nurl_sym_def ( __lsp_table t )
 // declaration site is always covered.
 @ __rename_all_docs s name s new_name Json changes → v {
     : s list ( lsp_get LtDocUris `list` )
-    : i n ( nurl_str_len list )
+    : ( Slice u ) list_v ( slice_of_str list )
+    : i n . list_v len
     : ~ i pos 0
     ~ < pos n {
-        : i nl ( __index_of_byte list pos n 10 )
+        : i nl ( __index_of_byte_v list_v pos n 10 )
         : i end ? < nl 0 n nl
-        : String duri ( __substr list pos end )
+        : String duri ( __substr_v list_v pos end )
         : s dc ( lsp_get LtDocs ( string_data duri ) )
         ? > ( nurl_str_len dc ) 0 { ( __rename_edits_for_doc ( string_data duri ) dc name new_name changes ) } {}
         = pos ? < nl 0 n + nl 1
