@@ -5,26 +5,42 @@
 // native CLI (gb.nu) and the WebAssembly browser build (gb_wasm.nu),
 // which add their own ROM source, output, and run loop.
 
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 
-// ── Machine state (single instance — module globals) ──────────────
-: ~ s g_mem 0  // 64 KiB flat address space (*u, held as s)
-
-// Every buffer the machine allocates — RAM, ROM, frame buffers, audio —
-// owned here for the program's life; the globals below hold their
-// addresses for the hot paths (nothing is freed by hand).
-: ~ ( Vec ( Vec u ) ) g_bufs 0
-: ~ b g_bufs_made F
-
-unsafe @ zbuf i n → s {
-    ? ! g_bufs_made { = g_bufs ( vec_new [( Vec u )] ) = g_bufs_made T } {}
-    : ( Vec u ) b ( vec_zeroed [u] n )
-    : s p # s ( vec_data [u] b )
-    ( vec_push [( Vec u )] g_bufs b )
-    ^ p
+// ── Machine memory ───────────────────────────────────────────────
+// Everything the machine addresses, each block of a fixed size. GbMem owns
+// it; Gb is the machine's view of it, whose slices keep each block's
+// address and length one load away. Every access is checked, and an index
+// the emulated program chooses is masked to its block first, so none of
+// them fails the check.
+: GbMem {
+    ( Vec u ) ram  // 64 KiB flat address space
+    ( Vec u ) rom  // full cartridge ROM, zero-padded to a power of two
+    ( Vec u ) eram  // external cartridge RAM (128 KiB)
+    ( Vec u ) fb  // 160×144 framebuffer of shades (0=white..3=black)
+    ( Vec u ) bgidx  // per-scanline BG colour indices (for sprite priority)
+    ( Vec u ) spr  // scratch: OAM indices of the ≤10 sprites on a line
+    ( Vec i ) audio  // stereo sample ring, one packed sample per element
 }
 
+: Gb {
+    ( Slice u ) ram
+    ( Slice u ) rom
+    ( Slice u ) eram
+    ( Slice u ) fb
+    ( Slice u ) bgidx
+    ( Slice u ) spr
+    ( Slice i ) audio
+    String serial  // captured serial output
+}
+
+inline @ at ( Slice u ) v i k → i { ^ # i ( slice_at [u] v k ) }
+
+inline @ put ( Slice u ) v i k i x → v { ( slice_put [u] v k # u x ) }
+
+// ── Registers and chip state (single instance — module globals) ───
 : ~ i ra 0
 : ~ i rf 0
 : ~ i rb 0
@@ -41,12 +57,8 @@ unsafe @ zbuf i n → s {
 : ~ i g_halt_bug 0  // HALT with IME=0 and a pending interrupt
 : ~ i g_div 0  // internal 16-bit divider; DIV is its high byte
 : ~ i g_cycles 0
-: ~ String g_serial 0  // captured serial output
 
 // ── Cartridge / MBC state ────────────────────────────────────────
-: ~ s g_rom 0  // full cartridge ROM (*u, all banks)
-: ~ i g_romsize 0  // ROM size in bytes (a power of two)
-: ~ s g_eram 0  // external cartridge RAM (*u, up to 128 KiB)
 : ~ i g_mbc 0  // mapper: 0 none, 1 MBC1, 3 MBC3, 5 MBC5
 : ~ i g_rombank 1  // current 0x4000-0x7FFF ROM bank
 : ~ i g_rambank 0  // current 0xA000-0xBFFF RAM bank
@@ -66,9 +78,7 @@ unsafe @ zbuf i n → s {
 : ~ i g_fs_step 0  // frame-sequencer step 0..7
 : ~ i g_smp_acc 0  // resampling accumulator (adds rate/cycle; emit at 4194304)
 : i g_smp_rate 48000  // output sample rate (Hz)
-: ~ s g_audio 0  // *i stereo sample ring
 : ~ i g_audio_len 0  // samples written since the last host drain
-: ~ i g_audio_cap 0  // ring capacity (samples)
 : ~ i g_hp_l 0  // DC estimate for the L high-pass (DMG capacitor)
 : ~ i g_hp_r 0  // DC estimate for the R high-pass
 
@@ -90,9 +100,6 @@ unsafe @ zbuf i n → s {
 : ~ i c4_vol 0 : ~ i c4_envdir 0 : ~ i c4_envper 0 : ~ i c4_envtmr 0
 
 // ── PPU state ────────────────────────────────────────────────────
-: ~ s g_fb 0  // 160×144 framebuffer of shades (0=white..3=black)
-: ~ s g_bgidx 0  // per-scanline BG colour indices (for sprite priority)
-: ~ s g_spr 0  // scratch: OAM indices of the ≤10 sprites on a line
 : ~ i g_dot 0  // dot counter within the current scanline
 : ~ i g_wly 0  // window internal line counter (advances only when drawn)
 : ~ i g_frames 0  // completed frames (incremented at vblank)
@@ -116,12 +123,21 @@ unsafe @ zbuf i n → s {
 @ flag_c → i { ^ ? != 0 & rf 0x10 1 0 }
 
 // ── Memory ────────────────────────────────────────────────────────
-unsafe @ mem_raw → *u { ^ # *u g_mem }
+// The address space and its I/O page as slices of a length the compiler
+// knows: a masked or constant index into one needs no check of its own, so
+// a function that reads many bytes checks once, here.
+inline @ ram_of inout Gb m → ( Slice u ) { ^ ( slice_prefix [u] . m ram 0x10000 ) }
 
-// Raw cartridge-ROM byte, masked to the ROM size (a power of two).
-unsafe @ rom_byte i off → i {
-    : *u r # *u g_rom
-    ^ & # i . r & off - g_romsize 1 255
+inline @ io_of inout Gb m → ( Slice u ) { ^ ( slice_window [u] . m ram 0xFF00 0x100 ) }
+
+// Raw byte access (no joypad/IO interception) — for VRAM/OAM/registers.
+@ pb inout Gb m i addr → i { ^ ( slice_byte . m ram & addr 0xFFFF ) }
+
+@ pw inout Gb m i addr i val → v { ( put . m ram & addr 0xFFFF val ) }
+
+// Cartridge-ROM byte, masked to the ROM size (a power of two).
+@ rom_byte inout Gb m i off → i {
+    ^ ( slice_byte . m rom & off - ( slice_len [u] . m rom ) 1 )
 }
 
 // ── Joypad (JOYP / P1, 0xFF00) ───────────────────────────────────
@@ -145,18 +161,16 @@ unsafe @ rom_byte i off → i {
     ^ | 0xC0 | & g_joysel 0x30 lo
 }
 
-unsafe @ rd8 i addr → i {
+@ rd8 inout Gb m i addr → i {
     : i a & addr 0xFFFF
-    ? == a 0xFF00 { ^ ( joypad_read ) } {}
-    ? < a 0x4000 { ^ ( rom_byte a ) } {}  // ROM bank 0
-    ? < a 0x8000 { ^ ( rom_byte + * g_rombank 0x4000 - a 0x4000 ) } {}  // banked ROM
+    ? < a 0x4000 { ^ ( rom_byte m a ) } {}  // ROM bank 0
+    ? < a 0x8000 { ^ ( rom_byte m + * g_rombank 0x4000 - a 0x4000 ) } {}  // banked ROM
     ? & >= a 0xA000 < a 0xC000 {  // external RAM
         ? == 0 g_ram_en { ^ 0xFF } {}
-        : *u er # *u g_eram
-        ^ & # i . er + * g_rambank 0x2000 - a 0xA000 255
+        ^ ( slice_byte . m eram + * g_rambank 0x2000 - a 0xA000 )
     } {}
-    : *u m ( mem_raw )
-    ^ & # i . m a 255
+    ? == a 0xFF00 { ^ ( joypad_read ) } {}
+    ^ ( pb m a )
 }
 
 // MBC register writes (0x0000-0x7FFF) for MBC1 / MBC3 / MBC5.
@@ -185,55 +199,53 @@ unsafe @ rd8 i addr → i {
     ^ v
 }
 
-unsafe @ wr8 i addr i val → v {
+@ wr8 inout Gb m i addr i val → v {
     : i a & addr 0xFFFF
     : i b & val 0xFF
     ? < a 0x8000 { ( mbc_write a b ) ^ v } {}
     ? & >= a 0xA000 < a 0xC000 {  // external RAM
         ? != 0 g_ram_en {
-            : *u er # *u g_eram
-            = . er + * g_rambank 0x2000 - a 0xA000 # u b
+            ( put . m eram + * g_rambank 0x2000 - a 0xA000 b )
         } {}
         ^ v
     } {}
     ? == a 0xFF00 { = g_joysel & b 0x30 ^ v } {}  // JOYP select
-    : *u m ( mem_raw )
     // Serial: writing 0x81 to SC starts a transfer; emit SB and ack.
     ? == a 0xFF02 {
         ? == & b 0x81 0x81 {
-            : i sb & # i . m 0xFF01 255
-            ( string_push_char g_serial sb )
-            = . m 0xFF01 # u 0xFF
-            = . m 0xFF02 # u & b 0x7F
-            = . m 0xFF0F # u | & # i . m 0xFF0F 255 0x08
+            : i sb ( pb m 0xFF01 )
+            ( string_push_char . m serial sb )
+            ( pw m 0xFF01 0xFF )
+            ( pw m 0xFF02 & b 0x7F )
+            ( pw m 0xFF0F | ( pb m 0xFF0F ) 0x08 )
             ^ v
         } {}
-        = . m a # u b
+        ( pw m a b )
         ^ v
     } {}
-    ? == a 0xFF04 { = g_div 0 = . m 0xFF04 # u 0 ^ v } {}  // DIV reset
+    ? == a 0xFF04 { = g_div 0 ( pw m 0xFF04 0 ) ^ v } {}  // DIV reset
     ? == a 0xFF46 {  // OAM DMA
         : i src << b 8
         : ~ i k 0
-        ~ < k 160 { = . m + 0xFE00 k # u ( rd8 + src k ) = k + k 1 }
+        ~ < k 160 { ( pw m + 0xFE00 k ( rd8 m + src k ) ) = k + k 1 }
         ^ v
     } {}
     // APU control registers — update channel state, then store for read-back.
     ? & >= a 0xFF10 <= a 0xFF26 { ( apu_write a b ) } {}
-    = . m a # u b
+    ( pw m a b )
     ^ v
 }
 
-@ rd16 i addr → i { ^ | ( rd8 addr ) << ( rd8 + addr 1 ) 8 }
+@ rd16 inout Gb m i addr → i { ^ | ( rd8 m addr ) << ( rd8 m + addr 1 ) 8 }
 
-@ wr16 i addr i v → v {
-    ( wr8 addr & v 0xFF )
-    ( wr8 + addr 1 & >> v 8 0xFF )
+@ wr16 inout Gb m i addr i v → v {
+    ( wr8 m addr & v 0xFF )
+    ( wr8 m + addr 1 & >> v 8 0xFF )
 }
 
-@ fetch8 → i { : i v ( rd8 pc ) = pc & + pc 1 0xFFFF ^ v }
+@ fetch8 inout Gb m → i { : i v ( rd8 m pc ) = pc & + pc 1 0xFFFF ^ v }
 
-@ fetch16 → i { : i v ( rd16 pc ) = pc & + pc 2 0xFFFF ^ v }
+@ fetch16 inout Gb m → i { : i v ( rd16 m pc ) = pc & + pc 2 0xFFFF ^ v }
 
 // ── 16-bit register pairs ────────────────────────────────────────
 @ get_bc → i { ^ | << rb 8 rc }
@@ -253,7 +265,7 @@ unsafe @ wr8 i addr i val → v {
 @ set_af i v → v { = ra & >> v 8 0xFF = rf & v 0xF0 }
 
 // 8-bit register file indexed 0..7 = B C D E H L (HL) A.
-@ get_r i idx → i {
+@ get_r inout Gb m i idx → i {
     ?? idx {
         0 → ^ rb
         1 → ^ rc
@@ -261,13 +273,13 @@ unsafe @ wr8 i addr i val → v {
         3 → ^ re
         4 → ^ rh
         5 → ^ rl
-        6 → ^ ( rd8 ( get_hl ) )
+        6 → ^ ( rd8 m ( get_hl ) )
         7 → ^ ra
         _ → ^ 0
     }
 }
 
-@ set_r i idx i v → v {
+@ set_r inout Gb m i idx i v → v {
     : i b & v 0xFF
     ?? idx {
         0 → = rb b
@@ -276,20 +288,20 @@ unsafe @ wr8 i addr i val → v {
         3 → = re b
         4 → = rh b
         5 → = rl b
-        6 → ( wr8 ( get_hl ) b )
+        6 → ( wr8 m ( get_hl ) b )
         7 → = ra b
         _ → {}
     }
 }
 
 // ── Stack ────────────────────────────────────────────────────────
-@ push16 i v → v {
+@ push16 inout Gb m i v → v {
     = sp & - sp 2 0xFFFF
-    ( wr16 sp v )
+    ( wr16 m sp v )
 }
 
-@ pop16 → i {
-    : i v ( rd16 sp )
+@ pop16 inout Gb m → i {
+    : i v ( rd16 m sp )
     = sp & + sp 2 0xFFFF
     ^ v
 }
@@ -453,21 +465,21 @@ unsafe @ wr8 i addr i val → v {
     }
 }
 
-@ exec_cb → i {
-    : i op ( fetch8 )
+@ exec_cb inout Gb m → i {
+    : i op ( fetch8 m )
     : i x & >> op 6 3  // 0=rot/shift 1=BIT 2=RES 3=SET
     : i y & >> op 3 7  // op index / bit number
     : i z & op 7  // register
-    : i v ( get_r z )
+    : i v ( get_r m z )
     : ~ i cyc ? == z 6 16 8
     ?? x {
-        0 → { ( set_r z ( cb_op y v ) ) }
+        0 → { ( set_r m z ( cb_op y v ) ) }
         1 → {  // BIT y,r — Z = !(v & (1<<y)), N=0, H=1, C preserved
             ( set_flags ? == 0 & v << 1 y 1 0 0 1 ( flag_c ) )
             = cyc ? == z 6 12 8
         }
-        2 → { ( set_r z & v ^^ << 1 y 0xFF ) }  // RES
-        3 → { ( set_r z | v << 1 y ) }  // SET
+        2 → { ( set_r m z & v ^^ << 1 y 0xFF ) }  // RES
+        3 → { ( set_r m z | v << 1 y ) }  // SET
         _ → {}
     }
     ^ cyc
@@ -476,9 +488,10 @@ unsafe @ wr8 i addr i val → v {
 // ── Interrupts ───────────────────────────────────────────────────
 // Service the highest-priority pending+enabled interrupt, if IME.
 // Returns cycles consumed (20 on dispatch, else 0).
-@ service_interrupts → i {
-    : i iflag ( rd8 0xFF0F )
-    : i ie ( rd8 0xFFFF )
+@ service_interrupts inout Gb m → i {
+    : ( Slice u ) io ( io_of m )
+    : i iflag ( slice_byte io 0x0F )
+    : i ie ( slice_byte io 0xFF )
     : i pend & & iflag ie 0x1F
     ? == pend 0 { ^ 0 } {}
     // Any pending+enabled interrupt wakes HALT regardless of IME.
@@ -492,8 +505,8 @@ unsafe @ wr8 i addr i val → v {
             { ? != 0 & pend 0x08 { = bit 0x08 = vec 0x58 }
                 { = bit 0x10 = vec 0x60 } } } }
     = g_ime 0
-    ( wr8 0xFF0F & iflag ^^ bit 0xFF )
-    ( push16 pc )
+    ( wr8 m 0xFF0F & iflag ^^ bit 0xFF )
+    ( push16 m pc )
     = pc vec
     // Invariant: the halt bug's "PC fails to advance once" applies to
     // the next SEQUENTIAL fetch. An interrupt dispatch replaces that
@@ -514,39 +527,30 @@ unsafe @ wr8 i addr i val → v {
 // mask DIV for storage. Tying the timer to DIV's absolute phase (rather
 // than a private accumulator) is what keeps timer-IRQ-driven games — e.g.
 // Tobu Tobu Girl — in sync with real hardware.
-unsafe @ tick_timer i cyc → v {
-    : *u m ( mem_raw )
+@ tick_timer inout Gb m i cyc → v {
+    : ( Slice u ) io ( io_of m )
     : i old g_div
-    : i new + g_div cyc
+    : i new + old cyc
     = g_div & new 0xFFFF
-    = . m 0xFF04 # u & >> g_div 8 0xFF
-    : i tac & # i . m 0xFF07 255
+    ( slice_put [u] io 0x04 # u & >> new 8 0xFF )
+    : i tac ( slice_byte io 0x07 )
     ? == & tac 0x04 0 { ^ v } {}
     : i sel & tac 3
     : i sh ? == sel 0 10 ? == sel 1 4 ? == sel 2 6 8
     : ~ i edges - >> new sh >> old sh
     ~ > edges 0 {
-        : i t + & # i . m 0xFF05 255 1
+        : i t + ( slice_byte io 0x05 ) 1
         ? > t 0xFF {
-            = . m 0xFF05 # u & # i . m 0xFF06 255
-            = . m 0xFF0F # u | & # i . m 0xFF0F 255 0x04
+            ( slice_put [u] io 0x05 # u ( slice_byte io 0x06 ) )
+            ( slice_put [u] io 0x0F # u | ( slice_byte io 0x0F ) 0x04 )
         } {
-            = . m 0xFF05 # u & t 0xFF
+            ( slice_put [u] io 0x05 # u & t 0xFF )
         }
         = edges - edges 1
     }
 }
 
 // ── APU (sound) ──────────────────────────────────────────────────
-// Lazily allocate the host-drained stereo ring (one i64 per sample,
-// low16 = L, bits16-31 = R as 16-bit two's-complement).
-@ apu_alloc → v {
-    ? == g_audio 0 {
-        = g_audio_cap 8192
-        = g_audio ( zbuf * g_audio_cap 8 )
-    } {}
-}
-
 // Square duty: 1 when the wave is high at step `pos` (MSB-first patterns).
 @ duty_bit i duty i pos → i {
     : i pat ?? duty { 0 → 0x01 1 → 0x81 2 → 0x87 3 → 0x7E _ → 0x81 }
@@ -554,9 +558,8 @@ unsafe @ tick_timer i cyc → v {
 }
 
 // Current 4-bit wave-RAM nibble for channel 3 at its sample position.
-unsafe @ wave_nibble → i {
-    : *u m ( mem_raw )
-    : i byte & # i . m + 0xFF30 >> c3_pos 1 255
+@ wave_nibble inout Gb m → i {
+    : i byte ( pb m + 0xFF30 >> c3_pos 1 )
     ^ ? == 0 & c3_pos 1 & >> byte 4 15 & byte 15
 }
 
@@ -579,8 +582,8 @@ unsafe @ wave_nibble → i {
 }
 
 // Mix the four channels into one packed-stereo sample and push it.
-unsafe @ apu_sample → v {
-    ? >= g_audio_len g_audio_cap { ^ v } {}
+@ apu_sample inout Gb m → v {
+    ? >= g_audio_len ( slice_len [i] . m audio ) { ^ v } {}
     : i a1 ( sq_level c1_en c1_dac c1_duty c1_dpos c1_vol )
     : i a2 ( sq_level c2_en c2_dac c2_duty c2_dpos c2_vol )
     : i a3 ( ch3_level )
@@ -609,7 +612,7 @@ unsafe @ apu_sample → v {
     = r - r g_hp_r
     ? > l 32767 { = l 32767 } {} ? < l -32767 { = l -32767 } {}
     ? > r 32767 { = r 32767 } {} ? < r -32767 { = r -32767 } {}
-    ( nurl_poke g_audio g_audio_len | & l 0xFFFF << & r 0xFFFF 16 )
+    ( slice_put [i] . m audio g_audio_len | & l 0xFFFF << & r 0xFFFF 16 )
     = g_audio_len + g_audio_len 1
 }
 
@@ -672,7 +675,7 @@ unsafe @ apu_sample → v {
 @ noise_div i n → i { ^ ? == n 0 8 * n 16 }
 
 // Advance all channels + the frame sequencer + the resampler by `cyc`.
-@ tick_apu i cyc → v {
+@ tick_apu inout Gb m i cyc → v {
     ? == g_apu_on 0 { ^ v } {}
     // Channel 1 square
     ? != 0 c1_en {
@@ -687,7 +690,7 @@ unsafe @ apu_sample → v {
     // Channel 3 wave
     ? != 0 c3_en {
         = c3_tmr - c3_tmr cyc
-        ~ <= c3_tmr 0 { = c3_tmr + c3_tmr * - 2048 c3_freq 2 = c3_pos & + c3_pos 1 31 = c3_sample ( wave_nibble ) }
+        ~ <= c3_tmr 0 { = c3_tmr + c3_tmr * - 2048 c3_freq 2 = c3_pos & + c3_pos 1 31 = c3_sample ( wave_nibble m ) }
     } {}
     // Channel 4 noise
     ? != 0 c4_en {
@@ -700,11 +703,13 @@ unsafe @ apu_sample → v {
         }
     } {}
     // Frame sequencer @ 512 Hz (8192 T-cycles)
-    = g_fs_acc + g_fs_acc cyc
-    ~ >= g_fs_acc 8192 { = g_fs_acc - g_fs_acc 8192 ( fs_step ) }
+    : ~ i fs + g_fs_acc cyc
+    ~ >= fs 8192 { = fs - fs 8192 ( fs_step ) }
+    = g_fs_acc fs
     // Resample to g_smp_rate
-    = g_smp_acc + g_smp_acc * cyc g_smp_rate
-    ~ >= g_smp_acc 4194304 { = g_smp_acc - g_smp_acc 4194304 ( apu_sample ) }
+    : ~ i acc + g_smp_acc * cyc g_smp_rate
+    ~ >= acc 4194304 { = acc - acc 4194304 ( apu_sample m ) }
+    = g_smp_acc acc
 }
 
 // ── APU register writes (0xFF10..0xFF26, wave RAM 0xFF30..0xFF3F) ──
@@ -803,12 +808,12 @@ unsafe @ apu_sample → v {
 }
 
 // ── Main instruction step. Returns T-cycles consumed. ────────────
-@ step → i {
+@ step inout Gb m → i {
     // EI takes effect after the instruction following it.
     : i ime_apply g_ime_next
     = g_ime_next 0
 
-    : i op ( fetch8 )
+    : i op ( fetch8 m )
     // The HALT bug: PC fails to advance once after a HALT with IME=0
     // and a pending interrupt — re-read the same opcode byte.
     ? != g_halt_bug 0 { = g_halt_bug 0 = pc & - pc 1 0xFFFF } {}
@@ -820,7 +825,7 @@ unsafe @ apu_sample → v {
         ? == op 0x76 {
             = g_halt 1
             ? == g_ime 0 {
-                ? != 0 & & ( rd8 0xFF0F ) ( rd8 0xFFFF ) 0x1F {
+                ? != 0 & & ( rd8 m 0xFF0F ) ( rd8 m 0xFFFF ) 0x1F {
                     ? != ime_apply 0 {
                         // EI immediately before HALT with an interrupt
                         // already pending: NOT the halt bug (Pan Docs).
@@ -849,7 +854,7 @@ unsafe @ apu_sample → v {
                 } {}
             } {}
         } {
-            ( set_r & >> op 3 7 ( get_r & op 7 ) )
+            ( set_r m & >> op 3 7 ( get_r m & op 7 ) )
             = cyc ? | == & op 7 6 == & >> op 3 7 6 8 4
         }
         ? != ime_apply 0 { = g_ime 1 } {}
@@ -858,7 +863,7 @@ unsafe @ apu_sample → v {
 
     // ALU A,r block (0x80..0xBF).
     ? & >= op 0x80 <= op 0xBF {
-        ( alu & >> op 3 7 ( get_r & op 7 ) )
+        ( alu & >> op 3 7 ( get_r m & op 7 ) )
         = cyc ? == & op 7 6 8 4
         ? != ime_apply 0 { = g_ime 1 } {}
         ^ cyc
@@ -866,25 +871,25 @@ unsafe @ apu_sample → v {
 
     ?? op {
         0x00 → {}
-        0x10 → { ( fetch8 ) }  // STOP (treat as 2-byte NOP)
+        0x10 → { ( fetch8 m ) }  // STOP (treat as 2-byte NOP)
         0x76 → {}  // (handled above)
-        0xCB → { = cyc ( exec_cb ) }
+        0xCB → { = cyc ( exec_cb m ) }
 
         // 16-bit immediate loads.
-        0x01 → { ( set_bc ( fetch16 ) ) = cyc 12 }
-        0x11 → { ( set_de ( fetch16 ) ) = cyc 12 }
-        0x21 → { ( set_hl ( fetch16 ) ) = cyc 12 }
-        0x31 → { = sp ( fetch16 ) = cyc 12 }
+        0x01 → { ( set_bc ( fetch16 m ) ) = cyc 12 }
+        0x11 → { ( set_de ( fetch16 m ) ) = cyc 12 }
+        0x21 → { ( set_hl ( fetch16 m ) ) = cyc 12 }
+        0x31 → { = sp ( fetch16 m ) = cyc 12 }
 
         // LD (rr),A / LD A,(rr) and the HL+/HL- forms.
-        0x02 → { ( wr8 ( get_bc ) ra ) = cyc 8 }
-        0x12 → { ( wr8 ( get_de ) ra ) = cyc 8 }
-        0x22 → { ( wr8 ( get_hl ) ra ) ( set_hl & + ( get_hl ) 1 0xFFFF ) = cyc 8 }
-        0x32 → { ( wr8 ( get_hl ) ra ) ( set_hl & - ( get_hl ) 1 0xFFFF ) = cyc 8 }
-        0x0A → { = ra ( rd8 ( get_bc ) ) = cyc 8 }
-        0x1A → { = ra ( rd8 ( get_de ) ) = cyc 8 }
-        0x2A → { = ra ( rd8 ( get_hl ) ) ( set_hl & + ( get_hl ) 1 0xFFFF ) = cyc 8 }
-        0x3A → { = ra ( rd8 ( get_hl ) ) ( set_hl & - ( get_hl ) 1 0xFFFF ) = cyc 8 }
+        0x02 → { ( wr8 m ( get_bc ) ra ) = cyc 8 }
+        0x12 → { ( wr8 m ( get_de ) ra ) = cyc 8 }
+        0x22 → { ( wr8 m ( get_hl ) ra ) ( set_hl & + ( get_hl ) 1 0xFFFF ) = cyc 8 }
+        0x32 → { ( wr8 m ( get_hl ) ra ) ( set_hl & - ( get_hl ) 1 0xFFFF ) = cyc 8 }
+        0x0A → { = ra ( rd8 m ( get_bc ) ) = cyc 8 }
+        0x1A → { = ra ( rd8 m ( get_de ) ) = cyc 8 }
+        0x2A → { = ra ( rd8 m ( get_hl ) ) ( set_hl & + ( get_hl ) 1 0xFFFF ) = cyc 8 }
+        0x3A → { = ra ( rd8 m ( get_hl ) ) ( set_hl & - ( get_hl ) 1 0xFFFF ) = cyc 8 }
 
         // INC/DEC 16-bit.
         0x03 → { ( set_bc & + ( get_bc ) 1 0xFFFF ) = cyc 8 }
@@ -903,7 +908,7 @@ unsafe @ apu_sample → v {
         0x1C → { = re ( inc8 re ) }
         0x24 → { = rh ( inc8 rh ) }
         0x2C → { = rl ( inc8 rl ) }
-        0x34 → { ( wr8 ( get_hl ) ( inc8 ( rd8 ( get_hl ) ) ) ) = cyc 12 }
+        0x34 → { ( wr8 m ( get_hl ) ( inc8 ( rd8 m ( get_hl ) ) ) ) = cyc 12 }
         0x3C → { = ra ( inc8 ra ) }
         0x05 → { = rb ( dec8 rb ) }
         0x0D → { = rc ( dec8 rc ) }
@@ -911,18 +916,18 @@ unsafe @ apu_sample → v {
         0x1D → { = re ( dec8 re ) }
         0x25 → { = rh ( dec8 rh ) }
         0x2D → { = rl ( dec8 rl ) }
-        0x35 → { ( wr8 ( get_hl ) ( dec8 ( rd8 ( get_hl ) ) ) ) = cyc 12 }
+        0x35 → { ( wr8 m ( get_hl ) ( dec8 ( rd8 m ( get_hl ) ) ) ) = cyc 12 }
         0x3D → { = ra ( dec8 ra ) }
 
         // LD r,d8.
-        0x06 → { = rb ( fetch8 ) = cyc 8 }
-        0x0E → { = rc ( fetch8 ) = cyc 8 }
-        0x16 → { = rd ( fetch8 ) = cyc 8 }
-        0x1E → { = re ( fetch8 ) = cyc 8 }
-        0x26 → { = rh ( fetch8 ) = cyc 8 }
-        0x2E → { = rl ( fetch8 ) = cyc 8 }
-        0x36 → { ( wr8 ( get_hl ) ( fetch8 ) ) = cyc 12 }
-        0x3E → { = ra ( fetch8 ) = cyc 8 }
+        0x06 → { = rb ( fetch8 m ) = cyc 8 }
+        0x0E → { = rc ( fetch8 m ) = cyc 8 }
+        0x16 → { = rd ( fetch8 m ) = cyc 8 }
+        0x1E → { = re ( fetch8 m ) = cyc 8 }
+        0x26 → { = rh ( fetch8 m ) = cyc 8 }
+        0x2E → { = rl ( fetch8 m ) = cyc 8 }
+        0x36 → { ( wr8 m ( get_hl ) ( fetch8 m ) ) = cyc 12 }
+        0x3E → { = ra ( fetch8 m ) = cyc 8 }
 
         // Rotates on A.
         0x07 → { ( do_rlca ) }
@@ -943,79 +948,79 @@ unsafe @ apu_sample → v {
         0x39 → { ( add_hl sp ) = cyc 8 }
 
         // LD (a16),SP.
-        0x08 → { : i a ( fetch16 ) ( wr16 a sp ) = cyc 20 }
+        0x08 → { : i a ( fetch16 m ) ( wr16 m a sp ) = cyc 20 }
 
         // Relative jumps.
-        0x18 → { ( do_jr T ) = cyc 12 }
-        0x20 → { = cyc ? ( do_jr == ( flag_z ) 0 ) 12 8 }
-        0x28 → { = cyc ? ( do_jr == ( flag_z ) 1 ) 12 8 }
-        0x30 → { = cyc ? ( do_jr == ( flag_c ) 0 ) 12 8 }
-        0x38 → { = cyc ? ( do_jr == ( flag_c ) 1 ) 12 8 }
+        0x18 → { ( do_jr m T ) = cyc 12 }
+        0x20 → { = cyc ? ( do_jr m == ( flag_z ) 0 ) 12 8 }
+        0x28 → { = cyc ? ( do_jr m == ( flag_z ) 1 ) 12 8 }
+        0x30 → { = cyc ? ( do_jr m == ( flag_c ) 0 ) 12 8 }
+        0x38 → { = cyc ? ( do_jr m == ( flag_c ) 1 ) 12 8 }
 
         // ALU A,d8.
-        0xC6 → { ( alu_add ( fetch8 ) ) = cyc 8 }
-        0xCE → { ( alu_adc ( fetch8 ) ) = cyc 8 }
-        0xD6 → { ( alu_sub ( fetch8 ) ) = cyc 8 }
-        0xDE → { ( alu_sbc ( fetch8 ) ) = cyc 8 }
-        0xE6 → { ( alu_and ( fetch8 ) ) = cyc 8 }
-        0xEE → { ( alu_xor ( fetch8 ) ) = cyc 8 }
-        0xF6 → { ( alu_or ( fetch8 ) ) = cyc 8 }
-        0xFE → { ( alu_cp ( fetch8 ) ) = cyc 8 }
+        0xC6 → { ( alu_add ( fetch8 m ) ) = cyc 8 }
+        0xCE → { ( alu_adc ( fetch8 m ) ) = cyc 8 }
+        0xD6 → { ( alu_sub ( fetch8 m ) ) = cyc 8 }
+        0xDE → { ( alu_sbc ( fetch8 m ) ) = cyc 8 }
+        0xE6 → { ( alu_and ( fetch8 m ) ) = cyc 8 }
+        0xEE → { ( alu_xor ( fetch8 m ) ) = cyc 8 }
+        0xF6 → { ( alu_or ( fetch8 m ) ) = cyc 8 }
+        0xFE → { ( alu_cp ( fetch8 m ) ) = cyc 8 }
 
         // PUSH / POP.
-        0xC1 → { ( set_bc ( pop16 ) ) = cyc 12 }
-        0xD1 → { ( set_de ( pop16 ) ) = cyc 12 }
-        0xE1 → { ( set_hl ( pop16 ) ) = cyc 12 }
-        0xF1 → { ( set_af ( pop16 ) ) = cyc 12 }
-        0xC5 → { ( push16 ( get_bc ) ) = cyc 16 }
-        0xD5 → { ( push16 ( get_de ) ) = cyc 16 }
-        0xE5 → { ( push16 ( get_hl ) ) = cyc 16 }
-        0xF5 → { ( push16 ( get_af ) ) = cyc 16 }
+        0xC1 → { ( set_bc ( pop16 m ) ) = cyc 12 }
+        0xD1 → { ( set_de ( pop16 m ) ) = cyc 12 }
+        0xE1 → { ( set_hl ( pop16 m ) ) = cyc 12 }
+        0xF1 → { ( set_af ( pop16 m ) ) = cyc 12 }
+        0xC5 → { ( push16 m ( get_bc ) ) = cyc 16 }
+        0xD5 → { ( push16 m ( get_de ) ) = cyc 16 }
+        0xE5 → { ( push16 m ( get_hl ) ) = cyc 16 }
+        0xF5 → { ( push16 m ( get_af ) ) = cyc 16 }
 
         // Absolute jumps.
-        0xC3 → { = pc ( fetch16 ) = cyc 16 }
+        0xC3 → { = pc ( fetch16 m ) = cyc 16 }
         0xE9 → { = pc ( get_hl ) }
-        0xC2 → { = cyc ? ( do_jp == ( flag_z ) 0 ) 16 12 }
-        0xCA → { = cyc ? ( do_jp == ( flag_z ) 1 ) 16 12 }
-        0xD2 → { = cyc ? ( do_jp == ( flag_c ) 0 ) 16 12 }
-        0xDA → { = cyc ? ( do_jp == ( flag_c ) 1 ) 16 12 }
+        0xC2 → { = cyc ? ( do_jp m == ( flag_z ) 0 ) 16 12 }
+        0xCA → { = cyc ? ( do_jp m == ( flag_z ) 1 ) 16 12 }
+        0xD2 → { = cyc ? ( do_jp m == ( flag_c ) 0 ) 16 12 }
+        0xDA → { = cyc ? ( do_jp m == ( flag_c ) 1 ) 16 12 }
 
         // CALL.
-        0xCD → { : i a ( fetch16 ) ( push16 pc ) = pc a = cyc 24 }
-        0xC4 → { = cyc ? ( do_call == ( flag_z ) 0 ) 24 12 }
-        0xCC → { = cyc ? ( do_call == ( flag_z ) 1 ) 24 12 }
-        0xD4 → { = cyc ? ( do_call == ( flag_c ) 0 ) 24 12 }
-        0xDC → { = cyc ? ( do_call == ( flag_c ) 1 ) 24 12 }
+        0xCD → { : i a ( fetch16 m ) ( push16 m pc ) = pc a = cyc 24 }
+        0xC4 → { = cyc ? ( do_call m == ( flag_z ) 0 ) 24 12 }
+        0xCC → { = cyc ? ( do_call m == ( flag_z ) 1 ) 24 12 }
+        0xD4 → { = cyc ? ( do_call m == ( flag_c ) 0 ) 24 12 }
+        0xDC → { = cyc ? ( do_call m == ( flag_c ) 1 ) 24 12 }
 
         // RET / RETI.
-        0xC9 → { = pc ( pop16 ) = cyc 16 }
-        0xD9 → { = pc ( pop16 ) = g_ime 1 = cyc 16 }
-        0xC0 → { = cyc ? ( do_ret == ( flag_z ) 0 ) 20 8 }
-        0xC8 → { = cyc ? ( do_ret == ( flag_z ) 1 ) 20 8 }
-        0xD0 → { = cyc ? ( do_ret == ( flag_c ) 0 ) 20 8 }
-        0xD8 → { = cyc ? ( do_ret == ( flag_c ) 1 ) 20 8 }
+        0xC9 → { = pc ( pop16 m ) = cyc 16 }
+        0xD9 → { = pc ( pop16 m ) = g_ime 1 = cyc 16 }
+        0xC0 → { = cyc ? ( do_ret m == ( flag_z ) 0 ) 20 8 }
+        0xC8 → { = cyc ? ( do_ret m == ( flag_z ) 1 ) 20 8 }
+        0xD0 → { = cyc ? ( do_ret m == ( flag_c ) 0 ) 20 8 }
+        0xD8 → { = cyc ? ( do_ret m == ( flag_c ) 1 ) 20 8 }
 
         // RST.
-        0xC7 → { ( push16 pc ) = pc 0x00 = cyc 16 }
-        0xCF → { ( push16 pc ) = pc 0x08 = cyc 16 }
-        0xD7 → { ( push16 pc ) = pc 0x10 = cyc 16 }
-        0xDF → { ( push16 pc ) = pc 0x18 = cyc 16 }
-        0xE7 → { ( push16 pc ) = pc 0x20 = cyc 16 }
-        0xEF → { ( push16 pc ) = pc 0x28 = cyc 16 }
-        0xF7 → { ( push16 pc ) = pc 0x30 = cyc 16 }
-        0xFF → { ( push16 pc ) = pc 0x38 = cyc 16 }
+        0xC7 → { ( push16 m pc ) = pc 0x00 = cyc 16 }
+        0xCF → { ( push16 m pc ) = pc 0x08 = cyc 16 }
+        0xD7 → { ( push16 m pc ) = pc 0x10 = cyc 16 }
+        0xDF → { ( push16 m pc ) = pc 0x18 = cyc 16 }
+        0xE7 → { ( push16 m pc ) = pc 0x20 = cyc 16 }
+        0xEF → { ( push16 m pc ) = pc 0x28 = cyc 16 }
+        0xF7 → { ( push16 m pc ) = pc 0x30 = cyc 16 }
+        0xFF → { ( push16 m pc ) = pc 0x38 = cyc 16 }
 
         // High RAM / IO direct loads.
-        0xE0 → { ( wr8 + 0xFF00 ( fetch8 ) ra ) = cyc 12 }  // LDH (a8),A
-        0xF0 → { = ra ( rd8 + 0xFF00 ( fetch8 ) ) = cyc 12 }  // LDH A,(a8)
-        0xE2 → { ( wr8 + 0xFF00 rc ra ) = cyc 8 }  // LD (C),A
-        0xF2 → { = ra ( rd8 + 0xFF00 rc ) = cyc 8 }  // LD A,(C)
-        0xEA → { ( wr8 ( fetch16 ) ra ) = cyc 16 }  // LD (a16),A
-        0xFA → { = ra ( rd8 ( fetch16 ) ) = cyc 16 }  // LD A,(a16)
+        0xE0 → { ( wr8 m + 0xFF00 ( fetch8 m ) ra ) = cyc 12 }  // LDH (a8),A
+        0xF0 → { = ra ( rd8 m + 0xFF00 ( fetch8 m ) ) = cyc 12 }  // LDH A,(a8)
+        0xE2 → { ( wr8 m + 0xFF00 rc ra ) = cyc 8 }  // LD (C),A
+        0xF2 → { = ra ( rd8 m + 0xFF00 rc ) = cyc 8 }  // LD A,(C)
+        0xEA → { ( wr8 m ( fetch16 m ) ra ) = cyc 16 }  // LD (a16),A
+        0xFA → { = ra ( rd8 m ( fetch16 m ) ) = cyc 16 }  // LD A,(a16)
 
         // SP arithmetic.
-        0xE8 → { ( add_sp_e ) = cyc 16 }  // ADD SP,r8
-        0xF8 → { ( ld_hl_sp_e ) = cyc 12 }  // LD HL,SP+r8
+        0xE8 → { ( add_sp_e m ) = cyc 16 }  // ADD SP,r8
+        0xF8 → { ( ld_hl_sp_e m ) = cyc 12 }  // LD HL,SP+r8
         0xF9 → { = sp ( get_hl ) = cyc 8 }  // LD SP,HL
 
         // Interrupt enable/disable.
@@ -1031,8 +1036,8 @@ unsafe @ apu_sample → v {
 
 // Signed relative jump; `cond` gates the branch. Returns cond (so the
 // caller can pick taken/not-taken cycles).
-@ do_jr b cond → b {
-    : i off ( fetch8 )
+@ do_jr inout Gb m b cond → b {
+    : i off ( fetch8 m )
     ? cond {
         : i so ? > off 127 - off 256 off
         = pc & + pc so 0xFFFF
@@ -1040,34 +1045,34 @@ unsafe @ apu_sample → v {
     ^ cond
 }
 
-@ do_jp b cond → b {
-    : i a ( fetch16 )
+@ do_jp inout Gb m b cond → b {
+    : i a ( fetch16 m )
     ? cond { = pc a } {}
     ^ cond
 }
 
-@ do_call b cond → b {
-    : i a ( fetch16 )
-    ? cond { ( push16 pc ) = pc a } {}
+@ do_call inout Gb m b cond → b {
+    : i a ( fetch16 m )
+    ? cond { ( push16 m pc ) = pc a } {}
     ^ cond
 }
 
-@ do_ret b cond → b {
-    ? cond { = pc ( pop16 ) } {}
+@ do_ret inout Gb m b cond → b {
+    ? cond { = pc ( pop16 m ) } {}
     ^ cond
 }
 
 // ADD SP,r8 — 16-bit SP plus a signed byte; flags from the low byte add.
-@ add_sp_e → v {
-    : i off ( fetch8 )
+@ add_sp_e inout Gb m → v {
+    : i off ( fetch8 m )
     : i so ? > off 127 - off 256 off
     : i r & + sp so 0xFFFF
     ( set_flags 0 0 ? > + & sp 0xF & off 0xF 0xF 1 0 ? > + & sp 0xFF & off 0xFF 0xFF 1 0 )
     = sp r
 }
 
-@ ld_hl_sp_e → v {
-    : i off ( fetch8 )
+@ ld_hl_sp_e inout Gb m → v {
+    : i off ( fetch8 m )
     : i so ? > off 127 - off 256 off
     ( set_flags 0 0 ? > + & sp 0xF & off 0xF 0xF 1 0 ? > + & sp 0xFF & off 0xFF 0xFF 1 0 )
     ( set_hl & + sp so 0xFFFF )
@@ -1080,7 +1085,7 @@ unsafe @ apu_sample → v {
 }
 
 // ── Boot: post-DMG-bootrom register + IO state ───────────────────
-unsafe @ boot_state → v {
+@ boot_state inout Gb m → v {
     = ra 0x01 = rf 0xB0
     = rb 0x00 = rc 0x13
     = rd 0x00 = re 0xD8
@@ -1089,17 +1094,16 @@ unsafe @ boot_state → v {
     = pc 0x0100
     = g_ime 0
     = g_div 0xABCC  // internal divider at DMG boot-ROM handoff
-    : *u m ( mem_raw )
-    = . m 0xFF04 # u 0xAB  // DIV (high byte of g_div)
-    = . m 0xFF05 # u 0x00  // TIMA
-    = . m 0xFF06 # u 0x00  // TMA
-    = . m 0xFF07 # u 0x00  // TAC
-    = . m 0xFF0F # u 0xE1  // IF
-    = . m 0xFF40 # u 0x91  // LCDC
-    = . m 0xFF41 # u 0x85  // STAT
-    = . m 0xFF44 # u 0x00  // LY
-    = . m 0xFF47 # u 0xFC  // BGP
-    = . m 0xFFFF # u 0x00  // IE
+    ( pw m 0xFF04 0xAB )  // DIV (high byte of g_div)
+    ( pw m 0xFF05 0x00 )  // TIMA
+    ( pw m 0xFF06 0x00 )  // TMA
+    ( pw m 0xFF07 0x00 )  // TAC
+    ( pw m 0xFF0F 0xE1 )  // IF
+    ( pw m 0xFF40 0x91 )  // LCDC
+    ( pw m 0xFF41 0x85 )  // STAT
+    ( pw m 0xFF44 0x00 )  // LY
+    ( pw m 0xFF47 0xFC )  // BGP
+    ( pw m 0xFFFF 0x00 )  // IE
 }
 
 // ── PPU (background / window / sprites) ──────────────────────────
@@ -1110,33 +1114,53 @@ unsafe @ boot_state → v {
 // OAM / register state into `g_fb`. Sufficient for static reference
 // images (dmg-acid2); mid-scanline register tricks are out of scope.
 
-// Raw byte read (no joypad/IO interception) — for VRAM/OAM/register reads.
-unsafe @ pb i addr → i { : *u m ( mem_raw ) ^ & # i . m & addr 0xFFFF 255 }
-
-// Colour index 0..3 of a background/window tile pixel at (px,py) in the
-// 256×256 map space rooted at `map_base`.
-@ tile_color_at i map_base i unsigned_data i px i py → i {
+// The row of a background/window tile at (px,py) in the 256×256 map space
+// rooted at `map_base`: its low bit plane, and its high one above it.
+@ tile_row_at ( Slice u ) ram i map_base i unsigned_data i px i py → i {
     : i tx & >> px 3 31
     : i ty & >> py 3 31
-    : i tile_idx ( pb + map_base + * ty 32 tx )
+    : i tile_idx ( slice_byte ram & + map_base + * ty 32 tx 0xFFFF )
     : i signed_idx ? > tile_idx 127 - tile_idx 256 tile_idx
     : i tile_addr ? != 0 unsigned_data + 0x8000 * tile_idx 16 + 0x9000 * signed_idx 16
-    : i row & py 7
-    : i lo ( pb + tile_addr * row 2 )
-    : i hi ( pb + tile_addr + * row 2 1 )
-    : i bit - 7 & px 7
-    ^ | << & >> hi bit 1 1 & >> lo bit 1
+    : i at_row & + tile_addr * & py 7 2 0xFFFF
+    ^ | ( slice_byte ram at_row ) << ( slice_byte ram | at_row 1 ) 8
 }
 
-unsafe @ ppu_render_bg i y → v {
-    : *u fb # *u g_fb
-    : *u bgi # *u g_bgidx
-    : i lcdc ( pb 0xFF40 )
-    : i bgp ( pb 0xFF47 )
-    : i scx ( pb 0xFF43 )
-    : i scy ( pb 0xFF42 )
-    : i wy ( pb 0xFF4A )
-    : i wx ( pb 0xFF4B )
+// One stretch of a scanline, [x0, x1) of its 160 pixels, from the map at
+// `map_base`: pixel x shows column px0 + x and row py of the map space.
+@ ppu_run ( Slice u ) ram ( Slice u ) bgi ( Slice u ) line i map_base i unsigned_data i bgp i px0 i py i x0 i x1 → v {
+    : ~ i x x0
+    ~ < x x1 {
+        // One tile, up to the next multiple of 8 in the map or the end: its
+        // two bit planes, the pixel to draw at bit 7 of each.
+        : i px & + px0 x 0xFF
+        : ~ i row << ( tile_row_at ram map_base unsigned_data px py ) & px 7
+        : i left - 8 & px 7
+        : i n ? > left - x1 x - x1 x left
+        : ( Slice u ) idx_to ( slice_window [u] bgi x n )
+        : ( Slice u ) shade_to ( slice_window [u] line x n )
+        : ~ i k 0
+        ~ < k n {
+            : i cidx | & >> row 14 2 & >> row 7 1
+            ( slice_put [u] idx_to k # u cidx )
+            ( slice_put [u] shade_to k # u & >> bgp * cidx 2 3 )
+            = row << row 1
+            = k + k 1
+        }
+        = x + x n
+    }
+}
+
+@ ppu_render_bg inout Gb m i y → v {
+    : ( Slice u ) ram ( ram_of m )
+    : ( Slice u ) bgi ( slice_prefix [u] . m bgidx 160 )
+    : ( Slice u ) line ( slice_window [u] . m fb * y 160 160 )
+    : i lcdc ( slice_byte ram 0xFF40 )
+    : i bgp ( slice_byte ram 0xFF47 )
+    : i scx ( slice_byte ram 0xFF43 )
+    : i scy ( slice_byte ram 0xFF42 )
+    : i wy ( slice_byte ram 0xFF4A )
+    : i wx ( slice_byte ram 0xFF4B )
     : i bg_on & lcdc 0x01
     : i win_on & lcdc 0x20
     : i bg_map ? != 0 & lcdc 0x08 0x9C00 0x9800
@@ -1147,79 +1171,73 @@ unsafe @ ppu_render_bg i y → v {
     // when the window is switched on partway down the frame (as dmg-acid2
     // does at LY=112), its first visible row reads window-map row 0.
     : i win_active ? & & != 0 win_on >= y wy <= wx 166 1 0
-    : ~ i x 0
-    ~ < x 160 {
-        : ~ i cidx 0
-        ? != 0 bg_on {
-            ? & != 0 win_active >= x - wx 7 {
-                = cidx ( tile_color_at win_map udata - x - wx 7 g_wly )
-            } {
-                = cidx ( tile_color_at bg_map udata & + x scx 0xFF & + y scy 0xFF )
-            }
-        } {}
-        = . bgi x # u cidx
-        = . fb + * y 160 x # u & >> bgp * cidx 2 3
-        = x + x 1
+    // Background up to the window's left edge, the window from there on.
+    : i left ? < wx 7 0 - wx 7
+    : i split ? != 0 win_active left 160
+    ? != 0 bg_on {
+        ( ppu_run ram bgi line bg_map udata bgp scx & + y scy 0xFF 0 split )
+        ( ppu_run ram bgi line win_map udata bgp - 7 wx g_wly split 160 )
+    } {
+        : ~ i x 0
+        ~ < x 160 { ( slice_put [u] bgi x # u 0 ) ( slice_put [u] line x # u & bgp 3 ) = x + x 1 }
     }
     ? != 0 win_active { = g_wly + g_wly 1 } {}
 }
 
 // p should be drawn BEFORE q (p is the lower-priority sprite) iff p has
 // the larger X, or equal X and the larger OAM index. DMG rule.
-@ pri_before i p i q → b {
-    : i xp ( pb + + 0xFE00 * p 4 1 )
-    : i xq ( pb + + 0xFE00 * q 4 1 )
+@ pri_before ( Slice u ) ram i p i q → b {
+    : i xp ( slice_byte ram + + 0xFE00 * p 4 1 )
+    : i xq ( slice_byte ram + + 0xFE00 * q 4 1 )
     ? > xp xq { ^ T } {}
     ? < xp xq { ^ F } {}
     ^ > p q
 }
 
-unsafe @ ppu_render_sprites i y → v {
-    : i lcdc ( pb 0xFF40 )
+@ ppu_render_sprites inout Gb m i y → v {
+    : ( Slice u ) ram ( ram_of m )
+    : i lcdc ( slice_byte ram 0xFF40 )
     ? == 0 & lcdc 0x02 { ^ v } {}
-    : *u fb # *u g_fb
-    : *u bgi # *u g_bgidx
-    : *u spr # *u g_spr
     : i sh ? != 0 & lcdc 0x04 16 8
     // Pick the first ≤10 sprites (OAM order) covering this line.
     : ~ i cnt 0
     : ~ i si 0
     ~ & < si 40 < cnt 10 {
-        : i oy - ( pb + 0xFE00 * si 4 ) 16
-        ? & >= y oy < y + oy sh { = . spr cnt # u si = cnt + cnt 1 } {}
+        : i oy - ( slice_byte ram + 0xFE00 * si 4 ) 16
+        ? & >= y oy < y + oy sh { ( put . m spr cnt si ) = cnt + cnt 1 } {}
         = si + si 1
     }
     // Insertion-sort selected by lowest-priority-first so the highest-
     // priority sprite is drawn last (on top).
     : ~ i a 1
     ~ < a cnt {
-        : i key # i . spr a
+        : i key ( at . m spr a )
         : ~ i b - a 1
-        ~ & >= b 0 ( pri_before key # i . spr b ) {
-            = . spr + b 1 . spr b
+        ~ & >= b 0 ( pri_before ram key ( at . m spr b ) ) {
+            ( put . m spr + b 1 ( at . m spr b ) )
             = b - b 1
         }
-        = . spr + b 1 # u key
+        ( put . m spr + b 1 key )
         = a + a 1
     }
     // Draw.
     : ~ i k 0
     ~ < k cnt {
-        : i idx # i . spr k
+        : i idx ( at . m spr k )
         : i base + 0xFE00 * idx 4
-        : i oy - ( pb base ) 16
-        : i ox - ( pb + base 1 ) 8
-        : i tile ( pb + base 2 )
-        : i attr ( pb + base 3 )
+        : i oy - ( slice_byte ram base ) 16
+        : i ox - ( slice_byte ram + base 1 ) 8
+        : i tile ( slice_byte ram + base 2 )
+        : i attr ( slice_byte ram + base 3 )
         : i behind & attr 0x80
-        : i obp ? != 0 & attr 0x10 ( pb 0xFF49 ) ( pb 0xFF48 )
+        : i obp ? != 0 & attr 0x10 ( slice_byte ram 0xFF49 ) ( slice_byte ram 0xFF48 )
         : ~ i row - y oy
         ? != 0 & attr 0x40 { = row - - sh 1 row } {}  // Y-flip
         : ~ i tnum ? == sh 16 & tile 0xFE tile
         ? & == sh 16 >= row 8 { = tnum | tnum 1 = row - row 8 } {}
         : i taddr + 0x8000 * tnum 16
-        : i lo ( pb + taddr * row 2 )
-        : i hi ( pb + taddr + * row 2 1 )
+        : i lo ( slice_byte ram + taddr * row 2 )
+        : i hi ( slice_byte ram + taddr + * row 2 1 )
         : ~ i px 0
         ~ < px 8 {
             : i sxp + ox px
@@ -1227,8 +1245,8 @@ unsafe @ ppu_render_sprites i y → v {
                 : i bit ? != 0 & attr 0x20 px - 7 px  // X-flip
                 : i cidx | << & >> hi bit 1 1 & >> lo bit 1
                 ? != 0 cidx {
-                    ? | == 0 behind == 0 # i . bgi sxp {
-                        = . fb + * y 160 sxp # u & >> obp * cidx 2 3
+                    ? | == 0 behind == 0 ( at . m bgidx sxp ) {
+                        ( put . m fb + * y 160 sxp & >> obp * cidx 2 3 )
                     } {}
                 } {}
             } {}
@@ -1246,47 +1264,45 @@ unsafe @ ppu_render_sprites i y → v {
 // mechanism dmg-acid2 uses for the mohawk, the window-drawn right eye,
 // the smile and the credit line. A line-based renderer suffices — no
 // T-cycle accuracy needed (per the dmg-acid2 spec).
-unsafe @ tick_ppu i cyc → v {
-    : *u m ( mem_raw )
-    : i lcdc & # i . m 0xFF40 255
+@ tick_ppu inout Gb m i cyc → v {
+    : ( Slice u ) io ( io_of m )
+    : i lcdc ( slice_byte io 0x40 )
     ? == 0 & lcdc 0x80 {  // LCD off → LY=0, mode 0
         = g_dot 0
-        = . m 0xFF44 # u 0
-        = . m 0xFF41 # u & # i . m 0xFF41 255 0xFC
+        ( slice_put [u] io 0x44 # u 0 )
+        ( slice_put [u] io 0x41 # u & ( slice_byte io 0x41 ) 0xFC )
         ^ v
     } {}
-    = g_dot + g_dot cyc
-    ~ >= g_dot 456 {
-        = g_dot - g_dot 456
-        : i ly & # i . m 0xFF44 255
+    : ~ i dot + g_dot cyc
+    ~ >= dot 456 {
+        = dot - dot 456
+        : i ly ( slice_byte io 0x44 )
         // The line `ly` has fully scanned out — its registers are final.
-        ? < ly 144 { ( ppu_render_bg ly ) ( ppu_render_sprites ly ) } {}
+        ? < ly 144 { ( ppu_render_bg m ly ) ( ppu_render_sprites m ly ) } {}
         : i nly ? > + ly 1 153 0 + ly 1
         ? == nly 0 { = g_wly 0 } {}  // window line counter resets each frame
-        = . m 0xFF44 # u nly
+        ( slice_put [u] io 0x44 # u nly )
         // LY=LYC coincidence STAT interrupt (STAT bit 6) for the new line,
         // so its handler runs during the upcoming line and sets that
         // line's registers before it renders.
-        ? & == nly & # i . m 0xFF45 255 != 0 & & # i . m 0xFF41 255 0x40 {
-            = . m 0xFF0F # u | & # i . m 0xFF0F 255 0x02
+        ? & == nly ( slice_byte io 0x45 ) != 0 & ( slice_byte io 0x41 ) 0x40 {
+            ( slice_put [u] io 0x0F # u | ( slice_byte io 0x0F ) 0x02 )
         } {}
         ? == nly 144 {
-            = . m 0xFF0F # u | & # i . m 0xFF0F 255 0x01  // vblank IRQ
-            ? != 0 & & # i . m 0xFF41 255 0x10 { = . m 0xFF0F # u | & # i . m 0xFF0F 255 0x02 } {}
+            ( slice_put [u] io 0x0F # u | ( slice_byte io 0x0F ) 0x01 )  // vblank IRQ
+            ? != 0 & ( slice_byte io 0x41 ) 0x10 { ( slice_put [u] io 0x0F # u | ( slice_byte io 0x0F ) 0x02 ) } {}
             = g_frames + g_frames 1
         } {}
     }
+    = g_dot dot
     // STAT: LYC coincidence (bit 2) + mode (bits 0-1).
-    : i ly2 & # i . m 0xFF44 255
-    : i lyc & # i . m 0xFF45 255
-    : i mode ? >= ly2 144 1 ? < g_dot 80 2 ? < g_dot 252 3 0
+    : i ly2 ( slice_byte io 0x44 )
+    : i lyc ( slice_byte io 0x45 )
+    : i mode ? >= ly2 144 1 ? < dot 80 2 ? < dot 252 3 0
     : i coin ? == ly2 lyc 0x04 0
-    : i stat | & & # i . m 0xFF41 255 0xF8 | coin mode
-    = . m 0xFF41 # u stat
+    : i stat | & ( slice_byte io 0x41 ) 0xF8 | coin mode
+    ( slice_put [u] io 0x41 # u stat )
 }
-
-// Dump the framebuffer as 144 lines of 160 shade digits (0..3) — diffable
-// against the reference image.
 
 // ── Cartridge loading ────────────────────────────────────────────
 @ next_pow2 i n → i {
@@ -1315,43 +1331,52 @@ unsafe @ tick_ppu i cyc → v {
     }
 }
 
-// Set up the machine for a freshly-loaded `n`-byte ROM at `rp`: zero the
-// 64 KiB address space, copy the full ROM into a power-of-two-sized
-// buffer, allocate external RAM, and pick the mapper from the cart-type
-// byte. Resets the PPU scratch + serial too.
-unsafe @ cart_load * u rp i n → v {
-    = g_mem ( zbuf 65536 )
-    = g_fb ( zbuf 23040 )
-    = g_bgidx ( zbuf 160 )
-    = g_spr ( zbuf 16 )
-    : i romcap ? > n 0x8000 ( next_pow2 n ) 0x8000
-    = g_romsize romcap
-    = g_rom ( zbuf romcap )
-    : *u rom # *u g_rom
-    : ~ i i 0
-    ~ < i n { = . rom i . rp i = i + i 1 }
-    = g_eram ( zbuf 0x20000 )
-    = g_mbc ( mbc_of & # i . rp 0x147 255 )
+// The memory of a machine that is to run a ROM of `n` bytes, all zero.
+@ gb_memory i n → GbMem {
+    ^ @ GbMem {
+        ( vec_zeroed [u] 0x10000 )
+        ( vec_zeroed [u] ? > n 0x8000 ( next_pow2 n ) 0x8000 )
+        ( vec_zeroed [u] 0x20000 )
+        ( vec_zeroed [u] 23040 )
+        ( vec_zeroed [u] 160 )
+        ( vec_zeroed [u] 16 )
+        ( vec_zeroed [i] 8192 )
+    }
+}
+
+// The machine on fresh memory `mem` with the ROM `image` in it: copies the
+// ROM, picks the mapper from the cart-type byte, and resets the registers
+// and the chips.
+@ cart_load GbMem mem ( Slice u ) image → Gb {
+    : ~ Gb m @ Gb {
+        ( slice_from_vec [u] . mem ram )
+        ( slice_from_vec [u] . mem rom )
+        ( slice_from_vec [u] . mem eram )
+        ( slice_from_vec [u] . mem fb )
+        ( slice_from_vec [u] . mem bgidx )
+        ( slice_from_vec [u] . mem spr )
+        ( slice_from_vec [i] . mem audio )
+        ( string_with_cap 64 )
+    }
+    ( slice_copy [u] . m rom image )
+    = g_mbc ( mbc_of ( slice_byte . m rom 0x147 ) )
     = g_rombank 1
     = g_rambank 0
     = g_ram_en 0
     = g_mode 0
     = g_joyp 0
     = g_joysel 0
-    = g_serial ( string_with_cap 64 )
     = g_frames 0
     = g_dot 0
-    ( apu_alloc )
     = g_apu_on 0 = g_audio_len 0 = g_fs_acc 0 = g_fs_step 0 = g_smp_acc 0
     = g_hp_l 0 = g_hp_r 0
     = c1_en 0 = c2_en 0 = c3_en 0 = c4_en 0
-    ( boot_state )
+    ( boot_state m )
+    ^ m
 }
 
-// Run a ROM for `frames` frames, then dump the framebuffer.
-
 // Advance the timer + PPU together by `n` T-cycles.
-@ clock i n → v { ( tick_timer n ) ( tick_ppu n ) ( tick_apu n ) }
+@ clock inout Gb m i n → v { ( tick_timer m n ) ( tick_ppu m n ) ( tick_apu m n ) }
 
 // Execute one CPU step with sub-instruction-accurate clocking, returning
 // the T-cycles consumed. The opcode-fetch M-cycle (4 T-cycles) is clocked
@@ -1362,30 +1387,30 @@ unsafe @ cart_load * u rp i n → v {
 // instruction's *total* timing identical (instr_timing stays exact) while
 // fixing the phase at which time-varying registers are sampled — which is
 // what timer/LY-driven games like Tobu Tobu Girl depend on.
-@ cpu_advance → i {
+@ cpu_advance inout Gb m → i {
     : ~ i used 4
     ? == g_halt 0 {
-        ( clock 4 )
-        = used ( step )
-        ? > used 4 { ( clock - used 4 ) } {}
+        ( clock m 4 )
+        = used ( step m )
+        ? > used 4 { ( clock m - used 4 ) } {}
     } {
-        ( clock 4 )  // HALT idles 4 T-cycles
+        ( clock m 4 )  // HALT idles 4 T-cycles
     }
     // Interrupt dispatch costs 20 T-cycles — clock them too (else the
     // timer/PPU drift slow by 20 cycles per serviced interrupt).
-    : i ic ( service_interrupts )
-    ? != ic 0 { ( clock ic ) = used + used ic } {}
+    : i ic ( service_interrupts m )
+    ? != ic 0 { ( clock m ic ) = used + used ic } {}
     ^ used
 }
 
 // Run the emulator until the next vblank (one full frame ≈ 70224 cycles).
 // Shared by the browser build's per-rAF step. The guard bounds a frame
 // in case the LCD is off (no vblank) so the loop always returns.
-@ run_one_frame → v {
+@ run_one_frame inout Gb m → v {
     : i start g_frames
     : ~ i guard 0
     ~ & == g_frames start < guard 400000 {
-        ( cpu_advance )
+        ( cpu_advance m )
         = guard + guard 1
     }
 }
@@ -1422,34 +1447,57 @@ $ `stdlib/ext/canvas.nu`
 
 // Copy the 160×144 GB framebuffer into the canvas surface (one i64 per
 // pixel; the low 32 bits carry the ARGB value).
-unsafe @ blit ( Vec i ) fb → v {
-    : *u gb # *u g_fb
+@ blit inout Gb m ( Vec i ) fb → v {
+    : ( Slice u ) src ( slice_prefix [u] . m fb 23040 )
+    : ( Slice i ) dst ( slice_prefix [i] ( slice_from_vec [i] fb ) 23040 )
     : ~ i i 0
     ~ < i 23040 {
-        ( vec_put [i] fb i ( shade_argb & # i . gb i 255 ) )
+        ( slice_put [i] dst i ( shade_argb ( slice_byte src i ) ) )
         = i + i 1
     }
 }
 
-unsafe @ main → i {
-    // Pull the selected ROM from the host into a scratch buffer, boot it
-    // (cart_load copies it).
+// The ROM the page has selected, empty when there is none.
+// SAFETY: both host calls take and give numbers only; the bytes go into a
+// Vec of this function's own.
+unsafe @ rom_pull → ( Vec u ) {
     : i n ( host_rom_size )
-    ? <= n 1 { ^ 1 } {}
-    : ( Vec u ) rom ( vec_with_cap [u] n )
+    : ( Vec u ) rom ( vec_new [u] )
     : ~ i i 0
     ~ < i n { ( vec_push [u] rom # u ( host_rom_byte i ) ) = i + i 1 }
-    ( cart_load ( vec_data [u] rom ) n )
+    ^ rom
+}
+
+// SAFETY: the host call takes nothing and gives a number.
+unsafe @ joypad_poll → v { = g_joyp & ( host_joypad ) 255 }
+
+// Hand this frame's samples to Web Audio.
+// SAFETY: the host reads n samples from the address during this call and
+// keeps nothing; n is cut to the ring here and `m` is borrowed for the call,
+// so all of them lie in a live buffer. A JS host takes a sample block by
+// address only.
+unsafe @ audio_drain inout Gb m → v {
+    : i cap ( slice_len [i] . m audio )
+    : i n ? > g_audio_len cap cap ? < g_audio_len 0 0 g_audio_len
+    ( host_audio # i ( slice_data [i] . m audio ) n )
+    = g_audio_len 0
+}
+
+@ main → i {
+    // Pull the selected ROM from the host and boot it (cart_load copies it).
+    : ( Vec u ) rom ( rom_pull )
+    ? <= ( vec_len [u] rom ) 1 { ^ 1 } {}
+    : GbMem mem ( gb_memory ( vec_len [u] rom ) )
+    : ~ Gb m ( cart_load mem ( slice_from_vec [u] rom ) )
 
     : ( Vec i ) fb ( canvas_open 160 144 )
     : ~ i running 1
     ~ != running 0 {
-        = g_joyp ( host_joypad )
-        ( run_one_frame )
-        ( blit fb )
+        ( joypad_poll )
+        ( run_one_frame m )
+        ( blit m fb )
         ( canvas_present fb )
-        ( host_audio # i g_audio g_audio_len )  // hand this frame's samples to Web Audio
-        = g_audio_len 0
+        ( audio_drain m )
         ( canvas_sleep 16 )
         ? ( canvas_should_close ) { = running 0 } {}
     }

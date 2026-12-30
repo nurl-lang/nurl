@@ -1,7 +1,7 @@
-// (AGORA-2051) A `Num` makes its copies by code of its own, which panics on some runs. The copy
-// of a `Duo` has its `String` made by then, held by nothing: lost under a `recover`. That of an
-// `Oud` makes the `Num` first. selftest.sh reads both clones, and has `Oud`'s make its two parts
-// before it puts one in.
+// (AGORA-2051, AGORA-2055) A `Num` makes its copies by code of its own, which panics on some runs.
+// The copy of a `Duo`, or of an `Oud`, makes the `Num` first: no `String` is in hand then.
+// selftest.sh reads both, and has `Duo`'s make its `String` first, which would be lost under a
+// `recover`, and `Oud`'s make its two parts before it puts one in.
 $ `stdlib/core/string.nu`
 $ `stdlib/std/rc.nu`
 $ `stdlib/std/panic.nu`
