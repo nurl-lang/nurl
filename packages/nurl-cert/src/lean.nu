@@ -316,8 +316,11 @@ $ `stdlib/std/time.nu`
     ? has_elab { ( __lt_imp o ( string_data emod ) F ) } {}
     ? has_caps { ( __lt_imp o ( string_data kmod ) fast ) } {}
     ? has_drops { ( __lt_imp o ( string_data dmod ) fast ) } {}
-    ( string_push_str o `section\nopen A2 C\n` )
-    ( string_push_str o ( string_data pbody ) )
+    // (The kernel reads the terms: no code is made of them where none runs, and
+    // the linter has nothing to say of them. A quarter of what Lean needs to read
+    // Program.lean, AGORA-2135.)
+    ( string_push_str o ? fast `section\nopen A2 C\n` `section\nset_option linter.all false\nopen A2 C\n` )
+    ( string_push_str o ( string_data ? fast pbody ( __lt_no_code pbody ) ) )
     ( string_push_str o `\nend\n\n` )
     ( string_push_str o ( string_data cbody ) )
     // (AGORA-1644) Claims that say nothing of functions left out are about a
@@ -361,6 +364,12 @@ $ `stdlib/std/time.nu`
         ( string_push_str o ( string_data dbody ) )
     } {}
     ^ @ ?String { T o }
+}
+
+// The body of Program.lean, `\ndef fn3 : Fn :=` and the program's list
+// `noncomputable`: the same terms, line by line.
+@ __lt_no_code String body → String {
+    ^ ( string_replace ( string_replace body `\ndef fn` `\nnoncomputable def fn` ) `\ndef P : ` `\nnoncomputable def P : ` )
 }
 
 // One of Lean's messages (`lean --json`: one object a line) as the text
@@ -1002,14 +1011,17 @@ $ `stdlib/std/time.nu`
 //
 // The verdict of a large program is several theorems (parts.nu), and `log` names
 // the one that Lean did not prove. Its functions alone are then what the kernel is asked
-// about (formal/C/Refuse.lean): over the whole program it would keep the work of
-// each function up to the refused one, 9 GB for packages/RISC-V-emulator, whose
-// other checks take 4 (AGORA-2106).
-@ cert_lean_refutes s lean s formal s bundle s work b threads b cond b globs String log → Refutation {
+// about (formal/C/Refuse.lean), or the one of them that is `refused`: over the
+// whole program it would keep the work of each function up to that one, 9 GB
+// for packages/RISC-V-emulator, whose other checks take 4 (AGORA-2106).
+@ cert_lean_refutes s lean s formal s bundle s work b threads b cond b globs String log RefusedFns refused → Refutation {
     : ~ Refutation no @ Refutation { F 0 0 0 }
     : String ptext ?? ( nc_read ( string_data ( nc_join bundle `Program.lean` ) ) ) { T x → x F → { ^ no } }
     : String all ?? ( nc_read ( string_data ( nc_join work `All.lean` ) ) ) { T x → x F → ( string_new ) }
-    : Refutation part ( __lt_refused_part log all )
+    : ( Vec Refutation ) parts ( __lt_refused_parts log all )
+    // (one function, where Lean's compiled code found which)
+    : Refutation part ? > ( vec_len [i] . refused at ) 0 @ Refutation { F ( vec_at [i] . refused at 0 ) 1 0 }
+    ? > ( vec_len [Refutation] parts ) 0 ( vec_at [Refutation] parts 0 ) no
     : ~ String o ( string_new )
     : ?String flipped ? > . part count 0 @ ?String { F } ( __lt_verdict_false all )
     ?? flipped {
@@ -1018,7 +1030,7 @@ $ `stdlib/std/time.nu`
             ( string_push_str o `module\n` )
             ( string_push_str o ? | threads globs `import K.Cert3\n` `import K.Cert\n` )
             ? > . part count 0 { ( string_push_str o `import C.Refuse\n` ) } {}
-            ( string_push_str o ( string_data ptext ) )
+            ( string_push_str o ( string_data ( __lt_no_code ptext ) ) )
             // (the checker, its form for the kernel, and what it is asked)
             : s name ? globs ? cond `certOKGBA` `certOKGB` ? threads ? cond `certOK3BA` `certOK3B` ? cond `certOK2BA` `certOK2B`
             ( string_push_str o `\ntheorem refuted : C.` ) ( string_push_str o name )
@@ -1064,12 +1076,14 @@ $ `stdlib/std/time.nu`
     ^ n
 }
 
-// The functions of the first part of the verdict (`theorem fns3 : … 105 :=
-// fns2.step 13 …`) that `log` has an error of, by its line in `all`, the file
-// Lean was given; `count` 0 for none.
-@ __lt_refused_part String log String all → Refutation {
+// The parts of the verdict (`theorem fns3 : … 105 := fns2.step 13 …`) that `log`
+// has an error of, each by its functions, in order: by the errors' lines in `all`,
+// the file Lean was given.
+@ __lt_refused_parts String log String all → ( Vec Refutation ) {
+    : ( Vec Refutation ) parts ( vec_new [Refutation] )
     : ( Vec String ) es ( nc_lines ( string_data log ) )
     : ( Vec String ) ls ( nc_lines ( string_data all ) )
+    : ~ i done 0
     : ~ i k 0
     ~ < k ( vec_len [String] es ) {
         : ( Slice u ) e ( string_bytes ( vec_at [String] es k ) )
@@ -1085,12 +1099,75 @@ $ `stdlib/std/time.nu`
                 ~ & > d 0 & >= ( slice_byte l - d 1 ) 48 <= ( slice_byte l - d 1 ) 57 { = d - d 1 }
                 : i end ( __lt_num l d )
                 : i count ( __lt_num l + step 6 )
-                ? & > count 0 >= end count { ^ @ Refutation { F - end count count 0 } } {}
+                ? & & > count 0 >= end count > end done {
+                    ( vec_push [Refutation] parts @ Refutation { F - end count count 0 } )
+                    = done end
+                } {}
             } {}
         } {}
         = k + k 1
     }
-    ^ @ Refutation { F 0 0 0 }
+    ^ parts
+}
+
+// Which functions the checker refuses (AGORA-2135), by their index in the term.
+: RefusedFns {
+    b known  // did Lean say? (`at` is empty, too, where every function is accepted, and the entry or a condition on the whole program is not)
+    ( Vec i ) at
+}
+
+// …of the program in `bundle`, whose claims' check in `work` ended with `log`.
+// Compiled code asks after each function of the parts that failed, or of a program
+// whose verdict is one theorem: an answer for a person and for what the kernel is
+// asked next, and no part of a proof. The kernel says of a part only that not all of
+// it is accepted, and of all of a large program compiled code takes long.
+@ cert_lean_refused_fns s lean s formal s bundle s work b cond String log → RefusedFns {
+    : RefusedFns none @ RefusedFns { F ( vec_new [i] ) }
+    : String ptext ?? ( nc_read ( string_data ( nc_join bundle `Program.lean` ) ) ) { T x → x F → { ^ none } }
+    : String all ?? ( nc_read ( string_data ( nc_join work `All.lean` ) ) ) { T x → x F → { ^ none } }
+    : ( Vec Refutation ) parts ( __lt_refused_parts log all )
+    : i np ( vec_len [Refutation] parts )
+    // (in parts, and none of them failed)
+    ? & == np 0 >= ( __lt_find ( string_bytes all ) `\ntheorem fns1 : ` 0 ) 0 { ^ @ RefusedFns { T ( vec_new [i] ) } } {}
+    : String o ( string_from ? cond `import C.Complete\n` `` )
+    ( string_push_str o ( string_data ptext ) )
+    ( string_push_str o `\n#eval (` )
+    ? == np 0 { ( string_push_str o `List.range P.length` ) } {}
+    : ~ i k 0
+    ~ < k np {
+        : Refutation p ( vec_at [Refutation] parts k )
+        ? > k 0 { ( string_push_str o ` ++ ` ) } {}
+        ( string_push_str o `List.range' ` )
+        ( string_push_int o . p from )
+        ( string_push_char o 32 )
+        ( string_push_int o . p count )
+        = k + k 1
+    }
+    ( string_push_str o ? cond `).filter fun f => !C.fnAtBA P assumed f\n` `).filter fun f => !C.fnAtB P f\n` )
+    : String file ( nc_join work `Which.lean` )
+    ? | ! ( nc_write ( string_data file ) ( string_data o ) ) ! ( cert_lean_env formal ) { ^ none } {}
+    ?? ( cert_formal_build lean formal ( string_data o ) ) { T _ → { ^ none } F → {} }
+    : ( Vec String ) a ( vec_new [String] )
+    ( vec_push [String] a ( string_from LEAN_THREADS ) )
+    ( vec_push [String] a ( __lt_root work ) )
+    ( vec_push [String] a ( string_clone file ) )
+    : Run r ( nc_run lean a )
+    ? ! & . r started == . r code 0 { ^ none } {}
+    // Its one message is the list, `[3, 17]`.
+    : ( Slice u ) t ( string_bytes . r out )
+    : i open ( __lt_find t `[` 0 )
+    : i close ? < open 0 -1 ( __lt_find t `]` open )
+    ? < close 0 { ^ none } {}
+    : ( Vec i ) at ( vec_new [i] )
+    : ~ i q open
+    ~ < q close {
+        : i n ( __lt_num t q )
+        ? >= n 0 { ( vec_push [i] at n ) } {}
+        // (behind the number, or the byte that was none)
+        ~ & < q close & >= ( slice_byte t q ) 48 <= ( slice_byte t q ) 57 { = q + q 1 }
+        = q + q 1
+    }
+    ^ @ RefusedFns { T at }
 }
 
 // Where `w` is in `t` from byte `from` on, -1 for nowhere.
