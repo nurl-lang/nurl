@@ -6,15 +6,15 @@
 // "not here", which is checked, and the rest is printed as if it had been
 // tried: a program that makes code links everywhere.
 
-unsafe & `c` @ nurl_code_alloc i n → *u
+& `c` @ nurl_code_alloc i n → *u
 
-unsafe & `c` @ nurl_code_seal *u p i n → i
+& `c` @ nurl_code_seal *u p i n → i
 
-unsafe & `c` @ nurl_code_open *u p i n → i
+& `c` @ nurl_code_open *u p i n → i
 
-unsafe & `c` @ nurl_code_free *u p i n → v
+& `c` @ nurl_code_free *u p i n → v
 
-unsafe & `c` @ nurl_call_code *u f *u a → i
+& `c` @ nurl_call_code *u f *u a → i
 
 @ say s what b ok → v { ( nurl_print what ) ( nurl_println ? ok `: yes` `: NO` ) }
 

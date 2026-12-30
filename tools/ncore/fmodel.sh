@@ -43,6 +43,8 @@
 #  Prints: proved / not modelled (by reason) / refused by the kernel, and
 #  the time per program. JOBS checks run at once (default nproc, lowered to
 #  fit FMODEL_MEM, see below).
+#  FMODEL_EQ=0 leaves the equations out: they are reported, not gated, and
+#  the few that end at their time limit take longer than all the rest.
 #  FMODEL_TIMEOUT bounds each check (default 300 s;
 #  FMODEL_EQ_TIMEOUT an equation's, default 900 s),
 #  and a mutant's check is bounded by four times its program's (plus 10 s);
@@ -81,6 +83,7 @@ if [ -z "${FMODEL_MEM:-}" ]; then
         [ "$JOBS" -gt 1 ] && FMODEL_MEM=$(( budget / JOBS ))
     fi
 fi
+FMODEL_EQ="${FMODEL_EQ:-1}"
 LEAN_CAP=""; [ "$FMODEL_MEM" -gt 0 ] 2>/dev/null && LEAN_CAP="$FMODEL_MEM"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 export ROOT NURLC CERT TMP LEAN_CAP
@@ -346,7 +349,7 @@ for i in "${!files[@]}"; do
         echo "$chk_ms differ $b"
         # (an equation takes up to FMODEL_EQ_TIMEOUT, whatever its program's
         # check took: before every other check)
-        for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$b.full.lean"); do echo "$((chk_ms + 1000000)) eq $b $fname"; done
+        [ "$FMODEL_EQ" = 0 ] || for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$b.full.lean"); do echo "$((chk_ms + 1000000)) eq $b $fname"; done
         # the selftest's four kinds of mutation, each tried on each of the
         # first occurrences of its kind (up to four)
         for kind in operator constant branch loop; do
@@ -403,7 +406,7 @@ for i in "${!files[@]}"; do
         grep '^fmodel-' "$TMP/$k.lean.run.out" | cut -c1-200 | sed 's/^/        model:  /'
         echo "        binary: rc $(timeout 10 "$TMP/$k.bin" < /dev/null > /dev/null 2>&1; echo $?), $(wc -c < "$TMP/$k.stdout") bytes"
     fi
-    for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$k.full.lean"); do
+    [ "$FMODEL_EQ" = 0 ] || for fname in $(sed -n 's/^-- fmodel: equation //p' "$TMP/$k.full.lean"); do
         read -r er ems < "$TMP/t/$k.eq.$fname" 2>/dev/null || { er=no; ems=0; }
         if [ "$er" = ok ]; then eq_ok=$((eq_ok + 1)); echo "    equation $fname for every argument: proved ($ems ms)"
         else eq_no=$((eq_no + 1)); echo "    equation $fname for every argument: not proved ($ems ms)"; fi
@@ -436,7 +439,9 @@ echo "F.defined (main's run ends, not with a panic): $def_ok proved, $def_no not
 echo "F.defined, step 1 (the places it can stop with an error, no value reasoning): $pp_none programs with none, $pp_some with a list ($pp_pts places), $pp_bad failed or inconsistent"
 echo "F.defined, step 2 (a listed place proved unreachable): $pp_disc places in $pp_disc_progs programs discharged by main_defined (a program with no input has one run); the rest stay open"
 echo "F.term (it always finishes): $term_ok programs proved by main_defined; every other program not claimed"
-echo "equations for every argument (functions besides main: a loop by F.loop_agree, a call by the callee's body lemma, recursion by induction on the fuel): $eq_ok proved, $eq_no not proved"
+if [ "$FMODEL_EQ" = 0 ]; then echo "equations for every argument: not asked for (FMODEL_EQ=0)"
+else echo "equations for every argument (functions besides main: a loop by F.loop_agree, a call by the callee's body lemma, recursion by induction on the fuel): $eq_ok proved, $eq_no not proved"
+fi
 for kind in operator constant branch loop; do
     grep -qx "$kind" "$TMP/kinds" || { mut_missed=$((mut_missed + 1)); echo "  SELFTEST: no mutant of kind $kind was refused anywhere"; }
 done

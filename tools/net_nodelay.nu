@@ -10,7 +10,7 @@
 
 $ `stdlib/std/net.nu`
 
-unsafe & `libc` @ getsockopt i fd i level i name *u val *u len → i
+& `libc` @ getsockopt i fd i level i name *u val *u len → i
 
 // TCP_NODELAY on the socket behind a NURL connection handle: 1, 0, or -1
 // when getsockopt fails.
