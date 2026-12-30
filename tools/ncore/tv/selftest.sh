@@ -2051,6 +2051,14 @@ CNM="$D/a_copy_not_made_cannot_panic.nu"
 "$NURLC" "$CNM" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CNM" > "$TMP/pnc.core"
 pnc1 a_copy_not_made_cannot_panic "$ONE" '' __nurl_fn.keep
 pnc1 a_copy_that_is_made_may "validated 0," '{s/@__nurl_cloneif_Num(i1 %[a-z0-9]*,/@__nurl_cloneif_Num(i1 true,/}' __nurl_fn.keep
+# A new value lent in an option: let go of once, after the call, and in the journal over it
+LNO="$D/a_new_value_lent_in_an_option.nu"
+"$NURLC" "$LNO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$LNO" > "$TMP/pnc.core"
+pnc1 a_new_value_lent_in_an_option "$ONE" '' __nurl_fn.both
+pnc1 a_new_value_lent_and_kept "validated 0," '{/@__dropifv_Mark(/d}' __nurl_fn.both
+pnc1 a_new_value_lent_and_released_twice "validated 0," '{s/^  call void @__dropifv_Mark(.*/&\n&/}' __nurl_fn.both
+pnc1 a_new_value_lent_and_released_before "validated 0," "{/@__dropifv_Mark(/d; s/^  %r[0-9]* = call i64 @__nurl_fn.start(/$(sed -n '/@__nurl_fn\.both(/,/^}/{/@__dropifv_Mark(/{s/[&/]/\\&/g;p}}' "$TMP/pnc.ll")\n&/}" __nurl_fn.both
+pnc1 a_new_value_lent_and_in_no_journal "validated 0," '{/@nurl_journal_push_drop2(ptr %j/d; /@nurl_journal_forget_slot(ptr %j/d}' __nurl_fn.both
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
