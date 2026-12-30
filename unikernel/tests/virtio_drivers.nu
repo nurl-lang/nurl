@@ -104,6 +104,18 @@ unsafe @ t_blk → v {
         ( pb `blk: the disk is gone` ! ( vblk_ready d ) )
         ( pb `blk: later reads fail at once` ! ( vblk_read d 0 p 1 ) )
     }
+    // Another chain's completion, and no other: it ends nothing, so the read
+    // waits as long as it may and the device is stopped.
+    ( dev_new ( vio_id_block ) 4 )
+    ( set_reg ( vio_reg_config ) 8 )
+    {
+        : ~ VirtioBlk d ( vblk_open 0 16 )
+        : ( Vec u ) buf ( vec_zeroed [u] 512 )
+        = . d patience 1000
+        ( complete ( used_at ) 0 2 1 )
+        ( pb `blk: another chain's end is not this one's` ! ( vblk_read d 0 ( vec_data [u] buf ) 1 ) )
+        ( pb `blk: the device is stopped after it` ! ( vblk_ready d ) )
+    }
     // Answered before it was asked: the first request of a fresh queue is
     // the chain that starts at descriptor 0.
     ( dev_new ( vio_id_block ) 4 )
