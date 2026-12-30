@@ -296,13 +296,13 @@ simd @ __yuv_rgb_jfif ( Slice u ) ly ( Slice u ) lb ( Slice u ) lr ( Slice u ) o
     : i ch ? == . f planes 1 1 3
     : b turned & turn 1
     : b straight & == & turn 3 0 ! mirror
-    // Rows in their order are put behind one another, others where they belong.
-    : ( Vec u ) out ( vec_with_cap [u] * * w h ch )
-    ? ! straight { : b _all ( vec_resize_zeroed [u] out * * w h ch ) } {}
+    : ( Vec u ) out ( vec_zeroed [u] * * w h ch )
+    : ( Slice u ) picture ( slice_from_vec [u] out )
     // A plane at half size may come out one sample wider than the picture.
     : i room + w 2
     : ( Vec u ) rows ( vec_zeroed [u] * room 7 )
-    : ( Vec u ) rgb ( vec_zeroed [u] * w ch )
+    // A row in its order is made where it belongs, another by itself first.
+    : ( Vec u ) rgb ( vec_zeroed [u] ? straight 0 * w ch )
     : ( Vec i16 ) sums_v ( vec_zeroed [i16] room )
     : ( Slice u ) all ( slice_from_vec [u] rows )
     : ( Slice u ) full0 ( slice_window [u] all 0 room )
@@ -317,7 +317,7 @@ simd @ __yuv_rgb_jfif ( Slice u ) ly ( Slice u ) lb ( Slice u ) lr ( Slice u ) o
     : b jfif & & & == . m y0 . usual y0 == . m ys . usual ys == . m rv . usual rv & & == . m gu . usual gu == . m gv . usual gv == . m bu . usual bu
     : ~ i row 0
     ~ < row h {
-        : ( Slice u ) to ( slice_from_vec [u] rgb )
+        : ( Slice u ) to ? straight ( slice_window [u] picture * * row w ch * w ch ) ( slice_from_vec [u] rgb )
         : ( Slice u ) ly ( __yuv_row y f . f p0 row full0 sums kd kb )
         ? == ch 1 { ( __yuv_grey ly to w m ) } {
             : ( Slice u ) lb ( __yuv_row cb f . f p1 row full1 sums ka kb )
@@ -326,7 +326,7 @@ simd @ __yuv_rgb_jfif ( Slice u ) ly ( Slice u ) lb ( Slice u ) lr ( Slice u ) o
             : i left - w done
             ( __yuv_rgb ( slice_window [u] ly done left ) ( slice_window [u] lb done left ) ( slice_window [u] lr done left ) ( slice_window [u] to * done 3 * left 3 ) left m )
         }
-        ? straight { ( bytes_extend_slice out to ) } { ( __yuv_place to ( slice_from_vec [u] out ) ch w h row & turn 3 mirror ) }
+        ? ! straight { ( __yuv_place to picture ch w h row & turn 3 mirror ) } {}
         = row + row 1
     }
     ^ ( image_of ? turned h w ? turned w h ch out )
