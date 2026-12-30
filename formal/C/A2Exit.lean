@@ -502,6 +502,27 @@ theorem loopEndT_supported {T : CtxT Entry} {D : List Var} (hs : Supported2 T.ge
   | (0, Te) :: _, h => h (0, Te) (List.mem_cons_self ..)
   | (_ + 1, _) :: E, h => loopEndT_supported (E := E) hs (fun e he => h e (List.mem_cons_of_mem _ he))
 
+/-- (AGORA-2168) Where a panic after exits `E` may end: in the context of the
+    one that leaves the most blocks. No run comes to a panic put after a loop
+    that nothing leaves but `E`, and the block that they leave joins its end
+    with theirs, where the function's result is set and in the loop's own
+    context it is not. -/
+def deadEndT (T : CtxT Entry) : OblT → CtxT Entry
+  | [] => T
+  | (n, Te) :: E => if E.all (fun e => decide (e.1 ≤ n)) then Te else deadEndT T E
+
+theorem deadEndT_supported {T : CtxT Entry} {D : List Var} (hs : Supported2 T.get D) :
+    ∀ {E : OblT}, (∀ e ∈ E, Supported2 e.2.get D) → Supported2 (deadEndT T E).get D
+  | [], _ => hs
+  | (n, Te) :: E, h => by
+    unfold deadEndT
+    split
+    · exact h (n, Te) (List.mem_cons_self ..)
+    · exact deadEndT_supported (E := E) hs (fun e he => h e (List.mem_cons_of_mem _ he))
+
+/-- ... if a panic in `T` may (`exitToTree`: `StmtT.panic`'s premises). -/
+def deadEndOK (T : CtxT Entry) (E : OblT) : Bool := exitToTree T (deadEndT T E)
+
 /-- What `checkX` finds (function-context view, kept for external signature). -/
 structure XR where
   Δ : Ctx
@@ -851,6 +872,7 @@ def checkXTc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List V
       match checkXTc chk P RT C D T F a with
       | some ra =>
         if ra.E.isEmpty then checkXTc chk P RT C D ra.Δ F b
+        else if isPanic b && deadEndOK ra.Δ ra.E then some ⟨deadEndT ra.Δ ra.E, ra.E, none⟩
         else match checkXTc chk P RT C D ra.Δ F b with
           | some rb => some ⟨rb.Δ, mergeObl ra.E rb.E, rb.tail⟩
           | none => none
@@ -1083,21 +1105,31 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
             exact ⟨hse, hwe, heq, hm, fun Δ' hprem ξ hξ =>
               .seq hsrc (ta ξ (fun _ he => by rw [hEa] at he; cases he)) (hre Δ' hprem ξ hξ)⟩
         · split at h
-          · rename_i rb hrb
+          · rename_i hdead
+            simp only [Bool.and_eq_true] at hdead
+            obtain ⟨hpb, hde⟩ := hdead
+            obtain rfl := isPanic_eq hpb
             simp only [Option.some.injEq] at h; subst h
-            obtain ⟨sa, ea, ta, _⟩ := iha (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.1))
+            obtain ⟨sa, ea, ta, _⟩ := iha (srcInh hck (fun h => by simpa [Stmt.src] using h))
               hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hra
-            obtain ⟨sb, eb, tb, tlb⟩ := ihb (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.2))
-              sa (fun v hv => hD v (by simp [Stmt.vars, hv])) hrb
-            refine ⟨sb, mergeObl_supported ea eb, fun ξ hξ => ?_, fun n Te ht => ?_⟩
-            · obtain ⟨h1, h2⟩ := mergeObl_ok hξ
-              exact .seq hsrc (ta ξ h1) (tb ξ h2)
-            · obtain ⟨hse, hwe, heq, ⟨e0, hm, hn0, hg0⟩, hre⟩ := tlb n Te ht
-              obtain ⟨e1, hm1, hn1, hg1⟩ := mergeObl_mem_right hm
-              refine ⟨hse, hwe, heq, ⟨e1, hm1, hn1.trans hn0, hg1.trans hg0⟩, fun Δ' hprem ξ hξ => ?_⟩
-              obtain ⟨h1, h2⟩ := mergeObl_ok hξ
-              exact .seq hsrc (ta ξ h1) (hre Δ' hprem ξ h2)
-          · cases h
+            exact ⟨deadEndT_supported sa ea, ea,
+              fun ξ hξ => .seq hsrc (ta ξ hξ) (panic_of_prem (exitToTree_parts hde)), fun _ _ ht => by cases ht⟩
+          · split at h
+            · rename_i rb hrb
+              simp only [Option.some.injEq] at h; subst h
+              obtain ⟨sa, ea, ta, _⟩ := iha (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.1))
+                hs (fun v hv => hD v (by simp [Stmt.vars, hv])) hra
+              obtain ⟨sb, eb, tb, tlb⟩ := ihb (srcInh hck (fun h => by simp [Stmt.src] at h; exact h.2))
+                sa (fun v hv => hD v (by simp [Stmt.vars, hv])) hrb
+              refine ⟨sb, mergeObl_supported ea eb, fun ξ hξ => ?_, fun n Te ht => ?_⟩
+              · obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+                exact .seq hsrc (ta ξ h1) (tb ξ h2)
+              · obtain ⟨hse, hwe, heq, ⟨e0, hm, hn0, hg0⟩, hre⟩ := tlb n Te ht
+                obtain ⟨e1, hm1, hn1, hg1⟩ := mergeObl_mem_right hm
+                refine ⟨hse, hwe, heq, ⟨e1, hm1, hn1.trans hn0, hg1.trans hg0⟩, fun Δ' hprem ξ hξ => ?_⟩
+                obtain ⟨h1, h2⟩ := mergeObl_ok hξ
+                exact .seq hsrc (ta ξ h1) (hre Δ' hprem ξ h2)
+            · cases h
       · cases h
     · cases h
   | block s ih =>

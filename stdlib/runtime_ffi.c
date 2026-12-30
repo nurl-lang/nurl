@@ -3846,15 +3846,16 @@ long long nurl_ktls_set(long long handle, long long dir, long long cipher,
      * raises then lands where no call can mask it, and its default action
      * ends the process. A process that hands TLS to the kernel therefore
      * ignores SIGPIPE (write errors come back as EPIPE, as on every
-     * socket write here) — unless the program installed its own handler. */
-    static volatile int sigpipe_set = 0;
-    if (!sigpipe_set) {
+     * socket write here) — unless the program installed its own handler.
+     * (Two handshakes at once may both do it.) */
+    static int sigpipe_set = 0;
+    if (!__atomic_load_n(&sigpipe_set, __ATOMIC_ACQUIRE)) {
         struct sigaction sa;
         if (sigaction(SIGPIPE, NULL, &sa) == 0 && sa.sa_handler == SIG_DFL) {
             sa.sa_handler = SIG_IGN;
             (void)sigaction(SIGPIPE, &sa, NULL);
         }
-        sigpipe_set = 1;
+        __atomic_store_n(&sigpipe_set, 1, __ATOMIC_RELEASE);
     }
     if (dir == 2) {
         /* TLS 1.3 records from a peer that does not pad decrypt straight
