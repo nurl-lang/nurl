@@ -294,7 +294,9 @@ import it under that alias there too, or put the plain import first.
 
 Functions and types share one namespace at file scope: a function and a
 struct, generic struct or enum of the same name are refused at the later
-of the two declarations (a call `( Pt 4 )` would read as the type). A plain
+of the two declarations (a call `( Pt 4 )` would read as the type). So are a
+type and an enum's variant of the same name: `Place` alone would be the tag or
+the type. A plain
 function and a generic one may share a name: `( f [T] … )` calls the generic,
 `( f … )` the plain one. Inside a function, the name of a parameter or of a
 binding means that value: one that holds a closure is what `( f … )` calls,

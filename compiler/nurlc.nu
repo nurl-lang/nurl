@@ -152692,6 +152692,15 @@ u` ) ( nurl_print q ) ( nurl_print `:
         : s __vpos ( nurl_str_cat ( vis_current_src_file )
         ( __cat_int `:` ( nurl_lex_line lex ) ) )
         ( __one_name lex vname `var` )
+        // …and no type's, wherever that stands (scan_type_names has them all):
+        // the name's entry holds the tag's type or the type's own, whichever was
+        // declared last, so a bare variant above its enum was read as a value of
+        // the struct, and one in front of the struct's name took it for payload.
+        : s __vty ( nurl_sym_get g_fn_pos_syms ( nurl_str_cat `tyat##` vname ) )
+        ? != 0 ( nurl_str_len __vty ) {
+            ( die lex ( nurl_str_cat ( nurl_str_cat3 `variant '` vname `' has the name of a type, declared at ` )
+            ( nurl_str_cat __vty `. A bare variant would be read as that type: give the variant or the type another name.` ) ) )
+        } {}
         : s __vkey ( nurl_str_cat `var##` vname )
         : s __vprev ( nurl_sym_get g_fn_pos_syms __vkey )
         ? & != 0 ( nurl_str_len __vprev ) ! ( seq __vprev __vpos )
