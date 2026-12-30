@@ -57,25 +57,27 @@ $ `stdlib/core/string.nu`
 }
 
 @ main → i {
-    { : B z ( of_a_sink ( mk 1 ) ) ( nurl_println_int . . z f n ) }
-    ( report 0 0 )
-    { : H p ( mk 2 ) : B z ( of_its_name p ) ( nurl_println_int . . z f n ) }
-    ( report 0 0 )
-    { : B z ( of_a_locals_name 3 ) ( nurl_println_int . . z f n ) }
+    : ~ i got 0
+    { : B z ( of_a_sink ( mk 1 ) ) = got . . z f n }
+    ( report got 1 )
+    { : H p ( mk 2 ) : B z ( of_its_name p ) = got . . z f n }
+    ( report got 2 )
+    { : B z ( of_a_locals_name 3 ) = got . . z f n }
+    ( report got 3 )
     ( report ( sum ( beside_one ( mk 4 ) ) ) 13 )
-    { : H p ( mk 5 ) ( nurl_println_int ( sum ( of_an_in p ) ) ) }
-    ( report 0 0 )
-    { : H p ( mk 6 ) ( nurl_println_int ( sum ( of_an_ins_name p ) ) ) }
-    ( report 0 0 )
-    { : H p ( mk 7 ) ( nurl_println_int ( sum ( on_some_runs T p ) ) ) }
-    ( report 0 0 )
-    { : H p ( mk 7 ) ( nurl_println_int ( sum ( on_some_runs F p ) ) ) }
-    ( report 0 0 )
-    { : H p ( mk 8 ) ( nurl_println_int ( sum ( named p ) ) ) }
-    ( report 0 0 )
-    { : H p ( mk 8 ) ( nurl_println_int ( sum ( out_of_order p ) ) ) }
-    ( report 0 0 )
-    { : H p ( mk 8 ) ( nurl_println_int ?? ( in_an_option p ) { T z → ( sum z ) F → 0 } ) }
-    ( report 0 0 )
+    { : H p ( mk 5 ) = got ( sum ( of_an_in p ) ) }
+    ( report got 14 )
+    { : H p ( mk 6 ) = got ( sum ( of_an_ins_name p ) ) }
+    ( report got 15 )
+    { : H p ( mk 7 ) = got ( sum ( on_some_runs T p ) ) }
+    ( report got 16 )
+    { : H p ( mk 7 ) = got ( sum ( on_some_runs F p ) ) }
+    ( report got 11 )
+    { : H p ( mk 8 ) = got ( sum ( named p ) ) }
+    ( report got 17 )
+    { : H p ( mk 8 ) = got ( sum ( out_of_order p ) ) }
+    ( report got 17 )
+    { : H p ( mk 8 ) = got ?? ( in_an_option p ) { T z → ( sum z ) F → 0 } }
+    ( report got 17 )
     ^ 0
 }

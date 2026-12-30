@@ -91,7 +91,7 @@ unsafe & `c` @ nurl_tcp_write_wait_ms i handle → i
 // Wait for either readable(1) or writable(2) readiness on one fd.
 & `c` @ nurl_reactor_wait_io i fd i events i timeout_ms → i
 
-unsafe & `c` @ nurl_tcp_write_nowait i handle *u bytes i length → i
+unsafe & `c` @ nurl_tcp_write_nowait i handle in *u bytes i length → i
 
 unsafe & `c` @ nurl_tcp_wait_io i handle i events i timeout_ms → i
 
