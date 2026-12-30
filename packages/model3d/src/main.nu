@@ -34,13 +34,31 @@ $ `model3d.nu`
     ^ o
 }
 
-// The box around everything that shows, as the scene stands.
+// The box around everything that shows, as the scene stands; of splats, around
+// their middles.
 @ scene_bounds Scene sc → Box3 {
     : Pose pose ( pose_at sc -1 0.0 )
     : ( Vec FlatPart ) all ( _flat_parts sc pose )
     : ~ Box3 b ( box3_none )
     ~ f all { = b ( box3_join b ( part_box ( _flat_part sc pose f ) ) ) }
+    : ~ i k 0
+    ~ n . sc nodes {
+        ? & & >= . n splats 0 < . n splats ( vec_len [Splats] . sc splats ) ! ( vec_at [b] . pose hidden k ) {
+            : Splats s0 ( vec_at [Splats] . sc splats . n splats )
+            : Aff at ( vec_at [Aff] . pose world k )
+            : ~ i j 0
+            ~ < j ( splats_count s0 ) { = b ( box3_grow b ( aff_point at ( at3 . s0 pos j ) ) ) = j + j 1 }
+        } {}
+        = k + k 1
+    }
     ^ b
+}
+
+// How many of the numbers are not finite.
+@ __wild ( Vec f32 ) v → i {
+    : ~ i n 0
+    ~ x v { ? == 0.0 * 0.0 # f x {} { = n + n 1 } }
+    ^ n
 }
 
 @ __info CliCtx x → i {
@@ -139,6 +157,10 @@ $ `model3d.nu`
                 ? > wild 0 { ( nurl_print `mesh '` ) ( nurl_print ( string_data . m name ) ) ( nurl_print `': vertices that are not finite: ` ) ( nurl_println ( nurl_str_int wild ) ) = bad 1 } {}
                 // (no fault of the file, but good to know)
                 ? > flat 0 { ( nurl_print `note: mesh '` ) ( nurl_print ( string_data . m name ) ) ( nurl_print `': triangles without a surface: ` ) ( nurl_println ( nurl_str_int flat ) ) } {}
+            }
+            ~ s0 . sc splats {
+                : i wild + + ( __wild . s0 pos ) ( __wild . s0 size ) + ( __wild . s0 rot ) + ( __wild . s0 alpha ) ( __wild . s0 sh )
+                ? > wild 0 { ( nurl_print `splats '` ) ( nurl_print ( string_data . s0 name ) ) ( nurl_print `': numbers that are not finite: ` ) ( nurl_println ( nurl_str_int wild ) ) = bad 1 } {}
             }
             ? == bad 0 { ( nurl_println `ok` ) } {}
             ^ bad

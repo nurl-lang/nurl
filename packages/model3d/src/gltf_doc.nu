@@ -7,11 +7,16 @@
 // given; whoever calls asks ( _gl_bad e ) where it cannot go on.
 //
 // A small file may ask for the same numbers over and over. `room` is how many
-// bytes of numbers may still be made: 64 times what the file holds, and 16 MB.
+// bytes of numbers may still be made, unpacked or read: 64 times what the file
+// holds, and 16 MB. `pixels` is the same for pictures, which pack better:
+// PICS_MOST times, and PICS_ROOM. A file beside the model counts once by what is
+// in it, however often and by whatever names it is asked for: `seen`.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/dict.nu`
+$ `stdlib/std/hash_keyed.nu`
 $ `stdlib/std/encode.nu`
 $ `stdlib/std/floatbits.nu`
 $ `stdlib/ext/json_doc.nu`
@@ -20,9 +25,9 @@ $ `pics.nu`
 $ `textscan.nu`
 $ `gltf_meshopt.nu`
 
-: GlTrouble { String why i room }
+: GlTrouble { String why i room i pixels ( Dict i ) seen }
 
-@ _gl_trouble → GlTrouble { ^ @ GlTrouble { ( string_new ) 16777216 } }
+@ _gl_trouble → GlTrouble { ^ @ GlTrouble { ( string_new ) 16777216 PICS_ROOM ( dict_new [i] ) } }
 
 inline @ _gl_bad GlTrouble e → b { ^ != 0 ( string_len . e why ) }
 
@@ -48,7 +53,28 @@ inline @ _gl_bad GlTrouble e → b { ^ != 0 ( string_len . e why ) }
     ^ T
 }
 
-@ _gl_give inout GlTrouble e i bytes → v { = . e room + . e room * 64 bytes }
+// …for `n` bytes of pixels.
+@ _gl_take_pixels inout GlTrouble e i n → b {
+    ? | < n 0 > n . e pixels {
+        ( _gl_fail e `its pictures are used so often, or are so large, that they unfold to far more than the file holds` )
+        ^ F
+    } {}
+    = . e pixels - . e pixels n
+    ^ T
+}
+
+// The file holds `bytes` more.
+@ _gl_give inout GlTrouble e i bytes → v {
+    = . e room + . e room * 64 bytes
+    = . e pixels + . e pixels * PICS_MOST bytes
+}
+
+// The bytes of a picture that stands in a file of its own.
+@ _gl_give_picture inout GlTrouble e ( Slice u ) v → v {
+    : ~ String key ( string_new )
+    ( string_push_int key ( slice_len [u] v ) ) ( string_push_char key 32 ) ( string_push_int key ( hash_untrusted_bytes v ) )
+    ? ( dict_set [i] . e seen ( string_data key ) 1 ) { = . e pixels + . e pixels * PICS_MOST ( slice_len [u] v ) } {}
+}
 
 // `src`: -1 the binary chunk, 0 … a buffer in `own`, -2 a buffer that is not
 // there (one that only holds what a view has compressed, too).
@@ -230,9 +256,14 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
                 ?? ( _gl_uri around ( json_doc_str d uri ) ) {
                     T v → {
                         ? < ( vec_len [u] v ) len { ( _gl_fail_at e `buffer` k `it is shorter than its byteLength` ) ^ } {}
-                        ( _gl_give e ( vec_len [u] v ) )
-                        ( vec_push [GlView] bufs @ GlView { ( vec_len [( Vec u )] own ) 0 len 0 } )
-                        ( vec_push [( Vec u )] own v )
+                        // (the same bytes under another name are not kept twice)
+                        : ~ i at 0
+                        ~ & < at ( vec_len [( Vec u )] own ) ! ( slice_bytes_eq ( slice_from_vec [u] ( vec_at [( Vec u )] own at ) ) ( slice_from_vec [u] v ) ) { = at + at 1 }
+                        ( vec_push [GlView] bufs @ GlView { at 0 len 0 } )
+                        ? < at ( vec_len [( Vec u )] own ) { ? ( _gl_take e ( vec_len [u] v ) ) {} { ^ } } {
+                            ( _gl_give e ( vec_len [u] v ) )
+                            ( vec_push [( Vec u )] own v )
+                        }
                     }
                     F → {
                         : ~ String w ( string_from `cannot read its file ` )
@@ -287,6 +318,7 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
                 ? < . r src -1 { ( _gl_fail_at e `bufferView` k `its compressed data is not there` ) ^ } {}
                 // (no byte of the packed form stands for more than 1024)
                 ? | | | < count 0 < stride 1 > stride 256 > count / * 1024 + . r len 1 stride { ( _gl_fail_at e `bufferView` k `a compressed size that cannot be` ) ^ } {}
+                ? ( _gl_take e * count stride ) {} { ^ }
                 : ~ ( Vec u ) out ( vec_new [u] )
                 {
                     : ( Slice u ) all ? < . r src 0 bin ( slice_from_vec [u] ( vec_at [( Vec u )] own . r src ) )
@@ -296,7 +328,6 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
                     = out ( _meshopt_unpack packed count stride ( string_data mode ) ( string_data filter ) )
                 }
                 ? != ( vec_len [u] out ) * count stride { ( _gl_fail_at e `bufferView` k `its compressed data is damaged` ) ^ } {}
-                ( _gl_give e ( vec_len [u] out ) )
                 ( vec_push [GlView] views @ GlView { ( vec_len [( Vec u )] own ) 0 ( vec_len [u] out ) stride } )
                 ( vec_push [( Vec u )] own out )
             }

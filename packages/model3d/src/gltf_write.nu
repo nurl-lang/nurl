@@ -781,7 +781,13 @@ simd @ __finite ( Slice f32 ) v → b {
     : ~ GwList skins ( __list )
     ~ s . sc skins { ( vec_push [i] skin_no ( __skin_out w s nn skins ) ) }
     : ( Vec b ) moved ( vec_zeroed [b] nn )
-    ~ a . sc anims { ~ m . a motions { ? & >= . m node 0 < . m node nn { ( vec_put [b] moved . m node T ) } {} } }
+    // (weights move no node: one that has only those keeps its transform)
+    ~ a . sc anims {
+        ~ m . a motions {
+            : b places ?? . m what { Shape → F _ → T }
+            ? & places & >= . m node 0 < . m node nn { ( vec_put [b] moved . m node T ) } {}
+        }
+    }
 
     // nodes: the scene's by their numbers, those made for them after
     : ~ ( Vec GwNode ) nodes ( vec_with_cap [GwNode] nn )
@@ -1025,6 +1031,13 @@ simd @ __finite ( Slice f32 ) v → b {
     : ~ i last_input -1
     : i count ( vec_len [Motion] . a motions )
     : ~ i k 0
+    // of two motions of one thing the last is the one that shows
+    : ( Vec i ) shows ( vec_zeroed [i] * 4 nn )
+    ~ m . a motions {
+        ? & >= . m node 0 < . m node nn { ( vec_put [i] shows + * 4 . m node ?? . m what { Place → 0 Turn → 1 Size → 2 Shape → 3 } k ) } {}
+        = k + k 1
+    }
+    = k 0
     ~ < k count {
         : Motion m ( vec_at [Motion] . a motions k )
         : i what ?? . m what { Place → 0 Turn → 1 Size → 2 Shape → 3 }
@@ -1035,13 +1048,7 @@ simd @ __finite ( Slice f32 ) v → b {
             = wide ( node_targets sc n )
             ? | == wide 0 > 0 ?? ( vec_get [i] mesh_no . n mesh ) { T x → x F → -1 } { = good F } {}
         } {}
-        // of two motions of one thing the last is the one that shows
-        : ~ i j + k 1
-        ~ < j count {
-            : Motion o ( vec_at [Motion] . a motions j )
-            ? & == . o node . m node == what ?? . o what { Place → 0 Turn → 1 Size → 2 Shape → 3 } { = good F } {}
-            = j + j 1
-        }
+        ? good { = good == k ( vec_at [i] shows + * 4 . m node what ) } {}
         : i per ?? . m how { Cubic → 3 _ → 1 }
         : i keys ( vec_len [f] . m times )
         ? & good != ( vec_len [f] . m values ) * * keys per wide {

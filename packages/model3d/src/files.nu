@@ -2,11 +2,14 @@
 // files (textures, buffers, materials) come from.
 //
 // A model names files beside it. It is untrusted input: an `Around` opened on a
-// directory gives only files under it, whatever the name says.
+// directory gives only files under it, whatever the name says and wherever a
+// link in it leads. (Links are followed before the file is opened: a directory
+// that somebody else changes meanwhile is no place to read a model from.)
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
+$ `stdlib/std/path.nu`
 
 : Around { ( @ ?( Vec u ) s ) open }
 
@@ -42,6 +45,7 @@ $ `stdlib/std/fs.nu`
             : ( Slice u ) n ( slice_of_str name )
             : ~ i k 0
             ~ < k ( slice_len [u] n ) { : i c ( slice_byte n k ) ( string_push_char p ? == c 92 47 c ) = k + k 1 }
+            ? ( path_within ? > ( string_len base ) 0 ( string_data base ) `.` ( string_data p ) ) {} { ^ @ ?( Vec u ) { F } }
             ^ ?? ( read_file_bytes ( string_data p ) ) { T b → @ ?( Vec u ) { T b } F _ → @ ?( Vec u ) { F } }
         } }
 }

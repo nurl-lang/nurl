@@ -7,6 +7,7 @@
 #                         back, too (Khronos' glTF-Sample-Assets, assimp's test
 #                         models)
 #   MODEL3D_ROUNDS=n      rounds of damage for each file (default 300)
+#   MODEL3D_SAN=0         leaves the sanitizers out, and says so
 set -u
 cd "$(dirname "$0")/.."
 REPO_ROOT="$(cd ../.. && pwd)"
@@ -60,19 +61,66 @@ printf 'v 0 0 0\nf 1 2 3\n' >bad.obj
 ./model3d info bad.obj 2>bad.out && { echo "FAIL a damaged file is read"; exit 1; }
 grep -q 'line 2' bad.out || { cat bad.out; echo "FAIL a damaged file without a reason"; exit 1; }
 echo "ok   a damaged file has a reason and an exit code"
+
+# pictures go into a folder that is not there yet, and what is beside the model
+# is not what a link leads to outside of it
+mkdir -p model/in fresh
+printf 'P6\n1 1\n255\n\377\000\000' >model/in/paint.ppm
+cp model/in/paint.ppm secret.ppm
+ln -s ../secret.ppm model/link.ppm
+ln -s in/paint.ppm model/inner.ppm
+printf 'mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nf 1 2 3\n' >model/m.obj
+printf 'newmtl a\nmap_Kd inner.ppm\n' >model/m.mtl
+./model3d check model/m.obj >check.out || { cat check.out; echo "FAIL a link inside the model's folder"; exit 1; }
+./model3d convert model/m.obj fresh/m.usda 2>/dev/null || { echo "FAIL a picture's folder is not made"; exit 1; }
+./model3d check fresh/m.usda >check.out || { cat check.out; echo "FAIL the picture beside a USD text"; exit 1; }
+printf 'newmtl a\nmap_Kd link.ppm\n' >model/m.mtl
+./model3d check model/m.obj >check.out && { echo "FAIL a link leads out of the model's folder"; exit 1; }
+(cd model && ../model3d check m.obj) >check.out && { echo "FAIL …from inside it"; exit 1; }
+echo "ok   links stay inside, folders are made"
+
+splat() { printf 'ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\nproperty float opacity\nproperty float scale_0\nproperty float scale_1\nproperty float scale_2\nproperty float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\nend_header\n%s 2 3 0 0 0 0 %s 0 0 1 0 0 0\n' "$1" "$2"; }
+splat 1 0 >s.ply
+./model3d info s.ply | grep -q '^  from 1 -2 -3$' || { ./model3d info s.ply; echo "FAIL splats have no bounds"; exit 1; }
+./model3d check s.ply >/dev/null || { echo "FAIL a sound splat is not whole"; exit 1; }
+splat nan 0 >s.ply
+./model3d check s.ply >/dev/null && { echo "FAIL a splat that is nowhere is whole"; exit 1; }
+splat 1 1000 >s.ply
+./model3d check s.ply >/dev/null && { echo "FAIL a splat without end is whole"; exit 1; }
+echo "ok   splats have bounds and are looked at"
+# a Collada file for the damage: a polygon with a hole, two sets of
+# coordinates, a skin with a corner on no joint, steps between straight ways, a
+# node that stands for another
+cat >holed.dae <<'EOF'
+<COLLADA version="1.4.1"><asset><up_axis>Z_UP</up_axis></asset>
+<library_images><image id="i"><init_from>model/in/pa<!-- -->int.ppm</init_from></image></library_images>
+<library_effects><effect id="e"><profile_COMMON><technique sid="c"><phong><diffuse><texture texture="i" texcoord="U"/></diffuse><transparent opaque="A_ONE"><color>1 1 1 0.5</color></transparent></phong></technique></profile_COMMON></effect></library_effects>
+<library_materials><material id="m&#49;"><instance_effect url="#e"/></material></library_materials>
+<library_geometries><geometry id="g"><mesh>
+<source id="p"><float_array count="24">0 0 0 9 0 0 9 9 0 0 9 0 2 2 0 4 2 0 4 4 0 2 4 0</float_array><technique_common><accessor count="8" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+<source id="u"><float_array count="4">0 0 1 1</float_array><technique_common><accessor count="2" stride="2"/></technique_common></source>
+<vertices id="v"><input semantic="POSITION" source="#p"/></vertices>
+<polygons material="s" count="1"><input semantic="VERTEX" source="#v" offset="0"/><input semantic="TEXCOORD" source="#u" offset="1" set="1"/><input semantic="TEXCOORD" source="#u" offset="1" set="0"/><ph><p>0 0 1 1 2 0 3 1</p><h>4 0 5 1 6 0 7 1</h></ph></polygons></mesh></geometry></library_geometries>
+<library_controllers><controller id="k"><skin source="#g"><source id="j"><Name_array count="1">b</Name_array></source><source id="w"><float_array count="3">9 1 0.5</float_array><technique_common><accessor offset="1" count="2" stride="1"/></technique_common></source><joints><input semantic="JOINT" source="#j"/></joints><vertex_weights count="8"><input semantic="JOINT" source="#j" offset="0"/><input semantic="WEIGHT" source="#w" offset="1"/><vcount>2 1 1 1 1 1 1 1</vcount><v>0 1 -1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0</v></vertex_weights></skin></controller></library_controllers>
+<library_animations><animation><source id="t"><float_array count="4">0 1 2 4</float_array></source><source id="o"><float_array count="4">0 90 10 200</float_array></source><source id="n"><Name_array count="4">STEP LINEAR STEP LINEAR</Name_array></source><sampler id="a"><input semantic="INPUT" source="#t"/><input semantic="OUTPUT" source="#o"/><input semantic="INTERPOLATION" source="#n"/></sampler><channel source="#a" target="b/r.ANGLE"/><channel source="#a" target="b/t.X"/></animation></library_animations>
+<library_visual_scenes><visual_scene id="z"><node id="b" sid="b"><translate sid="t">0 1 0</translate><rotate sid="r">0 0 1 0</rotate><instance_geometry url="#g"><bind_material><technique_common><instance_material symbol="s" target="#m1"><bind_vertex_input semantic="U" input_semantic="TEXCOORD" input_set="1"/></instance_material></technique_common></bind_material></instance_geometry></node><node id="c"><instance_node url="#b"/><instance_controller url="#k"/><instance_controller url="#k"/></node></visual_scene></library_visual_scenes>
+<scene><instance_visual_scene url="#z"/></scene></COLLADA>
+EOF
+./model3d check holed.dae >check.out || { cat check.out; echo "FAIL a Collada file with a hole"; exit 1; }
 cd - >/dev/null || exit 1
 
 SAN=""
-if NURL_SAN=1 $NURL tests/check.nu "$WORK/san" >/dev/null 2>&1; then
+if [ "${MODEL3D_SAN:-1}" = 0 ]; then echo "     (without the sanitizers, as MODEL3D_SAN=0 says)"; else
+    NURL_SAN=1 $NURL tests/check.nu "$WORK/san" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; echo "FAIL tests/check.nu does not compile with the sanitizers (MODEL3D_SAN=0 leaves them out)"; exit 1; }
     ASAN_OPTIONS=symbolize=0 "$WORK/san" >"$WORK/san.out" 2>&1 || { tail -30 "$WORK/san.out"; echo "FAIL with the sanitizers"; exit 1; }
     echo "ok   the same with the sanitizers"
     SAN=1
 fi
 NURL_SAN=$SAN $NURL tests/fuzz.nu "$WORK/fuzz" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; echo "FAIL tests/fuzz.nu does not compile"; exit 1; }
-ASAN_OPTIONS=symbolize=0 "$WORK/fuzz" "${MODEL3D_ROUNDS:-300}" 1 "$WORK/out.glb" "$WORK/out.gltf" "$WORK/cube.obj" "$WORK/out.stl" "$WORK/out.ply" "$WORK/out.3mf" || exit 1
+ASAN_OPTIONS=symbolize=0 "$WORK/fuzz" "${MODEL3D_ROUNDS:-300}" 1 "$WORK/out.glb" "$WORK/out.gltf" "$WORK/cube.obj" "$WORK/out.stl" "$WORK/out.ply" "$WORK/out.3mf" "$WORK/holed.dae" "$WORK/model/m.obj" || exit 1
 
 if [ -n "${MODEL3D_SAMPLES:-}" ]; then
-    find "$MODEL3D_SAMPLES" -type f \( -iname '*.gltf' -o -iname '*.glb' -o -iname '*.obj' -o -iname '*.stl' -o -iname '*.ply' -o -iname '*.dae' -o -iname '*.3mf' \) >"$WORK/list"
+    find "$MODEL3D_SAMPLES" -type f \( -iname '*.gltf' -o -iname '*.glb' -o -iname '*.obj' -o -iname '*.stl' -o -iname '*.ply' -o -iname '*.dae' -o -iname '*.3mf' \) >"$WORK/list" || { echo "FAIL not every model under $MODEL3D_SAMPLES can be found"; exit 1; }
     n=0; refused=0
     while IFS= read -r f; do
         "$WORK/model3d" convert "$f" "$WORK/s.glb" >/dev/null 2>"$WORK/s.err"; rc=$?

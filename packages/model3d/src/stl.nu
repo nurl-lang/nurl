@@ -67,25 +67,28 @@ $ `weld.nu`
     : i _n ( scene_node sc ( scene_node_new ( string_data name ) -1 ( mesh_at m ) ) )
 }
 
-// 0: none, 1: Magics (a mark in the header), 2: VisCAM (a bit in every facet).
+// 0: none, 1: Magics (a mark in the header), 2: VisCAM (a bit in each facet that
+// has a colour). Of a file whose first facet has none, __facets tells whether
+// another has.
 @ __colours ( Slice u ) b i t → i {
     : ( Slice u ) head ( slice_window [u] b 0 80 )
     ? >= ( slice_find_bytes head 0 ( slice_of_str `COLOR=` ) ) 0 { ^ 1 } {}
-    : ~ i k 0
-    ~ < k t {
-        ? < ( slice_u16_le b + 132 * 50 k ) 32768 { ^ 0 } {}
-        = k + k 1
-    }
-    ^ ? > t 0 2 0
+    ^ ? & > t 0 >= ( slice_u16_le b 132 ) 32768 2 0
 }
 
 @ __five i v i at → f32 { ^ # f32 ( srgb_to_linear / # f & >> v at 31 31.0 ) }
 
 @ __binary ( Slice u ) b i t → !Scene String {
-    : i how ( __colours b t )
+    : ~ i how ( __colours b t )
     : ~ Weld w ( _weld_new * 3 t > how 0 )
     : ( Vec u32 ) idx ( vec_zeroed [u32] * 3 t )
-    ? ! ( __facets b t how w ( slice_from_vec [u32] idx ) ) { ^ ( __fail `a corner is not a finite number` ) } {}
+    : ~ i marks 0
+    ? ! ( __facets b t how w ( slice_from_vec [u32] idx ) marks ) { ^ ( __fail `a corner is not a finite number` ) } {}
+    ? & == how 0 >= marks 32768 {
+        = how 2
+        = w ( _weld_new * 3 t T )
+        : b _f ( __facets b t how w ( slice_from_vec [u32] idx ) marks )
+    } {}
     : ~ Part p ( part_new -1 )
     ? > how 0 {
         : i at ( slice_find_bytes ( slice_window [u] b 0 80 ) 0 ( slice_of_str `COLOR=` ) )
@@ -95,6 +98,9 @@ $ `weld.nu`
                 // the colour of the whole
                 : ~ i k 0
                 ~ < k 3 { ( vec_push [f32] . p col # f32 ( srgb_to_linear / # f ( slice_byte b + + at 6 k ) 255.0 ) ) = k + k 1 }
+            } ? & == how 2 < c 32768 {
+                // white: as if it had none
+                ( vec_push [f32] . p col # f32 1.0 ) ( vec_push [f32] . p col # f32 1.0 ) ( vec_push [f32] . p col # f32 1.0 )
             } {
                 : i r ? == how 1 0 10
                 ( vec_push [f32] . p col ( __five c r ) ) ( vec_push [f32] . p col ( __five c 5 ) ) ( vec_push [f32] . p col ( __five c - 10 r ) )
@@ -116,11 +122,14 @@ $ `weld.nu`
     ^ ( __one_part p ( string_trim name ) )
 }
 
-simd @ __facets ( Slice u ) b i t i how inout Weld w ( Slice u32 ) idx → b {
+// `marks`: the bits that any facet's last two bytes have.
+simd @ __facets ( Slice u ) b i t i how inout Weld w ( Slice u32 ) idx inout i marks → b {
     : ~ i k 0
     ~ < k t {
         : ( Slice u ) f0 ( slice_window [u] b + 84 * 50 k 50 )
-        : i mark ? == how 0 0 ( slice_u16_le f0 48 )
+        : i said ( slice_u16_le f0 48 )
+        = marks | marks said
+        : i mark ? | == how 0 & == how 2 < said 32768 0 said
         : ( Slice u32 ) to ( slice_window [u32] idx * 3 k 3 )
         : ~ i c 0
         ~ < c 3 {

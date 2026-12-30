@@ -3,6 +3,9 @@
 //
 // An old material has a shininess where a new one has a roughness: the one is
 // made of the other, r = √(2 / (Ns + 2)).
+//
+// `mats` has the scene's number of each material by its name, and -2 less that
+// number for one that was asked for before a library said what it is.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -16,9 +19,9 @@ $ `pics.nu`
 $ `textscan.nu`
 
 // The textures of the material being read, until it is whole.
-: MtlMaps { TexRef color TexRef rough TexRef metal TexRef normal TexRef emit TexRef alpha b height b is_new f ns b has_pr }
+: MtlMaps { TexRef color TexRef rough TexRef metal TexRef normal TexRef emit TexRef alpha b height b is_new f ns b has_pr b has_pm b has_ke }
 
-@ __no_maps → MtlMaps { ^ @ MtlMaps { ( tex_none ) ( tex_none ) ( tex_none ) ( tex_none ) ( tex_none ) ( tex_none ) F F -1.0 F } }
+@ __no_maps → MtlMaps { ^ @ MtlMaps { ( tex_none ) ( tex_none ) ( tex_none ) ( tex_none ) ( tex_none ) ( tex_none ) F F -1.0 F F F } }
 
 @ __mtl_v3 ( Slice u ) b TxTens t inout i at V3 or → V3 {
     : f x ( _tx_num b t at )
@@ -45,7 +48,7 @@ $ `textscan.nu`
         : String key ( string_to_lower ( _tx_string w ) )
         : s k ( string_data key )
         ? != 0 ( nurl_str_eq k `newmtl` ) {
-            ( __finish sc m maps mats )
+            ( __finish sc pics m maps mats )
             : String name ( _tx_string ( _tx_rest b at ) )
             = m ( material_new ( string_data name ) ( v3_all 0.8 ) 0.0 0.5 )
             = maps ( __no_maps )
@@ -57,7 +60,7 @@ $ `textscan.nu`
             continue
         } {}
         ? != 0 ( nurl_str_eq k `kd` ) { = . m base ( __mtl_v3 b t at . m base ) } {}
-        ? != 0 ( nurl_str_eq k `ke` ) { = . m emit ( __mtl_v3 b t at . m emit ) } {}
+        ? != 0 ( nurl_str_eq k `ke` ) { = . m emit ( __mtl_v3 b t at . m emit ) = . maps has_ke T } {}
         ? != 0 ( nurl_str_eq k `ks` ) {
             : V3 c ( __mtl_v3 b t at ( v3_all 0.5 ) )
             : f most ( f_max . c x ( f_max . c y . c z ) )
@@ -73,7 +76,7 @@ $ `textscan.nu`
         } {}
         ? != 0 ( nurl_str_eq k `tr` ) { = . m alpha ( f_clamp - 1.0 ( __mtl_f b t at 0.0 ) 0.0 1.0 ) } {}
         ? != 0 ( nurl_str_eq k `pr` ) { = . m rough ( f_clamp ( __mtl_f b t at 0.5 ) 0.0 1.0 ) = . maps has_pr T } {}
-        ? != 0 ( nurl_str_eq k `pm` ) { = . m metallic ( f_clamp ( __mtl_f b t at 0.0 ) 0.0 1.0 ) } {}
+        ? != 0 ( nurl_str_eq k `pm` ) { = . m metallic ( f_clamp ( __mtl_f b t at 0.0 ) 0.0 1.0 ) = . maps has_pm T } {}
         ? != 0 ( nurl_str_eq k `pc` ) { = . m coat ( f_clamp ( __mtl_f b t at 0.0 ) 0.0 1.0 ) } {}
         ? != 0 ( nurl_str_eq k `pcr` ) { = . m coat_rough ( f_clamp ( __mtl_f b t at 0.0 ) 0.0 1.0 ) } {}
         ? != 0 ( nurl_str_eq k `ps` ) { = . m sheen ( __mtl_v3 b t at ( v3_zero ) ) } {}
@@ -85,7 +88,7 @@ $ `textscan.nu`
         } {}
         = at ( _tx_next_line b at )
     }
-    ( __finish sc m maps mats )
+    ( __finish sc pics m maps mats )
 }
 
 // `map_… [options] file`: the options say how the picture lies.
@@ -117,16 +120,12 @@ $ `textscan.nu`
     ? used {} { ^ }
     = . r tex ( _pics_texture pics sc around ( string_data name ) color )
     ? < . r tex 0 { ^ } {}
-    ? clamp {
-        : ~ Texture x ( mem_dup ( vec_at [Texture] . sc textures . r tex ) )
-        = . x wrap_u @ Wrap { Clamp }
-        = . x wrap_v @ Wrap { Clamp }
-        ( vec_put [Texture] . sc textures . r tex x )
-    } {}
+    ? clamp { = . r tex ( _pics_clamped pics sc . r tex ) } {}
+    ? < . r tex 0 { ^ } {}
     ? != 0 ( nurl_str_eq k `map_kd` ) { = . maps color r } ? != 0 ( nurl_str_eq k `map_ke` ) { = . maps emit r } ? != 0 ( nurl_str_eq k `map_pr` ) { = . maps rough r } ? != 0 ( nurl_str_eq k `map_pm` ) { = . maps metal r } ? != 0 ( nurl_str_eq k `map_d` ) { = . maps alpha r } ? | != 0 ( nurl_str_eq k `map_rma` ) != 0 ( nurl_str_eq k `map_orm` ) { = . maps rough r = . maps metal r } {
         = . maps normal r
         = . m nrm_scale strength
-        = . maps height & | != 0 ( nurl_str_eq k `bump` ) != 0 ( nurl_str_eq k `map_bump` ) ( _pic_is_grey . ( vec_at [Texture] . sc textures . r tex ) img )
+        = . maps height | != 0 ( nurl_str_eq k `bump` ) != 0 ( nurl_str_eq k `map_bump` )
     }
 }
 
@@ -139,70 +138,61 @@ $ `textscan.nu`
     ^ @ V3 { x y ? == z z z or }
 }
 
-@ __texture_of Scene sc i t → Texture { ^ ( mem_dup ( vec_at [Texture] . sc textures t ) ) }
+@ __ref3 TexRef a TexRef b2 TexRef c → ( Vec TexRef ) {
+    : ( Vec TexRef ) v ( vec_new [TexRef] )
+    ( vec_push [TexRef] v a ) ( vec_push [TexRef] v b2 ) ( vec_push [TexRef] v c )
+    ^ v
+}
 
-@ __finish inout Scene sc Material m0 MtlMaps maps inout ( Dict i ) mats → v {
+@ __int3 i a i b2 i c → ( Vec i ) {
+    : ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v a ) ( vec_push [i] v b2 ) ( vec_push [i] v c )
+    ^ v
+}
+
+@ __finish inout Scene sc inout Pics pics Material m0 MtlMaps maps inout ( Dict i ) mats → v {
     ? . maps is_new {} { ^ }
-    ? ( dict_has [i] mats ( string_data . m0 name ) ) { ^ } {}
+    : i had ?? ( dict_get [i] mats ( string_data . m0 name ) ) { T v → v F → -1 }
+    ? >= had 0 { ^ } {}
     : ~ Material m ( mem_dup m0 )
     ? & ! . maps has_pr >= . maps ns 0.0 { = . m rough ( f_clamp ( float_sqrt / 2.0 + . maps ns 2.0 ) 0.0 1.0 ) } {}
     = . m base_tex . maps color
     = . m emit_tex . maps emit
     = . m nrm_tex . maps normal
     // light through a picture alone is as bright as the picture
-    ? & >= . . maps emit tex 0 == 0.0 ( v3_len . m emit ) { = . m emit ( v3_all 1.0 ) } {}
-    ? & . maps height >= . . maps normal tex 0 {
-        : Texture h ( __texture_of sc . . maps normal tex )
-        : ~ Texture x ( texture_new ( string_data . h name ) ( _pic_normals . h img 2.0 ) F )
-        = . x wrap_u . h wrap_u
-        = . x wrap_v . h wrap_v
-        = . . m nrm_tex tex ( scene_texture sc x )
-    } {}
+    ? & >= . . maps emit tex 0 ! . maps has_ke { = . m emit ( v3_all 1.0 ) } {}
+    ? & . maps height >= . . maps normal tex 0 { = . . m nrm_tex tex ( _pics_bump pics sc . . maps normal tex ) } {}
     // roughness and metalness, each a picture of its own, are one here: green
     // and blue
     : TexRef r . maps rough
     : TexRef e . maps metal
     ? | >= . r tex 0 >= . e tex 0 {
-        ? >= . r tex 0 { ? . maps has_pr {} { = . m rough 1.0 } } {}
-        ? & >= . e tex 0 == . m metallic 0.0 { = . m metallic 1.0 } {}
-        = . m mr_tex ? >= . r tex 0 r e
-        : b one & == . r tex . e tex ! ( _pic_is_grey . ( vec_at [Texture] . sc textures . r tex ) img )
-        ? one {} {
-            : ( Vec i ) from ( vec_new [i] )
-            ( vec_push [i] from -1 ) ( vec_push [i] from . r tex ) ( vec_push [i] from . e tex )
-            : ( Vec i ) channel ( vec_zeroed [i] 3 )
-            : ( Vec i ) or ( vec_new [i] )
-            ( vec_push [i] or 0 ) ( vec_push [i] or 255 ) ( vec_push [i] or 255 )
-            : Image im ( _pic_joined sc from channel or )
-            = . . m mr_tex tex ( scene_texture sc ( texture_new ( string_data . m name ) im F ) )
-        }
+        : b one & & == . r tex . e tex . ( _pic_lay r e ) plain ! ( _pics_is_grey pics sc . r tex )
+        = . m mr_tex ? one r ( _pics_joined pics sc ( string_data . m name ) ( __ref3 ( tex_none ) r e ) ( __int3 0 0 0 ) ( __int3 0 255 255 ) F )
+        ? >= . . m mr_tex tex 0 {
+            ? & >= . r tex 0 ! . maps has_pr { = . m rough 1.0 } {}
+            ? & >= . e tex 0 ! . maps has_pm { = . m metallic 1.0 } {}
+        } {}
     } {}
     // what is see-through by a picture has it in the colour's fourth channel
     ? >= . . maps alpha tex 0 {
-        : Image cover . ( vec_at [Texture] . sc textures . . maps alpha tex ) img
-        : i c . . maps color tex
-        : b own & == . cover channels 4 ! ( __opaque cover )
-        : ( Vec i ) from ( vec_new [i] )
-        ( vec_push [i] from c ) ( vec_push [i] from c ) ( vec_push [i] from c ) ( vec_push [i] from . . maps alpha tex )
-        : ( Vec i ) channel ( vec_new [i] )
-        : b grey ? >= c 0 < . . ( vec_at [Texture] . sc textures c ) img channels 3 T
-        ( vec_push [i] channel 0 ) ( vec_push [i] channel ? grey 0 1 ) ( vec_push [i] channel ? grey 0 2 ) ( vec_push [i] channel ? own 3 0 )
-        : ( Vec i ) or ( vec_new [i] )
-        ( vec_push [i] or 255 ) ( vec_push [i] or 255 ) ( vec_push [i] or 255 ) ( vec_push [i] or 255 )
-        : Image im ( _pic_joined sc from channel or )
-        ? < c 0 { = . m base_tex . maps alpha } {}
-        = . . m base_tex tex ( scene_texture sc ( texture_new ( string_data . m name ) im T ) )
-        = . m mode @ AlphaMode { Blend }
+        : TexRef c . maps color
+        : i cover ( _pics_cover pics sc . . maps alpha tex )
+        : ( Vec TexRef ) from ( __ref3 c c c )
+        ( vec_push [TexRef] from . maps alpha )
+        : ( Vec i ) channel ( __int3 0 1 2 )
+        ( vec_push [i] channel ? >= cover 0 3 0 )
+        : ( Vec i ) or ( __int3 255 255 255 )
+        ( vec_push [i] or 255 )
+        : TexRef both ( _pics_joined pics sc ( string_data . m name ) from channel or T )
+        ? >= . both tex 0 {
+            = . m base_tex both
+            = . m mode @ AlphaMode { Blend }
+        } {}
     } {}
     ? < . m alpha 1.0 { ? > . m transmit 0.0 { = . m alpha 1.0 } { = . m mode @ AlphaMode { Blend } } } {}
     : String name ( string_clone . m name )
-    : i k ( scene_material sc m )
+    : ~ i k - -2 had
+    ? < k 0 { = k ( scene_material sc m ) } { ( vec_put [Material] . sc materials k m ) }
     : b _s ( dict_set [i] mats ( string_data name ) k )
-}
-
-@ __opaque Image im → b {
-    : ( Slice u ) d ( slice_from_vec [u] . im data )
-    : ~ i k 3
-    ~ < k ( slice_len [u] d ) { ? != ( slice_byte d k ) 255 { ^ F } {} = k + k 4 }
-    ^ T
 }

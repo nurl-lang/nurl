@@ -49,18 +49,25 @@ $ `xmlscan.nu`
     ( string_push_char o 34 )
 }
 
+// How much of a material covers what is behind it: all of one that is opaque.
+@ __cover Material m → f { ^ ?? . m mode { Opaque → 1.0 _ → . m alpha } }
+
 // The object with the parts `parts`, under the number `id`; groups of colours
-// before it, numbered from `id` + 1. How many numbers it took.
-@ __object String o i id String name ( Vec Part ) parts TxTens t → i {
+// before it, numbered from `id` + 1: a part's own times its material's, which a
+// triangle with colours cannot name beside them. How many numbers it took.
+@ __object String o i id String name ( Vec Part ) parts ( Vec Material ) mats TxTens t → i {
     : ~ i next + id 1
     : ~ ( Vec i ) colours ( vec_new [i] )
     ~ p parts {
         ? & > ( vec_len [f32] . p col ) 0 > ( vec_len [u32] . p idx ) 0 {
             ( string_push_str o `<m:colorgroup id="` ) ( string_push_int o next ) ( string_push_str o `">` )
+            : ~ V3 base ( v3_all 1.0 )
+            : ~ f cover 1.0
+            ?? ( vec_get [Material] mats . p material ) { T m → { = base . m base = cover ( __cover m ) } F → {} }
             : ~ i k 0
             ~ < k ( part_vertices p ) {
                 ( string_push_str o `<m:color color="` )
-                ( __rgba o @ V3 { # f ( vec_at [f32] . p col * 4 k ) # f ( vec_at [f32] . p col + * 4 k 1 ) # f ( vec_at [f32] . p col + * 4 k 2 ) } # f ( vec_at [f32] . p col + * 4 k 3 ) )
+                ( __rgba o @ V3 { * . base x # f ( vec_at [f32] . p col * 4 k ) * . base y # f ( vec_at [f32] . p col + * 4 k 1 ) * . base z # f ( vec_at [f32] . p col + * 4 k 2 ) } * cover # f ( vec_at [f32] . p col + * 4 k 3 ) )
                 ( string_push_str o `"/>` )
                 = k + k 1
             }
@@ -139,7 +146,7 @@ $ `xmlscan.nu`
         ~ m . sc materials {
             ( string_push_str o `<base name="` )
             ? > ( string_len . m name ) 0 { ( _xm_put o . m name ) } { ( string_push_str o `material ` ) ( string_push_int o k ) }
-            ( string_push_str o `" displaycolor="` ) ( __rgba o . m base . m alpha )
+            ( string_push_str o `" displaycolor="` ) ( __rgba o . m base ( __cover m ) )
             ( string_push_str o `"/>` )
             = k + k 1
         }
@@ -151,7 +158,7 @@ $ `xmlscan.nu`
     ~ m . sc meshes {
         ? | ( __bends m ) ! ( __solid m ) { ( vec_push [i] object_of -1 ) } {
             ( vec_push [i] object_of id )
-            = id + id ( __object o id . m name . m parts t )
+            = id + id ( __object o id . m name . m parts . sc materials t )
         }
     }
     : Pose pose ( pose_at sc -1 0.0 )
@@ -171,7 +178,7 @@ $ `xmlscan.nu`
                     = j + j 1
                 }
                 = ob id
-                = id + id ( __object o id . f name bent t )
+                = id + id ( __object o id . f name bent . sc materials t )
             } {}
             ? >= ob 0 {
                 ( __q build `<item objectid="` ob )

@@ -11,6 +11,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
 $ `stdlib/std/dict.nu`
 $ `textscan.nu`
 
@@ -21,10 +22,11 @@ $ `textscan.nu`
 : i XM_BAD -1
 
 // The tag or text just passed: its name or text is [from, to), its attributes
-// are in [to, last). `whole`: it closes itself.
-: XmTag { i kind i from i to i last b whole i at }
+// are in [to, last). `whole`: it closes itself. `literal`: a text that has no
+// entities, only what looks like them (CDATA).
+: XmTag { i kind i from i to i last b whole b literal i at }
 
-@ _xm_start → XmTag { ^ @ XmTag { 0 0 0 0 F 0 } }
+@ _xm_start → XmTag { ^ @ XmTag { 0 0 0 0 F F 0 } }
 
 inline @ __ends_name i c → b { ^ | <= c 32 | == c 47 == c 62 }
 
@@ -42,6 +44,7 @@ inline @ __ends_name i c → b { ^ | <= c 32 | == c 47 == c 62 }
             = . x from at
             = . x to to
             = . x last to
+            = . x literal F
             = . x at to
             = . x kind XM_TEXT
             ^ XM_TEXT
@@ -54,6 +57,7 @@ inline @ __ends_name i c → b { ^ | <= c 32 | == c 47 == c 62 }
                 = . x from + at 9
                 = . x to end
                 = . x last end
+                = . x literal T
                 = . x at + end 3
                 = . x kind XM_TEXT
                 ^ XM_TEXT
@@ -130,7 +134,7 @@ inline @ _xm_is ( Slice u ) b XmTag x s name → b { ^ ( _tx_eq ( _xm_name b x )
         = k + k 1
         ~ & < k to <= ( slice_byte b k ) 32 { = k + k 1 }
         : i q ( slice_byte b k )
-        ? & | == q 34 == q 39 < k to {} { break }
+        ? & | | == q 34 == q 39 == q XM_MARK < k to {} { break }
         : i v0 + k 1
         : i v1 ( _slice_index_byte b v0 to q )
         = k + v1 1
@@ -210,26 +214,76 @@ inline @ _xm_attr ( Slice u ) b XmTag x s name → ( Slice u ) { ^ ( _xm_attr_in
 
 // ── the table ──
 
-// An element: its name [n0, n1), its attributes [n1, a1), the first text in it
-// that is not blank [t0, t1). Those inside it follow it in the table, up to
-// `end`.
-: XmNode { i n0 i n1 i a1 i t0 i t1 i up i end }
+// An element: its name [n0, n1), its attributes [a0, a1), the first text in it
+// that is not blank [t0, t1), up to the next tag. Those inside it follow it in
+// the table, up to `end`.
+//
+// Texts and attributes are as they are meant, their entities put in: those that
+// are written otherwise stand in `made`, and are named by where they are there
+// and the length of the document.
+: XmNode { i n0 i n1 i a0 i a1 i t0 i t1 i up i end }
 
-: XmDoc { ( Slice u ) b ( Vec XmNode ) nodes ( Dict i ) ids }
+: XmDoc { ( Slice u ) b ( Vec XmNode ) nodes ( Dict i ) ids ( Vec u ) made }
+
+// What stands around the values of attributes that _xm_table makes (a DEL, which
+// no name has in it).
+: i XM_MARK 127
+
+inline @ __has_entity ( Slice u ) b i from i to → b { ^ < ( _slice_index_byte b from to 38 ) to }
+
+@ __add ( Vec u ) made ( Slice u ) t b literal → v {
+    ? literal { ( bytes_extend_slice made t ) ^ } {}
+    ( bytes_extend_slice made ( string_bytes ( _xm_text t ) ) )
+}
+
+// The attributes b[from, to) once more, each value between two marks and with its
+// entities put in.
+@ __add_attributes ( Slice u ) b i from i to ( Vec u ) made → v {
+    : ~ i k from
+    ~ < k to {
+        : ~ i eq k
+        ~ & < eq to != ( slice_byte b eq ) 61 { = eq + eq 1 }
+        : ~ i q0 + eq 1
+        ~ & < q0 to <= ( slice_byte b q0 ) 32 { = q0 + q0 1 }
+        : i q ( slice_byte b q0 )
+        ? & | == q 34 == q 39 < q0 to {} { ^ }
+        : i q1 ( _slice_index_byte b + q0 1 to q )
+        ( bytes_extend_slice made ( slice_window [u] b k - + eq 1 k ) )
+        ( vec_push [u] made # u XM_MARK )
+        ( __add made ( slice_window [u] b + q0 1 - - q1 q0 1 ) F )
+        ( vec_push [u] made # u XM_MARK )
+        = k + q1 1
+    }
+}
 
 @ _xm_table ( Slice u ) b → ?XmDoc {
     : ( Vec XmNode ) nodes ( vec_new [XmNode] )
     : ~ ( Dict i ) ids ( dict_new [i] )
+    : ( Vec u ) made ( vec_new [u] )
+    : i size ( slice_len [u] b )
     : ~ XmTag x ( _xm_start )
     : ~ i up -1
+    // (is the text of `up` still going on? a comment does not end it)
+    : ~ b going F
     ~ > ( _xm_next b x ) 0 {
         ? == . x kind XM_OPEN {
             : i k ( vec_len [XmNode] nodes )
-            ( vec_push [XmNode] nodes @ XmNode { . x from . x to . x last 0 0 up + k 1 } )
-            : ( Slice u ) id ( _xm_attr b x `id` )
-            ? > ( slice_len [u] id ) 0 { ? < ( _dict_find [i] ids id ) 0 { : b _s ( dict_set_bytes [i] ids id k ) } {} } {}
+            : ~ i a0 . x to
+            : ~ i a1 . x last
+            ? ( __has_entity b a0 a1 ) {
+                = a0 + size ( vec_len [u] made )
+                ( __add_attributes b . x to . x last made )
+                = a1 + size ( vec_len [u] made )
+            } {}
+            ( vec_push [XmNode] nodes @ XmNode { . x from . x to a0 a1 0 0 up + k 1 } )
+            {
+                : ( Slice u ) id ? < a0 size ( _xm_attr b x `id` ) ( _xm_attr_in ( slice_from_vec [u] made ) - a0 size - a1 size `id` )
+                ? > ( slice_len [u] id ) 0 { ? < ( _dict_find [i] ids id ) 0 { : b _s ( dict_set_bytes [i] ids id k ) } {} } {}
+            }
             ? . x whole {} { = up k }
+            = going F
         } ? == . x kind XM_CLOSE {
+            = going F
             ? < up 0 { ^ @ ?XmDoc { F } } {}
             : ~ XmNode e ( vec_at [XmNode] nodes up )
             ? ( slice_bytes_eq ( _xm_name b x ) ( slice_window [u] b . e n0 - . e n1 . e n0 ) ) {} { ^ @ ?XmDoc { F } }
@@ -239,20 +293,31 @@ inline @ _xm_attr ( Slice u ) b XmTag x s name → ( Slice u ) { ^ ( _xm_attr_in
         } {
             ? >= up 0 {
                 : ~ XmNode e ( vec_at [XmNode] nodes up )
-                ? == . e t0 . e t1 {
+                ? | going == . e t0 . e t1 {
                     : ~ i k . x from
-                    ( _tx_space b k )
+                    ? going {} { ( _tx_space b k ) }
                     ? < k . x to {
-                        = . e t0 k
-                        = . e t1 . x to
+                        ? & ! going | . x literal ! ( __has_entity b k . x to ) {
+                            = . e t0 k
+                            = . e t1 . x to
+                        } {
+                            ? | ! going < . e t0 size {
+                                : i at + size ( vec_len [u] made )
+                                ? going { ( __add made ( slice_window [u] b . e t0 - . e t1 . e t0 ) T ) } {}
+                                = . e t0 at
+                            } {}
+                            ( __add made ( slice_window [u] b k - . x to k ) . x literal )
+                            = . e t1 + size ( vec_len [u] made )
+                        }
                         ( vec_put [XmNode] nodes up e )
+                        = going T
                     } {}
                 } {}
             } {}
         }
     }
     ? | == . x kind XM_BAD | >= up 0 == 0 ( vec_len [XmNode] nodes ) { ^ @ ?XmDoc { F } } {}
-    ^ @ ?XmDoc { T @ XmDoc { b nodes ids } }
+    ^ @ ?XmDoc { T @ XmDoc { b nodes ids made } }
 }
 
 inline @ _xd_end XmDoc d i k → i { ^ . ( vec_at [XmNode] . d nodes k ) end }
@@ -262,16 +327,24 @@ inline @ _xd_end XmDoc d i k → i { ^ . ( vec_at [XmNode] . d nodes k ) end }
     ^ ( _tx_eq ( slice_window [u] . d b . e n0 - . e n1 . e n0 ) name )
 }
 
+// What [from, to) of a node names: a piece of the document or of what is made.
+@ __piece XmDoc d i from i to → ( Slice u ) {
+    : i size ( slice_len [u] . d b )
+    ? < from size { ^ ( slice_window [u] . d b from - to from ) } {}
+    ^ ( slice_window [u] ( slice_from_vec [u] . d made ) - from size - to from )
+}
+
 @ _xd_attr XmDoc d i k s name → ( Slice u ) {
     ? < k 0 { ^ ( slice_window [u] . d b 0 0 ) } {}
     : XmNode e ( vec_at [XmNode] . d nodes k )
-    ^ ( _xm_attr_in . d b . e n1 . e a1 name )
+    : ( Slice u ) all ( __piece d . e a0 . e a1 )
+    ^ ( _xm_attr_in all 0 ( slice_len [u] all ) name )
 }
 
 @ _xd_text XmDoc d i k → ( Slice u ) {
     ? < k 0 { ^ ( slice_window [u] . d b 0 0 ) } {}
     : XmNode e ( vec_at [XmNode] . d nodes k )
-    ^ ( slice_window [u] . d b . e t0 - . e t1 . e t0 )
+    ^ ( __piece d . e t0 . e t1 )
 }
 
 // The first child of k by that name, or -1; any child for ``.

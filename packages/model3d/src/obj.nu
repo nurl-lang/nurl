@@ -9,6 +9,7 @@
 // group makes them: rounded within a group, flat where smoothing is off; a part
 // with no normals and no groups has none.
 //
+// Points are parts of their own, of the object and the material they are in.
 // Lines, curves and surfaces are passed over. Lengths are the file's: it does
 // not say what they are in.
 
@@ -16,6 +17,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `files.nu`
@@ -25,8 +27,15 @@ $ `mtl.nu`
 
 // Vertices of a part as they are named: place, coordinate and normal, each a
 // number from 0 on. No coordinate: -1. No normal: -1, or -2 - s where
-// smoothing group s makes it.
-: ObjPart { i mesh i material ( Vec i32 ) named ( Vec u32 ) idx }
+// smoothing group s makes it. Of `points` there are no triangles.
+: ObjPart { i mesh i material b points ( Vec i32 ) named ( Vec u32 ) idx }
+
+// The corners of a face ahead of the places they name: `at` in `idx` of part
+// `part` its triangles are to be.
+: ObjLate { i part i at ( Vec i ) corners }
+
+// The number that `by`, less than 0, counts back to from `n`; -2 where there is none.
+@ __back i n i by → i { ^ ? < + n by 0 -2 + n by }
 
 // A vertex made of a place: which, and the next one made of the same place.
 : ObjSeen { i32 uv i32 nrm i32 part i32 is i32 next }
@@ -40,7 +49,7 @@ $ `mtl.nu`
     ( Vec ObjSeen ) seen
     ( Vec ObjPart ) parts
     ( Vec String ) meshes
-    ( Vec i32 ) points
+    ( Vec ObjLate ) late
     ( Vec b ) lines  // one, where there are any
 }
 
@@ -62,15 +71,19 @@ $ `mtl.nu`
     ^ c
 }
 
-// The vertex of part `part` that is named so, made where there is none yet.
+// The vertex of part `part` that is named so, made where there is none yet. (A
+// file may name one place in any number of ways: after 64 of them it is not
+// looked for any more, and the corner gets a vertex of its own.)
 inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part i v i t i n → i {
     ~ <= ( vec_len [i32] head ) v { ( vec_push [i32] head # i32 -1 ) }
     : i first # i ( vec_at [i32] head v )
     : ~ i at first
+    : ~ i looks 64
     ~ >= at 0 {
         : ObjSeen s ( vec_at [ObjSeen] seen at )
         ? & & == # i . s uv t == # i . s nrm n == # i . s part part { ^ # i . s is } {}
-        = at # i . s next
+        = looks - looks 1
+        = at ? > looks 0 # i . s next -1
     }
     : i is / ( vec_len [i32] named ) 3
     ( vec_push [i32] named # i32 v ) ( vec_push [i32] named # i32 t ) ( vec_push [i32] named # i32 n )
@@ -88,7 +101,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
 
 @ obj_read ( Slice u ) bytes Around around → !Scene String {
     ? > ( _tx_wide bytes ) 0 { : ( Vec u ) v ( _tx_narrow bytes ) ^ ( obj_read ( slice_from_vec [u] v ) around ) } {}
-    : ObjIn o @ ObjIn { ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [i32] ) ( vec_new [ObjSeen] ) ( vec_new [ObjPart] ) ( vec_new [String] ) ( vec_new [i32] ) ( vec_new [b] ) }
+    : ObjIn o @ ObjIn { ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [i32] ) ( vec_new [ObjSeen] ) ( vec_new [ObjPart] ) ( vec_new [String] ) ( vec_new [ObjLate] ) ( vec_new [b] ) }
     : ~ Scene sc ( scene_new `` )
     : String why ( __lines bytes around o sc )
     ? > ( string_len why ) 0 { ^ @ !Scene String { F why } } {}
@@ -103,6 +116,29 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
     ^ k
 }
 
+// Where faces and points go: the object and group, the mesh of them (-1: to be
+// asked for), the material.
+: ObjPlace { String object String group i mesh i material }
+
+// The part of the object and material at hand, for faces or for points.
+@ __part_for ObjIn o inout ObjPlace at ( Dict i ) meshes inout ( HashMap i i ) parts b points → i {
+    ? < . at mesh 0 {
+        : String key ( __key . at object . at group )
+        ?? ( dict_get [i] meshes ( string_data key ) ) { T v → { = . at mesh v } F → {} }
+        ? < . at mesh 0 {
+            = . at mesh ( vec_len [String] . o meshes )
+            ( vec_push [String] . o meshes ( string_clone ? > ( string_len . at group ) 0 . at group . at object ) )
+            : b _s ( dict_set [i] meshes ( string_data key ) . at mesh )
+        } {}
+    } {}
+    : i key + + << . at mesh 32 << + . at material 1 1 ? points 1 0
+    ?? ( map_get [i i] parts key \ i x → i { ^ ( hash_mix x ) } \ i x i y → b { ^ == x y } ) { T v → { ^ v } F → {} }
+    : i k ( vec_len [ObjPart] . o parts )
+    ( vec_push [ObjPart] . o parts @ ObjPart { . at mesh . at material points ( vec_new [i32] ) ( vec_new [u32] ) } )
+    : ?i _s ( map_set [i i] parts key k \ i x → i { ^ ( hash_mix x ) } \ i x i y → b { ^ == x y } )
+    ^ k
+}
+
 @ __lines ( Slice u ) b Around around ObjIn o inout Scene sc → String {
     : TxTens ten ( _tx_tens )
     : i n ( slice_len [u] b )
@@ -110,11 +146,10 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
     : ~ ( Dict i ) mats ( dict_new [i] )
     : ~ ( Dict i ) meshes ( dict_new [i] )
     : ~ ( HashMap i i ) parts ( map_new [i i] )
-    : ~ String object ( string_new )
-    : ~ String group ( string_new )
-    : ~ i material -1
-    : ~ i mesh -1
+    : ~ ObjPlace here @ ObjPlace { ( string_new ) ( string_new ) -1 -1 }
+    // the parts of there for faces and for points, -1: to be asked for
     : ~ i part -1
+    : ~ i dots -1
     : ~ i smooth 0
     : ~ ( Vec i ) corners ( vec_new [i] )
     : ~ ( Vec i ) cut ( vec_new [i] )
@@ -148,25 +183,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
             ( vec_push [f32] . o nrm # f32 ? == x x x 0.0 ) ( vec_push [f32] . o nrm # f32 ? == y y y 0.0 ) ( vec_push [f32] . o nrm # f32 ? == z z z 0.0 )
         } ? & == c 102 | == d 32 == d 9 {
             = at + at 2
-            ? < part 0 {
-                ? < mesh 0 {
-                    : String key ( __key object group )
-                    : ?i had ( dict_get [i] meshes ( string_data key ) )
-                    = mesh ?? had { T v → v F → -1 }
-                    ? < mesh 0 {
-                        = mesh ( vec_len [String] . o meshes )
-                        ( vec_push [String] . o meshes ( string_clone ? > ( string_len group ) 0 group object ) )
-                        : b _s ( dict_set [i] meshes ( string_data key ) mesh )
-                    } {}
-                } {}
-                : i key + << mesh 32 + material 1
-                = part ?? ( map_get [i i] parts key \ i x → i { ^ ( hash_mix x ) } \ i x i y → b { ^ == x y } ) { T v → v F → -1 }
-                ? < part 0 {
-                    = part ( vec_len [ObjPart] . o parts )
-                    ( vec_push [ObjPart] . o parts @ ObjPart { mesh material ( vec_new [i32] ) ( vec_new [u32] ) } )
-                    : ?i _s ( map_set [i i] parts key part \ i x → i { ^ ( hash_mix x ) } \ i x i y → b { ^ == x y } )
-                } {}
-            } {}
+            ? < part 0 { = part ( __part_for o here meshes parts F ) } {}
             : ObjPart p ( vec_at [ObjPart] . o parts part )
             : i none ? > smooth 0 - -2 smooth -1
             : ~ i nv / ( vec_len [f32] . o pos ) 3
@@ -195,14 +212,18 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
                         ? > ( slice_byte b at ) 32 { = n0 ( _tx_int b at ) } {}
                     } {}
                 } {}
-                ? & | | > v0 nv > t0 nt > n0 nn < . all v 0 {
-                    = all ( __count b )
-                    = nv . all v = nt . all vt = nn . all vn
-                } {}
                 : i v ? < v0 0 + / ( vec_len [f32] . o pos ) 3 v0 - v0 1
-                : i t ? < t0 0 + / ( vec_len [f32] . o uv ) 2 t0 - t0 1
+                // (-1 is a corner without one: nothing counts back to it)
+                : i t ? < t0 0 ( __back / ( vec_len [f32] . o uv ) 2 t0 ) - t0 1
                 : i m ? == n0 0 none ? < n0 0 + / ( vec_len [f32] . o nrm ) 3 n0 - n0 1
-                ? | | | < v 0 >= v nv | < t -1 >= t nt | & < m 0 != n0 0 >= m nn { ^ ( __at_line b from `a face names a vertex that is not there` ) } {}
+                ? | | | < v 0 >= v nv | < t -1 >= t nt | & < m 0 != n0 0 >= m nn {
+                    // (or is not there yet)
+                    ? < . all v 0 {
+                        = all ( __count b )
+                        = nv . all v = nt . all vt = nn . all vn
+                    } {}
+                    ? | | | < v 0 >= v nv | < t -1 >= t nt | & < m 0 != n0 0 >= m nn { ^ ( __at_line b from `a face names a vertex that is not there` ) } {}
+                } {}
                 : i is ( __vertex . o head . o seen . p named part v ? == t0 0 -1 t m )
                 ? < count 2 {
                     ? == count 0 { = a is } { = z is }
@@ -222,18 +243,27 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
             }
             ? > count 3 {
                 : b _t ( vec_truncate [u32] . p idx - ( vec_len [u32] . p idx ) 3 )
-                ( __cut . o pos p corners cut )
+                : ~ b ahead F
+                ? >= . all v 0 { ~ k corners { ? >= * 3 # i ( vec_at [i32] . p named * 3 k ) ( vec_len [f32] . o pos ) { = ahead T } {} } } {}
+                ? ahead {
+                    ( vec_push [ObjLate] . o late @ ObjLate { part ( vec_len [u32] . p idx ) ( vec_clone [i] corners ) } )
+                    : i _r ( vec_len [i] corners )
+                    : ~ i k 0
+                    ~ < k * 3 - _r 2 { ( vec_push [u32] . p idx # u32 a ) = k + k 1 }
+                } { ( __cut . o pos . p named corners cut . p idx ) }
             } {}
         } ? & == c 117 ( _tx_is b at `usemtl` ) {
             = at + at 6
             : String name ( _tx_string ( _tx_rest b at ) )
-            = material ?? ( dict_get [i] mats ( string_data name ) ) { T v → v F → -1 }
-            ? & < material 0 > ( string_len name ) 0 {
-                // one that no library has
-                = material ( scene_material sc ( material_new ( string_data name ) ( v3_all 0.8 ) 0.0 0.5 ) )
-                : b _s ( dict_set [i] mats ( string_data name ) material )
+            : i known ?? ( dict_get [i] mats ( string_data name ) ) { T v → v F → -1 }
+            = . here material ? < known -1 - -2 known known
+            ? & == known -1 > ( string_len name ) 0 {
+                // one that no library has said anything of yet
+                = . here material ( scene_material sc ( material_new ( string_data name ) ( v3_all 0.8 ) 0.0 0.5 ) )
+                : b _s ( dict_set [i] mats ( string_data name ) - -2 . here material )
             } {}
             = part -1
+            = dots -1
             continue
         } ? & == c 109 ( _tx_is b at `mtllib` ) {
             = at + at 6
@@ -243,9 +273,10 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
         } ? & | == c 111 == c 103 <= d 32 {
             = at + at 1
             : String name ( _tx_string ( _tx_rest b at ) )
-            ? == c 111 { = object name = group ( string_new ) } { = group name }
-            = mesh -1
+            ? == c 111 { = . here object name = . here group ( string_new ) } { = . here group name }
+            = . here mesh -1
             = part -1
+            = dots -1
             continue
         } ? & == c 115 | == d 32 == d 9 {
             = at + at 2
@@ -254,16 +285,28 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
             ? | < smooth 0 > smooth 1073741824 { = smooth 1073741824 } {}
         } ? & == c 112 | == d 32 == d 9 {
             = at + at 2
+            ? < dots 0 { = dots ( __part_for o here meshes parts T ) } {}
+            : ObjPart p ( vec_at [ObjPart] . o parts dots )
             ~ T {
                 : i v0 ( _tx_int b at )
                 ? == v0 0 { break } {}
-                : i nv / ( vec_len [f32] . o pos ) 3
-                : i v ? < v0 0 + nv v0 - v0 1
-                ? | < v 0 >= v nv { ^ ( __at_line b at `a point names a vertex that is not there` ) } {}
-                ( vec_push [i32] . o points # i32 v )
+                : i have / ( vec_len [f32] . o pos ) 3
+                ? & > v0 have < . all v 0 { = all ( __count b ) } {}
+                : i v ? < v0 0 + have v0 - v0 1
+                ? | < v 0 >= v ? >= . all v 0 . all v have { ^ ( __at_line b at `a point names a vertex that is not there` ) } {}
+                ( vec_push [i32] . p named # i32 v ) ( vec_push [i32] . p named # i32 -1 ) ( vec_push [i32] . p named # i32 -1 )
             }
         } ? & == c 108 | == d 32 == d 9 { ? == 0 ( vec_len [b] . o lines ) { ( vec_push [b] . o lines T ) } {} } {}
         = at ( _tx_next_line b at )
+    }
+    // faces whose places have come after them
+    : ( Vec u32 ) made ( vec_new [u32] )
+    ~ q . o late {
+        : ObjPart p ( vec_at [ObjPart] . o parts . q part )
+        ( vec_clear [u32] made )
+        ( __cut . o pos . p named . q corners cut made )
+        : ~ i k 0
+        ~ < k ( vec_len [u32] made ) { ( vec_put [u32] . p idx + . q at k ( vec_at [u32] made k ) ) = k + k 1 }
     }
     ? > ( vec_len [f32] . o pos ) 6000000000 { ^ ( model_error `OBJ` `more vertices than can be numbered` ) } {}
     ^ ( string_new )
@@ -287,32 +330,32 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
 
 @ __place ( Vec f32 ) pos i v → V3 { ^ ? < * 3 v ( vec_len [f32] pos ) ( at3 pos v ) ( v3_zero ) }
 
-// The corners of a face as triangles.
-@ __cut ( Vec f32 ) pos ObjPart p ( Vec i ) corners ( Vec i ) cut → v {
+// The corners of a face as triangles, two fewer than it has corners.
+@ __cut ( Vec f32 ) pos ( Vec i32 ) named ( Vec i ) corners ( Vec i ) cut ( Vec u32 ) idx → v {
     : i n ( vec_len [i] corners )
     ? == n 4 {
-        : V3 a ( __place pos # i ( vec_at [i32] . p named * 3 ( vec_at [i] corners 0 ) ) )
-        : V3 b2 ( __place pos # i ( vec_at [i32] . p named * 3 ( vec_at [i] corners 1 ) ) )
-        : V3 c ( __place pos # i ( vec_at [i32] . p named * 3 ( vec_at [i] corners 2 ) ) )
-        : V3 d ( __place pos # i ( vec_at [i32] . p named * 3 ( vec_at [i] corners 3 ) ) )
+        : V3 a ( __place pos # i ( vec_at [i32] named * 3 ( vec_at [i] corners 0 ) ) )
+        : V3 b2 ( __place pos # i ( vec_at [i32] named * 3 ( vec_at [i] corners 1 ) ) )
+        : V3 c ( __place pos # i ( vec_at [i32] named * 3 ( vec_at [i] corners 2 ) ) )
+        : V3 d ( __place pos # i ( vec_at [i32] named * 3 ( vec_at [i] corners 3 ) ) )
         // cut from the first corner, unless one of the other two turns inwards
         : V3 l ( v3_cross ( v3_sub b2 a ) ( v3_sub c a ) )
         : V3 r ( v3_cross ( v3_sub c a ) ( v3_sub d a ) )
         : i k ? < ( v3_dot l r ) 0.0 1 0
         : ~ i q 0
         ~ < q 2 {
-            ( vec_push [u32] . p idx # u32 ( vec_at [i] corners k ) )
-            ( vec_push [u32] . p idx # u32 ( vec_at [i] corners + + k q 1 ) )
-            ( vec_push [u32] . p idx # u32 ( vec_at [i] corners & + + k q 2 3 ) )
+            ( vec_push [u32] idx # u32 ( vec_at [i] corners k ) )
+            ( vec_push [u32] idx # u32 ( vec_at [i] corners + + k q 1 ) )
+            ( vec_push [u32] idx # u32 ( vec_at [i] corners & + + k q 2 3 ) )
             = q + q 1
         }
         ^
     } {}
     : ( Vec V3 ) line ( vec_with_cap [V3] n )
-    ~ k corners { ( vec_push [V3] line ( __place pos # i ( vec_at [i32] . p named * 3 k ) ) ) }
+    ~ k corners { ( vec_push [V3] line ( __place pos # i ( vec_at [i32] named * 3 k ) ) ) }
     ( vec_clear [i] cut )
     ( _polygon_cut line cut )
-    ~ k cut { ( vec_push [u32] . p idx # u32 ( vec_at [i] corners k ) ) }
+    ~ k cut { ( vec_push [u32] idx # u32 ( vec_at [i] corners k ) ) }
 }
 
 // Libraries of materials: one name, which may have blanks in it, or several.
@@ -355,60 +398,65 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
 @ __build ObjIn o inout Scene sc → v {
     : ~ ( Vec Mesh ) made ( vec_new [Mesh] )
     ~ name . o meshes { ( vec_push [Mesh] made ( mesh_new ( string_data name ) ) ) }
+    : ( Vec b ) shaded ( vec_new [b] )
+    // the smoothing groups there are: `only` is one of them, `several` says that
+    // there are more; 0, where no normal is to be made
+    : ~ i only 0
+    : ~ b several F
     ~ p . o parts {
-        ? > ( vec_len [u32] . p idx ) 0 {
-            : ~ b uv F
-            : ~ b nrm F
-            : ~ b bare F
-            : ~ i k 0
-            ~ < k ( vec_len [i32] . p named ) {
-                ? >= # i ( vec_at [i32] . p named + k 1 ) 0 { = uv T } {}
-                ? != # i ( vec_at [i32] . p named + k 2 ) -1 { = nrm T } { = bare T }
-                = k + k 3
+        : ~ b nrm F
+        : ~ b bare F
+        : ( Slice i32 ) w ( slice_from_vec [i32] . p named )
+        : ~ i k 2
+        ~ < k ( slice_len [i32] w ) {
+            : i m # i ( slice_at [i32] w k )
+            ? >= m 0 { = nrm T } ? == m -1 { = bare T } {
+                = nrm T
+                ? == only 0 { = only m } { ? != only m { = several T } {} }
             }
-            // corners that are to be flat beside others that are not get a
-            // vertex of their own in each triangle
-            ? & nrm bare { ( __split_flat p ) } {}
+            = k + k 3
+        }
+        // corners that are to be flat beside others that are not get a vertex of
+        // their own in each triangle
+        ? & nrm bare { ( __split_flat p ) ? == only 0 { = only -1 } {} } {}
+        ( vec_push [b] shaded nrm )
+    }
+    : ObjRound round ( __round o shaded only several )
+    : ~ i j 0
+    ~ p . o parts {
+        ? | . p points > ( vec_len [u32] . p idx ) 0 {
+            : ~ b uv F
+            : ~ i k 1
+            ~ < k ( vec_len [i32] . p named ) { ? >= # i ( vec_at [i32] . p named k ) 0 { = uv T } {} = k + k 3 }
             : ~ Part q ( part_new . p material )
             = . q pos ( __gathered . o pos . p named 0 3 # f32 0.0 )
             ? uv { = . q uv ( __gathered . o uv . p named 1 2 # f32 0.0 ) } {}
             ? > ( vec_len [f32] . o col ) 0 { = . q col ( __gathered . o col . p named 0 4 # f32 1.0 ) } {}
             : ( Vec u32 ) ix ( vec_clone [u32] . p idx )
             = . q idx ix
-            ? nrm {
+            ? ( vec_at [b] shaded j ) {
                 = . q nrm ( __gathered . o nrm . p named 2 3 # f32 0.0 )
-                ( __round p q )
+                ( __shade round j . q nrm )
             } {}
-            ( vec_push [Part] . ( vec_at [Mesh] made . p mesh ) parts q )
+            ? > ( vec_len [f32] . q pos ) 0 { ( vec_push [Part] . ( vec_at [Mesh] made . p mesh ) parts q ) } {}
         } {}
+        = j + j 1
     }
     ~ m made {
-        ? > ( vec_len [Part] . m parts ) 0 {
+        : i n ( vec_len [Part] . m parts )
+        ? > n 0 {
             : i k ( scene_mesh sc ( mem_dup m ) )
             : i _n ( scene_node sc ( scene_node_new ( string_data . m name ) -1 ( mesh_at k ) ) )
         } {}
     }
-    // points, or a file of nothing but vertices
-    : b cloud & & == ( vec_len [ObjPart] . o parts ) 0 == ( vec_len [i32] . o points ) 0 == ( vec_len [b] . o lines ) 0
-    ? | cloud > ( vec_len [i32] . o points ) 0 {
+    // a file of nothing but vertices is a cloud of them
+    ? & & == ( vec_len [ObjPart] . o parts ) 0 == ( vec_len [b] . o lines ) 0 > ( vec_len [f32] . o pos ) 0 {
         : ~ Part q ( part_new -1 )
-        ? cloud {
-            = . q pos ( vec_clone [f32] . o pos )
-            = . q col ( vec_clone [f32] . o col )
-            ~ & > ( vec_len [f32] . q col ) 0 < * 3 ( vec_len [f32] . q col ) * 4 ( vec_len [f32] . q pos ) { ( vec_push [f32] . q col # f32 1.0 ) }
-        } {
-            ~ v . o points {
-                ( push3 . q pos ( at3 . o pos # i v ) )
-                ? > ( vec_len [f32] . o col ) 0 {
-                    : ~ i c 0
-                    ~ < c 4 { ( vec_push [f32] . q col ?? ( vec_get [f32] . o col + * 4 # i v c ) { T x → x F → # f32 1.0 } ) = c + c 1 }
-                } {}
-            }
-        }
-        ? > ( vec_len [f32] . q pos ) 0 {
-            : i k ( scene_mesh sc ( mesh_of_part `points` q -1 ) )
-            : i _n ( scene_node sc ( scene_node_new `points` -1 ( mesh_at k ) ) )
-        } {}
+        = . q pos ( vec_clone [f32] . o pos )
+        = . q col ( vec_clone [f32] . o col )
+        ~ & > ( vec_len [f32] . q col ) 0 < * 3 ( vec_len [f32] . q col ) * 4 ( vec_len [f32] . q pos ) { ( vec_push [f32] . q col # f32 1.0 ) }
+        : i k ( scene_mesh sc ( mesh_of_part `points` q -1 ) )
+        : i _n ( scene_node sc ( scene_node_new `points` -1 ( mesh_at k ) ) )
     } {}
 }
 
@@ -433,56 +481,101 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
 }
 
 // Normals for the vertices that name none: of its own triangle for a flat one,
-// else of all triangles of its smoothing group around its place, each weighing
-// as much as its angle there.
-@ __round ObjPart p inout Part q → v {
-    : i n ( part_vertices q )
-    : ( Slice i32 ) w ( slice_from_vec [i32] . p named )
-    : ~ b need F
-    : ~ i k 0
-    ~ < k n { ? < # i ( slice_at [i32] w + * 3 k 2 ) 0 { = need T } {} = k + k 1 }
-    ? need {} { ^ }
-    // the vertices that share a normal: the first of each
-    : ~ ( HashMap i i ) firsts ( map_new [i i] )
-    : ( Vec i ) rep ( vec_with_cap [i] n )
-    = k 0
-    ~ < k n {
-        : i m # i ( slice_at [i32] w + * 3 k 2 )
-        ? < m -1 {
-            : i key | << # i ( slice_at [i32] w * 3 k ) 32 - 0 m
-            ?? ( map_get [i i] firsts key \ i x → i { ^ ( hash_mix x ) } \ i x i y → b { ^ == x y } ) {
-                T v → { ( vec_push [i] rep v ) }
-                F → {
-                    ( vec_push [i] rep k )
-                    : ?i _s ( map_set [i i] firsts key k \ i x → i { ^ ( hash_mix x ) } \ i x i y → b { ^ == x y } )
-                }
+// else of all triangles of its smoothing group around its place, whatever part
+// they are in, each weighing as much as its angle there. `rep` has, for the
+// vertices of all shaded parts one after another (part j's from `from` j on),
+// which of the sums is theirs, -1 for one that has its normal.
+: ObjRound { ( Vec i ) from ( Vec i32 ) rep ( Vec V3 ) sum }
+
+@ __round ObjIn o ( Vec b ) shaded i only b several → ObjRound {
+    : ~ ObjRound r @ ObjRound { ( vec_new [i] ) ( vec_new [i32] ) ( vec_new [V3] ) }
+    ? == only 0 { ^ r } {}
+    // the sum of each place, + 1, or, of several groups, of a place and a group
+    : ( Vec i32 ) by_place ( vec_zeroed [i32] ? several 0 / ( vec_len [f32] . o pos ) 3 )
+    : ~ ( HashMap i i ) by_both ( map_new [i i] )
+    : ~ i sums 0
+    : ~ i j 0
+    ~ p . o parts {
+        ( vec_push [i] . r from ( vec_len [i32] . r rep ) )
+        ? ( vec_at [b] shaded j ) {
+            : ( Slice i32 ) w ( slice_from_vec [i32] . p named )
+            : i n / ( slice_len [i32] w ) 3
+            : ~ i k 0
+            ~ < k n {
+                : i m # i ( slice_at [i32] w + * 3 k 2 )
+                : ~ i s0 -1
+                ? < m -1 {
+                    : i place # i ( slice_at [i32] w * 3 k )
+                    ? several {
+                        : i key | << place 32 - 0 m
+                        ?? ( map_get [i i] by_both key \ i x → i { ^ ( hash_untrusted_int x ) } \ i x i y → b { ^ == x y } ) {
+                            T v → { = s0 v }
+                            F → {
+                                = s0 sums
+                                = sums + sums 1
+                                : ?i _s ( map_set [i i] by_both key s0 \ i x → i { ^ ( hash_untrusted_int x ) } \ i x i y → b { ^ == x y } )
+                            }
+                        }
+                    } {
+                        = s0 - # i ( vec_at [i32] by_place place ) 1
+                        ? < s0 0 { = s0 sums = sums + sums 1 ( vec_put [i32] by_place place # i32 + s0 1 ) } {}
+                    }
+                } { ? == m -1 { = s0 sums = sums + sums 1 } {} }
+                ( vec_push [i32] . r rep # i32 s0 )
+                = k + k 1
             }
-        } { ( vec_push [i] rep ? == m -1 k -1 ) }
-        = k + k 1
+        } {}
+        = j + j 1
     }
-    : ( Vec V3 ) sum ( vec_zeroed [V3] n )
-    : ~ i t 0
-    ~ < t ( part_triangles q ) {
-        : ~ i c 0
-        ~ < c 3 {
-            : i va # i ( vec_at [u32] . q idx + * 3 t c )
-            : i r ( vec_at [i] rep va )
-            ? >= r 0 {
-                : V3 a ( at3 . q pos va )
-                : V3 e ( v3_sub ( at3 . q pos # i ( vec_at [u32] . q idx + * 3 t % + c 1 3 ) ) a )
-                : V3 g ( v3_sub ( at3 . q pos # i ( vec_at [u32] . q idx + * 3 t % + c 2 3 ) ) a )
-                : V3 x ( v3_cross e g )
-                : f an ( float_atan2 ( v3_len x ) ( v3_dot e g ) )
-                ( vec_put [V3] sum r ( v3_mad ( vec_at [V3] sum r ) ( v3_unit_or x ( v3_zero ) ) an ) )
-            } {}
-            = c + c 1
-        }
-        = t + t 1
+    ? == sums 0 { ^ r } {}
+    : ( Vec V3 ) sum ( vec_zeroed [V3] sums )
+    = j 0
+    ~ p . o parts {
+        ? ( vec_at [b] shaded j ) {
+            : i from ( vec_at [i] . r from j )
+            : ( Slice u32 ) ix ( slice_from_vec [u32] . p idx )
+            : ~ i t 0
+            ~ < t / ( slice_len [u32] ix ) 3 {
+                : i a # i ( slice_at [u32] ix * 3 t )
+                : i b2 # i ( slice_at [u32] ix + * 3 t 1 )
+                : i c # i ( slice_at [u32] ix + * 3 t 2 )
+                : i ra # i ( vec_at [i32] . r rep + from a )
+                : i rb # i ( vec_at [i32] . r rep + from b2 )
+                : i rc # i ( vec_at [i32] . r rep + from c )
+                ? | | >= ra 0 >= rb 0 >= rc 0 {
+                    : V3 pa ( __place . o pos # i ( vec_at [i32] . p named * 3 a ) )
+                    : V3 pb ( __place . o pos # i ( vec_at [i32] . p named * 3 b2 ) )
+                    : V3 pc ( __place . o pos # i ( vec_at [i32] . p named * 3 c ) )
+                    ( __add_corner sum ra pa pb pc )
+                    ( __add_corner sum rb pb pc pa )
+                    ( __add_corner sum rc pc pa pb )
+                } {}
+                = t + t 1
+            }
+        } {}
+        = j + j 1
     }
-    = k 0
-    ~ < k n {
-        : i r ( vec_at [i] rep k )
-        ? >= r 0 { ( put3 . q nrm k ( v3_unit ( vec_at [V3] sum r ) ) ) } {}
+    = . r sum sum
+    ^ r
+}
+
+@ __add_corner ( Vec V3 ) sum i r V3 a V3 b2 V3 c → v {
+    ? < r 0 { ^ } {}
+    : V3 e ( v3_sub b2 a )
+    : V3 g ( v3_sub c a )
+    : V3 x ( v3_cross e g )
+    : f an ( float_atan2 ( v3_len x ) ( v3_dot e g ) )
+    ( vec_put [V3] sum r ( v3_mad ( vec_at [V3] sum r ) ( v3_unit_or x ( v3_zero ) ) an ) )
+}
+
+// The normals of part j that are made.
+@ __shade ObjRound r i j ( Vec f32 ) nrm → v {
+    ? == ( vec_len [V3] . r sum ) 0 { ^ } {}
+    : i from ( vec_at [i] . r from j )
+    : ~ i k 0
+    ~ < k / ( vec_len [f32] nrm ) 3 {
+        : i s0 # i ( vec_at [i32] . r rep + from k )
+        ? >= s0 0 { ( put3 nrm k ( v3_unit ( vec_at [V3] . r sum s0 ) ) ) } {}
         = k + k 1
     }
 }

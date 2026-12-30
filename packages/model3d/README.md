@@ -60,7 +60,8 @@ most); morph targets; animations in steps, straight or cubic; cameras.
 Extensions read: `KHR_lights_punctual`, `KHR_materials_transmission`, `_ior`,
 `_volume`, `_clearcoat`, `_sheen`, `_specular`, `_anisotropy`,
 `_emissive_strength`, `_unlit`, `_diffuse_transmission`,
-`_pbrSpecularGlossiness` (turned into metal and roughness, pixel by pixel),
+`_pbrSpecularGlossiness` (turned into metal and roughness, pixel by pixel; see
+"joined pictures" below),
 `KHR_texture_transform`, `KHR_mesh_quantization`, `KHR_node_visibility`,
 `EXT_mesh_gpu_instancing`, `EXT_meshopt_compression`,
 `KHR_meshopt_compression`, `KHR_draco_mesh_compression`. A file that requires
@@ -78,23 +79,29 @@ JPEG. glTF 1.0 is not read.
 ### The others
 
 * **OBJ**: polygons of any shape, corners that count back, colours after vertices
-  (sRGB), smoothing groups, UTF-16 files. MTL with `Pr Pm Pc Pcr Ps Ke aniso norm`
-  and picture options; without `Pr`, roughness comes from `Ns`. Lines and curves
-  are passed over.
+  (sRGB), smoothing groups (across materials, too), points with their object and
+  material, UTF-16 files. MTL with `Pr Pm Pc Pcr Ps Ke aniso norm` and picture
+  options; without `Pr`, roughness comes from `Ns`. Lines and curves are passed
+  over. Pictures are written as `<model>_<texture>.png`.
 * **STL**: corners at the very same place are one vertex. Colours of facets as
-  Magics and VisCAM mark them are read, not written.
+  Magics and VisCAM mark them are read, not written; a facet without a mark is
+  white.
 * **PLY**: any order of elements and properties, triangle strips, texture
   coordinates of vertices or corners, `TextureFile`. Written colours are bytes
   where bytes say them, else floats.
 * **Splats**: a trained scene has its y down, so the node that shows it is turned
   half round about x; the numbers stay the file's. A node's turn is put into the
-  coefficients when splats are written.
+  coefficients, up to the fourth degree, when splats are written.
 * **3MF**: components, base materials with metal and roughness, groups of colours
   and texture coordinates, mixtures (the part that shows most), parts in files of
   their own. The unit and the z axis that points up become a node above all others.
-* **Collada**: every kind of node transform, nodes that stand for others, skins,
-  morph targets, cameras, lights; animations of transforms, worked out as keys of
-  place, turn and size.
+  An empty `build` shows nothing, a file without one all of its meshes. A part
+  with colours is written with its material's colour put into them; its metal and
+  roughness are lost.
+* **Collada**: polygons with holes, every kind of node transform, nodes that stand
+  for others, skins, morph targets, cameras, lights; animations of transforms,
+  worked out as keys of place, turn and size. A part has two sets of texture
+  coordinates: those its material is bound to, else the two of the lowest numbers.
 
 * **FBX**: geometry with every mapping, materials by face, the full chain of
   transforms with pivots, rotation orders and inherit types, skins, blend shapes
@@ -128,12 +135,24 @@ are.
   say.
 * A **picture** that is not there, or cannot be read, stays as a texture of its
   name without pixels, and no material refers to it. `model3d check` names it.
+* **Joined pictures**: a scene has roughness and metalness in one picture, colour
+  and coverage in another. A file that has them in several (an MTL's `map_Pr` and
+  `map_Pm`, `map_Kd` and `map_d`; glTF's specular glossiness) gets them joined,
+  each scaled, shifted and turned as it lies. Where they cannot be one picture
+  that repeats (another set of coordinates, a scale of 1.5, a slant), the joined
+  one is left out, the material goes by its numbers, and a texture without pixels
+  says so, so that `model3d check` does. A joined picture goes on past its edges
+  as the first of its sources does.
 
 ## Damaged files
 
 A file is not trusted. Every count, offset and index is checked before it is used,
 what a file may unfold to is bounded by what it holds, and an answer is a scene or
-a reason. An `around_dir` gives a model only files under its own directory.
+a reason. An `around_dir` gives a model only files under its own directory, by
+name and after links are followed; a directory that others may change while it is
+read is not one to trust with that. The same picture under several names is read
+once; one that is asked for in so many ways that it would unfold to far more than
+the file holds is refused (glTF) or left without pixels (OBJ, Collada, 3MF).
 
 ## Command line
 
@@ -147,6 +166,6 @@ model3d check <file>           is it whole? exit code 1 where it is not
 
 ## Tests
 
-`./tests/model3d_test.sh` runs the checks, with the sanitizers too, and reads
-files damaged on purpose. `MODEL3D_SAMPLES=dir` adds every model under a
+`./tests/model3d_test.sh` runs the checks, with the sanitizers too
+(`MODEL3D_SAN=0` leaves them out), and reads files damaged on purpose. `MODEL3D_SAMPLES=dir` adds every model under a
 directory, `MODEL3D_ROUNDS=n` more damage.

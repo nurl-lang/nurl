@@ -9,14 +9,14 @@
 //
 // Animations of a node's transforms become keys of its place, turn and size: at
 // every time that one of its channels has a key, and between them where a curve
-// or a wide turn needs it. A light has the strength its colour has: the format
-// has no unit for it.
+// or a wide turn needs it; a value that steps while another moves gets a key just
+// before it does. A light has the strength its colour has: the format has no unit
+// for it.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/dict.nu`
-$ `stdlib/std/hashmap.nu`
 $ `stdlib/std/floatbits.nu`
 $ `stdlib/std/float.nu`
 $ `stdlib/std/sort.nu`
@@ -28,13 +28,26 @@ $ `pics.nu`
 $ `textscan.nu`
 $ `xmlscan.nu`
 
-: Dae { XmDoc d TxTens t Around around }
+// `read` are the sources read so far, each once for every use it has; `read_at`
+// has, for element k used as a DAE_…, which of them it is, + 1, at 4 k + use.
+: Dae { XmDoc d TxTens t Around around ( Vec DaeSource ) read ( Vec i32 ) read_at }
 
-: DaeTrouble { String why }
+// `room` is how many bytes of vertices and keys may still be made: 64 times
+// what the file holds, and 16 MB.
+: DaeTrouble { String why i room }
 
 @ __wrong inout DaeTrouble e s why → v { ? == 0 ( string_len . e why ) { ( string_push_str . e why why ) } {} }
 
 inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
+
+@ __take inout DaeTrouble e i n → b {
+    ? | < n 0 > n . e room {
+        ( __wrong e `the same data is used so often that it unfolds to far more than the file holds` )
+        ^ F
+    } {}
+    = . e room - . e room n
+    ^ T
+}
 
 // ── numbers ──
 
@@ -82,6 +95,73 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
 
 @ __nth ( Vec f ) v i k f or → f { ^ ?? ( vec_get [f] v k ) { T x → x F → or } }
 
+// How many numbers a parameter of type `t` is: `float`, `float3`, `float4x4`.
+@ __type_width ( Slice u ) t → i {
+    : i n ( slice_len [u] t )
+    ? ( _tx_digit ( slice_byte t - n 1 ) ) {} { ^ 1 }
+    : i a - ( slice_byte t - n 1 ) 48
+    ? & == ( slice_byte t - n 2 ) 120 ( _tx_digit ( slice_byte t - n 3 ) ) { ^ * a - ( slice_byte t - n 3 ) 48 } {}
+    ^ a
+}
+
+// What an accessor shows of a list of `n`: from where, how far apart, how many
+// rows and which columns of them. Without one it is all of the list.
+: DaeWindow { i offset i stride i count ( Vec i ) columns }
+
+@ __window Dae x i source i n → DaeWindow {
+    : i acc ( _xd_child . x d ( _xd_child . x d source `technique_common` ) `accessor` )
+    : ( Vec i ) columns ( vec_new [i] )
+    ? < acc 0 { ( vec_push [i] columns 0 ) ^ @ DaeWindow { 0 1 n columns } } {}
+    : ~ i stride ( __count_of ( _xd_attr . x d acc `stride` ) 1 )
+    : ~ i offset ( __count_of ( _xd_attr . x d acc `offset` ) 0 )
+    ? | == stride 0 > stride 1024 { = stride 1 } {}
+    ? > offset n { = offset n } {}
+    : ~ i count ( __count_of ( _xd_attr . x d acc `count` ) 0 )
+    ? > count / - n offset stride { = count / - n offset stride } {}
+    // (a parameter without a name is passed over, unless none has one)
+    : ( Vec i ) params ( _xd_children . x d acc `param` )
+    : ~ i k 0
+    ~ q params {
+        : i wide ( __type_width ( _xd_attr . x d q `type` ) )
+        : b named > ( slice_len [u] ( _xd_attr . x d q `name` ) ) 0
+        : ~ i j 0
+        ~ & < j wide < k stride { ? named { ( vec_push [i] columns k ) } {} = k + k 1 = j + j 1 }
+    }
+    ? == 0 ( vec_len [i] columns ) {
+        = k 0
+        ~ < k stride { ( vec_push [i] columns k ) = k + k 1 }
+    } {}
+    ^ @ DaeWindow { offset stride count columns }
+}
+
+// The numbers of a source that its accessor shows, row after row.
+@ __shown_floats Dae x i source → ( Vec f ) {
+    : ( Vec f ) all ( __floats x ( _xd_child . x d source `float_array` ) )
+    : DaeWindow w ( __window x source ( vec_len [f] all ) )
+    ? & & == . w offset 0 == . w stride ( vec_len [i] . w columns ) == * . w stride . w count ( vec_len [f] all ) { ^ all } {}
+    : ( Vec f ) out ( vec_with_cap [f] * . w count ( vec_len [i] . w columns ) )
+    : ~ i k 0
+    ~ < k . w count {
+        ~ c . w columns { ( vec_push [f] out ( vec_at [f] all + + . w offset * k . w stride c ) ) }
+        = k + k 1
+    }
+    ^ out
+}
+
+// The names of a source, as its accessor shows them.
+@ __shown_words Dae x i source → ( Vec String ) {
+    : ~ i list ( _xd_child . x d source `Name_array` )
+    ? < list 0 { = list ( _xd_child . x d source `IDREF_array` ) } {}
+    ? < list 0 { = list ( _xd_child . x d source `SIDREF_array` ) } {}
+    : ( Vec String ) all ( __words ( _xd_text . x d list ) )
+    : DaeWindow w ( __window x source ( vec_len [String] all ) )
+    ? & & == . w offset 0 == . w stride 1 == . w count ( vec_len [String] all ) { ^ all } {}
+    : ( Vec String ) out ( vec_with_cap [String] . w count )
+    : ~ i k 0
+    ~ < k . w count { ( vec_push [String] out ( string_clone ( vec_at [String] all + . w offset * k . w stride ) ) ) = k + k 1 }
+    ^ out
+}
+
 // ── materials ──
 
 // What an effect or a material says a name is: the parameter `sid` in it.
@@ -115,7 +195,8 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     ^ ? & >= k 0 ( _xd_is . x d k `image` ) k -1
 }
 
-@ __texture Dae x i effect i slot b srgb inout Pics pics inout Scene sc → TexRef {
+// `second`: the names of coordinates that are the second set.
+@ __texture Dae x i effect i slot b srgb ( Vec String ) second inout Pics pics inout Scene sc → TexRef {
     : i t ( _xd_child . x d slot `texture` )
     ? < t 0 { ^ ( tex_none ) } {}
     : i im ( __image x effect ( _xd_attr . x d t `texture` ) )
@@ -123,11 +204,12 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     : i init ( _xd_child . x d im `init_from` )
     : i ref ( _xd_child . x d init `ref` )
     : ( Slice u ) address ( _xd_text . x d ? >= ref 0 ref init )
-    : String plain ( _uri_plain ( string_bytes ( _xm_text address ) ) )
+    : String plain ( _uri_plain address )
     : ~ String name ( string_trim plain )
     ? ( string_starts_with name `file://` ) { = name ( string_substr name 7 - ( string_len name ) 7 ) } {}
     ? == 0 ( string_len name ) { ^ ( tex_none ) } {}
     : ~ TexRef r ( tex_ref ( _pics_texture pics sc . x around ( string_data name ) srgb ) )
+    ~ q second { ? ( slice_bytes_eq ( _xd_attr . x d t `texcoord` ) ( string_bytes q ) ) { = . r set 1 } {} }
     : i lie ( _xd_child . x d t `extra` )
     ? >= lie 0 {
         : f su ( __one x ( _xd_inside . x d lie `repeatU` ) 1.0 )
@@ -145,9 +227,9 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     ^ @ V3 { ( __nth v 0 . or x ) ( __nth v 1 . or y ) ( __nth v 2 . or z ) }
 }
 
-@ __material Dae x i k inout Pics pics inout Scene sc → i {
-    : ~ String name ( _xm_text ( _xd_attr . x d k `name` ) )
-    ? == 0 ( string_len name ) { = name ( _xm_text ( _xd_attr . x d k `id` ) ) } {}
+@ __material Dae x i k ( Vec String ) second inout Pics pics inout Scene sc → i {
+    : ~ String name ( _tx_string ( _xd_attr . x d k `name` ) )
+    ? == 0 ( string_len name ) { = name ( _tx_string ( _xd_attr . x d k `id` ) ) } {}
     : ~ Material m ( material_new ( string_data name ) ( v3_all 0.8 ) 0.0 0.5 )
     : i effect ( _xd_named . x d ( _xd_attr . x d ( _xd_child . x d k `instance_effect` ) `url` ) )
     : i profile ( _xd_child . x d effect `profile_COMMON` )
@@ -159,10 +241,10 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     ? >= how 0 {
         : i diffuse ( _xd_child . x d how `diffuse` )
         = . m base ( __color x diffuse ( v3_all ? >= diffuse 0 1.0 0.0 ) )
-        = . m base_tex ( __texture x effect diffuse T pics sc )
+        = . m base_tex ( __texture x effect diffuse T second pics sc )
         : i glow ( _xd_child . x d how `emission` )
         = . m emit ( __color x glow ( v3_zero ) )
-        = . m emit_tex ( __texture x effect glow T pics sc )
+        = . m emit_tex ( __texture x effect glow T second pics sc )
         ? & >= . . m emit_tex tex 0 == 0.0 ( v3_len . m emit ) { = . m emit ( v3_all 1.0 ) } {}
         : i shine ( _xd_child . x d ( _xd_child . x d how `shininess` ) `float` )
         ? >= shine 0 {
@@ -183,18 +265,18 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
             : V3 rgb @ V3 { ( __nth c 0 0.0 ) ( __nth c 1 0.0 ) ( __nth c 2 0.0 ) }
             : f lum ( luminance rgb )
             : f alpha ? ( _tx_eq opaque `RGB_ZERO` ) - 1.0 * a lum ? ( _tx_eq opaque `RGB_ONE` ) * a lum ? ( _tx_eq opaque `A_ZERO` ) - 1.0 * a ( __nth c 3 0.0 ) * a ( __nth c 3 1.0 )
-            // (nothing at all to be seen is how some write a solid)
-            ? & > alpha 0.0 < alpha 1.0 { = . m alpha alpha = . m mode @ AlphaMode { Blend } } {}
+            // (a transparency of nothing at all is how some write a solid; a colour
+            // that lets all through means it)
+            ? & < alpha 1.0 | > alpha 0.0 != a 0.0 { = . m alpha ( f_max 0.0 alpha ) = . m mode @ AlphaMode { Blend } } {}
             ? & >= ( _xd_child . x d through `texture` ) 0 >= . . m base_tex tex 0 { = . m mode @ AlphaMode { Blend } } {}
         } {}
     } {}
     // what exporters add
     : i bump ( _xd_inside . x d effect `bump` )
     ? >= bump 0 {
-        = . m nrm_tex ( __texture x effect bump F pics sc )
+        = . m nrm_tex ( __texture x effect bump F second pics sc )
         ? >= . . m nrm_tex tex 0 {
-            : Texture h ( mem_dup ( vec_at [Texture] . sc textures . . m nrm_tex tex ) )
-            ? ( _pic_is_grey . h img ) { = . . m nrm_tex tex ( scene_texture sc ( texture_new ( string_data . h name ) ( _pic_normals . h img 2.0 ) F ) ) } {}
+            = . . m nrm_tex tex ( _pics_bump pics sc . . m nrm_tex tex )
         } {}
     } {}
     : i sides ( _xd_inside . x d effect `double_sided` )
@@ -207,11 +289,16 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
 // `same`: for each element the first that has its numbers; empty: not asked for.
 : DaeSource { ( Vec f32 ) v i stride i offset i count ( Vec i ) same }
 
-: DaeInput { i what i offset i set DaeSource from }
+// `from`: which of the sources read.
+: DaeInput { i what i offset i set i from }
+
+// The two sets of coordinates that a primitive's vertices get, by the numbers
+// the file has for them; -1: none.
+: DaeSets { i first i second }
 
 // Triangles of one material, with the place in the list of positions that each
-// vertex has.
-: DaePart { Part p String symbol ( Vec i32 ) places }
+// vertex has; `prim` is their element.
+: DaePart { Part p i prim String symbol ( Vec i32 ) places }
 
 : i DAE_POS 0
 : i DAE_NRM 1
@@ -222,34 +309,50 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     : DaeSource none @ DaeSource { ( vec_new [f32] ) 1 0 0 ( vec_new [i] ) }
     ? < k 0 { ^ none } {}
     : ( Vec f ) all ( __floats x ( _xd_child . x d k `float_array` ) )
-    : i acc ( _xd_child . x d ( _xd_child . x d k `technique_common` ) `accessor` )
     : i n ( vec_len [f] all )
-    : ~ i stride ( __count_of ( _xd_attr . x d acc `stride` ) 1 )
-    : ~ i offset ( __count_of ( _xd_attr . x d acc `offset` ) 0 )
-    ? | == stride 0 > stride 1024 { = stride 1 } {}
-    ? > offset n { = offset n } {}
-    : ~ i count ( __count_of ( _xd_attr . x d acc `count` ) 0 )
-    ? > count / - n offset stride { = count / - n offset stride } {}
+    : DaeWindow w ( __window x k n )
     : ( Vec f32 ) v ( vec_with_cap [f32] n )
     ~ q all { ( vec_push [f32] v # f32 q ) }
-    ^ @ DaeSource { v stride offset count ( vec_new [i] ) }
+    ^ @ DaeSource { v . w stride . w offset . w count ( vec_new [i] ) }
 }
 
-// A normal that is written once for every corner is one all the same.
+// Element k as a source of what `what` says, read once however often it is
+// asked for.
+@ __stored Dae x i k i what → i {
+    ? < k 0 { ( vec_push [DaeSource] . x read ( __source x k ) ) ^ - ( vec_len [DaeSource] . x read ) 1 } {}
+    : i had # i ( vec_at [i32] . x read_at + * 4 k what )
+    ? > had 0 { ^ - had 1 } {}
+    : DaeSource s0 ( __source x k )
+    ? != what DAE_POS { ( __merge s0 ? == what DAE_UV 2 ? == what DAE_COL 4 3 ) } {}
+    ( vec_push [DaeSource] . x read s0 )
+    ( vec_put [i32] . x read_at + * 4 k what # i32 ( vec_len [DaeSource] . x read ) )
+    ^ - ( vec_len [DaeSource] . x read ) 1
+}
+
+// A normal that is written once for every corner is one all the same. (A file may
+// be made so that everything falls into one chain: one is given up after 64
+// steps, and the element is one of its own.)
 @ __merge DaeSource s i wide → v {
-    : ~ ( HashMap i i ) firsts ( map_new [i i] )
+    : ~ i cap 64
+    ~ < cap / * 3 . s count 2 { = cap * cap 2 }
+    : ( Vec i32 ) slot ( vec_zeroed [i32] cap )
+    ( vec_reserve [i] . s same . s count )
     : ~ i k 0
     ~ < k . s count {
         : ~ i h 0
         : ~ i c 0
         ~ < c wide { = h ( hash_mix + * h 31 ( f64_to_bits ( __pick s k c 0.0 ) ) ) = c + c 1 }
-        : ~ i first ?? ( map_get [i i] firsts h \ i x → i { ^ ( hash_mix x ) } \ i x i y → b { ^ == x y } ) { T v → v F → -1 }
-        ? >= first 0 {
+        : ~ i first k
+        : ~ i steps 0
+        ~ < steps 64 {
+            = h & h - cap 1
+            : i at - # i ( vec_at [i32] slot h ) 1
+            ? < at 0 { ( vec_put [i32] slot h # i32 + k 1 ) break } {}
             = c 0
-            ~ < c wide { ? != ( __pick s first c 0.0 ) ( __pick s k c 0.0 ) { = first k = c wide } { = c + c 1 } }
-        } {
-            = first k
-            : ?i _s ( map_set [i i] firsts h k \ i x → i { ^ ( hash_mix x ) } \ i x i y → b { ^ == x y } )
+            ~ & < c wide == ( __pick s at c 0.0 ) ( __pick s k c 0.0 ) { = c + c 1 }
+            ? == c wide { = first at break } {}
+            = h + h 1
+            = steps + steps 1
         }
         ( vec_push [i] . s same first )
         = k + k 1
@@ -269,63 +372,96 @@ inline @ __pick DaeSource s i k i c f or → f {
     ^ -1
 }
 
-@ __inputs Dae x i prim ( Vec DaeInput ) out → i {
-    : ~ i width 0
+// An input as it is declared; what it names is not read yet.
+: DaeSaid { i what i offset i set i source }
+
+@ __said Dae x i prim → ( Vec DaeSaid ) {
+    : ( Vec DaeSaid ) out ( vec_new [DaeSaid] )
     : ( Vec i ) all ( _xd_children . x d prim `input` )
     ~ k all {
         : i offset ( __count_of ( _xd_attr . x d k `offset` ) 0 )
         : i set ( __count_of ( _xd_attr . x d k `set` ) 0 )
-        ? >= offset width { = width + offset 1 } {}
         : ( Slice u ) t ( _xd_attr . x d k `semantic` )
         : i source ( _xd_named . x d ( _xd_attr . x d k `source` ) )
         ? & ( _tx_eq t `VERTEX` ) >= source 0 {
             : ( Vec i ) inner ( _xd_children . x d source `input` )
-            ~ q inner {
-                : i w ( __meaning ( _xd_attr . x d q `semantic` ) )
-                ? >= w 0 { ( vec_push [DaeInput] out @ DaeInput { w offset 0 ( __source x ( _xd_named . x d ( _xd_attr . x d q `source` ) ) ) } ) } {}
-            }
-        } {
-            : i w ( __meaning t )
-            ? >= w 0 {
-                : DaeSource s0 ( __source x source )
-                ( __merge s0 ? == w DAE_UV 2 ? == w DAE_COL 4 3 )
-                ( vec_push [DaeInput] out @ DaeInput { w offset set s0 } )
-            } {}
-        }
+            ~ q inner { ( vec_push [DaeSaid] out @ DaeSaid { ( __meaning ( _xd_attr . x d q `semantic` ) ) offset 0 ( _xd_named . x d ( _xd_attr . x d q `source` ) ) } ) }
+        } { ( vec_push [DaeSaid] out @ DaeSaid { ( __meaning t ) offset set source } ) }
     }
-    ^ width
+    ^ out
 }
 
-// The first input that means `what`, past `skip` of them; -1 for none.
-@ __input ( Vec DaeInput ) all i what i skip → i {
-    : ~ i left skip
+// The first input that means `what`, of set `set` where that is not -1; -1 for
+// none.
+@ __input ( Vec DaeSaid ) all i what i set → i {
     : ~ i k 0
     ~ q all {
-        ? == . q what what { ? == left 0 { ^ k } { = left - left 1 } } {}
+        ? & == . q what what | == set -1 == . q set set { ^ k } {}
         = k + k 1
     }
     ^ -1
 }
 
-: DaeMaker { ( Vec DaeInput ) inputs i width i pos i nrm i uv i uv1 i col ( Dict i ) seen ( Vec i ) row b apart }
-
-// Has every number of a row one input at most?
-@ __apart ( Vec DaeInput ) inputs i width → b {
-    : ( Vec b ) taken ( vec_zeroed [b] width )
-    ~ q inputs {
-        ? ( vec_at [b] taken . q offset ) { ^ F } {}
-        ( vec_put [b] taken . q offset T )
+// Which sets of coordinates a primitive's vertices get: the two of the lowest
+// numbers, unless its material asks for others that are there.
+@ __sets ( Vec DaeSaid ) all ( Vec i ) asked → DaeSets {
+    : ~ i a -1
+    : ~ i b2 -1
+    ~ q all {
+        ? & == . q what DAE_UV | < a 0 < . q set a { = b2 a = a . q set } ? & & == . q what DAE_UV > . q set a | < b2 0 < . q set b2 { = b2 . q set } {}
     }
-    ^ T
+    : ~ i others 0
+    ~ n asked {
+        ? & & != n a != n b2 >= ( __input all DAE_UV n ) 0 {
+            ? == others 0 { = b2 n } ? == others 1 { = a b2 = b2 n } {}
+            = others + others 1
+        } {}
+    }
+    ^ @ DaeSets { a b2 }
+}
+
+// What makes the vertices of a primitive: its inputs, of each kind one at most
+// (-1: none). `role` says of each number of a row whose it is: the number of the
+// one input that goes by it, -2 where several do, -1 where none does.
+: DaeMaker { ( Vec DaeInput ) inputs i pos i nrm i uv i uv1 i col ( Dict i ) seen ( Vec i ) row ( Vec i ) role }
+
+@ __maker Dae x ( Vec DaeSaid ) all DaeSets sets → DaeMaker {
+    : ( Vec DaeInput ) inputs ( vec_new [DaeInput] )
+    : ~ i width 0
+    ~ q all { ? >= . q offset width { = width + . q offset 1 } {} }
+    : ( Vec i ) role ( vec_with_cap [i] width )
+    : ~ i c 0
+    ~ < c width { ( vec_push [i] role -1 ) = c + c 1 }
+    : ( Vec i ) which ( vec_new [i] )
+    ( vec_push [i] which ( __input all DAE_POS -1 ) )
+    ( vec_push [i] which ( __input all DAE_NRM -1 ) )
+    ( vec_push [i] which ? >= . sets first 0 ( __input all DAE_UV . sets first ) -1 )
+    ( vec_push [i] which ? >= . sets second 0 ( __input all DAE_UV . sets second ) -1 )
+    ( vec_push [i] which ( __input all DAE_COL -1 ) )
+    : ( Vec i ) at ( vec_new [i] )
+    ~ k which {
+        ? < k 0 { ( vec_push [i] at -1 ) } {
+            : DaeSaid q ( vec_at [DaeSaid] all k )
+            : i me ( vec_len [DaeInput] inputs )
+            ( vec_push [i] at me )
+            ( vec_push [DaeInput] inputs @ DaeInput { . q what . q offset . q set ( __stored x . q source . q what ) } )
+            ( vec_put [i] role . q offset ? == ( vec_at [i] role . q offset ) -1 me -2 )
+        }
+    }
+    ^ @ DaeMaker { inputs ( vec_at [i] at 0 ) ( vec_at [i] at 1 ) ( vec_at [i] at 2 ) ( vec_at [i] at 3 ) ( vec_at [i] at 4 ) ( dict_new [i] ) ( vec_zeroed [i] width ) role }
 }
 
 // The vertex that the numbers in `row` make.
-@ __vertex DaeMaker m inout DaePart out → i {
-    // (only where each number of the row has one meaning)
-    ~ q . m inputs {
-        ? & > ( vec_len [i] . . q from same ) 0 . m apart {
-            ?? ( vec_get [i] . . q from same ( vec_at [i] . m row . q offset ) ) { T v → { ( vec_put [i] . m row . q offset v ) } F → {} }
+@ __vertex Dae x DaeMaker m inout DaePart out → i {
+    // (a number that nobody goes by makes no difference; what is written twice
+    // in a source is one)
+    : ~ i c0 0
+    ~ < c0 ( vec_len [i] . m row ) {
+        : i who ( vec_at [i] . m role c0 )
+        ? == who -1 { ( vec_put [i] . m row c0 0 ) } ? >= who 0 {
+            ?? ( vec_get [i] . ( vec_at [DaeSource] . x read . ( vec_at [DaeInput] . m inputs who ) from ) same ( vec_at [i] . m row c0 ) ) { T v → { ( vec_put [i] . m row c0 v ) } F → {} }
         } {}
+        = c0 + c0 1
     }
     : ~ String key ( string_new )
     ~ v . m row { ( string_push_int key v ) ( string_push_char key 32 ) }
@@ -334,40 +470,44 @@ inline @ __pick DaeSource s i k i c f or → f {
     : b _s ( dict_set [i] . m seen ( string_data key ) n )
     : DaeInput ip ( vec_at [DaeInput] . m inputs . m pos )
     : i kp ( vec_at [i] . m row . ip offset )
-    ( push3 . . out p pos @ V3 { ( __pick . ip from kp 0 0.0 ) ( __pick . ip from kp 1 0.0 ) ( __pick . ip from kp 2 0.0 ) } )
+    ( push3 . . out p pos ( __three x ip kp ) )
     ( vec_push [i32] . out places # i32 kp )
     ? >= . m nrm 0 {
         : DaeInput q ( vec_at [DaeInput] . m inputs . m nrm )
-        : i k ( vec_at [i] . m row . q offset )
-        ( push3 . . out p nrm @ V3 { ( __pick . q from k 0 0.0 ) ( __pick . q from k 1 0.0 ) ( __pick . q from k 2 0.0 ) } )
+        ( push3 . . out p nrm ( __three x q ( vec_at [i] . m row . q offset ) ) )
     } {}
-    ? >= . m uv 0 {
-        : DaeInput q ( vec_at [DaeInput] . m inputs . m uv )
-        : i k ( vec_at [i] . m row . q offset )
-        ( push2 . . out p uv ( __pick . q from k 0 0.0 ) - 1.0 ( __pick . q from k 1 0.0 ) )
-    } {}
-    ? >= . m uv1 0 {
-        : DaeInput q ( vec_at [DaeInput] . m inputs . m uv1 )
-        : i k ( vec_at [i] . m row . q offset )
-        ( push2 . . out p uv1 ( __pick . q from k 0 0.0 ) - 1.0 ( __pick . q from k 1 0.0 ) )
-    } {}
+    ? >= . m uv 0 { ( __push_uv x m . m uv . . out p uv ) } {}
+    ? >= . m uv1 0 { ( __push_uv x m . m uv1 . . out p uv1 ) } {}
     ? >= . m col 0 {
         : DaeInput q ( vec_at [DaeInput] . m inputs . m col )
         : i k ( vec_at [i] . m row . q offset )
+        : DaeSource s0 ( vec_at [DaeSource] . x read . q from )
         : ~ i c 0
-        ~ < c 4 { ( vec_push [f32] . . out p col # f32 ( __pick . q from k c 1.0 ) ) = c + c 1 }
+        ~ < c 4 { ( vec_push [f32] . . out p col # f32 ( __pick s0 k c 1.0 ) ) = c + c 1 }
     } {}
     ^ n
 }
 
+@ __three Dae x DaeInput q i k → V3 {
+    : DaeSource s0 ( vec_at [DaeSource] . x read . q from )
+    ^ @ V3 { ( __pick s0 k 0 0.0 ) ( __pick s0 k 1 0.0 ) ( __pick s0 k 2 0.0 ) }
+}
+
+@ __push_uv Dae x DaeMaker m i input ( Vec f32 ) uv → v {
+    : DaeInput q ( vec_at [DaeInput] . m inputs input )
+    : i k ( vec_at [i] . m row . q offset )
+    : DaeSource s0 ( vec_at [DaeSource] . x read . q from )
+    ( push2 uv ( __pick s0 k 0 0.0 ) - 1.0 ( __pick s0 k 1 0.0 ) )
+}
+
 // The corners of one face, `count` of them (-1: all there are), as vertices.
-@ __corners ( Slice u ) t inout i at i count DaeMaker m inout DaePart out ( Vec i ) into inout DaeTrouble e → v {
-    : i places . . ( vec_at [DaeInput] . m inputs . m pos ) from count
+@ __corners Dae x ( Slice u ) t inout i at i count DaeMaker m inout DaePart out ( Vec i ) into inout DaeTrouble e → v {
+    : i places . ( vec_at [DaeSource] . x read . ( vec_at [DaeInput] . m inputs . m pos ) from ) count
     ( vec_clear [i] into )
     : ~ i k 0
     ~ | < count 0 < k count {
         : ~ i c 0
-        ~ < c . m width {
+        ~ < c ( vec_len [i] . m row ) {
             ( _tx_space t at )
             : i was at
             : i v ( _tx_int t at )
@@ -381,7 +521,7 @@ inline @ __pick DaeSource s i k i c f or → f {
         }
         : i place ( vec_at [i] . m row . ( vec_at [DaeInput] . m inputs . m pos ) offset )
         ? | < place 0 >= place places { ( __wrong e `a face names a vertex that is not there` ) ^ } {}
-        ( vec_push [i] into ( __vertex m out ) )
+        ( vec_push [i] into ( __vertex x m out ) )
         = k + k 1
     }
 }
@@ -399,17 +539,37 @@ inline @ __pick DaeSource s i k i c f or → f {
     ~ k cut { ( vec_push [u32] . . out p idx # u32 ( vec_at [i] corners k ) ) }
 }
 
-@ __primitive Dae x i k inout DaeTrouble e → ?DaePart {
+// A polygon with holes: its outline, and each hole's corners.
+@ __with_holes Dae x i ph DaeMaker m inout DaePart out ( Vec i ) corners inout DaeTrouble e → v {
+    : ( Vec i ) all ( vec_new [i] )
+    : ( Vec i ) from ( vec_new [i] )
+    : ( Vec i ) rings ( vec_new [i] )
+    ( vec_push [i] rings ( _xd_child . x d ph `p` ) )
+    ( vec_extend [i] rings ( _xd_children . x d ph `h` ) )
+    ~ q rings {
+        : ~ i at 0
+        ( __corners x ( _xd_text . x d q ) at -1 m out corners e )
+        ? ( __bad e ) { ^ } {}
+        ( vec_push [i] from ( vec_len [i] all ) )
+        ( vec_extend [i] all corners )
+    }
+    ( vec_push [i] from ( vec_len [i] all ) )
+    : ( Vec V3 ) line ( vec_with_cap [V3] ( vec_len [i] all ) )
+    ~ v all { ( vec_push [V3] line ( at3 . . out p pos v ) ) }
+    : ( Vec i ) cut ( vec_new [i] )
+    ? ( _polygon_holes line from cut ) {} { ( __wrong e `a polygon of too many holes` ) ^ }
+    ~ k cut { ( vec_push [u32] . . out p idx # u32 ( vec_at [i] all k ) ) }
+}
+
+@ __primitive Dae x i k ( Vec i ) asked inout DaeTrouble e → ?DaePart {
     : XmDoc d . x d
     : i kind ? ( _xd_is d k `triangles` ) 1 ? ( _xd_is d k `polylist` ) 2 ? ( _xd_is d k `polygons` ) 3 ? ( _xd_is d k `tristrips` ) 4 ? ( _xd_is d k `trifans` ) 5 0
     ? == kind 0 { ^ @ ?DaePart { F } } {}
-    : ( Vec DaeInput ) inputs ( vec_new [DaeInput] )
-    : i width ( __inputs x k inputs )
-    ? > width 64 { ( __wrong e `a corner of too many numbers` ) ^ @ ?DaePart { F } } {}
-    : i pos ( __input inputs DAE_POS 0 )
-    ? < pos 0 { ^ @ ?DaePart { F } } {}
-    : DaeMaker m @ DaeMaker { inputs width pos ( __input inputs DAE_NRM 0 ) ( __input inputs DAE_UV 0 ) ( __input inputs DAE_UV 1 ) ( __input inputs DAE_COL 0 ) ( dict_new [i] ) ( vec_zeroed [i] width ) ( __apart inputs width ) }
-    : ~ DaePart out @ DaePart { ( part_new -1 ) ( _tx_string ( _xd_attr d k `material` ) ) ( vec_new [i32] ) }
+    : ( Vec DaeSaid ) said ( __said x k )
+    ~ q said { ? >= . q offset 64 { ( __wrong e `a corner of too many numbers` ) ^ @ ?DaePart { F } } {} }
+    ? < ( __input said DAE_POS -1 ) 0 { ^ @ ?DaePart { F } } {}
+    : DaeMaker m ( __maker x said ( __sets said asked ) )
+    : ~ DaePart out @ DaePart { ( part_new -1 ) k ( _tx_string ( _xd_attr d k `material` ) ) ( vec_new [i32] ) }
     : ( Vec i ) corners ( vec_new [i] )
     : ( Vec i ) cut ( vec_new [i] )
     ? == kind 1 {
@@ -419,7 +579,7 @@ inline @ __pick DaeSource s i k i c f or → f {
             : ~ i at 0
             ( _tx_space t at )
             ~ & < at ( slice_len [u] t ) ! ( __bad e ) {
-                ( __corners t at 3 m out corners e )
+                ( __corners x t at 3 m out corners e )
                 ? ( __bad e ) {} { ( __tri out ( vec_at [i] corners 0 ) ( vec_at [i] corners 1 ) ( vec_at [i] corners 2 ) ) }
                 ( _tx_space t at )
             }
@@ -434,18 +594,18 @@ inline @ __pick DaeSource s i k i c f or → f {
             : i was ca
             : i n ( _tx_int counts ca )
             ? | == was ca < n 0 { break } {}
-            ( __corners t at n m out corners e )
+            ( __corners x t at n m out corners e )
             ? ( __bad e ) {} { ( __polygon out corners cut ) }
         }
     } {
         : ( Vec i ) lists ( _xd_children d k `` )
         ~ q0 lists {
-            // (a polygon with holes: its outline)
-            : i q ? ( _xd_is d q0 `ph` ) ( _xd_child d q0 `p` ) ? ( _xd_is d q0 `p` ) q0 -1
+            ? & ( _xd_is d q0 `ph` ) ! ( __bad e ) { ( __with_holes x q0 m out corners e ) } {}
+            : i q ? ( _xd_is d q0 `p` ) q0 -1
             ? & >= q 0 ! ( __bad e ) {
                 : ( Slice u ) t ( _xd_text d q )
                 : ~ i at 0
-                ( __corners t at -1 m out corners e )
+                ( __corners x t at -1 m out corners e )
                 : i n ( vec_len [i] corners )
                 ? ( __bad e ) {} ? == kind 3 { ( __polygon out corners cut ) } {
                     : ~ i c 2
@@ -461,17 +621,19 @@ inline @ __pick DaeSource s i k i c f or → f {
         }
     }
     ? | ( __bad e ) == 0 ( vec_len [u32] . . out p idx ) { ^ @ ?DaePart { F } } {}
+    ? ( __take e + * 48 ( part_vertices . out p ) * 4 ( vec_len [u32] . . out p idx ) ) {} { ^ @ ?DaePart { F } }
     ^ @ ?DaePart { T out }
 }
 
-@ __geometry Dae x i k inout DaeTrouble e → ( Vec DaePart ) {
+// Geometry k as `use` shows it.
+@ __geometry Dae x i use i k inout DaeTrouble e → ( Vec DaePart ) {
     : ( Vec DaePart ) out ( vec_new [DaePart] )
     : ~ i mesh ( _xd_child . x d k `mesh` )
     ? < mesh 0 { = mesh ( _xd_child . x d k `convex_mesh` ) } {}
     : ( Vec i ) all ( _xd_children . x d mesh `` )
     ~ q all {
         ? ( __bad e ) { ^ out } {}
-        ?? ( __primitive x q e ) { T p → { ( vec_push [DaePart] out p ) } F → {} }
+        ?? ( __primitive x q ( __asked x use ( _xd_attr . x d q `material` ) ) e ) { T p → { ( vec_push [DaePart] out p ) } F → {} }
     }
     ^ out
 }
@@ -479,7 +641,8 @@ inline @ __pick DaeSource s i k i c f or → f {
 // ── what bends a geometry ──
 
 // Joints by the names the file gives them, to be found when all nodes are made.
-: DaeSkin { i skin ( Vec String ) names ( Vec i ) roots }
+// `still`: after them comes one that never moves.
+: DaeSkin { i skin ( Vec String ) names ( Vec i ) roots b still }
 
 @ __words ( Slice u ) t → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
@@ -488,7 +651,7 @@ inline @ __pick DaeSource s i k i c f or → f {
         ( _tx_space t at )
         : ( Slice u ) w ( _tx_word t at )
         ? == 0 ( slice_len [u] w ) { ^ out } {}
-        ( vec_push [String] out ( _xm_text w ) )
+        ( vec_push [String] out ( _tx_string w ) )
     }
     ^ out
 }
@@ -510,19 +673,16 @@ inline @ __pick DaeSource s i k i c f or → f {
 
 @ __source_of Dae x i k s t → i { ^ ( _xd_named . x d ( _xd_attr . x d ( __semantic x k t ) `source` ) ) }
 
-// Four joints for every place of the geometry, those that weigh most.
-@ __weigh Dae x i skin ( Vec DaePart ) parts inout Skin out inout DaeTrouble e → ( Vec String ) {
+// Four joints for every place of the geometry, those that weigh most. `still`: is
+// one of them the shape as it was bound?
+@ __weigh Dae x i skin ( Vec DaePart ) parts inout Skin out inout b still inout DaeTrouble e → ( Vec String ) {
     : XmDoc d . x d
     : i jo ( _xd_child d skin `joints` )
-    : i from ( __source_of x jo `JOINT` )
-    : ~ i list ( _xd_child d from `Name_array` )
-    ? < list 0 { = list ( _xd_child d from `IDREF_array` ) } {}
-    ? < list 0 { = list ( _xd_child d from `SIDREF_array` ) } {}
-    : ( Vec String ) names ( __words ( _xd_text d list ) )
+    : ( Vec String ) names ( __shown_words x ( __source_of x jo `JOINT` ) )
     : i nj ( vec_len [String] names )
     : ( Vec f ) shape ( __floats x ( _xd_child d skin `bind_shape_matrix` ) )
     : Aff bs ? >= ( vec_len [f] shape ) 16 ( __matrix shape 0 ) ( aff_one )
-    : ( Vec f ) inv ( __floats x ( _xd_child d ( __source_of x jo `INV_BIND_MATRIX` ) `float_array` ) )
+    : ( Vec f ) inv ( __shown_floats x ( __source_of x jo `INV_BIND_MATRIX` ) )
     : ~ i j 0
     ~ < j nj {
         : Aff m ( aff_mul ? >= ( vec_len [f] inv ) * 16 + j 1 ( __matrix inv * 16 j ) ( aff_one ) bs )
@@ -530,7 +690,7 @@ inline @ __pick DaeSource s i k i c f or → f {
         = j + j 1
     }
     : i vw ( _xd_child d skin `vertex_weights` )
-    : ( Vec f ) weights ( __floats x ( _xd_child d ( __source_of x vw `WEIGHT` ) `float_array` ) )
+    : ( Vec f ) weights ( __shown_floats x ( __source_of x vw `WEIGHT` ) )
     : i oj ( __count_of ( _xd_attr d ( __semantic x vw `JOINT` ) `offset` ) 0 )
     : i ow ( __count_of ( _xd_attr d ( __semantic x vw `WEIGHT` ) `offset` ) 1 )
     : ~ i width 1
@@ -564,8 +724,10 @@ inline @ __pick DaeSource s i k i c f or → f {
                 ? == c ow { = vwt ( __nth weights v 0.0 ) } {}
                 = c + c 1
             }
-            // (joint -1 is the shape as it was bound: nothing stands for it)
-            ? & & >= vj 0 < vj nj > vwt 0.0 {
+            // (joint -1 is the shape as it was bound: the one after all others)
+            ? == vj -1 { = vj nj } {}
+            ? & & >= vj 0 <= vj nj > vwt 0.0 {
+                ? == vj nj { = still T } {}
                 : ~ i low 0
                 = c 1
                 ~ < c 4 { ? < # f ( vec_at [f32] ws + row c ) # f ( vec_at [f32] ws + row low ) { = low c } {} = c + c 1 }
@@ -581,6 +743,7 @@ inline @ __pick DaeSource s i k i c f or → f {
             ~ < c 4 { ( vec_put [f32] ws + row c # f32 / # f ( vec_at [f32] ws + row c ) sum ) = c + c 1 }
         } {}
     }
+    ? still { ( push3 . out bind . bs x ) ( push3 . out bind . bs y ) ( push3 . out bind . bs z ) ( push3 . out bind . bs t ) } {}
     ~ p parts {
         ~ place . p places {
             : i row * 4 # i place
@@ -595,28 +758,29 @@ inline @ __pick DaeSource s i k i c f or → f {
     ^ names
 }
 
-// The positions of the geometry of element k, as they are listed.
-@ __positions Dae x i k → DaeSource {
+// The positions of the geometry of element k, as they are listed: which of the
+// sources read.
+@ __positions Dae x i k → i {
     : i verts ( _xd_child . x d ( _xd_child . x d k `mesh` ) `vertices` )
-    ^ ( __source x ( __source_of x verts `POSITION` ) )
+    ^ ( __stored x ( __source_of x verts `POSITION` ) DAE_POS )
 }
 
-@ __morphs Dae x i morph i base ( Vec DaePart ) parts ( Vec f ) weights → v {
+@ __morphs Dae x i morph i base ( Vec DaePart ) parts ( Vec f ) weights inout DaeTrouble e → v {
     : XmDoc d . x d
     : i tg ( _xd_child d morph `targets` )
-    : i from ( __source_of x tg `MORPH_TARGET` )
-    : ~ i list ( _xd_child d from `IDREF_array` )
-    ? < list 0 { = list ( _xd_child d from `Name_array` ) } {}
-    : ( Vec String ) names ( __words ( _xd_text d list ) )
-    : ( Vec f ) w ( __floats x ( _xd_child d ( __source_of x tg `MORPH_WEIGHT` ) `float_array` ) )
+    : ( Vec String ) names ( __shown_words x ( __source_of x tg `MORPH_TARGET` ) )
+    : ( Vec f ) w ( __shown_floats x ( __source_of x tg `MORPH_WEIGHT` ) )
     : b relative ( _tx_eq ( _xd_attr d morph `method` ) `RELATIVE` )
-    : DaeSource p0 ( __positions x base )
+    : i at0 ( __positions x base )
     : ~ i k 0
     ~ name names {
         : i g ( _xd_named d ( string_bytes name ) )
         ? & >= g 0 < k 1024 {
-            : DaeSource p1 ( __positions x g )
+            : i at1 ( __positions x g )
+            : DaeSource p0 ( vec_at [DaeSource] . x read at0 )
+            : DaeSource p1 ( vec_at [DaeSource] . x read at1 )
             ~ p parts {
+                ? ( __take e * 12 ( vec_len [i32] . p places ) ) {} { ^ }
                 : Morph m @ Morph { ( string_clone name ) ( vec_new [f32] ) ( vec_new [f32] ) }
                 ~ place . p places {
                     : i at # i place
@@ -639,10 +803,15 @@ inline @ __pick DaeSource s i k i c f or → f {
 // ── nodes ──
 
 : DaeWorld {
-    ( Vec i ) node_of  // the scene's node of each element, -1 for none
+    ( Vec i ) node_of  // the scene's first node of each element, -1 for none
+    ( Vec i ) twin  // for each node of the scene the next one of its element, -1
+    ( Vec i ) last  // the scene's last node of each element
     ( Vec i ) made  // the scene's material, camera or light of each element
+    ( Dict i ) looks  // a material that reads a second set of coordinates
     ( Dict i ) meshes  // a geometry with its materials, once
+    ( Dict i ) worn  // which of `skins` a geometry was made with
     ( Vec DaeSkin ) skins
+    i root  // the node above all others, -1 for none
 }
 
 @ __transform_kind XmDoc d i k → i {
@@ -664,19 +833,53 @@ inline @ __pick DaeSource s i k i c f or → f {
     ^ @ Aff { ( v3_mad @ V3 { 1.0 0.0 0.0 } w * k . r x ) ( v3_mad @ V3 { 0.0 1.0 0.0 } w * k . r y ) ( v3_mad @ V3 { 0.0 0.0 1.0 } w * k . r z ) ( v3_zero ) }
 }
 
-@ __bound Dae x i use ( Slice u ) symbol inout DaeWorld w inout Pics pics inout Scene sc → i {
+// What binds `symbol` in an instance of a geometry, -1 for nothing.
+@ __binding Dae x i use ( Slice u ) symbol → i {
     : i tc ( _xd_child . x d ( _xd_child . x d use `bind_material` ) `technique_common` )
     : ( Vec i ) all ( _xd_children . x d tc `instance_material` )
-    : ~ i to -1
-    ~ k all { ? & < to 0 ( slice_bytes_eq ( _xd_attr . x d k `symbol` ) symbol ) { = to ( _xd_named . x d ( _xd_attr . x d k `target` ) ) } {} }
+    ~ k all { ? ( slice_bytes_eq ( _xd_attr . x d k `symbol` ) symbol ) { ? >= ( _xd_named . x d ( _xd_attr . x d k `target` ) ) 0 { ^ k } {} } {} }
+    ^ -1
+}
+
+// The sets of coordinates that a binding names.
+@ __asked Dae x i use ( Slice u ) symbol → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ( Vec i ) all ( _xd_children . x d ( __binding x use symbol ) `bind_vertex_input` )
+    ~ k all { ? ( _tx_eq ( _xd_attr . x d k `input_semantic` ) `TEXCOORD` ) { ( vec_push [i] out ( __count_of ( _xd_attr . x d k `input_set` ) 0 ) ) } {} }
+    ^ out
+}
+
+// The material of primitive `prim`, whose symbol is `symbol`, as `use` binds it.
+@ __bound Dae x i use i prim ( Slice u ) symbol inout DaeWorld w inout Pics pics inout Scene sc → i {
+    : i by ( __binding x use symbol )
     // (some name the material itself)
-    ? < to 0 { = to ( _xd_named . x d symbol ) } {}
+    : i to ( _xd_named . x d ? >= by 0 ( _xd_attr . x d by `target` ) symbol )
     ? < to 0 { ^ -1 } {}
     ? ( _xd_is . x d to `material` ) {} { ^ -1 }
-    : i had ( vec_at [i] . w made to )
-    ? >= had 0 { ^ had } {}
-    : i m ( __material x to pics sc )
-    ( vec_put [i] . w made to m )
+    // the names under which its textures ask for the second set
+    : ( Vec String ) second ( vec_new [String] )
+    : ( Vec i ) all ( _xd_children . x d by `bind_vertex_input` )
+    ? > ( vec_len [i] all ) 0 {
+        : DaeSets sets ( __sets ( __said x prim ) ( __asked x use symbol ) )
+        ~ k all {
+            ? & & ( _tx_eq ( _xd_attr . x d k `input_semantic` ) `TEXCOORD` ) >= . sets second 0 == ( __count_of ( _xd_attr . x d k `input_set` ) 0 ) . sets second {
+                ( vec_push [String] second ( _tx_string ( _xd_attr . x d k `semantic` ) ) )
+            } {}
+        }
+    } {}
+    ? == 0 ( vec_len [String] second ) {
+        : i had ( vec_at [i] . w made to )
+        ? >= had 0 { ^ had } {}
+        : i m ( __material x to second pics sc )
+        ( vec_put [i] . w made to m )
+        ^ m
+    } {}
+    : ~ String key ( string_new )
+    ( string_push_int key to )
+    ~ q second { ( string_push_char key 10 ) ( string_append key q ) }
+    ?? ( dict_get [i] . w looks ( string_data key ) ) { T v → { ^ v } F → {} }
+    : i m ( __material x to second pics sc )
+    : b _s ( dict_set [i] . w looks ( string_data key ) m )
     ^ m
 }
 
@@ -694,7 +897,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     : ~ i at first
     : ~ i hops 0
     ~ & >= at 0 ( _xd_is d at `controller` ) {
-        ? > hops 8 { ^ none } {}
+        ? > hops 8 { ( __wrong e `controllers one on another without end` ) ^ none } {}
         : i s0 ( _xd_child d at `skin` )
         : i m0 ( _xd_child d at `morph` )
         ? >= s0 0 { ? < skin 0 { = skin s0 } {} = at ( _xd_named d ( _xd_attr d s0 `source` ) ) } { = morph m0 = at ( _xd_named d ( _xd_attr d m0 `source` ) ) }
@@ -707,31 +910,51 @@ inline @ __pick DaeSource s i k i c f or → f {
     ( string_push_int key first )
     ~ q prims {
         : ( Slice u ) symbol ( _xd_attr d q `material` )
-        ? > ( slice_len [u] symbol ) 0 { ( string_push_char key 32 ) ( string_push_int key ( __bound x use symbol w pics sc ) ) } {}
+        ? > ( slice_len [u] symbol ) 0 {
+            ( string_push_char key 32 ) ( string_push_int key ( __bound x use q symbol w pics sc ) )
+            : ( Vec i ) sets ( __asked x use symbol )
+            ~ n sets { ( string_push_char key 46 ) ( string_push_int key n ) }
+        } {}
     }
     : ~ i mesh ?? ( dict_get [i] . w meshes ( string_data key ) ) { T v → v F → -1 }
     ? & >= mesh 0 < skin 0 { ^ @ DaeShown { mesh -1 } } {}
-    : ( Vec DaePart ) parts ( __geometry x at e )
+    : ( Vec i ) roots ( vec_new [i] )
+    : ( Vec i ) sks ( _xd_children d use `skeleton` )
+    ~ q sks { : i r ( _xd_named d ( _xd_text d q ) ) ? >= r 0 { ( vec_push [i] roots r ) } {} }
+    ? >= mesh 0 {
+        // the same once more, on a skeleton of its own
+        ?? ( dict_get [i] . w worn ( string_data key ) ) {
+            T k → {
+                : DaeSkin was ( mem_dup ( vec_at [DaeSkin] . w skins k ) )
+                : Skin again ( mem_dup ( vec_at [Skin] . sc skins . was skin ) )
+                ? ( __take e + * 4 ( vec_len [f32] . again bind ) * 32 ( vec_len [String] . was names ) ) {} { ^ none }
+                : i sk ( scene_skin sc again )
+                ( vec_push [DaeSkin] . w skins @ DaeSkin { sk . was names roots . was still } )
+                ^ @ DaeShown { mesh sk }
+            }
+            F → {}
+        }
+    } {}
+    : ( Vec DaePart ) parts ( __geometry x use at e )
     ? ( __bad e ) { ^ none } {}
-    : ~ String name ( _xm_text ( _xd_attr d at `name` ) )
-    ? == 0 ( string_len name ) { = name ( _xm_text ( _xd_attr d at `id` ) ) } {}
+    : ~ String name ( _tx_string ( _xd_attr d at `name` ) )
+    ? == 0 ( string_len name ) { = name ( _tx_string ( _xd_attr d at `id` ) ) } {}
     : ~ Mesh m ( mesh_new ( string_data name ) )
-    ? >= morph 0 { ( __morphs x morph at parts . m weights ) } {}
+    ? >= morph 0 { ( __morphs x morph at parts . m weights e ) ? ( __bad e ) { ^ none } {} } {}
     : ~ i sk -1
     ? >= skin 0 {
         : ~ Skin made @ Skin { ( string_clone name ) ( vec_new [i] ) ( vec_new [f32] ) -1 }
-        : ( Vec String ) names ( __weigh x skin parts made e )
+        : ~ b still F
+        : ( Vec String ) names ( __weigh x skin parts made still e )
         ? ( __bad e ) { ^ none } {}
         = sk ( scene_skin sc made )
-        : ( Vec i ) roots ( vec_new [i] )
-        : ( Vec i ) sks ( _xd_children d use `skeleton` )
-        ~ q sks { : i r ( _xd_named d ( _xd_text d q ) ) ? >= r 0 { ( vec_push [i] roots r ) } {} }
-        ( vec_push [DaeSkin] . w skins @ DaeSkin { sk names roots } )
+        : b _w ( dict_set [i] . w worn ( string_data key ) ( vec_len [DaeSkin] . w skins ) )
+        ( vec_push [DaeSkin] . w skins @ DaeSkin { sk names roots still } )
     } {}
     ? < mesh 0 {
         ~ p parts {
             : ~ Part q ( mem_dup . p p )
-            = . q material ( __bound x use ( string_bytes . p symbol ) w pics sc )
+            = . q material ( __bound x use . p prim ( string_bytes . p symbol ) w pics sc )
             ( vec_push [Part] . m parts q )
         }
         = mesh ( scene_mesh sc m )
@@ -743,8 +966,8 @@ inline @ __pick DaeSource s i k i c f or → f {
 @ __camera Dae x i k inout Scene sc → i {
     : XmDoc d . x d
     : i tc ( _xd_child d ( _xd_child d k `optics` ) `technique_common` )
-    : ~ String name ( _xm_text ( _xd_attr d k `name` ) )
-    ? == 0 ( string_len name ) { = name ( _xm_text ( _xd_attr d k `id` ) ) } {}
+    : ~ String name ( _tx_string ( _xd_attr d k `name` ) )
+    ? == 0 ( string_len name ) { = name ( _tx_string ( _xd_attr d k `id` ) ) } {}
     : f deg / 3.141592653589793 180.0
     : i o ( _xd_child d tc `orthographic` )
     : i p ? >= o 0 o ( _xd_child d tc `perspective` )
@@ -776,8 +999,8 @@ inline @ __pick DaeSource s i k i c f or → f {
     : i spot ( _xd_child d tc `spot` )
     ? & & < sun 0 < point 0 < spot 0 { ^ -1 } {}
     : i of ? >= sun 0 sun ? >= point 0 point spot
-    : ~ String name ( _xm_text ( _xd_attr d k `name` ) )
-    ? == 0 ( string_len name ) { = name ( _xm_text ( _xd_attr d k `id` ) ) } {}
+    : ~ String name ( _tx_string ( _xd_attr d k `name` ) )
+    ? == 0 ( string_len name ) { = name ( _tx_string ( _xd_attr d k `id` ) ) } {}
     : ( Vec f ) c ( __floats x ( _xd_child d of `color` ) )
     : V3 rgb @ V3 { ( f_max 0.0 ( __nth c 0 1.0 ) ) ( f_max 0.0 ( __nth c 1 1.0 ) ) ( f_max 0.0 ( __nth c 2 1.0 ) ) }
     : f most ( f_max . rgb x ( f_max . rgb y . rgb z ) )
@@ -794,8 +1017,8 @@ inline @ __pick DaeSource s i k i c f or → f {
     ? > depth 200 { ( __wrong e `nodes more than 200 deep, or that stand for themselves` ) ^ } {}
     ? > ( vec_len [SceneNode] . sc nodes ) 200000 { ( __wrong e `its nodes unfold to more than 200000` ) ^ } {}
     : XmDoc d . x d
-    : ~ String name ( _xm_text ( _xd_attr d k `name` ) )
-    ? == 0 ( string_len name ) { = name ( _xm_text ( _xd_attr d k `id` ) ) } {}
+    : ~ String name ( _tx_string ( _xd_attr d k `name` ) )
+    ? == 0 ( string_len name ) { = name ( _tx_string ( _xd_attr d k `id` ) ) } {}
     : ( Vec i ) all ( _xd_children d k `` )
     // where it is
     : ~ Aff m ( aff_one )
@@ -837,7 +1060,10 @@ inline @ __pick DaeSource s i k i c f or → f {
     = . n r . t r
     = . n s . t s
     : i me ( scene_node sc n )
-    ? < ( vec_at [i] . w node_of k ) 0 { ( vec_put [i] . w node_of k me ) } {}
+    ~ < ( vec_len [i] . w twin ) me { ( vec_push [i] . w twin -1 ) }
+    ( vec_push [i] . w twin -1 )
+    ? < ( vec_at [i] . w node_of k ) 0 { ( vec_put [i] . w node_of k me ) } { ( vec_put [i] . w twin ( vec_at [i] . w last k ) me ) }
+    ( vec_put [i] . w last k me )
     ~ s0 more {
         : ~ What also ( nothing )
         = . also mesh . s0 mesh
@@ -885,6 +1111,8 @@ inline @ __pick DaeSource s i k i c f or → f {
             = k + k 1
         }
     } {}
+    // (where the shapes stay as they were bound: in the file's own frame)
+    : ~ i still -1
     ~ q . w skins {
         : Skin s0 ( vec_at [Skin] . sc skins . q skin )
         // under more than a few roots each name is looked for in all of them
@@ -895,6 +1123,10 @@ inline @ __pick DaeSource s i k i c f or → f {
             ? < n 0 { ( __wrong e `a skin names a joint that is not there` ) ^ } {}
             ( vec_push [i] . s0 joints n )
         }
+        ? . q still {
+            ? < still 0 { = still ( scene_node sc ( scene_node_new `bind shape` . w root ( nothing ) ) ) } {}
+            ( vec_push [i] . s0 joints still )
+        } {}
     }
 }
 
@@ -904,7 +1136,7 @@ inline @ __pick DaeSource s i k i c f or → f {
 // `how`: 0 steps, 1 straight, 2 Bézier.
 : DaeChannel { i node i of i kind i part ( Vec f ) times ( Vec f ) values i wide ( Vec i ) how ( Vec f ) inwards ( Vec f ) outwards }
 
-@ __input_floats Dae x i sampler s what → ( Vec f ) { ^ ( __floats x ( _xd_child . x d ( __source_of x sampler what ) `float_array` ) ) }
+@ __input_floats Dae x i sampler s what → ( Vec f ) { ^ ( __shown_floats x ( __source_of x sampler what ) ) }
 
 @ __channel Dae x DaeWorld w i k → ?DaeChannel {
     : XmDoc d . x d
@@ -950,7 +1182,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     ? | == wide 0 > wide 16 { ^ none } {}
     : ~ i t 1
     ~ < t nt { ? < ( vec_at [f] times t ) ( vec_at [f] times - t 1 ) { ^ none } {} = t + t 1 }
-    : ( Vec String ) kinds ( __words ( _xd_text d ( _xd_child d ( __source_of x sampler `INTERPOLATION` ) `Name_array` ) ) )
+    : ( Vec String ) kinds ( __shown_words x ( __source_of x sampler `INTERPOLATION` ) )
     : ( Vec i ) how ( vec_with_cap [i] nt )
     : ( Vec f ) inwards ( __input_floats x sampler `IN_TANGENT` )
     : ( Vec f ) outwards ( __input_floats x sampler `OUT_TANGENT` )
@@ -1005,32 +1237,67 @@ inline @ __cubic f a f b f c f d f s → f {
 
 @ __by_size f a f b → i { ^ ? < a b -1 ? > a b 1 0 }
 
-// The node's transforms at time t.
-@ __local_at Dae x i node ( Vec DaeChannel ) all ( Vec i ) mine f t → Aff {
-    : ~ Aff m ( aff_one )
-    : ( Vec i ) steps ( _xd_children . x d node `` )
-    ~ k steps {
+// One of a node's transforms as it stands in the file.
+: DaeStep { i element i kind ( Vec f ) v }
+
+@ __steps_of Dae x i node → ( Vec DaeStep ) {
+    : ( Vec DaeStep ) out ( vec_new [DaeStep] )
+    : ( Vec i ) all ( _xd_children . x d node `` )
+    ~ k all {
         : i kind ( __transform_kind . x d k )
         ? > kind 0 {
             : ( Vec f ) v ( __floats x k )
             ~ < ( vec_len [f] v ) ? == kind 1 16 4 { ( vec_push [f] v 0.0 ) }
-            ~ j mine {
-                : DaeChannel q ( vec_at [DaeChannel] all j )
-                ? == . q of k {
-                    ? >= . q part 0 { ? < . q part ( vec_len [f] v ) { ( vec_put [f] v . q part ( __value q t 0 ) ) } {} } {
-                        : ~ i c 0
-                        ~ & < c . q wide < c ( vec_len [f] v ) { ( vec_put [f] v c ( __value q t c ) ) = c + c 1 }
-                    }
-                } {}
-            }
-            = m ( aff_mul m ( __step kind v ) )
+            ( vec_push [DaeStep] out @ DaeStep { k kind v } )
         } {}
+    }
+    ^ out
+}
+
+// The node's transforms at time t.
+@ __local_at ( Vec DaeStep ) steps ( Vec DaeChannel ) all ( Vec i ) mine f t → Aff {
+    : ~ Aff m ( aff_one )
+    ~ s0 steps {
+        : ( Vec f ) v ( vec_clone [f] . s0 v )
+        ~ j mine {
+            : DaeChannel q ( vec_at [DaeChannel] all j )
+            ? == . q of . s0 element {
+                ? >= . q part 0 { ? < . q part ( vec_len [f] v ) { ( vec_put [f] v . q part ( __value q t 0 ) ) } {} } {
+                    : ~ i c 0
+                    ~ & < c . q wide < c ( vec_len [f] v ) { ( vec_put [f] v c ( __value q t c ) ) = c + c 1 }
+                }
+            } {}
+        }
+        = m ( aff_mul m ( __step . s0 kind v ) )
     }
     ^ m
 }
 
-// The times at which a node's place is worked out.
-@ __moments ( Vec DaeChannel ) all ( Vec i ) mine → ( Vec f ) {
+// Does the channel step to a new value at t?
+@ __jumps DaeChannel q f t → b {
+    : i n ( vec_len [f] . q times )
+    : ~ i lo -1
+    : ~ i hi n
+    ~ < + lo 1 hi {
+        : i mid / + lo hi 2
+        ? < ( vec_at [f] . q times mid ) t { = lo mid } { = hi mid }
+    }
+    ? | | < lo 0 >= hi n != ( vec_at [i] . q how lo ) 0 { ^ F } {}
+    ^ <= - ( vec_at [f] . q times hi ) t 1.0e-7
+}
+
+// The last time before t that a 32-bit float can say.
+@ __before f t → f {
+    : f32 x # f32 t
+    ? < # f x t { ^ # f x } {}
+    : i bits ( f32_to_bits x )
+    ? == & bits 0x7FFFFFFF 0 { ^ -1.0e-9 } {}
+    ^ # f ( bits_to_f32 ? < # f x 0.0 + bits 1 - bits 1 )
+}
+
+// The times at which a node's place is worked out. `steps`: every one of its
+// channels only steps.
+@ __moments ( Vec DaeChannel ) all ( Vec i ) mine b steps → ( Vec f ) {
     : ( Vec f ) keys ( vec_new [f] )
     : ~ b curved F
     ~ j mine {
@@ -1047,18 +1314,24 @@ inline @ __cubic f a f b f c f d f s → f {
         ? == n 0 { ( vec_push [f] out t ) } {
             : f last ( vec_at [f] out - n 1 )
             ? > - t last 1.0e-7 {
+                // the end of the way there: t, or just before what steps at t
+                : ~ b jumps F
+                ? steps {} { ~ j mine { ? ( __jumps ( vec_at [DaeChannel] all j ) t ) { = jumps T } {} } }
+                : ~ f to t
+                ? jumps { = to ( __before t ) ? > to last {} { = to t } } {}
                 : ~ f turn 0.0
                 ~ j mine {
                     : DaeChannel q ( vec_at [DaeChannel] all j )
                     ? == . q kind 3 {
                         : i c ? >= . q part 0 0 - . q wide 1
-                        = turn ( f_max turn ( float_abs - ( __value q t c ) ( __value q last c ) ) )
+                        = turn ( f_max turn ( float_abs - ( __value q to c ) ( __value q last c ) ) )
                     } {}
                 }
                 : f wide ( f_min 64.0 ( float_ceil / turn 60.0 ) )
-                : i between ? > wide 1.0 # i wide ? curved 8 1
+                : i between ? steps 1 ? > wide 1.0 # i wide ? curved 8 1
                 : ~ i s0 1
-                ~ < s0 between { ( vec_push [f] out + last * - t last / # f s0 # f between ) = s0 + s0 1 }
+                ~ < s0 between { ( vec_push [f] out + last * - to last / # f s0 # f between ) = s0 + s0 1 }
+                ? != to t { ( vec_push [f] out to ) } {}
                 ( vec_push [f] out t )
             } {}
         }
@@ -1078,7 +1351,7 @@ inline @ __cubic f a f b f c f d f s → f {
     ^ T
 }
 
-@ __animate Dae x DaeWorld w i lib inout Scene sc → v {
+@ __animate Dae x DaeWorld w i lib inout Scene sc inout DaeTrouble e → v {
     ? < lib 0 { ^ } {}
     : ~ ( Vec DaeChannel ) all ( vec_new [DaeChannel] )
     : ~ ( Dict i ) nodes ( dict_new [i] )
@@ -1108,15 +1381,24 @@ inline @ __cubic f a f b f c f d f s → f {
     ~ mine of_node {
         : i element . ( vec_at [DaeChannel] all ( vec_at [i] mine 0 ) ) node
         : i node ( vec_at [i] . w node_of element )
-        : ( Vec f ) times ( __moments all mine )
         : ~ b steps T
-        ~ j mine { ~ h . ( vec_at [DaeChannel] all j ) how { ? != h 0 { = steps F } {} } }
+        : ~ i keys 0
+        ~ j mine {
+            : DaeChannel q ( vec_at [DaeChannel] all j )
+            = keys + keys ( vec_len [f] . q times )
+            ~ h . q how { ? != h 0 { = steps F } {} }
+        }
+        : i many ( vec_len [i] mine )
+        ? ( __take e * * 4 keys many ) {} { ^ }
+        : ( Vec f ) times ( __moments all mine steps )
+        : ( Vec DaeStep ) parts ( __steps_of x element )
+        ? ( __take e * * 4 ( vec_len [f] times ) + many ( vec_len [DaeStep] parts ) ) {} { ^ }
         : ( Vec f ) place ( vec_new [f] )
         : ( Vec f ) turn ( vec_new [f] )
         : ( Vec f ) size ( vec_new [f] )
         : ~ Quat before ( quat_one )
         ~ t times {
-            : Trs r ( aff_split ( __local_at x element all mine t ) )
+            : Trs r ( aff_split ( __local_at parts all mine t ) )
             ( vec_push [f] place . . r t x ) ( vec_push [f] place . . r t y ) ( vec_push [f] place . . r t z )
             : f sg ? < ( quat_dot before . r r ) 0.0 -1.0 1.0
             = before @ Quat { * sg . . r r x * sg . . r r y * sg . . r r z * sg . . r r w }
@@ -1125,9 +1407,17 @@ inline @ __cubic f a f b f c f d f s → f {
         }
         : Between how ? steps @ Between { Step } @ Between { Linear }
         : SceneNode nd ( vec_at [SceneNode] . sc nodes node )
-        ? ( __still place 3 . nd t ) {} { ( vec_push [Motion] . an motions @ Motion { node @ Moves { Place } how ( vec_clone [f] times ) place } ) }
-        ( vec_push [Motion] . an motions @ Motion { node @ Moves { Turn } how ( vec_clone [f] times ) turn } )
-        ? ( __still size 3 . nd s ) {} { ( vec_push [Motion] . an motions @ Motion { node @ Moves { Size } how times size } ) }
+        : b goes ! ( __still place 3 . nd t )
+        : b grows ! ( __still size 3 . nd s )
+        // every node that stands for the element moves so
+        : ~ i at node
+        ~ >= at 0 {
+            ? ( __take e * * 8 ( vec_len [f] times ) + 5 + ? goes 4 0 ? grows 4 0 ) {} { ^ }
+            ? goes { ( vec_push [Motion] . an motions @ Motion { at @ Moves { Place } how ( vec_clone [f] times ) ( vec_clone [f] place ) } ) } {}
+            ( vec_push [Motion] . an motions @ Motion { at @ Moves { Turn } how ( vec_clone [f] times ) ( vec_clone [f] turn ) } )
+            ? grows { ( vec_push [Motion] . an motions @ Motion { at @ Moves { Size } how ( vec_clone [f] times ) ( vec_clone [f] size ) } ) } {}
+            = at ( vec_at [i] . w twin at )
+        }
     }
     ? > ( vec_len [Motion] . an motions ) 0 { : i _a ( scene_anim sc an ) } {}
 }
@@ -1141,16 +1431,16 @@ inline @ __cubic f a f b f c f d f s → f {
     ?? ( _xm_table b ) {
         F → { ^ ( __fail `it is not XML that can be read` ) }
         T d0 → {
-            : Dae x @ Dae { d0 ( _tx_tens ) ( mem_dup around ) }
+            : i held ( vec_len [XmNode] . d0 nodes )
+            : Dae x @ Dae { d0 ( _tx_tens ) ( mem_dup around ) ( vec_new [DaeSource] ) ( vec_zeroed [i32] * 4 held ) }
             : XmDoc d . x d
             ? ( _xd_is d 0 `COLLADA` ) {} { ^ ( __fail `its first element is not COLLADA` ) }
-            : ~ DaeTrouble e @ DaeTrouble { ( string_new ) }
+            : ~ DaeTrouble e @ DaeTrouble { ( string_new ) + 16777216 * 64 ( slice_len [u] b ) }
             : ~ Scene sc ( scene_new `` )
             : i n ( vec_len [XmNode] . d nodes )
             : ( Vec i ) none ( vec_with_cap [i] n )
             : ~ i k 0
             ~ < k n { ( vec_push [i] none -1 ) = k + k 1 }
-            : ~ DaeWorld w @ DaeWorld { ( vec_clone [i] none ) none ( dict_new [i] ) ( vec_new [DaeSkin] ) }
             : ~ Pics pics ( _pics_new )
             // the frame
             : i asset ( _xd_child d 0 `asset` )
@@ -1164,17 +1454,19 @@ inline @ __cubic f a f b f c f d f s → f {
             @ Aff { @ V3 { u 0.0 0.0 } @ V3 { 0.0 u 0.0 } @ V3 { 0.0 0.0 u } ( v3_zero ) }
             : b plain & == u 1.0 ! | ( _tx_eq up `Z_UP` ) ( _tx_eq up `X_UP` )
             : i root ? plain -1 ( scene_put_as sc `Collada` ( nothing ) turn )
+            : ~ DaeWorld w @ DaeWorld { ( vec_clone [i] none ) ( vec_new [i] ) ( vec_clone [i] none ) none ( dict_new [i] ) ( dict_new [i] ) ( dict_new [i] ) ( vec_new [DaeSkin] ) root }
             : i use ( _xd_child d ( _xd_child d 0 `scene` ) `instance_visual_scene` )
             : ~ i shown ( _xd_named d ( _xd_attr d use `url` ) )
             ? < shown 0 { = shown ( _xd_child d ( _xd_child d 0 `library_visual_scenes` ) `visual_scene` ) } {}
             ? >= shown 0 {
-                = . sc name ( _xm_text ( _xd_attr d shown `name` ) )
+                = . sc name ( _tx_string ( _xd_attr d shown `name` ) )
                 : ( Vec i ) tops ( _xd_children d shown `node` )
                 ~ q tops { ( __put_node x q root 0 w pics sc e ) }
             } {}
             ? ( __bad e ) {} { ( __tie x w sc e ) }
             ? ( __bad e ) { ^ ( __fail ( string_data . e why ) ) } {}
-            ( __animate x w ( _xd_child d 0 `library_animations` ) sc )
+            ( __animate x w ( _xd_child d 0 `library_animations` ) sc e )
+            ? ( __bad e ) { ^ ( __fail ( string_data . e why ) ) } {}
             : String bad ( scene_problem sc )
             ? > ( string_len bad ) 0 { ^ ( __fail ( string_data bad ) ) } {}
             ^ @ !Scene String { T sc }

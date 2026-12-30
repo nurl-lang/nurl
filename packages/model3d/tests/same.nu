@@ -45,7 +45,7 @@ $ `deps/scene3d/src/scene3d.nu`
     ? ! ( same_f32 . a uv1 . b uv1 0.0 ) { ^ ` second uv` } {}
     ? ! ( same_f32 . a col . b col 0.0 ) { ^ ` colours` } {}
     ? ! ( vec_eq [u32] . a idx . b idx \ u32 x u32 y → b { ^ == x y } ) { ^ ` triangles` } {}
-    ? != ( vec_len [i32] . a joints ) ( vec_len [i32] . b joints ) { ^ ` joints` } {}
+    ? ! ( vec_eq [i32] . a joints . b joints \ i32 x i32 y → b { ^ == x y } ) { ^ ` joints` } {}
     ? ! ( same_f32 . a weights . b weights 1.0e-3 ) { ^ ` weights` } {}
     ? != ( vec_len [Morph] . a morphs ) ( vec_len [Morph] . b morphs ) { ^ ` morph targets` } {}
     : ~ i k 0
@@ -70,6 +70,11 @@ $ `deps/scene3d/src/scene3d.nu`
     ? ! & == < . . a base_tex tex 0 < . . b base_tex tex 0 == < . . a nrm_tex tex 0 < . . b nrm_tex tex 0 { ^ ` textures` } {}
     ? ! & ( near_f . . a base_tex rot . . b base_tex rot e ) ( near_f . . a base_tex su . . b base_tex su e ) { ^ ` how the texture lies` } {}
     ^ ``
+}
+
+// What a motion moves and how it goes from key to key, as one number.
+@ motion_kind Motion m → i {
+    ^ + * 3 ?? . m what { Place → 0 Turn → 1 Size → 2 Shape → 3 } ?? . m how { Step → 0 Linear → 1 Cubic → 2 }
 }
 
 @ scene_differs Scene a Scene b f eps → String {
@@ -124,7 +129,7 @@ $ `deps/scene3d/src/scene3d.nu`
         : ~ i j 0
         ~ m . an motions {
             : Motion q ( vec_at [Motion] . o motions j )
-            ? & & == . m node . q node ( same_f . m times . q times 1.0e-5 ) ( same_f . m values . q values 1.0e-5 ) {} { ^ ( __say `animation` k ` a motion` ) }
+            ? & & & == . m node . q node == ( motion_kind m ) ( motion_kind q ) ( same_f . m times . q times 1.0e-5 ) ( same_f . m values . q values 1.0e-5 ) {} { ^ ( __say `animation` k ` a motion` ) }
             = j + j 1
         }
         = k + k 1

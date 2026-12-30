@@ -192,26 +192,30 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     : ( Vec f32 ) out ( vec_zeroed [f32] * 4 . r count )
     : ( Slice f32 ) o ( slice_from_vec [f32] out )
     ( __take b e r cr o 0 4 ) ( __take b e r cg o 1 4 ) ( __take b e r cb o 2 4 ) ( __take b e r ca o 3 4 )
-    : i kind . ( vec_at [PlyProp] . e props cr ) kind
-    : f top ( __full kind )
+    : ( Vec i ) kinds ( vec_new [i] )
+    ( vec_push [i] kinds . ( vec_at [PlyProp] . e props cr ) kind ) ( vec_push [i] kinds . ( vec_at [PlyProp] . e props cg ) kind ) ( vec_push [i] kinds . ( vec_at [PlyProp] . e props cb ) kind )
     : f atop ? < ca 0 1.0 ( __full . ( vec_at [PlyProp] . e props ca ) kind )
     // (a byte has only so many values)
     : ( Vec f32 ) lut ( vec_with_cap [f32] 256 )
     : ~ i k 0
     ~ < k 256 { ( vec_push [f32] lut # f32 ( srgb_to_linear / # f k 255.0 ) ) = k + k 1 }
-    = k 0
-    ~ < k . r count {
-        : ~ i c 0
-        ~ < c 3 {
-            : i at + * 4 k c
-            : f x0 # f ( slice_at [f32] o at )
+    : ~ i c 0
+    ~ < c 3 {
+        : i kind ( vec_at [i] kinds c )
+        : f top ( __full kind )
+        = k c
+        // (a byte of the file is one: nothing to look at twice)
+        ? & == kind 2 > . r stride 0 { ~ < k * 4 . r count { ( slice_put [f32] o k ( vec_at [f32] lut & # i ( slice_at [f32] o k ) 255 ) ) = k + k 4 } } {}
+        ~ < k * 4 . r count {
+            : f x0 # f ( slice_at [f32] o k )
             : f x ? == 0.0 * 0.0 x0 x0 0.0
-            ( slice_put [f32] o at ? == kind 2 ( vec_at [f32] lut & # i ( f_clamp x 0.0 255.0 ) 255 ) # f32 ( srgb_to_linear / x top ) )
-            = c + c 1
+            ( slice_put [f32] o k ? == kind 2 ( vec_at [f32] lut & # i ( f_clamp x 0.0 255.0 ) 255 ) # f32 ( srgb_to_linear / x top ) )
+            = k + k 4
         }
-        ( slice_put [f32] o + * 4 k 3 # f32 ? < ca 0 1.0 / # f ( slice_at [f32] o + * 4 k 3 ) atop )
-        = k + k 1
+        = c + c 1
     }
+    = k 3
+    ~ < k * 4 . r count { ( slice_put [f32] o k # f32 ? < ca 0 1.0 / # f ( slice_at [f32] o k ) atop ) = k + k 4 }
     ^ out
 }
 
@@ -263,7 +267,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     : PlyFaces faces @ PlyFaces { ( vec_new [u32] ) ( vec_new [f32] ) ( vec_new [i] ) ( vec_new [i] ) ( string_new ) }
     // faces may come before the vertices they name: those are read once more
     : ~ i at . h body
-    : ~ i late -1
+    : ~ b late F
     = k 0
     ~ < k ( vec_len [PlyElem] . h elems ) {
         : PlyElem e ( vec_at [PlyElem] . h elems k )
@@ -272,7 +276,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
         : PlyRows r ( __rows b . h form e at ( vec_new [f32] ) )
         : PlyWalk w ? & face > nv 0 ( __faces b . h form e at t nv pos faces strips ) ? > . r stride 0 @ PlyWalk { + at * . r stride . e count ( string_new ) } ( __cells b . h form e at t . r cells )
         ? > ( string_len . w why ) 0 { ^ ( __fail ( string_data . w why ) ) } {}
-        ? & face == nv 0 { = late at } {}
+        ? & face == nv 0 { = late T } {}
         = at . w at
         ? > at ( slice_len [u] b ) { ^ ( __fail `it ends before all of its elements` ) } {}
         ? == k vertex {
@@ -282,12 +286,12 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
         ( vec_push [PlyRows] rows r )
         = k + k 1
     }
-    ? & >= late 0 > nv 0 {
+    ? & late > nv 0 {
         = k 0
         ~ e . h elems {
             : b strips != 0 ( nurl_str_eq ( string_data . e name ) `tristrips` )
             ? & < k vertex | strips != 0 ( nurl_str_eq ( string_data . e name ) `face` ) {
-                : PlyWalk w ( __faces b . h form e late t nv pos faces strips )
+                : PlyWalk w ( __faces b . h form e . ( vec_at [PlyRows] rows k ) from t nv pos faces strips )
                 ? > ( string_len . w why ) 0 { ^ ( __fail ( string_data . w why ) ) } {}
             } {}
             = k + k 1
@@ -482,7 +486,9 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     }
 }
 
-// p with a vertex for every different coordinate at each of its vertices.
+// p with a vertex for every different coordinate at each of its vertices. (Of
+// one vertex' coordinates the last 64 are looked through: a file may give it a
+// new one at every corner.)
 @ __corner_uv Part p ( Vec f32 ) uv → Part {
     : i n ( part_vertices p )
     : i nc ( vec_len [u32] . p idx )
@@ -497,9 +503,11 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
         : f32 a ( vec_at [f32] uv * 2 k )
         : f32 b2 ( vec_at [f32] uv + * 2 k 1 )
         : ~ i at - # i ( vec_at [i32] first v ) 1
+        : ~ i looks 64
         ~ >= at 0 {
             ? & == # f ( vec_at [f32] made * 2 at ) # f a == # f ( vec_at [f32] made + * 2 at 1 ) # f b2 { break } {}
-            = at - # i ( vec_at [i32] next at ) 1
+            = looks - looks 1
+            = at ? > looks 0 - # i ( vec_at [i32] next at ) 1 -1
         }
         ? < at 0 {
             = at ( vec_len [u32] from )

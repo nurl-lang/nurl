@@ -196,6 +196,14 @@ $ `usd_write.nu`
             // (what the model names is there before the model is)
             ~ f . w beside {
                 : String to ( path_join ( string_data dir ) ( string_data . f name ) )
+                ?? ( dir_create_all ( string_data ( path_dirname ( string_data to ) ) ) ) {
+                    T _ → {}
+                    F _ → {
+                        : ~ String w0 ( string_from `cannot make the directory of ` )
+                        ( string_append w0 to )
+                        ^ @ !v String { F w0 }
+                    }
+                }
                 ?? ( __put_file ( string_data to ) . f bytes ) { T _ → {} F e → { ^ @ !v String { F e } } }
             }
             ^ ( __put_file path . w own )
@@ -224,17 +232,40 @@ $ `usd_write.nu`
     : i splats ( vec_len [Splats] . sc splats )
     : ~ i clouds 0
     : ~ i coloured 0
-    : ~ i solid 0
+    : ~ i sheer 0
+    : ~ i dyed 0
+    : ~ i shaded 0
+    : ~ i mapped 0
+    : ~ i twice 0
+    : ~ i targets 0
     ~ m . sc meshes {
+        = targets + targets ( _mesh_targets m )
         ~ p . m parts {
-            ? == 0 ( vec_len [u32] . p idx ) { = clouds + clouds 1 } { = solid + solid 1 }
-            ? > ( vec_len [f32] . p col ) 0 { = coloured + coloured 1 } {}
+            ? == 0 ( vec_len [u32] . p idx ) { = clouds + clouds 1 } {}
+            ? > ( vec_len [f32] . p col ) 0 {
+                = coloured + coloured 1
+                ? ( __shines_through . p col ) { = sheer + sheer 1 } {}
+                ? >= . p material 0 { = dyed + dyed 1 } {}
+            } {}
+            ? > ( vec_len [f32] . p nrm ) 0 { = shaded + shaded 1 } {}
+            ? > ( vec_len [f32] . p uv ) 0 { = mapped + mapped 1 } {}
+            ? > ( vec_len [f32] . p uv1 ) 0 { = twice + twice 1 } {}
         }
     }
+    : ~ i fine 0
+    ~ s0 . sc splats { ? > . s0 degree 0 { = fine + fine 1 } {} }
     ? | | gl usd | obj | ( __is e `stl` ) mf { ( __lose o splats `sets of splats` ) } {}
     ? | spl & ply > splats 0 { ( __lose o ( vec_len [Mesh] . sc meshes ) `meshes` ) } {}
     ? | ( __is e `stl` ) mf { ( __lose o clouds `clouds of points` ) } {}
+    ? spl { ( __lose o fine `sets of splats' colours by direction` ) } {}
     ? ( __is e `stl` ) { ( __lose o coloured `parts with colours` ) } {}
+    ? obj { ( __lose o sheer `parts with colours that let light through` ) } {}
+    ? | ( __is e `stl` ) mf {
+        ( __lose o shaded `parts with normals` )
+        ( __lose o mapped `parts with texture coordinates` )
+    } {}
+    ? | | obj ( __is e `stl` ) | mf ply { ( __lose o twice `parts with second texture coordinates` ) } {}
+    ? mf { ( __lose o dyed `metal and roughness of parts with colours` ) } {}
     ? | | ( __is e `stl` ) ply spl { ( __lose o ( vec_len [Material] . sc materials ) `materials` ) } {}
     ? mf { ( __lose o ( vec_len [Texture] . sc textures ) `textures` ) } {}
     ? usd { ( __lose o - ( vec_len [Anim] . sc anims ) 1 `animations after the first` ) } {}
@@ -243,10 +274,20 @@ $ `usd_write.nu`
         ( __lose o ( vec_len [Light] . sc lights ) `lights` )
         ( __lose o ( vec_len [Anim] . sc anims ) `animations` )
         ( __lose o ( vec_len [Skin] . sc skins ) `skins (bent as they stand)` )
+        ( __lose o targets `morph targets (put in as they stand)` )
     } {}
     ( __lose o ( vec_len [Volume] . sc volumes ) `volumes` )
     ( __lose o ( vec_len [Ground] . sc grounds ) `grounds` )
-    : V3 c . . sc sky color
-    ? | | . . sc sky physical > . . sc sky w 0 > + + . c x . c y . c z 0.0 { ( __lose o 1 `sky` ) } {}
+    // (of skies USD takes one that is a colour and nothing else)
+    : Sky k . sc sky
+    : b more | | . k physical > ( vec_len [f32] . k picture ) 0 | > . . k clouds cover 0.0 > . . k mist density 0.0
+    ? | more & ! usd > ( v3_len . k color ) 0.0 { ( __lose o 1 `sky` ) } {}
     ^ o
+}
+
+// Is there a colour whose fourth number is not 1?
+@ __shines_through ( Vec f32 ) col → b {
+    : ~ i k 3
+    ~ < k ( vec_len [f32] col ) { ? != # f ( vec_at [f32] col k ) 1.0 { ^ T } {} = k + k 4 }
+    ^ F
 }

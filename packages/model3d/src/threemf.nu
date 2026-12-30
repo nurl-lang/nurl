@@ -39,7 +39,11 @@ $ `xmlscan.nu`
     ( Dict i ) object_of  // `path id`
     ( Vec TmfPiece ) items
     ( Dict i ) open  // the models read so far
+    b built  // the root says what is to be built, if only nothing
 }
+
+// More nodes than this no package unfolds to.
+: i TMF_MOST 200000
 
 @ __fail s why → !Scene String { ^ @ !Scene String { F ( model_error `3MF` why ) } }
 
@@ -77,16 +81,17 @@ $ `xmlscan.nu`
                     : ~ XmTag x ( _xm_start )
                     ~ > ( _xm_next b x ) 0 {
                         ? & == . x kind XM_OPEN ( _xm_is b x `Relationship` ) {
-                            ? ( __ends ( _xm_attr b x `Type` ) `/3dmodel` ) { = root ( __inside ( _xm_attr b x `Target` ) ) } {}
+                            ? ( __ends ( _xm_attr b x `Type` ) `/3dmodel` ) { = root ( __inside ( string_bytes ( _xm_text ( _xm_attr b x `Target` ) ) ) ) } {}
                         } {}
                     }
                 }
                 F → {}
             }
-            : ~ Tmf m @ Tmf { z ( vec_new [TmfObject] ) ( dict_new [i] ) ( vec_new [TmfPiece] ) ( dict_new [i] ) }
+            : ~ Tmf m @ Tmf { z ( vec_new [TmfObject] ) ( dict_new [i] ) ( vec_new [TmfPiece] ) ( dict_new [i] ) F }
             : ~ Scene sc ( scene_new `` )
+            : ~ Pics pics ( _pics_of ( slice_len [u] bytes ) )
             : ~ f unit 0.001
-            : String why ( __model m sc root unit T )
+            : String why ( __model m sc pics root unit T )
             ? > ( string_len why ) 0 { ^ ( __fail ( string_data why ) ) } {}
             // the models that this one takes objects from, each once
             : ~ i k 0
@@ -96,7 +101,7 @@ $ `xmlscan.nu`
                 ~ p paths {
                     ? & > ( string_len p ) 0 ! ( dict_has [i] . m open ( string_data p ) ) {
                         : ~ f same unit
-                        : String w ( __model m sc p same F )
+                        : String w ( __model m sc pics p same F )
                         ? > ( string_len w ) 0 { ^ ( __fail ( string_data w ) ) } {}
                     } {}
                 }
@@ -124,10 +129,11 @@ $ `xmlscan.nu`
     ^ ? == at 0 or v
 }
 
+// (one that a 32-bit float cannot hold is none)
 @ __num ( Slice u ) t TxTens ten f or → f {
     : ~ i at 0
     : f v ( _tx_num t ten at )
-    ^ ? == 0.0 * 0.0 v v or
+    ^ ? == 0.0 * 0.0 # f # f32 v v or
 }
 
 // Twelve numbers, three a row: where the axes go, and the origin.
@@ -173,7 +179,7 @@ $ `xmlscan.nu`
 }
 
 // One model file: its objects, and, of the root's, what is to be built.
-@ __model inout Tmf m inout Scene sc String path inout f unit b is_root → String {
+@ __model inout Tmf m inout Scene sc inout Pics pics String path inout f unit b is_root → String {
     : b _o ( dict_set [i] . m open ( string_data path ) 1 )
     ?? ( __part_of . m zip ( string_data path ) ) {
         F → {
@@ -181,7 +187,7 @@ $ `xmlscan.nu`
             ( string_append w path )
             ^ w
         }
-        T v → { ^ ( __xml m sc path unit is_root ( slice_from_vec [u] v ) ) }
+        T v → { ^ ( __xml m sc pics path unit is_root ( slice_from_vec [u] v ) ) }
     }
 }
 
@@ -189,7 +195,7 @@ $ `xmlscan.nu`
 // places in it.
 : TmfMesh { ( Vec f32 ) pos ( Vec u32 ) idx ( Vec i32 ) props }
 
-@ __xml inout Tmf m inout Scene sc String path inout f unit b is_root ( Slice u ) b → String {
+@ __xml inout Tmf m inout Scene sc inout Pics pics String path inout f unit b is_root ( Slice u ) b → String {
     : TxTens ten ( _tx_tens )
     : ~ XmTag x ( _xm_start )
     : ~ ( Dict i ) group_of ( dict_new [i] )
@@ -197,7 +203,6 @@ $ `xmlscan.nu`
     : ~ ( Dict i ) metal ( dict_new [i] )  // display properties: where theirs begin in `shine`
     : ~ ( Vec f ) shine ( vec_new [f] )
     : ~ ( Dict i ) pictures ( dict_new [i] )
-    : ~ Pics pics ( _pics_new )
     : ZipArchive zip ( ZipArchive_share . m zip )
     : Around inside @ Around { \ s name → ?( Vec u ) {
             : String own ( __inside ( slice_of_str name ) )
@@ -219,7 +224,7 @@ $ `xmlscan.nu`
                 : f px ( __num ( _xm_attr b x `x` ) ten ( float_nan ) )
                 : f py ( __num ( _xm_attr b x `y` ) ten ( float_nan ) )
                 : f pz ( __num ( _xm_attr b x `z` ) ten ( float_nan ) )
-                ? == 0.0 * 0.0 + + px py pz {} { ^ ( string_from `a vertex without three numbers` ) }
+                ? == 0.0 * 0.0 + + px py pz {} { ^ ( string_from `a vertex without three finite numbers` ) }
                 ( vec_push [f32] . g pos # f32 px ) ( vec_push [f32] . g pos # f32 py ) ( vec_push [f32] . g pos # f32 pz )
             } ? ( _xm_is b x `triangle` ) {
                 : i a ( __int ( _xm_attr b x `v1` ) -1 )
@@ -257,7 +262,7 @@ $ `xmlscan.nu`
             } ? | ( _xm_is b x `component` ) ( _xm_is b x `item` ) {
                 : b item ( _xm_is b x `item` )
                 : ( Slice u ) p ( _xm_attr b x `path` )
-                : String from ? > ( slice_len [u] p ) 0 ( __inside p ) ( string_clone path )
+                : String from ? > ( slice_len [u] p ) 0 ( __inside ( string_bytes ( _xm_text p ) ) ) ( string_clone path )
                 : String key ( __key from ( _xm_attr b x `objectid` ) )
                 // an object of another file is known by name until that is read
                 : ~ i to -1
@@ -357,7 +362,7 @@ $ `xmlscan.nu`
             } ? ( _xm_is b x `model` ) {
                 = seen T
                 ? is_root { = unit ( __unit ( _xm_attr b x `unit` ) ) } {}
-            } {}
+            } ? & is_root ( _xm_is b x `build` ) { = . m built T } {}
         } ? & == kind XM_CLOSE ( _xm_is b x `mesh` ) {
             ? & >= object 0 > ( vec_len [u32] . g idx ) 0 {
                 : TmfObject o ( vec_at [TmfObject] . m objects object )
@@ -398,7 +403,8 @@ inline @ __held i v → i { ^ ? | < v 0 > v 2147483647 -1 v }
 @ __size_of TmfGroup q → i { ^ ? == . q kind 1 . q count / ( vec_len [f32] . q nums ) ? == . q kind 2 4 2 }
 
 // The triangles by what they are made of: a part for each material, one for
-// what has colours at its corners.
+// what has colours at its corners. (A vertex may be named with any number of
+// colours: its last 64 are looked through, past them it gets a new one.)
 @ __parts TmfMesh g ( Vec TmfGroup ) groups inout Mesh made → v {
     : i nt / ( vec_len [u32] . g idx ) 3
     ? == 0 ( vec_len [i32] . g props ) {
@@ -449,7 +455,10 @@ inline @ __held i v → i { ^ ? | < v 0 > v 2147483647 -1 v }
             ? >= kind 2 { ? | < place 0 >= place ( __size_of ( vec_at [TmfGroup] groups pid ) ) { = place p1 } {} } {}
             : ~ i s0 - # i ( vec_at [i32] head v ) 1
             : ~ i is -1
+            : ~ i looks 64
             ~ & >= s0 0 < is 0 {
+                = looks - looks 1
+                ? < looks 0 { break } {}
                 ? & & == ( vec_at [i] seen * 5 s0 ) at == ( vec_at [i] seen + * 5 s0 1 ) grp == ( vec_at [i] seen + * 5 s0 2 ) place { = is ( vec_at [i] seen + * 5 s0 3 ) } { = s0 - ( vec_at [i] seen + * 5 s0 4 ) 1 }
             }
             ? < is 0 {
@@ -487,17 +496,18 @@ inline @ __held i v → i { ^ ? | < v 0 > v 2147483647 -1 v }
     : ~ ( Vec TmfPiece ) todo ( vec_new [TmfPiece] )
     : ~ ( Vec i ) above ( vec_new [i] )
     : ~ ( Vec i ) depth ( vec_new [i] )
-    // (a file without a build shows its objects)
-    ? == 0 ( vec_len [TmfPiece] . m items ) {
+    // (a file without a build shows its objects; an empty one is of nothing)
+    ? ! . m built {
         : ~ i k 0
         ~ < k ( vec_len [TmfObject] . m objects ) {
             ? >= . ( vec_at [TmfObject] . m objects k ) mesh 0 { ( vec_push [TmfPiece] todo @ TmfPiece { k ( aff_one ) } ) ( vec_push [i] above root ) ( vec_push [i] depth 0 ) } {}
             = k + k 1
         }
     } { ~ q . m items { ( vec_push [TmfPiece] todo q ) ( vec_push [i] above root ) ( vec_push [i] depth 0 ) } }
+    : s many `its components unfold to more than 200000 things`
+    ? > ( vec_len [TmfPiece] todo ) TMF_MOST { ^ ( string_from many ) } {}
     : ~ i at 0
     ~ < at ( vec_len [TmfPiece] todo ) {
-        ? > at 200000 { ^ ( string_from `its components unfold to more than 200000 things` ) } {}
         : TmfPiece q ( vec_at [TmfPiece] todo at )
         : i d ( vec_at [i] depth at )
         ? > d 64 { ^ ( string_from `components inside each other without end` ) } {}
@@ -513,6 +523,7 @@ inline @ __held i v → i { ^ ? | < v 0 > v 2147483647 -1 v }
         = . n r . t r
         = . n s . t s
         : i me ( scene_node sc n )
+        ? > ( vec_len [TmfPiece] . o pieces ) - TMF_MOST ( vec_len [TmfPiece] todo ) { ^ ( string_from many ) } {}
         ~ c . o pieces { ( vec_push [TmfPiece] todo c ) ( vec_push [i] above me ) ( vec_push [i] depth + d 1 ) }
         = at + at 1
     }

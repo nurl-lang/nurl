@@ -8,6 +8,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/dict.nu`
 $ `stdlib/std/float.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `deps/image/src/image.nu`
@@ -57,12 +58,23 @@ $ `gltf_gloss.nu`
 
 // The scene's textures made so far: `made` has, for the file's texture t, the
 // scene's number of it read as colours (2 t) and as numbers (2 t + 1); -1: not
-// asked for yet, -2: there is no picture.
-: GlPics { ( Vec JsonAt ) texs ( Vec JsonAt ) images ( Vec JsonAt ) samplers ( Vec i ) made }
+// asked for yet, -2: there is no picture. Textures of one picture, read the same
+// way, are one: `known` has them by picture and way, and by picture alone the
+// first that was made of it.
+: GlPics { ( Vec JsonAt ) texs ( Vec JsonAt ) images ( Vec JsonAt ) samplers ( Vec i ) made ( Dict i ) known }
 
 @ __image_bytes Gltf g JsonAt im inout GlTrouble e → ?( Vec u ) {
     ?? ( _gl_get . g d im `uri` ) {
-        T uri → { ^ ( _gl_uri . g around ( json_doc_str . g d uri ) ) }
+        T uri → {
+            : ( Slice u ) name ( json_doc_str . g d uri )
+            ?? ( _gl_uri . g around name ) {
+                T v → {
+                    ? ( _tx_is name 0 `data:` ) {} { ( _gl_give_picture e ( slice_from_vec [u] v ) ) }
+                    ^ @ ?( Vec u ) { T v }
+                }
+                F → { ^ @ ?( Vec u ) { F } }
+            }
+        }
         F → {}
     }
     : i view ( _gl_int . g d im `bufferView` -1 )
@@ -97,25 +109,49 @@ $ `gltf_gloss.nu`
     ? == 0 ( string_len name ) { = name ( _gl_text . g d im `name` ) } {}
     ? == 0 ( string_len name ) { = name ( __file_name ( json_doc_str . g d ( _gl_at . g d im `uri` ) ) ) } {}
     : JsonAt sa ( _gl_nth . p samplers ( _gl_int . g d x `sampler` -1 ) )
+    : i across ( _gl_int . g d sa `wrapS` 10497 )
+    : i down ( _gl_int . g d sa `wrapT` 10497 )
+    : b nearest == ( _gl_int . g d sa `magFilter` 9729 ) 9728
+    // the picture, by the view it is in, else by its number
+    : i source ( _gl_int . g d x `source` -1 )
+    : i view ? ( _gl_has . g d im `uri` ) -1 ( _gl_int . g d im `bufferView` -1 )
+    : ~ String key ( string_from ? >= view 0 `view ` ? & >= source 0 < source ( vec_len [JsonAt] . p images ) `image ` `texture ` )
+    ( string_push_int key ? >= view 0 view ? & >= source 0 < source ( vec_len [JsonAt] . p images ) source t )
+    : ~ String way ( string_clone key )
+    ( string_push_str way ? srgb ` c ` ` n ` ) ( string_push_int way across ) ( string_push_char way 32 ) ( string_push_int way down ) ( string_push_str way ? nearest ` near` `` )
+    ?? ( dict_get [i] . p known ( string_data way ) ) {
+        T n → { ( vec_put [i] . p made slot n ) ^ ? < n 0 -1 n }
+        F → {}
+    }
     : ~ Image pic ( image_new 0 0 4 )
-    : i other ( vec_at [i] . p made + * 2 t ? srgb 1 0 )
-    ? >= other 0 {
-        // (the same picture, read the other way)
-        : Image o . ( vec_at [Texture] . sc textures other ) img
-        ? ( _gl_take e * 4 * . o width . o height ) { = pic ( image_clone o ) } {}
-    } {
-        ?? ( __image_bytes g im e ) {
-            T v → { ?? ( image_decode v ) { T o → { ( _gl_give e * . o width . o height ) = pic o } F → {} } }
-            F → {}
+    ?? ( dict_get [i] . p known ( string_data key ) ) {
+        T n → {
+            // (the same picture, read another way)
+            ? >= n 0 {
+                : Image o . ( vec_at [Texture] . sc textures n ) img
+                ? ( _gl_take_pixels e ( _image_bytes o ) ) { = pic ( image_clone o ) } {}
+            } {}
+        }
+        F → {
+            ?? ( __image_bytes g im e ) {
+                T v → {
+                    ? ( _gl_take_pixels e ( vec_len [u] v ) ) {
+                        ?? ( image_decode v ) { T o → { ? ( _gl_take_pixels e ( _image_bytes o ) ) { = pic o } {} } F → {} }
+                    } {}
+                }
+                F → {}
+            }
         }
     }
     : b there > . pic width 0
     : ~ Texture out ( texture_new ( string_data name ) pic srgb )
-    = . out wrap_u ( __wrap ( _gl_int . g d sa `wrapS` 10497 ) )
-    = . out wrap_v ( __wrap ( _gl_int . g d sa `wrapT` 10497 ) )
-    = . out nearest == ( _gl_int . g d sa `magFilter` 9729 ) 9728
+    = . out wrap_u ( __wrap across )
+    = . out wrap_v ( __wrap down )
+    = . out nearest nearest
     : i n ( scene_texture sc out )
     ( vec_put [i] . p made slot ? there n -2 )
+    : b _w ( dict_set [i] . p known ( string_data way ) ? there n -2 )
+    ? ( dict_has [i] . p known ( string_data key ) ) {} { : b _k ( dict_set [i] . p known ( string_data key ) ? there n -2 ) }
     ^ ? there n -1
 }
 
@@ -161,6 +197,11 @@ $ `gltf_gloss.nu`
     = most ( __set_of g pbr `metallicRoughnessTexture` most )
     = most ( __set_of g m `normalTexture` most )
     = most ( __set_of g m `occlusionTexture` most )
+    ?? ( _gl_ext . g d m `KHR_materials_transmission` ) { T q → { = most ( __set_of g q `transmissionTexture` most ) } F → {} }
+    ?? ( _gl_ext . g d m `KHR_materials_pbrSpecularGlossiness` ) {
+        T q → { = most ( __set_of g q `diffuseTexture` most ) = most ( __set_of g q `specularGlossinessTexture` most ) }
+        F → {}
+    }
     ^ ( __set_of g m `emissiveTexture` most )
 }
 
@@ -176,7 +217,7 @@ $ `gltf_gloss.nu`
     : ~ ( Vec i ) made ( vec_new [i] )
     : ~ i k 0
     ~ < k * 2 ( vec_len [JsonAt] texs ) { ( vec_push [i] made -1 ) = k + k 1 }
-    : GlPics p @ GlPics { texs ( _gl_list . g d root `images` ) ( _gl_list . g d root `samplers` ) made }
+    : GlPics p @ GlPics { texs ( _gl_list . g d root `images` ) ( _gl_list . g d root `samplers` ) made ( dict_new [i] ) }
     : ( Vec JsonAt ) all_materials ( _gl_list . g d root `materials` )
     ~ x all_materials {
         : Material m ( __material g p x sc e )
@@ -258,7 +299,7 @@ $ `gltf_gloss.nu`
             : TexRef dt ( __tex_ref g p q `diffuseTexture` T sc e )
             : TexRef st ( __tex_ref g p q `specularGlossinessTexture` T sc e )
             ? ( _gl_bad e ) { ^ m } {}
-            ( _gl_gloss m sc diffuse ( __v3 d q `specularFactor` 1.0 ) ( _gl_num d q `glossinessFactor` 1.0 ) dt st )
+            ( _gl_gloss m sc diffuse ( __v3 d q `specularFactor` 1.0 ) ( _gl_num d q `glossinessFactor` 1.0 ) dt st e )
         }
         F → {}
     }
@@ -363,7 +404,8 @@ $ `gltf_gloss.nu`
             ? ( _gl_bad e ) { ^ p } {}
             = dr ( _draco_unpack packed d ( _gl_at d x `attributes` ) )
             ? != 0 ( nurl_str_len . dr why ) { ( _gl_fail e . dr why ) ^ p } {}
-            ( _gl_give e ( _draco_bytes dr ) )
+            // (Draco packs better than others: what it unfolds to counts a quarter)
+            ? ( _gl_take e / ( _draco_bytes dr ) 4 ) {} { ^ p }
         }
         F → {}
     }

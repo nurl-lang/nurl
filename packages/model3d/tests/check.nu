@@ -27,10 +27,11 @@ $ `tests/same.nu`
 
 @ empty_scene → Scene { ^ ( scene_new `empty` ) }
 
+// The scene, or a failure with its reason.
 @ got ! Scene String r → Scene {
     ?? r {
         T sc → { ^ ( mem_dup sc ) }
-        F e → { ( nurl_print `     ` ) ( nurl_println ( string_data e ) ) ^ ( empty_scene ) }
+        F e → { ( ok ( string_data e ) F ) ^ ( empty_scene ) }
     }
 }
 
@@ -57,7 +58,7 @@ $ `tests/same.nu`
 @ through Scene sc s ext → Scene {
     ?? ( model_write sc ext `model` ) {
         T w → { ^ ( got ( model_read ( slice_from_vec [u] . w own ) ext ( around_files w ) ) ) }
-        F e → { ( nurl_print `     ` ) ( nurl_println ( string_data e ) ) ^ ( empty_scene ) }
+        F e → { ( ok ( string_data e ) F ) ^ ( empty_scene ) }
     }
 }
 
@@ -490,6 +491,630 @@ $ `tests/same.nu`
     ?? ( model_write ( rich ) `xyz` `m` ) { T _ → { ( ok `an extension that is not known` F ) } F e → { ( ok `an extension that is not known` ( string_contains e `xyz` ) ) } }
 }
 
+// ── what a careless reader or writer gets wrong ──
+
+@ bytes_of s text → ( Vec u ) { ^ ( slice_to_vec [u] ( slice_of_str text ) ) }
+
+@ beside ( Vec SideFile ) all s name ( Vec u ) bytes → v { ( vec_push [SideFile] all @ SideFile { ( string_from name ) ( vec_clone [u] bytes ) } ) }
+
+// A picture of w × h pixels, each number of a pixel the next of `values`, over
+// and over.
+@ painted i w i h i channels ( Vec i ) values → ( Vec u ) {
+    : Image im ( image_new w h channels )
+    : ~ i k 0
+    ~ < k ( vec_len [u] . im data ) { ( vec_put [u] . im data k # u ( vec_at [i] values % k ( vec_len [i] values ) ) ) = k + k 1 }
+    ^ ( png_encode im )
+}
+
+@ ints s text → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ( Slice u ) t ( slice_of_str text )
+    : ~ i at 0
+    ~ < at ( slice_len [u] t ) { ( vec_push [i] out ( _tx_int t at ) ) = at + at 1 }
+    ^ out
+}
+
+@ read_with s text s ext ( Vec SideFile ) all → !Scene String {
+    ^ ( model_read ( slice_of_str text ) ext ( around_files @ ModelFiles { ( vec_new [u] ) ( mem_dup all ) } ) )
+}
+
+@ material0 Scene sc i k → Material {
+    ^ ?? ( vec_get [Material] . sc materials k ) { T m → ( mem_dup m ) F → ( material_new `none` ( v3_zero ) -1.0 -1.0 ) }
+}
+
+// Channel c of pixel k of a texture; -1 where there is none.
+@ pixel Scene sc i tex i k i c → i {
+    ^ ?? ( vec_get [Texture] . sc textures tex ) {
+        T t → ?? ( vec_get [u] . . t img data + * k . . t img channels c ) { T x → # i x F → -1 }
+        F → -1
+    }
+}
+
+@ is_clamped Scene sc i tex → b {
+    ^ ?? ( vec_get [Texture] . sc textures tex ) { T t → ?? . t wrap_u { Clamp → T _ → F } F → F }
+}
+
+// Does a texture without pixels say so?
+@ tells Scene sc s what → b {
+    ~ t . sc textures { ? & == 0 . . t img width ( string_contains . t name what ) { ^ T } {} }
+    ^ F
+}
+
+@ gltf_of s rest → String {
+    : ~ String o ( string_from `{"asset":{"version":"2.0"},` )
+    ( string_push_str o rest )
+    ( string_push_str o `}` )
+    ^ o
+}
+
+@ check_room → v {
+    // a picture under sixty names is one; under sixty views that lie over one
+    // another it unfolds to too much
+    : ( Vec i ) flat ( ints `7` )
+    : ( Vec u ) png ( painted 2000 2000 4 flat )
+    : ~ String same ( string_new )
+    : ~ String views ( string_new )
+    : ~ String images ( string_new )
+    : ~ String texs ( string_new )
+    : ~ String mats ( string_new )
+    : ~ String outside ( string_new )
+    : ~ i k 0
+    ~ < k 60 {
+        ? > k 0 { ( string_push_str same `,` ) ( string_push_str views `,` ) ( string_push_str images `,` ) ( string_push_str texs `,` ) ( string_push_str mats `,` ) ( string_push_str outside `,` ) } {}
+        ( string_push_str same `{"bufferView":0}` )
+        ( string_push_str images `{"bufferView":` ) ( string_push_int images k ) ( string_push_str images `}` )
+        ( string_push_str views `{"buffer":0,"byteLength":` ) ( string_push_int views ( vec_len [u] png ) ) ( string_push_str views `}` )
+        ( string_push_str texs `{"source":` ) ( string_push_int texs k ) ( string_push_str texs `}` )
+        ( string_push_str mats `{"pbrMetallicRoughness":{"baseColorTexture":{"index":` ) ( string_push_int mats k ) ( string_push_str mats `}}}` )
+        ( string_push_str outside `{"uri":"` ) ( string_push_int outside k ) ( string_push_str outside `.png"}` )
+        = k + k 1
+    }
+    : ~ String rest ( string_from `"bufferViews":[` )
+    ( string_append rest views ) ( string_push_str rest `],"textures":[` ) ( string_append rest texs ) ( string_push_str rest `],"materials":[` ) ( string_append rest mats ) ( string_push_str rest `],"images":[` )
+    : ~ String one ( string_clone rest )
+    ( string_append one same ) ( string_push_str one `]` )
+    : Scene sc ( got ( read_text ( string_data ( with_buffer png ( string_data one ) ) ) `gltf` ) )
+    ( ok `one picture under sixty names is one texture` & == 1 ( vec_len [Texture] . sc textures ) == 60 ( vec_len [Material] . sc materials ) )
+    : ~ String many ( string_clone rest )
+    ( string_append many images ) ( string_push_str many `]` )
+    ( refused `a picture in sixty views is refused` ( read_text ( string_data ( with_buffer png ( string_data many ) ) ) `gltf` ) `its pictures` )
+    // …and in sixty files that are the same
+    : ( Vec SideFile ) all ( vec_new [SideFile] )
+    = k 0
+    ~ < k 60 {
+        : ~ String n ( string_new )
+        ( string_push_int n k ) ( string_push_str n `.png` )
+        ( beside all ( string_data n ) png )
+        = k + k 1
+    }
+    : ~ String files ( string_from `"textures":[` )
+    ( string_append files texs ) ( string_push_str files `],"materials":[` ) ( string_append files mats ) ( string_push_str files `],"images":[` ) ( string_append files outside ) ( string_push_str files `]` )
+    ( refused `a picture in sixty files that are one is refused` ( read_with ( string_data ( gltf_of ( string_data files ) ) ) `gltf` all ) `its pictures` )
+    // an OBJ that asks for it so has one of them
+    : ~ String mtl ( string_new )
+    : ~ String obj ( string_from `mtllib m.mtl\nv 0 0 0\n` )
+    = k 0
+    ~ < k 60 { ( string_push_str mtl `newmtl m` ) ( string_push_int mtl k ) ( string_push_str mtl `\nmap_Kd ` ) ( string_push_int mtl k ) ( string_push_str mtl `.png\n` ) = k + k 1 }
+    ( beside all `m.mtl` ( slice_to_vec [u] ( string_bytes mtl ) ) )
+    : Scene os ( got ( read_with ( string_data obj ) `obj` all ) )
+    ( ok `the same bytes are one picture for an OBJ, too` & == 1 ( vec_len [Texture] . os textures ) == 60 ( vec_len [Material] . os materials ) )
+    // two thin pictures do not make a large one
+    : ( Vec SideFile ) thin ( vec_new [SideFile] )
+    ( beside thin `a.png` ( painted 20000 1 3 ( ints `200` ) ) )
+    ( beside thin `b.png` ( painted 1 20000 3 ( ints `100` ) ) )
+    ( beside thin `m.mtl` ( bytes_of `newmtl m\nmap_Pr a.png\nmap_Pm b.png\nmap_Kd a.png\nmap_d b.png\n` ) )
+    : Scene ts ( got ( read_with `mtllib m.mtl\nv 0 0 0\n` `obj` thin ) )
+    ( ok `pictures that would unfold to 20000 × 20000 are not joined, and that is said` & ( tells ts `joined` ) >= . . ( material0 ts 0 ) base_tex tex 0 )
+    ( refused `…nor for a material of specular colours` ( read_with ( string_data ( gltf_of `"images":[{"uri":"a.png"},{"uri":"b.png"}],"textures":[{"source":0},{"source":1}],"materials":[{"extensions":{"KHR_materials_pbrSpecularGlossiness":{"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":1}}}}]` ) ) `gltf` thin ) `its pictures` )
+    // packed zeros: 64 KB of them in 1057 bytes
+    : ( Vec u ) zeros ( vec_zeroed [u] 1057 )
+    ( vec_put [u] zeros 0 # u 160 )
+    ( ok `packed zeros are read` & ( packed_views zeros 1 ) ! ( packed_views zeros 1000 ) )
+}
+
+// Is a file read that has `n` views of the same packed bytes?
+@ packed_views ( Vec u ) bin i n → b {
+    : ~ String t ( string_from `"bufferViews":[` )
+    : ~ i k 0
+    ~ < k n {
+        ? > k 0 { ( string_push_str t `,` ) } {}
+        ( string_push_str t `{"buffer":0,"byteLength":65536,"extensions":{"EXT_meshopt_compression":{"buffer":0,"byteLength":1057,"byteStride":4,"count":16384,"mode":"ATTRIBUTES"}}}` )
+        = k + k 1
+    }
+    ( string_push_str t `]` )
+    ?? ( read_text ( string_data ( with_buffer bin ( string_data t ) ) ) `gltf` ) {
+        T _ → { ^ T }
+        F e → { ? | > n 1 ( string_contains e `unfolds` ) {} { ( nurl_println ( string_data e ) ) } ^ F }
+    }
+}
+
+@ check_draco → v {
+    // one triangle whose positions are told as directions are, two numbers
+    // each, and normals that are predicted from them
+    : ( Vec i ) codes ( ints `68 82 65 67 79 2 2 1 1 0 0  0 3 1 0 1 0 0 1 7 255 1 1  1 255 0 0 2 0 9 3 0 0 1 9 3 0 1 3 3  254 0 1 1 2 3 4 5 6  6 3 0 1 0 0 0 0 0 0 255 0 0 0 127 0 0 0 255 1 1` )
+    : ( Vec u ) bin ( vec_new [u] )
+    ~ c codes { ( vec_push [u] bin # u c ) }
+    : ~ String t ( string_from `"bufferViews":[{"buffer":0,"byteLength":` )
+    ( string_push_int t ( vec_len [u] bin ) )
+    ( string_push_str t `}],"accessors":[{"componentType":5126,"count":3,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"extensions":{"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0}}}}]}]` )
+    ( refused `positions that are no three numbers are none to go by` ( read_text ( string_data ( with_buffer bin ( string_data t ) ) ) `gltf` ) `positions to go by` )
+}
+
+@ gloss_of s more ( Vec SideFile ) all → Scene {
+    : ~ String t ( string_from `"images":[{"uri":"d.png"},{"uri":"s.png"},{"uri":"mr.png"}],"samplers":[{"magFilter":9728,"wrapS":33071}],"textures":[{"source":0,"sampler":0},{"source":1,"sampler":0},{"source":2}],"materials":[{"pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":2}},"extensions":{"KHR_materials_pbrSpecularGlossiness":{` )
+    ( string_push_str t more )
+    ( string_push_str t `}}}]` )
+    ^ ( got ( read_with ( string_data ( gltf_of ( string_data t ) ) ) `gltf` all ) )
+}
+
+@ check_gloss → v {
+    : ( Vec SideFile ) all ( vec_new [SideFile] )
+    // grey and its coverage: seen through on the left
+    ( beside all `d.png` ( painted 2 1 2 ( ints `128 0 128 255` ) ) )
+    ( beside all `s.png` ( painted 2 1 4 ( ints `255 255 255 255 0 0 0 0` ) ) )
+    ( beside all `mr.png` ( painted 1 1 3 ( ints `0 9 9` ) ) )
+    : Scene plain ( gloss_of `"glossinessFactor":0.25` all )
+    : Material m ( material0 plain 0 )
+    ( ok `a gloss without a picture is one roughness, whatever stands beside it` & < . . m mr_tex tex 0 ( near . m rough 0.75 1.0e-9 ) )
+    : Scene both ( gloss_of `"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":1}` all )
+    : Material b2 ( material0 both 0 )
+    : i base . . b2 base_tex tex
+    : i mr . . b2 mr_tex tex
+    ( ok `the coverage of a picture of two channels is kept` & == 0 ( pixel both base 0 3 ) == 255 ( pixel both base 1 3 ) )
+    ( ok `a mirror on the left, a rough thing on the right` & & == 255 ( pixel both mr 0 2 ) == 0 ( pixel both mr 0 1 ) & == 0 ( pixel both mr 1 2 ) == 255 ( pixel both mr 1 1 ) )
+    ? >= mr 0 {
+        ( ok `what is baked is read as its sources were` & & . ( vec_at [Texture] . both textures base ) nearest . ( vec_at [Texture] . both textures mr ) nearest ( is_clamped both mr ) )
+    } { ( ok `what is baked is read as its sources were` F ) }
+    // the second picture lies half a width further on, or twice over
+    : Scene moved ( gloss_of `"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":2,"extensions":{"KHR_texture_transform":{"offset":[0.5,0]}}}` all )
+    ( ok `one that lies elsewhere is taken from there` >= . . ( material0 moved 0 ) mr_tex tex 0 )
+    : ( Vec SideFile ) wide ( vec_new [SideFile] )
+    ( beside wide `d.png` ( painted 2 1 3 ( ints `255 255 255 255 255 255` ) ) )
+    ( beside wide `s.png` ( painted 2 1 4 ( ints `255 255 255 255 0 0 0 0` ) ) )
+    : String repeats ( string_from `"images":[{"uri":"d.png"},{"uri":"s.png"}],"textures":[{"source":0},{"source":1}],"materials":[{"extensions":{"KHR_materials_pbrSpecularGlossiness":{"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":1,"extensions":{"KHR_texture_transform":{HOW}}}}}}]` )
+    : Scene half ( got ( read_with ( string_data ( gltf_of ( string_data ( string_replace repeats `HOW` `"offset":[0.5,0]` ) ) ) ) `gltf` wide ) )
+    : i hm . . ( material0 half 0 ) mr_tex tex
+    ( ok `…half a width further on, left and right change places` & == 0 ( pixel half hm 0 2 ) == 255 ( pixel half hm 1 2 ) )
+    : Scene twice ( got ( read_with ( string_data ( gltf_of ( string_data ( string_replace repeats `HOW` `"scale":[2,1]` ) ) ) ) `gltf` wide ) )
+    : i tm . . ( material0 twice 0 ) mr_tex tex
+    ( ok `…twice over, it is there twice` & & == 255 ( pixel twice tm 0 2 ) == 0 ( pixel twice tm 1 2 ) & == 255 ( pixel twice tm 2 2 ) == 0 ( pixel twice tm 3 2 ) )
+    : Scene askew ( got ( read_with ( string_data ( gltf_of ( string_data ( string_replace repeats `HOW` `"rotation":0.5` ) ) ) ) `gltf` wide ) )
+    ( ok `…askew, no one picture says both, and that is said` & ( tells askew `does not lie` ) < . . ( material0 askew 0 ) mr_tex tex 0 )
+}
+
+// Three corners with a set of coordinates for each of 0, 1 and 2, all u's of a
+// set its number.
+@ check_sets → v {
+    : ( Vec u ) bin ( vec_new [u] )
+    : ( Vec i ) xs ( ints `0 0 0 1 0 0 0 1 0  0 0 0 0 0 0  1 0 1 0 1 0  2 0 2 0 2 0` )
+    ~ x xs { ( vec_push_word_u8 bin ( f32_to_bits # f32 # f x ) 4 F ) }
+    : String t ( string_from `"images":[{"uri":"p.png"}],"textures":[{"source":0}],"materials":[{"extensions":{EXT}}],"bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24},{"buffer":0,"byteOffset":60,"byteLength":24},{"buffer":0,"byteOffset":84,"byteLength":24}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":3,"componentType":5126,"count":3,"type":"VEC2"}],"meshes":[{"primitives":[{"material":0,"attributes":{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2,"TEXCOORD_2":3}}]}]` )
+    : ( Vec String ) kinds ( vec_new [String] )
+    ( vec_push [String] kinds ( string_from `"KHR_materials_transmission":{"transmissionTexture":{"index":0,"texCoord":2}}` ) )
+    ( vec_push [String] kinds ( string_from `"KHR_materials_pbrSpecularGlossiness":{"diffuseTexture":{"index":0,"texCoord":2}}` ) )
+    ( vec_push [String] kinds ( string_from `"KHR_materials_pbrSpecularGlossiness":{"specularGlossinessTexture":{"index":0,"texCoord":0,"extensions":{"KHR_texture_transform":{"texCoord":2}}}}` ) )
+    : ( Vec SideFile ) all ( vec_new [SideFile] )
+    ( beside all `p.png` ( painted 1 1 3 ( ints `9` ) ) )
+    : ~ i good 0
+    ~ k kinds {
+        : String whole ( with_buffer bin ( string_data ( string_replace t `EXT` ( string_data k ) ) ) )
+        : Part p ( part0 ( got ( read_with ( string_data whole ) `gltf` all ) ) 0 0 )
+        ? == ( vec_len [f32] . p uv1 ) 6 { ? ( near # f ( vec_at [f32] . p uv1 0 ) 2.0 1.0e-9 ) { = good + good 1 } {} } {}
+    }
+    ( ok `a texture of an extension has the third set, if it asks for it` == good 3 )
+}
+
+@ one_triangle → Part {
+    : ~ Part p ( part_new -1 )
+    ( push3 . p pos ( v3 0.0 0.0 0.0 ) ) ( push3 . p pos ( v3 1.0 0.0 0.0 ) ) ( push3 . p pos ( v3 0.0 1.0 0.0 ) )
+    ( vec_push [u32] . p idx # u32 0 ) ( vec_push [u32] . p idx # u32 1 ) ( vec_push [u32] . p idx # u32 2 )
+    ^ p
+}
+
+@ check_shapes → v {
+    // one of a crowd is bent as its mesh says
+    : ~ Scene sc ( scene_new `` )
+    : ~ Part p ( one_triangle )
+    : Morph far @ Morph { ( string_from `far` ) ( vec_zeroed [f32] 9 ) ( vec_new [f32] ) }
+    ( vec_put [f32] . far pos 0 # f32 -5.0 )
+    ( vec_push [Morph] . p morphs far )
+    : ~ Mesh m ( mesh_of_part `t` p -1 )
+    ( vec_push [f] . m weights 1.0 )
+    : i k ( scene_mesh sc ( mem_dup m ) )
+    : ~ Scatter s ( scatter_new `crowd` k )
+    ( scatter_push s ( aff_one ) )
+    : i _s ( scene_scatter sc s )
+    ( ok `one of a crowd has the shape of its mesh` & ( near . . ( world_box sc ) lo x -5.0 1.0e-6 ) ( near . . ( world_box ( through sc `obj` ) ) lo x -5.0 1.0e-6 ) )
+    ( ok `targets that are put in are told of` & ( string_contains ( model_lost sc `obj` ) `morph` ) ! ( string_contains ( model_lost sc `glb` ) `morph` ) )
+    // weights that move leave a leaning node alone
+    : ~ Scene lean ( scene_new `lean` )
+    : i lm ( scene_mesh lean ( mem_dup m ) )
+    : Aff shear @ Aff { ( v3 1.0 0.0 0.0 ) ( v3 0.7 1.0 0.2 ) ( v3 0.0 -0.4 2.0 ) ( v3 5.0 6.0 7.0 ) }
+    : i n0 ( scene_put_as lean `lean` ( mesh_at lm ) shear )
+    : Motion breathes @ Motion { n0 @ Moves { Shape } @ Between { Linear } ( vec_new [f] ) ( vec_new [f] ) }
+    ( vec_push [f] . breathes times 0.0 ) ( vec_push [f] . breathes times 1.0 ) ( vec_push [f] . breathes values 0.0 ) ( vec_push [f] . breathes values 1.0 )
+    : Anim an @ Anim { ( string_from `a` ) ( vec_new [Motion] ) }
+    ( vec_push [Motion] . an motions breathes )
+    : i _a ( scene_anim lean an )
+    : Scene kept ( through lean `glb` )
+    : Aff back ( vec_at [Aff] . ( pose_at kept -1 0.0 ) world n0 )
+    ( ok `a node whose weights alone move keeps its shear` & ( near3 . back y . shear y 1.0e-9 ) == 1 ( vec_len [Anim] . kept anims ) )
+    // what scene_differs has to see
+    : Scene a ( rich )
+    : ~ Scene other ( rich )
+    ( vec_put [i32] . ( vec_at [Part] . ( vec_at [Mesh] . other meshes 2 ) parts 0 ) joints 1 # i32 0 )
+    ( ok `another joint is a difference` > ( string_len ( scene_differs a other 1.0e-6 ) ) 0 )
+    : ~ Scene slow ( rich )
+    : ( Vec Motion ) mo . ( vec_at [Anim] . slow anims 0 ) motions
+    : Motion st ( vec_at [Motion] mo 1 )
+    ( vec_put [Motion] mo 1 @ Motion { . st node @ Moves { Turn } @ Between { Linear } ( vec_clone [f] . st times ) ( vec_clone [f] . st values ) } )
+    ( ok `another way between keys is a difference` > ( string_len ( scene_differs a slow 1.0e-6 ) ) 0 )
+}
+
+@ obj_with s obj s mtl → Scene {
+    : ( Vec SideFile ) all ( vec_new [SideFile] )
+    ( beside all `a.png` ( painted 2 1 3 ( ints `10 10 10 200 200 200` ) ) )
+    ( beside all `b.png` ( painted 2 1 3 ( ints `30 30 30 90 90 90` ) ) )
+    ( beside all `c.png` ( painted 2 1 3 ( ints `250 0 0 0 250 0` ) ) )
+    ( beside all `m.mtl` ( bytes_of mtl ) )
+    ^ ( got ( read_with obj `obj` all ) )
+}
+
+@ check_mtl → v {
+    : s use `mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n`
+    : Scene two ( obj_with use `newmtl m\nmap_Kd c.png\nnewmtl n\nmap_Kd -clamp on c.png\n` )
+    ( ok `a map held at its edges holds no other` & ! ( is_clamped two . . ( material0 two 0 ) base_tex tex ) ( is_clamped two . . ( material0 two 1 ) base_tex tex ) )
+    : Scene late ( obj_with `v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\nmtllib m.mtl\n` `newmtl m\nKd 1 0 0\n` )
+    ( ok `a library after its use says what the material is` & == 1 ( vec_len [Material] . late materials ) & == 0 . ( part0 late 0 0 ) material ( near3 . ( material0 late 0 ) base ( v3 1.0 0.0 0.0 ) 1.0e-9 ) )
+    : Material dark ( material0 ( obj_with use `newmtl m\nKe 0 0 0\nmap_Ke c.png\n` ) 0 )
+    : Material lit ( material0 ( obj_with use `newmtl m\nmap_Ke c.png\n` ) 0 )
+    ( ok `a light of nothing is none, one not told is the picture's` & ( near3 . dark emit ( v3_zero ) 1.0e-9 ) ( near3 . lit emit ( v3_all 1.0 ) 1.0e-9 ) )
+    : Material dull ( material0 ( obj_with use `newmtl m\nPm 0\nmap_Pm a.png\n` ) 0 )
+    : Material metal ( material0 ( obj_with use `newmtl m\nmap_Pm a.png\n` ) 0 )
+    ( ok `a metalness of nothing is none, one not told is the picture's` & == 0.0 . dull metallic == 1.0 . metal metallic )
+    : Scene lies ( obj_with use `newmtl m\nmap_Pr -s 2 1 1 a.png\nmap_Pm b.png\n` )
+    : i j . . ( material0 lies 0 ) mr_tex tex
+    ( ok `maps that lie differently are joined where they lie` & & == 10 ( pixel lies j 0 1 ) == 200 ( pixel lies j 1 1 ) & & == 10 ( pixel lies j 2 1 ) == 30 ( pixel lies j 0 2 ) & == 30 ( pixel lies j 1 2 ) == 90 ( pixel lies j 2 2 ) )
+    : Scene apart ( obj_with use `newmtl m\nPr 0.25\nmap_Pr -s 1.5 1 1 a.png\nmap_Pm b.png\n` )
+    ( ok `…and left out, and named, where no one picture says both` & & ( tells apart `joined` ) < . . ( material0 apart 0 ) mr_tex tex 0 == 0.25 . ( material0 apart 0 ) rough )
+    : Scene held ( obj_with use `newmtl m\nmap_Pr -clamp on a.png\nmap_Kd -clamp on c.png\nmap_d -clamp on b.png\n` )
+    ( ok `joined pictures are held at their edges as their sources are` & ( is_clamped held . . ( material0 held 0 ) mr_tex tex ) ( is_clamped held . . ( material0 held 0 ) base_tex tex ) )
+}
+
+@ side_named ModelFiles w s name → b { ~ f . w beside { ? != 0 ( nurl_str_eq ( string_data . f name ) name ) { ^ T } {} } ^ F }
+
+@ check_obj_more → v {
+    // the same quad, that turns inwards, before and after its places
+    : s places `v 0 0 0\nv 0.2 0.2 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n`
+    : ~ String before ( string_from `f 1 2 3 4\nf 1 2 3 5 4\n` )
+    ( string_push_str before places )
+    : ~ String after ( string_from places )
+    ( string_push_str after `f 1 2 3 4\nf 1 2 3 5 4\n` )
+    : Part pb ( part0 ( got ( read_text ( string_data before ) `obj` ) ) 0 0 )
+    : Part pa ( part0 ( got ( read_text ( string_data after ) `obj` ) ) 0 0 )
+    ( ok `faces before their places are cut as after them` & == 5 ( part_triangles pb ) & ( same_f32 . pa pos . pb pos 0.0 ) ( vec_eq [u32] . pa idx . pb idx \ u32 x u32 y → b { ^ == x y } ) )
+    ( refused `a coordinate that is not there is no corner without one` ( read_text `v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/-2 2/-2 3/-2\n` `obj` ) `not there` )
+    // points
+    : Scene sc ( got ( read_text `v 0 0 0\nv 1 0 0\nv 2 0 0\no one\nusemtl red\np 1 2\nf 1 2 3\no two\nusemtl blue\np 3\n` `obj` ) )
+    ( ok `points are of their object and their material` & & == 2 ( vec_len [Mesh] . sc meshes ) == 2 ( part_vertices ( part0 sc 0 0 ) ) & == 0 . ( part0 sc 0 0 ) material == 1 . ( part0 sc 1 0 ) material )
+    : Scene back ( through sc `obj` )
+    ( ok `…when they are written, too` & == 0 . ( part0 back 0 0 ) material == 1 . ( part0 back 1 0 ) material )
+    // two walls that meet, rounded, of one material and of two
+    : s walls `v 0 0 0\nv 0 1 0\nv 1 0 0\nv 0 0 1\ns 1\nf 1 3 2\nMTLf 1 2 4\n`
+    : Part one ( part0 ( got ( read_text ( string_data ( string_replace ( string_from walls ) `MTL` `` ) ) `obj` ) ) 0 0 )
+    : Scene split ( got ( read_text ( string_data ( string_replace ( string_from walls ) `MTL` `usemtl other\n` ) ) `obj` ) )
+    ( ok `a smoothing group goes on across materials` & & == 2 ( vec_len [Part] . ( vec_at [Mesh] . split meshes 0 ) parts ) ( near3 ( at3 . one nrm 0 ) ( at3 . ( part0 split 0 0 ) nrm 0 ) 1.0e-7 ) ( near3 ( at3 . one nrm 0 ) ( at3 . ( part0 split 0 1 ) nrm 0 ) 1.0e-7 ) )
+    // one place with a hundred coordinates, and with the first of them again
+    : ~ String fan ( string_from places )
+    : ~ i k 0
+    ~ < k 100 { ( string_push_str fan `vt 0.` ) ( string_push_int fan + 100 k ) ( string_push_str fan ` 0\n` ) = k + k 1 }
+    = k 1
+    ~ <= k 100 { ( string_push_str fan `f 1/` ) ( string_push_int fan k ) ( string_push_str fan ` 2 3\n` ) = k + k 1 }
+    ( string_push_str fan `f 1/1 2 3\n` )
+    : Part many ( part0 ( got ( read_text ( string_data fan ) `obj` ) ) 0 0 )
+    ( ok `a place of very many corners is not looked through to its end` & == 101 ( part_triangles many ) & == 103 ( part_vertices many ) ( near # f ( vec_at [f32] . many uv * 2 # i ( vec_at [u32] . many idx 300 ) ) 0.1 1.0e-7 ) )
+    // two models in one folder have pictures of their own
+    ?? ( model_write ( rich ) `obj` `chair` ) {
+        T w → { ( ok `a picture's file begins with its model's name` & ( side_named w `chair_paint.png` ) ! ( side_named w `paint.png` ) ) }
+        F e → { ( ok ( string_data e ) F ) }
+    }
+}
+
+@ check_ply_more → v {
+    : Part p ( part0 ( got ( read_text `ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty float green\nproperty ushort blue\nend_header\n0 0 0 255 1 65535\n` `ply` ) ) 0 0 )
+    ( ok `every colour is of its own kind of number` & == 4 ( vec_len [f32] . p col ) & ( near # f ( vec_at [f32] . p col 1 ) 1.0 1.0e-6 ) ( near # f ( vec_at [f32] . p col 2 ) 1.0 1.0e-6 ) )
+    : Part q ( part0 ( got ( read_text `ply\nformat ascii 1.0\nelement face 1\nproperty list uchar int vertex_indices\nelement tristrips 1\nproperty list int int vertex_indices\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nend_header\n3 0 1 2\n3 0 2 3\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n` `ply` ) ) 0 0 )
+    ( ok `faces and strips before the vertices are both read` & == 2 ( part_triangles q ) & == 1 # i ( vec_at [u32] . q idx 1 ) == 3 # i ( vec_at [u32] . q idx 5 ) )
+    // a hundred coordinates at one vertex, and the first of them again
+    : ~ String t ( string_from `ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 101\nproperty list uchar int vertex_indices\nproperty list uchar float texcoord\nend_header\n0 0 0\n1 0 0\n0 1 0\n` )
+    : ~ i k 0
+    ~ < k 101 { ( string_push_str t `3 0 1 2 6 ` ) ( string_push_int t % k 100 ) ( string_push_str t ` 0 0 0 0 0\n` ) = k + k 1 }
+    : Part many ( part0 ( got ( read_text ( string_data t ) `ply` ) ) 0 0 )
+    ( ok `a vertex of very many coordinates is not looked through to its end` & == 101 ( part_triangles many ) == 103 ( part_vertices many ) )
+}
+
+@ check_splats_more → v {
+    // the fourth degree turns as the others do
+    : ~ Splats s @ Splats { ( string_from `s` ) 4 ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) }
+    ( push3 . s pos ( v3 1.0 2.0 3.0 ) ) ( push3 . s size ( v3_all 0.1 ) )
+    ( vec_push [f32] . s rot # f32 0.0 ) ( vec_push [f32] . s rot # f32 0.0 ) ( vec_push [f32] . s rot # f32 0.0 ) ( vec_push [f32] . s rot # f32 1.0 )
+    ( vec_push [f32] . s alpha # f32 0.5 )
+    : ~ i j 0
+    ~ < j 75 { ( vec_push [f32] . s sh # f32 * 0.02 # f - % * j 7 23 11 ) = j + j 1 }
+    : ~ Splats r ( mem_dup s )
+    : Aff third ( aff_trs ( v3_zero ) ( quat_axis ( v3 1.0 2.0 3.0 ) 2.0943951023931953 ) ( v3_all 1.0 ) )
+    ( _splats_move r third )
+    : ~ f moved 0.0
+    : ~ f before 0.0
+    : ~ f after 0.0
+    = j 48
+    ~ < j 75 {
+        : f x # f ( vec_at [f32] . s sh j )
+        : f y # f ( vec_at [f32] . r sh j )
+        = moved + moved ( float_abs - x y )
+        = before + before * x x
+        = after + after * y y
+        = j + j 1
+    }
+    ( _splats_move r third ) ( _splats_move r third )
+    ( ok `the fourth degree is turned, and three thirds of a turn are none` & & > moved 0.1 ( near before after 1.0e-6 ) ( same_f32 . s sh . r sh 1.0e-5 ) )
+    // half a turn about z changes the sign of what is odd in x and y: all of m = ±1, ±3
+    : ~ Splats h ( mem_dup s )
+    ( _splats_move h ( aff_trs ( v3_zero ) ( quat_axis ( v3 0.0 0.0 1.0 ) 3.141592653589793 ) ( v3_all 1.0 ) ) )
+    : ~ b odd T
+    = j 0
+    ~ < j 9 {
+        : f x # f ( vec_at [f32] . s sh + 48 * 3 j )
+        ? ( near # f ( vec_at [f32] . h sh + 48 * 3 j ) ? == 1 % j 2 - 0.0 x x 1.0e-6 ) {} { = odd F }
+        = j + j 1
+    }
+    ( ok `…half a turn changes what is odd, and nothing else` odd )
+    // numbers that are missing are said, wherever the splats stand
+    : ~ Scene sc ( scene_new `` )
+    : i k ( scene_splats sc @ Splats { ( string_new ) 0 ( vec_clone [f32] . s pos ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) } )
+    : i _n ( scene_put sc `s` ( splats_at k ) ( v3 1.0 0.0 0.0 ) )
+    ?? ( splat_write sc ) { T _ → { ( ok `splats without their numbers are not written` F ) } F e → { ( ok `splats without their numbers are not written` ( string_contains e `all of their numbers` ) ) } }
+    ?? ( splat_write_ply sc ) { T _ → { ( ok `…nor as PLY` F ) } F e → { ( ok `…nor as PLY` ( string_contains e `all of their numbers` ) ) } }
+    : Scene fine ( _splat_scene s )
+    ( ok `colours by direction are told of where they are lost` & ( string_contains ( model_lost fine `splat` ) `direction` ) == 0 ( string_len ( model_lost fine `ply` ) ) )
+}
+
+@ check_stl_more → v {
+    // two facets, the second of them red as VisCAM says it, the first with bits
+    // that are no colour
+    : ( Vec u ) v ( vec_zeroed [u] 184 )
+    : ( Slice u ) b2 ( slice_from_vec [u] v )
+    ( slice_put_u32_le b2 80 2 )
+    ( slice_put_u32_le b2 + 84 24 ( f32_to_bits # f32 1.0 ) ) ( slice_put_u32_le b2 + 84 40 ( f32_to_bits # f32 1.0 ) )
+    ( slice_put_u32_le b2 + 134 24 ( f32_to_bits # f32 1.0 ) ) ( slice_put_u32_le b2 + 134 44 ( f32_to_bits # f32 1.0 ) )
+    ( slice_put [u] b2 + 84 48 # u 31 )
+    ( slice_put [u] b2 + 134 49 # u 252 )
+    : Part p ( part0 ( got ( model_read b2 `stl` ( around_none ) ) ) 0 0 )
+    ? == 24 ( vec_len [f32] . p col ) {
+        : i a # i ( vec_at [u32] . p idx 0 )
+        : i c # i ( vec_at [u32] . p idx 3 )
+        ( ok `a facet that is marked has its colour, one that is not has none` & ( near3 @ V3 { # f ( vec_at [f32] . p col * 4 a ) # f ( vec_at [f32] . p col + * 4 a 1 ) # f ( vec_at [f32] . p col + * 4 a 2 ) } ( v3_all 1.0 ) 1.0e-9 ) ( near3 @ V3 { # f ( vec_at [f32] . p col * 4 c ) # f ( vec_at [f32] . p col + * 4 c 1 ) # f ( vec_at [f32] . p col + * 4 c 2 ) } ( v3 1.0 0.0 0.0 ) 1.0e-9 ) )
+    } { ( ok `a facet that is marked has its colour, one that is not has none` F ) }
+}
+
+@ package s model s name → ( Vec u ) {
+    : Zip z ( zip_new )
+    ?? ( zip_add z `_rels/.rels` ( bytes_of ( string_data ( string_replace ( string_from `<Relationships><Relationship Target="/NAME" Type="x/3dmodel"/></Relationships>` ) `NAME` ( string_data ( string_replace ( string_from name ) `&` `&amp;` ) ) ) ) ) ) { T _ → {} F _ → {} }
+    ?? ( zip_add z name ( bytes_of model ) ) { T _ → {} F _ → {} }
+    ^ ( zip_finish z )
+}
+
+@ read_package s model → !Scene String { : ( Vec u ) v ( package model `3D/3dmodel.model` ) ^ ( model_read ( slice_from_vec [u] v ) `3mf` ( around_none ) ) }
+
+@ check_3mf_more → v {
+    : s mesh `<mesh><vertices><vertex x="X0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>`
+    : String solid ( string_from `<model unit="meter"><resources><object id="1">` )
+    : ~ String good ( string_replace solid `none` `` )
+    ( string_push_str good ( string_data ( string_replace ( string_from mesh ) `X0` `0` ) ) )
+    : ~ String built ( string_clone good )
+    ( string_push_str built `</resources><build><item objectid="1"/></build></model>` )
+    : ( Vec u ) odd ( package ( string_data built ) `3D/a&b.model` )
+    ( ok `a part whose name has an entity in it is found` == 1 ( vec_len [Mesh] . ( got ( model_read ( slice_from_vec [u] odd ) `3mf` ( around_none ) ) ) meshes ) )
+    // built of nothing is not the same as not saying
+    : ~ String nothing_built ( string_clone good )
+    ( string_push_str nothing_built `</resources><build/></model>` )
+    : ~ String silent ( string_clone good )
+    ( string_push_str silent `</resources></model>` )
+    ( ok `an empty build shows nothing, none at all shows what there is` & ( box3_is_none ( world_box ( got ( read_package ( string_data nothing_built ) ) ) ) ) ! ( box3_is_none ( world_box ( got ( read_package ( string_data silent ) ) ) ) ) )
+    : ~ Scene unseen ( scene_new `` )
+    : i um ( scene_mesh unseen ( mesh_of_part `t` ( one_triangle ) -1 ) )
+    : ~ SceneNode un ( scene_node_new `t` -1 ( mesh_at um ) )
+    = . un hidden T
+    : i _u ( scene_node unseen un )
+    ( ok `what is hidden stays so` ( box3_is_none ( world_box ( through unseen `3mf` ) ) ) )
+    : ~ String far ( string_from `<model><resources><object id="1">` )
+    ( string_push_str far ( string_data ( string_replace ( string_from mesh ) `X0` `1e39` ) ) )
+    ( string_push_str far `</resources></model>` )
+    ( refused `a place that 32 bits cannot hold` ( read_package ( string_data far ) ) `finite` )
+    // two thousand times two thousand
+    : ~ String bomb ( string_clone good )
+    : ~ i level 2
+    ~ < level 4 {
+        ( string_push_str bomb `<object id="` ) ( string_push_int bomb level ) ( string_push_str bomb `"><components>` )
+        : ~ i k 0
+        ~ < k 2000 { ( string_push_str bomb `<component objectid="` ) ( string_push_int bomb - level 1 ) ( string_push_str bomb `"/>` ) = k + k 1 }
+        ( string_push_str bomb `</components></object>` )
+        = level + level 1
+    }
+    ( string_push_str bomb `</resources><build><item objectid="3"/></build></model>` )
+    ( refused `components that unfold to millions` ( read_package ( string_data bomb ) ) `200000` )
+    // a hundred colours at one vertex, and the first of them again
+    : ~ String dots ( string_from `<model unit="meter"><resources><colorgroup id="9">` )
+    : ~ i k 0
+    ~ < k 100 { ( string_push_str dots `<color color="#1020` ) ( string_push_int dots + 10 % k 90 ) ( string_push_str dots `"/>` ) = k + k 1 }
+    ( string_push_str dots `</colorgroup><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles>` )
+    = k 0
+    ~ < k 101 { ( string_push_str dots `<triangle v1="0" v2="1" v3="2" pid="9" p1="` ) ( string_push_int dots % k 100 ) ( string_push_str dots `" p2="0" p3="0"/>` ) = k + k 1 }
+    ( string_push_str dots `</triangles></mesh></object></resources></model>` )
+    : Part many ( part0 ( got ( read_package ( string_data dots ) ) ) 0 0 )
+    ( ok `a vertex of very many colours is not looked through to its end` & == 101 ( part_triangles many ) == 103 ( part_vertices many ) )
+    // colours stand on their material
+    : ~ Scene dyed ( scene_new `` )
+    : ~ Material glassy ( material_new `red` ( v3 1.0 0.0 0.0 ) 0.0 1.0 )
+    = . glassy alpha 0.4
+    = . glassy mode @ AlphaMode { Blend }
+    : ~ Part white ( one_triangle )
+    : ~ i c 0
+    ~ < c 12 { ( vec_push [f32] . white col # f32 1.0 ) = c + c 1 }
+    : i gm ( scene_material dyed glassy )
+    : i wm ( scene_mesh dyed ( mesh_of_part `t` white gm ) )
+    : i _w ( scene_put dyed `t` ( mesh_at wm ) ( v3_zero ) )
+    : Part red ( part0 ( through dyed `3mf` ) 0 0 )
+    ( ok `a part's colours are written with its material's` & == 12 ( vec_len [f32] . red col ) & & ( near # f ( vec_at [f32] . red col 0 ) 1.0 1.0e-6 ) ( near # f ( vec_at [f32] . red col 1 ) 0.0 1.0e-6 ) ( near # f ( vec_at [f32] . red col 3 ) 0.4 1.0e-6 ) )
+}
+
+// The Collada file of these tests with one thing in it said otherwise.
+@ dae_but s from s to → Scene {
+    : String t ( dae_text `Y_UP` )
+    ? ( string_contains t from ) {} { ( ok from F ) }
+    ^ ( got ( read_text ( string_data ( string_replace t from to ) ) `dae` ) )
+}
+
+@ dae_picture s init → Scene {
+    : ( Vec SideFile ) all ( vec_new [SideFile] )
+    ( beside all `tex.png` ( painted 1 1 3 ( ints `9` ) ) )
+    ( beside all `a&amp;b.png` ( painted 1 1 3 ( ints `9` ) ) )
+    : ~ String t ( string_replace ( dae_text `Y_UP` ) `<color>1 0.5 0 1</color>` `<texture texture="pic" texcoord="UV"/>` )
+    : ~ String im ( string_from `</asset><library_images><image id="pic"><init_from>` )
+    ( string_push_str im init ) ( string_push_str im `</init_from></image></library_images>` )
+    = t ( string_replace t `</asset>` ( string_data im ) )
+    ^ ( got ( read_with ( string_data t ) `dae` all ) )
+}
+
+@ has_picture Scene sc → b { ^ >= . . ( material0 sc 0 ) base_tex tex 0 }
+
+@ check_xml → v {
+    ( ok `a text in pieces is one` & ( has_picture ( dae_picture `te<!-- x -->x.<![CDATA[png]]>` ) ) ( has_picture ( dae_picture `<![CDATA[tex]]>.p&#110;g` ) ) )
+    ( ok `what CDATA says is meant as it stands` & ( has_picture ( dae_picture `<![CDATA[a&amp;b.png]]>` ) ) ! ( has_picture ( dae_picture `a&amp;b.png` ) ) )
+    : Scene sc ( dae_but `<geometry id="g"` `<geometry id="&#103;"` )
+    ( ok `a name is the same however it is written` == 2 ( part_triangles ( part0 sc 0 0 ) ) )
+    : Scene quoted ( dae_but `<node id="b" sid="bone"` `<node id="b" sid="b&#x6f;ne" extra="&quot;&apos;"` )
+    ( ok `…a joint's, too` == 1 ( vec_len [Skin] . quoted skins ) )
+}
+
+@ motion_of Scene sc s node i what → Motion {
+    : i n ( scene_find sc node )
+    ~ a . sc anims { ~ m . a motions { ? & == . m node n == what / ( motion_kind m ) 3 { ^ ( mem_dup m ) } {} } }
+    ^ @ Motion { -1 @ Moves { Place } @ Between { Step } ( vec_new [f] ) ( vec_new [f] ) }
+}
+
+@ x_at Scene sc s node f t → f {
+    : i n ( scene_find sc node )
+    ? < n 0 { ^ -999.0 } {}
+    ^ . . ( vec_at [Aff] . ( pose_at sc 0 t ) world n ) t x
+}
+
+@ check_dae_more → v {
+    // what is seen through
+    : s shiny `<shininess><float>6</float></shininess>`
+    : Material gone ( material0 ( dae_but shiny `<transparent opaque="A_ONE"><color>1 1 1 0</color></transparent><transparency><float>1</float></transparency>` ) 0 )
+    : Material solid ( material0 ( dae_but shiny `<transparent opaque="A_ONE"><color>1 1 1 1</color></transparent><transparency><float>0</float></transparency>` ) 0 )
+    ( ok `a colour that lets all through is not to be seen` & & == 0.0 . gone alpha ?? . gone mode { Blend → T _ → F } == 1.0 . solid alpha )
+    // a source asked for a thousand times is read once, and one kind of input is
+    // one
+    : ~ String again ( string_from `<input semantic="NORMAL" source="#n" offset="1"/>` )
+    : ~ i k 0
+    ~ < k 1000 { ( string_push_str again `<input semantic="NORMAL" source="#n" offset="1"/>` ) = k + k 1 }
+    : Scene many ( dae_but `<input semantic="NORMAL" source="#n" offset="1"/>` ( string_data again ) )
+    ( ok `an input said a thousand times is one` & == 4 ( part_vertices ( part0 many 0 0 ) ) ( near3 ( at3 . ( part0 many 0 0 ) nrm 0 ) ( v3 0.0 0.0 1.0 ) 1.0e-9 ) )
+    ( ok `sets of coordinates go by their numbers` ( check_dae_sets ) )
+    // a square with a square hole, then with two
+    : s poly `<polylist material="s" count="1"><input semantic="VERTEX" source="#v" offset="0"/><input semantic="NORMAL" source="#n" offset="1"/><vcount>4</vcount><p>0 0 1 0 2 0 3 0</p></polylist>`
+    : s list `<float_array id="pa" count="12">0 0 0 200 0 0 200 100 0 0 100 0</float_array><technique_common><accessor source="#pa" count="4" stride="3"/>`
+    : ~ String holed ( string_replace ( dae_text `Y_UP` ) poly `<polygons count="1"><input semantic="VERTEX" source="#v" offset="0"/><ph><p>0 1 2 3</p><h>4 5 6 7</h><h>8 11 10 9</h></ph></polygons>` )
+    = holed ( string_replace holed list `<float_array id="pa" count="36">0 0 0 200 0 0 200 100 0 0 100 0 20 20 0 60 20 0 60 80 0 20 80 0 100 40 0 150 40 0 150 60 0 100 60 0</float_array><technique_common><accessor source="#pa" count="12" stride="3"/>` )
+    = holed ( string_replace holed `<vertex_weights count="4">` `<vertex_weights count="0">` )
+    : Part ring ( part0 ( got ( read_text ( string_data holed ) `dae` ) ) 0 0 )
+    ( ok `a polygon keeps its holes` & == 14 ( part_triangles ring ) ( near ( area_of ring ) - - 20000.0 2400.0 1000.0 1.0e-6 ) )
+    // half on a joint that is ten up, half on none
+    : ~ String half ( string_replace ( dae_text `Y_UP` ) `<v>0 0 0 0 0 0 0 0</v>` `<v>0 0 -1 0 0 0 0 0 0 0</v>` )
+    = half ( string_replace half `<vcount>1 1 1 1</vcount>` `<vcount>2 1 1 1</vcount>` )
+    : Scene hs ( got ( read_text ( string_data half ) `dae` ) )
+    : i worn ( scene_find hs `worn` )
+    ? >= worn 0 {
+        : Part bent ( pose_part hs ( pose_at hs -1 0.0 ) worn 0 )
+        // (the joint lifts by 50 of the file's hundredths)
+        ( ok `what no joint moves stays where it was bound` & ( near . ( at3 . bent pos 0 ) y 0.25 1.0e-6 ) ( near . ( at3 . bent pos 1 ) y 0.5 1.0e-6 ) )
+    } { ( ok `what no joint moves stays where it was bound` F ) }
+    ( refused `a controller of itself` ( read_text ( string_data ( string_replace ( dae_text `Y_UP` ) `<skin source="#g">` `<skin source="#k">` ) ) `dae` ) `controllers` )
+    // two that stand for one
+    : Scene twins ( dae_but `<node id="b" sid="bone"` `<node id="other"><instance_node url="#spin"/></node><node id="b" sid="bone"` )
+    : ~ i turned 0
+    ~ a . twins anims { ~ m . a motions { ? == 1 / ( motion_kind m ) 3 { = turned + turned 1 } {} } }
+    ( ok `every node that stands for a moving one moves` == turned 2 )
+    // only part of a list is the keys
+    : ~ String part ( string_replace ( dae_text `Y_UP` ) `<float_array count="2">0 2</float_array>` `<float_array count="4">99 0 2 77</float_array><technique_common><accessor offset="1" count="2" stride="1"><param name="TIME" type="float"/></accessor></technique_common>` )
+    = part ( string_replace part `<float_array count="2">0 180</float_array>` `<float_array count="4">0 5 180 5</float_array><technique_common><accessor count="2" stride="2"><param name="ANGLE" type="float"/><param type="float"/></accessor></technique_common>` )
+    : Scene ps ( got ( read_text ( string_data part ) `dae` ) )
+    : Motion turn ( motion_of ps `spin` 1 )
+    : i nt ( vec_len [f] . turn times )
+    ( ok `keys are read as their accessors show them` & > nt 1 ( near ? > nt 0 ( vec_at [f] . turn times - nt 1 ) 0.0 2.0 1.0e-9 ) )
+    // a step, then a straight way
+    : ~ String steps ( string_replace ( dae_text `Y_UP` ) `<float_array count="2">0 2</float_array>` `<float_array count="3">0 1 2</float_array>` )
+    = steps ( string_replace steps `<float_array count="2">0 180</float_array>` `<float_array count="3">0 1000 2000</float_array>` )
+    = steps ( string_replace steps `<Name_array count="2">LINEAR LINEAR</Name_array>` `<Name_array count="3">STEP LINEAR LINEAR</Name_array>` )
+    = steps ( string_replace steps `spin/rz.ANGLE` `spin/tr.X` )
+    = steps ( string_replace steps `<translate>0 0 100</translate>` `<translate sid="tr">0 0 100</translate>` )
+    : Scene st ( got ( read_text ( string_data steps ) `dae` ) )
+    ( ok `a value stays until it steps, though others go straight` & & ( near ( x_at st `spin` 0.5 ) 0.0 1.0e-6 ) ( near ( x_at st `spin` 0.999 ) 0.0 1.0e-6 ) & ( near ( x_at st `spin` 1.0 ) 10.0 1.0e-6 ) ( near ( x_at st `spin` 1.5 ) 15.0 1.0e-6 ) )
+    : Scene sg ( through st `glb` )
+    ( ok `…as GLB, too` & ( near ( x_at sg `spin` 0.999 ) 0.0 1.0e-6 ) ( near ( x_at sg `spin` 1.5 ) 15.0 1.0e-6 ) )
+}
+
+@ area_of Part p → f {
+    : ~ f area 0.0
+    : ~ i t 0
+    ~ < t ( part_triangles p ) {
+        : V3 a ( at3 . p pos # i ( vec_at [u32] . p idx * 3 t ) )
+        = area + area * 0.5 . ( v3_cross ( v3_sub ( at3 . p pos # i ( vec_at [u32] . p idx + * 3 t 1 ) ) a ) ( v3_sub ( at3 . p pos # i ( vec_at [u32] . p idx + * 3 t 2 ) ) a ) ) z
+        = t + t 1
+    }
+    ^ area
+}
+
+// Coordinates of set 1 before those of set 0, and a material bound to set 1 in
+// one place and to none in another.
+@ check_dae_sets → b {
+    : ~ String t ( string_replace ( dae_text `Y_UP` ) `<input semantic="NORMAL" source="#n" offset="1"/>` `<input semantic="TEXCOORD" source="#u1" offset="1" set="1"/><input semantic="TEXCOORD" source="#u0" offset="1" set="0"/>` )
+    = t ( string_replace t `<vertices id="v">` `<source id="u0"><float_array count="2">0.25 0</float_array><technique_common><accessor count="1" stride="2"/></technique_common></source><source id="u1"><float_array count="2">0.75 0</float_array><technique_common><accessor count="1" stride="2"/></technique_common></source><vertices id="v">` )
+    = t ( string_replace t `<color>1 0.5 0 1</color>` `<texture texture="pic" texcoord="UV"/>` )
+    = t ( string_replace t `</asset>` `</asset><library_images><image id="pic"><init_from>tex.png</init_from></image></library_images>` )
+    = t ( string_replace t `<node id="b" sid="bone"` `<node id="again"><instance_geometry url="#g"><bind_material><technique_common><instance_material symbol="s" target="#m"><bind_vertex_input semantic="UV" input_semantic="TEXCOORD" input_set="1"/></instance_material></technique_common></bind_material></instance_geometry></node><node id="b" sid="bone"` )
+    : ( Vec SideFile ) all ( vec_new [SideFile] )
+    ( beside all `tex.png` ( painted 1 1 3 ( ints `9` ) ) )
+    : Scene sc ( got ( read_with ( string_data t ) `dae` all ) )
+    : i a ( scene_find sc `spin` )
+    : i b2 ( scene_find sc `again` )
+    ? | < a 0 < b2 0 { ^ F } {}
+    : Part p ( part0 sc . ( vec_at [SceneNode] . sc nodes a ) mesh 0 )
+    : Part q ( part0 sc . ( vec_at [SceneNode] . sc nodes b2 ) mesh 0 )
+    ? | == 0 ( vec_len [f32] . p uv ) == 0 ( vec_len [f32] . p uv1 ) { ^ F } {}
+    : b sets & ( near # f ( vec_at [f32] . p uv 0 ) 0.25 1.0e-9 ) ( near # f ( vec_at [f32] . p uv1 0 ) 0.75 1.0e-9 )
+    ^ & & sets == 0 . . ( material0 sc . p material ) base_tex set == 1 . . ( material0 sc . q material ) base_tex set
+}
+
+@ check_lost → v {
+    : ~ Scene sc ( scene_new `` )
+    : ~ Part p ( one_triangle )
+    : ~ i k 0
+    ~ < k 12 { ( vec_push [f32] . p col # f32 ? == k 7 0.5 1.0 ) = k + k 1 }
+    = k 0
+    ~ < k 6 { ( vec_push [f32] . p uv # f32 0.0 ) = k + k 1 }
+    : i m ( scene_mesh sc ( mesh_of_part `t` p -1 ) )
+    : i _n ( scene_put sc `t` ( mesh_at m ) ( v3_zero ) )
+    ( ok `colours that let light through are told of for an OBJ` & ( string_contains ( model_lost sc `obj` ) `light through` ) == 0 ( string_len ( model_lost sc `ply` ) ) )
+    ( ok `coordinates are told of for an STL` & ( string_contains ( model_lost sc `stl` ) `texture coordinates` ) ! ( string_contains ( model_lost sc `obj` ) `coordinates` ) )
+    = . sc sky ( sky_color ( v3 0.1 0.2 0.3 ) )
+    ( ok `a sky of one colour is kept by USD` & == 0 ( string_len ( model_lost sc `usda` ) ) ( string_contains ( model_lost sc `glb` ) `sky` ) )
+    = . sc sky ( sky_physical ( v3 0.0 1.0 0.0 ) 2.0 )
+    ( ok `…one with a sun is not` ( string_contains ( model_lost sc `usda` ) `sky` ) )
+}
+
 @ main → i {
     ( check_front )
     ( check_gltf )
@@ -500,6 +1125,20 @@ $ `tests/same.nu`
     ( check_splats )
     ( check_3mf )
     ( check_dae )
+    ( check_room )
+    ( check_draco )
+    ( check_gloss )
+    ( check_sets )
+    ( check_shapes )
+    ( check_mtl )
+    ( check_obj_more )
+    ( check_ply_more )
+    ( check_splats_more )
+    ( check_stl_more )
+    ( check_3mf_more )
+    ( check_xml )
+    ( check_dae_more )
+    ( check_lost )
     ? == g_fail 0 { ( nurl_println `all good` ) ^ 0 } {}
     ( nurl_println `something failed` )
     ^ 1

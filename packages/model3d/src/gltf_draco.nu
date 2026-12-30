@@ -1392,8 +1392,9 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
                     ? > . a coder 3 { ^ ( __no `Draco: a way of coding an attribute that is not known` ) } {}
                     ? & == . a coder 3 != . a comps 3 { ^ ( __no `Draco: a direction is three numbers` ) } {}
                     : ( Vec i32 ) v ( __coded b g a n r )
-                    // (the first positions are what others are predicted from)
-                    ? & & == . a type 0 == . a comps 3 & == 0 ( vec_len [i32] pos ) ! ( __bad r ) { = pos ( vec_clone [i32] v ) = pentry ( vec_clone [i32] . . g o entry ) = . g pos ( vec_clone [i32] v ) = . g pentry ( vec_clone [i32] . . g o entry ) } {}
+                    // (the first positions, three whole numbers each and one
+                    // for every vertex, are what others are predicted from)
+                    ? & & & == . a type 0 == . a comps 3 & != . a coder 3 ! own & == 0 ( vec_len [i32] pos ) ! ( __bad r ) { = pos ( vec_clone [i32] v ) = pentry ( vec_clone [i32] . . g o entry ) = . g pos ( vec_clone [i32] v ) = . g pentry ( vec_clone [i32] . . g o entry ) } {}
                     ( vec_push [( Vec i32 )] coded v )
                     ( vec_push [( Slice u )] raw ( slice_window [u] b 0 0 ) )
                 }

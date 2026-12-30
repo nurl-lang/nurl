@@ -2,7 +2,7 @@
 //
 //   ( obj_write scene name ) → ! ModelFiles String
 //
-// `name`.mtl and the pictures it names are the files beside. Every node that
+// `name`.mtl and the pictures it names, `name`_….png, are the files beside. Every node that
 // shows a mesh is an object, in the world's place and bent as the scene stands;
 // a point cloud is points. A number is written so that it reads back as the same
 // 32-bit float. The format has no tree, no cameras and lights, no animation.
@@ -16,6 +16,7 @@ $ `deps/image/src/image.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `files.nu`
 $ `flat.nu`
+$ `pics.nu`
 $ `textscan.nu`
 
 // `name` on one line, and unlike every one before.
@@ -47,10 +48,14 @@ $ `textscan.nu`
 @ __v3 String o s key V3 x → v { ( string_push_str o key ) ( __num o . x x ) ( __num o . x y ) ( __num o . x z ) ( string_push_char o 10 ) }
 
 // A texture as a file beside, one channel of it alone where `channel` is not
-// -1; its name.
-@ __picture Scene sc i tex i channel s suffix inout ( Dict i ) taken ( Vec SideFile ) beside → String {
+// -1; its name, which begins with the model's: of two models in one folder each
+// has its own pictures.
+@ __picture Scene sc s model i tex i channel s suffix inout ( Dict i ) taken ( Vec SideFile ) beside → String {
     : Texture t ( vec_at [Texture] . sc textures tex )
-    : ~ String base ( _own_stem . t name )
+    : ~ String base ( string_from model )
+    ( string_push_char base 95 )
+    : String stem ( _own_stem . t name )
+    ? ( string_starts_with stem ( string_data base ) ) { = base ( string_clone stem ) } { ( string_append base stem ) }
     ( string_push_str base suffix )
     : ~ String key ( string_from `=` )
     ( string_push_int key tex ) ( string_push_char key 32 ) ( string_push_int key channel )
@@ -95,7 +100,7 @@ $ `textscan.nu`
     ^ o
 }
 
-@ __map_line String o s key Scene sc TexRef r f strength i channel s suffix inout ( Dict i ) taken ( Vec SideFile ) beside → v {
+@ __map_line String o s key Scene sc s model TexRef r f strength i channel s suffix inout ( Dict i ) taken ( Vec SideFile ) beside → v {
     ?? ( vec_get [Texture] . sc textures . r tex ) {
         T t → {
             ? == 0 . . t img width { ^ } {}
@@ -107,14 +112,14 @@ $ `textscan.nu`
             : b clamp ?? . t wrap_u { Clamp → T _ → F }
             ? clamp { ( string_push_str o ` -clamp on` ) } {}
             ( string_push_char o 32 )
-            ( string_append o ( __picture sc . r tex channel suffix taken beside ) )
+            ( string_append o ( __picture sc model . r tex channel suffix taken beside ) )
             ( string_push_char o 10 )
         }
         F → {}
     }
 }
 
-@ __material_text Scene sc Material m String name inout ( Dict i ) taken ( Vec SideFile ) beside String o → v {
+@ __material_text Scene sc s model Material m String name inout ( Dict i ) taken ( Vec SideFile ) beside String o → v {
     ( string_push_str o `newmtl ` ) ( string_append o name ) ( string_push_char o 10 )
     ( __v3 o `Kd` . m base )
     : f sp * 0.5 . m spec
@@ -129,17 +134,24 @@ $ `textscan.nu`
     ? > . m coat 0.0 { ( __f o `Pc` . m coat ) ( __f o `Pcr` . m coat_rough ) } {}
     ? > ( v3_len . m sheen ) 0.0 { ( __v3 o `Ps` . m sheen ) } {}
     ? != . m aniso 0.0 { ( __f o `aniso` . m aniso ) } {}
-    ? > ( v3_len . m emit ) 0.0 { ( __v3 o `Ke` . m emit ) } {}
-    ( __map_line o `map_Kd` sc . m base_tex 1.0 -1 `` taken beside )
-    ( __map_line o `map_Pr` sc . m mr_tex 1.0 1 `_rough` taken beside )
-    ( __map_line o `map_Pm` sc . m mr_tex 1.0 2 `_metal` taken beside )
-    ( __map_line o `norm` sc . m nrm_tex . m nrm_scale -1 `` taken beside )
-    ( __map_line o `map_Ke` sc . m emit_tex 1.0 -1 `` taken beside )
+    ? | > ( v3_len . m emit ) 0.0 >= . . m emit_tex tex 0 { ( __v3 o `Ke` . m emit ) } {}
+    ( __map_line o `map_Kd` sc model . m base_tex 1.0 -1 `` taken beside )
+    ( __map_line o `map_Pr` sc model . m mr_tex 1.0 1 `_rough` taken beside )
+    ( __map_line o `map_Pm` sc model . m mr_tex 1.0 2 `_metal` taken beside )
+    ( __map_line o `norm` sc model . m nrm_tex . m nrm_scale -1 `` taken beside )
+    ( __map_line o `map_Ke` sc model . m emit_tex 1.0 -1 `` taken beside )
     : b sheer ?? . m mode { Opaque → F _ → T }
     ? & sheer >= . . m base_tex tex 0 {
-        : i ch ?? ( vec_get [Texture] . sc textures . . m base_tex tex ) { T t → . . t img channels F → 0 }
-        ? == ch 4 { ( __map_line o `map_d` sc . m base_tex 1.0 3 `_alpha` taken beside ) } {}
+        : i cover ?? ( vec_get [Texture] . sc textures . . m base_tex tex ) { T t → ( _pic_cover . t img ) F → -1 }
+        ? >= cover 0 { ( __map_line o `map_d` sc model . m base_tex 1.0 cover `_alpha` taken beside ) } {}
     } {}
+    ( string_push_char o 10 )
+}
+
+// The material of what follows, or that it has none.
+@ __use String o ( Vec String ) mats i material → v {
+    ( string_push_str o `usemtl` )
+    ? >= material 0 { ( string_push_char o 32 ) ( string_append o ( vec_at [String] mats material ) ) } {}
     ( string_push_char o 10 )
 }
 
@@ -173,7 +185,7 @@ $ `textscan.nu`
         : ~ String lib ( string_from `# NURL model3d\n\n` )
         ~ m . sc materials {
             : String own ( _own_name taken ( string_data . m name ) `material` )
-            ( __material_text sc m own files beside lib )
+            ( __material_text sc name m own files beside lib )
             ( vec_push [String] mats own )
         }
         : ~ String file ( string_from name )
@@ -211,6 +223,7 @@ $ `textscan.nu`
             = k + k 1
         }
         ? == ( vec_len [u32] . p idx ) 0 {
+            ( __use o mats . p material )
             = k 0
             ~ < k n { ( string_push_str o `p ` ) ( string_push_int o + v0 k ) ( string_push_char o 10 ) = k + k 1 }
         } {
@@ -234,9 +247,7 @@ $ `textscan.nu`
                     = k + k 1
                 }
             } {}
-            ( string_push_str o `usemtl` )
-            ? >= . p material 0 { ( string_push_char o 32 ) ( string_append o ( vec_at [String] mats . p material ) ) } {}
-            ( string_push_char o 10 )
+            ( __use o mats . p material )
             = k 0
             ~ < k ( part_triangles p ) {
                 ( string_push_char o 102 )

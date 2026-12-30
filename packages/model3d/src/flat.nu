@@ -4,6 +4,8 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/float.nu`
+$ `stdlib/std/sort.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `deps/scene3d/src/scene3d.nu`
 
@@ -65,10 +67,33 @@ $ `deps/scene3d/src/scene3d.nu`
 // keeps every number.
 @ _flat_part Scene sc Pose pose FlatPart f → Part {
     : Part src ( vec_at [Part] . ( vec_at [Mesh] . sc meshes . f mesh ) parts . f part )
-    : ~ Part p ? | > ( vec_len [Morph] . src morphs ) 0 > ( vec_len [i32] . src joints ) 0 ? >= . f node 0 ( pose_part sc pose . f node . f part ) ( mem_dup src ) ( mem_dup src )
+    : b bends | > ( vec_len [Morph] . src morphs ) 0 > ( vec_len [i32] . src joints ) 0
+    : ~ Part p ? & bends >= . f node 0 ( pose_part sc pose . f node . f part ) ( mem_dup src )
+    // (one of a crowd has the shape that the mesh itself says)
+    ? & bends < . f node 0 { ( __shape p . ( vec_at [Mesh] . sc meshes . f mesh ) weights ) } {}
     ? ( __is_one . f at ) { ^ p } {}
     ( _part_move p . f at )
     ^ p
+}
+
+// p with its morph targets put in, as much of each as `weights` says.
+@ __shape inout Part p ( Vec f ) weights → v {
+    : ( Vec Morph ) all ( vec_clone [Morph] . p morphs )
+    : ~ i k 0
+    ~ m all {
+        : f w ?? ( vec_get [f] weights k ) { T x → x F → 0.0 }
+        ? != w 0.0 { ( __put_in . p pos . m pos w ) ( __put_in . p nrm . m nrm w ) } {}
+        = k + k 1
+    }
+    : ( Vec Morph ) none ( vec_new [Morph] )
+    = . p morphs none
+}
+
+@ __put_in ( Vec f32 ) into ( Vec f32 ) from f w → v {
+    ? != ( vec_len [f32] into ) ( vec_len [f32] from ) { ^ } {}
+    : f32 by # f32 w
+    : ~ i k 0
+    ~ < k ( vec_len [f32] into ) { ( vec_put [f32] into k + ( vec_at [f32] into k ) * by ( vec_at [f32] from k ) ) = k + k 1 }
 }
 
 @ _part_move inout Part p Aff m → v {
@@ -193,4 +218,157 @@ inline @ __turn V2 a V2 b V2 c → f { ^ - * - . b x . a x - . c y . a y * - . b
         } { = at c = idle + idle 1 }
     }
     ( vec_push [i] out ( vec_at [i] prev at ) ) ( vec_push [i] out at ) ( vec_push [i] out ( vec_at [i] next at ) )
+}
+
+// ── holes ──
+
+// The corners of an outline and of the holes in it, joined to one ring.
+: FlatRing { ( Vec V2 ) p ( Vec i ) at ( Vec i ) next ( Vec i ) prev }
+
+inline @ __ring_at FlatRing g i k → V2 { ^ ( vec_at [V2] . g p ( vec_at [i] . g at k ) ) }
+
+// Does the way from corner a to the point b begin inside the ring?
+@ __goes_in FlatRing g i a V2 b2 → b {
+    : V2 pa ( __ring_at g a )
+    : V2 pn ( __ring_at g ( vec_at [i] . g next a ) )
+    : V2 pp ( __ring_at g ( vec_at [i] . g prev a ) )
+    ^ ? > ( __turn pp pa pn ) 0.0
+    & <= ( __turn pa b2 pn ) 0.0 <= ( __turn pa pp b2 ) 0.0
+    | > ( __turn pa b2 pp ) 0.0 > ( __turn pa pn b2 ) 0.0
+}
+
+// The corner of the ring that corner `h` of a hole, its leftmost, can be joined
+// to without crossing a side; -1 where the hole does not lie in the ring.
+@ __bridge FlatRing g i start i h inout i work → i {
+    : V2 q ( __ring_at g h )
+    : ~ f qx -1.0e300
+    : ~ i m -1
+    // the first side to the left
+    : ~ i k start
+    ~ T {
+        = work - work 1
+        : i n ( vec_at [i] . g next k )
+        : V2 a ( __ring_at g k )
+        : V2 b2 ( __ring_at g n )
+        ? & & <= . q y . a y >= . q y . b2 y != . a y . b2 y {
+            : f x + . a x / * - . q y . a y - . b2 x . a x - . b2 y . a y
+            ? & <= x . q x > x qx {
+                = qx x
+                = m ? < . a x . b2 x k n
+                ? == x . q x { ^ m } {}
+            } {}
+        } {}
+        = k n
+        ? == k start { break } {}
+    }
+    ? < m 0 { ^ -1 } {}
+    // of the corners between, the one that is nearest to the level
+    : V2 c ( __ring_at g m )
+    : i stop m
+    : ~ f least 1.0e300
+    = k stop
+    ~ T {
+        = work - work 1
+        : V2 a ( __ring_at g k )
+        ? & & > . q x . a x >= . a x . c x ( __in_wedge ? < . q y . c y . q x qx . q y c ? < . q y . c y qx . q x a ) {
+            : f slope / ( float_abs - . q y . a y ) - . q x . a x
+            ? & < slope least ( __goes_in g k q ) { = least slope = m k } {}
+        } {}
+        = k ( vec_at [i] . g next k )
+        ? == k stop { break } {}
+    }
+    ^ m
+}
+
+// Is `a` in the triangle (x0, y), c, (x1, y), or on it?
+@ __in_wedge f x0 f y V2 c f x1 V2 a → b {
+    ^ & & >= * - x1 . a x - y . a y * - x0 . a x - y . a y
+    >= * - x0 . a x - . c y . a y * - . c x . a x - y . a y
+    >= * - . c x . a x - y . a y * - x1 . a x - . c y . a y
+}
+
+// The corners of a polygon with holes as triangles, three numbers of `line`
+// each. Contour c, the outline first, is line[from[c], from[c + 1]). F where so
+// many holes lie in so many corners that joining them would take too long.
+@ _polygon_holes ( Vec V3 ) line ( Vec i ) from ( Vec i ) out → b {
+    : i n ( vec_len [V3] line )
+    : i rim ( vec_at [i] from 1 )
+    ? < rim 3 { ^ T } {}
+    : V3 o ( vec_at [V3] line 0 )
+    : ~ V3 nr ( v3_zero )
+    : ~ i k 1
+    ~ < + k 1 rim {
+        = nr ( v3_add nr ( v3_cross ( v3_sub ( vec_at [V3] line k ) o ) ( v3_sub ( vec_at [V3] line + k 1 ) o ) ) )
+        = k + k 1
+    }
+    : V3 u ( v3_unit nr )
+    : V3 ax ( v3_basis_x u )
+    : V3 ay ( v3_cross u ax )
+    : FlatRing g @ FlatRing { ( vec_with_cap [V2] n ) ( vec_iota 0 n ) ( vec_zeroed [i] n ) ( vec_zeroed [i] n ) }
+    ~ x line { : V3 d ( v3_sub x o ) ( vec_push [V2] . g p @ V2 { ( v3_dot d ax ) ( v3_dot d ay ) } ) }
+    // the outline runs to the left, the holes to the right
+    : ( Vec i ) first ( vec_new [i] )
+    : ( Vec f ) low ( vec_new [f] )
+    : ( Vec i ) order ( vec_new [i] )
+    : ~ i c 0
+    ~ < + c 1 ( vec_len [i] from ) {
+        : i a ( vec_at [i] from c )
+        : i m - ( vec_at [i] from + c 1 ) a
+        : ~ f area 0.0
+        : ~ i left a
+        = k 0
+        ~ < k m {
+            : V2 p0 ( vec_at [V2] . g p + a k )
+            : V2 p1 ( vec_at [V2] . g p + a % + k 1 m )
+            = area + area - * . p0 x . p1 y * . p1 x . p0 y
+            : V2 pl ( vec_at [V2] . g p left )
+            ? | < . p0 x . pl x & == . p0 x . pl x < . p0 y . pl y { = left + a k } {}
+            = k + k 1
+        }
+        : b turned & > c 0 > area 0.0
+        = k 0
+        ~ < k m {
+            : i on + a % + k 1 m
+            : i back + a % + k - m 1 m
+            ( vec_put [i] . g next + a k ? turned back on )
+            ( vec_put [i] . g prev + a k ? turned on back )
+            = k + k 1
+        }
+        ( vec_push [i] first left )
+        ( vec_push [f] low ? > m 0 . ( vec_at [V2] . g p left ) x 0.0 )
+        ? & > c 0 > m 2 { ( vec_push [i] order c ) } {}
+        = c + c 1
+    }
+    ( sort_by [i] order \ i a i b2 → i { ^ ? < ( vec_at [f] low a ) ( vec_at [f] low b2 ) -1 ? > ( vec_at [f] low a ) ( vec_at [f] low b2 ) 1 0 } )
+    : ~ i work + 10000000 * 1000 n
+    ~ hole order {
+        : i h ( vec_at [i] first hole )
+        : i m ( __bridge g 0 h work )
+        ? < work 0 { ^ F } {}
+        ? >= m 0 {
+            // there and back: both ends are two corners from here on
+            : i m2 ( vec_len [i] . g at )
+            : i h2 + m2 1
+            : i mn ( vec_at [i] . g next m )
+            : i hp ( vec_at [i] . g prev h )
+            ( vec_push [i] . g at ( vec_at [i] . g at m ) ) ( vec_push [i] . g at ( vec_at [i] . g at h ) )
+            ( vec_push [i] . g next mn ) ( vec_push [i] . g next m2 )
+            ( vec_push [i] . g prev h2 ) ( vec_push [i] . g prev hp )
+            ( vec_put [i] . g next m h ) ( vec_put [i] . g prev h m )
+            ( vec_put [i] . g prev mn m2 ) ( vec_put [i] . g next hp h2 )
+        } {}
+    }
+    : ( Vec i ) ring ( vec_new [i] )
+    : ( Vec V3 ) whole ( vec_new [V3] )
+    : ~ i at 0
+    ~ T {
+        : i x ( vec_at [i] . g at at )
+        ( vec_push [i] ring x ) ( vec_push [V3] whole ( vec_at [V3] line x ) )
+        = at ( vec_at [i] . g next at )
+        ? == at 0 { break } {}
+    }
+    = work + 10000000 * 1000 n
+    : ( Vec i ) cut ( polygon_cut whole u work )
+    ~ x cut { ( vec_push [i] out ( vec_at [i] ring x ) ) }
+    ^ T
 }

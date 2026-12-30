@@ -97,6 +97,18 @@ $ `files.nu`
         ( vec_push [f] o * 1.445305721320277 * z - * x x * y y )
         ( vec_push [f] o * -0.5900435899266435 * x - * x x * 3.0 * y y )
     } {}
+    ? == l 4 {
+        : f z7 * 7.0 * z z
+        ( vec_push [f] o * 2.5033429417967046 * * x y - * x x * y y )
+        ( vec_push [f] o * -1.7701307697799304 * * y z - * 3.0 * x x * y y )
+        ( vec_push [f] o * 0.9461746957575601 * * x y - z7 1.0 )
+        ( vec_push [f] o * -0.6690465435572892 * * y z - z7 3.0 )
+        ( vec_push [f] o * 0.10578554691520431 + 3.0 * * z z - * 5.0 z7 30.0 )
+        ( vec_push [f] o * -0.6690465435572892 * * x z - z7 3.0 )
+        ( vec_push [f] o * 0.47308734787878004 * - * x x * y y - z7 1.0 )
+        ( vec_push [f] o * -1.7701307697799304 * * x z - * x x * 3.0 * y y )
+        ( vec_push [f] o * 0.6258357354491761 - * * x x - * x x * 3.0 * y y * * y y - * 3.0 * x x * y y )
+    } {}
     ^ o
 }
 
@@ -168,9 +180,9 @@ $ `files.nu`
     : i per * + . s degree 1 + . s degree 1
     : ~ ( Vec ( Vec f ) ) bands ( vec_new [( Vec f )] )
     : ~ i l 1
-    ~ & <= l . s degree <= l 3 { ( vec_push [( Vec f )] bands ( __turn_band l . t r ) ) = l + l 1 }
+    ~ <= l . s degree { ( vec_push [( Vec f )] bands ( __turn_band l . t r ) ) = l + l 1 }
     : ( Slice f32 ) sh ( slice_from_vec [f32] . s sh )
-    : ( Vec f ) tmp ( vec_zeroed [f] 7 )
+    : ( Vec f ) tmp ( vec_zeroed [f] 9 )
     : ~ i j 0
     ~ < j n {
         ( put3 . s pos j ( aff_point m ( at3 . s pos j ) ) )
@@ -178,7 +190,7 @@ $ `files.nu`
         : Quat q ( quat_mul . t r @ Quat { # f ( vec_at [f32] . s rot * 4 j ) # f ( vec_at [f32] . s rot + * 4 j 1 ) # f ( vec_at [f32] . s rot + * 4 j 2 ) # f ( vec_at [f32] . s rot + * 4 j 3 ) } )
         ( vec_put [f32] . s rot * 4 j # f32 . q x ) ( vec_put [f32] . s rot + * 4 j 1 # f32 . q y ) ( vec_put [f32] . s rot + * 4 j 2 # f32 . q z ) ( vec_put [f32] . s rot + * 4 j 3 # f32 . q w )
         = l 1
-        ~ & <= l . s degree <= l 3 {
+        ~ <= l . s degree {
             : i w + * 2 l 1
             : ( Slice f ) b2 ( slice_from_vec [f] ( vec_at [( Vec f )] bands - l 1 ) )
             : ~ i c 0
@@ -202,7 +214,8 @@ $ `files.nu`
     }
 }
 
-// Every splat to be seen, in the frame of the files, in one list.
+// Every splat to be seen, in the frame of the files, in one list; __problem has
+// found none.
 @ __gathered Scene sc → ( Vec Splats ) {
     : ~ ( Vec Splats ) out ( vec_new [Splats] )
     : Pose pose ( pose_at sc -1 0.0 )
@@ -228,16 +241,29 @@ $ `files.nu`
     ^ & & & == ( vec_len [f32] . s size ) * 3 n == ( vec_len [f32] . s rot ) * 4 n == ( vec_len [f32] . s alpha ) n == ( vec_len [f32] . s sh ) * * 3 per n
 }
 
-@ __problem ( Vec Splats ) all → s {
-    ? == 0 ( vec_len [Splats] all ) { ^ `the scene has no splats` } {}
-    ~ s0 all { ? ( __whole s0 ) {} { ^ `splats without all of their numbers` } }
-    ^ ``
+// Why no splats of the scene can be written.
+@ __problem Scene sc → String {
+    : String wrong ( scene_problem sc )
+    ? > ( string_len wrong ) 0 { ^ wrong } {}
+    : Pose pose ( pose_at sc -1 0.0 )
+    : ~ b any F
+    : ~ i k 0
+    ~ n . sc nodes {
+        ? & >= . n splats 0 ! ( vec_at [b] . pose hidden k ) {
+            : Splats s0 ( vec_at [Splats] . sc splats . n splats )
+            ? | < . s0 degree 0 > . s0 degree 4 { ^ ( string_from `splats of a degree past 4` ) } {}
+            ? ( __whole s0 ) {} { ^ ( string_from `splats without all of their numbers` ) }
+            = any T
+        } {}
+        = k + k 1
+    }
+    ^ ( string_from ? any `` `the scene has no splats` )
 }
 
 @ splat_write_ply Scene sc → !( Vec u ) String {
+    : String why ( __problem sc )
+    ? > ( string_len why ) 0 { ^ @ !( Vec u ) String { F ( model_error `PLY` ( string_data why ) ) } } {}
     : ( Vec Splats ) all ( __gathered sc )
-    : s why ( __problem all )
-    ? != 0 ( nurl_str_len why ) { ^ @ !( Vec u ) String { F ( model_error `PLY` why ) } } {}
     : ~ i n 0
     : ~ i degree 0
     ~ s0 all { = n + n ( splats_count s0 ) ? > . s0 degree degree { = degree . s0 degree } {} }
@@ -290,9 +316,9 @@ inline @ __f32 ( Vec u ) out f32 x → v { ( vec_push_word_u8 out ( f32_to_bits 
 @ __byte f x → u { ^ # u ? == x x # i ( float_round ( f_clamp x 0.0 255.0 ) ) 0 }
 
 @ splat_write Scene sc → !( Vec u ) String {
+    : String why ( __problem sc )
+    ? > ( string_len why ) 0 { ^ @ !( Vec u ) String { F ( model_error `splat` ( string_data why ) ) } } {}
     : ( Vec Splats ) all ( __gathered sc )
-    : s why ( __problem all )
-    ? != 0 ( nurl_str_len why ) { ^ @ !( Vec u ) String { F ( model_error `splat` why ) } } {}
     : ( Vec u ) out ( vec_new [u] )
     ~ s0 all {
         : i per * + . s0 degree 1 + . s0 degree 1
