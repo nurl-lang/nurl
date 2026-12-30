@@ -73,9 +73,9 @@
 // one drops the idle resources. A resource travels from whichever thread
 // returned it to whichever one takes it next, so A must be Send; the
 // handle is Sync because everything in it is reached under its mutex.
-// The factory runs on whichever thread needs a resource, so what it
-// captures crosses threads with the pool (the compiler follows the
-// closure into the pool and checks its captures where the pool crosses).
+// `make`, `check` and `probe` run on whichever threads need them, several at
+// once, so what they capture and change must be Sync (an Atomic, a Locked),
+// and so must an E, which every caller that waits in vain gets a copy of.
 //
 //   : ( Pool Conn ConnErr ) pool ( pool_new [Conn ConnErr]
 //       \ → !Conn ConnErr { ^ ( conn_open `db.example` ) }
@@ -88,6 +88,7 @@
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/rcbox.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/async_ffi.nu`
 $ `stdlib/std/time.nu`
@@ -195,9 +196,11 @@ $ `stdlib/std/time.nu`
     i live  // made and not yet gone: lent + idle + being made + being dropped
     i dying  // those of them that are being dropped, or will be
     PoolCfg cfg
-    ( @ !A E ) make
-    ( @ b A ) check
-    ( @ b A ) probe
+    // (Threads call these at once, unlocked. They stand in Arcs, which take no
+    // closure that holds or changes what two threads may not share.)
+    ( Arc ( @ !A E ) ) make
+    ( Arc ( @ b A ) ) check
+    ( Arc ( @ b A ) ) probe
     PoolCare care
     E timeout_err
     E closed_err
@@ -208,7 +211,11 @@ $ `stdlib/std/time.nu`
 
 : Pool [A E] { ( Shared ( PoolImpl A E ) ) ctl }
 
-// Everything in the pool is reached under its own mutex.
+// SAFETY: what changes (`idle` to `dies`, the counts, the line, `closed`) is
+// read and written under `m`; the rest stays as made. A resource goes to one
+// thread at a time, A being Send; the closures and the two errors are used
+// by several at once, which the Arcs and `E : Sync` ask for. Not derived: the
+// state lies behind an address.
 % Sync Pool {}
 
 // A checked-out resource: one owner of the pool and the resource. Its
@@ -270,11 +277,11 @@ $ `stdlib/std/time.nu`
     ^ - + ( __pool_now ) age / * / age 8 k 8
 }
 
-@ pool_new [A : Send E] ( @ !A E ) make ( @ b A ) check PoolCfg cfg E timeout_err E closed_err → ( Pool A E ) {
+@ pool_new [A : Send E : Send : Sync] ( @ !A E ) make ( @ b A ) check PoolCfg cfg E timeout_err E closed_err → ( Pool A E ) {
     ^ ( pool_new_tended [A E] make check \ A x → b { ^ T } cfg @ PoolCare { -1 0 } timeout_err closed_err )
 }
 
-@ pool_new_tended [A : Send E] ( @ !A E ) make ( @ b A ) check ( @ b A ) probe PoolCfg cfg PoolCare care E timeout_err E closed_err → ( Pool A E ) {
+@ pool_new_tended [A : Send E : Send : Sync] ( @ !A E ) make ( @ b A ) check ( @ b A ) probe PoolCfg cfg PoolCare care E timeout_err E closed_err → ( Pool A E ) {
     : ~ PoolCfg k cfg
     ? < . k max 1 { = . k max 1 } {}
     ? < . k min 0 { = . k min 0 } {}
@@ -289,9 +296,9 @@ $ `stdlib/std/time.nu`
             0
             0
             k
-            make
-            check
-            probe
+            ( arc_new [( @ !A E )] make )
+            ( arc_new [( @ b A )] check )
+            ( arc_new [( @ b A )] probe )
             care
             timeout_err
             closed_err
@@ -405,7 +412,7 @@ $ `stdlib/std/time.nu`
                 // now, so a probe that panics gives its place back, and the
                 // resource, of which nothing is known, is dropped.)
                 = . g unsure T
-                : ( @ b A ) look . p probe
+                : ( @ b A ) look . # *( ArcImpl ( @ b A ) ) . . p probe ctl value
                 ? & ( look . g val ) | == dies 0 < ( __pool_now ) dies { = . g unsure F ^ @ !( Pooled A E ) E { T g } } {}
                 ( pool_discard [A E] g )
                 ( mutex_lock . p m )
@@ -420,7 +427,7 @@ $ `stdlib/std/time.nu`
             : i nth . p made
             ( mutex_unlock . p m )
             : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p 1 F }
-            : ( @ !A E ) mk . p make
+            : ( @ !A E ) mk . # *( ArcImpl ( @ !A E ) ) . . p make ctl value
             ?? ( mk ) {
                 T x → {
                     ( mem_forget slot )
@@ -482,7 +489,7 @@ $ `stdlib/std/time.nu`
     ( mem_send_check [A] back `pool return` )
     : ~ b keep ! gone
     ? keep {
-        : ( @ b A ) ck . p check
+        : ( @ b A ) ck . # *( ArcImpl ( @ b A ) ) . . p check ctl value
         = keep ( ck back )
     } {}
     ( mutex_lock . p m )
@@ -515,7 +522,7 @@ $ `stdlib/std/time.nu`
         : i nth . p made
         ( mutex_unlock . p m )
         : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p 1 F }
-        : ( @ !A E ) mk . p make
+        : ( @ !A E ) mk . # *( ArcImpl ( @ !A E ) ) . . p make ctl value
         ?? ( mk ) {
             T x → {
                 ( mem_send_check [A] x `pool_fill` )

@@ -318,8 +318,10 @@ $ `stdlib/core/rcbox.nu`
 // every copy is the same server, and the last owner releases it.
 : RelayServer { ( Shared RelayServerImpl ) ctl }
 
-// Its tables are changed under its lock and the rest is atomic, so a copy
-// may stop the server that another thread runs.
+// SAFETY: the tables and the counts are read and changed under `tlock`, `verbose`
+// is an Atomic, and the listener is Sync. A connection's entry is its reader's,
+// but for what the tables hold of it (`tlock`), its Atomics and its Channel. Not
+// derived: the state lies behind an address.
 % Sync RelayServer {}
 
 @ RelayServer_share RelayServer h → RelayServer { ^ @ RelayServer { ( shared_clone [RelayServerImpl] . h ctl ) } }

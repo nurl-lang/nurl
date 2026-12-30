@@ -1226,10 +1226,14 @@ raw @ nurl_tcp_write2 i conn * u b1 i n1 * u b2 i n2 → i {
 
 // Whether a connection waits in `listener`'s accept queue, taking none:
 // 1 yes, 0 not within `timeout_ms` (< 0 waits for ever, 0 answers after
-// one drive of the stack). An accept's readiness wait, without the
+// one drive of the stack), -1 where it is no listener, or one that was shut
+// while this waited. An accept's readiness wait, without the
 // accept and without admission (stdlib/runtime_ffi.c has the hosted one).
 @ nurl_tcp_listener_pending i listener i timeout_ms → i {
-    ^ ? > ( __wait_k listener 0 timeout_ms 0 ) 0 1 0
+    : b ready > ( __wait_k listener 0 timeout_ms 0 ) 0
+    : SockTab st ( __tab )
+    ? || != ( sock_kind st listener ) ( sock_kind_listener ) ( sock_is_shutdown st listener ) { ^ -1 } {}
+    ^ ? ready 1 0
 }
 
 // ── addresses ────────────────────────────────────────────────────

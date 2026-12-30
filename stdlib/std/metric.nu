@@ -178,10 +178,11 @@ inline @ metric_record Metric m f x → v {
 
 : MetricBound { ( Shared MetricBoundImpl ) ctl }
 
-// SAFETY (both): `at` is the one word that changes, with atomic instructions,
+// SAFETY: (of both) `at` is the one word that changes, with atomic instructions,
 // and always to the same series; `m` is a Metric and `attrs` stays as made.
 unsafe % Send MetricBound {}
 
+// SAFETY: as Send, above.
 % Sync MetricBound {}
 
 @ MetricBound_share MetricBound b → MetricBound { ^ @ MetricBound { ( shared_clone [MetricBoundImpl] . b ctl ) } }

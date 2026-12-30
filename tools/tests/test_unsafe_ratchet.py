@@ -35,7 +35,7 @@ unsafe % Send H {}
 """
         self.assertEqual(R.functions(src), [(2, 1, "one", False), (5, 5, "two", True),
                                             (10, 1, "drop", False), (13, 3, "three", False)])
-        self.assertEqual(R.count({"stdlib/a.nu": src}), {"stdlib": [4, 10, 3, 1]})
+        self.assertEqual(R.count({"stdlib/a.nu": src}), {"stdlib": [4, 10, 4, 1]})
 
     def test_layout_is_no_way_out(self):
         src = """unsafe
@@ -50,6 +50,16 @@ unsafe
 """
         self.assertEqual(R.functions(src), [(1, 3, "one", False), (4, 1, "two", False), (4, 3, "three", False)])
         self.assertEqual(R.count({"stdlib/a.nu": src})["stdlib"][3], 2)
+
+    def test_a_promise_of_the_library(self):
+        src = """// Anybody may read it.
+% Sync A {}
+// SAFETY: its mutex.
+% Send [T] B {}
+"""
+        self.assertEqual(R.promises("stdlib/a.nu", src), [(2, "% Sync A", False), (4, "% Send [T] B", True)])
+        self.assertEqual(R.count({"stdlib/a.nu": src}), {"stdlib": [0, 0, 1, 0]})
+        self.assertEqual(R.count({"tools/a.nu": src, "stdlib/core/marker.nu": src}), {})
 
     def test_no_space_is_needed(self):
         src = "unsafe@f → v {}\nraw inline @g → v {}\nunsafe%Send H { @ x H h → i { ^ 1 } }\n( safe_unsafe@ x )\n"

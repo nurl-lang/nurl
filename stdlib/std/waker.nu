@@ -46,11 +46,10 @@ $ `stdlib/std/async_ffi.nu`
 
 : Waker { ( Shared WakerImpl ) ctl }
 
-// Every copy is the same Waker, reached only under its mutex, which is
-// never held while a caller's code runs (stdlib/core/marker.nu). An
-// assertion, not a proof; what backs it is that waker_wake and
-// waker_wait_fd take the lock before they touch the state, and let it go
-// before they return or park.
+// SAFETY: `pending` and `fiber` are read and changed under `m`, which is let go
+// before a call returns and, by the runtime, once a waiting fiber is parked.
+// `fiber` names a fiber only while that one is in waker_wait_fd. Not derived:
+// both lie behind an address.
 % Sync Waker {}
 
 @ Waker_share Waker w → Waker { ^ @ Waker { ( shared_clone [WakerImpl] . w ctl ) } }

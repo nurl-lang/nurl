@@ -66,6 +66,7 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/time.nu`
@@ -136,7 +137,7 @@ $ `stdlib/core/rcbox.nu`
 
 : RpcImpl {
     String name
-    ( @ !Json ClusterErr Json ) handler
+    ( Arc ( @ !Json ClusterErr Json ) ) handler  // (an Arc takes no closure threads may not share)
 }
 
 : RpcEntry { ( Shared RpcImpl ) ctl }
@@ -152,10 +153,10 @@ $ `stdlib/core/rcbox.nu`
 // the entry releases them with the block.
 @ RpcEntry_share RpcEntry h → RpcEntry { ^ @ RpcEntry { ( shared_clone [RpcImpl] . h ctl ) } }
 
-// Its copies are reached by every worker that dispatches a call. That is
-// an assertion, not a proof (stdlib/core/marker.nu). What backs it: an
-// entry is never changed after registry_register builds it — dispatch
-// only reads its name and its handler.
+// SAFETY: an entry stays as registry_register made it: dispatch reads its name
+// and runs its handler, on several threads at once, for which its Arc asks that
+// what the handler captured be Sync. Not derived: both lie behind an
+// address.
 % Sync RpcEntry {}
 
 @ RpcEntry_drop sink RpcEntry h → v {}
@@ -164,7 +165,7 @@ $ `stdlib/core/rcbox.nu`
 @ registry_free sink Registry r → v {}
 
 @ registry_register Registry r s name ( @ !Json ClusterErr Json ) handler → v {
-    : RpcEntry e @ RpcEntry { ( shared_new [RpcImpl] @ RpcImpl { ( string_from name ) handler } ) }
+    : RpcEntry e @ RpcEntry { ( shared_new [RpcImpl] @ RpcImpl { ( string_from name ) ( arc_new [( @ !Json ClusterErr Json )] handler ) } ) }
     ( vec_push [RpcEntry] . r entries e )
 }
 
@@ -205,7 +206,7 @@ $ `stdlib/core/rcbox.nu`
     ^ ?? ek {
         T e → {
             : *RpcImpl impl ( shared_ptr [RpcImpl] . e ctl )
-            . impl handler
+            . # *( ArcImpl ( @ !Json ClusterErr Json ) ) . . impl handler ctl value
         }
         F → miss
     }

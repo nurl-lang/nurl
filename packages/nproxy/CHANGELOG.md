@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.4] — 2026-12-30
+
+Requires NURL 0.108.0.
+
+### Changed
+
+- An HTTP/3 loop has its UDP socket to itself, as NURL 0.108.0 asks.
+
+### Fixed
+
+- With several HTTP/3 loops on one address, a loop could be handed a datagram by
+  one already running while it was still being set up: it then used a waker that
+  was just being freed.
+
 ## [0.4.3] — 2026-12-30
 
 Requires NURL 0.108.0.
