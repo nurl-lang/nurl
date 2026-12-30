@@ -219,40 +219,46 @@ $ `util.nu`
     ^ F
 }
 
-// Read one LLVM type starting at t[i0] (spaces skipped).
-// Returns normalized type (or none) and sets `end_idx` to the index after the type.
-@ ll_take_type ( Slice u ) t i i0 inout i end_idx → ?String {
+// The first byte from `i0` on that is no space.
+@ ll_skip_sp ( Slice u ) t i i0 → i {
+    : ~ i i i0
+    ~ & < i ( slice_len [u] t ) == ( slice_byte t i ) 32 { = i + i 1 }
+    ^ i
+}
+
+// Where the type at `i0` (past spaces) ends; -1 where there is none.
+@ __ll_type_end ( Slice u ) t i i0 → i {
     : i n ( slice_len [u] t )
     : ~ i i i0
     ~ & < i n == ( slice_byte t i ) 32 { = i + i 1 }
     : i st i
-    ? >= i n { ^ @ ?String { F } } {}
+    ? >= i n { ^ -1 } {}
     : ~ i j i
     : i c0 ( slice_byte t i )
     ? ( ll_is_open c0 ) {
         = j ( ll_balanced t i )
-        ? < j 0 { ^ @ ?String { F } } {}
+        ? < j 0 { ^ -1 } {}
     } {
         ? == c0 37 {
             // `%"..."` or `%[\w.$-]+`
             ? & < + i 1 n == ( slice_byte t + i 1 ) 34 {
                 = j + i 2
                 ~ & < j n != ( slice_byte t j ) 34 { = j + j 1 }
-                ? >= j n { ^ @ ?String { F } } {}
+                ? >= j n { ^ -1 } {}
                 = j + j 1
             } {
                 = j + i 1
                 ~ & < j n ( ll_is_id_ch ( slice_byte t j ) ) { = j + j 1 }
-                ? == j + i 1 { ^ @ ?String { F } } {}
+                ? == j + i 1 { ^ -1 } {}
             }
         } {
             // `[a-z][\w]*`
-            ? ! & >= c0 97 <= c0 122 { ^ @ ?String { F } } {}
+            ? ! & >= c0 97 <= c0 122 { ^ -1 } {}
             = j + i 1
             ~ & < j n | | ( ll_is_alpha ( slice_byte t j ) ) ( ll_is_digit ( slice_byte t j ) ) == ( slice_byte t j ) 95 {
                 = j + j 1
             }
-            ? ( __ll_is_not_type t st j ) { ^ @ ?String { F } } {}
+            ? ( __ll_is_not_type t st j ) { ^ -1 } {}
         }
     }
     : ~ b cont T
@@ -274,8 +280,16 @@ $ `util.nu`
             }
         }
     }
+    ^ j
+}
+
+// Read one LLVM type starting at t[i0] (spaces skipped).
+// Returns normalized type (or none) and sets `end_idx` to the index after the type.
+@ ll_take_type ( Slice u ) t i i0 inout i end_idx → ?String {
+    : i j ( __ll_type_end t i0 )
+    ? < j 0 { ^ @ ?String { F } } {}
     = end_idx j
-    ^ @ ?String { T ( ll_norm_type t st j ) }
+    ^ @ ?String { T ( ll_norm_type t ( ll_skip_sp t i0 ) j ) }
 }
 
 // Split t[a..z) at commas outside `({[<` brackets.
@@ -324,6 +338,18 @@ $ `util.nu`
 @ ll_operand s a b ptr_only → LlOp {
     : ( Slice u ) t ( slice_of_str a )
     ^ ( __ll_operand_in t 0 ( slice_len [u] t ) ptr_only )
+}
+
+// The pointer that the operand `T* %p` in [a, z) names, its type passed over; empty where it is none.
+@ __ll_ptr_in ( Slice u ) t i a i z → String {
+    : ( Slice u ) w ( slice_window [u] t 0 z )
+    : i e ( __ll_type_end w a )
+    ? < e 0 { ^ ( string_new ) } {}
+    : i p ( ll_skip_ws w e z )
+    : ~ i q p
+    ~ & < q z ! ( ll_is_ws ( slice_byte w q ) ) { = q + q 1 }
+    : String fw ( ll_cut w p - q p )
+    ^ ? ( ll_is_ptr_val ( string_data fw ) ) fw ( string_new )
 }
 
 // …the operand `t` holds from `a` up to `z`.
@@ -471,9 +497,9 @@ $ `util.nu`
     : i cm ( ll_skip_ws t e0 n )
     ? | >= cm n != ( slice_byte t cm ) 44 { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
     : i z ( __ll_top_comma t + cm 1 n )
-    : LlOp po ( __ll_operand_in t ( ll_skip_ws t + cm 1 z ) z T )
-    ? ! . po ok { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
-    ^ @ LlLoad { 1 reg ty . po val }
+    : String po ( __ll_ptr_in t ( ll_skip_ws t + cm 1 z ) z )
+    ? == 0 ( string_len po ) { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    ^ @ LlLoad { 1 reg ty po }
 }
 
 : LlStore {
@@ -497,9 +523,9 @@ $ `util.nu`
     ? >= c0 n { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
     : LlOp vo ( __ll_operand_in t ( ll_skip_ws t p c0 ) c0 F )
     : i c1 ( __ll_top_comma t + c0 1 n )
-    : LlOp po ( __ll_operand_in t ( ll_skip_ws t + c0 1 c1 ) c1 T )
-    ? | ! . vo ok ! . po ok { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
-    ^ @ LlStore { 1 . vo val . po val . vo ty }
+    : String po ( __ll_ptr_in t ( ll_skip_ws t + c0 1 c1 ) c1 )
+    ? | ! . vo ok == 0 ( string_len po ) { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    ^ @ LlStore { 1 . vo val po . vo ty }
 }
 
 // Does `line` start with optional `%r = ` + optional `tail|musttail|notail ` + `call` word boundary?
