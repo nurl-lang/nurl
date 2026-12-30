@@ -59,7 +59,8 @@ def edits(name, body):
     for i, l in enumerate(lines):
         m = re.match(r"(  %c\d+ = icmp eq i64 %t, )(\d+)$", l)
         if m:
-            yield "variant %s asked for as another" % m.group(2), lines[:i] + [m.group(1) + "77"] + lines[i + 1:]
+            yield "variant %s asked for as another" % m.group(2), (
+                lines[:i] + [m.group(1) + str(int(m.group(2)) + 70)] + lines[i + 1:])
         m = re.match(r"(  (%\w+) = call i64 @__nurl_cloneslot_)([\w.$]+)\(i64 (%\w+)\)$", l)
         if m:
             yield "payload copy %s handed back as it was" % m.group(2), [
@@ -75,6 +76,11 @@ def edits(name, body):
                 yield "the slot handed back for its copy", lines[:i] + ["  ret i64 %s"] + lines[i + 1:]
             if l == "  ret i64 0":
                 yield "a slot of nothing copied to something", lines[:i] + ["  ret i64 8"] + lines[i + 1:]
+    # A closure's copy: of its environment, not of its code.
+    if name.startswith("__nurl_clone_fn"):
+        for i, l in enumerate(lines):
+            if re.match(r"  %e = extractvalue .* %v, 1$", l):
+                yield "the code copied for the environment", lines[:i] + [l[:-1] + "0"] + lines[i + 1:]
     # A slice's copy, element by element.
     if name.startswith("__nurl_clone_sl."):
         for i, l in enumerate(lines):

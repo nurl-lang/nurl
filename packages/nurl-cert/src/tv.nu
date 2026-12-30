@@ -5402,10 +5402,11 @@ $ `tv_init.nu`
     ? | != 1 ( vec_len [String] . f params ) != 1 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
     : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
     : i n ( vec_len [String] ls )
+    ? < n 5 { ^ F } {}
     : String nm ( string_substr . f name 16 - ( string_len . f name ) 16 )
     : String l0 ( tv_no_blanks ( string_data ( vec_at [String] ls 0 ) ) )
     : s head `%t=bitcasti8*%pto`
-    ? | | < n 5 ! ( string_starts_with l0 head ) ! ( string_ends_with l0 `*` ) { ^ F } {}
+    ? | ! ( string_starts_with l0 head ) ! ( string_ends_with l0 `*` ) { ^ F } {}
     // (the type as it is written, its blanks kept: a wide one's fields are asked for by it)
     : String raw ( string_trim ( vec_at [String] ls 0 ) )
     : i at ( nurl_str_find ( string_data raw ) ` to ` )
@@ -5430,6 +5431,18 @@ $ `tv_init.nu`
 
 // Does `f` name a function `@__tv.…`? Such a name is this checker's own (`__tv_slice_norm`
 // writes calls of one, and they are taken for what they are read as), never a program's.
+// Does the entry block of `f` store its parameter `pn` somewhere?
+@ __tv_stored_in LlFn f String pn → b {
+    : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
+    : ~ i j 0
+    ~ < j ( vec_len [String] ls ) {
+        : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+        ? && == . st status 1 ( string_eq . st val pn ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
 // Is the line `ls` a conditional copy whose condition is false there: one that copies nothing, and
 // so runs no code of the program's that may panic? (`bools`: the registers with a known answer)
 @ __tv_clone_not_run s ls ( HashMap String i ) bools → b {
@@ -5467,13 +5480,16 @@ $ `tv_init.nu`
         : s why ( __tv_env_copied f000 m ctx )
         ? != 0 ( nurl_str_len why ) { ^ ( __tv_res_unsup ( string_data . f000 name ) why ) } {}
     } {}
+    // (is it a helper read off its body? What the walk says of one is asked first: its graph says
+    // more. Where the walk has no answer, the body is one)
+    : ~ b by_form F
     ? ( string_starts_with . f000 name `__nurl_cloneptr_` ) {
         ? ! ( __tv_cloneptr_form f000 m ) {
             ^ ( __tv_res_unsup ( string_data . f000 name ) `a helper of nurlc's with another body than the one its name stands for` )
         } {}
         // (the element's copy put back over it, where that is known to be one)
         : String cl ( __tv_cn_cat3 `__nurl_clone_` ( string_data ( string_substr . f000 name 16 - ( string_len . f000 name ) 16 ) ) `` )
-        ? ( __tv_fresh_of_arg0 ctx ( string_data cl ) ) { ^ ( __tv_res_one ( string_data . f000 name ) ) } {}
+        = by_form ( __tv_fresh_of_arg0 ctx ( string_data cl ) )
     } {}
     // (AGORA-2107) a helper that its callers know by its name
     : i th ( th_check f000 m ctx )
@@ -5483,10 +5499,8 @@ $ `tv_init.nu`
     ? && slot ! ( __tv_cloneslot_any f000 m ctx ) { ^ ( __tv_res_unsup ( string_data . f000 name ) `a helper of nurlc's with another body than the one its name stands for` ) } {}
     : b enum | slot && && ( ll_map_has . ctx clone_ok ( string_data . f000 name ) ) == 1 ( vec_len [String] . f000 ptypes ) ( ll_map_has . ctx enum_ty ( string_data ( tg_norm ( string_data ( string_trim ( vec_at [String] . f000 ptypes 0 ) ) ) ) ) )
     ? && && enum journal ( __tv_copy_stops f000 m ctx ) { ^ ( __tv_res_unsup ( string_data . f000 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
-    ? | enum && == th 1 ( __tv_cloneif_known ctx . f000 name ) {
-        // (the copy, or the value as it is: its caller reads the call as that)
-        ^ ( __tv_res_one ( string_data . f000 name ) )
-    } {}
+    // (the copy, or the value as it is: its caller reads the call as that)
+    ? | enum && == th 1 ( __tv_cloneif_known ctx . f000 name ) { = by_form T } {}
     // (AGORA-2024: what no run reaches is not asked about. Not where the core IR protects a
     // temporary or a binding of the function: such a one is known by how many calls, or how
     // many `if`s, the function has, and one gone would switch its protection off)
@@ -5499,7 +5513,7 @@ $ `tv_init.nu`
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
     : TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
     // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
-    ? != . r status 0 { ^ r } {}
+    ? != . r status 0 { ^ ? && by_form == . r status 1 ( __tv_res_one ( string_data . f000 name ) ) r } {}
     : s why ( ti_unset f00 m )
     ^ ? == 0 ( nurl_str_len why ) r ( __tv_res_unsup ( string_data . f00 name ) why )
 }
@@ -8731,9 +8745,10 @@ $ `tv_init.nu`
                     : b _ok ( tv_step_abs abs lop )
                 } {}
                 // (AGORA-2112) one its summary says it takes: the function's own from here on
-                // (`D.Tie`'s arrival of a `sink`), whether or not a line names it
+                // (`D.Tie`'s arrival of a `sink`), whether or not a line names it. (One that these
+                // lines put in a slot is taken up there: an arrival is read parameter by parameter)
                 : b changed ( tv_vec_has_i chg_slots ( vec_at [i] param_slots j ) )
-                ? && && ! ( vec_at [b] param_is_lent j ) ! changed ( __tv_param_sunk ctx fkey ( vec_at [i] param_index j ) ) {
+                ? && && && ! ( vec_at [b] param_is_lent j ) ! changed ( __tv_param_sunk ctx fkey ( vec_at [i] param_index j ) ) ! ( __tv_stored_in f ( vec_at [String] . f params ( vec_at [i] param_index j ) ) ) {
                     : TvOp nop @ TvOp { OP_NEW ( vec_at [i] param_slots j ) 0 }
                     ( vec_push [TvOp] ops nop )
                     : b _ok ( tv_step_abs abs nop )
@@ -10587,10 +10602,13 @@ $ `tv_init.nu`
                                         } {
                                             ? >= vs 0 {
                                                 : i vsk ( vec_at [i] . abs sk vs )
-                                                ? & & == vsk SS_EMPTY & >= vs n_alloca < vs n_fixed ! ( tv_chg abs vs ) {
-                                                    : TvOp nop @ TvOp { OP_NEW vs 0 }
-                                                    ( vec_push [TvOp] ops nop )
-                                                    : b _o1 ( tv_step_abs abs nop )
+                                                // (a parameter of the function's own, moved in)
+                                                ? & & | == vsk SS_EMPTY == vsk SS_LIVE & >= vs n_alloca < vs n_fixed ! ( tv_chg abs vs ) {
+                                                    ? == vsk SS_EMPTY {
+                                                        : TvOp nop @ TvOp { OP_NEW vs 0 }
+                                                        ( vec_push [TvOp] ops nop )
+                                                        : b _o1 ( tv_step_abs abs nop )
+                                                    } {}
                                                     : TvOp cop @ TvOp { OP_COPY si vs }
                                                     ( vec_push [TvOp] ops cop )
                                                     ? ! ( tv_step_abs abs cop ) { ( __tv_soft_last abs ops lax_mis `unconditional slot overwrite` ) } {}
@@ -12009,6 +12027,17 @@ $ `tv_init.nu`
                     ? & not_lent != says 0 {
                         ^ ( __tv_res_unsup fname `returns a value other than a block its summary says the result lends` )
                     } {}
+                    // (AGORA-2112) an owner the function took, and that is in nobody's hands yet
+                    : ~ i gp 0
+                    ~ < gp ( vec_len [i] param_slots ) {
+                        : i gs ( vec_at [i] param_slots gp )
+                        ? && && == ( vec_at [i] . abs sk gs ) SS_EMPTY ! ( tv_chg abs gs ) ( __tv_param_sunk ctx fkey ( vec_at [i] param_index gp ) ) {
+                            : TvOp nop @ TvOp { OP_NEW gs 0 }
+                            ( vec_push [TvOp] ops nop )
+                            : b _ok ( tv_step_abs abs nop )
+                        } {}
+                        = gp + gp 1
+                    }
                     // Clean up dead virtual slots before `retOK`
                     : ~ i vs n_fixed
                     ~ < vs total_slots {
@@ -13067,6 +13096,8 @@ $ `tv_init.nu`
                         ? ! ( nc_is b0 ( string_data cur ) ) { ^ F } {}
                         // (nor is what is not there copied: nothing would release the copy)
                         ? | < ix 0 == ix skip { ^ F } {}
+                        // (of a closure, the environment alone: its code is nobody's)
+                        ? && clo != ix 1 { ^ F } {}
                         ? clo { ( ll_map_set envs ( string_data lhs ) ix ) } { ( ll_map_set ext ( string_data lhs ) ix ) }
                     }
                 } {
