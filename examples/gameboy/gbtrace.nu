@@ -28,95 +28,91 @@ $ `stdlib/ext/env.nu`
     ( ls_pushhex4 s & w 0xFFFF )
 }
 
-unsafe @ mem_sum * u m i lo i hi → i {
+@ mem_sum inout Gb m i lo i hi → i {
     : ~ i s 0
     : ~ i a lo
-    ~ < a hi { = s + s & # i . m a 255 = a + a 1 }
+    ~ < a hi { = s + s ( pb m a ) = a + a 1 }
     ^ s
 }
 
 // One full LCD frame of T-cycles, advancing CPU + timer + PPU + IRQs.
-@ run_full_frame → v {
+@ run_full_frame inout Gb m → v {
     : ~ i cyc 0
-    ~ < cyc 70224 { = cyc + cyc ( cpu_advance ) }
+    ~ < cyc 70224 { = cyc + cyc ( cpu_advance m ) }
 }
 
-unsafe @ fp_run s rompath i nf → i {
+@ fp_run s rompath i nf → i {
     : !( Vec u ) IoErr rr ( read_file_bytes rompath )
-    ?? rr {
+    : ( Vec u ) rom ?? rr {
         F _ → { ( nurl_print `cannot read ROM\n` ) ^ 2 }
-        T rom → { ( cart_load ( vec_data [u] rom ) ( vec_len [u] rom ) ) }
+        T r → r
     }
-    : *u m2 ( mem_raw )
+    : GbMem mem ( gb_memory ( vec_len [u] rom ) )
+    : ~ Gb m ( cart_load mem ( slice_from_vec [u] rom ) )
     : ~ i fi 0
     ~ < fi nf {
-        ( run_one_frame )
+        ( run_one_frame m )
         : String ln ( string_with_cap 128 )
         ( string_push_str ln `F` ) ( string_push_int ln fi )
-        ( string_push_str ln ` LCDC=` ) ( ls_pushhex2 ln & # i . m2 0xFF40 255 )
-        ( string_push_str ln ` LY=` ) ( ls_pushhex2 ln & # i . m2 0xFF44 255 )
-        ( string_push_str ln ` IF=` ) ( ls_pushhex2 ln & # i . m2 0xFF0F 255 )
-        ( string_push_str ln ` IE=` ) ( ls_pushhex2 ln & # i . m2 0xFFFF 255 )
-        ( string_push_str ln ` WRAM=` ) ( ls_pushhex8 ln ( mem_sum m2 0xC000 0xE000 ) )
-        ( string_push_str ln ` VRAM=` ) ( ls_pushhex8 ln ( mem_sum m2 0x8000 0xA000 ) )
-        ( string_push_str ln ` OAM=` ) ( ls_pushhex8 ln ( mem_sum m2 0xFE00 0xFEA0 ) )
+        ( string_push_str ln ` LCDC=` ) ( ls_pushhex2 ln ( pb m 0xFF40 ) )
+        ( string_push_str ln ` LY=` ) ( ls_pushhex2 ln ( pb m 0xFF44 ) )
+        ( string_push_str ln ` IF=` ) ( ls_pushhex2 ln ( pb m 0xFF0F ) )
+        ( string_push_str ln ` IE=` ) ( ls_pushhex2 ln ( pb m 0xFFFF ) )
+        ( string_push_str ln ` WRAM=` ) ( ls_pushhex8 ln ( mem_sum m 0xC000 0xE000 ) )
+        ( string_push_str ln ` VRAM=` ) ( ls_pushhex8 ln ( mem_sum m 0x8000 0xA000 ) )
+        ( string_push_str ln ` OAM=` ) ( ls_pushhex8 ln ( mem_sum m 0xFE00 0xFEA0 ) )
         ( string_push_char ln 10 ) ( nurl_print ( string_data ln ) )
         = fi + fi 1
     }
     ^ 0
 }
 
-unsafe @ inject_apply * u s2 i nframes → i {
-    : i h0 | & # i . s2 0 255 << & # i . s2 1 255 8
-    : i h1 | & # i . s2 2 255 << & # i . s2 3 255 8
-    : i h2 | & # i . s2 4 255 << & # i . s2 5 255 8
-    : i h3 | & # i . s2 6 255 << & # i . s2 7 255 8
-    : i h4 | & # i . s2 8 255 << & # i . s2 9 255 8
-    : i h5 | & # i . s2 10 255 << & # i . s2 11 255 8
-    : i h6 | & # i . s2 12 255 << & # i . s2 13 255 8
-    : i h7 | & # i . s2 14 255 << & # i . s2 15 255 8
-    : i h8 | & # i . s2 16 255 << & # i . s2 17 255 8
-    : i h9 | & # i . s2 18 255 << & # i . s2 19 255 8
-    : i h10 | & # i . s2 20 255 << & # i . s2 21 255 8
-    : i h11 | & # i . s2 22 255 << & # i . s2 23 255 8
-    : i h12 | & # i . s2 24 255 << & # i . s2 25 255 8
-    : i h13 | & # i . s2 26 255 << & # i . s2 27 255 8
-    : i h14 | & # i . s2 28 255 << & # i . s2 29 255 8
-    = ra h0 = rf h1 = rb h2 = rc h3 = rd h4 = re h5 = rh h6 = rl h7
-    = sp h8 = pc h9 = g_div h10 = g_rombank h11 = g_rambank h12 = g_ram_en h13 = g_mode h14
+// The k-th 16-bit field of a state file.
+@ st16 ( Slice u ) st i k → i { ^ ( slice_u16_le st * k 2 ) }
+
+// A state file: fifteen 16-bit fields, then the memory from 0x8000 up. The
+// fields are cut to the widths the machine keeps them in.
+: i STATE_BYTES 32798
+
+@ inject_apply inout Gb m ( Slice u ) st i nframes → i {
+    ? < ( slice_len [u] st ) STATE_BYTES { ( nurl_print `state file is too short\n` ) ^ 2 } {}
+    = ra & ( st16 st 0 ) 255 = rf & ( st16 st 1 ) 255
+    = rb & ( st16 st 2 ) 255 = rc & ( st16 st 3 ) 255
+    = rd & ( st16 st 4 ) 255 = re & ( st16 st 5 ) 255
+    = rh & ( st16 st 6 ) 255 = rl & ( st16 st 7 ) 255
+    = sp ( st16 st 8 ) = pc ( st16 st 9 ) = g_div ( st16 st 10 )
+    = g_rombank & ( st16 st 11 ) 0x1FF = g_rambank & ( st16 st 12 ) 0x0F
+    = g_ram_en ( st16 st 13 ) = g_mode ( st16 st 14 )
     = g_ime 1 = g_halt 0 = g_dot 0
-    : *u m ( mem_raw )
     : ~ i i 0x8000
-    ~ < i 0x10000 { = . m i # u & # i . s2 + 30 - i 0x8000 255 = i + i 1 }
+    ~ < i 0x10000 { ( pw m i ( slice_byte st + 30 - i 0x8000 ) ) = i + i 1 }
     : ~ i fr 0
     ~ < fr nframes {
-        ( run_full_frame )
+        ( run_full_frame m )
         ? > nframes 1 {
-            : *u mf ( mem_raw )
             : String fl ( string_with_cap 64 )
             ( string_push_str fl `f` ) ( string_push_int fl fr )
-            ( string_push_str fl ` W=` ) ( ls_pushhex8 fl ( mem_sum mf 0xC000 0xDF00 ) )
-            ( string_push_str fl ` V=` ) ( ls_pushhex8 fl ( mem_sum mf 0x8000 0xA000 ) )
-            ( string_push_str fl ` O=` ) ( ls_pushhex8 fl ( mem_sum mf 0xFE00 0xFEA0 ) )
+            ( string_push_str fl ` W=` ) ( ls_pushhex8 fl ( mem_sum m 0xC000 0xDF00 ) )
+            ( string_push_str fl ` V=` ) ( ls_pushhex8 fl ( mem_sum m 0x8000 0xA000 ) )
+            ( string_push_str fl ` O=` ) ( ls_pushhex8 fl ( mem_sum m 0xFE00 0xFEA0 ) )
             ( string_push_char fl 10 ) ( nurl_print ( string_data fl ) )
         } {}
         = fr + fr 1
     }
-    : *u m2 ( mem_raw )
     : String ln ( string_with_cap 160 )
     ( string_push_str ln `A=` ) ( ls_pushhex2 ln ra ) ( ls_pushhex2 ln rf )
     ( string_push_str ln ` BC=` ) ( ls_pushhex2 ln rb ) ( ls_pushhex2 ln rc )
     ( string_push_str ln ` HL=` ) ( ls_pushhex2 ln rh ) ( ls_pushhex2 ln rl )
     ( string_push_str ln ` SP=` ) ( ls_pushhex4 ln sp )
     ( string_push_str ln ` PC=` ) ( ls_pushhex4 ln pc )
-    ( string_push_str ln ` WRAM=` ) ( ls_pushhex8 ln ( mem_sum m2 0xC000 0xE000 ) )
-    ( string_push_str ln ` VRAM=` ) ( ls_pushhex8 ln ( mem_sum m2 0x8000 0xA000 ) )
-    ( string_push_str ln ` OAM=` ) ( ls_pushhex8 ln ( mem_sum m2 0xFE00 0xFEA0 ) )
+    ( string_push_str ln ` WRAM=` ) ( ls_pushhex8 ln ( mem_sum m 0xC000 0xE000 ) )
+    ( string_push_str ln ` VRAM=` ) ( ls_pushhex8 ln ( mem_sum m 0x8000 0xA000 ) )
+    ( string_push_str ln ` OAM=` ) ( ls_pushhex8 ln ( mem_sum m 0xFE00 0xFEA0 ) )
     ( string_push_char ln 10 ) ( nurl_print ( string_data ln ) )
     ( string_clear ln )
     : ~ i a 0xC000
     ~ < a 0xE000 {
-        ( ls_pushhex2 ln & # i . m2 a 255 )
+        ( ls_pushhex2 ln ( pb m a ) )
         = a + a 1
         ? == 0 & a 63 { ( nurl_print ( string_data ln ) ) ( string_clear ln ) } {}
     }
@@ -124,33 +120,36 @@ unsafe @ inject_apply * u s2 i nframes → i {
     ^ 0
 }
 
-unsafe @ inject_run s rompath s statepath i nframes → i {
+@ inject_run s rompath s statepath i nframes → i {
     : !( Vec u ) IoErr rr ( read_file_bytes rompath )
-    ?? rr {
+    : ( Vec u ) rom ?? rr {
         F _ → { ( nurl_print `cannot read ROM\n` ) ^ 2 }
-        T rom → { ( cart_load ( vec_data [u] rom ) ( vec_len [u] rom ) ) }
+        T r → r
     }
+    : GbMem mem ( gb_memory ( vec_len [u] rom ) )
+    : ~ Gb m ( cart_load mem ( slice_from_vec [u] rom ) )
     : !( Vec u ) IoErr sr ( read_file_bytes statepath )
     ?? sr {
         F _ → { ( nurl_print `cannot read state\n` ) ^ 2 }
-        T st → { ^ ( inject_apply ( vec_data [u] st ) nframes ) }
+        T st → { ^ ( inject_apply m ( slice_from_vec [u] st ) nframes ) }
     }
-    ^ 0
 }
 
-unsafe @ trace_run s rompath i fromf i nsteps → i {
+@ trace_run s rompath i fromf i nsteps → i {
     : !( Vec u ) IoErr rr ( read_file_bytes rompath )
-    ?? rr {
+    : ( Vec u ) rom ?? rr {
         F _ → { ( nurl_print `cannot read ROM\n` ) ^ 2 }
-        T rom → { ( cart_load ( vec_data [u] rom ) ( vec_len [u] rom ) ) }
+        T r → r
     }
-    ~ < g_frames fromf { ( run_one_frame ) }
+    : GbMem mem ( gb_memory ( vec_len [u] rom ) )
+    : ~ Gb m ( cart_load mem ( slice_from_vec [u] rom ) )
+    ~ < g_frames fromf { ( run_one_frame m ) }
     : ~ i k 0
     ~ < k nsteps {
         : String ln ( string_with_cap 96 )
         ( string_push_str ln `B` ) ( ls_pushhex2 ln g_rombank )
         ( string_push_str ln ` PC=` ) ( ls_pushhex4 ln pc )
-        ( string_push_str ln ` OP=` ) ( ls_pushhex2 ln ( rd8 pc ) )
+        ( string_push_str ln ` OP=` ) ( ls_pushhex2 ln ( rd8 m pc ) )
         ( string_push_str ln ` AF=` ) ( ls_pushhex2 ln ra ) ( ls_pushhex2 ln rf )
         ( string_push_str ln ` BC=` ) ( ls_pushhex2 ln rb ) ( ls_pushhex2 ln rc )
         ( string_push_str ln ` DE=` ) ( ls_pushhex2 ln rd ) ( ls_pushhex2 ln re )
@@ -161,7 +160,7 @@ unsafe @ trace_run s rompath i fromf i nsteps → i {
         // step/tick_timer/tick_ppu sequence here was a stale copy of an
         // older cpu_advance — it diverged (HALT never woke), so traces
         // didn't reflect actual emulator behaviour.
-        ( cpu_advance )
+        ( cpu_advance m )
         = k + k 1
     }
     ^ 0
