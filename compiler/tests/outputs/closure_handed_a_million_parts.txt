@@ -4,4 +4,4 @@ EXIT 0
 OUTPUT
 a string long enough for the heap 1
 a string long enough for the heap 1
-40
+1

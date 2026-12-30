@@ -1,0 +1,49 @@
+name: test-objects
+description: >-
+  The objects of the corpus's slow programs, from the run that tested main
+  (test_object in compiler/tests/test_harness.sh). `take` before the runner,
+  `keep` after it. Each is named by the SHA-256 of all that made it, so one that
+  no longer fits is not found, and its program is compiled.
+inputs:
+  kind:
+    description: "whose: linux, san, nolibc or freebsd"
+    required: true
+  step:
+    description: "'take' them, or 'keep' what this run took or made"
+    required: true
+  shard:
+    description: "keep: the shard's name"
+    default: "1"
+runs:
+  using: composite
+  steps:
+    # (the exact key is never saved: the newest of the kind is what is read. A
+    # run reads main's caches and its own; ci.yml's `test-objects` alone saves.)
+    - if: inputs.step == 'take'
+      uses: actions/cache/restore@v6
+      with:
+        path: build/test-objects
+        key: test-objects-${{ inputs.kind }}-newest
+        restore-keys: test-objects-${{ inputs.kind }}-
+    - if: inputs.step == 'take'
+      shell: bash
+      run: |
+        rm -rf build/test-objects/used; mkdir -p build/test-objects/used
+        echo "NURL_TEST_OBJECTS=$PWD/build/test-objects" >> "$GITHUB_ENV"
+        echo "$(find build/test-objects -maxdepth 1 -type f | wc -l) objects"
+    - if: inputs.step == 'keep' && github.event_name == 'merge_group'
+      id: used
+      shell: bash
+      run: |
+        cd build/test-objects
+        (cd used && find . -type f) > "$RUNNER_TEMP/used"
+        echo "$(wc -l < "$RUNNER_TEMP/used") used, of $(find . -maxdepth 1 -type f | wc -l)"
+        tar -cf "$RUNNER_TEMP/test-objects.tar" -T "$RUNNER_TEMP/used"
+    - if: inputs.step == 'keep' && github.event_name == 'merge_group'
+      uses: actions/upload-artifact@v7
+      with:
+        name: test-objects-${{ inputs.kind }}-${{ inputs.shard }}
+        path: ${{ runner.temp }}/test-objects.tar
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error
