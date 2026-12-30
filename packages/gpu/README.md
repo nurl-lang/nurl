@@ -264,7 +264,8 @@ concurrent processes are safe.
   use of memory, a module or an event that is gone. `eval
   "$(tests/sim/build.sh DIR)"` makes the builds and runs after it use it; the
   `gpukit` package's `tests/stand_in_test.sh` runs both packages' checks there.
-- `tests/webgpu_test.sh`: every WGSL kernel on a real WebGPU device (Deno,
+- `tests/webgpu_copy_test.mjs`: the WebGPU host's buffer copies, with `node` alone.
+- `tests/webgpu_test.sh`: that, then every WGSL kernel on a real WebGPU device (Deno,
   or headless Chrome through `tests/webgpu_chrome.mjs`, on a GPU or
   SwiftShader) against a JavaScript reference of its CUDA-C; skips without
   either.

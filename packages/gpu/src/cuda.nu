@@ -814,7 +814,8 @@ raw @ cuda_graph_end ( @ v ) took → i {
     // otherwise pays for it — 0.44 ms of host time a launch for a 1000-node
     // decode step)
     ? & == rc2 0 != exec 0 {
-        : i _u # i ( cuGraphUpload exec ( cuda_ctx_stream 0 ) )
+        // (work of the graph's stream like a run of it: waited for as one)
+        ? == # i ( cuGraphUpload exec st ) 0 { ( __cuda_mark_running st ) } {}
         ^ exec
     } {}
     ^ 0

@@ -25,7 +25,8 @@ their callers always had to vouch for the address.
   documentation says of a free does not include that wait. Where a wait fails
   (a device that has failed), nothing the work may still use is released:
   memory, module, graph, page lock and context stay.
-- `gpu_dtod` between ranges that overlap goes through memory of its own.
+- `gpu_dtod` between ranges that overlap goes through memory of its own, and on
+  WebGPU so does one between two parts of a buffer, which WebGPU refuses.
 - What is asked of a `Gpu` that is not ok is asked of no device: a timer, a graph,
   `gpu_sync` and the memory figures went to the one bound last.
 - Two threads that launch at once each have their own argument layer. They shared
