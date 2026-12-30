@@ -1392,13 +1392,10 @@ fi
 PART_FLAGS=""
 if [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -gt 0 ]; then PART_FLAGS="-fdata-sections"; fi
 # (-Xclang -O3: zig drops the -O of an IR input, see ZIG_BIN above.)
-# (No call is cold because LLVM guesses so: it takes every test for a toss-up, so a
-# loop behind ten of them, `is it this command?`, is cold to it, and what the loop
-# calls is not inlined. What panics is still cold: it says so itself.)
 cc_c() {
     if [ "$ONE_PASS" -eq 1 ]; then
         # shellcheck disable=SC2086
-        cc_run -O3 -Xclang -O3 -ffunction-sections $PART_FLAGS -mllvm -align-all-functions=6 -mllvm -cold-callsite-rel-freq=0 -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" \
+        cc_run -O3 -Xclang -O3 -ffunction-sections $PART_FLAGS -mllvm -align-all-functions=6 -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" \
             $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
     else
         # shellcheck disable=SC2086
@@ -1409,7 +1406,7 @@ cc_c() {
 # is part of the key: $OPT and $OPAQUE_FLAGS, or one pass and its bodies.
 cc_c_cached() {
     if [ -n "$OBJ_CACHE_DIR" ]; then
-        _ck="$( { cksum < "$1"; [ "$ONE_PASS" -eq 1 ] && { echo "one2$PART_FLAGS"; cksum < "$RUNTIME_HOT"; }; echo "$OPT$OPAQUE_FLAGS${PROBE_CACHE##*.}"; } | cksum | tr -s ' \t' '_')"
+        _ck="$( { cksum < "$1"; [ "$ONE_PASS" -eq 1 ] && { echo "one3$PART_FLAGS"; cksum < "$RUNTIME_HOT"; }; echo "$OPT$OPAQUE_FLAGS${PROBE_CACHE##*.}"; } | cksum | tr -s ' \t' '_')"
         _hit="$OBJ_CACHE_DIR/$_ck.o"
         if [ -f "$_hit" ] && cp "$_hit" "$2" 2>/dev/null; then
             touch "$_hit" 2>/dev/null || true

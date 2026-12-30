@@ -79,7 +79,7 @@ def build(tree, program, out):
     # (The runtime names SQLite where build.sh found it, and says so in this file.)
     libs = ["-lm", "-lpthread", "-ldl"] + (["-lsqlite3"] if (tree / "stdlib/runtime.sqlite3").exists() else [])
     if whole:
-        sh([CLANG, "-O3", "-ffunction-sections", "-mllvm", "-align-all-functions=6", "-mllvm", "-cold-callsite-rel-freq=0",
+        sh([CLANG, "-O3", "-ffunction-sections", "-mllvm", "-align-all-functions=6",
             "-Xclang", "-mlink-builtin-bitcode", "-Xclang", hot, "-c", ll, "-o", o])
         sh([CLANG, "-Wl,--as-needed", "-Wl,--gc-sections", o, tree / "stdlib/runtime.native.o", *libs, "-o", out])
     else:
