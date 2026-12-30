@@ -163930,12 +163930,12 @@ unsafe @ __mp_compute i n → v {
 
 // Everything that may be entered through a pointer: what nothing more
 // precise could rule out.
-unsafe @ __ext_mark_all i n → v {
+@ __ext_mark_all i n → v {
     ? g_ext_all { ^ v } {}
     = g_ext_all T
     : ~ i fi 0
     ~ < fi n {
-        ? != 0 ( nurl_peek # s g_at fi ) { ( __ext_mark fi ) } {}
+        ? != 0 ( nt_get g_at fi ) { ( __ext_mark fi ) } {}
         = fi + fi 1
     }
 }
@@ -163944,7 +163944,7 @@ unsafe @ __ext_mark_all i n → v {
 // (`@name(`): a function is address-taken (at), or — in an extent body —
 // queued; a global is scanned once for the functions it holds (a closure
 // vtable's drop / clone thunks run from the runtime).
-unsafe @ __ext_refs i from i to b at → v {
+@ __ext_refs i from i to b at → v {
     : ( Slice u ) mp ( ir_text )
     : ~ i p ( __fold_next from to 64 )
     ~ < p to {
@@ -163953,7 +163953,7 @@ unsafe @ __ext_refs i from i to b at → v {
         ? & > e + p 1 | >= e to != ( slice_byte mp e ) 40 {
             : i f ( __ext_fn_at + p 1 e )
             ? >= f 0 {
-                ? at { ( nurl_poke # s g_at f 1 ) } { ( __ext_mark f ) }
+                ? at { ( nt_set g_at f 1 ) } { ( __ext_mark f ) }
             } {
                 ? ! at { ( __ext_glob + p 1 e ) } {}
             }
@@ -164071,12 +164071,12 @@ unsafe @ __ext_refs i from i to b at → v {
 }
 
 // The address-taken functions whose signature is `sig`.
-unsafe @ __ext_by_sig i n s sig → s {
+@ __ext_by_sig i n s sig → s {
     ? == 0 g_ext_sig {
         = g_ext_sig ( nurl_sym_new )
         : ~ i fi 0
         ~ < fi n {
-            ? & != 0 ( nurl_peek # s g_at fi ) != 0 ( nt_get g_dce_live fi ) {
+            ? & != 0 ( nt_get g_at fi ) != 0 ( nt_get g_dce_live fi ) {
                 : s sg ( __ext_fn_sig fi )
                 ( nurl_sym_append_word g_ext_sig sg ( nurl_str_int fi ) )
             } {}
@@ -164262,7 +164262,7 @@ unsafe @ __ext_by_sig i n s sig → s {
 // nurl_recover itself is one, and the closure each call of it passes is
 // traced to the function it runs. False when some wrapper is reached
 // through a pointer or passed a closure built elsewhere.
-unsafe @ __ext_precise_roots i n → b {
+@ __ext_precise_roots i n → b {
     : Tab wset @ Tab { ( nurl_sym_new ) }
     : ~ i fi 0
     : ~ b ok T
@@ -164272,7 +164272,7 @@ unsafe @ __ext_precise_roots i n → b {
             : i en ( nt_get g_dce_end fi )
             ? | >= ( ir_find st - en st `@nurl_recover(` ) 0
             & == 1 g_sanitize_address >= ( ir_find st - en st `@nurl_recover_lean(` ) 0 {
-                ? != 0 ( nurl_peek # s g_at fi ) { = ok F } {}
+                ? != 0 ( nt_get g_at fi ) { = ok F } {}
                 ( nurl_sym_def . wset h ( nurl_str_int fi ) `1` )
                 // What the wrapper itself hands on runs inside.
                 ( __ext_refs ( __mp_eol st en ) en F )
@@ -164340,7 +164340,7 @@ unsafe @ __ext_precise_roots i n → b {
 // fiber switch), or an indirect call has no candidate, every function
 // whose address is taken counts. `--keep=` roots always do. A module
 // without `main` is a library: any of its functions may be.
-unsafe @ __ext_compute i n b lib → v {
+@ __ext_compute i n b lib → v {
     = g_ext ( nt_new + n 1 )
     : ~ i fi 0
     ? lib {
@@ -164362,7 +164362,7 @@ unsafe @ __ext_compute i n b lib → v {
     // The reachability scan already saw every address taken; without it
     // (`--no-dce`) scan here.
     : b scanned & != 0 g_dce != 0 ( nurl_str_len ( nurl_sym_get g_dce_map `main` ) )
-    = g_at ? scanned g_dce_at # i # s ( nurl_zalloc * + n 1 8 )
+    = g_at ? scanned g_dce_at ( nt_new + n 1 )
     = g_ext_q ( nt_new + n 1 )
     = g_ext_qn 0
     = g_ext_cc F
@@ -164403,7 +164403,7 @@ unsafe @ __ext_compute i n b lib → v {
         = qh + qh 1
         ( __ext_scan_fn n cf )
     }
-    ? ! scanned { ( nurl_free # s g_at ) } {}
+    ? ! scanned { ( nt_free g_at ) } {}
     = g_at 0
     ( nt_free g_ext_q ) = g_ext_q 0
     ? != 0 g_ext_sig { ( nurl_sym_free g_ext_sig ) = g_ext_sig 0 } {}
