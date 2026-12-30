@@ -116,6 +116,7 @@ del __nurl_fn.paired | store i1 true, ptr %r1 =>
 del __nurl_fn.pick | store i1 true, ptr %r1 =>
 del __nurl_fn.vec_get__String | store i1 true, ptr %r1 =>
 del __nurl_fn.whole | store i1 true, ptr %r1 =>
+del __nurl_fn.wrapped | store i1 true, ptr %r1 =>
 
 # The drop flag of a parameter that is only borrowed: false whatever is done here.
 del __nurl_fn.kept | call void @__dropif_String(i1 %r34, ptr %r2) =>

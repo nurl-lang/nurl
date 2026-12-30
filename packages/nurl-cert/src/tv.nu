@@ -9516,6 +9516,7 @@ $ `tv_init.nu`
                     : b base_lit & ( ll_is_reg base ) == ( ll_map_get tmp_roots base ) 3
                     ? base_lit { ( ll_map_set tmp_roots base 2 ) } {}
                     ? ( ll_map_has lit_fresh base ) { ( ll_map_set lit_fresh r ( ll_map_get lit_fresh base ) ) } { ( ll_map_del lit_fresh r ) }
+                    ? ( ll_map_has agg_lent base ) { ( ll_map_set agg_lent r ( ll_map_get agg_lent base ) ) } { ( ll_map_del agg_lent r ) }
                     // Walk insertvalue chain of `base` to reject field replacement of owned fields (`lrepl.ll`, `lreord.ll`)
                     : ~ String walk ( string_from base )
                     : ~ i wsteps 0
@@ -9586,7 +9587,9 @@ $ `tv_init.nu`
                             ( ll_map_set agg_lent r + lel 1 )
                             ( ll_map_set owning_ins r 1 )
                             = es -1
-                        } { ? ( ll_map_has agg_lent base ) { ( ll_map_set agg_lent r ( ll_map_get agg_lent base ) ) } {} }
+                            // (an aggregate that lends may have a value of the function's own in it)
+                            ? ( ll_map_has lit_fresh elt ) { ( ll_map_set lit_fresh r ? & == 1 ( ll_map_get lit_fresh elt ) != 2 ( ll_map_get lit_fresh r ) 1 2 ) } {}
+                        } {}
                         ? & & & & < lel 0 < es 0 ! ( ll_map_has . meta agg_of elt ) ( ll_is_reg elt ) == 0 ( string_len lax_mis ) {
                             ? ( tv_owns ctx m ( string_data elt_ty ) ) {
                                 : String eroot ( __tv_tmp_root tmp_alias tmp_src elt )
