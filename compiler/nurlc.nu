@@ -72274,8 +72274,9 @@ unsafe @ __src_drop_comment_lines s text → s {
         // return value) has its value discarded — reject it as a dangling
         // operand. The final literal (next token `}`) is the legitimate
         // block result and is left alone. Same tail exemption for the
-        // dead-value warning below.
-        ? & | != 0 g_stmt_bare_lit != 0 g_stmt_bare_value != ( nurl_lex_type lex ) TT_RBRACE
+        // dead-value warning below. (Not in a function of no result: nobody
+        // takes it there, AGORA-2093.)
+        ? & | != 0 g_stmt_bare_lit != 0 g_stmt_bare_value | != ( nurl_lex_type lex ) TT_RBRACE ( seq ( nurl_sym_get syms `__fn_ret_ty__` ) `void` )
         { ( __dead_value lex ) } {}
     }
     // Closing-edge/implicit-return instructions must not inherit the
