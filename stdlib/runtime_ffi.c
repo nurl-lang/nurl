@@ -3846,15 +3846,16 @@ long long nurl_ktls_set(long long handle, long long dir, long long cipher,
      * raises then lands where no call can mask it, and its default action
      * ends the process. A process that hands TLS to the kernel therefore
      * ignores SIGPIPE (write errors come back as EPIPE, as on every
-     * socket write here) — unless the program installed its own handler. */
-    static volatile int sigpipe_set = 0;
-    if (!sigpipe_set) {
+     * socket write here) — unless the program installed its own handler.
+     * (Two handshakes at once may both do it.) */
+    static int sigpipe_set = 0;
+    if (!__atomic_load_n(&sigpipe_set, __ATOMIC_ACQUIRE)) {
         struct sigaction sa;
         if (sigaction(SIGPIPE, NULL, &sa) == 0 && sa.sa_handler == SIG_DFL) {
             sa.sa_handler = SIG_IGN;
             (void)sigaction(SIGPIPE, &sa, NULL);
         }
-        sigpipe_set = 1;
+        __atomic_store_n(&sigpipe_set, 1, __ATOMIC_RELEASE);
     }
     if (dir == 2) {
         /* TLS 1.3 records from a peer that does not pad decrypt straight
@@ -8435,6 +8436,19 @@ NURL_TLS_FN void **nurl__locals_home(void) {
 #  define NURL_FIBER_ASAN 1
 static __thread const void   *nurl__tls_loop_lo   = NULL;
 static __thread unsigned long nurl__tls_loop_size = 0;
+/* Both are named on either side of a switch only here, in functions of
+ * their own. The compiler takes a function to stay on one thread, so one
+ * that switches finds a thread-local address once, before it, and uses it
+ * after: on another worker that is the first one's memory, gone with its
+ * thread once the runtime was stopped (AGORA-2145). */
+__attribute__((noinline))
+static void nurl__asan_leave(void **fake_save) {
+    nurl_ctx_asan_start_switch(fake_save, nurl__tls_loop_lo, nurl__tls_loop_size);
+}
+__attribute__((noinline))
+static void nurl__asan_arrive(void *fake_save) {
+    nurl_ctx_asan_finish_switch(fake_save, &nurl__tls_loop_lo, &nurl__tls_loop_size);
+}
 #endif
 
 /* ThreadSanitizer keeps one clock and one shadow stack per thread, and has
@@ -8482,13 +8496,11 @@ static void nurl__swap_to_loop(NurlFiber *f, NurlWorker *w) {
     NURL_TSAN_SWITCH(w->tsan);
 #ifdef NURL_FIBER_OWN_CTX
 #  ifdef NURL_FIBER_ASAN
-    nurl_ctx_asan_start_switch(&f->fake_stack,
-                               nurl__tls_loop_lo, nurl__tls_loop_size);
+    nurl__asan_leave(&f->fake_stack);
 #  endif
     nurl_ctx_switch(&f->ctx, &w->loop_ctx);
 #  ifdef NURL_FIBER_ASAN
-    nurl_ctx_asan_finish_switch(f->fake_stack,
-                                &nurl__tls_loop_lo, &nurl__tls_loop_size);
+    nurl__asan_arrive(f->fake_stack);
 #  endif
 #else
     swapcontext(&f->ctx, &w->loop_ctx);
@@ -8883,7 +8895,7 @@ static void nurl__fiber_entry(void *arg) {
     /* First arrival on this stack. NULL: a fresh stack has no fake
      * stack to restore. The out-params are the point of the call — this
      * is where the worker loop's bounds are learned. */
-    nurl_ctx_asan_finish_switch(NULL, &nurl__tls_loop_lo, &nurl__tls_loop_size);
+    nurl__asan_arrive(NULL);
 #endif
     if (f && f->fn) f->fn(f->env);
     if (f && f->own_env && f->env) { nurl_closure_drop(f->env); f->env = NULL; }
@@ -8900,7 +8912,7 @@ static void nurl__fiber_entry(void *arg) {
         /* Leaving for good — NULL destroys the fake stack instead of
          * leaking it, which matters because the worker is about to
          * munmap the stack this frame sits on. */
-        nurl_ctx_asan_start_switch(NULL, nurl__tls_loop_lo, nurl__tls_loop_size);
+        nurl__asan_leave(NULL);
 #endif
         NURL_TSAN_SWITCH(w->tsan);
         /* Never returns: the loop sees NF_DONE and never resumes us. */

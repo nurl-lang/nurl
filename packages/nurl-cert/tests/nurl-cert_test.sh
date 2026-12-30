@@ -87,7 +87,7 @@
 #     completion that holds it, and what it does is still in N.cap; so with
 #     threads and a global; a fault in a checked function is refused all the
 #     same, and a bundle that hides what was left out does not verify.
-#  5y. The verdict and Cert.elab in parts (AGORA-1632, tests/parts_unit.nu):
+#  5y. The verdict, a refusal and Cert.elab in parts (AGORA-1632, AGORA-2106, tests/parts_unit.nu):
 #     small bundles of every form, stated as a large program's are, prove
 #     what they prove whole; a term that differs from the words' in one
 #     function is not proved, whichever function it is.
@@ -205,7 +205,7 @@ esac
 # (the accepted ones among EXPECT_CERTIFY: a refused program gets no Elab.lean)
 have_elab=$(sed -n 's/^ok \(.*\) accepted (elab)$/\1/p' "$TMP/progs.txt" | sort | tr '\n' ' ')
 want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec \
-    loop_with_continue_and_break moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
+    loop_with_continue_and_break loop_left_by_a_return_alone moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
@@ -488,6 +488,18 @@ if [ "$krc" = 0 ] && grep -q "M.safe proved" "$K/out" && grep -q "M.leak proved"
     && [ "$kvrc" != 0 ] && printf '%s\n' "$kv" | grep -q "FAIL  Lean proves Cert.elab"; then
     ok "a Lean run that dies in the Elab.lean part: certify keeps the claims without Elab.lean, verify still needs Cert.elab"
 else bad "a Lean run that dies in the Elab.lean part (certify rc $krc, verify rc $kvrc)"; head -8 "$K/out"; fi
+
+# …and one that is killed before it is done with the claims (AGORA-2106: a machine
+# with no memory left): undecided, exit 4, and the bundle that was there stays.
+if [ -z "$EXE" ]; then
+    KM="$TMP/killmem"; printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *.lean) kill -9 $$;; esac; done\nexec lean "$@"\n' > "$KM"; chmod +x "$KM"
+    before=$(cksum "$K/p.cert/manifest.json")
+    "$C" certify "$K/p.nu" "${CA[@]}" --lean "$KM" > "$K/out4" 2>&1; mrc=$?
+    if [ "$mrc" = 4 ] && grep -q 'undecided: signal 9 stopped Lean before it had checked the program' "$K/out4" \
+        && ! grep -q 'refuse' "$K/out4" && [ "$before" = "$(cksum "$K/p.cert/manifest.json")" ]; then
+        ok "a Lean that is killed leaves the program undecided (exit 4) and the bundle as it was"
+    else bad "a Lean that is killed leaves the program undecided (rc $mrc)"; head -5 "$K/out4"; fi
+fi
 
 echo "== 2. tampering"
 # (a program outside C.Elab's subset, of A2's checker: its bundle's term is
@@ -4234,17 +4246,20 @@ def edit(fn, out, change):
 def cast(f):
     m = re.search(r"\n  (%[\w.]+) = extractvalue [^\n]*, 0\n", f)
     return f[:m.end()] + "  %P = bitcast %P* " + m.group(1) + " to i8*\n" + f[m.end():]
-def branch(cond):
+def branch(cond, stop="  call void @nurl_panic(i8* null)\n"):
     def go(f):
         m = re.search(r"\n  call void @__dropifv_[^\n]*\n", f)
-        return f[:m.start() + 1] + "  br i1 " + cond + ", label %px, label %rx\npx:\n  unreachable\nrx:\n" + f[m.end():]
+        return f[:m.start() + 1] + "  br i1 " + cond + ", label %px, label %rx\npx:\n" + stop + "  unreachable\nrx:\n" + f[m.end():]
     return go
 edit("of_an_element", "cast.ll", cast)
 edit("of_a_vec", "panics.ll", branch("true"))
 edit("of_a_vec", "returns.ll", branch("false"))
+edit("of_a_vec", "nothing.ll", branch("true", ""))
 EOF3
 [[ "$(trt cast of_an_element)" == "validated 1,"* ]] || { trok=0; echo "        a cast named as its type: $(trt cast of_an_element)"; }
 [[ "$(trt panics of_a_vec)" == "validated 1,"* ]] || { trok=0; echo "        only a panic follows: $(trt panics of_a_vec)"; }
+# (…and with no panic there, a run comes to the `unreachable`: AGORA-2140)
+[[ "$(trt nothing of_a_vec)" == "validated 0, unsupported 1,"* ]] || { trok=0; echo "        a run comes to an unreachable: $(trt nothing of_a_vec)"; }
 [[ "$(trt returns of_a_vec)" == "mismatch: "*"leaks"* ]] || { trok=0; echo "        only a return follows: $(trt returns of_a_vec)"; }
 rm -rf "$TR"
 if [ $trok = 1 ]; then ok "tv: a call's result nobody binds, released once; its release taken out or doubled, a mismatch; none owed where only a panic follows (AGORA-1608)"
@@ -7070,6 +7085,216 @@ if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/pth.out" && grep -q "term: Cert.el
     && [ "$brc" = 3 ] && grep -q "^refused" "$UR/pthb.out"; then
     ok "a part of a parameter handed to one that changes it: accepted, the term the kernel's; a slice of it read after: refused"
 else bad "a part of a parameter handed to one that changes it (certify rc $crc, the faulty one $brc)"; tail -n 3 "$UR/pth.out" "$UR/pthb.out"; fi
+
+echo "== 3z10. a value that holds a slice beside a call that writes numbers through another (AGORA-2136)"
+# `slice_put` over numbers writes a number over a number: its stub says no
+# change through a borrow (hasThru false), and `put` may be handed `b`
+hasthru() { grep -o 'function slice_put[^(]*([^;]*;[^;]*; hasThru [a-z]*' "$1" | grep -o 'hasThru [a-z]*' | sort -u; }
+cat > "$UR/spu.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Bits { ( Slice u ) data i pos }
+
+@ put Bits b ( Slice i ) out i k → i {
+    ( slice_put [i] out k # i ( slice_at [u] . b data . b pos ) )
+    ^ + . b pos 1
+}
+
+@ main → i {
+    : ( Vec u ) src ( vec_new [u] )
+    ( vec_push [u] src # u 7 )
+    : ( Vec i ) dst ( vec_new [i] )
+    ( vec_push [i] dst 0 )
+    : Bits b @ Bits { ( slice_from_vec [u] src ) 0 }
+    : i n ( put b ( slice_from_vec [i] dst ) 0 )
+    ^ - + n ( vec_at [i] dst 0 ) 8
+}
+NU
+"$C" certify "$UR/spu.nu" "${CA[@]}" > "$UR/spu.out" 2>&1; crc=$?
+# (a loop's element is any number then: the term does not show the write)
+cat > "$UR/spf.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Bits { ( Slice u ) data i pos }
+
+@ sum [i a → i { : ~ i t 0 ~ x a { ? == x 3 { = t + t x } {} } ^ t }
+
+@ put Bits b ( Slice i ) out i k → i {
+    ( slice_put [i] out k # i ( slice_at [u] . b data . b pos ) )
+    ^ + . b pos 1
+}
+
+@ main → i {
+    : ( Vec u ) src ( vec_new [u] )
+    ( vec_push [u] src # u 7 )
+    : ( Vec i ) dst ( vec_new [i] )
+    ( vec_push [i] dst 0 )
+    : Bits b @ Bits { ( slice_from_vec [u] src ) 0 }
+    : i n ( put b ( slice_from_vec [i] dst ) 0 )
+    : [i lit [i | 1 2 3 ]
+    ^ + ( sum lit ) - + n ( vec_at [i] dst 0 ) 11
+}
+NU
+"$C" certify "$UR/spf.nu" "${CA[@]}" > "$UR/spf.out" 2>&1; frc=$?
+# (an element of a slice `[T` read as the model holds it: the stub says the
+# change, as before; and so does that of a slice of owners)
+cat > "$UR/spe.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Bits { ( Slice u ) data i pos }
+
+@ sum [i a → i { ^ + . a 0 . a length }
+
+@ put Bits b ( Slice i ) out i k → i {
+    ( slice_put [i] out k # i ( slice_at [u] . b data . b pos ) )
+    ^ + . b pos 1
+}
+
+@ main → i {
+    : ( Vec u ) src ( vec_new [u] )
+    ( vec_push [u] src # u 7 )
+    : ( Vec i ) dst ( vec_new [i] )
+    ( vec_push [i] dst 0 )
+    : Bits b @ Bits { ( slice_from_vec [u] src ) 0 }
+    : i n ( put b ( slice_from_vec [i] dst ) 0 )
+    : [i lit [i | 1 2 3 ]
+    ^ + ( sum lit ) - + n ( vec_at [i] dst 0 ) 12
+}
+NU
+"$C" certify "$UR/spe.nu" "${CA[@]}" > "$UR/spe.out" 2>&1; erc=$?
+cat > "$UR/spo.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/string.nu`
+
+@ put ( Slice String ) out → v { ( slice_put [String] out 0 ( string_from `b` ) ) }
+
+@ main → i {
+    : ( Vec String ) v ( vec_new [String] )
+    ( vec_push [String] v ( string_from `a` ) )
+    ( put ( slice_from_vec [String] v ) )
+    ^ - ( string_len ( vec_at [String] v 0 ) ) 1
+}
+NU
+"$C" certify "$UR/spo.nu" "${CA[@]}" > "$UR/spo.out" 2>&1; orc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/spu.out" && grep -q "term: Cert.elab" "$UR/spu.out" && [ "$(hasthru "$UR/spu.cert/manifest.json")" = "hasThru false" ] \
+    && [ "$frc" = 0 ] && grep -q "term: Cert.elab" "$UR/spf.out" && grep -qE '\(\.sat [0-9]+ \(\.var [0-9]+\)\) \(\.seq \(\.seq \(\.assign [0-9]+ \(\.expr \.any\)\)' "$UR/spf.cert/Program.lean" \
+    && [ "$erc" = 3 ] && [ "$(hasthru "$UR/spe.cert/manifest.json")" = "hasThru true" ] \
+    && [ "$orc" = 0 ] && [ "$(hasthru "$UR/spo.cert/manifest.json")" = "hasThru true" ]; then
+    ok "a value that holds a slice beside slice_put: accepted, a loop's element any number; a slice of owners and one read by its elements as before"
+else bad "a value that holds a slice beside slice_put (certify rc $crc, loop $frc, element $erc, owners $orc)"; tail -n 3 "$UR/spu.out" "$UR/spf.out" "$UR/spe.out" "$UR/spo.out"; fi
+
+echo "== 3z11. a Vec of numbers handed twice to a function that only writes numbers in it (AGORA-2151)"
+cat > "$UR/two.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+
+@ copy ( Vec u ) to i k ( Vec u ) from i j → v {
+    : ~ i x 0
+    ~ < x 4 { ( vec_put [u] to + k x ( vec_at [u] from + j x ) ) = x + x 1 }
+}
+
+@ shift ( Vec u ) v → v { ( copy v 4 v 0 ) }
+
+@ main → i {
+    : ( Vec u ) v ( vec_new [u] )
+    ( vec_push [u] v # u 7 )
+    ~ < ( vec_len [u] v ) 8 { ( vec_push [u] v # u 1 ) }
+    ( shift v )
+    : ~ i t 0
+    ~ x v { ? == # i x 7 { = t + t 1 } {} }
+    ^ - t 2
+}
+NU
+"$C" certify "$UR/two.nu" "${CA[@]}" > "$UR/two.out" 2>&1; crc=$?
+# (the buffer may move under the second name, or be cut: refused as before)
+sed 's/( vec_put \[u\] to + k x \(.*\) ) = x + x 1/( vec_push [u] to \1 ) = x + x 1/' "$UR/two.nu" > "$UR/twp.nu"
+sed 's/~ < x 4 {/( vec_truncate [u] to 1 ) ~ < x 4 {/' "$UR/two.nu" > "$UR/twc.nu"
+"$C" certify "$UR/twp.nu" "${CA[@]}" > "$UR/twp.out" 2>&1; prc=$?
+"$C" certify "$UR/twc.nu" "${CA[@]}" > "$UR/twc.out" 2>&1; trc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/two.out" && grep -q "term: Cert.elab" "$UR/two.out" && ! grep -q "assumed:" "$UR/two.out" \
+    && grep -q "vec_push \[u\] to" "$UR/twp.nu" && [ "$prc" = 3 ] && grep -q "vec_truncate" "$UR/twc.nu" && [ "$trc" = 3 ]; then
+    ok "a Vec of numbers handed twice to a function that writes numbers in it: proved; grown or cut there: refused"
+else bad "a Vec of numbers handed twice (certify rc $crc, grown $prc, cut $trc)"; tail -n 3 "$UR/two.out" "$UR/twp.out" "$UR/twc.out"; fi
+
+echo "== 3z12. an element of a Vec in a field, handed back (AGORA-2154)"
+cat > "$UR/fel.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+
+: Seg { ( Vec u ) data i at }
+
+: Tab { i n ( Vec Seg ) segs ( Vec i ) seen }
+
+@ seg_of Tab t i k → ?Seg { ^ ( vec_get [Seg] . t segs k ) }
+
+@ size Tab t i k → i { ?? ( seg_of t k ) { T s → { ^ + . s at ( vec_len [u] . s data ) } F → { ^ 0 } } }
+
+@ main → i {
+    : ( Vec u ) d ( vec_new [u] )
+    ( vec_push [u] d # u 7 )
+    : ~ Tab t @ Tab { 1 ( vec_new [Seg] ) ( vec_new [i] ) }
+    ( vec_push [Seg] . t segs @ Seg { d 3 } )
+    ^ - ( size t 0 ) 4
+}
+NU
+"$C" certify "$UR/fel.nu" "${CA[@]}" > "$UR/fel.out" 2>&1; crc=$?
+# (a field of the element's own type beside it: which one is lent is not said;
+# vec_get's own stub says it in both)
+sed 's/( Vec i ) seen }/Seg last }/; s/( vec_new \[i\] ) }/@ Seg { ( vec_new [u] ) 0 } }/' "$UR/fel.nu" > "$UR/fe2.nu"
+"$C" certify "$UR/fe2.nu" "${CA[@]}" > "$UR/fe2.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/fel.out" && grep -q "term: Cert.elab" "$UR/fel.out" && [ "$(grep -cF 'lends := [(0, .inner)]' "$UR/fel.cert/Program.lean")" = 2 ] \
+    && grep -q "Seg last" "$UR/fe2.nu" && [ "$brc" = 3 ] && [ "$(grep -cF 'lends := [(0, .inner)]' "$UR/fe2.cert/Program.lean")" = 1 ]; then
+    ok "an element of a Vec in a field, handed back: lent from inside the elements; beside a field of its type: as before"
+else bad "an element of a Vec in a field, handed back (certify rc $crc, beside its type $brc)"; tail -n 3 "$UR/fel.out" "$UR/fe2.out"; fi
+
+echo "== 3z13. a closure parameter handed to recover (AGORA-2171)"
+# recover runs its closure at once and keeps nothing of it, nurlc's declared
+# summary says: no closure that a thread could take is asked for, so one that
+# views the caller's Vec will do. One whose Vec has ended stays refused.
+cat > "$UR/rcv.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/panic.nu`
+
+@ guard i n ( @ v ) work → i {
+    ?? ( recover work ) { T u → { ^ n } F e → { ^ 0 } }
+}
+
+@ main → i {
+    : ( Vec i ) a ( vec_new [i] )
+    ( vec_push [i] a 3 )
+    : i r ( guard 1 \ → v { : i z ( vec_len [i] a ) } )
+    ?? ( recover \ → v { : i z ( vec_len [i] a ) } ) { T u → {} F e → {} }
+    ^ - + r ( vec_len [i] a ) 2
+}
+NU
+cat > "$UR/rcm.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/panic.nu`
+
+@ taken sink ( Vec i ) v → i { ^ ( vec_len [i] v ) }
+
+@ guard i n ( @ v ) work → i {
+    ?? ( recover work ) { T u → { ^ n } F e → { ^ 0 } }
+}
+
+@ main → i {
+    : ( Vec i ) a ( vec_new [i] )
+    ( vec_push [i] a 3 )
+    : ( @ v ) f \ → v { : i z ( vec_len [i] a ) }
+    : i t ( taken a )
+    ^ - + t ( guard 1 f ) 2
+}
+NU
+"$C" certify "$UR/rcv.nu" "${CA[@]}" > "$UR/rcv.out" 2>&1; crc=$?
+"$C" certify "$UR/rcm.nu" "${CA[@]}" > "$UR/rcm.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/rcv.out" && grep -q "term: Cert.elab" "$UR/rcv.out" && [ "$brc" = 3 ] && grep -q "^refused" "$UR/rcm.out"; then
+    ok "a closure parameter handed to recover, one over the caller's Vec: accepted; run after its Vec ended: refused"
+else bad "a closure parameter handed to recover (certify rc $crc, after its Vec ended $brc)"; tail -n 3 "$UR/rcv.out" "$UR/rcm.out"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
@@ -7197,6 +7422,67 @@ EOFP
     done
     if [ -z "$bad5" ] && [ "$npt" -gt 5 ]; then ok "in parts, a term one function of which is not the words' is not proved, whichever function ($npt terms)"
     else bad "in parts, a term one function of which is not the words' is not proved:$bad5"; fi
+    # A refusal is proved of the functions of the part that failed, and of no
+    # more (AGORA-2106): of the whole program it took 9 GB for a large one. One
+    # thread, functions assumed, threads, a global set at start.
+    bad5=""; npt=0
+    for n in raw_string_read_after_its_sink_refused clo_pushes_under_a_view_of_its_capture_refused \
+             thread_body_reads_a_vec_after_its_move_refused text_read_after_it_went_into_a_global_channel_refused; do
+        rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
+        "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+        if grep -Eq '^refused, proved of functions [1-9][0-9]* to [1-9][0-9]*$' "$PT/x.out" \
+            && grep -q 'M.safe open' "$PT/x.out"; then npt=$((npt + 1))
+        else bad5="$bad5 $n: $(tail -1 "$PT/x.out")"; fi
+    done
+    [ -z "$bad5" ] && ok "in parts, $npt refusals are proved of the part that failed" || bad "in parts, a refusal is proved of the part that failed:$bad5"
+    # Each function accepted, and the entry not: it calls one that takes something.
+    n=struct_fields_read; rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
+    python3 - "$PT/x/Program.lean" <<'EOFP' || bad "no function of $n takes a parameter"
+import re, sys
+p = sys.argv[1]
+t = open(p).read()
+f = re.search(r"def fn(\d+) : Fn :=\n  \{ params := \[\(", t)
+s, c = re.subn(r"(def entry : Stmt := \.letcall 0 )\d+", lambda m: m[1] + f[1], t)
+open(p, "w").write(s)
+sys.exit(0 if c == 1 else 1)
+EOFP
+    "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+    if grep -q '^verdict [2-9] parts, M.safe open' "$PT/x.out" && grep -qx 'refused, proved of the whole program' "$PT/x.out"; then
+        ok "in parts, an entry that the checker refuses is refused after its functions"
+    else bad "in parts, an entry that the checker refuses is refused after its functions: $(tail -2 "$PT/x.out")"; fi
+    # …and a program that is accepted is not proved to be refused.
+    n=struct_fields_read; rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
+    # (a lean that says so of the second part; `lied` is there when it did)
+    if [ "$WIN" = 1 ]; then
+        LI="$PT/liar.cmd"; cat > "$LI" <<'EOF2'
+@echo off
+for %%a in (%*) do (
+  if /I "%%~nxa"=="All.lean" (
+    for /f "delims=:" %%n in ('findstr /N /B /C:"theorem fns2 " "%%~fa"') do (
+      echo {"fileName":"All.lean","severity":"error","data":"x","pos":{"line":%%n,"column":0}}
+      echo lied> "%~dp0lied"
+      exit /b 1
+    )
+  )
+)
+lean %*
+EOF2
+    else
+        LI="$PT/liar"; cat > "$LI" <<'EOF2'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in */All.lean)
+    n=$(grep -n '^theorem fns2 ' "$a" | cut -d: -f1)
+    echo "{\"fileName\":\"All.lean\",\"severity\":\"error\",\"data\":\"x\",\"pos\":{\"line\":$n,\"column\":0}}"
+    echo lied > "${0%/*}/lied"
+    exit 1;;
+esac; done
+exec lean "$@"
+EOF2
+        chmod +x "$LI"
+    fi
+    rm -f "$PT/lied"; "$PT/parts_unit$EXE" "$LI" "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+    if [ -e "$PT/lied" ] && grep -qx 'not proved to be refused' "$PT/x.out"; then ok "an error that is no refusal is none"
+    else bad "an error that is no refusal is none: $(tail -2 "$PT/x.out")"; fi
 else bad "parts_unit.nu does not build"; tail -3 "$PT/build"; fi
 fi
 

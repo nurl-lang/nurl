@@ -2,12 +2,13 @@
 //
 //   video frames <file> [--fps n] [--out dir] [--quiet]
 //   video join   <dir | images…> --out <file> [--fps n] [--quality q]
+//   video join   <dir | images…> --out <file> [--fps n] --crf q [--audio file.wav]
 //   video probe  <file>
 //
 // `frames` extracts JPEG frames from a video, in pure NURL where the
 // package reads the file and through ffmpeg when it is installed where it
-// does not. `join` makes a Motion JPEG video of images. `probe` opens a file
-// and says what is in it.
+// does not. `join` makes a video of images, Motion JPEG or, with --crf or
+// --audio, H.264 with sound. `probe` opens a file and says what is in it.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -29,16 +30,22 @@ $ `join.nu`
     ( nurl_print `video — frames out of a video file, and into one\n\n` )
     ( nurl_print `usage: video frames <file> [--fps n] [--out dir] [--quiet]\n` )
     ( nurl_print `       video join   <dir | images...> --out <file> [--fps n] [--quality q]\n` )
+    ( nurl_print `       video join   <dir | images...> --out <file.mp4> [--fps n] --crf q [--audio sound.wav]\n` )
     ( nurl_print `       video probe  <file>\n\n` )
     ( nurl_print `  frames   write every sampled frame as a JPEG, 000000.jpg on,\n` )
     ( nurl_print `           into --out (default: <video>_frames/ next to the file)\n` )
     ( nurl_print `  join     write images as a Motion JPEG video, .mp4, .mov or .avi: those\n` )
-    ( nurl_print `           named, or a directory's in the order of their names\n` )
+    ( nurl_print `           named, or a directory's in the order of their names; with\n` )
+    ( nurl_print `           --crf or --audio an H.264 one, .mp4, .m4v or .mov\n` )
     ( nurl_print `  probe    say what is in the file: streams, codecs, size, rate, length\n\n` )
     ( nurl_print `options:\n` )
     ( nurl_print `  --fps <n>    frames per second to keep, or to show (default 10)\n` )
     ( nurl_print `  --out <...>  where the frames go, or the video\n` )
-    ( nurl_print `  --quality <q>  of the pictures in a video, 1 to 100 (default 90)\n` )
+    ( nurl_print `               (join: also a fraction, 24000/1001)\n` )
+    ( nurl_print `  --quality <q>  of the pictures in a Motion JPEG video, 1 to 100 (default 90)\n` )
+    ( nurl_print `  --crf <q>    H.264 at this quality, 1 to 51, lower is better (default 21)\n` )
+    ( nurl_print `  --audio <wav>  sound for an H.264 video, as AAC\n` )
+    ( nurl_print `  --kbps <n>   …at so many kbit/s (default 96 a channel)\n` )
     ( nurl_print `  --quiet, -q  no progress line\n` )
     ( nurl_print `  --version    print the version\n` )
     ( nurl_print `  --help, -h   this\n\n` )
@@ -116,24 +123,84 @@ $ `join.nu`
     ^ rc
 }
 
+// A rate as it is written, `25` or `24000/1001`: which part of it, 0 or 1; 0
+// where there is no such number.
+@ __vc_rate s text i part → i {
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    : ~ i at 0
+    ~ & < at n != 47 ( slice_byte t at ) { = at + at 1 }
+    ? < at n {
+        : i a ( __vc_whole ( slice_window [u] t 0 at ) )
+        : i b ( __vc_whole ( slice_window [u] t + at 1 - - n at 1 ) )
+        ^ ? | < a 1 < b 1 0 ? == part 0 a b
+    } {}
+    : i whole ( __vc_whole t )
+    ? > whole 0 { ^ ? == part 0 whole 1 } {}
+    : f x ?? ( float_parse_slice t ) { T v → v F _ → 0.0 }
+    ? & > x 0.0005 < x 100000.0 {} { ^ 0 }
+    // (23.976, 29.97, 59.94: what is meant is 24000/1001 and its like)
+    : f up ( float_ceil x )
+    ? & > - up x 0.01 < ( float_abs - x / * up 1000.0 1001.0 ) 0.005 { ^ ? == part 0 * 1000 # i up 1001 } {}
+    ^ ? == part 0 # i ( float_round * x 1000.0 ) 1000
+}
+
+// A whole number of at most nine digits; 0 for anything else.
+@ __vc_whole ( Slice u ) t → i {
+    : i n ( slice_len [u] t )
+    ? | == n 0 > n 9 { ^ 0 } {}
+    : ~ i v 0
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte t k )
+        ? | < c 48 > c 57 { ^ 0 } {}
+        = v + * v 10 - c 48
+        = k + k 1
+    }
+    ^ v
+}
+
+@ __vc_joined ! i VideoErr r s out → i {
+    ^ ?? r {
+        T n → {
+            ( nurl_print ( nurl_str_int n ) )
+            ( nurl_print ` frames -> ` ) ( nurl_print out ) ( nurl_print `\n` )
+            0
+        }
+        F e → {
+            ( __vc_line `video: ` ( vid_err_text e ) )
+            1
+        }
+    }
+}
+
 @ __vc_join → i {
     : ( Vec String ) inputs ( vec_new [String] )
     : ~ s out ``
+    : ~ s sound ``
     : ~ i fps 10
+    : ~ i per 1
     : ~ i quality 90
+    : ~ b film F
+    : ~ VidFilmHow how ( vid_film_how )
     : i argc ( nurl_argc )
     : ~ i k 2
     ~ < k argc {
         : s a ( nurl_argv k )
-        ? | | ( __vc_streq a `--fps` ) ( __vc_streq a `--out` ) ( __vc_streq a `--quality` ) {
+        : b ours | | ( __vc_streq a `--crf` ) ( __vc_streq a `--audio` ) ( __vc_streq a `--kbps` )
+        ? | | | ours ( __vc_streq a `--fps` ) ( __vc_streq a `--out` ) ( __vc_streq a `--quality` ) {
             ? >= + k 1 argc {
                 ( nurl_print `video: ` ) ( nurl_print a ) ( nurl_print ` needs a value\n` )
                 ^ 2
             } {}
             : s v ( nurl_argv + k 1 )
+            ? ours { = film T } {}
             ? ( __vc_streq a `--out` ) { = out v } {}
-            ? ( __vc_streq a `--fps` ) { = fps ( nurl_str_to_int v ) } {}
+            ? ( __vc_streq a `--fps` ) { = fps ( __vc_rate v 0 ) = per ( __vc_rate v 1 ) } {}
             ? ( __vc_streq a `--quality` ) { = quality ( nurl_str_to_int v ) } {}
+            ? ( __vc_streq a `--crf` ) { = . how crf ( nurl_str_to_float v ) } {}
+            ? ( __vc_streq a `--kbps` ) { = . how kbps ( nurl_str_to_int v ) } {}
+            ? ( __vc_streq a `--audio` ) { = sound v } {}
             = k + k 2
         } {
             ?? ( vid_join_inputs a inputs ) {
@@ -147,21 +214,13 @@ $ `join.nu`
         ( nurl_print `video: join what, and where to? — video join frames/ --out clip.mp4 --fps 10\n` )
         ^ 2
     } {}
-    ? | | < fps 1 < quality 1 > quality 100 {
-        ( nurl_print `video: --fps is 1 or more, --quality 1 to 100\n` )
+    ? | | | < fps 1 < per 1 < quality 1 > quality 100 {
+        ( nurl_print `video: --fps is a number above 0 or a fraction (30000/1001), --quality 1 to 100\n` )
         ^ 2
     } {}
-    ^ ?? ( vid_join inputs out fps quality ) {
-        T n → {
-            ( nurl_print ( nurl_str_int n ) )
-            ( nurl_print ` frames -> ` ) ( nurl_print out ) ( nurl_print `\n` )
-            0
-        }
-        F e → {
-            ( __vc_line `video: ` ( vid_err_text e ) )
-            1
-        }
-    }
+    ? film { ^ ( __vc_joined ( vid_join_film inputs out fps per how sound ) out ) } {}
+    ? != per 1 { ( nurl_print `video: a fraction as --fps needs --crf\n` ) ^ 2 } {}
+    ^ ( __vc_joined ( vid_join inputs out fps quality ) out )
 }
 
 @ __vc_line s label String text → v {

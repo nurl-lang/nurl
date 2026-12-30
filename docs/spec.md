@@ -294,7 +294,9 @@ import it under that alias there too, or put the plain import first.
 
 Functions and types share one namespace at file scope: a function and a
 struct, generic struct or enum of the same name are refused at the later
-of the two declarations (a call `( Pt 4 )` would read as the type). A plain
+of the two declarations (a call `( Pt 4 )` would read as the type). So are a
+type and an enum's variant of the same name: `Place` alone would be the tag or
+the type. A plain
 function and a generic one may share a name: `( f [T] … )` calls the generic,
 `( f … )` the plain one. Inside a function, the name of a parameter or of a
 binding means that value: one that holds a closure is what `( f … )` calls,
@@ -550,8 +552,16 @@ A function or method declaration may carry a leading `unsafe` prefix
   code). Handing a handle field of one (`. key d`, at any depth of a
   field chain, or a binding read out of such a field) to a callee that
   may change it in place — a container mutator, or a function whose
-  summary changes or takes that argument (for one defined later, its
-  final summary) — is a write to that field;
+  summary changes or takes that argument (its final summary, the
+  library's functions included) — is a write to that field, and so is one
+  done through what lends the field: an element, a Slice, a `??` payload,
+  a loop's element; so is handing back a Slice of it. A copy of a field is
+  the program's own;
+- let a raw pointer become a raw string (`s`) without a cast: as a
+  result, a binding, an argument, a field, an element or an arm of a join;
+- change the bytes of a raw string through a Slice of it (`slice_of_str`): a
+  text is read-only, a literal lies in memory that cannot be written. A copy
+  (`slice_to_vec`) is the program's own;
 - call a raw-memory primitive (`nurl_alloc`, `nurl_free`, `nurl_block_alloc`, `nurl_block_free`, `nurl_realloc`,
   `nurl_peek*` / `nurl_poke*`, `nurl_memcpy`, …), an ownership primitive
   that gives a value up or claims it by hand (`mem_forget`, `mem_take`,

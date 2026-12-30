@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.13.15] — 2026-12-31
+
+### Fixed
+
+- A program that uses checked kernels compiles with NURL 0.106 and 0.107 again: it needed a function that only 0.108 has.
+
+## [0.13.14] — 2026-12-30
+
+### Added
+
+- Checked kernels have helpers and vectors: `FN(float, sdf, vec3 p) { ... }`
+  declares a function of the body's own, `vec2` / `vec3` / `vec4` are values with
+  operators and the usual functions, `LDV4` loads one, and `AS_FLOAT` / `AS_UINT`
+  carry 32 bits across. `CLZ` and `POPC` count bits.
+- `asinf`, `acosf` and `log10f`.
+
+### Fixed
+
+- A checked kernel may not name `threadIdx`, `blockIdx`, `blockDim` or `gridDim`:
+  the rule for `SYNC()` knows a thread's index as `tid` and `gid`.
+
+## [0.13.13] — 2026-12-30
+
+### Changed
+
+- The word that `gk_launch_set_i64` and `gk_launch_set_f64` write stands among the
+  addresses of a recorded launch: it is written in one `unsafe` function that says
+  why it is no address, and no longer in checked code, which nurlc refuses now.
+
 ## [0.13.12] — 2026-12-30
 
 Requires gpu 0.19.11.

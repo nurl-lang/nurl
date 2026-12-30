@@ -209,8 +209,9 @@ def literals(t):
 
 def lends(name):
     """is the literal a lend of the caller's values, every field of it?"""
-    _, _, fields, shape = name.split(".")
-    return shape in ("pair", "variant_pair") and all(FIELDS[f][2] for f in fields.split("-"))
+    t, _, fields, shape = name.split(".")
+    # (one a join chose is copied into a literal, and lent where there is no copy)
+    return shape in ("pair", "variant_pair") and all(FIELDS[f][2] or t == "nocopy" and f == "join_bound" for f in fields.split("-"))
 
 
 def literal_program(t, names, texts):
@@ -221,7 +222,10 @@ def literal_program(t, names, texts):
     for k, name in enumerate(names):
         _, _, fields, shape = name.split(".")
         # (a parameter named whole beside a value of the literal's own is taken over)
-        p = "( mk )" if "name" in fields.split("-") and shape not in ("arm", "bound", "variant_bound", "variant_field") and not lends(name) else "p"
+        # (…and so is one with no copy by any name of it, wherever the literal is)
+        used = set(fields.split("-"))
+        taken = {"name", "second", "third"} & used if t == "nocopy" else "name" in used and shape not in ("arm", "bound", "variant_bound", "variant_field")
+        p = "( mk )" if taken and not lends(name) else "p"
         call = "( h%d c x %s q ( mk ) )" % (k, p)
         each = lambda fields: " ".join("%s ( nurl_println_int %s )" % (push % f, length % f) for f in fields)
         ev = "?? %%s { Both a b → { %s } All a b c → { %s } Box t b → { %s } Neither → {} }" % (each("ab"), each("abc"), each([". t a", ". t b", "b"]))
@@ -342,6 +346,7 @@ def functions():
                     out["%s.%s.%s.%s" % (t, src, acc, way)] = (t, src, "@ h%%d b c %s%s p %s y → %s { %s%s %s %s %s}" % (
                         mode, param, v, v, first, before, body, after, "^ y " if after else ""))
         if t in ("vec", "string"): out.update(literals(t) | wrapped(t))
+        if t == "nocopy": out.update(literals(t))
         if t in ("vec", "record"): out.update(given(t))
     return out
 
@@ -403,7 +408,7 @@ def expected(name, c):
     if src == "literal":
         if not lends(name): return ["1 1 1 0 0 0 0" if SHAPES[way][0] == "Th" or way in ("variant_pair_own", "variant_box", "variant_box_lent") else "1 1 0 0 0 0"]
         # (two names of one value: the second push is one into the same value)
-        a, b = ("x" if "part" in f else "q" if f == "join" and not c else "p" for f in acc.split("-"))
+        a, b = ("x" if "part" in f else "q" if f in ("join", "join_bound") and not c else "p" for f in acc.split("-"))
         return ["1 %d %d 0 %d %d" % ((2 if a == b else 1,) + tuple((a + b).count(o) for o in "xpq"))]
     if src == "wrapped":
         own, whose = "1 0 0 0 0 0", WRAPPED[acc][1:]
@@ -452,10 +457,11 @@ def read_refused():
 def write_refused(names):
     ways = {}
     for n in names: ways.setdefault(n.rsplit(".", 1)[0], []).append(n.rsplit(".", 1)[1])
-    order = list(WAYS)
+    order = list(WAYS) + list(SHAPES)
     with open(REFUSED, "w") as fh:
         fh.write("# What nurlc refuses of handback.py's functions over a type that cannot be copied\n"
-                 "# (written by `handback.py --only nocopy. --write`): where the value is, then the ways.\n")
+                 "# (written by `handback.py --only nocopy. --write`): where the value is, then the ways\n"
+                 "# (of a literal: how its fields are named, then the literals).\n")
         for k, v in ways.items(): fh.write("%s %s\n" % (k, " ".join(sorted(v, key=order.index))))
 
 

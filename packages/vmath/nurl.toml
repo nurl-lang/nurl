@@ -1,0 +1,8 @@
+[package]
+name = "vmath"
+version = "0.1.1"
+nurl-version = "0.107.0"
+license = "MIT OR Apache-2.0"
+description = "The mathematics of 3-D graphics in pure NURL: vectors, quaternions, affine transforms, boxes, colour (sRGB, blackbody), curves and easing, and seeded noise (gradient, value, cellular, fractal, ridged, curl) that gives the same numbers on every machine. Values, no handles; no dependencies."
+
+[dependencies]

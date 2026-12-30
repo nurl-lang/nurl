@@ -16,28 +16,40 @@ $ `value.nu`
     EStr ( Rc LStr )
     ELocal i
     EUp i
-    EIndex IndexExpr
-    ECall CallExpr
-    EMethod MethodExpr
+    EChain ChainExpr
     EFunc FuncAst
-    EBin BinExpr
     EUn UnExpr
     ETable TableExpr
     EParen ParenExpr
 }
 
-: IndexExpr { Expr obj Expr key i line }
+// What leans to the left: `a.b[c](d):e()` and `a + b - c and d`. Each link takes
+// the value of all before it, so that link k's value is the base's and that of
+// links 1 to k. As a tree this would be as deep as a program's longest chain,
+// which nothing bounds, and so would be every walk of it, its release too; what
+// leans to the right and what stands in parentheses is a tree, whose depth the
+// parser bounds (MAX_DEPTH).
+: ChainExpr { Expr base ( Vec Link ) links }
 
-: CallExpr { Expr f ( Vec Expr ) args i line }
+: | Link {
+    LIndex IndexLink
+    LCall CallLink
+    LMethod MethodLink
+    LBin BinLink
+}
 
-: MethodExpr { Expr obj ( Rc LStr ) name ( Vec Expr ) args i line }
+: IndexLink { Expr key i line }
+
+: CallLink { ( Vec Expr ) args i line }
+
+: MethodLink { ( Rc LStr ) name ( Vec Expr ) args i line }
 
 : | BinOp {
     BAdd BSub BMul BMod BPow BDiv BIDiv BBand BBor BBxor BShl BShr
     BConcat BEq BLt BLe BNe BGt BGe BAnd BOr
 }
 
-: BinExpr { BinOp op Expr l Expr r i line }
+: BinLink { BinOp op Expr r i line }
 
 : | UnOp { UNeg UBNot UNot ULen }
 
@@ -112,4 +124,34 @@ $ `value.nu`
     b vararg
     i line
     i last_line
+}
+
+// `e` with one more link.
+@ expr_link sink Expr e sink Link l → Expr {
+    ?? e {
+        EChain x → {
+            ( vec_push [Link] . x links l )
+            ^ e
+        }
+        _ → {}
+    }
+    // (most have one link or two)
+    : ( Vec Link ) links ( vec_with_cap_packed [Link] 2 )
+    ( vec_push [Link] links l )
+    ^ @ Expr { EChain @ ChainExpr { e links } }
+}
+
+// Whether the last link of a chain is a call, or an index.
+@ expr_is_call Expr e → b {
+    ^ ?? e {
+        EChain x → ?? ( vec_at [Link] . x links - ( vec_len [Link] . x links ) 1 ) { LCall _l → T LMethod _l → T _ → F }
+        _ → F
+    }
+}
+
+@ expr_is_index Expr e → b {
+    ^ ?? e {
+        EChain x → ?? ( vec_at [Link] . x links - ( vec_len [Link] . x links ) 1 ) { LIndex _l → T _ → F }
+        _ → F
+    }
 }

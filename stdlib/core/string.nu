@@ -108,6 +108,8 @@ $ `stdlib/core/char.nu`
 // NUL is no white space, sign or digit, so each scan stops on it — and the
 // digits stop being read once the value has saturated.
 @ nurl_str_to_int s str → i {
+    // (A null string reads as the empty one: what `getenv` says of a name not set.)
+    ? == # i str 0 { ^ 0 } {}
     : *u p # *u str
     : ~ i k 0
     : ~ i c & # i . p k 255

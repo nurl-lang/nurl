@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Rejected compilation must preserve diagnostics, emit no IR and release owners."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
@@ -80,6 +81,34 @@ class CompilerCleanupTest(unittest.TestCase):
         tags = re.findall(r'^: i (TG_[A-Z_0-9]+) (\d+)', source, re.M)
         self.assertGreater(len(tags), 30)
         self.assertEqual(len({value for _, value in tags}), len(tags), sorted(tags, key=lambda t: int(t[1])))
+
+    def test_device_functions_that_take_an_address_are_raw(self):
+        # stdlib/hal's functions of a plain number that reaches memory are raw
+        # to a program by a list in nurlc.nu: mmio_write64 was not on it, and
+        # checked code wrote anywhere (AGORA-2096).
+        listed = set(re.search(r'@ __bck_raw_addr_call_l s base → b \{\s*\^ \( str_contains_word `([^`]*)`',
+                               (ROOT / 'compiler/nurlc.nu').read_text())[1].split())
+        bodies = {}
+        for path in sorted((ROOT / 'stdlib/hal').glob('*.nu')):
+            text = re.sub(r'`[^`]*`|//[^\n]*', '``', path.read_text())
+            for m in re.finditer(r'^((?:\w+ )*)@ (\w+) ([^{]*?)→ [^{]*\{', text, re.M):
+                depth, end = 1, m.end()
+                while depth:
+                    depth += {'{': 1, '}': -1}.get(text[end], 0)
+                    end += 1
+                bodies[m[2]] = (path.name, m[3].split(), text[m.end():end])
+        reach = {n for n, (_, _, body) in bodies.items() if '# *' in body}
+        self.assertIn('mmio_write32', reach)
+        while True:
+            more = {n for n, (_, _, body) in bodies.items()
+                    if any(re.search(r'\( %s\b' % c, body) for c in reach)} - reach
+            if not more:
+                break
+            reach |= more
+        # (esp32.nu's give the registers of one chip, at addresses of their own.)
+        open_ = sorted(n for n in reach - listed
+                       if not n.startswith('__') and bodies[n][0] != 'esp32.nu' and bodies[n][1][:1] == ['i'])
+        self.assertEqual(open_, [])
 
     def test_no_global_knows_a_lexer_by_its_address(self):
         # The next lexer may stand where a freed one stood, and what was kept of
@@ -187,14 +216,20 @@ class CompilerCleanupTest(unittest.TestCase):
         cases = sorted(path.stem for path in (ROOT/'compiler/tests/outputs').glob('*.txt')
                        if path.read_bytes().startswith(b'COMPILE FAIL\n'))
         self.assertTrue(cases, 'no rejected-source fixtures found')
-        for case in cases:
+        # One shell gives every fixture's flag, and the compilers run side by
+        # side: a thousand of them in turn took two minutes of four cores.
+        flags = subprocess.run(['bash', '-c',
+            'source compiler/tests/test_harness.sh; for c; do printf "%s\\n" "$(test_compiler_flag "$c")"; done',
+            'compiler-cleanup', *cases], cwd=ROOT, capture_output=True,
+            text=True, timeout=60, check=True).stdout
+        flags = [line.strip() for line in flags.splitlines()]
+        self.assertEqual(len(flags), len(cases), 'one line of flags for each fixture')
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            runs = [pool.submit(self.reject, ROOT/f'compiler/tests/{case}.nu', '--check',
+                                *([flag] if flag else [])) for case, flag in zip(cases, flags)]
+        for case, run in zip(cases, runs):
             with self.subTest(case=case):
-                flag = subprocess.run(['bash', '-c',
-                    'source compiler/tests/test_harness.sh; test_compiler_flag "$1"',
-                    'compiler-cleanup', case], cwd=ROOT, capture_output=True,
-                    text=True, timeout=10, check=True).stdout.strip()
-                self.reject(ROOT/f'compiler/tests/{case}.nu', '--check',
-                            *([flag] if flag else []))
+                run.result()
 
     def test_error_limit_still_cleans_the_compilation(self):
         path = self.root/'many.nu'

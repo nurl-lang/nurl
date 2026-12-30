@@ -125,4 +125,41 @@ validate_test_verdicts() {
             exit bad
         }' "$selected" "$verdicts" >&2
 }
-export -f compile_test test_compiler_flag publish_test_golden
+# test_object LL OBJ COMMAND…: `COMMAND… -c LL -o OBJ`, or the object an
+# earlier run made of the same module with the same compiler and flags.
+#
+# With NURL_TEST_OBJECTS=DIR (CI sets it; unset, everything is compiled) an
+# object that took clang a second or so stays in DIR under the SHA-256 of
+# all that made it: the module's text, the command, the clang and the bitcode
+# it links in. A hundred programs carry the network stack, two thirds of the
+# corpus's compile time, and most changes leave their modules as they were. nurlc
+# still compiles every program, and every program is linked and run. DIR/used
+# names what this run took or made (.github/actions/test-objects keeps that).
+test_object() {
+    local ll="$1" obj="$2" key t; shift 2
+    if [[ -z "${NURL_TEST_OBJECTS:-}" ]]; then "$@" -c "$ll" -o "$obj"; return; fi
+    key=$({ printf '%s\n' "$NURL_TEST_OBJECTS_CC" "$@"; cat "$ll"; } | sha256sum) || return 1
+    key="${key%% *}"
+    if [[ -f "$NURL_TEST_OBJECTS/$key" ]] && cp "$NURL_TEST_OBJECTS/$key" "$obj"; then
+        : > "$NURL_TEST_OBJECTS/used/$key"; return 0
+    fi
+    t=$SECONDS
+    "$@" -c "$ll" -o "$obj" || return
+    if (( SECONDS - t >= 1 )); then
+        cp "$obj" "$NURL_TEST_OBJECTS/.$key.$$" && mv -f "$NURL_TEST_OBJECTS/.$key.$$" "$NURL_TEST_OBJECTS/$key" &&
+            : > "$NURL_TEST_OBJECTS/used/$key"
+    fi
+    return 0
+}
+
+# init_test_objects CLANG [FILE…]: what test_object's keys hold beside the
+# module and the command: the compiler, and files the command reads.
+init_test_objects() {
+    [[ -n "${NURL_TEST_OBJECTS:-}" ]] || return 0
+    command -v sha256sum >/dev/null || { echo "test objects: no sha256sum; everything is compiled" >&2; NURL_TEST_OBJECTS=""; return 0; }
+    mkdir -p "$NURL_TEST_OBJECTS/used" || return 2
+    NURL_TEST_OBJECTS="$(cd "$NURL_TEST_OBJECTS" && pwd)"
+    NURL_TEST_OBJECTS_CC="$("$1" --version; "$1" -dumpmachine; shift; for f in "$@"; do sha256sum < "$f"; done)"
+    export NURL_TEST_OBJECTS NURL_TEST_OBJECTS_CC
+}
+export -f compile_test test_compiler_flag publish_test_golden test_object

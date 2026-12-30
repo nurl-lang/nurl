@@ -55,6 +55,9 @@ mkdir -p "$OUTDIR/work"
 # business — the NURL socket layer and the bare runtime stand in for them.
 # shellcheck source=../compiler/tests/test_skips.sh
 . "$TESTS/test_skips.sh"
+# shellcheck source=../compiler/tests/test_harness.sh
+. "$TESTS/test_harness.sh"
+init_test_objects "${NURL_TARGET_CC:-${CC:-clang}}" || exit 2
 
 names=("$@")
 if [ ${#names[@]} -eq 0 ]; then

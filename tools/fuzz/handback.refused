@@ -1,9 +1,10 @@
 # What nurlc refuses of handback.py's functions over a type that cannot be copied
-# (written by `handback.py --only nocopy. --write`): where the value is, then the ways.
-nocopy.whole.name join_local_mutable block_join_local block_join_name block_join_match arm_join_local defer_join_local falls_block_join_local
-nocopy.whole.second join_local_mutable block_join block_join_local block_join_name block_join_match arm_join_local defer_join defer_join_local falls_block_join falls_block_join_local
+# (written by `handback.py --only nocopy. --write`): where the value is, then the ways
+# (of a literal: how its fields are named, then the literals).
+nocopy.whole.name join_local_mutable block_join_local block_join_match arm_join_local defer_join_local falls_block_join_local
+nocopy.whole.second join_local_mutable block_join_local block_join_match arm_join_local defer_join_local falls_block_join_local
 nocopy.field.read assigned_fresh join_local_mutable made_through made block_join_local block_join_name block_join_match arm_join_local defer_join_local falls_block_join_local
-nocopy.field.second assigned_fresh join_local_mutable made_through made block_join block_join_local block_join_name block_join_match arm_join_local defer_join defer_join_local falls_block_join falls_block_join_local
+nocopy.field.second assigned_fresh join_local_mutable made_through made block_join_local block_join_name block_join_match arm_join_local defer_join_local falls_block_join_local
 nocopy.field.bound assigned_fresh join_local_mutable made_through made block_join block_join_local block_join_name block_join_match arm_join_local defer_join defer_join_local falls_block_join falls_block_join_local
 nocopy.element.at ret block blocks early early_fresh assigned_fresh join_local_mutable made_through made block_join_local block_join_name block_join_match arm_join_local defer_join_local falls falls_block falls_block_join_local
 nocopy.element.second bound mutable assigned_fresh join_local_mutable made_through made block_join_local block_join_name block_join_match arm_join_local defer_join_local falls_block_join_local
@@ -65,3 +66,227 @@ nocopy.inout_option.second assigned_fresh join_local_mutable made_through made b
 nocopy.inout_replaced.bound call calls bound_call call_changed call_below mutable block_call join_mutable match_mutable join_call pick pick_bound assigned_call join_local_mutable assigned_through made_through block_join block_join_local block_join_name block_join_match arm_join_local defer_join defer_join_local early_literal early_named falls_call falls_block_call falls_block_join falls_block_join_local falls_arm_call falls_arm_block_call
 nocopy.inout_replaced.mutable call calls bound_call call_changed call_below mutable block_call join_mutable match_mutable join_call pick pick_bound assigned_call join_local_mutable assigned_through made_through block_join block_join_local block_join_name block_join_match arm_join_local defer_join defer_join_local early_literal early_named falls_call falls_block_call falls_block_join falls_block_join_local falls_arm_call falls_arm_block_call
 nocopy.inout_replaced.second call calls bound_call call_changed call_below mutable block_call join_mutable match_mutable join_call pick pick_bound assigned_call join_local_mutable assigned_through made_through block_join block_join_local block_join_name block_join_match arm_join_local defer_join defer_join_local early_literal early_named falls_call falls_block_call falls_block_join falls_block_join_local falls_arm_call falls_arm_block_call
+nocopy.literal.part bound first last option enum arm variant variant_last variant_option variant_field variant_box variant_box_lent variant_bound
+nocopy.literal.mutable bound first last option enum arm variant variant_last variant_option variant_field variant_box variant_box_lent variant_bound
+nocopy.literal.call bound first last option enum arm variant variant_last variant_option variant_field variant_box variant_box_lent variant_bound
+nocopy.literal.call_part bound first last option enum arm variant variant_last variant_option variant_field variant_box variant_box_lent variant_bound
+nocopy.literal.bound_call bound first last option enum arm variant variant_last variant_option variant_field variant_box variant_box_lent variant_bound
+nocopy.literal.join bound first last option enum arm variant variant_last variant_option variant_field variant_box variant_box_lent variant_bound
+nocopy.literal.join_bound bound first last option enum arm variant variant_last variant_option variant_field variant_box variant_box_lent variant_bound
+nocopy.literal.assigned bound first last option enum arm variant variant_last variant_option variant_field variant_box variant_box_lent variant_bound
+nocopy.literal.name bound variant_box_lent variant_bound
+nocopy.literal.second bound variant_box_lent variant_bound
+nocopy.literal.third bound variant_box_lent variant_bound
+nocopy.literal.part-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-fresh pair pair_own variant_pair variant_pair_own
+nocopy.literal.name-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.name-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.name-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.name-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.name-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.name-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.name-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.name-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.name-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.second-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.second-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.second-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.second-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.second-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.second-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.second-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.second-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.second-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.third-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.third-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.third-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.third-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.third-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.third-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.third-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.third-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.third-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-fresh pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-part pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-name pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-second pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-third pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-join pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.call-fresh pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-part pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-name pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-second pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-third pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-join pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.call_part-fresh pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-part pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-name pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-second pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-third pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-join pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.bound_call-fresh pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.join-fresh pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-part pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-name pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-second pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-third pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-join pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-fresh pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-part pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-name pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-second pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-third pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-join pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-local pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-second_local pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-second_taken pair pair_own variant_pair variant_pair_own
+nocopy.literal.assigned-fresh pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-part pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-name pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-second pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-third pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-join pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.local-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-part pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-name pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-second pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-third pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-join pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_local-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.taken-part pair pair_own variant_pair variant_pair_own
+nocopy.literal.taken-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.taken-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.taken-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.taken-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.taken-join pair pair_own variant_pair variant_pair_own
+nocopy.literal.taken-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.taken-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-part pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-name pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-second pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-third pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-join pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.second_taken-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.fresh-part pair pair_own variant_pair variant_pair_own
+nocopy.literal.fresh-mutable pair pair_own variant_pair variant_pair_own
+nocopy.literal.fresh-call pair pair_own variant_pair variant_pair_own
+nocopy.literal.fresh-call_part pair pair_own variant_pair variant_pair_own
+nocopy.literal.fresh-bound_call pair pair_own variant_pair variant_pair_own
+nocopy.literal.fresh-join pair pair_own variant_pair variant_pair_own
+nocopy.literal.fresh-join_bound pair pair_own variant_pair variant_pair_own
+nocopy.literal.fresh-assigned pair pair_own variant_pair variant_pair_own
+nocopy.literal.part-name pair_own variant_pair variant_pair_own
+nocopy.literal.part-second pair_own variant_pair variant_pair_own
+nocopy.literal.part-third pair_own variant_pair variant_pair_own
+nocopy.literal.part-join pair_own variant_pair variant_pair_own
+nocopy.literal.name-part pair_own variant_pair variant_pair_own
+nocopy.literal.name-second pair_own variant_pair variant_pair_own
+nocopy.literal.name-third pair_own variant_pair variant_pair_own
+nocopy.literal.name-join pair_own variant_pair variant_pair_own
+nocopy.literal.second-part pair_own variant_pair variant_pair_own
+nocopy.literal.second-name pair_own variant_pair variant_pair_own
+nocopy.literal.second-third pair_own variant_pair variant_pair_own
+nocopy.literal.second-join pair_own variant_pair variant_pair_own
+nocopy.literal.third-part pair_own variant_pair variant_pair_own
+nocopy.literal.third-name pair_own variant_pair variant_pair_own
+nocopy.literal.third-second pair_own variant_pair variant_pair_own
+nocopy.literal.third-join pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-part pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-name pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-second pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-third pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-join pair_own variant_pair variant_pair_own
+nocopy.literal.mutable-join_bound pair_own variant_pair variant_pair_own
+nocopy.literal.join-part pair_own variant_pair variant_pair_own
+nocopy.literal.join-name pair_own variant_pair variant_pair_own
+nocopy.literal.join-second pair_own variant_pair variant_pair_own
+nocopy.literal.join-third pair_own variant_pair variant_pair_own
+nocopy.literal.join_bound-mutable pair_own variant_pair variant_pair_own
+nocopy.literal.local variant_box_lent
+nocopy.literal.second_local variant_box_lent
+nocopy.literal.taken variant_box_lent
+nocopy.literal.second_taken variant_box_lent
+nocopy.literal.fresh variant_box_lent

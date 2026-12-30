@@ -617,6 +617,15 @@ jobs share a `--san` one, and `certify.yml`'s Linux jobs one with `nurl-cert`.
 It names the tree it was built from, and a job of another tree refuses it. A new
 job takes it with `needs: toolchain` and `uses: ./.github/actions/toolchain`.
 
+**The corpus's objects.** A hundred programs of the corpus carry the network
+stack, and clang takes two thirds of the corpus's time for them. Where
+`NURL_TEST_OBJECTS=DIR` is set, the runners (`run_tests.sh`, `run_san_tests.sh`,
+`run_nolibc_tests.sh`, `run_tests.ps1`) take the object of a program from `DIR` when its LLVM IR,
+the compiler and the flags are those it was made with (`test_object`); `nurlc`
+still compiles every program, and every program is linked and run. CI keeps
+the objects of the commits `main` took (`.github/actions/test-objects`).
+Unset, everything is compiled.
+
 **The unikernel jobs** run in the queue, and with `ci:full`, for a change of
 what they test: `unikernel/`, `compiler/`, `stdlib/`, `nurl.sh`, `build.sh`,
 `tools/nurlpkg/` and the packages the guest runs (`swarm-mcp`, `nwasm`,
@@ -635,7 +644,7 @@ cancels the runs of groups the queue has dropped.
 **A group that its pull request has tested.** When `main` has not moved since
 a pull request's own run, the queue's group for it is the same files on the
 same base. The jobs that both runs have (the build, the corpus, the gates and
-all of `certify.yml`) are then not done again; the queue runs its own part: FreeBSD,
+`certify.yml`'s on Linux) are then not done again; the queue runs its own part: FreeBSD,
 Windows, the sanitizers, the unikernel and the failure controls. A run that passed leaves
 an artifact named after the two trees, and `tools/ci_tested.py` answers yes only
 for that name, that pull request's present head and a run that passed as a whole.
@@ -652,6 +661,9 @@ parity job and the elab job, since those programs import the library, and none
 of the other three. Each workflow ends in a job that always reports, **`formal gate`** and **`certify gate`**: it passes when its jobs passed or the change
 does not touch them, and fails on anything else. A push to `main` of a commit
 that the queue proved or certified runs neither again.
+
+The jobs of `certify.yml` on Windows and AArch64 run in the queue, for every change of the
+chain, and on a pull request labelled `ci:full`.
 
 **`certify.yml`'s Lean work.** Each Linux job sets itself up with
 `.github/actions/certify-setup` and takes a part: the selftest in two jobs

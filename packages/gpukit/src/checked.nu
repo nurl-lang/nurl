@@ -400,17 +400,22 @@ unsafe @ __gkc_store i idx ( Arc GkcBuilt ) a → ( Arc GkcBuilt ) {
 
 // The math a body may call.
 @ __gkc_callable s w → b {
-    ? ( __gkc_word_in `LD ST if for while switch return sizeof min max abs fabs fabsf sqrt sqrtf rsqrt rsqrtf exp expf exp2 exp2f expm1 log logf log2 log2f log1p log1pf log10 sin sinf cos cosf tan tanf tanh tanhf sinh cosh atan atanf atan2 atan2f asin acos pow powf fmin fminf fmax fmaxf floor floorf ceil ceilf round roundf trunc truncf fmod fmodf erf erff erfc erfcf isnan isinf isfinite copysign copysignf __dadd_rn __dsub_rn __dmul_rn __ddiv_rn __fadd_rn __fsub_rn __fmul_rn __fdiv_rn __fsqrt_rn __dsqrt_rn SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 IMMA16832 IMMA16816 HPACK2 DP4A PERM LOCAL_D LOCAL_F LOCAL_L LD16 LD32 LD4 LDQ F16 BF16 FKEY WIN WINS LEN WIN2 LD2 ST2 ROWS COLS WIN3 LD3 ST3 PLANES` w ) { ^ T } {}
+    ? ( __gkc_word_in `LD ST if for while switch return sizeof min max abs fabs fabsf sqrt sqrtf rsqrt rsqrtf exp expf exp2 exp2f expm1 log logf log2 log2f log1p log1pf log10 log10f sin sinf cos cosf tan tanf tanh tanhf sinh cosh atan atanf atan2 atan2f asin asinf acos acosf pow powf fmin fminf fmax fmaxf floor floorf ceil ceilf round roundf trunc truncf fmod fmodf erf erff erfc erfcf isnan isinf isfinite copysign copysignf __dadd_rn __dsub_rn __dmul_rn __ddiv_rn __fadd_rn __fsub_rn __fmul_rn __fdiv_rn __fsqrt_rn __dsqrt_rn SYNC SHARED_D SHARED_F SHARED_L SHFL_DOWN SHFL_XOR MMA16816 IMMA16832 IMMA16816 HPACK2 DP4A PERM LOCAL_D LOCAL_F LOCAL_L LD16 LD32 LD4 LDV4 LDQ F16 BF16 FKEY WIN WINS LEN WIN2 LD2 ST2 ROWS COLS WIN3 LD3 ST3 PLANES AS_FLOAT AS_UINT CLZ POPC FN` w ) { ^ T } {}
     ^ ( __gkc_type w )
 }
 
 @ __gkc_type s w → b {
-    ^ ( __gkc_word_in `float double int long short char unsigned signed bool void auto const size_t` w )
+    ^ ( __gkc_word_in `float double int long short char unsigned signed bool void auto const size_t vec2 vec3 vec4` w )
 }
 
-// Names a body may not use at all.
+// The functions of the vector types. A binding may have such a name (`length`,
+// say): the kernel then has no such function.
+@ __gkc_vecfn s w → b { ^ ( __gkc_word_in `dot cross length normalize mix clamp reflect` w ) }
+
+// Names a body may not use at all. (The launch's own coordinates are given as
+// `tid`, `bid` and `gid`, whose names the rule for SYNC() knows.)
 @ __gkc_banned s w → b {
-    ? ( __gkc_word_in `asm goto typedef struct union class template typename new delete operator this extern static register namespace using reinterpret_cast const_cast static_cast dynamic_cast decltype alignas volatile nullptr NULL` w ) { ^ T } {}
+    ? ( __gkc_word_in `asm goto typedef struct union class template typename new delete operator this extern static register namespace using reinterpret_cast const_cast static_cast dynamic_cast decltype alignas volatile nullptr NULL blockIdx threadIdx blockDim gridDim` w ) { ^ T } {}
     // gpukit's own names, and every reserved one, bar the intrinsics
     : ( Slice u ) wv ( slice_of_str w )
     ? & >= ( slice_len [u] wv ) 2 & == ( slice_byte wv 0 ) 95 == ( slice_byte wv 1 ) 95 {
@@ -426,24 +431,90 @@ unsafe @ __gkc_store i idx ( Arc GkcBuilt ) a → ( Arc GkcBuilt ) {
     ^ o
 }
 
-// `body` with ` = 0` after each local declared without a value (`inits`,
-// byte offsets, ascending).
+// What __gkc_check asks to have written into a body, `4 · offset + kind`,
+// ascending: kind 0 a value for a local declared without one; 1 the value a
+// helper that runs on to its end gives back (in C++ that is undefined
+// behaviour, not just a stale number); 2 the end of a helper's declaration.
+@ __gkc_ins_text i kind → s {
+    ? == kind 0 { ^ ` = 0` } {}
+    ? == kind 1 { ^ ` return {}; ` } {}
+    ^ `;`
+}
+
 @ __gkc_with_inits s body ( Vec i ) inits → String {
     : ( Slice u ) b ( slice_of_str body )
     : i n ( slice_len [u] b )
-    : ~ String o ( string_with_cap + n * 4 ( vec_len [i] inits ) )
+    : ~ String o ( string_with_cap + n * 12 ( vec_len [i] inits ) )
     : ~ i at 0
     : ~ i q 0
     : i m ( vec_len [i] inits )
     ~ < q m {
-        : i p ( vec_at [i] inits q )
+        : i e ( vec_at [i] inits q )
+        : i p / e 4
         ( string_push_window o b at - p at )
-        ( string_push_str o ` = 0` )
+        ( string_push_str o ( __gkc_ins_text % e 4 ) )
         = at p
         = q + q 1
     }
     ( string_push_window o b at - n at )
     ^ o
+}
+
+// A helper's head: `FN(type, name, type name, ...)` and its `{`, read as far as
+// the parameters.
+: GkcFn {
+    i next  // where the parameters start (the `)` when there are none)
+    b novalue  // declared void
+    String name
+    String err  // "" when the head is one
+}
+
+@ __gkc_fn_bad s why s at → GkcFn { ^ @ GkcFn { 0 F ( string_new ) ( __gkc_why why at ) } }
+
+@ __gkc_skip_ws ( Slice u ) b i from → i {
+    : ~ i k from
+    ~ & < k ( slice_len [u] b ) <= ( slice_byte b k ) 32 { = k + k 1 }
+    ^ k
+}
+
+@ __gkc_word_end ( Slice u ) b i from → i {
+    : ~ i k from
+    ~ & < k ( slice_len [u] b ) | ( __gkc_alpha ( slice_byte b k ) ) ( __gkc_digit ( slice_byte b k ) ) { = k + k 1 }
+    ^ k
+}
+
+// (`from`: behind the word FN. `taken`: the names a helper may not have.)
+@ __gkc_fn_head ( Slice u ) b i from s taken → GkcFn {
+    : s form `FN(type, name, type a, type b) { ... }`
+    : i n ( slice_len [u] b )
+    : ~ i k ( __gkc_skip_ws b from )
+    ? & < k n == ( slice_byte b k ) 40 {} { ^ ( __gkc_fn_bad form `FN` ) }
+    = k + k 1
+    : ~ b novalue F
+    : ~ i words 0
+    ~ T {
+        = k ( __gkc_skip_ws b k )
+        : i e ( __gkc_word_end b k )
+        : String w ( __gkc_sub b k e )
+        ? & ( __gkc_type ( string_data w ) ) ! ( __gkc_word_in `auto const` ( string_data w ) ) {} { ^ ( __gkc_fn_bad `a helper gives back a number, a vector or void` ( string_data w ) ) }
+        ? ( __gkc_eq ( string_data w ) `void` ) { = novalue T } {}
+        = words + words 1
+        = k ( __gkc_skip_ws b e )
+        ? >= k n { ^ ( __gkc_fn_bad form `FN` ) } {}
+        ? == ( slice_byte b k ) 44 { break } {}
+    }
+    ? & novalue > words 1 { ^ ( __gkc_fn_bad form `void` ) } {}
+    = k ( __gkc_skip_ws b + k 1 )
+    : i e2 ( __gkc_word_end b k )
+    : String nm ( __gkc_sub b k e2 )
+    : s ns ( string_data nm )
+    ? & ( __gkc_name_ok ns ) ! ( __gkc_vecfn ns ) {} { ^ ( __gkc_fn_bad `helper name` ns ) }
+    ? ( __gkc_word_in taken ns ) { ^ ( __gkc_fn_bad `a helper named like a binding, an array, a window or another helper` ns ) } {}
+    = k ( __gkc_skip_ws b e2 )
+    ? >= k n { ^ ( __gkc_fn_bad form ns ) } {}
+    ? == ( slice_byte b k ) 44 { ^ @ GkcFn { + k 1 novalue nm ( string_new ) } } {}
+    ? == ( slice_byte b k ) 41 { ^ @ GkcFn { k novalue nm ( string_new ) } } {}
+    ^ ( __gkc_fn_bad form ns )
 }
 
 // Is `body` inside the subset? `bufs` lists the buffer names LD / ST may
@@ -465,6 +536,13 @@ unsafe @ __gkc_store i idx ( Arc GkcBuilt ) a → ( Arc GkcBuilt ) {
     // name declares (after its type, or a `,` of the declaration)
     : ~ i decl -1
     : ~ b want_decl F
+    // helpers: the names that may be called, the one being declared (callable
+    // once its body has ended, so none calls itself), and where in it we are:
+    // 0 outside, 1 its parameters, 2 before its `{`, 3 its body
+    : ~ String fns ( string_new )
+    : ~ String fname ( string_new )
+    : ~ i infn 0
+    : ~ b novalue F
     ~ < k n {
         : i c ( slice_byte b k )
         ? | | == c 32 == c 10 | | == c 9 == c 13 == c 12 {
@@ -489,6 +567,21 @@ unsafe @ __gkc_store i idx ( Arc GkcBuilt ) a → ( Arc GkcBuilt ) {
             : String w ( __gkc_sub b s0 k )
             : s ws ( string_data w )
             ? ( __gkc_banned ws ) { ^ ( __gkc_why `name not allowed in a checked kernel` ws ) } {}
+            ? == infn 2 { ^ ( __gkc_why `a helper's body follows its parameters` ( string_data fname ) ) } {}
+            ? ( __gkc_eq ws `FN` ) {
+                ? & & == infn 0 == brace 0 & == paren 0 == prev 0 {} { ^ ( __gkc_why `a helper is declared at the body's own top level` ws ) }
+                : ~ String taken ( string_from bufs )
+                ( string_push_str taken ( string_data fns ) )
+                : GkcFn h ( __gkc_fn_head b k ( string_data taken ) )
+                ? > ( string_len . h err ) 0 { ^ ( string_clone . h err ) } {}
+                = fname ( string_clone . h name )
+                = novalue . h novalue
+                = infn 1
+                = paren 1
+                = k . h next
+                = prev 0
+                continue
+            } {}
             // UNROLL is a hint on the loop right after it, nothing else
             ? ( __gkc_eq ws `UNROLL` ) {
                 : ~ i j1 k
@@ -498,12 +591,12 @@ unsafe @ __gkc_store i idx ( Arc GkcBuilt ) a → ( Arc GkcBuilt ) {
             // A local declared without a value gets 0 (`inits`: where the
             // ` = 0` goes) — a C local read before it is given one is
             // undefined behaviour, not just a stale number.
-            ? & ! ( __gkc_type ws ) | want_decl == prev 2 {
+            ? & != infn 1 & ! ( __gkc_type ws ) | want_decl == prev 2 {
                 : ~ i j0 k
                 ~ & < j0 n <= ( slice_byte b j0 ) 32 { = j0 + j0 1 }
                 : i nc ? < j0 n ( slice_byte b j0 ) 0
                 ? | want_decl & != nc 40 & != nc 41 != nc 42 {
-                    ? & == nc 61 ! & < + j0 1 n == ( slice_byte b + j0 1 ) 61 {} { ( vec_push [i] inits k ) }
+                    ? & == nc 61 ! & < + j0 1 n == ( slice_byte b + j0 1 ) 61 {} { ( vec_push [i] inits * k 4 ) }
                     = decl paren
                     = want_decl F
                 } {}
@@ -523,18 +616,18 @@ unsafe @ __gkc_store i idx ( Arc GkcBuilt ) a → ( Arc GkcBuilt ) {
                 ? & == want_buf 2 ! ( __gkc_word_in outs ws ) { ^ ( __gkc_why `ST into a buffer that is not an output` ws ) } {}
                 ? & == want_buf 3 ! ( __gkc_word_in wbufs ws ) { ^ ( __gkc_why `LD16 / LD32 read a byte buffer (gk_call_bytes_in)` ws ) } {}
                 ? & == want_buf 9 ! ( __gkc_word_in qbufs ws ) { ^ ( __gkc_why `LDQ reads a byte buffer (gk_call_bytes_in) that starts 16-byte aligned and holds at least 16 bytes` ws ) } {}
-                ? & == want_buf 4 ! ( __gkc_word_in f4bufs ws ) { ^ ( __gkc_why `LD4 reads an f32 device buffer that starts 16-byte aligned and holds at least 4 elements, or a SHARED_F array of a multiple of 4` ws ) } {}
+                ? & == want_buf 4 ! ( __gkc_word_in f4bufs ws ) { ^ ( __gkc_why `LD4 / LDV4 read an f32 device buffer that starts 16-byte aligned and holds at least 4 elements, or a SHARED_F array of a multiple of 4` ws ) } {}
                 = want_buf 0
             } {}
             // a call: only LD / ST and the math list
             : ~ i j k
             ~ & < j n | == ( slice_byte b j ) 32 | == ( slice_byte b j ) 9 == ( slice_byte b j ) 10 { = j + j 1 }
             ? & < j n == ( slice_byte b j ) 40 {
-                ? ( __gkc_callable ws ) {} { ^ ( __gkc_why `call to a function outside the checked list` ws ) }
+                ? | ( __gkc_callable ws ) | ( __gkc_vecfn ws ) ( __gkc_word_in ( string_data fns ) ws ) {} { ^ ( __gkc_why `call to a function outside the checked list` ws ) }
                 ? ( __gkc_eq ws `LD` ) { = want_buf 1 } {}
                 ? ( __gkc_eq ws `ST` ) { = want_buf 2 } {}
                 ? | ( __gkc_eq ws `LD16` ) ( __gkc_eq ws `LD32` ) { = want_buf 3 } {}
-                ? ( __gkc_eq ws `LD4` ) { = want_buf 4 } {}
+                ? ( __gkc_word_in `LD4 LDV4` ws ) { = want_buf 4 } {}
                 ? ( __gkc_eq ws `LDQ` ) { = want_buf 9 } {}
                 ? ( __gkc_eq ws `LD2` ) { = want_buf 5 } {}
                 ? ( __gkc_eq ws `ST2` ) { = want_buf 6 } {}
@@ -557,6 +650,15 @@ unsafe @ __gkc_store i idx ( Arc GkcBuilt ) a → ( Arc GkcBuilt ) {
             = prev 1
             continue
         } {}
+        // `.x` of a value: a component. (No type a body can name has other
+        // members, and none is reached through an address.)
+        ? & & == c 46 == prev 1 < + k 1 n {
+            : i m ( slice_byte b + k 1 )
+            ? & & >= m 119 <= m 122 | >= + k 2 n ! | ( __gkc_alpha ( slice_byte b + k 2 ) ) ( __gkc_digit ( slice_byte b + k 2 ) ) {
+                = k + k 2
+                continue
+            } {}
+        } {}
         ? | | | == c 35 == c 34 == c 39 | | == c 91 == c 93 | == c 46 == c 92 { ^ ( __gkc_why `character not allowed in a checked kernel` ( string_data ( __gkc_char c ) ) ) } {}
         ? | | == c 64 == c 36 == c 96 { ^ ( __gkc_why `character not allowed in a checked kernel` ( string_data ( __gkc_char c ) ) ) } {}
         ? & == c 45 & < + k 1 n == ( slice_byte b + k 1 ) 62 { ^ ( __gkc_why `member access through a pointer` `->` ) } {}
@@ -578,16 +680,27 @@ unsafe @ __gkc_store i idx ( Arc GkcBuilt ) a → ( Arc GkcBuilt ) {
             continue
         } {}
         ? == c 40 { = paren + paren 1 = prev 0 = k + k 1 continue } {}
-        ? == c 41 { = paren - paren 1 ? < paren 0 { ^ ( __gkc_why `unbalanced )` `` ) } {} ? < paren decl { = decl -1 } {} = prev 1 = k + k 1 continue } {}
+        ? == c 41 { = paren - paren 1 ? < paren 0 { ^ ( __gkc_why `unbalanced )` `` ) } {} ? < paren decl { = decl -1 } {} ? & == infn 1 == paren 0 { = infn 2 = prev 0 } { = prev 1 } = k + k 1 continue } {}
         ? == c 59 { = decl -1 = want_decl F = prev 0 = k + k 1 continue } {}
         ? & == c 44 == paren decl { = want_decl T = prev 0 = k + k 1 continue } {}
-        ? == c 123 { = brace + brace 1 = prev 0 = k + k 1 continue } {}
-        ? == c 125 { = brace - brace 1 ? < brace 0 { ^ ( __gkc_why `unbalanced }` `` ) } {} = prev 0 = k + k 1 continue } {}
+        ? == c 123 { ? == infn 2 { = infn 3 } {} = brace + brace 1 = prev 0 = k + k 1 continue } {}
+        ? == infn 2 { ^ ( __gkc_why `a helper's body follows its parameters` ( string_data fname ) ) } {}
+        ? == c 125 { = brace - brace 1 ? < brace 0 { ^ ( __gkc_why `unbalanced }` `` ) } {}
+            ? & == infn 3 == brace 0 {
+                ? novalue {} { ( vec_push [i] inits + * k 4 1 ) }
+                ( vec_push [i] inits + * + k 1 4 2 )
+                ( string_push_char fns 32 ) ( string_push_str fns ( string_data fname ) )
+                = infn 0
+            } {}
+            = prev 0
+            = k + k 1
+            continue
+        } {}
         // any other operator or punctuation
         ? ( __gkc_word_in `43 45 47 37 61 60 62 33 126 94 124 63 58 59 44` ( nurl_str_int c ) ) { = prev 0 = k + k 1 continue } {}
         ^ ( __gkc_why `character not allowed in a checked kernel` ( string_data ( __gkc_char c ) ) )
     }
-    ? | != paren 0 != brace 0 { ^ ( __gkc_why `unbalanced ( ) or { } in the kernel body` `` ) } {}
+    ? | | != paren 0 != brace 0 != infn 0 { ^ ( __gkc_why `unbalanced ( ) or { } in the kernel body` `` ) } {}
     ^ ( string_new )
 }
 
@@ -891,6 +1004,92 @@ static __device__ inline void __gk_stl32(long long* p, long long n, long long i,
 `
 }
 
+// What a body with vectors, helpers or bit casts needs besides: a source of its
+// own, so that a kernel without them is built from what it always was.
+@ __gkc_vec_header → s {
+    ^ `#ifndef __GK_VEC_H
+#define __GK_VEC_H
+#define LDV4(b, i) __GK_LDV4_##b(i)
+#define AS_FLOAT(u) __gk_u2f((unsigned int)(u))
+#define AS_UINT(f) __gk_f2u((float)(f))
+#define CLZ(u) __gk_clz((unsigned int)(u))
+#define POPC(u) __gk_popc((unsigned int)(u))
+#ifdef __CUDACC__
+#define __GK_VF static __device__ __forceinline__
+#define __GK_VM __device__ __forceinline__
+#else
+#define __GK_VF static inline __attribute__((always_inline))
+#define __GK_VM inline __attribute__((always_inline))
+#endif
+#ifdef __CUDACC__
+__GK_VF int __gk_clz(unsigned int u) { return __clz((int)u); }
+__GK_VF int __gk_popc(unsigned int u) { return __popc(u); }
+#else
+__GK_VF int __gk_clz(unsigned int u) { return u != 0u ? __builtin_clz(u) : 32; }
+__GK_VF int __gk_popc(unsigned int u) { return __builtin_popcount(u); }
+#endif
+__GK_VF float __gk_u2f(unsigned int u) { union { unsigned int u; float f; } c; c.u = u; return c.f; }
+__GK_VF unsigned int __gk_f2u(float f) { union { unsigned int u; float f; } c; c.f = f; return c.u; }
+#ifdef __cplusplus
+// A helper: a function of the body's own, inlined where it is called. It sees
+// what is declared above it; its parameters are values.
+#define FN(ret, name, ...) auto name = [&](__VA_ARGS__) __attribute__((always_inline)) -> ret
+struct vec2 { float x, y; __GK_VM vec2(float a = 0.0f) : x(a), y(a) {} __GK_VM vec2(float a, float b) : x(a), y(b) {} };
+struct vec3 { float x, y, z; __GK_VM vec3(float a = 0.0f) : x(a), y(a), z(a) {} __GK_VM vec3(float a, float b, float c) : x(a), y(b), z(c) {} __GK_VM vec3(vec2 a, float c) : x(a.x), y(a.y), z(c) {} };
+struct vec4 { float x, y, z, w; __GK_VM vec4(float a = 0.0f) : x(a), y(a), z(a), w(a) {} __GK_VM vec4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {} __GK_VM vec4(vec3 a, float d) : x(a.x), y(a.y), z(a.z), w(d) {} };
+#define __GK_VOP(o) \\
+__GK_VF vec2 operator o(vec2 a, vec2 b) { return vec2(a.x o b.x, a.y o b.y); } \\
+__GK_VF vec2 operator o(vec2 a, float b) { return vec2(a.x o b, a.y o b); } \\
+__GK_VF vec2 operator o(float a, vec2 b) { return vec2(a o b.x, a o b.y); } \\
+__GK_VF vec2& operator o##=(vec2& a, vec2 b) { a = a o b; return a; } \\
+__GK_VF vec2& operator o##=(vec2& a, float b) { a = a o b; return a; } \\
+__GK_VF vec3 operator o(vec3 a, vec3 b) { return vec3(a.x o b.x, a.y o b.y, a.z o b.z); } \\
+__GK_VF vec3 operator o(vec3 a, float b) { return vec3(a.x o b, a.y o b, a.z o b); } \\
+__GK_VF vec3 operator o(float a, vec3 b) { return vec3(a o b.x, a o b.y, a o b.z); } \\
+__GK_VF vec3& operator o##=(vec3& a, vec3 b) { a = a o b; return a; } \\
+__GK_VF vec3& operator o##=(vec3& a, float b) { a = a o b; return a; } \\
+__GK_VF vec4 operator o(vec4 a, vec4 b) { return vec4(a.x o b.x, a.y o b.y, a.z o b.z, a.w o b.w); } \\
+__GK_VF vec4 operator o(vec4 a, float b) { return vec4(a.x o b, a.y o b, a.z o b, a.w o b); } \\
+__GK_VF vec4 operator o(float a, vec4 b) { return vec4(a o b.x, a o b.y, a o b.z, a o b.w); } \\
+__GK_VF vec4& operator o##=(vec4& a, vec4 b) { a = a o b; return a; } \\
+__GK_VF vec4& operator o##=(vec4& a, float b) { a = a o b; return a; }
+__GK_VOP(+) __GK_VOP(-) __GK_VOP(*) __GK_VOP(/)
+#undef __GK_VOP
+__GK_VF vec2 operator-(vec2 a) { return vec2(-a.x, -a.y); }
+__GK_VF vec3 operator-(vec3 a) { return vec3(-a.x, -a.y, -a.z); }
+__GK_VF vec4 operator-(vec4 a) { return vec4(-a.x, -a.y, -a.z, -a.w); }
+__GK_VF float dot(vec2 a, vec2 b) { return a.x * b.x + a.y * b.y; }
+__GK_VF float dot(vec3 a, vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+__GK_VF float dot(vec4 a, vec4 b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
+__GK_VF vec3 cross(vec3 a, vec3 b) { return vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+__GK_VF vec3 reflect(vec3 d, vec3 n) { return d - n * (2.0f * dot(d, n)); }
+__GK_VF float clamp(float x, float lo, float hi) { return fminf(fmaxf(x, lo), hi); }
+__GK_VF float mix(float a, float b, float t) { return a + (b - a) * t; }
+#define __GK_VFN(V, e) \\
+__GK_VF float length(V a) { return sqrtf(dot(a, a)); } \\
+__GK_VF V normalize(V a) { return a * (1.0f / sqrtf(dot(a, a))); } \\
+__GK_VF V mix(V a, V b, float t) { return a + (b - a) * t; } \\
+__GK_VF V mix(V a, V b, V t) { return a + (b - a) * t; }
+__GK_VFN(vec2, 0) __GK_VFN(vec3, 0) __GK_VFN(vec4, 0)
+#undef __GK_VFN
+__GK_VF vec2 fminf(vec2 a, vec2 b) { return vec2(fminf(a.x, b.x), fminf(a.y, b.y)); }
+__GK_VF vec2 fmaxf(vec2 a, vec2 b) { return vec2(fmaxf(a.x, b.x), fmaxf(a.y, b.y)); }
+__GK_VF vec3 fminf(vec3 a, vec3 b) { return vec3(fminf(a.x, b.x), fminf(a.y, b.y), fminf(a.z, b.z)); }
+__GK_VF vec3 fmaxf(vec3 a, vec3 b) { return vec3(fmaxf(a.x, b.x), fmaxf(a.y, b.y), fmaxf(a.z, b.z)); }
+__GK_VF vec4 fminf(vec4 a, vec4 b) { return vec4(fminf(a.x, b.x), fminf(a.y, b.y), fminf(a.z, b.z), fminf(a.w, b.w)); }
+__GK_VF vec4 fmaxf(vec4 a, vec4 b) { return vec4(fmaxf(a.x, b.x), fmaxf(a.y, b.y), fmaxf(a.z, b.z), fmaxf(a.w, b.w)); }
+__GK_VF vec4 __gk_ldv4(const float* p, long long n, long long i) { vec4 v; __GK_LD4W(p, n, i, v.x, v.y, v.z, v.w); return v; }
+#endif
+#endif
+`
+}
+
+@ __gkc_wants_vec s body → b {
+    : [s words [s | `vec2` `vec3` `vec4` `FN` `LDV4` `AS_FLOAT` `AS_UINT` `CLZ` `POPC` `clamp` `mix`]
+    ~ w words { ? >= ( nurl_str_find body w ) 0 { ^ T } {} }
+    ^ F
+}
+
 // The declaration, LD and ST of each per-thread array (`lcn` names, `lct`
 // types 0 double / 1 float / 2 long long, `lcz` sizes).
 @ __gkc_local_src inout String src ( Vec String ) lcn ( Vec i ) lct ( Vec i ) lcz → v {
@@ -952,6 +1151,7 @@ static __device__ inline void __gk_stl32(long long* p, long long n, long long i,
 // as a predicted branch does not. On a GPU the select is the cheap form.)
 @ __gkc_source GkCall c ( Vec i ) grp s kname s body b narrow ( Vec String ) lcn ( Vec i ) lct ( Vec i ) lcz ( Vec String ) wn ( Vec String ) wb ( Vec i ) wd → String {
     : ~ String src ( string_from ( __gkc_header ) )
+    ? ( __gkc_wants_vec body ) { ( string_push_str src ( __gkc_vec_header ) ) } {}
     : i nb ( vec_len [String] . c names )
     : ~ i k 0
     ~ < k nb {
@@ -1520,6 +1720,11 @@ unsafe @ __gkc_host_build inout GkCall c s kname s body i nthreads i block → (
         ? ( __gkc_word_in `return break continue switch case default do` w ) {
             ^ ( __gkc_why `a kernel with SYNC(), a shared array or a warp shuffle has no return / break / continue / switch / do (threads leaving early would miss a barrier)` w )
         } {}
+        // (the walk below follows names: a component given a value, or a
+        // helper's captures, would pass it by)
+        ? | ( __gkc_eq w `FN` ) & ( __gkc_eq w `.` ) ( __gkc_word_in `x y z w` ( __gkc_ti t + k 1 ) ) {
+            ^ ( __gkc_why `a kernel with SYNC(), a shared array or a warp shuffle has no helpers and no components` w )
+        } {}
         ? ( __gkc_word_in `if for while` w ) {
             : i he ( __gkc_close t + k 1 )
             ? ( __gkc_eq ( __gkc_ti t + he 1 ) `{` ) {} { ^ ( __gkc_why `a kernel with SYNC() braces every if / for / while body` w ) }
@@ -1947,6 +2152,7 @@ unsafe @ __gkc_host_build inout GkCall c s kname s body i nthreads i block → (
 
 @ __gkc_source_dev GkCall c s ent s body ( Vec String ) shn ( Vec i ) sht ( Vec i ) shz b coop b narrow ( Vec String ) lcn ( Vec i ) lct ( Vec i ) lcz i block ( Vec String ) wn ( Vec String ) wb ( Vec i ) wd → String {
     : ~ String src ( string_from ( __gkc_header ) )
+    ? ( __gkc_wants_vec body ) { ( string_push_str src ( __gkc_vec_header ) ) } {}
     ? coop {
         ( string_push_str src `#ifndef __GK_COOP_H
 #define __GK_COOP_H
@@ -2129,6 +2335,9 @@ static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0
                 ( string_push_str src `#undef __GK_LD4_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LD4_` ) ( string_push_str src nm )
                 ( string_push_str src ? narrow `(i, a0, a1, a2, a3) __GK_LD4N(__gk_p` `(i, a0, a1, a2, a3) __GK_LD4W(__gk_p` ) ( string_push_int src k )
                 ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i), a0, a1, a2, a3)\n` )
+                ( string_push_str src `#undef __GK_LDV4_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LDV4_` ) ( string_push_str src nm )
+                ( string_push_str src `(i) __gk_ldv4(__gk_p` ) ( string_push_int src k )
+                ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i))\n` )
             } {}
             ? == kd 9 {
                 ( string_push_str src `#undef __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `(i, v) ` )
@@ -2277,22 +2486,9 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
     ^ src
 }
 
-// Check `body` and run `nblocks` blocks of `block` threads of it over `c`'s
-// device buffers and scalars — nothing is copied: the kernel reads and
-// writes the buffers where they live. F — nothing launched — when the body
-// is outside the subset (gk_checked_error says why), a binding is not a
-// device buffer or a scalar, a buffer is empty, or one the kernel only
-// reads overlaps one it writes; F as well on a device error.
-// The kernel `body` builds to over `c`'s bindings, checked (cached by
-// name, bindings and body); none (an empty source, gk_checked_error c says
-// why) when it is refused.
-@ __gkc_dev_build GpuKit kit inout GkCall c s kname s body i nblocks i block → ( Arc GkcBuilt ) {
-    ^ ( __gkc_dev_build_g kit c kname body F \ → String { ^ ( string_from body ) } nblocks block )
-}
-
 // Which of the reads that depend on a buffer's alignment `body` makes: 1
 // for LD4, 2 for LDQ.
-@ __gkc_wide_reads s body → i { ^ + ? >= ( nurl_str_find body `LD4` ) 0 1 0 ? >= ( nurl_str_find body `LDQ` ) 0 2 0 }
+@ __gkc_wide_reads s body → i { ^ + ? | >= ( nurl_str_find body `LD4` ) 0 >= ( nurl_str_find body `LDV4` ) 0 1 0 ? >= ( nurl_str_find body `LDQ` ) 0 2 0 }
 
 // The same for the body a tag stands for, asked of the body once: name and
 // tag → what it reads.
@@ -2557,13 +2753,17 @@ unsafe @ __gkc_dev_build_g GpuKit kit inout GkCall c s kname s ident b tagged ( 
 // this kit's device; its words are their addresses and lengths. The buffers are
 // device memory that is freed only behind the kernels that run (cuda_free,
 // cuda_host_unregister), and a graph holds them (__gkc_held).
-unsafe @ gk_run_checked_dev GpuKit kit inout GkCall c s kname s body i nblocks i block → b {
-    : ( Arc GkcBuilt ) hit ( __gkc_dev_build kit c kname body nblocks block )
+unsafe @ __gkc_run_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ String ) mk i nblocks i block → b {
+    : ( Arc GkcBuilt ) hit ( __gkc_dev_build_g kit c kname ident tagged mk nblocks block )
     : GkcBuilt hb ( arc_get [GkcBuilt] hit )
     ? == 0 ( string_len . hb src ) { ^ F } {}
     : ( Vec i ) args ( __gkc_dev_args c )
     ? == nblocks 0 { ^ T } {}
     ^ ( _gk_run_held kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args ( __gkc_held kit . c db . c hb . c qb ) ( __gkc_pieces . c qb ) )
+}
+
+@ gk_run_checked_dev GpuKit kit inout GkCall c s kname s body i nblocks i block → b {
+    ^ ( __gkc_run_g kit c kname body F \ → String { ^ ( string_from body ) } nblocks block )
 }
 
 // gk_run_checked_dev with the body made only when it is not cached yet:
@@ -2578,14 +2778,8 @@ unsafe @ gk_run_checked_dev GpuKit kit inout GkCall c s kname s body i nblocks i
 // as the first. Memory safety does not rest on it — whatever runs was
 // checked against these very bindings (a second body that reads with LD4
 // or LDQ where the first did not is refused).
-// SAFETY: as gk_run_checked_dev.
-unsafe @ gk_run_checked_dev_tagged GpuKit kit inout GkCall c s kname s tag ( @ String ) mk i nblocks i block → b {
-    : ( Arc GkcBuilt ) hit ( __gkc_dev_build_g kit c kname tag T mk nblocks block )
-    : GkcBuilt hb ( arc_get [GkcBuilt] hit )
-    ? == 0 ( string_len . hb src ) { ^ F } {}
-    : ( Vec i ) args ( __gkc_dev_args c )
-    ? == nblocks 0 { ^ T } {}
-    ^ ( _gk_run_held kit ( string_data . hb src ) ( string_data . hb ename ) nblocks block args ( __gkc_held kit . c db . c hb . c qb ) ( __gkc_pieces . c qb ) )
+@ gk_run_checked_dev_tagged GpuKit kit inout GkCall c s kname s tag ( @ String ) mk i nblocks i block → b {
+    ^ ( __gkc_run_g kit c kname tag T mk nblocks block )
 }
 
 // ── Recorded launches ─────────────────────────────────────────────────
@@ -2697,19 +2891,15 @@ unsafe @ __gkc_record_g GpuKit kit inout GkCall c s kname s ident b tagged ( @ S
 // record has no such scalar. Any value is safe: a scalar is never an
 // address, and every index the kernel forms from it is still checked
 // against the buffers the record holds.
-@ gk_launch_set_i64 inout GkLaunch l s name i x → b {
+// SAFETY: the word is a scalar's (__gkc_launch_scalar), never an address's.
+unsafe @ gk_launch_set_i64 inout GkLaunch l s name i x → b {
     : i k ( __gkc_launch_scalar l name )
     ? < k 0 { ^ F } {}
-    ( vec_put [i] . l args k ( gpu_arg_i64 x ) )
+    ( vec_put [i] . l args k x )
     ^ T
 }
 
-@ gk_launch_set_f64 inout GkLaunch l s name f x → b {
-    : i k ( __gkc_launch_scalar l name )
-    ? < k 0 { ^ F } {}
-    ( vec_put [i] . l args k ( f64_to_bits x ) )
-    ^ T
-}
+@ gk_launch_set_f64 inout GkLaunch l s name f x → b { ^ ( gk_launch_set_i64 l name ( f64_to_bits x ) ) }
 
 // Launch `nblocks` blocks from now on (the block size was built in). F
 // when nblocks is negative.

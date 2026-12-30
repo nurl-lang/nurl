@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.33.16] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2171) where a function hands a closure it was handed to `recover`. A library function that takes a closure and calls none was taken for one that keeps it, and a closure that is kept must be one a thread could take. `recover` has the runtime run it, at once. What a library function does with a closure is read off its summary now: `invoke_only`, which nurlc writes for `recover` too.
+
+## [0.33.14] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2168) where a function with a result ends in a loop that only a `^` leaves (`~ T { … ? done { ^ k } {} … }`). The checker took what follows the loop for a place that a run comes to, with no result set. The term has a panic there now, after the loop, and the checker takes the end of code that cannot go on to be where the `^` left. No rule of A2 changed.
+
+## [0.33.13] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2136) where a value that holds a slice, a bit reader say, is handed to a function that writes numbers through another slice with `slice_put`. The stub of `slice_put` said that it changes something through a borrow, and a function that calls one that does takes no value that holds a view. A number written over a number ends nothing, and the stub says so now. The term does not show that write, so in such a program the element of a loop is any number, as one read out of a `Vec` is. `image` was refused for it.
+- **A correct program was refused** (AGORA-2151) where one `Vec` of numbers is handed twice to a function that only writes numbers in it (`copy v 4 v 0`, with `vec_put`). A parameter that a function changes at all was one that may end whatever views it. Where every line that changes it writes a number over a number (`vec_put`, `vec_set`, or a call of a function that does no more), it is read only now, as A2 sees it: the buffer neither moves nor ends. One that a line grows or cuts is as before. `objdet` and `video` were refused for it.
+- **A correct program was refused** (AGORA-2154) where a function hands back an element of a `Vec` in a field of its struct parameter (`^ ( vec_get . t segs k )`). It lies inside the elements, and the signature says so now where the struct names the element's type nowhere else.
+
+## [0.33.11] — 2026-12-30
+
+### Changed
+
+- **The destructor of a counted handle is followed** (AGORA-2156): `Shared_drop__T`, `Arc_drop__T`, `Box_drop__T`. It takes the handle's one pointer for a number, which the walk of owners does not follow, so the handle was a value that leaks. Every path of the function that lets the block go is read by itself now: the share goes once, or there is no block; the last one moves each owner out of the block, frees it once and names it no more; one that is not the last touches nothing; and nothing that may panic runs while a share is owed. Of 323 programs, 2,149 more functions are `validated`, and none fewer; and the releases in `rcbox_release__T` are no longer among the `assumed:` ones.
+
+## [0.33.10] — 2026-12-30
+
+### Fixed
+
+- **Soundness: an `unreachable` that a run can come to** (AGORA-2140). A block that ends in one was taken to end the run, so a function whose panic was taken out in front of it was `validated`, though LLVM may continue such a run as it likes. Each is asked for its reason now: a call that does not return is in front of it (the runtime's, or a function of the module whose every run ends in one), a branch on a constant leads elsewhere, or every value of the tag was asked for on the way there. No function that nurlc wrote loses its answer.
+- **Soundness: a release of memory nothing in the function follows** (AGORA-2139): `nurl_free` of an address made of a number, or read out of memory that is no slot of it, was in no graph and nothing was said of it. In checked code, where nurlc writes none, it has no answer now. In `unsafe` code, whose author answers for it, `tv` says so: `assumed: 7 releases of memory nothing here follows, in unsafe code: functions 5`, and `-v` names each function.
+
+## [0.33.9] — 2026-12-30
+
+### Changed
+
+- **A refusal is proved of the functions that are refused, not of the whole program** (AGORA-2106). A large program's verdict is stated in parts, so that the kernel lets go of one before the next; that the checker refuses it was one theorem about all of it, and took packages/RISC-V-emulator, 718 functions, to 9.2 GB (13.8 with 0.30.0, where the run ended in an error). It takes 1.4 GB and 17 s, a fifth of the time, and the package has its answer on a machine of 16 GB: refused. New: `formal/C/Refuse.lean`.
+- **A check that was killed is undecided** (AGORA-2106): `undecided: signal 9 stopped Lean before it had checked the program`, exit 4, and a bundle that was there stays. It was an error with no reason in it, exit 1.
+
+## [0.33.8] — 2026-12-30
+
+### Fixed
+
+- **Soundness: a call's result that a slot took over, used by its register after** (AGORA-2134). The register was a value of its own to the walk, so a function that released it by the register and by the slot, gave it to a second slot, or read it by the register once the slot had released it was `validated`. The register now names the slot's value: each of them is refused. nurlc writes none of them.
+- A struct literal with a call's new result in it, handed to nobody by the return, has no answer (AGORA-2134): the result was the literal's, the literal nobody's, and the leak was `validated`.
+- A release of a constant's address (`nurl_free` of a text written in the program) has no answer (AGORA-2134): it was no release the walk knew, and `validated`.
+
+### Changed
+
+- **The panic journal's own copy of a value, where nobody reads the journal** (AGORA-2130): in a function that runs under no `recover`, a slot that only the journal is given is no slot of its graph. Of 323 programs, 546 more functions are `validated`, and none fewer.
+- **A destructor of the program's own (`% Drop`) that a panic may leave is followed** (AGORA-2137): its parameter is in the panic journal with the release of its parts, `@__jglue_T`, since the destructor has run. `tv` reads it there, off its body, and refuses `@__jdrop_T`, which would run the destructor again. Of 323 programs, 240 more functions are `validated`, and none fewer.
+- A slot that holds an option or a result is known by its journal helper's name for it (`@__jdrop___opt.T`); a slot's flag that only the journal is told of, in a function that runs under no `recover`, is no reason to refuse it; and a release of a value's parts, or a take out of a `Vec`, whose constant flag makes it nothing is read as nothing. 156 more functions.
+- The reason "read or written in part" names the slot it is about.
+
 ## [0.33.7] — 2026-12-30
 
 ### Fixed

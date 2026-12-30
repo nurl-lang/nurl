@@ -386,6 +386,21 @@ else
     bad "a library function calling a safe private helper is safe code" "$(cat "$WORK/uu.core")"
 fi
 
+# A sealed field handed to a function compiled later: whether the callee
+# changes it is asked of the ownership engine, which does not run here
+# (AGORA-2150: the question found no tables, and nurlc stopped). What a
+# compile takes is lowered, and what it refuses is refused in its words.
+for f in sealed_field_read_and_copied diag_sealed_field_changed diag_sealed_field_changed_in_an_arm diag_sealed_field_changed_through_a_view diag_sealed_field_view_handed_back; do
+    (cd "$ROOT" && "$NURLC" "compiler/tests/$f.nu") > /dev/null 2> "$WORK/sf.ll"; a=$?
+    (cd "$ROOT" && "$NURLC" --emit-core "compiler/tests/$f.nu") > /dev/null 2> "$WORK/sf.core"; b=$?
+    case "$f" in diag_*) w=1 ;; *) w=0 ;; esac
+    if [ "$a" = "$w" ] && [ "$b" = "$w" ] && cmp -s "$WORK/sf.ll" "$WORK/sf.core"; then
+        note "$f: as a compile has it" "ok"
+    else
+        bad "$f: as a compile has it" "exit $a and $b: $(head -4 "$WORK/sf.core")"
+    fi
+done
+
 # `--emit-core` prints the IR, not LLVM IR.
 if grep -qE '^define |^declare ' "$WORK/a.core"; then bad "--emit-core prints no LLVM IR" "found a define"; else note "--emit-core prints no LLVM IR" "ok"; fi
 

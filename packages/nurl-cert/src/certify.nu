@@ -1868,6 +1868,8 @@ open A2 C
     // coverage, `unreached`; the rest of the bundle reads the same text.
     : Reached rc ( reach_cut . r1 out )
     : ~ String verdict ( string_from `accepted` )
+    // (`error`, and it was a signal that stopped Lean: exit 4, not 1)
+    : ~ b undecided F
     : ~ String reason ( string_new )
     : ~ Translated tr ( cert_translate . rc core T T )
     // (AGORA-1305) a term that reads library bodies has nothing assumed; if
@@ -2093,7 +2095,9 @@ open A2 C
             // (Lean's explanation of the failure may itself fail on a deep
             // term: the refusal is then proved in a run of its own)
             : b failed | ! . lr ran ( cert_lean_has_error . lr log )
-            ? & failed ( cert_lean_refutes ( string_data . o lean ) ( string_data formal ) out ( string_data work ) threads cond globs ) {
+            // (not after a run that a signal stopped: it says of no part that it failed)
+            : Refutation rf ? & failed == 0 . lr signal ( cert_lean_refutes ( string_data . o lean ) ( string_data formal ) out ( string_data work ) threads cond globs . lr log ) @ Refutation { F 0 0 . lr signal }
+            ? . rf proved {
                 = verdict ( string_from `refused` )
                 = reason ( string_from ? globs ? cond `the verified checker refuses the program (C.certOKGBA is false, proved by the kernel)` `the verified checker refuses the program (C.certOKGB is false, proved by the kernel)`
                 ? & threads cond `the verified checker refuses the program (C.certOK3BA is false, proved by the kernel)`
@@ -2106,8 +2110,16 @@ open A2 C
                     // program; cert_certify keeps the bundle there was)
                     = env_failed T
                     = verdict ( string_from `error` )
-                    = reason ( string_from `Lean did not check the claims: ` )
-                    ( string_push_str reason ( string_data ( __ct_first_line . lr log ) ) )
+                    ? != 0 . rf signal {
+                        = undecided T
+                        = reason ( string_from `undecided: signal ` )
+                        ( string_push_int reason . rf signal )
+                        ( string_push_str reason ` stopped Lean before it had checked the program` )
+                        ? == 9 . rf signal { ( string_push_str reason ` (as a machine does that has no memory left)` ) } {}
+                    } {
+                        = reason ( string_from `Lean did not check the claims: ` )
+                        ( string_push_str reason ( string_data ( __ct_first_line . lr log ) ) )
+                    }
                     ( nurl_eprint ( string_data . lr log ) )
                 } {}
             }
@@ -2640,5 +2652,5 @@ open A2 C
     } {}
     ? ( nc_is verdict `refused` ) { ^ 3 } {}
     ? ( nc_is verdict `unsupported` ) { ^ 2 } {}
-    ^ 1
+    ^ ? undecided 4 1
 }

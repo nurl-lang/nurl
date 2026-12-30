@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.11] — 2026-12-30
+
+### Added
+
+- `IfRows`, `iforest_train_at` and `iforest_score_rows_at` (AGORA-2066): the rows of a forest where they stand in the data, given by where the first one starts, how far the next one is and how many there are. They may overlap: every window of 100 rows of a time series is a row of `100 * n_cols` values, and nothing is copied. The forest and the scores are those of a copy, to the bit.
+
+### Performance
+
+- A tree costs its sample, not the number of rows: the list of row numbers that samples are drawn from is made once for a forest, not once for each tree.
+
 ## [0.1.10] — 2026-10-21
 
 ### Fixed

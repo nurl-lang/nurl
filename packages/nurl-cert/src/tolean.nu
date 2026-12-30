@@ -489,6 +489,17 @@ $ `marks.nu`
     // (AGORA-1625) What `__slice_param_d` answered, by function, parameter and
     // the depth it was asked at: 0 for no, 1 for yes.
     ( HashMap i i ) slpd
+    // (AGORA-2136) Does a library function write numbers through a view
+    // (`__num_writes`), and a function of the program's own read an element
+    // of a slice as the model holds it (`__elt_read`)? (C.Elab's CloTab.nwr,
+    // CloTab.ner.)
+    b nwr
+    b ner
+    // (AGORA-2151) The parameters, `Vec`s of numbers, that a function of the
+    // program's own changes only by writing numbers over numbers
+    // (`__nums_written`), by `<function> <number>`: read only, as A2 sees
+    // them. (C.Elab's CloTab.nsp.)
+    ( HashMap String i ) nsp
 }
 
 // What the translation changes as it goes: the closure interfaces and the
@@ -589,6 +600,16 @@ $ `marks.nu`
     // `continue` leaves the blocks inside the innermost body and the body's
     // own, `break` the loop's block too (C.Elab's `ld`, `M.loopExit`)
     ( Vec i ) lds
+    // (AGORA-2168) for each of them, does a `break` leave it; and is the loop
+    // being made one that nothing leaves but a `ret`, in no other loop
+    ( Vec b ) lbr
+    b lend
+    // (…was there one in the function)
+    b lnd
+    // (AGORA-2136) The loops' element variables that are any number: the
+    // program writes numbers through a slice, which its term does not show
+    // (__num_writes).
+    ( Vec i ) anyx
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -7311,7 +7332,11 @@ $ `marks.nu`
         : String i \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         : i e \ ( __argvar m t ( __opw m t r off 3 n 2 ) )
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        : ~ String st ( __edit_through t y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns e ) ) ) ) ( __own_place m p ( __opw m t r off 3 n 0 ) ) )
+        // (AGORA-2151: into a parameter only so changed, `m.nsp`, a read of
+        // it: the buffer is live)
+        : s vw ( __opw m t r off 3 n 0 )
+        : b only & ( __vref vw ) >= ( __mget . m nsp ( string_data ( __kio_key p ( __root_id vw ) ) ) ) 0
+        : ~ String st ? only ( __f2 `(.letv % (.at % .any) .skip)` ( string_data ( __ns ( __fresh t ) ) ) ( string_data ( __ns y ) ) ) ( __edit_through t y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns e ) ) ) ) ( __own_place m p vw ) )
         ? put { = st ( __f1 `(.ite .any % .panic)` ( string_data st ) ) } {}
         : ~ String rs ( string_from rest )
         ? != x ( __nil ) { = rs ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) } {}
@@ -9486,6 +9511,7 @@ $ `marks.nu`
         // open inside the body, `lds`)
         = . t depth + . t depth 2
         ( vec_push [i] . t lds . t depth )
+        ( vec_push [b] . t lbr F )
         ( vec_push [i] . r fr li ) ( vec_push [i] . r fr a ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr 5 )
         ( __rcall r li + j 1 k 1 )
         ^ @ !b String { T T }
@@ -9514,11 +9540,15 @@ $ `marks.nu`
         : i wv ( __fresh t )
         = . t depth + . t depth 2
         ( vec_push [i] . t lds . t depth )
+        ( vec_push [b] . t lbr F )
         // (AGORA-1009) a loop that changes its element: each one handed
         // over by `withElem` (FEW, __we_ok), an owner of the body's, not an
         // element read through the loop's view (t.elems)
         : b we ( __we_ok m t ls a k xid ( __pint h1 ) )
         ? we { ( vec_push [i] . t we ( __pint h1 ) ) } { ( vec_push [i] . t elems x ) }
+        // (AGORA-2136: a number of a buffer that something writes through a
+        // slice, which the term does not show: any number)
+        ? & & ! we | ( __eq ( string_data lt ) `(.vec .int)` ) ( __eq ( string_data lt ) `(.slice .int)` ) . m nwr { ( vec_push [i] . t anyx x ) } {}
         // (AGORA-1060: FEW's `wv` is the container's id where the body
         // consumes its element, -1 else: the loop takes the container over)
         : ~ i cw wv
@@ -9534,6 +9564,7 @@ $ `marks.nu`
         ? == nl 0 { ^ @ !b String { F ( __u m p `a break or continue outside a loop` ) } } {}
         : i ld ( vec_at [i] . t lds - nl 1 )
         ? < . t depth ld { ^ @ !b String { F ( __u m p `a break or continue outside its loop's body` ) } } {}
+        ? ( __eq w `break` ) { ( vec_put [b] . t lbr - nl 1 T ) } {}
         : String ex ( __f1 `(.exit %)` ( string_data ( __ns + - . t depth ld ? ( __eq w `break` ) 1 0 ) ) )
         ( vec_push [String] . r sv ex )
         ( vec_push [i] . r fr 2 )
@@ -10257,13 +10288,17 @@ $ `marks.nu`
         : i f5 ( __frf r base 5 )
         : b _t ( vec_truncate [i] . r fr base )
         : ?i _ld ( vec_pop [i] . t lds )
+        : b broke ?? ( vec_pop [b] . t lbr ) { T x → x F → T }
         = . t depth - . t depth 1
         : String inner_body ( __rpop r )
         : s c ( __rlw m p r f0 f2 f4 1 )
+        : i nl0 ( vec_len [i] . t lds )
+        = . t lend F
         : ~ String inner ( string_new )
         ? | ( __eq c `T` ) ( __eq c `1` ) {
             // `~ T { … }`: no condition, the body block alone
             = inner ( __f1 `(.block %)` ( string_data inner_body ) )
+            = . t lend & ! broke == nl0 0
         } {
             : String o \ ( __operand0 m t c )
             = inner ( __f2 `(.ite % (.block %) (.exit 0))` ( string_data o ) ( string_data inner_body ) )
@@ -10281,7 +10316,9 @@ $ `marks.nu`
         : String loop_body ( __rpop r )
         : ?String _l ( vec_pop [String] . r tails )
         = . t depth - . t depth 1
-        ( vec_push [String] . r sv ( __f1 `(.block (.loop %))` ( string_data loop_body ) ) )
+        // (…marked with a second blank until the function's end, __dead_end)
+        ( vec_push [String] . r sv ( __f1 ? . t lend `(.block (.loop  %))` `(.block (.loop %))` ( string_data loop_body ) ) )
+        ? . t lend { = . t lend F = . t lnd T } {}
         ( vec_push [i] . r fr 2 )
         ( __rcall r f0 + f1 1 f2 f3 )
         ^ @ !b String { T T }
@@ -10297,11 +10334,13 @@ $ `marks.nu`
         : b _t ( vec_truncate [i] . r fr base )
         : String inner ( __rpop r )
         : ?i _ld ( vec_pop [i] . t lds )
+        : ?b _br ( vec_pop [b] . t lbr )
         = . t depth - . t depth 2
         : String is ( __ns f5 )
         : String ws ( __ns f6 )
         : String step ( __f2 `(.assign % (.expr (.add (.var %) (.lit 1))))` ( string_data is ) ( string_data is ) )
-        : String each ( __f5 `(.letv % (.sat % (.var %)) (.seq % %))` ( string_data ( __ns f4 ) ) ( string_data ws ) ( string_data is ) ( string_data step ) ( string_data inner ) )
+        : String step1 ? ( __in . t anyx f4 ) ( __f2 `(.seq (.assign % (.expr .any)) %)` ( string_data ( __ns f4 ) ) ( string_data step ) ) step
+        : String each ( __f5 `(.letv % (.sat % (.var %)) (.seq % %))` ( string_data ( __ns f4 ) ) ( string_data ws ) ( string_data is ) ( string_data step1 ) ( string_data inner ) )
         : String lp ( __f4 `(.loop (.ite (.lt (.var %) (.slen %)) (.block %) (.exit 0)))` ( string_data is ) ( string_data ws ) ( string_data each ) `` )
         // (AGORA-1573: a slice parameter's is the view it is)
         : String blk ( __f5 ? ( __slp_var t f7 ) `(.block (.letv % (.expr (.lit 0)) (.letv % (.var %) %)))` `(.block (.letv % (.expr (.lit 0)) (.letv % (.view %) %)))` ( string_data is ) ( string_data ws ) ( string_data ( __ns f7 ) ) ( string_data lp ) `` )
@@ -10324,6 +10363,7 @@ $ `marks.nu`
         : String inner ( __rpop r )
         : ?i _w ( vec_pop [i] . t we )
         : ?i _ld ( vec_pop [i] . t lds )
+        : ?b _br ( vec_pop [b] . t lbr )
         = . t depth - . t depth 2
         : String is ( __ns f5 )
         : String vs ( __ns f7 )
@@ -11123,6 +11163,7 @@ $ `marks.nu`
     = . t cpr ( vec_new [String] )
     = . t cps ( vec_new [String] )
     = . t elems ( vec_new [i] )
+    = . t anyx ( vec_new [i] )
     = . t views ( vec_new [i] )
     = . t lh ( __lent_holds m p )
     = . t lends ( vec_new [String] )
@@ -11131,6 +11172,9 @@ $ `marks.nu`
     = . t mch ( vec_new [( Vec i )] )
     = . t depth 0
     = . t lds ( vec_new [i] )
+    = . t lbr ( vec_new [b] )
+    = . t lend F
+    = . t lnd F
     : ( Vec i ) ids ( __ids_sorted m p )
     : i nids ( vec_len [i] ids )
     : ~ i top -1
@@ -11679,6 +11723,8 @@ $ `marks.nu`
     // through another name of it (`: ~ body tbs`): the buffer that moves is
     // the parameter's own
     ? & ( __eq ( string_data ch ) `.dropIn` ) ( __cursor_of m t i ) { = ch ( string_from `.drop` ) } {}
+    // (AGORA-2151) numbers written over numbers: nothing A2 sees changes
+    ? >= ( __mget . m nsp ( string_data ( __kio_key . t p i ) ) ) 0 { ^ ( __ok ( string_from `.inp` ) ) } {}
     // (AGORA-1187) raw text (`i8*`) is a view of a buffer someone else owns,
     // which no code of the program changes through it (MEMORY.md §2.13): a
     // change the summary names there is of something that holds the view
@@ -12170,8 +12216,40 @@ $ `marks.nu`
     ^ out
 }
 
+// (AGORA-2154) Does the type `ty` name the type `e`, or hold a closure or a
+// recursion, which may? (C.Elab's namesTyB.)
+@ __names_ty s ty s e → b {
+    ^ | | ( __has ty e ) | ( __has ty `(.fn ` ) ( __has ty `.rv` ) | ( __has ty `(.mus ` ) ( __has ty `(.mup ` )
+}
+
+// (AGORA-2154) Is the type `ty` a `Vec` of `e`, or a struct with one in a
+// field that names `e` nowhere but as the element of such a `Vec`?
+// (C.Elab's inVecsB.)
+@ __in_vecs s ty s e → b {
+    ? ( __eq ty ( string_data ( __f1 `(.vec %)` e ) ) ) { ^ T } {}
+    ? | ! ( __sw ty `(.prod ` ) ( __eq ty e ) { ^ F } {}
+    // where the first of the pair ends
+    : ( Slice u ) t ( slice_of_str ty )
+    : i n ( slice_len [u] t )
+    : ~ i k 7
+    : ~ i d 0
+    ~ & < k n | > d 0 != ( slice_byte t k ) 32 {
+        : i c ( slice_byte t k )
+        ? == c 40 { = d + d 1 } {}
+        ? == c 41 { = d - d 1 } {}
+        = k + k 1
+    }
+    : String a ( __sl ty 7 k )
+    : String b ( __sl ty + k 1 - n 1 )
+    : b ia ( __in_vecs ( string_data a ) e )
+    : b ib ( __in_vecs ( string_data b ) e )
+    ^ | & ia | ib ! ( __names_ty ( string_data b ) e ) & ib ! ( __names_ty ( string_data a ) e )
+}
+
 // (AGORA-2101) Is the result of `t`'s function of the type of an element of
 // its parameter `j`, a `Vec`, or an option of one (`vec_get`'s, `vec_at`'s)?
+// (AGORA-2154: or of a `Vec` in a field of `j`, a struct that names the type
+// nowhere else?)
 // Lent from `j`, it then lies inside the elements (`.inner`): it is neither
 // the `Vec`'s handle nor a view of its buffer, which are of other types. The
 // element's type holds no view, no closure and no recursion, and is not of
@@ -12181,10 +12259,10 @@ $ `marks.nu`
     ?? ( __lean_ty m t ( __vtyd m . t p j `` ) ) {
         T pty → {
             : s pt ( string_data pty )
-            ? ! ( __sw pt `(.vec ` ) { ^ F } {}
-            : String el ( __sl pt 6 - ( nurl_str_len pt ) 1 )
+            : b opt & ! ( __in_vecs pt rt ) ( __sw rt `(.sum .int ` )
+            : String el ? opt ( __sl rt 11 - ( nurl_str_len rt ) 1 ) ( string_from rt )
             : s e ( string_data el )
-            ? ! | ( __eq rt e ) ( __eq rt ( string_data ( __f1 `(.sum .int %)` e ) ) ) { ^ F } {}
+            ? ! ( __in_vecs pt e ) { ^ F } {}
             ? | | ( __has e `(.slice ` ) ( __has e `(.fn ` ) | | ( __has e `(.mus ` ) ( __has e `(.mup ` ) ( __has e `.rv` ) { ^ F } {}
             ^ ! ( __nums_only e )
         }
@@ -12328,6 +12406,48 @@ $ `marks.nu`
     ^ ( __fstore m t op y k ( __nf m ( __sfields m ( __vty m . t p y ) ) ) )
 }
 
+// (AGORA-2168) A body whose last statement is a loop that nothing leaves but
+// the function's `ret`s (`~ T { … }` with no `break`, marked where it was
+// made): a panic after it, which no run comes to. The checker takes the end of
+// what cannot go on to be where an exit left, the function's result set; the
+// loop's own end is its beginning, where it is not. The marks taken out.
+// (C.Elab's deadEnd.)
+@ __dead_end s inner b res → String {
+    : s mark `(.block (.loop  `
+    : ( Slice u ) t ( slice_of_str inner )
+    : i n ( slice_len [u] t )
+    : ~ i at -1
+    : ~ i from 0
+    ~ res {
+        : i f ( nurl_str_find ( string_data ( __from inner from ) ) mark )
+        ? < f 0 { break } {}
+        = at + from f
+        = from + at 1
+    }
+    : ~ String out ( string_from inner )
+    ? >= at 0 {
+        : ~ i d 0
+        : ~ i e at
+        ~ < e n {
+            : i c ( slice_byte t e )
+            = e + e 1
+            ? == c 40 { = d + d 1 } {}
+            ? == c 41 { = d - d 1 ? == d 0 { break } {} } {}
+        }
+        : ~ b last T
+        : ~ i k e
+        ~ & last < k n { = last == ( slice_byte t k ) 41 = k + k 1 }
+        ? last {
+            = out ( __sl inner 0 at )
+            ( string_push_str out `(.seq ` )
+            ( string_push_str out ( string_data ( __sl inner at e ) ) )
+            ( string_push_str out ` .panic)` )
+            ( string_push_str out ( string_data ( __from inner e ) ) )
+        } {}
+    } {}
+    ^ ( string_replace out mark `(.block (.loop ` )
+}
+
 // Fn.lean: the function as A2's `Fn`.
 @ __lean TlMod m inout TlSt t → !String String {
     : i p . t p
@@ -12343,6 +12463,7 @@ $ `marks.nu`
     // (every literal temporary is bound at the statement that consumes it:
     // __stmts leaves none)
     ? > + ( vec_len [i] . t lits ) ( vec_len [i] . t cpv ) 0 { = g_tl_unread T ^ @ !String String { F ( string_from `internal: a literal temporary bound by no statement` ) } } {}
+    ? . t lnd { = inner ( __dead_end ( string_data inner ) ( __eq ( string_data tail ) `.skip` ) ) } {}
     ? . t closure { = inner \ ( __read_caps m t ( string_data inner ) ) } {}
     = inner ( __wrap npre ( string_data inner ) )
     : String body ( __f1 `(.block %)` ( string_data inner ) )
@@ -12871,12 +12992,21 @@ $ `marks.nu`
 // library function's statements are left out: TlMod's `libclo`)?
 @ __has_callind TlMod m i p → b { ^ ( vec_at [b] . m libclo ( __cf m p ) ) }
 
+// Does function `f` run its closure parameter `j` and no more: its summary's
+// `invoke_only` (nurlc verified, or declares, that it keeps it nowhere and
+// hands it to nothing that may), and no `keeps`, `stores`, `escapes` or `sink`
+// of it?
+@ __only_runs TlMod m s f i j → b {
+    ^ && && && && ( __sum_has_word m f `invoke_only` j ) ! ( __sum_has_word m f `keeps` j ) ! ( __sum_has_word m f `stores` j ) ! ( __sum_has_word m f `escapes` j ) ! ( __sum_has_word m f `sink` j )
+}
+
 // AGORA-1293: the closure values each program function hands to a library
 // function that keeps them. A function of the standard library's whose
 // body calls no closure, itself or through a function it calls (no
 // `callind`, `__clo_callers`), takes a closure parameter over to keep it,
-// or hands it on to one that keeps it, never to one that runs it: a router's handler is stored in
-// the route's cell (`Shared RouteImpl`), whose payload holds closures of
+// or hands it on to one that keeps it; not where its summary says it only
+// runs it (`__only_runs`, AGORA-2171: `recover`, whose closure the runtime
+// runs at once): a router's handler is stored in the route's cell (`Shared RouteImpl`), whose payload holds closures of
 // class `send` (`__lean_ty`). Its closure parameters are of class `send`,
 // and so is each closure value a call hands it: the argument, through its
 // `use` copies back to its literal (`let v closure code …`), no binding of
@@ -12894,7 +13024,7 @@ $ `marks.nu`
             : ~ i k 0
             ~ < k np {
                 : ( Vec String ) sig ( vec_new [String] )
-                ?? ( __clo_sig ( __vty m p k ) sig ) { T isclo → { ? isclo { ( vec_push [i] cv k ) } {} } F _e → {} }
+                ?? ( __clo_sig ( __vty m p k ) sig ) { T isclo → { ? & isclo ! ( __only_runs m ( __name m p ) k ) { ( vec_push [i] cv k ) } {} } F _e → {} }
                 = k + k 1
             }
         } {}
@@ -14196,13 +14326,75 @@ $ `marks.nu`
     ^ F
 }
 
+// (AGORA-2136) Is there a library function in the program that its summary
+// says changes something in place through a view of numbers (`slice_put`)?
+// Its stub does not say so (__lib_nothru), so a number read out of a buffer
+// by a loop is any number. (C.Elab's numWritesB.)
+@ __num_writes TlMod m → b {
+    : ~ TlSt t ( __st_new m )
+    : i nf ( vec_len [i] . m prog )
+    : ~ i p 0
+    ~ < p nf {
+        ? ( __sw ( __file m p ) `stdlib/` ) {
+            : s ln ( __name m p )
+            : i np ( __np m p )
+            : ~ i j 0
+            ~ < j np {
+                ? | ( __sum_has_word m ln `mutates` j ) ( __sum_has_word m ln `drops` j ) {
+                    : s ty ( __vtyd m p j `` )
+                    : b nv ?? ( __lean_ty m t ty ) { T pty → & ( __nums_views ( string_data pty ) ) ( __has ( string_data pty ) `(.slice ` ) F _ → F }
+                    ? & nv ! ( __eq ty `i8*` ) { ^ T } {}
+                } {}
+                = j + j 1
+            }
+        } {}
+        = p + p 1
+    }
+    ^ F
+}
+
+// (AGORA-2136) Does a function of the program's own name an element of a slice
+// of numbers `{ T*, i64 }` (`v3/*`, `v3/#1`), which the term reads out of the
+// model's memory (`__slice_num_rhs`)? (A number out of a `Vec` or a `Slice` is
+// any number.) (C.Elab's eltReadB.)
+@ __elt_read TlMod m → b {
+    : i nf ( vec_len [i] . m prog )
+    : ~ i p 0
+    ~ < p nf {
+        ? ! ( __sw ( __file m p ) `stdlib/` ) {
+            : i nl ( __nl m p )
+            : ~ i l 0
+            ~ < l nl {
+                : i nw ( __nw m p l )
+                : ~ i k 0
+                ~ < k nw {
+                    : s w ( __wd m p l k )
+                    ? ( __has w `/` ) {
+                        : i y ( __root_id w )
+                        ? & & >= y 0 ( __slice_elt w y ) ( __num_slice_ty m ( __vtyd m p y `` ) ) { ^ T } {}
+                    } {}
+                    = k + k 1
+                }
+                = l + l 1
+            }
+        } {}
+        = p + p 1
+    }
+    ^ F
+}
+
 // (AGORA-1298) Does library function `p` change nothing through a borrow:
 // its summary finished its body, no element's buffer moves (no
 // `ireallocs`), and every parameter it changes, reallocates, drops elements
 // of or takes `inout` (`mutates`, `reallocs`, `drops`, `inout`) is a
 // `String` or a `Vec` of numbers: a buffer whose elements hold none, which
 // a body changes as its own (`edit false` of a fresh borrow of it), with no
-// change inside an element. (C.Elab's libNoThruB.)
+// change inside an element. Or (AGORA-2136), changed only in place
+// (`mutates`, `drops`), views of numbers, alone or beside numbers: a number
+// written over a number, which ends nothing; a slice moves no buffer. The term
+// does not show the write then, so not where a function of the program's own
+// reads such a number as the model holds it (`__elt_read`). (C.Elab's
+// libNoThruB.)
 @ __lib_nothru TlMod m inout TlSt t i p → b {
     : s ln ( __name m p )
     // (AGORA-1644) one more share of an `Rc`: what changes is the count, which
@@ -14249,7 +14441,13 @@ $ `marks.nu`
                 // views of numbers: nothing of its own to change through)
                 : b plain ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] keys q ) ) `inout` ) {
                     ?? ( __lean_ty m t ty ) { T pty → ( __nums_views ( string_data pty ) ) F _ → F }
-                } F
+                } {
+                    // (AGORA-2136: or, changed only in place, views of
+                    // numbers, alone or beside numbers: slice_put's)
+                    ? ( __eq ( string_data ( vec_at [String] keys q ) ) `reallocs` ) F {
+                        ? ?? ( __lean_ty m t ty ) { T pty → ( __nums_views ( string_data pty ) ) F _ → F } ! . m ner F
+                    }
+                }
                 ? & ! plain ! ( __rec_enum m ty ) { ^ F } {}
             } {}
             = k + k 1
@@ -14501,8 +14699,7 @@ $ `marks.nu`
                 T cty → {
                     : s ct ( string_data cty )
                     : i sg ( __clo_param_sigma ct )
-                    : b kept | ! ( __sum_has_word m snm `invoke_only` cj ) | | | ( __sum_has_word m snm `keeps` cj ) ( __sum_has_word m snm `stores` cj ) ( __sum_has_word m snm `escapes` cj ) ( __sum_has_word m snm `sink` cj )
-                    ? & >= sg 0 ! kept {
+                    ? & >= sg 0 ( __only_runs m snm cj ) {
                         ? ! ( __in sigmas sg ) { ( vec_push [i] sigmas sg ) } {}
                     } {
                         // (…or of class `lent`, AGORA-1319: the stub would not
@@ -15336,7 +15533,7 @@ $ `marks.nu`
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
     // (not in the values mode, whose term carries the numbers)
     : b nst & ! g_tl_vals ( __field_stored ir prog names flg )
-    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst ( map_new [String i] ) ( map_new [i i] ) }
+    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst ( map_new [String i] ) ( map_new [i i] ) F F ( map_new [String i] ) }
 }
 
 // The fields of module `mm` made from its program functions: the captures
@@ -15376,6 +15573,14 @@ $ `marks.nu`
         = . mm kio kio
     } {}
     ( __clo_unions mm )
+    // (not in the values mode, whose term carries the numbers)
+    : ~ ( HashMap String i ) nsp ? g_tl_vals ( map_new [String i] ) ( __nums_written mm )
+    : b nwr | > ( map_len [String i] nsp ) 0 ( __num_writes mm )
+    = . mm nwr nwr
+    : b ner & nwr ( __elt_read mm )
+    = . mm ner ner
+    ? ner { = nsp ( map_new [String i] ) } {}
+    = . mm nsp nsp
 }
 
 @ __kio_key i p i j → String { ^ ( __f2 `% %` ( string_data ( __ns p ) ) ( string_data ( __ns j ) ) ) }
@@ -15428,6 +15633,111 @@ $ `marks.nu`
         }
     }
     ^ kio
+}
+
+// (AGORA-2151) Is line `l` of `p` one after which variable `j`, a `Vec` of
+// numbers, holds the same buffer of the same length: `j` is not named, or is
+// an operand, whole, of a call that does not change it, that writes a number
+// at an index (`vec_put`, `vec_set`) or that hands it to a parameter in
+// `cand`; or a place under it is read? (C.Elab's numWriteLine.)
+@ __num_write_line TlMod m i p i l i j ( HashMap String i ) cand → b {
+    : i nw ( __nw m p l )
+    : ~ b named F
+    : ~ i k 0
+    ~ < k nw { ? == ( __root_id ( __wd m p l k ) ) j { = named T } {} = k + k 1 }
+    ? ! named { ^ T } {}
+    ? < nw 2 { ^ F } {}
+    : s w ( __wd m p l 0 )
+    : b bind | ( __eq w `let` ) ( __eq w `assign` )
+    // (what the line gives a value is not the parameter, nor in it)
+    ? & | bind ( __eq w `foreach` ) == ( __root_id ( __wd m p l 1 ) ) j { ^ F } {}
+    ? ( __eq w `foreach` ) { ^ T } {}
+    : i at ? ( __eq w `eval` ) 1 ? bind 2 nw
+    ? & < at nw ( __eq ( __wd m p l at ) `call` ) {
+        ? <= nw + at 2 { ^ F } {}
+        : s g ( __wd m p l + at 1 )
+        : i gi ( __mget . m names g )
+        = k + at 3
+        ~ < k nw {
+            : s o ( __wd m p l k )
+            ? == ( __root_id o ) j {
+                ? ! ( __vref o ) { ^ F } {}
+                : i a - k + at 3
+                : b put & == a 0 | ( __sw g `vec_put__` ) ( __sw g `vec_set__` )
+                : b hand & >= gi 0 >= ( __mget cand ( string_data ( __kio_key gi a ) ) ) 0
+                ? & & ( __changed_by m g a ) ! put ! hand { ^ F } {}
+            } {}
+            = k + k 1
+        }
+        ^ T
+    } {}
+    = k ? bind 2 1
+    ~ < k nw {
+        : s o ( __wd m p l k )
+        ? & ( __vref o ) == ( __root_id o ) j { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// (AGORA-2151) The parameters lent to a function of the program's own,
+// `Vec`s of numbers, that its summary says it changes (`mutates`, and nothing
+// more) and each of its lines changes by writing a number over a number, or
+// hands on to such a parameter. That moves no buffer, releases nothing and
+// stores no view, so A2, which holds no number of a `Vec` for its value, sees
+// no change (as AGORA-2136). (C.Elab's numsWritten.)
+@ __nums_written TlMod m → ( HashMap String i ) {
+    : ~ ( HashMap String i ) cand ( map_new [String i] )
+    // (as function, parameter)
+    : ~ ( Vec i ) left ( vec_new [i] )
+    : i nf ( vec_len [i] . m prog )
+    : ~ i p 0
+    ~ < p nf {
+        : s ln ( __name m p )
+        ? & & ! ( __sw ( __file m p ) `stdlib/` ) ! ( __sw ln `__closure_` ) ( __shas m ln `mutates` ) {
+            : i np ( __np m p )
+            : ~ i j 0
+            ~ < j np {
+                : s ty ( __vtyd m p j `` )
+                : b vec & ( __sw ty `%Vec__` ) ( __int_ty ( string_data ( __from ty 6 ) ) )
+                ? & & & vec ( __sum_has_word m ln `mutates` j ) == 0 & ( __vflags m p j ) 6 == ( __vkind m p j ) 0 {
+                    : b more | | | | ( __sum_has_word m ln `reallocs` j ) ( __sum_has_word m ln `ireallocs` j ) ( __sum_drops m ln j ) ( __sum_has_word m ln `replaces` j ) ( __sum_has_word m ln `thru` j )
+                    ? ! more {
+                        ( __mset cand ( string_data ( __kio_key p j ) ) 1 )
+                        ( vec_push [i] left p )
+                        ( vec_push [i] left j )
+                    } {}
+                } {}
+                = j + j 1
+            }
+        } {}
+        = p + p 1
+    }
+    // (each one a line changes otherwise is out, until none is)
+    : ~ b more > ( vec_len [i] left ) 0
+    ~ more {
+        : ( HashMap String i ) next ( map_new [String i] )
+        : ( Vec i ) kept ( vec_new [i] )
+        : ~ i k 0
+        ~ < k ( vec_len [i] left ) {
+            : i f ( vec_at [i] left k )
+            : i j ( vec_at [i] left + k 1 )
+            : i nl ( __nl m f )
+            : ~ b ok T
+            : ~ i l 0
+            ~ & ok < l nl { = ok ( __num_write_line m f l j cand ) = l + l 1 }
+            ? ok {
+                ( __mset next ( string_data ( __kio_key f j ) ) 1 )
+                ( vec_push [i] kept f )
+                ( vec_push [i] kept j )
+            } {}
+            = k + k 2
+        }
+        = more < ( vec_len [i] kept ) ( vec_len [i] left )
+        = cand next
+        = left kept
+    }
+    ^ cand
 }
 
 // (AGORA-2103) The terms `texts`, a parameter that its function's summary
@@ -15649,7 +15959,7 @@ $ `marks.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) F F ( vec_new [i] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean

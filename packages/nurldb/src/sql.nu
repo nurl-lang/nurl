@@ -24,6 +24,13 @@
 //
 // A statement keeps its expressions in one arena (`ex`) and refers to them
 // by index: a tree without boxes, walked by index by the evaluator.
+//
+// A walk of it that calls itself for each operand nests as deep as the tree,
+// and a statement comes from anyone who may connect. So a tree is no deeper
+// than what the statement's author nested, SQL_MAX_NEST at most: `a OR b OR …`
+// is made into halves and halves of halves, and what else is longer than
+// it is deep, `a + b + …`, is walked down its left side in a loop
+// (`ex_left`).
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -186,7 +193,9 @@ $ `value.nu`
 
 // One node. `a` / `b` / `c`: operands (indices into the arena, -1 none);
 // `neg`: NOT for IS NULL / LIKE / BETWEEN / IN; `list`: IN's values;
-// `col`: a column's position once bound (exec.nu), an aggregate's slot.
+// `col`: a column's position once bound (exec.nu), an aggregate's slot;
+// `len`: of a binary operator, how many of them its left side is a chain of,
+// itself counted.
 : Ex {
     i kind
     i op
@@ -199,7 +208,25 @@ $ `value.nu`
     String qual
     ( Vec i ) list
     i col
+    i len
 }
+
+// `e`, and while that is a binary operator its left operand, from `e` down: the
+// last is none.
+@ ex_left ( Vec Ex ) ex i e → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ~ i k e
+    ~ T {
+        ( vec_push [i] out k )
+        : Ex n ( vec_at [Ex] ex k )
+        ? != . n kind EX_BIN { ^ out } {}
+        = k . n a
+    }
+    ^ out
+}
+
+// How deep parentheses, NOT, a minus sign and lists may nest.
+: i SQL_MAX_NEST 1000
 
 : SelItem {
     i e  // -1: `*`
@@ -269,7 +296,18 @@ $ `value.nu`
     ( Vec SqlTok ) toks
     i pos
     ( Vec Ex ) ex
+    i nest
 }
+
+// One level down; `__up` is its end.
+@ __down inout P p → v {
+    = . p nest + . p nest 1
+    ? > . p nest SQL_MAX_NEST {
+        ( panic_with ( string_concat ( string_from `nurldb: the statement nests deeper than ` ) ( string_concat ( string_from ( nurl_str_int SQL_MAX_NEST ) ) ( string_from ` levels` ) ) ) )
+    } {}
+}
+
+@ __up inout P p → v { = . p nest - . p nest 1 }
 
 @ __err P p s what → v {
     : SqlTok t ( vec_at [SqlTok] . p toks . p pos )
@@ -319,23 +357,25 @@ $ `value.nu`
 }
 
 @ __node inout P p i kind i op i a i b → i {
-    ( vec_push [Ex] . p ex @ Ex { kind op a b -1 F @ Value { VNull } ( string_new ) ( string_new ) ( vec_new [i] ) -1 } )
+    // (what AND and OR join is walked by calls, and is no chain: `__halves`)
+    : i len ? | != kind EX_BIN | == op OP_AND == op OP_OR 0 + 1 . ( vec_at [Ex] . p ex a ) len
+    ( vec_push [Ex] . p ex @ Ex { kind op a b -1 F @ Value { VNull } ( string_new ) ( string_new ) ( vec_new [i] ) -1 len } )
     ^ - ( vec_len [Ex] . p ex ) 1
 }
 
 @ __lit inout P p Value v → i {
-    ( vec_push [Ex] . p ex @ Ex { EX_LIT 0 -1 -1 -1 F v ( string_new ) ( string_new ) ( vec_new [i] ) -1 } )
+    ( vec_push [Ex] . p ex @ Ex { EX_LIT 0 -1 -1 -1 F v ( string_new ) ( string_new ) ( vec_new [i] ) -1 0 } )
     ^ - ( vec_len [Ex] . p ex ) 1
 }
 
 // A node with every part given (a list, a third operand, NOT).
 @ __node_full inout P p i kind i op i a i b i c b neg sink ( Vec i ) list → i {
-    ( vec_push [Ex] . p ex @ Ex { kind op a b c neg @ Value { VNull } ( string_new ) ( string_new ) list -1 } )
+    ( vec_push [Ex] . p ex @ Ex { kind op a b c neg @ Value { VNull } ( string_new ) ( string_new ) list -1 0 } )
     ^ - ( vec_len [Ex] . p ex ) 1
 }
 
 @ __node_col inout P p sink String qual sink String name → i {
-    ( vec_push [Ex] . p ex @ Ex { EX_COL 0 -1 -1 -1 F @ Value { VNull } name qual ( vec_new [i] ) -1 } )
+    ( vec_push [Ex] . p ex @ Ex { EX_COL 0 -1 -1 -1 F @ Value { VNull } name qual ( vec_new [i] ) -1 0 } )
     ^ - ( vec_len [Ex] . p ex ) 1
 }
 
@@ -346,23 +386,47 @@ $ `value.nu`
     ( __w w `offset` ) ( __w w `and` ) ( __w w `or` ) ( __w w `as` ) ( __w w `set` ) ( __w w `values` )
 }
 
-@ parse_expr inout P p → i { ^ ( __or p ) }
+@ parse_expr inout P p → i {
+    ( __down p )
+    : i e ( __or p )
+    ( __up p )
+    ^ e
+}
 
 @ __or inout P p → i {
-    : ~ i l ( __and p )
-    ~ ( __accept_kw p `or` ) { = l ( __node p EX_BIN OP_OR l ( __and p ) ) }
-    ^ l
+    : i first ( __and p )
+    ? ! ( __is_kw p `or` ) { ^ first } {}
+    : ( Vec i ) xs ( vec_new [i] )
+    ( vec_push [i] xs first )
+    ~ ( __accept_kw p `or` ) { ( vec_push [i] xs ( __and p ) ) }
+    ^ ( __halves p OP_OR xs 0 ( vec_len [i] xs ) )
 }
 
 @ __and inout P p → i {
-    : ~ i l ( __not p )
-    ~ ( __accept_kw p `and` ) { = l ( __node p EX_BIN OP_AND l ( __not p ) ) }
-    ^ l
+    : i first ( __not p )
+    ? ! ( __is_kw p `and` ) { ^ first } {}
+    : ( Vec i ) xs ( vec_new [i] )
+    ( vec_push [i] xs first )
+    ~ ( __accept_kw p `and` ) { ( vec_push [i] xs ( __not p ) ) }
+    ^ ( __halves p OP_AND xs 0 ( vec_len [i] xs ) )
+}
+
+// The operands `from` to `to` of a chain of ANDs or of ORs, joined two halves at
+// a time. They are asked in the order written, and as many of them, as when
+// each is joined to all before it.
+@ __halves inout P p i op ( Vec i ) xs i from i to → i {
+    ? == - to from 1 { ^ ( vec_at [i] xs from ) } {}
+    : i mid + from / + 1 - to from 2
+    : i l ( __halves p op xs from mid )
+    ^ ( __node p EX_BIN op l ( __halves p op xs mid to ) )
 }
 
 @ __not inout P p → i {
-    ? ( __accept_kw p `not` ) { ^ ( __node p EX_UN OP_NOT ( __not p ) -1 ) } {}
-    ^ ( __cmp p )
+    ? ! ( __accept_kw p `not` ) { ^ ( __cmp p ) } {}
+    ( __down p )
+    : i e ( __not p )
+    ( __up p )
+    ^ ( __node p EX_UN OP_NOT e -1 )
 }
 
 @ __cmp inout P p → i {
@@ -420,8 +484,14 @@ $ `value.nu`
 }
 
 @ __unary inout P p → i {
-    ? ( __accept_op p `-` ) { ^ ( __node p EX_UN OP_NEG ( __unary p ) -1 ) } {}
-    ? ( __accept_op p `+` ) { ^ ( __unary p ) } {}
+    ? ( __accept_op p `-` ) {
+        ( __down p )
+        : i e ( __unary p )
+        ( __up p )
+        ^ ( __node p EX_UN OP_NEG e -1 )
+    } {}
+    ~ ( __accept_op p `+` ) {}
+    ? ( __is_op p `-` ) { ^ ( __unary p ) } {}
     ^ ( __primary p )
 }
 
@@ -571,7 +641,7 @@ $ `value.nu`
 // Parse one statement (a trailing `;` is fine).
 @ sql_parse String src → Stmt {
     : ( Vec SqlTok ) toks ?? ( sql_lex src ) { T v → v F e → { ( panic_with e ) ^ ( stmt_new 0 ) } }
-    : ~ P p @ P { toks 0 ( vec_new [Ex] ) }
+    : ~ P p @ P { toks 0 ( vec_new [Ex] ) 0 }
     : ~ Stmt st ( stmt_new 0 )
     = . st explain ( __accept_kw p `explain` )
     ? ( __accept_kw p `select` ) {

@@ -61,10 +61,58 @@ int main(void) {
 }
 '''
 
+# (AGORA-2145) A fiber that one worker's thread leaves and another's takes up:
+# with ASan it writes the bounds of the stack it came from into that thread's
+# own memory. The first thread is there all the while, so the write is seen by
+# where it is missing, and not by a fault that comes when that memory is gone.
+MOVED = r'''
+#include "stdlib/runtime.c"
+#include <assert.h>
+#ifdef NURL_FIBER_ASAN
+static NurlWorker w[2];
+static NurlFiber *f;
+static pthread_barrier_t left, taken;
+static void body(void *env) { (void)env; nurl_fiber_yield(); nurl_fiber_yield(); }
+static void *run_on(void *arg) {
+    int k = (int)(intptr_t)arg;
+    char here;
+    if (k == 1) pthread_barrier_wait(&left);
+    nurl__tls_worker = &w[k];
+    w[k].current = f;
+    nurl__swap_to_fiber(&w[k], f);
+    uintptr_t lo = (uintptr_t)nurl__tls_loop_lo, at = (uintptr_t)&here;
+    assert(lo && at >= lo && at < lo + nurl__tls_loop_size);
+    if (k == 0) pthread_barrier_wait(&left);
+    pthread_barrier_wait(&taken);
+    if (k == 1) {
+        nurl__swap_to_fiber(&w[k], f);
+        assert(f->state == NF_DONE);
+    }
+    nurl__tls_worker = NULL;
+    return NULL;
+}
+int main(void) {
+    alarm(20);
+    f = nurl__fiber_alloc((void *)body, NULL, 1);
+    assert(f);
+    pthread_barrier_init(&left, NULL, 2);
+    pthread_barrier_init(&taken, NULL, 2);
+    pthread_t t[2];
+    for (int k = 0; k < 2; k++) assert(!pthread_create(&t[k], NULL, run_on, (void *)(intptr_t)k));
+    for (int k = 0; k < 2; k++) pthread_join(t[k], NULL);
+    puts("ok");
+    return 0;
+}
+#else
+int main(void) { puts("ok"); return 0; }
+#endif
+'''
+
 with tempfile.TemporaryDirectory(prefix='stoporder.') as tmp:
     src, exe = Path(tmp, 'probe.c'), Path(tmp, 'probe')
-    src.write_text(PROBE)
-    for flags in (['-O2'], ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']):
+    ASAN = ['-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+    for probe, flags in ((PROBE, ['-O2']), (PROBE, ['-O1', *ASAN]), (MOVED, ['-O2', *ASAN])):
+        src.write_text(probe)
         built = subprocess.run([os.environ.get('CC', 'clang'), *flags, '-w', '-I', str(ROOT), str(src), '-o', str(exe),
                                 '-lm', '-lpthread', '-ldl'], capture_output=True, text=True)
         if built.returncode:

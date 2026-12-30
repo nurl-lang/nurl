@@ -695,6 +695,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_agg_lit_last 0  // does the literal just built keep a field as a lend (g_agg_lit_lends, for the literal it is nested in)
 : ~ i g_agg_lit_copied 0  // the literal being built copied every field it was given lent, beside one of its own (CORE_VF_AGGCOPY, AGORA-1577)
 : ~ i g_alias_lends 0  // how many times a name handed on was a second name of a parameter, lent with it (mem_udrop_alias_lend)
+: ~ b g_ncp_any F  // does the literal of an argument being made name a parameter with no copy (`__agg_arg_ncp__`)?
 : ~ b g_nparam_any F  // has a binding been noted a second name of a parameter with no copy (`__nparam`)?
 : ~ b g_ret_lit_lend F  // is the lend being noted a returned literal's (__ret_call_joins_lend)?
 // The literal parsed next is a payload that a returned enum literal keeps in a box: the box
@@ -1048,6 +1049,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_fx -1  // per variable of the function: FX_* bits
 : ~ i g_fx_nocopy -1  // …a literal temporary: the field (1-based) it holds a borrowed value in that cannot be copied, 0 none; NC_BOXED on: a variant's box holds it
 : i NC_BOXED 65536
+: i NC_MIXED 262144  // …and the literal holds a value of its own beside it: handed back by a callee, it goes whole (AGORA-2005)
 : i NC_JOINED 131072  // …and a join's arm was given it: codegen gives the join's value an owner, whoever reads it (AGORA-1861)
 : ~ i g_fx_copyof -1  // …a copy of a struct of views (or an option of one): the variable it was copied of, + 1 (caller_views)
 : ~ i g_fx_agg -1  // …a literal temporary: the bindings it shows and has not taken (a set of element * 2^32 + variable)
@@ -1245,7 +1247,7 @@ unsafe @ lx_give i h → v {
 : i SM_ELEMS 7
 : i SM_INVOKES 8
 : i SM_CLOARGS 9  // (closure parameter, its parameter, the parameter handed, path)
-: i SM_CLOENDS 31  // (closure parameter, i, j, path, 1: by another run of it): that closure has run, and what is at `path` in its argument `j` ended after, of which it may have left a view in its argument `i` (AGORA-1936)
+: i SM_CLOENDS 31  // (closure parameter, i, j, path, 1: by another run of it): that closure has run, and what is at `path` in its argument `j` ended after, of which it may have left a view in its argument `i` (AGORA-1936). (…, i, i, 0, 2): something else in reach of a run of it is, or views, its argument `i`, so it may not change that (AGORA-1980)
 : i SM_DETACHES 10
 : i SM_SHARES 11
 : i SM_REGIONS 12  // (shared handle type, path below its payload, effect, the parameter it is made through + 1 or 0)
@@ -1321,6 +1323,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_own_el -1  // (a type, how many steps) → 1 + the places in it of elements that own memory (eng_owned_elements); a sequence each, so forgotten with them
 : ~ i g_vw_rooms -1  // …→ 1 + the types of the views it has room for (et_view_rooms)
 : ~ i g_vw_as -1  // (those types, a type, how many steps) → 1 + where in it a view of one of them may be of (et_viewed_as)
+: ~ i g_vw_opq -1  // (a type, how many steps) → 1 + what a closure of unknown body may change in it (et_opaque_changes)
 : ~ i g_dt_reach -1  // a type → 2 its release may run one (in it, in a field, an element, a payload), 1 not
 : ~ i g_rd_at -1  // per function: where the paths of its first parameter its body names begin in g_rd_w + 1, 0 none
 : ~ i g_rd_w -1  // …a count, then the paths (0: the parameter whole)
@@ -1503,6 +1506,8 @@ unsafe @ lx_give i h → v {
 // name in its function, or `*`, a value nobody here knows — a parameter, a
 // field, an element. A node answers each summary with its members' union,
 // and `*` with everything the closure's type allows (__clo_nodes_close).
+: ~ i g_clo_makers -1  // closure literal → the function it is written in (an im_ map)
+: ~ i g_clo_adopts -1  // the closures (an im_ map: function → 1) whose results are given copies of what they only viewed: __clo_rets_own
 : ~ s g_clo_cur ``  // the closure literal whose body compiles now, whose summary that body records
 : ~ s g_clo_params ``  // …and its parameter names
 : ~ s g_clo_all_params ``  // …and those of every closure it is nested in
@@ -1709,7 +1714,7 @@ unsafe @ lx_give i h → v {
     ( nurl_lex_free lt )
     // (a reparsed struct body starts at its `{`: on the declaration's own
     // line the tokens are counted from there - AGORA-1372)
-    : i from ? & g_layout_reading == line g_layout_line - ( __layout_brace_col orig line file ) 1 0
+    : i from ? & | g_layout_reading g_inst_fields == line g_layout_line - ( __layout_brace_col orig line file ) 1 0
     ^ + from ( __tok_col ( nurl_str_slice orig from - ( nurl_str_len orig ) from ) file k )
 }
 
@@ -3519,6 +3524,21 @@ unsafe @ __strip_spaces s t → s {
 // g_msealed_ty names the sealed type (agora #159).
 : ~ i g_msealed 0
 : ~ s g_msealed_ty ``
+// The sealed type whose field a library function was handed in the call being
+// compiled and may lend back a part of (`( slice_from_vec [u] . q buf )`), and
+// that of the call just compiled: what it hands back is the field, seen through
+// one call more (AGORA-2096). "" for none. After the type stands `|callee:index`
+// for each of those calls: whether it lends its argument or copies it is known
+// once every body has been read (resolve_sealed_handoffs).
+: ~ s g_sealed_arg ``
+: ~ s g_call_sealed ``
+// The same marks follow a Slice of a text: `"|callee:index` is what a library
+// function made of the raw string it was given there (slice_of_str), and
+// `~callee` what a function of the program hands back, a text's Slice if one of
+// its `^` says so (`txtr##callee` in g_sh_pend). An `s` is read-only to checked
+// code, a literal among them, and so is every Slice of one (AGORA-2111).
+: ~ s g_join_sealed ``  // the mark of the `?` / `??` just compiled: that of an arm that has one
+: ~ i g_text_arg -1  // the first argument of the call being compiled that is a raw string
 : ~ i g_clo_lend_set 0  // 1 while `__last_call_clo_lend_idents__` holds the last call's answer (else it is empty)
 : ~ i g_retcloeff_n 0  // functions with a `retcloeff##` summary so far (gen_call skips the lookup while 0)
 // The fresh Rc handles of this compile (__rc_share_note): a handle bound by
@@ -5416,6 +5436,11 @@ unsafe @ emit_coverage_modules s module → b {
 // names, the call it is (through that one's summary), each arm of a join
 // (__rpg_val_of); a call's arguments lend nothing a fresh result holds.
 : ~ i g_rpg_on 0
+
+// Where in the statement's read list a slice stands of which its length alone
+// was read (`. v len`), after the rows there were: what is reached through what
+// was read is not reached through it.
+: ~ i g_len_reads -1
 // What the value of the statement just compiled reaches, where the graph
 // is recorded: noted when its consumer asked — a join for its arm
 // (g_rpg_want: the next statement or block compiled is in value position,
@@ -6229,6 +6254,7 @@ unsafe @ emit_coverage_modules s module → b {
 // emit_multiversion takes.
 : ~ i g_simd_defer 0
 : ~ i g_simd_defer_n 0
+: ~ b g_slices_told F  // one of them says of its slices that they can be read (__simd_slice_facts)
 // Crypto-tier functions held back the same way (emit_fn_ir), and the
 // ones among them that ask to be inlined (`inline @`, or a v128
 // signature): those get a `.tier` copy (__crypto_tier_copy), and every
@@ -10305,6 +10331,13 @@ unsafe @ encode_str s val → s {
     : ~ s lt ( nurl_str_cat lt0 `` )
     : ~ s val ( nurl_str_cat val0 `` )
     : s fn_rt ( nurl_sym_get syms `__fn_ret_ty__` )
+    // A view of a sealed field handed back: whoever has it writes through it.
+    ? && ( __raw_asked ) != 0 ( nurl_str_starts lt0 `%Slice__` ) {
+        : s sv ( __sealed_of syms first_tt first_val )
+        ? && != 0 ( nurl_str_len sv ) ( __mark_of_text sv ) { ( __text_returned syms sv ) } {}
+        ? && != 0 ( nurl_str_len sv ) ! ( __mark_of_text sv ) { ( __sealed_pend lex sv `handing back a view of a field of it, which the caller may write through, is a write to a field of` `` `` T ) } {}
+    } {}
+    ( __global_handed_over lex syms first_tt first_val lt0 g_ret_at )
     // No usable value (last_type = void, e.g. a `? cond then else` whose
     // arms disagree on type so gen_cond degrades silently to void; a
     // statement-form `??`; a `→ v` call) while the function expects a
@@ -10391,7 +10424,7 @@ unsafe @ encode_str s val → s {
             ( __num_goes lex val lt fn_rt g_ret_at `the value` syms )
             = lt ( nurl_str_cat fn_rt `` )
         } {}
-        ? & & ! __bk_num ! __bk_same ! & ( is_ptr_ty __bk_lt ) ( is_ptr_ty __bk_rt )
+        ? | ( __ptr_as_text lt fn_rt ) & & ! __bk_num ! __bk_same ! & ( is_ptr_ty __bk_lt ) ( is_ptr_ty __bk_rt )
         { ( die_val lex g_ret_at ( nurl_str_cat3
             ( nurl_str_cat4 `this function returns ` ( __ty_named fn_rt syms ) `, and the value is ` ( __ty_named lt syms ) )
             `.` ( nurl_str_cat ( __conv_cure lt fn_rt ( __expr_text lex g_ret_at ) CURE_RETURNED syms )
@@ -11274,6 +11307,46 @@ unsafe @ encode_str s val → s {
     : s call ( nurl_sym_get syms `__agg_arg_call__` )
     : s at ( str_skip_word call )
     ^ ( mem_lend_const syms `goes` ( str_first_word call ) ( str_first_word ( str_skip_word at ) ) ( nurl_str_to_int ( str_first_word at ) ) )
+}
+
+// The list of those of the literal around an argument (`__agg_arg_ncp__`), put aside
+// while that argument is made (after a `!`: there is one), and back.
+@ __ncp_open i syms → s {
+    ? ! g_ncp_any { ^ ( nurl_str_cat `` `` ) } {}
+    : s around ( nurl_str_cat `!` ( nurl_sym_get syms `__agg_arg_ncp__` ) )
+    ( nurl_sym_set_deep syms `__agg_arg_ncp__` `` )
+    = g_ncp_any F
+    ^ around
+}
+
+@ __ncp_close i syms s around → v {
+    ? && ! g_ncp_any == 0 ( nurl_str_len around ) { ^ } {}
+    ( nurl_sym_set_deep syms `__agg_arg_ncp__` ? == 0 ( nurl_str_len around ) ( nurl_str_cat `` `` ) ( nurl_str_slice around 1 - ( nurl_str_len around ) 1 ) )
+    = g_ncp_any != 0 ( nurl_str_len around )
+}
+
+// An argument's literal is made, `own` what it made for itself, and it names parameters
+// of this function that have no copy (`__agg_arg_ncp__`), each only lent to the callee.
+// Beside a value of its own they go with it where the callee, `call`, hands it back:
+// the result is dropped whole. Left the caller's, `: B z ( hand @ B { a ( mk 9 ) } )`
+// released `a` under it. (Alone in it they stay lent, and the result is lent.)
+// AGORA-2005.
+@ __arg_lit_takes i syms i cg s own s call → s {
+    ? == 0 ( nurl_str_len own ) { ^ ( nurl_str_cat `` `` ) } {}
+    ( nurl_sym_def syms `__agg_arg_call__` call )
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__agg_arg_ncp__` ) `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        ( mem_note_kept_arg syms cg ( str_first_word rest ) ( __agg_arg_goes syms ) )
+        = rest ( str_skip_word rest )
+    }
+    ^ ( __own_with_moved own )
+}
+
+// The literal's list of what it owns, `own`, with the mark that a binding's value moved
+// in (`!moved`): what the call hands back may be the literal whole, `goes`.
+@ __own_with_moved s own → s {
+    ? != 0 ( nurl_str_starts own `!moved` ) { ^ ( nurl_str_cat own `` ) } {}
+    ^ ? == 0 ( nurl_str_len own ) ( nurl_str_cat `!moved|1|0` `` ) ( nurl_str_cat `!moved|1|0;` own )
 }
 
 // Does the join or the block at `lex` hand its value to a `^` (g_ret_dist_at)?
@@ -13956,8 +14029,9 @@ unsafe @ encode_str s val → s {
     : i n ( nurl_str_len v )
     ? | == n 0 > n 9 { ^ - 0 1 } {}
     : ~ i k 0
+    : ( Slice u ) bytes ( slice_of_str v )
     ~ < k n {
-        : i c ( nurl_str_get v k )
+        : i c ( slice_byte bytes k )
         ? | < c 48 > c 57 { ^ - 0 1 } {}
         = k + k 1
     }
@@ -14358,8 +14432,9 @@ inline @ core_pop → i {
     : ~ i k 0
     ? == ( nurl_str_get v 0 ) 45 { = k 1 } {}
     ? >= k n { ^ `` } {}
+    : ( Slice u ) bytes ( slice_of_str v )
     ~ < k n {
-        : i c ( nurl_str_get v k )
+        : i c ( slice_byte bytes k )
         ? | < c 48 > c 57 { ^ `` } {}
         = k + k 1
     }
@@ -15087,6 +15162,7 @@ inline @ wv_trunc i h i n → v {
     ? >= g_own_el 0 { ( wv_drop g_own_el ) = g_own_el -1 } {}
     ? >= g_vw_rooms 0 { ( wv_drop g_vw_rooms ) = g_vw_rooms -1 } {}
     ? >= g_vw_as 0 { ( wv_drop g_vw_as ) = g_vw_as -1 } {}
+    ? >= g_vw_opq 0 { ( wv_drop g_vw_opq ) = g_vw_opq -1 } {}
     ? == 0 g_sq_cap {
         = g_sq ( nt_new 1024 )
         = g_sq_cap 1024
@@ -24954,6 +25030,14 @@ inline @ st_nextv i st i v → i {
 // that an arm took out of a parameter into it.
 @ eng_takes_pay i vid → b { ^ && ( fx_has vid FX_JOIN_LENT ) && != ( fv_ty vid ) ET_NONE ! ( et_copyable ( fv_ty vid ) ) }
 
+// The places of `set` that are whole bindings.
+@ __pl_wholes i set → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len set ) { ? == ( pl_path ( sq_at set k ) ) 0 { = out ( sq_add out ( sq_at set k ) ) } {} = k + k 1 }
+    ^ out
+}
+
 // `av`, a join's value about to be handed on, takes what it is on some runs of
 // this function's `sink` parameters with it (eng_sink_pay). Which places went.
 @ eng_sinks_go i st i av b takes i line → i {
@@ -24968,6 +25052,8 @@ inline @ st_nextv i st i v → i {
         ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE && != ( el_tag l ) TG_L ( eng_sink_pay st ( el_place l ) takes ) { = out ( sq_add out ( el_place l ) ) } {}
         = k + k 1
     }
+    // (…but no part it only lends, `: ~ X b . o 1`: move_out refuses it)
+    ? && != out 0 ( av_part_lent av ) { = out ( __pl_wholes out ) } {}
     = k 0
     ~ < k ( sq_len out ) {
         : i a ( sq_at out k )
@@ -25003,7 +25089,12 @@ inline @ st_nextv i st i v → i {
     ~ < k ( sq_len al ) {
         : i a ( sq_at al k )
         : i x ( pl_var a )
-        ? && && == ( pl_path a ) 0 == ( fv_kind x ) VK_PARAM && >= ( fv_pidx x ) g_f_ncap && == ( st_own st x ) OW_P || ! lent_back == ( fp_mode ( fv_pidx x ) ) PM_INOUT { = out ( sq_add out a ) } {}
+        // (…or the payload of its option or result, `?? o { T p → { : ~ X b p ? c { = b (
+        // mk ) } {} ( vec_push [X] v b ) } … }`: the push took it, and nothing said so.
+        // AGORA-2113. An `inout` one's too: it is given a value again. Not one read by its
+        // number, `: ~ X b . o 1`, which its option keeps: part_lent.)
+        : b pay && && != ( pl_path a ) 0 ( __ep_wrapped a ) && && ! g_own_ret == ( fv_kind x ) VK_PARAM ! ( av_part_lent av )
+        ? && && || pay == ( pl_path a ) 0 == ( fv_kind x ) VK_PARAM && >= ( fv_pidx x ) g_f_ncap && == ( st_own st x ) OW_P ? pay != ( fp_mode ( fv_pidx x ) ) PM_SINK || ! lent_back == ( fp_mode ( fv_pidx x ) ) PM_INOUT { = out ( sq_add out a ) } {}
         = k + k 1
     }
     ^ out
@@ -25017,6 +25108,8 @@ inline @ st_nextv i st i v → i {
     ~ < k ( sq_len names ) {
         : i a ( sq_at names k )
         : i x ( pl_var a )
+        // (A payload leaves its option, as it does by its own name.)
+        ? != ( pl_path a ) 0 { ( take_payload st ( av_make OW_L 0 ( sq_add 0 a ) 0 F ) line T ) = k + k 1 continue } {}
         // (…or, an `inout` one, is given an empty place: __take_payload.)
         ? ( __eng_inout_name_empties x ) { ( st_gone_add st ( pl_make x 0 ) ) } { ( __eng_param_given st x ) }
         ( eng_effect st a EF_REPLACE line 0 )
@@ -25498,10 +25591,11 @@ inline @ st_nextv i st i v → i {
         : i base ( wv_at bases * b 2 )
         : i f ( wv_at bases + * b 2 1 )
         // (a closure captured by another keeps the handles it holds as
-        // they are: no owner copies them in)
+        // they are where the environment is only copied; an owner that adopts it
+        // adopts those it captured too, all the way down: AGORA-1220, AGORA-1989)
         : ~ b inner F
         : ~ i o 0
-        ~ & ! inner < o nb {
+        ~ && && || || ret self >= dpath 0 ! inner < o nb {
             : i ob ( wv_at bases * o 2 )
             ? & & < ( ep_len ob ) ( ep_len base ) ( ep_prefix ob base ) ( ee_is_cap ( ep_at base ( ep_len ob ) ) ) { = inner T } {}
             = o + o 1
@@ -25700,10 +25794,11 @@ inline @ st_nextv i st i v → i {
     ^ ( av_make OW_O rest 0 ( av_held av ) F )
 }
 
-// Is `av`, the literal `vid`, one with a variant's box that lends nothing but
-// parameters with no copy, named whole?
-@ __eng_boxed_params i vid i av → b {
-    ? || == 0 & ( wv_at g_fx_nocopy vid ) NC_BOXED != ( av_own av ) OW_L { ^ F } {}
+// Is `av`, the literal `vid`, one with a variant's box (`with` NC_BOXED), or with a
+// value of its own (NC_MIXED), that lends nothing but parameters with no copy, named
+// whole?
+@ __eng_boxed_params i vid i av i with → b {
+    ? || == 0 & ( wv_at g_fx_nocopy vid ) with != ( av_own av ) OW_L { ^ F } {}
     : i al ( av_alias av )
     : ~ i a 0
     ~ < a ( sq_len al ) {
@@ -25783,7 +25878,7 @@ inline @ st_nextv i st i v → i {
         // (…a variant's literal handed back out of a value block or a join's arm, `^
         // { @ U { One p } }`: the box is the result's own, and p goes in it there,
         // as it does in `^ @ U { One p }`. AGORA-1805)
-        ? && to_temp && ( fx_has dest_vid FX_RET_AGG ) ( __eng_boxed_params ovid av ) { = av ( __eng_boxed_goes st ovid av line ) } { ? to_temp { ( wv_put g_fx_nocopy dest_vid | ( wv_at g_fx_nocopy ovid ) ? && ( fx_has dest_vid FX_JOIN_TEMP ) ! ( fx_has dest_vid FX_BLOCK_TEMP ) NC_JOINED 0 ) } {
+        ? && to_temp && ( fx_has dest_vid FX_RET_AGG ) ( __eng_boxed_params ovid av NC_BOXED ) { = av ( __eng_boxed_goes st ovid av line ) } { ? to_temp { ( wv_put g_fx_nocopy dest_vid | ( wv_at g_fx_nocopy ovid ) ? && ( fx_has dest_vid FX_JOIN_TEMP ) ! ( fx_has dest_vid FX_BLOCK_TEMP ) NC_JOINED 0 ) } {
                 ( eng_nocopy line av ( nurl_str_cat3 `field ` ( nurl_str_int & ( wv_at g_fx_nocopy ovid ) - NC_BOXED 1 ) `: a borrowed value would have to be copied here, and it cannot be copied` ) `` `` )
             } }
     } {}
@@ -28785,6 +28880,169 @@ inline @ st_nextv i st i v → i {
     ^ ( sq_union out ( held_sub took sp ) )
 }
 
+// Does the body `f` of a closure give its own parameter `i`, or a part of it, a new
+// value, or move or release it? Not a number in an element, nor what a shared handle's
+// payload holds, which is every handle's.
+@ __eng_changes_param i f i i → b {
+    ? ! ( sm_have f ) { ^ T } {}
+    : i k + i ( ef_ncap f )
+    : ~ i e 0
+    ~ < e ( sm_n f SM_EFFECTS ) {
+        : i t ( sm_at f SM_EFFECTS e )
+        : i eff ( tp_at t 3 2 )
+        ? && == ( tp_at t 3 0 ) k || || || == eff EF_REPLACE == eff EF_REALLOC == eff EF_DROP == eff EF_TAKE {
+            : i path ( tp_at t 3 1 )
+            : ~ i ty ( efp_ty f k )
+            : ~ b shared F
+            : ~ i d 0
+            ~ && < d ( ep_len path ) != ty ET_NONE {
+                : i st2 ( ep_at path d )
+                ? && && == st2 EE_STAR == ( et_kind ty ) EK_NAMED ( et_flag ty ETF_SHARED ) { = shared T } {}
+                = ty ( eng_ty_at ty ( ep_child 0 st2 ) )
+                = d + d 1
+            }
+            ? ! || shared && && && == eff EF_REPLACE ( ep_has_star path ) != ty ET_NONE ( et_scalar ty ) { ^ T } {}
+        } {}
+        = e + e 1
+    }
+    ^ F
+}
+
+// What the body `f` of a closure (at `base` in `held`) changes in what it is run on
+// is changed for the whole call: an argument beside it may not be, view or hold a view
+// of that, nor may another thing the body is run on at once, nor what the closure
+// captured. `hand`: the body's parameter, the argument, the path in it, three words
+// each. `ops` (the arguments' from `o0` on) and `avs`: the call's. `k`: the argument
+// that holds the closure (-1: it is the one called, and clo_args_frozen has held its
+// captures against the arguments). `g`: the callee that runs it (-1 with that), whose
+// summary says what it runs it on beside something that reaches it, too. `who`: the
+// call, for the message. (check.py's clo_args_apart, AGORA-1980)
+@ __eng_clo_args_apart i st i g i f i held i base i hand i ops i o0 i avs i k s who i line → v {
+    ? ! ( sm_have f ) { ^ } {}
+    : i ncap ( ef_ncap f )
+    : i n ( wv_len avs )
+    : i nh ( wv_len hand )
+    : ~ b stop F
+    : ~ i e ? < g 0 0 ( sm_n g SM_CLOENDS )
+    ~ && ! stop > e 0 {
+        = e - e 1
+        : i t ( sm_at g SM_CLOENDS e )
+        ? && && == ( tp_at t 5 4 ) 2 == ( tp_at t 5 0 ) k ( __eng_changes_param f ( tp_at t 5 1 ) ) {
+            ( eng_err_h line EG_EXCL ( nurl_str_cat ( nurl_str_cat ( __cat2_int who `the closure in argument ` + k 1 ) ( nurl_str_cat3 ` changes its argument ` ( nurl_str_int + ( tp_at t 5 1 ) 1 ) `, which the call reaches by another way while the closure runs` ) ) `. Have the closure read it only, or hand the call a copy that owns its data (string_from, vec_clone, slice_to_vec).` ) )
+            = stop T
+        } {}
+    }
+    = e 0
+    ~ && ! stop < e ( sm_n f SM_EFFECTS ) {
+        : i t ( sm_at f SM_EFFECTS e )
+        : i eff ( tp_at t 3 2 )
+        : i pi - ( tp_at t 3 0 ) ncap
+        : ~ i h ? || || || == eff EF_REPLACE == eff EF_REALLOC == eff EF_DROP == eff EF_TAKE 0 nh
+        ~ && ! stop < h nh {
+            : i j ( wv_at hand + h 1 )
+            : i oj ( wv_at ops + j o0 )
+            : i sub ( ep_cat ( wv_at hand + h 2 ) ( tp_at t 3 1 ) )
+            : i place ? ( op_is_place oj ) ( pl_make ( pl_var oj ) ( ep_take ( ep_cat ( pl_path oj ) sub ) PATH_MAX ) ) -1
+            // (…not inside a shared payload, whose handles have their own rule, nor a
+            // number written into an element)
+            ? && && == ( wv_at hand h ) pi >= place 0 && == 0 ( sq_len ( shared_tails place ) ) ! && && == eff EF_REPLACE ( ep_has_star ( pl_path place ) ) ( eng_place_scalar place ) {
+                : ~ i at ( sq_add 0 place )
+                : i jal ( av_alias ( wv_at avs j ) )
+                : ~ i a 0
+                ~ < a ( sq_len jal ) {
+                    : i pa ( sq_at jal a )
+                    = at ( sq_add at ( pl_make ( pl_var pa ) ( ep_take ( ep_cat ( pl_path pa ) sub ) PATH_MAX ) ) )
+                    = a + a 1
+                }
+                : ~ i m 0
+                ~ && ! stop < m n {
+                    : i om ( wv_at ops + m o0 )
+                    : i av ( wv_at avs m )
+                    : i oty ? ( op_is_place om ) ( eng_ty_of om ) ET_NONE
+                    : ~ b hit F
+                    ? && != m k ! && != oty ET_NONE ( et_scalar oty ) {
+                        ? != m j {
+                            : i mine ? ( op_is_place om ) ( sq_add ( av_alias av ) om ) ( av_alias av )
+                            = a 0
+                            ~ && ! hit < a ( sq_len at ) {
+                                : ~ i b2 0
+                                ~ && ! hit < b2 ( sq_len mine ) { = hit ( pl_overlap ( sq_at at a ) ( sq_at mine b2 ) ) = b2 + b2 1 }
+                                = a + a 1
+                            }
+                        } {}
+                        = hit || hit ( would_kill st place eff ? == m j ( held_loans ( av_held av ) ) ( av_all av ) 0 )
+                    } {}
+                    ? hit {
+                        : s what ? == m j ` a part of that argument views it` ( nurl_str_cat3 ` argument ` ( nurl_str_int + m 1 ) ` reaches it too` )
+                        ( eng_err_named line EG_EXCL ( nurl_str_cat4 who `the closure run on argument ` ( nurl_str_int + j 1 ) ( nurl_str_cat3 ` changes it, and` what `` ) ) ( eng_pname place ) `` )
+                        = stop T
+                    } {}
+                    = m + m 1
+                }
+                // (…and what the closure captured, or a view it captured)
+                : i bl ( ep_len base )
+                : ~ i c ? < k 0 ( sq_len held ) 0
+                ~ && ! stop < c ( sq_len held ) {
+                    : i he ( sq_at held c )
+                    : i hp ( he_path he )
+                    : i l ( he_loan he )
+                    ? && && && == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base && ( ee_is_cap ( ep_last hp ) ) == 0 & ( ee_bits ( ep_last hp ) ) EE_FN ( el_is_loan l ) {
+                        : ~ b hit ( would_kill st place eff ( sq_add 0 l ) 0 )
+                        ? && ! hit || != ( el_kind l ) LK_SHARE ( __shares_payload ( eng_ty_of ( el_place l ) ) ) {
+                            = a 0
+                            ~ && ! hit < a ( sq_len at ) { = hit ( pl_overlap ( sq_at at a ) ( el_place l ) ) = a + a 1 }
+                        } {}
+                        ? hit {
+                            ( eng_err_named line EG_EXCL ( nurl_str_cat4 who `the closure run on argument ` ( nurl_str_int + j 1 ) ` changes it, and also captured it or a view of it: two names for one value inside the body` ) ( eng_pname place ) `` )
+                            = stop T
+                        } {}
+                    } {}
+                    = c + c 1
+                }
+            } {}
+            = h + h 3
+        }
+        = e + e 1
+    }
+}
+
+// The places that a closure is run on, by its parameters, into `pl` (-1: none): the
+// choice of number `turn` among those that `hand` has for each (__eng_clo_args_apart).
+// The number of the next choice, -1 after the last. (check.py's hand_places)
+@ __eng_hand_places i hand i ops i o0 i turn i pl → i {
+    ( wv_trunc pl 0 )
+    : i nh ( wv_len hand )
+    : ~ i left turn
+    : ~ i all 1
+    : ~ i h 0
+    ~ < h nh {
+        : i pi ( wv_at hand h )
+        : ~ i of 0
+        : ~ b first T
+        : ~ i w 0
+        ~ < w nh { ? == ( wv_at hand w ) pi { ? < w h { = first F } {} = of + of 1 } {} = w + w 3 }
+        ? first {
+            : ~ i pick % left of
+            = left / left of
+            = all * all of
+            = w h
+            ~ < w nh {
+                ? == ( wv_at hand w ) pi {
+                    ? == pick 0 {
+                        ~ <= ( wv_len pl ) pi { ( wv_push pl -1 ) }
+                        : i oj ( wv_at ops + ( wv_at hand + w 1 ) o0 )
+                        ( wv_put pl pi ( pl_make ( pl_var oj ) ( ep_cat ( pl_path oj ) ( wv_at hand + w 2 ) ) ) )
+                    } {}
+                    = pick - pick 1
+                } {}
+                = w + w 3
+            }
+        } {}
+        = h + h 3
+    }
+    ^ ? < + turn 1 all + turn 1 -1
+}
+
 // The effects of closure body `f` on its own parameters, applied to the
 // places it is called with (`places`: a place a parameter, -1 none). The
 // closure sits at `base` in `held`, the value run.
@@ -31159,6 +31417,8 @@ inline @ st_nextv i st i v → i {
     // (A variant's literal over an `in` parameter with no copy, `( keep @ U {
     // One p } )`, which the callee hands back: the box is the literal's own and
     // goes with the result, so p goes in it, as in `^ @ U { One p }`. AGORA-1831.)
+    // (And any literal that holds a value of its own beside p, `( keep @ B { p ( mk )
+    // } )`: what the call hands back is dropped whole. AGORA-2005.)
     : i nlb ( smw_n ( smb sb SM_LENDS ) )
     = e 0
     ~ < e nlb {
@@ -31167,7 +31427,7 @@ inline @ st_nextv i st i v → i {
         : i lt ( smw_at ( smb sb SM_LENDS ) e )
         : i lk ( tp_at lt 3 0 )
         : i lop ? && && < lk n == ( tp_at lt 3 1 ) 0 == ( tp_at lt 3 2 ) LK_HANDLE ( wv_at ops lk ) OP_NONE
-        ? && && ( op_is_place lop ) == ( pl_path lop ) 0 ( __eng_boxed_params ( pl_var lop ) ( wv_at avs lk ) ) { ( wv_put avs lk ( __eng_boxed_goes st ( pl_var lop ) ( wv_at avs lk ) line ) ) } {}
+        ? && && ( op_is_place lop ) == ( pl_path lop ) 0 ( __eng_boxed_params ( pl_var lop ) ( wv_at avs lk ) | NC_BOXED NC_MIXED ) { ( wv_put avs lk ( __eng_boxed_goes st ( pl_var lop ) ( wv_at avs lk ) line ) ) } {}
         = e + e 1
     }
     ( eng_drop_field_takes st name sm ops avs copied line )
@@ -31489,39 +31749,54 @@ inline @ st_nextv i st i v → i {
     ? != nca 0 {
         : i pl ( wv_new )
         : i cl ( wv_new )
+        : i hand ( wv_new )
         = k 0
         ~ < k n {
             // (every argument the callee hands that closure, together: what
             // the closure leaves one holding of another is between them)
-            ( wv_trunc pl 0 )
-            : ~ b any F
+            ( wv_trunc hand 0 )
             = e 0
             ~ < e nca {
                 : i t ( smw_at ( smb sb SM_CLOARGS ) e )
                 : i j ( tp_at t 4 2 )
                 ? & & == ( tp_at t 4 0 ) k < j n ( op_is_place ( wv_at ops j ) ) {
-                    : i pi ( tp_at t 4 1 )
-                    ~ <= ( wv_len pl ) pi { ( wv_push pl -1 ) }
-                    : i oj ( wv_at ops j )
-                    ( wv_put pl pi ( pl_make ( pl_var oj ) ( ep_cat ( pl_path oj ) ( tp_at t 4 3 ) ) ) )
-                    = any T
+                    ( wv_push hand ( tp_at t 4 1 ) ) ( wv_push hand j ) ( wv_push hand ( tp_at t 4 3 ) )
                 } {}
                 = e + e 1
             }
-            ? any {
+            ? != 0 ( wv_len hand ) {
+                : i khd ( av_held ( wv_at avs k ) )
                 ( wv_trunc cl 0 )
-                ( closures_in ( av_held ( wv_at avs k ) ) cl )
+                ( closures_in khd cl )
                 : ~ i c 0
-                ~ < c ( wv_len cl ) { ( closure_arg_effects st ( wv_at cl + c 1 ) pl ( av_held ( wv_at avs k ) ) ( wv_at cl c ) line ) = c + c 2 }
-                // (…and to one this function was handed itself, or whose body
-                // nothing here knows: what a call of it here does, and what
-                // this function's callers are told. AGORA-1768)
-                ? == 0 ( wv_len cl ) { ( eng_opaque_handed st ( wv_at ops k ) ( wv_at avs k ) pl line ) } {}
+                ~ < c ( wv_len cl ) { ( __eng_clo_args_apart st sm ( wv_at cl + c 1 ) khd ( wv_at cl c ) hand ops 0 avs k ( eng_in_call name ) line ) = c + c 2 }
+                // (…run on one place here and on another there, each is one: every
+                // choice of a place for each of its parameters)
+                : ~ i turn 0
+                ~ >= turn 0 {
+                    = turn ( __eng_hand_places hand ops 0 turn pl )
+                    = c 0
+                    ~ < c ( wv_len cl ) { ( closure_arg_effects st ( wv_at cl + c 1 ) pl ( av_held ( wv_at avs k ) ) ( wv_at cl c ) line ) = c + c 2 }
+                    // (…and to one this function was handed itself, or whose body
+                    // nothing here knows: what a call of it here does, and what
+                    // this function's callers are told. AGORA-1768)
+                    ? == 0 ( wv_len cl ) { ( eng_opaque_handed st ( wv_at ops k ) ( wv_at avs k ) pl line ) } {}
+                }
+                // (…the callers of this function hold its body against what else the
+                // callee is handed)
+                : i roots ? == 0 ( wv_len cl ) ( __eng_param_roots ( wv_at ops k ) ( wv_at avs k ) ) 0
+                = c ? == roots 0 ( wv_len hand ) 0
+                ~ < c ( wv_len hand ) {
+                    : i j ( wv_at hand + c 1 )
+                    : ~ i m 0
+                    ~ < m n { ? && && != m k != m j ( __eng_reaches ops 0 avs j ( wv_at hand + c 2 ) m ) { ( __eng_note_reached roots ( wv_at hand c ) ) } {} = m + m 1 }
+                    = c + c 3
+                }
                 ? != 0 ( smw_n ( smb sb SM_CLOENDS ) ) { ( eng_closure_ends sm k ( av_held ( wv_at avs k ) ) ( __eng_param_roots ( wv_at ops k ) ( wv_at avs k ) ) + k 1 ( eng_in_call name ) line ops 0 avs 0 ) } {}
             } {}
             = k + k 1
         }
-        ( wv_drop pl ) ( wv_drop cl )
+        ( wv_drop pl ) ( wv_drop cl ) ( wv_drop hand )
     } {}
     // …and a callee the engine has not walked (its summary is the walk's
     // tables' or declared) does not say which of its arguments it hands a
@@ -32299,10 +32574,33 @@ inline @ st_nextv i st i v → i {
     ^ -1
 }
 
+// Does closure `f` hand back a view of its capture `i`, taken by value or by pointer? A
+// view it hands back may point into its arguments, which the call follows, never into
+// what it captured. (Of a closure it hands back, a handle too: one its environment could
+// not copy in, eng_ret.)
+@ __clo_view_back i f i i b clo i line → v {
+    : ~ b back F
+    : ~ i e 0
+    ~ < e ( sm_n f SM_LENDS ) {
+        : i t ( sm_at f SM_LENDS e )
+        ? & == ( tp_at t 3 0 ) i | == ( tp_at t 3 2 ) LK_VIEW & clo == ( tp_at t 3 2 ) LK_HANDLE { = back T } {}
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n f SM_RHOLDS ) {
+        : i t ( sm_at f SM_RHOLDS e )
+        ? & == ( tp_at t 4 1 ) i | == ( tp_at t 4 3 ) LK_VIEW & clo == ( tp_at t 4 3 ) LK_HANDLE { = back T } {}
+        = e + e 1
+    }
+    ? back { ( eng_err_named line EG_CLOSURE `a closure hands back a view of what it captured` `` `` ) } {}
+}
+
 // A closure literal holds what it captures: a copy of the handle of each
 // value captured, and the views those hold. What it may run is its body:
 // the marker at `^f`, beside its captures at `^0`, `^1`, …
 @ make_closure i st i f i ops i site i line → i {
+    ? < g_clo_makers 0 { = g_clo_makers ( im_new ) } {}
+    ( im_put g_clo_makers f g_ec_f )
     : ~ i held ( sq_add 0 ( he_make ( ep_child 0 ( ee_str `^f` ) ) ( clo_marker f ) ) )
     : b have ( sm_have f )
     : i rt ( ef_at f EF_RET )
@@ -32310,6 +32608,7 @@ inline @ st_nextv i st i v → i {
     // copied, whatever buffer the body read it out of)
     : b walked ( ef_walked f )
     : b ret_s ? | ! walked == rt 0 F == ( et_kind ( et_of_ptr rt ) ) EK_S
+    : b ret_c ? | ! walked == rt 0 F == ( et_kind ( et_of_ptr rt ) ) EK_CLOSURE
     : i n ( wv_len ops )
     : ~ i i 0
     // (a second name of a local's value that the body gives away: the name owns
@@ -32380,6 +32679,7 @@ inline @ st_nextv i st i v → i {
             // is made, and has no handle of the value that a new one would end
             ( el_key3 TG_CAP + * site 256 i 1 )
             = held ( sq_add held ( he_make fp ( eng_loan st op LK_REF ) ) )
+            ? & have ! ret_s { ( __clo_view_back f i ret_c line ) } {}
             ( stale_capture_check st f i op line F )
         } {
             : ~ i av ( eng_read st op line TG_ARG + * site 256 i )
@@ -32483,28 +32783,7 @@ inline @ st_nextv i st i v → i {
                         } {}
                     } {}
                 } {}
-                // the captures the body hands back a view of
-                ? & have ! ret_s {
-                    : ~ b vback F
-                    : ~ i e 0
-                    ~ < e ( sm_n f SM_LENDS ) {
-                        : i t ( sm_at f SM_LENDS e )
-                        ? & == ( tp_at t 3 0 ) i == ( tp_at t 3 2 ) LK_VIEW { = vback T } {}
-                        = e + e 1
-                    }
-                    = e 0
-                    ~ < e ( sm_n f SM_RHOLDS ) {
-                        : i t ( sm_at f SM_RHOLDS e )
-                        ? & == ( tp_at t 4 1 ) i == ( tp_at t 4 3 ) LK_VIEW { = vback T } {}
-                        = e + e 1
-                    }
-                    ? vback {
-                        // a view a closure hands back may point into its
-                        // arguments, which the call follows, never into what
-                        // it captured
-                        ( eng_err_named line EG_CLOSURE `a closure hands back a view of what it captured` `` `` )
-                    } {}
-                } {}
+                ? & have ! ret_s { ( __clo_view_back f i ret_c line ) } {}
                 : i own ( av_own av )
                 : i cty ? ( op_is_place op ) ( eng_ty_of op ) ET_NONE
                 ? owned {} { ? & & | == own OW_O == own OW_P ( op_is_place op ) & != cty ET_NONE == ( et_kind cty ) EK_CLOSURE {
@@ -33210,6 +33489,7 @@ inline @ st_nextv i st i v → i {
 // here, and where the closure is a parameter's this function's summary says
 // what it is run on.
 @ eng_opaque_handed i st i op i cav i pl i line → v {
+    : i cty ? ( op_is_place op ) ( eng_ty_of op ) ET_NONE
     : ~ i roots 0
     : ~ i as ( av_alias cav )
     ? ( op_is_place op ) { = as ( sq_add as op ) } {}
@@ -33236,7 +33516,7 @@ inline @ st_nextv i st i v → i {
                 } {}
                 = a + a 1
             }
-            ( eng_opaque_changes st p ( eng_ty_of p ) line != roots 0 3 )
+            ( eng_opaque_changes st p ( eng_ty_of p ) line != roots 0 - PATH_MAX ( ep_len ( pl_path p ) ) ( __eng_clo_inout cty i ) )
             ( eng_opaque_moves st p != roots 0 )
         } {}
         = i + i 1
@@ -33244,43 +33524,87 @@ inline @ st_nextv i st i v → i {
     ( eng_opaque_lends st pl roots )
 }
 
+// One change that a closure whose body nothing here knows may make to `place`
+// (eng_opaque_changes): its callers know what they hand it, so it is no effect of
+// this function. It may not make it, too: what the place held it may hold still
+// (g_fc_weak).
+@ __eng_opaque_effect i st i place i eff i line b told → v {
+    : i eff0 g_s_effects
+    : i reg0 g_s_regions
+    : i ek_was g_ek_ctx
+    : i eka_was g_ek_arg
+    = g_ek_ctx EC_CLO = g_ek_arg 0
+    : i weak_was g_fc_weak
+    = g_ek_opaque 1 = g_ek_told ? told 1 0 = g_fc_weak 1
+    ( eng_effect st place eff line 0 )
+    = g_ek_opaque 0 = g_ek_told 0 = g_fc_weak weak_was
+    = g_ek_ctx ek_was = g_ek_arg eka_was
+    = g_s_effects eff0
+    = g_s_regions reg0
+}
+
+// Does a closure of type `ty` take its parameter `i` as `inout`?
+@ __eng_clo_inout i ty i i → b {
+    ? || == ty ET_NONE != ( et_kind ty ) EK_CLOSURE { ^ F } {}
+    ^ ( str_contains_word ( __clo_inout_idx ( eng_str ( et_at ty ET_NAME ) ) ) ( nurl_str_int i ) )
+}
+
 // What a closure whose body nothing here knows - its caller chose it - may do
 // to the argument at `place`, of type `ty`: grow it or give its elements new
 // values. A view of its buffer, or an element lent out of it, ends at the call,
-// as a container a `~` loop walks is refused there. Its fields, `depth` more
-// levels, are the body's to change alike. What a shared handle reaches is left
-// out: the handle's own rules say what may change under it. A parameter's
+// as a container a `~` loop walks is refused there. Its parts, `depth` more
+// levels - fields, payloads -, are the body's to change alike, and so is the whole
+// value where the closure takes it `inout` (`whole`). What a shared handle reaches
+// is left out: the handle's own rules say what may change under it. A parameter's
 // place is said to this function's callers by SM_CLOARGS, not as an effect:
 // they know what they hand it. `told`: it is one this function was handed.
-// (AGORA-1768)
-@ eng_opaque_changes i st i place i ty i line b told i depth → v {
-    ? | == ty ET_NONE < depth 0 { ^ } {}
-    : i k ( et_kind ty )
-    ? | | == k EK_STRING == k EK_VEC & & == k EK_NAMED ( et_flag ty ETF_HANDLE ) ! ( et_flag ty ETF_SHARED ) {
-        : i eff0 g_s_effects
-        : i reg0 g_s_regions
-        : i ek_was g_ek_ctx
-        : i eka_was g_ek_arg
-        = g_ek_ctx EC_CLO = g_ek_arg 0
-        = g_ek_opaque 1 = g_ek_told ? told 1 0
-        ? != k EK_STRING { ( eng_effect st ( pl_make ( pl_var place ) ( ep_child ( pl_path place ) EE_STAR ) ) EF_REPLACE line 0 ) } {}
-        ( eng_effect st place EF_REALLOC line 0 )
-        = g_ek_opaque 0 = g_ek_told 0
-        = g_ek_ctx ek_was = g_ek_arg eka_was
-        = g_s_effects eff0
-        = g_s_regions reg0
-        ^
-    } {}
-    ? & == k EK_NAMED ( et_flag ty ETF_STRUCT ) {
-        : ~ i f 0
-        ~ < f ( et_at ty ET_F_N ) {
-            : i fname ( et_field_name ty f )
-            ? != 0 ( nurl_str_len ( eng_str fname ) ) {
-                ( eng_opaque_changes st ( pl_make ( pl_var place ) ( ep_child ( pl_path place ) ( ee_of fname ) ) ) ( et_field_ty ty f ) line told - depth 1 )
-            } {}
-            = f + f 1
+// (AGORA-1768, AGORA-1981)
+@ eng_opaque_changes i st i place i ty i line b told i depth b whole → v {
+    ? || || == ty ET_NONE < depth 0 ( et_scalar ty ) { ^ } {}
+    ? whole { ( __eng_opaque_effect st place EF_REPLACE line told ) ^ } {}
+    : i cs ( et_opaque_changes ty depth )
+    : ~ i k 0
+    ~ < k ( sq_len cs ) {
+        : i c ( sq_at cs k )
+        ( __eng_opaque_effect st ( pl_make ( pl_var place ) ( ep_cat ( pl_path place ) ( tp_at c 2 0 ) ) ) ( tp_at c 2 1 ) line told )
+        = k + k 1
+    }
+}
+
+// The changes that a closure of unknown body may make in a value of type `t` it is
+// handed, not `inout` (eng_opaque_changes): (path, effect), of parts at most `depth`
+// steps down. Of more than LENT_PLACES_MAX of them one for all: anything the value
+// holds may go. (check.py's opaque_parts)
+@ et_opaque_changes i t i depth → i {
+    ? || || < t 0 < depth 0 ! ( et_owning t ) { ^ 0 } {}
+    : i k ( et_kind t )
+    ? && == k EK_NAMED ( et_flag t ETF_SHARED ) { ^ 0 } {}
+    ? == k EK_STRING { ^ ( sq_add 0 ( tp2 0 EF_REALLOC ) ) } {}
+    ? == k EK_BOX { ^ ( sq_add 0 ( tp2 ( ep_child 0 EE_STAR ) EF_REPLACE ) ) } {}
+    ? || == k EK_VEC && == k EK_NAMED ( et_flag t ETF_HANDLE ) { ^ ( sq_add ( sq_add 0 ( tp2 0 EF_REALLOC ) ) ( tp2 ( ep_child 0 EE_STAR ) EF_REPLACE ) ) } {}
+    ? < g_vw_opq 0 { = g_vw_opq ( im_new ) } {}
+    : i key + 1 + * t 16 depth
+    : i have ( im_get g_vw_opq key 0 )
+    ? != have 0 { ^ - have 1 } {}
+    : i parts ( wv_new )
+    ( et_parts t parts )
+    : ~ i out 0
+    : ~ i p 0
+    ~ < p ( wv_len parts ) {
+        : i below ( et_opaque_changes ( wv_at parts + p 1 ) - depth 1 )
+        ? > + ( sq_len out ) ( sq_len below ) LENT_PLACES_MAX { = out ( sq_add 0 ( tp2 0 EF_DROP ) ) = p ( wv_len parts ) } {
+            : ~ i c 0
+            ~ < c ( sq_len below ) {
+                : i x ( sq_at below c )
+                = out ( sq_add out ( tp2 ( ep_cat ( ep_child 0 ( wv_at parts p ) ) ( tp_at x 2 0 ) ) ( tp_at x 2 1 ) ) )
+                = c + c 1
+            }
         }
-    } {}
+        = p + p 2
+    }
+    ( wv_drop parts )
+    ( im_put g_vw_opq key + out 1 )
+    ^ out
 }
 
 // …and it may move what the argument holds about in it, one field's view into
@@ -33483,6 +33807,40 @@ inline @ st_nextv i st i v → i {
     ^ ends
 }
 
+// Is the call's argument `m` what is at `sub` of its argument `j`, a part of that or
+// around it, or does it hold a view of it? A number is a copy, and reaches nothing.
+@ __eng_reaches i ops i o0 i avs i j i sub i m → b {
+    : i oj ( wv_at ops + j o0 )
+    : i om ( wv_at ops + m o0 )
+    : i aj ( wv_at avs j )
+    : i am ( wv_at avs m )
+    : i tj ? ( op_is_place oj ) ( eng_ty_of ( pl_make ( pl_var oj ) ( ep_take ( ep_cat ( pl_path oj ) sub ) PATH_MAX ) ) ) ET_NONE
+    : i tm ? ( op_is_place om ) ( eng_ty_of om ) ET_NONE
+    ? || && != tj ET_NONE ( et_scalar tj ) && != tm ET_NONE ( et_scalar tm ) { ^ F } {}
+    ? ( __eng_args_meet oj aj sub om am 0 ) { ^ T } {}
+    : i pj ? ( op_is_place oj ) ( sq_add ( av_alias aj ) oj ) ( av_alias aj )
+    : i ls ( av_all am )
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        : ~ i a ? && ( el_is_loan l ) || == ( el_kind l ) LK_VIEW == ( el_kind l ) LK_HANDLE 0 ( sq_len pj )
+        ~ < a ( sq_len pj ) {
+            : i q ( sq_at pj a )
+            ? ( pl_overlap ( el_place l ) ( pl_make ( pl_var q ) ( ep_take ( ep_cat ( pl_path q ) sub ) PATH_MAX ) ) ) { ^ T } {}
+            = a + a 1
+        }
+        = k + k 1
+    }
+    ^ F
+}
+
+// The closures that are this function's parameters `roots` are run on something that is
+// in reach of the run by another way, too, as their argument `i`: SM_CLOENDS says it.
+@ __eng_note_reached i roots i i → v {
+    : ~ i r 0
+    ~ < r ( sq_len roots ) { = g_s_cloends ( sq_add g_s_cloends ( tp5 ( sq_at roots r ) i i 0 2 ) ) = r + r 1 }
+}
+
 // The parameters of this function that the operand `op`, of value `av`, names.
 @ __eng_param_roots i op i av → i {
     : ~ i out 0
@@ -33529,7 +33887,7 @@ inline @ st_nextv i st i v → i {
                     : i path ( tp_at u 5 3 )
                     // (…by a run of a closure only: where none changes anything
                     // there, nothing ends)
-                    ? && && && || == kind LK_VIEW == kind LK_HANDLE == - ( tp_at u 5 0 ) nf i && == - ( tp_at u 5 2 ) nf src || ( ep_prefix path end ) ( ep_prefix end path ) || == ( tp_at t 5 4 ) 0 ( __eng_clo_ends_it g k f src path ops o0 avs nc ) {
+                    ? && != ( tp_at t 5 4 ) 2 && && && || == kind LK_VIEW == kind LK_HANDLE == - ( tp_at u 5 0 ) nf i && == - ( tp_at u 5 2 ) nf src || ( ep_prefix path end ) ( ep_prefix end path ) || == ( tp_at t 5 4 ) 0 ( __eng_clo_ends_it g k f src path ops o0 avs nc ) {
                         = said T
                         ( eng_err_h line EG_EXCL ( nurl_str_cat ( nurl_str_cat ( __cat2_int where `the closure in argument ` arg ) ( nurl_str_cat3 ` leaves in its argument ` ( nurl_str_int + i 1 ) ` a view of its argument ` ) ) ( nurl_str_cat ( nurl_str_int + src 1 ) `, which the call changes after the closure has run. Have the closure store a copy that owns its data there (string_from, vec_clone, slice_to_vec), not a view.` ) ) )
                     } {}
@@ -33574,6 +33932,10 @@ inline @ st_nextv i st i v → i {
         ( wv_trunc places 0 )
         = i 0
         ~ < i n { : i o ( wv_at ops + i 1 ) ( wv_push places ? ( op_is_place o ) o -1 ) = i + i 1 }
+        ( wv_trunc cl2 0 )
+        = i 0
+        ~ < i n { ? >= ( wv_at places i ) 0 { ( wv_push cl2 i ) ( wv_push cl2 i ) ( wv_push cl2 0 ) } {} = i + i 1 }
+        ( __eng_clo_args_apart st -1 f ( av_held cav ) ( wv_at known c ) cl2 ops 1 avs -1 `in the call of the closure value, ` line )
         ( closure_arg_effects st f places ( av_held cav ) ( wv_at known c ) line )
         ( clo_arg_clo_conflict st f ops avs line )
         // …and a closure it is handed and runs does, here, what its own
@@ -33697,6 +34059,7 @@ inline @ st_nextv i st i v → i {
         }
     } {}
     ? ! any {
+        : i cty ? ( op_is_place cop ) ( eng_ty_of cop ) ET_NONE
         ? ( ef_is_closure g_ec_f ) { ( clo_opaque_run st ops avs n line ) } {}
         : ~ i roots 0
         : i cal ( av_alias cav )
@@ -33730,10 +34093,17 @@ inline @ st_nextv i st i v → i {
             }
             = r + r 1
         }
+        // …and on which of them beside another that reaches it (the callers know the body)
+        = i ? == roots 0 n 0
+        ~ < i n {
+            : ~ i i2 0
+            ~ < i2 n { ? && != i i2 ( __eng_reaches ops 1 avs i 0 i2 ) { ( __eng_note_reached roots i ) } {} = i2 + i2 1 }
+            = i + i 1
+        }
         = i 0
         ~ < i n {
             : i op ( wv_at ops + i 1 )
-            ? ( op_is_place op ) { ( eng_opaque_changes st op ( eng_ty_of op ) line != roots 0 3 ) ( eng_opaque_moves st op != roots 0 ) } {}
+            ? ( op_is_place op ) { ( eng_opaque_changes st op ( eng_ty_of op ) line != roots 0 - PATH_MAX ( ep_len ( pl_path op ) ) ( __eng_clo_inout cty i ) ) ( eng_opaque_moves st op != roots 0 ) } {}
             = i + i 1
         }
         ( wv_trunc places 0 )
@@ -34650,6 +35020,60 @@ inline @ st_nextv i st i v → i {
     ^ ( eng_summary_other name f )
 }
 
+// Does a call of `name` change what its argument `k` is or holds? The engine's
+// answer, once every body has been read.
+@ eng_changes_param i name i k → b {
+    : i sm ( eng_summary_of name )
+    ? < sm 0 { ^ F } {}
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_EFFECTS ) {
+        : i t ( sm_at sm SM_EFFECTS e )
+        : i f ( tp_at t 3 2 )
+        ? && == ( tp_at t 3 0 ) k & != f EF_DROP != f EF_END { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
+// Does a call of `name` take its argument `k` over?
+@ eng_takes_param i name i k → b {
+    : i sm ( eng_summary_of name )
+    ? < sm 0 { ^ F } {}
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_CONSUMES ) { ? == ( sm_at sm SM_CONSUMES e ) k { ^ T } {} = e + e 1 }
+    // (…or keep it in memory it manages by hand: a Vec's element)
+    = e 0
+    ~ < e ( sm_n sm SM_HANDKEEPS ) { ? == ( sm_at sm SM_HANDKEEPS e ) k { ^ T } {} = e + e 1 }
+    // (…or leave it, whole, in another argument)
+    = e 0
+    ~ < e ( sm_n sm SM_STORES ) {
+        : i t ( sm_at sm SM_STORES e )
+        ? && && == ( tp_at t 5 2 ) k == ( tp_at t 5 3 ) 0 == ( tp_at t 5 4 ) SK_VALUE { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
+// Is what a call of `name` hands back, or a part of it, its argument `k` or
+// lent out of it? (Not what the argument holds: a copy of it holds that, too.)
+@ eng_lends_param i name i k → b {
+    : i sm ( eng_summary_of name )
+    ? < sm 0 { ^ T } {}
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_LENDS ) {
+        : i t ( sm_at sm SM_LENDS e )
+        ? && == ( tp_at t 3 0 ) k <= ( tp_at t 3 2 ) LK_REF { ^ T } {}
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n sm SM_RHOLDS ) {
+        : i t ( sm_at sm SM_RHOLDS e )
+        ? && == ( tp_at t 4 1 ) k <= ( tp_at t 4 3 ) LK_REF { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
 // The value of the rvalue at `at`, for a holder at `dest_depth` of type
 // `dest_ty`. `flags`: TF_COPY_OK, TF_LEND_OWNER, TF_NAMED. `dest`: the
 // variable that takes it, -1 none.
@@ -34789,9 +35213,7 @@ inline @ st_nextv i st i v → i {
         : ~ i i 0
         ~ < i n {
             : i fty ( agg_field_ty ty variant i )
-            // (Not in an enum's own storage, which cannot lend it.)
-            : i op0 ( eng_op ( ec + + at 4 i ) )
-            : i op ? && && != ty ET_NONE == ( et_kind ty ) EK_NAMED ( et_flag ty ETF_ENUM ) op0 ( eng_named_param st op0 fty )
+            : i op ( eng_named_param st ( eng_op ( ec + + at 4 i ) ) fty )
             : i el ( agg_elem ty variant i )
             : i fp ( ep_child 0 el )
             : b whole & ( op_is_place op ) == ( pl_path op ) 0
@@ -34901,9 +35323,10 @@ inline @ st_nextv i st i v → i {
             ? ! next {
                 ? != cur 0 { ( fresh_string_kept st op cur `a field` line ) } {}
                 ? & dest_temp != cur 0 {
-                    ? & & & & & ! wrapper == cown OW_P == ( fp_mode ( fv_pidx ov ) ) PM_IN fplain ( et_owning fty ) ! & | fboxed pcopy ( et_copyable fty ) {
+                    ? & & & & & | ! wrapper && != fty ET_NONE ! ( et_copyable fty ) == cown OW_P == ( fp_mode ( fv_pidx ov ) ) PM_IN fplain ( et_owning fty ) ! & | fboxed pcopy ( et_copyable fty ) {
                         // a parameter named whole in a struct literal or as a
-                        // variant's payload: handed back as it is, the literal
+                        // variant's payload (or an option's or a result's, where
+                        // nothing could be copied: AGORA-1720): handed back as it is, the literal
                         // keeps the caller's argument (at the `ret`)
                         ? ( sq_has ( wv_at g_fx_litp dest ) ov ) { ( fx_set dest FX_LIT_TWICE ) ( __lit_twice_nc dest ov line ) } {}
                         ( wv_put g_fx_litp dest ( sq_add ( wv_at g_fx_litp dest ) ov ) )
@@ -35013,7 +35436,11 @@ inline @ st_nextv i st i v → i {
                     // as `^` of the call's result would - mem_store_hown)
                     : b handon & & have_dest ( fv_handon dest ) == n 1
                     ? & fown ! ( et_copyable fty ) {
-                        ? & & in_box ! keeps_param | param_parts agglend {
+                        // (…and one that keeps a parameter whole says that it takes it
+                        // over, `aggcopy`, or the literal it is in does. Lent, that block was released by no one:
+                        // `: H b ? c a ? d a a  ^ @ EB { Yb @ B { b 1 } 2 }`, a name
+                        // code generation does not follow. AGORA-2005.)
+                        ? & in_box ? keeps_param ! || aggcopy ( fx_has ov FX_LIT_MIXED ) | param_parts agglend {
                             ( eng_err_named line EG_NOCOPY ( nurl_str_cat3 `payload ` ( nurl_str_int + i 1 ) `: the variant keeps it in a block of its own, and a borrowed value would have to be copied into that, which it cannot be` ) `` `` )
                         } {}
                         // (…and an element of a container a closure captured: the
@@ -35032,12 +35459,16 @@ inline @ st_nextv i st i v → i {
                             = nc_loans ( sq_union nc_loans ( av_loans av ) )
                             = nc_alias ( sq_union nc_alias al )
                             // (…in a variant's box, the block's own: handed back out
-                            // of a block, it takes the parameter over - `ret`)
-                            : i boxed ? && keeps_param && != ty ET_NONE && == ( et_kind ty ) EK_NAMED && ( et_flag ty ETF_ENUM ) ! ( et_in_slot fty ) NC_BOXED & ( wv_at g_fx_nocopy dest ) NC_BOXED
+                            // of a block, it takes the parameter over - `ret`. Whatever
+                            // name it has there, that of a join too: the block that was
+                            // lent with it was released by no one, AGORA-2005.)
+                            : i boxed ? && ! param_parts && != ty ET_NONE && == ( et_kind ty ) EK_NAMED && ( et_flag ty ETF_ENUM ) ! ( et_in_slot fty ) NC_BOXED & ( wv_at g_fx_nocopy dest ) | NC_BOXED NC_MIXED
                             ( wv_put g_fx_nocopy dest | boxed + i 1 )
                             // (a PART of a parameter: one named whole is the
                             // caller's argument, moved into the result)
-                            ? param_parts { = uncopy_lent T } {}
+                            // (…or a `: ~` name of one, `: ~ H m p  ^ @ B { m ( mk ) }`:
+                            // it is lent, whatever the literal does. AGORA-2005)
+                            ? || param_parts && agglend ! keeps_param { = uncopy_lent T } {}
                         } {
                             : ~ b slot & & & ! ( av_call av ) != al 0 whole ( fx_has ov FX_SLOT )
                             ? slot {
@@ -35113,15 +35544,16 @@ inline @ st_nextv i st i v → i {
         // is dropped whole, so handed back it takes them over (`ret`)
         // (…as does a copy codegen made of a field it was given lent)
         ? & have_dest | | & aggcopy ( fx_has dest FX_RET_AGG ) owned_fresh != lent 0 { ( fx_set dest FX_LIT_MIXED ) } {}
-        ? & uncopy_lent owned_fresh {
+        ? & uncopy_lent || owned_fresh != lent 0 {
             // a field of its own beside a part of a parameter it only borrows,
             // which cannot be copied: lent whole, the literal's own field is
             // released by no one; owned whole, the borrowed one twice
-            ( eng_err_named line EG_NOCOPY `a literal holds a value of its own beside a part of a parameter it only borrows, which cannot be copied` `` `` )
+            ( eng_err_named line EG_NOCOPY `a literal holds a value of its own beside one it only borrows, which cannot be copied` `` `` )
         } {}
         // (a sealed representation's raw pointer into one of its own other
         // fields is its own, not a loan: rep_own_ptr_loans)
         ? & rawrep != held 0 { = held ( rep_own_ptr_loans st held dest ty wholes ) } {}
+        ? && && have_dest != 0 ( wv_at g_fx_nocopy dest ) || owned_fresh != lent 0 { ( wv_put g_fx_nocopy dest | ( wv_at g_fx_nocopy dest ) NC_MIXED ) } {}
         ? != nc_loans 0 { ^ ( av_make OW_L nc_loans nc_alias held F ) } {}
         // (…a slice made from a pointer and a length, where the engine
         // reads raw bodies - `@ ( Slice u ) { # *u text n }`, not a literal
@@ -39438,9 +39870,78 @@ inline @ st_nextv i st i v → i {
     ^ ( __param_consumed tm ks )
 }
 
+// Does a closure that `held`, a value handed back, holds change what it is about to be
+// given a copy of? The change would go to the copy, where the program wrote it to the
+// value: refused, as nothing would say so.
+@ __clo_ret_changes i held i line → v {
+    : i n ( sq_len held )
+    : ~ i k 0
+    ~ < k n {
+        : i he ( sq_at held k )
+        : i g ? ( he_is_clo he ) ( el_place ( he_loan he ) ) -1
+        ? && >= g 0 ( sm_have g ) {
+            : i base ( ep_parent ( he_path he ) )
+            : ~ i j 0
+            ~ < j n {
+                : i h2 ( sq_at held j )
+                : i hp ( he_path h2 )
+                : i l ( he_loan h2 )
+                ? && && != hp 0 ( el_is_loan l ) && && == ( el_kind l ) LK_HANDLE ( ee_is_cap ( ep_last hp ) ) == ( ep_parent hp ) base {
+                    : i c ( ee_cap_no ( ep_last hp ) )
+                    // (…not of one its environment owns already, which is its own state:
+                    // a literal made here owns what it took of this function, but for
+                    // its parameters. One that a call handed back holds a handle only of
+                    // what it views, whatever its flag says of where it was made.)
+                    : i of ? >= ( param_loan l ) 0 ( tp_at ( param_loan l ) 3 0 ) -1
+                    : b envown && && ( ef_walked g ) != 0 & ( efp_flags g c ) + CORE_VF_ENVOWN 4 && == ( im_get g_clo_makers g -1 ) g_ec_f < of g_f_ncap
+                    : ~ b hit F
+                    : ~ i e 0
+                    ~ && && ! envown ! hit < e ( sm_n g SM_EFFECTS ) { = hit == ( tp_at ( sm_at g SM_EFFECTS e ) 3 0 ) c = e + e 1 }
+                    ? && && hit >= c 0 >= ( param_loan l ) 0 {
+                        ( eng_err line + EG_CLOSURE EG_ADVISED ( nurl_str_cat3 `the closure handed back changes ` ( eng_pname ( el_place l ) ) `, and would change a copy of it: what a closure hands back owns what it reads of what that closure captured. Hand the value to the outer closure as an argument, or change it in the outer closure's own body` ) )
+                    } {}
+                } {}
+                = j + j 1
+            }
+        } {}
+        = k + k 1
+    }
+}
+
+// Closure `f` hands back closures. Where one of them views something that `f` captured,
+// which no caller sees, its environment is given copies of what it only viewed, on every
+// way out (`@.__nurl_cloadopt.N`, mem_retclo_own_result): what `f` hands back is its
+// caller's own then. One over an argument of the call alone stays a closure over the
+// caller's value, which the call follows. (AGORA-1989)
+@ __clo_rets_own i f → v {
+    : i nr / ( wv_len g_fc_rets ) 2
+    ? < g_clo_adopts 0 { = g_clo_adopts ( im_new ) } {}
+    : ~ b views == ( im_get g_clo_adopts f 0 ) 1
+    : ~ i r 0
+    ~ && ! views < r nr {
+        : i held ( av_held ( wv_at g_fc_rets * r 2 ) )
+        : ~ i k 0
+        ~ && ! views < k ( sq_len held ) {
+            : i pl ( param_loan ( he_loan ( sq_at held k ) ) )
+            ? && >= pl 0 < ( tp_at pl 3 0 ) g_f_ncap { = views T } {}
+            = k + k 1
+        }
+        = r + r 1
+    }
+    ? ! views { ^ } {}
+    ( im_put g_clo_adopts f 1 )
+    = r 0
+    ~ < r nr {
+        ( __clo_ret_changes ( av_held ( wv_at g_fc_rets * r 2 ) ) ( wv_at g_fc_rets_ln r ) )
+        ( wv_put g_fc_rets * r 2 ( av_make OW_O 0 0 ( closure_owned ( av_held ( wv_at g_fc_rets * r 2 ) ) ) F ) )
+        = r + r 1
+    }
+}
+
 // The summary of the run just made, merged into the one kept for `f`.
 // T if that changed it.
 @ eng_make_summary i f → b {
+    ? && && ( ef_is_closure f ) != g_f_ret ET_NONE == ( et_kind g_f_ret ) EK_CLOSURE { ( __clo_rets_own f ) } {}
     : ~ i res RES_NONE
     : ~ i lends 0
     : ~ i rholds 0
@@ -40473,7 +40974,8 @@ inline @ st_nextv i st i v → i {
     }
 }
 
-@ eng_main i syms → v {
+// What the engine is asked with: its tables and names, over the module's own.
+@ eng_ready i syms → v {
     = g_eng_syms syms
     ? >= g_ewl_memo 0 { ( wv_drop g_ewl_memo ) = g_ewl_memo -1 } {}
     = g_ws_syms syms
@@ -40485,6 +40987,10 @@ inline @ st_nextv i st i v → i {
     ( __exit_trees_reset )
     ( __ep_init )
     ( __et_names )
+}
+
+@ eng_main i syms → v {
+    ( eng_ready syms )
     : b say & == 0 g_eng_decide == 0 g_eng_quiet
     ? say { ( eng_print_types ) } {}
     ? == 0 ( ef_n ) {
@@ -42665,7 +43171,8 @@ unsafe @ __core_o s x → v {
     : ~ s out ( nurl_str_cat tab `` )
     ? == 0 g_eng_quiet { ^ out } {}
     : i fi ( ef_find ( eng_intern f ) )
-    ? ! ( __eng_answers_for fi ) { ^ out } {}
+    // (nothing else in the line speaks of a capture: said of a raw body, too)
+    ? || < fi 0 && ! ( __eng_answers_for fi ) != what CEW_CAP { ^ out } {}
     : i sm ( eng_summary_of ( ef_at fi EF_NAME ) )
     ? < sm 0 { ^ out } {}
     : i nc ( ef_ncap fi )
@@ -42851,6 +43358,24 @@ unsafe @ __core_o s x → v {
     ^ out
 }
 
+// The closure parameters `f` runs and does no more with: the walk's
+// (`g_fn_invoke_only`), and those its declared summary says it runs
+// (eng_prims: `recover`, whose body hands the closure's two words to the
+// runtime, where the walk sees nothing) and neither stores, takes over nor
+// lets a thread run. (AGORA-2171)
+@ __core_only_runs s f i np → s {
+    : ~ s out ( __core_tab g_fn_invoke_only f )
+    : i r ( sx_declared ( __core_in f ) )
+    ? < r 0 { ^ out } {}
+    ? | | != 0 ( sm_n r SM_STORES ) != 0 ( sm_n r SM_CONSUMES ) != 0 ( sm_n r SM_DETACHES ) { ^ out } {}
+    : ~ i k 0
+    ~ < k np {
+        ? ( sm_has r SM_INVOKES k ) { = out ( __word_add out ( nurl_str_int k ) ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 @ core_print_sum i syms s f i np → v {
     ( __core_o `sum\t` ) ( __core_o f ) ( __core_o `\t` ) ( __core_oi np )
     ( __core_sum_kv `sink` ( __core_eng_words f CEW_SINK ( __core_tab g_fn_sink f ) ( __core_tab g_fn_keeps f ) ) )
@@ -42884,7 +43409,7 @@ unsafe @ __core_o s x → v {
     : b __own & ! ( __core_ret_dyn syms f ) ( __core_eng_owned f )
     ( __core_sum_kv `ret_alias` ? __own `` ( __core_tab g_fn_ret_alias f ) )
     ( __core_sum_kv `unverified` ( __core_tab g_fn_unverified f ) )
-    ( __core_sum_kv `invoke_only` ( __core_tab g_fn_invoke_only f ) )
+    ( __core_sum_kv `invoke_only` ( __core_only_runs f np ) )
     ( __core_sum_kv `cloparams` ( __core_tab g_fn_cloparams f ) )
     ( __core_sum_kv `lsrc` ? __own `` ( nurl_str_cat ( mem_fn_lend_sources f ) `` ) )
     ( __core_sum_kv `retlend` ? __own `` ( __core_tab g_pending_impl ( nurl_str_cat `retlend##` f ) ) )
@@ -44660,6 +45185,21 @@ unsafe @ core_flush i syms → v {
     ^ out
 }
 
+// Has the text `t` a `:` that is not of a path's `::` (`lib::Vec`)?
+@ __fr_lone_colon s t → b {
+    : ( Slice u ) v ( slice_of_str t )
+    : i n ( slice_len [u] v )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( slice_byte v k ) 58 {
+            ? || >= + k 1 n != ( slice_byte v + k 1 ) 58 { ^ T } {}
+            = k + k 1
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // `@ f i a, i b → i {`, `@ f a: i → i {`: NURL's header, its parameters from
 // `o` on another's.
 @ __fr_flat s t i k s f i o → s {
@@ -44667,7 +45207,7 @@ unsafe @ core_flush i syms → v {
     ~ && != ( __fr_c t a ) 0 && != ( __fr_c t a ) 226 && != ( __fr_c t a ) 123 ! & == ( __fr_c t a ) 45 == ( __fr_c t + a 1 ) 62 { = a + a 1 }
     : i ac ( __fr_c t a )
     : s part ( __fr_cut t o a )
-    ? | & != ac 226 != ac 45 & < ( nurl_str_find part `,` ) 0 < ( nurl_str_find part `:` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+    ? | & != ac 226 != ac 45 & < ( nurl_str_find part `,` ) 0 ! ( __fr_lone_colon part ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ i p o
     : s ps ( __fr_params t p ac )
     ? < p 0 { ^ ( nurl_str_cat `` `` ) } {}
@@ -45766,8 +46306,9 @@ unsafe @ core_flush i syms → v {
     ? == n 0 { ^ F } {}
     : ~ i i ? == ( nurl_str_get v 0 ) 45 1 0
     ? >= i n { ^ F } {}
+    : ( Slice u ) bytes ( slice_of_str v )
     ~ < i n {
-        : i c ( nurl_str_get v i )
+        : i c ( slice_byte bytes i )
         ? | < c 48 > c 57 { ^ F } {}
         = i + i 1
     }
@@ -48981,7 +49522,58 @@ unsafe @ core_flush i syms → v {
 // a parameter, a struct field, a join — is cloned. The caller therefore
 // never has to ask where a returned env came from. Returns the value to
 // hand back, with the env it now owns.
+// (A closure's caller is told nothing of what its result lends, so the closure that
+// a closure's body hands back owns its captures, as one stored does: the handles that
+// a call left in its environment, `\ → ( @ i ) { ^ ( lens ( vec_at [String] c 0 ) ) }`,
+// are copied in. AGORA-1989)
 @ mem_retclo_own_result i syms i cg s ty s val0 i first_tt b moved s name → s {
+    : s r ( __retclo_own syms cg ty val0 first_tt moved name )
+    ? || == 0 g_bck_closure_depth ! ( __is_closure_ty ty ) { ^ r } {}
+    : s env ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print env ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ty ) )
+    ( nurl_print ` ` ) ( nurl_print r ) ( nurl_print `, 1\n` )
+    : s ask ( nurl_cg_reg cg )
+    ( emit_sink_flag_load ( __cat_int `@.__nurl_cloadopt.` ( __clo_adopt_no g_clo_cur ) ) ask )
+    : s e ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print e ) ( nurl_print ` = select i1 ` ) ( nurl_print ask ) ( nurl_print `, i8* ` ) ( nurl_print env ) ( nurl_print `, i8* null\n` )
+    ( nurl_print `  call void @nurl_closure_adopt(i8* ` ) ( nurl_print e ) ( nurl_print `)\n` )
+    ^ r
+}
+
+// The number of the constant that says whether what the closure literal `lit` hands back
+// views something it captured (__clo_rets_own, known at module end).
+@ __clo_adopt_no s lit → i {
+    : s k ( nurl_str_cat `cloadopt##` lit )
+    ? != 0 ( nurl_sym_len g_pending_impl k ) { ^ ( nurl_str_to_int ( nurl_sym_get g_pending_impl k ) ) } {}
+    : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `cloadopt_count` ) )
+    ( nurl_sym_def g_pending_impl k ( nurl_str_int n ) )
+    ( nurl_sym_def g_pending_impl `cloadopt_count` ( nurl_str_int + n 1 ) )
+    ( nurl_sym_def g_pending_impl ( __cat_int `cloadopt#` n ) lit )
+    ^ n
+}
+
+@ mem_emit_clo_adopts → v {
+    : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `cloadopt_count` ) )
+    : ~ i j 0
+    ~ < j n {
+        ( nurl_print `@.__nurl_cloadopt.` ) ( nurl_print_int j ) ( nurl_print ` = private constant i1 ` )
+        ( nurl_print ? != 0 g_eng_ans ( nurl_str_cat3 `#EA#S@.__nurl_cloadopt.` ( nurl_str_int j ) `#1#` ) `true` ) ( nurl_print `\n` )
+        = j + j 1
+    }
+}
+
+// (One the engine has no answer for is given its copies.)
+@ mem_answer_clo_adopts → v {
+    : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `cloadopt_count` ) )
+    : ~ i j 0
+    ~ < j n {
+        : i f ( ef_find ( eng_intern ( nurl_sym_get g_pending_impl ( __cat_int `cloadopt#` j ) ) ) )
+        ? && && >= f 0 ( __eng_answers_for f ) || < g_clo_adopts 0 == ( im_get g_clo_adopts f 0 ) 0 { ( nurl_sym_def g_pending_impl ( __cat_int `eans#@.__nurl_cloadopt.` j ) `0` ) } {}
+        = j + j 1
+    }
+}
+
+@ __retclo_own i syms i cg s ty s val0 i first_tt b moved s name → s {
     ? ! ( __is_closure_ty ty ) { ^ ( nurl_str_cat val0 `` ) } {}
     : s val ( __clo_tmp_settle syms cg ty val0 )
     ? == first_tt TT_BACKSLASH { ( __clo_tmp_set `` ) ^ ( nurl_str_cat val `` ) } {}
@@ -50759,6 +51351,7 @@ unsafe @ core_flush i syms → v {
         ( nurl_print ` = private constant i1 ` ) ( nurl_print ? read `true` `false` ) ( nurl_print `\n` )
     }
     ( mem_emit_clo_asks syms )
+    ( mem_emit_clo_adopts )
     : s rosasks ( nurl_sym_get g_pending_impl `rosasks` )
     : ( Slice u ) rosasks_v ( slice_of_str rosasks )
     : i rosasks_n . rosasks_v len
@@ -54443,7 +55036,7 @@ unsafe @ __sym_entry_name i h i k → s {
 // Kept complete by tools/tests/test_compiler_cleanup.py.
 : ~ i g_comp_keys 0
 : s __COMP_WHOLE_KEYS `__agg_blk_call__ __agg_blk_sink__ __agg_copied__ __agg_fpfx__ __agg_kept__ __agg_lends__ __agg_lends_call__ __agg_lends_part__ __agg_pcopy__ __agg_ret__ __agg_take_ost__ __agg_take_own__ __argtmp_joinown__ __argtmp_litown__ __argtmp_one__ __argtmp_owned__ __argtmp_part__ __argtmp_udrop__ __arm_body__ __assign_name__ __blk_value_own__ __bv_last_inst__ __bv_seen__ __cenvs_final__ __clo_brask__ __clo_cap_impl__ __clo_cap_ptrs__ __clo_consumed__ __clo_fassigned__ __clo_fn__ __consume_count__ __ctext_arm__ __ctext_guard__ __ctext_makers__ __ctext_node__ __ctext_reads__ __current_src_file__ __deferred_count__ __deferred_drops__ __dkeep_pre__ __dkhead__ __dkr_origin__ __dord_a__ __dord_new__ __dret_flags__ __dret_held__ __dret_skips__ __drop_glue_moved__ __dsnap_cenv__ __dsnap_keep__ __dsnap_live__ __dsnap_sfield__ __dsnap_str__ __dsnap_udrop__ __dtor_recv__ __env_ptr__ __env_tk_p__ __env_tk_ty__ __flag_by__ __flag_count__ __fn_builds_view__ __fn_cleanup__ __fn_hdr_lex__ __fn_hdr_pos__ __fn_inferred_escape__ __fn_inferred_handkeep__ __fn_inferred_keep__ __fn_inferred_sink__ __fn_inferred_store__ __fn_inferred_vcopy__ __fn_io_edges__ __fn_io_lituse__ __fn_io_locals__ __fn_nurl_ret__ __fn_params__ __fn_pending_esc_impl__ __fn_pending_keep_impl__ __fn_pending_rp_impl__ __fn_rc_param__ __fn_rckeep__ __fn_ret_alias__ __fn_ret_asks__ __fn_ret_borrow__ __fn_ret_borrow_read__ __fn_ret_borrow_x__ __fn_ret_borrow_xo__ __fn_ret_fresh__ __fn_ret_param__ __fn_ret_proof_live__ __fn_ret_str_mixed__ __fn_ret_str_owned__ __fn_retcap__ __fn_retclo__ __fn_retlend__ __fn_retpass__ __fn_retwhole__ __fn_rp_bad__ __fn_rp_defer__ __fn_rp_done__ __fn_scalar_params__ __fn_scratch_objs__ __fn_storage_params__ __fns__ __fr_elem__ __fs_ffsrc__ __fs_same__ __glue_journaled__ __hown_saw_false__ __hown_saw_lendp__ __hown_saw_owned__ __hown_saw_sink__ __imported_files__ __in_call_arg__ __in_defer_body__ __inst_sink_tv__ __jpb_owners__ __last_agg_clo__ __last_agg_owned_fields__ __last_arith_params__ __last_backslash_try__ __last_block_params__ __last_call_argovals__ __last_call_argreads__ __last_call_backs__ __last_call_clo_effects__ __last_call_clo_member__ __last_call_forward__ __last_call_guard__ __last_call_join_phi__ __last_call_lend_key__ __last_call_lendback__ __last_call_lendy_nm__ __last_call_opt_nurl_t__ __last_call_own__ __last_call_own_k__ __last_call_owns_all__ __last_call_param_args__ __last_call_part_idents__ __last_call_ref_args__ __last_call_res_e_llvm__ __last_call_res_t_llvm__ __last_call_ret_ms__ __last_call_ret_view__ __last_call_udargs__ __last_cast_ident__ __last_cast_lit__ __last_cast_of_call__ __last_cast_params__ __last_cast_src__ __last_clo_members__ __last_closure_assigns__ __last_closure_caps__ __last_closure_effects__ __last_closure_fldroots__ __last_closure_frees__ __last_elem_addr__ __last_env_of__ __last_expr_refdepth__ __last_field_addr__ __last_field_fld__ __last_fresh_reg__ __last_ident_env_moved__ __last_join_arm_lends__ __last_join_lend_args__ __last_join_lend_key__ __last_join_lend_roots__ __last_join_ovals__ __last_join_params__ __last_join_reads__ __last_join_scr_lend__ __last_join_tails__ __last_join_vals__ __last_lc_pair__ __last_lc_reg__ __last_local_lend0__ __last_local_lend_idx__ __last_match_params__ __last_member_call__ __last_member_of_call__ __last_nested_root__ __last_nurl_call__ __last_opt_nurl_t__ __last_param_inout__ __last_param_sink__ __last_phi_cause__ __last_phi_definite__ __last_pl_dynlent__ __last_pl_lentrun__ __last_raw_place__ __last_raw_prov__ __last_raw_slot__ __last_res_err_llvm__ __last_res_nurl__ __last_res_t_llvm__ __last_store_wb__ __last_tmp_field_rk__ __last_value_alias__ __last_value_borrow__ __last_value_hown__ __last_vec_get__ __loop_check__ __loop_depth__ __loop_exit__ __loop_hand__ __loop_sdepth__ __loop_snap_cenv__ __loop_snap_dd__ __loop_snap_strs__ __loop_snap_structs__ __loop_snap_user__ __lost_field__ __lost_obj__ __lost_ty__ __m_tmp_slot__ __nc_who__ __origin_escape__ __origin_return__ __origin_sink__ __out_seen__ __owned_closure_envs__ __owned_struct_fields__ __pend_exits__ __pending_drop_types__ __pending_dync__ __pending_glue__ __pending_glueifs__ __pending_hjdrops__ __pending_memfields__ __pending_opt_drops__ __pending_ujdrops__ __pending_wrap_drops__ __pk_c0__ __ptr_src__ __raw_view_drop__ __raw_view_maker__ __ret_agg__ __ret_bit__ __ret_clo__ __ret_clo_join__ __ret_clo_names__ __ret_dguard__ __ret_hown_slot__ __ret_owner_any__ __ret_owner_slot__ __ret_path_lends__ __ret_path_sink__ __ret_proof_slot__ __ret_raw_ids__ __ret_raw_val__ __ret_slguard__ __rhand_key__ __rslots__ __scanned__ __scanned_files__ __tail_call_pending__ __tail_callee__ __tail_first_deep__ __tail_first_tt__ __tail_first_val__ __tail_name__ __tail_ptr__ __tail_root_ptr__ __tail_root_tt__ __tn_scanned__ __udrops_nf__ __user_drops__ __vb_lets__`
-: s __COMP_SIDE_KEYS `__abstract __agg_arg_call__ __agg_arg_own__ __agg_arg_sink__ __agg_direct__ __agg_dyn_own__ __agg_whole__ __aggglobal __alias __alias_part __arity __assoc __bdepth __bfpath __bid __blitpos __bname __body __body_done __born __borrow __borrowers __bound__ __brf __brfty __btail __byval __call_own0__ __capcopy __capk __capname __captured_byref __capval __cexpr __cfsrc __cin __clo __clo_inout_amp__ __clo_place __clo_self__ __clocs __clolend __clolendk __clonode __cloparam __closure_assigns __closure_caps __closure_effects __closure_fldroots __closure_frees __closure_nonsend __col __cstr __ctal __ctmk __cty __cur_lbl__ __cv __cvn __cvp __cvt __dead __declfile __declline __defaults __defer_top_fn__ __deferred_ids__ __deferred_temps__ __depth __dloop_top__ __done __dord_b__ __drop_slot __dsel __dyn__ __eaddr __econt __ekeep_tmp __emptybody __enum_of __enum_pl __enum_plp __env_of __envown __envslot __epl_names__ __eslot __eslot_at __eslot_dd __etake __etake_of __etake_ofm __etakedp __faddr __faddrel __fe_copy __ff __ffi __ffi_emitted __ffi_nocapture __ffi_nofree __ffi_params __ffi_raw __ffi_return_capture __ffi_scanned __ffi_sig __ffi_src __ffi_writes __ffleave __ffof __ffrec __ffsrc __ffvia __fgone __fheld __field__ __field_count __field_store_indirect__ __field_store_manual__ __field_store_nested__ __field_store_rawptr__ __file __flagvar __fn __fn_hparams__ __fn_io_caps__ __fn_ownstr_params__ __fn_param_lltys__ __fn_param_names__ __fn_param_valueread__ __fn_pending_sink_impl__ __fn_ret_struct_owned__ __fn_ret_ty__ __fn_retpart__ __fn_self_name__ __fp __fra __fresh __fs_late__ __fsrc __ftk __fview __fwdcarry __g __garity __generic __global __gshare __gslot __gsrc __guardkey __guardslot __hand_viewed__ __has_inout __idx __idx_ __idx_0 __idx_0__type __idx_1 __impl_seen __impls __initglobal __initglobal_at __inl __inline __inout __iocap __iogate __ioplace __iosl __ioslot __is_type __istrait __jalends __jalias __jbind __jdyn __jlargs __jlent __jlkey __jopen __jparts __jpb __jpbby __jpbcur __jpbcv __jpbenv __jpkept __jsel __jtown __kind __kw_ __kw_hasdef __kw_n __last_agg_cs__ __last_agg_param_idents__ __last_borrow_src__ __last_call_argcalls__ __last_call_args__ __last_call_clo_cap_idents__ __last_call_clo_lend_idents__ __last_call_cs__ __last_call_hold_ms__ __last_call_lend_idents__ __last_call_name__ __last_call_ret_owned__ __last_call_ret_param_idents__ __last_call_ret_struct_fields__ __last_closure_env__ __last_closure_param_idents__ __last_dup_operand__ __last_field_obj__ __last_field_read__ __last_ident_name__ __last_join_out__ __last_join_own__ __last_join_variant_enum__ __last_join_vbsel__ __last_local_hand__ __last_local_lend__ __last_member_root__ __last_nested_idx__ __last_nested_names__ __last_phi_idents__ __last_retown_const__ __last_tmp_field_own__ __lcpos __ldepth __ldroot __lendcopy __lentcopy __lentvia __lexfile __lhand __line __lit_rawparams__ __live __llocal __lserial __lview __lvroot __max_payloads __methods __mlent __most __mostrd __mostv __mostw __mtmpslot __mutable __mutsl __name __ncla __nclk __nclv __ncname __ncsx __needs_stdlib __newsyntax __nparam __nullguard __nurl_ret __nurlfn __oname __opt_nurl_T __opt_nurl_t __opt_pl __optparam __origin __ostcur __outer_owned __owned_strings__ __ownflag __ownglobal __ownk __owns __ownstr __param __paramsrc __paycount __payload__ __payload__0 __payload__1 __payload__2 __pdpath __pending_capdrops__ __pending_ccops__ __pending_cctraces__ __pending_clones__ __pending_dkparks__ __pending_dkparks_sl__ __pending_drop_buts__ __pending_dropifs__ __pending_dropifvs__ __pending_elemdrops__ __pending_sendck__ __pending_slicedrops__ __pinit __pk __plbind __plend __plfsrc __pljd __pljk __pljr __plp __plroot __plwhole __pmove __pname __pr __pslot __psrc __ptr __ptr_dead__ __ptypes __ptypes_src __pub __putback __q __raw __rawcall __rawlit __rawparam __rawrep __rawret __rawsrc __rcfresh __rcof __refdepth __repsl __res_e_llvm __res_nurl_E __res_nurl_T __res_t_llvm __ret_borrow __ret_borrow_x __ret_owned __ret_owned_fields __ret_unowned __ret_val__ __rlent __roots__ __safe __sbcn __sbcn0 __sbody __sborrow __sbost __sdecl __sealed_view __sfile __shadowed __shdepth __shof __show __sig __simd __sink_tvk __sinkflag __sinkp __slel __src __src_file __src_line __store_rhs_tok__ __stparams __strict __supers __svis __tag __takecn __tmpclr __tmpdyn __tmpj __tmpown __tparam __tparams __type __udty __ujs __unc__ __variadic __variadic_fixed __variadic_sig __variants __vbgone __velem __vget __vgetl __vljk __vljr __x_hold __x_hown __x_rawstr __x_result __x_sfields __x_udrops __x_viewed __x_viewhere __x_viewids`
+: s __COMP_SIDE_KEYS `__abstract __agg_arg_call__ __agg_arg_ncp__ __agg_arg_own__ __agg_arg_sink__ __agg_direct__ __agg_dyn_own__ __agg_whole__ __aggglobal __alias __alias_part __arity __assoc __bdepth __bfpath __bid __blitpos __bname __body __body_done __born __borrow __borrowers __bound__ __brf __brfty __btail __byval __call_own0__ __capcopy __capk __capname __captured_byref __capval __cexpr __cfsrc __cin __clo __clo_inout_amp__ __clo_place __clo_self__ __clocs __clolend __clolendk __clonode __cloparam __closure_assigns __closure_caps __closure_effects __closure_fldroots __closure_frees __closure_nonsend __col __cstr __ctal __ctmk __cty __cur_lbl__ __cv __cvn __cvp __cvt __dead __declfile __declline __defaults __defer_top_fn__ __deferred_ids__ __deferred_temps__ __depth __dloop_top__ __done __dord_b__ __drop_slot __dsel __dyn__ __eaddr __econt __ekeep_tmp __emptybody __enum_of __enum_pl __enum_plp __env_of __envown __envslot __epl_names__ __eslot __eslot_at __eslot_dd __etake __etake_of __etake_ofm __etakedp __faddr __faddrel __fe_copy __ff __ffi __ffi_emitted __ffi_nocapture __ffi_nofree __ffi_params __ffi_raw __ffi_return_capture __ffi_scanned __ffi_sig __ffi_src __ffi_writes __ffleave __ffof __ffrec __ffsrc __ffvia __fgone __fheld __field__ __field_count __field_store_indirect__ __field_store_manual__ __field_store_nested__ __field_store_rawptr__ __file __flagvar __fn __fn_hparams__ __fn_io_caps__ __fn_ownstr_params__ __fn_param_lltys__ __fn_param_names__ __fn_param_valueread__ __fn_pending_sink_impl__ __fn_ret_struct_owned__ __fn_ret_ty__ __fn_retpart__ __fn_self_name__ __fp __fra __fresh __fs_late__ __fsrc __ftk __fview __fwdcarry __g __garity __generic __global __gshare __gslot __gsrc __guardkey __guardslot __hand_viewed__ __has_inout __idx __idx_ __idx_0 __idx_0__type __idx_1 __impl_seen __impls __initglobal __initglobal_at __inl __inline __inout __iocap __iogate __ioplace __iosl __ioslot __is_type __istrait __jalends __jalias __jbind __jdyn __jlargs __jlent __jlkey __jopen __jparts __jpb __jpbby __jpbcur __jpbcv __jpbenv __jpkept __jsel __jtown __kind __kw_ __kw_hasdef __kw_n __last_agg_cs__ __last_agg_param_idents__ __last_borrow_src__ __last_call_argcalls__ __last_call_args__ __last_call_clo_cap_idents__ __last_call_clo_lend_idents__ __last_call_cs__ __last_call_hold_ms__ __last_call_lend_idents__ __last_call_name__ __last_call_ret_owned__ __last_call_ret_param_idents__ __last_call_ret_struct_fields__ __last_closure_env__ __last_closure_param_idents__ __last_dup_operand__ __last_field_obj__ __last_field_read__ __last_ident_name__ __last_join_out__ __last_join_own__ __last_join_variant_enum__ __last_join_vbsel__ __last_local_hand__ __last_local_lend__ __last_member_root__ __last_nested_idx__ __last_nested_names__ __last_phi_idents__ __last_retown_const__ __last_tmp_field_own__ __lcpos __ldepth __ldroot __lendcopy __lentcopy __lentvia __lexfile __lhand __line __lit_rawparams__ __live __llocal __lserial __lview __lvroot __max_payloads __methods __mlent __most __mostrd __mostv __mostw __mtmpslot __mutable __mutsl __name __ncla __nclk __nclv __ncname __ncsx __needs_stdlib __newsyntax __nparam __nullguard __nurl_ret __nurlfn __oname __opt_nurl_T __opt_nurl_t __opt_pl __optparam __origin __ostcur __outer_owned __owned_strings__ __ownflag __ownglobal __ownk __owns __ownstr __param __paramsrc __paycount __payload__ __payload__0 __payload__1 __payload__2 __pdpath __pending_capdrops__ __pending_ccops__ __pending_cctraces__ __pending_clones__ __pending_dkparks__ __pending_dkparks_sl__ __pending_drop_buts__ __pending_dropifs__ __pending_dropifvs__ __pending_elemdrops__ __pending_sendck__ __pending_slicedrops__ __pinit __pk __plbind __plend __plfsrc __pljd __pljk __pljr __plp __plroot __plwhole __pmove __pname __pr __pslot __psrc __ptr __ptr_dead__ __ptypes __ptypes_src __pub __putback __q __raw __rawcall __rawlit __rawparam __rawrep __rawret __rawsrc __rcfresh __rcof __refdepth __repsl __res_e_llvm __res_nurl_E __res_nurl_T __res_t_llvm __ret_borrow __ret_borrow_x __ret_owned __ret_owned_fields __ret_unowned __ret_val__ __rlent __roots__ __safe __sbcn __sbcn0 __sbcol __sbline __sbody __sborrow __sbost __sdecl __sealed_view __sfile __shadowed __shdepth __shof __show __sig __simd __sink_tvk __sinkflag __sinkp __slel __src __src_file __src_line __store_rhs_tok__ __stparams __strict __supers __svis __tag __takecn __tmpclr __tmpdyn __tmpj __tmpown __tparam __tparams __type __udty __ujs __unc__ __variadic __variadic_fixed __variadic_sig __variants __vbgone __velem __vget __vgetl __vljk __vljr __x_hold __x_hown __x_rawstr __x_result __x_sfields __x_udrops __x_viewed __x_viewhere __x_viewids`
 : s __COMP_PREFIX_KEYS `__argtmp_udk__ __clo_brtk__ __ddn __fr __fra __frp __mpl __mplc __mplcc __mplx __mtmp `
 
 @ __ident_keys_add i t s list s tag → v {
@@ -57284,6 +57877,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : s __kws_saved ( nurl_sym_get syms `__agg_arg_sink__` )
         : s __kwc_saved ( nurl_sym_get syms `__agg_arg_call__` )
         : s __kwo_saved ( nurl_sym_get syms `__agg_arg_own__` )
+        : s __kwn_saved ( __ncp_open syms )
         ( nurl_sym_def syms `__agg_arg_sink__` ? __kw_at ( __cat_int `@.__nurl_sink.` ( sink_flag fname fname slot ) ) `` )
         ( nurl_sym_def syms `__agg_arg_call__` ? __kw_at ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) `` )
         ( nurl_sym_def syms `__agg_arg_own__` `` )
@@ -57296,6 +57890,13 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         = g_ab_lex ( nurl_lex_id lex )
         = g_ab_lend 0
         = g_ab_lit F
+        // (…and that it is an argument, which a literal over a binding asks.)
+        : i __kwl_saved g_agg_arg_lend
+        = g_agg_arg_lend 0
+        ? | __kw_at __kw_blk {
+            ? | ( __is_hown_ty ( nurl_sym_get syms fname ) ) | != 0 ( nurl_sym_len2 syms fname `__nurlfn` ) != 0 ( nurl_sym_len2 syms fname `__garity` )
+            { ? __kw_blk { = g_ab_lend 1 } { = g_agg_arg_lend 1 } } {}
+        } {}
         : s __ab_sink0 ? __kw_blk ( nurl_sym_get syms `__agg_blk_sink__` ) ``
         : s __ab_call0 ? __kw_blk ( nurl_sym_get syms `__agg_blk_call__` ) ``
         ? __kw_blk {
@@ -57320,11 +57921,14 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         = g_ab_lex __ab_lex0
         = g_ab_lend __ab_lend0
         = g_ab_lit __ab_lit0
+        = g_agg_arg_lend __kwl_saved
         ? __kw_blk {
             ( nurl_sym_def syms `__agg_blk_sink__` __ab_sink0 )
             ( nurl_sym_def syms `__agg_blk_call__` __ab_call0 )
         } {}
-        : s __kw_own ? __kw_lit ( nurl_sym_get syms `__agg_arg_own__` ) ``
+        : ~ s __kw_own ? __kw_lit ( nurl_sym_get syms `__agg_arg_own__` ) ``
+        ? g_ncp_any { = __kw_own ( __arg_lit_takes syms cg __kw_own ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) ) } {}
+        ( __ncp_close syms __kwn_saved )
         // (In hand while the later arguments are made, as a positional one is.)
         : i __xa_t0 ( nurl_str_len owned_temps )
         : ~ b __xa F
@@ -57673,6 +58277,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     // A trait object declared, something else passed: no value becomes one
     // implicitly — it is built with its vtable by `dyn` (agora #275).
     ? & != 0 ( nurl_str_starts pllvm `%dyn.` ) == 0 ( nurl_str_starts at `%dyn.` ) { ^ T } {}
+    ? ( __ptr_as_text at pllvm ) { ^ T } {}
     : s all ( nurl_llty at )
     : s pll ( nurl_llty pllvm )
     // A number where a struct is expected by value (`( use 0 )` with a `(
@@ -58303,14 +58908,28 @@ unsafe @ bck_list_len i which → i {
 // The sealed fields parked by gen_call for a callee compiled later: a
 // final summary that changes, reallocates or takes the argument is a write
 // to the sealed field (agora #159).
-@ resolve_sealed_handoffs → v {
+@ resolve_sealed_handoffs i syms → v {
     ? == g_sh_pend 0 { ^ } {}
+    // (Asked where the engine has not run too, `--emit-core`: the library's
+    // declared summaries answer there, and the walk's words for the rest.)
+    ? == 0 g_eng_ans { ( eng_ready syms ) ( eng_prims_once ) } {}
     : ~ i i 0
     ~ < i g_sh_pend_n {
         : s k ( nurl_str_int i )
         : s cal ( nurl_sym_get g_sh_pend ( nurl_str_cat `c` k ) )
         : s ix ( nurl_sym_get g_sh_pend ( nurl_str_cat `x` k ) )
-        ? | | ( nurl_sym_has_word g_fn_mutates cal ix ) ( nurl_sym_has_word g_fn_reallocs cal ix ) ( nurl_sym_has_word g_fn_sink cal ix ) {
+        : b muts || | | | != 0 ( nurl_sym_len g_sh_pend ( nurl_str_cat `y` k ) ) ( nurl_sym_has_word g_fn_mutates cal ix ) ( nurl_sym_has_word g_fn_reallocs cal ix ) ( nurl_sym_has_word g_fn_sink cal ix )
+        ( eng_changes_param ( __core_in cal ) ( nurl_str_to_int ix ) )
+        // (No mark: a global, handed to a callee that takes it over.)
+        ? == 0 ( nurl_sym_len g_sh_pend ( nurl_str_cat `v` k ) ) {
+            ? || ( nurl_sym_has_word g_fn_sink cal ix ) ( eng_takes_param ( __core_in cal ) ( nurl_str_to_int ix ) ) {
+                ( nurl_eprintln ( nurl_sym_get g_sh_pend ( nurl_str_cat `m` k ) ) )
+                ( __diag_abort )
+            } {}
+            = i + i 1
+            continue
+        } {}
+        ? && muts ( __mark_holds ( nurl_sym_get g_sh_pend ( nurl_str_cat `v` k ) ) `` ) {
             ? ( __unsafe_needed ( nurl_sym_get g_sh_pend ( nurl_str_cat `w` k ) ) ) { = i + i 1 continue } {}
             ( nurl_eprintln ( nurl_sym_get g_sh_pend ( nurl_str_cat `m` k ) ) )
             ( __diag_abort )
@@ -58664,7 +59283,17 @@ unsafe @ bck_list_len i which → i {
     : i __gc_d ? != 0 g_fn_unw ( __gc_open_push ) -1
     : i __rm0 g_call_retms_mine
     = g_call_retms_mine 0
+    : s __sla0 ? == 0 ( nurl_str_len g_sealed_arg ) `` ( nurl_str_cat g_sealed_arg `` )
+    ? != 0 ( nurl_str_len g_sealed_arg ) { = g_sealed_arg `` } {}
+    : i __txa0 g_text_arg
+    = g_text_arg -1
     : s __gcr ( gen_call_body lex syms cg )
+    ? && && == 0 ( nurl_str_len g_sealed_arg ) != 0 ( nurl_str_starts ( nurl_get_last_type ) `%Slice__` ) ( __raw_asked ) { ( __text_mark syms ) } {}
+    = g_text_arg __txa0
+    ? | != 0 ( nurl_str_len g_sealed_arg ) != 0 ( nurl_str_len g_call_sealed ) {
+        = g_call_sealed ? && != 0 ( nurl_str_len g_sealed_arg ) ( __sealed_holds ( nurl_get_last_type ) ) ( __keep g_sealed_arg ) ``
+    } {}
+    ? | != 0 ( nurl_str_len g_sealed_arg ) != 0 ( nurl_str_len __sla0 ) { = g_sealed_arg ( __keep __sla0 ) } {}
     // (AGORA-1334: a call that left gen_call_body before its own `retclom`
     // answer — a keyword call, an intrinsic — must not hand on the answer
     // of a call among its arguments: its result keeps `*`.)
@@ -59917,6 +60546,7 @@ unsafe @ bck_list_len i which → i {
         // (…and the bindings its arms lend, where it lends them on every
         // path — no ownership of its own published: agora #451.)
         : ~ s arg_join_ids ``
+        : ~ s arg_glob ``  // __global_given
         // (What a call made as this argument lends from: bck_call_lend_srcs.)
         : ~ s arg_lend_srcs ``
         // (…and whether that call reaches into a shared cell: __shared_cell_get.)
@@ -60075,6 +60705,7 @@ unsafe @ bck_list_len i which → i {
             ( nurl_sym_def syms `__last_field_read__` `` )
             : s __aao_saved ( nurl_sym_get syms `__agg_arg_own__` )
             ( nurl_sym_def syms `__agg_arg_own__` `` )
+            : s __ancp_saved ( __ncp_open syms )
             // A field-path argument publishes the path it reads (gen_member).
             : i __mp_saved g_member_path_on
             = g_member_path_on ? & == bck_arg_tt TT_DOT | != 0 g_borrowck != 0 __sx_me 1 0
@@ -60153,36 +60784,30 @@ unsafe @ bck_list_len i which → i {
                 = __rva ? == 2 g_rpg_on ( __rpg_demark ( __rpg_val_from syms bck_arg_tt bck_arg_val ( nurl_get_last_type ) ( __rpg_sub_reads __rd0 __rs0 ) `` ) ) ( __rpg_arg_extra syms bck_arg_tt )
                 = __rvo ( __rpg_demark ( __rpg_oval_from syms bck_arg_tt bck_arg_val ( nurl_get_last_type ) ) )
             } {}
+            ? && < g_text_arg 0 ( seq ( nurl_get_last_type ) `i8*` ) { = g_text_arg arg_idx } {}
             // A handle that is a sealed representation's field (`. key d`,
             // or a binding that views one) handed to a callee that may
             // change it in place: a write to that field, as `= . key d …`
             // is (agora #159).
-            ? & & & | & == bck_arg_tt TT_DOT != 0 g_msealed & != 0 g_sealed_views ( is_ident_tok bck_arg_tt ) ( bck_sound ) ( __raw_asked ) ( __is_handle_ty ( nurl_get_last_type ) ) {
-                : s __sv ? == bck_arg_tt TT_DOT ? != 0 g_msealed g_msealed_ty `` ? & != 0 g_sealed_views ( is_ident_tok bck_arg_tt ) ( nurl_sym_get2 syms bck_arg_val `__sealed_view` ) ``
+            ? && && || | == bck_arg_tt TT_LPAREN | == bck_arg_tt TT_QUEST == bck_arg_tt TT_QUESTQUEST | & == bck_arg_tt TT_DOT != 0 g_msealed & != 0 g_sealed_views ( is_ident_tok bck_arg_tt ) && ( bck_sound ) ( __raw_asked ) ( __sealed_holds ( nurl_get_last_type ) ) {
+                : s __sv ( __sealed_of syms bck_arg_tt bck_arg_val )
                 ? != 0 ( nurl_str_len __sv ) {
                     : s __six arg_ix
                     : s __swhat ( nurl_str_cat3 `handing a field of it to '` ( bck_generic_base call_name ) `', which may change that field in place, is a write to a field of` )
-                    ? | | | & == arg_idx 0 ( bck_is_container_mutator ( bck_generic_base call_name ) ) ( nurl_sym_has_word g_fn_mutates call_name __six ) ( nurl_sym_has_word g_fn_reallocs call_name __six ) ( nurl_sym_has_word g_fn_sink call_name __six ) {
+                    : b __smut | | | & == arg_idx 0 ( bck_is_container_mutator ( bck_generic_base call_name ) ) ( nurl_sym_has_word g_fn_mutates call_name __six ) ( nurl_sym_has_word g_fn_reallocs call_name __six ) ( nurl_sym_has_word g_fn_sink call_name __six )
+                    ? && && __smut < ( nurl_str_find __sv `|` ) 0 ! ( __mark_of_text __sv ) {
                         ? ! ( bck_raw_ok ) { ( __sealed_die lex __sv __swhat ) } {}
                     } {
                         // A function of the program (not the library, whose
                         // summaries are written) not compiled yet: its final
                         // summary decides, at module end.
                         : s __ssf ( nurl_sym_get2 g_vis_syms fname `__src_file` )
-                        ? && & & == 0 ( nurl_sym_len g_fn_compiled call_name ) != 0 ( nurl_str_len __ssf ) ! ( bck_trusted_file __ssf ) ! && ( bck_unsafe_ctx ) != g_unsafe_ask 1 {
-                            ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
-                            : s __sk ( nurl_str_int g_sh_pend_n )
-                            : i __sln ( nurl_lex_line lex )
-                            : i __scl ( nurl_lex_col lex )
-                            ( nurl_sym_def g_sh_pend ( nurl_str_cat `c` __sk ) call_name )
-                            ( nurl_sym_def g_sh_pend ( nurl_str_cat `x` __sk ) __six )
-                            ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` __sk ) ( __unsafe_asker ) )
-                            ( nurl_sym_def g_sh_pend ( nurl_str_cat `m` __sk )
-                            ( nurl_str_cat4 ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int __sln ) `:` )
-                            ( nurl_str_cat3 ( nurl_str_int __scl ) `: error: ` ( __sealed_msg __sv __swhat ) )
-                            ( nurl_str_cat3 `\n` ( nurl_lex_line_text_at lex __sln ) `\n` )
-                            ( nurl_diag_caret ( __diag_shown_col ( nurl_lex_line_text_at lex __sln ) __scl ) ) ) )
-                            = g_sh_pend_n + g_sh_pend_n 1
+                        // (The library's too: it is asked of its body, not
+                        // of a list of names.)
+                        : b __slib ( bck_trusted_file __ssf )
+                        ? & __slib ! __smut { = g_sealed_arg ( __keep ( nurl_str_cat4 __sv `|` call_name ( nurl_str_cat `:` __six ) ) ) } {}
+                        ? && != 0 ( nurl_str_len __ssf ) ! && ( bck_unsafe_ctx ) != g_unsafe_ask 1 {
+                            ( __sealed_pend lex __sv __swhat call_name __six __smut )
                         } {}
                     }
                 } {}
@@ -60215,6 +60840,8 @@ unsafe @ bck_list_len i which → i {
                 ? ! ( __arg_may_change syms call_name fname arg_idx __clo_node ) { = arg_lend_srcs `` } {}
             } {}
             = arg_lit_own ? == bck_arg_tt TT_AT ( nurl_sym_get syms `__agg_arg_own__` ) ``
+            ? g_ncp_any { = arg_lit_own ( __arg_lit_takes syms cg arg_lit_own ( nurl_str_cat3 call_name ` ` ( nurl_str_cat3 arg_ix ` ` fname ) ) ) } {}
+            ( __ncp_close syms __ancp_saved )
             ( nurl_sym_def syms `__agg_arg_own__` __aao_saved )
             = arg_had_fread != 0 ( nurl_sym_len syms `__last_field_read__` )
             ( nurl_sym_def syms `__agg_arg_sink__` __aas_saved )
@@ -60234,6 +60861,7 @@ unsafe @ bck_list_len i which → i {
             // (A block whose tail is a call, or a join, hands on that one's
             // value: __val_eff_tt, agora #189, #198, #199.)
             = arg_eff_tt ( __val_eff_tt bck_arg_tt )
+            = arg_glob ? == bck_arg_tt TT_DOT `` ( __global_given syms bck_arg_tt bck_arg_val ( nurl_get_last_type ) )
             // (…and one that ends in a field read off a call's result, `{ . ( mk )
             // f }`, is that read: the field is taken out, the rest released.)
             ? & & == bck_arg_tt TT_LBRACE == g_blk_tail_eff TT_DOT & == 0 ( nurl_str_len g_blk_froot ) | != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) != 0 ( nurl_sym_len syms `__last_member_of_call__` ) { = bck_arg_tt TT_DOT = arg_eff_tt TT_DOT } {}
@@ -60702,7 +61330,8 @@ unsafe @ bck_list_len i which → i {
             // handing back a value that may be a lend (2): what its value
             // is — the binding, the call's result, a join's arms; an
             // `inout` one, the binding handed by address.
-            : s __rda ? == 1 g_rpg_on ( __word_union ( __rpg_sub_reads __rd0 __rs0 ) __rva ) ? is_inout_arg ( __word_union ( __rpg_sub_reads __rd0 __rs0 ) bck_arg_root ) ( nurl_str_cat __rva `` )
+            // (…a slice's length, `. s len`: nothing, __rprov_bind_x)
+            : s __rda ? & == bck_arg_tt TT_DOT g_member_len `` ? == 1 g_rpg_on ( __word_union ( __rpg_sub_reads __rd0 __rs0 ) __rva ) ? is_inout_arg ( __word_union ( __rpg_sub_reads __rd0 __rs0 ) bck_arg_root ) ( nurl_str_cat __rva `` )
             ? != 0 ( nurl_str_len __rda ) {
                 = __cargreads ( nurl_str_cat4 __cargreads arg_ix `=` ( nurl_str_cat ( bck_swap_char __rda 32 44 ) `;` ) )
             } {}
@@ -61654,6 +62283,11 @@ unsafe @ bck_list_len i which → i {
             ? ( str_has_index callee_sink arg_idx ) { = arg_slend ? == 0 ( nurl_str_len arg_slend ) ( nurl_str_cat io2_lent `` ) ? ( seq arg_slend `1` ) arg_slend ( __or_i1 cg arg_slend io2_lent ) } {}
         } {}
         = g_jsel_unless ( __keep ? ? == 0 g_jsel_any F ( __copied_where_unowned syms bck_arg_tt bck_arg_val ) ( nurl_str_cat arg_slend `` ) `` )
+        // (A global: whether the callee takes its argument over is known once
+        // every body has been read.)
+        ? != 0 ( nurl_str_len arg_glob ) {
+            ( __handed_pend lex bck_arg_line bck_arg_col ( __global_kept_msg arg_glob at ) call_name ( nurl_str_int arg_idx ) )
+        } {}
         ? & ( is_ident_tok bck_arg_tt ) ! __crcp { ( mem_arg_consumption syms cg call_name fname arg_idx bck_arg_tt bck_arg_val at callee_sink summary_callee T ) } {}
         = g_jsel_unless ``
         ? & == 0 ( nurl_str_len arg_blk_lent ) | summary_callee ( str_has_index callee_sink arg_idx ) { ( __join_sel_goes syms cg bck_arg_tt call_name fname arg_idx at callee_sink summary_callee ) } {}
@@ -65713,6 +66347,7 @@ unsafe @ __sym_snapshot i syms s name → s {
     ( nurl_sym_def syms `__deferred_temps__` `` )
     ( nurl_sym_def syms `__deferred_ids__` `` )
     = g_member_path_on t_mp0
+    : s t_mark ? & ( __raw_asked ) == 0 g_did_ret ( __sealed_of syms t_tt0 t_v0 ) ``
     : s t_froot ( __arm_froot syms t_tt0 )
     : s t_frs ( __arm_frs syms t_tt0 t_froot )
     : ~ i t_fl ( __arm_flends syms t_tt0 t_froot g_join_flends )
@@ -66062,6 +66697,8 @@ unsafe @ __sym_snapshot i syms s name → s {
     ( nurl_sym_def syms `__deferred_temps__` `` )
     ( nurl_sym_def syms `__deferred_ids__` `` )
     = g_member_path_on e_mp0
+    : s e_mark ? & ( __raw_asked ) == 0 g_did_ret ( __sealed_of syms e_tt0 e_v0 ) ``
+    ? != 0 + ( nurl_str_len g_join_sealed ) + ( nurl_str_len t_mark ) ( nurl_str_len e_mark ) { = g_join_sealed ( __keep ? == 0 ( nurl_str_len t_mark ) e_mark t_mark ) } {}
     : s e_froot ( __arm_froot syms e_tt0 )
     : s e_frs ( __arm_frs syms e_tt0 e_froot )
     : ~ i e_fl ( __arm_flends syms e_tt0 e_froot g_join_flends )
@@ -66395,6 +67032,7 @@ unsafe @ __sym_snapshot i syms s name → s {
     : b arms_u | ( ty_is_unsigned tt2 ) ( ty_is_unsigned et2 )
     : ~ s phi_ty ? != 0 tdr et2 tt2
     ? arms_u { = phi_ty ( ty_to_unsigned phi_ty ) } {}
+    ? && == 0 tdr == 0 edr { = phi_ty ( __join_ptr ( __join_ptr phi_ty tt2 ) et2 ) } {}
     : ~ b types_ok | != 0 tdr | != 0 edr ( seq ( nurl_llty tt2 ) ( nurl_llty et2 ) )
     // Integer branches of DIFFERENT widths join losslessly at 64 bits via the
     // shadows above — the store/call sites already bridge integer widths
@@ -67263,6 +67901,7 @@ unsafe @ __sym_snapshot i syms s name → s {
     = g_m_heldcol __m_hcol0
     = g_m_heldtys ( __keep ( nurl_str_cat __m_held0 __m_heldtys ) )
     : s match_type ( nurl_get_last_type )
+    : s __m_sealed ? ( __raw_asked ) ( __sealed_of syms match_first_tt match_var_name ) ``
     // (A temporary the matched call's result may view: it lives on for the arms.)
     ? & == match_first_tt TT_LPAREN != 0 ( nurl_sym_len syms `__deferred_temps__` ) { ( mem_view_temps_own syms cg ) ( nurl_set_last_type match_type ) } {}
     // (A field the read took out of a call's result — `?? . ( mk ) ev`, a
@@ -67653,6 +68292,7 @@ unsafe @ __sym_snapshot i syms s name → s {
     : ~ s m_ldr ``
     : ~ s m_frs ``
     : ~ s m_params ``
+    : ~ s m_mark ``
     : ~ i m_origin 0
     // Exit labels of the arms whose drops wait for the join's verdict
     // (mem_arm_exit_open).
@@ -68427,6 +69067,7 @@ unsafe @ __sym_snapshot i syms s name → s {
                 ? != 0 __m_scrut_origin { ( nurl_sym_def syms ( nurl_str_cat pv0 `__origin` ) ( nurl_str_int __m_scrut_origin ) ) } {}
                 ? & != 0 ( nurl_str_len __m_scrut_psrc ) ! ( __ty_holds_no_addr pt0_eff syms ) { ( nurl_sym_def syms ( nurl_str_cat pv0 `__paramsrc` ) ( __desig syms __m_scrut_psrc ) ) } {}
                 ( nurl_sym_def syms ( nurl_str_cat pv0 `__ptr` ) vp0 )
+                ( __sealed_part syms pv0 __m_sealed ( nurl_sym_get syms pv0 ) )
                 // A closure payload (`T f →` over a `?( @ … )`): the binding
                 // owns its env exactly when the option was a call's and
                 // handed over (`scrut_own`) — nothing else holds that option.
@@ -68537,23 +69178,26 @@ unsafe @ __sym_snapshot i syms s name → s {
                         } {}
                         ? & & pt0_is_opt_bool == 0 ( nurl_str_len scrut_own ) ( __nc_drop_ty pt0_eff ) {
                             : s __ncmop ( mem_udrop_ptr_of syms __arm_var )
+                            : s __iopl ( __iopay_place syms __arm_var match_scrut_field )
                             ? != 0 ( nurl_str_len __ncmop ) {
                                 ( mem_udrop_flag_set syms cg vp0 `0` )
                                 ( mem_udrop_link_alias syms vp0 __ncmop )
                                 = pv0_cursor T
                                 ( nurl_sym_def syms ( nurl_str_cat vp0 `__ostcur` ) `1` )
                             } {
-                                ? >= ( __param_index syms __arm_var ) 0 {
-                                    ( mem_udrop_flag_set syms cg vp0 `0` )
-                                    ( nurl_sym_def syms ( nurl_str_cat vp0 `__optparam` ) ( __sh_name syms __arm_var ) )
-                                } {
-                                    // A name that owns nothing itself (an arm's
-                                    // payload, a view): the option is someone
-                                    // else's, its payload lent (agora #208).
-                                    ? ( is_ident_tok match_first_tt ) {
+                                ? != 0 ( nurl_str_len __iopl ) { ( __iopay_link syms cg vp0 __iopl __arm_var ) = pv0_cursor T } {
+                                    ? >= ( __param_index syms __arm_var ) 0 {
                                         ( mem_udrop_flag_set syms cg vp0 `0` )
-                                        ( nurl_sym_def syms ( nurl_str_cat vp0 `__sborrow` ) `1` )
-                                    } {}
+                                        ( nurl_sym_def syms ( nurl_str_cat vp0 `__optparam` ) ( __sh_name syms __arm_var ) )
+                                    } {
+                                        // A name that owns nothing itself (an arm's
+                                        // payload, a view): the option is someone
+                                        // else's, its payload lent (agora #208).
+                                        ? ( is_ident_tok match_first_tt ) {
+                                            ( mem_udrop_flag_set syms cg vp0 `0` )
+                                            ( nurl_sym_def syms ( nurl_str_cat vp0 `__sborrow` ) `1` )
+                                        } {}
+                                    }
                                 }
                             }
                         } {}
@@ -68617,7 +69261,8 @@ unsafe @ __sym_snapshot i syms s name → s {
                         ( __handle_drop_ensure pt0_reg )
                         ( mem_own_add_user_drop syms cg vp0 pt0_reg )
                         ( mem_udrop_flag_set syms cg vp0 `0` )
-                        ( nurl_sym_def syms ( nurl_str_cat vp0 `__optparam` ) ( __sh_name syms __arm_var ) )
+                        : s __iopl ? || __pt0_ncauto ( __nc_held_ty pt0_eff ) ( __iopay_place syms __arm_var match_scrut_field ) ``
+                        ? != 0 ( nurl_str_len __iopl ) { ( __iopay_link syms cg vp0 __iopl __arm_var ) = pv0_cursor T } { ( nurl_sym_def syms ( nurl_str_cat vp0 `__optparam` ) ( __sh_name syms __arm_var ) ) }
                     } {}
                     // …and one that cannot be copied, of an option nothing
                     // above owns here (a field's, a call's that lends it, a
@@ -69035,6 +69680,7 @@ unsafe @ __sym_snapshot i syms s name → s {
                 = m_sx_any T
                 ( __sx_publish __sx_mme m_sx )
             } {}
+            ? && && ( __raw_asked ) == 0 g_did_ret == 0 ( nurl_str_len m_mark ) { = m_mark ( __sealed_of syms arm_tt0 arm_v0 ) } {}
             // (A value arm that is exactly a binding reads it where the arm
             // ends, as a `?` arm's edge row does: its statement's reads are
             // gone by now, and bck_handle_match checks this one against the
@@ -69279,7 +69925,7 @@ unsafe @ __sym_snapshot i syms s name → s {
                 ? ! ( __ost_none arm_result ) { = m_allnone F } {}
                 ? ! ( seq arm_owner `null` ) { = any_str_owner T } {}
                 ? ! ( seq arm_type `void` ) {
-                    ? == phi_count 0 { = phi_type arm_type } {}
+                    = phi_type ? == phi_count 0 arm_type ( __join_ptr phi_type arm_type )
                     // Arm-type agreement on the LOWERED spellings, and
                     // keep the unsigned spelling when any arm carries it
                     // (an i64-literal arm beside a u64 arm) — mirrors
@@ -69594,6 +70240,7 @@ unsafe @ __sym_snapshot i syms s name → s {
         = g_join_ldroot ( __keep m_ldr )
         = g_join_frs ( __keep m_frs )
         ( nurl_sym_def syms `__last_match_params__` m_params )
+        ? != 0 + ( nurl_str_len g_join_sealed ) ( nurl_str_len m_mark ) { = g_join_sealed ( __keep m_mark ) } {}
         ( origin_set syms `__last_match_params__` m_origin )
         ( nurl_sym_def syms `__last_phi_cause__`
         `its handle is one of the values a '??' selected between` )
@@ -69911,6 +70558,7 @@ unsafe @ __sym_snapshot i syms s name → s {
     : s fe_v0 ( nurl_lex_val lex )
     : i fe_sxn0 g_sx_n
     : s slice_val ( gen_expr lex syms cg )
+    : s fe_sealed ? ( __raw_asked ) ( __sealed_of syms fe_tt0 fe_v0 ) ``
     // (What the iterated expression read, for raw code's provenance graph:
     // the element is part of it. Raw code's only — g_rprov_on; a safe
     // function handing back a view records the graph too, g_rpg_on 1, and
@@ -70025,6 +70673,7 @@ unsafe @ __sym_snapshot i syms s name → s {
     ( nurl_sym_def syms var_name elem_ty )
     ? == 1 g_core_live { ( core_foreach syms var_name elem_ty ) } {}
     ( nurl_sym_def syms ( nurl_str_cat var_name `__ptr` ) elem_ptr )
+    ( __sealed_part syms var_name fe_sealed elem_ty )
     // (Its slot is a copy of the element: a field store into it lands
     // nowhere the container sees — __fs_borrowed_copy_kind, agora #488.)
     ( nurl_sym_def syms ( nurl_str_cat elem_ptr `__fe_copy` ) `1` )
@@ -72134,8 +72783,9 @@ unsafe @ __src_drop_comment_lines s text → s {
         // return value) has its value discarded — reject it as a dangling
         // operand. The final literal (next token `}`) is the legitimate
         // block result and is left alone. Same tail exemption for the
-        // dead-value warning below.
-        ? & | != 0 g_stmt_bare_lit != 0 g_stmt_bare_value != ( nurl_lex_type lex ) TT_RBRACE
+        // dead-value warning below. (Not in a function of no result: nobody
+        // takes it there, AGORA-2093.)
+        ? & | != 0 g_stmt_bare_lit != 0 g_stmt_bare_value | != ( nurl_lex_type lex ) TT_RBRACE ( seq ( nurl_sym_get syms `__fn_ret_ty__` ) `void` )
         { ( __dead_value lex ) } {}
     }
     // Closing-edge/implicit-return instructions must not inherit the
@@ -73935,6 +74585,28 @@ unsafe @ __src_drop_comment_lines s text → s {
     ^ ( nurl_str_cat `` `` )
 }
 
+// Where the option or the result `name`, an `inout` parameter matched whole, is kept: its
+// place in the caller, `` for any other. A payload with no copy that goes takes the
+// option's ownership with it, and the option is the caller's: its place is left empty,
+// as where the option goes itself. Left as it was, the function that gave the parameter
+// another value released the payload once more. (AGORA-2148)
+@ __iopay_place i syms s name s field → s {
+    ? || || == 0 ( nurl_str_len name ) != 0 ( nurl_str_len field ) ! ( seq ( nurl_sym_get2 syms name `__inout` ) `1` ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( nurl_str_cat ( nurl_sym_get2 syms name `__ptr` ) `` )
+}
+
+// The payload binding `vp` of an arm of such a match is a cursor over that place `pp`.
+// (One that has no empty state keeps its payload, which is only lent to the arm.)
+@ __iopay_link i syms i cg s vp s pp s name → v {
+    ( mem_udrop_flag_set syms cg vp `0` )
+    : s t ( nurl_sym_get syms name )
+    : s ty ? != 0 ( nurl_str_ends t `*` ) ( nurl_str_slice t 0 - ( nurl_str_len t ) 1 ) ( nurl_str_cat t `` )
+    ? ! ( __place_empties ty ) { ( nurl_sym_def syms ( nurl_str_cat vp `__sborrow` ) `1` ) ^ } {}
+    ( __ioplace_note syms pp ty )
+    ( mem_udrop_link_alias syms vp pp )
+    ( nurl_sym_def syms ( nurl_str_cat vp `__ostcur` ) `1` )
+}
+
 // `ptr` is given the value of a join, some arm of which hands on that of such a
 // parameter (g_join_place): the place the run picked is kept in a slot, its source.
 // (Cleared at entry by the alloca hoister: `ptr` may outlive the join.)
@@ -74118,8 +74790,16 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? ! ( __nc_held_ty ( nurl_sym_get syms name ) ) { ^ F } {}
     // (…or of anything else, one that was given no owner slot: mem_note_lview. In a
     // closure, one that copies a capture or a part of it.)
-    ? || != 0 ( nurl_sym_len2 syms name `__lview` ) != 0 ( nurl_sym_len2 syms name `__capcopy` ) { ^ T } {}
     : s up ( mem_udrop_ptr_of syms name )
+    // (Not a second name that took its value over, `: H b a` of an owner `a`: it has a
+    // slot, which borrows from no one, and a flag that came with the value where it
+    // keeps count of `a`. Taken for a view, `( hand @ B { b 1 } )` handed on what the
+    // function released as well. AGORA-2005.)
+    // (`@slot`: bound from a call that may have lent it, as `a` itself is by its flag.)
+    : s sb ( nurl_sym_get2 syms up `__sborrow` )
+    // (Nor of an element's name, `: H j a`, which the container keeps: `__slel`.)
+    : b owner && && && != 0 ( nurl_str_len up ) == 0 ( nurl_str_to_int ( nurl_sym_get2 syms up `__slel` ) ) || == 0 ( nurl_str_len sb ) == ( nurl_str_get sb 0 ) 64 || == 0 ( nurl_sym_len2 syms up `__alias` ) != 0 ( nurl_sym_len2 syms up `__live` )
+    ? || && ! owner != 0 ( nurl_sym_len2 syms name `__lview` ) != 0 ( nurl_sym_len2 syms name `__capcopy` ) { ^ T } {}
     ? == 0 ( nurl_str_len up ) { ^ F } {}
     : ~ s rest ( nurl_sym_get2 syms up `__alias` )
     ~ != 0 ( nurl_str_len rest ) {
@@ -74824,10 +75504,16 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s at ( __src_at syms cg src )
     : s sv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty vt ) ) ( nurl_print `, ptr ` ) ( nurl_print at ) ( nurl_print `\n` )
-    : s sk ( mem_ud_ident_key cg vt sv )
-    ? == 0 ( nurl_str_len sk ) { ^ ( nurl_str_cat `` `` ) } {}
+    // (A payload and the option or the result it came out of too; one deeper in it is
+    // not told so, and leaves with whatever holds it.)
+    : s wl ( nurl_llty vt )
+    : b inside && != 0 ( nurl_str_starts wl `{ i1, ` ) || ( seq ( __wrap_part_key wl 0 ) wt ) ( seq ( __wrap_part_key wl 1 ) wt )
+    : b parts && || ( seq vt wt ) inside ( __told_by_parts wt )
+    : s sk ? parts `` ( mem_ud_ident_key cg vt sv )
+    ? && == 0 ( nurl_str_len sk ) ! parts { ^ ( nurl_str_cat `` `` ) } {}
     : s pv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print pv ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty wt ) ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
+    ? parts { ^ ( __not_i1 cg ( __same_at cg vt sv wt pv ) ) } {}
     : s pk ( mem_ud_ident_key cg wt pv )
     ? == 0 ( nurl_str_len pk ) { ^ ( nurl_str_cat `` `` ) } {}
     ^ ( __other_value cg vt sv sk wt pv pk )
@@ -74870,17 +75556,21 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s at ( __src_at syms cg src )
     : s sv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print at ) ( nurl_print `\n` )
-    : s sk ( mem_ud_ident_key cg vt sv )
+    : b parts ( __told_by_parts vt )
+    : s sk ? parts `` ( mem_ud_ident_key cg vt sv )
     // (No key to tell by: the cursor holds another value where it owns it.)
-    ? == 0 ( nurl_str_len sk ) {
+    ? && == 0 ( nurl_str_len sk ) ! parts {
         : s own ? == 0 ( nurl_sym_len2 syms ptr `__live` ) ( nurl_str_cat `0` `` ) ( mem_udrop_flag_get syms cg ptr )
         : s keep ? == 0 ( nurl_str_len copied ) ( nurl_str_cat own `` ) ( __or_i1 cg own copied )
         ( mem_udrop_flag_set syms cg src ( __and_i1 cg ( mem_udrop_flag_get syms cg src ) keep ) )
         ^ v } {}
     : s pv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print pv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-    : s pk ( mem_ud_ident_key cg vt pv )
-    : ~ s ne ( __other_value cg vt sv sk vt pv pk )
+    : ~ s ne ? parts ( __not_i1 cg ( __parts_equal cg vt sv pv ) ) ( __other_value cg vt sv sk vt pv ( mem_ud_ident_key cg vt pv ) )
+    ? parts {
+        // (…and nowhere that it holds one of its own, equal or not.)
+        ? != 0 ( nurl_sym_len2 syms ptr `__live` ) { = ne ( __or_i1 cg ne ( mem_udrop_flag_get syms cg ptr ) ) } {}
+    } {}
     = ne ( __differs_kept syms cg ptr ne )
     ? != 0 ( nurl_str_len copied ) {
         : s ne2 ( nurl_cg_reg cg )
@@ -74929,6 +75619,7 @@ unsafe @ __src_drop_comment_lines s text → s {
 // a struct a field of its own, `: ~ E x g  = . x t ( mk )`, x and g share the others,
 // and are one value only where they share them all. AGORA-2015)
 @ __same_value i cg s vt s av s ak s bv s bk → s {
+    ? ( __told_by_parts vt ) { ^ ( __parts_equal cg vt av bv ) } {}
     ? ( __may_be_split vt ) {
         : s q ( __same_parts cg vt av bv F )
         ? != 0 ( nurl_str_len q ) { ^ ( __and_not cg q ( __icmp_eq cg `i8*` ak `null` ) ) } {}
@@ -75035,12 +75726,12 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s at ( __src_at syms cg w )
     : s wv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print wv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print at ) ( nurl_print `\n` )
-    : s wk ( mem_ud_ident_key cg vt wv )
-    ? == 0 ( nurl_str_len wk ) { ^ ( nurl_str_cat `` `` ) } {}
+    : b parts ( __told_by_parts vt )
+    : s wk ? parts `` ( mem_ud_ident_key cg vt wv )
+    ? && == 0 ( nurl_str_len wk ) ! parts { ^ ( nurl_str_cat `` `` ) } {}
     : s pv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print pv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-    : s pk ( mem_ud_ident_key cg vt pv )
-    : s same ( __same_value cg vt wv wk pv pk )
+    : s same ? parts ( __parts_equal cg vt wv pv ) ( __same_value cg vt wv wk pv ( mem_ud_ident_key cg vt pv ) )
     ^ ( __and_i1 cg ( mem_udrop_flag_get syms cg w ) same )
 }
 
@@ -75109,8 +75800,37 @@ unsafe @ __src_drop_comment_lines s text → s {
 }
 
 // Can the slot `ptr` hold a handle of its own on the block another slot holds,
-// an `Rc`? The identity key is one for both: its flag tells.
-@ __ud_shares i syms s ptr → b { ^ ( __holds_share ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) ) }
+// an `Rc`? The identity key is one for both: its flag tells. (So does it for two
+// equal values that own no memory, __told_by_parts.)
+@ __ud_shares i syms s ptr → b {
+    : s vt ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) )
+    ^ || ( __holds_share vt ) ( __told_by_parts vt )
+}
+
+// A type with no copy that owns nothing to know a value of it by, `: N { i n }` with a
+// `% Drop`: one is told from another by all of it. Two that are equal in every part are
+// one to their destructor too, so which of their owners gives way is seen by nobody, as
+// long as one does and the other does not (__ud_shares). So is a value that may lack
+// one on some run, an enum with a variant of numbers beside one that owns a buffer, or
+// an option or a result over such. AGORA-2049.
+@ __told_by_parts s vt → b { ^ && != 0 ( nurl_str_len vt ) && ( __nc_held_ty vt ) ( __key_may_miss vt ) }
+
+@ __key_may_miss s vt → b {
+    : s ll ( nurl_llty vt )
+    ? != 0 ( nurl_str_starts ll `{ i1, ` ) {
+        : s pt ( __wrap_part_key ll 0 )
+        : s et ( __wrap_part_key ll 1 )
+        ^ || && ( __nc_held_ty pt ) ( __key_may_miss pt ) && && != 0 ( nurl_str_len et ) ( __nc_held_ty et ) ( __key_may_miss et )
+    } {}
+    ? ! ( __ud_keyable vt ) { ^ T } {}
+    ^ && ( __nc_enum vt ) ! ( __enum_keyed vt T )
+}
+
+// …an i1: are `a` and `b` of such a type equal? (One with no part at all is.)
+@ __parts_equal i cg s vt s a s b → s {
+    : s q ( __same_parts cg vt a b F )
+    ^ ? == 0 ( nurl_str_len q ) ( nurl_str_cat `true` `` ) q
+}
 
 // `src` stops owning its value where `ptr` holds that very value, told by
 // the identity key __own_by_identity reads (mem_ud_ident_key: an option or
@@ -75144,15 +75864,16 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s at ( __src_at syms cg src )
     : s sv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print at ) ( nurl_print `\n` )
-    : s sk ( mem_ud_ident_key cg vt sv )
-    ? && ! place == 0 ( nurl_str_len sk ) {
+    : b parts ( __told_by_parts vt )
+    : s sk ? parts `` ( mem_ud_ident_key cg vt sv )
+    ? && && ! place ! parts == 0 ( nurl_str_len sk ) {
         ? == 0 ( nurl_str_len copied ) { ( mem_udrop_flag_set syms cg src `0` ) ^ v } {}
         ( mem_udrop_flag_set syms cg src ( __and_i1 cg ( mem_udrop_flag_get syms cg src ) copied ) )
         ^ v } {}
     : s pv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print pv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
     : s pk ? == 0 ( nurl_str_len sk ) `` ( mem_ud_ident_key cg vt pv )
-    : ~ s same ? == 0 ( nurl_str_len sk ) ( __same_at cg vt sv vt pv ) ( __same_value cg vt sv sk pv pk )
+    : ~ s same ? parts ( __parts_equal cg vt sv pv ) ? == 0 ( nurl_str_len sk ) ( __same_at cg vt sv vt pv ) ( __same_value cg vt sv sk pv pk )
     // (…and where it was given a field of its own, that field may be the key:
     // the rest of the value leaves with it all the same, `__ffleave`.)
     : s fl ? == 0 g_ff_any `` ( nurl_sym_get2 syms ptr `__ffleave` )
@@ -75849,7 +76570,7 @@ unsafe @ __src_drop_comment_lines s text → s {
     ( nurl_print `  ` ) ( nurl_print ov ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
     : s ok ( mem_ud_ident_key cg vt ov )
     : s nk ( mem_ud_ident_key cg vt nv )
-    : b keyed && != 0 ( nurl_str_len ok ) != 0 ( nurl_str_len nk )
+    : b keyed && && != 0 ( nurl_str_len ok ) != 0 ( nurl_str_len nk ) ! ( __told_by_parts vt )
     ? && ! keyed ! ( __nc_drop_ty vt ) { ^ ( nurl_str_cat `` `` ) } {}
     : s sm ? keyed ( __icmp_eq cg `i8*` nk ok ) ( __same_parts cg vt ov nv F )
     ? == 0 ( nurl_str_len sm ) { ^ ( nurl_str_cat `` `` ) } {}
@@ -78120,6 +78841,14 @@ unsafe @ __src_drop_comment_lines s text → s {
 // name of what a closure's body captured by value: the environment, or the frame
 // the closure was made in, keeps that.
 @ __nc_cursor_slot i syms s ptr s src s ty → b {
+    // (Any name of a parameter this function only borrows, `: H b a`: its caller's
+    // value, and where the function takes it over the parameter's own slot releases
+    // it, as the engine has it. With the flag moved to `b`, `^ @ E { Yes a }` gave
+    // away what `b` released on the way out. AGORA-2005)
+    // (Not an `inout` one, whose value a name takes over. An option or a result over a
+    // value with no copy too.)
+    : s par ( nurl_sym_get2 syms src `__pname` )
+    ? && && && != 0 ( nurl_str_len par ) ( __nc_held_ty ( __udty_val ty ) ) ! ( seq ( nurl_sym_get2 syms par `__inout` ) `1` ) ! ( __param_owned_slot syms src ) { ^ T } {}
     ? ! ( __nc_drop_ty ty ) { ^ F } {}
     ? != 0 ( nurl_sym_len2 syms src `__capval` ) { ^ T } {}
     // (Bound so, `: ~ H v a`. Given by `=`, the value moves into the name: what a
@@ -84821,7 +85550,7 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ bck_raw_addr_call s base → b { ^ != 0 & ( __rawl_bits base ) 4 }
 
 @ __bck_raw_addr_call_l s base → b {
-    ^ ( str_contains_word `mmio_read32 mmio_write32 mmio_set32 mmio_clear32 virtio_probe virtio_vendor virtio_status virtio_set_status virtio_reset virtio_device_features virtio_set_driver_features virtio_init virtio_driver_ok virtio_queue_max virtio_queue_setup virtio_notify virtio_isr virtio_isr_ack virtio_config_u8 virtio_config_generation virtq_desc_set virtq_add_single` base )
+    ^ ( str_contains_word `mmio_read32 mmio_write32 mmio_set32 mmio_clear32 virtio_probe virtio_vendor virtio_status virtio_set_status virtio_reset virtio_device_features virtio_set_driver_features virtio_init virtio_driver_ok virtio_queue_max virtio_queue_setup virtio_notify virtio_isr virtio_isr_ack virtio_config_u8 virtio_config_generation mmio_write64 virtq_desc_set virtq_add_single` base )
 }
 
 // The standard library's file stream passed as a string ('s'): file_raw
@@ -85064,10 +85793,133 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 // too: gen_call refuses handing it to a callee that may change it
 // (agora #159). Recorded only when it is one — or to clear a stale mark
 // of the same name — so a program with no such binding pays nothing.
+// The sealed type that the expression just compiled, which starts with `val`,
+// reads a field of; "" for none.
+@ __sealed_of i syms i tt s val → s {
+    ? == tt TT_LPAREN { ^ ( nurl_str_cat g_call_sealed `` ) } {}
+    ? | == tt TT_QUEST == tt TT_QUESTQUEST { ^ ( nurl_str_cat g_join_sealed `` ) } {}
+    ? == tt TT_LBRACE {
+        : i ht ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) )
+        ^ ? == ht TT_LBRACE ( nurl_str_cat `` `` ) ( __sealed_of syms ht ( nurl_sym_get syms `__tail_first_val__` ) )
+    } {}
+    ? == tt TT_DOT { ^ ? != 0 g_msealed ( nurl_str_cat g_msealed_ty `` ) ( nurl_str_cat `` `` ) } {}
+    ? & != 0 g_sealed_views ( is_ident_tok tt ) { ^ ( nurl_sym_get2 syms val `__sealed_view` ) } {}
+    ^ ( nurl_str_cat `` `` )
+}
+
+// Can what a value of type `ty` stands for, or holds as an option, be changed
+// through it?
+@ __sealed_holds s ty → b { ^ || ( __is_handle_ty ty ) || != 0 ( nurl_str_starts ty `%Slice__` ) != 0 ( nurl_str_starts ty `{ i1, ` ) }
+
+// The type a sealed mark names, without the calls it came through.
+@ __sealed_ty s mark → s {
+    : i at ( nurl_str_find mark `|` )
+    ^ ? < at 0 ( nurl_str_cat mark `` ) ( nurl_str_slice mark 0 at )
+}
+
+// Do all the calls a sealed mark came through lend the argument it was? One that
+// copies it (vec_clone) hands back a value of its own.
+@ __sealed_lent s mark → b {
+    : ~ i at ( nurl_str_find mark `|` )
+    : ~ s rest ( nurl_str_cat mark `` )
+    ~ >= at 0 {
+        = rest ( nurl_str_slice rest + at 1 - - ( nurl_str_len rest ) at 1 )
+        = at ( nurl_str_find rest `|` )
+        : s one ? < at 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 at )
+        : i c ( __pos_colon one )
+        ? ! ( eng_lends_param ( __core_in ( nurl_str_slice one 0 c ) ) ( nurl_str_to_int ( nurl_str_slice one + c 1 - - ( nurl_str_len one ) c 1 ) ) ) { ^ F } {}
+    }
+    ^ T
+}
+
+@ __mark_of_text s mark → b { ^ | == 34 ( nurl_str_get mark 0 ) == 126 ( nurl_str_get mark 0 ) }
+
+// Is what `mark` stands for a sealed field, or a text, once every body is read?
+// `seen`: the functions asked on the way.
+@ __mark_holds s mark s seen → b {
+    ? ! ( __sealed_lent mark ) { ^ F } {}
+    ? != 126 ( nurl_str_get mark 0 ) { ^ T } {}
+    : s fn ( __sealed_ty mark )
+    ? ( str_contains_word seen fn ) { ^ F } {}
+    : s on ( nurl_str_cat3 seen ` ` fn )
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get g_sh_pend ( nurl_str_cat `txtr##` ( nurl_str_slice fn 1 - ( nurl_str_len fn ) 1 ) ) ) `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        ? ( __mark_holds ( str_first_word rest ) on ) { ^ T } {}
+        = rest ( str_skip_word rest )
+    }
+    ^ F
+}
+
+// The mark of the Slice that the call just compiled hands back.
+@ __text_mark i syms → v {
+    : s cal ( nurl_sym_get syms `__last_call_name__` )
+    ? == 0 ( nurl_str_len cal ) { ^ } {}
+    : s file ( nurl_sym_get2 g_vis_syms cal `__src_file` )
+    : b lib ( bck_trusted_file ? != 0 ( nurl_str_len file ) file ( nurl_sym_get2 g_vis_syms ( bck_generic_base cal ) `__src_file` ) )
+    ? lib { ? >= g_text_arg 0 { = g_sealed_arg ( __keep ( nurl_str_cat4 `"|` cal `:` ( nurl_str_int g_text_arg ) ) ) } {} } {
+        ? != 0 ( nurl_str_len file ) { = g_sealed_arg ( __keep ( nurl_str_cat `~` cal ) ) } {}
+    }
+}
+
+// The function being compiled hands back what `mark` marks.
+@ __text_returned i syms s mark → v {
+    ? != 0 g_bck_closure_depth { ^ } {}
+    ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
+    : s key ( nurl_str_cat `txtr##` ( nurl_sym_get syms `__fn_self_name__` ) )
+    ? ! ( nurl_sym_has_word g_sh_pend key mark ) { ( nurl_sym_append_word g_sh_pend key mark ) } {}
+}
+
+@ __text_msg s cal → s {
+    ^ ( nurl_str_cat3 `this is a view of a text ('s'), and '` ( bck_fn_show ( bck_generic_base cal ) ) `' changes what it is handed. A text is read-only: it may be a literal, which lies in memory that cannot be written, and whoever else holds it reads it as it is. Change a copy ('( slice_to_vec [u] … )'), or build the text in a String.` )
+}
+
+// `name`, a payload or an element of what `mark` marks (__sealed_of), of type `ty`.
+@ __sealed_part i syms s name s mark s ty → v {
+    ? && != 0 ( nurl_str_len mark ) ( __sealed_holds ty ) {
+        = g_sealed_views + g_sealed_views 1
+        ( nurl_sym_def syms ( nurl_str_cat name `__sealed_view` ) mark )
+    } {
+        ? & != 0 g_sealed_views != 0 ( nurl_sym_len2 syms name `__sealed_view` ) { ( nurl_sym_def syms ( nurl_str_cat name `__sealed_view` ) `` ) } {}
+    }
+}
+
+// `what` is done to a part of what `mark` marks, at the lexer's place: an error
+// where callee `cal` changes its argument `ix` (`known`: it does) and every call
+// the mark came through lends. Settled at the end of the module.
+@ __sealed_pend i lex s mark s what s cal s ix b known → v {
+    // (A text is read all over: one question a callee and mark.)
+    ? ( __mark_of_text mark ) {
+        : s once ( nurl_str_cat4 `once##` mark ( nurl_str_cat4 `##` cal `:` ix ) `` )
+        ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
+        ? != 0 ( nurl_sym_len g_sh_pend once ) { ^ } {}
+        ( nurl_sym_def g_sh_pend once `1` )
+    } {}
+    : s k ( nurl_str_int g_sh_pend_n )
+    ( __handed_pend lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) ? ( __mark_of_text mark ) ( __text_msg cal ) ( __sealed_msg ( __sealed_ty mark ) what ) cal ix )
+    ( nurl_sym_def g_sh_pend ( nurl_str_cat `v` k ) mark )
+    ? known { ( nurl_sym_def g_sh_pend ( nurl_str_cat `y` k ) `1` ) } {}
+    ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` k ) ( __unsafe_asker ) )
+}
+
+// `msg` at line `ln`, column `cl`, if callee `cal` turns out to take its argument
+// `ix` over.
+@ __handed_pend i lex i ln i cl s msg s cal s ix → v {
+    ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
+    : s k ( nurl_str_int g_sh_pend_n )
+    ( nurl_sym_def g_sh_pend ( nurl_str_cat `c` k ) cal )
+    ( nurl_sym_def g_sh_pend ( nurl_str_cat `x` k ) ix )
+    ( nurl_sym_def g_sh_pend ( nurl_str_cat `m` k )
+    ( nurl_str_cat4 ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int ln ) `:` )
+    ( nurl_str_cat3 ( nurl_str_int cl ) `: error: ` msg )
+    ( nurl_str_cat3 `\n` ( nurl_lex_line_text_at lex ln ) `\n` )
+    ( nurl_diag_caret ( __diag_shown_col ( nurl_lex_line_text_at lex ln ) cl ) ) ) )
+    = g_sh_pend_n + g_sh_pend_n 1
+}
+
 @ __sealed_view_bind i syms s name i rhs_tt s rhs_val → v {
     // (Inside `unsafe` / the trusted library nothing is checked against it.)
     ? ! ( __raw_asked ) { ^ } {}
-    : s sv ? ( __is_handle_ty ( nurl_get_last_type ) ) ? == rhs_tt TT_DOT ? != 0 g_msealed g_msealed_ty `` ? & != 0 g_sealed_views ( is_ident_tok rhs_tt ) ( nurl_sym_get2 syms rhs_val `__sealed_view` ) `` ``
+    : s sv ? ( __sealed_holds ( nurl_get_last_type ) ) ( __sealed_of syms rhs_tt rhs_val ) ``
     ? != 0 ( nurl_str_len sv ) {
         = g_sealed_views + g_sealed_views 1
         ( nurl_sym_def syms ( nurl_str_cat name `__sealed_view` ) sv )
@@ -85571,7 +86423,9 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     // (Safe code that may hand back a lend records what each value is,
     // g_rpg_on 2: one with no address in it is nothing a lend is of.)
     : b __rb_val == 2 g_rpg_on
-    ? & ( __rpg_live ) | ! __rb_val ( __ty_holds_addr vt 0 ) {
+    // (A slice's length points at nothing: an offset summed up of lengths is no
+    // address into the slices, and a write there changes none of them.)
+    ? && ( __rpg_live ) && | ! __rb_val ( __ty_holds_addr vt 0 ) ! & == rhs_tt TT_DOT g_member_len {
         // A fresh allocation (an owned string or slice the call returned)
         // reaches nothing of what its arguments did.
         // A call, or a cast of one (`# s ( nurl_strdup_n a 0 )`); where
@@ -87521,9 +88375,13 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 // has it — `unsafe % Sync App {}` over a `( W i )` field with
 // `% NotSync ( W i ) {}`, grown through `. app wi` by every thread running
 // a closure over `app`; agora #719.)
+// (Nor does a type marked `% Frozen`: it says that nothing changes what it
+// lends, and `% Sync` that threads may reach that at once. The two are one
+// promise, not an order for changes: AGORA-2116.)
 @ __thr_orders_itself i syms s ty → b {
     ? ! ( __thr_share_ok syms ty ) { ^ F } {}
     ? ( __ty_std_arc ty ) { ^ T } {}
+    ? && != 0 g_frozen_impls ( __lty_frozen ty ) { ^ F } {}
     ? ( __thr_marked `Sync##` ty ( __lty_base_name ty ) ) { ^ == 0 ( nurl_str_len ( __ty_notsync_part syms ty 0 ) ) } {}
     ^ ( __ty_selfsync syms ty 0 )
 }
@@ -87638,19 +88496,23 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     ^ F
 }
 
-// A copy of `str` with every byte `from` replaced by `to`. (The copy is
-// made with nurl_str_cat, which publishes ownership to the caller; a
-// nurl_strdup copy is raw memory the caller never learns it owns.)
+// A copy of `str` with every byte `from` replaced by `to`.
 @ bck_swap_char s str i from i to → s {
-    : s out ( nurl_str_cat str `` )
-    : ( Slice u ) v ( slice_of_str out )
+    : ( Slice u ) v ( slice_of_str str )
     : i n . v len
-    : ~ i k 0
-    ~ < k n {
-        ? == ( slice_byte v k ) from { ( slice_put [u] v k # u to ) } {}
-        = k + k 1
+    : ~ i at ( __view_next v 0 n from )
+    ? >= at n { ^ ( nurl_str_cat str `` ) } {}
+    : ( Vec u ) one ( vec_zeroed [u] 1 )
+    ( vec_put [u] one 0 # u to )
+    : i mark ( __tb_mark )
+    : ~ i done 0
+    ~ < done n {
+        ( __tb_put ( slice_window [u] v done - at done ) F )
+        ? < at n { ( __tb_put ( slice_from_vec [u] one ) F ) } {}
+        = done + at 1
+        = at ( __view_next v done n from )
     }
-    ^ out
+    ^ ( __tb_take mark )
 }
 
 // The statement's pending side lists, taken away while a closure body is
@@ -88962,6 +89824,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
         // reads in the accumulator — clear them so `move` rows, which
         // carry no reads, are not mislabelled.
         ? != 0 ( nurl_sym_len g_bck `reads` ) { ( bck_put `reads` `` ) } {}
+        ? >= g_len_reads 0 { ( wv_trunc g_len_reads 0 ) } {}
         // The calls' checks against the state before any of the statement's
         // effects: values that may hold views handed to calls that may keep
         // or send them (`vpass`), arguments that may share storage
@@ -89629,15 +90492,10 @@ unsafe @ bck_st_get s state i id → i {
 // State update — a fresh state with id's digit set to `val`, any gap
 // up to the id padded with Uninit.
 @ bck_st_set s state i id i val → s {
-    : ~ s out ( nurl_str_cat state `` )
-    : ~ i m ( nurl_str_len state )
-    ~ <= m id {
-        : i k ? > - + id 1 m 64 64 - + id 1 m
-        = out ( nurl_str_cat out ( nurl_str_slice `0000000000000000000000000000000000000000000000000000000000000000` 0 k ) )
-        = m + m k
-    }
-    ( slice_put [u] ( slice_of_str out ) id # u + 48 val )
-    ^ out
+    : ( Vec u ) out ( slice_to_vec [u] ( slice_of_str state ) )
+    ~ <= ( vec_len [u] out ) id { ( vec_push [u] out # u 48 ) }
+    ( vec_put [u] out id # u + 48 val )
+    ^ ( __span_dup ( slice_from_vec [u] out ) 0 ( vec_len [u] out ) )
 }
 
 // State join — least upper bound of two states, binding by binding.
@@ -89662,8 +90520,7 @@ unsafe @ bck_st_get s state i id → i {
     : i na ( nurl_str_len a )
     : i nb ( nurl_str_len b )
     : i m ? > na nb na nb
-    : s out ( nurl_str_cat ? > na nb a b `` )
-    : ( Slice u ) ob ( slice_of_str out )
+    : ( Vec u ) out ( slice_to_vec [u] ( slice_of_str ? > na nb a b ) )
     : ( Slice u ) ap ( slice_of_str a )
     : ( Slice u ) bp ( slice_of_str b )
     : ~ i i 0
@@ -89695,11 +90552,11 @@ unsafe @ bck_st_get s state i id → i {
             ? & == jv BCK_MAYBE_MOVED | & == va BCK_STORED | == vb BCK_OWNED == vb BCK_UNINIT & == vb BCK_STORED | == va BCK_OWNED == va BCK_UNINIT {
                 ? != 0 ( nurl_sym_len g_bck ( bck_bkey_n `cst_` i ) ) { = jv BCK_OWNED } {}
             } {}
-            ( slice_put [u] ob i # u + 48 jv )
+            ( vec_put [u] out i # u + 48 jv )
         } {}
         = i + i 1
     }
-    ^ out
+    ^ ( __span_dup ( slice_from_vec [u] out ) 0 ( vec_len [u] out ) )
 }
 
 // ── Record access ─────────────────────────────────────────────────
@@ -105138,8 +105995,7 @@ unsafe @ __bck_id_spelling i id → s {
     // past pre's end — the output is pre-sized) is loop-local and
     // stays dropped. The old token walk re-sliced pre's tail per
     // token and probed post by name per binding.
-    : s out ( nurl_str_cat pre `` )
-    : ( Slice u ) ob ( slice_of_str out )
+    : ( Vec u ) out ( slice_to_vec [u] ( slice_of_str pre ) )
     : ( Slice u ) pp ( slice_of_str pre )
     : ( Slice u ) pop ( slice_of_str post )
     : i np . pp len
@@ -105158,10 +106014,10 @@ unsafe @ __bck_id_spelling i id → s {
             ? == BCK_MOVED qv { = cv qv } {}
             ? & == BCK_STORED qv ( bck_owner_before_loop pre i ) { = cv qv } {}
         } {}
-        ? != cv pv { ( slice_put [u] ob i # u + 48 cv ) } {}
+        ? != cv pv { ( vec_put [u] out i # u + 48 cv ) } {}
         = i + i 1
     }
-    out
+    ^ ( __span_dup ( slice_from_vec [u] out ) 0 ( vec_len [u] out ) )
 }
 
 // `post` with every binding that did not exist before the loop (Uninit in
@@ -105181,15 +106037,14 @@ unsafe @ __bck_id_spelling i id → s {
     : i np ( nurl_str_len pre )
     : i npo ( nurl_str_len post )
     : i ns ? < npo np npo np
-    : s out ( nurl_str_slice post 0 ns )
-    : ( Slice u ) ob ( slice_of_str out )
+    : ( Vec u ) out ( slice_to_vec [u] ( slice_prefix [u] ( slice_of_str post ) ns ) )
     : ( Slice u ) pp ( slice_of_str pre )
     : ~ i i 0
     ~ < i ns {
-        ? == - ( slice_byte pp i ) 48 BCK_UNINIT { ( slice_put [u] ob i # u 48 ) } {}
+        ? == - ( slice_byte pp i ) 48 BCK_UNINIT { ( vec_put [u] out i # u 48 ) } {}
         = i + i 1
     }
-    ^ out
+    ^ ( __span_dup ( slice_from_vec [u] out ) 0 ( vec_len [u] out ) )
 }
 
 // ── A defer loop's kept bindings (agora #670) ─────────────────────
@@ -106984,7 +107839,12 @@ unsafe @ bck_hash_all s v → i {
             == 0 ( nurl_str_len __bc_ptr )
             == 0 ( nurl_str_len __bc_glb )
             == 0 ( nurl_str_len __bc_par )
-            { : s __bare ( __fr_bare_call lex __bc_nm ( nurl_lex_line lex ) ( nurl_lex_col lex ) )
+            {
+                ? ( __names_a_type syms __bc_nm ) {
+                    : s __bc_shown ( __l2n_named __bc_nm )
+                    ( die lex ( nurl_str_cat4 `'` __bc_shown `' is a type, not a value.` ( __made_how syms __bc_nm __bc_shown ) ) )
+                } {}
+                : s __bare ( __fr_bare_call lex __bc_nm ( nurl_lex_line lex ) ( nurl_lex_col lex ) )
                 ? != 0 ( nurl_str_len __bare ) { ( die lex __bare ) } {}
                 ( die lex ( nurl_str_cat3
                 `'` __bc_nm
@@ -108984,6 +109844,15 @@ unsafe @ bck_hash_all s v → i {
         ( __clo_tmp_set `` )
         // A fresh owned slice reaching the RHS through a `?` / `??` (whose
         // first token isn't `[`) still frees the old buffer below.
+        // (A mark stays once a binding has been given a value with one: which
+        // of its values it holds later on is not followed.)
+        ? & ( __raw_asked ) ( __sealed_holds __asn_rt ) {
+            : s __asn_mark ( __sealed_of syms bck_rhs_tt bck_rhs_val )
+            ? != 0 ( nurl_str_len __asn_mark ) {
+                = g_sealed_views + g_sealed_views 1
+                ( nurl_sym_set_deep syms ( nurl_str_cat name `__sealed_view` ) __asn_mark )
+            } {}
+        } {}
         // Type-agreement on reassignment (the store dual of the let-binding
         // / call-arg checks): a never-legal clash (float-vs-non-float, a
         // different named struct by value, or String vs raw C-string) would
@@ -109439,6 +110308,7 @@ unsafe @ bck_hash_all s v → i {
         ? ( is_ident_tok bck_rhs_tt )
         { ( nurl_sym_def syms `__store_rhs_tok__` bck_rhs_val ) }
         { ( nurl_sym_def syms `__store_rhs_tok__` `-` ) }
+        ? && ( __global_keeps syms name ) ! ( seq bck_rhs_val name ) { ( __global_handed_over lex syms bck_rhs_tt bck_rhs_val rhs_ty __asn_at ) } {}
         = g_val_at __asn_at
         : ~ s store_val ( coerce_store_val lex val rhs_ty vt syms cg )
         ? != 0 ( nurl_str_len __asn_place_val ) { = store_val __asn_place_val } {}
@@ -110698,6 +111568,7 @@ unsafe @ bck_hash_all s v → i {
     ? & & __fs_rawptr == __fs_tt TT_DOT == 0 ( nurl_str_len ( nurl_sym_get syms `__last_field_read__` ) )
     { = __fs_wb T } {}
     ? __fs_putback { = __fs_wb T } {}
+    ? ! __fs_wb { ( __global_handed_over lex syms __fs_tt __fs_val __fs_ty __fs_at ) } {}
     // (gen_field_store: a write-back replaces nothing — the slot holds it.)
     ( nurl_sym_def syms `__last_store_wb__` ? __fs_wb `1` `` )
     // A parameter written back into its slot (`( mem_put_back s ) = . sp k
@@ -111098,6 +111969,51 @@ unsafe @ bck_hash_all s v → i {
         ( die lex ( nurl_str_cat3 `the global '` name `' is a mutable struct (or option), and every thread can reach it: no single atomic access covers more than one word, so a read here racing a write elsewhere sees half of each. Keep it in a '( Locked T )' global set at start (': ( Locked T ) g ( make )'), or reach it only from an 'unsafe' function ('unsafe @ name …'), which vouches that the program does not race on it.` ) )
     } {}
     ( die lex ( nurl_str_cat3 `the global '` name `' owns what it holds (a String, a Vec, a handle, a struct of them), and every thread can reach it: a read here could see a value another thread is replacing and dropping. Reach it from an 'unsafe' function ('unsafe @ name …'), which vouches that the program does not race on it, and give the rest of the program a safe accessor.` ) )
+}
+
+// A global handed over where the value goes to a new owner: the global has it
+// still, and a value that cannot be copied is then released by both, in raw code
+// too (AGORA-2098). (One that can be is copied there.)
+@ __global_handed_over i lex i syms i tt s name s ty i at → v {
+    : s g ( __global_given syms tt name ty )
+    ? != 0 ( nurl_str_len g ) { ( die_val lex at ( __global_kept_msg g ty ) ) } {}
+}
+
+// The global that keeps the value the expression just read hands on, where that
+// value, of type `ty`, cannot be copied: the global itself, one an arm of a join
+// or the end of a block names, or the one it is a field of. `tt`, `name`: the
+// expression's first token.
+@ __global_given i syms i tt s name s ty → s {
+    ? ( is_ident_tok tt ) { ^ ? && ( __global_keeps syms name ) ( __nc_held_ty ty ) ( nurl_str_cat name `` ) `` } {}
+    // (A read through a pointer has no such place: whoever made that memory
+    // vouches for it.)
+    ? == tt TT_DOT {
+        ^ ? && != 0 ( nurl_str_starts ( nurl_sym_get syms `__last_field_read__` ) `@` ) ( __nc_held_ty ty ) ( nurl_str_cat ( nurl_sym_get syms `__last_member_root__` ) `` ) ``
+    } {}
+    ? && == tt TT_LBRACE ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) {
+        : s end ( nurl_sym_get syms `__tail_first_val__` )
+        ^ ? && ( __global_keeps syms end ) ( __nc_held_ty ty ) ( nurl_str_cat end `` ) ``
+    } {}
+    : i eff ( __val_eff_tt tt )
+    ? && != eff TT_QUEST != eff TT_QUESTQUEST { ^ `` } {}
+    : ~ s rest ( __word_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        ? ( __global_keeps syms w ) { ^ ? ( __nc_held_ty ty ) w `` } {}
+        = rest ( str_skip_word rest )
+    }
+    ^ ``
+}
+
+// Is `name` a global that owns what it holds, and no local of that name, which
+// has a place of its own?
+@ __global_keeps i syms s name → b {
+    ^ && != 0 ( nurl_sym_len2 syms name `__ownglobal` ) != 0 ( nurl_str_starts ( nurl_sym_get2 syms name `__ptr` ) `@` )
+}
+
+@ __global_kept_msg s name s ty → s {
+    ^ ( nurl_str_cat ( nurl_str_cat3 `the global '` name `' keeps what it holds, and '` )
+    ( nurl_str_cat3 ( llvm_to_nurl ty ) `' cannot be copied: handed over here, it would be released by the global and by whoever gets it.` ` Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.` ) )
 }
 
 // The allocation functions whose result holds no value yet.
@@ -113958,6 +114874,11 @@ inline @ __gen_member_any i lex i syms i cg → s {
     = g_place_got ``
     : s ot ( nurl_get_last_type )
     = g_member_len & ( is_ident_tok ( nurl_lex_type lex ) ) ( __len_member ot ( nurl_lex_val lex ) )
+    ? && == 1 g_rpg_on && g_member_len ( is_ident_tok __mb_tt ) {
+        ? < g_len_reads 0 { = g_len_reads ( wv_new ) } {}
+        ( wv_push g_len_reads ( nurl_sym_len g_bck `stmts` ) )
+        ( wv_push g_len_reads - ( nurl_sym_len g_bck `reads` ) ( nurl_str_len __mb_val ) )
+    } {}
     ? == 1 g_core_live { = g_core_mb_elem ( core_member_elem syms ot lex ) } {}
     // A field read out of a sealed representation, at any depth of the
     // chain (`. . k cn m`), or out of a binding that views one: a callee
@@ -115224,8 +116145,9 @@ inline @ gen_agg_lit i lex i syms i cg → s {
         : i __fpl_i ( __param_index syms fld_first_val )
         : b fld_param_lend & & & & & agg_returned agg_is_wrap ( is_ident_tok fld_first_tt )
         >= __fpl_i 0
-        // (…an option's or a result's value too, `^ @ ??T { T o }`.)
-        ( __is_handle_ty ( __udrop_regty ( nurl_sym_get syms fld_first_val ) ) )
+        // (…an option's or a result's value too, `^ @ ??T { T o }`, and any other
+        // that cannot be copied.)
+        || ( __is_handle_ty ( __udrop_regty ( nurl_sym_get syms fld_first_val ) ) ) ( __nc_held_ty ( nurl_sym_get syms fld_first_val ) )
         ! ( str_contains_word ( nurl_sym_get g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) ) ( nurl_str_int __fpl_i ) )
         ? fld_param_lend {
             = fld_lent ( nurl_str_cat `1` `` )
@@ -115335,13 +116257,25 @@ inline @ gen_agg_lit i lex i syms i cg → s {
             // is handed back to.)
             // (…nor by a second name of one, `: H j a`. AGORA-1915)
             : b __vg_kept || && != 0 ( nurl_sym_len2 syms fld_first_val `__vget` ) ! ( __vget_live syms fld_first_val ) ( __names_kept_elem syms fld_first_val )
-            ? & & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned ! __vg_kept | __box_param & < ( __param_index syms fld_first_val ) 0 ! ( __names_param syms fld_first_val ) {
+            // (…and a `sink` parameter with no copy, by its own name or a second one, `^ (
+            // hand @ B { a 1 } )`: nothing can stand in for it in the result, so it goes
+            // with that as a local does. Kept, this function released what its caller was
+            // handed. AGORA-2005.)
+            : b __nc_fld ( __nc_held_ty ( nurl_sym_get syms fld_first_val ) )
+            : b __sink_param && __nc_fld ( __names_sink_decl syms fld_first_val )
+            // (One that is only lent here goes with it where the literal holds a value of
+            // its own as well: known at its end, __arg_lit_takes.)
+            ? && && && __nc_fld >= __fpc_i 0 ! || __box_param __sink_param && ! fld_param_copy ! agg_returned {
+                : s __ncp ( nurl_sym_get syms `__agg_arg_ncp__` )
+                = g_ncp_any T ( nurl_sym_set_deep syms `__agg_arg_ncp__` ( __words_join __ncp fld_first_val ) )
+            } {}
+            ? & & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned ! __vg_kept | || __box_param __sink_param & < ( __param_index syms fld_first_val ) 0 ! ( __names_param syms fld_first_val ) {
                 ( mem_note_kept_arg syms cg fld_first_val ( __agg_arg_goes syms ) )
                 // (It is no field the literal made, so the literal lists none to drop:
                 // that there is a value in it to hand back is said by itself, AGORA-1809.)
                 ? ( __type_needs_drop ( nurl_sym_get syms fld_first_val ) syms ) {
                     : s __lmo ( nurl_sym_get syms `__agg_arg_own__` )
-                    ? != 0 ( nurl_str_starts __lmo `!moved` ) {} { ( nurl_sym_def syms `__agg_arg_own__` ? == 0 ( nurl_str_len __lmo ) ( nurl_str_cat `!moved|1|0` `` ) ( nurl_str_cat3 `!moved|1|0;` __lmo `` ) ) }
+                    ( nurl_sym_def syms `__agg_arg_own__` ( __own_with_moved __lmo ) )
                 } {}
             } {}
         } {}
@@ -116984,6 +117918,7 @@ inline @ gen_agg_lit i lex i syms i cg → s {
             `too many values in this aggregate literal: value ` ( nurl_str_int + idx 1 ) ` has no slot — ` )
             ( nurl_str_cat3 `an option is a tag and one payload ('@ ?i { T 7 }'), a result a tag and one payload ('@ !i E { F e }'). If the payload looks right, a prefix operator inside it has one operand too many and the surplus spilled here: count the operands (fixed arity, no closing bracket). The aggregate shape is '` ( llvm_to_nurl ( nurl_llty agg_ty ) ) `'.` ) ) ) }
         {}
+        ( __global_handed_over lex syms fld_first_tt fld_first_val fty fld_at )
         // What the insertvalue below puts in the slot is of the slot's type:
         // every coercion a field or a payload has is behind it.
         ? & != 0 ( nurl_str_len decl_fty ) ! ( __ty_fits actual_fty decl_fty ) { ( __lit_field_die lex syms cur_sname idx decl_fty fty ( __expr_text lex fld_at ) __fld_line __fld_col ) } {}
@@ -117714,7 +118649,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ? && > us2 0 != 0 ( nurl_sym_len2 g_generic_struct_syms ( nurl_str_slice nm 0 + + us 2 us2 ) `__stparams` ) { = us + + us 2 us2 } {}
         : s base ( nurl_str_slice nm 0 us )
         // (…or of a generic that is declared nowhere: `( Vce i )`.)
-        ? ( __is_import_alias base ) { ^ ( nurl_str_cat3 base `::` ( nurl_str_slice nm + us 2 - ( nurl_str_len nm ) + us 2 ) ) } {}
+        ? ( __is_import_alias base ) { ^ ( nurl_str_cat3 base `::` ( __l2n_named ( nurl_str_slice nm + us 2 - ( nurl_str_len nm ) + us 2 ) ) ) } {}
         ? | != 0 ( nurl_sym_len2 g_generic_struct_syms base `__stparams` ) & != 0 g_root_syms ! ( __names_a_type g_root_syms nm ) {
             // (All that is there: a name cut short reads as what is left.)
             : s args ( nurl_str_slice nm + us 2 - ( nurl_str_len nm ) + us 2 )
@@ -117767,11 +118702,30 @@ inline @ gen_slice_literal i lex i syms i cg → s {
 // widths, a bare variant's tag); any other pair is an error here, never a
 // module the LLVM verifier refuses.
 
+// A raw pointer where a raw string is asked for, in checked code. Both are one
+// LLVM type, and any checked code reads a string: up to a zero that the memory
+// behind the pointer need not have. `# s p` says it in unsafe code
+// (AGORA-2096).
+@ __ptr_as_text s from s to → b {
+    ? || ! ( seq ( nurl_llty to ) `i8*` ) ! ( is_ptr_ty ( nurl_llty from ) ) { ^ F } {}
+    ? || ! ( seq ( llvm_to_nurl to ) `s` ) ( seq ( llvm_to_nurl from ) `s` ) { ^ F } {}
+    ^ ! ( bck_raw_ok )
+}
+
+// The type of a join of a value of type `a` and one of type `b`: `a`, or the raw
+// pointer where the one is that and the other a raw string. What may be a
+// pointer is no string.
+@ __join_ptr s a s b → s {
+    ? && && ( seq ( nurl_llty a ) `i8*` ) ( seq ( nurl_llty b ) `i8*` ) ( seq ( llvm_to_nurl a ) `s` ) { ^ ( nurl_str_cat b `` ) } {}
+    ^ ( nurl_str_cat a `` )
+}
+
 // Is a value of type `from` what a place of type `to` holds, as the IR
 // types it? (Pointer beside pointer is one LLVM type; aggregate spacing is
 // not canonical.)
 @ __ty_fits s from s to → b {
     ? ( seq from to ) { ^ T } {}
+    ? ( __ptr_as_text from to ) { ^ F } {}
     : s a ( nurl_llty from )
     : s z ( nurl_llty to )
     ? ( seq a z ) { ^ T } {}
@@ -123201,16 +124155,32 @@ inline @ gen_slice_literal i lex i syms i cg → s {
             ? == t TT_LPAREN { ( skip_balanced_parens lex ) } {
                 ? == t TT_LBRACK { ( skip_balanced_bracks lex ) } {
                     ? == t TT_LBRACE { ( skip_balanced lex ) } {
-                        // A field target (`. s items`) changes its root.
-                        ? & == t TT_DOT at_io {
-                            ~ == ( nurl_lex_type lex ) TT_DOT { ( nurl_lex_advance lex ) }
+                        // A field target (`. s items`) changes its root, but not one
+                        // reached through a raw pointer (`. p 0`): that is the memory
+                        // `p` points at, and `p` stays. Taken by reference, a closure
+                        // that outlives `p`'s scope read `p` from a dead slot
+                        // (nwasm's bridge from generated code, AGORA-2114).
+                        ? == t TT_DOT {
+                            : ~ i parts 0
+                            ~ == ( nurl_lex_type lex ) TT_DOT { = parts + parts 1 ( nurl_lex_advance lex ) }
                             : s w2 ( nurl_lex_val lex )
-                            ? & & ( is_ident_tok ( nurl_lex_type lex ) ) != 0 ( nurl_sym_len2 outer_syms w2 `__ptr` ) != 0 ( nurl_sym_len2 outer_syms w2 `__mutable` ) {
-                                ? ! ( str_contains_word out w2 ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w2 `` ) ( nurl_str_cat3 out ` ` w2 ) } {}
+                            ? & & at_io ( is_ident_tok ( nurl_lex_type lex ) ) ! ( is_ptr_ty ( nurl_sym_get outer_syms w2 ) ) {
+                                ? & != 0 ( nurl_sym_len2 outer_syms w2 `__ptr` ) != 0 ( nurl_sym_len2 outer_syms w2 `__mutable` ) {
+                                    ? ! ( str_contains_word out w2 ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w2 `` ) ( nurl_str_cat3 out ` ` w2 ) } {}
+                                } {}
                             } {}
-                        } {}
-                        ? | | | == t TT_INT == t TT_STR == t TT_BOOL == t TT_FLOAT {} { = exact F }
-                        ( nurl_lex_advance lex )
+                            // (The root, then a field or an index for each `.`: only read.)
+                            ~ >= parts 0 {
+                                : i pt ( nurl_lex_type lex )
+                                ? == pt TT_LPAREN { ( skip_balanced_parens lex ) } {
+                                    ? | | ( is_ident_tok pt ) == pt TT_TYPE_KW == pt TT_INT { ( nurl_lex_advance lex ) } { = exact F = parts 0 }
+                                }
+                                = parts - parts 1
+                            }
+                        } {
+                            ? | | | == t TT_INT == t TT_STR == t TT_BOOL == t TT_FLOAT {} { = exact F }
+                            ( nurl_lex_advance lex )
+                        }
                     }
                 }
             }
@@ -125066,6 +126036,24 @@ unsafe @ str_word_index s list s word → i {
     ~ < al_p al_n {
         : s w ( __next_word al_v al_p )
         ? && != 0 ( nurl_sym_len2 syms w `__pname` ) && ( __param_owned_slot syms w ) ! ( __part_src syms up w ) { ^ T } {}
+    }
+    ^ F
+}
+
+// …whoever holds its value now: a second name of one with no copy, `: H b a`, has
+// taken it over, and the parameter's slot is no owner's any more.
+@ __names_sink_decl i syms s name → b {
+    : s sinks ( nurl_sym_get g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) )
+    ? == 0 ( nurl_str_len sinks ) { ^ F } {}
+    : i pi ( __param_index syms name )
+    ? >= pi 0 { ^ ( str_contains_word sinks ( nurl_str_int pi ) ) } {}
+    : s up ( mem_udrop_ptr_of syms name )
+    ? == 0 ( nurl_str_len up ) { ^ F } {}
+    : ~ s al ( nurl_sym_get2 syms up `__alias` )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        : i k ( __param_index syms ( nurl_sym_get2 syms w `__pname` ) )
+        ? && && >= k 0 ( str_contains_word sinks ( nurl_str_int k ) ) ! ( __part_src syms up w ) { ^ T } {}
     }
     ^ F
 }
@@ -129548,7 +130536,8 @@ unsafe @ __tb_tok i lex → v {
     ( die_pos lex line col ( __swapped_msg name ( nurl_lex_val lex ) ) )
 }
 
-@ __swapped_msg s name s ty → s {
+@ __swapped_msg s name s word → s {
+    : s ty ( __l2n_named word )
     ^ ( nurl_str_cat ( nurl_str_cat4 `a type stands before the name it is for. Write '` ty ` ` name ) ( nurl_str_cat ( nurl_str_cat4 `' for '` name ` ` ty ) `'.` ) )
 }
 
@@ -129939,10 +130928,13 @@ unsafe @ __tb_tok i lex → v {
                 = g_vis_inst_targs ( __keep ta_list )
                 ( __vis_check_template sname ( nurl_sym_get2 g_generic_struct_syms sname `__sfile` ) tparams body )
                 // (…at the template's place: an error in it is the template's.)
-                : s __sdecl ( nurl_sym_get2 g_generic_struct_syms sname `__sdecl` )
-                : i __sdl ( nurl_str_to_int ( __fr_cut __sdecl + ( nurl_str_len ( nurl_sym_get2 g_generic_struct_syms sname `__sfile` ) ) 1 ( nurl_str_len __sdecl ) ) )
+                : i __sdl ( nurl_str_to_int ( nurl_sym_get2 g_generic_struct_syms sname `__sbline` ) )
                 : b __if0 g_inst_fields
+                : i __ll0 g_layout_line
+                : i __lc0 g_layout_col
                 = g_inst_fields T
+                = g_layout_line __sdl
+                = g_layout_col ( nurl_str_to_int ( nurl_sym_get2 g_generic_struct_syms sname `__sbcol` ) )
                 : i lex_inner ( nurl_lex_new_at subst ( nurl_str_cat ( nurl_sym_get2 g_generic_struct_syms sname `__sfile` ) `` ) ? > __sdl 0 __sdl 1 )
                 ( scan_generic_structs lex_inner syms )
                 ( nurl_lex_free lex_inner )
@@ -130003,6 +130995,8 @@ unsafe @ __tb_tok i lex → v {
                 } {}
                 ( nurl_lex_free lex2 )
                 = g_inst_fields __if0
+                = g_layout_line __ll0
+                = g_layout_col __lc0
                 = g_vis_inst_targs ( __keep __saved_vta )
                 ( nurl_sym_def_module syms mangled ( nurl_str_cat `%` mangled ) )
                 ( nurl_sym_def_module syms ( nurl_str_cat mangled `__is_type` ) `1` )
@@ -133368,7 +134362,13 @@ unsafe @ __tb_tok i lex → v {
             : s of ( nurl_str_cat4 ` = extractvalue ` ty ` ` name )
             = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` len of `, 1\n` ) ( nurl_str_cat4 `  ` r `c = icmp sge i64 ` ( nurl_str_cat len `, 0\n` ) ) ( nurl_str_cat3 `  call void @llvm.assume(i1 ` r `c)\n` ) )
             = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` data of `, 0\n` ) ( nurl_str_cat4 `  ` r `b = mul nuw nsw i64 ` len ) ( nurl_str_cat4 `, ptrtoint (` ptr ( nurl_str_cat4 ` getelementptr (` el `, ` ptr ) ` null, i64 1) to i64)\n` ) )
-            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  call void @llvm.assume(i1 true) [ "dereferenceable"(` ptr ` ` data ) ( nurl_str_cat3 `, i64 ` r `b)` ) ? < align 0 ` ]\n` ( nurl_str_cat4 ( nurl_str_cat4 `, "align"(` ptr ` ` data ) `, i64 ` ? < align 1 `2` ? < align 3 `4` `8` `) ]\n` ) )
+            // (…through the runtime, for not every LLVM takes a length known at run
+            // time in an assumption: runtime_hot.h's nurl_readable, AGORA-2160)
+            = g_slices_told T
+            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` r `v = bitcast ` ptr ) ( nurl_str_cat3 ` ` data ` to i8*\n` ) ( nurl_str_cat4 ( nurl_str_cat3 `  call void @nurl_readable(i8* ` r `v, i64 ` ) r `b)\n` `` ) )
+            ? >= align 0 {
+                = out ( nurl_str_cat4 out ( nurl_str_cat4 `  call void @llvm.assume(i1 true) [ "align"(` ptr ` ` data ) ( nurl_str_cat3 `, i64 ` ? < align 1 `2` ? < align 3 `4` `8` `) ]\n` ) `` )
+            } {}
         } {}
     }
     ^ out
@@ -143544,7 +144544,7 @@ unsafe @ __lazy_scan → v {
 // The texts of closures that the library's raw code puts where nothing owns them
 // (__ctext_note): an error at each closure that may hand back a new one.
 @ resolve_closure_texts i syms → v {
-    ? != 0 g_eng_ans { ( mem_answer_clo_asks syms ) } {}
+    ? != 0 g_eng_ans { ( mem_answer_clo_asks syms ) ( mem_answer_clo_adopts ) } {}
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `ctext_n` ) )
     : ~ i j 0
     ~ < j n {
@@ -143927,12 +144927,12 @@ unsafe @ __lazy_scan → v {
 
 // Is `node` a thread-shared handle several threads may reach what it
 // holds through at once: an Arc, or a share handle asserted `% Sync` that
-// does not hand what it holds to one thread at a time (a channel, a
-// Locked, a pool)? (One not asserted Sync moves to the thread that uses
+// does not hand what it holds to one thread at a time (the library's
+// channels and its Locked)? (One not asserted Sync moves to the thread that uses
 // it; what it holds runs where its own code runs it.)
 @ __ts_many_threads i syms s node → b {
     : s b ( __libh_base node )
-    ? | | | ( seq b `Channel` ) ( seq b `DChannel` ) ( seq b `Locked` ) ( seq b `Pool` ) { ^ F } {}
+    ? && | | ( seq b `Channel` ) ( seq b `DChannel` ) ( seq b `Locked` ) ( __ty_std_named node b ) { ^ F } {}
     ^ ( __thr_share_ok syms node )
 }
 
@@ -146201,7 +147201,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // parameter (__nc_param_named, the engine's eng_named_param).
 @ __nc_name_note i syms s name s ty i tt b mut → v {
     ? || || mut != 0 g_bck_closure_depth || ! ( __type_needs_drop ty syms ) ( __clone_supported ty syms ) { ^ v } {}
-    : s src ? ( is_ident_tok tt ) ( nurl_sym_get syms `__last_ident_name__` ) ? && == tt TT_LBRACE ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) ( nurl_sym_get syms `__tail_first_val__` ) ``
+    : s src ? ( is_ident_tok tt ) ( nurl_sym_get syms `__last_ident_name__` ) ? && == tt TT_LBRACE ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) ( nurl_sym_get syms `__tail_first_val__` )
+    // (…or a join that names it in every arm.)
+    ? && || == tt TT_QUEST == tt TT_QUESTQUEST ( seq ( nurl_sym_get syms `__last_phi_definite__` ) `1` ) ( nurl_sym_get syms `__last_phi_idents__` ) ``
     ? == 0 ( nurl_str_len src ) { ^ v } {}
     : s p ( __nc_param_named syms src )
     ? ( __borrowed_param_name syms p ) { ( nurl_sym_def syms ( nurl_str_cat name `__nparam` ) p ) = g_nparam_any T } {}
@@ -147539,10 +148541,12 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : s ll ( nurl_llty vt )
     : s sv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print src ) ( nurl_print `\n` )
-    : s sk ( mem_ud_ident_key cg vt sv )
-    ? == 0 ( nurl_str_len sk ) { ^ ( nurl_str_cat `true` `` ) } {}
+    : b parts ( __told_by_parts vt )
+    : s sk ? parts `` ( mem_ud_ident_key cg vt sv )
+    ? && == 0 ( nurl_str_len sk ) ! parts { ^ ( nurl_str_cat `true` `` ) } {}
     : s pv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print pv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
+    ? parts { ^ ( __parts_equal cg vt sv pv ) } {}
     : s pk ( mem_ud_ident_key cg vt pv )
     ^ ( __same_value cg vt sv sk pv pk )
 }
@@ -148911,7 +149915,25 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? != ( nurl_sym_len g_bck `stmts` ) rs0 { ^ ( nurl_sym_get g_bck `reads` ) } {}
     : i n ( nurl_sym_len g_bck `reads` )
     ? <= n rd0 { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( nurl_sym_tail g_bck `reads` ? == rd0 0 0 + rd0 1 )
+    : i from ? == rd0 0 0 + rd0 1
+    : s all ( nurl_sym_tail g_bck `reads` from )
+    // (…but the slices of which it read the length)
+    ? < g_len_reads 0 { ^ all } {}
+    : ~ i k 0
+    ~ && < k ( wv_len g_len_reads ) | != ( wv_at g_len_reads k ) rs0 < ( wv_at g_len_reads + k 1 ) from { = k + k 2 }
+    ? >= k ( wv_len g_len_reads ) { ^ all } {}
+    : ( Slice u ) v ( slice_of_str all )
+    : i m ( nurl_str_len all )
+    : ~ s out ``
+    : ~ i at 0
+    ~ < at m {
+        : i e ( __word_end v at )
+        : ~ i j k
+        ~ && < j ( wv_len g_len_reads ) | != ( wv_at g_len_reads j ) rs0 != ( wv_at g_len_reads + j 1 ) + from at { = j + j 2 }
+        ? >= j ( wv_len g_len_reads ) { = out ( __words_join out ( __span_dup v at e ) ) } {}
+        = at + e 1
+    }
+    ^ out
 }
 
 // Is the call just compiled one of a function whose summary says what its
@@ -149706,7 +150728,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? != ( nurl_str_get ll 0 ) 37 {
         ? && all != 0 ( nurl_str_starts ll `i` ) { ^ ( __icmp_eq cg ll a b ) } {}
         // (a float by its bits: a NaN is the value it was, and -0 is not 0)
-        : s bits ? ( seq ll `double` ) `i64` ? ( seq ll `float` ) `i32` ``
+        // (…and a vector by all of its lanes)
+        : s bits ? ( seq ll `double` ) `i64` ? ( seq ll `float` ) `i32` ? ( seq ll `<4 x i32>` ) `i128` ? ( seq ll `<4 x i64>` ) `i256` ? ( seq ll `<8 x i64>` ) `i512` ``
         ? && all != 0 ( nurl_str_len bits ) { ^ ( __icmp_eq cg bits ( __bits_of cg ll a bits ) ( __bits_of cg ll b bits ) ) } {}
         ^ ( nurl_str_cat `` `` )
     } {}
@@ -150766,6 +151789,13 @@ u` ) ( nurl_print q ) ( nurl_print `:
         = hv ( nurl_sym_get syms `__tail_first_val__` )
     } {}
     ? & ( is_ident_tok ht ) ( seq hv retid ) {
+        // (A second name of a parameter hands on that parameter: told by its value, one
+        // with nothing to tell it by, `: N { i n }`, was given away and kept. AGORA-2005)
+        ? g_nparam_any {
+            : s par ( __nc_param_named syms retid )
+            // (Not of an `inout` one, whose value the name took over.)
+            ? ! || ( seq par retid ) ( seq ( nurl_sym_get2 syms par `__inout` ) `1` ) { ^ ( __arm_hown1 syms cg ty ht par par jdepth val ) } {}
+        } {}
         : s up ( mem_udrop_ptr_of syms retid )
         // One whose join selected it among others' values: that one moves,
         // __jsel_attach.
@@ -152073,6 +153103,15 @@ u` ) ( nurl_print q ) ( nurl_print `:
         : s __vpos ( nurl_str_cat ( vis_current_src_file )
         ( __cat_int `:` ( nurl_lex_line lex ) ) )
         ( __one_name lex vname `var` )
+        // …and no type's, wherever that stands (scan_type_names has them all):
+        // the name's entry holds the tag's type or the type's own, whichever was
+        // declared last, so a bare variant above its enum was read as a value of
+        // the struct, and one in front of the struct's name took it for payload.
+        : s __vty ( nurl_sym_get g_fn_pos_syms ( nurl_str_cat `tyat##` vname ) )
+        ? != 0 ( nurl_str_len __vty ) {
+            ( die lex ( nurl_str_cat ( nurl_str_cat3 `variant '` vname `' has the name of a type, declared at ` )
+            ( nurl_str_cat __vty `. A bare variant would be read as that type: give the variant or the type another name.` ) ) )
+        } {}
         : s __vkey ( nurl_str_cat `var##` vname )
         : s __vprev ( nurl_sym_get g_fn_pos_syms __vkey )
         ? & != 0 ( nurl_str_len __vprev ) ! ( seq __vprev __vpos )
@@ -155410,6 +156449,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
         = i + i 1
     }
     = g_simd_defer_n 0
+    ? g_slices_told { ( emit `declare void @nurl_readable(i8*, i64) nounwind willreturn` ) = g_slices_told F } {}
     ( emit_str_walk )
 }
 
@@ -156857,10 +157897,10 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ( Slice u ) pp ( slice_of_str path )
     : i n . pp len
     ? == n 0 { ^ ( nurl_str_cat path `` ) } {}
-    // The result is never longer than the input; the two bytes more are for
-    // the `/` after the last component and the NUL.
-    : s out ( nurl_str_cat path `  ` )
-    : ( Slice u ) op ( slice_of_str out )
+    // The result is never longer than the input; the byte more is for the `/`
+    // after the last component.
+    : ( Vec u ) out ( vec_zeroed [u] + n 1 )
+    : ( Slice u ) op ( slice_from_vec [u] out )
     // Where each kept component starts in `out`, so ".." can pop one.
     : ( Vec i ) stk ( vec_new [i] )
     : ~ i w 0
@@ -156900,8 +157940,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
     // directory — "." — never the empty string, which is not a path
     // and would collide with itself as a key.
     ? == w 0 { ( slice_put [u] op 0 # u 46 ) = w 1 } {}
-    ( slice_put [u] op w # u 0 )
-    ^ out
+    ^ ( __span_dup op 0 w )
 }
 
 // The file system is asked once for each spelling: a library file is
@@ -159448,6 +160487,8 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     }
     ? == ( nurl_lex_type lex ) TT_RBRACK { ( nurl_lex_advance lex ) } {}
     ? != ( nurl_lex_type lex ) TT_LBRACE { ^ } {}
+    ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sbline` ) ( nurl_str_int ( nurl_lex_line lex ) ) )
+    ( nurl_sym_def g_generic_struct_syms ( nurl_str_cat sname `__sbcol` ) ( nurl_str_int ( nurl_lex_col lex ) ) )
     : s body ( collect_fn_body lex )
     : s tpos ( __cat2_int ( nurl_lex_filename lex ) `:` sline )
     // (The pre-scan reads each declaration once: a second template of the
@@ -160767,6 +161808,7 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // both are optional and order-independent, so consume whatever run
     // of them precedes the declaration token.
     = g_pending_rawrep 0  // (left by a 'raw :' that was refused)
+    = g_inst_fields F  // (…or an instance of a template that was)
     : ~ b raw_prefix F
     : ~ i raw_line 0
     : ~ i raw_col 0
@@ -169794,7 +170836,7 @@ unsafe @ __sp_close → v {
         ( resolve_arc_mut )
         ( resolve_hold_routes )
         ( resolve_lit_handoffs )
-        ( resolve_sealed_handoffs )
+        ( resolve_sealed_handoffs syms )
         ( lazy_check_complete )
         ( dbg_flush )
         // Unused-symbol lint (--lint): every call site (incl. generic

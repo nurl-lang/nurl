@@ -254,11 +254,11 @@ $ `stdlib/core/errors.nu`
 
 // The same of a view: a cell, a field, a line, with no copy and no search for
 // its end.
-& `c` @ nurl_float_read *u p i n → f
+& `c` @ nurl_float_read in *u p i n → f
 
-& `c` @ nurl_float_read_state *u p i n → i
+& `c` @ nurl_float_read_state in *u p i n → i
 
-& `c` @ nurl_float_json *u p i n → f
+& `c` @ nurl_float_json in *u p i n → f
 
 // The value of a text that is a plain decimal as JSON writes it and nothing
 // else: a sign or none, up to nineteen digits with no zero before another one,
@@ -268,7 +268,7 @@ inline @ float_json_slice ( Slice u ) text → f {
     ^ ( nurl_float_json ( slice_data [u] text ) ( slice_len [u] text ) )
 }
 
-& `c` @ nurl_float_json2 *u p i n i n1 i at → v128
+& `c` @ nurl_float_json2 in *u p i n i n1 i at → v128
 
 // The bits of two numbers at once: of the first `n1` bytes of `text`, and of
 // those from `at` on, each of 16 digits or more, up to 19, and a point. Two

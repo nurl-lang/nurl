@@ -11,6 +11,11 @@
 // compiler checks that where the closure is built. With nt ≤ 1, or one
 // index, it runs in place.
 //
+// A panic of `f` is the caller's: where the caller has a `recover` around the
+// call, it gets the panic when every lane is done, whichever thread it was
+// raised on (of several, one). Without one the process ends where it was
+// raised, as anywhere.
+//
 // What a batch of independent evaluations (an optimizer's gradient
 // stencil, a model per series) needs, and what callers otherwise did by
 // handing worker threads raw addresses of their result slots.
@@ -18,8 +23,19 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/channel.nu`
+$ `stdlib/std/panic.nu`
 
 : ParOut [B] { i idx B val }
+
+// `lane`, and where `guarded` what it panicked with into `why`, once.
+@ __par_lane b guarded ( Locked String ) why ( @ v ) lane → v {
+    ? ! guarded { ( lane ) ^ } {}
+    : !v PanicInfo r ( recover lane )
+    ?? r {
+        T _ → {}
+        F p → { ( locked_update [String] why \ inout String w → v { ? == 0 ( string_len w ) { = w ( string_clone . p msg ) } {} } ) }
+    }
+}
 
 @ par_map_index [B] i n i nt ( @ B i ) f → ( Vec B ) {
     : ( Vec ? B ) slots ( vec_new [? B] )
@@ -31,43 +47,57 @@ $ `stdlib/std/channel.nu`
         = k 0
         ~ < k n { ( vec_put [? B] slots k @ ?B { T ( f k ) } ) = k + k 1 }
     } {
-        : ( Channel ( ParOut B ) ) ch ( chan_new [( ParOut B )] )
+        // A lane's results, and a None when it has no more.
+        : ( Channel ? ( ParOut B ) ) ch ( chan_new [? ( ParOut B )] )
+        : b guarded ( recover_active )
+        : ( Locked String ) why ( locked_new [String] ( string_new ) )
         : ( Vec Thread ) ts ( vec_new [Thread] )
         : ~ i l 0
         ~ < l lanes {
             : i lane l
             : i stride lanes
-            : ( Channel ( ParOut B ) ) cl ( Channel_share [( ParOut B )] ch )
+            : ( Channel ? ( ParOut B ) ) cl ( Channel_share [? ( ParOut B )] ch )
+            : ( Locked String ) lw ( Locked_share [String] why )
             : ( @ v ) body \ → v {
-                : ~ i j lane
-                ~ < j n {
-                    : b _s ( chan_send [( ParOut B )] cl @ ( ParOut B ) { j ( f j ) } )
-                    = j + j stride
-                }
+                ( __par_lane guarded lw \ → v {
+                    : ~ i j lane
+                    ~ < j n {
+                        : b _s ( chan_send [? ( ParOut B )] cl @ ?( ParOut B ) { T @ ( ParOut B ) { j ( f j ) } } )
+                        = j + j stride
+                    }
+                } )
+                : b _e ( chan_send [? ( ParOut B )] cl @ ?( ParOut B ) { F } )
             }
             ?? ( thread_spawn_owned body ) {
                 T t → { ( vec_push [Thread] ts t ) }
                 F _ → {
                     // A spawn that fails runs the lane here.
-                    : ~ i j lane
-                    ~ < j n { ( vec_put [? B] slots j @ ?B { T ( f j ) } ) = j + j stride }
+                    ( __par_lane guarded why \ → v {
+                        : ~ i j lane
+                        ~ < j n { ( vec_put [? B] slots j @ ?B { T ( f j ) } ) = j + j stride }
+                    } )
                 }
             }
             = l + l 1
         }
-        // Every index the spawned lanes own comes back exactly once.
-        : ~ i got 0
-        : ~ i want 0
-        = k 0
-        ~ < k n { ?? ( vec_get [? B] slots k ) { T s → { ?? s { T _ → {} F → { = want + want 1 } } } F → {} } = k + k 1 }
-        ~ < got want {
-            ?? ( chan_recv [( ParOut B )] ch ) {
-                T o → { ( vec_put [? B] slots . o idx @ ?B { T . o val } ) = got + got 1 }
-                F → { = got want }
+        // Every index the spawned lanes own comes back exactly once, but for
+        // those a panic kept back.
+        : ~ i left ( vec_len [Thread] ts )
+        ~ > left 0 {
+            ?? ( chan_recv [? ( ParOut B )] ch ) {
+                T m → {
+                    ?? m {
+                        T o → { ( vec_put [? B] slots . o idx @ ?B { T . o val } ) }
+                        F → { = left - left 1 }
+                    }
+                }
+                F → { = left 0 }
             }
         }
         = l 0
         ~ < l ( vec_len [Thread] ts ) { ?? ( vec_get [Thread] ts l ) { T t → { : i _j ( thread_join t ) } F _ → {} } = l + l 1 }
+        : String w ( locked_take [String] why )
+        ? > ( string_len w ) 0 { ( panic_with w ) } {}
     }
     // Collect the results in index order. vec_replace at k takes each
     // slot's value out in O(1), replacing it with None; vec_remove at 0

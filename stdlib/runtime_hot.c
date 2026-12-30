@@ -18,7 +18,7 @@ void *const nurl__hot_bodies[] = {
 #endif
     (void *)nurl_ret_owned_get, (void *)nurl_ret_owned_set, (void *)nurl_ret_hown_get, (void *)nurl_ret_hown_set,
     (void *)nurl_closure_drop_nonnull, (void *)nurl_closure_clone,
-    (void *)nurl_memcpy, (void *)nurl_memset, (void *)nurl_memmove, (void *)nurl_bytes_same, (void *)nurl_prefetch_write,
+    (void *)nurl_memcpy, (void *)nurl_memset, (void *)nurl_memmove, (void *)nurl_bytes_same, (void *)nurl_prefetch_write, (void *)nurl_readable,
     (void *)nurl_peek_i32, (void *)nurl_poke_i32, (void *)nurl_peek_f32, (void *)nurl_poke_f32,
     (void *)nurl_f64_to_bits, (void *)nurl_bits_to_f64, (void *)nurl_f32_to_bits, (void *)nurl_bits_to_f32,
     (void *)nurl_f64_bits, (void *)nurl_f64_from_bits, (void *)nurl_f32_from_bits, (void *)nurl_is_nan, (void *)nurl_is_inf,

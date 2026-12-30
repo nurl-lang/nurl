@@ -26,7 +26,8 @@ name: ci-full-label
 # The PR's run may be the full set already (the PR was opened with the
 # label): `changes` says so by running its step "the full set runs", and
 # then there is nothing to do. A fast run still in progress is cancelled
-# first, and re-run once it has stopped.
+# first, and re-run once it has stopped. certify.yml has the same step, for
+# its jobs on Windows and AArch64, and is treated the same way.
 on:
   pull_request:
     branches: [main]
@@ -37,41 +38,49 @@ permissions:
 
 jobs:
   start:
-    name: ci:full starts the full run
+    name: ci:full starts the full run (${{ matrix.workflow }})
     # A fork's PR gets nothing from this job: its token is read-only, so it
     # could not re-run anything. The job is skipped there; push after
     # labelling, as before.
     if: github.event.label.name == 'ci:full' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { workflow: ci.yml, classifier: classify changed paths }
+          - { workflow: certify.yml, classifier: does the change touch the certificates }
     permissions:
       actions: write
     steps:
-      - name: re-run the PR's own ci.yml run as the full set
+      - name: re-run the PR's own run as the full set
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          WORKFLOW: ${{ matrix.workflow }}
+          CLASSIFIER: ${{ matrix.classifier }}
         run: |
           set -euo pipefail
           # The PR's run for its head commit. A PR opened with the label may
           # not have one yet.
           run=""
           for _ in $(seq 1 30); do
-            run="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$SHA&per_page=20" \
+            run="$(gh api "repos/$REPO/actions/workflows/$WORKFLOW/runs?event=pull_request&head_sha=$SHA&per_page=20" \
                      --jq '.workflow_runs | sort_by(.run_number) | last | .id // empty' || true)"
             [ -n "$run" ] && break
             sleep 10
           done
           if [ -z "$run" ]; then
-            echo "::notice::no ci.yml run for $SHA yet: its first run reads the label itself"
+            echo "::notice::no $WORKFLOW run for $SHA yet: its first run reads the label itself"
             exit 0
           fi
           # Its classification: the step "the full set runs" ran, or was skipped.
           full=""
           for _ in $(seq 1 30); do
             full="$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
-                      --jq '[.jobs[] | select(.name == "classify changed paths") | .steps[]? | select(.name == "the full set runs") | .conclusion // empty] | first // empty' || true)"
+                      --jq '[.jobs[] | select(.name == "'"$CLASSIFIER"'") | .steps[]? | select(.name == "the full set runs") | .conclusion // empty] | first // empty' || true)"
             [ -n "$full" ] && break
             sleep 10
           done

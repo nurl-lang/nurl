@@ -69,6 +69,7 @@ chmod +x "$output"
         # image with "The given assembly name was invalid" (SIGABRT), the
         # failure that issue describes, and each "must fail" control then
         # passed on the abort alone (Agora #298).
+        os.environ.pop('NURL_TEST_OBJECTS', None)
         self.env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}',
                     'CLANG': str(self.bin / 'clang'), 'NURL_SAN': '0',
                     'NURL_TEST_JOBS': '2', 'NURL_SAN_JOBS': '2',
@@ -153,7 +154,8 @@ printf '%s\n' "$RUNNER_ID"
  shift
 done
 [[ "$output" == /dev/null ]] && exit 0
-[[ $(cat "$source") == "$RUNNER_ID" ]] || { echo 'IR overwritten by another invocation' >&2; exit 4; }
+# (the sanitizer runner links the object of a compile of its own)
+[[ -z "${source:-}" || $(cat "$source") == "$RUNNER_ID" ]] || { echo 'IR overwritten by another invocation' >&2; exit 4; }
 printf '#!/usr/bin/env bash\n# runner %s\nexit 0\n' "$RUNNER_ID" > "$output"
 chmod +x "$output"
 ''')
@@ -337,6 +339,77 @@ esac
                     self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class ObjectTests(unittest.TestCase):
+    """test_object (compiler/tests/test_harness.sh): an object is taken from an
+    earlier run only when everything that made it is the same."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='nurl-objects-')
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.cc = self.dir / 'cc'
+        self.clang('1')
+        (self.dir / 'm.ll').write_text('module one\n')
+        (self.dir / 'rt').write_text('bitcode one\n')
+
+    def clang(self, version, rc=0, slow=1.1):
+        # (its object says how many times it ran)
+        self.cc.write_text(f"""#!/usr/bin/env bash
+case "$1" in --version) echo "clang {version}"; exit ;; -dumpmachine) echo x; exit ;; esac
+echo run >> {self.dir}/runs
+sleep {slow}
+[ {rc} = 0 ] || exit {rc}
+while [ "$1" != -o ]; do [ "$1" = -c ] && ll="$2"; shift; done
+{{ wc -l < {self.dir}/runs; cat "$ll"; }} > "$2"
+""")
+        self.cc.chmod(0o755)
+
+    def object(self, *flags, objects='objects'):
+        env = {**os.environ, 'NURL_TEST_OBJECTS': str(self.dir / objects) if objects else ''}
+        out = self.dir / 'm.o'
+        out.unlink(missing_ok=True)
+        r = subprocess.run(['bash', '-c', '. "$1"; shift; init_test_objects "$1" "$2" || exit 9; cc="$1" ll="$3" o="$4"; shift 4; '
+                            'test_object "$ll" "$o" "$cc" "$@"', '_', str(ROOT / 'compiler/tests/test_harness.sh'),
+                            str(self.cc), str(self.dir / 'rt'), str(self.dir / 'm.ll'), str(out), *flags], env=env)
+        return r.returncode, out.read_text() if out.exists() else None
+
+    def runs(self):
+        p = self.dir / 'runs'
+        return len(p.read_text().split()) if p.exists() else 0
+
+    def test_the_same_module_is_compiled_once(self):
+        first = self.object('-O3')
+        self.assertEqual(first, (0, '1\nmodule one\n'))
+        self.assertEqual(self.object('-O3'), first)
+        self.assertEqual(self.runs(), 1)
+        kept = [p.name for p in (self.dir / 'objects').iterdir() if p.is_file()]
+        self.assertEqual(kept, [p.name for p in (self.dir / 'objects/used').iterdir()])
+
+    def test_anything_else_is_compiled_again(self):
+        self.object('-O3')
+        self.object('-O2')
+        self.assertEqual(self.runs(), 2)
+        (self.dir / 'm.ll').write_text('module two\n')
+        self.assertEqual(self.object('-O3')[1], '3\nmodule two\n')
+        (self.dir / 'rt').write_text('bitcode two\n')
+        self.object('-O3')
+        self.assertEqual(self.runs(), 4)
+        self.clang('2')
+        self.object('-O3')
+        self.assertEqual(self.runs(), 5)
+
+    def test_without_the_directory_everything_is_compiled(self):
+        self.object('-O3', objects=None)
+        self.object('-O3', objects=None)
+        self.assertEqual(self.runs(), 2)
+
+    def test_a_compile_that_fails_is_not_kept(self):
+        self.clang('1', rc=3)
+        self.assertEqual(self.object('-O3'), (3, None))
+        self.assertEqual(self.object('-O3'), (3, None))
+        self.assertEqual(self.runs(), 2)
+
+
 @unittest.skipUnless(os.environ.get('NURL_TEST_PWSH'), 'set NURL_TEST_PWSH to exercise PowerShell on POSIX')
 class PowerShellRunnerTests(RunnerTests):
     def test_startup_has_a_separate_budget(self):
@@ -353,6 +426,25 @@ class PowerShellRunnerTests(RunnerTests):
             self.run_runner('powershell', execution_timeout=1)
 
     runners = ('powershell',)
+
+    def test_objects_of_an_earlier_run(self):
+        self.fixture('runtime_probe', '@ main → i { ^ 0 }\n', 'COMPILE OK\nLINK OK\nEXIT 0\nOUTPUT\n')
+        self.script(self.root / 'build/nurlc', 'touch "$NURL_COMPILER_STARTED"\nprintf "%s\\n" "$MODULE"\n')
+        shutil.copy2(self.root / 'build/nurlc', self.root / 'build/nurlc.exe')
+        self.script(self.bin / 'clang', '''case "$1" in --version|-dumpmachine) echo "clang $CLANG_IS"; exit ;; esac
+for a in "$@"; do [[ "$a" == -c ]] && { echo compile >> "$COMPILES"; sleep 1.2; }; done
+while [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && output="$2"; shift; done
+printf '#!/usr/bin/env bash\\nexit 0\\n' > "$output"; chmod +x "$output"
+''')
+        log = self.root / 'compiles'
+        self.env.update(NURL_TEST_OBJECTS=str(self.root / 'objects'), COMPILES=str(log), MODULE='one', CLANG_IS='1')
+        # the same again; another module; another compiler; and nothing kept
+        for change, compiles in (({}, 1), ({}, 1), ({'MODULE': 'two'}, 2), ({'CLANG_IS': '2'}, 3), ({}, 3),
+                                 ({'NURL_TEST_OBJECTS': ''}, 3)):
+            self.env.update(change)
+            r = self.run_runner('powershell', 'runtime_probe')
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(len(log.read_text().split()), compiles, change)
 
     def test_verdict_protocol(self):
         # Inject worker result objects at the pipeline boundary in a COPY of

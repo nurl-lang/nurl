@@ -135,3 +135,31 @@ dup __nurl_fn.kept | call void @__dropif_String(i1 %r9, ptr %r4) => call void @_
 register __nurl_fn.kept | store i1 %r21, ptr %r1 => store i1 %r11, ptr %r1
 register __nurl_fn.given | ret %String %r5 => ret %String %.b
 register __nurl_fn.whole | ret %String %r5 => ret %String %.s
+
+# (AGORA-2137) The destructor that may panic: it calls itself in place of its glue, as drop__Own.
+callee __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) => call void @__nurl_fn.drop__Bomb(%Bomb %r6)
+
+# When it panics, and what it says; the panic twice (the second is never reached).
+dup __nurl_fn.drop__Bomb | call void @nurl_panic(i8* %r5) => call void @nurl_panic(i8* %r5) /   call void @nurl_panic(i8* %r5)
+first __nurl_fn.drop__Bomb | br i1 %r4, label %then_1, label %else_2 => br label %then_1
+number __nurl_fn.drop__Bomb | %r4 = icmp eq i64 %r3, 7 => %r4 = icmp eq i64 %r3, 6
+number __nurl_fn.drop__Bomb | %r4 = icmp eq i64 %r3, 7 => %r4 = icmp eq i64 %r3, 8
+number __nurl_fn.drop__Bomb | %r5 = getelementptr [25 x i8], [25 x i8]* @.str.0, i64 0, i64 0 => %r5 = getelementptr [24 x i8], [25 x i8]* @.str.0, i64 0, i64 0
+number __nurl_fn.drop__Bomb | %r5 = getelementptr [25 x i8], [25 x i8]* @.str.0, i64 0, i64 0 => %r5 = getelementptr [25 x i8], [24 x i8]* @.str.0, i64 0, i64 0
+number __nurl_fn.drop__Bomb | %r5 = getelementptr [25 x i8], [25 x i8]* @.str.0, i64 0, i64 0 => %r5 = getelementptr [25 x i8], [25 x i8]* @.str.0, i64 0, i64 1
+number __nurl_fn.drop__Bomb | %r5 = getelementptr [25 x i8], [25 x i8]* @.str.0, i64 0, i64 0 => %r5 = getelementptr [25 x i8], [25 x i8]* @.str.0, i64 1, i64 0
+number __nurl_fn.drop__Bomb | %r5 = getelementptr [25 x i8], [25 x i8]* @.str.0, i64 0, i64 0 => %r5 = getelementptr [25 x i8], [26 x i8]* @.str.0, i64 0, i64 0
+number __nurl_fn.drop__Bomb | %r5 = getelementptr [25 x i8], [25 x i8]* @.str.0, i64 0, i64 0 => %r5 = getelementptr [26 x i8], [25 x i8]* @.str.0, i64 0, i64 0
+second __nurl_fn.drop__Bomb | br i1 %r4, label %then_1, label %else_2 => br label %else_2
+swap __nurl_fn.drop__Bomb | br i1 %r4, label %then_1, label %else_2 => br i1 %r4, label %else_2, label %then_1
+test __nurl_fn.drop__Bomb | %r4 = icmp eq i64 %r3, 7 => %r4 = icmp ne i64 %r3, 7
+
+# The end of its registration twice: the journal has none to take out the second time.
+dup __nurl_fn.drop__Bomb | call void @nurl_journal_forget_slot(ptr %r1) => call void @nurl_journal_forget_slot(ptr %r1) /   call void @nurl_journal_forget_slot(ptr %r1)
+
+# A type's name where a register should stand: LLVM does not read it.
+register __nurl_fn.drop__Bomb | %r2 = getelementptr %Bomb, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %Bomb, ptr %Bomb, i32 0, i32 0
+register __nurl_fn.drop__Bomb | %r3 = load i64, ptr %r2 => %r3 = load i64, ptr %Bomb
+
+# The parameter by the register it came in.
+register __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) => call void @__nurl_fn.drop_glue__Bomb(%Bomb %.b)

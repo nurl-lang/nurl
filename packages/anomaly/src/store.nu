@@ -234,7 +234,7 @@ $ `stdlib/core/slice.nu`
 // row 0, so a ring row `j` of a ring of length L at counter S sits at cache
 // index `S - L + j - base_seen`. Rows outside [0, nrows) are simply misses.
 //
-//   "ANOMSCR2" | u64 epoch | u64 base_seen
+//   "ANOMSCR3" | u64 epoch | u64 base_seen
 //              | u64 nver  | nver × (u64 len, bytes)
 //              | u64 nrows | nrows × (f64 score, f64 severity, u64 state, u64 present, u64 flagged)
 //
@@ -977,7 +977,7 @@ $ `stdlib/core/slice.nu`
 @ store_save_scores Store st s name ScoreCache c → b {
     ? . st ok {} { ^ F }
     : ( Vec u ) out ( vec_new [u] )
-    ( bytes_extend_str out `ANOMSCR2` )
+    ( bytes_extend_str out `ANOMSCR3` )
     ( bytes_push_u64_le out # u64 . c epoch )
     ( bytes_push_u64_le out # u64 . c base_seen )
     : i nv ( vec_len [String] . c vnames )
@@ -1019,9 +1019,10 @@ $ `stdlib/core/slice.nu`
     ?? ( _st_blob_get st name ANOM_KIND_SCORES ) {
         T buf → {
             // ANOMSCR1 aggregated by minimum decision value; 2 by the
-            // most severe version. An old cache is a miss, never a
+            // most severe version; 3 has range_guard ask of a category how
+            // rare its like are (anomaly_hot_z). An old cache is a miss, never a
             // wrong number.
-            : ( Vec u ) magic ( bytes_from_str `ANOMSCR2` )
+            : ( Vec u ) magic ( bytes_from_str `ANOMSCR3` )
             : b magic_ok ( bytes_starts_with buf magic )
             ? magic_ok {} {
                 ^ @ ?ScoreCache { F }

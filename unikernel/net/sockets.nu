@@ -124,7 +124,7 @@ unsafe @ __io_woken → b { ^ != ( nurl_bare_io_woken ) 0 }
 
 // What the first __shim finds out about the machine: read these after it.
 
-: ~ i g_has_device 0
+: ~ i g_has_device 0  // its interface's MAC address, 0 where it has none
 
 // The resolver: the dns= cmdline key, else DHCP option 6; 0 = none.
 : ~ i g_dns_ip 0
@@ -165,7 +165,7 @@ unsafe @ __shim → Shim {
     // its config space, which the hypervisor's filters and the peer's
     // ARP table already know. Inventing one makes every frame we send
     // unanswerable.
-    : i mac ? have ( netdev_mac ) ( __lo_mac )
+    : i mac ? have g_has_device ( __lo_mac )
     // …and its address is whatever DHCP says, which is not known yet.
     // Loopback works throughout regardless: 127.0.0.0/8 is ours before
     // any interface has an address (net/stack.nu).
@@ -275,8 +275,12 @@ unsafe @ __shim → Shim {
     : i port ( sock_local_port st fd )
     : i port_be | << & port 255 8 & >> port 8 255
     : i cmd ? closed 380 124
-    ( mmio_write64 g_ukp | | << ( __bswap32 ip ) 32 << port_be 16 cmd )
+    ( __platform_note | | << ( __bswap32 ip ) 32 << port_be 16 cmd )
 }
+
+// SAFETY: `g_ukp` is the address the platform gave this machine for the device
+// (`ukp.boottimer_addr`, set once at start), 0 where there is none.
+unsafe @ __platform_note i word → v { ? != g_ukp 0 { ( mmio_write64 g_ukp word ) } {} }
 
 // Where `c` stands last in `v`, -1 where it does not.
 @ __last_of s v i c → i {

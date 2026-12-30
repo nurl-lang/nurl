@@ -2,33 +2,31 @@
 // device.
 //
 // The guest's half of the pair whose other half is netdev_none.nu:
-// four functions, chosen by the build, so the socket layer above has
+// three functions, chosen by the build, so the socket layer above has
 // one seam rather than a conditional. Everything real is in
 // drivers/virtionet.nu; this file is the adapter that turns a driver
-// object into the four calls the shim makes.
+// object into the three calls the shim makes.
 $ `stdlib/core/vec.nu`
 $ `unikernel/drivers/virtionet.nu`
 
 : ~ VirtioNet g_nic 0
 : ~ b g_nic_open F
 
+// The interface's MAC address, 0 where there is none.
 // SAFETY: nobody uses the driver while it is replaced: the guest is one CPU
 // without preemption, and vnet_open does not yield.
 unsafe @ netdev_open → i {
-    ? g_nic_open { ^ 1 } {}
+    ? g_nic_open { ^ ( vnet_mac g_nic ) } {}
     : VirtioNet nic ( vnet_open 64 )
     ? ! ( vnet_ready nic ) { ^ 0 } {}
     = g_nic nic
     = g_nic_open T
-    ^ 1
+    ^ ( vnet_mac g_nic )
 }
 
-// SAFETY, for the three below: once netdev_open has set `g_nic`, it is never
+// SAFETY, for the two below: once netdev_open has set `g_nic`, it is never
 // replaced or dropped. Each lends it to a call and none hands it back: a
 // driver has one owner, and dropping it resets the device.
-
-// SAFETY: as above.
-unsafe @ netdev_mac → i { ^ ? g_nic_open ( vnet_mac g_nic ) 0 }
 
 // One frame appended to `out`: its length, or 0 when the device has none.
 // The copy is unavoidable at this seam: the driver owns the receive buffer

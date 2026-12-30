@@ -31,6 +31,7 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/dict.nu`
 $ `stdlib/std/float.nu`
 
@@ -754,7 +755,7 @@ $ `stdlib/std/float.nu`
 
 // ── Top-level driver ─────────────────────────────────────────────
 
-@ toml_parse s src → !TomlValue TomlErr {
+@ __t_document s src inout i at → !TomlValue TomlErr {
     : i n ( nurl_str_len src )
     : ( Vec __TNode ) nodes ( vec_new [__TNode] )
     : ~ i table ( __t_node nodes F -1 0 )
@@ -778,12 +779,13 @@ $ `stdlib/std/float.nu`
                             = . idx depth ( __t_depth nodes opened )
                             ? > . idx depth TOML_MAX_DEPTH { = err T = ek # TomlErr TomlSyntax } {}
                         }
-                        F error → { ^ @ !TomlValue TomlErr { F error } }
+                        F error → { = at pos ^ @ !TomlValue TomlErr { F error } }
                     }
                 } { = err T = ek # TomlErr TomlSyntax }
                 // Both branches own hr.path, even the empty failure payload.
                 = pos ( __t_skip_inline src n . hr pos )
             } {
+                : i start pos
                 : KeyResult kr ( __t_parse_key src n pos )
                 ? . kr ok {
                     : i ap ( __t_skip_inline src n . kr pos )
@@ -794,8 +796,8 @@ $ `stdlib/std/float.nu`
                         ? . vr ok {
                             ? ( __t_claim idx table . kr key ) {
                                 ( vec_push [TomlEntry] . ( vec_at [__TNode] nodes table ) entries @ TomlEntry { . kr key . vr value } )
-                            } { = err T = ek # TomlErr TomlSyntax }
-                            = pos ( __t_skip_inline src n . vr pos )
+                                = pos ( __t_skip_inline src n . vr pos )
+                            } { = err T = ek # TomlErr TomlSyntax = pos start }
                         } {
                             = err T = ek . vr err = pos . vr pos
                         }
@@ -809,9 +811,55 @@ $ `stdlib/std/float.nu`
         }
     }
     ? err {
+        = at pos
         ^ @ !TomlValue TomlErr { F ek }
     } {}
     ^ @ !TomlValue TomlErr { T ( __t_assemble nodes ) }
+}
+
+@ toml_parse s src → !TomlValue TomlErr {
+    : ~ i at 0
+    ^ ( __t_document src at )
+}
+
+// What is wrong with a text `toml_parse` refuses, for a person: `line 3, column 7:
+// this cannot be read here: fps = ,`; empty for one it reads. Columns count characters.
+// (It reads the text again: the place is asked for only where there is something to say.)
+@ toml_error s src → String {
+    : ~ i at 0
+    : ~ String out ( string_new )
+    ?? ( __t_document src at ) {
+        T _ → {}
+        F e → {
+            : ( Slice u ) t ( slice_of_str src )
+            : i n ( slice_len [u] t )
+            = at ? > at n n at
+            : ~ i line 1
+            : ~ i from 0
+            : ~ i k 0
+            ~ < k at { ? == ( slice_byte t k ) 10 { = line + line 1 = from + k 1 } {} = k + k 1 }
+            : ~ i end from
+            ~ & < end n & != ( slice_byte t end ) 10 != ( slice_byte t end ) 13 { = end + end 1 }
+            : ~ i column 1
+            = k from
+            ~ < k at { ? != & ( slice_byte t k ) 192 128 { = column + column 1 } {} = k + k 1 }
+            ( string_push_str out `line ` ) ( string_push_int out line )
+            ( string_push_str out `, column ` ) ( string_push_int out column )
+            ( string_push_str out ?? e {
+                TomlSyntax → `: this cannot be read here: `
+                TomlUnterminated → `: this does not end: `
+                TomlBadEscape → `: there is no such escape: `
+                TomlOther → `: this cannot be read: `
+            } )
+            // (of a long line the part round the place, no character cut in two)
+            : ~ i a ? > - at from 60 - at 60 from
+            ~ & > a from == & ( slice_byte t a ) 192 128 { = a - a 1 }
+            : ~ i b ? > - end a 80 + a 80 end
+            ~ & > b a & < b end == & ( slice_byte t b ) 192 128 { = b - b 1 }
+            ( string_push_window out t a - b a )
+        }
+    }
+    ^ out
 }
 
 // ── Query helpers ────────────────────────────────────────────────
