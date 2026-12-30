@@ -92,6 +92,20 @@ for i in range(3):
         else:
             v += bytes(random.getrandbits(8) for _ in range(min(n, 3000)))
     w(f"pieces{i}.bin", bytes(v))
+# Noise and short matches, thousands to a block, and once in each a long match
+# from 128 KiB back or more behind 130 bytes of noise or more: its codes are rare
+# in all three tables, and no sequence takes more bits before a flush.
+for i in range(3):
+    v = bytearray(random.getrandbits(8) for _ in range(132_000))
+    far = 140_000
+    while len(v) < 900_000:
+        long = len(v) >= far
+        v += bytes(random.getrandbits(8) for _ in range(random.randrange(130, 250) if long else random.randrange(1, 9)))
+        b = random.randrange(131_080, 131_980) if long else random.randrange(25, 3_925)
+        n = random.randrange(135, 245) if long else random.randrange(8, 24)
+        for _ in range(n): v.append(v[-b])
+        if long: far = len(v) + 110_000
+    w(f"rare{i}.bin", bytes(v))
 PY
 
 # Every short length: the size-format branches of the literals header

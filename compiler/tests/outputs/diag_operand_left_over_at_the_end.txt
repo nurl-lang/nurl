@@ -1,0 +1,22 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_operand_left_over_at_the_end.nu:7:60: error: '1' is '# u & # i . m 1 255', and '0xFC' behind it is no part of it. Leave '0xFC' out, or write in front of the value the operator that takes both.
+unsafe @ indexed * u m → v { = . m 1 # u & # i . m 1 255 0xFC }
+                                                         ^
+compiler/tests/diag_operand_left_over_at_the_end.nu:9:47: error: 'a' is '& . p a 255', and '7' behind it is no part of it. '&' takes two operands. Write '= . p a & & . p a 255 7' for '= . p a & . p a 255 7', or leave '7' out.
+@ field inout P p → v { = . p a & . p a 255 7 }
+                                            ^
+compiler/tests/diag_operand_left_over_at_the_end.nu:11:43: error: 'x' is '& x 255', and '7' behind it is no part of it. '&' takes two operands. Write ': ~ i x y = x & & x 255 7' for ': ~ i x y = x & x 255 7', or leave '7' out.
+@ whole i y → v { : ~ i x y = x & x 255 7 }
+                                        ^
+compiler/tests/diag_operand_left_over_at_the_end.nu:13:47: error: 'x' is '& x 255', and 'z' behind it is no part of it. '&' takes two operands. Write ': ~ i x y = x & & x 255 z' for ': ~ i x y = x & x 255 z', or leave 'z' out.
+@ named i y i z → v { : ~ i x y = x & x 255 z }
+                                            ^
+compiler/tests/diag_operand_left_over_at_the_end.nu:15:32: error: '( whole y )' is a whole value, and '7' behind it is no part of it. Leave '7' out, or write in front of the value the operator that takes both.
+@ call i y → v { ( whole y ) 7 }
+                             ^
+compiler/tests/diag_operand_left_over_at_the_end.nu:17:17: error: this statement has no effect: it makes a value that nothing takes. Bind it (': T name …'), return it ('^ …'), or remove it. Where it was meant as an operand of the line before, that line's operators are one short: each takes a fixed number of operands.
+@ alone → v { 7 }
+              ^
+error: aborting due to 6 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
