@@ -440,6 +440,7 @@ $ `stdlib/core/rcbox.nu`
     i at  // where the next row begins
     i block  // the 64 bytes whose bits are at hand…
     u64 marks  // …the ends of cells among them that are not passed yet
+    u64 rows  // …those that end a row too, among others
     u64 twice  // …the doubled quotes
     u64 before  // of the byte before the next 64: 1 it ends a cell, 2 a quote, 4 a CR; 8 in quotes
     b by_mark
@@ -457,7 +458,7 @@ $ `stdlib/core/rcbox.nu`
     : i delim . dia delimiter
     : i quote ? == . dia quote_char 0 -1 . dia quote_char
     : b odd | | == delim quote | == delim 10 == delim 13 | == quote 10 == quote 13
-    ^ @ CSVScan { text 0 -64 0 0 1 odd delim quote 0 F }
+    ^ @ CSVScan { text 0 -64 0 0 0 1 odd delim quote 0 F }
 }
 
 inline @ __csv_marks16 v128 x v128 delim v128 quote → u64 {
@@ -535,6 +536,7 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index → b {
     : i quote . r quote
     : ~ i block . r block
     : ~ u64 marks . r marks
+    : ~ u64 rows . r rows
     : ~ u64 twice . r twice
     : ~ u64 before . r before
     : ~ i from . r at
@@ -553,7 +555,8 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index → b {
                 : v256 high ( __csv_load text + block 32 )
                 // (No quote and no CR, and none that matters behind them: most blocks.)
                 ? & < before 2 == | ( __csv_bits low high ? < quote 0 13 quote ) ( __csv_bits low high 13 ) 0 {
-                    = marks | ( __csv_bits low high delim ) ( __csv_bits low high 10 )
+                    = rows ( __csv_bits low high 10 )
+                    = marks | ( __csv_bits low high delim ) rows
                     = twice 0
                     = before >> marks 63
                 } {
@@ -561,7 +564,8 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index → b {
                     : u64 within ^^ ( __csv_parity q ) - 0 & >> before 3 1
                     : u64 cr & ( __csv_bits low high 13 ) ^^ within -1
                     : u64 lf & ( __csv_bits low high 10 ) ^^ within -1
-                    : u64 ends | | cr lf & ( __csv_bits low high delim ) ^^ within -1
+                    = rows | cr lf
+                    : u64 ends | rows & ( __csv_bits low high delim ) ^^ within -1
                     : u64 opens & q within
                     : u64 behind_quote | << q 1 & >> before 1 1
                     // (A quote that begins no cell and stands behind none, or text behind
@@ -579,16 +583,25 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index → b {
                 } {}
             }
             // (Behind the last line's end there may be a quote that never closes.)
-            : i end ? == marks 0 n + block # i ( nurl_ctz marks )
             ? | == marks 0 != odd 0 { = . r at start ^ ( __csv_row_odd r index ) } {}
-            : i quoted # i == ( slice_byte text from ) quote
-            : ( Slice i ) pair ( slice_window [i] cells * 2 cell 2 )
-            ( slice_put [i] pair 0 + from quoted )
-            ( slice_put [i] pair 1 - - end from * 2 quoted )
-            = cell + cell 1
-            = marks & marks - marks 1
-            = more == ( slice_byte text end ) delim
-            = from + end 1
+            // The cells that end among these bytes, up to the row's end.
+            : u64 stop & marks rows
+            : u64 upto ^^ stop - stop 1
+            : ~ u64 mine & marks upto
+            = marks & marks ^^ upto -1
+            : ( Slice i ) pairs ( slice_window [i] cells * 2 cell 130 )
+            : ~ i j 0
+            ~ != mine 0 {
+                : i end + block # i ( nurl_ctz mine )
+                : i quoted # i == ( slice_byte text from ) quote
+                ( slice_put [i] pairs * 2 j + from quoted )
+                ( slice_put [i] pairs + * 2 j 1 - - end from * 2 quoted )
+                = mine & mine - mine 1
+                = from + end 1
+                = j + j 1
+            }
+            = cell + cell j
+            = more == stop 0
         }
         ? != odd 0 { = . r at start ^ ( __csv_row_odd r index ) } {}
         : u64 passed - << # u64 1 - - from 1 block 1
@@ -613,6 +626,7 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index → b {
             = . r at from
             = . r block block
             = . r marks marks
+            = . r rows rows
             = . r twice twice
             = . r before before
             = . r n cell
