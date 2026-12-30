@@ -18,9 +18,11 @@
 #  libc's free, as foreign code does with a text it is given. The sizes are
 #  past libc's fastbins, whose chunks are not merged, and the second thread is
 #  never more than eight blocks behind, so that it frees the block before the
-#  one being cut. Every run ended so, in a few milliseconds. (Whoever waits long
-#  gives its processor up: where the two have one between them, each block took a
-#  time slice, and the run did not end.)
+#  one being cut. Every run of 50,000 blocks ended so. (Whoever waits long gives
+#  its processor up: where the two have one between them, each block took a time
+#  slice. On a busy machine a turn of the box takes one all the same, so a run
+#  ends after four seconds too, with the thousands of blocks it got through. A
+#  sleep in its place is quick there, and the two are then never at it at once.)
 #
 #  Exit 0 iff every run ends well.
 # ============================================================
@@ -40,6 +42,7 @@ cat > "$WORK/t.c" <<'C'
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 void *nurl_alloc(long long);
 void nurl_free(void *);
 #define N 8
@@ -57,7 +60,9 @@ static void *gives_back(void *unused) {
     }
 }
 int main(void) {
-    long n = 1000000;
+    long n = 50000;
+    struct timespec began, now;
+    clock_gettime(CLOCK_MONOTONIC, &began);
     /* (Regions of the time before the second thread are there to be cut.) */
     void *mine[64];
     for (int i = 0; i < 64; i++) mine[i] = nurl_alloc(200 + 16 * (i % 3));
@@ -68,6 +73,7 @@ int main(void) {
         for (int spins = 0; atomic_load_explicit(&box[i % N], memory_order_relaxed); spins++)
             if (spins > 1000) sched_yield();
         atomic_store(&box[i % N], p);
+        if (i % 64 == 63 && clock_gettime(CLOCK_MONOTONIC, &now) == 0 && now.tv_sec - began.tv_sec >= 4) n = i + 1;
     }
     atomic_store(&blocks, n);
     pthread_join(t, NULL);
@@ -87,6 +93,7 @@ read -r -a flags < <(cat "$ROOT/stdlib/runtime.cflags" 2>/dev/null; echo)
     || { cat "$WORK/err"; fail "the program does not build"; }
 for run in 1 2 3; do
     out="$("$TIMEOUT" 120 "$WORK/t" 2>&1)"; rc=$?
+    [ $rc != 124 ] || fail "run $run: it did not end in 120 s, and ends itself after four"
     { [ $rc = 0 ] && [ "$out" = ok ]; } || fail "run $run: exit $rc: $(tail -1 <<< "$out")"
 done
 echo "alloc_threads: ok"

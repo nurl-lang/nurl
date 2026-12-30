@@ -1324,13 +1324,22 @@ $ `shape.nu`
                         // fixpoint like any callee: AGORA-1110 coverage, the
                         // drop of a Vec of Strings is no panic point)
                         : ~ String elf ( string_new )
-                        ? & & | | ( nc_is cn `nurl_vec_drop` ) ( nc_is cn `nurl_vec_drop_dtor` ) ( nc_is cn `nurl_vec_clone` ) < c1 z == ( slice_byte t c1 ) 44 {
+                        ? & & | | | ( nc_is cn `nurl_vec_drop` ) ( nc_is cn `nurl_vec_drop_dtor` ) ( nc_is cn `nurl_vec_clone` ) ( nc_is cn `nurl_vec_clone_held` ) < c1 z == ( slice_byte t c1 ) 44 {
                             : ~ i a2 -1
                             ? ( ll_at t c1 `, ptr @` ) { = a2 + c1 7 } { ? ( ll_at t c1 `, i8* @` ) { = a2 + c1 8 } {} }
                             ? >= a2 0 {
                                 : ~ i a3 a2
                                 ~ & & < a3 z != ( slice_byte t a3 ) 44 != ( slice_byte t a3 ) 41 { = a3 + a3 1 }
                                 ? & < a3 z > a3 a2 { ( string_push_window elf t a2 - a3 a2 ) } {}
+                            } {}
+                        } {}
+                        // (…and an owned slice's release its third argument)
+                        ? && ( nc_is cn `nurl_slice_drop_dtor` ) < c1 z {
+                            : i a2 ( slice_find_bytes t c1 ( slice_of_str `, ptr @` ) )
+                            ? && >= a2 0 < a2 z {
+                                : ~ i a3 + a2 7
+                                ~ & & < a3 z != ( slice_byte t a3 ) 44 != ( slice_byte t a3 ) 41 { = a3 + a3 1 }
+                                ? > a3 + a2 7 { ( string_push_window elf t + a2 7 - a3 + a2 7 ) } {}
                             } {}
                         } {}
                         ? ! | vd_plain np_rt {

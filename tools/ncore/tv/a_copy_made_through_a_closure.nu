@@ -1,8 +1,8 @@
-// (AGORA-2051) The copy of `d` copies its closure's environment, and the runtime does that: it runs
-// the environment's own copy, which copies the `Duo`. So that copy runs under the `recover` too,
-// and its `Num`'s may panic with the `String` made. `pair` makes a `Duo` with a `Num` that may not
-// come: its `String` is in the panic journal by then. And the runtime has a new environment, or a
-// new `Vec` (`Many`), in hand where the copy of a part of it stops; not where none may (`named`).
+// (AGORA-2051, AGORA-2055) The copy of `d` copies its closure's environment, and the runtime does
+// that: it runs the environment's own copy, which copies the `Duo`. So that copy runs under the
+// `recover` too, and its `Num`'s may panic. The runtime holds the new environment meanwhile, and
+// the new `Vec` of a `Many`. `pair` makes a `Duo` with a `Num` that may not come: its `String` is
+// in the panic journal by then. `named` has nothing whose copy may panic.
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/rc.nu`

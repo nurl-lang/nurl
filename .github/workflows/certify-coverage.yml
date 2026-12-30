@@ -10,7 +10,7 @@ name: certify-coverage
 # regenerates formal/README.md's table with `coverage.sh certify all
 # --readme`. The drop validation of every program runs beside it (tv_tree.sh),
 # and the core IR's `sum` lines are held against the ownership engine
-# (sumcmp.py).
+# (sumcmp.py). nurl-cert's own certificate is a job here too.
 
 on:
   schedule:
@@ -98,3 +98,37 @@ jobs:
           name: certificate-coverage-${{ matrix.part }}
           path: build/coverage.md
           retention-days: 30
+
+  # nurl-cert's own certificate: whatever the translation reaches on it is what
+  # the bundle says. The verdict is reported; that the bundle verifies is
+  # gated. One check of nine minutes on one core, so it runs here and not on a
+  # pull request.
+  self:
+    name: nurl-cert's own certificate, its bundle verified
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/certify-setup
+      - name: Dogfood - nurl-cert's own certificate (the verdict reported, not gated)
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          NURL_FORMAL: ${{ github.workspace }}/formal
+        run: |
+          cd packages/nurl-cert
+          ../../nurl.sh --certify src/main.nu ../../build/nurl-cert-self || echo "nurl-cert's certificate: exit $? (2 unsupported, 3 refused)"
+          ../../build/nurl-cert verify ../../build/nurl-cert-self.cert --binary ../../build/nurl-cert-self
+      - name: Keep nurl-cert's own bundle
+        if: ${{ !cancelled() && hashFiles('build/nurl-cert-self.cert/manifest.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nurl-cert-certificate
+          path: build/nurl-cert-self.cert
+          retention-days: 30
+          if-no-files-found: error

@@ -56,6 +56,7 @@
 #
 #  Environment (mirrors run_tests.sh):
 #    NURL_TEST_JOBS=N   parallelism (default: CPU count)
+#    NURL_TEST_SHARD=i/n  only the i-th of n round-robin shards
 #    NURL_LIVE_TESTS=0  turn off the live (threads/sockets) tests
 #    NURL_FIBER_TESTS=1 force the fiber tests on (see above)
 #    NURL_HTTP_TESTS=1  opt in to the tests that contact a third party
@@ -205,6 +206,18 @@ if ($Only) {
         if ($name -cnotin $names) { throw "Unknown fixture: $name" }
     }
     $names = $Only
+}
+# As run_tests.sh: every n-th test of the sorted names, so the shards are
+# close in cost and together exactly the unsharded set. (Orphan goldens are
+# looked for in every shard.)
+if ($env:NURL_TEST_SHARD) {
+    if ($env:NURL_TEST_SHARD -notmatch '^([1-9][0-9]*)/([1-9][0-9]*)$' -or [int]$Matches[1] -gt [int]$Matches[2]) {
+        Write-Error "NURL_TEST_SHARD must be i/n with 1 <= i <= n (got '$($env:NURL_TEST_SHARD)')"; exit 2
+    }
+    $shardI = [int]$Matches[1]; $shardN = [int]$Matches[2]; $all = $names.Count
+    $names = @(for ($k = $shardI - 1; $k -lt $all; $k += $shardN) { $names[$k] })
+    if ($names.Count -eq 0) { Write-Error "shard $($env:NURL_TEST_SHARD) selects no tests"; exit 2 }
+    Write-Host "Shard $shardI/${shardN}: $($names.Count) of $all tests"
 }
 if (@($names | Select-Object -Unique).Count -ne $names.Count) { throw 'Duplicate selected tests' }
 
