@@ -141,17 +141,21 @@ $ `stdlib/std/source.nu`
 % Drop Buf { unsafe @ drop Buf b → v { ( nurl_free # s . b p ) } }
 
 // ── Tables of numbers ────────────────────────────────────────────
-// A growing table of numbers is known by a number of its own: its place in
-// the registry g_nt, whose rows are an address and a length. 0 is no table.
-// SAFETY (all of nt_*): a row's address is a block of its length in words, or
-// the length is 0; only the functions here write rows, and they write both
-// together. Every table number is checked against the registry and every index
-// against the table's length, so no argument reaches other memory: a wrong
-// one stops the compile. They are not Vecs because a table is shared by
+// A growing table of numbers is known by a number of its own: its place, in
+// bytes, in the registry g_nt, whose rows are an address and a length. 0 is
+// no table.
+// SAFETY (all of nt_*): the registry is allocated once, zeroed, before main
+// does anything else, and stands as long as the process. A row's address is a
+// block of its length in words, or the length is 0; only the functions here
+// write rows, and they write both together. A table number is cut to the
+// registry's rows, so whatever comes in, a row is read, and every index is
+// held to that row's length: no argument reaches other memory, and one a
+// table has not stops the compile. They are not Vecs because a table is shared by
 // functions through a global, which owns nothing in checked code.
 : ~ i g_nt 0
 : ~ i g_nt_n 0
-: ~ i g_nt_cap 0
+: i NT_STEP 16
+: i NT_MASK 16777200  // 1048576 rows
 // The first free row, linked by their addresses' place; 0: none.
 : ~ i g_nt_idle 0
 
@@ -159,14 +163,27 @@ $ `stdlib/std/source.nu`
     ( nurl_panic ( nurl_str_cat4 `nurlc: table ` ( nurl_str_int t ) ` has no element ` ( nurl_str_int k ) ) )
 }
 
+// SAFETY: see nt_*, above.
+raw
+
+inline @ nt_row i t → *i { ^ # *i # s + g_nt & t NT_MASK }
+
+// The registry, with row 0, which is no table's.
+// SAFETY: see nt_*, above: main asks it once.
+unsafe @ nt_open → v {
+    ? != g_nt 0 { ^ } {}
+    = g_nt # i ( nurl_zalloc + NT_MASK NT_STEP )
+    = g_nt_n NT_STEP
+}
+
 // A table of `n` zeroes.
 // SAFETY: see nt_*, above.
 unsafe @ nt_new i n → i {
     : i idle g_nt_idle
-    ? & == idle 0 >= g_nt_n g_nt_cap { ( __nt_more ) } {}
-    : *i rows # *i # s g_nt
+    ? & == idle 0 > g_nt_n NT_MASK { ( hd_full `tables of numbers` ) } {}
     : i t ? != idle 0 idle g_nt_n
-    ? != idle 0 { = g_nt_idle . rows * t 2 } { = g_nt_n + t 1 }
+    : *i r ( nt_row t )
+    ? != idle 0 { = g_nt_idle . r 0 } { = g_nt_n + t NT_STEP }
     : i len ? < n 1 1 n
     ? > len 1152921504606846975 { ( nt_bad t len ) } {}
     // (a small one is zeroed here: most are, and a call that does it took as
@@ -177,28 +194,14 @@ unsafe @ nt_new i n → i {
         : ~ i k 0
         ~ < k len { = . p k 0 = k + k 1 }
     } {}
-    = . rows * t 2 a
-    = . rows + * t 2 1 len
+    = . r 0 a
+    = . r 1 len
     ^ t
-}
-
-// Twice the rows; the first is row 0, which is no table's.
-// SAFETY: see nt_*, above.
-unsafe @ __nt_more → v {
-    = g_nt_cap ? == g_nt_cap 0 64 * g_nt_cap 2
-    = g_nt # i ( nurl_realloc # s g_nt * g_nt_cap 16 )
-    ? == g_nt_n 0 {
-        : *i rows # *i # s g_nt
-        = . rows 0 0
-        = . rows 1 0
-        = g_nt_n 1
-    } {}
 }
 
 // SAFETY: see nt_*, above.
 unsafe inline @ nt_get i t i k → i {
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     ? >= # u64 k # u64 . r 1 { ( nt_bad t k ) } {}
     : *i p # *i # s . r 0
     ^ . p k
@@ -206,8 +209,7 @@ unsafe inline @ nt_get i t i k → i {
 
 // SAFETY: see nt_*, above.
 unsafe inline @ nt_set i t i k i v → v {
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     ? >= # u64 k # u64 . r 1 { ( nt_bad t k ) } {}
     : *i p # *i # s . r 0
     = . p k v
@@ -218,8 +220,7 @@ unsafe inline @ nt_set i t i k i v → v {
 // SAFETY: see nt_*, above.
 unsafe @ nt_room i t i n → i {
     ? == t 0 { ^ ( nt_new n ) } {}
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t n ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     : i len . r 1
     ? | <= n len == len 0 { ^ t } {}
     ? > n 1152921504606846975 { ( nt_bad t n ) } {}
@@ -233,8 +234,7 @@ unsafe @ nt_room i t i n → i {
 // Its row is the next new table's.
 // SAFETY: see nt_*, above.
 unsafe @ nt_free i t → v {
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t 0 ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     ? == . r 1 0 { ^ } {}
     ( nurl_free # s . r 0 )
     = . r 0 g_nt_idle
@@ -245,9 +245,7 @@ unsafe @ nt_free i t → v {
 // How many numbers `t` has room for; 0 where it is none.
 // SAFETY: see nt_*, above.
 unsafe inline @ nt_len i t → i {
-    ? == t 0 { ^ 0 } {}
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t 0 ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     ^ . r 1
 }
 
@@ -255,8 +253,7 @@ unsafe inline @ nt_len i t → i {
 // SAFETY: raw, as the address is good only until something can move the
 // table: a caller uses it at once. The whole range is inside the table.
 raw @ nt_range i t i k i n → s {
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     : i len . r 1
     ? | | < k 0 < n 1 > n - len k { ( nt_bad t k ) } {}
     ^ # s + . r 0 * k 8
@@ -310,8 +307,7 @@ unsafe @ nt_fill i t i k i n i w → v {
 // a global is read afresh each time, and this is most of what the ownership
 // engine does.
 unsafe inline @ nt_item i t i at i k → i {
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     : i len . r 1
     ? >= # u64 at # u64 len { ( nt_bad t at ) } {}
     : *i p # *i # s . r 0
@@ -323,8 +319,7 @@ unsafe inline @ nt_item i t i at i k → i {
 // …is `v`.
 // SAFETY: as nt_item.
 unsafe inline @ nt_item_set i t i at i k i v → v {
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     : i len . r 1
     ? >= # u64 at # u64 len { ( nt_bad t at ) } {}
     : *i p # *i # s . r 0
@@ -337,8 +332,7 @@ unsafe inline @ nt_item_set i t i at i k i v → v {
 // table has no room after it.
 // SAFETY: as nt_item.
 unsafe inline @ nt_push i t i w → b {
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t 0 ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     : i len . r 1
     ? == len 0 { ( nt_bad t 0 ) } {}
     : *i p # *i # s . r 0
@@ -353,8 +347,7 @@ unsafe inline @ nt_push i t i w → b {
 // stops the compile.
 // SAFETY: as nt_item.
 unsafe inline @ nt_pop i t → i {
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t 0 ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     : i len . r 1
     ? == len 0 { ( nt_bad t 0 ) } {}
     : *i p # *i # s . r 0
@@ -368,8 +361,7 @@ unsafe inline @ nt_pop i t → i {
 // SAFETY: see nt_*, above: the whole run is inside the table before a word of
 // it is read; in no order, the answer is wrong and the reads are not.
 unsafe @ nt_run_has i t i at i w → b {
-    ? >= # u64 t # u64 g_nt_n { ( nt_bad t at ) } {}
-    : *i r # *i # s + g_nt * t 16
+    : *i r ( nt_row t )
     : i len . r 1
     ? >= # u64 at # u64 len { ( nt_bad t at ) } {}
     : *i p # *i # s . r 0
@@ -15398,8 +15390,7 @@ unsafe @ eng_str i name → s {
 // off the table once, not once a probe: every name the engine reads is
 // looked up here.
 unsafe @ __im_slot i m i key → i {
-    ? >= # u64 m # u64 g_nt_n { ( nt_bad m key ) } {}
-    : *i r # *i # s + g_nt * m 16
+    : *i r ( nt_row m )
     : i len . r 1
     ? < len 3 { ( nt_bad m 1 ) } {}
     : *i p # *i # s . r 0
@@ -54740,13 +54731,12 @@ unsafe @ __lx_pkg_version_end i lex i from → i {
 // Updates line if the token consumed a newline (only backtick strings
 // can do that). Always produces a token (TT_EOF at end of input).
 
-// SAFETY: `base` is one of the four slots; `lex` may be any number. A byte at
+// SAFETY: `p` is lx_at of `lex`, `base` one of its four slots. A byte at
 // `pos` or behind it is read only after its place was compared with LX_LEN, or
 // is the NUL there; one before a place, only where that is above 0. The block
 // of a text made for the token is taken for the length worked out first, and
 // handed to the slot.
-raw @ __lex_one i lex i base → v {
-    : s p ( lx_at lex )
+raw @ __lex_one s p i lex i base → v {
     ( __lx_skip_ws p )
     : *u src # *u # s ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
@@ -55496,7 +55486,7 @@ unsafe @ nurl_lex_new_at s src s filename i first → i {
         }
     } {}
     // Prime cur token.
-    ( __lex_one self LX_CUR )
+    ( __lex_one lx self LX_CUR )
     ^ self
 }
 
@@ -55951,7 +55941,7 @@ unsafe @ nurl_lex_set_pos i h i new_pos → v {
     }
     ( nurl_poke p LX_POS np )
     ( nurl_poke p LX_LINE line )
-    ( __lex_one h LX_CUR )
+    ( __lex_one p h LX_CUR )
 }
 
 // Shift cur ← peek ← peek2 ← peek3; reload tail. Drops the
@@ -55974,7 +55964,7 @@ unsafe @ nurl_lex_advance i h → v {
             ( nurl_poke p + LX_PEEK TF_VALID 0 )
         }
     } {
-        ( __lex_one h LX_CUR )
+        ( __lex_one p h LX_CUR )
     }
 }
 
@@ -55983,7 +55973,7 @@ unsafe @ nurl_lex_advance i h → v {
 unsafe @ nurl_lex_peek_type i h → i {
     : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) {
-        ( __lex_one h LX_PEEK )
+        ( __lex_one p h LX_PEEK )
     } {}
     ^ ( nurl_peek p + LX_PEEK TF_TYPE )
 }
@@ -56000,7 +55990,7 @@ unsafe @ nurl_lex_peek_type i h → i {
 unsafe @ nurl_lex_peek_val i h → s {
     : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) {
-        ( __lex_one h LX_PEEK )
+        ( __lex_one p h LX_PEEK )
     } {}
     ^ ( __tok_text p LX_PEEK )
 }
@@ -56009,8 +55999,8 @@ unsafe @ nurl_lex_peek_val i h → s {
 // the second has a token when its word is read.
 unsafe @ nurl_lex_peek2_type i h → i {
     : s p ( lx_at h )
-    ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one h LX_PEEK ) } {}
-    ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one h LX_PEEK2 ) } {}
+    ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one p h LX_PEEK ) } {}
+    ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one p h LX_PEEK2 ) } {}
     ^ ( nurl_peek p + LX_PEEK2 TF_TYPE )
 }
 
@@ -56023,8 +56013,8 @@ unsafe @ nurl_lex_peek2_type i h → i {
 // second is copied.
 unsafe @ nurl_lex_peek2_val i h → s {
     : s p ( lx_at h )
-    ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one h LX_PEEK ) } {}
-    ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one h LX_PEEK2 ) } {}
+    ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one p h LX_PEEK ) } {}
+    ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one p h LX_PEEK2 ) } {}
     ^ ( __tok_text p LX_PEEK2 )
 }
 
@@ -56032,9 +56022,9 @@ unsafe @ nurl_lex_peek2_val i h → s {
 // text, before a word of the third is read.
 unsafe @ nurl_lex_peek3_type i h → i {
     : s p ( lx_at h )
-    ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one h LX_PEEK ) } {}
-    ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one h LX_PEEK2 ) } {}
-    ? == 0 ( nurl_peek p + LX_PEEK3 TF_VALID ) { ( __lex_one h LX_PEEK3 ) } {}
+    ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one p h LX_PEEK ) } {}
+    ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one p h LX_PEEK2 ) } {}
+    ? == 0 ( nurl_peek p + LX_PEEK3 TF_VALID ) { ( __lex_one p h LX_PEEK3 ) } {}
     ^ ( nurl_peek p + LX_PEEK3 TF_TYPE )
 }
 
@@ -125355,6 +125345,8 @@ unsafe @ str_word_index s list s word → i {
 }
 
 @ origin_set i syms s key i node → v {
+    // (what a reader gets already, in this scope or one around it)
+    ? == node ( origin_get syms key ) { ^ } {}
     ( nurl_sym_def syms ( nurl_str_cat key `##origin` ) ( nurl_str_int node ) )
 }
 
@@ -169740,6 +169732,7 @@ unsafe @ __stdout_done → b { ^ == ( fflush # *u 0 ) # i32 0 }
 // SAFETY: what may be read no more after nurl_intern_free, the texts, tables and
 // lexers of the compile, is of __main_run's making, and it hands back a number.
 unsafe @ main → i {
+    ( nt_open )
     : i code ( __main_run )
     ( nurl_intern_free )
     ^ code
