@@ -334,7 +334,7 @@ bucket. A key built at run time takes the general path.
 | input snapshots | `g_source_snapshots` | one snapshot of each source file per invocation, so every read (diagnostic excerpts, import replay) sees the same bytes; a `--stdin` overlay is the input path's snapshot (`__source_overlay`). `compiler_read_source` returns the snapshot, a view valid for the compile |
 | diagnostics | `g_err_count`, `g_diag_recover_active` | error count and the recovery nesting depth; whole run |
 | codegen cursor | `g_str_idx`, `g_did_ret`, `g_ret_forbidden`, `g_in_match_arm`, `g_defer_count`, `g_stmt_line`, `g_stmt_col`, `g_stmt_bare_*` | per-statement and per-function flags; reset on the boundaries that own them (grep their writers before trusting a reset) |
-| last-type channel | `g_last_type_ptr` | the expression walk's implicit second result: `gen_expr` sets it through `nurl_set_last_type`; the caller reads it. Signedness is carried in the type string itself (`u8`/`u16`/… stay distinct from `i8`/`i16`/…); readers use `ty_is_unsigned`, emission normalises via `nurl_llty` |
+| last-type channel | `g_last_type` | the expression walk's implicit second result: `gen_expr` sets it through `nurl_set_last_type`; the caller reads it. Signedness is carried in the type string itself (`u8`/`u16`/… stay distinct from `i8`/`i16`/…); readers use `ty_is_unsigned`, emission normalises via `nurl_llty` |
 | string literals | `g_str_syms`, `g_str_idx` | interned literal metadata, flushed as module constants |
 | generics | `g_generic_syms`, `g_generic_struct_syms`, `g_struct_inst_syms` | stored templates (token streams) and the emitted-instance dedupe; whole run |
 | traits/impls | `g_trait_syms`, `g_impl_ret_syms`, `g_impl_name_syms`, `g_impl_trait_syms`, `g_impl_pos_syms` | method dispatch keys `method##llvm_type` → return type / mangled name / owning trait / declaration site (coherence) |
@@ -1454,7 +1454,7 @@ generated from.
 | `g_last_closure_nonsend` | :2899 | `__gen_closure_expr` | record per impl block, verified after scan_fn_sigs once every impl across the program (incl. imports) is … |
 | `g_last_slice_elem` | :5309 | `__gen_member_body`, `__mb_slice_elem` | The member read just made is an element of a named slice: its slice still owns it (__mb_slice_elem, a call's … |
 | `g_last_ty` | :1774 | `gen_call_body`, `gen_let_or_struct`, `parse_type`, `parse_type_opt` +2 | What the type parse_type last read is, by its outermost constructor: a result (1), whose parts are … |
-| `g_last_type_ptr` | :48789 | `nurl_set_last_type` |  |
+| `g_last_type` | :48789 | `nurl_set_last_type` |  |
 | `g_layout_col` | :281 | `read_type_layouts` | …and the column of that `{` in the text the compiler reads (__layout_brace_col: in the file) |
 | `g_layout_line` | :280 | `read_type_layouts` | The line of the declaration read_type_layouts reparses: on it the reconstructed body starts at the … |
 | `g_layout_reading` | :270 | `__compile_pipeline` | 1 while read_type_layouts reparses the layouts' reconstructed bodies: a type error found there is reported by … |
