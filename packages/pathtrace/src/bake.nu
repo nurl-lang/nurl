@@ -332,7 +332,9 @@ $ `deps/bvh/src/bvh.nu`
 
 @ lights_add inout Lights l Light x Aff m → v {
     : V3 dir ( v3_unit_or . m z @ V3 { 0.0 0.0 1.0 } )
-    : V3 power ( v3_scale . x color . x power )
+    // (a lamp gives light: less than none, or no number, is none)
+    : V3 p0 ( v3_scale . x color . x power )
+    : V3 power ? ( v3_is_finite p0 ) ( v3_max p0 ( v3_zero ) ) ( v3_zero )
     ?? . x kind {
         Sun → {
             // (one sun: the brightest)

@@ -78,11 +78,13 @@ $ `kernel.nu`
     Tab vp
     Tab sp
     ( Vec i ) starts  // of each volume's numbers in vd
+    ( Vec i ) sizes  // four numbers each: its places three ways, those of its heat
     i nvol
     f lean  // the strongest wind the trees of what is scattered leave room for, in 10 m/s
     // this film
     ( Vec f32 ) eye_words  // the last camera's frame and place, 16 numbers
     i samples
+    i films  // begun so far: each has noise of its own
     i max_depth
     f clamp
 }
@@ -135,7 +137,7 @@ $ `kernel.nu`
         built bends ( vec_len [f32] . g nodes ) ( vec_len [f32] . g tri ) 0 -1
         ( __tab_new kit ) ( __tab_new kit ) ( __tab_new kit ) ( __tab_new kit ) ( __tab_new kit ) ( __tab_new kit )
         ( gk_bbuf_none ) ( __tab_new kit ) ( __tab_new kit ) ( __tab_new kit ) ( gk_dbuf_new kit * 16 * width height GK_F32 )
-        ( sky_map_new kit ) ( __tab_new kit ) ( __tab_new kit ) ( gk_bbuf_none ) ( __tab_new kit ) ( __tab_new kit ) ( __tab_new kit ) ( vec_new [i] ) 0 0.0 ( vec_zeroed [f32] 16 ) 0 8 24.0
+        ( sky_map_new kit ) ( __tab_new kit ) ( __tab_new kit ) ( gk_bbuf_none ) ( __tab_new kit ) ( __tab_new kit ) ( __tab_new kit ) ( vec_new [i] ) ( vec_new [i] ) 0 0.0 ( vec_zeroed [f32] 16 ) 0 0 8 24.0
     }
     // what is scattered stands still, but for the wind: half as much again as blows now
     : V2 wd . . sc sky wind
@@ -220,12 +222,14 @@ $ `kernel.nu`
     }
 }
 
-// The numbers of the scene's volumes to the device: once a film, for a simulation
-// gives new ones.
+// The numbers of the scene's volumes to the device: once a film, for a simulation gives
+// new ones, and again where a volume is another size than it was.
 @ __put_volumes inout Render r Scene sc → b {
-    ? > ( vec_len [i] . r starts ) 0 { ^ T } {}
+    ? & > ( vec_len [i] . r starts ) 0 ( __volumes_same r sc ) { ^ T } {}
+    ( vec_clear [i] . r starts )
+    ( vec_clear [i] . r sizes )
     : ~ i total 0
-    ~ v . sc volumes { ( vec_push [i] . r starts total ) = total + total + ( vec_len [f32] . v density ) ( vec_len [f32] . v heat ) }
+    ~ v . sc volumes { ( vec_push [i] . r sizes . v nx ) ( vec_push [i] . r sizes . v ny ) ( vec_push [i] . r sizes . v nz ) ( vec_push [i] . r sizes ( vec_len [f32] . v heat ) ) ( vec_push [i] . r starts total ) = total + total + ( vec_len [f32] . v density ) ( vec_len [f32] . v heat ) }
     ? ( __tab_room . r kit . r vd + total 4 0 ) {} { ^ F }
     : ~ i k 0
     ~ < k ( vec_len [Volume] . sc volumes ) {
@@ -244,13 +248,25 @@ $ `kernel.nu`
 // An empty film.
 @ render_begin inout Render r → b {
     = . r samples 0
+    = . r films + . r films 1
     ( vec_clear [i] . r starts )
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `film` . r film )
     ^ ( gk_run_checked_dev . r kit c `film_clear` `ST(film, gid, 0.0f);` / + * 16 * . r width . r height 255 256 256 )
 }
 
-@ __camera_words Render r Camera cam Aff at SkyMap sky Sky s Lights l → ( Vec f32 ) {
+// Is the eye under the water?
+@ __drowned Ground g V3 eye → b {
+    ? != ( vec_len [f32] . g water ) * . g nx . g nz { ^ F } {}
+    : f u / - . eye x . g x0 . g cell
+    : f v / - . eye z . g z0 . g cell
+    ? & & & >= u 0.0 >= v 0.0 < u # f - . g nx 1 < v # f - . g nz 1 {} { ^ F }
+    : i k + * # i v . g nx # i u
+    : f w # f ( vec_at [f32] . g water k )
+    ^ & < . eye y w < # f ( vec_at [f32] . g height k ) w
+}
+
+@ __camera_words Render r Camera cam Aff at SkyMap sky Sky s Lights l b drowned → ( Vec f32 ) {
     : ( Vec f32 ) v ( vec_with_cap [f32] 32 )
     : f aspect ? > . cam aspect 0.0 . cam aspect / # f . r width # f . r height
     : b flat > . cam half_height 0.0
@@ -270,7 +286,7 @@ $ `kernel.nu`
     ( vec_push [f32] v # f32 . r clamp )
     ( push3 v ( v3_scale ( v3_add ( v3_scale . l sun_power ( f_max 0.0 . . l sun_dir y ) ) ( v3_scale . sky up 3.141592653589793 ) ) 0.0795774715 ) )
     : Mist mi . s mist
-    ( put4 v . mi density . mi base ( f_max 0.1 . mi depth ) 0.0 )
+    ( put4 v . mi density . mi base ( f_max 0.1 . mi depth ) ? drowned 1.0 0.0 )
     ( put3w v . mi color . mi forward )
     : b air & . s physical > . s haze 0.0
     ( put3w v ? air ( v3_add ( v3 0.0000058 0.0000136 0.0000331 ) ( v3_all * 0.0000044 . s haze ) ) ( v3_zero ) 0.0 )
@@ -281,15 +297,32 @@ $ `kernel.nu`
     ^ v
 }
 
+@ __volumes_same Render r Scene sc → b {
+    ? != ( vec_len [i] . r sizes ) * 4 ( vec_len [Volume] . sc volumes ) { ^ F } {}
+    : ~ i k 0
+    ~ v . sc volumes {
+        ? | | | != ( vec_at [i] . r sizes k ) . v nx != ( vec_at [i] . r sizes + k 1 ) . v ny != ( vec_at [i] . r sizes + k 2 ) . v nz != ( vec_at [i] . r sizes + k 3 ) ( vec_len [f32] . v heat ) { ^ F } {}
+        = k + k 4
+    }
+    ^ T
+}
+
+// Does it stand somewhere 32 bits can say?
+@ __placed Aff m → b {
+    : f most ( f_max ( f_max ( v3_len . m x ) ( v3_len . m y ) ) ( f_max ( v3_len . m z ) ( v3_len . m t ) ) )
+    ^ & < most 1.0e18 ( v3_is_finite ( v3_add ( v3_add . m x . m y ) ( v3_add . m z . m t ) ) )
+}
+
 // `spp` more paths a pixel into the film, of the scene as `pose` has it, seen by
-// the camera of node `cam`. F on a device error.
+// the camera of node `cam`. F on a device error, or where a node shows a mesh that the
+// scene did not have when `render_new` read it.
 @ render_add inout Render r Scene sc Pose pose i cam i spp → b {
     : GpuKit kit . r kit
     : ~ Camera cm ( camera_new `` 0.8 )
     : ~ Aff cat ( aff_look ( v3 0.0 1.0 5.0 ) ( v3_zero ) ( v3 0.0 1.0 0.0 ) )
     ?? ( vec_get [SceneNode] . sc nodes cam ) {
         T n → {
-            = cat ( vec_at [Aff] . pose world cam )
+            ? < cam ( vec_len [Aff] . pose world ) { = cat ( vec_at [Aff] . pose world cam ) } {}
             ?? ( vec_get [Camera] . sc cameras . n camera ) { T c → { = cm ( mem_dup c ) } F → {} }
         }
         F → {}
@@ -309,7 +342,11 @@ $ `kernel.nu`
     : ~ i k 0
     ~ < k ( vec_len [SceneNode] . sc nodes ) {
         : SceneNode n ( vec_at [SceneNode] . sc nodes k )
-        ? ( vec_at [b] . pose hidden k ) {} {
+        // (a mesh render_new has not read)
+        ? >= . n mesh ( vec_len [Built] . r built ) { ^ F } {}
+        : ~ b gone T
+        ? < k ( vec_len [b] . pose hidden ) { = gone | ( vec_at [b] . pose hidden k ) ! ( __placed ( vec_at [Aff] . pose world k ) ) } {}
+        ? gone {} {
             : Aff m ( vec_at [Aff] . pose world k )
             ? >= . n light 0 { ( lights_add l ( vec_at [Light] . sc lights . n light ) m ) } {}
             ? >= . n mesh 0 {
@@ -353,7 +390,7 @@ $ `kernel.nu`
     ( __tab_put kit . r inst . r inst0 . t rec ) ( __tab_put kit . r lights 0 . l rec )
     & ( __tab_room kit . r tris 12 0 ) ( __tab_room kit . r attr 16 0 )
     ? ok {} { ^ F }
-    : ( Vec f32 ) words ( __camera_words r cm cat . r sky . sc sky l )
+    : ( Vec f32 ) words ( __camera_words r cm cat . r sky . sc sky l ?? ( vec_get [Ground] . sc grounds 0 ) { T g → ( __drowned g . cat t ) F → F } )
     = k 0
     ~ < k 16 { ( vec_put [f32] . r eye_words k ( vec_at [f32] words k ) ) = k + k 1 }
     ? ( __tab_put kit . r par 0 words ) {} { ^ F }
@@ -367,7 +404,7 @@ $ `kernel.nu`
     ( gk_call_dev_in c `gh` . . r gh buf ) ( gk_call_dev_in c `gp` . . r gp buf ) ( gk_call_bytes_in c `gk` . r gk ) ( gk_call_dev_in c `sky_keep` . . r sky keep ) ( gk_call_dev_in c `sky_other` . . r sky other )
     ( gk_call_dev c `film` . r film )
     ( gk_call_i64 c `width` . r width ) ( gk_call_i64 c `height` . r height )
-    ( gk_call_i64 c `spp` spp ) ( gk_call_i64 c `sample0` . r samples ) ( gk_call_i64 c `seed` 0 )
+    ( gk_call_i64 c `spp` spp ) ( gk_call_i64 c `sample0` . r samples ) ( gk_call_i64 c `seed` . r films )
     ( gk_call_i64 c `top` top ) ( gk_call_i64 c `top2` . r top_still ) ( gk_call_i64 c `nlights` . l n ) ( gk_call_i64 c `max_depth` . r max_depth )
     : Needs nd . r needs
     : ~ String tag ( string_from `path` )

@@ -121,7 +121,11 @@ inline @ __run_area _Run r → f {
 : _Cut { i axis i bin f cost f origin f scale }
 
 inline @ __bin_of f m f origin f scale i nb → i {
-    : i k # i * - m origin scale
+    // (written so that what is no number is in the first; middles as far as 32 bits go)
+    : f x * - m origin scale
+    ? > x 0.0 {} { ^ 0 }
+    ? >= x # f nb { ^ - nb 1 } {}
+    : i k # i x
     ^ ? < k 0 0 ? >= k nb - nb 1 k
 }
 

@@ -25,7 +25,7 @@ $ `bake.nu`
 
 @ __volume ( Vec f32 ) out Volume v Aff m i start inout Lights l → v {
     : i n * * . v nx . v ny . v nz
-    ? | < start 0 < n 1 { ^ } {}
+    ? | | < start 0 < n 1 != ( vec_len [f32] . v density ) n { ^ } {}
     : Aff box ( aff_mul m @ Aff { ( v3 . . v size x 0.0 0.0 ) ( v3 0.0 . . v size y 0.0 ) ( v3 0.0 0.0 . . v size z ) ( v3_zero ) } )
     ?? ( aff_inverse box ) {
         T w → {

@@ -149,7 +149,7 @@ $ `stdlib/std/sort.nu`
     ? glow {} { ^ none }
     : ~ GkCall o ( gk_call_new )
     ( gk_call_dev_in o `src` . f c0 ) ( gk_call_dev_in o `a0` . f a0 ) ( gk_call_dev_in o `b1` . f q1 ) ( gk_call_dev_in o `b2` . f q2 ) ( gk_call_dev_in o `b3` . f q3 )
-    ( gk_call_bytes o `out` ( gk_bbuf_of . f out 0 * 3 n ) ) ( __size o r ) ( gk_call_i64 o `frame` frame )
+    ( gk_call_bytes o `out` ( gk_bbuf_of . f out 0 * 4 . . f out n ) ) ( __size o r ) ( gk_call_i64 o `frame` frame )
     ( gk_call_f64 o `bloom` . l bloom ) ( gk_call_f64 o `vignette` . l vignette )
     ( gk_call_f64 o `warm_r` ( float_pow 2.0 * 0.35 . l warmth ) ) ( gk_call_f64 o `warm_b` ( float_pow 2.0 * -0.35 . l warmth ) )
     ( gk_call_f64 o `contrast` . l contrast ) ( gk_call_f64 o `saturation` . l saturation ) ( gk_call_f64 o `grain` . l grain )

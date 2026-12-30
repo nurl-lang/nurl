@@ -147,6 +147,79 @@ $ `src/pathtrace.nu`
     ( ok `the same scene twice is the same film` == d 0.0 d )
 }
 
+@ boxed f nx → Volume {
+    : i n # i nx
+    : ~ Volume v @ Volume { ( string_from `v` ) n n n ( v3_all 1.0 ) ( vec_new [f32] ) ( vec_new [f32] ) ( v3_zero ) ( v3_all 2.0 ) 0.0 0.0 }
+    : ~ i k 0
+    ~ < k * n * n n { ( vec_push [f32] . v density # f32 1.0 ) = k + k 1 }
+    ^ v
+}
+
+@ of_film Render r → f {
+    : ( Vec f ) v ( film_numbers r )
+    : ~ f sum 0.0
+    : ~ f n 0.0
+    : ~ i k 0
+    ~ < k ( vec_len [f] v ) { = sum + sum ( vec_at [f] v k ) = n + n ( vec_at [f] v + k 3 ) = k + k 16 }
+    ^ / sum ( f_max 1.0 n )
+}
+
+@ edges GpuKit kit i spp → v {
+    // from the middle of a ball of glass that lets a tenth through a metre
+    : ~ Scene a ( scene_new `glass` )
+    : ~ Material g ( material_glass `g` ( v3_all 0.1 ) 0.0 )
+    = . g ior 1.0
+    : i mg ( scene_material a g )
+    : i _b ( scene_put a `ball` ( mesh_at ( scene_mesh a ( mesh_of_part `ball` ( shape_sphere 1.0 96 ) mg ) ) ) ( v3_zero ) )
+    = . a sky ( sky_color ( v3_all 1.0 ) )
+    : i c ( eye a ( v3_zero ) ( v3 0.0 0.0 -1.0 ) 0.02 )
+    : f x ( middle kit a c * 2 spp 4 )
+    ( ok `a metre of glass, seen from inside` ( near x 0.1 0.004 ) x )
+    // a lamp of less than nothing takes nothing away
+    : ~ Scene l ( floor_scene )
+    : i _l ( scene_put l `lamp` ( light_at ( scene_light l ( light_new `lamp` @ LightKind { Point } ( v3_all 1.0 ) 10.0 ) ) ) ( v3 0.0 2.0 0.0 ) )
+    : i cl ( eye l ( v3 0.0 4.0 0.001 ) ( v3_zero ) 0.01 )
+    : f one ( middle kit l cl * 2 spp 2 )
+    : i _m ( scene_put l `none` ( light_at ( scene_light l ( light_new `none` @ LightKind { Point } ( v3_all 1.0 ) -9.0 ) ) ) ( v3 90.0 90.0 0.0 ) )
+    : f two ( middle kit l cl * 2 spp 2 )
+    ( ok `a lamp of less than nothing` & > one 0.0 ( near / two one 1.0 0.02 ) / two one )
+    // smoke that is another size in the same film, and a picture of one pixel
+    : ~ Scene v ( scene_new `sizes` )
+    : i vk ( scene_volume v ( boxed 8.0 ) )
+    : i _v ( scene_put v `v` ( volume_at vk ) ( v3 -0.5 -0.5 -0.5 ) )
+    = . v sky ( sky_color ( v3_all 1.0 ) )
+    : i cv ( eye v ( v3 0.0 0.0 5.0 ) ( v3_zero ) 0.02 )
+    : ~ Render r ?? ( render_new kit v 1 1 ) { T q → q F _ → { ( ok `one pixel` F 0.0 ) ^ } }
+    : b first ( render_add r v ( pose_at v -1 0.0 ) cv * 4 spp )
+    : f before ( of_film r )
+    ( ok `a picture of one pixel` == 1 ( image_width ( film_image r ( look_new ) ) ) before )
+    ( vec_put [Volume] . v volumes vk ( boxed 16.0 ) )
+    : b again ( render_add r v ( pose_at v -1 0.0 ) cv * 4 spp )
+    : f both ( of_film r )
+    ( ok `smoke that changes its size while the shutter is open` & & first again ( near both before 0.03 ) both )
+    // what render_new has not seen, and what stands nowhere
+    : i late ( scene_mesh v ( mesh_of_part `late` ( shape_box ( v3_all 1.0 ) ) -1 ) )
+    : i ln ( scene_put v `late` ( mesh_at late ) ( v3_zero ) )
+    ( ok `a mesh that came later is refused` ! ( render_add r v ( pose_at v -1 0.0 ) cv 1 ) 0.0 )
+    : ~ Scene w ( floor_scene )
+    : i ball ( scene_put w `far` ( mesh_at ( scene_mesh w ( mesh_of_part `far` ( shape_box ( v3_all 1.0 ) ) -1 ) ) ) ( v3 / 0.0 0.0 0.0 0.0 ) )
+    = . w sky ( sky_color ( v3_all 1.0 ) )
+    : i cw ( eye w ( v3 0.0 4.0 0.001 ) ( v3_zero ) 0.01 )
+    : f lit ( middle kit w cw spp 2 )
+    ( ok `a thing that stands at no number is not drawn` > lit 0.0 lit )
+    // two films by one renderer have noise of their own
+    : ~ Render t ?? ( render_new kit w 16 16 ) { T q → q F _ → { ( ok `noise` F 0.0 ) ^ } }
+    : b _1 ( render_add t w ( pose_at w -1 0.0 ) cw 1 )
+    : ( Vec f ) n1 ( film_numbers t )
+    : b _2 ( render_begin t )
+    : b _3 ( render_add t w ( pose_at w -1 0.0 ) cw 1 )
+    : ( Vec f ) n2 ( film_numbers t )
+    : ~ f d 0.0
+    : ~ i k 0
+    ~ < k ( vec_len [f] n1 ) { = d + d ( float_abs - ( vec_at [f] n1 k ) ( vec_at [f] n2 k ) ) = k + k 1 }
+    ( ok `the next film has noise of its own` > d 0.0 d )
+}
+
 @ main → i {
     : GpuKit kit ( gk_open_best )
     ? ( gk_ok kit ) {} { ( nurl_println `no device` ) ^ 1 }
@@ -154,6 +227,7 @@ $ `src/pathtrace.nu`
     : i spp ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) 256 64
     ( lamps kit spp )
     ( through kit spp )
+    ( edges kit spp )
     ( worlds kit spp )
     ^ ? == g_fail 0 0 1
 }
