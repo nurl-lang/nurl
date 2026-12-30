@@ -197,7 +197,7 @@ $ `stdlib/core/slice.nu`
 @ __ls_long BxEnt e s dir i flags i now → v {
     : String out ( string_new )
     ? != 0 & flags LS_INODE {
-        ( string_push_int out . e ino )
+        ( bx_push_int out . e ino 7 32 )
         ( string_push_char out 32 )
     } {}
     ? != 0 & flags LS_BLOCKS {
@@ -245,7 +245,7 @@ $ `stdlib/core/slice.nu`
 @ __ls_name_only BxEnt e i flags → v {
     : String out ( string_new )
     ? != 0 & flags LS_INODE {
-        ( string_push_int out . e ino )
+        ( bx_push_int out . e ino 7 32 )
         ( string_push_char out 32 )
     } {}
     ? != 0 & flags LS_BLOCKS {

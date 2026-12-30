@@ -13,6 +13,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/bufio.nu`
+$ `stdlib/std/bytes.nu`
 $ `stdlib/std/encode.nu`
 $ `stdlib/std/hash_md5.nu`
 $ `stdlib/std/hash_sha1.nu`
@@ -26,11 +27,27 @@ $ `bx.nu`
 : i HASH_SHA256 2
 : i HASH_SHA512 3
 
-@ __hash_of i kind ( Vec u ) data → ( Vec u ) {
-    ? == kind HASH_MD5 { ^ ( md5_pure data ) } {}
-    ? == kind HASH_SHA1 { ^ ( sha1_pure data ) } {}
-    ? == kind HASH_SHA256 { ^ ( sha256_pure data ) } {}
-    ^ ( sha512_pure data )
+// The digest of all that `src` has, a piece of it in memory at a time.
+@ __hash_of i kind inout BxSource src inout b ok → ( Vec u ) {
+    : ~ ( Vec u ) piece ( bx_next src BX_PIECE ok )
+    ? == kind HASH_MD5 {
+        : ~ Md5 h ( md5_init )
+        ~ > ( vec_len [u] piece ) 0 { ( md5_update h piece ) = piece ( bx_next src BX_PIECE ok ) }
+        ^ ( md5_final h )
+    } {}
+    ? == kind HASH_SHA1 {
+        : ~ Sha1 h ( sha1_init )
+        ~ > ( vec_len [u] piece ) 0 { ( sha1_update h piece ) = piece ( bx_next src BX_PIECE ok ) }
+        ^ ( sha1_final h )
+    } {}
+    ? == kind HASH_SHA256 {
+        : Sha256 h ( sha256_init )
+        ~ > ( vec_len [u] piece ) 0 { ( sha256_update h piece ) = piece ( bx_next src BX_PIECE ok ) }
+        ^ ( sha256_final h )
+    } {}
+    : ~ Sha512 h ( sha512_init )
+    ~ > ( vec_len [u] piece ) 0 { ( sha512_update h piece ) = piece ( bx_next src BX_PIECE ok ) }
+    ^ ( sha512_final h )
 }
 
 @ __hex_of ( Vec u ) digest → String {
@@ -54,11 +71,9 @@ $ `bx.nu`
 // The digest of one input, or None when it could not be read.
 @ __hash_file i kind s path → ?String {
     : ~ b ok T
-    : ( Vec u ) data ( bx_slurp path ok )
-    ? ! ok {
-        ^ @ ?String { F # String 0 }
-    } {}
-    : ( Vec u ) digest ( __hash_of kind data )
+    : ~ BxSource src ( bx_source path )
+    : ( Vec u ) digest ( __hash_of kind src ok )
+    ? ! ok { ^ @ ?String { F # String 0 } } {}
     : String hex ( __hex_of digest )
     ^ @ ?String { T hex }
 }
@@ -166,58 +181,85 @@ $ `bx.nu`
 
 @ ap_base64 ( Vec String ) argv → i {
     : BxOpts o ( bx_getopt argv 1 `dw:` `decode=d,wrap=w` )
-    : ~ i rc 0
-    ? ! ( bx_ok o ) { = rc 1 } {
-        : s path ? > ( bx_operand_count o ) 0 ( bx_operand o 0 ) `-`
-        : ~ b ok T
-        : ( Vec u ) data ( bx_slurp path ok )
-        ? ! ok { = rc 1 } {
-            ? ( bx_has o `d` ) {
-                // Whitespace is not data: a wrapped encoding must decode.
-                : String packed ( string_new )
-                : i n ( vec_len [u] data )
-                : ~ i i 0
-                ~ < i n {
-                    ?? ( vec_get [u] data i ) {
-                        T b → {
-                            : i c & 255 # i b
-                            ? ! | == c 10 | == c 13 | == c 32 == c 9 { ( string_push_char packed c ) } {}
-                        }
-                        F _ → {}
-                    }
-                    = i + i 1
-                }
-                ?? ( b64_decode_vec ( string_data packed ) ) {
-                    T raw → {
-                        ( bx_write_bytes raw )
-                    }
-                    F _ → {
-                        ( bx_err `invalid input` )
-                        = rc 1
-                    }
-                }
-            } {
-                : String enc ( b64_encode_vec data )
-                : i width ? ( bx_has o `w` ) ( nurl_str_to_int ( bx_val o `w` ) ) 76
-                : String out ( string_new )
-                : i n ( string_len enc )
-                ? <= width 0 {
-                    ( string_push_window out ( string_bytes enc ) 0 n )
-                    ( string_push_char out 10 )
-                } {
-                    : ~ i i 0
-                    ~ < i n {
-                        : i take ? < - n i width - n i width
-                        ( string_push_window out ( string_bytes enc ) i take )
-                        ( string_push_char out 10 )
-                        = i + i take
-                    }
-                }
-                ( bx_write out )
-            }
+    ? ! ( bx_ok o ) { ^ 1 } {}
+    : ~ BxSource src ( bx_source ? > ( bx_operand_count o ) 0 ( bx_operand o 0 ) `-` )
+    ? ( bx_has o `d` ) { ^ ( __b64_decode src ) } {}
+    ^ ( __b64_encode src ? ( bx_has o `w` ) ( nurl_str_to_int ( bx_val o `w` ) ) 76 )
+}
+
+// In lines of `width` characters (0: one line without an end).
+@ __b64_encode inout BxSource src i width → i {
+    : ~ b ok T
+    : String out ( string_new )
+    : ~ i col 0
+    // What is left of a piece past its last three bytes goes before the next.
+    : ( Vec u ) held ( vec_new [u] )
+    : ~ b more T
+    ~ more {
+        : ( Vec u ) piece ( bx_next src BX_PIECE ok )
+        = more > ( vec_len [u] piece ) 0
+        ( bytes_extend_bytes held piece )
+        : i n ( vec_len [u] held )
+        : i take ? more * / n 3 3 n
+        : String enc ( b64_encode_vec ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] held ) 0 take ) ) )
+        ( bytes_drop_front held take )
+        : ( Slice u ) text ( string_bytes enc )
+        : i en ( slice_len [u] text )
+        : ~ i k 0
+        ~ & > width 0 >= - en k - width col {
+            ( string_push_window out text k - width col )
+            ( string_push_char out 10 )
+            = k + k - width col
+            = col 0
         }
+        ( string_push_window out text k - en k )
+        = col + col - en k
+        ( bx_spill out )
     }
-    ^ rc
+    ? & > width 0 > col 0 { ( string_push_char out 10 ) } {}
+    ( bx_write out )
+    ^ ? ok 0 1
+}
+
+@ __b64_decode inout BxSource src → i {
+    : ~ b ok T
+    // The characters not decoded yet, white space left out (a wrapped encoding
+    // must decode): fewer than four of them between two pieces.
+    : String held ( string_new )
+    : ~ b padded F  // a `=` ends the text
+    : ~ b more T
+    ~ more {
+        : ( Vec u ) piece ( bx_next src BX_PIECE ok )
+        : i n ( vec_len [u] piece )
+        = more > n 0
+        : ( Slice u ) t ( slice_from_vec [u] piece )
+        : ~ i k 0
+        ~ < k n {
+            : i c # i ( slice_at [u] t k )
+            ? ! | == c 10 | == c 13 | == c 32 == c 9 { ( string_push_char held c ) } {}
+            = k + k 1
+        }
+        : i have ( string_len held )
+        : i take ? more * / have 4 4 have
+        ? > take 0 {
+            : String now ( string_substr held 0 take )
+            : b last ( string_contains now `=` )
+            : b good ?? ( b64_decode_vec ( string_data now ) ) {
+                T raw → ? padded F { ( bx_write_bytes raw ) T }
+                F _ → F
+            }
+            ? ! good {
+                ( flush )
+                ( bx_err `invalid input` )
+                ^ 1
+            } {}
+            = padded | padded last
+            : String rest ( string_substr held take - have take )
+            ( string_clear held )
+            ( string_append held rest )
+        } {}
+    }
+    ^ ? ok 0 1
 }
 
 // ── cksum / crc32 ─────────────────────────────────────────────────
@@ -241,28 +283,29 @@ $ `bx.nu`
     ^ t
 }
 
-@ __cksum ( Vec u ) data → i {
-    : ( Vec i ) tbl ( __cksum_table )
-    : ~ i crc 0
-    : i n ( vec_len [u] data )
-    : ( Slice u ) p ( slice_from_vec [u] data )
+inline @ __cksum_step ( Slice i ) tbl i crc i byte → i {
+    ^ & ^^ << crc 8 ( slice_at [i] tbl & 255 ^^ >> crc 24 byte ) 4294967295
+}
+
+@ __cksum_more ( Slice i ) tbl i before ( Slice u ) p → i {
+    : ( Slice i ) t ( slice_window [i] tbl 0 256 )
+    : i n ( slice_len [u] p )
+    : ~ i crc before
     : ~ i i 0
     ~ < i n {
-        : i b & 255 # i ( slice_at [u] p i )
-        : i idx & 255 ^^ >> crc 24 b
-        : ~ i tv 0
-        ?? ( vec_get [i] tbl idx ) { T x → { = tv x } F _ → {} }
-        = crc & ^^ << crc 8 tv 4294967295
+        = crc ( __cksum_step t crc # i ( slice_at [u] p i ) )
         = i + i 1
     }
-    // The length is appended, low byte first, then the whole thing is
-    // complemented — that trailing step is what makes cksum cksum.
+    ^ crc
+}
+
+// The length of the input is appended, low byte first, then the whole thing is
+// complemented: that trailing step is what makes cksum cksum.
+@ __cksum_end ( Slice i ) tbl i before i n → i {
+    : ~ i crc before
     : ~ i len n
     ~ != len 0 {
-        : i idx & 255 ^^ >> crc 24 & len 255
-        : ~ i tv 0
-        ?? ( vec_get [i] tbl idx ) { T x → { = tv x } F _ → {} }
-        = crc & ^^ << crc 8 tv 4294967295
+        = crc ( __cksum_step tbl crc & len 255 )
         = len >> len 8
     }
     ^ & ~ crc 4294967295
@@ -270,6 +313,8 @@ $ `bx.nu`
 
 @ ap_cksum ( Vec String ) argv → i {
     : BxOpts o ( bx_getopt argv 1 `` `` )
+    : ( Vec i ) words ( __cksum_table )
+    : ( Slice i ) tbl ( slice_from_vec [i] words )
     : ~ i rc 0
     ? ! ( bx_ok o ) { = rc 1 } {
         : i nops ( bx_operand_count o )
@@ -277,12 +322,21 @@ $ `bx.nu`
         ~ < i ? > nops 0 nops 1 {
             : s p ? > nops 0 ( bx_operand o i ) `-`
             : ~ b ok T
-            : ( Vec u ) data ( bx_slurp p ok )
+            : ~ BxSource src ( bx_source p )
+            : ~ i crc 0
+            : ~ i n 0
+            : ~ b more T
+            ~ more {
+                : ( Vec u ) piece ( bx_next src BX_PIECE ok )
+                = more > ( vec_len [u] piece ) 0
+                = n + n ( vec_len [u] piece )
+                = crc ( __cksum_more tbl crc ( slice_from_vec [u] piece ) )
+            }
             ? ok {
                 : String out ( string_new )
-                ( string_push_int out ( __cksum data ) )
+                ( string_push_int out ( __cksum_end tbl crc n ) )
                 ( string_push_char out 32 )
-                ( string_push_int out ( vec_len [u] data ) )
+                ( string_push_int out n )
                 ? > nops 0 {
                     ( string_push_char out 32 )
                     ( string_push_str out p )
@@ -305,13 +359,19 @@ $ `bx.nu`
         ~ < i ? > nops 0 nops 1 {
             : s p ? > nops 0 ( bx_operand o i ) `-`
             : ~ b ok T
-            : ( Vec u ) data ( bx_slurp p ok )
+            : ~ BxSource src ( bx_source p )
+            : ~ i v 0
+            : ~ b more T
+            ~ more {
+                : ( Vec u ) piece ( bx_next src BX_PIECE ok )
+                = more > ( vec_len [u] piece ) 0
+                = v ( crc32_update v piece )
+            }
             ? ok {
                 : String out ( string_new )
                 // busybox prints crc32 as eight lowercase hex digits;
                 // cksum prints its own checksum in decimal. Two tools,
                 // two conventions, both long-standing.
-                : i v ( crc32 data )
                 : ~ i sh 28
                 ~ >= sh 0 {
                     ( string_push_char out ( nurl_str_get `0123456789abcdef` & 15 >> v sh ) )

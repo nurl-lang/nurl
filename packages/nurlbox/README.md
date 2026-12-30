@@ -67,8 +67,10 @@ permission bits — because that is a `cp`'s real output, not what it
 printed.
 
 ```sh
-./tests/nurlbox_test.sh          # ~520 differential cases
+./tests/nurlbox_test.sh          # ~680 differential cases, and the four below
 ./tests/sh_fuzz.py NURLBOX       # random words, against dash and busybox
+./tests/bytes_fuzz.py NURLBOX    # random inputs and options, against busybox and GNU
+./tests/memory.py NURLBOX        # what a tool holds in memory on 2 MB and on 32
 ./tests/scaling.sh NURLBOX       # what an applet costs on 4n against n
 BUSYBOX=/path/to/busybox ./tests/nurlbox_test.sh
 ```
@@ -77,9 +79,10 @@ Three deliberate divergences, each because the original takes a shortcut
 a modern tool should not:
 
 - **Byte fidelity.** A file whose last line has no newline does not grow
-  one, in any applet. busybox's `cat -n` and `sed` both append one.
-- **CRLF survives.** `head`, `cat`, `sed` and the rest copy the line
-  terminator the input carried, rather than normalising it to `\n`.
+  one in a tool that hands lines on (`cat`, `sed`, `head`, `rev`, `fold`,
+  `expand`). busybox's `cat -n` and `sed` both append one.
+- **CRLF survives.** A `\r` before the newline is a byte of the line, in
+  every tool: only `dos2unix` takes it away.
 - **No trailing whitespace.** `ls -lh` prints `total 12K`, not
   `total 12K····`.
 
@@ -120,6 +123,13 @@ And on the freestanding side, so that all of the above works in a guest:
 | The guest could not redirect a descriptor | a redirection table for fds 0–2 behind `dup` / `dup2` / `fcntl(F_DUPFD)`, so `>`, `2>&1`, `$(…)` and pipelines work there |
 
 ## Memory
+
+A tool reads its input as it comes, in pieces of 64 KB, and holds about 2 MB
+however long the input is: `sha256sum` of a disk image, `od`, `cmp` and `dd`
+take what `cat` does, and an input without an end is answered as it goes. These
+hold more, because of what they do: `sort` and `shuf` (every line), `tac` of a
+pipe (all of it; a file is read from its end), `gzip`, `gunzip` and `tar` (what
+goes in and what comes out), `dos2unix FILE` (the file it writes over).
 
 Nothing is released by hand: the compiler drops every `String`, `Vec`,
 compiled `Regex` and parsed record at the end of its scope, on every path,

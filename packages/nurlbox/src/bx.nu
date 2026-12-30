@@ -29,6 +29,7 @@ $ `stdlib/core/errors.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/bufio.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
 $ `stdlib/core/posix.nu`
 $ `stdlib/std/process.nu`
 $ `stdlib/ext/env.nu`
@@ -82,6 +83,21 @@ $ `stdlib/ext/env.nu`
 @ bx_write_bytes ( Vec u ) buf → v {
     : i n ( vec_len [u] buf )
     ? > n 0 { ( write_slice ( slice_window [u] ( slice_from_vec [u] buf ) 0 n ) ) } {}
+}
+
+// `v` at the end of `width` columns, `fill` before it.
+@ bx_push_int String out i v i width i fill → v {
+    : ~ i digits ? < v 0 2 1
+    : ~ i rest / v 10
+    ~ != rest 0 {
+        = digits + digits 1
+        = rest / rest 10
+    }
+    ~ < digits width {
+        ( string_push_char out fill )
+        = digits + digits 1
+    }
+    ( string_push_int out v )
 }
 
 // ── Small string helpers ──────────────────────────────────────────
@@ -366,6 +382,20 @@ $ `stdlib/ext/env.nu`
 // Every filter takes the same shape of operand list: paths, where `-`
 // (and, for a tool given none at all, the empty list) means stdin.
 
+// Every operand, or `-` when there are none.
+@ bx_inputs BxOpts o ( Vec String ) out → v {
+    : i n ( bx_operand_count o )
+    ? == n 0 {
+        ( vec_push [String] out ( string_from `-` ) )
+    } {
+        : ~ i i 0
+        ~ < i n {
+            ( vec_push [String] out ( string_from ( bx_operand o i ) ) )
+            = i + i 1
+        }
+    }
+}
+
 @ bx_is_stdin s path → b {
     ^ | == ( nurl_str_len path ) 0 ( bx_streq path `-` )
 }
@@ -399,8 +429,156 @@ $ `stdlib/ext/env.nu`
     }
 }
 
-// Whole input as bytes, diagnostics included. `ok` says whether the
-// returned Vec means anything.
+// The next line of `br` into `line`, without its newline and with every other
+// byte it has, a `\r` before the newline too. F at the end of the input. (A tool
+// that changes what is in a line gives the last one no newline if it had none:
+// bufreader_read_line_lf says so.)
+@ bx_line BufReader br String line → b {
+    : ~ b _ended F
+    ^ ( bufreader_read_line_lf br line _ended )
+}
+
+// ── Inputs in pieces ──────────────────────────────────────────────
+//
+// A tool that takes its whole input before it says a word holds all of it in
+// memory, and says nothing about one that does not end. These hand it over as
+// it comes: BX_PIECE bytes of a file, whatever a pipe has.
+
+: i BX_PIECE 65536
+
+// The inputs `paths` behind each other, opened as their turn comes.
+: BxSource {
+    ( Vec String ) paths
+    i next  // which of them is opened next
+    b reading  // whether the one before it is being read…
+    File f  // …and from what; a null File: standard input
+}
+
+@ bx_sources ( Vec String ) paths → BxSource { ^ @ BxSource { paths 0 F ( file_none ) } }
+
+@ bx_source s path → BxSource {
+    : ( Vec String ) one ( vec_new [String] )
+    ( vec_push [String] one ( string_from path ) )
+    ^ ( bx_sources one )
+}
+
+// The next bytes, `max` at the most; none at the end of the last input. One
+// that cannot be opened or read is reported, makes `ok` F, and is passed over.
+@ bx_next inout BxSource src i max inout b ok → ( Vec u ) {
+    ? <= max 0 { ^ ( vec_new [u] ) } {}
+    ~ T {
+        ? ! . src reading {
+            ? >= . src next ( vec_len [String] . src paths ) { break } {}
+            : s path ( bx_at . src paths . src next )
+            = . src next + . src next 1
+            ? ( bx_is_stdin path ) {
+                = . src f ( file_none )
+                = . src reading T
+            } {
+                ?? ( file_open path ) {
+                    T f → { = . src f f = . src reading T }
+                    F e → { ( bx_err_at path ( bx_ioerr e ) ) = ok F }
+                }
+            }
+        } {
+            : ( Vec u ) got ( __bx_read src max ok )
+            ? > ( vec_len [u] got ) 0 { ^ got } {}
+            = . src f ( file_none )
+            = . src reading F
+        }
+    }
+    ^ ( vec_new [u] )
+}
+
+@ __bx_read inout BxSource src i max inout b ok → ( Vec u ) {
+    : s path ( bx_at . src paths - . src next 1 )
+    ? ! ( file_is_open . src f ) {
+        : ( Vec u ) got ( vec_new [u] )
+        ? < ( posix_read_append 0 got max ) 0 {
+            ( bx_err_at path ( bx_ioerr @ IoErr { ReadFailed } ) )
+            = ok F
+        } {}
+        ^ got
+    } {}
+    ?? ( file_read_chunk . src f max ) {
+        T got → { ^ got }
+        F e → {
+            ( bx_err_at path ( bx_ioerr e ) )
+            = ok F
+            ^ ( vec_new [u] )
+        }
+    }
+}
+
+// Pass over `n` bytes, and say how many there were.
+@ bx_skip inout BxSource src i n inout b ok → i {
+    : ~ i left n
+    // A single file that has as many is moved in, not read.
+    ? & > n BX_PIECE == ( vec_len [String] . src paths ) 1 {
+        : ( Vec u ) first ( bx_next src 1 ok )
+        ? == ( vec_len [u] first ) 0 { ^ 0 } {}
+        = left - left 1
+        ? & ( file_is_open . src f ) >= ( __bx_size . src f 1 ) n {
+            ?? ( file_seek . src f n FS_SEEK_SET ) { T _ → { ^ n } F _ → {} }
+        } {}
+    } {}
+    ~ > left 0 {
+        : i got ( vec_len [u] ( bx_next src ? < left BX_PIECE left BX_PIECE ok ) )
+        ? == got 0 { ^ - n left } {}
+        = left - left got
+    }
+    ^ n
+}
+
+// How long the open file is, which stays at `at`; -1 for a pipe or a device.
+@ __bx_size File f i at → i {
+    : i n ?? ( file_seek f 0 FS_SEEK_END ) { T end → end F _ → { ^ -1 } }
+    ?? ( file_seek f at FS_SEEK_SET ) { T _ → { ^ n } F _ → { ^ -1 } }
+}
+
+// The input in rows of `width` bytes, the last one perhaps shorter, and no
+// more than `left` bytes of it (-1: all). A row is there as soon as its bytes
+// are: `have` of them, in `buf` from `at` on.
+: BxRows {
+    BxSource src
+    i width
+    i left
+    ( Vec u ) buf
+    i at
+    i have
+}
+
+@ bx_rows sink BxSource src i width i left → BxRows { ^ @ BxRows { src width left ( vec_new [u] ) 0 0 } }
+
+// Go to the next row, and say how many bytes it has: 0 at the end.
+@ bx_row inout BxRows r inout b ok → i {
+    = . r at + . r at . r have
+    : ~ b more T
+    ~ & more < - ( vec_len [u] . r buf ) . r at . r width {
+        ( bytes_drop_front . r buf . r at )
+        = . r at 0
+        : i want ? & >= . r left 0 < . r left BX_PIECE . r left BX_PIECE
+        : ( Vec u ) piece ( bx_next . r src want ok )
+        : i got ( vec_len [u] piece )
+        = more > got 0
+        ? >= . r left 0 { = . r left - . r left got } {}
+        ( bytes_extend_bytes . r buf piece )
+    }
+    : i rest - ( vec_len [u] . r buf ) . r at
+    = . r have ? < rest . r width rest . r width
+    ^ . r have
+}
+
+// Write out what has gathered once it is worth a call.
+@ bx_spill String out → v {
+    ? > ( string_len out ) 32768 {
+        ( bx_write out )
+        ( string_clear out )
+    } {}
+}
+
+// Whole input as bytes, for a tool that cannot begin before its end.
+// Diagnostics included; `ok` says whether the returned Vec means anything.
 @ bx_slurp s path inout b ok → ( Vec u ) {
     = ok T
     ? ( bx_is_stdin path ) { ^ ( read_all_stdin_bytes ) } {}

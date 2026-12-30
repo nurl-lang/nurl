@@ -462,26 +462,6 @@ $ `stdlib/core/slice.nu`
     ? had_nl { ( string_push_char out 10 ) } { = g_sed_nonl T }
 }
 
-// Read one line, keeping whether it carried a terminator.
-@ __sed_read BufReader br String raw String dst inout b had_nl → b {
-    ? ! ( bufreader_read_line_raw br raw ) {
-        = had_nl F
-        ^ F
-    } {}
-    : i n ( string_len raw )
-    : ~ i body n
-    = had_nl F
-    // Only '\n' is a terminator: a '\r' is DATA, and every sed keeps it
-    // in the pattern space so `s/\r$//` has something to remove.
-    ? & > body 0 == ( string_get raw - body 1 ) 10 {
-        = body - body 1
-        = had_nl T
-    } {}
-    ( string_clear dst )
-    ( string_push_window dst ( string_bytes raw ) 0 body )
-    ^ T
-}
-
 // Find the index of a label, or -1.
 @ __sed_label ( Vec SedCmd ) cmds String name → i {
     : i n ( vec_len [SedCmd] cmds )
@@ -507,7 +487,6 @@ $ `stdlib/core/slice.nu`
         T br → {
             : String space ( string_new )
             : String ahead ( string_new )
-            : String raw ( string_new )
             : ~ b space_nl T
             : ~ b ahead_nl T
             : String hold ( string_new )
@@ -519,8 +498,10 @@ $ `stdlib/core/slice.nu`
             : ~ ( Vec SedScans ) scans ( vec_with_cap [SedScans] ncmds )
             ~ c cmds { ( vec_push [SedScans] scans ( __sed_scans c ) ) }
             = g_sed_nonl F
-            = have_space ( __sed_read br raw space space_nl )
-            = have_ahead ( __sed_read br raw ahead ahead_nl )
+            // (Only '\n' is a terminator: a '\r' is DATA, and every sed keeps it
+            // in the pattern space so `s/\r$//` has something to remove.)
+            = have_space ( bufreader_read_line_lf br space space_nl )
+            = have_ahead ( bufreader_read_line_lf br ahead ahead_nl )
             ~ & have_space ! g_sed_quit {
                 = lineno + lineno 1
                 : ~ b is_last ! have_ahead
@@ -582,7 +563,7 @@ $ `stdlib/core/slice.nu`
                                         ( string_append space ahead )
                                         = space_nl ahead_nl
                                         = lineno + lineno 1
-                                        = have_ahead ( __sed_read br raw ahead ahead_nl )
+                                        = have_ahead ( bufreader_read_line_lf br ahead ahead_nl )
                                         = is_last ! have_ahead
                                     } {
                                         = deleted T
@@ -595,7 +576,7 @@ $ `stdlib/core/slice.nu`
                                         ( string_append space ahead )
                                         = space_nl ahead_nl
                                         = lineno + lineno 1
-                                        = have_ahead ( __sed_read br raw ahead ahead_nl )
+                                        = have_ahead ( bufreader_read_line_lf br ahead ahead_nl )
                                         = is_last ! have_ahead
                                     } { = next ncmds }
                                 } {}
@@ -698,7 +679,7 @@ $ `stdlib/core/slice.nu`
                         ( string_clear space )
                         ( string_append space ahead )
                         = space_nl ahead_nl
-                        = have_ahead ( __sed_read br raw ahead ahead_nl )
+                        = have_ahead ( bufreader_read_line_lf br ahead ahead_nl )
                     } { = have_space F }
                 } {}
             }

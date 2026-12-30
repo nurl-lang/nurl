@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.7.0] — 2026-12-30
+
+Requires NURL 0.108.0 (`bufreader_read_line_lf`; MD5, SHA-1 and SHA-512 in pieces).
+
+### Data loss
+
+- **`dd conv=notrunc` cut the file off behind what it wrote** (AGORA-2166): a patch of 4 bytes in an image of 8,893 left 104. It writes in place now, and nothing else changes. Without `notrunc`, what lies before `seek=` is kept as well: it became zeros.
+- **`split` began again at the first name when the names ran out**, wrote over its first files and answered 0. It stops with an error, as the original does; without `-a` the names grow longer (`xyz`, `xzaaa`), as GNU's do.
+
+### Memory
+
+- **Twenty tools read all of their input before they did anything** (AGORA-2166): `od` held 607 MB for a text of 127, `base64` 448, `dd` 366, `tac` 318, `cmp` 244. They hold 2 MB now, however much there is, and so `yes | uniq -c`, `head -c 10 /dev/zero` and `dd if=/dev/zero count=3` work: the first never wrote anything, the others ended for want of memory. `tac` reads a file from its end: the last line of 127 MB is there after 2 ms. `tests/memory.py` holds this.
+
+### Fixed
+
+Over random inputs (`tests/bytes_fuzz.py`), 936 runs in 3,000 gave neither busybox's bytes nor GNU's. None in 20,000 does now.
+
+- **A `\r` before the newline is kept** by `cut`, `grep`, `sort`, `uniq`, `nl`, `rev`, `tac`, `comm`, `paste`, `expand`, `unexpand` and `fold`. They took it away.
+- **`dd`** knows `ibs=`, `obs=`, `conv=sync`, `conv=fsync`, `iflag=skip_bytes,count_bytes`, `oflag=seek_bytes,append`, and refuses what it does not know: `ibs=2 skip=1` copied nothing, `count=x` everything, and `conv=ucase` was passed over, each with status 0.
+- **`xxd -r`** gives the bytes back. It read the text column as hex, and forgot the lines before the last. The text column stands where it should for any `-c` and `-g`.
+- `od` and `hexdump` take several files, as one input, and `od` refuses to pass over more than there is. A last row that is shorter than the one before is shown, whatever it holds.
+- `uniq -f` and `-s`, `nl`'s empty lines, `sum`'s leading zeros, `strings -t` and `-o`, `strings -f` of standard input, `base64 -w 0`, `cmp -n` and `cmp -l` at the end of the shorter file, `cat -n` and `-b` of a file that ends within a line, `cat -e` and `-v` of a `\r`, `grep -o -v`, `ls -i` in its column.
+- `fold` counts columns: a tab goes to the next multiple of eight, a `\r` to the first. `unexpand` converts blanks as GNU's does. `rev`, `fold`, `expand` and `unexpand` add no newline to a last line that has none.
+
+### Performance
+
+- Instructions on 12 MB of text: `uniq` 370 → 89 M, `unexpand` 548 → 125 M, `expand` 362 → 139 M, `comm` 394 → 145 M, `cut -f 2` 206 → 85 M, `tac` 147 → 77 M, `nl` 125 → 78 M, `od` 2,460 → 1,378 M, `md5sum` 146 → 126 M. `cmp` of 127 MB takes 0.03 seconds, not 0.22, `base64` 0.07, not 0.22.
+
 ## [0.6.3] — 2026-12-30
 
 ### Performance

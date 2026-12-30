@@ -686,3 +686,17 @@ done
 dtg cut -c1-9223372036854775807,2 abc.txt
 dtg cut -c-2 abc.txt
 for k in 2,1 2,2 3,2 1.3,1.1; do dt sort -t: -k"$k" keys.txt; done
+
+echo "[data that must stay]"
+# Written in place, a file keeps what lies before and behind.
+cp "$FX/hundred.txt" "$WORK/image"; printf 'XXXX' > "$WORK/patch"
+"$NB" dd if="$WORK/patch" of="$WORK/image" bs=1 seek=100 conv=notrunc status=none
+want="$(head -c 100 "$FX/hundred.txt"; printf 'XXXX'; tail -c +105 "$FX/hundred.txt")"
+[ "$(cat "$WORK/image")" = "$want" ] && ok || bad "dd conv=notrunc changes more than it writes"
+"$NB" dd if="$WORK/patch" of="$WORK/image" bs=1 seek=50 status=none
+[ "$(cat "$WORK/image")" = "$(head -c 50 "$FX/hundred.txt"; printf 'XXXX')" ] && ok || bad "dd seek= loses what lies before"
+"$NB" dd if="$WORK/patch" of="$WORK/image" conv=ucase status=none 2>/dev/null && bad "dd passes over a conversion it does not know" || ok
+# Names that ran out are no names to begin again with.
+mkdir "$WORK/pieces"
+"$NB" split -l 1 -a 1 "$FX/hundred.txt" "$WORK/pieces/x" 2>/dev/null && bad "split runs out of names and says nothing" || ok
+[ "$(cat "$WORK/pieces/xa")" = 1 ] && ok || bad "split writes over its first file"
