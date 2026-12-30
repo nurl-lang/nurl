@@ -1852,8 +1852,8 @@ else bad "a library function calling another taken in: callers translate (AGORA-
 # `None` it makes, which holds nothing (no `retost`). Its stub is the lend it
 # is on the other calls, and its callers translate. pick's owned answer is a
 # fresh String (`retost=1`): read through an owner cell main hands it
-# (A2/DynCell.lean, AGORA-1286); keep hands pick's result back, a borrow
-# moved: left out.
+# (A2/DynCell.lean, AGORA-1286); keep hands pick's result back, and the call
+# gets keep's own cell (AGORA-1625). The kernel makes the whole term.
 cp packages/nurl-cert/tests/option_lent_per_call.nu packages/nurl-cert/tests/owned_or_lent_per_call.nu "$NC/"
 "$C" certify "$NC/option_lent_per_call.nu" "${CA[@]}" > "$NC/olpc.out" 2>&1; crc=$?
 "$C" verify "$NC/option_lent_per_call.cert" --formal "$ROOT/formal" > "$NC/olpc.vout" 2>&1; vrc=$?
@@ -1862,7 +1862,7 @@ cp packages/nurl-cert/tests/option_lent_per_call.nu packages/nurl-cert/tests/own
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && [ "$nrc" = 0 ] && [ "$nvrc" = 0 ] && grep -q "M.safe assumed" "$NC/olpc.out" \
     && grep -q "retdyn=1" "$NC/option_lent_per_call.cert/Program.core" && ! grep -q "retost=" "$NC/option_lent_per_call.cert/Program.core" \
     && grep -q "resTy := (.sum .int (.vec .int)), resOwn := false, lends := \[(0, .view), (0, .self)\]" "$NC/option_lent_per_call.cert/Program.lean" \
-    && head -1 "$NC/oolpc.out" | grep -q "^accepted" \
+    && grep -q "^accepted" "$NC/oolpc.out" && grep -q "term: Cert.elab" "$NC/oolpc.out" \
     && grep -q "((.inout .replace), (.sum .int (.vec .int)))\], resTy := (.vec .int), resOwn := false, lends := \[(0, .view), (0, .self), (2, .inner)\]" "$NC/owned_or_lent_per_call.cert/Program.lean" \
     && python3 - "$NC/option_lent_per_call.cert/manifest.json" "$NC/owned_or_lent_per_call.cert/manifest.json" <<'EOF3'
 import json, sys
@@ -1870,10 +1870,10 @@ m = json.load(open(sys.argv[1]))
 st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
 o = {f["name"]: f for f in json.load(open(sys.argv[2]))["coverage"]["functions"]}
 ok = all(st.get(n) == "conditional" for n in ("first_len", "main"))
-ok = ok and all(o[n]["status"] == "conditional" for n in ("pick", "main")) and o["keep"]["status"] == "unsupported"
+ok = ok and all(o[n]["status"] == "proved" for n in ("pick", "keep", "main"))
 sys.exit(0 if ok else 1)
 EOF3
-then ok "a result answered per call whose owned answer holds nothing is the lend it is; one handing over storage is read through an owner cell its caller hands it, a caller moving it, or handing back another's, left out (AGORA-1197, AGORA-1286)"
+then ok "a result answered per call whose owned answer holds nothing is the lend it is; one handing over storage is read through an owner cell its caller hands it, its own where it hands the answer on (AGORA-1197, AGORA-1286, AGORA-1625)"
 else bad "a result answered per call (AGORA-1197, AGORA-1286, certify rc $crc, verify rc $vrc, owner cell rc $nrc/$nvrc)"; tail -4 "$NC/olpc.out" "$NC/oolpc.out"; fi
 # (AGORA-1284) read_file_bytes answers per call: a fresh Vec it hands over
 # (`retost`), or an error literal that holds nothing and lends no parameter
@@ -6821,6 +6821,81 @@ done
 if [ "$vs" = " 0 2 2" ] && [ "$lrc" = 0 ] && grep -qx "true" "$UR/vs1.out" && grep -q "(values)" "$UR/vs2.lean" && grep -q "(values)" "$UR/vs3.lean"; then
     ok "slices of numbers in the value layer: a struct's has a model, a view is refused by name"
 else bad "slices of numbers in the value layer (vterm$vs, Lean $lrc)"; head -2 "$UR/vs2.lean" "$UR/vs3.lean" | cut -c1-200 | sed 's/^/        /'; fi
+
+echo "== 3z3. a slice of numbers in an option (AGORA-1625)"
+# read after its option was taken over: refused (nurlc refuses it too; the
+# certificate is of the core IR, which says the same without its borrow walk)
+printf '%s\n' '@ some i n → ? [i { ^ @ ? [i { T [i | n 7] } }' '@ eat sink ? [i o → i { ^ 1 }' \
+    '@ main → i { : ? [i o ( some 4 ) ?? o { T s → { : i a ( eat o ) ^ - + a . s 0 5 } F → { ^ 1 } } }' > "$UR/so_after.nu"
+"$C" certify "$UR/so_after.nu" "${CA[@]}" > "$UR/so_after.out" 2>&1; crc=$?
+if [ "$crc" = 3 ] && grep -q "^refused" "$UR/so_after.out"; then ok "a payload read after its option was taken over: refused"
+else bad "a payload read after its option was taken over (certify rc $crc)"; tail -3 "$UR/so_after.out" | sed 's/^/        /'; fi
+# a payload given to a name that outlives its option, which nurlc copies, and a
+# caller's slice put into an option, which nurlc lends: neither is taken for a move
+printf '%s\n' '@ some i n → ? [i { ^ @ ? [i { T [i | n 7] } }' \
+    '@ main → i { : ~ [i k [i | 0 0] { : ? [i o ( some 4 ) ?? o { T s → { = k s } F → {} } } ^ - . k 1 7 }' > "$UR/so_kept.nu"
+"$C" certify "$UR/so_kept.nu" "${CA[@]}" > "$UR/so_kept.out" 2>&1; crc=$?
+printf '%s\n' '@ opt [i a → ? [i { ^ @ ? [i { T a } }' \
+    '@ main → i { : [i x [i | 5 6] ?? ( opt x ) { T s → { ^ - . s 1 6 } F → { ^ 1 } } }' > "$UR/so_lent.nu"
+"$C" certify "$UR/so_lent.nu" "${CA[@]}" > "$UR/so_lent.out" 2>&1; lrc=$?
+if [ "$crc" = 0 ] && ! grep -q "M.safe proved" "$UR/so_kept.out" && [ "$lrc" = 2 ] && grep -q "^unsupported: opt:" "$UR/so_lent.out"; then
+    ok "a payload that is copied out, and a caller's slice in an option: not taken for a move"
+else bad "a payload copied out (certify rc $crc), a caller's slice in an option ($lrc)"; tail -3 "$UR/so_kept.out" "$UR/so_lent.out"; fi
+
+echo "== 3z4. a second name handed to a function that takes it over (AGORA-2016)"
+# nurlc lends such a name and refuses the hand-over, but the core IR's line does
+# not say so: the term gave the owner away, and proved the program. A name that
+# takes the value over, and a second name given a value of its own, still do.
+second_name() { # NAME WANT MAIN
+    printf '%s\n' '$ `stdlib/core/string.nu`' '@ eat sink String x → i { ^ ( string_len x ) }' \
+        '@ mk → String { ^ ( string_from `abc` ) }' "$3" > "$UR/$1.nu"
+    "$C" certify "$UR/$1.nu" "${CA[@]}" > "$UR/$1.out" 2>&1; crc=$?
+    got=no; [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/$1.out" && got=yes
+    if [ "$got" = "$2" ]; then ok "a second name handed to a sink, $1: proved $2"
+    else bad "a second name handed to a sink, $1: proved $got, not $2 (certify rc $crc)"; fi
+}
+second_name sn_mutable no '@ main → i { : ~ String s ( mk ) : ~ String t s ^ - ( eat t ) 3 }'
+second_name sn_join no '@ main → i { : String a ( mk ) : ~ String t ? T a a ^ - ( eat t ) 3 }'
+second_name sn_param no '@ f String s → i { : String t s ^ ( eat t ) }
+@ main → i { ^ - ( f ( mk ) ) 3 }'
+second_name sn_moved yes '@ main → i { : String s ( mk ) : String t s ^ - ( eat t ) 3 }'
+second_name sn_given yes '@ main → i { : ~ String s ( mk ) : ~ String t s = t ( mk ) ^ - ( eat t ) 3 }'
+
+echo "== 3z5. an answer per call that the engine alone knows, and an owner made in an arm (AGORA-2030)"
+cp packages/nurl-cert/tests/lent_payload_or_fresh_per_call.nu "$UR/lp.nu"
+"$C" certify "$UR/lp.nu" "${CA[@]}" > "$UR/lp.out" 2>&1; crc=$?
+# (its lender given away before the answer is read: refused, as nurlc refuses it)
+{ grep -v '^@ main\|^    \|^}' "$UR/lp.nu"
+  printf '%s\n' '@ eat sink ( Vec J ) v → i { ^ ( vec_len [J] v ) }' \
+    '@ main → i { : ( Vec J ) v ( vec_new [J] ) ( vec_push [J] v @ J { Str ( string_from `abc` ) } ) : J a ( at v 0 ) : i k ( eat v ) ^ - + k ( len a ) 4 }'
+} > "$UR/lpb.nu"
+"$C" certify "$UR/lpb.nu" "${CA[@]}" > "$UR/lpb.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "^sum	at	.*retdyn=1" "$UR/lp.cert/Program.core" && python3 -c 'import json, sys
+st = {f["name"]: f["status"] for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}
+sys.exit(0 if all(st.get(n) in ("proved", "conditional") for n in ("at", "main")) else 1)' "$UR/lp.cert/manifest.json" \
+    && [ "$brc" = 3 ] && grep -q "^refused" "$UR/lpb.out"; then
+    ok "a lent payload or a fresh value, per call: translated; read after its lender was given away: refused"
+else bad "a lent payload or a fresh value, per call (certify rc $crc, the faulty one $brc)"; tail -3 "$UR/lp.out" "$UR/lpb.out"; fi
+printf '%s\n' '$ `stdlib/core/string.nu`' '@ nm i n → String { : String s ( string_new ) ( string_push_int s n ) ^ s }' \
+    '@ main → i { : s v ? > ( nurl_argc ) 0 ( string_data ( nm 12 ) ) `x` ( nurl_println `mid` ) ^ - ( nurl_str_len v ) 2 }' > "$UR/ar.nu"
+"$C" certify "$UR/ar.nu" "${CA[@]}" > "$UR/ar.out" 2>&1; crc=$?
+if [ "$crc" != 1 ] && ! grep -q "M.safe proved" "$UR/ar.out"; then ok "a join's view read after the owner made in its arm is gone: not proved"
+else bad "a join's view read after the owner made in its arm is gone (certify rc $crc)"; fi
+# correct programs around such a function: what the terms cannot show is
+# assumed, never refused, and the kernel makes the assumed function's stub
+nref=""
+for n in bare_s_view_returned_through_a_join_read_before_its_vec_is_cleared_runs_clean \
+    binding_of_a_per_call_result_handed_back_in_a_literal_keeps_the_callers_argument_runs_clean \
+    dyn_option_payload_handed_out fresh_slice_handed_back_through_a_lending_call_in_a_return_runs_clean \
+    payload_of_an_option_a_call_lent_on_some_runs_stored_in_a_literal_runs_clean; do
+    "$C" certify "tools/fuzz/holes/$n.nu" --out "$UR/pc.cert" "${CA[@]}" > "$UR/pc.out" 2>&1 || nref="$nref $n"
+    rm -rf "$UR/pc.cert"
+done
+if [ -z "$nref" ]; then ok "correct programs around an answer per call: none refused"
+else bad "correct programs around an answer per call, refused:$nref"; fi
+"$C" certify tools/fuzz/holes/dyn_option_result_bound.nu --out "$UR/pc.cert" "${CA[@]}" > "$UR/pc.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$UR/pc.out"; then ok "an assumed function that answers per call: its stub the kernel's"
+else bad "an assumed function that answers per call: its stub the kernel's (certify rc $crc)"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"

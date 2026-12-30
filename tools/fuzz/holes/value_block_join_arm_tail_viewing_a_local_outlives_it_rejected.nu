@@ -10,4 +10,10 @@ $ `stdlib/core/vec.nu`
     ^ ( vec_len [i] v )
 }
 
-@ main → i { ^ 0 }
+@ main → i {
+    : ( Vec ( Vec i ) ) o ( vec_new [( Vec i )] )
+    : ( Vec i ) e ( vec_new [i] )
+    ( vec_push [i] e 7 )
+    ( vec_push [( Vec i )] o e )
+    ^ - ( arm o F ) 1
+}
