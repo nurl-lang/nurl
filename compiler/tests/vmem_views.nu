@@ -8,35 +8,35 @@
 
 $ `stdlib/core/vec.nu`
 
-unsafe & `c` @ nurl_vmem_reserve i span → *u
+& `c` @ nurl_vmem_reserve i span → *u
 
-unsafe & `c` @ nurl_vmem_release *u base i span → v
+& `c` @ nurl_vmem_release *u base i span → v
 
-unsafe & `c` @ nurl_vmem_commit *u base i old i new → i
+& `c` @ nurl_vmem_commit *u base i old i new → i
 
-unsafe & `c` @ nurl_vmem_protect *u base i off i len i how → i
+& `c` @ nurl_vmem_protect *u base i off i len i how → i
 
-unsafe & `c` @ nurl_vmem_discard *u base i off i len → i
+& `c` @ nurl_vmem_discard *u base i off i len → i
 
-unsafe & `c` @ nurl_vmem_shared i n → i
+& `c` @ nurl_vmem_shared i n → i
 
-unsafe & `c` @ nurl_vmem_shared_free i fd → v
+& `c` @ nurl_vmem_shared_free i fd → v
 
-unsafe & `c` @ nurl_vmem_map *u base i off i len i fd i from i how → i
+& `c` @ nurl_vmem_map *u base i off i len i fd i from i how → i
 
-unsafe & `c` @ nurl_code_arena i n inout i rx → *u
+& `c` @ nurl_code_arena i n inout i rx → *u
 
-unsafe & `c` @ nurl_code_arena_free *u w i rx i n → v
+& `c` @ nurl_code_arena_free *u w i rx i n → v
 
-unsafe & `c` @ nurl_guard_mem_add *u base i span → i
+& `c` @ nurl_guard_mem_add *u base i span → i
 
-unsafe & `c` @ nurl_guard_mem_del *u base → v
+& `c` @ nurl_guard_mem_del *u base → v
 
-unsafe & `c` @ nurl_guard_code_add_ctx *u code i len *u stub → i
+& `c` @ nurl_guard_code_add_ctx *u code i len *u stub → i
 
-unsafe & `c` @ nurl_guard_code_del *u code → v
+& `c` @ nurl_guard_code_del *u code → v
 
-unsafe & `c` @ nurl_call_code2 *u f *u a *u c → i
+& `c` @ nurl_call_code2 *u f *u a *u c → i
 
 @ say s what b ok → v { ( nurl_print what ) ( nurl_println ? ok `: yes` `: NO` ) }
 

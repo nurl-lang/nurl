@@ -646,6 +646,10 @@ declaration. Calling another `unsafe` function is no use of the word. A
 generic is judged by all its instances. A `raw` function (§3.3e), a drop hook
 (its `unsafe` seals the handle) and the code of a dependency (`deps/`) are not
 judged.
+nurlc warns about an `unsafe &` outside the standard library, too: only
+`unsafe` code may call a foreign function declared there, whatever stands
+before its `&`. Before a type, a constant, a global or an import the word is an
+error.
 
 `String`, `Vec`, `HashMap`, `Box` / `Rc` / `Arc`, channels and structs
 of them release themselves; ordinary code needs no `unsafe`.

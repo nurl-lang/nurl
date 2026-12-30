@@ -2,7 +2,7 @@
 // only `unsafe` code may is reported, once per function: a plain one, one
 // that only calls another `unsafe` function, a generic (over all its
 // instances), a method of an impl, a closure's body counted with its
-// function's. Every construct safe code is refused keeps the word quiet, and
+// function's; and a foreign function, which only `unsafe` code may call anyway. Every construct safe code is refused keeps the word quiet, and
 // so do a `raw` function, whose word is for its callers, and a drop hook,
 // whose word seals its handle.
 $ `stdlib/core/string.nu`
@@ -35,6 +35,8 @@ unsafe @ in_a_closure i n → i {
 // Whether a later function changes the field it is handed is known at the end
 // of the module: this one only reads it.
 unsafe @ hands_a_field_to_a_reader Held h → i { ^ ( reads_it . h items ) }
+
+unsafe & `c` @ llabs i x → i
 
 // ── quiet ──
 
