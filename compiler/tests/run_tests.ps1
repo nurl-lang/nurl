@@ -421,6 +421,20 @@ public static class NurlMergedRun {
 '@
 }
 
+# ── objects of an earlier run ───────────────────────────────────
+# With NURL_TEST_OBJECTS=DIR (CI sets it) a program whose object took clang a
+# second or more keeps it in DIR, and a later run takes it when the module, the
+# compiler and the flags are the same: test_object in test_harness.sh, which
+# says why. nurlc still compiles every program, and every program is linked
+# and run. Unset, one clang call compiles and links, as ever.
+$Objects = $env:NURL_TEST_OBJECTS
+$ObjectsBy = ''
+if ($Objects) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Objects 'used') | Out-Null
+    $Objects = (Resolve-Path -LiteralPath $Objects).Path
+    $ObjectsBy = ((& $Clang --version) + (& $Clang -dumpmachine)) -join "`n"
+}
+
 # ── run in parallel ─────────────────────────────────────────────
 # Each worker is self-contained: it compiles, links, runs, then
 # compares/updates its own golden and returns a verdict object.
@@ -436,6 +450,8 @@ $results = $names | ForEach-Object -ThrottleLimit $Jobs -Parallel {
     $Runtime     = $using:Runtime
     $Clang       = $using:Clang
     $WinLibs     = $using:WinLibs
+    $Objects     = $using:Objects
+    $ObjectsBy   = $using:ObjectsBy
     $MaxOutLines = $using:MaxOutLines
     $Timeout     = $using:Timeout
     $CompileTimeout = $using:CompileTimeout
@@ -685,8 +701,33 @@ $results = $names | ForEach-Object -ThrottleLimit $Jobs -Parallel {
     else {
         # IR must hit disk for clang to consume it.
         [System.IO.File]::WriteAllText($ll, $r.Out, $enc0)
-        $linkArgs = @('-O2', $ll, $Runtime, '-lwinhttp') + $WinLibs + @('-o', $bin)
-        $lr = Run-Proc $Clang $linkArgs $RootDir
+        $input1 = $ll
+        $lr = $null
+        if ($Objects) {
+            $sha = [System.Security.Cryptography.IncrementalHash]::CreateHash('SHA256')
+            $sha.AppendData($enc0.GetBytes("$ObjectsBy`n-O2`n"))
+            $sha.AppendData([System.IO.File]::ReadAllBytes($ll))
+            $key  = [System.Convert]::ToHexString($sha.GetHashAndReset()).ToLowerInvariant()
+            $kept = Join-Path $Objects $key
+            $obj  = Join-Path $WorkDir "$name.o"
+            $use  = Test-Path -LiteralPath $kept
+            if ($use) { Copy-Item -LiteralPath $kept -Destination $obj -Force }
+            else {
+                $t0 = [System.Diagnostics.Stopwatch]::StartNew()
+                $lr = Run-Proc $Clang @('-O2', '-c', $ll, '-o', $obj) $RootDir
+                if ($lr.Code -eq 0 -and $t0.ElapsedMilliseconds -ge 1000) {
+                    Copy-Item -LiteralPath $obj -Destination "$kept.$PID.$name" -Force
+                    [System.IO.File]::Move("$kept.$PID.$name", $kept, $true)
+                    $use = $true
+                }
+            }
+            if ($use) { [System.IO.File]::WriteAllText((Join-Path $Objects "used/$key"), '') }
+            $input1 = $obj
+        }
+        if ($null -eq $lr -or $lr.Code -eq 0) {
+            $linkArgs = @('-O2', $input1, $Runtime, '-lwinhttp') + $WinLibs + @('-o', $bin)
+            $lr = Run-Proc $Clang $linkArgs $RootDir
+        }
         if ($lr.Code -ne 0) {
             # link.exe reports the unresolved SYMBOLS (LNK2019) on
             # STDOUT and clang only relays the exit code on stderr —
