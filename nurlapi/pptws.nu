@@ -27,9 +27,17 @@ $ `stdlib/ext/http_full.nu`
 // most a voice frame is held up here, in ms.
 : i PPT_TICK 5
 
-// The frames an outbox holds, two seconds of voice. To a client that reads
-// slower the ones past it are lost, as they are late anyway.
+// The frames an outbox holds, two seconds of voice. A client that reads slower
+// loses the oldest ones, which are late anyway, and never the newest: that may
+// be who is on the channel now.
 : i PPT_OUTBOX 100
+
+// A client that has said nothing for this long is gone, in ms…
+: i PPT_IDLE 30000
+
+// …and so is one that began a frame and has not ended it in this time. While
+// its frame is read, what the others send it waits.
+: i PPT_FRAME 2000
 
 : PptOut { i opcode ( Vec u ) data }
 
@@ -54,7 +62,8 @@ $ `stdlib/ext/http_full.nu`
     : ~ i k 0
     ~ < k ( vec_len [PptMember] . r members ) {
         : PptMember m ( vec_at [PptMember] . r members k )
-        ? && && != . m id but ( string_eq . m channel chan ) < ( chan_len [PptOut] . m outbox ) PPT_OUTBOX {
+        ? && != . m id but ( string_eq . m channel chan ) {
+            ? >= ( chan_len [PptOut] . m outbox ) PPT_OUTBOX { ?? ( chan_try_recv [PptOut] . m outbox ) { T _ → {} F → {} } } {}
             : b _s ( chan_send [PptOut] . m outbox @ PptOut { opcode ( vec_clone [u] data ) } )
         } {}
         = k + k 1
@@ -92,13 +101,16 @@ $ `stdlib/ext/http_full.nu`
     } )
 }
 
-// Everything the outbox holds, to the client. F: it is gone.
+// What the outbox holds, to the client, but no more than fits it: the others
+// may go on filling it, and the client is to be heard too. F: it is gone.
 @ __ppt_flush PptMember me TcpConn conn → b {
-    ~ T {
+    : ~ i k 0
+    ~ < k PPT_OUTBOX {
         ?? ( chan_try_recv [PptOut] . me outbox ) {
             T o → { ?? ( ws_write_frame conn T . o opcode . o data ) { T _ → {} F _ → { ^ F } } }
             F → { ^ T }
         }
+        = k + k 1
     }
     ^ T
 }
@@ -120,12 +132,11 @@ $ `stdlib/ext/http_full.nu`
     }
 }
 
-// per-connection loop: until the client closes, or says nothing for as long as
-// a frame may take
+// per-connection loop: until the client closes or falls silent
 @ __ppt_loop PptMember me TcpConn conn → v {
-    : WsLimits lim @ WsLimits { 262144 1048576 30000 64 }
+    : WsLimits lim @ WsLimits { 262144 1048576 PPT_FRAME 64 }
     : ~ i heard ( now_ms )
-    ~ && ( __ppt_flush me conn ) < - ( now_ms ) heard . lim read_timeout_ms {
+    ~ && ( __ppt_flush me conn ) < - ( now_ms ) heard PPT_IDLE {
         : i ready ( tcp_wait_io conn T F PPT_TICK )
         ? < ready 0 { ^ } {}
         ? > ready 0 {
@@ -142,7 +153,7 @@ $ `stdlib/ext/http_full.nu`
         ? ! ( string_starts_with . req path `/pptws/` ) { ^ F } {}
         ? ! ( ws_is_upgrade req ) { ^ F } {}
         ?? ( ws_perform_handshake conn req ) { T _ → {} F _ → { ^ T } }
-        ( tcp_set_timeout conn 30000 )
+        ( tcp_set_timeout conn PPT_IDLE )
         : PptMember me ( __ppt_join ( __ppt_chan . req path ) )
         ( __ppt_loop me conn )
         ( __ppt_leave me )

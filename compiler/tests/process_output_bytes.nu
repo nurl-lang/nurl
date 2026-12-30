@@ -18,7 +18,7 @@ $ `stdlib/std/process.nu`
 }
 
 @ main → i {
-    ?? ( process_run_shell `printf 'a\0b\n'; printf 'e\0' >&2` ) {
+    ?? ( process_run2 `sh` `-c` `printf 'a\0b\n'; printf 'e\0' >&2` ) {
         T o → {
             ( show `stdout` ( output_stdout_bytes o ) )
             ( show `stderr` ( output_stderr_bytes o ) )
@@ -26,7 +26,7 @@ $ `stdlib/std/process.nu`
         }
         F _ → { ( nurl_println `could not run` ) }
     }
-    ?? ( process_run_shell `exit 0` ) {
+    ?? ( process_run2 `sh` `-c` `exit 0` ) {
         T o → { ( show `none` ( output_stdout_bytes o ) ) }
         F _ → { ( nurl_println `could not run` ) }
     }

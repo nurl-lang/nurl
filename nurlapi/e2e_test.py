@@ -25,6 +25,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import sys
 import time
 import urllib.error
@@ -1575,7 +1576,10 @@ class _Ws:
 
     def __init__(self, base: str, channel: str) -> None:
         u = urllib.parse.urlparse(base)
-        self.s = socket.create_connection((u.hostname, u.port or 80), timeout=10)
+        tls = u.scheme == "https"
+        self.s = socket.create_connection((u.hostname, u.port or (443 if tls else 80)), timeout=10)
+        if tls:
+            self.s = ssl.create_default_context().wrap_socket(self.s, server_hostname=u.hostname)
         key = base64.b64encode(os.urandom(16)).decode()
         self.s.sendall((f"GET /pptws/{channel} HTTP/1.1\r\nHost: {u.netloc}\r\nUpgrade: websocket\r\n"
                         f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
@@ -1639,6 +1643,22 @@ def t_voice_relay(c: Client) -> None:
     assert_eq("a ping is answered", b.recv(), (10, b"are you there"))
     b.send(8, b"")
     assert_eq("one that leaves is counted out", count(a), 1)
+    # one that does not read: it loses old frames, not who is there, and
+    # holds up nobody
+    slow = _Ws(c.base, chan)
+    assert_eq("one that will not read", (count(slow), count(a)), (2, 2))
+    for i in range(400):
+        a.send(2, bytes([i % 251]) * 100)
+    late = _Ws(c.base, chan)
+    assert_eq("nobody waits for it", (count(late), count(a)), (3, 3))
+    last = {}
+    while last.get("count") != 3:
+        op, data = slow.recv()
+        last = json.loads(data) if op == 1 else {}
+    ok("it learns who is there all the same")
+    slow.send(8, b"")
+    late.send(8, b"")
+    assert_eq("both are gone", sorted((count(a), count(a))), [1, 2])
     # one that goes without a word, and the rest go on
     d = _Ws(c.base, chan)
     assert_eq("one more", (count(a), count(d)), (2, 2))
