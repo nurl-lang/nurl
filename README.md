@@ -15,6 +15,8 @@ Then prove it with nurl --certify, and show me the certificate.
 
 **Site and documentation:** <https://nurl-lang.org> · **Playground and MCP endpoint:** <https://play.nurl-lang.org> · **The film's source:** [`examples/film/`](examples/film/README.md)
 
+**NURL is looking for contributors.** Bug reports, examples, documentation, library modules and compiler work are all welcome: start with [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 [![Sponsored by CodeRabbit](webdocs/public/graphics/sponsors/coderabbit-badge.svg)](https://www.coderabbit.ai)
 
 ---

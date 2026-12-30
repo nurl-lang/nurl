@@ -36,7 +36,7 @@ unsafe @ honest Cv c * Pen p f t → v {
         } {}
         = k + k 1
     }
-    ( word_in c p ( u6 ) `each with its task and how to stay clear of it` 34.0 60.0 740.0 ( c_dim ) * al ( lin + op 1.2 + op 1.5 t ) )
+    ( word_in c p ( u6 ) `Pick one and help close it.` 40.0 60.0 742.0 ( scale3 ( c_mint ) 1.15 ) * al ( lin + op 1.2 + op 1.5 t ) )
 }
 
 unsafe @ paste Cv c * Pen p f t → v {
@@ -82,7 +82,7 @@ unsafe @ last_card Cv c * Pen p f t i sub → v {
     ( paint2 c p ( scale3 ( c_white ) + 1.1 * 2.0 ( hit q 0.0 0.3 ) ) ( mix3 ( c_white ) ( c_mint ) 0.55 ) ( ramp 0.0 0.1 q ) T 1.0 0.0 )
     ( pen_id p )
     ( word_in_c c p ( u8f ) `nurl-lang.org` 66.0 540.0 1494.0 ( scale3 ( c_mint ) 1.25 ) ( lin 0.45 0.75 q ) )
-    ( word_in_c c p ( u6 ) `free and open source` 34.0 540.0 1548.0 ( scale3 ( c_white ) 0.7 ) ( lin 0.6 0.9 q ) )
+    ( word_in_c c p ( u6 ) `open source · contributors welcome` 36.0 540.0 1548.0 ( scale3 ( c_white ) 0.7 ) ( lin 0.6 0.9 q ) )
 }
 
 unsafe @ ending Cv c * Pen p f t i sub → v {

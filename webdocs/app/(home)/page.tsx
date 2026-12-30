@@ -188,6 +188,7 @@ export default function HomePage() {
                 {name}
               </a>
             ))}
+            <ExternalLink href={`${repoUrl}/blob/${gitConfig.branch}/CONTRIBUTING.md`}>Join them →</ExternalLink>
           </div>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-sm text-fd-muted-foreground">
             <span>Sponsored by</span>
