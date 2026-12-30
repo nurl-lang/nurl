@@ -79,3 +79,16 @@ $ `h264_slice.nu`
     = . st offset 0
     ^ @ H4Poc { - . p top low - . p bottom low }
 }
+
+// How far a vector to the first picture is stretched on the way to `now`
+// when it spans from one to the other (8.4.1.2.3); -10000 when it is not.
+@ _h4_stretch i now i poc0 i poc1 b long → i {
+    : i td ( __hq_hold - poc1 poc0 128 127 )
+    ? | long == td 0 { ^ -10000 } {}
+    : i tb ( __hq_hold - now poc0 128 127 )
+    : i half / td 2
+    : i tx / + 16384 ? < half 0 - 0 half half td
+    ^ ( __hq_hold >> + * tb tx 32 6 1024 1023 )
+}
+
+inline @ __hq_hold i v i low i high → i { ^ ? < v - 0 low - 0 low ? > v high high v }

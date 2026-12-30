@@ -12,17 +12,11 @@
 // `.m4v`, `.mov`): the name says which. Pictures go to the file as they come;
 // what stays in memory is one number for each.
 //
-// Until it is finished the file grows in a directory of its own beside
-// `path`, `video.part.` and six letters that nothing had for a name, and
-// only then takes its place: a run that breaks off leaves an older file as it
-// was, two runs do not meet, and no link leads a picture anywhere else.
+// The file has its name only once it is finished (out_file.nu).
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
-$ `stdlib/std/fs.nu`
-$ `stdlib/std/path.nu`
-$ `stdlib/std/bytes.nu`
 $ `deps/image/src/core.nu`
 $ `deps/image/src/ops.nu`
 $ `deps/image/src/yuv.nu`
@@ -30,19 +24,16 @@ $ `deps/image/src/jpeg.nu`
 $ `deps/image/src/jpeg_enc.nu`
 $ `err.nu`
 $ `timebase.nu`
-$ `source.nu`
 $ `demux.nu`
 $ `frame.nu`
+$ `out_file.nu`
 
 // The containers it can write, each a file of its own.
 $ `avi_write.nu`
 $ `mp4_write.nu`
 
 : VidWriter {
-    File out
-    String path
-    String dir  // where it is until it is finished
-    String part  // and what it is called there
+    VidOutFile place
     VidOut o
     i quality
     i pictures
@@ -51,76 +42,28 @@ $ `mp4_write.nu`
     i first  // when the first frame of another video is shown
     b told  // how long the last one stays is known
     b mp4
-    b open  // until it has its name
-    b broken  // something could not be written: what is there fits no more
-}
-
-@ __vw_is s path s ext → b {
-    : i n ( nurl_str_len path )
-    : i m ( nurl_str_len ext )
-    ? <= n m { ^ F } {}
-    : String low ( string_to_lower ( string_from ( nurl_str_slice path - n m m ) ) )
-    ^ != 0 ( nurl_str_eq ( string_data low ) ext )
-}
-
-@ __vw_failed inout VidWriter w IoErr e → !v VideoErr {
-    = . w broken T
-    ^ @ !v VideoErr { F ( vid_err_io `cannot write the video` e ) }
 }
 
 @ __vw_put inout VidWriter w ( Vec u ) data → !v VideoErr {
-    ?? ( file_write_chunk . w out data ) {
-        T _ → { = . . w o at + . . w o at ( vec_len [u] data ) ^ @ !v VideoErr { T 0 } }
-        F e → { ^ ( __vw_failed w e ) }
-    }
-}
-
-// Whether more can be written.
-@ __vw_ready VidWriter w → !v VideoErr {
-    ? ! . w open { ^ @ !v VideoErr { F ( vid_err_unsupported `this video is finished` ) } } {}
-    ? . w broken { ^ @ !v VideoErr { F @ VideoErr { VideoIo ( string_from `cannot write the video: a part of it is missing` ) } } } {}
+    \ ( _vd_file_put . w place data )
+    = . . w o at . . w place at
     ^ @ !v VideoErr { T 0 }
-}
-
-// `data` at byte `off` of what is already written.
-@ __vw_patch inout VidWriter w i off ( Vec u ) data → !v VideoErr {
-    ?? ( file_seek . w out off FS_SEEK_SET ) {
-        T _ → {}
-        F e → { ^ ( __vw_failed w e ) }
-    }
-    ?? ( file_write_chunk . w out data ) {
-        T _ → { ^ @ !v VideoErr { T 0 } }
-        F e → { ^ ( __vw_failed w e ) }
-    }
 }
 
 // Begin a video of w × h pictures, `num / den` of them a second. `quality`
 // is that of the JPEGs, 1 to 100.
 @ vid_writer s path i w i h i num i den i quality → !VidWriter VideoErr {
-    : b avi ( __vw_is path `.avi` )
-    : b mov ( __vw_is path `.mov` )
-    ? ! | | avi mov | ( __vw_is path `.mp4` ) ( __vw_is path `.m4v` ) {
+    : b avi ( _vd_ends path `.avi` )
+    : b mov ( _vd_ends path `.mov` )
+    ? ! | | avi mov | ( _vd_ends path `.mp4` ) ( _vd_ends path `.m4v` ) {
         ^ @ !VidWriter VideoErr { F ( vid_err_unsupported `a video is written as .avi, .mp4, .m4v or .mov` ) }
     } {}
     // (a JPEG has no more, and neither has a sample entry of MP4)
     ? | | < w 1 < h 1 | > w 65500 > h 65500 { ^ @ !VidWriter VideoErr { F ( vid_err_limit `a picture of a video is 1 to 65500 samples a side` ) } } {}
     ? | | < num 1 < den 1 | > num 2147483647 > den 2147483647 { ^ @ !VidWriter VideoErr { F ( vid_err_limit `the frame rate of a video is above 0` ) } } {}
-    // (found out now, not after the last picture)
-    ? == 2 ( nurl_path_type path ) { ^ @ !VidWriter VideoErr { F @ VideoErr { VideoIo ( string_from `cannot write the video: a directory has its name` ) } } } {}
-    : String name ( path_basename path )
-    : !String IoErr made ( fs_tempdir ( string_data ( path_dirname path ) ) `video.part.` )
-    : String dir ?? made { T d → d F e → { ^ @ !VidWriter VideoErr { F ( vid_err_io `cannot write the video` e ) } } }
-    : String part ( path_join ( string_data dir ) ( string_data name ) )
-    : !File IoErr opened ( file_create ( string_data part ) )
-    : File out ?? opened {
-        T f → f
-        F e → {
-            ?? ( dir_remove ( string_data dir ) ) { T _ → {} F _ → {} }
-            ^ @ !VidWriter VideoErr { F ( vid_err_io `cannot write the video` e ) }
-        }
-    }
+    : VidOutFile place \ ( _vd_file path )
     : ~ VidWriter w1 @ VidWriter {
-        out ( string_from path ) dir part @ VidOut { w h ( vid_timebase den num ) mov 0 ( vec_new [i32] ) ( vec_new [i32] ) } quality 0 0 0 0 F ! avi T F
+        place @ VidOut { w h ( vid_timebase den num ) mov 0 ( vec_new [i32] ) ( vec_new [i32] ) } quality 0 0 0 0 F ! avi
     }
     \ ( __vw_put w1 ? avi ( _vd_avi_head . w1 o ) ( _vd_mp4_head . w1 o ) )
     ^ @ !VidWriter VideoErr { T w1 }
@@ -136,7 +79,7 @@ $ `mp4_write.nu`
 // One more picture, that is a JPEG already. Its header is read, no more: that
 // the rest of it is whole is the caller's word.
 @ vid_write_jpeg inout VidWriter w ( Vec u ) data → !v VideoErr {
-    \ ( __vw_ready w )
+    \ ( _vd_file_ready . w place )
     \ ( __vw_fits w data )
     ^ ( __vw_add w data )
 }
@@ -172,7 +115,7 @@ $ `mp4_write.nu`
 
 // One more picture, of the video's size.
 @ vid_write inout VidWriter w Image im → !v VideoErr {
-    \ ( __vw_ready w )
+    \ ( _vd_file_ready . w place )
     : ( Vec u ) data \ ( __vw_code w im )
     ^ ( __vw_add w data )
 }
@@ -187,7 +130,7 @@ $ `mp4_write.nu`
 // The picture that is shown from `slot` on, counted in pictures from the
 // start: the one before it stays until then.
 @ vid_write_at inout VidWriter w i slot Image im → !v VideoErr {
-    \ ( __vw_ready w )
+    \ ( _vd_file_ready . w place )
     // (first, for a picture that is refused leaves the others as they are)
     : ( Vec u ) data \ ( __vw_code w im )
     ? > ( vec_len [i32] . . w o holds ) 0 {
@@ -219,7 +162,7 @@ $ `mp4_write.nu`
 // A writer for pictures that are shown when the frames of `f` are: in MP4 at
 // exactly those times, in AVI, which has none, at `f`'s average rate.
 @ vid_writer_like s path VidStream f i w i h i quality → !VidWriter VideoErr {
-    ? ! ( __vw_is path `.avi` ) { ^ ( vid_writer path w h . . f tb den . . f tb num quality ) } {}
+    ? ! ( _vd_ends path `.avi` ) { ^ ( vid_writer path w h . . f tb den . . f tb num quality ) } {}
     ? | < . f packets 1 < . f duration 1 { ^ ( vid_writer path w h 25 1 quality ) } {}
     // packets · den / (duration · num) of them a second
     : VidTimebase each ( vid_timebase * . f duration . . f tb num * . f packets . . f tb den )
@@ -248,43 +191,20 @@ $ `mp4_write.nu`
         ? & > n 1 ! . w told { ( __vw_hold w # i ( vec_at [i32] . . w o holds - n 2 ) ) } {}
         : i end . . w o at
         \ ( __vw_put w ( _vd_mp4_tail . w o ) )
-        \ ( __vw_patch w _VD_MP4_SIZE_AT ( _vd_mp4_size - end _VD_MP4_DATA_AT ) )
+        \ ( _vd_file_patch . w place _VD_MP4_SIZE_AT ( _vd_mp4_size - end _VD_MP4_DATA_AT ) )
     } {
         \ ( __vw_put w ( _vd_avi_tail . w o ) )
-        \ ( __vw_patch w 0 ( _vd_avi_head . w o ) )
+        \ ( _vd_file_patch . w place 0 ( _vd_avi_head . w o ) )
     }
-    // (what was written may only now reach a full disk)
-    ?? ( file_flush . w out ) { T _ → {} F e → { ^ ( __vw_failed w e ) } }
-    ?? ( file_close . w out ) { T _ → {} F e → { ^ ( __vw_failed w e ) } }
-    ^ @ !v VideoErr { T 0 }
+    ^ ( _vd_file_close . w place )
 }
 
 // Complete the file and give it its name. Without a picture it is no video,
 // and an older one stays.
 @ vid_writer_finish inout VidWriter w → !i VideoErr {
-    \ ( __vw_ready w )
+    \ ( _vd_file_ready . w place )
     ? == 0 . w pictures { ^ @ !i VideoErr { F ( vid_err_unsupported `there is no picture for the video` ) } } {}
     \ ( __vw_end w )
-    ?? ( fs_rename ( string_data . w part ) ( string_data . w path ) ) {
-        F e → {
-            = . w broken T
-            ^ @ !i VideoErr { F ( vid_err_io `cannot write the video` e ) }
-        }
-        T _ → {
-            = . w open F
-            ?? ( dir_remove ( string_data . w dir ) ) { T _ → {} F _ → {} }
-            ^ @ !i VideoErr { T . w pictures }
-        }
-    }
-}
-
-// One that has not got its name leaves nothing behind.
-% Drop VidWriter {
-    @ drop sink VidWriter w → v {
-        ? . w open {
-            ?? ( file_close . w out ) { T _ → {} F _ → {} }
-            ?? ( file_delete ( string_data . w part ) ) { T _ → {} F _ → {} }
-            ?? ( dir_remove ( string_data . w dir ) ) { T _ → {} F _ → {} }
-        } {}
-    }
+    \ ( _vd_file_take . w place )
+    ^ @ !i VideoErr { T . w pictures }
 }

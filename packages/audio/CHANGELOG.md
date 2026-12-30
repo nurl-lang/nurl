@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.3] — 2026-12-30
+
+Requires NURL 0.106.0.
+
+### Added
+
+- An AAC-LC encoder, `src/aac.nu`: `aac_encoder`, `aac_push`, `aac_finish`, `aac_config`, `aac_delay` and `aac_adts`. Samples are pushed in pieces of any size and raw access units come out, with the bytes an MP4 describes them by; memory does not grow with the length. 32, 44.1 and 48 kHz, one or two channels, 32 to 160 kbit/s for each. Short blocks at sudden sounds, a masking threshold for each band, mean and difference of channels that are alike, all books of the spectrum, bits saved for what is hard.
+- `wav_open` and `wav_next`: a WAV file read a piece at a time, for sound longer than memory should hold.
+- `audio aac <in.wav> <out.aac> --bitrate 160`: a WAV as AAC with ADTS headers.
+
 ## [0.9.2] — 2026-12-19
 
 Requires NURL 0.73.0.
