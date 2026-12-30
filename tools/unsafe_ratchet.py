@@ -36,9 +36,6 @@ DECL = re.compile(r"(?<![\w`:])((?:" + WORDS + r"\s+)*" + WORDS
 MARK = re.compile(r"(?<![\w:])unsafe\s*(?:\bpub\s*)?%\s*(?:Send|Sync)\b[^{}]*\{")
 TEST = re.compile(r"(^|/)tests?/|^tools/fuzz/|/nurlc_lastgood\.nu$")
 SPLIT = {"packages", "examples", "unikernel"}
-# Areas where the lines are shown and not bound: a line anybody adds to one of
-# the compiler's thousand-line gen_* functions would count.
-LINES_FREE = {"compiler"}
 
 
 def area(path):
@@ -169,7 +166,7 @@ def main(argv):
             continue
         for i, what in ((0, "unsafe or raw functions"), (1, "lines inside them"),
                         (2, "of them without '// SAFETY:'"), (3, "unsafe % Send / % Sync promises")):
-            if r[i] > b[i] and not (i == 1 and a in LINES_FREE):
+            if r[i] > b[i]:
                 bad.append(f"{a}: {r[i]} {what}, {b[i]} at the base")
     for line in bad:
         print(line)
