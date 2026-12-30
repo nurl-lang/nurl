@@ -535,7 +535,8 @@ A function or method declaration may carry a leading `unsafe` prefix
 (in an `impl` block, `unsafe @ name …`). Only an `unsafe` function may
 
 - read or write through a raw pointer `*T` (`. p field`, `= . p field x`,
-  `. p k`);
+  `. p k`), or hand what it points at to an `inout` parameter, which writes
+  it (`( f . p field )`);
 - cast to a pointer type (`# *T x`, `# s x`) — the null pointer
   `# *T 0` stays safe;
 - call a function that takes or hands back a raw pointer (`*T` in a

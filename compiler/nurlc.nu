@@ -51369,6 +51369,11 @@ unsafe @ origin_guard_retained i root s key → b {
         ? | ( seq element `void` ) >= ( nurl_str_find element `(` ) 0 {
             ( die lex `inout element requires a typed data pointer` )
         } {}
+        // The callee writes through the pointer: raw memory, as `= . p x v`
+        // is (gen_field_store).
+        ? & ( bck_sound ) ! ( bck_unsafe_ctx ) {
+            ( die lex ( nurl_str_cat3 `handing what the raw pointer '` obj `' points at to an inout parameter writes through the pointer, which is raw memory only an 'unsafe' function may touch: the compiler cannot tell whether what it points at is still alive or in bounds. Hand over a binding, a field of one or a Vec's element taken out, changed and put back with vec_set, or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
+        } {}
         : ~ s pointer ( param_reg obj )
         ? ! pparam {
             = pointer ( nurl_cg_reg cg )
