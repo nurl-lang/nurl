@@ -24,7 +24,7 @@ $ `stdlib/core/vec.nu`
 
 // ── The program's side ──────────────────────────────────────────────
 
-// The one place the samples' address leaves NURL. Sound because the host
+// SAFETY: the one place the samples' address leaves NURL. Sound because the host
 // only reads, only `vec_len` samples from the start of the Vec's own
 // buffer, and only during this call (it copies them into its queue and
 // keeps no pointer), while `samples` is borrowed for the whole call, so
