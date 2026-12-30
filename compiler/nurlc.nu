@@ -161101,7 +161101,79 @@ unsafe @ __dce_find i from s needle → i {
 // a write and nowhere to a search, and no function hands out its address but
 // ir_text, whose view knows the length.
 
-// SAFETY: see ir_*, above.
+// `txt` in the module's place, till __ir_back is given what this answers.
+: IrWas { i mod i len }
+
+// SAFETY: raw, as `txt` has to stand till __ir_back: the functions below, which
+// alone call the two, borrow it for a call that begins and ends in between.
+raw @ __ir_use s txt → IrWas {
+    : IrWas was @ IrWas { g_dce_mod g_dce_mod_len }
+    = g_dce_mod # i txt
+    = g_dce_mod_len ( strlen txt )
+    ^ was
+}
+
+// SAFETY: raw: `was` is what the last __ir_use answered, whose text still stands.
+raw @ __ir_back IrWas was → v {
+    = g_dce_mod . was mod
+    = g_dce_mod_len . was len
+}
+
+// `txt`, a function that stands in for one of the module's, written.
+// SAFETY: see __ir_use.
+unsafe @ __ir_write_text s txt i part → v {
+    : IrWas was ( __ir_use txt )
+    ( __ir_write_function 0 g_dce_mod_len part )
+    ( __ir_back was )
+}
+
+// …declared.
+// SAFETY: see __ir_use.
+unsafe @ __sp_declare_text s txt → v {
+    : IrWas was ( __ir_use txt )
+    ( __sp_declare 0 g_dce_mod_len )
+    ( __ir_back was )
+}
+
+// __bsv_fn of the module's bytes [st, st + n), which it reads as a text of their own.
+// SAFETY: the bytes are inside the module's text, which stands.
+unsafe @ __bsv_fn_at i st i n → s {
+    ? | | < st 0 < n 0 > n - g_dce_mod_len st { ^ ( nurl_str_cat `` `` ) } {}
+    : IrWas was @ IrWas { g_dce_mod g_dce_mod_len }
+    = g_dce_mod + g_dce_mod st
+    = g_dce_mod_len n
+    : s out ( __bsv_fn ( ir_text ) 0 n )
+    ( __ir_back was )
+    ^ out
+}
+
+// The passes that work on a whole module, on `mod`.
+// SAFETY: see __ir_use. __types_first moves lines inside `mod`, which is as long
+// after it.
+unsafe @ __types_first_of s mod → v {
+    : IrWas was ( __ir_use mod )
+    ( __types_first )
+    ( __ir_back was )
+}
+
+// SAFETY: see __ir_use.
+unsafe @ __bsv_prepare_text s mod i n → v {
+    : IrWas was ( __ir_use mod )
+    ( __bsv_prepare mod n )
+    ( __ir_back was )
+}
+
+// SAFETY: see __ir_use.
+unsafe @ __dce_emit_text s mod → v {
+    : IrWas was ( __ir_use mod )
+    ( __dce_emit_module mod g_dce_mod_len )
+    ( __ir_back was )
+}
+
+// The module's text, to be read.
+// SAFETY: see ir_*, above. The text stands as long as the call that __ir_use put it
+// there for, and a view is no longer than a call under that one: checked code keeps
+// none in a global.
 unsafe inline @ ir_text → ( Slice u ) {
     ^ @ ( Slice u ) { # *u # s g_dce_mod g_dce_mod_len }
 }
@@ -167338,15 +167410,9 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
         ? & != 0 g_dce_map >= ( ir_find st - he st `@_nurl_main(` ) 0 {
             : s g ( __xd_main st en )
             ? > ( nurl_str_len g ) 0 {
-                : i m0 g_dce_mod
-                : i ml0 g_dce_mod_len
-                = g_dce_mod # i g
-                = g_dce_mod_len ( nurl_str_len g )
                 = g_xd_in T
-                ( __ir_write_function 0 g_dce_mod_len part )
+                ( __ir_write_text g part )
                 = g_xd_in F
-                = g_dce_mod m0
-                = g_dce_mod_len ml0
                 ^ v
             } {}
         } {}
@@ -167358,21 +167424,11 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
         : i fl - en st
         : ( Slice u ) fv ( slice_window [u] ( ir_text ) st fl )
         ? ( __bsv_names fv 0 fl ) {
-            : i m0 g_dce_mod
-            : i ml0 g_dce_mod_len
-            = g_dce_mod + g_dce_mod st
-            = g_dce_mod_len fl
-            : s g ( __bsv_fn fv 0 fl )
-            = g_dce_mod m0
-            = g_dce_mod_len ml0
+            : s g ( __bsv_fn_at st fl )
             ? > ( nurl_str_len g ) 0 {
-                = g_dce_mod # i g
-                = g_dce_mod_len ( nurl_str_len g )
                 = g_bsv_in T
-                ( __ir_write_function 0 g_dce_mod_len part )
+                ( __ir_write_text g part )
                 = g_bsv_in F
-                = g_dce_mod m0
-                = g_dce_mod_len ml0
                 ^ v
             } {}
         } {}
@@ -167651,22 +167707,20 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     // Every type definition goes first (see __types_first), in place:
     // the caller's module is not read again after it is emitted. A
     // module main readied has them there already (g_tf_done).
-    ? ! g_tf_done { = g_dce_mod # i mod0 = g_dce_mod_len mlen ( __types_first ) } {}
-    ( __dce_emit_module mod0 mlen )
+    ? ! g_tf_done { ( __types_first_of mod0 ) } {}
+    ( __dce_emit_text mod0 )
 }
 
 @ __dce_emit_module s mod i mlen → v {
     : i g_dce_keep_n ( nurl_str_len g_dce_keep )
     : ( Slice u ) g_dce_keep_p ( slice_of_str g_dce_keep )
-    = g_dce_mod # i mod
-    = g_dce_mod_len mlen
     // A recursion through wide signatures is split first (__vabi_cycles),
     // when the module is written — the pass that only asks which calls
     // may panic reads it as it is. The split module is written instead.
     ? & != 0 g_vabi_tab ! g_dce_unw_pass {
         : s vm ( __vabi_cycles mod mlen )
         ( nurl_sym_free g_vabi_tab ) = g_vabi_tab 0
-        ? > ( nurl_str_len vm ) 0 { ( __dce_emit_module vm ( strlen vm ) ) ^ v } {}
+        ? > ( nurl_str_len vm ) 0 { ( __dce_emit_text vm ) ^ v } {}
     } {}
     = g_split_n 0
     // (`--no-dce` alone goes the same way, with every function live: the
@@ -167852,7 +167906,7 @@ unsafe @ __idb_drop → v {
 // stand (resolve_unw_refills): every function live, nothing printed.
 @ dce_unw_resolve s mod → v {
     = g_dce_unw_pass T
-    ( __dce_emit_module mod ( nurl_str_len mod ) )
+    ( __dce_emit_text mod )
     = g_dce_unw_pass F
 }
 
@@ -168224,13 +168278,7 @@ unsafe @ __sp_puts s t → v {
     : s low ( nurl_str_cat ( nurl_sym_get g_sp_bsvh ( nurl_str_int ei ) ) `` )
     // (__sp_declare reads the module's bytes: it reads the rewritten line
     // in their place, as __ir_write_function writes a rewritten body)
-    : i m0 g_dce_mod
-    : i ml0 g_dce_mod_len
-    = g_dce_mod # i low
-    = g_dce_mod_len ( nurl_str_len low )
-    ( __sp_declare 0 g_dce_mod_len )
-    = g_dce_mod m0
-    = g_dce_mod_len ml0
+    ( __sp_declare_text low )
 }
 
 // One global definition line, for the part currently being written.
@@ -169736,13 +169784,9 @@ unsafe @ __stdout_done → b { ^ == ( fflush # *u 0 ) # i32 0 }
         // that keep their aggregates read (__bsv_prepare): each function
         // naming one is rewritten through memory as it is written.
         : i __ml ( strlen __mod )
-        = g_dce_mod # i __mod
-        = g_dce_mod_len __ml
-        ( __types_first )
+        ( __types_first_of __mod )
         = g_tf_done T
-        ( __bsv_prepare __mod __ml )
-        = g_dce_mod 0
-        = g_dce_mod_len 0
+        ( __bsv_prepare_text __mod __ml )
         ? != g_dbg_enabled 0 { ( nurl_print_buf_start ) } {}
         ? != 0 ( nurl_str_len g_coverage_prefix ) {
             : b __cov ( emit_coverage_modules __mod )
