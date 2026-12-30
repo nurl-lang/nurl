@@ -1,0 +1,9 @@
+[package]
+name = "bvh"
+version = "0.1.0"
+nurl-version = "0.107.0"
+license = "MIT OR Apache-2.0"
+description = "Bounding volume hierarchies in pure NURL, for rays and for finding what is near: a binned surface-area-heuristic builder over boxes, on as many threads as there are, with the same tree for any number of them; the tree collapsed to eight children a node in 80 bytes, as a GPU walks it; and ray and box queries on the host."
+
+[dependencies]
+vmath = { path = "../vmath", version = "^0.1" }

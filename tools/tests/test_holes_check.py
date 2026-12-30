@@ -77,9 +77,20 @@ class HolesCheck(unittest.TestCase):
         with open(nurl, "w") as f:
             f.write(STANDIN)
         os.chmod(nurl, os.stat(nurl).st_mode | stat.S_IXUSR)
+        # The default build's module: the probe itself, which this llvm-as takes
+        # unless it says it is one LLVM refuses.
+        os.mkdir(os.path.join(self.tree, "build"))
+        self.tool("build/nurlc", 'cat "$2"\n')
+        self.tool("llvm-as", 'if grep -q "^// bad-module"; then echo "llvm-as: <stdin>:7:3: error: undefined value"; exit 1; fi\n')
 
     def tearDown(self):
         shutil.rmtree(self.tree)
+
+    def tool(self, name, body):
+        path = os.path.join(self.tree, name)
+        with open(path, "w") as f:
+            f.write("#!/bin/bash\n" + body)
+        os.chmod(path, 0o755)
 
     def run_check(self, *modes, timeout=None, map_line=True):
         names = []
@@ -93,6 +104,7 @@ class HolesCheck(unittest.TestCase):
             names.append(name)
         env = dict(os.environ)
         env.pop("HOLES_TIMEOUT", None)
+        env["LLVM_AS"] = os.path.join(self.tree, "llvm-as")
         if timeout is not None:
             env["HOLES_TIMEOUT"] = str(timeout)
         p = subprocess.run(["bash", os.path.join(self.dir, "check.sh"), *names],
@@ -114,6 +126,12 @@ class HolesCheck(unittest.TestCase):
     def test_a_clean_run_is_accepted(self):
         rc, v, out = self.run_check("clean")
         self.assertEqual((rc, v), (0, ["ACCEPTED"]), out)
+
+    def test_a_module_that_llvm_refuses_is_no_verdict(self):
+        # (its sanitizer build ran clean)
+        rc, v, out = self.run_check("bad-module")
+        self.assertEqual((rc, v), (1, ["UNCHECKED"]), out)
+        self.assertIn("LLVM refuses the module of its default build: llvm-as: <stdin>:7:3", out)
 
     def test_a_sanitizer_fault_is_a_hole(self):
         rc, v, out = self.run_check("hole")

@@ -3029,12 +3029,20 @@ class FnCheck:
                 # (…of an `inout` one too, which is then given a value again;
                 # not one read by its number, which its option keeps: part_lent)
                 return (not is_ret and mode in ("in", "inout") and not self.av_part_lent(av)
-                        and all(e.startswith("#") for e in a[1]))
+                        and self.wrapped((a[0], a[1])))
             return not lent_back or mode == "inout"
         return frozenset(a for a in av.alias
                          if a[0] in self.fn.vars and self.fn.vars[a[0]].kind == "param"
                          and self.pidx.get(a[0], -1) >= self.ncap
                          and a[0] in st.vals and st.vals[a[0]].own == "P" and stands(a))
+
+    def wrapped(self, a):
+        """Is place `a` a payload of an option or a result, at any depth (the
+        engine's __ep_wrapped)?  Not one of an enum, which keeps it."""
+        def opt(path):
+            ty = self.ty_of_place((a[0], tuple(path)))
+            return ty is not None and ty[0] in ("opt", "res")
+        return all(e.startswith("#") and opt(a[1][:i]) for i, e in enumerate(a[1]))
 
     def params_given(self, st, vid, av, line, is_ret=False):
         """…which such a name, taken over, takes with it: this function takes

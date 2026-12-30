@@ -644,7 +644,7 @@ cancels the runs of groups the queue has dropped.
 **A group that its pull request has tested.** When `main` has not moved since
 a pull request's own run, the queue's group for it is the same files on the
 same base. The jobs that both runs have (the build, the corpus, the gates and
-all of `certify.yml`) are then not done again; the queue runs its own part: FreeBSD,
+`certify.yml`'s on Linux) are then not done again; the queue runs its own part: FreeBSD,
 Windows, the sanitizers, the unikernel and the failure controls. A run that passed leaves
 an artifact named after the two trees, and `tools/ci_tested.py` answers yes only
 for that name, that pull request's present head and a run that passed as a whole.
@@ -661,6 +661,9 @@ parity job and the elab job, since those programs import the library, and none
 of the other three. Each workflow ends in a job that always reports, **`formal gate`** and **`certify gate`**: it passes when its jobs passed or the change
 does not touch them, and fails on anything else. A push to `main` of a commit
 that the queue proved or certified runs neither again.
+
+The jobs of `certify.yml` on Windows and AArch64 run in the queue, for every change of the
+chain, and on a pull request labelled `ci:full`.
 
 **`certify.yml`'s Lean work.** Each Linux job sets itself up with
 `.github/actions/certify-setup` and takes a part: the selftest in two jobs
