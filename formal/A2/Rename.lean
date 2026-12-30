@@ -9292,6 +9292,12 @@ theorem editB_ren_facts (h : S.OK) (hab : S.AbsOK Γa)
       · exact HeldOK.canon h (allowed_region hab1 hEr hr _) hho
       · exact HeldOK.canon h (allowed_canDo_false hab1 hEr (hown hr).2) hho
   refine ⟨⟨D', harg'⟩, hyx', hthru', ?_⟩
+  -- (AGORA-2105: a number written over a number ends nothing on either side)
+  by_cases hnum : op.numSet Ex1.ty = true
+  · rw [killThru_numSet hnum, killThru_numSet (by rw [Edit.numSet_rename, hty1]; exact hnum),
+      setE_same (canon_some h hx1 hnpx), setE_same hx1]
+    exact Weaker.refl (canon_wf_sub h hab1 hw1 hn1) (canon_names_sub h hab1 hn1)
+  have hnum : op.numSet Ex1.ty = false := by simpa using hnum
   -- the kills: the callee's through ordinary regions first, which only
   -- weaken; then (AGORA-1316) through `thru` regions, which are the call's
   -- on the roots they stand for; the rest commute with the lift
@@ -9301,7 +9307,8 @@ theorem editB_ren_facts (h : S.OK) (hab : S.AbsOK Γa)
   -- dependency on it, `thruEff`; elsewhere it is `f0`)
   let f : Dep → Dep := fun d => ⟨d.root, .name (thruEff Γa1 d.root (op.effAt d.kind
     (decide ((argE Γa1 d.root).ty = Ex1.ty)) (argE Γa1 d.root).rvec)) .int⟩
-  have hthruD : thruDeps op Γa1 Ex1.ty Ex1.path = (memDeps Ex1.path).map f := rfl
+  have hthruD : thruDeps op Γa1 Ex1.ty Ex1.path = (memDeps Ex1.path).map f := by
+    simp only [thruDeps, hnum, Bool.false_eq_true, ite_false]; rfl
   have hff : ∀ d0, ¬((argE Γa1 d0.root).mode = .region ∧ (argE Γa1 d0.root).ty ≠ .int) → f d0 = f0 d0 :=
     fun d0 hn => by simp only [f, f0, thruEff_of hn]
   -- a root of the change that is no `thru` region
@@ -9424,7 +9431,7 @@ theorem editB_ren_facts (h : S.OK) (hab : S.AbsOK Γa)
     intro X
     have happ : ∀ (A B : List Dep), A2.killNames (A ++ B) X = A2.killNames A (A2.killNames B X) := by
       intro A B; simp [A2.killNames, List.foldr_append]
-    rw [← happ, thruDeps_eq hcnt]
+    rw [← happ, thruDeps_eq (by rw [Edit.numSet_rename, hty1]; exact hnum) hcnt]
     refine killNames_congr (fun d => ?_) X
     simp only [List.mem_map, List.mem_append, rds]
     constructor
@@ -9660,13 +9667,19 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
           Er.rvec) e.root
         rw [← hae, heff']; exact HeldOK.of_kills _ rfl rfl
   refine ⟨⟨D', harg'⟩, hyx', hthru', ?_⟩
+  -- (AGORA-2105: a number written over a number ends nothing on either side)
+  by_cases hnum : op.numSet Ex1.ty = true
+  · rw [killThru_numSet hnum, killThru_numSet (by rw [Edit.numSet_rename, hty1]; exact hnum),
+      setE_same (canon_some h hx1 hnpx), setE_same hx1]
+    exact Weaker.refl (canon_wf_sub h hab1 hw1 hn1) (canon_names_sub h hab1 hn1)
+  have hnum : op.numSet Ex1.ty = false := by simpa using hnum
   -- the kills: the callee's on its own roots, renamed; on a region standing for nothing,
   -- which only weaken; on a region standing for roots, the caller's on those roots
   let f : Dep → Dep := fun d => ⟨d.root, .name (op.effAt d.kind (decide ((argE Γa1 d.root).ty = Ex1.ty))
     (argE Γa1 d.root).rvec) .int⟩
   -- (with no `thru` region, `T = []`, every region is of `.int`)
   have hthruD : thruDeps op Γa1 Ex1.ty Ex1.path = (memDeps Ex1.path).map f := by
-    refine thruDeps_eq fun d0 hd0 ⟨hm, hti⟩ => ?_
+    refine thruDeps_eq hnum fun d0 hd0 ⟨hm, hti⟩ => ?_
     obtain ⟨Er, hEr, _⟩ := hroot d0 hd0
     have hae : argE Γa1 d0.root = Er := by unfold argE; rw [hEr]; rfl
     rw [hae] at hm hti; exact hti (hab1.region_int hEr hm ht.2.1)
@@ -9750,7 +9763,7 @@ theorem editB_ren_facts_thru (h : S.OK) (hab : S.AbsOK Γa)
       · obtain ⟨_, Er, _, hae, _, hErm, _, _⟩ := himg d0 hd0 hp0 e he
         simp only at hm; rw [hae] at hm
         have h2 := hErm; (try rw [hae] at h2); rw [h2] at hm; cases hm
-    rw [thruDeps_eq hcnt]
+    rw [thruDeps_eq (by rw [Edit.numSet_rename, hty1]; exact hnum) hcnt]
     simp only [List.mem_map, List.mem_append, List.mem_flatMap]
     constructor
     · rintro ⟨d', hd', rfl⟩

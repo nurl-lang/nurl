@@ -22,7 +22,8 @@ on:
   # FreeBSD, ASan + UBSan and the sanitizer corpus (one check over its
   # three shards, `sanitizers-corpus-result`). formal.yml and certify.yml answer the event
   # too, each with a gate job of its own to require (AGORA-1070). A group
-  # always runs everything here (see `changes`).
+  # runs everything here but what its pull request's own run did on the same
+  # files and the same main (see `changes`).
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -53,6 +54,8 @@ jobs:
     # of a main that moved since they were tested, so the queue is no
     # place to save minutes by path: running too much is always correct
     # there, and running too little is not.
+    # (What a pull request's own run did on the very same files and base is
+    # done: `tested`.)
     #
     # On a push to main, nothing runs when the merge queue already tested
     # the commit. The queue lands exactly the commit its merge_group run
@@ -77,6 +80,12 @@ jobs:
       # That is about 24 job-minutes instead of 123. A change of packages
       # alone that nothing outside packages/ uses (tools/ci_package_only.py)
       # runs the same: they compile the packages, the others none of them.
+      # `tested`: a queue group that is one pull request on the main it was
+      # tested on. Its own run did the jobs that both kinds of run have, on
+      # these files, and they are not done again (tools/ci_tested.py);
+      # `marker` is the name a pull request's run leaves its result under.
+      tested: ${{ steps.tested.outputs.tested }}
+      marker: ${{ steps.tested.outputs.marker }}
       code: ${{ github.event_name == 'merge_group' && steps.group.outputs.code || steps.queued.outputs.tested == 'true' && 'false' || steps.packages.outputs.only == 'true' && 'false' || steps.code.outputs.code }}
       md: ${{ github.event_name == 'merge_group' && steps.group.outputs.md || steps.queued.outputs.tested == 'true' && 'false' || steps.packages.outputs.only == 'true' && 'true' || steps.md.outputs.md }}
       webdocs: ${{ github.event_name == 'merge_group' && 'true' || steps.queued.outputs.tested == 'true' && 'false' || steps.filter.outputs.webdocs }}
@@ -155,6 +164,8 @@ jobs:
           fi
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2  # (tools/ci_tested.py reads the first parent)
       # Docs-only PRs (webdocs/**) skip the compiler jobs below and run
       # webdocs-build instead. The skip is an `if:` on each job rather than
       # workflow-level `paths-ignore` because skipped jobs still satisfy
@@ -280,6 +291,15 @@ jobs:
           else
             { echo code=true; echo md=false; } >> "$GITHUB_OUTPUT"
           fi
+      - name: Has the pull request's own run tested this group?
+        id: tested
+        if: github.event_name == 'pull_request' || steps.group.outputs.code == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/tests/test_ci_tested.py
+          echo "marker=$(python3 tools/ci_tested.py marker ci)" | tee -a "$GITHUB_OUTPUT"
+          echo "tested=$(python3 tools/ci_tested.py ask ci ci.yml)" | tee -a "$GITHUB_OUTPUT"
       # The guest is the compiler, the library, the runtime and what is under
       # unikernel/, and three packages run in it. (A diff that cannot be read, or
       # a push that no queue run tested, answers true.)
@@ -408,7 +428,7 @@ jobs:
   arc-race:
     name: Arc's count primitives under three threads, optimised and under TSan
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true'
     # On the runner itself, not in the CI container: ThreadSanitizer needs
     # address randomisation lowered to a layout it knows, which the
     # container can neither set (a read-only /proc/sys) nor turn off
@@ -434,7 +454,7 @@ jobs:
   runner-controls:
     name: compiler runner fault-injection controls
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -566,7 +586,7 @@ jobs:
   mingw-cross:
     name: Windows cross runtime links against msvcrt
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -723,7 +743,7 @@ jobs:
   build-corpus:
     name: "build + bootstrap fixed point + test corpus (build.sh, shard ${{ matrix.shard }}/2)"
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Shard 1 is build.sh itself: the compiler as it is shipped, the checks
@@ -787,7 +807,7 @@ jobs:
   build-probes:
     name: "build gates: ownership probes"
     needs: [changes, toolchain]
-    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
+    if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     # The probes were the first ten minutes of `build-gates` below, which
     # took 27 of its 30 minutes on 2026-12-24 and was the longest job of a
@@ -831,7 +851,7 @@ jobs:
   build-matrices:
     name: "build gates: ownership matrices"
     needs: [changes, toolchain]
-    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
+    if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
@@ -909,7 +929,7 @@ jobs:
   build-gates:
     name: "build gates: controls, input and output, runtime"
     needs: [changes, toolchain]
-    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
+    if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     # The gates of the old single job (see build-corpus above). Measure
     # before raising this: the next gate added here comes with a time.
@@ -1179,7 +1199,7 @@ jobs:
   build-packages:
     name: "build gates: packages compile"
     needs: [changes, toolchain]
-    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
+    if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
@@ -1262,7 +1282,7 @@ jobs:
   build-gates-2:
     name: "build gates: formatting, diagnostics, tooling, coverage"
     needs: [changes, toolchain]
-    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
+    if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     # The gates of the old single job (see build-corpus above). Measure
     # before raising this: the next gate added here comes with a time.
@@ -1468,7 +1488,7 @@ jobs:
   build-protocols:
     name: "build gates: the library and the examples compile, protocols, codecs, thread races"
     needs: [changes, toolchain]
-    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
+    if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
@@ -1724,15 +1744,32 @@ jobs:
           FAULTS: ${{ needs.build-failure-controls.result }}
           FAULTS_APPLY: ${{ needs.changes.outputs.code == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.buildscript == 'true') }}
           CODE: ${{ needs.changes.outputs.code }}
+          TESTED: ${{ needs.changes.outputs.tested }}
         run: |
-          echo "build-corpus=$CORPUS build-probes=$PROBES build-matrices=$MATRICES build-gates=$GATES build-packages=$PACKAGES build-gates-2=$GATES2 build-protocols=$PROTOCOLS pr-reverts=$REVERTS arc-race=$ARC runner-controls=$RUNNER build-failure-controls=$FAULTS (apply: $FAULTS_APPLY) code=$CODE"
+          echo "build-corpus=$CORPUS build-probes=$PROBES build-matrices=$MATRICES build-gates=$GATES build-packages=$PACKAGES build-gates-2=$GATES2 build-protocols=$PROTOCOLS pr-reverts=$REVERTS arc-race=$ARC runner-controls=$RUNNER build-failure-controls=$FAULTS (apply: $FAULTS_APPLY) code=$CODE tested=$TESTED"
           # pr-reverts runs on a pull request only; anywhere else it is skipped.
           [ "$REVERTS" = success ] || [ "$REVERTS" = skipped ] || exit 1
-          for g in "$PROBES" "$MATRICES" "$GATES" "$PACKAGES" "$GATES2" "$PROTOCOLS"; do [ "$g" = success ] || exit 1; done
           if [ "$FAULTS_APPLY" = true ]; then [ "$FAULTS" = success ]; else [ "$FAULTS" = skipped ]; fi || exit 1
+          if [ "$CODE/$TESTED" = true/true ]; then
+            for g in "$CORPUS" "$ARC" "$RUNNER" "$PROBES" "$MATRICES" "$GATES" "$PACKAGES" "$GATES2" "$PROTOCOLS"; do [ "$g" = skipped ] || exit 1; done
+            echo "::notice::the pull request's own run tested these files on this main: the rest of the jobs run"
+            exit 0
+          fi
+          for g in "$PROBES" "$MATRICES" "$GATES" "$PACKAGES" "$GATES2" "$PROTOCOLS"; do [ "$g" = success ] || exit 1; done
           # (runner-controls holds the check that no two corpus programs bind
           # one fixed port: a clash the corpus run may not happen to hit)
           if [ "$CODE" = true ]; then [ "$CORPUS" = success ] && [ "$ARC" = success ] && [ "$RUNNER" = success ]; else [ "$CORPUS" = skipped ]; fi
+      - name: Say so to the queue, under the name of what was tested
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+        run: echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/tested"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+        with:
+          name: ${{ needs.changes.outputs.marker }}
+          path: ${{ runner.temp }}/tested
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
 
   unikernel-nolibc:
     name: "unikernel: the corpus with no libc (shard ${{ matrix.shard }}/3)"

@@ -19,6 +19,7 @@ public import A2.Leak
 public import A2.Panic
 public import A2.StepFrame
 public import A2.TypingFacts
+public import A2.NumEq
 public import A2.EditB
 public import A2.EditBV
 public import A2.Elem

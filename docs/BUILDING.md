@@ -618,6 +618,14 @@ The push to `main` that lands a queued commit runs no `ci.yml` jobs, and
 through the queue runs everything. The first job of each new group's run
 cancels the runs of groups the queue has dropped.
 
+**A group that its pull request has tested.** When `main` has not moved since
+a pull request's own run, the queue's group for it is the same files on the
+same base. The jobs that both runs have (the build, the corpus, the gates and
+all of `certify.yml`) are then not done again; the queue runs its own part: FreeBSD,
+Windows, the sanitizers, the unikernel and the failure controls. A run that passed leaves
+an artifact named after the two trees, and `tools/ci_tested.py` answers yes only
+for that name, that pull request's present head and a run that passed as a whole.
+
 **The proof and the certificates.** `formal.yml` and `certify.yml` start for
 every pull request and every queue group. Their first job reads the diff
 (`tools/ci_touches.py`), and the expensive jobs run only for a change that
