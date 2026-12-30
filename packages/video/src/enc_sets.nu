@@ -86,12 +86,13 @@ $ `h264_slice.nu`
     i reorder  // pictures at most that are coded before one shown first
 }
 
-// Table A-1: the lowest level that allows such pictures at such a rate.
+// Table A-1: the lowest level that allows such pictures at such a rate, but at least
+// 3.1: below it vectors may not point 500 rows up or down (_e4_room), and bits are few.
 @ __es_level E4Shape s → i {
     : ( Vec i ) most ( _e4_levels )
     : i size * . s w . s h
     : i rate / * size . s num . s den
-    : ~ i k 0
+    : ~ i k 28
     ~ < k - ( vec_len [i] most ) 4 {
         : i sized ( vec_at [i] most + k 1 )
         ? & & & <= size sized <= rate ( vec_at [i] most + k 2 ) <= * size . s refs ( vec_at [i] most + k 3 )

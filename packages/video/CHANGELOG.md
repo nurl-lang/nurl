@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.8.3] — 2026-12-30
+
+Requires NURL 0.106.0.
+
+### Fixed
+
+- Films whose pictures stand for hours have right times: the ticks of a picture could leave the file's 32 bits.
+- `video join --fps` takes `29.97`, `23.976` and other decimals; it cut them to the whole number before the point.
+- A film says at least level 3.1, which allows the vectors the encoder uses.
+
 ## [0.8.2] — 2026-12-30
 
 Requires NURL 0.106.0. Depends on `audio` 0.9.3.

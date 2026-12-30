@@ -76,13 +76,14 @@ def boxes(path):
 FILMS = [
     ("film_plain.mp4", 160, 96, 40, "25", "12", (48000, 2)),
     ("film_ntsc.mov", 162, 90, 61, "30000/1001", "20", (44100, 1)),
+    ("film_decimal.mp4", 64, 48, 9, "23.976", "28", (48000, 1)),
     ("film_silent.mp4", 64, 48, 7, "24", "28", None),
     ("film_one.m4v", 33, 17, 1, "10", "18", None),
 ]
 for name, w, h, n, fps, crf, heard in FILMS:
     out = os.path.join(where, name)
     args = [video, "join", images(name + ".d", w, h, n), "--out", out, "--fps", fps, "--crf", crf]
-    num, den = (int(x) for x in (fps + "/1").split("/")[:2])
+    num, den = (24000, 1001) if fps == "23.976" else (int(x) for x in (fps + "/1").split("/")[:2])
     if heard:
         args += ["--audio", sound(name + ".wav", heard[0], heard[1], n * den / num + 1)]
     r = run(*args)

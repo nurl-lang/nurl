@@ -24,7 +24,7 @@ $ `vec.nu`
 
 @ luminance V3 c → f { ^ + + * 0.2126 . c x * 0.7152 . c y * 0.0722 . c z }
 
-// The colour of a black body of `kelvin` (1000 … 40000), luminance 1: the
+// The colour of a black body of `kelvin` (1667 … 25000, else the nearer end), luminance 1: the
 // CIE daylight and Planckian loci in xy (Kim et al.), through XYZ.
 @ blackbody f kelvin → V3 {
     : f t ( f_clamp kelvin 1667.0 25000.0 )
