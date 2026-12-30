@@ -114,8 +114,11 @@ it does, which NURL it needs and how to use it.
 | [`pathtrace`](pathtrace/README.md) | L | draws a scene by following light, on the graphics card or the CPU |
 | [`bvh`](bvh/README.md) | L | bounding volume hierarchies, on the host and for kernels |
 | [`ply`](ply/README.md) | P | writes and shows PLY point clouds |
+| [`physics3d`](physics3d/README.md) | L | rigid bodies: solids, joints, queries |
+| [`fluid3d`](fluid3d/README.md) | L | smoke, fire, liquid, foam and weather, on the graphics card or the CPU |
 | [`glb`](glb/README.md) | L | writes meshes and points as binary glTF |
 | [`octree`](octree/README.md) | L | an octree over points, for level of detail |
+| [`worldgen`](worldgen/README.md) | L | land, rivers, lakes, woods and plants from a number |
 | [`tiles3d`](tiles3d/README.md) | L | writes OGC 3D Tiles tilesets |
 | [`pctiles`](pctiles/README.md) | P | a point cloud as an OGC 3D Tiles tileset |
 | [`model3d`](model3d/README.md) | P | reads and writes 3-D model files: glTF, OBJ, STL, PLY, FBX, USD, 3MF, Collada, splats |

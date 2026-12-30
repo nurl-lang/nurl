@@ -74,7 +74,8 @@ inline @ v3_max V3 a V3 b → V3 { ^ @ V3 { ( f_max . a x . b x ) ( f_max . a y 
 @ v3_unit_or V3 a V3 other → V3 {
     : f m ( f_max ( float_abs . a x ) ( f_max ( float_abs . a y ) ( float_abs . a z ) ) )
     ? & > m 0.0 < m 1.7976931348623157e308 {} { ^ other }
-    : V3 s ( v3_scale a / 1.0 m )
+    // (1 / m is no number for the very smallest)
+    : V3 s ? < m 1.0e-300 @ V3 { / . a x m / . a y m / . a z m } ( v3_scale a / 1.0 m )
     : f l ( v3_len s )
     ? > l 0.0 { ^ ( v3_scale s / 1.0 l ) } {}
     ^ other

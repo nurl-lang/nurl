@@ -14027,8 +14027,9 @@ unsafe @ encode_str s val → s {
     : i n ( nurl_str_len v )
     ? | == n 0 > n 9 { ^ - 0 1 } {}
     : ~ i k 0
+    : ( Slice u ) bytes ( slice_of_str v )
     ~ < k n {
-        : i c ( nurl_str_get v k )
+        : i c ( slice_byte bytes k )
         ? | < c 48 > c 57 { ^ - 0 1 } {}
         = k + k 1
     }
@@ -14429,8 +14430,9 @@ inline @ core_pop → i {
     : ~ i k 0
     ? == ( nurl_str_get v 0 ) 45 { = k 1 } {}
     ? >= k n { ^ `` } {}
+    : ( Slice u ) bytes ( slice_of_str v )
     ~ < k n {
-        : i c ( nurl_str_get v k )
+        : i c ( slice_byte bytes k )
         ? | < c 48 > c 57 { ^ `` } {}
         = k + k 1
     }
@@ -46210,8 +46212,9 @@ unsafe @ core_flush i syms → v {
     ? == n 0 { ^ F } {}
     : ~ i i ? == ( nurl_str_get v 0 ) 45 1 0
     ? >= i n { ^ F } {}
+    : ( Slice u ) bytes ( slice_of_str v )
     ~ < i n {
-        : i c ( nurl_str_get v i )
+        : i c ( slice_byte bytes i )
         ? | < c 48 > c 57 { ^ F } {}
         = i + i 1
     }

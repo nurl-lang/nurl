@@ -600,6 +600,12 @@ $ `marks.nu`
     // `continue` leaves the blocks inside the innermost body and the body's
     // own, `break` the loop's block too (C.Elab's `ld`, `M.loopExit`)
     ( Vec i ) lds
+    // (AGORA-2168) for each of them, does a `break` leave it; and is the loop
+    // being made one that nothing leaves but a `ret`, in no other loop
+    ( Vec b ) lbr
+    b lend
+    // (…was there one in the function)
+    b lnd
     // (AGORA-2136) The loops' element variables that are any number: the
     // program writes numbers through a slice, which its term does not show
     // (__num_writes).
@@ -9505,6 +9511,7 @@ $ `marks.nu`
         // open inside the body, `lds`)
         = . t depth + . t depth 2
         ( vec_push [i] . t lds . t depth )
+        ( vec_push [b] . t lbr F )
         ( vec_push [i] . r fr li ) ( vec_push [i] . r fr a ) ( vec_push [i] . r fr j ) ( vec_push [i] . r fr k ) ( vec_push [i] . r fr b ) ( vec_push [i] . r fr ti ) ( vec_push [i] . r fr 5 )
         ( __rcall r li + j 1 k 1 )
         ^ @ !b String { T T }
@@ -9533,6 +9540,7 @@ $ `marks.nu`
         : i wv ( __fresh t )
         = . t depth + . t depth 2
         ( vec_push [i] . t lds . t depth )
+        ( vec_push [b] . t lbr F )
         // (AGORA-1009) a loop that changes its element: each one handed
         // over by `withElem` (FEW, __we_ok), an owner of the body's, not an
         // element read through the loop's view (t.elems)
@@ -9556,6 +9564,7 @@ $ `marks.nu`
         ? == nl 0 { ^ @ !b String { F ( __u m p `a break or continue outside a loop` ) } } {}
         : i ld ( vec_at [i] . t lds - nl 1 )
         ? < . t depth ld { ^ @ !b String { F ( __u m p `a break or continue outside its loop's body` ) } } {}
+        ? ( __eq w `break` ) { ( vec_put [b] . t lbr - nl 1 T ) } {}
         : String ex ( __f1 `(.exit %)` ( string_data ( __ns + - . t depth ld ? ( __eq w `break` ) 1 0 ) ) )
         ( vec_push [String] . r sv ex )
         ( vec_push [i] . r fr 2 )
@@ -10279,13 +10288,17 @@ $ `marks.nu`
         : i f5 ( __frf r base 5 )
         : b _t ( vec_truncate [i] . r fr base )
         : ?i _ld ( vec_pop [i] . t lds )
+        : b broke ?? ( vec_pop [b] . t lbr ) { T x → x F → T }
         = . t depth - . t depth 1
         : String inner_body ( __rpop r )
         : s c ( __rlw m p r f0 f2 f4 1 )
+        : i nl0 ( vec_len [i] . t lds )
+        = . t lend F
         : ~ String inner ( string_new )
         ? | ( __eq c `T` ) ( __eq c `1` ) {
             // `~ T { … }`: no condition, the body block alone
             = inner ( __f1 `(.block %)` ( string_data inner_body ) )
+            = . t lend & ! broke == nl0 0
         } {
             : String o \ ( __operand0 m t c )
             = inner ( __f2 `(.ite % (.block %) (.exit 0))` ( string_data o ) ( string_data inner_body ) )
@@ -10303,7 +10316,9 @@ $ `marks.nu`
         : String loop_body ( __rpop r )
         : ?String _l ( vec_pop [String] . r tails )
         = . t depth - . t depth 1
-        ( vec_push [String] . r sv ( __f1 `(.block (.loop %))` ( string_data loop_body ) ) )
+        // (…marked with a second blank until the function's end, __dead_end)
+        ( vec_push [String] . r sv ( __f1 ? . t lend `(.block (.loop  %))` `(.block (.loop %))` ( string_data loop_body ) ) )
+        ? . t lend { = . t lend F = . t lnd T } {}
         ( vec_push [i] . r fr 2 )
         ( __rcall r f0 + f1 1 f2 f3 )
         ^ @ !b String { T T }
@@ -10319,6 +10334,7 @@ $ `marks.nu`
         : b _t ( vec_truncate [i] . r fr base )
         : String inner ( __rpop r )
         : ?i _ld ( vec_pop [i] . t lds )
+        : ?b _br ( vec_pop [b] . t lbr )
         = . t depth - . t depth 2
         : String is ( __ns f5 )
         : String ws ( __ns f6 )
@@ -10347,6 +10363,7 @@ $ `marks.nu`
         : String inner ( __rpop r )
         : ?i _w ( vec_pop [i] . t we )
         : ?i _ld ( vec_pop [i] . t lds )
+        : ?b _br ( vec_pop [b] . t lbr )
         = . t depth - . t depth 2
         : String is ( __ns f5 )
         : String vs ( __ns f7 )
@@ -11155,6 +11172,9 @@ $ `marks.nu`
     = . t mch ( vec_new [( Vec i )] )
     = . t depth 0
     = . t lds ( vec_new [i] )
+    = . t lbr ( vec_new [b] )
+    = . t lend F
+    = . t lnd F
     : ( Vec i ) ids ( __ids_sorted m p )
     : i nids ( vec_len [i] ids )
     : ~ i top -1
@@ -12386,6 +12406,48 @@ $ `marks.nu`
     ^ ( __fstore m t op y k ( __nf m ( __sfields m ( __vty m . t p y ) ) ) )
 }
 
+// (AGORA-2168) A body whose last statement is a loop that nothing leaves but
+// the function's `ret`s (`~ T { … }` with no `break`, marked where it was
+// made): a panic after it, which no run comes to. The checker takes the end of
+// what cannot go on to be where an exit left, the function's result set; the
+// loop's own end is its beginning, where it is not. The marks taken out.
+// (C.Elab's deadEnd.)
+@ __dead_end s inner b res → String {
+    : s mark `(.block (.loop  `
+    : ( Slice u ) t ( slice_of_str inner )
+    : i n ( slice_len [u] t )
+    : ~ i at -1
+    : ~ i from 0
+    ~ res {
+        : i f ( nurl_str_find ( string_data ( __from inner from ) ) mark )
+        ? < f 0 { break } {}
+        = at + from f
+        = from + at 1
+    }
+    : ~ String out ( string_from inner )
+    ? >= at 0 {
+        : ~ i d 0
+        : ~ i e at
+        ~ < e n {
+            : i c ( slice_byte t e )
+            = e + e 1
+            ? == c 40 { = d + d 1 } {}
+            ? == c 41 { = d - d 1 ? == d 0 { break } {} } {}
+        }
+        : ~ b last T
+        : ~ i k e
+        ~ & last < k n { = last == ( slice_byte t k ) 41 = k + k 1 }
+        ? last {
+            = out ( __sl inner 0 at )
+            ( string_push_str out `(.seq ` )
+            ( string_push_str out ( string_data ( __sl inner at e ) ) )
+            ( string_push_str out ` .panic)` )
+            ( string_push_str out ( string_data ( __from inner e ) ) )
+        } {}
+    } {}
+    ^ ( string_replace out mark `(.block (.loop ` )
+}
+
 // Fn.lean: the function as A2's `Fn`.
 @ __lean TlMod m inout TlSt t → !String String {
     : i p . t p
@@ -12401,6 +12463,7 @@ $ `marks.nu`
     // (every literal temporary is bound at the statement that consumes it:
     // __stmts leaves none)
     ? > + ( vec_len [i] . t lits ) ( vec_len [i] . t cpv ) 0 { = g_tl_unread T ^ @ !String String { F ( string_from `internal: a literal temporary bound by no statement` ) } } {}
+    ? . t lnd { = inner ( __dead_end ( string_data inner ) ( __eq ( string_data tail ) `.skip` ) ) } {}
     ? . t closure { = inner \ ( __read_caps m t ( string_data inner ) ) } {}
     = inner ( __wrap npre ( string_data inner ) )
     : String body ( __f1 `(.block %)` ( string_data inner ) )
@@ -15888,7 +15951,7 @@ $ `marks.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) F F ( vec_new [i] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean

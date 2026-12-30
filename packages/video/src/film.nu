@@ -232,8 +232,12 @@ $ `h264_enc.nu`
         ~ < k . c count { = at + at # i ( vec_at [i32] ? == . c track 0 . f sizes . f sound_sizes + . c first k ) = k + k 1 }
     }
     : ( Vec VidTrack ) out ( vec_new [VidTrack] )
-    // (at least 10000 ticks a second, which is what players expect)
-    : i more ? < . f num 10000 / + 9999 . f num . f num 1
+    // (at least 10000 ticks a second, which is what players expect; fewer where a picture
+    // stands so long that its ticks, and those of the few it is shown later, would not
+    // fit the file's 32 bits)
+    : i wanted ? < . f num 10000 / + 9999 . f num . f num 1
+    : i fits / 50000000 . f den
+    : i more ? > wanted fits ? < fits 1 1 fits wanted
     : i each * more . f den
     ( vec_push [VidTrack] out @ VidTrack {
         F ( _vd_avc_entry ( h264_side . f w ) ( h264_side . f h ) ( h264_setup . f pictures ) ) * more . f num each
