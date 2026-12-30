@@ -83,7 +83,7 @@ $ `stdlib/std/bytes.nu`
 // As large as each can get: 288 codes of up to 15 bits behind 11, 32 behind 10
 // (zlib's examples/enough.c).
 : i INFL_LIT_SIZE 2342
-: i INFL_DIST_SIZE 1048
+: i INFL_DIST_SIZE 1074
 
 // Which code a table is for.
 : i INFL_FOR_LIT 0
