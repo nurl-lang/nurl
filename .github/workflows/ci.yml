@@ -66,6 +66,8 @@ jobs:
       pull-requests: read
       actions: write
     outputs:
+      # `unikernel`: the change touches what the unikernel jobs test.
+      unikernel: ${{ steps.unikernel.outputs.touched }}
       # `md`: Markdown outside changes/, webdocs/ and formal/ changed. A
       # change that is nothing but such Markdown runs only the gate
       # jobs: they hold every check that reads a .md file (the doc examples
@@ -278,6 +280,22 @@ jobs:
           else
             { echo code=true; echo md=false; } >> "$GITHUB_OUTPUT"
           fi
+      # The guest is the compiler, the library, the runtime and what is under
+      # unikernel/, and three packages run in it. (A diff that cannot be read, or
+      # a push that no queue run tested, answers true.)
+      - name: Does it touch what the unikernel jobs test?
+        id: unikernel
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          touched=true
+          if [ -n "$BASE" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE" || true
+            touched="$(python3 tools/ci_touches.py --base "$BASE" 'unikernel/**' 'compiler/**' 'stdlib/**' \
+              nurl.sh build.sh 'tools/nurlpkg/**' 'packages/swarm-mcp/**' 'packages/nwasm/**' 'packages/wasmbuilder/**' \
+              tools/ci_touches.py tools/ci_toolchain.sh '.github/actions/toolchain/**' .github/workflows/ci.yml)"
+          fi
+          echo "touched=$touched" | tee -a "$GITHUB_OUTPUT"
       # The PR's labels as they are now: a ci:full added after this run's
       # event re-runs the run (ci-full-label.yml), and the re-run attempt
       # carries the event it started with.
@@ -811,7 +829,7 @@ jobs:
         run: ./tools/fuzz/holes/open_check.sh
 
   build-matrices:
-    name: "build gates: ownership matrices, thread races"
+    name: "build gates: ownership matrices"
     needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -887,14 +905,6 @@ jobs:
           fi
           echo "seed $SEED, base $base"
           python3 tools/fuzz/ownmatrix.py --count 20000 --seed "$SEED" --base "$base"
-
-      - name: Threads and fibers under ThreadSanitizer
-        # Twelve corpus programs over the scheduler, channels, locks, the
-        # netpoller and a TLS + HTTP/3 pair: no data race in the runtime, in
-        # the library or in the program, after a control program with a race
-        # that must be reported (AGORA-1449; 34 s on 4 cores). The weekly
-        # fuzz run takes every test with threads (--all).
-        run: ./tools/tsan_gate.sh
 
   build-gates:
     name: "build gates: controls, input and output, runtime"
@@ -1057,6 +1067,14 @@ jobs:
         # (tools/fuzz/faults.c); the weekly run does the network tests too.
         run: ./tools/fuzz/faults.sh --seeds 1
 
+      - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
+        # tools/fuzz/typematrix.py: every construct with a value of every
+        # type in its places. A fixed 1/23 of the 140 000 programs here,
+        # about a minute; fuzz.yml compiles all of them every week. An
+        # accepted module goes through llvm-as; a refusal must point into
+        # the source, and the code it says to write must compile.
+        run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
+
       - name: every stdlib foreign function has a capability row
         # A certificate's N.cap claim classes what a program can do by the
         # runtime functions its calls reach (stdlib/caps.tsv, AGORA-1013).
@@ -1159,7 +1177,7 @@ jobs:
           ./tools/check_golden_twins.sh "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
 
   build-packages:
-    name: "build gates: packages compile, altered programs"
+    name: "build gates: packages compile"
     needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1240,12 +1258,6 @@ jobs:
         # reserved characters, trailing dots or spaces, and paths that
         # differ only in case.
         run: ./tools/check_windows_paths.sh
-
-      - name: Altered programs (one slip each, and LLVM or a message answers)
-        # tools/fuzz/alter.py: programs of the tree with one word changed.
-        # The same 4 000 each time, whatever tests come or go beside them;
-        # fuzz.yml takes 60 000 others every week.
-        run: python3 tools/fuzz/alter.py --n 4000
 
   build-gates-2:
     name: "build gates: formatting, diagnostics, tooling, coverage"
@@ -1410,14 +1422,6 @@ jobs:
         # four cores; fuzz.yml compares all of them every week.
         run: ./tools/metamorph/library_alias.py --shard 1/8
 
-      - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
-        # tools/fuzz/typematrix.py: every construct with a value of every
-        # type in its places. A fixed 1/23 of the 140 000 programs here,
-        # about a minute; fuzz.yml compiles all of them every week. An
-        # accepted module goes through llvm-as; a refusal must point into
-        # the source, and the code it says to write must compile.
-        run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
-
       - name: trait declaration-order and method ABI gate
         run: ./tools/metamorph/trait_order.py
 
@@ -1463,7 +1467,7 @@ jobs:
           if-no-files-found: error
 
   build-protocols:
-    name: "build gates: the library and the examples compile, protocols, codecs"
+    name: "build gates: the library and the examples compile, protocols, codecs, thread races"
     needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1520,6 +1524,20 @@ jobs:
         # __free_str_vec class). Assert every stdlib @-function name is
         # globally unique.
         run: ./tools/check_stdlib_symbols.sh
+
+      - name: Altered programs (one slip each, and LLVM or a message answers)
+        # tools/fuzz/alter.py: programs of the tree with one word changed.
+        # The same 4 000 each time, whatever tests come or go beside them;
+        # fuzz.yml takes 60 000 others every week.
+        run: python3 tools/fuzz/alter.py --n 4000
+
+      - name: Threads and fibers under ThreadSanitizer
+        # Twelve corpus programs over the scheduler, channels, locks, the
+        # netpoller and a TLS + HTTP/3 pair: no data race in the runtime, in
+        # the library or in the program, after a control program with a race
+        # that must be reported (AGORA-1449; 34 s on 4 cores). The weekly
+        # fuzz run takes every test with threads (--all).
+        run: ./tools/tsan_gate.sh
 
       - name: nproxy response cache, RFC 9111 conformance (ported cache-tests.fyi subset)
         # Builds nproxy and a scripted origin with build/nurlc and runs
@@ -1720,12 +1738,11 @@ jobs:
   unikernel-nolibc:
     name: "unikernel: the corpus with no libc (shard ${{ matrix.shard }}/3)"
     needs: [changes, toolchain]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.unikernel == 'true'
     runs-on: ubuntu-latest
     # Round-robin shards of the corpus (NOLIBC_SHARD, as the sanitizer
-    # corpus has), each far from the limit: a job that is not required and
-    # runs into it is cancelled, blocks nothing and goes unseen. The unit
-    # gates run once, in shard 1.
+    # corpus has), each far from the limit. The unit gates run once, in
+    # shard 1.
     strategy:
       fail-fast: false
       matrix:
@@ -1752,10 +1769,7 @@ jobs:
     #
     # The unikernel gates are three jobs, not one: they are independent,
     # and in sequence they were the longest job in this workflow (~24 min,
-    # most of it single-threaded QEMU/TCG on a four-core runner). Each
-    # job builds the compiler itself (~1 min) instead of passing it
-    # along as an artifact — cheaper than an upload/download round trip
-    # and nothing to keep in sync.
+    # most of it single-threaded QEMU/TCG on a four-core runner).
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -1800,7 +1814,7 @@ jobs:
   unikernel-qemu:
     name: "unikernel: the guest under QEMU (x86-64, RISC-V, AArch64)"
     needs: [changes, toolchain]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.unikernel == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
@@ -1878,7 +1892,7 @@ jobs:
   unikernel-appliance:
     name: "unikernel: nurlc.wasm and the swarm appliance in the guest"
     needs: [changes, toolchain]
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.unikernel == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
@@ -1924,6 +1938,26 @@ jobs:
         # test passes every seed, a racy one fails under some seeds and
         # not all, and the replay line it prints fails 10/10, identically.
         run: ./tools/nurlpkg/test-sim.sh
+
+  # The one check over the unikernel jobs, for main to require: skipped exactly
+  # when they are (a pull request without ci:full, a change they do not test),
+  # and failed unless each of them passed.
+  unikernel-result:
+    name: unikernel gate
+    needs: [changes, unikernel-nolibc, unikernel-qemu, unikernel-appliance]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.unikernel == 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every unikernel job passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          NOLIBC: ${{ needs.unikernel-nolibc.result }}
+          QEMU: ${{ needs.unikernel-qemu.result }}
+          APPLIANCE: ${{ needs.unikernel-appliance.result }}
+        run: |
+          echo "changes=$CHANGES nolibc=$NOLIBC qemu=$QEMU appliance=$APPLIANCE"
+          for r in "$CHANGES" "$NOLIBC" "$QEMU" "$APPLIANCE"; do [ "$r" = success ] || exit 1; done
 
   freebsd:
     name: "FreeBSD in a VM (shard ${{ matrix.shard }}/4)"
@@ -1989,14 +2023,14 @@ jobs:
             "$CLANG" --version | head -1
             "$CLANG" --version | grep -q "clang version ${want%%.*}\." || { echo "llvm23 is not LLVM ${want%%.*}" >&2; exit 1; }
             case "${{ matrix.shard }}" in
-              1) NURL_TEST_SHARD=1/25 ./build.sh --quick
-                 ./tools/check_examples.sh ;;
+              1) ./build.sh --quick --no-corpus ;;
               2) ./build.sh --no-tests
-                 NURL_TEST_SHARD=2-7/25 ./compiler/tests/run_tests.sh ;;
+                 ./tools/check_examples.sh
+                 NURL_TEST_SHARD=1-5/25 ./compiler/tests/run_tests.sh ;;
               3) ./build.sh --no-tests --quick
-                 NURL_TEST_SHARD=8-16/25 ./compiler/tests/run_tests.sh ;;
+                 NURL_TEST_SHARD=6-15/25 ./compiler/tests/run_tests.sh ;;
               4) ./build.sh --no-tests --quick
-                 NURL_TEST_SHARD=17-25/25 ./compiler/tests/run_tests.sh ;;
+                 NURL_TEST_SHARD=16-25/25 ./compiler/tests/run_tests.sh ;;
             esac
 
   freebsd-result:

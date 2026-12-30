@@ -351,9 +351,9 @@ jobs:
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
           FMODEL_TIMEOUT: "120"
-          # (an equation for every argument is reported, not gated: CI bounds
-          # each as it bounds a program's check)
-          FMODEL_EQ_TIMEOUT: "120"
+          # (an equation for every argument is reported, not gated:
+          # certify-coverage.yml asks for them every night)
+          FMODEL_EQ: "0"
         shell: bash
         run: |
           tools/ncore/fmodel.sh | tee -a "$GITHUB_STEP_SUMMARY"

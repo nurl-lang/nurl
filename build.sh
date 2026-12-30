@@ -23,6 +23,8 @@
 #                bootstrap snapshot unable to compile current nurlc.nu.
 #                The build then proceeds normally with the new
 #                snapshot. Commit both `.nu` and `.ll` files together.
+#    --no-corpus Run the checks beside the corpus (compiler/tests/*.sh) and
+#                not the corpus: for a CI shard.
 #    --quick     Link one compiler, stage 1, from parallel parts, and keep it
 #                once the fixed point holds. The link is most of a build
 #                (228 s on four cores, 42 s in parts); the compiler retires
@@ -80,12 +82,14 @@ fmt_dur() {
 }
 
 RUN_TESTS=1
+RUN_CORPUS=1
 SAN=0
 QUICK=0
 REFRESH_BOOTSTRAP=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-tests)          RUN_TESTS=0; shift ;;
+        --no-corpus)         RUN_CORPUS=0; shift ;;
         --san)               SAN=1; shift ;;
         --quick)             QUICK=1; shift ;;
         --refresh-bootstrap) REFRESH_BOOTSTRAP=1; shift ;;
@@ -1024,6 +1028,12 @@ if (( RUN_TESTS == 0 )); then
     else
         echo "BUILD SUCCESS (tests skipped via --no-tests)"
     fi
+    echo "Build time: $(fmt_dur "$BUILD_SECS")"
+    exit 0
+fi
+
+if (( RUN_CORPUS == 0 )); then
+    echo "BUILD SUCCESS & CHECKS PASSED (the corpus skipped via --no-corpus)"
     echo "Build time: $(fmt_dur "$BUILD_SECS")"
     exit 0
 fi
