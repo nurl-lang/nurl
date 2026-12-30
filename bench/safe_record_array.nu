@@ -14,7 +14,7 @@
 // out of a growable container — all through the SAFE surface (`vec_at`
 // / `vec_put`, bounds-checked, no `unsafe`, no raw pointer), which is
 // how ordinary NURL code holds records. `nbody`, the other record-ish
-// row, is an `unsafe` struct-of-arrays over raw blocks.
+// row, is a struct-of-arrays over seven `Vec`s.
 //
 // The C peer is an array of structs passed and returned by value; the
 // Rust peer a `Vec<Rec>` of a `Copy` struct with bounds-checked

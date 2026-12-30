@@ -1,20 +1,11 @@
 # Changelog
 
-## [0.32.2] — 2026-12-30
+## [0.33.1] — 2026-12-30
 
 ### Fixed
 
 - **An owner that a function takes (`sink`) is its own from the start** (AGORA-2112), as in the model. It was met where a line first named it: a function in which none did was `validated`, though it leaked what it was given on every call. nurlc writes no such function; no program of the tree loses its answer.
 - **A buffer released and handed back under another type's name was `validated`**: `String` and `( Vec u8 )` are made of each other by the pointer alone, and what came of it was taken for a value of its own. It is the value in the slot, and followed as that; made in any other way of an owner's memory, there is no answer. nurlc writes no such release.
-
-### Changed
-
-- `string_from`, `string_new` and the other functions of std's that make a `String` of a buffer, or lend it as one, have an answer: 831 more functions of 323 programs, and none fewer.
-
-## [0.32.1] — 2026-12-30
-
-### Fixed
-
 - **A helper that its callers know by its name has the body that name stands for** (AGORA-2107), or no answer. `__nurl_cloneif_T`, `__nurl_cloneptr_T`, `__nurl_clear_if`, `__nurl_hown_pub` and their like were walked as functions with no summary, and one that did something else was `validated`: a conditional copy that handed its argument back, say. The methods that copy a closure's environment were too: each capture's copy goes to its own place, once, and what the environment's destructor releases is copied, or given away by the mark that is its own. nurlc writes all of these right: of 323 programs none loses its answer. `tools/ncore/tv/break_helpers.py` breaks each helper of a module in turn.
 - A slice made of a place in a new block, and one whose element's place is used for more than a store (freed, say), have no answer (AGORA-2059); nurlc writes neither.
 - A module that defines a function that the reading knows as the runtime's (`nurl_malloc`, `nurl_vec_clone`, the panic journal's …) has no answer; nurlc writes none.
@@ -22,8 +13,28 @@
 
 ### Changed
 
+- `string_from`, `string_new` and the other functions of std's that make a `String` of a buffer, or lend it as one, have an answer: 831 more functions of 323 programs, and none fewer.
 - **The copy of an enum is followed, of one that holds others of its own type too** (AGORA-2051): `Json` and all that holds one, a tree. Each variant copies the payloads that it owns, each in its place, as the core IR says what it owns. So is a copy of a closure in a field and of a `Vec` of options, and a conditional copy of any value whose copy is. Of 323 programs, 1,248 more functions are `validated` than in 0.30.3, and none fewer.
 - **The copy of an owned slice of owners is followed** (AGORA-2051), `[String` or `[Json`: a loop that puts each element's copy in its place, with what is made so far in the panic journal where an element's copy may panic. So is the copy of a struct with a text (`s`) that it views, and of a `Vec` of over-aligned elements. Every copy that nurlc makes has an answer now in each of the programs among the 323; four modules compiled on their own, with no `main`, have copies with none.
+
+## [0.33.0] — 2026-12-30
+
+Requires NURL 0.106.0.
+
+### Added
+
+- **A function that says at run time who owns its result is read with what it says** (AGORA-1970). A function whose result is its caller's on some calls and lent on others publishes which (`@__nurl_hown_pub`), and its callers release the result or not by that. `tv` had no answer for any of them, and took their word for it where they are called. Now each return is read with its answer: a result said to be the caller's is handed over there, one said to be lent is read and stays, so a wrong answer is a leak or a second owner, which the kernel refutes. An answer that is a drop flag's is the model's `clr`. One that is given under another function's key, not given on some way out, or given before another call that may overwrite it, has no answer.
+  - It finds a leak in what nurlc made (AGORA-2023): `^ @ D { y 3 }` over a text that was copied, said to be lent.
+  - `vec_get` of any type, `pick`-like functions, and every reader of an element (`vec_at`, `box_get`, `box_clone`) are `validated`: what is read out of the memory that a borrowed parameter holds is a part of that parameter.
+- `formal/CLAIM.md` asks no more that such a callee tell the truth where it is `validated` itself.
+
+### Changed
+
+- A line's registers are read where they lie, not out of a copy of the line.
+
+### Fixed
+
+- **The question a caller asks of who owns a result (`@__nurl_ret_own`) is taken for one only where the module's helper is the one nurlc writes**: a caller was `validated` over a helper that turned the answer round. The same holds of `@__nurl_hown_pub`.
 
 ## [0.32.0] — 2026-12-30
 

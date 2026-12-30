@@ -58,13 +58,14 @@ inline @ __defl_match i length i dist → i {
     ( Vec u32 ) tokens
     i n
     ( Vec i ) seen  // the tokens' counts: by bits 0-8, then by bits 24-28
+    i reach  // how far back a short match pays, by the last block (__defl_reach)
 }
 
 // (`n`: how long the input is.) A block that is full when the fast parser comes
 // to the input's last DEFL_LAST bytes takes those too.
 @ _defl_new i n → Defl {
     : i tokens ? < n DEFL_TOKENS n DEFL_TOKENS
-    ^ @ Defl { ( vec_zeroed [u] + / n 3 64 ) 0 0 0 ( vec_zeroed [u32] + + tokens DEFL_LAST 8 ) 0 ( vec_zeroed [i] 544 ) }
+    ^ @ Defl { ( vec_zeroed [u] + / n 3 64 ) 0 0 0 ( vec_zeroed [u32] + + tokens DEFL_LAST 8 ) 0 ( vec_zeroed [i] 544 ) ( __defl_reach 84 ) }
 }
 
 // ── Codes ────────────────────────────────────────────────────────────
@@ -294,6 +295,16 @@ simd @ __defl_tokens inout Defl d ( Slice u32 ) spells ( Slice u32 ) dspells →
     : ( Slice u ) lens ( slice_from_vec [u] . own lens )
     ( _code_lengths ( slice_window [i] freq 0 286 ) 15 ( slice_window [u] lens 0 286 ) )
     ( _code_lengths ( slice_window [i] freq 288 30 ) 15 ( slice_window [u] lens 288 30 ) )
+    // (What a byte took, in sixteenths of a bit.)
+    : ~ i bytes 0
+    : ~ i bits 0
+    = k 0
+    ~ < k 256 {
+        = bytes + bytes ( slice_at [i] freq k )
+        = bits + bits * ( slice_at [i] freq k ) # i ( slice_at [u] lens k )
+        = k + k 1
+    }
+    ? > bytes 0 { = . d reach ( __defl_reach / * 16 bits bytes ) } {}
     // The lengths, written with a code of their own: runs of one length, and
     // of none, are one symbol. In `runs` a symbol and, above bit 8, its extra
     // bits.
@@ -454,6 +465,35 @@ inline @ __defl_agree16 ( Slice u ) src i a i b → i {
     ^ # i ( nurl_ctz ^^ # u64 131071 ( nurl_v128_eqmask8 ( slice_v128 src a ) ( slice_v128 src b ) ) )
 }
 
+// __defl_agree by 32 bytes, in a function made for such registers.
+inline @ __defl_agree_far ( Slice u ) src i a i b i sure i most → i {
+    ? < most 32 { ^ ( __defl_agree src a b sure most ) } {}
+    : ~ i l sure
+    ~ < l most {
+        // (The last 32 are looked at whole: what is before `l` is known to agree.)
+        : i at ? < l - most 32 l - most 32
+        : u64 other ^^ # u64 4294967295 ( nurl_v256_eqmask8 ( slice_v256 src + a at ) ( slice_v256 src + b at ) )
+        ? != other # u64 0 { ^ + at # i ( nurl_ctz other ) } {}
+        = l + at 32
+    }
+    ^ most
+}
+
+// How far back a match pays whose bytes would take `each` sixteenths of a bit by
+// themselves: for each length to 15 four bits of the answer, x for 2^x and less.
+// (Its length and its distance's code take some six bits, the distance the rest.
+// Digits take three and a half each: four of them are cheaper than most matches.)
+@ __defl_reach i each → i {
+    : ~ i out 0
+    : ~ i l 0
+    ~ < l 16 {
+        : i x - >> * l each 4 6
+        = out | out << ? < x 0 0 ? > x 15 15 x * 4 l
+        = l + l 1
+    }
+    ^ out
+}
+
 // Tokens for src from `from` on, until `to` or a block is full; where it came
 // to. Two places are looked up at a time, and the next two before it is known
 // whether they are wanted.
@@ -462,6 +502,7 @@ simd @ __defl_fast inout Defl d ( Slice u ) src ( Slice u32 ) all i from i to �
     : ( Slice u32 ) t ( slice_from_vec [u32] . d tokens )
     : ( Slice i ) seen ( slice_window [i] ( slice_from_vec [i] . d seen ) 0 544 )
     : i size ( slice_len [u] src )
+    : i reach . d reach
     ? < size 64 { ^ from } {}  // (never: known here, so that no read has to ask)
     : i last ? < to - size DEFL_LAST to - size DEFL_LAST
     : ~ i at from
@@ -480,8 +521,9 @@ simd @ __defl_fast inout Defl d ( Slice u ) src ( Slice u32 ) all i from i to �
             : ~ i here + at skip
             ? <= back here {
                 : ~ i l ( __defl_agree16 src here - here back )
-                ? >= l 4 {
-                    ? >= l 16 { = l ( __defl_agree src here - here back 16 ? < - size here 258 - size here 258 ) } {}
+                // (Of 16 bytes and more, as of 15: any distance.)
+                ? & >= l 4 == 0 >> - back 1 & >> reach * 4 ? < l 15 l 15 15 {
+                    ? >= l 16 { = l ( __defl_agree_far src here - here back 16 ? < - size here 258 - size here 258 ) } {}
                     // A longer one a byte later?
                     : i later ? first two one3
                     ? & & < l 16 < # u64 - later 1 # u64 32768 <= later here {
@@ -491,7 +533,7 @@ simd @ __defl_fast inout Defl d ( Slice u ) src ( Slice u32 ) all i from i to �
                             = back later
                             = here + here 1
                             = skip + skip 1
-                            ? >= l 16 { = l ( __defl_agree src here - here back 16 ? < - size here 258 - size here 258 ) } {}
+                            ? >= l 16 { = l ( __defl_agree_far src here - here back 16 ? < - size here 258 - size here 258 ) } {}
                         } {}
                     } {}
                     ? > skip 0 {

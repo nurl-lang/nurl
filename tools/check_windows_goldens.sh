@@ -6,11 +6,10 @@
 #  stale, from Linux.
 #
 #  compiler/tests/outputs-windows/ is a parallel golden corpus, and
-#  windows-tests.yml runs on pushes to MAIN rather than per-PR (the
-#  Windows runner is the slowest leg). So a PR that adds assertions to a
-#  test updates outputs/ and the Windows copy silently keeps the old
-#  expectation — the break surfaces one push later, on main, to whoever
-#  pushed next.
+#  windows-tests.yml runs in the merge queue rather than per-PR. So a PR
+#  that adds assertions to a test updates outputs/ and the Windows copy
+#  silently keeps the old expectation — the break surfaces in the queue,
+#  which throws the PR out.
 #
 #  That is exactly what happened to float_extra: erf/erfc added seven
 #  lines in July, the Windows golden was written in June, and Windows CI

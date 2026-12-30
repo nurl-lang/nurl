@@ -5,8 +5,8 @@ description: >-
   build/nurl-cert.
 inputs:
   toolchain:
-    description: "'false': Lean and formal/ only"
-    default: 'true'
+    description: "'build' it and build/nurl-cert; 'fetch' what the run's toolchain job built; 'none': Lean and formal/ only"
+    default: build
 runs:
   using: composite
   steps:
@@ -34,12 +34,16 @@ runs:
       shell: bash
       working-directory: formal
       run: lake build K C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
+    - uses: ./.github/actions/toolchain
+      if: inputs.toolchain == 'fetch'
+      with:
+        name: toolchain-certify
     - name: Build the toolchain
-      if: inputs.toolchain == 'true'
+      if: inputs.toolchain == 'build'
       shell: bash
       run: ./build.sh --no-tests --quick
     - name: Build nurl-cert
-      if: inputs.toolchain == 'true'
+      if: inputs.toolchain == 'build'
       shell: bash
       env:
         NURL_STDLIB: ${{ github.workspace }}

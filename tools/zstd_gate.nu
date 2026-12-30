@@ -143,6 +143,8 @@ $ `stdlib/core/slice.nu`
 // where resident size is only a sample. A buffer orphaned once per round
 // trip moves it by one per iteration however small the buffer, and RSS
 // can miss that for a whole run (zstd_decode's output buffer did).
+// SAFETY: the allocator's two counters take nothing and give a number; they
+// are foreign functions, which only `unsafe` code may call.
 unsafe @ __cmd_leak s inp i iters i level → i {
     ?? ( __read inp ) {
         T src → {
