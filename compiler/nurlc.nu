@@ -3341,6 +3341,7 @@ unsafe @ __item_end s list i n i sep i pos → i {
 : ~ i g_clo_cap_set 0  // …and `__last_call_clo_cap_idents__` (retcap)
 : ~ i g_bck_ownerless 0  // owner-less `store` rows pending in this statement (bck_take_owner_stores)
 : ~ i g_bck_sx_gen -1  // g_bck_gen of the last function that stored a value in a binding's value (bck_has_stored_in)
+: ~ i g_bck_pt_gen -1  // g_bck_gen of the last function that linked two bindings (bck_partner_link)
 : ~ i g_bck_gen 0  // analyzed-function generation for the binding-name
 //  intern table — bumped per bck_analyze so entries
 //  from earlier functions read as misses without any
@@ -88920,6 +88921,7 @@ inline @ bck_sound → b { ^ T }
 // `src`'s handle went to `dst` on this path.
 @ bck_partner_link i src i dst → v {
     ? == src dst { ^ v } {}
+    = g_bck_pt_gen g_bck_gen
     ( bck_pt_add ( bck_pt_key `ps_` src ) ( nurl_str_int dst ) )
     ( bck_pt_add ( bck_pt_key `pd_` dst ) ( nurl_str_int src ) )
 }
@@ -88937,6 +88939,8 @@ inline @ bck_sound → b { ^ T }
 
 // `id` is rebound: it shares nothing any more, in either direction.
 @ bck_partner_unlink i id → v {
+    // (Asked of every binding, and few functions link any.)
+    ? != g_bck_pt_gen g_bck_gen { ^ } {}
     : s me ( nurl_str_int id )
     : s ks ( bck_pt_key `ps_` id )
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck ks ) `` )
@@ -88974,6 +88978,7 @@ inline @ bck_sound → b { ^ T }
 // Either is maybe-freed from here: reading it, or freeing it again, is the
 // use-after-free on the aliasing path.
 @ bck_partners_freed s st i id i was i line → s {
+    ? != g_bck_pt_gen g_bck_gen { ^ ( nurl_str_cat st `` ) } {}
     : ~ s out ( nurl_str_cat st `` )
     : s who ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int id ) )
     ? == was BCK_MAYBE_ALIAS {
@@ -105288,13 +105293,17 @@ unsafe @ __cj_state_at i a → s { ^ ? == a 0 `` # s a }
 // The keys of a log, space-separated.
 @ __cj_keys s log → s {
     : ~ s out ``
-    : ~ s rest ( nurl_str_cat log `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : i nl ( nurl_str_find rest `\n` )
-        = rest ? < nl 0 `` ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
-        : i tb ( nurl_str_find rest `\t` )
-        ? >= tb 0 {
-            : s k ( nurl_str_slice rest 0 tb )
+    : ( Slice u ) v ( slice_of_str log )
+    : i n ( slice_len [u] v )
+    : ~ i p 0
+    ~ < p n {
+        // Past the line, then to the tab: the next line's first word.
+        ~ & < p n != 10 ( slice_byte v p ) { = p + p 1 }
+        = p ? < p n + p 1 n
+        : ~ i tb p
+        ~ & < tb n != 9 ( slice_byte v tb ) { = tb + tb 1 }
+        ? < tb n {
+            : s k ( nurl_str_slice log p - tb p )
             ? ! ( str_contains_word out k ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat k `` ) ( nurl_str_cat3 out ` ` k ) } {}
         } {}
     }
@@ -126108,13 +126117,21 @@ unsafe @ origin_free → v {
     : i rn ( nurl_str_len rest )
     : ~ i pos 0
     ~ < pos rn {
-        : i e1 ( __word_end rest rn pos ) : s fnm ( __span_dup rest pos e1 ) = pos + e1 1
-        : i e2 ( __word_end rest rn pos ) : s pidx ( __span_dup rest pos e2 ) = pos + e2 1
+        : i b1 pos
+        : i e1 ( __word_end rest rn pos ) = pos + e1 1
+        : i b2 pos
+        : i e2 ( __word_end rest rn pos ) = pos + e2 1
         : i e3 ( __word_end rest rn pos ) : s cn ( __span_dup rest pos e3 ) = pos + e3 1
         : i e4 ( __word_end rest rn pos ) : s fn ( __span_dup rest pos e4 ) = pos + e4 1
-        : i e5 ( __word_end rest rn pos ) : s aidx ( __span_dup rest pos e5 ) = pos + e5 1
+        : i b5 pos
+        : i e5 ( __word_end rest rn pos ) = pos + e5 1
         : ~ s hk ( nurl_sym_get g_fn_handkeeps cn )
         ? == 0 ( nurl_str_len hk ) { = hk ( nurl_sym_get g_fn_handkeeps fn ) } {}
+        // (Few callees keep anything: the other words are read for those.)
+        ? == 0 ( nurl_str_len hk ) { continue } {}
+        : s fnm ( __span_dup rest b1 e1 )
+        : s pidx ( __span_dup rest b2 e2 )
+        : s aidx ( __span_dup rest b5 e5 )
         : ~ s st ( nurl_sym_get g_fn_stores cn )
         ? == 0 ( nurl_str_len st ) { = st ( nurl_sym_get g_fn_stores fn ) } {}
         ? & ( str_contains_word hk aidx ) ! ( str_contains_word st aidx ) {

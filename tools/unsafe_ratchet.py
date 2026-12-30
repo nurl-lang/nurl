@@ -34,7 +34,7 @@ TEST = re.compile(r"(^|/)tests?/|^tools/fuzz/|/nurlc_lastgood\.nu$")
 SPLIT = {"packages", "examples", "unikernel"}
 # Areas where the lines are shown and not bound: a line anybody adds to one of
 # the compiler's thousand-line gen_* functions would count.
-LINES_FREE = {"compiler"}
+LINES_FREE = set()
 
 
 def area(path):
