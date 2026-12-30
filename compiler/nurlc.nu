@@ -162,40 +162,55 @@ $ `stdlib/std/source.nu`
 // A table of `n` zeroes.
 // SAFETY: see nt_*, above.
 unsafe @ nt_new i n → i {
-    ? == g_nt_idle 0 {
-        ? >= g_nt_n g_nt_cap {
-            = g_nt_cap ? == g_nt_cap 0 64 * g_nt_cap 2
-            = g_nt # i ( nurl_realloc # s g_nt * g_nt_cap 16 )
-        } {}
-        ? == g_nt_n 0 {
-            ( nurl_poke # s g_nt 0 0 )
-            ( nurl_poke # s g_nt 1 0 )
-            = g_nt_n 1
-        } {}
-    } {}
-    : i t ? != g_nt_idle 0 g_nt_idle g_nt_n
-    ? != g_nt_idle 0 { = g_nt_idle ( nurl_peek # s g_nt * t 2 ) } { = g_nt_n + t 1 }
+    : i idle g_nt_idle
+    ? & == idle 0 >= g_nt_n g_nt_cap { ( __nt_more ) } {}
+    : *i rows # *i # s g_nt
+    : i t ? != idle 0 idle g_nt_n
+    ? != idle 0 { = g_nt_idle . rows * t 2 } { = g_nt_n + t 1 }
     : i len ? < n 1 1 n
     ? > len 1152921504606846975 { ( nt_bad t len ) } {}
-    ( nurl_poke # s g_nt * t 2 # i ( nurl_zalloc * len 8 ) )
-    ( nurl_poke # s g_nt + * t 2 1 len )
+    // (a small one is zeroed here: most are, and a call that does it took as
+    // long as the rest)
+    : i a # i ? > len 32 ( nurl_zalloc * len 8 ) ( nurl_alloc * len 8 )
+    ? <= len 32 {
+        : *i p # *i # s a
+        : ~ i k 0
+        ~ < k len { = . p k 0 = k + k 1 }
+    } {}
+    = . rows * t 2 a
+    = . rows + * t 2 1 len
     ^ t
+}
+
+// Twice the rows; the first is row 0, which is no table's.
+// SAFETY: see nt_*, above.
+unsafe @ __nt_more → v {
+    = g_nt_cap ? == g_nt_cap 0 64 * g_nt_cap 2
+    = g_nt # i ( nurl_realloc # s g_nt * g_nt_cap 16 )
+    ? == g_nt_n 0 {
+        : *i rows # *i # s g_nt
+        = . rows 0 0
+        = . rows 1 0
+        = g_nt_n 1
+    } {}
 }
 
 // SAFETY: see nt_*, above.
 unsafe inline @ nt_get i t i k → i {
     ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
-    : s r # s + g_nt * t 16
-    ? >= # u64 k # u64 ( nurl_peek r 1 ) { ( nt_bad t k ) } {}
-    ^ ( nurl_peek # s ( nurl_peek r 0 ) k )
+    : *i r # *i # s + g_nt * t 16
+    ? >= # u64 k # u64 . r 1 { ( nt_bad t k ) } {}
+    : *i p # *i # s . r 0
+    ^ . p k
 }
 
 // SAFETY: see nt_*, above.
 unsafe inline @ nt_set i t i k i v → v {
     ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
-    : s r # s + g_nt * t 16
-    ? >= # u64 k # u64 ( nurl_peek r 1 ) { ( nt_bad t k ) } {}
-    ( nurl_poke # s ( nurl_peek r 0 ) k v )
+    : *i r # *i # s + g_nt * t 16
+    ? >= # u64 k # u64 . r 1 { ( nt_bad t k ) } {}
+    : *i p # *i # s . r 0
+    = . p k v
 }
 
 // `t` with room for `n` numbers, the new ones zeroes; a new table where `t`
@@ -204,14 +219,14 @@ unsafe inline @ nt_set i t i k i v → v {
 unsafe @ nt_room i t i n → i {
     ? == t 0 { ^ ( nt_new n ) } {}
     ? >= # u64 t # u64 g_nt_n { ( nt_bad t n ) } {}
-    : s r # s + g_nt * t 16
-    : i len ( nurl_peek r 1 )
+    : *i r # *i # s + g_nt * t 16
+    : i len . r 1
     ? | <= n len == len 0 { ^ t } {}
     ? > n 1152921504606846975 { ( nt_bad t n ) } {}
-    : s nb # s ( nurl_realloc # s ( nurl_peek r 0 ) * n 8 )
+    : s nb # s ( nurl_realloc # s . r 0 * n 8 )
     ( nurl_memset # s + # i nb * len 8 0 * - n len 8 )
-    ( nurl_poke r 0 # i nb )
-    ( nurl_poke r 1 n )
+    = . r 0 # i nb
+    = . r 1 n
     ^ t
 }
 
@@ -219,11 +234,11 @@ unsafe @ nt_room i t i n → i {
 // SAFETY: see nt_*, above.
 unsafe @ nt_free i t → v {
     ? >= # u64 t # u64 g_nt_n { ( nt_bad t 0 ) } {}
-    : s r # s + g_nt * t 16
-    ? == ( nurl_peek r 1 ) 0 { ^ } {}
-    ( nurl_free # s ( nurl_peek r 0 ) )
-    ( nurl_poke r 0 g_nt_idle )
-    ( nurl_poke r 1 0 )
+    : *i r # *i # s + g_nt * t 16
+    ? == . r 1 0 { ^ } {}
+    ( nurl_free # s . r 0 )
+    = . r 0 g_nt_idle
+    = . r 1 0
     = g_nt_idle t
 }
 
@@ -232,20 +247,19 @@ unsafe @ nt_free i t → v {
 unsafe inline @ nt_len i t → i {
     ? == t 0 { ^ 0 } {}
     ? >= # u64 t # u64 g_nt_n { ( nt_bad t 0 ) } {}
-    ^ ( nurl_peek # s + g_nt * t 16 1 )
+    : *i r # *i # s + g_nt * t 16
+    ^ . r 1
 }
 
 // The address of the `n` numbers of `t` from `k` on, `n` 1 or more.
-// SAFETY: see nt_*, above: the whole range is inside the table. The address
-// is for one call into the C library, before anything can move the table.
-raw
-
-inline @ nt_range i t i k i n → s {
+// SAFETY: raw, as the address is good only until something can move the
+// table: a caller uses it at once. The whole range is inside the table.
+raw @ nt_range i t i k i n → s {
     ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
-    : s r # s + g_nt * t 16
-    : i len ( nurl_peek r 1 )
+    : *i r # *i # s + g_nt * t 16
+    : i len . r 1
     ? | | < k 0 < n 1 > n - len k { ( nt_bad t k ) } {}
-    ^ # s + ( nurl_peek r 0 ) * k 8
+    ^ # s + . r 0 * k 8
 }
 
 // The `n` numbers of `u` from `b` on go to `t`, from `a` on.
@@ -263,6 +277,23 @@ unsafe @ nt_same i t i a i u i b i n → b {
     ^ == 0 # i ( memcmp ( nt_range t a n ) ( nt_range u b n ) * n 8 )
 }
 
+// A number for the `n` numbers of `t` from `k` on, 0 or more: the same for
+// the same numbers.
+// SAFETY: the range is inside the table (nt_range).
+unsafe @ nt_hash i t i k i n → i {
+    : ~ i h + 1469598103934665603 n
+    ? > n 0 {
+        : *i p # *i ( nt_range t k n )
+        : ~ i j 0
+        ~ < j n {
+            = h * ^^ h . p j 1099511628211
+            = h ^^ h >> h 29
+            = j + j 1
+        }
+    } {}
+    ^ & h 9223372036854775807
+}
+
 // The `n` numbers of `t` from `k` on are `w`.
 // SAFETY: the range is inside the table (nt_range).
 unsafe @ nt_fill i t i k i n i w → v {
@@ -270,6 +301,52 @@ unsafe @ nt_fill i t i k i n i w → v {
     : *i p # *i ( nt_range t k n )
     : ~ i j 0
     ~ < j n { = . p j w = j + j 1 }
+}
+
+// A run is a count and, after it, that many words: word `k` of the run at
+// place `at` of `t`. A wrong `k` stops the compile, as a wrong table does.
+// SAFETY: see nt_*, above: the count and the word are both held to the
+// table's length, whatever the count says. One function, not two of nt_get:
+// a global is read afresh each time, and this is most of what the ownership
+// engine does.
+unsafe inline @ nt_item i t i at i k → i {
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
+    : *i r # *i # s + g_nt * t 16
+    : i len . r 1
+    ? >= # u64 at # u64 len { ( nt_bad t at ) } {}
+    : *i p # *i # s . r 0
+    : i j + + at k 1
+    ? | >= # u64 k # u64 . p at >= # u64 j # u64 len { ( nt_bad t k ) } {}
+    ^ . p j
+}
+
+// …is `v`.
+// SAFETY: as nt_item.
+unsafe inline @ nt_item_set i t i at i k i v → v {
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t k ) } {}
+    : *i r # *i # s + g_nt * t 16
+    : i len . r 1
+    ? >= # u64 at # u64 len { ( nt_bad t at ) } {}
+    : *i p # *i # s . r 0
+    : i j + + at k 1
+    ? | >= # u64 k # u64 . p at >= # u64 j # u64 len { ( nt_bad t k ) } {}
+    = . p j v
+}
+
+// `w` is added to the run at the start of `t`; F, and nothing is, where the
+// table has no room after it.
+// SAFETY: as nt_item.
+unsafe inline @ nt_push i t i w → b {
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t 0 ) } {}
+    : *i r # *i # s + g_nt * t 16
+    : i len . r 1
+    ? == len 0 { ( nt_bad t 0 ) } {}
+    : *i p # *i # s . r 0
+    : i n + . p 0 1
+    ? >= # u64 n # u64 len { ^ F } {}
+    = . p n w
+    = . p 0 n
+    ^ T
 }
 
 // A table one function makes for itself.
@@ -14863,14 +14940,13 @@ inline @ core_pop → i {
 // (nt_*, which hold the only raw memory the engine has): the rules name a
 // vector or a sequence by a number, and every index they pass is checked.
 //
-// A word vector is a growable array of words: its number is a table's, whose
-// first word is how many it has, the rest its words and their spare room. A
-// sequence is an immutable
-// run of words that exists once: two sequences with the same words have
-// the same id, so a set (a sorted sequence) is compared, copied and
-// stored as one word, and the union of two is asked once (sq_union's
-// memo). Sequences live until eng_sq_reset; the engine resets them
-// between functions.
+// A word vector is a growable array of words: its number is a table's, which
+// begins with the run of them (nt_item) and ends with spare room. A sequence
+// is an immutable run of words that exists once: two sequences with the same
+// words have the same id, so a set (a sorted sequence) is compared, copied
+// and stored as one word, and the union of two is asked once (sq_union's
+// memo). Sequences live until eng_sq_reset; the engine resets them between
+// functions.
 @ __eng_ice s what → v {
     ( nurl_eprintln ( nurl_str_cat `nurlc: internal error in the ownership engine: ` what ) )
     ( nurl_exit 70 )
@@ -14888,15 +14964,9 @@ inline @ core_pop → i {
 
 inline @ wv_len i h → i { ^ ( nt_get h 0 ) }
 
-@ wv_at i h i k → i {
-    ? >= # u64 k # u64 ( nt_get h 0 ) { ( __eng_ice `wv_at: index out of range` ) ^ 0 } {}
-    ^ ( nt_get h + k 1 )
-}
+inline @ wv_at i h i k → i { ^ ( nt_item h 0 k ) }
 
-@ wv_put i h i k i w → v {
-    ? >= # u64 k # u64 ( nt_get h 0 ) { ( __eng_ice `wv_put: index out of range` ) ^ } {}
-    ( nt_set h + k 1 w )
-}
+inline @ wv_put i h i k i w → v { ( nt_item_set h 0 k w ) }
 
 // (Twice the room for a push; for a larger request - a fill, a copy, a
 // map's slots - twice the room or what it asks, whichever is more: the
@@ -14910,10 +14980,9 @@ inline @ wv_len i h → i { ^ ( nt_get h 0 ) }
 }
 
 @ wv_push i h i w → v {
-    : i n ( nt_get h 0 )
-    ( __wv_room h + n 1 )
-    ( nt_set h + n 1 w )
-    ( nt_set h 0 + n 1 )
+    ? ( nt_push h w ) { ^ } {}
+    ( __wv_room h + ( nt_get h 0 ) 1 )
+    ? ! ( nt_push h w ) { ( __eng_ice `wv_push: no room was made` ) } {}
 }
 
 @ wv_pop i h → i {
@@ -14933,7 +15002,7 @@ inline @ wv_len i h → i { ^ ( nt_get h 0 ) }
 }
 
 // Shorter, never longer: the words past `n` are forgotten.
-@ wv_trunc i h i n → v {
+inline @ wv_trunc i h i n → v {
     ? | < n 0 > n ( nt_get h 0 ) { ( __eng_ice `wv_trunc: longer than the vector` ) ^ } {}
     ( nt_set h 0 n )
 }
@@ -14981,19 +15050,6 @@ inline @ wv_len i h → i { ^ ( nt_get h 0 ) }
 }
 
 // ── Sequences ──
-// (A sequence being looked for is `n` numbers of a table, from `at` on.)
-@ __sq_hash i tab i at i n → i {
-    : ~ i h + 1469598103934665603 n
-    : i e + at n
-    : ~ i k at
-    ~ < k e {
-        = h * ^^ h ( nt_get tab k ) 1099511628211
-        = h ^^ h >> h 29
-        = k + k 1
-    }
-    ^ & h 9223372036854775807
-}
-
 // Every sequence is forgotten; the empty one is id 0 again.
 @ eng_sq_reset → v {
     ? >= g_own_el 0 { ( wv_drop g_own_el ) = g_own_el -1 } {}
@@ -15031,7 +15087,7 @@ inline @ wv_len i h → i { ^ ( nt_get h 0 ) }
         : i e ( nt_get ot k )
         ? != e 0 {
             : i id - e 1
-            : ~ i slot & ( __sq_hash st + id 1 ( nt_get st id ) ) - nc 1
+            : ~ i slot & ( nt_hash st + id 1 ( nt_get st id ) ) - nc 1
             ~ != 0 ( nt_get nt slot ) { = slot & + slot 1 - nc 1 }
             ( nt_set nt slot e )
         } {}
@@ -15045,7 +15101,7 @@ inline @ wv_len i h → i { ^ ( nt_get h 0 ) }
 // The id of the sequence of the `n` words of table `tab` from `at` on.
 @ __sq_intern i tab i at i n → i {
     ? == n 0 { ^ 0 } {}
-    : i h ( __sq_hash tab at n )
+    : i h ( nt_hash tab at n )
     : i st g_sq
     : i ht g_sq_ht
     : i mask - g_sq_ht_cap 1
@@ -15079,17 +15135,12 @@ inline @ wv_len i h → i { ^ ( nt_get h 0 ) }
     ^ T
 }
 
-@ sq_len i id → i {
+inline @ sq_len i id → i {
     ? ! ( __sq_ok id ) { ^ 0 } {}
     ^ ( nt_get g_sq id )
 }
 
-@ sq_at i id i k → i {
-    ? ! ( __sq_ok id ) { ^ 0 } {}
-    : i st g_sq
-    ? >= # u64 k # u64 ( nt_get st id ) { ( __eng_ice `sq_at: index out of range` ) ^ 0 } {}
-    ^ ( nt_get st + + id 1 k )
-}
+inline @ sq_at i id i k → i { ^ ( nt_item g_sq id k ) }
 
 // The sequence of the words of vector `h` from `from`, `n` of them.
 @ sq_of_wv i h i from i n → i {
@@ -15300,11 +15351,21 @@ unsafe @ eng_str i name → s {
     ^ m
 }
 
-// (The slot `key` is in, or the empty one it goes to. The keys are words
-// with their entropy anywhere - interned strings' addresses, places with
-// a variable in the high half - so every bit is mixed into the low ones.)
-@ __im_slot i m i key → i {
-    : i mask - ( wv_at m 0 ) 1
+// The slot `key` is in, or -1 less the empty one it goes to. The keys are
+// words with their entropy anywhere - interned strings' addresses, places with
+// a variable in the high half - so every bit is mixed into the low ones.
+// SAFETY: `m` is checked as nt_get checks it, and each slot's place against
+// the table's length, whatever the slot count in the map says (place 1 of the
+// table, after the vector's length: slot `s` begins at place 3 + 2 s). Read
+// off the table once, not once a probe: every name the engine reads is
+// looked up here.
+unsafe @ __im_slot i m i key → i {
+    ? >= # u64 m # u64 g_nt_n { ( nt_bad m key ) } {}
+    : *i r # *i # s + g_nt * m 16
+    : i len . r 1
+    ? < len 3 { ( nt_bad m 1 ) } {}
+    : *i p # *i # s . r 0
+    : i mask - . p 1 1
     : ~ i h + key 1
     = h ^^ h & >> h 33 2147483647
     = h * h -49064778989728563
@@ -15313,8 +15374,11 @@ unsafe @ eng_str i name → s {
     = h ^^ h & >> h 33 2147483647
     : ~ i slot & h mask
     ~ T {
-        : i k ( wv_at m + 2 * slot 2 )
-        ? | == k 0 == k + key 1 { ^ slot } {}
+        : i at + 3 * slot 2
+        ? >= # u64 at # u64 len { ( nt_bad m at ) } {}
+        : i k . p at
+        ? == k 0 { ^ - -1 slot } {}
+        ? == k + key 1 { ^ slot } {}
         = slot & + slot 1 mask
     }
     ^ 0
@@ -15323,13 +15387,14 @@ unsafe @ eng_str i name → s {
 // The value `key` has, `none` when it has none.
 @ im_get i m i key i none → i {
     : i slot ( __im_slot m key )
-    ? == 0 ( wv_at m + 2 * slot 2 ) { ^ none } {}
+    ? < slot 0 { ^ none } {}
     ^ ( wv_at m + 3 * slot 2 )
 }
 
 @ im_put i m i key i val → v {
-    : i slot ( __im_slot m key )
-    ? != 0 ( wv_at m + 2 * slot 2 ) { ( wv_put m + 3 * slot 2 val ) ^ } {}
+    : i found ( __im_slot m key )
+    ? >= found 0 { ( wv_put m + 3 * found 2 val ) ^ } {}
+    : i slot - -1 found
     ( wv_put m + 2 * slot 2 + key 1 )
     ( wv_put m + 3 * slot 2 val )
     ( wv_put m 1 + ( wv_at m 1 ) 1 )
