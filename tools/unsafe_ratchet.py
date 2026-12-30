@@ -32,7 +32,7 @@ WORDS = r"(?:pub|inline|simd|v4|unsafe|raw)"
 # brace. Nor is `a::unsafe` the word.)
 DECL = re.compile(r"(?<![\w`:])((?:" + WORDS + r"\s+)*" + WORDS
                   + r")\s*@\s*([A-Za-z_]\w*)(?=[^{}]*→)")
-MARK = re.compile(r"(?<![\w:])unsafe\s*(?:\bpub\s*)?%\s*(?:Send|Sync)\b[^{}]*\{\s*\}")
+MARK = re.compile(r"(?<![\w:])unsafe\s*(?:\bpub\s*)?%\s*(?:Send|Sync)\b[^{}]*\{")
 TEST = re.compile(r"(^|/)tests?/|^tools/fuzz/|/nurlc_lastgood\.nu$")
 SPLIT = {"packages", "examples", "unikernel"}
 # Areas where the lines are shown and not bound: a line anybody adds to one of

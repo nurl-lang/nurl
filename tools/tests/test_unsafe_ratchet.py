@@ -52,7 +52,7 @@ unsafe
         self.assertEqual(R.count({"stdlib/a.nu": src})["stdlib"][3], 2)
 
     def test_no_space_is_needed(self):
-        src = "unsafe@f → v {}\nraw inline @g → v {}\nunsafe%Send H {}\n( safe_unsafe@ x )\n"
+        src = "unsafe@f → v {}\nraw inline @g → v {}\nunsafe%Send H { @ x H h → i { ^ 1 } }\n( safe_unsafe@ x )\n"
         self.assertEqual([f[2] for f in R.functions(src)], ["f", "g"])
         self.assertEqual(R.count({"stdlib/a.nu": src})["stdlib"][3], 1)
 
