@@ -48490,7 +48490,7 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `osfield_n` ) )
     ( nurl_sym_def g_pending_impl `osfield_n` ( nurl_str_int + n 1 ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `osfield#` ( nurl_str_int n ) )
-    ( nurl_str_cat4 ( nurl_str_cat3 mk ` ` ( __unsafe_asker syms ) ) ` ` ( nurl_str_int line ) ( nurl_str_cat ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
+    ( nurl_str_cat4 ( nurl_str_cat3 mk ` ` ( __unsafe_asker ) ) ` ` ( nurl_str_int line ) ( nurl_str_cat ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
 }
 
 // The rule's words for a fresh string given to a string global (gen_assign).
@@ -48508,7 +48508,7 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `osglob_n` ) )
     ( nurl_sym_def g_pending_impl `osglob_n` ( nurl_str_int + n 1 ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `osglob#` ( nurl_str_int n ) )
-    ( nurl_str_cat4 ( nurl_str_cat3 mk ` ` ( __unsafe_asker syms ) ) ` ` name ( nurl_str_cat4 ` ` ( nurl_str_int ( nurl_lex_line lex ) ) ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
+    ( nurl_str_cat4 ( nurl_str_cat3 mk ` ` ( __unsafe_asker ) ) ` ` name ( nurl_str_cat4 ` ` ( nurl_str_int ( nurl_lex_line lex ) ) ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
     ^ T
 }
 
