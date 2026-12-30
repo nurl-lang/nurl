@@ -175,6 +175,16 @@ $ `src/pathtrace.nu`
     : i c ( eye a ( v3_zero ) ( v3 0.0 0.0 -1.0 ) 0.02 )
     : f x ( middle kit a c * 2 spp 4 )
     ( ok `a metre of glass, seen from inside` ( near x 0.1 0.004 ) x )
+    // from the middle of a long bar, by a mirror of its own side: half is left a metre
+    : ~ Scene bar ( scene_new `bar` )
+    : i mb ( scene_material bar ( material_glass `b` ( v3_all 0.5 ) 0.0 ) )
+    : i _bar ( scene_put bar `bar` ( mesh_at ( scene_mesh bar ( mesh_of_part `bar` ( shape_box ( v3 10.0 2.0 2.0 ) ) mb ) ) ) ( v3_zero ) )
+    = . bar sky ( sky_color ( v3_all 1.0 ) )
+    : i cbar ( eye bar ( v3_zero ) ( v3 0.8660254 0.0 -0.5 ) 0.002 )
+    : f far_ ( middle kit bar cbar * 2 spp 8 )
+    // (5.77 m to the end, of which 4 % is thrown back there; inside glass of 1.5 the
+    // same light is 1.5 · 1.5 times as dense)
+    ( ok `glass seen from inside, by its own mirror` ( near far_ 0.0396 0.0025 ) far_ )
     // a lamp of less than nothing takes nothing away
     : ~ Scene l ( floor_scene )
     : i _l ( scene_put l `lamp` ( light_at ( scene_light l ( light_new `lamp` @ LightKind { Point } ( v3_all 1.0 ) 10.0 ) ) ) ( v3 0.0 2.0 0.0 ) )

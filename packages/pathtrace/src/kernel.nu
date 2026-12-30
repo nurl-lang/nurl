@@ -533,7 +533,7 @@ SPLATTEST        bool gone = what != 0 ? false : (fl & 8u) != 0u ? alpha < LD(ma
         float rs = fmaxf(rough, spread); float al2 = fmaxf(rs * rs, 0.0012f); float an = sqrtf(1.0f - 0.9f * fabsf(m4.w));
         m_ax = m4.w >= 0.0f ? al2 / an : al2 * an; m_ay = m4.w >= 0.0f ? al2 * an : al2 / an;
         m_trans = m1.w; if (AS_UINT(LD(mats, mk + 64)) != 0u) { m_trans = m_trans * texel(mk + 64, tu, tv, tj).x; }
-        m_through = m2.w; m_ttint = vec3(m6.x, m6.y, m6.z); m_thin = (fl & 1u) != 0u; if (depth == 0 && what == 0 && !front && !m_thin && m_trans > 0.0f && dot(inside, inside) <= 0.0f) { thr = thr * vec3(expf(-m5.x * hit_t), expf(-m5.y * hit_t), expf(-m5.z * hit_t)); } m_eta = front || m_thin ? m1.z : 1.0f / m1.z;
+        m_through = m2.w; m_ttint = vec3(m6.x, m6.y, m6.z); m_thin = (fl & 1u) != 0u; if (depth == 0 && what == 0 && !front && !m_thin && m_trans > 0.0f && dot(inside, inside) <= 0.0f) { thr = thr * vec3(expf(-m5.x * hit_t), expf(-m5.y * hit_t), expf(-m5.z * hit_t)); inside = vec3(m5.x, m5.y, m5.z); } m_eta = front || m_thin ? m1.z : 1.0f / m1.z;
         float f00 = sq((m1.z - 1.0f) / (m1.z + 1.0f)); m_f0 = fminf(vec3(m7.x, m7.y, m7.z) * (f00 * m3.w), vec3(1.0f));
         m_f90 = fminf(m3.w, 1.0f); m_coat = m3.x; m_ca = fmaxf(m3.y * m3.y, 0.0012f); m_shr = m3.z; m_sheen = vec3(m4.x, m4.y, m4.z);
         m_slot = m1.w > 0.0f ? (int)AS_UINT(LD(mats, mk + 38)) + (front || m_thin ? 0 : 1) : 0;
