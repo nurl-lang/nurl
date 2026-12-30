@@ -7085,6 +7085,170 @@ if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/pth.out" && grep -q "term: Cert.el
     && [ "$brc" = 3 ] && grep -q "^refused" "$UR/pthb.out"; then
     ok "a part of a parameter handed to one that changes it: accepted, the term the kernel's; a slice of it read after: refused"
 else bad "a part of a parameter handed to one that changes it (certify rc $crc, the faulty one $brc)"; tail -n 3 "$UR/pth.out" "$UR/pthb.out"; fi
+
+echo "== 3z10. a value that holds a slice beside a call that writes numbers through another (AGORA-2136)"
+# `slice_put` over numbers writes a number over a number: its stub says no
+# change through a borrow (hasThru false), and `put` may be handed `b`
+hasthru() { grep -o 'function slice_put[^(]*([^;]*;[^;]*; hasThru [a-z]*' "$1" | grep -o 'hasThru [a-z]*' | sort -u; }
+cat > "$UR/spu.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Bits { ( Slice u ) data i pos }
+
+@ put Bits b ( Slice i ) out i k → i {
+    ( slice_put [i] out k # i ( slice_at [u] . b data . b pos ) )
+    ^ + . b pos 1
+}
+
+@ main → i {
+    : ( Vec u ) src ( vec_new [u] )
+    ( vec_push [u] src # u 7 )
+    : ( Vec i ) dst ( vec_new [i] )
+    ( vec_push [i] dst 0 )
+    : Bits b @ Bits { ( slice_from_vec [u] src ) 0 }
+    : i n ( put b ( slice_from_vec [i] dst ) 0 )
+    ^ - + n ( vec_at [i] dst 0 ) 8
+}
+NU
+"$C" certify "$UR/spu.nu" "${CA[@]}" > "$UR/spu.out" 2>&1; crc=$?
+# (a loop's element is any number then: the term does not show the write)
+cat > "$UR/spf.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Bits { ( Slice u ) data i pos }
+
+@ sum [i a → i { : ~ i t 0 ~ x a { ? == x 3 { = t + t x } {} } ^ t }
+
+@ put Bits b ( Slice i ) out i k → i {
+    ( slice_put [i] out k # i ( slice_at [u] . b data . b pos ) )
+    ^ + . b pos 1
+}
+
+@ main → i {
+    : ( Vec u ) src ( vec_new [u] )
+    ( vec_push [u] src # u 7 )
+    : ( Vec i ) dst ( vec_new [i] )
+    ( vec_push [i] dst 0 )
+    : Bits b @ Bits { ( slice_from_vec [u] src ) 0 }
+    : i n ( put b ( slice_from_vec [i] dst ) 0 )
+    : [i lit [i | 1 2 3 ]
+    ^ + ( sum lit ) - + n ( vec_at [i] dst 0 ) 11
+}
+NU
+"$C" certify "$UR/spf.nu" "${CA[@]}" > "$UR/spf.out" 2>&1; frc=$?
+# (an element of a slice `[T` read as the model holds it: the stub says the
+# change, as before; and so does that of a slice of owners)
+cat > "$UR/spe.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Bits { ( Slice u ) data i pos }
+
+@ sum [i a → i { ^ + . a 0 . a length }
+
+@ put Bits b ( Slice i ) out i k → i {
+    ( slice_put [i] out k # i ( slice_at [u] . b data . b pos ) )
+    ^ + . b pos 1
+}
+
+@ main → i {
+    : ( Vec u ) src ( vec_new [u] )
+    ( vec_push [u] src # u 7 )
+    : ( Vec i ) dst ( vec_new [i] )
+    ( vec_push [i] dst 0 )
+    : Bits b @ Bits { ( slice_from_vec [u] src ) 0 }
+    : i n ( put b ( slice_from_vec [i] dst ) 0 )
+    : [i lit [i | 1 2 3 ]
+    ^ + ( sum lit ) - + n ( vec_at [i] dst 0 ) 12
+}
+NU
+"$C" certify "$UR/spe.nu" "${CA[@]}" > "$UR/spe.out" 2>&1; erc=$?
+cat > "$UR/spo.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/string.nu`
+
+@ put ( Slice String ) out → v { ( slice_put [String] out 0 ( string_from `b` ) ) }
+
+@ main → i {
+    : ( Vec String ) v ( vec_new [String] )
+    ( vec_push [String] v ( string_from `a` ) )
+    ( put ( slice_from_vec [String] v ) )
+    ^ - ( string_len ( vec_at [String] v 0 ) ) 1
+}
+NU
+"$C" certify "$UR/spo.nu" "${CA[@]}" > "$UR/spo.out" 2>&1; orc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/spu.out" && grep -q "term: Cert.elab" "$UR/spu.out" && [ "$(hasthru "$UR/spu.cert/manifest.json")" = "hasThru false" ] \
+    && [ "$frc" = 0 ] && grep -q "term: Cert.elab" "$UR/spf.out" && grep -qE '\(\.sat [0-9]+ \(\.var [0-9]+\)\) \(\.seq \(\.seq \(\.assign [0-9]+ \(\.expr \.any\)\)' "$UR/spf.cert/Program.lean" \
+    && [ "$erc" = 3 ] && [ "$(hasthru "$UR/spe.cert/manifest.json")" = "hasThru true" ] \
+    && [ "$orc" = 0 ] && [ "$(hasthru "$UR/spo.cert/manifest.json")" = "hasThru true" ]; then
+    ok "a value that holds a slice beside slice_put: accepted, a loop's element any number; a slice of owners and one read by its elements as before"
+else bad "a value that holds a slice beside slice_put (certify rc $crc, loop $frc, element $erc, owners $orc)"; tail -n 3 "$UR/spu.out" "$UR/spf.out" "$UR/spe.out" "$UR/spo.out"; fi
+
+echo "== 3z11. a Vec of numbers handed twice to a function that only writes numbers in it (AGORA-2151)"
+cat > "$UR/two.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+
+@ copy ( Vec u ) to i k ( Vec u ) from i j → v {
+    : ~ i x 0
+    ~ < x 4 { ( vec_put [u] to + k x ( vec_at [u] from + j x ) ) = x + x 1 }
+}
+
+@ shift ( Vec u ) v → v { ( copy v 4 v 0 ) }
+
+@ main → i {
+    : ( Vec u ) v ( vec_new [u] )
+    ( vec_push [u] v # u 7 )
+    ~ < ( vec_len [u] v ) 8 { ( vec_push [u] v # u 1 ) }
+    ( shift v )
+    : ~ i t 0
+    ~ x v { ? == # i x 7 { = t + t 1 } {} }
+    ^ - t 2
+}
+NU
+"$C" certify "$UR/two.nu" "${CA[@]}" > "$UR/two.out" 2>&1; crc=$?
+# (the buffer may move under the second name, or be cut: refused as before)
+sed 's/( vec_put \[u\] to + k x \(.*\) ) = x + x 1/( vec_push [u] to \1 ) = x + x 1/' "$UR/two.nu" > "$UR/twp.nu"
+sed 's/~ < x 4 {/( vec_truncate [u] to 1 ) ~ < x 4 {/' "$UR/two.nu" > "$UR/twc.nu"
+"$C" certify "$UR/twp.nu" "${CA[@]}" > "$UR/twp.out" 2>&1; prc=$?
+"$C" certify "$UR/twc.nu" "${CA[@]}" > "$UR/twc.out" 2>&1; trc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/two.out" && grep -q "term: Cert.elab" "$UR/two.out" && ! grep -q "assumed:" "$UR/two.out" \
+    && grep -q "vec_push \[u\] to" "$UR/twp.nu" && [ "$prc" = 3 ] && grep -q "vec_truncate" "$UR/twc.nu" && [ "$trc" = 3 ]; then
+    ok "a Vec of numbers handed twice to a function that writes numbers in it: proved; grown or cut there: refused"
+else bad "a Vec of numbers handed twice (certify rc $crc, grown $prc, cut $trc)"; tail -n 3 "$UR/two.out" "$UR/twp.out" "$UR/twc.out"; fi
+
+echo "== 3z12. an element of a Vec in a field, handed back (AGORA-2154)"
+cat > "$UR/fel.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+
+: Seg { ( Vec u ) data i at }
+
+: Tab { i n ( Vec Seg ) segs ( Vec i ) seen }
+
+@ seg_of Tab t i k → ?Seg { ^ ( vec_get [Seg] . t segs k ) }
+
+@ size Tab t i k → i { ?? ( seg_of t k ) { T s → { ^ + . s at ( vec_len [u] . s data ) } F → { ^ 0 } } }
+
+@ main → i {
+    : ( Vec u ) d ( vec_new [u] )
+    ( vec_push [u] d # u 7 )
+    : ~ Tab t @ Tab { 1 ( vec_new [Seg] ) ( vec_new [i] ) }
+    ( vec_push [Seg] . t segs @ Seg { d 3 } )
+    ^ - ( size t 0 ) 4
+}
+NU
+"$C" certify "$UR/fel.nu" "${CA[@]}" > "$UR/fel.out" 2>&1; crc=$?
+# (a field of the element's own type beside it: which one is lent is not said;
+# vec_get's own stub says it in both)
+sed 's/( Vec i ) seen }/Seg last }/; s/( vec_new \[i\] ) }/@ Seg { ( vec_new [u] ) 0 } }/' "$UR/fel.nu" > "$UR/fe2.nu"
+"$C" certify "$UR/fe2.nu" "${CA[@]}" > "$UR/fe2.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/fel.out" && grep -q "term: Cert.elab" "$UR/fel.out" && [ "$(grep -cF 'lends := [(0, .inner)]' "$UR/fel.cert/Program.lean")" = 2 ] \
+    && grep -q "Seg last" "$UR/fe2.nu" && [ "$brc" = 3 ] && [ "$(grep -cF 'lends := [(0, .inner)]' "$UR/fe2.cert/Program.lean")" = 1 ]; then
+    ok "an element of a Vec in a field, handed back: lent from inside the elements; beside a field of its type: as before"
+else bad "an element of a Vec in a field, handed back (certify rc $crc, beside its type $brc)"; tail -n 3 "$UR/fel.out" "$UR/fe2.out"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"

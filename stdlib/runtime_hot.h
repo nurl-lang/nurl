@@ -339,6 +339,22 @@ NURL_HOT void nurl_prefetch_write(void *p, long long bytes) {
     for (long long k = 0; k < bytes; k += 64) __builtin_prefetch((char *)p + k, 1, 3);
 }
 
+/* All of the `bytes` bytes at `p` can be read: said by nurlc of each slice that a
+ * looping `simd` function is given (__simd_slice_facts), so that a loop may read an
+ * element ahead of the test that the source has before it. It is a call, not
+ * `llvm.assume` in the program's module, because not every LLVM takes a length
+ * that is known at run time there: 22 does, and the verifier of 18 refuses the
+ * module. The compiler that makes this file says what it can, and one before 22
+ * says nothing. */
+NURL_HOT void nurl_readable(const void *p, long long bytes) {
+#if defined(__clang__) && defined(__has_builtin) && !defined(__apple_build_version__) && __clang_major__ >= 22
+#  if __has_builtin(__builtin_assume_dereferenceable)
+    __builtin_assume_dereferenceable(p, (size_t)bytes);
+#  endif
+#endif
+    (void)p; (void)bytes;
+}
+
 /* ── Numbers ── */
 /* IEEE-754 bit reinterpretation (memcpy = strict-aliasing-safe, zero-alloc).
  * Exposed to NURL via stdlib/std/floatbits.nu. f32 patterns are returned

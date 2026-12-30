@@ -33,6 +33,8 @@ $ `fold.nu`
     ( Vec i ) active
     ( Vec Label ) labels
     ( Vec Pending ) gotos
+    // What the links of the chains being made are waiting for (`__chain`).
+    ( Vec Step ) steps
     ( Rc LStr ) source
     ( Rc LStr ) short
     i free
@@ -288,7 +290,7 @@ $ `fold.nu`
     }
 }
 
-@ __is_multi Expr e → b { ^ ?? e { ECall _x → T EMethod _x → T EVararg → T _ → F } }
+@ __is_multi Expr e → b { ^ ?? e { EVararg → T _ → ( expr_is_call e ) } }
 
 // A register that holds the value: a variable's own, or a new one.
 @ __any inout Gen g FuncAst f Expr e → i {
@@ -359,24 +361,13 @@ $ `fold.nu`
             }
         }
         EUp u → { : i _x ( __emit g @ Op { GetUp } dst u 0 0 ) }
-        EIndex x → { ( __index g f x dst ) }
+        EChain x → { ( __chain g f x ( vec_len [Link] . x links ) dst ) }
         EFunc x → {
             : i k ( __function g f x )
             : i _x ( __emit g @ Op { MkClosure } dst k 0 0 )
         }
-        EBin x → { ( __binary g f e x dst ) }
         EUn x → { ( __unary g f e x dst ) }
         EParen x → { ( __to g f . x e dst ) }
-        ECall _x → {
-            : i r ? top dst ( __tmp g )
-            ( __call g f e r 1 )
-            ? != r dst { : i _x ( __emit g @ Op { Move } dst r 0 0 ) } {}
-        }
-        EMethod _x → {
-            : i r ? top dst ( __tmp g )
-            ( __call g f e r 1 )
-            ? != r dst { : i _x ( __emit g @ Op { Move } dst r 0 0 ) } {}
-        }
         ETable x → {
             : i r ? top dst ( __tmp g )
             ( __table g f x r )
@@ -386,56 +377,226 @@ $ `fold.nu`
     = . g free mark
 }
 
-: i MAX_INDEX 1000000000
+// ── Chains ──────────────────────────────────────────────────────────
+//
+// The value of link k of a chain is made of the value of link k-1, and link 0
+// is the base. Down the chain, each link says where the one before it is to go;
+// up again, each makes its own out of that. (A call for a link would nest as
+// deep as the chain is long.)
 
-@ __index inout Gen g FuncAst f IndexExpr x i dst → v {
-    ?? . x key {
-        EStr name → {
-            : i k ( __kstr g name )
-            ?? . x obj {
-                EUp u → {
-                    = . g line . x line
-                    : i _x ( __emit g @ Op { GetTabUp } dst u k 0 )
-                    ^
-                }
-                _ → {}
-            }
-            : i o ( __first g f . x obj dst )
-            = . g line . x line
-            : i _x ( __emit g @ Op { GetField } dst o k 0 )
-        }
-        EInt n → {
-            : i o ( __first g f . x obj dst )
-            = . g line . x line
-            : i _x ( __emit g @ Op { GetInt } dst o n 0 )
-        }
-        _ → {
-            : i o ( __first g f . x obj dst )
-            : i k ( __any g f . x key )
-            = . g line . x line
-            : i _x ( __emit g @ Op { GetTab } dst o k 0 )
+: Step {
+    i dst  // where the link's value goes
+    i mark  // the first free register before it
+    i r  // a register of its own on the way: dst itself, or a new one
+    i k  // a constant that is there before what is left of it, or -1
+}
+
+: | LinkKind { KIndex KArith KLogic KConcat KCompare KCall KMethod }
+
+@ __kind Link l → LinkKind {
+    ^ ?? l {
+        LIndex _x → @ LinkKind { KIndex }
+        LCall _x → @ LinkKind { KCall }
+        LMethod _x → @ LinkKind { KMethod }
+        LBin x → ?? . x op {
+            BAnd | BOr → @ LinkKind { KLogic }
+            BConcat → @ LinkKind { KConcat }
+            BEq | BNe | BLt | BLe | BGt | BGe → @ LinkKind { KCompare }
+            _ → @ LinkKind { KArith }
         }
     }
 }
 
-// The call's function goes to register r, the top one; `want` results
-// come to r and on, all of them when it is negative.
+// The value of link n into register dst.
+@ __chain inout Gen g FuncAst f ChainExpr x i n i dst → v {
+    : i base ( vec_len [Step] . g steps )
+    : ~ i k n
+    : ~ i d dst
+    : ~ i left -1
+    // Down, until the base's value is in `left`, or a link has made its own
+    // without it (-2).
+    ~ == left -1 {
+        : i mark . g free
+        : b top ( __is_top g d )
+        : Link l ( vec_at [Link] . x links - k 1 )
+        : ~ i r d
+        : ~ i kk -1
+        : ~ i next d
+        ?? ( __kind l ) {
+            KIndex → {
+                = kk ( __field g l )
+                ? & == k 1 ( __global g x kk d ) { = left -2 } {
+                    ? == k 1 { = left ( __first g f . x base d ) } { ? ! top { = next ( __tmp g ) } {} }
+                }
+            }
+            KArith → {
+                ? & == k 1 ( __arith_right g f . x base l d ) { = left -2 } {
+                    ? == k 1 { = left ( __first g f . x base d ) } { ? ! top { = next ( __tmp g ) } {} }
+                }
+            }
+            KLogic → {
+                ? ! top { = r ( __tmp g ) } {}
+                = next r
+                ? == k 1 {
+                    ( __test_base g f . x base l r )
+                    = left r
+                } {}
+            }
+            KConcat | KCall → {
+                ? ! top { = r ( __tmp g ) } {}
+                = next r
+                ? == k 1 {
+                    ( __to g f . x base r )
+                    = left r
+                } {}
+            }
+            KMethod → {
+                ? ! top { = r ( __tmp g ) } {}
+                = next r
+                ? == k 1 { = left ( __first g f . x base r ) } {}
+            }
+            KCompare → {
+                = kk ( __right_const g l )
+                ? == k 1 {
+                    : i jump ( __compare_base g f . x base l kk 1 )
+                    ( __bool_of g jump d )
+                    = left -2
+                } { ? ! top { = next ( __tmp g ) } {} }
+            }
+        }
+        ( vec_push [Step] . g steps @ Step { d mark r kk } )
+        = d next
+        ? == left -1 { = k - k 1 } {}
+    }
+    // Up again: link k's value is made of `left`.
+    ~ <= k n {
+        : Step s ( vec_at [Step] . g steps + base - n k )
+        ? >= left 0 {
+            : Link l ( vec_at [Link] . x links - k 1 )
+            ?? ( __kind l ) {
+                KIndex → { ( __index g f x k left . s k . s dst ) }
+                KArith → { ( __arith g f l left . s dst ) }
+                KLogic → {
+                    ( __logic g f l != k 1 . s r )
+                    ? != . s r . s dst { : i _x ( __emit g @ Op { Move } . s dst . s r 0 0 ) } {}
+                }
+                KConcat → { ( __concat g f l . s r . s dst ) }
+                KCompare → { ( __bool_of g ( __compare g f l left . s k 1 ) . s dst ) }
+                KCall | KMethod → {
+                    ( __call_with g f l left . s r 1 )
+                    ? != . s r . s dst { : i _x ( __emit g @ Op { Move } . s dst . s r 0 0 ) } {}
+                }
+            }
+        } {}
+        = . g free . s mark
+        = left . s dst
+        = k + k 1
+    }
+    ( vec_truncate [Step] . g steps base )
+}
+
+// The value of link k in a register: a variable's own, or a new one.
+@ __chain_any inout Gen g FuncAst f ChainExpr x i k → i {
+    ? == k 0 { ^ ( __any g f . x base ) } {}
+    ^ ( __chain_push g f x k )
+}
+
+@ __chain_push inout Gen g FuncAst f ChainExpr x i k → i {
+    ? == k 0 { ^ ( __push g f . x base ) } {}
+    : i r ( __tmp g )
+    ( __chain g f x k r )
+    ^ r
+}
+
+: i MAX_INDEX 1000000000
+
+// The constant of an index that is a name, or -1.
+@ __field inout Gen g Link l → i {
+    ^ ?? l {
+        LIndex x → ?? . x key { EStr name → ( __kstr g name ) _ → -1 }
+        _ → -1
+    }
+}
+
+// Field k of an upvalue, which is what a global is: one instruction.
+@ __global inout Gen g ChainExpr x i k i dst → b {
+    ? < k 0 { ^ F } {}
+    ?? . x base {
+        EUp u → {
+            = . g line ( __index_line x 1 )
+            : i _x ( __emit g @ Op { GetTabUp } dst u k 0 )
+            ^ T
+        }
+        _ → { ^ F }
+    }
+}
+
+// An index is read when what follows it is known: before an operator, its line
+// is the operator's.
+@ __index_line ChainExpr x i k → i {
+    ? < k ( vec_len [Link] . x links ) {
+        ?? ( vec_at [Link] . x links k ) { LBin o → { ^ . o line } _ → {} }
+    } {}
+    ^ ?? ( vec_at [Link] . x links - k 1 ) { LIndex i → . i line _ → 0 }
+}
+
+// Link k, an index of what is in register o; `name` is its constant.
+@ __index inout Gen g FuncAst f ChainExpr x i k i o i name i dst → v {
+    : i line ( __index_line x k )
+    ?? ( vec_at [Link] . x links - k 1 ) {
+        LIndex at → {
+            ?? . at key {
+                EStr _s → {
+                    = . g line line
+                    : i _x ( __emit g @ Op { GetField } dst o name 0 )
+                }
+                EInt n → {
+                    = . g line line
+                    : i _x ( __emit g @ Op { GetInt } dst o n 0 )
+                }
+                _ → {
+                    : i kr ( __any g f . at key )
+                    = . g line line
+                    : i _x ( __emit g @ Op { GetTab } dst o kr 0 )
+                }
+            }
+        }
+        _ → {}
+    }
+}
+
+// A call whose results come to register r, the top one, and on: `want` of them,
+// all when it is negative.
 @ __call inout Gen g FuncAst f Expr e i r i want → v {
-    : ~ i first + r 1
     ?? e {
-        ECall x → {
-            ( __to g f . x f r )
+        EChain x → {
+            : i n ( vec_len [Link] . x links )
+            : Link l ( vec_at [Link] . x links - n 1 )
+            : ~ i left r
+            ?? l {
+                LMethod _m → { ? == n 1 { = left ( __first g f . x base r ) } { ( __chain g f x - n 1 r ) } }
+                _ → { ? == n 1 { ( __to g f . x base r ) } { ( __chain g f x - n 1 r ) } }
+            }
+            ( __call_with g f l left r want )
+        }
+        _ → {}
+    }
+}
+
+// The call that link l is, of the function or on the object in `left`.
+@ __call_with inout Gen g FuncAst f Link l i left i r i want → v {
+    ?? l {
+        LCall x → {
             : i n ( __args g f . x args )
             = . g line . x line
             : i _x ( __emit g @ Op { Call } r n want 0 )
         }
-        EMethod x → {
-            : i o ( __any g f . x obj )
+        LMethod x → {
             = . g free + r 1
             : i _self ( __tmp g )
             : i k ( __kstr g . x name )
             = . g line . x line
-            : i _y ( __emit g @ Op { SelfOp } r o k 0 )
+            : i _y ( __emit g @ Op { SelfOp } r left k 0 )
             : i n ( __args g f . x args )
             = . g line . x line
             : i _x ( __emit g @ Op { Call } r ? < n 0 n + n 1 want 0 )
@@ -568,12 +729,6 @@ $ `fold.nu`
 @ __unary inout Gen g FuncAst f Expr e UnExpr x i dst → v {
     : Value c ( __numeral e )
     ? ! ( is_nil c ) { ( __load g c dst ) ^ } {}
-    ?? . x op {
-        UNot → {
-            ? ( __is_logic . x e ) { ( __bool_value g f e dst ) ^ } {}
-        }
-        _ → {}
-    }
     : i r ( __first g f . x e dst )
     = . g line . x line
     : Op op ?? . x op {
@@ -585,62 +740,57 @@ $ `fold.nu`
     : i _x ( __emit g op dst r 0 0 )
 }
 
-@ __is_logic Expr e → b {
-    ^ ?? e {
-        EBin x → ?? . x op { BEq | BNe | BLt | BLe | BGt | BGe | BAnd | BOr → T _ → F }
-        _ → F
-    }
-}
-
-@ __bool_value inout Gen g FuncAst f Expr e i dst → v {
-    : ( Vec i ) yes ( vec_new [i] )
-    ( __cond g f e T yes )
+// The truth value into dst: true where `jump` jumps.
+@ __bool_of inout Gen g i jump i dst → v {
     : i _x ( __emit g @ Op { LoadBool } dst 0 0 0 )
     : i over ( __emit g @ Op { Jmp } 0 0 0 0 )
-    ( __patch_here g yes )
+    ( __patch g jump ( __pc g ) )
     : i _y ( __emit g @ Op { LoadBool } dst 1 0 0 )
     ( __patch g over ( __pc g ) )
 }
 
-@ __binary inout Gen g FuncAst f Expr e BinExpr x i dst → v {
-    : Value c ( __numeral e )
-    ? ! ( is_nil c ) { ( __load g c dst ) ^ } {}
-    ?? . x op {
-        BAnd → { ( __and_or g f x F dst ) ^ }
-        BOr → { ( __and_or g f x T dst ) ^ }
-        BConcat → { ( __concat g f x dst ) ^ }
-        BEq | BNe | BLt | BLe | BGt | BGe → { ( __bool_value g f e dst ) ^ }
-        _ → {}
-    }
-    : i op ( arith_of . x op )
-    : Value kr ( __numeral . x r )
-    ? ! ( is_nil kr ) {
-        : i a ( __first g f . x l dst )
-        : i k ( __konst g kr )
-        = . g line . x line
-        : ?Op kop ( __op_k op )
-        ?? kop {
-            T o → { : i _x ( __emit g o dst a k 0 ) }
-            F → { : i _x ( __emit g @ Op { ArithK } dst a k op ) }
-        }
-        ^
-    } {}
-    ? | == op A_ADD == op A_MUL {
-        : Value kl ( __numeral . x l )
-        ? ! ( is_nil kl ) {
+// `2 + r` and `2 * r`: the constant is the second operand, whichever side it is
+// on. Whether it was one of these.
+@ __arith_right inout Gen g FuncAst f Expr base Link l i dst → b {
+    ?? l {
+        LBin x → {
+            : i op ( arith_of . x op )
+            ? & != op A_ADD != op A_MUL { ^ F } {}
+            : Value kl ( __numeral base )
+            ? | ( is_nil kl ) ! ( is_nil ( __numeral . x r ) ) { ^ F } {}
             : i a ( __first g f . x r dst )
             : i k ( __konst g kl )
             = . g line . x line
             : i _x ( __emit g ? == op A_ADD @ Op { AddK } @ Op { MulK } dst a k 1 )
-            ^
-        } {}
-    } {}
-    : i a ( __first g f . x l dst )
-    : i b2 ( __any g f . x r )
-    = . g line . x line
-    ?? ( __op_r op ) {
-        T o → { : i _x ( __emit g o dst a b2 0 ) }
-        F → { : i _x ( __emit g @ Op { Arith } dst a b2 op ) }
+            ^ T
+        }
+        _ → { ^ F }
+    }
+}
+
+// `left op r` into dst.
+@ __arith inout Gen g FuncAst f Link l i left i dst → v {
+    ?? l {
+        LBin x → {
+            : i op ( arith_of . x op )
+            : Value kr ( __numeral . x r )
+            ? ! ( is_nil kr ) {
+                : i k ( __konst g kr )
+                = . g line . x line
+                ?? ( __op_k op ) {
+                    T o → { : i _x ( __emit g o dst left k 0 ) }
+                    F → { : i _x ( __emit g @ Op { ArithK } dst left k op ) }
+                }
+                ^
+            } {}
+            : i b2 ( __any g f . x r )
+            = . g line . x line
+            ?? ( __op_r op ) {
+                T o → { : i _x ( __emit g o dst left b2 0 ) }
+                F → { : i _x ( __emit g @ Op { Arith } dst left b2 op ) }
+            }
+        }
+        _ → {}
     }
 }
 
@@ -664,44 +814,63 @@ $ `fold.nu`
     ^ @ ?Op { F }
 }
 
-// `l and r` (stop = F) and `l or r` (stop = T).
-@ __and_or inout Gen g FuncAst f BinExpr x b stop i dst → v {
-    : i r ? ( __is_top g dst ) dst ( __tmp g )
-    : ( Vec i ) out ( vec_new [i] )
-    : ~ i own -1
-    ?? . x l {
-        ELocal id → { ? ! ( __is_captured f id ) { = own ( __reg g id ) } {} }
+// The first operand of `and` or `or` into r, and the test of it; a variable is
+// tested where it is.
+@ __test_base inout Gen g FuncAst f Expr base Link l i r → v {
+    ?? base {
+        ELocal id → {
+            ? ! ( __is_captured f id ) {
+                : i _x ( __emit g @ Op { TestSet } r ( __reg g id ) ( __stops l ) 0 )
+                ^
+            } {}
+        }
         _ → {}
     }
-    ? >= own 0 {
-        ( vec_push [i] out ( __emit g @ Op { TestSet } r own ? stop 1 0 0 ) )
-    } {
-        ( __to g f . x l r )
-        ( vec_push [i] out ( __emit g @ Op { Test } r ? stop 1 0 0 0 ) )
-    }
-    ( __to g f . x r r )
-    ( __patch_here g out )
-    ? != r dst { : i _x ( __emit g @ Op { Move } dst r 0 0 ) } {}
+    ( __to g f base r )
+    : i _x ( __emit g @ Op { Test } r ( __stops l ) 0 0 )
 }
 
-// `a .. (b .. (c .. d))` is one instruction.
-@ __concat inout Gen g FuncAst f BinExpr x i dst → v {
-    // (The first operand goes where the result will, when nothing else is
-    // there: a dead value must not stay behind in that register.)
-    : i base ? ( __is_top g dst ) dst ( __tmp g )
-    ( __to g f . x l base )
-    : i n + 1 ( __concat_rest g f . x r )
-    = . g line . x line
-    : i _x ( __emit g @ Op { Concat } dst base n 0 )
+// The truth that ends it: 1 for `or`, 0 for `and`.
+@ __stops Link l → i { ^ ?? l { LBin x → ?? . x op { BOr → 1 _ → 0 } _ → 0 } }
+
+// `r and …`, `r or …` in r, tested here unless __test_base has.
+@ __logic inout Gen g FuncAst f Link l b test i r → v {
+    ?? l {
+        LBin x → {
+            ? test { : i _x ( __emit g @ Op { Test } r ( __stops l ) 0 0 ) } {}
+            : i out - ( __pc g ) 1
+            ( __to g f . x r r )
+            ( __patch g out ( __pc g ) )
+        }
+        _ → {}
+    }
+}
+
+// `a .. (b .. (c .. d))` is one instruction; the first operand is in `base`.
+@ __concat inout Gen g FuncAst f Link l i base i dst → v {
+    ?? l {
+        LBin x → {
+            : i n + 1 ( __concat_rest g f . x r )
+            = . g line . x line
+            : i _x ( __emit g @ Op { Concat } dst base n 0 )
+        }
+        _ → {}
+    }
 }
 
 @ __concat_rest inout Gen g FuncAst f Expr e → i {
     ?? e {
-        EBin x → {
-            ?? . x op {
-                BConcat → {
-                    : i _r ( __push g f . x l )
-                    ^ + 1 ( __concat_rest g f . x r )
+        EChain x → {
+            : i n ( vec_len [Link] . x links )
+            ?? ( vec_at [Link] . x links - n 1 ) {
+                LBin o → {
+                    ?? . o op {
+                        BConcat → {
+                            : i _r ( __chain_push g f x - n 1 )
+                            ^ + 1 ( __concat_rest g f . o r )
+                        }
+                        _ → {}
+                    }
                 }
                 _ → {}
             }
@@ -727,45 +896,60 @@ $ `fold.nu`
             }
         }
         EParen x → { ? ! ( __is_multi . x e ) { ( __cond g f . x e want out ) ^ } {} }
-        EBin x → {
-            ?? . x op {
-                BAnd → {
-                    ? want {
-                        : ( Vec i ) skip ( vec_new [i] )
-                        ( __cond g f . x l F skip )
-                        ( __cond g f . x r T out )
-                        ( __patch_here g skip )
-                    } {
-                        ( __cond g f . x l F out )
-                        ( __cond g f . x r F out )
-                    }
-                    ^
-                }
-                BOr → {
-                    ? want {
-                        ( __cond g f . x l T out )
-                        ( __cond g f . x r T out )
-                    } {
-                        : ( Vec i ) skip ( vec_new [i] )
-                        ( __cond g f . x l T skip )
-                        ( __cond g f . x r F out )
-                        ( __patch_here g skip )
-                    }
-                    ^
-                }
-                BEq | BNe | BLt | BLe | BGt | BGe → {
-                    ( vec_push [i] out ( __compare g f x w ) )
-                    = . g free mark
-                    ^
-                }
-                _ → {}
-            }
-        }
+        EChain x → { ( __chain_cond g f x ( vec_len [Link] . x links ) want out ) ^ }
         _ → {}
     }
     : i r ( __any g f e )
     ( vec_push [i] out ( __emit g @ Op { Test } r w 0 0 ) )
     = . g free mark
+}
+
+// Jump when the truth of link n's value is `want`.
+@ __chain_cond inout Gen g FuncAst f ChainExpr x i n b want ( Vec i ) out → v {
+    ? == n 0 { ( __cond g f . x base want out ) ^ } {}
+    : i mark . g free
+    : i w ? want 1 0
+    : Link l ( vec_at [Link] . x links - n 1 )
+    ?? ( __kind l ) {
+        KLogic → {
+            // What ends an `and` is false, and an `or` true: with that wanted,
+            // each operand jumps there, those of a whole chain of them.
+            ? == ( __stops l ) w {
+                : ~ i from - n 1
+                ~ & > from 0 ( __same_logic ( vec_at [Link] . x links - from 1 ) l ) { = from - from 1 }
+                ( __chain_cond g f x from want out )
+                ~ < from n {
+                    ( __cond_right g f ( vec_at [Link] . x links from ) want out )
+                    = from + from 1
+                }
+            } {
+                : ( Vec i ) skip ( vec_new [i] )
+                ( __chain_cond g f x - n 1 ! want skip )
+                ( __cond_right g f l want out )
+                ( __patch_here g skip )
+            }
+            ^
+        }
+        KCompare → {
+            : i k ( __right_const g l )
+            : i jump ? == n 1 ( __compare_base g f . x base l k w ) ( __compare g f l ( __chain_push g f x - n 1 ) k w )
+            ( vec_push [i] out jump )
+            = . g free mark
+            ^
+        }
+        _ → {}
+    }
+    : i r ( __chain_push g f x n )
+    ( vec_push [i] out ( __emit g @ Op { Test } r w 0 0 ) )
+    = . g free mark
+}
+
+@ __cond_right inout Gen g FuncAst f Link l b want ( Vec i ) out → v {
+    ?? l { LBin x → { ( __cond g f . x r want out ) } _ → {} }
+}
+
+@ __same_logic Link a Link c → b {
+    ^ ?? ( __kind a ) { KLogic → == ( __stops a ) ( __stops c ) _ → F }
 }
 
 @ __eq_const inout Gen g Expr e → i {
@@ -786,66 +970,94 @@ $ `fold.nu`
     ^ - ( vec_len [Value] . g ks ) 1
 }
 
-// One comparison that jumps when it is `w`.
-@ __compare inout Gen g FuncAst f BinExpr x i w → i {
-    : i line . x line
-    ?? . x op {
-        BEq | BNe → {
-            : i ww ?? . x op { BNe → - 1 w _ → w }
-            : i kr ( __eq_const g . x r )
-            ? >= kr 0 {
-                : i a ( __any g f . x l )
-                = . g line line
-                ^ ( __emit g @ Op { EqK } a kr ww 0 )
-            } {}
-            : i kl ( __eq_const g . x l )
-            ? >= kl 0 {
-                : i a ( __any g f . x r )
-                = . g line line
-                ^ ( __emit g @ Op { EqK } a kl ww 0 )
-            } {}
-            : i a ( __any g f . x l )
-            : i c ( __any g f . x r )
-            = . g line line
-            ^ ( __emit g @ Op { Eq } a c ww 0 )
+// The constant on the right of an `==` or a `~=`, or -1.
+@ __right_const inout Gen g Link l → i {
+    ^ ?? l {
+        LBin x → ?? . x op { BEq | BNe → ( __eq_const g . x r ) _ → -1 }
+        _ → -1
+    }
+}
+
+// The base compared with link l's operand, jumping when it is `w`: with a
+// constant on the left the operands change places. `kr` is the constant on the
+// right.
+@ __compare_base inout Gen g FuncAst f Expr base Link l i kr i w → i {
+    ?? l {
+        LBin x → {
+            ?? . x op {
+                BEq | BNe → {
+                    ? < kr 0 {
+                        : i kl ( __eq_const g base )
+                        ? >= kl 0 {
+                            : i a ( __any g f . x r )
+                            = . g line . x line
+                            ^ ( __emit g @ Op { EqK } a kl ?? . x op { BNe → - 1 w _ → w } 0 )
+                        } {}
+                    } {}
+                }
+                _ → {
+                    : Value vl ( __numeral base )
+                    ? & ( is_nil ( __numeral . x r ) ) ! ( is_nil vl ) {
+                        : i a ( __any g f . x r )
+                        : i k ( __konst g vl )
+                        = . g line . x line
+                        : Op op ?? . x op {
+                            BLt → @ Op { GtK }
+                            BLe → @ Op { GeK }
+                            BGt → @ Op { LtK }
+                            _ → @ Op { LeK }
+                        }
+                        ^ ( __emit g op a k w 0 )
+                    } {}
+                }
+            }
         }
         _ → {}
     }
-    : Value vr ( __numeral . x r )
-    ? ! ( is_nil vr ) {
-        : i a ( __any g f . x l )
-        : i k ( __konst g vr )
-        = . g line line
-        : Op op ?? . x op {
-            BLt → @ Op { LtK }
-            BLe → @ Op { LeK }
-            BGt → @ Op { GtK }
-            _ → @ Op { GeK }
+    ^ ( __compare g f l ( __any g f base ) kr w )
+}
+
+// What is in register a compared with link l's operand, whose constant is kr:
+// one instruction that jumps when it is `w`.
+@ __compare inout Gen g FuncAst f Link l i a i kr i w → i {
+    ?? l {
+        LBin x → {
+            : i line . x line
+            ?? . x op {
+                BEq | BNe → {
+                    : i ww ?? . x op { BNe → - 1 w _ → w }
+                    ? >= kr 0 {
+                        = . g line line
+                        ^ ( __emit g @ Op { EqK } a kr ww 0 )
+                    } {}
+                    : i c ( __any g f . x r )
+                    = . g line line
+                    ^ ( __emit g @ Op { Eq } a c ww 0 )
+                }
+                _ → {}
+            }
+            : Value vr ( __numeral . x r )
+            ? ! ( is_nil vr ) {
+                : i k ( __konst g vr )
+                = . g line line
+                : Op op ?? . x op {
+                    BLt → @ Op { LtK }
+                    BLe → @ Op { LeK }
+                    BGt → @ Op { GtK }
+                    _ → @ Op { GeK }
+                }
+                ^ ( __emit g op a k w 0 )
+            } {}
+            : i c ( __any g f . x r )
+            = . g line line
+            ?? . x op {
+                BLt → { ^ ( __emit g @ Op { Lt } a c w 0 ) }
+                BLe → { ^ ( __emit g @ Op { Le } a c w 0 ) }
+                BGt → { ^ ( __emit g @ Op { Lt } c a w 0 ) }
+                _ → { ^ ( __emit g @ Op { Le } c a w 0 ) }
+            }
         }
-        ^ ( __emit g op a k w 0 )
-    } {}
-    : Value vl ( __numeral . x l )
-    ? ! ( is_nil vl ) {
-        : i a ( __any g f . x r )
-        : i k ( __konst g vl )
-        = . g line line
-        : Op op ?? . x op {
-            BLt → @ Op { GtK }
-            BLe → @ Op { GeK }
-            BGt → @ Op { LtK }
-            _ → @ Op { LeK }
-        }
-        // d is the target; the operands' order is told by the op.
-        ^ ( __emit g op a k w 0 )
-    } {}
-    : i a ( __any g f . x l )
-    : i c ( __any g f . x r )
-    = . g line line
-    ?? . x op {
-        BLt → { ^ ( __emit g @ Op { Lt } a c w 0 ) }
-        BLe → { ^ ( __emit g @ Op { Le } a c w 0 ) }
-        BGt → { ^ ( __emit g @ Op { Lt } c a w 0 ) }
-        _ → { ^ ( __emit g @ Op { Le } c a w 0 ) }
+        _ → { ^ 0 }
     }
 }
 
@@ -992,27 +1204,31 @@ $ `fold.nu`
             ^ ? ( __is_captured f id ) @ Place { PRef r } @ Place { PReg r }
         }
         EUp u → { ^ @ Place { PUp u } }
-        EIndex x → {
-            ?? . x key {
-                EStr name → {
-                    : i k ( __kstr g name )
-                    ?? . x obj {
-                        EUp u → { ? ! copy { ^ @ Place { PUpField u k } } {} }
-                        _ → {}
+        EChain x → {
+            : i n ( vec_len [Link] . x links )
+            ?? ( vec_at [Link] . x links - n 1 ) {
+                LIndex at → {
+                    ?? . at key {
+                        EStr name → {
+                            : i k ( __kstr g name )
+                            ? & == n 1 ! copy { ?? . x base { EUp u → { ^ @ Place { PUpField u k } } _ → {} } } {}
+                            : i o ? copy ( __chain_push g f x - n 1 ) ( __chain_any g f x - n 1 )
+                            ^ @ Place { PField o k }
+                        }
+                        EInt m → {
+                            : i o ? copy ( __chain_push g f x - n 1 ) ( __chain_any g f x - n 1 )
+                            ^ @ Place { PInt o m }
+                        }
+                        _ → {
+                            : i o ? copy ( __chain_push g f x - n 1 ) ( __chain_any g f x - n 1 )
+                            : i k ? copy ( __push g f . at key ) ( __any g f . at key )
+                            ^ @ Place { PTab o k }
+                        }
                     }
-                    : i o ? copy ( __push g f . x obj ) ( __any g f . x obj )
-                    ^ @ Place { PField o k }
                 }
-                EInt n → {
-                    : i o ? copy ( __push g f . x obj ) ( __any g f . x obj )
-                    ^ @ Place { PInt o n }
-                }
-                _ → {
-                    : i o ? copy ( __push g f . x obj ) ( __any g f . x obj )
-                    : i k ? copy ( __push g f . x key ) ( __any g f . x key )
-                    ^ @ Place { PTab o k }
-                }
+                _ → {}
             }
+            ^ @ Place { PReg 0 }
         }
         _ → { ^ @ Place { PReg 0 } }
     }
@@ -1075,12 +1291,15 @@ $ `fold.nu`
     ~ < k n {
         = . g line ( vec_at [i] . x lines k )
         : ( Vec i ) next ( vec_new [i] )
+        : i from ( __pc g )
         ( __cond g f ( vec_at [Expr] . x conds k ) F next )
-        // The last test belongs to the line of its `then`.
-        ?? . ( vec_at [Ins] . g code - ( __pc g ) 1 ) op {
-            Test → { ( vec_put [i] . g lines - ( __pc g ) 1 ( vec_at [i] . x thens k ) ) }
-            _ → {}
-        }
+        // The last test belongs to the line of its `then`. (`if true` has none.)
+        ? > ( __pc g ) from {
+            ?? . ( vec_at [Ins] . g code - ( __pc g ) 1 ) op {
+                Test → { ( vec_put [i] . g lines - ( __pc g ) 1 ( vec_at [i] . x thens k ) ) }
+                _ → {}
+            }
+        } {}
         ( __block g f ( vec_at [Block] . x blocks k ) )
         ? < + k 1 nb { ( vec_push [i] ends ( __emit g @ Op { Jmp } 0 0 0 0 ) ) } {}
         ( __patch_here g next )
@@ -1237,7 +1456,7 @@ $ `fold.nu`
     : ~ Gen g @ Gen {
         ( vec_new [Ins] ) ( vec_new [i] ) ( vec_new [Value] ) ( tab_new 0 0 ) ( tab_new 0 0 )
         ( vec_new [( Rc Proto )] ) ( vec_new [LocVar] )
-        ( vec_zeroed [i] ( vec_len [VarInfo] . f vars ) ) ( vec_new [i] ) ( vec_new [Label] ) ( vec_new [Pending] )
+        ( vec_zeroed [i] ( vec_len [VarInfo] . f vars ) ) ( vec_new [i] ) ( vec_new [Label] ) ( vec_new [Pending] ) ( vec_new [Step] )
         ( rc_clone [LStr] source ) ( rc_clone [LStr] short ) 0 0 2 0 . f line @ ?String { F }
     }
     : i base ( __tmps g . f nparams )

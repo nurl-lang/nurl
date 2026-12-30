@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.37.0] — 2026-12-30
+
+### Changed
+
+- **A text column has a bounded number of features** (AGORA-2066). It had one for every different value it ever held, so a column of ids or comments cost the square of the points in time and memory: a file of 2 000 rows with an id took 3.3 GB and 17 s to import, and one of 5 000 did not fit a machine of 16 GB. It takes 31 MB and 0.2 s. Each train settles the categories by the points it holds:
+  - up to 256 values, a feature each, as before: the scores are the same to the bit;
+  - of more, the most frequent have theirs, and the rest share `<column>_(other)`;
+  - a column whose values do not repeat has none. The metadata and `describe_model` name it under `left_out`, and a point need not carry it.
+
+  A model that was trained before scores as it did until its next train, which settles its categories.
+- A model whose every column is such a text says so when it is asked to train, where it said that there was not enough data.
+
+### Fixed
+
+- **`range_guard` flagged every point of a model with a text column of 17 or more values that are about as common as each other** (AGORA-2152): stations, machines, times of day. Each of them is rare, and the guard asked how rare the value is. It asks now how rare values are that are at most twice as common. One rare value among common ones counts as it did. A stored scan is made again.
+
+### Performance
+
+- **Training and scans read the ring where it stands** (AGORA-2066). `timevector` was trained on a copy of every window of 100 points, 100 times the ring, and the other versions on a copy of their part of it. A full ring of 150 000 points, scores the same to the bit:
+
+  | columns | memory | time of an import with its train |
+  |---|---|---|
+  | 3 numbers and a text of 1 value | 727 → 289 MB | 2.5 → 2.0 s |
+  | 3 numbers and a text of 10 | 1 902 → 296 MB | 3.5 → 1.6 s |
+
 ## [0.36.15] — 2026-12-29
 
 ### Changed

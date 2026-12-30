@@ -79,32 +79,63 @@ $ `number.nu`
 
 @ __is_name_char i c → b { ^ | ( ch_alpha c ) | ( ch_digit c ) == c 95 }
 
-@ __keyword String t → Tok {
-    : s w ( string_data t )
-    : i n ( string_len t )
+// The keyword these bytes are, or a name.
+@ __keyword ( Slice u ) w → Tok {
+    : i n ( slice_len [u] w )
     ? | < n 2 > n 8 { ^ @ Tok { TName } } {}
-    ? != 0 ( nurl_str_eq w `and` ) { ^ @ Tok { KAnd } } {}
-    ? != 0 ( nurl_str_eq w `break` ) { ^ @ Tok { KBreak } } {}
-    ? != 0 ( nurl_str_eq w `do` ) { ^ @ Tok { KDo } } {}
-    ? != 0 ( nurl_str_eq w `else` ) { ^ @ Tok { KElse } } {}
-    ? != 0 ( nurl_str_eq w `elseif` ) { ^ @ Tok { KElseif } } {}
-    ? != 0 ( nurl_str_eq w `end` ) { ^ @ Tok { KEnd } } {}
-    ? != 0 ( nurl_str_eq w `false` ) { ^ @ Tok { KFalse } } {}
-    ? != 0 ( nurl_str_eq w `for` ) { ^ @ Tok { KFor } } {}
-    ? != 0 ( nurl_str_eq w `function` ) { ^ @ Tok { KFunction } } {}
-    ? != 0 ( nurl_str_eq w `goto` ) { ^ @ Tok { KGoto } } {}
-    ? != 0 ( nurl_str_eq w `if` ) { ^ @ Tok { KIf } } {}
-    ? != 0 ( nurl_str_eq w `in` ) { ^ @ Tok { KIn } } {}
-    ? != 0 ( nurl_str_eq w `local` ) { ^ @ Tok { KLocal } } {}
-    ? != 0 ( nurl_str_eq w `nil` ) { ^ @ Tok { KNil } } {}
-    ? != 0 ( nurl_str_eq w `not` ) { ^ @ Tok { KNot } } {}
-    ? != 0 ( nurl_str_eq w `or` ) { ^ @ Tok { KOr } } {}
-    ? != 0 ( nurl_str_eq w `repeat` ) { ^ @ Tok { KRepeat } } {}
-    ? != 0 ( nurl_str_eq w `return` ) { ^ @ Tok { KReturn } } {}
-    ? != 0 ( nurl_str_eq w `then` ) { ^ @ Tok { KThen } } {}
-    ? != 0 ( nurl_str_eq w `true` ) { ^ @ Tok { KTrue } } {}
-    ? != 0 ( nurl_str_eq w `until` ) { ^ @ Tok { KUntil } } {}
-    ? != 0 ( nurl_str_eq w `while` ) { ^ @ Tok { KWhile } } {}
+    ?? # i ( slice_at [u] w 0 ) {
+        97 → {
+            ? ( slice_bytes_eq w ( slice_of_str `and` ) ) { ^ @ Tok { KAnd } } {}
+        }
+        98 → {
+            ? ( slice_bytes_eq w ( slice_of_str `break` ) ) { ^ @ Tok { KBreak } } {}
+        }
+        100 → {
+            ? ( slice_bytes_eq w ( slice_of_str `do` ) ) { ^ @ Tok { KDo } } {}
+        }
+        101 → {
+            ? ( slice_bytes_eq w ( slice_of_str `else` ) ) { ^ @ Tok { KElse } } {}
+            ? ( slice_bytes_eq w ( slice_of_str `elseif` ) ) { ^ @ Tok { KElseif } } {}
+            ? ( slice_bytes_eq w ( slice_of_str `end` ) ) { ^ @ Tok { KEnd } } {}
+        }
+        102 → {
+            ? ( slice_bytes_eq w ( slice_of_str `false` ) ) { ^ @ Tok { KFalse } } {}
+            ? ( slice_bytes_eq w ( slice_of_str `for` ) ) { ^ @ Tok { KFor } } {}
+            ? ( slice_bytes_eq w ( slice_of_str `function` ) ) { ^ @ Tok { KFunction } } {}
+        }
+        103 → {
+            ? ( slice_bytes_eq w ( slice_of_str `goto` ) ) { ^ @ Tok { KGoto } } {}
+        }
+        105 → {
+            ? ( slice_bytes_eq w ( slice_of_str `if` ) ) { ^ @ Tok { KIf } } {}
+            ? ( slice_bytes_eq w ( slice_of_str `in` ) ) { ^ @ Tok { KIn } } {}
+        }
+        108 → {
+            ? ( slice_bytes_eq w ( slice_of_str `local` ) ) { ^ @ Tok { KLocal } } {}
+        }
+        110 → {
+            ? ( slice_bytes_eq w ( slice_of_str `nil` ) ) { ^ @ Tok { KNil } } {}
+            ? ( slice_bytes_eq w ( slice_of_str `not` ) ) { ^ @ Tok { KNot } } {}
+        }
+        111 → {
+            ? ( slice_bytes_eq w ( slice_of_str `or` ) ) { ^ @ Tok { KOr } } {}
+        }
+        114 → {
+            ? ( slice_bytes_eq w ( slice_of_str `repeat` ) ) { ^ @ Tok { KRepeat } } {}
+            ? ( slice_bytes_eq w ( slice_of_str `return` ) ) { ^ @ Tok { KReturn } } {}
+        }
+        116 → {
+            ? ( slice_bytes_eq w ( slice_of_str `then` ) ) { ^ @ Tok { KThen } } {}
+            ? ( slice_bytes_eq w ( slice_of_str `true` ) ) { ^ @ Tok { KTrue } } {}
+        }
+        117 → {
+            ? ( slice_bytes_eq w ( slice_of_str `until` ) ) { ^ @ Tok { KUntil } } {}
+        }
+        119 → {
+            ? ( slice_bytes_eq w ( slice_of_str `while` ) ) { ^ @ Tok { KWhile } } {}
+        }
+        _ → {}
+    }
     ^ @ Tok { TName }
 }
 
@@ -327,9 +358,15 @@ $ `number.nu`
         = . x tline . x line
         ? | ( ch_alpha c ) == c 95 {
             ~ ( __is_name_char ( __peek x 0 ) ) { = . x pos + . x pos 1 }
-            : String t ( string_from_slice ( string_bytes . x src ) . x from - . x pos . x from )
-            = . x tok ( __keyword t )
-            = . x text t
+            : ( Slice u ) src ( string_bytes . x src )
+            ?? ( slice_sub [u] src . x from . x pos ) {
+                T w → { = . x tok ( __keyword w ) }
+                F → {}
+            }
+            ?? . x tok {
+                TName → { = . x text ( string_from_slice src . x from - . x pos . x from ) }
+                _ → {}
+            }
             ^ @ !v String { T 0 }
         } {}
         ? ( ch_digit c ) { ^ ( __number x ) } {}

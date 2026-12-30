@@ -23,7 +23,7 @@ $ `arith.nu`
             F → {}
         }
     } {}
-    ^ @ Expr { EBin @ BinExpr { op l r line } }
+    ^ ( expr_link l @ Link { LBin @ BinLink { op r line } } )
 }
 
 @ expr_un UnOp op sink Expr e i line → Expr {

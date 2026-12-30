@@ -17,6 +17,7 @@ $ `tv_core.nu`
 $ `tv_env.nu`
 $ `tv_end.nu`
 $ `tv_raw.nu`
+$ `tv_box.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -6139,7 +6140,9 @@ $ `tv_init.nu`
         F → f000
     }
     : LlFn f02 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
-    : LlFn f00 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f02 ) { T g → g F → f02 }
+    : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f02 ) { T g → g F → f02 }
+    // (AGORA-2156) a handle's destructor that lets its block go takes the handle over
+    : LlFn f00 ?? ( tb_norm f03 m ctx ) { T g → g F → f03 }
     // (AGORA-2055: first what a copy that stops leaves, then the copy itself)
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
@@ -14569,6 +14572,14 @@ $ `tv_init.nu`
     // (a slice literal, read as a call: __tv_slice_norm)
     ( ll_map_set . ctx ret_fresh `__tv.slice_literal` 2 )
     ( ll_map_set . ctx known_fn `__tv.slice_literal` 1 )
+    // (a handle whose block goes, tv_box.nu: a sink of its one argument)
+    ( ll_map_set . ctx known_fn `__tv.let_go` 1 )
+    ( ll_map_set . ctx sink_of `__tv.let_go` ( vec_len [i] . ctx sink_arity ) )
+    ( vec_push [i] . ctx sink_arity 1 )
+    : ( Vec i ) first ( vec_new [i] )
+    ( vec_push [i] first 0 )
+    ( vec_push [( Vec i )] . ctx sink_idxs first )
+    ( vec_push [( Vec i )] . ctx keep_idxs ( vec_new [i] ) )
     : ~ i xi 0
     ~ < xi ( vec_len [LlFn] . m fns ) { ( ll_map_set . ctx fn_ix ( string_data . ( vec_at [LlFn] . m fns xi ) name ) xi ) = xi + xi 1 }
     ( te_stops m . ctx stops )

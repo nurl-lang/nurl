@@ -40,6 +40,19 @@ $ `src/prep.nu`
     ?? ( vec_get [f] . p vals at ) { T x → { ^ x } F _ → { ^ -999999.0 } }
 }
 
+// Value of feature `name` of a point put into the order `m` derives now.
+@ feat_val Meta m EncPoint p s name → f {
+    : FeatOrder o ( meta_derived_order m )
+    : ( Vec String ) fs . o names
+    : ( Vec f ) x ( anomaly_project p fs . o blocks )
+    : ~ i k 0
+    ~ < k ( vec_len [String] fs ) {
+        ? ( feat_eq fs k name ) { ^ ( vec_at [f] x k ) } {}
+        = k + k 1
+    }
+    ^ -999999.0
+}
+
 // Name of feature k in a ( Vec String ), as borrowed data (test-only).
 @ feat_eq ( Vec String ) fs i k s want → b {
     ?? ( vec_get [String] fs k ) {
@@ -58,9 +71,10 @@ $ `src/prep.nu`
             : !EncPoint String er ( anomaly_preprocess m j )
             ?? er {
                 T p → {
-                    ( check == ( vec_len [f] . p vals ) 8 `golden: 8 features (timestamp key skipped)` )
+                    ( check == ( vec_len [f] . p vals ) 7 `golden: 7 numbers (timestamp key skipped)` )
+                    ( check == ( vec_len [String] . p cvals ) 1 `golden: 1 text` )
                     ( check ( feq ( enc_val p `temp` ) 21.5 ) `golden: numeric passthrough` )
-                    ( check ( feq ( enc_val p `status_ok` ) 1.0 ) `golden: one-hot fires` )
+                    ( check ( feq ( feat_val m p `status_ok` ) 1.0 ) `golden: one-hot fires` )
                     // 12:34 → hour 12 of 24: sin(π) ≈ 0, cos(π) = -1.
                     ( check ( feq ( enc_val p `when_hour_sin` ) 0.0 ) `golden: hour sin` )
                     ( check ( feq ( enc_val p `when_hour_cos` ) -1.0 ) `golden: hour cos` )
@@ -180,8 +194,8 @@ $ `src/prep.nu`
             ?? e2 {
                 T p → {
                     // Both categories known now; "alert" is hot.
-                    ( check ( feq ( enc_val p `status_alert` ) 1.0 ) `cats: new category hot` )
-                    ( check ( feq ( enc_val p `status_warn` ) 0.0 ) `cats: old category cold` )
+                    ( check ( feq ( feat_val m p `status_alert` ) 1.0 ) `cats: new category hot` )
+                    ( check ( feq ( feat_val m p `status_warn` ) 0.0 ) `cats: old category cold` )
                 }
                 F e → { ( check F `cats: preprocess succeeds` ) }
             }
@@ -192,6 +206,246 @@ $ `src/prep.nu`
     : ( Vec String ) fs ( meta_derived_feats m )
     ( check ( feat_eq fs 0 `status_alert` ) `cats: sorted feat[0] status_alert` )
     ( check ( feat_eq fs 1 `status_warn` ) `cats: sorted feat[1] status_warn` )
+}
+
+// ── 2b. Categories are bounded, and settled by the rows of a train ────
+
+// Row `k` of a table {a, id, b} encoded: `text` in the middle, "" for none.
+@ cat_row Meta m i k s text → EncPoint {
+    : Json o ( json_obj_new )
+    ( json_obj_set o `a` ( json_int k ) )
+    ? > ( nurl_str_len text ) 0 { ( json_obj_set o `id` ( json_str_lit text ) ) } {}
+    ( json_obj_set o `b` ( json_int - 0 k ) )
+    ?? ( anomaly_preprocess m o ) {
+        T p → { ^ p }
+        F e → { ( nurl_panic ( string_data e ) ) }
+    }
+}
+
+// `n` rows; row k's text is "c" and the number of its class: class j has every
+// row while j's share (`shares`, in rows of `per`) lasts, and then come texts
+// of one row each.
+@ cat_rows Meta m i n i per ( Vec i ) shares → ( Vec EncPoint ) {
+    : ( Vec EncPoint ) out ( vec_new [EncPoint] )
+    : ~ i k 0
+    ~ < k n {
+        : ~ i left % k per
+        : ~ i j 0
+        ~ & < j ( vec_len [i] shares ) >= left ( vec_at [i] shares j ) { = left - left ( vec_at [i] shares j ) = j + j 1 }
+        : String t ( string_from `c` )
+        ? < j ( vec_len [i] shares ) { ( string_push_int t j ) } { ( string_push_str t `-` ) ( string_push_int t k ) }
+        ( vec_push [EncPoint] out ( cat_row m k ( string_data t ) ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+@ cat_list Meta m → ( Vec String ) { ^ ( vec_at [( Vec String )] . m cats 1 ) }
+
+@ test_settle → v {
+    // Each row its own text: no more is kept of 5,000 than of any other
+    // number, and a point costs its columns.
+    : ~ Meta m ( meta_new `ids` `2026-07-03T00:00:00Z` )
+    : ( Vec i ) none ( vec_new [i] )
+    : ( Vec EncPoint ) ids ( cat_rows m 5000 1 none )
+    ( check == ( vec_len [String] ( cat_list m ) ) ANOM_CATS_MAX `settle: a stream of ids fills the list and no more` )
+    : EncPoint last ( vec_at [EncPoint] ids 4999 )
+    ( check & == ( vec_len [String] . last names ) 2 == ( vec_len [String] . last cvals ) 1 `settle: a point is its 2 numbers and its text` )
+    ( meta_settle_cats m ids )
+    ( meta_refresh_feats m )
+    ( check == ( vec_len [String] . m feats ) 2 `settle: a column of ids has no feature` )
+    ( check & == ( vec_len [String] ( meta_left_out m ) ) 1 ( feat_eq ( meta_left_out m ) 0 `id` ) `settle: and is named as left out` )
+    : ( Vec f ) x ( anomaly_project last . m feats . m blocks )
+    ( check & ( feq ( vec_at [f] x 0 ) 4999.0 ) ( feq ( vec_at [f] x 1 ) -4999.0 ) `settle: the numbers around it are where they were` )
+    // …and it is not asked for, nor does it learn, until a train.
+    ?? ( json_parse `{"a": 1, "b": 2}` ) {
+        T j → { ( check == ( vec_len [String] ( anomaly_missing_cols m j ) ) 0 `settle: a column left out is not missed` ) }
+        F _ → {}
+    }
+    : EncPoint _more ( cat_row m 5000 `another` )
+    ( check == ( vec_len [String] ( cat_list m ) ) 0 `settle: nothing is learned of it` )
+
+    // 49 rows are too few to say so.
+    : ~ Meta few ( meta_new `few` `2026-07-03T00:00:00Z` )
+    : ( Vec EncPoint ) rows49 ( cat_rows few 49 1 none )
+    ( meta_settle_cats few rows49 )
+    ( check == ( vec_len [String] ( meta_derived_feats few ) ) 51 `settle: 49 rows of different texts keep them` )
+
+    // Two frequent texts among ids: they have their features, the rest one.
+    : ~ Meta mix ( meta_new `mix` `2026-07-03T00:00:00Z` )
+    : ( Vec i ) two ( vec_new [i] )
+    ( vec_push [i] two 5 )
+    ( vec_push [i] two 3 )
+    : ( Vec EncPoint ) mixed ( cat_rows mix 4000 10 two )
+    ( meta_settle_cats mix mixed )
+    ( meta_refresh_feats mix )
+    ( check == ( vec_len [String] . mix feats ) 5 `settle: 2 numbers, 2 frequent texts and the rest` )
+    ( check & & ( feat_eq . mix feats 1 `id_c0` ) ( feat_eq . mix feats 2 `id_c1` ) ( feat_eq . mix feats 3 `id_(other)` ) `settle: their names, sorted, and the rest` )
+    ( check & & ( feq ( feat_val mix ( vec_at [EncPoint] mixed 0 ) `id_c0` ) 1.0 ) ( feq ( feat_val mix ( vec_at [EncPoint] mixed 0 ) `id_(other)` ) 0.0 ) ( feq ( feat_val mix ( vec_at [EncPoint] mixed 0 ) `id_c1` ) 0.0 ) `settle: a frequent text is its feature` )
+    ( check & ( feq ( feat_val mix ( vec_at [EncPoint] mixed 9 ) `id_(other)` ) 1.0 ) ( feq ( feat_val mix ( vec_at [EncPoint] mixed 9 ) `id_c0` ) 0.0 ) `settle: a rare one is the rest` )
+    ( check ( feq ( feat_val mix ( cat_row mix 1 `never seen` ) `id_(other)` ) 1.0 ) `settle: so is one that was never seen` )
+    ( check ( float_is_nan ( feat_val mix ( cat_row mix 1 `` ) `id_(other)` ) ) `settle: a point without the column has none of them` )
+    ( check == ( vec_len [String] ( meta_left_out mix ) ) 0 `settle: nothing is left out` )
+
+    // One on fewer than 1 row in 1,000 is not frequent.
+    : ~ Meta rare ( meta_new `rare` `2026-07-03T00:00:00Z` )
+    : ( Vec i ) shares ( vec_new [i] )
+    ( vec_push [i] shares 1500 )
+    ( vec_push [i] shares 2 )
+    ( vec_push [i] shares 1 )
+    : ( Vec EncPoint ) rares ( cat_rows rare 4000 2000 shares )
+    ( meta_settle_cats rare rares )
+    ( check & == ( vec_len [String] ( cat_list rare ) ) 2 ( feat_eq ( cat_list rare ) 1 `c1` ) `settle: 4 of 4,000 rows are enough, 2 are not` )
+
+    // More frequent ones than there is room for: the most frequent.
+    : ~ Meta many ( meta_new `many` `2026-07-03T00:00:00Z` )
+    : ( Vec i ) even ( vec_new [i] )
+    : ~ i k 0
+    ~ < k 300 { ( vec_push [i] even ? == % k 2 0 3 2 ) = k + k 1 }
+    : ( Vec EncPoint ) lots ( cat_rows many 1500 750 even )
+    ( meta_settle_cats many lots )
+    ( check == ( vec_len [String] ( cat_list many ) ) ANOM_CATS_MAX `settle: the list is at most the limit` )
+    ( check == ( vec_len [String] ( meta_derived_feats many ) ) + ANOM_CATS_MAX 3 `settle: and there is a rest` )
+    : ~ b all T
+    = k 0
+    ~ < k 300 {
+        : String name ( string_from `id_c` )
+        ( string_push_int name k )
+        ? == % k 2 0 { ? < ( feat_val many ( vec_at [EncPoint] lots 0 ) ( string_data name ) ) 0.0 { = all F } {} } {}
+        = k + k 1
+    }
+    ( check all `settle: every one of the more frequent half is kept` )
+
+    // A later train whose rows have few texts opens the list again.
+    : ( Vec i ) three ( vec_new [i] )
+    ( vec_push [i] three 1 )
+    ( vec_push [i] three 1 )
+    ( vec_push [i] three 1 )
+    : ( Vec EncPoint ) calm ( cat_rows many 600 3 three )
+    ( meta_settle_cats many calm )
+    ( check == ( vec_len [String] ( cat_list many ) ) 3 `settle: rows with 3 texts have 3 again` )
+    : EncPoint _new ( cat_row many 1 `c9` )
+    ( check == ( vec_len [String] ( cat_list many ) ) 4 `settle: and a new one is learned` )
+
+    // What is learned survives the metadata's file, and it says what is out.
+    ?? ( meta_from_json ( meta_to_json m ) ) {
+        T back → {
+            ( check == ( vec_len [String] ( meta_left_out back ) ) 1 `settle: a reload leaves the same column out` )
+            ( check == ( vec_len [String] ( meta_derived_feats back ) ) 2 `settle: and derives the same order` )
+        }
+        F → { ( check F `settle: the metadata reads back` ) }
+    }
+    ?? ( json_obj_get ( meta_to_json m ) `left_out` ) {
+        T lo → { ( check == ( json_arr_len lo ) 1 `settle: left_out is in the metadata` ) }
+        F _ → { ( check F `settle: left_out is in the metadata` ) }
+    }
+}
+
+// The metadata of `m` read back from its file, without the keys `drop1` and
+// `drop2`.
+@ reread Meta m s drop1 s drop2 → Meta {
+    : Json j ( json_obj_new )
+    ( json_obj_each ( meta_to_json m ) \ s key Json v → v {
+        ? | == ( nurl_str_eq key drop1 ) 1 == ( nurl_str_eq key drop2 ) 1 {} { ( json_obj_set j key ( json_clone v ) ) }
+    } )
+    ?? ( meta_from_json j ) { T back → { ^ back } F → { ( nurl_panic `the metadata does not read back` ) } }
+}
+
+// A row of {a_c, a} or, with `text_first`, of {a, a_c}.
+@ clash_row Meta m b text_first f x s text → EncPoint {
+    : Json o ( json_obj_new )
+    ? text_first { ( json_obj_set o `a` ( json_str_lit text ) ) } {}
+    ( json_obj_set o `a_c` ( json_float x ) )
+    ? text_first {} { ( json_obj_set o `a` ( json_str_lit text ) ) }
+    ?? ( anomaly_preprocess m o ) { T p → { ^ p } F e → { ( nurl_panic ( string_data e ) ) } }
+}
+
+// Category c of column `a` has the name of the column `a_c`, a number.
+@ test_clash b text_first → v {
+    : ~ Meta m ( meta_new `clash` `2026-07-03T00:00:00Z` )
+    : EncPoint _p ( clash_row m text_first 1.0 `b` )
+    ( meta_refresh_feats m )
+    : i num ? text_first 1 0
+    : EncPoint q ( clash_row m text_first 42.0 `c` )
+    : EncPoint r ( clash_row m text_first 42.0 `b` )
+    : ( Vec f ) x ( anomaly_project r . m feats . m blocks )
+    ( check & ( feq ( vec_at [f] x num ) 42.0 ) ( feq ( vec_at [f] x - 1 num ) 1.0 ) `clash: a category learned since the train takes no number's feature` )
+    : ( Vec f ) y ( anomaly_project q . m feats . m blocks )
+    ( check & ( feq ( vec_at [f] y num ) 42.0 ) ( feq ( vec_at [f] y - 1 num ) 0.0 ) `clash: and is no other category` )
+    // The same of a model stored before the blocks were.
+    : Meta old ( reread m `category_blocks` `with_rest` )
+    : ( Vec f ) z ( anomaly_project r . old feats . old blocks )
+    ( check & ( feq ( vec_at [f] z num ) 42.0 ) ( feq ( vec_at [f] z - 1 num ) 1.0 ) `clash: nor in a model of an older version` )
+    // A train makes them two features of one name, each with its own value.
+    ( meta_refresh_feats m )
+    : ( Vec f ) w ( anomaly_project r . m feats . m blocks )
+    : i at ? text_first 0 1
+    ( check & & & == ( vec_len [f] w ) 3 ( feq ( vec_at [f] w ? text_first 2 0 ) 42.0 ) ( feq ( vec_at [f] w at ) 1.0 ) ( feq ( vec_at [f] w + at 1 ) 0.0 ) `clash: after a train both are there` )
+    : Meta old3 ( reread m `category_blocks` `with_rest` )
+    : ( Vec f ) v ( anomaly_project r . old3 feats . old3 blocks )
+    ( check & ( feq ( vec_at [f] v ? text_first 2 0 ) 42.0 ) ( feq ( vec_at [f] v at ) 1.0 ) `clash: and are read by their names` )
+}
+
+// "(other)" is a text like any other.
+@ test_other → v {
+    : ~ Meta m ( meta_new `other` `2026-07-03T00:00:00Z` )
+    : ( Vec EncPoint ) rows ( vec_new [EncPoint] )
+    : ~ i k 0
+    ~ < k 60 { ( vec_push [EncPoint] rows ( cat_row m k `(other)` ) ) = k + k 1 }
+    ( meta_settle_cats m rows )
+    ( meta_refresh_feats m )
+    ( check & == ( vec_len [String] . m feats ) 3 == ( vec_len [String] ( meta_left_out m ) ) 0 `other: a column that says "(other)" has its feature` )
+    ( check & ( feq ( feat_val m ( cat_row m 1 `(other)` ) `id_(other)` ) 1.0 ) ( feq ( feat_val m ( vec_at [EncPoint] rows 0 ) `id_(other)` ) 1.0 ) `other: which is on where it says so` )
+    : EncPoint new ( cat_row m 1 `new` )
+    : ( Vec f ) x ( anomaly_project new . m feats . m blocks )
+    ( check ( feq ( vec_at [f] x 1 ) 0.0 ) `other: and off for a text that is new` )
+    // Where there is a rest it is of the rest, and the name is there once.
+    : ( Vec i ) two ( vec_new [i] )
+    ( vec_push [i] two 5 )
+    : ~ Meta n ( meta_new `mixed` `2026-07-03T00:00:00Z` )
+    : ( Vec EncPoint ) mixed ( cat_rows n 1000 10 two )
+    = k 0
+    ~ < k 200 { ( vec_push [EncPoint] mixed ( cat_row n k `(other)` ) ) = k + k 1 }
+    ( meta_settle_cats n mixed )
+    ( meta_refresh_feats n )
+    ( check & == ( vec_len [String] . n feats ) 4 ( feat_eq . n feats 2 `id_(other)` ) `other: with a rest there is one feature of the name` )
+    ( check & ( feq ( feat_val n ( cat_row n 1 `(other)` ) `id_(other)` ) 1.0 ) ( feq ( feat_val n ( cat_row n 1 `seldom` ) `id_(other)` ) 1.0 ) `other: for it and for the rest` )
+    : Meta back ( reread n `nothing` `nothing` )
+    ( check & ( feq ( feat_val back ( cat_row back 1 `seldom` ) `id_(other)` ) 1.0 ) ( feq ( feat_val back ( cat_row back 1 `c0` ) `id_c0` ) 1.0 ) `other: the same after a reload` )
+    ( check == ( vec_len [CatBlock] . back blocks ) 1 `other: with its blocks` )
+}
+
+// An order that a train froze while the list had fewer texts, and one of a
+// model made before the list was bounded, are read as they were.
+@ test_blocks → v {
+    : ~ Meta m ( meta_new `blocks` `2026-07-03T00:00:00Z` )
+    : EncPoint _p1 ( cat_row m 1 `m` )
+    : EncPoint _p2 ( cat_row m 2 `d` )
+    ( meta_refresh_feats m )
+    : EncPoint q ( cat_row m 7 `a` )
+    : EncPoint _p3 ( cat_row m 3 `z` )
+    : EncPoint _p4 ( cat_row m 3 `f` )
+    : ( Vec CatBlock ) bl . m blocks
+    ( check & == ( vec_len [CatBlock] bl ) 1 & == . ( vec_at [CatBlock] bl 0 ) cb_from 1 == . ( vec_at [CatBlock] bl 0 ) cb_to 3 `blocks: an order older than the list has its own part of it` )
+    : ( Vec f ) x ( anomaly_project q . m feats bl )
+    ( check & & & ( feq ( vec_at [f] x 0 ) 7.0 ) ( feq ( vec_at [f] x 1 ) 0.0 ) ( feq ( vec_at [f] x 2 ) 0.0 ) ( feq ( vec_at [f] x 3 ) -7.0 ) `blocks: a text it has not is 0 in each` )
+
+    : ~ Meta old ( meta_new `old` `2026-07-03T00:00:00Z` )
+    : EncPoint _o ( cat_row old 0 `c0000` )
+    : ( Vec String ) list ( cat_list old )
+    : ~ i k 1
+    ~ < k 600 {
+        : String t ( string_from ? < k 10 `c000` ? < k 100 `c00` `c0` )
+        ( string_push_int t k )
+        ( vec_push [String] list t )
+        = k + k 1
+    }
+    ( meta_refresh_feats old )
+    ( check == ( vec_len [String] . old feats ) 602 `blocks: a longer list of an older model keeps its features` )
+    ( check & ( feq ( feat_val old ( cat_row old 5 `c0599` ) `id_c0599` ) 1.0 ) == ( vec_len [String] list ) 600 `blocks: and scores by them` )
+    : Meta file ( reread old `category_blocks` `with_rest` )
+    : ( Vec f ) y ( anomaly_project ( cat_row file 5 `c0599` ) . file feats . file blocks )
+    ( check & ( feq ( vec_at [f] y 600 ) 1.0 ) ( feq ( vec_at [f] y 599 ) 0.0 ) `blocks: read from its file, too` )
 }
 
 // ── 3. Frozen projection: stability rule ──────────────────────────────
@@ -219,7 +473,7 @@ $ `src/prep.nu`
             : !EncPoint String e2 ( anomaly_preprocess m j2 )
             ?? e2 {
                 T p → {
-                    : ( Vec f ) x ( anomaly_project p . m feats )
+                    : ( Vec f ) x ( anomaly_project p . m feats . m blocks )
                     ( check == ( vec_len [f] x ) 2 `proj: projected length = frozen length` )
                     ?? ( vec_get [f] x 0 ) { T v0 → { ( check ( float_is_nan v0 ) `proj: missing numeric = NaN (absent)` ) } F _ → {} }
                     ?? ( vec_get [f] x 1 ) { T v1 → { ( check ( feq v1 0.0 ) `proj: unseen category = all-zero one-hot` ) } F _ → {} }
@@ -460,6 +714,11 @@ $ `src/prep.nu`
     ( test_absurd )
     ( test_calendar_clock )
     ( test_categories )
+    ( test_settle )
+    ( test_blocks )
+    ( test_clash F )
+    ( test_clash T )
+    ( test_other )
     ( test_projection )
     ( test_numeric_error )
     ( test_scaler )

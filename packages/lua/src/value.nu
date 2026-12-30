@@ -253,6 +253,25 @@ $ `natives.nu`
     ^ -1
 }
 
+// The string of these bytes that is a key of the table; none when there is none.
+@ tab_key Table t ( Slice u ) text → ?( Rc LStr ) {
+    : i m / ( vec_len [i] . t ix ) 2
+    ? == m 0 { ^ @ ?( Rc LStr ) { F } } {}
+    : i h ( hash_bytes text )
+    : ~ i e ( vec_at [i] . t ix & h - m 1 )
+    ~ != e 0 {
+        ?? ( vec_at [Value] . t kv * 2 - e 1 ) {
+            Str x → {
+                : LStr have ( rc_get [LStr] x )
+                ? & == . have hash h ( slice_bytes_eq ( string_bytes . have text ) text ) { ^ @ ?( Rc LStr ) { T ( rc_clone [LStr] x ) } } {}
+            }
+            _ → {}
+        }
+        = e ( vec_at [i] . t ix + m - e 1 )
+    }
+    ^ @ ?( Rc LStr ) { F }
+}
+
 @ tab_get_int Table t i k → Value {
     ? & >= k 1 <= k ( vec_len [Value] . t arr ) { ^ ( vec_at [Value] . t arr - k 1 ) } {}
     : i e ( __find_int t k )
