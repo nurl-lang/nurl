@@ -407,9 +407,9 @@ fi
 # AddressSanitizer over the device layer + op family.
 for t in devcheck opscheck checkedcheck lifecheck; do
     if NURL_SAN=1 $NURL "tests/$t.nu" "$WORK/${t}_san" >/dev/null 2>"$WORK/${t}_san_build.err"; then
-        "$WORK/${t}_san" >/dev/null 2>"$WORK/${t}_san.out" || true
-        if grep -qE "ERROR: AddressSanitizer|detected memory leaks" "$WORK/${t}_san.out"; then
-            bad "ASan $t"; grep -m3 "ERROR\|leak" "$WORK/${t}_san.out"
+        "$WORK/${t}_san" >"$WORK/${t}_san.out" 2>&1; rc=$?
+        if [ $rc -ne 0 ] || grep -qE "^FAIL|ERROR: AddressSanitizer|detected memory leaks" "$WORK/${t}_san.out"; then
+            bad "ASan $t (exit $rc)"; grep -m3 "^FAIL\|ERROR\|leak" "$WORK/${t}_san.out"
         else
             ok "ASan $t clean"
         fi
