@@ -59549,7 +59549,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             : i __scl ( nurl_lex_col lex )
                             ( nurl_sym_def g_sh_pend ( nurl_str_cat `c` __sk ) call_name )
                             ( nurl_sym_def g_sh_pend ( nurl_str_cat `x` __sk ) __six )
-                            ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` __sk ) ( __unsafe_asker syms ) )
+                            ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` __sk ) ( __unsafe_asker ) )
                             ( nurl_sym_def g_sh_pend ( nurl_str_cat `m` __sk )
                             ( nurl_str_cat4 ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int __sln ) `:` )
                             ( nurl_str_cat3 ( nurl_str_int __scl ) `: error: ` ( __sealed_msg __sv __swhat ) )
@@ -133087,10 +133087,14 @@ unsafe @ lazy_flush i syms i cg → v {
     ? & != 0 g_unsafe_need ( seq ( nurl_sym_get g_unsafe_need key ) `1` ) { ^ 0 } {}
     ? != 0 ( nurl_str_ends key `_drop` ) {
         : s of ( nurl_str_slice key 0 - ( nurl_str_len key ) 5 )
-        ? || ( __libh_plain_is ( nurl_str_cat `%` of ) ) != 0 ( nurl_sym_len2 g_generic_struct_syms of `__sfile` ) { ^ 0 } {}
+        ? || ( __libh_plain_is ( nurl_str_cat `%` of ) )
+        & != 0 ( nurl_sym_len2 g_generic_struct_syms of `__sfile` ) != 0 ( nurl_sym_len2 g_generic_syms key `__gsrc` ) { ^ 0 } {}
     } {}
     : s pos ( nurl_sym_get g_unsafe_fns key )
     ? | ( bck_trusted_file ( nurl_str_slice pos 0 ( __pos_colon pos ) ) ) | != 0 ( nurl_str_starts pos `deps/` ) >= ( nurl_str_find pos `/deps/` ) 0 { ^ 0 } {}
+    ? == g_unsafe_need 0 { = g_unsafe_need ( nurl_sym_new ) } {}
+    // (Who asks from here on, a closure in the body too: __unsafe_asker.)
+    ( nurl_sym_def g_unsafe_need `@` key )
     ^ 1
 }
 
@@ -133104,10 +133108,7 @@ unsafe @ lazy_flush i syms i cg → v {
 
 // …and as it goes on a record that is settled at module end: who needs the
 // word if the answer is yes. `-`: nobody, the code is safe and refused.
-@ __unsafe_asker i syms → s {
-    ? != g_unsafe_ask 1 { ^ ( nurl_str_cat `-` `` ) } {}
-    ^ ( __unsafe_key ( nurl_sym_get syms `__fn_self_name__` ) )
-}
+@ __unsafe_asker → s { ^ ( nurl_str_cat ? == g_unsafe_ask 1 ( nurl_sym_get g_unsafe_need `@` ) `-` `` ) }
 
 // `asker` (__unsafe_asker) did need it. F: it is safe code, to be refused.
 @ __unsafe_needed s asker → b {
