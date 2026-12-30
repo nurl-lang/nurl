@@ -15,12 +15,17 @@ import {
   certifyClaims,
   certifyCommands,
   features,
+  filmCredit,
   fizzBuzzExample,
+  headline,
   installCommands,
   packageUrl,
   packages,
+  pitch,
   projects,
   sponsors,
+  starterPrompt,
+  steps,
   tagline,
 } from '@/lib/home-content';
 
@@ -68,7 +73,7 @@ function SectionHeading({ eyebrow, title, children }: { eyebrow: string; title: 
 }
 
 // A terminal-style command block with a title bar and a copy button.
-function CommandBlock({ title, note, children, copy }: { title: ReactNode; note?: ReactNode; children: string; copy?: string }) {
+function CommandBlock({ title, note, children, copy, wrap }: { title: ReactNode; note?: ReactNode; children: string; copy?: string; wrap?: boolean }) {
   return (
     <div className="nurl-terminal">
       <div className="flex items-center gap-3 border-b px-4 py-2">
@@ -83,7 +88,7 @@ function CommandBlock({ title, note, children, copy }: { title: ReactNode; note?
           <CopyButton text={copy ?? children} />
         </span>
       </div>
-      <pre className="px-4 py-3.5 text-sm leading-relaxed"><code>{children}</code></pre>
+      <pre className={`px-4 py-3.5 text-sm leading-relaxed ${wrap ? '!whitespace-pre-wrap' : ''}`}><code>{children}</code></pre>
     </div>
   );
 }
@@ -92,31 +97,65 @@ export default function HomePage() {
   return (
     <main className="nurl-home flex flex-1 flex-col">
       {/* ── Hero ─────────────────────────────────────────────────────────── */}
-      <section className="nurl-hero relative isolate overflow-hidden border-b px-6 pt-16 pb-16 text-center sm:pt-24 sm:pb-20">
+      <section className="nurl-hero relative isolate overflow-hidden border-b px-6 pt-12 pb-16 sm:pt-16 sm:pb-20">
+        <div className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:gap-16">
+          <div className="min-w-0 text-center lg:text-left">
+            <div className="flex flex-wrap items-center justify-center gap-4 lg:justify-start">
+              <img src="/graphics/nurlfullc.svg" alt="NURL" className="h-10 w-auto sm:h-12" />
+              <Pill href={`${repoUrl}/blob/${gitConfig.branch}/CHANGELOG.md`}>{nurlVersion}</Pill>
+            </div>
+            <h1 className="mt-8 text-4xl font-semibold tracking-tight text-balance sm:text-5xl xl:text-6xl">
+              {headline[0]} <span className="text-fd-primary">{headline[1]}</span>
+            </h1>
+            <p className="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-pretty text-fd-muted-foreground lg:mx-0">
+              {pitch}
+            </p>
+            <div className="mx-auto mt-8 max-w-xl text-left lg:mx-0">
+              <CommandBlock title="Paste this to your AI" note="Claude Code, Cursor or any coding agent" copy={starterPrompt} wrap>{starterPrompt}</CommandBlock>
+            </div>
+            <div className="mt-6 flex w-full flex-wrap justify-center gap-3 lg:justify-start">
+              <a href="https://play.nurl-lang.org" target="_blank" rel="noreferrer" className="nurl-btn nurl-btn-primary">
+                Try it in the browser <ArrowUpRight className="size-4" />
+              </a>
+              <Link href="/docs" className="nurl-btn nurl-btn-secondary">
+                Read the docs <ArrowRight className="size-4" />
+              </Link>
+            </div>
+          </div>
+          <figure id="film" className="mx-auto w-full max-w-[21rem] scroll-mt-20">
+            <video controls playsInline preload="none" poster="/film/prove-it.jpg" className="aspect-[9/16] w-full rounded-3xl border bg-black shadow-2xl" aria-label="Prove it: a 77-second film about NURL, with an English narrator and burned-in captions">
+              <source src="/film/prove-it.mp4" type="video/mp4" />
+              <track kind="captions" src="/film/prove-it.vtt" srcLang="en" label="English" />
+            </video>
+            <figcaption className="mt-4 text-center text-sm text-fd-muted-foreground">
+              {filmCredit} <ExternalLink href={`${repoUrl}/tree/${gitConfig.branch}/examples/film`}>Its source →</ExternalLink>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      {/* ── What happens to a mistake ────────────────────────────────────── */}
+      <section id="how" className="nurl-section">
+        <SectionHeading eyebrow="How it works" title="It refuses, it explains, it proves">
+          An agent writes more code than anyone reads. NURL moves the checking into the compiler, and what the compiler found out into a document you can read.
+        </SectionHeading>
+        <div className="mt-10 grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {steps.map(({ title, description, file, text }) => (
+            <article key={title} className="nurl-card flex min-w-0 flex-col">
+              <h3 className="text-lg font-semibold">{title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-fd-muted-foreground">{description}</p>
+              <p className="mt-5 text-xs font-medium text-fd-muted-foreground">{file}</p>
+              <pre className="mt-1 grow overflow-x-auto rounded-md bg-fd-muted px-3 py-2.5 text-xs leading-relaxed whitespace-pre-wrap"><code>{text}</code></pre>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* ── In numbers ───────────────────────────────────────────────────── */}
+      <section id="facts" className="nurl-band text-center">
         <div className="mx-auto flex max-w-4xl flex-col items-center">
-          <a href="#certify" className="group mb-8 inline-flex max-w-full items-center gap-2 rounded-full border bg-fd-card/70 px-3 py-1 text-xs font-medium text-fd-muted-foreground backdrop-blur transition-colors hover:border-fd-primary/50 hover:text-fd-foreground sm:text-sm">
-            <FileCheck2 className="size-3.5 shrink-0 text-fd-primary" />
-            <span className="truncate">A build can carry a Lean 4 certificate of its memory safety</span>
-            <ArrowRight className="size-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
-          </a>
-          <h1 className="w-full">
-            <img src="/graphics/nurlfullc.svg" alt="NURL" className="mx-auto h-auto w-full max-w-[18rem] sm:max-w-[26rem]" />
-          </h1>
-          <div className="mt-6">
-            <Pill href={`${repoUrl}/blob/${gitConfig.branch}/CHANGELOG.md`}>{nurlVersion}</Pill>
-          </div>
-          <p className="mt-6 max-w-2xl text-lg leading-relaxed text-pretty text-fd-muted-foreground sm:text-xl">
-            {tagline}
-          </p>
-          <div className="mt-9 flex w-full flex-wrap justify-center gap-3">
-            <Link href="/docs" className="nurl-btn nurl-btn-primary">
-              Start with NURL <ArrowRight className="size-4" />
-            </Link>
-            <a href="https://play.nurl-lang.org" target="_blank" rel="noreferrer" className="nurl-btn nurl-btn-secondary">
-              Open Playground <ArrowUpRight className="size-4" />
-            </a>
-          </div>
-          <div className="mt-12 w-full max-w-3xl overflow-hidden rounded-2xl border bg-fd-card/80 shadow-sm backdrop-blur">
+          <p className="max-w-2xl text-base leading-relaxed text-pretty text-fd-muted-foreground sm:text-lg">{tagline}</p>
+          <div className="mt-8 w-full max-w-3xl overflow-hidden rounded-2xl border bg-fd-card/80 shadow-sm backdrop-blur">
             <div className="grid grid-cols-2 text-center sm:grid-cols-5">
               {releaseFacts.map(([value, label], index) => (
                 <div key={label} className={`min-w-0 px-2 py-4 sm:px-3 ${index === releaseFacts.length - 1 ? 'col-span-2 sm:col-span-1' : ''} nurl-fact`}>

@@ -3,7 +3,8 @@
 NURL programs that demonstrate the language and the stdlib. The emulators
 and the firmware have directories of their own:
 [`c64/`](c64/README.md), [`gameboy/`](gameboy/README.md) and
-[`esp32/`](esp32/README.md).
+[`esp32/`](esp32/README.md). [`film/`](film/README.md) is the project's film:
+its pictures, its music and its narrator, as programs.
 
 ## Building Examples
 

@@ -1,0 +1,8 @@
+cache/
+chunks/
+out/
+assets/source.txt
+film
+sound
+voice/voice
+*.ll

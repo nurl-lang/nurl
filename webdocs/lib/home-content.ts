@@ -7,6 +7,42 @@ import { registryUrl, repoUrl, siteUrl } from './shared';
 export const tagline =
   'A compiled language without a virtual machine, garbage collector, or interpreter — designed as a target for LLM code generation, with a deterministic compiler, native code through LLVM, and an optional Lean 4 certificate of a program’s memory safety.';
 
+// ── The top of the homepage ────────────────────────────────────────
+export const headline = ['Don’t read the code.', 'Read the certificate.'] as const;
+
+export const pitch =
+  'NURL is a compiled language for code that AI writes. The compiler refuses memory mistakes, says what to write instead, and can hand you a machine-checked certificate of what your program does with memory, and what it never does.';
+
+// What a visitor hands to their agent. It asks for Game of Life because a
+// program of that size gets a certificate with every memory claim proved.
+export const starterPrompt =
+  'Install NURL from nurl-lang.org, read its docs, and build me Game of Life. Then prove it with nurl --certify, and show me the certificate.';
+
+export const filmCredit = 'Every frame, letter and note of this film was computed by NURL programs, and so was the voice.';
+
+// Real output: the first is what `nurl game.nu` prints (cut at the …), the
+// last is from the certificate of examples/gameoflife.nu.
+export const steps = [
+  {
+    title: 'It refuses',
+    description: 'A program that uses memory it no longer owns does not build. Neither does one with a dangling view or a data race.',
+    file: 'game.nu',
+    text: `: i saved ( save scores )\n( nurl_println_int ( vec_at [i] scores 0 ) )`,
+  },
+  {
+    title: 'It explains',
+    description: 'The message names the place, the cause and the correct form, so an agent can fix it without guessing.',
+    file: 'nurl game.nu',
+    text: `game.nu:11:5: error: 'scores' is used after it was moved: at line 10 it was handed to 'save', which takes it over. … hand on a copy and keep the original: ( mem_dup scores ).`,
+  },
+  {
+    title: 'It proves',
+    description: 'One command writes a certificate that Lean’s kernel checks. Each claim is marked proved, assumed or open.',
+    file: 'nurl --certify gameoflife.nu',
+    text: `M.safe  proved  It never reads or writes memory it does not own, on any run.\nM.leak  proved  Everything it allocates it has released when it ends.\nN.cap   proved  It never: … read files; … open network connections; … start other programs; …`,
+  },
+];
+
 export const addExample = `@ add i a i b → i { ^ + a b }
 
 ( add 3 4 )     // → 7`;

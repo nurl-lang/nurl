@@ -1,12 +1,44 @@
 # NURL — Neural Unified Representation Language
 
-> A systems language with a fixed-arity prefix grammar, single-owner memory whose ownership rules make safe programs memory-safe and leak-free (the open soundness holes listed in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) excepted), a deterministic self-hosted compiler, and LLVM code generation.
+**Don't read the code. Read the certificate.**
 
-**Project site and documentation:** <https://nurl-lang.org> · **Playground and MCP endpoint:** <https://play.nurl-lang.org>
+NURL is a compiled systems language for code that AI writes. Its compiler refuses programs that misuse memory, says what to write instead, and can hand you a certificate, checked by Lean's kernel, of what your program does with memory and what it never does.
+
+[![Prove it, a 77-second film about NURL. Every frame, note and word in it was computed by NURL programs.](webdocs/public/film/prove-it-wide.jpg)](https://nurl-lang.org/#film)
+
+Paste this to your AI:
+
+```text
+Install NURL from nurl-lang.org, read its docs, and build me Game of Life.
+Then prove it with nurl --certify, and show me the certificate.
+```
+
+**Site and documentation:** <https://nurl-lang.org> · **Playground and MCP endpoint:** <https://play.nurl-lang.org> · **The film's source:** [`examples/film/`](examples/film/README.md)
 
 [![Sponsored by CodeRabbit](webdocs/public/graphics/sponsors/coderabbit-badge.svg)](https://www.coderabbit.ai)
 
 ---
+
+## One minute with the compiler
+
+`game.nu` gives its scores away on line 10 and uses them on line 11. It does not build:
+
+```text
+game.nu:11:5: error: 'scores' is used after it was moved: at line 10 it was handed to
+'save', which takes it over. After that 'scores' is dead: free or read the value through
+whatever owns it now, rebind 'scores' to a fresh value (= scores …), or hand on a copy
+and keep the original: ( mem_dup scores ).
+```
+
+`nurl --certify` builds a program and then proves things about it. For [`examples/gameoflife.nu`](examples/gameoflife.nu):
+
+| Claim | Status | What it says |
+|---|---|---|
+| `M.safe` | proved | It never reads or writes memory it does not own, on any run. |
+| `M.leak` | proved | Everything it allocates it has released when it ends. |
+| `N.cap` | proved | It never opens network connections, reads or writes files, starts other programs or reads the clock, among others. |
+
+Not every program is covered yet: the certificate marks each claim proved, assumed or open. What it rests on: [`formal/CLAIM.md`](formal/CLAIM.md).
 
 ## What NURL is
 

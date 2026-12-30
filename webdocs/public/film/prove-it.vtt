@@ -1,0 +1,181 @@
+WEBVTT
+
+00:00:00.120 --> 00:00:01.169
+Your AI just wrote
+
+00:00:01.169 --> 00:00:02.775
+ten thousand lines of code.
+
+00:00:02.775 --> 00:00:03.880
+Did you read them?
+
+00:00:03.880 --> 00:00:04.570
+Be honest.
+
+00:00:04.570 --> 00:00:05.815
+Nobody does.
+
+00:00:06.041 --> 00:00:07.010
+So one developer,
+
+00:00:07.010 --> 00:00:08.591
+with a team of AI agents,
+
+00:00:08.591 --> 00:00:09.275
+built a language
+
+00:00:09.275 --> 00:00:10.572
+for exactly that.
+
+00:00:10.572 --> 00:00:11.923
+It's called NURL.
+
+00:00:12.000 --> 00:00:12.744
+And this video is
+
+00:00:12.744 --> 00:00:14.095
+hiding something.
+
+00:00:14.184 --> 00:00:14.845
+Say your agent
+
+00:00:14.845 --> 00:00:17.130
+uses memory it already gave away.
+
+00:00:17.130 --> 00:00:18.274
+It's one of the oldest ways
+
+00:00:18.274 --> 00:00:19.400
+to get hacked.
+
+00:00:19.400 --> 00:00:20.672
+NURL won't build it.
+
+00:00:20.672 --> 00:00:22.154
+It points at the exact spot,
+
+00:00:22.154 --> 00:00:22.468
+and says
+
+00:00:22.468 --> 00:00:23.975
+what to write instead.
+
+00:00:24.123 --> 00:00:25.361
+Then it goes further.
+
+00:00:25.361 --> 00:00:26.129
+One command,
+
+00:00:26.129 --> 00:00:28.163
+and your program gets a certificate.
+
+00:00:28.200 --> 00:00:29.337
+A mathematical proof
+
+00:00:29.337 --> 00:00:30.219
+that it never touches
+
+00:00:30.219 --> 00:00:31.463
+memory it shouldn't. And
+
+00:00:31.463 --> 00:00:32.179
+a list of what it
+
+00:00:32.179 --> 00:00:33.146
+can never do.
+
+00:00:33.146 --> 00:00:34.596
+Like go online.
+
+00:00:34.762 --> 00:00:36.000
+So don't read the code.
+
+00:00:36.000 --> 00:00:37.492
+Read the certificate.
+
+00:00:38.236 --> 00:00:39.517
+Surely that makes it slow?
+
+00:00:39.517 --> 00:00:40.550
+Python: go!
+
+00:00:40.550 --> 00:00:41.328
+NURL: done.
+
+00:00:41.328 --> 00:00:42.932
+Python is still running.
+
+00:00:43.000 --> 00:00:44.410
+Against C and Rust?
+
+00:00:44.410 --> 00:00:44.986
+In over twenty
+
+00:00:44.986 --> 00:00:46.346
+of twenty-five benchmarks,
+
+00:00:46.346 --> 00:00:48.359
+it matches or beats them both.
+
+00:00:48.500 --> 00:00:50.388
+It already runs Game Boy games.
+
+00:00:50.388 --> 00:00:52.034
+It runs AI models.
+
+00:00:52.034 --> 00:00:52.632
+It even boots a
+
+00:00:52.632 --> 00:00:54.944
+computer with no operating system.
+
+00:00:55.500 --> 00:00:55.910
+So, what
+
+00:00:55.910 --> 00:00:57.202
+was I hiding?
+
+00:00:57.300 --> 00:00:58.576
+There's no camera here.
+
+00:00:58.576 --> 00:00:59.603
+No video editor.
+
+00:00:59.603 --> 00:01:01.545
+You're inside a NURL program.
+
+00:01:01.750 --> 00:01:02.750
+Every frame.
+
+00:01:02.750 --> 00:01:03.689
+Every letter.
+
+00:01:03.750 --> 00:01:04.716
+Every note.
+
+00:01:04.900 --> 00:01:06.276
+Even this voice.
+
+00:01:06.600 --> 00:01:07.237
+It's early,
+
+00:01:07.237 --> 00:01:08.194
+and its open bugs are
+
+00:01:08.194 --> 00:01:09.276
+listed in public.
+
+00:01:09.276 --> 00:01:10.600
+So don't trust me.
+
+00:01:10.600 --> 00:01:11.490
+Open Claude Code,
+
+00:01:11.490 --> 00:01:12.700
+and paste this.
+
+00:01:12.700 --> 00:01:13.621
+Then tell it:
+
+00:01:13.750 --> 00:01:14.764
+prove it.

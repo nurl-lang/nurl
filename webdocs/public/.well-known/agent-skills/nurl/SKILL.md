@@ -69,6 +69,26 @@ public and unauthenticated: never send secrets in source code.
 - An `Rc` cannot cross to another thread or fiber. Share a read-only value with
   `Arc`, and one that changes with `Locked`.
 
+## 5. When asked to prove it
+
+`nurl --certify prog.nu prog` builds the program and then writes
+`prog.cert/`: a certificate of what the program does with memory and what it
+never does, checked by Lean's kernel.
+
+- It needs a local toolchain and [elan](https://github.com/leanprover/elan)
+  (Lean's version manager). The first certificate on a machine downloads
+  Lean and builds the proof library, which takes several minutes; the ones
+  after it take seconds.
+- Report each claim with the status it has: `proved`, `assumed` (it rests on
+  something the certificate names) or `open`. Never report `assumed` or
+  `open` as proved.
+- The sentences to show the user are in `prog.cert/manifest.json`, under
+  `claims[].sentence.en`. `nurl-cert report prog.cert` writes a review
+  document. `nurl verify prog.cert --binary prog` checks the certificate again.
+- Small programs without `unsafe` functions of their own, over numbers,
+  strings and `Vec`s, are the ones most likely to be proved whole;
+  https://github.com/nurl-lang/nurl/blob/main/examples/gameoflife.nu is one.
+
 ## Install a local toolchain
 
 ```bash
