@@ -427,6 +427,30 @@ $ `file.nu`
 
 @ __is_env String n → b { ^ != 0 ( nurl_str_eq ( string_data n ) `_ENV` ) }
 
+// Whether register `reg` holds a variable `_ENV`, so that a field of it is a
+// global. (Not `reg_name`, which would look through all of `a.b.c.d` for it.)
+@ __holds_env Proto p i reg i pc → b {
+    : ~ i r reg
+    : ~ i before pc
+    ~ T {
+        ?? ( __local_name p r before ) { T n → { ^ ( __is_env n ) } F → {} }
+        : i at ( __setter p r before )
+        ? < at 0 { ^ F } {}
+        : Ins q ( vec_at [Ins] . p code at )
+        ?? . q op {
+            Move → {
+                ? >= . q b . q a { ^ F } {}
+                = r . q b
+                = before at
+            }
+            GetRef → { ^ ?? ( __local_name p . q b at ) { T n → ( __is_env n ) F → F } }
+            GetUp → { ^ ( __is_env ( __up_name p . q b ) ) }
+            _ → { ^ F }
+        }
+    }
+    ^ F
+}
+
 @ reg_name Proto p i reg i pc → VarName {
     ?? ( __local_name p reg pc ) { T n → { ^ @ VarName { `local` n } } F → {} }
     : i at ( __setter p reg pc )
@@ -440,9 +464,7 @@ $ `file.nu`
             ^ @ VarName { ? ( __is_env t ) `global` `field` ( __const_name p . q c ) }
         }
         GetField → {
-            : VarName t ( reg_name p . q b at )
-            : b var | != 0 ( nurl_str_eq . t kind `local` ) != 0 ( nurl_str_eq . t kind `upvalue` )
-            ^ @ VarName { ? & var ( __is_env . t name ) `global` `field` ( __const_name p . q c ) }
+            ^ @ VarName { ? ( __holds_env p . q b at ) `global` `field` ( __const_name p . q c ) }
         }
         GetTab → {
             : i ks ( __setter p . q c at )

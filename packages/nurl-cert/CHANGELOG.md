@@ -1,16 +1,23 @@
 # Changelog
 
-## [0.33.13] — 2026-12-30
+## [0.33.14] — 2026-12-30
+
+### Fixed
+
+- **A value put into memory over one that nobody took out** (AGORA-2173) left that one to nobody, and the function was `validated`. In checked code, where nurlc takes the old one out first, it has no answer now, but into memory the function made.
 
 ### Changed
 
+- **A value read in place out of memory is a view of it** (AGORA-2164): `: Header h . data i`, or each element of a `~ row rows` loop. The slot it is put in has no drop flag, and the walk took it for an owner that leaks. It is a view where the value stays in its place and is only read: the place is not written, emptied by another address or given to a call, no memory is freed that nothing in the function follows, and no function takes the value over. Of 323 programs, 1,173 more functions are `validated`, and none fewer.
 - **A value put into memory where another was taken out is followed** (AGORA-2172): `= . p f v` through a pointer, and `mem_replace`. The old value, loaded whole from the place, is a new value of the function's, to release or hand on; the new one goes with the place. The two addresses are compared by how they are worked out, and between the two there is no call but the old value's own release, where that cannot stop half way, and nothing is stored in memory. Of 323 programs, 1,056 more functions are `validated`, and none fewer.
 
-## [0.33.12] — 2026-12-30
+## [0.33.13] — 2026-12-30
 
-### Changed
+### Fixed
 
-- **A value read in place out of memory is a view of it** (AGORA-2164): `: Header h . data i`, or each element of a `~ row rows` loop. The slot it is put in has no drop flag, and the walk took it for an owner that leaks. It is a view where the value stays in its place and is only read: the place is not written, emptied by another address or given to a call, no memory is freed that nothing in the function follows, and no function takes the value over. Of 323 programs, 1,182 more functions are `validated`, and none fewer.
+- **A correct program was refused** (AGORA-2136) where a value that holds a slice, a bit reader say, is handed to a function that writes numbers through another slice with `slice_put`. The stub of `slice_put` said that it changes something through a borrow, and a function that calls one that does takes no value that holds a view. A number written over a number ends nothing, and the stub says so now. The term does not show that write, so in such a program the element of a loop is any number, as one read out of a `Vec` is. `image` was refused for it.
+- **A correct program was refused** (AGORA-2151) where one `Vec` of numbers is handed twice to a function that only writes numbers in it (`copy v 4 v 0`, with `vec_put`). A parameter that a function changes at all was one that may end whatever views it. Where every line that changes it writes a number over a number (`vec_put`, `vec_set`, or a call of a function that does no more), it is read only now, as A2 sees it: the buffer neither moves nor ends. One that a line grows or cuts is as before. `objdet` and `video` were refused for it.
+- **A correct program was refused** (AGORA-2154) where a function hands back an element of a `Vec` in a field of its struct parameter (`^ ( vec_get . t segs k )`). It lies inside the elements, and the signature says so now where the struct names the element's type nowhere else.
 
 ## [0.33.11] — 2026-12-30
 

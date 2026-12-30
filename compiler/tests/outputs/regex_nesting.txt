@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+1,000 deep: matches, 1000 groups
+1,001 deep: refused
+300,000 deep: refused
+300,000 open: refused
+3,000 behind each other: no match, 3000 groups
+3,000 alternatives: matches, 3000 groups

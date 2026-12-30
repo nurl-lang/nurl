@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_global_value_out_of_an_arm.nu:9:35: error: the global 'g_dev' keeps what it holds, and 'Dev' cannot be copied: handed over here, it would be released by the global and by whoever gets it. Hand the global itself to a function that borrows it, or hold the value in an Rc or a Locked and hand out a share.
+unsafe @ given b c → v { ( late ? c g_dev @ Dev { 1 } ) }
+                                ^
