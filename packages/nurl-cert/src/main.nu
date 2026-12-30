@@ -625,7 +625,7 @@ $ `panics.nu`
         : TvFnRes r ( vec_at [TvFnRes] res ri )
         : s rn ( string_data . r name )
         : i fi ? && == . r status 0 ( tr_unsafe ctx rn ) ( ll_map_get . ctx fn_ix rn ) -1
-        : i n ? >= fi 0 ( tr_loose ( vec_at [LlFn] . m fns fi ) ) 0
+        : i n ? >= fi 0 ? ( tb_lets_go m ctx ( vec_at [LlFn] . m fns fi ) ) 0 ( tr_loose ( vec_at [LlFn] . m fns fi ) ) 0
         ? > n 0 {
             = loose + loose n
             = loose_in + loose_in 1

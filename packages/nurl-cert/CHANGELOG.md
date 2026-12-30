@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.11] — 2026-12-30
+
+### Changed
+
+- **The destructor of a counted handle is followed** (AGORA-2156): `Shared_drop__T`, `Arc_drop__T`, `Box_drop__T`. It takes the handle's one pointer for a number, which the walk of owners does not follow, so the handle was a value that leaks. Every path of the function that lets the block go is read by itself now: the share goes once, or there is no block; the last one moves each owner out of the block, frees it once and names it no more; one that is not the last touches nothing; and nothing that may panic runs while a share is owed. Of 323 programs, 2,149 more functions are `validated`, and none fewer; and the releases in `rcbox_release__T` are no longer among the `assumed:` ones.
+
 ## [0.33.10] — 2026-12-30
 
 ### Fixed

@@ -6252,6 +6252,7 @@ unsafe @ emit_coverage_modules s module → b {
 // emit_multiversion takes.
 : ~ i g_simd_defer 0
 : ~ i g_simd_defer_n 0
+: ~ b g_slices_told F  // one of them says of its slices that they can be read (__simd_slice_facts)
 // Crypto-tier functions held back the same way (emit_fn_ir), and the
 // ones among them that ask to be inlined (`inline @`, or a v128
 // signature): those get a `.tier` copy (__crypto_tier_copy), and every
@@ -88199,9 +88200,13 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 // has it — `unsafe % Sync App {}` over a `( W i )` field with
 // `% NotSync ( W i ) {}`, grown through `. app wi` by every thread running
 // a closure over `app`; agora #719.)
+// (Nor does a type marked `% Frozen`: it says that nothing changes what it
+// lends, and `% Sync` that threads may reach that at once. The two are one
+// promise, not an order for changes: AGORA-2116.)
 @ __thr_orders_itself i syms s ty → b {
     ? ! ( __thr_share_ok syms ty ) { ^ F } {}
     ? ( __ty_std_arc ty ) { ^ T } {}
+    ? && != 0 g_frozen_impls ( __lty_frozen ty ) { ^ F } {}
     ? ( __thr_marked `Sync##` ty ( __lty_base_name ty ) ) { ^ == 0 ( nurl_str_len ( __ty_notsync_part syms ty 0 ) ) } {}
     ^ ( __ty_selfsync syms ty 0 )
 }
@@ -134155,7 +134160,13 @@ unsafe @ __tb_tok i lex → v {
             : s of ( nurl_str_cat4 ` = extractvalue ` ty ` ` name )
             = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` len of `, 1\n` ) ( nurl_str_cat4 `  ` r `c = icmp sge i64 ` ( nurl_str_cat len `, 0\n` ) ) ( nurl_str_cat3 `  call void @llvm.assume(i1 ` r `c)\n` ) )
             = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` data of `, 0\n` ) ( nurl_str_cat4 `  ` r `b = mul nuw nsw i64 ` len ) ( nurl_str_cat4 `, ptrtoint (` ptr ( nurl_str_cat4 ` getelementptr (` el `, ` ptr ) ` null, i64 1) to i64)\n` ) )
-            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  call void @llvm.assume(i1 true) [ "dereferenceable"(` ptr ` ` data ) ( nurl_str_cat3 `, i64 ` r `b)` ) ? < align 0 ` ]\n` ( nurl_str_cat4 ( nurl_str_cat4 `, "align"(` ptr ` ` data ) `, i64 ` ? < align 1 `2` ? < align 3 `4` `8` `) ]\n` ) )
+            // (…through the runtime, for not every LLVM takes a length known at run
+            // time in an assumption: runtime_hot.h's nurl_readable, AGORA-2160)
+            = g_slices_told T
+            = out ( nurl_str_cat4 out ( nurl_str_cat4 `  ` r `v = bitcast ` ptr ) ( nurl_str_cat3 ` ` data ` to i8*\n` ) ( nurl_str_cat4 ( nurl_str_cat3 `  call void @nurl_readable(i8* ` r `v, i64 ` ) r `b)\n` `` ) )
+            ? >= align 0 {
+                = out ( nurl_str_cat4 out ( nurl_str_cat4 `  call void @llvm.assume(i1 true) [ "align"(` ptr ` ` data ) ( nurl_str_cat3 `, i64 ` ? < align 1 `2` ? < align 3 `4` `8` `) ]\n` ) `` )
+            } {}
         } {}
     }
     ^ out
@@ -144714,12 +144725,12 @@ unsafe @ __lazy_scan → v {
 
 // Is `node` a thread-shared handle several threads may reach what it
 // holds through at once: an Arc, or a share handle asserted `% Sync` that
-// does not hand what it holds to one thread at a time (a channel, a
-// Locked, a pool)? (One not asserted Sync moves to the thread that uses
+// does not hand what it holds to one thread at a time (the library's
+// channels and its Locked)? (One not asserted Sync moves to the thread that uses
 // it; what it holds runs where its own code runs it.)
 @ __ts_many_threads i syms s node → b {
     : s b ( __libh_base node )
-    ? | | | ( seq b `Channel` ) ( seq b `DChannel` ) ( seq b `Locked` ) ( seq b `Pool` ) { ^ F } {}
+    ? && | | ( seq b `Channel` ) ( seq b `DChannel` ) ( seq b `Locked` ) ( __ty_std_named node b ) { ^ F } {}
     ^ ( __thr_share_ok syms node )
 }
 
@@ -152890,6 +152901,15 @@ u` ) ( nurl_print q ) ( nurl_print `:
         : s __vpos ( nurl_str_cat ( vis_current_src_file )
         ( __cat_int `:` ( nurl_lex_line lex ) ) )
         ( __one_name lex vname `var` )
+        // …and no type's, wherever that stands (scan_type_names has them all):
+        // the name's entry holds the tag's type or the type's own, whichever was
+        // declared last, so a bare variant above its enum was read as a value of
+        // the struct, and one in front of the struct's name took it for payload.
+        : s __vty ( nurl_sym_get g_fn_pos_syms ( nurl_str_cat `tyat##` vname ) )
+        ? != 0 ( nurl_str_len __vty ) {
+            ( die lex ( nurl_str_cat ( nurl_str_cat3 `variant '` vname `' has the name of a type, declared at ` )
+            ( nurl_str_cat __vty `. A bare variant would be read as that type: give the variant or the type another name.` ) ) )
+        } {}
         : s __vkey ( nurl_str_cat `var##` vname )
         : s __vprev ( nurl_sym_get g_fn_pos_syms __vkey )
         ? & != 0 ( nurl_str_len __vprev ) ! ( seq __vprev __vpos )
@@ -156227,6 +156247,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
         = i + i 1
     }
     = g_simd_defer_n 0
+    ? g_slices_told { ( emit `declare void @nurl_readable(i8*, i64) nounwind willreturn` ) = g_slices_told F } {}
     ( emit_str_walk )
 }
 
