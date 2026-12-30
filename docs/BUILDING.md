@@ -372,9 +372,7 @@ backend of a thin link (`-plugin-opt,O3`; the compile before that stays at your
 `-O`). In a thin link this makes up for the second optimisation round a full-LTO
 link gives. `-align-all-functions=6` puts each
 function on its own cache line, so that the size of one function does not
-move another's hot loop. In one pass `-cold-callsite-rel-freq=0` keeps LLVM from
-guessing that a call is cold: it takes each test for a toss-up, and so a loop
-behind ten of them for one that hardly runs.
+move another's hot loop.
 
 For the shortest edit loop on a mid-sized program, `NURL_SPLIT_MIN=16384`
 cuts finer parts, so less is optimised again per edit. Parts that small cost
