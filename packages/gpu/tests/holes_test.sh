@@ -15,7 +15,7 @@
 #  Run from the package dir:  ./tests/holes_test.sh [another package's dir]
 # ============================================================
 set -u
-cd "${1:-$(dirname "$0")/..}"
+cd "${1:-$(dirname "$0")/..}" || exit 1
 REPO_ROOT="$(cd ../.. && pwd)"
 if [ -n "${NURL:-}" ]; then :;
 elif [ -x "$REPO_ROOT/nurl.sh" ]; then NURL="$REPO_ROOT/nurl.sh"; export NURL_STDLIB="${NURL_STDLIB:-$REPO_ROOT}";
