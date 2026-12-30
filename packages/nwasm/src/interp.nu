@@ -321,6 +321,8 @@ $ `stdlib/core/slice.nu`
     ( Vec Rj ) rj  // tier 8's tables while no function is being compiled: one of each, or none …
     ( Vec Ra ) ra  // … and its register allocator's
     Module modh  // the module this instance runs
+    ( Vec u ) gpu_zeros  // GPU_PARAM_BYTES zeros, and the array of a launch's
+    ( Vec i ) gpu_args  // arguments (__cu_launch_kernel): made by the first launch
 }
 
 // What the threads of one program have in common besides their memory.
@@ -481,6 +483,7 @@ $ `stdlib/core/slice.nu`
         group F gpu_mx
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [Rj] ) ( vec_new [Ra] )
         ( Module_share m__h )
+        ( vec_new [u] ) ( vec_new [i] )
     }
 }
 
@@ -8015,18 +8018,27 @@ unsafe @ __cu_launch_kernel inout InterpImpl it → v {
     ? | | | ! ( __gpu_has it GPU_FUNC f ) ( __gpu_is_wide it GPU_FUNC f `` ) != stream 0 != extra 0 { ( __push it CUDA_INVALID ) ^ v } {}
     : i poff & params 4294967295
     : i _now ( lin_bytes . it lin )
-    // copies of the arguments at the memory's end, behind GPU_PARAM_BYTES zeros
+    // (Only the first launch fills all of the array: what is past GPU_PARAMS
+    // never changes.)
+    ? == 0 ( vec_len [i] . it gpu_args ) {
+        = . it gpu_zeros ( vec_zeroed [u] GPU_PARAM_BYTES )
+        = . it gpu_args ( vec_with_cap [i] GPU_PARAM_BYTES )
+        : i none ( bytes_addr . it gpu_zeros )
+        : ~ i n 0
+        ~ < n GPU_PARAM_BYTES { ( vec_push [i] . it gpu_args none ) = n + n 1 }
+    } {}
+    : i zeros ( bytes_addr . it gpu_zeros )
+    // Copies of the arguments at the memory's end, zeros behind each.
     : ( Vec i ) ends ( vec_new [i] )
-    : ( Vec u ) tail ( vec_zeroed [u] GPU_PARAM_BYTES )
-    : ( Vec i ) host ( vec_new [i] )
+    : ( Vec u ) tail ( vec_new [u] )
     : ~ i k 0
     ~ < k GPU_PARAMS {
         : i ent ? == poff 0 0 & ( lin_load . it lin + poff * k 8 8 ) 4294967295
         : i at # i ( __gpu_ptr it ent GPU_PARAM_BYTES )
-        ( vec_push [i] host at )
-        ( vec_push [i] ends -1 )
+        ( vec_put [i] . it gpu_args k ? == at 0 zeros at )
         ? & == at 0 & != ent 0 ( lin_has . it lin ent 1 ) {
-            ( vec_put [i] ends k ( vec_len [u] tail ) )
+            ( vec_push [i] ends k )
+            ( vec_push [i] ends ( vec_len [u] tail ) )
             : b _ok ( lin_get . it lin ent - . . it lin bytes ent tail )
             : b _ok2 ( vec_resize_zeroed [u] tail + ( vec_len [u] tail ) GPU_PARAM_BYTES )
         } {}
@@ -8034,12 +8046,11 @@ unsafe @ __cu_launch_kernel inout InterpImpl it → v {
     }
     : i base ( bytes_addr tail )
     = k 0
-    ~ < k GPU_PARAMS {
-        ? == 0 ( vec_at [i] host k ) { ( vec_put [i] host k + base ? < ( vec_at [i] ends k ) 0 0 ( vec_at [i] ends k ) ) } {}
-        = k + k 1
+    ~ < k ( vec_len [i] ends ) {
+        ( vec_put [i] . it gpu_args ( vec_at [i] ends k ) + base ( vec_at [i] ends + k 1 ) )
+        = k + k 2
     }
-    ~ < k GPU_PARAM_BYTES { ( vec_push [i] host base ) = k + k 1 }
-    ( __push it # i ( cuLaunchKernel f # i32 gx # i32 gy # i32 gz # i32 bx # i32 by # i32 bz # i32 sh 0 # *u ( vec_data [i] host ) 0 ) )
+    ( __push it # i ( cuLaunchKernel f # i32 gx # i32 gy # i32 gz # i32 bx # i32 by # i32 bz # i32 sh 0 # *u ( vec_data [i] . it gpu_args ) 0 ) )
 }
 
 @ __cu_get_error_name inout InterpImpl it → v {
