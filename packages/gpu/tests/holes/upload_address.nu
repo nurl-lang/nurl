@@ -1,6 +1,7 @@
 $ `stdlib/core/io.nu`
 $ `src/gpu.nu`
 // An upload from an address, which nothing says how much lies at.
+// REFUSED: 'gpu_upload' is declared 'raw'
 @ up GpuBuffer b GpuHost h → i { ^ ( gpu_upload b . h ptr ) }
 
 @ main → i {

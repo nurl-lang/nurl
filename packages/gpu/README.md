@@ -188,7 +188,7 @@ kernel under way is over.
 | `gpu_host_register p bytes` (`raw`) / `gpu_host_unregister p` | page-lock one host range (a mapped file) for direct DMA |
 | `gpu_arg_buffer` / `gpu_arg_i32` / `gpu_arg_i64` / `gpu_arg_f32` | encode one kernel argument |
 | `gpu_launch k grid block args → i` (`raw`) | a 1-D launch of `grid` blocks of `block` threads |
-| `gpu_launch_held k grid block args held cells → i` (`raw`) | the same, naming the resources a graph being captured is to hold; `gpu_recording` says whether one is |
+| `gpu_launch_held k grid block args held cells → i` (`raw`) | the same, naming the resources a graph being captured is to hold; `gpu_recording g` says whether one is, on `g`'s device |
 | `gpu_grid n block → i` | ceil(n / block) |
 | `gpu_sync g → i` | wait for submitted work (0 on success) |
 | `gpu_bind_thread g → b` | make the CUDA context current on the calling thread (contexts are thread-local) |
@@ -255,7 +255,8 @@ concurrent processes are safe.
   checks on a CUDA device, which skip without one.
 - `tests/holes_test.sh`: each `tests/holes/*.nu` is safe code reaching for
   memory it does not own through the package; each must be refused by the
-  compiler, or, where marked `// RUNS:`, stop with a bounds panic.
+  compiler with the one error it names (`// REFUSED:`) and build once its
+  functions are `unsafe`, or, where marked `// RUNS:`, stop with a bounds panic.
 - `tests/sim/`: a stand-in for the CUDA driver and NVRTC, which runs kernels on
   the host, starts every piece of work late, and ends the program at the first
   use of memory, a module or an event that is gone. `eval
