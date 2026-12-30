@@ -22,6 +22,7 @@ stdlib/runtime.o
 stdlib/runtime.native.o
 stdlib/runtime.hot.bc
 stdlib/runtime.[0-9]*.o
+stdlib/runtime.[0-9]*.hot.bc
 stdlib/runtime.cc
 stdlib/runtime.cflags
 stdlib/runtime.curl

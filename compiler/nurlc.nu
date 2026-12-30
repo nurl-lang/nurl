@@ -134223,11 +134223,29 @@ unsafe @ __lazy_scan → v {
         & != 0 ( nurl_sym_len2 g_generic_struct_syms of `__sfile` ) != 0 ( nurl_sym_len2 g_generic_syms key `__gsrc` ) { ^ 0 } {}
     } {}
     : s pos ( nurl_sym_get g_unsafe_fns key )
-    ? | ( bck_trusted_file ( nurl_str_slice pos 0 ( __pos_colon pos ) ) ) | != 0 ( nurl_str_starts pos `deps/` ) >= ( nurl_str_find pos `/deps/` ) 0 { ^ 0 } {}
+    ? ! ( __unsafe_own ( nurl_str_slice pos 0 ( __pos_colon pos ) ) ) { ^ 0 } {}
     ? == g_unsafe_need 0 { = g_unsafe_need ( nurl_sym_new ) } {}
     // (Who asks from here on, a closure in the body too: __unsafe_asker.)
     ( nurl_sym_def g_unsafe_need `@` key )
     ^ 1
+}
+
+// Whether what stands in `file` is the program's own to change: not the
+// library's, nor a dependency's.
+@ __unsafe_own s file → b {
+    ^ ! | ( bck_trusted_file file ) | != 0 ( nurl_str_starts file `deps/` ) >= ( nurl_str_find file `/deps/` ) 0
+}
+
+// `unsafe & …` of `fname`, at `file:line`. A program's foreign functions are for
+// unsafe code to call with the word or without it (bck_check_raw_call).
+@ __unsafe_foreign s fname s file i line → v {
+    ? ! ( __unsafe_own file ) { ^ } {}
+    ? == g_unsafe_need 0 { = g_unsafe_need ( nurl_sym_new ) } {}
+    : s key ( nurl_str_cat `&` fname )
+    ? != 0 ( nurl_sym_len g_unsafe_need key ) { ^ } {}
+    ( nurl_sym_def g_unsafe_need key ( __cat2_int file `:` line ) )
+    ( nurl_sym_def g_unsafe_need ( __cat_int `#` g_unsafe_idle_n ) key )
+    = g_unsafe_idle_n + g_unsafe_idle_n 1
 }
 
 // Where the line number of a `file:line` starts, less one: its last `:`.
@@ -134272,11 +134290,14 @@ unsafe @ __lazy_scan → v {
     : ~ i k 0
     ~ < k g_unsafe_idle_n {
         : s key ( nurl_sym_get g_unsafe_need ( __cat_int `#` k ) )
-        ? ( seq ( nurl_sym_get g_unsafe_need key ) `0` ) {
-            : s pos ( nurl_sym_get g_unsafe_fns key )
+        : b foreign != 0 ( nurl_str_starts key `&` )
+        ? | foreign ( seq ( nurl_sym_get g_unsafe_need key ) `0` ) {
+            : s pos ? foreign ( nurl_sym_get g_unsafe_need key ) ( nurl_sym_get g_unsafe_fns key )
             : i c ( __pos_colon pos )
+            : s why ? foreign `': only 'unsafe' code may call a foreign function that a program declares, whatever stands before its '&'. Remove 'unsafe'.`
+            `': its body does nothing that only 'unsafe' code may, and the word turns the ownership rules off for all of it. Remove 'unsafe'.`
             ( lint_warn ( nurl_str_slice pos 0 c ) ( nurl_str_to_int ( nurl_str_slice pos + c 1 - - ( nurl_str_len pos ) c 1 ) ) 1
-            ( nurl_str_cat3 `'unsafe' guards nothing on '` ( bck_fn_show key ) `': its body does nothing that only 'unsafe' code may, and the word turns the ownership rules off for all of it. Remove 'unsafe'.` ) )
+            ( nurl_str_cat3 `'unsafe' guards nothing on '` ? foreign ( nurl_str_slice key 1 - ( nurl_str_len key ) 1 ) ( bck_fn_show key ) why ) )
         } {}
         = k + k 1
     }
@@ -137700,7 +137721,11 @@ unsafe @ __lazy_scan → v {
     // address the runtime casts back to its struct) as a plain integer, so
     // any number a program makes up is an address it reads or frees. Raw
     // for programs, even declared in the stdlib (bck_check_raw_call).
-    ? != 0 g_pending_unsafe { ( nurl_sym_def syms ( nurl_str_cat fname `__ffi_raw` ) `1` ) = g_pending_unsafe 0 } {}
+    ? != 0 g_pending_unsafe {
+        ( nurl_sym_def syms ( nurl_str_cat fname `__ffi_raw` ) `1` )
+        = g_pending_unsafe 0
+        ( __unsafe_foreign fname ( vis_current_src_file ) __ffi_line )
+    } {}
     // Per-parameter LLVM types for call-site width coercion (see `ptypes`).
     ( nurl_sym_def syms ( nurl_str_cat fname `__ffi_params` ) ptypes )
     ? != 0 ( nurl_str_len __ff_writes ) { ( nurl_sym_def syms ( nurl_str_cat fname `__ffi_writes` ) __ff_writes ) } {}
@@ -160630,6 +160655,12 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // `unlink`, after `unsafe @ __fd_write_all`). An impl's (`unsafe % Send
     // T { }`) was read by the scan pass (scan_impl_decl).
     ? | == tt TT_AT == tt TT_PERCENT { = g_pending_unsafe 0 } {}
+    // A type, a constant or an import has no body to vouch for: the word did
+    // nothing there but mark the next foreign declaration.
+    ? & != g_pending_unsafe 0 | == tt TT_COLON == tt TT_DOLLAR {
+        = g_pending_unsafe 0
+        ( die lex `'unsafe' has no meaning on a type, a constant, a global or an import — it lets the body of a function use raw memory ('unsafe @ name …') or asserts a thread promise ('unsafe % Send Type { }'). Remove it, or write 'raw : Name { … }' to seal a struct whose fields carry an invariant` )
+    } {}
     // `simd` is meaningful only on a function. Anywhere else it is a
     // silent no-op that would leak onto the next `@` the parser reached
     // — the same cross-file bug `pub` had, so it gets the same fix:
