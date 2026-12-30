@@ -331,7 +331,7 @@ unsafe @ mem_load * u src i n i base → v {
 }
 
 // Allocate the 64 KiB address space (call once before loading an image).
-unsafe @ mem_alloc → v { = g_mem ( zbuf 65536 ) }
+@ mem_alloc → v { = g_mem ( zbuf 65536 ) }
 
 // ── Single instruction step ─────────────────────────────────────────
 // Fetch + decode + execute one instruction; returns the T-cycles used.
@@ -1060,7 +1060,7 @@ unsafe @ blit_into s dst i n * u src → v {
     ~ < i n { = . d i . src i = i + i 1 }
 }
 
-unsafe @ c64_alloc → v {
+@ c64_alloc → v {
     = g_mem ( zbuf 65536 )
     = g_kernal ( zbuf 8192 )
     = g_basic ( zbuf 8192 )

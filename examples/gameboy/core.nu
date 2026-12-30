@@ -540,7 +540,7 @@ unsafe @ tick_timer i cyc → v {
 // ── APU (sound) ──────────────────────────────────────────────────
 // Lazily allocate the host-drained stereo ring (one i64 per sample,
 // low16 = L, bits16-31 = R as 16-bit two's-complement).
-unsafe @ apu_alloc → v {
+@ apu_alloc → v {
     ? == g_audio 0 {
         = g_audio_cap 8192
         = g_audio ( zbuf * g_audio_cap 8 )

@@ -5008,6 +5008,15 @@ unsafe @ note_unsafe_item s pos s what → v {
 // 1 while the body of an `unsafe` function (or of a closure inside one) is
 // being compiled.
 : ~ i g_in_unsafe 0
+// 1 while the body of a function declared `unsafe` outside the standard
+// library is compiled and nothing in it has needed the word; 2 once
+// something has (bck_raw_ok). 0 elsewhere.
+: ~ i g_unsafe_ask 0
+// The program's `unsafe` functions that were compiled, by name (a generic's
+// instances by the generic's): `<name>` → 1 where one needed the word, and
+// `#<k>` → the name of the k-th that did not.
+: ~ i g_unsafe_need 0
+: ~ i g_unsafe_idle_n 0
 // 1 while a standard-library function whose body uses no raw memory is
 // being compiled (__lib_body_raw): it is safe code, held to every rule a
 // program's function is (AGORA-1114). The library's trusted base is its
@@ -51361,7 +51370,7 @@ unsafe @ origin_guard_retained i root s key → b {
     {}
     // The callee writes the field: a sealed representation's fields change
     // only through its API (__ty_sealed).
-    ? & & ( bck_sound ) ( __ty_sealed objty ) ! ( bck_unsafe_ctx ) {
+    ? && && & ( bck_sound ) ( __raw_asked ) ( __ty_sealed objty ) ! ( bck_raw_ok ) {
         ( __sealed_die lex objty ( nurl_str_cat3 `handing the field '` ( nurl_lex_val lex ) `' to an inout parameter, which writes it, is a write to a field of` ) )
     } {}
     ? ( is_ptr_ty objty ) {
@@ -51371,7 +51380,7 @@ unsafe @ origin_guard_retained i root s key → b {
         } {}
         // The callee writes through the pointer: raw memory, as `= . p x v`
         // is (gen_field_store).
-        ? & ( bck_sound ) ! ( bck_unsafe_ctx ) {
+        ? && ( bck_sound ) ! ( bck_raw_ok ) {
             ( die lex ( nurl_str_cat3 `handing what the raw pointer '` obj `' points at to an inout parameter writes through the pointer, which is raw memory only an 'unsafe' function may touch: the compiler cannot tell whether what it points at is still alive or in bounds. Hand over a binding, a field of one or a Vec's element taken out, changed and put back with vec_set, or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
         } {}
         : ~ s pointer ( param_reg obj )
@@ -57050,8 +57059,8 @@ unsafe @ __has_pct_token s ll s name → b {
     // block's address (h188). An enum parameter takes a bare variant.
     // (A float is a number too: `( first x )` with `f x` and a `( Slice u )`
     // parameter read the double's bytes as the slice, h262.)
-    ? & & & & | > ( int_width at ) 0 ( is_float_ty all ) ( __is_named_agg pllvm ) ( bck_sound ) ! ( bck_unsafe_ctx )
-    == 0 ( nurl_sym_len2 g_root_syms ( nurl_str_slice pllvm 1 - ( nurl_str_len pllvm ) 1 ) `__variants` ) { ^ T } {}
+    ? && ( __raw_asked ) & & & | > ( int_width at ) 0 ( is_float_ty all ) ( __is_named_agg pllvm ) ( bck_sound )
+    == 0 ( nurl_sym_len2 g_root_syms ( nurl_str_slice pllvm 1 - ( nurl_str_len pllvm ) 1 ) `__variants` ) { ? ! ( bck_raw_ok ) { ^ T } {} } {}
     // The reverse: a struct where a number is declared (`( f v )` with a `(
     // Vec u )` v and `i x`): the call was emitted with the struct's own type
     // and the callee read its control block's address as the number
@@ -58555,11 +58564,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     ? ! __callee_shadowed { ( bck_check_raw_call lex syms call_name ) } {}
     // The zero-filling constructors make values whose bits are all zero:
     // outside `unsafe`, only of a type a zero is a value of (h186).
-    ? & & & ! __callee_shadowed ( bck_sound ) ! ( bck_unsafe_ctx ) ( str_contains_word `vec_zeroed vec_resize_zeroed box_zero rc_zero arc_zero locked_zero` fname ) {
+    ? && ( __raw_asked ) & & ! __callee_shadowed ( bck_sound ) ( str_contains_word `vec_zeroed vec_resize_zeroed box_zero rc_zero arc_zero locked_zero` fname ) {
         // (A named type argument is kept without its `%`: `Vec__i64`.)
         : s __zct0 ( str_first_word call_targs )
         : s __zct ? & != 0 ( nurl_str_len __zct0 ) ( __zero_invalid ( nurl_str_cat `%` __zct0 ) syms ) ( nurl_str_cat `%` __zct0 ) ( nurl_str_cat __zct0 `` )
-        ? ( __zero_invalid __zct syms ) {
+        ? && ( __zero_invalid __zct syms ) ! ( bck_raw_ok ) {
             ( die lex ( nurl_str_cat4 `'` fname_bare `' fills its value with zero bytes, and zero bytes are not a '` ( nurl_str_cat ( __zty_show __zct ) `': a String or a Vec needs its control block, a library handle its shared block, a closure its code, so code using it reads through null or calls it. Build the value with its constructor (vec_new, string_new, … — or rc_new / arc_new / box_new of a whole value), or, if this function fills every such field in before anything reads it and you vouch for that, declare it 'unsafe @ name …'.` ) ) )
         } {}
     } {}
@@ -59520,19 +59529,19 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // or a binding that views one) handed to a callee that may
             // change it in place: a write to that field, as `= . key d …`
             // is (agora #159).
-            ? & & & | & == bck_arg_tt TT_DOT != 0 g_msealed & != 0 g_sealed_views ( is_ident_tok bck_arg_tt ) ( bck_sound ) ! ( bck_unsafe_ctx ) ( __is_handle_ty ( nurl_get_last_type ) ) {
+            ? & & & | & == bck_arg_tt TT_DOT != 0 g_msealed & != 0 g_sealed_views ( is_ident_tok bck_arg_tt ) ( bck_sound ) ( __raw_asked ) ( __is_handle_ty ( nurl_get_last_type ) ) {
                 : s __sv ? == bck_arg_tt TT_DOT ? != 0 g_msealed g_msealed_ty `` ? & != 0 g_sealed_views ( is_ident_tok bck_arg_tt ) ( nurl_sym_get2 syms bck_arg_val `__sealed_view` ) ``
                 ? != 0 ( nurl_str_len __sv ) {
                     : s __six arg_ix
                     : s __swhat ( nurl_str_cat3 `handing a field of it to '` ( bck_generic_base call_name ) `', which may change that field in place, is a write to a field of` )
                     ? | | | & == arg_idx 0 ( bck_is_container_mutator ( bck_generic_base call_name ) ) ( nurl_sym_has_word g_fn_mutates call_name __six ) ( nurl_sym_has_word g_fn_reallocs call_name __six ) ( nurl_sym_has_word g_fn_sink call_name __six ) {
-                        ( __sealed_die lex __sv __swhat )
+                        ? ! ( bck_raw_ok ) { ( __sealed_die lex __sv __swhat ) } {}
                     } {
                         // A function of the program (not the library, whose
                         // summaries are written) not compiled yet: its final
                         // summary decides, at module end.
                         : s __ssf ( nurl_sym_get2 g_vis_syms fname `__src_file` )
-                        ? & & == 0 ( nurl_sym_len g_fn_compiled call_name ) != 0 ( nurl_str_len __ssf ) ! ( bck_trusted_file __ssf ) {
+                        ? && & & == 0 ( nurl_sym_len g_fn_compiled call_name ) != 0 ( nurl_str_len __ssf ) ! ( bck_trusted_file __ssf ) ! ( bck_raw_ok ) {
                             ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
                             : s __sk ( nurl_str_int g_sh_pend_n )
                             : i __sln ( nurl_lex_line lex )
@@ -62114,7 +62123,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                             // Only an `unsafe` function (or the trusted
                             // library) turns a number into a pointer, and
                             // there it vouches for what it points at.
-                            ? & & ( bck_sound ) ! ( bck_unsafe_ctx ) ! ( seq av `0` ) {
+                            ? && & ( bck_sound ) ! ( seq av `0` ) ! ( bck_raw_ok ) {
                                 ( die lex ( nurl_str_cat4
                                 ( nurl_str_cat4 `argument ` ( nurl_str_int + arg_idx 1 ) ` to '` fname_bare )
                                 ( nurl_str_cat4 `' is a number (type '` ( llvm_to_nurl ( nurl_llty at ) ) `') where the parameter is a pointer ('` ( llvm_to_nurl ( nurl_llty __want ) ) )
@@ -65003,7 +65012,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // in `unreachable` and reaches no join: a function whose live arm
     // returns has returned.)
     : b t_skip & & & c_pred c_dead_then c_is_stmt == t_tt0 TT_LBRACE
-    ? t_skip { = g_skip_dead_block T } {}
+    ? t_skip { = g_skip_dead_block T ( bck_raw_ok ) } {}
     // (A temporary an arm's value may view is the join's to hand on: its
     // drop words go through a phi, below.)
     ( nurl_sym_def syms `__deferred_temps__` `` )
@@ -65364,7 +65373,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_member_path_on ? & != 0 __sx_me == e_tt0 TT_DOT 1 g_member_path_on
     = g_dead_arm + g_dead_arm ? c_dead_else 1 0
     : b e_skip & & & c_pred c_dead_else c_is_stmt == e_tt0 TT_LBRACE
-    ? e_skip { = g_skip_dead_block T } {}
+    ? e_skip { = g_skip_dead_block T ( bck_raw_ok ) } {}
     = g_join_flends 0
     = g_join_deep 0
     = g_join_ldepth -1
@@ -72564,9 +72573,10 @@ unsafe @ mem_path_to_indices s path → s {
 // The rules cannot follow that; an owning field type can. (Raw fields are
 // raw memory: an `unsafe` function may manage them by hand.)
 @ bck_check_owned_fields_alias i lex i syms i rhs_tt s rhs s dst → v {
-    ? | | | ! ( bck_sound ) ! ( is_ident_tok rhs_tt ) ( seq rhs dst ) ( bck_unsafe_ctx ) { ^ v } {}
+    ? | | | ! ( bck_sound ) ! ( __raw_asked ) ! ( is_ident_tok rhs_tt ) ( seq rhs dst ) { ^ v } {}
     : s rptr ( nurl_sym_get2 syms rhs `__ptr` )
     ? == 0 ( nurl_str_len ( mem_collect_struct_fields_for syms rptr ) ) { ^ v } {}
+    ? ( bck_raw_ok ) { ^ v } {}
     ( own_die lex ( nurl_str_cat4 `'` rhs `' owns raw string or slice fields that are freed when '` ( nurl_str_cat3 rhs `' goes out of scope; '` ( nurl_str_cat3 dst `' would be a second name for them that can outlive them (a use after free). Give the struct owning field types (String, Vec) so the value can move, or build the struct where it is kept instead of copying it from '` ( nurl_str_cat rhs `' (code that manages those fields by hand belongs in an 'unsafe' function).` ) ) ) ) )
 }
 
@@ -75944,13 +75954,13 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // #415). The Vec that owns the storage stores it where it is followed.
 @ __slice_view_write_check i lex s cn s ty → v {
     ? ! ( str_contains_word `slice_put slice_put_loc slice_copy` ( bck_generic_base cn ) ) { ^ v } {}
-    ? | ! ( bck_sound ) ( bck_unsafe_ctx ) { ^ v } {}
+    ? | ! ( bck_sound ) ! ( __raw_asked ) { ^ v } {}
     ? == 0 ( nurl_str_starts ty `%Slice__` ) { ^ v } {}
     : s f0 ( nurl_sym_get g_root_syms ( nurl_str_cat ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 ) `__idx_0__type` ) )
     : i n ( nurl_str_len f0 )
     ? | == n 0 != ( nurl_str_get f0 - n 1 ) 42 { ^ v } {}
     : s el ( nurl_str_slice f0 0 - n 1 )
-    ? | ( __ty_holds_view el 0 ) == 2 ( bck_bind_class el ) {
+    ? && | ( __ty_holds_view el 0 ) == 2 ( bck_bind_class el ) ! ( bck_raw_ok ) {
         ( own_die lex ( nurl_str_cat3 `'` ( bck_generic_base cn ) `' stores into the elements of a Slice whose elements are views: a Slice views storage another binding owns, and what its elements view is followed nowhere, so a view stored there could outlive what it points into (agora #415). Store it through the Vec that owns the storage — vec_put / vec_set — or store a value that owns its data (string_from, mem_dup).` ) )
     } {}
 }
@@ -83683,6 +83693,16 @@ unsafe @ bck_trusted_file s path → b {
     ^ g_ut_res
 }
 
+// Asked last where a construct only `unsafe` code may use stands in the
+// body: may this one use it? A function that is itself declared `unsafe`
+// has then needed the word (g_unsafe_ask), and is not reported as one
+// whose `unsafe` guards nothing (__unsafe_judge).
+@ bck_raw_ok → b {
+    ? ! ( bck_unsafe_ctx ) { ^ F } {}
+    ? == g_unsafe_ask 1 { = g_unsafe_ask 2 } {}
+    ^ T
+}
+
 // Does the function whose header the lexer is at use raw memory — in its
 // signature or its body? A standard-library file may (docs/MEMORY.md
 // §6.4), but only a function that does is trusted for it: one that does
@@ -84265,7 +84285,17 @@ unsafe @ __callee_decl_name s cn → s {
         ? == g_raw_probe 2 { ( core_raw_use 2 ) } {}
         = g_raw_probe 0
     } {}
-    ? | ! ( bck_sound ) ( bck_unsafe_ctx ) { ^ v } {}
+    ? ! ( bck_sound ) { ^ v } {}
+    ? ( bck_unsafe_ctx ) {
+        // (Asked of an `unsafe` function until one of its calls has needed it.)
+        ? == g_unsafe_ask 1 {
+            = g_raw_probe 1
+            ( __bck_raw_call_rules lex syms call_name )
+            ? == g_raw_probe 2 { = g_unsafe_ask 2 } {}
+            = g_raw_probe 0
+        } {}
+        ^ v
+    } {}
     ( __bck_raw_call_rules lex syms call_name )
 }
 
@@ -84371,6 +84401,11 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
     ^ sealed
 }
 
+// Is a construct only `unsafe` code may use looked for in this body: in safe
+// code, which is refused one, and in an `unsafe` function that has not needed
+// the word yet. Asked first, where telling the construct costs something.
+@ __raw_asked → b { ^ || == g_unsafe_ask 1 ! ( bck_unsafe_ctx ) }
+
 // `what` (a literal of / a write to … of) a sealed `ty` outside `unsafe`.
 // A `:` binding of a handle read out of a sealed representation's field
 // (`: ( Vec i ) d . key d`), or from a binding that views one, views it
@@ -84379,7 +84414,7 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 // of the same name — so a program with no such binding pays nothing.
 @ __sealed_view_bind i syms s name i rhs_tt s rhs_val → v {
     // (Inside `unsafe` / the trusted library nothing is checked against it.)
-    ? ( bck_unsafe_ctx ) { ^ } {}
+    ? ! ( __raw_asked ) { ^ } {}
     : s sv ? ( __is_handle_ty ( nurl_get_last_type ) ) ? == rhs_tt TT_DOT ? != 0 g_msealed g_msealed_ty `` ? & != 0 g_sealed_views ( is_ident_tok rhs_tt ) ( nurl_sym_get2 syms rhs_val `__sealed_view` ) `` ``
     ? != 0 ( nurl_str_len sv ) {
         = g_sealed_views + g_sealed_views 1
@@ -108624,7 +108659,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
             // changes at run time lives in a `( Locked String )` set at
             // start; an `unsafe` function may still store an owned string
             // here, vouching that nothing races on the global.
-            ? & & ( bck_sound ) ! ( bck_unsafe_ctx ) | | lhs_glob_owned rhs_is_owned_call2 & ! rhs_is_owned_call2 != 0 ( nurl_str_len __ggd ) {
+            ? && & ( bck_sound ) | | lhs_glob_owned rhs_is_owned_call2 & ! rhs_is_owned_call2 != 0 ( nurl_str_len __ggd ) ! ( bck_raw_ok ) {
                 ( die lex ( nurl_str_cat3 `the global '` name `' would own this string, and every thread can read it: the next assignment frees the string it owns, under a reader in another thread. A mutable 's' global holds literals in safe code. Keep text that changes at run time in a '( Locked String )' global set at start (': ( Locked String ) g ( make )'), or assign it from an 'unsafe' function, which vouches that nothing races on it.` ) )
             } {}
             ? & & ! lhs_glob_owned ! rhs_is_owned_call2 != 0 ( nurl_str_len __ggd ) {
@@ -110350,7 +110385,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
 // an `unsafe` function reads or writes it (gen_const_decl).
 @ __ownglobal_gate i lex i syms s name → v {
     ? | == 0 ( nurl_sym_len2 syms name `__ownglobal` ) ! ( bck_sound ) { ^ v } {}
-    ? ( bck_unsafe_ctx ) { ^ v } {}
+    ? ( bck_raw_ok ) { ^ v } {}
     ? != 0 ( nurl_sym_len2 syms name `__aggglobal` ) {
         ( die lex ( nurl_str_cat3 `the global '` name `' is a mutable struct (or option), and every thread can reach it: no single atomic access covers more than one word, so a read here racing a write elsewhere sees half of each. Keep it in a '( Locked T )' global set at start (': ( Locked T ) g ( make )'), or reach it only from an 'unsafe' function ('unsafe @ name …'), which vouches that the program does not race on it.` ) )
     } {}
@@ -110958,14 +110993,14 @@ inline @ gen_field_store i lex i syms i cg → v {
         ( __rprov_slot_written syms ( nurl_str_cat3 obj_name `|` ( nurl_lex_val lex ) ) )
     } {}
     // A field of a sealed representation changes only through its API.
-    ? & ( bck_sound ) ! ( bck_unsafe_ctx ) {
+    ? & ( bck_sound ) ( __raw_asked ) {
         : i __fs_ptl ( nurl_str_len pt )
         : s __fs_sty ? & > __fs_ptl 1 == ( nurl_str_get pt - __fs_ptl 1 ) 42 ( nurl_str_slice pt 0 - __fs_ptl 1 ) ( nurl_str_cat pt `` )
-        ? ( __ty_sealed __fs_sty ) { ( __sealed_die lex __fs_sty ( nurl_str_cat3 `writing the field '` ( nurl_lex_val lex ) `' of` ) ) } {}
+        ? && ( __ty_sealed __fs_sty ) ! ( bck_raw_ok ) { ( __sealed_die lex __fs_sty ( nurl_str_cat3 `writing the field '` ( nurl_lex_val lex ) `' of` ) ) } {}
     } {}
     // Writing through a raw pointer: raw memory (sound rules, P1). (A
     // nested lvalue path walked by address is the struct's own storage.)
-    ? & & & ( bck_sound ) ( is_ptr_ty pt ) ! nested ! ( bck_unsafe_ctx ) {
+    ? && & & ( bck_sound ) ( is_ptr_ty pt ) ! nested ! ( bck_raw_ok ) {
         ( die lex ( nurl_str_cat3 `writing through the raw pointer '` obj_name `' is raw memory, which only an 'unsafe' function may touch: the compiler cannot tell whether what it points at is still alive or in bounds. Write the element with vec_set (or rebuild the Vec), or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
     } {}
     ( nurl_sym_def syms `__field_store_indirect__`
@@ -111574,9 +111609,9 @@ inline @ gen_field_store i lex i syms i cg → v {
                 // One it does not own is a view (docs/MEMORY.md §2.13): a
                 // fresh string stored there is owned by nothing (h134, h135).
                 ? != 0 ( nurl_str_len __fs_guard ) { ( __ctext_note syms __fs_guard `- - 0` ) } {}
-                ? & & & != 0 g_auto_drop_strings ( seq ( nurl_llty ftype ) `i8*` ) ! __fs_sreg ! ( bck_unsafe_ctx ) {
-                    ? __fs_fresh { ( own_die_pos lex __fs_l1 __fs_c1 ( __owned_s_field_msg F `` ) ) } {}
-                    ? & ! __fs_fresh != 0 ( nurl_str_len __fs_guard ) { ( mem_note_owned_string_field lex syms __fs_l1 ) } {}
+                ? && ( __raw_asked ) & & != 0 g_auto_drop_strings ( seq ( nurl_llty ftype ) `i8*` ) ! __fs_sreg {
+                    ? && __fs_fresh ! ( bck_raw_ok ) { ( own_die_pos lex __fs_l1 __fs_c1 ( __owned_s_field_msg F `` ) ) } {}
+                    ? && & ! __fs_fresh != 0 ( nurl_str_len __fs_guard ) ! ( bck_raw_ok ) { ( mem_note_owned_string_field lex syms __fs_l1 ) } {}
                 } {}
                 ? & & != 0 g_auto_drop_strings ( seq ( nurl_llty ftype ) `i8*` ) __fs_sreg {
                     ? ! __fs_fresh {
@@ -112316,8 +112351,8 @@ unsafe @ gen_cast i lex i syms i cg → s {
     // A conversion INTO a pointer makes an address out of whatever the
     // operand was: raw memory (sound rules, P1). The null pointer `# T 0`
     // is no address and stays legal anywhere.
-    ? & & ( bck_sound ) ( is_ptr_ty dt ) ! ( bck_unsafe_ctx ) {
-        ? ! & == ( nurl_lex_type lex ) TT_INT ( seq ( nurl_lex_val lex ) `0` ) {
+    ? & ( bck_sound ) ( is_ptr_ty dt ) {
+        ? && ! & == ( nurl_lex_type lex ) TT_INT ( seq ( nurl_lex_val lex ) `0` ) ! ( bck_raw_ok ) {
             ( die lex ( nurl_str_cat3 `'# ` ( llvm_to_nurl dt ) ` …' makes a raw pointer, which only an 'unsafe' function may do: the compiler cannot follow what such an address points at. Index a Vec with vec_get / vec_set (or iterate it) instead of reading through vec_data, or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
         } {}
     } {}
@@ -112394,7 +112429,7 @@ unsafe @ gen_cast i lex i syms i cg → s {
     // makes them out of another value's (`# String 4096`, a handle
     // smuggled through an integer and back). A cast to the type the value
     // already has reinterprets nothing.
-    ? & & & & & ( bck_sound ) ! __cast_dead ! ( is_ptr_ty dt ) ! ( seq st dt ) ( __ty_holds_addr dt 0 ) ! ( bck_unsafe_ctx ) {
+    ? && && ( __raw_asked ) & & & & ( bck_sound ) ! __cast_dead ! ( is_ptr_ty dt ) ! ( seq st dt ) ( __ty_holds_addr dt 0 ) ! ( bck_raw_ok ) {
         ( die_pos lex __cast_line __cast_col ( nurl_str_cat3 `'# ` ( llvm_to_nurl dt ) ` …' makes a value that holds addresses or a payload tag (a String, a Vec, a closure, a struct or option of one, an enum with payloads) out of another value's bits, which only an 'unsafe' function may do: such a value is valid only as its own code built it. Build it with its constructor or literal instead, or, if this function genuinely needs to reinterpret memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
     } {}
     ( bck_save_expr_carriers syms `__last_cast_params__` source_tt source_val )
@@ -113220,7 +113255,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
     // that may change it in place writes that representation (gen_call,
     // agora #159).
     // (Inside `unsafe` / the trusted library nothing is checked against it.)
-    ? ! ( bck_unsafe_ctx ) {
+    ? ( __raw_asked ) {
         ? ( __ty_sealed ot ) { = g_msealed 1 = g_msealed_ty ( nurl_str_cat ot `` ) } {
             ? & & == 0 g_msealed != 0 g_sealed_views ( is_ident_tok __mb_tt ) {
                 : s __mb_sv ( nurl_sym_get2 syms __mb_val `__sealed_view` )
@@ -113234,16 +113269,16 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
     } {}
     // Reading through a raw pointer (`. p k` on a `*T`): raw memory (sound
     // rules, P1).
-    ? & & ( bck_sound ) ( is_ptr_ty ot ) ! ( bck_unsafe_ctx ) {
+    ? && & ( bck_sound ) ( is_ptr_ty ot ) ! ( bck_raw_ok ) {
         ( die lex ( nurl_str_cat3 `reading through the raw pointer '` ? ( is_ident_tok __mb_tt ) __mb_val `this pointer` `' is raw memory, which only an 'unsafe' function may touch: the compiler cannot tell whether what it points at is still alive or in bounds. Read the element with vec_get (or iterate the Vec, or use the slice) instead of going through vec_data, or, if this function genuinely needs raw memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
     } {}
     // A raw field of a sealed representation (a Slice's `data`, a handle's
     // `ctl`) is the memory its API manages: not readable outside `unsafe`.
-    ? & & ( bck_sound ) ( is_ident_tok ( nurl_lex_type lex ) ) ! ( bck_unsafe_ctx ) {
+    ? & & ( bck_sound ) ( is_ident_tok ( nurl_lex_type lex ) ) ( __raw_asked ) {
         ? ( __ty_sealed ot ) {
             : s __mb_fty ( nurl_sym_get2 g_root_syms ( nurl_str_slice ot 1 - ( nurl_str_len ot ) 1 ) ( nurl_str_cat3 `__` ( nurl_lex_val lex ) `__type` ) )
             : i __mb_fl ( nurl_str_len __mb_fty )
-            ? & > __mb_fl 0 | == ( nurl_str_get __mb_fty - __mb_fl 1 ) 42 & != 0 ( nurl_str_starts __mb_fty `{ i1, ` ) >= ( nurl_str_find __mb_fty `*` ) 0
+            ? && & > __mb_fl 0 | == ( nurl_str_get __mb_fty - __mb_fl 1 ) 42 & != 0 ( nurl_str_starts __mb_fty `{ i1, ` ) >= ( nurl_str_find __mb_fty `*` ) 0 ! ( bck_raw_ok )
             { ( __sealed_die lex ot ( nurl_str_cat3 `reading the raw field '` ( nurl_lex_val lex ) `' of` ) ) } {}
         } {}
     } {}
@@ -113858,9 +113893,12 @@ inline unsafe @ gen_agg_lit i lex i syms i cg → s {
 // the empty slice; a closure's is a call of no code, refused as the rest.
 // (Called past the literal's `{`.)
 @ __lit_parts_check i lex i syms s agg_ty i line i col → v {
-    ? ( bck_unsafe_ctx ) { ^ } {}
+    ? ! ( __raw_asked ) { ^ } {}
     : s ll ( nurl_llty agg_ty )
-    ? ( __is_closure_ll ll ) {
+    : b clo ( __is_closure_ll ll )
+    ? && ! clo ! & ( __is_slice_ll ll ) != ( nurl_lex_type lex ) TT_RBRACE { ^ } {}
+    ? ( bck_raw_ok ) { ^ } {}
+    ? clo {
         ( die_pos lex line col ( nurl_str_cat3 `a closure is made by '\ i x → i { … }', not from its parts: '@ ` ( llvm_to_nurl agg_ty ) ` { … }' would pair any code with any captures, or name none, and a call of it runs whatever is there. Write the closure, or name the one you have.` ) )
         ^
     } {}
@@ -113972,7 +114010,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     : i agg_ty_n ( nurl_str_len agg_ty )
     : *u agg_ty_p # *u agg_ty
     // A sealed representation is built by its API, not field by field.
-    ? & & ( bck_sound ) ( __ty_sealed agg_ty ) ! ( bck_unsafe_ctx ) { ( __sealed_die lex agg_ty `a literal of` ) } {}
+    ? && && & ( bck_sound ) ( __raw_asked ) ( __ty_sealed agg_ty ) ! ( bck_raw_ok ) { ( __sealed_die lex agg_ty `a literal of` ) } {}
     // A POINTER target has no fields to insert into: `@ *T { … }` reads
     // as "heap-allocate a T with these fields", which NURL does not
     // have. Left alone, the field loop below inserted into a pointer
@@ -115372,7 +115410,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                             == 0 ( nurl_str_len __slf1 )
                             ? __slsh {
                                 // (…an address made of a number: h187.)
-                                ? & & ( bck_sound ) ! ( bck_unsafe_ctx ) ( __zero_invalid __sldft syms ) {
+                                ? && && & ( bck_sound ) ( __raw_asked ) ( __zero_invalid __sldft syms ) ! ( bck_raw_ok ) {
                                     ( die lex ( nurl_str_cat3 ( nurl_str_cat4 `field ` ( nurl_str_int idx ) ` of struct literal '` ( __l2n_named cur_sname ) ) `' is a '` ( nurl_str_cat ( __zty_show __sldft ) `', and a number cannot become one: it would be its control block's address. Give it a value from its constructor (string_new, vec_new, …).` ) ) )
                                 } {}
                             } { = __slint_ps T }
@@ -115513,13 +115551,13 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // h129–h133, h136–h139). A String
         // holds an owned string; a binding of the fresh one, stored here as a
         // view, lives as long as the walk lets the struct use it.
-        ? & & != 0 g_auto_drop_strings is_str_fresh ! ( bck_unsafe_ctx ) {
+        ? && & != 0 g_auto_drop_strings is_str_fresh ! ( bck_raw_ok ) {
             ( own_die_pos lex __fld_line __fld_col ( __owned_s_field_msg fld_moved_str fld_first_val ) )
         } {}
         // …and one that may be fresh (a call that answers per call), once
         // the call's summaries are final.
-        ? & & & & != 0 g_auto_drop_strings ! is_str_fresh ( seq ( nurl_llty fty ) `i8*` ) == fld_first_tt TT_LPAREN ! ( bck_unsafe_ctx ) {
-            ? != 0 ( nurl_sym_len syms `__last_call_guard__` ) { ( mem_note_owned_string_field lex syms __fld_line ) } {}
+        ? && ( __raw_asked ) & & & != 0 g_auto_drop_strings ! is_str_fresh ( seq ( nurl_llty fty ) `i8*` ) == fld_first_tt TT_LPAREN {
+            ? && != 0 ( nurl_sym_len syms `__last_call_guard__` ) ! ( bck_raw_ok ) { ( mem_note_owned_string_field lex syms __fld_line ) } {}
         } {}
         ? == fld_first_tt TT_LPAREN { ( __ctext_note syms ( nurl_sym_get syms `__last_call_guard__` ) `- - 0` ) } {}
         : s idx_str ( nurl_str_int idx )
@@ -116457,13 +116495,13 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     // zero of a String, a Vec, a library handle or a closure is not a value
     // of it: safe code using one reads through a null block or calls a null
     // code pointer. Outside `unsafe` such a field is given.
-    ? & & & != 0 ( nurl_str_len cur_sname ) == enum_paycount -1 ( bck_sound ) ! ( bck_unsafe_ctx ) {
+    ? & & & != 0 ( nurl_str_len cur_sname ) == enum_paycount -1 ( bck_sound ) ( __raw_asked ) {
         : s __zfc ( nurl_sym_get2 syms cur_sname `__field_count` )
         : i __zn ? == 0 ( nurl_str_len __zfc ) 0 ( nurl_str_to_int __zfc )
         : ~ i __zk idx
         ~ < __zk __zn {
             : s __zft ( nurl_sym_get syms ( nurl_str_cat3 cur_sname `__idx_` ( nurl_str_cat ( nurl_str_int __zk ) `__type` ) ) )
-            ? ( __zero_invalid __zft syms ) {
+            ? && ( __zero_invalid __zft syms ) ! ( bck_raw_ok ) {
                 : s __zfn ( nurl_sym_get syms ( nurl_str_cat3 cur_sname `__idx_` ( nurl_str_cat ( nurl_str_int __zk ) `__name` ) ) )
                 : s __zsh ( __zty_show __zft )
                 ( die_pos lex agg_line agg_col ( nurl_str_cat ( nurl_str_cat4 `field '` __zfn `' of '` ( llvm_to_nurl ( nurl_str_cat `%` cur_sname ) ) ) ( nurl_str_cat3 `' is left out of this literal, which makes it zero bytes — and zero bytes are not a '` __zsh `': a String or a Vec needs its control block, a library handle (an Arc, a HashMap, a handle of a module) its shared block, a closure its code, so code using it reads through null or calls it. Give the field a value (( string_new ), ( vec_new [T] ), its constructor) — or, if this function fills it in before anything reads it and you vouch for that, declare it 'unsafe @ name …'.` ) ) )
@@ -116473,18 +116511,18 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     } {}
     // An option or result literal that gives only its tag (`@ ?( Vec i ) {
     // T }`) leaves the payload it names zero bytes (h184).
-    ? & & & agg_is_wrap < idx 2 ( bck_sound ) ! ( bck_unsafe_ctx ) {
+    ? & & & agg_is_wrap < idx 2 ( bck_sound ) ( __raw_asked ) {
         : s __wtl ? agg_is_res ( __wrap_tl_part agg_ty ? res_is_ok 0 1 syms ) ? opt_is_none ( nurl_str_cat `` `` ) ( __wrap_tl_part agg_ty 0 syms )
-        ? ( __zero_invalid __wtl syms ) {
+        ? && ( __zero_invalid __wtl syms ) ! ( bck_raw_ok ) {
             ( die_pos lex agg_line agg_col ( nurl_str_cat3 `this literal gives its tag only, which leaves the value it holds zero bytes — and zero bytes are not a '` ( __zty_show __wtl ) `': a String or a Vec needs its control block, a library handle its shared block, a closure its code, so code using it reads through null or calls it. Give the value ('@ ?T { T value }', '@ !T E { F error }').` ) )
         } {}
     } {}
     // …and the payloads an enum literal leaves out, the same way (h183).
-    ? & & & >= enum_paycount 0 < - idx 1 enum_paycount ( bck_sound ) ! ( bck_unsafe_ctx ) {
+    ? & & & >= enum_paycount 0 < - idx 1 enum_paycount ( bck_sound ) ( __raw_asked ) {
         : ~ i __zp ? < - idx 1 0 0 - idx 1
         ~ < __zp enum_paycount {
             : s __zpt ( nurl_sym_get syms ( nurl_str_cat3 enum_vname `__payload__` ( nurl_str_int __zp ) ) )
-            ? ( __zero_invalid __zpt syms ) {
+            ? && ( __zero_invalid __zpt syms ) ! ( bck_raw_ok ) {
                 : s __zps ( __zty_show __zpt )
                 ( die_pos lex agg_line agg_col ( nurl_str_cat ( nurl_str_cat4 `payload ` ( nurl_str_int + __zp 1 ) ` of variant '` enum_vname ) ( nurl_str_cat3 `' is left out of this literal, which makes it zero bytes — and zero bytes are not a '` __zps `': a String or a Vec needs its control block, a library handle (an Arc, a HashMap, a handle of a module) its shared block, a closure its code, so code using it reads through null or calls it. Give the payload a value — or, if this function fills it in before anything reads it and you vouch for that, declare it 'unsafe @ name …'.` ) ) )
                 = __zp enum_paycount
@@ -116656,9 +116694,9 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         // one there is owned by nothing (h140) — and one a call may hand
         // over, once that call's summaries are final.
         ? == __setok TT_LPAREN { ( __ctext_note syms ( nurl_sym_get syms `__last_call_guard__` ) `- - 0` ) } {}
-        ? & & != 0 g_auto_drop_strings ( seq ( nurl_llty vt ) `i8*` ) ! ( bck_unsafe_ctx ) {
-            ? ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) { ( own_die_pos lex __sel __sec ( __owned_s_field_msg F `` ) ) } {}
-            ? & == __setok TT_LPAREN != 0 ( nurl_sym_len syms `__last_call_guard__` ) { ( mem_note_owned_string_field lex syms __sel ) } {}
+        ? && ( __raw_asked ) & != 0 g_auto_drop_strings ( seq ( nurl_llty vt ) `i8*` ) {
+            ? && ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) ! ( bck_raw_ok ) { ( own_die_pos lex __sel __sec ( __owned_s_field_msg F `` ) ) } {}
+            ? && & == __setok TT_LPAREN != 0 ( nurl_sym_len syms `__last_call_guard__` ) ! ( bck_raw_ok ) { ( mem_note_owned_string_field lex syms __sel ) } {}
         } {}
         // A slice of closures owns its elements' envs (docs/MEMORY.md
         // §7.4): a borrowed element is cloned in.
@@ -118069,7 +118107,7 @@ unsafe @ __l2n_list s lst → s {
             // …which outside `unsafe` is a number becoming an address: `: (
             // Vec i ) v 0` made a Vec with no control block (h187), and
             // `: Foo x 7` a `Foo { s ptr }` that points at address 7.
-            ? & & is_single_handle ( bck_sound ) ! ( bck_unsafe_ctx ) {
+            ? && & is_single_handle ( bck_sound ) ! ( bck_raw_ok ) {
                 : s __why ? ( __zero_invalid to_ty syms )
                 `': the number would be its control block's address, and a String, a Vec or a library handle is made by its constructor (string_new, vec_new, …), never from an integer. Initialise it with one, or, if this function genuinely manages that memory and you vouch for it, declare it 'unsafe @ name …'.`
                 ( nurl_str_cat `': the number would be the address in its only field.` ( __make_prose to_ty syms ) )
@@ -133023,6 +133061,74 @@ unsafe @ lazy_flush i syms i cg → v {
     }
 }
 
+// ── An `unsafe` that guards nothing ───────────────────────────────
+//
+// `unsafe` on a function turns the ownership rules off for its whole body, so
+// one whose body has nothing that needs it hides mistakes and buys nothing.
+// Every place that refuses a construct in safe code asks bck_raw_ok, which
+// notes that this body needed the word; a function whose bodies all compiled
+// without asking is reported once the program is (__unsafe_report_idle).
+// Not judged: a `raw` function (its word is for its callers), the standard
+// library, a dependency (`deps/`: not this program's to change), and a drop
+// hook, whose `unsafe` seals its handle (__ty_sealed).
+
+// The name `fname` is declared by: its generic's for an instance.
+@ __unsafe_key s fname → s {
+    ^ ? & != 0 ( nurl_str_len g_inst_tmpl ) == 0 ( nurl_sym_len g_unsafe_fns fname ) ( nurl_str_cat g_inst_tmpl `` ) ( nurl_str_cat fname `` )
+}
+
+// g_unsafe_ask as the body of `fname` starts.
+@ __unsafe_ask_of s fname → i {
+    ? == 0 g_in_unsafe { ^ 0 } {}
+    : s key ( __unsafe_key fname )
+    ? & != 0 g_raw_fns != 0 ( nurl_sym_len g_raw_fns key ) { ^ 0 } {}
+    ? & != 0 g_unsafe_need ( seq ( nurl_sym_get g_unsafe_need key ) `1` ) { ^ 0 } {}
+    ? && != 0 ( nurl_str_ends key `_drop` ) ( __libh_plain_is ( nurl_str_cat `%` ( nurl_str_slice key 0 - ( nurl_str_len key ) 5 ) ) ) { ^ 0 } {}
+    : s pos ( nurl_sym_get g_unsafe_fns key )
+    ? | ( bck_trusted_file ( nurl_str_slice pos 0 ( __pos_colon pos ) ) ) | != 0 ( nurl_str_starts pos `deps/` ) >= ( nurl_str_find pos `/deps/` ) 0 { ^ 0 } {}
+    ^ 1
+}
+
+// Where the line number of a `file:line` starts, less one: its last `:`.
+@ __pos_colon s pos → i {
+    : ( Slice u ) v ( slice_of_str pos )
+    : ~ i k - ( slice_len [u] v ) 1
+    ~ && > k 0 != 58 # i ( slice_at [u] v k ) { = k - k 1 }
+    ^ k
+}
+
+// The body of `fname` has compiled.
+@ __unsafe_note s fname → v {
+    ? == g_unsafe_ask 0 { ^ } {}
+    ? == g_unsafe_need 0 { = g_unsafe_need ( nurl_sym_new ) } {}
+    : s key ( __unsafe_key fname )
+    ? == g_unsafe_ask 2 { ( nurl_sym_def g_unsafe_need key `1` ) } {
+        ? == 0 ( nurl_sym_len g_unsafe_need key ) {
+            ( nurl_sym_def g_unsafe_need key `0` )
+            ( nurl_sym_def g_unsafe_need ( nurl_str_cat `#` ( nurl_str_int g_unsafe_idle_n ) ) key )
+            = g_unsafe_idle_n + g_unsafe_idle_n 1
+        } {}
+    }
+    = g_unsafe_ask 0
+}
+
+@ __unsafe_report_idle → v {
+    // (A refused program: what is wrong first. A body cut short by its error
+    // never got to say what it needs.)
+    ? | > g_bck_errors 0 > g_err_count 0 { ^ } {}
+    : ~ i k 0
+    ~ < k g_unsafe_idle_n {
+        : s key ( nurl_sym_get g_unsafe_need ( nurl_str_cat `#` ( nurl_str_int k ) ) )
+        ? ( seq ( nurl_sym_get g_unsafe_need key ) `0` ) {
+            : s pos ( nurl_sym_get g_unsafe_fns key )
+            : i c ( __pos_colon pos )
+            ( lint_warn ( nurl_str_slice pos 0 c ) ( nurl_str_to_int ( nurl_str_slice pos + c 1 - - ( nurl_str_len pos ) c 1 ) ) 1
+            ( nurl_str_cat3 `'unsafe' guards nothing on '` ( bck_fn_show key ) `': its body does nothing that only 'unsafe' code may, and the word turns the ownership rules off for all of it. Remove 'unsafe'.` ) )
+        } {}
+        = k + k 1
+    }
+}
+
 unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_vctl_seen 0
     ( nurl_cg_reset cg )
@@ -133052,6 +133158,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // Raw memory is allowed in this body when the function — or the generic
     // it is an instance of — is declared `unsafe` (bck_unsafe_ctx).
     = g_in_unsafe ? == g_unsafe_fns 0 0 ? | != 0 ( nurl_sym_len g_unsafe_fns fname ) & != 0 ( nurl_str_len g_inst_tmpl ) != 0 ( nurl_sym_len g_unsafe_fns g_inst_tmpl ) 1 0
+    = g_unsafe_ask ( __unsafe_ask_of fname )
     // (…and a standard-library function is safe code unless it uses raw
     // memory: AGORA-1114.)
     : i __lsf_saved g_lib_safe
@@ -134149,6 +134256,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     {}
     ? __hook_glue { = g_drop_glue_ty `` = g_drop_glue_on 0 } {}
     ? ( seq fname `main` ) ( emit_main_wrapper ret_ty ) {}
+    ( __unsafe_note fname )
     = g_etake_n __etk_saved
     = g_plf_n __plf_saved
     = g_epl_n __epl_saved
@@ -138353,14 +138461,14 @@ unsafe @ __ty_name_bytes s ty → s {
 // bits are one of those; a pointer, a string, a handle or a closure made
 // of them is not (h185). `vname` names a variant of enum `ename`.
 @ __bare_variant_check i lex i syms s vname → v {
-    ? | ! ( bck_sound ) ( bck_unsafe_ctx ) { ^ v } {}
+    ? | ! ( bck_sound ) ! ( __raw_asked ) { ^ v } {}
     : s pcs ( nurl_sym_get2 syms vname `__paycount` )
     : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
     : ~ i k 0
     ~ < k pc {
         : s pt ( nurl_sym_get syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int k ) ) )
         : b plain | | > ( int_width pt ) 0 ( seq pt `double` ) ( seq pt `float` )
-        ? plain { = k + k 1 } {
+        ? || plain ( bck_raw_ok ) { = k + k 1 } {
             ( die_stmt lex ( nurl_str_cat3 `variant '` vname `' carries a payload, and a bare variant is its tag alone: the payload slots would hold whatever bits were there — not a pointer, a string, a handle or a closure. Build it with its payload ('@ Enum { Variant value … }'), or, if this function fills the payload in before anything reads it and you vouch for that, declare it 'unsafe @ name …'.` ) )
             = k pc
         }
@@ -157574,8 +157682,9 @@ unsafe @ gen_trait_or_impl i lex i syms i cg → v {
                         : s mangled ( nurl_str_cat mname ( nurl_str_cat `__` impl_mangle ) )
                         ? __impl_unsafe {
                             ? == g_unsafe_fns 0 { = g_unsafe_fns ( nurl_sym_new ) } {}
-                            ( nurl_sym_def g_unsafe_fns mangled `1` )
-                            ( note_unsafe_fn ( nurl_str_cat3 ( vis_current_src_file ) `:` ( nurl_str_int ( nurl_lex_line lex ) ) ) mangled )
+                            : s __upos ( nurl_str_cat3 ( vis_current_src_file ) `:` ( nurl_str_int ( nurl_lex_line lex ) ) )
+                            ( nurl_sym_def g_unsafe_fns mangled __upos )
+                            ( note_unsafe_fn __upos mangled )
                             = __impl_unsafe F
                         } {}
                         // A struct's `% Drop` gets its fields' drop glue.
@@ -158278,7 +158387,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                             : i __pline ( nurl_lex_line lex )
                             ? decl_unsafe {
                                 ? == g_unsafe_fns 0 { = g_unsafe_fns ( nurl_sym_new ) } {}
-                                ( nurl_sym_def g_unsafe_fns fname `1` )
+                                ( nurl_sym_def g_unsafe_fns fname __fpos )
                                 ( note_unsafe_fn __fpos fname )
                             } {}
                             ? decl_raw {
@@ -167774,6 +167883,7 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         // instantiations) has now been seen, so report the unused private
         // functions of the top-level file. No-op unless --lint is set.
         ( lint_report_unused_fns )
+        ( __unsafe_report_idle )
         ( lint_report_unused_imports )
         // Borrow-checker diagnostics are errors, not warnings. We let
         // parse_program walk every function so every violation surfaces

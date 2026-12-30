@@ -1141,7 +1141,7 @@ unsafe @ nurl_tcp_write i conn * u buf i len → i {
     ^ ( __write_ends conn told rc )
 }
 
-unsafe @ nurl_tcp_read_nowait i conn * u buf i len → i {
+@ nurl_tcp_read_nowait i conn * u buf i len → i {
     : SockTab st ( __tab )
     : b previous ( sock_is_nonblock st conn )
     ( sock_set_nonblock st conn T )
@@ -1194,11 +1194,11 @@ unsafe @ nurl_tcp_write2 i conn * u b1 i n1 * u b2 i n2 → i {
 // std/net.nu's tcp_sendfile reads the file and writes it instead.
 @ nurl_ktls_supported → i { ^ 0 }
 
-unsafe @ nurl_ktls_set i conn i dir i cipher * u key * u iv i seq → i { ^ -1 }
+@ nurl_ktls_set i conn i dir i cipher * u key * u iv i seq → i { ^ -1 }
 
-unsafe @ nurl_ktls_send i conn i rtype * u buf i n → i { ^ -1 }
+@ nurl_ktls_send i conn i rtype * u buf i n → i { ^ -1 }
 
-unsafe @ nurl_ktls_recv i conn * u buf i n i nowait → i { ^ -1 }
+@ nurl_ktls_recv i conn * u buf i n i nowait → i { ^ -1 }
 
 @ nurl_ktls_rtype i conn → i { ^ 0 }
 
@@ -1318,7 +1318,7 @@ unsafe @ __peer_forget * Shim sh i conn → v {
 // `udp_close`: the socket stops (its reads answer closed) and keeps its
 // slot, which its last owner frees with nurl_udp_close — freed here, the
 // slot could be another socket's by the time that owner closed it.
-unsafe @ nurl_udp_shutdown i handle → v {
+@ nurl_udp_shutdown i handle → v {
     ( sock_shutdown ( __tab ) handle )
     ( __wake_ready )
 }
@@ -1412,7 +1412,7 @@ unsafe @ __udp_recv i handle s buf i n → i {
     ^ -1
 }
 
-unsafe @ nurl_udp_recv_from i handle * u buf i n → i { ^ ( __udp_recv handle buf n ) }
+@ nurl_udp_recv_from i handle * u buf i n → i { ^ ( __udp_recv handle buf n ) }
 
 // ── address-carrying UDP (§18b-ii) ───────────────────────────────
 //
@@ -1446,7 +1446,7 @@ unsafe @ __udp_addr_port s addr → i {
     ^ | << # i . ap 2 8 # i . ap 3
 }
 
-unsafe @ nurl_udp_recv_into i handle * u buf i cap * u addr_out → i {
+@ nurl_udp_recv_into i handle * u buf i cap * u addr_out → i {
     : i got ( __udp_recv handle buf cap )
     ? < got 0 { ^ got } {}
     ? != # i addr_out 0 {
@@ -1566,7 +1566,7 @@ unsafe @ nurl_udp_addr_format s addr → s {
 // (the caller treats a failed reuseport/GSO opt-in as "not available").
 @ nurl_udp_setsockopt_int i handle i level i opt i val → i { ^ -1 }
 
-unsafe @ nurl_udp_recv i handle * u buf i n → i { ^ ( __udp_recv handle buf n ) }
+@ nurl_udp_recv i handle * u buf i n → i { ^ ( __udp_recv handle buf n ) }
 
 // The address the last received datagram came from, cached per fd so
 // the borrowed view outlives the call the way the ABI promises.
@@ -1769,7 +1769,7 @@ unsafe @ __dns_resolve_names s host i limit → s {
 
 @ nurl_dns_resolve s host → s { ^ ( __dns_resolve_names host 0 ) }
 
-unsafe @ nurl_dns_resolve_port s host i port → s {
+@ nurl_dns_resolve_port s host i port → s {
     : s base ( __dns_resolve_names host 0 )
     : ( Slice u ) base_v ( slice_of_str base )
     ? == 0 ( nurl_str_len base ) { ^ base } {}
