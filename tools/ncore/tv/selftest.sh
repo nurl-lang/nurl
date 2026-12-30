@@ -1637,7 +1637,7 @@ ed1 a_result_of_another_call_asked_about "$SOM" __nurl_fn.once "validated 0," 's
 # one releases then), always the same, not said, said under another function's key, said of
 # another value, or said before a call that may say something else
 WFS="$D/what_a_function_says_of_its_result.nu"
-for f in pick whole kept held both given vec_get__String; do ed1 "what_${f}_says_of_its_result" "$WFS" "__nurl_fn.$f" "$ONE" ""; done
+for f in pick whole kept held both pair paired given vec_get__String; do ed1 "what_${f}_says_of_its_result" "$WFS" "__nurl_fn.$f" "$ONE" ""; done
 for f in pick whole held vec_get__String; do
   ed1 "a_lent_result_said_to_be_the_caller_s_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," 's/^  store i1 false, ptr %r0/  store i1 true, ptr %r0/'
   ed1 "an_answer_not_given_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," '/@__nurl_hown_pub(/d'
@@ -1691,6 +1691,24 @@ ed1 a_lent_pair_with_a_first_value_of_its_own "$WFS" __nurl_fn.both "validated 0
 # and read back that is not what is handed back
 ed1 a_parameter_of_its_own_said_to_be_lent "$WFS" __nurl_fn.given "validated 0," 's/^  store i1 true, ptr %r0/  store i1 false, ptr %r0/;s/^  ret %String %r12/  ret %String %.a/;/%r12 = load/d;/store %String %.a, /d;/__dropif_String(i1 true, ptr %r1)/d;/%r1 = alloca/d'
 ed1 a_value_read_back_and_left "$WFS" __nurl_fn.whole "validated 0," "$ONQ;${WHO}  %zg = getelementptr [6 x i8], ptr @.str.2, i64 0, i64 0\n  %zw = call %String @__nurl_fn.string_from(i8* %zg)\n  store i1 false, ptr %r0/;s/^  ret %String %r22/  store %String %zw, ptr %zq\n  %zr = load %String, ptr %zq\n&/"
+# …a parameter by the name of what stood for no register at all, right and said to be the
+# caller's; and what a function lends of two parameters, where its summary names one of them
+ed1 a_parameter_named_none "$WFS" __nurl_fn.whole "$ONE" 's/%\.s\b/%.none/g'
+ed1 a_parameter_named_none_said_to_be_the_caller_s "$WFS" __nurl_fn.whole "validated 0," 's/%\.s\b/%.none/g;s/^  store i1 false, ptr %r0/  store i1 true, ptr %r0/;s/^  ret %String %r22/  ret %String %.none/'
+"$NURLC" "$WFS" > "$TMP/two.ll" && "$NURLC" --emit-core "$WFS" > "$TMP/two.core" || { echo "FAIL: two parameters lent: not compiled"; fail=1; }
+for f in pair paired; do
+  for k in 200 020; do
+    sed "/^sum	$f	/s/lkind=220/lkind=$k/" "$TMP/two.core" > "$TMP/two_e.core"
+    if cmp -s "$TMP/two.core" "$TMP/two_e.core"; then echo "FAIL: ${f}_with_a_summary_that_lends_one_of_two_($k): the edit did not apply"; fail=1; continue; fi
+    case "$("$NURL_CERT" tv "$TMP/two.ll" --sums "$TMP/two_e.core" --fn "__nurl_fn.$f" | tail -1)" in
+      "validated 0,"*) echo "ok: ${f}_with_a_summary_that_lends_one_of_two ($k)" ;;
+      *) echo "FAIL: ${f}_with_a_summary_that_lends_one_of_two ($k)"; fail=1 ;;
+    esac
+  done
+done
+# …and a lend of a struct that views its own text, by a call that lends on every call: right,
+# and no leak
+ed1 a_lend_of_a_struct_that_views_its_own_text "$ROOT/tools/fuzz/holes/binding_of_a_per_call_struct_viewing_its_own_string_handed_back_in_a_literal_runs_clean.nu" __nurl_fn.either "validated 0, unsupported 1, mismatch 0" ""
 # (AGORA-1973) A slot released, or named in the journal, by the helper of another type; a
 # drop flag nothing sets; a flag put up over a view; a literal of fresh values whose flag
 # stays down
@@ -1708,7 +1726,7 @@ mut1() {  # mut1 <program> <functions> [<lines>]
 mut1 "$D/destructors_nurlc_writes.nu" 'drop|glue|elem'
 mut1 "$D/enum_and_trait_object_destructors.nu" 'drop|glue|elem'
 mut1 "$SOM" 'fn\.(once|each|joined|out_of_its_own|name_of|given_another|second_name)$' 'dropif|store i1|ret_own|store %'
-mut1 "$WFS" 'fn\.(pick|whole|kept|held|both|given|vec_get__String)$' 'hown_pub|store i1|ret %|dropif'
+mut1 "$WFS" 'fn\.(pick|whole|kept|held|both|pair|paired|given|vec_get__String)$' 'hown_pub|store i1|ret %|dropif'
 mut1 "$D/values_in_an_enums_word.nu" 'fn\.(words|local|fresh|two|temp)$' 'String|Txt|%P|store i1|ptrtoint'
 mut1 "$D/views_out_of_a_borrowed_value.nu" 'fn\.(field|element|chosen)$' 'dropif|store i1|store %'
 # (AGORA-1972) A closure environment's destructors with their stages, and the drops known by

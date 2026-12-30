@@ -2654,6 +2654,13 @@ $ `tv_init.nu`
     ^ ( ll_map_has . ctx ret_fresh ( string_data cn ) )
 }
 
+// (AGORA-1970) …and of one whose result is its caller's on every call?
+@ __tv_is_own TvCtx ctx TvPtrInfo pi ( HashMap String i ) tmp_alias ( Vec String ) tmp_src s reg → b {
+    ? ! ( __tv_is_fresh ctx pi tmp_alias tmp_src reg ) { ^ F } {}
+    : String root ( __tv_tmp_root tmp_alias tmp_src reg )
+    ^ ( __tv_ret_strict ctx ( string_data ( vec_at [String] . pi def_rhs ( ll_map_get . pi def_idx ( string_data root ) ) ) ) )
+}
+
 // (AGORA-1608) The registers the walk may take up at the call that makes
 // them: each the result of a call whose summary says it is the caller's on
 // every call, of a type that owns something. Those stay whose every use is
@@ -4029,6 +4036,26 @@ $ `tv_init.nu`
         = hops + hops 1
     }
     ^ -1
+}
+
+// The parameters of `a` and of `b` as agg_lent has them, each once: slot + 1 in twelve bits.
+// (`a` 0 or less: none.) 0 where five are not enough.
+@ __tv_lent_both i a i b → i {
+    : ~ i out ? > a 0 a 0
+    : ~ i rest b
+    ~ > rest 0 {
+        : i one & rest 4095
+        ? == one 0 { ^ 0 } {}
+        : ~ b in F
+        : ~ i q out
+        ~ > q 0 { ? == & q 4095 one { = in T } {} = q >> q 12 }
+        ? ! in {
+            ? >= out << 1 48 { ^ 0 } {}
+            = out | << out 12 one
+        } {}
+        = rest >> rest 12
+    }
+    ^ out
 }
 
 // The register that is all slot `sl` is ever given, `null` aside; `` where it is another way.
@@ -7737,7 +7764,8 @@ $ `tv_init.nu`
     // (AGORA-1962) …and those of a lent parameter's
     : ( HashMap String i ) lent_rd ( map_new [String i] )
     // (AGORA-1970) an aggregate made around such a value, or around a lent parameter's
-    // own, in a block whose return says the result is lent -> that parameter's slot + 1
+    // own, in a block whose return says the result is lent -> that parameter's slot + 1;
+    // of more of them each, twelve bits apart (__tv_lent_both)
     : ( HashMap String i ) agg_lent ( map_new [String i] )
     // the last line of each block that loads each slot (`<block>\t<ptr>`):
     // a flag clear with a load of its slot still to come in the block is
@@ -9487,7 +9515,7 @@ $ `tv_init.nu`
                     } {}
                     : b base_lit & ( ll_is_reg base ) == ( ll_map_get tmp_roots base ) 3
                     ? base_lit { ( ll_map_set tmp_roots base 2 ) } {}
-                    ? ( ll_map_has lit_fresh base ) { ( ll_map_set lit_fresh r 1 ) } { ( ll_map_del lit_fresh r ) }
+                    ? ( ll_map_has lit_fresh base ) { ( ll_map_set lit_fresh r ( ll_map_get lit_fresh base ) ) } { ( ll_map_del lit_fresh r ) }
                     // Walk insertvalue chain of `base` to reject field replacement of owned fields (`lrepl.ll`, `lreord.ll`)
                     : ~ String walk ( string_from base )
                     : ~ i wsteps 0
@@ -9539,7 +9567,12 @@ $ `tv_init.nu`
                             } {}
                         } {}
                         ? & | >= lel 0 ( ll_map_has agg_lent base ) != 0 says { = lel -1 } {}
-                        ? & >= lel 0 ( ll_map_has agg_lent base ) { ? != + lel 1 ( ll_map_get agg_lent base ) { = lel -1 } {} } {}
+                        ? >= lel 0 {
+                            // (a slot whose number takes more than its twelve bits)
+                            ? & > lel 4094 ! ( ll_map_has agg_lent elt ) { ^ ( __tv_res_unsup fname `an aggregate that borrows of more than the walk follows` ) } {}
+                            = lel - ( __tv_lent_both ( ll_map_get agg_lent base ) + lel 1 ) 1
+                            ? < lel 0 { ^ ( __tv_res_unsup fname `an aggregate that borrows of more than the walk follows` ) } {}
+                        } {}
                         // (AGORA-1067) an owning element no slot or aggregate of the
                         // walk holds. A fresh call result (a temporary not taken up
                         // yet) moves into the aggregate, which carries it from here:
@@ -9568,7 +9601,11 @@ $ `tv_init.nu`
                                     } {}
                                     ( ll_map_set tmp_roots ( string_data eroot ) 2 )
                                     = ntmp + ntmp 1
-                                    ? | != emark 3 ( ll_map_has lit_fresh ( string_data eroot ) ) { ( ll_map_set lit_fresh r 1 ) } {}
+                                    ? | != emark 3 ( ll_map_has lit_fresh ( string_data eroot ) ) {
+                                        // (2: one that may be lent on some calls, or is a lend, is in it)
+                                        : b sure ? == emark 3 == 1 ( ll_map_get lit_fresh ( string_data eroot ) ) ( __tv_is_own ctx pinfo tmp_alias tmp_src elt )
+                                        ( ll_map_set lit_fresh r ? & sure != 2 ( ll_map_get lit_fresh r ) 1 2 )
+                                    } {}
                                     // (an owned field: replacing it is refused, as for a
                                     // tracked member, review)
                                     ( ll_map_set owning_ins r 1 )
@@ -11143,13 +11180,19 @@ $ `tv_init.nu`
                         // (a value of the function's own beside it would be nobody's)
                         ? & >= alp 0 ( ll_map_has lit_fresh rr ) { ^ ( __tv_res_unsup fname `a result said to be lent with a value of the function's own in it` ) } {}
                         ? >= alp 0 {
-                            : ~ i alq -1
-                            : ~ i pj 0
-                            ~ < pj ( vec_len [i] param_slots ) { ? == ( vec_at [i] param_slots pj ) alp { = alq ( vec_at [i] param_index pj ) } {} = pj + pj 1 }
-                            ? | != says 0 ! ( tv_says_lent ctx fkey alq says ) { ^ ( __tv_res_unsup fname `returns a value made around one it borrows` ) } {}
-                            : TvOp alo @ TvOp { OP_READ alp 0 }
-                            ( vec_push [TvOp] ops alo )
-                            : b _al ( tv_step_abs abs alo )
+                            // (each parameter it borrows of)
+                            : ~ i als + alp 1
+                            ~ > als 0 {
+                                : i al1 - & als 4095 1
+                                : ~ i alq -1
+                                : ~ i pj 0
+                                ~ < pj ( vec_len [i] param_slots ) { ? == ( vec_at [i] param_slots pj ) al1 { = alq ( vec_at [i] param_index pj ) } {} = pj + pj 1 }
+                                ? | != says 0 ! ( tv_says_lent ctx fkey alq says ) { ^ ( __tv_res_unsup fname `returns a value made around one it borrows` ) } {}
+                                : TvOp alo @ TvOp { OP_READ al1 0 }
+                                ( vec_push [TvOp] ops alo )
+                                : b _al ( tv_step_abs abs alo )
+                                = als >> als 12
+                            }
                             = ret_lent T
                         } {}
                         ? ( ll_map_has . meta reg_maybe rr ) {
@@ -11335,7 +11378,7 @@ $ `tv_init.nu`
                                                 // function's own, a call's result or a literal with one in it.
                                                 // Any other literal may hold what the function borrows, in a
                                                 // way the walk does not follow)
-                                                ? & == says 0 ! | ( __tv_is_fresh ctx pinfo tmp_alias tmp_src rr ) ( ll_map_has lit_fresh rr ) { ^ ( __tv_res_unsup fname `a result said to be lent that the walk does not know for a lend` ) } {}
+                                                ? & == says 0 ! | ( __tv_is_own ctx pinfo tmp_alias tmp_src rr ) == 1 ( ll_map_get lit_fresh rr ) { ^ ( __tv_res_unsup fname `a result said to be lent that the walk does not know for a lend` ) } {}
                                                 : i ts ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta rr )
                                                 ? < ts 0 {
                                                     ^ ( __tv_res_unsup fname `returns an owned value that the walk does not track` )

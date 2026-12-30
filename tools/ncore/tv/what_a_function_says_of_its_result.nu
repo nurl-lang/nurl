@@ -2,9 +2,10 @@
 // says which at each return (`@__nurl_hown_pub`). `pick` hands back a text of its own or a
 // field of its parameter, `whole` one or its parameter, `kept` its parameter or what it was
 // given in its place, which its drop flag tells, `both` two of its own or one of its
-// parameter's twice, `given` a parameter that is its own or one it borrows, and the
-// library's `vec_get` an element in an option, or none. selftest.sh turns each answer
-// round, leaves it out, and gives it under another key.
+// parameter's twice, `pair` and `paired` two of its own or two parameters, `given` a
+// parameter that is its own or one it borrows, and the library's `vec_get` an element in
+// an option, or none. selftest.sh turns each answer round, leaves it out, and gives it
+// under another key.
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
@@ -39,6 +40,18 @@ $ `stdlib/core/vec.nu`
     ^ @ Two { . r name . r name }
 }
 
+: | Pr { Pair String String Nix }
+
+@ pair String a String b b own → Two {
+    ? own { ^ @ Two { ( string_from `one` ) ( string_from `two` ) } } {}
+    ^ @ Two { a b }
+}
+
+@ paired String a String b b own → Pr {
+    ? own { ^ @ Pr { Pair ( string_from `one` ) ( string_from `two` ) } } {}
+    ^ @ Pr { Pair a b }
+}
+
 @ given sink String a String b b own → String {
     ? own { ^ a } {}
     ^ b
@@ -59,6 +72,9 @@ $ `stdlib/core/vec.nu`
         ( nurl_println_int + + ( len a ) ( len b ) ( len c ) )
         ?? ( vec_get [String] v n ) { T e → { ( nurl_println_int ( len e ) ) } F → { ( nurl_println_int 0 ) } }
         ( nurl_println_int ( len ( given ( string_from `given` ) . r name own ) ) )
+        : Two q ( pair a b own )
+        ( nurl_println_int + ( len . q a ) ( len . q b ) )
+        ?? ( paired a b own ) { Pair x y → { ( nurl_println_int + ( len x ) ( len y ) ) } Nix → {} }
         : Two w ( both r own )
         ( nurl_println_int + ( len . w a ) ( len . w b ) )
         ?? ( held r own ) { T e → { ( nurl_println_int ( len e ) ) } F → {} }

@@ -247,6 +247,9 @@ $ `tv_own.nu`
     ^ @ TwsFn { ? unnamed 3 1 @ ?LlFn { T g } `an answer about who owns the result that the core IR does not name` }
 }
 
+// No register's name: what stands for none where one is looked for.
+: s __TWS_NO_REG `none`
+
 // Behind `ls`, what block `k` of `f` does up to its publish on line `p`: the way out from
 // there, one block after another to the `ret`, with the answer before it. None of it may
 // call anything (a call could answer for itself) or join values. What it defines is this
@@ -261,7 +264,7 @@ $ `tv_own.nu`
     : ~ String slot ( string_new )
     : ~ String val ( string_new )
     // the register read back out of it
-    : ~ String back ( string_from `%.none` )
+    : ~ String back ( string_from __TWS_NO_REG )
     : ~ i w k
     : ~ i steps 0
     ~ <= steps ( vec_len [LlBlock] . f blocks ) {
@@ -647,7 +650,7 @@ $ `tv_own.nu`
                                 = l ( string_from `  ; .tv.says ` )
                                 ( string_push_str l ( string_data a ) )
                             } {
-                                = l ( _tow_line ( string_data l ) names ( string_data su ) `%.none` `` )
+                                = l ( _tow_line ( string_data l ) names ( string_data su ) __TWS_NO_REG `` )
                                 : ~ i z 0
                                 ~ < z ( vec_len [String] joined ) {
                                     = l ( _tow_line ( string_data l ) none `` ( string_data ( vec_at [String] joined z ) ) ( string_data ( vec_at [String] given z ) ) )
@@ -669,7 +672,7 @@ $ `tv_own.nu`
                     = j 0
                     ~ < j pn {
                         : String l ( vec_at [String] . pb lines j )
-                        ( vec_push [String] pl ? == j - pn 1 ( _tow_line ( string_data l ) lab ( string_data su ) `%.none` `` ) ( string_clone l ) )
+                        ( vec_push [String] pl ? == j - pn 1 ( _tow_line ( string_data l ) lab ( string_data su ) __TWS_NO_REG `` ) ( string_clone l ) )
                         = j + j 1
                     }
                     ( vec_set [LlBlock] bs q ( _tow_block ( string_data . pb label ) pl ) )
