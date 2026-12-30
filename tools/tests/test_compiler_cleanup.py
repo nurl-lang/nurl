@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Rejected compilation must preserve diagnostics, emit no IR and release owners."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
@@ -215,14 +216,20 @@ class CompilerCleanupTest(unittest.TestCase):
         cases = sorted(path.stem for path in (ROOT/'compiler/tests/outputs').glob('*.txt')
                        if path.read_bytes().startswith(b'COMPILE FAIL\n'))
         self.assertTrue(cases, 'no rejected-source fixtures found')
-        for case in cases:
+        # One shell gives every fixture's flag, and the compilers run side by
+        # side: a thousand of them in turn took two minutes of four cores.
+        flags = subprocess.run(['bash', '-c',
+            'source compiler/tests/test_harness.sh; for c; do printf "%s\\n" "$(test_compiler_flag "$c")"; done',
+            'compiler-cleanup', *cases], cwd=ROOT, capture_output=True,
+            text=True, timeout=60, check=True).stdout
+        flags = [line.strip() for line in flags.splitlines()]
+        self.assertEqual(len(flags), len(cases), 'one line of flags for each fixture')
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            runs = [pool.submit(self.reject, ROOT/f'compiler/tests/{case}.nu', '--check',
+                                *([flag] if flag else [])) for case, flag in zip(cases, flags)]
+        for case, run in zip(cases, runs):
             with self.subTest(case=case):
-                flag = subprocess.run(['bash', '-c',
-                    'source compiler/tests/test_harness.sh; test_compiler_flag "$1"',
-                    'compiler-cleanup', case], cwd=ROOT, capture_output=True,
-                    text=True, timeout=10, check=True).stdout.strip()
-                self.reject(ROOT/f'compiler/tests/{case}.nu', '--check',
-                            *([flag] if flag else []))
+                run.result()
 
     def test_error_limit_still_cleans_the_compilation(self):
         path = self.root/'many.nu'
