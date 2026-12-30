@@ -3089,6 +3089,7 @@ $ `tv_init.nu`
     ? ! ( ll_at ( slice_of_str rhs ) 0 `alloca ` ) { ^ T } {}
     : ~ i at ( nurl_str_find l `@__dropif_` )
     ? < at 0 { = at ( nurl_str_find l `@__jdrop_` ) } {}
+    ? < at 0 { = at ( nurl_str_find l `@__jglue_` ) } {}
     ? < at 0 { ^ T } {}
     : ( Slice u ) t ( slice_of_str l )
     : i n ( slice_len [u] t )
@@ -4131,7 +4132,13 @@ $ `tv_init.nu`
 // (AGORA-2130) Is slot `sl`, which has no drop flag, used only as itself (__tv_whole_only) but for
 // the panic journal: registered with no flag, to be released as the type it is made for, and taken
 // out?
-@ __tv_held_whole LlMod m TvCtx ctx s sl ( Vec String ) lines → b {
+// (AGORA-2137) In a destructor of the program's own the value is its parameter's, and what a panic
+// of its body leaves to release are the parts, `@__jglue_T`: the destructor has run. There and of
+// that slot alone, and `@__jdrop_T`, which would run it again, not there.
+// (Where nobody reads the journal, `journal` F, a flag it is told of says nothing to anyone: no line
+// of the function releases the slot by it.)
+@ __tv_held_whole LlMod m TvCtx ctx s fname TvPtrInfo pi s sl b journal → b {
+    : ( Vec String ) lines . pi all_lines
     : ~ String ty ( string_new )
     : ~ ( Vec String ) rest ( vec_new [String] )
     : ~ i held 0
@@ -4148,7 +4155,7 @@ $ `tv_init.nu`
             : b mine && > na 0 ( nc_is ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 0 ) ) ) ) sl )
             : b push && && mine == na 3 ( nc_is . c callee `@nurl_journal_push_drop2` )
             ? push {
-                ? || == 0 ( string_len ty ) || ! ( nc_is ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) `null` ) ! ( __tv_jdrop_of m ctx ( vec_at [String] . c raw_args 2 ) ( string_data ty ) ) { ^ F } {}
+                ? || == 0 ( string_len ty ) || ! ( nc_is ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) ? journal `null` ( string_data ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) ) ) ! ( __tv_held_release m ctx fname pi sl lines ( vec_at [String] . c raw_args 2 ) ( string_data ty ) ) { ^ F } {}
                 = held + held 1
             } {
                 ? ! && && mine == na 1 ( nc_is . c callee `@nurl_journal_forget_slot` ) { ( vec_push [String] rest ( string_clone l ) ) } {}
@@ -4157,6 +4164,97 @@ $ `tv_init.nu`
         = k + k 1
     }
     ^ && > held 0 ( __tv_whole_only sl rest )
+}
+
+// Does `f` put a slot in the panic journal with `@__jglue_T`, and is no destructor of T that holds its
+// own parameter in it? A panic would release the value's parts and leave its destructor out.
+@ __tv_glue_astray LlMod m TvCtx ctx LlFn f → b {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( string_starts_with l `  call void @nurl_journal_push_drop2(` ) ( string_contains l `@__jglue_` ) {
+                ? ! ( __tv_glue_own m ctx f ( string_data ( __tv_first_arg ( string_data l ) ) ) ) { ^ T } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// Is `f` the destructor of the type of its slot `sl`, and `sl` given its parameter?
+@ __tv_glue_own LlMod m TvCtx ctx LlFn f s sl → b {
+    ? != 1 ( vec_len [String] . f params ) { ^ F } {}
+    : s par ( string_data ( vec_at [String] . f params 0 ) )
+    : ~ b dtor F
+    : ~ b own F
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : s l ( string_data ( vec_at [String] ls j ) )
+            ? ( ll_has_reg_tok l sl ) {
+                : LlAlloca pa ( ll_parse_alloca l )
+                ? && == . pa status 1 ( nc_is . pa reg sl ) { = dtor ( _tg_is_dtor ctx m ( string_data . f name ) ( string_data . pa ty ) ) } {}
+                : LlStore st ( ll_parse_store l )
+                ? && == . st status 1 ( nc_is . st ptr sl ) {
+                    ? ! ( nc_is . st val par ) { ^ F } {}
+                    = own T
+                } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ && dtor own
+}
+
+// Is `a` what the panic journal is to release the `ty` in slot `sl` of function `fname` with?
+@ __tv_held_release LlMod m TvCtx ctx s fname TvPtrInfo pi s sl ( Vec String ) lines String a s ty → b {
+    ? ! ( _tg_is_dtor ctx m fname ty ) { ^ ( __tv_jdrop_of m ctx a ty ) } {}
+    // (the destructor's own value: the parameter, put in the slot once and nothing else)
+    : ~ i puts 0
+    : ~ b own F
+    : i n ( vec_len [String] lines )
+    : ~ i k 0
+    ~ < k n {
+        : s l ( string_data ( vec_at [String] lines k ) )
+        ? ( ll_has_reg_tok l sl ) {
+            : LlStore st ( ll_parse_store l )
+            ? && == . st status 1 ( nc_is . st ptr sl ) {
+                = puts + puts 1
+                ? == 0 ( ll_map_get . pi params ( string_data . st val ) ) { = own T } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ? ! own { ^ ( __tv_jdrop_of m ctx a ty ) } {}
+    ^ && == puts 1 ( __tv_jglue_of m ctx a ty )
+}
+
+// Is `a` `@__jglue_<T>` as nurlc writes it: the `ty` at its parameter, all of it, handed to
+// `drop_glue__<T>`, its parts' release, and nothing else?
+@ __tv_jglue_of LlMod m TvCtx ctx String a s ty → b {
+    : String w ( ll_last_word ( string_data ( string_trim a ) ) )
+    ? ! ( string_starts_with w `@__jglue_` ) { ^ F } {}
+    : String mg ( string_substr w 9 - ( string_len w ) 9 )
+    ? ! ( nc_is ( tg_mangle ty ) ( string_data mg ) ) { ^ F } {}
+    : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr w 1 - ( string_len w ) 1 ) ) )
+    ? < fi 0 { ^ F } {}
+    : LlFn f ( vec_at [LlFn] . m fns fi )
+    ? | != 1 ( vec_len [String] . f params ) != 1 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+    : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
+    : i n ( vec_len [String] ls )
+    ? < n 3 { ^ F } {}
+    : String call ( __tv_cn_cat3 `callvoid@__nurl_fn.drop_glue__` ( string_data mg ) `(` )
+    ( string_push_str call ( string_data ( tv_no_blanks ty ) ) )
+    ( string_push_str call `%v)` )
+    ? || ! ( string_eq ( tv_no_blanks ( string_data ( vec_at [String] ls - n 2 ) ) ) call ) ! ( nc_is ( string_trim ( vec_at [String] ls - n 1 ) ) `ret void` ) { ^ F } {}
+    ^ == - n 2 ( __tv_whole_load m ls 0 `%v` ty ( string_data ( vec_at [String] . f params 0 ) ) 0 )
 }
 
 // (AGORA-1943) The tracked slot that address `p` is a field's of (`getelementptr` on
@@ -5103,7 +5201,7 @@ $ `tv_init.nu`
 // (AGORA-2055) Is the argument `a` the address of a function that releases the `ty` in a slot of
 // the panic journal, `@__jdrop_<T>` as nurlc writes it: `%v`, all of the `ty` at its parameter
 // and nothing else, handed to `drop__<T>`? (A wide value is loaded field by field.)
-@ __tv_jdrop_of LlMod m TvCtx ctx String a s ty → b {
+@ __tv_jdrop_of LlMod m TvCtx ctx String a s ty0 → b {
     : String w ( ll_last_word ( string_data ( string_trim a ) ) )
     ? ! ( string_starts_with w `@__jdrop_` ) { ^ F } {}
     : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr w 1 - ( string_len w ) 1 ) ) )
@@ -5113,9 +5211,15 @@ $ `tv_init.nu`
     : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
     : i n ( vec_len [String] ls )
     ? < n 4 { ^ F } {}
-    // (without blanks: a store's type is kept so)
-    : String t ( tv_no_blanks ty )
     : String cast ( __tv_cn_cat3 `%t=bitcasti8*` ( string_data ( vec_at [String] . f params 0 ) ) `to` )
+    // (without blanks: a store's type is kept so. An option or a result is named in its helper,
+    // `%__opt.T`, and written out in the slot: of one layout)
+    : String l0 ( tv_no_blanks ( string_data ( vec_at [String] ls 0 ) ) )
+    : i cl ( string_len cast )
+    : String its ? && ( string_starts_with l0 ( string_data cast ) ) ( string_ends_with l0 `*` ) ( string_substr l0 cl - - ( string_len l0 ) cl 1 ) ( string_new )
+    : b opt && ( string_starts_with its `%__opt.` ) ( string_eq ( tg_layout m ( string_clone its ) ) ( tg_layout m ( string_from ty0 ) ) )
+    : s ty ? opt ( string_data its ) ty0
+    : String t ( tv_no_blanks ty )
     ( string_push_str cast ( string_data t ) )
     ( string_push_str cast `*` )
     : String drop ( __tv_cn_cat3 `callvoid@__nurl_fn.drop__` ( string_data ( string_substr w 9 - ( string_len w ) 9 ) ) `(` )
@@ -5124,7 +5228,7 @@ $ `tv_init.nu`
     ? || || ! ( string_eq ( tv_no_blanks ( string_data ( vec_at [String] ls 0 ) ) ) cast ) ! ( string_eq ( tv_no_blanks ( string_data ( vec_at [String] ls - n 2 ) ) ) drop ) ! ( nc_is ( string_trim ( vec_at [String] ls - n 1 ) ) `ret void` ) { ^ F } {}
     ? != - n 2 ( __tv_whole_load m ls 1 `%v` ty `%t` 0 ) { ^ F } {}
     // (all of a `ty`: not a part of it, `drop__T.but0`)
-    ^ ( _tg_is_dtor ctx m ( string_data ( __tv_cn_cat3 `__nurl_fn.drop__` ( string_data ( string_substr w 9 - ( string_len w ) 9 ) ) `` ) ) ( string_data t ) )
+    ^ ( _tg_is_dtor ctx m ( string_data ( __tv_cn_cat3 `__nurl_fn.drop__` ( string_data ( string_substr w 9 - ( string_len w ) 9 ) ) `` ) ) ? opt ty0 ( string_data t ) )
 }
 
 // The line past those, from `at`, that load all of the `ty` at the address `from` into `res`, as
@@ -5846,7 +5950,7 @@ $ `tv_init.nu`
 //   call void @__nurl_fn.drop__T.but<k>.if(i1 C, T %v)
 // With `C` false nothing is released: the line is none. With `C` true, and `%v` a new value that
 // these three lines alone name, all of it is gone but `%x`, which is read as what the call makes.
-// Any other such line stays, and has no answer. (The bodies of `drop__T.but<k>` and of its `.if`
+// Any other such line stays, and has no answer. A call that does nothing (__tv_is_no_call) goes too. (The bodies of `drop__T.but<k>` and of its `.if`
 // are asked for on their own: every part but the k-th.) None where `f` has no such line.
 @ __tv_but_norm LlFn f LlMod m TvCtx ctx b journal → ?LlFn {
     : i nb ( vec_len [LlBlock] . f blocks )
@@ -5856,7 +5960,7 @@ $ `tv_init.nu`
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks bi ) lines
         : ~ i j 0
         ~ && ! any < j ( vec_len [String] ls ) {
-            = any ( __tv_is_drop_but ( vec_at [String] ls j ) )
+            = any || ( __tv_is_drop_but ( vec_at [String] ls j ) ) ( __tv_is_no_call ( vec_at [String] ls j ) )
             = j + j 1
         }
         = bi + bi 1
@@ -5871,8 +5975,8 @@ $ `tv_init.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
-            : ~ b gone F
-            ? ( __tv_is_drop_but l ) {
+            : ~ b gone ( __tv_is_no_call l )
+            ? && ! gone ( __tv_is_drop_but l ) {
                 : LlCall c ( ll_parse_call ( string_data l ) )
                 : i at ( nurl_str_find ( string_data . c callee ) `.but` )
                 : i na ( vec_len [String] . c raw_args )
@@ -5899,6 +6003,19 @@ $ `tv_init.nu`
         = bi + bi 1
     }
     ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
+}
+
+// (AGORA-2137) Is the line a call that its constant flag makes do nothing: a release of a value's
+// parts (`@__glueif_T(i1 false, ptr %p)`, whose body is asked for on its own), or of what was in
+// a place (`@__nurl_rawdrop.<n>`), or the taking of an element out of its Vec (the runtime's
+// `nurl_vec_slot_take_if`, which returns at once)?
+@ __tv_is_no_call String l → b {
+    ? ! ( string_starts_with l `  call void @` ) { ^ F } {}
+    ? ! || ( string_starts_with l `  call void @__glueif_` ) || ( string_starts_with l `  call void @nurl_vec_slot_take_if(` ) ( string_starts_with l `  call void @__nurl_rawdrop.` ) { ^ F } {}
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? || ! . c is_call == 0 ( vec_len [String] . c raw_args ) { ^ F } {}
+    : String a ( string_trim ( vec_at [String] . c raw_args 0 ) )
+    ^ && ( string_starts_with a `i1 ` ) ( nc_is ( ll_last_word ( string_data a ) ) `false` )
 }
 
 // (__tv_but_norm) The last two lines of `out` made one, `%x = call U @mk(…)`, where they are the
@@ -6009,6 +6126,7 @@ $ `tv_init.nu`
     ? != . r status 0 { ^ ? && by_form == . r status 1 ( __tv_res_one ( string_data . f000 name ) ) r } {}
     // (AGORA-2130) …nor what the journal has of a slot that is no owner there: it names none of a
     // frame that is gone
+    ? && journal ( __tv_glue_astray m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot in the panic journal whose destructor a panic leaves out` ) } {}
     ? && journal ( __tv_journal_left f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot of its own left in the panic journal at a return` ) } {}
     : s why ( ti_unset f00 m )
     ^ ? == 0 ( nurl_str_len why ) r ( __tv_res_unsup ( string_data . f00 name ) why )
@@ -8543,8 +8661,11 @@ $ `tv_init.nu`
             // block at a return, none at a call that may panic unjournaled).
             // An unflagged slot used any other way stays refused.
             // (AGORA-2130: but for the panic journal's, which holds it as one always owned)
-            ? | ( ll_map_has esc sl ) ! || ( __tv_whole_only sl . pinfo all_lines ) ( __tv_held_whole m ctx sl . pinfo all_lines ) {
-                ^ ( __tv_res_unsup fname ? ( ll_map_has esc sl ) `its address goes elsewhere` `it is read or written in part` )
+            ? | ( ll_map_has esc sl ) ! || ( __tv_whole_only sl . pinfo all_lines ) ( __tv_held_whole m ctx fname pinfo sl journal ) {
+                // (the slot that stops the walk, which need not be the one it was begun again for)
+                : String who ( string_from sl )
+                ( string_push_str who ? ( ll_map_has esc sl ) `: its address goes elsewhere` ` is read or written in part` )
+                ^ ( __tv_res_unsup fname ( string_data who ) )
             } {}
             // (AGORA-1874: nor is a capture whose owner is not known one)
             : ~ i ek 0

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.33.8] — 2026-12-30
+
+### Changed
+
+- **A destructor of the program's own (`% Drop`) that a panic may leave is followed** (AGORA-2137): its parameter is in the panic journal with the release of its parts, `@__jglue_T`, since the destructor has run. `tv` reads it there, off its body, and refuses `@__jdrop_T`, which would run the destructor again. Of 323 programs, 240 more functions are `validated`, and none fewer.
+- A slot that holds an option or a result is known by its journal helper's name for it (`@__jdrop___opt.T`); a slot's flag that only the journal is told of, in a function that runs under no `recover`, is no reason to refuse it; and a release of a value's parts, or a take out of a `Vec`, whose constant flag makes it nothing is read as nothing. 156 more functions.
+- The reason "read or written in part" names the slot it is about.
+
 ## [0.33.7] — 2026-12-30
 
 ### Fixed

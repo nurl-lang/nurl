@@ -2091,6 +2091,26 @@ MVR="$ROOT/tools/fuzz/holes/moved_release_of_a_vec_whose_destructor_panics_runs_
 MVF="$(awk '/^define.*@__closure_/{match($0,/__closure_[0-9]+/); n=substr($0,RSTART,RLENGTH); v=0} /@__nurl_fn\.vec_truncate__Bomb\(/{v=1} /@nurl_journal_forget_slot\(/{ if (v && n) { print n; exit } } /^}/{n=""}' "$TMP/pnc.ll")"
 pnc1 a_view_in_the_journal_with_its_flag_down "$ONE" '' "$MVF"
 pnc1 a_view_left_in_the_journal "validated 0," '{/@nurl_journal_forget_slot(/d}' "$MVF"
+# (AGORA-2137) A destructor of the program's own: its parameter is in the journal with the release of
+# the parts, which is what a panic of its body leaves to do
+pnc1 a_destructor_of_the_programs_own "$ONE" '' __nurl_fn.drop__Bomb
+pnc1 a_destructor_a_panic_would_run_again "validated 0," '{s/@__jglue_Bomb)/@__jdrop_Bomb)/}' __nurl_fn.drop__Bomb
+pnc1 a_destructor_in_no_journal "validated 0," '{/@nurl_journal_push_drop2(/d; /@nurl_journal_forget_slot(/d}' __nurl_fn.drop__Bomb
+pnc1 a_destructor_left_in_the_journal "validated 0," '{/@nurl_journal_forget_slot(/d}' __nurl_fn.drop__Bomb
+pnc1 a_destructor_that_keeps_the_parts "validated 0," '{/@__nurl_fn\.drop_glue__Bomb(/d}' __nurl_fn.drop__Bomb
+pnc1 a_destructor_that_releases_the_parts_twice "validated 0," '{s/^  call void @__nurl_fn\.drop_glue__Bomb(.*/&\n&/}' __nurl_fn.drop__Bomb
+# …and nowhere else: a panic would leave the destructor out
+pnc1 a_value_in_the_journal_whose_destructor_a_panic_leaves_out "validated 0," '{s/@__jdrop_\([A-Za-z_]*\))/@__jglue_\1)/}' "$MVF"
+# …a release that its constant flag makes none is nothing, and one that is is asked for
+AGP="$ROOT/compiler/tests/argument_place_until_the_call.nu"
+"$NURLC" "$AGP" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$AGP" > "$TMP/pnc.core"
+pnc1 a_release_of_the_parts_that_is_none "$ONE" '' __nurl_fn.eat
+pnc1 a_release_of_the_parts_of_a_value_handed_on "validated 0," '{s/@__glueif_K(i1 false,/@__glueif_K(i1 true,/}' __nurl_fn.eat
+# …and an option's helper is named by its layout; a flag that nobody reads the journal by is none
+FRB="$ROOT/compiler/tests/front_basic.nu"
+"$NURLC" "$FRB" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$FRB" > "$TMP/pnc.core"
+pnc1 an_option_and_a_flag_in_a_journal_nobody_reads "$ONE" '' __nurl_fn.front_pool_take__Mine
+pnc1 an_option_in_the_journal_as_another "validated 0," '{s/@__jdrop___opt\.Vec__Mine)/@__jdrop_Vec__Mine)/}' __nurl_fn.front_pool_take__Mine
 # …and where no `recover` is over the function, its journal is read by nobody: a slot that is the
 # journal's alone is no slot of the graph; one the function uses besides is
 DVD="$ROOT/tools/fuzz/holes/destructor_pushing_into_its_own_vec_and_deque_while_cleared_runs_clean.nu"
