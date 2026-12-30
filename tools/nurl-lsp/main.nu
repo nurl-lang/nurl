@@ -83,6 +83,7 @@ $ `stdlib/core/slice.nu`
 // pass a number that is not a live table. The server is one thread.
 : | LspTable { LtTools LtDocs LtDocUris LtDefs LtDefsByUri LtAllNames LtIndexed }
 
+// SAFETY: it only makes the tables, once, before the server reads anything.
 unsafe @ __lsp_tables_init → v {
     = g_tools ( nurl_sym_new )
     = g_docs ( nurl_sym_new )
@@ -106,9 +107,12 @@ unsafe @ __lsp_tables_init → v {
 }
 
 // The value bound to `key` in table `t` (an owned copy; `` when absent).
+// SAFETY: a table's number comes from nurl_sym_new in __lsp_tables_init, which
+// main calls first, and no other code can name one: LspTable has no raw number.
 unsafe @ lsp_get LspTable t s key → s { ^ ( nurl_sym_get ( __lsp_table t ) key ) }
 
 // Bind `key` to a copy of `val` in table `t`.
+// SAFETY: as lsp_get.
 unsafe @ lsp_def LspTable t s key s val → v { ( nurl_sym_def ( __lsp_table t ) key val ) }
 
 @ __build_capabilities → Json {
@@ -200,14 +204,14 @@ unsafe @ lsp_def LspTable t s key s val → v { ( nurl_sym_def ( __lsp_table t )
 
 // LSP positions count UTF-16 code units; the source and compiler offsets are
 // UTF-8 bytes. This also represents EOF on a final line without a newline.
-unsafe @ __position_at_byte s text i at → Json {
+@ __position_at_byte s text i at → Json {
     : i n ( nurl_str_len text )
-    : *u p # *u text
+    : ( Slice u ) p ( slice_of_str text )
     : ~ i k 0
     : ~ i line 0
     : ~ i col 0
     ~ & < k n < k at {
-        : i c & # i . p k 255
+        : i c ( slice_byte p k )
         ? == c 10 { = line + line 1 = col 0 } {
             ? | < c 128 >= c 192 { = col + col ? >= c 240 2 1 } {}
         }
@@ -348,18 +352,14 @@ unsafe @ __position_at_byte s text i at → Json {
     ^ ( string_from uri )
 }
 
-unsafe @ __path_to_uri s path → String {
+@ __path_to_uri s path → String {
     : String out ( string_with_cap + 7 ( nurl_str_len path ) )
     ( string_push_str out `file://` )
     // Forward slashes form URI paths on every host. A Windows drive gets
     // the extra leading slash; UNC paths retain their authority.
-    : String normalized ( string_from path )
+    : ~ String normalized ( string_from path )
     ? | & >= ( string_len normalized ) 2 == ( string_get normalized 1 ) 58 != 0 ( nurl_str_starts path `\\\\` ) {
-        : ~ i k 0
-        ~ < k ( string_len normalized ) {
-            ? == ( string_get normalized k ) 92 { = . # *u ( string_data normalized ) k # u 47 } {}
-            = k + k 1
-        }
+        = normalized ( string_replace normalized `\\` `/` )
     } {}
     : String encoded ( url_path_encode ( string_data normalized ) )
     ? & >= ( string_len normalized ) 2 == ( string_get normalized 1 ) 58 {

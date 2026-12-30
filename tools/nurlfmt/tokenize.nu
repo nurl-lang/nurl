@@ -46,7 +46,10 @@ $ `stdlib/core/slice.nu`
 }
 
 // Text of token `t` as a C string; valid while `ts` lives.
+// SAFETY: every token's text ends in a NUL inside `ts`'s bytes (__fmt_emit), so
+// a string read from any place in them ends there; a place past them is "".
 unsafe @ fmt_tok_text FmtToks ts FmtTok t → s {
+    ? >= # u64 . t text # u64 ( vec_len [u] . ts text ) { ^ `` } {}
     ^ # s + # i ( vec_data [u] . ts text ) . t text
 }
 
@@ -144,14 +147,13 @@ unsafe @ fmt_tok_text FmtToks ts FmtTok t → s {
 // ── Token emission ─────────────────────────────────────────────
 // Centralised helper so callers only manage the source-window
 // [start, end) and the kind; the text goes onto `buf`.
-unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind i nl_acc → v {
+@ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf ( Slice u ) src i start i end i kind i nl_acc → v {
     : i nl_clamped ? > nl_acc 2 2 nl_acc
     : i off ( vec_len [u] buf )
     : i len - end start
     ( vec_reserve [u] buf + len 1 )
-    : s dst # s + # i ( vec_data [u] buf ) off
-    ( nurl_memcpy dst # s + # i src start len )
-    ( vec_set_len [u] buf + off len )
+    : ~ i k start
+    ~ < k end { ( vec_push [u] buf # u ( slice_byte src k ) ) = k + k 1 }
     ( vec_push [u] buf # u 0 )
     ( vec_push [FmtTok] toks @ FmtTok { kind off nl_clamped } )
 }
@@ -202,7 +204,7 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                 ~ & < j n != ( slice_byte sv j ) 10 {
                     = j + j 1
                 }
-                ( __fmt_emit toks buf src i j TT_FMT_COMMENT nl_acc )
+                ( __fmt_emit toks buf sv i j TT_FMT_COMMENT nl_acc )
                 = nl_acc 0
                 = i j
             } {
@@ -260,7 +262,7 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                                 } }
                         }
                     }
-                    ( __fmt_emit toks buf src i j kind nl_acc )
+                    ( __fmt_emit toks buf sv i j kind nl_acc )
                     = nl_acc 0
                     = i j
                 } {
@@ -285,7 +287,7 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                             ~ & < j n ( fmt_is_ident_cont ( slice_byte sv j ) ) {
                                 = j + j 1
                             }
-                            ( __fmt_emit toks buf src i j TT_FMT_INT nl_acc )
+                            ( __fmt_emit toks buf sv i j TT_FMT_INT nl_acc )
                             = nl_acc 0
                             = i j
                         } {
@@ -315,7 +317,7 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                                 } {}
                             } {}
                             = j ( __fmt_word_end sv j T )
-                            ( __fmt_emit toks buf src i j kind nl_acc )
+                            ( __fmt_emit toks buf sv i j kind nl_acc )
                             = nl_acc 0
                             = i j
                         }
@@ -349,14 +351,14 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                             ~ & < j n | == ( slice_byte sv j ) 34 == ( slice_byte sv j ) 39 {
                                 = j + j 1
                             }
-                            ( __fmt_emit toks buf src i j word nl_acc )
+                            ( __fmt_emit toks buf sv i j word nl_acc )
                             = nl_acc 0
                             = i j
                         } {
 
                             // 6) Multi-byte arrow `→` (E2 86 92)
                             ? ( __fmt_is_arrow sv i ) {
-                                ( __fmt_emit toks buf src i + i 3 TT_FMT_OP nl_acc )
+                                ( __fmt_emit toks buf sv i + i 3 TT_FMT_OP nl_acc )
                                 = nl_acc 0
                                 = i + i 3
                             } {
@@ -368,59 +370,59 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                                 //     returns 0 for OOB indices, so the third-
                                 //     byte check is bounds-safe at end-of-input.
                                 ? & & == c 46 == c2 46 == ( slice_byte sv + i 2 ) 46 {
-                                    ( __fmt_emit toks buf src i + i 3 TT_FMT_OP nl_acc )
+                                    ( __fmt_emit toks buf sv i + i 3 TT_FMT_OP nl_acc )
                                     = nl_acc 0
                                     = i + i 3
                                 } {
 
                                     // 7) Two-char operators
                                     ? & == c 61 == c2 61 {  // ==
-                                        ( __fmt_emit toks buf src i + i 2 TT_FMT_OP nl_acc )
+                                        ( __fmt_emit toks buf sv i + i 2 TT_FMT_OP nl_acc )
                                         = nl_acc 0
                                         = i + i 2
                                     } {
                                         ? & == c 33 == c2 61 {  // !=
-                                            ( __fmt_emit toks buf src i + i 2 TT_FMT_OP nl_acc )
+                                            ( __fmt_emit toks buf sv i + i 2 TT_FMT_OP nl_acc )
                                             = nl_acc 0
                                             = i + i 2
                                         } {
                                             ? & == c 60 == c2 61 {  // <=
-                                                ( __fmt_emit toks buf src i + i 2 TT_FMT_OP nl_acc )
+                                                ( __fmt_emit toks buf sv i + i 2 TT_FMT_OP nl_acc )
                                                 = nl_acc 0
                                                 = i + i 2
                                             } {
                                                 ? & == c 62 == c2 61 {  // >=
-                                                    ( __fmt_emit toks buf src i + i 2 TT_FMT_OP nl_acc )
+                                                    ( __fmt_emit toks buf sv i + i 2 TT_FMT_OP nl_acc )
                                                     = nl_acc 0
                                                     = i + i 2
                                                 } {
                                                     ? & == c 60 == c2 60 {  // <<
-                                                        ( __fmt_emit toks buf src i + i 2 TT_FMT_OP nl_acc )
+                                                        ( __fmt_emit toks buf sv i + i 2 TT_FMT_OP nl_acc )
                                                         = nl_acc 0
                                                         = i + i 2
                                                     } {
                                                         ? & == c 62 == c2 62 {  // >>
-                                                            ( __fmt_emit toks buf src i + i 2 TT_FMT_OP nl_acc )
+                                                            ( __fmt_emit toks buf sv i + i 2 TT_FMT_OP nl_acc )
                                                             = nl_acc 0
                                                             = i + i 2
                                                         } {
                                                             ? & == c 63 == c2 63 {  // ??
-                                                                ( __fmt_emit toks buf src i + i 2 TT_FMT_OP nl_acc )
+                                                                ( __fmt_emit toks buf sv i + i 2 TT_FMT_OP nl_acc )
                                                                 = nl_acc 0
                                                                 = i + i 2
                                                             } {
                                                                 ? & == c 94 == c2 94 {  // ^^
-                                                                    ( __fmt_emit toks buf src i + i 2 TT_FMT_OP nl_acc )
+                                                                    ( __fmt_emit toks buf sv i + i 2 TT_FMT_OP nl_acc )
                                                                     = nl_acc 0
                                                                     = i + i 2
                                                                 } {
                                                                     ? & == c 124 == c2 124 {  // ||
-                                                                        ( __fmt_emit toks buf src i + i 2 TT_FMT_OP nl_acc )
+                                                                        ( __fmt_emit toks buf sv i + i 2 TT_FMT_OP nl_acc )
                                                                         = nl_acc 0
                                                                         = i + i 2
                                                                     } {
                                                                         ? & == c 38 == c2 38 {  // &&
-                                                                            ( __fmt_emit toks buf src i + i 2 TT_FMT_OP nl_acc )
+                                                                            ( __fmt_emit toks buf sv i + i 2 TT_FMT_OP nl_acc )
                                                                             = nl_acc 0
                                                                             = i + i 2
                                                                         } {
@@ -428,7 +430,7 @@ unsafe @ __fmt_emit ( Vec FmtTok ) toks ( Vec u ) buf s src i start i end i kind
                                                                             // 8) Fallback: emit any single byte as an OP token. Whitelisted
                                                                             //    grammar bytes go through this path; unknown bytes too,
                                                                             //    so the round-trip test catches any mismatch.
-                                                                            ( __fmt_emit toks buf src i + i 1 TT_FMT_OP nl_acc )
+                                                                            ( __fmt_emit toks buf sv i + i 1 TT_FMT_OP nl_acc )
                                                                             = nl_acc 0
                                                                             = i + i 1
 

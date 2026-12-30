@@ -7,6 +7,9 @@ $ `stdlib/std/time.nu`
 : ~ i deadline_mode 0
 : ~ i deadline_result 2
 
+// SAFETY: `data` is the `size` bytes of `payload`, which stands for the call;
+// halves of it are written, inside those. The C entry points are called as
+// they are because they are what is probed.
 unsafe @ deadline_write TcpConn conn i mode ( Vec u ) payload → i {
     : i raw ( tcp_conn_fd conn )
     : *u data ( vec_data [u] payload )
@@ -32,16 +35,21 @@ unsafe @ deadline_write TcpConn conn i mode ( Vec u ) payload → i {
     }
 }
 
-unsafe @ deadline_run → i {
+@ letters i n → ( Vec u ) {
+    : ( Vec u ) out ( vec_with_cap [u] n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [u] out # u 65 ) = k + k 1 }
+    ^ out
+}
+
+@ deadline_run → i {
     : !TcpConn NetErr connected ? >= deadline_mode 4
     ( tcp_connect_tls `127.0.0.1` deadline_port `localhost` 0 )
     ( tcp_connect `127.0.0.1` deadline_port )
     ?? connected {
         F error → { ( nurl_eprintln ( net_err_name error ) ) ^ 2 }
         T conn → {
-            : ( Vec u ) payload ( vec_with_cap [u] 16777216 )
-            : b sized ( vec_set_len [u] payload 16777216 )
-            ( nurl_memset ( vec_data [u] payload ) 65 16777216 )
+            : ( Vec u ) payload ( letters 16777216 )
             ( tcp_set_timeout conn 2000 )
             : i start ( monotonic_ns )
             : i limit + start 100000000
