@@ -1,0 +1,35 @@
+sum	true	100001
+sum of constants	true	100001.5
+a constant first	true	100001
+a global first	true	-99999
+concat of sums	true	1000011
+and	true	1
+or	true	7
+if and	true	then
+if or	true	else
+if not and	true	else
+while or	true	in
+until and	true	3
+==	true	false
+== with constants	true	true
+if ~=	true	then
+fields	true	true
+global's fields	true	true
+elements	true	true
+any key	true	true
+calls	true	true
+a statement of calls	true	100000
+methods	true	true
+a store	true	7
+two stores	true	7	8
+an operand on the right	true	6
+a name at the end	false	a name at the end:1: attempt to index a nil value (field 'x')
+mixed	true	true
+true
+true
+where:4: attempt to index a nil value (local 'a')
+where:5: attempt to index a nil value (field 'b')
+where:4: attempt to perform arithmetic on a nil value (field 'b')
+where:4: attempt to perform arithmetic on a table value
+where:3: attempt to call a nil value (method 'm')
+where:4: attempt to compare boolean with number
