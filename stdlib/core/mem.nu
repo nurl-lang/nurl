@@ -30,6 +30,10 @@ $ `stdlib/core/vec.nu`
 // field through a pointer (`( mem_replace [String] . r out ( string_new ) )`
 // takes the output a state record holds out of it, an empty one left in
 // its place).
+// SAFETY: `place` is an inout argument, so it is a live T nobody else reads
+// or writes during the call. Its old value is taken out before `x` is stored
+// over it: each value has one owner at every step, and nothing between can
+// panic.
 unsafe @ mem_replace [T] inout T place sink T x → T {
     : *T p ( mem_addr place )
     : T old . p 0
@@ -57,21 +61,29 @@ unsafe @ mem_replace [T] inout T place sink T x → T {
 // block or writes its fields.
 : RawBlock { s ptr i size }
 
+// SAFETY: `ptr` is what the allocator gave raw_block, raw_block_zero or
+// raw_block_grow (the type is sealed), and a value is dropped once.
 % Drop RawBlock { unsafe @ drop RawBlock b → v { ( nurl_block_free . b ptr ) } }
 
 // A block of n > 0 bytes is a block, never a null pointer with a size,
 // which every user that checks an offset against the size would
 // dereference (`cell_read_u8`, Set's slots): the allocator aborts when it is
 // out of memory.
+// SAFETY: the block has `n` bytes, or one for n ≤ 0, whose size no offset is
+// below. The bytes are whatever was there: code that reads them has to go
+// through raw_block_ptr, which only unsafe code can.
 unsafe inline @ raw_block i n → RawBlock {
     ^ @ RawBlock { ( nurl_block_alloc ? > n 0 n 1 ) n }
 }
 
 // …zeroed.
+// SAFETY: as raw_block.
 unsafe inline @ raw_block_zero i n → RawBlock {
     ^ @ RawBlock { ( nurl_block_zalloc ? > n 0 n 1 ) n }
 }
 
+// SAFETY: a read of a field. The address is good until the block is dropped
+// or grown, and only unsafe code can hold or use it.
 unsafe inline @ raw_block_ptr RawBlock b → *u { ^ # *u . b ptr }
 
 // The block made `n` bytes, where it stands when the allocator can: it keeps
@@ -80,6 +92,9 @@ unsafe inline @ raw_block_ptr RawBlock b → *u { ^ # *u . b ptr }
 // (`unsafe`: only the block's own code can write its pointer. A new block, a
 // copy and the old one's release need no such function, but hold both blocks
 // at once and move every byte.)
+// SAFETY: the old address goes to the allocator and the new one takes its
+// place in the same call; `b` is an inout argument, so no other binding holds
+// the old one. Only unsafe code can have kept it (raw_block_ptr).
 unsafe @ raw_block_grow inout RawBlock b i n → v {
     = . b ptr ( nurl_realloc . b ptr ? > n 0 n 1 )
     = . b size n
@@ -115,6 +130,9 @@ unsafe @ raw_block_grow inout RawBlock b i n → v {
 // (the runtime's element release does the same, agora #608). Each round
 // drops at least the entry that panicked, so it ends. The panic already
 // on its way, the cause, keeps its own message.
+// SAFETY: a closure value is two words, its code and its captures, and this
+// reads both; nurl_recover calls it as the compiler would, on this frame,
+// while `again` is borrowed here.
 unsafe @ mem_release_rest ( @ v ) again → v {
     : *u fnp # *u again 0
     : *u env # *u again 1

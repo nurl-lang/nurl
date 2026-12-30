@@ -1,22 +1,24 @@
 // brackets — scan an embedded bracket string with a stack; print the
 // maximum nesting depth if it is fully balanced, else 0.
-$ `stdlib/core/mem.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 
-unsafe @ main → i {
+@ main → i {
     : s text `(([{}]))[]{}`
     : i n ( nurl_str_len text )
-    : RawBlock stack__blk ( raw_block * n 8 )
-    : *i stack # *i ( raw_block_ptr stack__blk )
+    : ( Slice u ) bytes ( slice_of_str text )
+    : ( Vec i ) stack__vec ( vec_zeroed [i] n )
+    : ( Slice i ) stack ( slice_prefix [i] ( slice_from_vec [i] stack__vec ) n )
     : ~ i sp 0
     : ~ i depth 0
     : ~ i maxd 0
     : ~ i bad 0
     : ~ i i 0
     ~ < i n {
-        : i c ( nurl_str_get text i )
+        : i c ( slice_byte bytes i )
         ? | == c 40 | == c 91 == c 123 {
-            = . stack sp c
+            ( slice_put [i] stack sp c )
             = sp + sp 1
             = depth + depth 1
             ? > depth maxd { = maxd depth } {}
@@ -26,7 +28,7 @@ unsafe @ main → i {
                     = bad 1
                 } {
                     = sp - sp 1
-                    : i open . stack sp
+                    : i open ( slice_at [i] stack sp )
                     : ~ i want - c 2
                     ? == c 41 { = want 40 } {}
                     ? == open want {} { = bad 1 }

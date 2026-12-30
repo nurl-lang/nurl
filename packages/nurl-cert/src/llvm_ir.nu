@@ -1011,11 +1011,13 @@ $ `util.nu`
 }
 
 // Find all registers `%[\w.]+` in `text`, pushing unique occurrences onto `out`.
-@ ll_find_regs s text ( Vec String ) out → v {
-    : ( Slice u ) t ( slice_of_str text )
+@ ll_find_regs s text ( Vec String ) out → v { ( ll_find_regs_from ( slice_of_str text ) 0 out ) }
+
+// …from byte `at` of it on.
+@ ll_find_regs_from ( Slice u ) t i at ( Vec String ) out → v {
     : i n ( slice_len [u] t )
     : ( Slice u ) pct ( slice_of_str `%` )
-    : ~ i k 0
+    : ~ i k at
     ~ < k n {
         = k ( nc_next t k n pct )
         ? < k n {

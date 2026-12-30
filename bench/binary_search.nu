@@ -6,32 +6,33 @@
 // query: the load address of step n+1 depends on the comparison at step
 // n, which is the pointer-chasing shape.
 //
-// The table (a `RawBlock`: malloc'd, released when it goes) is filled
+// The table (a `Vec`, read through a `Slice` of it) is filled
 // with `values[i] = 2 * i` — the same contents the C and Rust peers spell
 // out as a literal array.
 //
 // The `low < 64 && values[low] == target` guard is written as two nested
 // `?`s: NURL's `&` on booleans does not short-circuit, so a single `&`
-// would read `values[64]` — one past the end — whenever the lower bound
-// lands at the end of the table.
+// would ask for `values[64]` — one past the end, which panics — whenever
+// the lower bound lands at the end of the table.
 //
 // Contract: the process prints exactly one line — the checksum in
 // decimal, masked to 63 bits — and nothing else. `bench/bench.sh` gates
 // on all five language implementations printing the same line before it
 // reports a single timing number for the row.
 
-$ `stdlib/core/mem.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 
-unsafe @ main → i {
+@ main → i {
     // The workload multiplier: bench/wasmbench.sh --scale N rewrites this 1.
     : u64 BENCH_SCALE 1
     : i n 64
     : u64 iterations * 5000000 BENCH_SCALE
-    : RawBlock values__blk ( raw_block * n 8 )
-    : *u64 values # *u64 ( raw_block_ptr values__blk )
+    : ( Vec u64 ) values__vec ( vec_zeroed [u64] n )
+    : ( Slice u64 ) values ( slice_prefix [u64] ( slice_from_vec [u64] values__vec ) n )
     : ~ i z 0
     ~ < z n {
-        = . values z # u64 * 2 z
+        ( slice_put [u64] values z # u64 * 2 z )
         = z + z 1
     }
 
@@ -47,13 +48,13 @@ unsafe @ main → i {
         : ~ i high n
         ~ < low high {
             : i middle + low >> - high low 1
-            ? < . values middle target
-            { = low + middle 1 }
-            { = high middle }
+            : b below < ( slice_at [u64] values middle ) target
+            = low ? below + middle 1 low
+            = high ? below high middle
         }
 
         ? < low n {
-            ? == . values low target { = hits + hits 1 } {}
+            ? == ( slice_at [u64] values low ) target { = hits + hits 1 } {}
         } {}
 
         = k + k 1

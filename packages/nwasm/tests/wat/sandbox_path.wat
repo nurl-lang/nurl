@@ -1,0 +1,20 @@
+;; path_open and path_filestat_get of the path the test writes to address 0
+;; (tests/sandbox_test.nu): one errno behind the other.
+(module
+ (import "wasi_snapshot_preview1" "path_open" (func $open (param i32 i32 i32 i32 i32 i64 i64 i32 i32) (result i32)))
+ (import "wasi_snapshot_preview1" "path_unlink_file" (func $unlink (param i32 i32 i32) (result i32)))
+ (import "wasi_snapshot_preview1" "path_filestat_get" (func $stat (param i32 i32 i32 i32 i32) (result i32)))
+ (import "wasi_snapshot_preview1" "args_get" (func $args (param i32 i32) (result i32)))
+ (memory (export "memory") 1)
+ (func $len (result i32) (local $n i32)
+   (drop (call $args (i32.const 4096) (i32.const 0)))
+   (loop $l (if (i32.load8_u (local.get $n)) (then (local.set $n (i32.add (local.get $n) (i32.const 1))) (br $l))))
+   (local.get $n))
+ (func (export "read") (result i32) (local $n i32)
+   (local.set $n (call $len))
+   (i32.add (i32.mul (i32.const 1000) (call $stat (i32.const 3) (i32.const 1) (i32.const 0) (local.get $n) (i32.const 1024)))
+     (call $open (i32.const 3) (i32.const 1) (i32.const 0) (local.get $n) (i32.const 0) (i64.const 2) (i64.const 0) (i32.const 0) (i32.const 2048))))
+ (func (export "create") (result i32)
+   (call $open (i32.const 3) (i32.const 1) (i32.const 0) (call $len) (i32.const 9) (i64.const 64) (i64.const 0) (i32.const 0) (i32.const 2048)))
+ (func (export "unlink") (result i32) (call $unlink (i32.const 3) (i32.const 0) (call $len)))
+)

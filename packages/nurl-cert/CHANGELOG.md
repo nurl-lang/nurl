@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.33.0] — 2026-12-30
+
+Requires NURL 0.106.0.
+
+### Added
+
+- **A function that says at run time who owns its result is read with what it says** (AGORA-1970). A function whose result is its caller's on some calls and lent on others publishes which (`@__nurl_hown_pub`), and its callers release the result or not by that. `tv` had no answer for any of them, and took their word for it where they are called. Now each return is read with its answer: a result said to be the caller's is handed over there, one said to be lent is read and stays, so a wrong answer is a leak or a second owner, which the kernel refutes. An answer that is a drop flag's is the model's `clr`. One that is given under another function's key, not given on some way out, or given before another call that may overwrite it, has no answer.
+  - It finds a leak in what nurlc made (AGORA-2023): `^ @ D { y 3 }` over a text that was copied, said to be lent.
+  - `vec_get` of any type, `pick`-like functions, and every reader of an element (`vec_at`, `box_get`, `box_clone`) are `validated`: what is read out of the memory that a borrowed parameter holds is a part of that parameter.
+- `formal/CLAIM.md` asks no more that such a callee tell the truth where it is `validated` itself.
+
+### Changed
+
+- A line's registers are read where they lie, not out of a copy of the line.
+
+### Fixed
+
+- **The question a caller asks of who owns a result (`@__nurl_ret_own`) is taken for one only where the module's helper is the one nurlc writes**: a caller was `validated` over a helper that turned the answer round. The same holds of `@__nurl_hown_pub`.
+
+## [0.32.0] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2038) where a closure gives a binding it captures a new value, `\ → v { = out ( txt ) }`, and is called more than once, or in a loop. The closure's package names the binding, and the first call, which replaces what the binding holds, ended the package with every other view of it. Where a function does nothing with such a closure but call it, its variable holds the environment, and each call is a call of the closure's code on the environment, the arguments and the captured bindings: what a call through the package runs (`Step.callc`). A view of the old value is still ended by the call. The stub of an assumed function names the closure's code for such a call, as its term would. Both the translator and the kernel's own (`C.Elab`) do so.
+
+### Known remaining
+
+- Such a closure handed to a function, or captured by another closure, has no proof yet: a function handed it cannot say what the call replaces (`NoRepl`).
+
 ## [0.30.3] — 2026-12-30
 
 ### Changed

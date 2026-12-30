@@ -60,7 +60,7 @@ $ `stdlib/core/slice.nu`
 // Groups past the tenth are consumed, so `pos` still lands after the
 // encoding, but they contribute nothing: the value stays inside 64 bits
 // and every caller's range check still sees a number it can judge.
-@ wc_uleb inout Wc c → i {
+inline @ wc_uleb inout Wc c → i {
     : ~ i result 0
     : ~ i shift 0
     : ~ b more T
@@ -199,9 +199,11 @@ $ `stdlib/core/slice.nu`
 // The decoded state, read-only (a Module is frozen once decoded).
 @ module_impl Module h → ModuleImpl { ^ ( arc_get [ModuleImpl] . h a ) }
 
-// The decoded state's address, for the interpreter's predecoded records,
-// which point into it: nothing writes a decoded module, and an instance
-// holds a share of it for as long as it runs.
+// The decoded state's address, for the interpreter: it stays where it is, and
+// an instance holds a share of the module for as long as it runs.
+// SAFETY: only hands out the address. What is written through it is `has_vec`
+// (validate_func), set to 1 when a function with vectors is met: one word that
+// only ever gets that value, whichever thread is first.
 unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a ) }
 
 // The section records are boxed in their tables (a *FuncType, a *WFunc …
@@ -344,13 +346,20 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 
 // ── section decoders ─────────────────────────────────────────────
 
+// The most parameters and the most results a function type may have, as in
+// every other runtime (the WebAssembly JavaScript interface's limits). The
+// predecoder and the JIT pack both counts into one word.
+: i TYPE_MOST 1000
+
 @ __read_functype inout Wc c inout ModuleImpl m → ( Box FuncType ) {
     ? != 96 ( wc_u8 c ) { ( __mod_err m `malformed function type` ) } {}
     : i np ( __chk_count c m ( wc_u32 c ) `bad param count` )
+    ? > np TYPE_MOST { ( __mod_err m `function parameters count exceeds 1000` ) } {}
     : ( Vec i ) params ( vec_new [i] )
     : ~ i a 0
     ~ < a np { ( vec_push [i] params ( __valtype c m ) ) = a + a 1 }
     : i nr ( __chk_count c m ( wc_u32 c ) `bad result count` )
+    ? > nr TYPE_MOST { ( __mod_err m `function results count exceeds 1000` ) } {}
     : ( Vec i ) results ( vec_new [i] )
     : ~ i b 0
     ~ < b nr { ( vec_push [i] results ( __valtype c m ) ) = b + b 1 }
@@ -850,28 +859,17 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 
 @ module_export_func Module m__h s name → i { ^ ( _module_export_func ( module_impl m__h ) name ) }
 
-// The *FuncType of any function index — imported (low indices) or defined —
-// as an opaque pointer; #s 0 if out of range.
+// The index of the type of any function, imported (low indices) or defined;
+// -1 when there is no such function.
 // (`inout` only so the record is passed by address: it is read, never
 // written, and on the import-call path a by-value copy of it per call
 // showed up as 2 % of the instructions.)
-unsafe @ _module_func_type inout ModuleImpl m i fidx → s {
-    ^ ?? ( vec_get [( Box FuncType )] . m types ( _module_func_typeidx m fidx ) ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 }
-}
-
-// …and its index, -1 when there is no such function.
-unsafe @ _module_func_typeidx inout ModuleImpl m i fidx → i {
+@ _module_func_typeidx inout ModuleImpl m i fidx → i {
     ? < fidx 0 { ^ -1 } {}
     ? < fidx . m num_import_funcs {
-        : s wp ?? ( vec_get [( Box WImport )] . m imports fidx ) { T x → # s ( box_ptr [WImport] x ) F → # s 0 }
-        ? == # i wp 0 { ^ -1 } {}
-        : *WImport w # *WImport wp
-        ^ . w typeidx
+        ^ ?? ( vec_get [( Box WImport )] . m imports fidx ) { T x → . ( box_get [WImport] x ) typeidx F → -1 }
     } {}
-    : s fp ?? ( vec_get [( Box WFunc )] . m funcs - fidx . m num_import_funcs ) { T x → # s ( box_ptr [WFunc] x ) F → # s 0 }
-    ? == # i fp 0 { ^ -1 } {}
-    : *WFunc f # *WFunc fp
-    ^ . f typeidx
+    ^ ?? ( vec_get [( Box WFunc )] . m funcs - fidx . m num_import_funcs ) { T x → . ( box_get [WFunc] x ) typeidx F → -1 }
 }
 
 // The type of function `fidx` (imported or defined), copied out of the

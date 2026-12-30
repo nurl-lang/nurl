@@ -3006,18 +3006,22 @@ static inline double nurl__atof_core(const char *p, long long len,
 }
 
 /* The value of a text that is a plain decimal and nothing else, or a NaN: the
- * same code twice, once for the processors that have shorter ways to say it. */
+ * same code twice, once for the processors that have shorter ways to say it.
+ * (Each from a line of the cache on: short decimals were read 7 % slower where
+ * it began in the middle of one, and where the link puts the runtime's
+ * functions changes with the program.) */
 int nurl_cpu_x86_v3(void);
 #if defined(NURL_HAVE_U128) && defined(__SSE2__)
+#define NURL__ON_A_LINE __attribute__((noinline, aligned(64)))
 #define NURL__FLOAT_PLAIN(name, json) \
     static double name(const char *p, long long n) { \
         double v; \
         return (unsigned long long)n - 1 < 20 && p && nurl__atof_plain(p, n, &v, json) ? v : nurl__qnan(); \
     }
-__attribute__((noinline, target("avx2,bmi,bmi2,lzcnt"))) NURL__FLOAT_PLAIN(nurl__float_plain_v3, 0)
-__attribute__((noinline)) NURL__FLOAT_PLAIN(nurl__float_plain_v1, 0)
-__attribute__((noinline, target("avx2,bmi,bmi2,lzcnt"))) NURL__FLOAT_PLAIN(nurl__float_json_v3, 1)
-__attribute__((noinline)) NURL__FLOAT_PLAIN(nurl__float_json_v1, 1)
+NURL__ON_A_LINE __attribute__((target("avx2,bmi,bmi2,lzcnt"))) NURL__FLOAT_PLAIN(nurl__float_plain_v3, 0)
+NURL__ON_A_LINE NURL__FLOAT_PLAIN(nurl__float_plain_v1, 0)
+NURL__ON_A_LINE __attribute__((target("avx2,bmi,bmi2,lzcnt"))) NURL__FLOAT_PLAIN(nurl__float_json_v3, 1)
+NURL__ON_A_LINE NURL__FLOAT_PLAIN(nurl__float_json_v1, 1)
 static inline double nurl__float_plain(const char *p, long long n) {
     return nurl_cpu_x86_v3() > 0 ? nurl__float_plain_v3(p, n) : nurl__float_plain_v1(p, n);
 }
@@ -3040,7 +3044,7 @@ double nurl_float_json(const char *p, long long n) { return nurl__float_plain(p,
  * `n` bytes is read, whatever it is handed. */
 typedef long long nurl__pair __attribute__((vector_size(16)));
 #if defined(NURL_HAVE_U128) && defined(__SSE2__)
-__attribute__((noinline, target("avx2,bmi,bmi2,lzcnt")))
+NURL__ON_A_LINE __attribute__((target("avx2,bmi,bmi2,lzcnt")))
 static nurl__pair nurl__float_json2_v3(const char *p, long long n, long long n1, long long at) {
     static const unsigned char upto[32] = {
         255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
