@@ -83,7 +83,7 @@ $ `stdlib/core/slice.nu`
 // spec lets the server reply with a JSON-RPC Parse Error, but for the
 // MVP a clean drop + best-effort log to stderr is enough.
 
-unsafe @ read_message → ?Json {
+@ read_message → ?Json {
     : ~ i clen 0
     : ~ b have_clen F
     : ~ b done F
@@ -127,9 +127,8 @@ unsafe @ read_message → ?Json {
     // valid LSP payloads, so a plain string copy is safe.
     : String src ( string_with_cap got )
     : ~ i k 0
-    : *u data ( vec_data [u] body )
     ~ < k got {
-        ( string_push_char src # i . data k )
+        ( string_push_char src # i ( vec_at [u] body k ) )
         = k + k 1
     }
     : !Json JsonError pr ( json_parse ( string_data src ) )

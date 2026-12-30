@@ -498,81 +498,103 @@ simd @ __jd_parse ( Vec JdEntry ) values ( Vec u ) spare ( Slice u ) text → i 
         : ~ i c ( slice_byte text k )
         // The token behind the value, which is the `i`th.
         : ~ i after ( slice_at [i] p 2 )
-        ? & == closer 93 ( __jd_digit c ) {
-            // (Of long texts of numbers this is all there is.) Two in a row are
-            // mostly told at once.
-            : i k2 ( slice_at [i] p 4 )
-            : i after2 ( slice_at [i] p 6 )
-            : ~ v128 two ( nurl_v128_zero )
-            ? && && > - after k 15 ( __jd_digit ( slice_byte text k2 ) ) == ( slice_byte text after ) 44 {
-                = two ( float_json_two ( slice_window [u] text k - after2 k ) - after k - k2 k )
-            } {}
-            : u64 bits ( nurl_v128_get64 two 0 )
-            ? != bits # u64 0 {
-                : ( Slice JdEntry ) both ( slice_window [JdEntry] table n 2 )
-                ( slice_put [JdEntry] both 0 @ JdEntry { | << k 4 JD_NUM # i bits } )
-                ( slice_put [JdEntry] both 1 @ JdEntry { | << k2 4 JD_NUM # i ( nurl_v128_get64 two 1 ) } )
-                = after after2
-                = n + n 1
-                = count + count 1
-                = i + i 3
-            } {
-                : ~ f x ( __jd_value text k after )
-                ? != x x {
-                    = x ( __jd_hard text k after )
-                    ? == x ( float_inf ) { ^ -1 } {}
+        : ~ b told F
+        ? & == closer 93 == c 91 {
+            // (A point, `[1.25,2.5]`, as maps have by the million, is told at once.)
+            : i comma ( slice_at [i] p 4 )
+            : i end ( slice_at [i] p 8 )
+            ? & == ( slice_byte text comma ) 44 == ( slice_byte text end ) 93 {
+                : i k2 ( slice_at [i] p 6 )
+                : v128 two ( float_json_two ( slice_window [u] text after - end after ) - comma after - k2 after )
+                : u64 bits ( nurl_v128_get64 two 0 )
+                ? && != bits # u64 0 < depth JSON_MAX_DEPTH {
+                    : ( Slice JdEntry ) three ( slice_window [JdEntry] table n 3 )
+                    ( slice_put [JdEntry] three 0 @ JdEntry { | << 2 4 JD_ARR + n 3 } )
+                    ( slice_put [JdEntry] three 1 @ JdEntry { | << after 4 JD_NUM # i bits } )
+                    ( slice_put [JdEntry] three 2 @ JdEntry { | << k2 4 JD_NUM # i ( nurl_v128_get64 two 1 ) } )
+                    = after ( slice_at [i] p 10 )
+                    = n + n 2
+                    = i + i 5
+                    = told T
                 } {}
-                ( slice_put [JdEntry] table n @ JdEntry { | << k 4 JD_NUM ( f64_to_bits x ) } )
-                = i + i 1
-            }
-        } {
-            : ~ i j 0
-            ? == closer 125 {
-                ? | != c 34 != ( slice_byte text ( slice_at [i] p 4 ) ) 58 { ^ -1 } {}
-                ? < after JD_ESCAPED { ( slice_put [JdEntry] table n @ JdEntry { | << + k 1 4 | JD_STR JD_NAME - - after k 1 } ) } {
-                    ? ! ( __jd_escaped spare text table n + k 1 - after JD_ESCAPED JD_NAME ) { ^ -1 } {}
-                }
-                = n + n 1
-                = j 3
-                = k ( slice_at [i] p 6 )
-                = c ( slice_byte text k )
-                = after ( slice_at [i] p 8 )
             } {}
-            = i + + i j 1
-            ? == c 34 {
-                ? < after JD_ESCAPED { ( slice_put [JdEntry] table n @ JdEntry { | << + k 1 4 JD_STR - - after k 1 } ) } {
-                    ? ! ( __jd_escaped spare text table n + k 1 - after JD_ESCAPED 0 ) { ^ -1 } {}
-                }
-                = i + i 1
-                = after ( slice_at [i] p + * 2 j 4 )
-            } {
-                ? | == c 123 == c 91 {
-                    ? >= depth JSON_MAX_DEPTH { ^ -1 } {}
-                    ? != ( slice_byte text after ) + c 2 {
-                        ( slice_put [JdEntry] table n @ JdEntry { | << top 8 closer + count 1 } )
-                        = depth + depth 1
-                        = top n
-                        = closer + c 2
-                        = count 0
-                        = n + n 1
-                        continue
+        } {}
+        ? told {} { ? & == closer 93 ( __jd_digit c ) {
+                // (Of long texts of numbers this is all there is.) Two in a row are
+                // mostly told at once.
+                : i k2 ( slice_at [i] p 4 )
+                : i after2 ( slice_at [i] p 6 )
+                : ~ v128 two ( nurl_v128_zero )
+                ? && && > - after k 15 ( __jd_digit ( slice_byte text k2 ) ) == ( slice_byte text after ) 44 {
+                    = two ( float_json_two ( slice_window [u] text k - after2 k ) - after k - k2 k )
+                } {}
+                : u64 bits ( nurl_v128_get64 two 0 )
+                ? != bits # u64 0 {
+                    : ( Slice JdEntry ) both ( slice_window [JdEntry] table n 2 )
+                    ( slice_put [JdEntry] both 0 @ JdEntry { | << k 4 JD_NUM # i bits } )
+                    ( slice_put [JdEntry] both 1 @ JdEntry { | << k2 4 JD_NUM # i ( nurl_v128_get64 two 1 ) } )
+                    = after after2
+                    = n + n 1
+                    = count + count 1
+                    = i + i 3
+                } {
+                    : ~ f x ( __jd_value text k after )
+                    ? != x x {
+                        = x ( __jd_hard text k after )
+                        ? == x ( float_inf ) { ^ -1 } {}
                     } {}
-                    // (Nothing in it.)
+                    ( slice_put [JdEntry] table n @ JdEntry { | << k 4 JD_NUM ( f64_to_bits x ) } )
+                    = i + i 1
+                }
+            } {
+                : ~ i j 0
+                ? == closer 125 {
+                    ? | != c 34 != ( slice_byte text ( slice_at [i] p 4 ) ) 58 { ^ -1 } {}
+                    ? < after JD_ESCAPED { ( slice_put [JdEntry] table n @ JdEntry { | << + k 1 4 | JD_STR JD_NAME - - after k 1 } ) } {
+                        ? ! ( __jd_escaped spare text table n + k 1 - after JD_ESCAPED JD_NAME ) { ^ -1 } {}
+                    }
+                    = n + n 1
+                    = j 3
+                    = k ( slice_at [i] p 6 )
+                    = c ( slice_byte text k )
+                    = after ( slice_at [i] p 8 )
+                } {}
+                = i + + i j 1
+                ? == c 34 {
+                    ? < after JD_ESCAPED { ( slice_put [JdEntry] table n @ JdEntry { | << + k 1 4 JD_STR - - after k 1 } ) } {
+                        ? ! ( __jd_escaped spare text table n + k 1 - after JD_ESCAPED 0 ) { ^ -1 } {}
+                    }
                     = i + i 1
                     = after ( slice_at [i] p + * 2 j 4 )
-                    ( slice_put [JdEntry] table n @ JdEntry { >> + c 2 5 + n 1 } )
                 } {
-                    ? ( __jd_digit c ) {
-                        : ~ f x ( __jd_value text k after )
-                        ? != x x {
-                            = x ( __jd_hard text k after )
-                            ? == x ( float_inf ) { ^ -1 } {}
+                    ? | == c 123 == c 91 {
+                        ? >= depth JSON_MAX_DEPTH { ^ -1 } {}
+                        ? != ( slice_byte text after ) + c 2 {
+                            ( slice_put [JdEntry] table n @ JdEntry { | << top 8 closer + count 1 } )
+                            = depth + depth 1
+                            = top n
+                            = closer + c 2
+                            = count 0
+                            = n + n 1
+                            continue
                         } {}
-                        ( slice_put [JdEntry] table n @ JdEntry { | << k 4 JD_NUM ( f64_to_bits x ) } )
+                        // (Nothing in it.)
+                        = i + i 1
+                        = after ( slice_at [i] p + * 2 j 4 )
+                        ( slice_put [JdEntry] table n @ JdEntry { >> + c 2 5 + n 1 } )
                     } {
-                        : i w ( __jd_word text k c )
-                        ? | == w 0 ! ( __jd_ends text + k >> w 3 after ) { ^ -1 } {}
-                        ( slice_put [JdEntry] table n @ JdEntry { | << k 4 & w 7 >> w 3 } )
+                        ? ( __jd_digit c ) {
+                            : ~ f x ( __jd_value text k after )
+                            ? != x x {
+                                = x ( __jd_hard text k after )
+                                ? == x ( float_inf ) { ^ -1 } {}
+                            } {}
+                            ( slice_put [JdEntry] table n @ JdEntry { | << k 4 JD_NUM ( f64_to_bits x ) } )
+                        } {
+                            : i w ( __jd_word text k c )
+                            ? | == w 0 ! ( __jd_ends text + k >> w 3 after ) { ^ -1 } {}
+                            ( slice_put [JdEntry] table n @ JdEntry { | << k 4 & w 7 >> w 3 } )
+                        }
                     }
                 }
             }

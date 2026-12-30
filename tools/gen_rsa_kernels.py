@@ -16,7 +16,9 @@ def mul_kernel(n):
     L = []
     L.append("// a·b·R^-1 into rp (n = %d limbs, not yet reduced below m); returns" % n)
     L.append("// the bit above them. Straight-line: tools/gen_rsa_kernels.py.")
-    L.append("unsafe @ __rm_mul%d * i ap * i bp * i mp u64 n0 * i rp → u64 {" % n)
+    L.append("// SAFETY: requires %d limbs at ap, bp, mp and rp; every index is a literal" % n)
+    L.append("// below that. Called by _rm_mul_d with a context's and a scratch's vectors.")
+    L.append("raw @ __rm_mul%d * i ap * i bp * i mp u64 n0 * i rp → u64 {" % n)
     for v in ("z", "x", "y"):
         for w in range(3):
             L.append("    : ~ u64 %s%d 0" % (v, w))
@@ -46,7 +48,8 @@ def sqr_kernel(n):
     L = []
     L.append("// a²·R^-1 into rp, as __rm_mul%d with each column's cross products" % n)
     L.append("// summed once and doubled.")
-    L.append("unsafe @ __rm_sqr%d * i ap * i mp u64 n0 * i rp → u64 {" % n)
+    L.append("// SAFETY: as __rm_mul%d, of one operand." % n)
+    L.append("raw @ __rm_sqr%d * i ap * i mp u64 n0 * i rp → u64 {" % n)
     L.append("    : ~ u64 z0 0")
     L.append("    : ~ u64 z1 0")
     L.append("    : ~ u64 z2 0")

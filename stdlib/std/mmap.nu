@@ -35,13 +35,16 @@ $ `stdlib/core/errors.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/arc.nu`
 
-// `p` / `n`: the bytes. `mapped`: they are a mapping to unmap; otherwise
-// they are `owned`'s.
-raw : MappedFileImpl { * u p i n b mapped ( Vec u ) owned }
+// `mapped`: the bytes are the mapping `map`, to unmap; otherwise `map` is
+// empty and they are `owned`'s.
+raw : MappedFileImpl { ( Slice u ) map b mapped ( Vec u ) owned }
 
 % Drop MappedFileImpl {
+    // SAFETY: `mapped` is T only on the state __file_map / file_map_stat built
+    // from a mapping of exactly `map`'s length (the struct is sealed), and
+    // the Arc runs this once, after the last handle and every view of it.
     unsafe @ drop MappedFileImpl x → v {
-        ? . x mapped { ( nurl_file_unmap . x p . x n ) } {}
+        ? . x mapped { ( nurl_file_unmap ( slice_data [u] . x map ) ( slice_len [u] . x map ) ) } {}
     }
 }
 
@@ -56,15 +59,13 @@ raw : MappedFileImpl { * u p i n b mapped ( Vec u ) owned }
 % Sync MappedFile {}
 
 // A file read whole: the MappedFile owns the bytes.
-unsafe @ __mf_of_vec sink ( Vec u ) v → MappedFile {
-    : *u p ( vec_data [u] v )
-    : i n ( vec_len [u] v )
-    ^ @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { p n F v } ) }
+@ __mf_of_vec sink ( Vec u ) v → MappedFile {
+    ^ @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { ( slice_empty [u] ) F v } ) }
 }
 
 // Map the whole of `path` read-only (or read it, where the platform does
 // not map files).
-unsafe @ file_map s path → !MappedFile IoErr { ^ ( __file_map path F ) }
+@ file_map s path → !MappedFile IoErr { ^ ( __file_map path F ) }
 
 // The same for a loader that reads the whole file once, front to back (a
 // model's weights onto a device): every page is mapped in one pass
@@ -72,7 +73,7 @@ unsafe @ file_map s path → !MappedFile IoErr { ^ ( __file_map path F ) }
 // threads do not each take a page fault at a time, and the kernel reads
 // ahead for the one sequential sweep (MADV_SEQUENTIAL, FILE_FLAG_SEQUENTIAL_SCAN).
 // Where a hint is unknown the mapping is file_map's.
-unsafe @ file_map_stream s path → !MappedFile IoErr { ^ ( __file_map path T ) }
+@ file_map_stream s path → !MappedFile IoErr { ^ ( __file_map path T ) }
 
 // The runtime maps the file (stdlib/runtime_core.c): the mapping, its
 // length in `len[0]` — -1 on failure with errno set, 0 for an empty file
@@ -83,12 +84,16 @@ unsafe @ file_map_stream s path → !MappedFile IoErr { ^ ( __file_map path T ) 
 
 & `c` @ nurl_file_unmap *u p i n → v
 
+// SAFETY: `len` is the one word nurl_file_map writes, and m[0 .. n) is a
+// mapping of its own when n > 0. The pages are the file's: another process
+// that cuts the file short makes a read past its new end fault (SIGBUS),
+// as with every mapping; no other memory is reached.
 unsafe @ __file_map s path b stream → !MappedFile IoErr {
     ? == # i path 0 { ^ @ !MappedFile IoErr { F @ IoErr { Other } } } {}
     : ( Vec i ) len ( vec_zeroed [i] 1 )
     : *u m ( nurl_file_map path ? stream 1 0 ( vec_data [i] len ) )
     : i n ( vec_at [i] len 0 )
-    ? > n 0 { ^ @ !MappedFile IoErr { T @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { m n T ( vec_new [u] ) } ) } } } {}
+    ? > n 0 { ^ @ !MappedFile IoErr { T @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { ( slice_from_raw [u] m n ) T ( vec_new [u] ) } ) } } } {}
     ? == n 0 { ^ @ !MappedFile IoErr { T ( __mf_of_vec ( vec_new [u] ) ) } } {}
     ? == n -1 { ^ @ !MappedFile IoErr { F ( _io_err_of_kind ( errno_kind ) ) } } {}
     ?? ( read_file_bytes path ) {
@@ -102,6 +107,7 @@ unsafe @ __file_map s path b stream → !MappedFile IoErr {
 // the platform maps no files (wasm): the bytes are then read, a second open.
 : MappedStat { MappedFile file ? FileStat st }
 
+// SAFETY: as __file_map; `st` is written during the call only.
 unsafe @ file_map_stat s path → !MappedStat IoErr {
     ? == # i path 0 { ^ @ !MappedStat IoErr { F @ IoErr { Other } } } {}
     : ( Vec i ) len ( vec_zeroed [i] 1 )
@@ -110,7 +116,7 @@ unsafe @ file_map_stat s path → !MappedStat IoErr {
     : i n ( vec_at [i] len 0 )
     ? == n -1 { ^ @ !MappedStat IoErr { F ( _io_err_of_kind ( errno_kind ) ) } } {}
     ? < n 0 { ^ @ !MappedStat IoErr { T @ MappedStat { \ ( file_map path ) @ ?FileStat { F } } } } {}
-    : MappedFile f ? > n 0 @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { m n T ( vec_new [u] ) } ) } ( __mf_of_vec ( vec_new [u] ) )
+    : MappedFile f ? > n 0 @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { ( slice_from_raw [u] m n ) T ( vec_new [u] ) } ) } ( __mf_of_vec ( vec_new [u] ) )
     ^ @ !MappedStat IoErr { T @ MappedStat { f @ ?FileStat { T st } } }
 }
 
@@ -118,14 +124,17 @@ unsafe @ file_map_stat s path → !MappedStat IoErr {
 // MappedFile owns them.
 @ mapped_of_bytes sink ( Vec u ) v → MappedFile { ^ ( __mf_of_vec v ) }
 
-@ mapped_len MappedFile m → i { ^ . ( arc_get [MappedFileImpl] . m a ) n }
+@ mapped_len MappedFile m → i { ^ ( slice_len [u] ( mapped_bytes m ) ) }
 
 // The bytes as a checked view: it lives no longer than `m` (the borrow
 // checker holds it to that), and every index is bounds-checked — a loop
-// over a slice_window of it keeps its checks out of the loop.
-unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
+// over a slice_window of it keeps its checks out of the loop. It is
+// read-only: it is lent out of the Arc's payload, so a write through it,
+// which would fault on the mapping's pages, does not compile.
+@ mapped_bytes MappedFile m → ( Slice u ) {
     : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
-    ^ ( slice_from_raw [u] . x p . x n )
+    ? . x mapped { ^ . x map } {}
+    ^ ( slice_from_vec [u] . x owned )
 }
 
 // The bytes of a page of memory here: what the kernel reads a mapping in,
@@ -155,19 +164,21 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
 @ mapped_willneed MappedFile m i off i n → v {
     : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
     ? . x mapped {} { ^ }
+    : ( Slice u ) all . x map
+    : i size ( slice_len [u] all )
     : i adv ( posix_const `MADV_WILLNEED` )
     ? < adv 0 { ^ } {}
     // (no sum that can overflow: the start inside the mapping first, the
     // length then held to what is left of it)
-    ? | < n 1 >= off . x n { ^ } {}
+    ? | < n 1 >= off size { ^ } {}
     // (a start before the mapping: what of [off, off + n) is inside it)
     : i n1 ? < off 0 + n off n
     ? < n1 1 { ^ } {}
     : i lo0 ? < off 0 0 off
-    : i hi ? > n1 - . x n lo0 . x n + lo0 n1
+    : i hi ? > n1 - size lo0 size + lo0 n1
     : i lo - lo0 % lo0 ( __mf_page )
     ? <= hi lo { ^ } {}
-    : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
+    : i _r ( madvise # *u + # i ( slice_data [u] all ) lo - hi lo # i32 adv )
 }
 
 // Let go of bytes [off, off + n) of the mapping in this process (madvise
@@ -181,24 +192,28 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
 @ mapped_dontneed MappedFile m i off i n → v {
     : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
     ? . x mapped {} { ^ }
+    : ( Slice u ) all . x map
+    : i size ( slice_len [u] all )
     : i adv ( posix_const `MADV_DONTNEED` )
     ? < adv 0 { ^ } {}
     // (no sum that can overflow: the start inside the mapping first, the
     // length then held to what is left of it; rounding up stays within
     // a page of a start inside the mapping)
-    ? | < n 1 >= off . x n { ^ } {}
+    ? | < n 1 >= off size { ^ } {}
     // (a start before the mapping: what of [off, off + n) is inside it)
     : i n1 ? < off 0 + n off n
     ? < n1 1 { ^ } {}
     : i lo0 ? < off 0 0 off
-    : i hi0 ? > n1 - . x n lo0 . x n + lo0 n1
+    : i hi0 ? > n1 - size lo0 size + lo0 n1
     : i pg ( __mf_page )
     : i lo ? == % lo0 pg 0 lo0 + - lo0 % lo0 pg pg
-    : i hi ? == hi0 . x n hi0 - hi0 % hi0 pg
+    : i hi ? == hi0 size hi0 - hi0 % hi0 pg
     ? <= hi lo { ^ } {}
-    : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
+    : i _r ( madvise # *u + # i ( slice_data [u] all ) lo - hi lo # i32 adv )
 }
 
 // The address of the bytes, for a hand-off that takes a pointer (a device
-// upload). raw: the caller keeps `m` alive while it is used.
-raw @ mapped_ptr MappedFile m → *u { ^ . ( arc_get [MappedFileImpl] . m a ) p }
+// upload).
+// SAFETY: a read of the view's address. The caller keeps `m` for as long as
+// it uses the address, reads mapped_len bytes at most, and writes none.
+raw @ mapped_ptr MappedFile m → *u { ^ ( slice_data [u] ( mapped_bytes m ) ) }

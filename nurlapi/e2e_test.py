@@ -1665,14 +1665,17 @@ def t_voice_relay(c: Client) -> None:
     for _ in range(150):
         a.send(2, big)
         assert late.recv() == (2, big)
-    voices, told = 0, 0
-    while told != 3:
+    # (an outbox gives up its oldest: the last frame of all always arrives)
+    a.send(2, b"end")
+    voices, told, data = 0, 0, b""
+    while data != b"end":
         op, data = slow.recv()
         if op == 1:
             told = json.loads(data)["count"]
-        else:
+        elif data != b"end":
             voices += 1
     assert_true("it lost some voice", voices < 350, str(voices))
+    assert_eq("it was told of the third", told, 3)
     ok("and learns who is there all the same")
     # one that begins a frame and does not end it is gone in 2 s, not in 30
     half = _Ws(c.base, chan)

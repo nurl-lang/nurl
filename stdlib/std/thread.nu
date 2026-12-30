@@ -216,6 +216,10 @@ $ `stdlib/core/rcbox.nu`
 : ThreadImpl { i settled RawBlock tid }
 
 % Drop ThreadImpl {
+    // SAFETY: the last handle goes once, and `settled` is 0 only from the start of
+    // a thread until somebody joins or detaches it, over or not: __thread_start
+    // sets it to 0 when the block holds the thread, __thread_claim takes it from
+    // there.
     unsafe @ drop ThreadImpl t → v {
         ? == 0 . t settled { ( nurl_pthread_detach_ptr ( raw_block_ptr . t tid ) ) } {}
     }
@@ -232,11 +236,21 @@ $ `stdlib/core/rcbox.nu`
 // platform's pthread layout is; `obj` caches its address.
 : MutexImpl { RawBlock blk }
 
-% Drop MutexImpl { unsafe @ drop MutexImpl m → v { ( pthread_mutex_destroy ( raw_block_ptr . m blk ) ) } }
+% Drop MutexImpl {
+    // SAFETY: the block holds a mutex from mutex_new on, and stands until after
+    // this. No other handle is left, so no thread waits for it or can lock it. One
+    // that was never unlocked may go too: the C libraries and the runtime's own
+    // versions answer EBUSY for it or let it go, and reach for nothing but the
+    // block.
+    unsafe @ drop MutexImpl m → v { ( pthread_mutex_destroy ( raw_block_ptr . m blk ) ) }
+}
 
 : CondImpl { RawBlock blk }
 
-% Drop CondImpl { unsafe @ drop CondImpl c → v { ( nurl_fcond_destroy ( raw_block_ptr . c blk ) ) } }
+% Drop CondImpl {
+    // SAFETY: as MutexImpl's, of a condition from cond_new on.
+    unsafe @ drop CondImpl c → v { ( nurl_fcond_destroy ( raw_block_ptr . c blk ) ) }
+}
 
 : Mutex { ( Shared MutexImpl ) ctl }
 : Cond { ( Shared CondImpl ) ctl }
@@ -458,7 +472,11 @@ $ `stdlib/core/rcbox.nu`
 // panics, naming the call: it would wait for itself (agora #455).
 : LkLatch { RawBlock blk }
 
-% Drop LkLatch { unsafe @ drop LkLatch x → v { ( nurl_lk_destroy ( raw_block_ptr . x blk ) ) } }
+% Drop LkLatch {
+    // SAFETY: as MutexImpl's, of the lock a Locked is made with; who waits for it
+    // or holds it has a handle of the Locked, and none is left.
+    unsafe @ drop LkLatch x → v { ( nurl_lk_destroy ( raw_block_ptr . x blk ) ) }
+}
 
 @ __lk_latch → LkLatch {
     : RawBlock b ( raw_block_zero ( nurl_lk_size ) )

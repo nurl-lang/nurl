@@ -103,30 +103,42 @@ $ `stdlib/core/vec.nu`
 
 @ host_port i id → i { ^ ( nurl_host_port id ) }
 
+// SAFETY: each address goes with the length of its own Vec, all three
+// borrowed for the call; the runtime takes no more datagrams than fit in
+// every one of them, and refuses a slot below 1.
 unsafe @ host_udp_recv i id ( Vec u ) buf i slot ( Vec i ) lens ( Vec u ) peers → i {
     ^ ( nurl_host_udp_recv id ( vec_data [u] buf ) ( vec_len [u] buf ) slot ( vec_data [i] lens ) ( vec_len [i] lens ) ( vec_data [u] peers ) ( vec_len [u] peers ) )
 }
 
+// SAFETY: as host_udp_recv; the runtime refuses lengths that are negative or
+// run past `out`.
 unsafe @ host_udp_reply i id ( Vec u ) out ( Vec i ) lens → i {
     ^ ( nurl_host_udp_reply id ( vec_data [u] out ) ( vec_len [u] out ) ( vec_data [i] lens ) ( vec_len [i] lens ) )
 }
 
+// SAFETY: as host_udp_recv; the runtime refuses a `peer` shorter than 24
+// bytes.
 unsafe @ host_accept i id ( Vec u ) peer → i {
     ^ ( nurl_host_accept id ( vec_data [u] peer ) ( vec_len [u] peer ) )
 }
 
 @ host_file_open s path → i { ^ ( nurl_host_file_open path ) }
 
+// SAFETY: as host_udp_recv; the runtime refuses an `off` and `n` that are not
+// inside `buf`, without a sum that could wrap.
 unsafe @ host_read i id ( Vec u ) buf i off i n → i {
     ^ ( nurl_host_read id ( vec_data [u] buf ) ( vec_len [u] buf ) off n )
 }
 
+// SAFETY: as host_read.
 unsafe @ host_write i id ( Vec u ) buf i off i n → i {
     ^ ( nurl_host_write id ( vec_data [u] buf ) ( vec_len [u] buf ) off n )
 }
 
 @ host_close i id → i { ^ ( nurl_host_close id ) }
 
+// SAFETY: as host_udp_recv; the runtime refuses a `count` below 0 or past the
+// end of either Vec.
 unsafe @ host_poll ( Vec i ) ids ( Vec i ) events i count i ms → i {
     ^ ( nurl_host_poll ( vec_data [i] ids ) ( vec_len [i] ids ) ( vec_data [i] events ) ( vec_len [i] events ) count ms )
 }

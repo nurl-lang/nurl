@@ -72,7 +72,7 @@ $ `stdlib/std/x25519.nu`
 // a·b, a·b over a, a² and a² over a: the kernels against the register form.
 // The kernels' entry points are `raw` (32-byte operands, which `fe` and
 // `edge` always build), so the functions calling them vouch for that.
-unsafe @ check ( Vec u ) a ( Vec u ) b → i {
+@ check ( Vec u ) a ( Vec u ) b → i {
     : ( Vec u ) want ( _x25519_mul_r a b )
     : ( Vec u ) sq ( _x25519_mul_r a a )
     : ~ i bad 0
@@ -111,7 +111,7 @@ unsafe @ check ( Vec u ) a ( Vec u ) b → i {
 }
 
 // The ladders and the fixed-base walks, against each other.
-unsafe @ ladders → v {
+@ ladders → v {
     : ~ i lb 0
     : ~ i ln 0
     : ~ i k 0

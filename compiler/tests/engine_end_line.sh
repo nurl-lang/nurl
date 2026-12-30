@@ -64,6 +64,14 @@ while read -r fn use want; do
     fi
 done <<< "$WANT"
 
+# What the module's end asks of raw strings is not the engine's to answer, so it
+# is refused where the engine alone decides as well.
+for t in diag_text_global_given_a_string_owned_after_all diag_raw_field_given_a_temporary_handed_back; do
+    if (cd "$ROOT" && "$NURLC" --engine-only "compiler/tests/$t.nu") > /dev/null 2> "$WORK/o.err"; then bad "--engine-only: $t" "accepted"
+    elif grep -q 'error: ' "$WORK/o.err"; then note "--engine-only: $t" "ok (refused)"
+    else bad "--engine-only: $t" "$(head -1 "$WORK/o.err")"; fi
+done
+
 echo ""
 if [ "$fails" -eq 0 ]; then echo "engine_end_line: OK"; exit 0; fi
 echo "engine_end_line: $fails assertion(s) failed"
