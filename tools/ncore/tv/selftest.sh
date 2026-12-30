@@ -1653,6 +1653,25 @@ ed1 a_drop_flag_s_answer_taken_for_owned "$WFS" __nurl_fn.kept "validated 0," "$
 ed1 a_drop_flag_s_answer_taken_for_lent "$WFS" __nurl_fn.kept "validated 0," "${KEP}  store i1 false, ptr %r0/"
 ed1 a_drop_flag_read_past_a_change_of_its_slot "$WFS" __nurl_fn.kept "validated 0," 's/^  %r17 = load i1, i1\* %r9/  store i1 true, i1* %r9\n&/'
 ed1 an_answer_that_is_another_flag_s "$WFS" __nurl_fn.kept "validated 0," 's/^  %r17 = load i1, i1\* %r9/  %r17 = load i1, i1* %zf/;s/^entry:/&\n  %zf = alloca i1\n  store i1 true, i1* %zf/'
+# …through a helper that says something else, or asks something else; and read out of a slot
+# that another name of it wrote to, or that a value read before it was cleared went back into
+hlp1() {  # hlp1 <what> <program> <helper edited> <function asked> <sed on the helper>
+  "$NURLC" "$2" > "$TMP/hl.ll" && "$NURLC" --emit-core "$2" > "$TMP/hl.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
+  sed "/^define .*@$3(/,/^}/{ $5 }" "$TMP/hl.ll" > "$TMP/hl_e.ll"
+  if cmp -s "$TMP/hl.ll" "$TMP/hl_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  case "$("$NURL_CERT" tv "$TMP/hl_e.ll" --sums "$TMP/hl.core" --fn "$4" | tail -1)" in
+    "validated 0, unsupported 1,"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+hlp1 an_answer_by_a_helper_that_says_owned_always "$WFS" __nurl_hown_pub __nurl_fn.whole 's/i64 %z)/i64 1)/'
+hlp1 a_question_by_a_helper_that_is_turned_round "$SOM" __nurl_ret_own __nurl_fn.once 's/icmp ne i64 %g/icmp eq i64 %g/'
+WHO='s/^  store i1 false, ptr %r0/'
+ed1 an_answer_read_out_of_a_slot "$WFS" __nurl_fn.whole "$ONE" "s/^entry:/&\n  %zs = alloca i1/;${WHO}  store i1 false, ptr %zs\n  %zv = load i1, ptr %zs\n  store i1 %zv, ptr %r0/"
+ed1 an_answer_read_out_of_a_slot_with_another_name "$WFS" __nurl_fn.whole "validated 0," "s/^entry:/&\n  %zs = alloca i1\n  %za = getelementptr i1, ptr %zs, i64 0/;${WHO}  store i1 false, ptr %zs\n  store i1 true, ptr %za\n  %zv = load i1, ptr %zs\n  store i1 %zv, ptr %r0/"
+AGN="${WHO}  %zn = and i1 %zo, true\n  store i1 %zn, ptr %zs\n  br label %zp\nzp:\n  %zv = load i1, ptr %zs\n  store i1 %zv, ptr %r0/"
+ed1 an_answer_out_of_a_slot_that_is_false_from_the_start "$WFS" __nurl_fn.whole "$ONE" "s/^entry:/&\n  %zs = alloca i1\n  store i1 true, ptr %zs\n  store i1 false, ptr %zs\n  %zo = load i1, ptr %zs/;$AGN"
+ed1 an_answer_out_of_a_slot_given_what_it_held_before "$WFS" __nurl_fn.whole "validated 0," "s/^entry:/&\n  %zs = alloca i1\n  store i1 true, ptr %zs\n  %zo = load i1, ptr %zs\n  store i1 false, ptr %zs/;$AGN"
 # (AGORA-1973) A slot released, or named in the journal, by the helper of another type; a
 # drop flag nothing sets; a flag put up over a view; a literal of fresh values whose flag
 # stays down

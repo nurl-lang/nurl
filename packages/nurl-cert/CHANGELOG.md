@@ -15,6 +15,10 @@ Requires NURL 0.106.0.
 
 - A line's registers are read where they lie, not out of a copy of the line.
 
+### Fixed
+
+- **The question a caller asks of who owns a result (`@__nurl_ret_own`) is taken for one only where the module's helper is the one nurlc writes**: a caller was `validated` over a helper that turned the answer round. The same holds of `@__nurl_hown_pub`.
+
 ## [0.30.2] — 2026-12-30
 
 ### Changed

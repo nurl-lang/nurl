@@ -1926,6 +1926,28 @@ $ `tv_init.nu`
     ^ F
 }
 
+// (AGORA-1970) …and are the two helpers by which a function says who owns its result, and
+// its caller asks, nurlc's: `__nurl_hown_pub` hands the runtime what the flag holds,
+// `__nurl_ret_own` takes that from it, each where the key is not a constant false?
+@ __tv_hown_canonical LlMod m → b {
+    ? | ! ( ll_map_has . m decl_fns `nurl_ret_hown_set` ) ( ll_map_has . m def_fns `nurl_ret_hown_set` ) { ^ F } {}
+    ? | ! ( ll_map_has . m decl_fns `nurl_ret_hown_get` ) ( ll_map_has . m def_fns `nurl_ret_hown_get` ) { ^ F } {}
+    : ~ i good 0
+    : ~ i k 0
+    ~ < k ( vec_len [LlFn] . m fns ) {
+        : LlFn f ( vec_at [LlFn] . m fns k )
+        : b says | ( nc_is . f name `__nurl_hown_pub` ) ( nc_is . f name `@__nurl_hown_pub` )
+        ? | says | ( nc_is . f name `__nurl_ret_own` ) ( nc_is . f name `@__nurl_ret_own` ) {
+            : s want ? says `%d ptr\n%s ptr\nentry:\n  %dv = load i1, ptr %d\n  br i1 %dv, label %t, label %x\nt:\n  %sv = load i1, ptr %s\n  %z = zext i1 %sv to i64\n  call void @nurl_ret_hown_set(i64 %z)\n  br label %x\nx:\n  ret void\n`
+            `%d ptr\n%o ptr\nentry:\n  %dv = load i1, ptr %d\n  br i1 %dv, label %t, label %s\nt:\n  %g = call i64 @nurl_ret_hown_get()\n  %b = icmp ne i64 %g, 0\n  ret i1 %b\ns:\n  %ov = load i1, ptr %o\n  ret i1 %ov\n`
+            ? == 0 ( nurl_str_eq ( string_data ( __tv_sinkstr_text f ) ) want ) { ^ F } {}
+            = good + good 1
+        } {}
+        = k + k 1
+    }
+    ^ == good 2
+}
+
 // (AGORA-1973) Is `callee` a release nurlc writes in a destructor or a helper, and in no
 // function of a program: a stage of a type's destructor, a closure's environment's, a
 // Vec's, a slice's?
@@ -5027,6 +5049,7 @@ $ `tv_init.nu`
 // be made.
 @ __tv_check_cases LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
     ? ! ( tow_must f00 ctx ) { ^ ( __tv_check_whole f00 m ctx journal ) } {}
+    ? ! ( ll_map_has . ctx asked `@__nurl_ret_own` ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a question of who owns a call's result, by a helper that is not nurlc's` ) } {}
     // (what is not read with each such result the caller's is not with two paths)
     ?? ( tow_owned f00 m ctx ) {
         T g → {
@@ -12349,6 +12372,8 @@ $ `tv_init.nu`
     ~ < xi ( vec_len [LlFn] . m fns ) { ( ll_map_set . ctx fn_ix ( string_data . ( vec_at [LlFn] . m fns xi ) name ) xi ) = xi + xi 1 }
     ( tv_clone_fresh_scan m ctx )
     ( tws_asked m ctx )
+    // (the helpers' own names there, where both are nurlc's)
+    ? ( __tv_hown_canonical m ) { ( ll_map_set . ctx asked `@__nurl_hown_pub` 1 ) ( ll_map_set . ctx asked `@__nurl_ret_own` 1 ) } {}
     ( __tv_lent_always m ctx )
     : ( Vec TvFnRes ) out ( vec_new [TvFnRes] )
     : b journal & want_journal . m has_recover

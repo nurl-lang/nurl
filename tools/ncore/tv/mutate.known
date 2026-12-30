@@ -119,6 +119,7 @@ del __nurl_fn.kept | store i1 %r32, i1* %r3 =>
 del __nurl_fn.kept | store i1 1, i1* %r3 =>
 dup __nurl_fn.kept | call void @__dropif_String(i1 %r34, ptr %r2) => call void @__dropif_String(i1 %r34, ptr %r2) /   call void @__dropif_String(i1 %r34, ptr %r2)
 number __nurl_fn.kept | store i1 1, i1* %r3 => store i1 0, i1* %r3
+number __nurl_fn.kept | store i1 1, i1* %r3 => store i1 2, i1* %r3
 register __nurl_fn.kept | call void @__dropif_String(i1 %r34, ptr %r2) => call void @__dropif_String(i1 %r19, ptr %r2)
 register __nurl_fn.kept | call void @__dropif_String(i1 %r34, ptr %r2) => call void @__dropif_String(i1 %r31, ptr %r2)
 

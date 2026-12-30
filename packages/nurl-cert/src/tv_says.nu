@@ -188,6 +188,7 @@ $ `tv_own.nu`
     // (…of a function that answers the same on every call: its key is a constant false,
     // and what it writes goes nowhere)
     : b mute == 0 ( ll_map_get . m consts ( string_data key ) )
+    ? ! ( ll_map_has . ctx asked `@__nurl_hown_pub` ) { ^ ( __tws_no `an answer about who owns the result, by a helper that is not nurlc's` ) } {}
     ? & mute >= asked 0 { ^ ( __tws_no silent ) } {}
     ? & >= asked 0 != asked + 1 ( __tws_key key ) { ^ ( __tws_no `an answer about who owns the result under another key than it is asked with` ) } {}
     : b named | mute ( ll_map_has . ctx ret_dyn ( string_data . f name ) )
@@ -231,7 +232,7 @@ $ `tv_own.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] . b lines ) {
             : String l ( vec_at [String] . b lines j )
-            ? & ! | >= ( __tws_store ( string_data l ) fl ) 0 == 2 ( vec_len [String] ( __tws_pub ( string_data l ) ) ) | < p 0 < j p { ( vec_push [String] ls ( __tws_flag_store f l ) ) } {}
+            ? & ! | >= ( __tws_store ( string_data l ) fl ) 0 == 2 ( vec_len [String] ( __tws_pub ( string_data l ) ) ) | < p 0 < j p { ( vec_push [String] ls ( __tws_flag_store f @ TwsAt { k j } l ) ) } {}
             = j + j 1
         }
         ? & >= p 0 ! ( __tws_way_out f ix k p ( vec_at [String] ans k ) ls ) { ^ ( __tws_no `an answer about who owns the result that is not the last thing done` ) } {}
@@ -422,14 +423,17 @@ $ `tv_own.nu`
                 } {}
                 : LlLoad ld ( ll_parse_load l )
                 ? | != . ld status 1 ! ( nc_is . ld ty `i1` ) { ^ ( string_new ) } {}
-                // (what the block put there itself)
-                : ~ i q - j 1
-                ~ >= q 0 {
-                    : i st ( __tws_store ( string_data ( vec_at [String] . b lines q ) ) ( string_data . ld ptr ) )
-                    ? >= st 0 { ^ ? == st 1 ( string_from `own` ) ? == st 0 ( string_from `lent` ) ( string_new ) } {}
-                    = q - q 1
-                }
-                ? ( __tws_never_up f ( string_data . ld ptr ) ) { ^ ( string_from `lent` ) } {}
+                : s fl ( string_data . ld ptr )
+                // (what the block put there itself, where nothing else can write there)
+                ? ( __tws_plain f fl ) {
+                    : ~ i q - j 1
+                    ~ >= q 0 {
+                        : i st ( __tws_store ( string_data ( vec_at [String] . b lines q ) ) fl )
+                        ? >= st 0 { ^ ? == st 1 ( string_from `own` ) ? == st 0 ( string_from `lent` ) ( string_new ) } {}
+                        = q - q 1
+                    }
+                    ? ( __tws_past ( __tws_down_from f fl ) @ TwsAt { bi j } ) { ^ ( string_from `lent` ) } {}
+                } {}
                 // (named without their `%`: a line that names a slot's register is a use of it)
                 : String o ( string_from `flag ` )
                 ( string_push_str o ( nurl_str_slice ( string_data . ld ptr ) 1 - ( string_len . ld ptr ) 1 ) )
@@ -444,12 +448,16 @@ $ `tv_own.nu`
     ^ ( string_new )
 }
 
-// Is the i1 slot `fl` false from the end of the first block on (a parameter's drop flag,
-// where the function does not own the parameter)? The last thing that block puts there is a
-// constant false, and whatever is put there after it is one, or something `and` what it
-// holds; nothing else is done with it but loads and its place in the panic journal.
-@ __tws_never_up LlFn f s fl → b {
-    : ~ i last -1
+// A line of a function: of which block, and which there.
+: TwsAt { i b i j }
+
+// Does `at` run behind line `from` of the first block, which runs once? Never, for -1.
+@ __tws_past i from TwsAt at → b { ^ & >= from 0 | > . at b 0 & == . at b 0 > . at j from }
+
+// Is `fl` an i1 slot of this frame that nothing can write to but the stores that name it?
+// Every line that does is one, or a load, or its place in the panic journal, which reads it.
+@ __tws_plain LlFn f s fl → b {
+    : ~ b made F
     : ~ i bi 0
     ~ < bi ( vec_len [LlBlock] . f blocks ) {
         : LlBlock b ( vec_at [LlBlock] . f blocks bi )
@@ -457,52 +465,80 @@ $ `tv_own.nu`
         ~ < j ( vec_len [String] . b lines ) {
             : s l ( string_data ( vec_at [String] . b lines j ) )
             ? ( ll_has_reg_tok l fl ) {
-                : i st ( __tws_store l fl )
-                ? >= st 0 {
-                    ? & == bi 0 < st 2 { = last st } {
-                        ? & != st 0 ! ( __tws_and_of f ( string_data . ( ll_parse_store l ) val ) fl ) { ^ F } {}
-                    }
-                } {
-                    : LlLoad ld ( ll_parse_load l )
-                    ? ! | | & == . ld status 1 ( nc_is . ld ptr fl ) >= ( nurl_str_find l ` = alloca i1` ) 0 >= ( nurl_str_find l `@nurl_journal_push_drop2(` ) 0 { ^ F } {}
-                }
+                : LlLoad ld ( ll_parse_load l )
+                : b own & >= ( nurl_str_find l ` = alloca i1` ) 0 ( nc_is ( ll_first_word l ) fl )
+                ? own { = made T } {}
+                ? ! | | | own & == . ld status 1 ( nc_is . ld ptr fl ) >= ( __tws_store l fl ) 0 >= ( nurl_str_find l `@nurl_journal_push_drop2(` ) 0 { ^ F } {}
             } {}
             = j + j 1
         }
         = bi + bi 1
     }
-    ^ == last 0
+    ^ made
 }
 
-// Line `l`; a store of what is computed into a flag that is never up as what it is: of `false`.
-@ __tws_flag_store LlFn f String l → String {
+// From which line of the first block on the i1 slot `fl` is false (a parameter's drop flag,
+// where the function does not own the parameter); -1 where that is not so. It is the line
+// that puts the last constant there, a false, and whatever is put there behind it is one, or
+// something `and` what the slot held behind that line.
+@ __tws_down_from LlFn f s fl → i {
+    ? ! ( __tws_plain f fl ) { ^ -1 } {}
+    : ~ i from -1
+    : ~ i last -1
+    : LlBlock b0 ( vec_at [LlBlock] . f blocks 0 )
+    : ~ i j 0
+    ~ < j ( vec_len [String] . b0 lines ) {
+        : i st ( __tws_store ( string_data ( vec_at [String] . b0 lines j ) ) fl )
+        ? & >= st 0 < st 2 { = last st = from j } {}
+        = j + j 1
+    }
+    ? != last 0 { ^ -1 } {}
+    : ~ i bi 0
+    ~ < bi ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock b ( vec_at [LlBlock] . f blocks bi )
+        = j ? == bi 0 + from 1 0
+        ~ < j ( vec_len [String] . b lines ) {
+            : s l ( string_data ( vec_at [String] . b lines j ) )
+            ? & > ( __tws_store l fl ) 0 ! ( __tws_and_of f ( string_data . ( ll_parse_store l ) val ) fl from ) { ^ -1 } {}
+            = j + j 1
+        }
+        = bi + bi 1
+    }
+    ^ from
+}
+
+// Line `l`, at `at`; a store of what is computed into a flag that is false from before it on
+// as what it is: of `false`.
+@ __tws_flag_store LlFn f TwsAt at String l → String {
     : String t ( string_trim l )
     ? ! ( string_starts_with t `store i1 %` ) { ^ ( string_clone l ) } {}
     : LlStore st ( ll_parse_store ( string_data l ) )
     : s to ( string_data . st ptr )
-    ? ! ( __tws_never_up f to ) { ^ ( string_clone l ) } {}
+    ? ! ( __tws_past ( __tws_down_from f to ) at ) { ^ ( string_clone l ) } {}
     : String o ( string_from `  store i1 false, i1* ` )
     ( string_push_str o to )
     ^ o
 }
 
-// Is register `v` an `and` of what is loaded from `fl` and something else?
-@ __tws_and_of LlFn f s v s fl → b {
-    : String d ( __tws_line f v )
+// Is register `v` an `and` of something and what is loaded from `fl` behind line `from` of
+// the first block?
+@ __tws_and_of LlFn f s v s fl i from → b {
+    : String d ( __tws_line f ( __tws_def f v ) )
     : i na ( nurl_str_find ( string_data d ) ` = and i1 ` )
     ? < na 0 { ^ F } {}
     : ( Vec String ) ps ( ll_split_top ( slice_of_str ( string_data d ) ) + na 10 ( string_len d ) )
     : ~ i k 0
     ~ < k ( vec_len [String] ps ) {
-        : LlLoad ld ( ll_parse_load ( string_data ( __tws_line f ( string_data ( string_trim ( vec_at [String] ps k ) ) ) ) ) )
-        ? & == . ld status 1 ( nc_is . ld ptr fl ) { ^ T } {}
+        : TwsAt at ( __tws_def f ( string_data ( string_trim ( vec_at [String] ps k ) ) ) )
+        : LlLoad ld ( ll_parse_load ( string_data ( __tws_line f at ) ) )
+        ? & & == . ld status 1 ( nc_is . ld ptr fl ) ( __tws_past from at ) { ^ T } {}
         = k + k 1
     }
     ^ F
 }
 
-// The line that defines register `v`; empty for none.
-@ __tws_line LlFn f s v → String {
+// Where register `v` is defined; block -1 for nowhere.
+@ __tws_def LlFn f s v → TwsAt {
     ? ( ll_is_reg v ) {
         : ~ i bi 0
         ~ < bi ( vec_len [LlBlock] . f blocks ) {
@@ -510,13 +546,20 @@ $ `tv_own.nu`
             : ~ i j 0
             ~ < j ( vec_len [String] . b lines ) {
                 : s l ( string_data ( vec_at [String] . b lines j ) )
-                ? & ( nc_is ( ll_first_word l ) v ) > ( nurl_str_find l ` = ` ) 0 { ^ ( string_from l ) } {}
+                ? & ( nc_is ( ll_first_word l ) v ) > ( nurl_str_find l ` = ` ) 0 { ^ @ TwsAt { bi j } } {}
                 = j + j 1
             }
             = bi + bi 1
         }
     } {}
-    ^ ( string_new )
+    ^ @ TwsAt { -1 0 }
+}
+
+// …and that line; empty for nowhere.
+@ __tws_line LlFn f TwsAt at → String {
+    ? < . at b 0 { ^ ( string_new ) } {}
+    : LlBlock b ( vec_at [LlBlock] . f blocks . at b )
+    ^ ( string_clone ( vec_at [String] . b lines . at j ) )
 }
 
 // Each block of `bs` whose answer is a join's of its own is there once for each way in,
