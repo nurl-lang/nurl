@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.5] — 2026-12-30
+
+### Performance
+
+- `jpeg_decode` no longer copies a plane that has the picture's size, the luma of nearly every JPEG, before it turns it to RGB: 3 % faster.
+
 ## [0.8.4] — 2026-12-29
 
 Requires NURL 0.107.0: lanes of 8 and 16 bits in a `v256`.

@@ -1,6 +1,7 @@
-// csv_table_long_cells.nu — a CSVTable keeps a cell's place and its length in one
-// word, 24 bits of it the length: cells of 16 MiB and more, plain, quoted and with
-// a doubled quote, beside short ones; and rows of other lengths than the first.
+// csv_table_long_cells.nu — a CSVTable keeps a cell's place in its row and its
+// length in one word, sixteen bits each: rows a byte below 64 KiB and at it, cells
+// of 16 MiB and more, plain, quoted and with a doubled quote, beside short ones; and
+// rows of other lengths than the first.
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/ext/csv.nu`
@@ -19,6 +20,17 @@ $ `stdlib/ext/csv.nu`
 }
 
 @ main → i {
+    // (A row of 65,535 bytes from its first cell on, the most that stands in words,
+    // and one of a byte more.)
+    : ~ i more 0
+    ~ < more 2 {
+        : String near ( string_from `a,b,c\n"p""q",` )
+        ( fill near + 65526 more 120 )
+        ( string_push_str near `,z\n1,2,3\n` )
+        : CSVTable t ( csv_table_from_string near )
+        ( tell t 0 0 ) ( tell t 0 1 ) ( tell t 0 2 ) ( tell t 1 2 ) ( tell t 0 3 )
+        = more + more 1
+    }
     : i most 16777215
     : String text ( string_from `a,b,c\n` )
     ( fill text - most 1 120 )
