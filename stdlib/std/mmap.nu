@@ -35,13 +35,14 @@ $ `stdlib/core/errors.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/arc.nu`
 
-// `p` / `n`: the bytes. `mapped`: they are a mapping to unmap; otherwise
-// they are `owned`'s.
-raw : MappedFileImpl { * u p i n b mapped ( Vec u ) owned }
+// `all`: the bytes, kept as a view so that the borrow checker follows what
+// mapped_bytes lends to the Arc, whose payload nobody changes. `mapped`: they
+// are a mapping to unmap; otherwise they are `owned`'s.
+raw : MappedFileImpl { ( Slice u ) all b mapped ( Vec u ) owned }
 
 % Drop MappedFileImpl {
     unsafe @ drop MappedFileImpl x → v {
-        ? . x mapped { ( nurl_file_unmap . x p . x n ) } {}
+        ? . x mapped { ( nurl_file_unmap ( slice_data [u] . x all ) ( slice_len [u] . x all ) ) } {}
     }
 }
 
@@ -51,15 +52,16 @@ raw : MappedFileImpl { * u p i n b mapped ( Vec u ) owned }
 
 @ MappedFile_drop sink MappedFile h → v {}
 
-// Nothing writes a mapping once it is made: its copies are read from any
-// number of threads.
+// SAFETY: nothing writes the bytes, the view of them or `mapped` once it is
+// made: what mapped_bytes lends is an Arc's payload, which is read-only, and
+// madvise(2) changes what lies in memory, not what a read finds. Not derived:
+// the view is an address.
 % Sync MappedFile {}
 
 // A file read whole: the MappedFile owns the bytes.
 unsafe @ __mf_of_vec sink ( Vec u ) v → MappedFile {
-    : *u p ( vec_data [u] v )
-    : i n ( vec_len [u] v )
-    ^ @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { p n F v } ) }
+    : ( Slice u ) all ( slice_from_raw [u] ( vec_data [u] v ) ( vec_len [u] v ) )
+    ^ @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { all F v } ) }
 }
 
 // Map the whole of `path` read-only (or read it, where the platform does
@@ -88,7 +90,7 @@ unsafe @ __file_map s path b stream → !MappedFile IoErr {
     : ( Vec i ) len ( vec_zeroed [i] 1 )
     : *u m ( nurl_file_map path ? stream 1 0 ( vec_data [i] len ) )
     : i n ( vec_at [i] len 0 )
-    ? > n 0 { ^ @ !MappedFile IoErr { T @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { m n T ( vec_new [u] ) } ) } } } {}
+    ? > n 0 { ^ @ !MappedFile IoErr { T @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { ( slice_from_raw [u] m n ) T ( vec_new [u] ) } ) } } } {}
     ? == n 0 { ^ @ !MappedFile IoErr { T ( __mf_of_vec ( vec_new [u] ) ) } } {}
     ? == n -1 { ^ @ !MappedFile IoErr { F ( _io_err_of_kind ( errno_kind ) ) } } {}
     ?? ( read_file_bytes path ) {
@@ -110,7 +112,7 @@ unsafe @ file_map_stat s path → !MappedStat IoErr {
     : i n ( vec_at [i] len 0 )
     ? == n -1 { ^ @ !MappedStat IoErr { F ( _io_err_of_kind ( errno_kind ) ) } } {}
     ? < n 0 { ^ @ !MappedStat IoErr { T @ MappedStat { \ ( file_map path ) @ ?FileStat { F } } } } {}
-    : MappedFile f ? > n 0 @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { m n T ( vec_new [u] ) } ) } ( __mf_of_vec ( vec_new [u] ) )
+    : MappedFile f ? > n 0 @ MappedFile { ( arc_new [MappedFileImpl] @ MappedFileImpl { ( slice_from_raw [u] m n ) T ( vec_new [u] ) } ) } ( __mf_of_vec ( vec_new [u] ) )
     ^ @ !MappedStat IoErr { T @ MappedStat { f @ ?FileStat { T st } } }
 }
 
@@ -118,15 +120,12 @@ unsafe @ file_map_stat s path → !MappedStat IoErr {
 // MappedFile owns them.
 @ mapped_of_bytes sink ( Vec u ) v → MappedFile { ^ ( __mf_of_vec v ) }
 
-@ mapped_len MappedFile m → i { ^ . ( arc_get [MappedFileImpl] . m a ) n }
+@ mapped_len MappedFile m → i { ^ ( slice_len [u] . ( arc_get [MappedFileImpl] . m a ) all ) }
 
 // The bytes as a checked view: it lives no longer than `m` (the borrow
 // checker holds it to that), and every index is bounds-checked — a loop
 // over a slice_window of it keeps its checks out of the loop.
-unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
-    : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
-    ^ ( slice_from_raw [u] . x p . x n )
-}
+@ mapped_bytes MappedFile m → ( Slice u ) { ^ . ( arc_get [MappedFileImpl] . m a ) all }
 
 // The bytes of a page of memory here: what the kernel reads a mapping in,
 // and what an advice about one starts at. 64 KiB, a whole number of pages
@@ -155,19 +154,20 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
 @ mapped_willneed MappedFile m i off i n → v {
     : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
     ? . x mapped {} { ^ }
+    : i size ( slice_len [u] . x all )
     : i adv ( posix_const `MADV_WILLNEED` )
     ? < adv 0 { ^ } {}
     // (no sum that can overflow: the start inside the mapping first, the
     // length then held to what is left of it)
-    ? | < n 1 >= off . x n { ^ } {}
+    ? | < n 1 >= off size { ^ } {}
     // (a start before the mapping: what of [off, off + n) is inside it)
     : i n1 ? < off 0 + n off n
     ? < n1 1 { ^ } {}
     : i lo0 ? < off 0 0 off
-    : i hi ? > n1 - . x n lo0 . x n + lo0 n1
+    : i hi ? > n1 - size lo0 size + lo0 n1
     : i lo - lo0 % lo0 ( __mf_page )
     ? <= hi lo { ^ } {}
-    : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
+    : i _r ( madvise # *u + # i ( slice_data [u] . x all ) lo - hi lo # i32 adv )
 }
 
 // Let go of bytes [off, off + n) of the mapping in this process (madvise
@@ -181,22 +181,23 @@ unsafe @ mapped_bytes MappedFile m → ( Slice u ) {
 @ mapped_dontneed MappedFile m i off i n → v {
     : MappedFileImpl x ( arc_get [MappedFileImpl] . m a )
     ? . x mapped {} { ^ }
+    : i size ( slice_len [u] . x all )
     : i adv ( posix_const `MADV_DONTNEED` )
     ? < adv 0 { ^ } {}
     // (no sum that can overflow: the start inside the mapping first, the
     // length then held to what is left of it; rounding up stays within
     // a page of a start inside the mapping)
-    ? | < n 1 >= off . x n { ^ } {}
+    ? | < n 1 >= off size { ^ } {}
     // (a start before the mapping: what of [off, off + n) is inside it)
     : i n1 ? < off 0 + n off n
     ? < n1 1 { ^ } {}
     : i lo0 ? < off 0 0 off
-    : i hi0 ? > n1 - . x n lo0 . x n + lo0 n1
+    : i hi0 ? > n1 - size lo0 size + lo0 n1
     : i pg ( __mf_page )
     : i lo ? == % lo0 pg 0 lo0 + - lo0 % lo0 pg pg
-    : i hi ? == hi0 . x n hi0 - hi0 % hi0 pg
+    : i hi ? == hi0 size hi0 - hi0 % hi0 pg
     ? <= hi lo { ^ } {}
-    : i _r ( madvise # *u + # i . x p lo - hi lo # i32 adv )
+    : i _r ( madvise # *u + # i ( slice_data [u] . x all ) lo - hi lo # i32 adv )
 }
 
 // The address of the bytes, for a hand-off that takes a pointer (a device
