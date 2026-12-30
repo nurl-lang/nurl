@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.33.7] — 2026-12-30
+
+### Fixed
+
+- **Soundness: a call's result that a slot took over, used by its register after** (AGORA-2134). The register was a value of its own to the walk, so a function that released it by the register and by the slot, gave it to a second slot, or read it by the register once the slot had released it was `validated`. The register now names the slot's value: each of them is refused. nurlc writes none of them.
+- A struct literal with a call's new result in it, handed to nobody by the return, has no answer (AGORA-2134): the result was the literal's, the literal nobody's, and the leak was `validated`.
+
+### Changed
+
+- **The panic journal's own copy of a value, where nobody reads the journal** (AGORA-2130): in a function that runs under no `recover`, a slot that only the journal is given is no slot of its graph. Of 323 programs, 546 more functions are `validated`, and none fewer.
+
 ## [0.33.6] — 2026-12-30
 
 ### Fixed

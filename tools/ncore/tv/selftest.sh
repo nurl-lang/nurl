@@ -2091,6 +2091,26 @@ MVR="$ROOT/tools/fuzz/holes/moved_release_of_a_vec_whose_destructor_panics_runs_
 MVF="$(awk '/^define.*@__closure_/{match($0,/__closure_[0-9]+/); n=substr($0,RSTART,RLENGTH); v=0} /@__nurl_fn\.vec_truncate__Bomb\(/{v=1} /@nurl_journal_forget_slot\(/{ if (v && n) { print n; exit } } /^}/{n=""}' "$TMP/pnc.ll")"
 pnc1 a_view_in_the_journal_with_its_flag_down "$ONE" '' "$MVF"
 pnc1 a_view_left_in_the_journal "validated 0," '{/@nurl_journal_forget_slot(/d}' "$MVF"
+# …and where no `recover` is over the function, its journal is read by nobody: a slot that is the
+# journal's alone is no slot of the graph; one the function uses besides is
+DVD="$ROOT/tools/fuzz/holes/destructor_pushing_into_its_own_vec_and_deque_while_cleared_runs_clean.nu"
+"$NURLC" "$DVD" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$DVD" > "$TMP/pnc.core"
+DVS="$(sed -n '/@__nurl_fn\.dnode(/,/^}/s/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), .*@__jdrop_String)$/\1/p' "$TMP/pnc.ll")"
+DVV="$(sed -n '/@__nurl_fn\.dnode(/,/^}/s/^  \(%r[0-9]*\) = call %String @__nurl_fn\.string_from(.*/\1/p' "$TMP/pnc.ll")"
+DVE="s/^  call void @nurl_journal_forget_slot(ptr $DVS)/&\n"
+pnc1 a_copy_only_the_journal_has "$ONE" '' __nurl_fn.dnode
+pnc1 a_copy_the_journal_had_released_too "validated 0," "{$DVE  call void @__dropif_String(i1 true, ptr $DVS)/}" __nurl_fn.dnode
+pnc1 a_value_the_journal_has_a_copy_of_released_too "validated 0," "{$DVE  call void @__dropifv_String(i1 true, %String $DVV)/}" __nurl_fn.dnode
+pnc1 a_value_the_journal_has_a_copy_of_never_handed_on "validated 0," '{/@__nurl_fn\.deque_push_back__DNode(/d}' __nurl_fn.dnode
+# (AGORA-2134) A call's result a slot took over: its register names the slot's value from there
+TKO="$D/a_value_a_slot_took_over.nu"
+"$NURLC" "$TKO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TKO" > "$TMP/pnc.core"
+TKV="$(sed -n '/@__nurl_fn\.took(/,/^}/s/^  \(%r[0-9]*\) = call %Vec__i64 @__nurl_fn\.made(.*/\1/p' "$TMP/pnc.ll")"
+TKR='^  call void @__dropif_Vec__i64(i1 true, .*'
+pnc1 a_value_a_slot_took_over "$ONE" '' __nurl_fn.took
+pnc1 a_value_a_slot_took_over_released_by_its_register_too "validated 0," "{s/$TKR/  call void @__dropifv_Vec__i64(i1 true, %Vec__i64 $TKV)\n&/}" __nurl_fn.took
+pnc1 a_value_a_slot_took_over_read_by_its_register_after "validated 0," "{s/$TKR/&\n  %zz = call i64 @__nurl_fn.vec_len__i64(%Vec__i64 $TKV)/}" __nurl_fn.took
+pnc1 a_value_a_slot_took_over_in_a_second_slot "validated 0," "{s/^entry:/&\n  %zs = alloca %Vec__i64/; s/$TKR/  store %Vec__i64 $TKV, ptr %zs\n&\n  call void @__dropif_Vec__i64(i1 true, ptr %zs)/}" __nurl_fn.took
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
