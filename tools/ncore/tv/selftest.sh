@@ -2142,8 +2142,9 @@ pnc1 a_text_of_the_program_released_as_an_environment "validated 0," "{s/$TKR/&\
 # checked code; `unsafe` code answers for its own, and the verdict names it
 pnc1 a_number_freed_in_checked_code "validated 0," "{s/$TKR/&\n  %zi = inttoptr i64 %.n to i8*\n  call void @nurl_free(i8* %zi)/}" __nurl_fn.took
 pnc1 an_address_out_of_memory_freed_in_checked_code "validated 0," "{s/$TKR/&\n  %zi = inttoptr i64 %.n to i8**\n  %zv = load i8*, i8** %zi\n  %zs = select i1 true, i8* %zv, i8* null\n  call void @nurl_closure_drop(i8* %zs)/}" __nurl_fn.took
-"$NURLC" "$D/an_address_freed_in_unsafe_code.nu" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$D/an_address_freed_in_unsafe_code.nu" > "$TMP/pnc.core"
-case "$("$NURL_CERT" tv "$TMP/pnc.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --fn __nurl_fn.let_go -v)" in *"assumed: __nurl_fn.let_go (unsafe) releases what nothing here follows: 1"*"$ONE"*) echo "ok: an_address_freed_in_unsafe_code_is_named" ;; *) echo "FAIL: an_address_freed_in_unsafe_code_is_named"; fail=1 ;; esac
+RBL="$ROOT/tools/fuzz/holes/parked_drop_registration_never_forgotten.nu"  # (it has the library's RawBlock)
+"$NURLC" "$RBL" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$RBL" > "$TMP/pnc.core"
+case "$("$NURL_CERT" tv "$TMP/pnc.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --fn __nurl_fn.drop__RawBlock -v)" in *"assumed: __nurl_fn.drop__RawBlock (unsafe) releases what nothing here follows: 1"*"$ONE"*) echo "ok: a_library_block_freed_by_its_address_is_named" ;; *) echo "FAIL: a_library_block_freed_by_its_address_is_named"; fail=1 ;; esac
 # (AGORA-2140) A line that says no run comes there: behind a call that does not return, or past every
 # value of a tag. A run that came there would be LLVM's to continue as it likes
 ENR="$D/an_end_no_run_comes_to.nu"
