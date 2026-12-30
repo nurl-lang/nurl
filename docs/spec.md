@@ -550,8 +550,13 @@ A function or method declaration may carry a leading `unsafe` prefix
   code). Handing a handle field of one (`. key d`, at any depth of a
   field chain, or a binding read out of such a field) to a callee that
   may change it in place — a container mutator, or a function whose
-  summary changes or takes that argument (for one defined later, its
-  final summary) — is a write to that field;
+  summary changes or takes that argument (its final summary, the
+  library's functions included) — is a write to that field, and so is one
+  done through what lends the field: an element, a Slice, a `??` payload,
+  a loop's element; so is handing back a Slice of it. A copy of a field is
+  the program's own;
+- let a raw pointer become a raw string (`s`) without a cast: as a
+  result, a binding, an argument, a field, an element or an arm of a join;
 - call a raw-memory primitive (`nurl_alloc`, `nurl_free`, `nurl_block_alloc`, `nurl_block_free`, `nurl_realloc`,
   `nurl_peek*` / `nurl_poke*`, `nurl_memcpy`, …), an ownership primitive
   that gives a value up or claims it by hand (`mem_forget`, `mem_take`,
