@@ -136,6 +136,8 @@ $ `stdlib/std/source.nu`
 // pointer beside it is a view) and releases it at every exit.
 : Buf { i p }
 
+// SAFETY: `p` is an address the allocator gave, or 0: every Buf is made by the
+// unsafe function that allocated it, right there, and nothing else frees one.
 % Drop Buf { unsafe @ drop Buf b → v { ( nurl_free # s . b p ) } }
 
 // ── Tables of numbers ────────────────────────────────────────────
@@ -262,10 +264,12 @@ unsafe @ nt_same i t i a i u i b i n → b {
 }
 
 // The `n` numbers of `t` from `k` on are `w`.
-@ nt_fill i t i k i n i w → v {
-    : i e + k n
-    : ~ i j k
-    ~ < j e { ( nt_set t j w ) = j + j 1 }
+// SAFETY: the range is inside the table (nt_range).
+unsafe @ nt_fill i t i k i n i w → v {
+    ? == n 0 { ^ } {}
+    : *i p # *i ( nt_range t k n )
+    : ~ i j 0
+    ~ < j n { = . p j w = j + j 1 }
 }
 
 // A table one function makes for itself.
@@ -1606,18 +1610,32 @@ unsafe @ lx_give i h → v {
 // column of `orig`: the rewrite puts `prefix` before some of the names and
 // changes nothing else, so the two are walked side by side and a prefix only
 // `read` has is stepped over.
-unsafe @ __unalias_col s orig s read s prefix i col → i {
-    : i pn ( nurl_str_len prefix )
-    : i on ( nurl_str_len orig )
-    : i rn ( nurl_str_len read )
+@ __unalias_col s orig s read s prefix i col → i {
+    : ( Slice u ) ov ( slice_of_str orig )
+    : ( Slice u ) rv ( slice_of_str read )
+    : ( Slice u ) pv ( slice_of_str prefix )
+    : i pn ( slice_len [u] pv )
+    : i on ( slice_len [u] ov )
+    : i rn ( slice_len [u] rv )
     : ~ i i 0
     : ~ i j 0
     ~ & & < i - col 1 < i rn < j on {
-        ? & == 0 # i ( strncmp # s + # i read i prefix pn ) != 0 # i ( strncmp # s + # i orig j prefix pn )
+        ? && ( __view_has_at rv i pv ) ! ( __view_has_at ov j pv )
         { = i + i pn }
         { = i + i 1 = j + j 1 }
     }
     ^ + j 1
+}
+
+// Does text `w` stand at byte `at` of `v`?
+@ __view_has_at ( Slice u ) v i at ( Slice u ) w → b {
+    : i n ( slice_len [u] w )
+    : ~ i k 0
+    ~ < k n {
+        ? != ( slice_byte v + at k ) ( slice_byte w k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
 }
 
 // A generic type argument's mangled word (`Rc__i64`, `opt_String`, `i64`)
@@ -1726,6 +1744,9 @@ unsafe @ __unalias_col s orig s read s prefix i col → i {
 // does not compile: single quotes are not NURL string syntax anywhere.
 // That defeats the point of naming the cure, which is that the reader
 // can paste it. Poke the two quotes in at runtime instead.
+// SAFETY: `buf` is this call's own copy, `text` and a byte on either side of
+// it; those two bytes are the ones written. (A literal cannot hold the
+// backtick they get, so no concatenation makes it.)
 unsafe @ __diag_lit s text → s {
     : s buf ( nurl_str_cat3 ` ` text ` ` )
     : *u bp # *u buf
@@ -1747,15 +1768,15 @@ unsafe @ __diag_lit s text → s {
 // declaration prefixes — `pub`, `unsafe`, … — when `prefixed`), followed
 // by a space, `[` or the line's end? `@ vec_new` matches
 // `pub @ vec_new [A] → …`; `: Vec` matches `: Vec [A] {`.
-unsafe @ __home_line s text s needle b prefixed → b {
-    : i nl ( nurl_str_len needle )
+@ __home_line s text s needle b prefixed → b {
+    : ( Slice u ) np ( slice_of_str needle )
+    : i nl ( slice_len [u] np )
     : i tn ( nurl_str_len text )
     : ( Slice u ) tp ( slice_of_str text )
     : ~ i off 0
     ~ < off tn {
-        : i f ( nurl_str_find # s + # i text off needle )
-        ? < f 0 { ^ F } {}
-        : i at + off f
+        : i at ( slice_find_bytes tp off np )
+        ? < at 0 { ^ F } {}
         : i after + at nl
         : i ac ? < after tn ( slice_byte tp after ) 10
         ? | | == ac 32 == ac 91 == ac 10 {
@@ -1786,6 +1807,9 @@ unsafe @ __home_line s text s needle b prefixed → b {
 // level, or "" when none does or the stdlib is not found. Searched in
 // dependency order — core, std, ext, then the rest — so the most basic
 // home wins.
+// SAFETY: the directory handle is the one opened here, closed once, after the
+// loop that reads it. An entry's name and a file's text can be null, which
+// is asked before either is read; both are used before the next is asked for.
 unsafe @ __stdlib_home_of s name b is_type → s {
     : s root ( __lib_stdlib_dir )
     ? == ( nurl_file_exists ( nurl_str_cat root `/core/vec.nu` ) ) 1 {} { ^ `` }
@@ -2107,12 +2131,12 @@ unsafe @ __stdlib_home_of s name b is_type → s {
 // Identity for everything else (already-unsigned, floats, pointers,
 // aggregates). Used where a join must keep unsignedness contributed by
 // the OTHER operand/arm (binop results, `?`-phi joins).
-unsafe @ ty_to_unsigned s t → s {
-    ? ( seq t `i8` ) { ^ # s ( nurl_strdup `u8` ) } {}
-    ? ( seq t `i16` ) { ^ # s ( nurl_strdup `u16` ) } {}
-    ? ( seq t `i32` ) { ^ # s ( nurl_strdup `u32` ) } {}
-    ? ( seq t `i64` ) { ^ # s ( nurl_strdup `u64` ) } {}
-    ^ # s ( nurl_strdup t )
+@ ty_to_unsigned s t → s {
+    ? ( seq t `i8` ) { ^ ( nurl_str_cat `u8` `` ) } {}
+    ? ( seq t `i16` ) { ^ ( nurl_str_cat `u16` `` ) } {}
+    ? ( seq t `i32` ) { ^ ( nurl_str_cat `u32` `` ) } {}
+    ? ( seq t `i64` ) { ^ ( nurl_str_cat `u64` `` ) } {}
+    ^ ( nurl_str_cat t `` )
 }
 
 // __llty_word_at: does the unsigned word `w` (u8/u16/u32/u64) sit at
@@ -2121,7 +2145,10 @@ unsafe @ ty_to_unsigned s t → s {
 // `%` (a user-defined type literally named `u8` lowers to `%u8` and must
 // survive), and the char after must not be an identifier char (`*`, `,`,
 // space, `)`, `}` and end-of-string all terminate a type token).
-unsafe @ __llty_word_at s t i pos s w → b {
+// SAFETY: raw, as `pos` has to be inside `t`: the first test reads the byte
+// after it before any length is taken. `w` is one of nurl_llty's words, two
+// bytes or more. Past that test every read is held to its string's length.
+raw @ __llty_word_at s t i pos s w → b {
     : *u w_p # *u w
     : *u t_p # *u t
     // (`pos` is inside `t` and every word has a second byte, so a probe
@@ -2152,7 +2179,9 @@ unsafe @ __llty_word_at s t i pos s w → b {
 // Each is a letter and then a digit, and __llty_word_at refuses one after
 // an identifier byte or a `%`: the part of its test that is the same for
 // every word, asked once per position.
-unsafe @ __llty_tok_at * u t_p i tl i p → b {
+// SAFETY: raw, as `t_p` has to be the address of `tl` bytes: nurl_llty's own
+// text and its length. `p` may be anything (nurl_str_at).
+raw @ __llty_tok_at * u t_p i tl i p → b {
     : i c1 ( nurl_str_at t_p tl + p 1 )
     ? | < c1 48 > c1 57 { ^ F } {}
     ? == p 0 { ^ T } {}
@@ -2166,6 +2195,10 @@ unsafe @ __llty_tok_at * u t_p i tl i p → b {
 // sigs) — to the same-width i-type. All four rewrites are same-length,
 // so the result is built with two slices per hit. Types with no `u`
 // byte return unchanged (the common case; one memchr-style scan).
+// SAFETY: any text will do: a byte is read only where the one before it is no
+// NUL, and past the first scan within the length taken there. Read by hand,
+// as this is asked of nearly every type the compiler touches: a slice's
+// strlen for each made a compile slower.
 unsafe @ nurl_llty s t → s {
     // Every path returns an OWNED fresh string (the strdup idiom of
     // nurl_get_last_type): a mixed borrowed-param/owned return would
@@ -2276,6 +2309,9 @@ unsafe @ nurl_llty s t → s {
 // the same function-aggregate type with different whitespace
 // (`{ void(i8*)*, i8* }` vs `{ void (i8*)*, i8* }`), so the closure
 // comparison below must be whitespace-blind.
+// SAFETY: `out` is this call's own, of `n` bytes and a NUL, and `k` never
+// passes `p`, which stays below `n`. Written in place, as joining the runs
+// between the spaces would copy the result once for each.
 unsafe @ __strip_spaces s t → s {
     : i n ( nurl_str_len t )
     // (nurl_strdup_n hands the empty string out shared: not written.)
@@ -2464,19 +2500,28 @@ unsafe @ __strip_spaces s t → s {
     ^ w
 }
 
-// The same for a list whose items end at byte `sep` (`|`, `;`, a newline).
-@ __next_item s list i n i sep inout i pos → s {
-    : i e ( __item_end list n sep pos )
-    : s w ( __span_dup list pos e )
+// The same for a list whose items end at byte `sep` (`|`, `;`, a newline),
+// read through a view the walk makes once.
+@ __next_item ( Slice u ) list i sep inout i pos → s {
+    : i e ( __item_end list sep pos )
+    : s w ( __view_span list pos e )
     = pos + e 1
     ^ w
 }
 
-unsafe @ __item_end s list i n i sep i pos → i {
-    : *u p # *u list
+@ __item_end ( Slice u ) list i sep i pos → i {
+    : i n ( slice_len [u] list )
     : ~ i k pos
-    ~ & < k n != sep # i . p k { = k + k 1 }
-    k
+    ~ & < k n != sep ( slice_byte list k ) { = k + k 1 }
+    ^ k
+}
+
+// Bytes [a, b) of `v` as a fresh string, empty where they are not all in it.
+// SAFETY: the range is held to the view's length, and a view's data is that
+// many bytes.
+unsafe @ __view_span ( Slice u ) v i a i b → s {
+    ? | | < a 0 > b . v len >= a b { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( __span_dup # s . v data a b )
 }
 
 // ( @ R P* )  →  { R (i8*, P0, P1, ...)*, i8* }   closure type
@@ -4416,30 +4461,9 @@ unsafe @ __item_end s list i n i sep i pos → i {
 
 // LLVM metadata strings use byte escapes, not C string escapes. Paths may
 // contain quotes, backslashes or non-ASCII bytes on the host filesystem.
-unsafe @ dbg_escape_string s text → s {
-    : i length ( nurl_str_len text )
-    : ( Slice u ) text_p ( slice_of_str text )
-    : s result ( nurl_malloc + * length 3 1 )
-    : *u bytes # *u result
-    : ~ i index 0
-    : ~ i size 0
-    ~ < index length {
-        : i byte ( slice_byte text_p index )
-        ? | | < byte 32 > byte 126 | == byte 34 == byte 92 {
-            = . bytes size # u 92
-            = . bytes + size 1 # u ( nurl_str_get `0123456789ABCDEF` / byte 16 )
-            = . bytes + size 2 # u ( nurl_str_get `0123456789ABCDEF` % byte 16 )
-            = size + size 3
-        } {
-            = . bytes size # u byte
-            = size + size 1
-        }
-        = index + index 1
-    }
-    = . bytes size # u 0
-    : s owned ( nurl_str_cat result `` )
-    ( nurl_free result )
-    ^ owned
+// (The escapes of a constant's bytes are the same: encode_str.)
+@ dbg_escape_string s text → s {
+    ^ ( encode_str text )
 }
 
 // One-shot initialisation called from main when --g is on. Allocates
@@ -4865,34 +4889,38 @@ unsafe @ dbg_escape_string s text → s {
 
 // The decimal id after the LAST `!dbg !` in [from, to) of `p`; 0 when
 // there is none.
-unsafe @ __dbg_last_loc * u p i from i to → i {
+@ __dbg_last_loc ( Slice u ) p i from i to → i {
     : ~ i at -1
     : ~ i k from
     ~ < k - to 5 {
-        ? & & & & & == . p k 33 == . p + k 1 100 == . p + k 2 98 == . p + k 3 103 == . p + k 4 32 == . p + k 5 33
+        ? && && && && && == ( slice_byte p k ) 33 == ( slice_byte p + k 1 ) 100 == ( slice_byte p + k 2 ) 98 == ( slice_byte p + k 3 ) 103 == ( slice_byte p + k 4 ) 32 == ( slice_byte p + k 5 ) 33
         { = at + k 6 } {}
         = k + k 1
     }
     ? < at 0 { ^ 0 } {}
     : ~ i v 0
     : ~ i j at
-    ~ & < j to & >= . p j 48 <= . p j 57 { = v + * v 10 - # i . p j 48 = j + j 1 }
+    ~ < j to {
+        : i c ( slice_byte p j )
+        ? | < c 48 > c 57 { ^ v } {}
+        = v + * v 10 - c 48
+        = j + j 1
+    }
     ^ v
 }
 
-// Does [from, to) of `p` contain `needle` (`nl` bytes)?
-unsafe @ __dbg_has * u p i from i to s needle i nl → b {
-    ? < - to from nl { ^ F } {}
-    ^ >= ( nurl_memmem_range # s + # i p from - to from needle nl ) 0
+// Where `needle` is in [from, to) of `p`, counted from `from`; -1: nowhere.
+@ __dbg_find ( Slice u ) p i from i to s needle → i {
+    ? >= from to { ^ -1 } {}
+    ^ ( slice_find_bytes ( slice_window [u] p from - to from ) 0 ( slice_of_str needle ) )
 }
 
-// Print [from, to) of `p` (no NUL inside it).
-unsafe @ __dbg_print_range * u p i from i to → v {
-    ? >= from to { ^ v } {}
-    : u sv . p to
-    = . p to # u 0
-    ( nurl_print # s + # i p from )
-    = . p to sv
+// Print [from, to) of `p`, or nothing where it is not all in it.
+// SAFETY: the range is held to the view's length, and a view's data is that
+// many bytes.
+unsafe @ __dbg_print_range ( Slice u ) p i from i to → v {
+    ? | | < from 0 > to . p len >= from to { ^ v } {}
+    ( nurl_print_n # s + # i . p data from - to from )
 }
 
 // --g: give every location-less inlinable call a location, and every
@@ -4913,32 +4941,32 @@ unsafe @ __dbg_print_range * u p i from i to → v {
 // function's own; a synthetic define gets an artificial subprogram
 // (line 0) named after it. Only under --g — without it the module text
 // is untouched, byte for byte.
-unsafe @ dbg_fix_module_locations s mod → v {
+@ dbg_fix_module_locations s mod → v {
     : i first g_dbg_next_id
-    : i mlen ( strlen mod )
-    : *u p # *u mod
+    : ( Slice u ) p ( slice_of_str mod )
+    : i mlen ( slice_len [u] p )
     : ~ i pos 0
     : ~ b in_fn F
     : ~ i fn_sp 0
     : ~ i fn_loc 0
     : ~ i last_loc 0
     ~ < pos mlen {
-        : i rel ( nurl_memmem_range # s + # i p pos - mlen pos `\n` 1 )
+        : i rel ( __dbg_find p pos mlen `\n` )
         : i eol ? < rel 0 mlen + pos rel
         : i nxt ? < eol mlen + eol 1 mlen
-        : b is_def & >= - eol pos 7 ( __dbg_has p pos + pos 7 `define ` 7 )
+        : b is_def && >= - eol pos 7 == 0 ( __dbg_find p pos + pos 7 `define ` )
         ? is_def {
             = in_fn T
             = last_loc 0
             = fn_loc 0
             : i hl ( __dbg_last_loc p pos eol )
-            ? & == 0 hl & > eol pos == . p - eol 1 123 {
+            ? & == 0 hl & > eol pos == ( slice_byte p - eol 1 ) 123 {
                 // `define … @name(…) attrs {` — name between '@' and '('.
-                : i at ( nurl_memmem_range # s + # i p pos - eol pos `@` 1 )
+                : i at ( __dbg_find p pos eol `@` )
                 : i nst + + pos at 1
-                : i nst2 ? == . p nst 34 + nst 1 nst
-                : i par ( nurl_memmem_range # s + # i p nst2 - eol nst2 `(` 1 )
-                : i nen ? == . p - + nst2 par 1 34 - + nst2 par 1 + nst2 par
+                : i nst2 ? == ( slice_byte p nst ) 34 + nst 1 nst
+                : i par ( __dbg_find p nst2 eol `(` )
+                : i nen ? == ( slice_byte p - + nst2 par 1 ) 34 - + nst2 par 1 + nst2 par
                 : s name ( nurl_str_slice mod nst2 - nen nst2 )
                 = fn_sp ( dbg_emit_subprogram name 0 g_dbg_file_id )
                 ( __dbg_print_range p pos - eol 1 )
@@ -4948,9 +4976,9 @@ unsafe @ dbg_fix_module_locations s mod → v {
                 ( __dbg_print_range p pos eol )
             }
         } {
-            ? & in_fn & == - eol pos 1 == . p pos 125 { = in_fn F } {}
+            ? & in_fn & == - eol pos 1 == ( slice_byte p pos ) 125 { = in_fn F } {}
             : i ll ( __dbg_last_loc p pos eol )
-            ? & in_fn & == 0 ll & != 0 fn_sp ( __dbg_has p pos eol ` call ` 6 ) {
+            ? & in_fn & == 0 ll & != 0 fn_sp >= ( __dbg_find p pos eol ` call ` ) 0 {
                 ? == 0 last_loc {
                     ? == 0 fn_loc { = fn_loc ( dbg_emit_location 0 0 fn_sp ) } {}
                     = last_loc fn_loc
@@ -5032,6 +5060,8 @@ unsafe @ dbg_fix_module_locations s mod → v {
     ( nurl_str_cat3 `", !` ( nurl_str_int g_dbg_cu_id ) `}\n` ) ) )
 }
 
+// SAFETY: `file` is the stream opened here, asked for null and closed once;
+// each fwrite is given a string and that string's own length.
 unsafe @ emit_coverage_modules s module → b {
     : s persistent ( dbg_coverage_record ( nurl_str_cat g_coverage_prefix `.gcno` ) )
     ? == 0 ( nurl_str_len g_coverage_link_ir ) {
@@ -6704,29 +6734,21 @@ unsafe @ emit_coverage_modules s module → b {
     ? < d 10 + 48 d + 55 d
 }
 
-// Encode [pos,end) of val as an LLVM IR c"..." payload: printable
-// ASCII passes through, everything else (and '"' '\') becomes \HH.
-// Iterative on purpose — a per-character recursion overflowed the
-// stack on literals past ~124 KB (embedded assets are that big).
-unsafe @ encode_str s val i pos i end → s {
-    : i n - end pos
+// `val` as the payload of an LLVM IR c"...": printable ASCII passes
+// through, everything else (and '"' '\') becomes \HH. A loop, not a
+// recursion for each character: an embedded asset is hundreds of kilobytes.
+// SAFETY: the text is read up to its own length, and `out` has the three
+// bytes for each and the NUL that the longest answer takes. Written in
+// place, as every string the program holds comes through here.
+unsafe @ encode_str s val → s {
+    : i n ( nurl_str_len val )
     // worst case every byte escapes to three chars, plus NUL
     : s out # s ( nurl_alloc + * n 3 1 )
     : *u op # *u out
-    // Read the source through a `*u` rather than `nurl_str_get`: that
-    // helper calls `strlen` on EVERY call to bounds-check, which is
-    // O(1) reasoning and O(n) work, so a loop over n characters is
-    // O(n²) — and this loop is the one embedded assets go through.
-    // Measured on the native compiler: a 20k-char literal took 9 ms,
-    // 40k 26 ms, 80k 81 ms, 160k 290 ms, with 98.6 % of the profile in
-    // __strlen_avx2. Under the wasm build (no AVX2 strlen, an
-    // interpreter on top) the same 20k literal took 11 SECONDS, which
-    // is what made a 164 kB corpus test impossible to run in the
-    // guest. The bounds this loop needs it already has: [pos, end).
     : *u vp # *u val
     : ~ i w 0
-    : ~ i p pos
-    ~ < p end {
+    : ~ i p 0
+    ~ < p n {
         : i c & # i . vp p 255
         ? | | < c 32 > c 126 | == c 34 == c 92 {
             = . op w # u 92 = w + w 1
@@ -6738,7 +6760,7 @@ unsafe @ encode_str s val i pos i end → s {
         = p + p 1
     }
     = . op w # u 0
-    out
+    ^ out
 }
 
 @ emit_str_global i cg s val → s {
@@ -6746,7 +6768,7 @@ unsafe @ encode_str s val i pos i end → s {
     = g_str_idx + g_str_idx 1
     : s name ( nurl_str_cat `@.str.` ( nurl_str_int idx ) )
     : i totlen + ( nurl_str_len val ) 1
-    : s enc ( encode_str val 0 ( nurl_str_len val ) )
+    : s enc ( encode_str val )
     ( nurl_print name )
     ( nurl_print ` = private unnamed_addr constant [` )
     ( nurl_print ( nurl_str_int totlen ) )
@@ -6761,7 +6783,7 @@ unsafe @ encode_str s val i pos i end → s {
 // safe to call mid-body) and emits a getelementptr to its i8*. Used for
 // runtime panic messages such as the div-by-zero guard.
 @ emit_deferred_cstr i cg s msg → s {
-    : s enc ( encode_str msg 0 ( nurl_str_len msg ) )
+    : s enc ( encode_str msg )
     : i totlen + ( nurl_str_len msg ) 1
     : i idx g_str_idx
     = g_str_idx + g_str_idx 1
@@ -6854,7 +6876,7 @@ unsafe @ encode_str s val i pos i end → s {
     ? != 0 g_core_vals { = g_core_vstr ( __core_in sval ) } {}
     ( nurl_lex_advance lex )
     : i totlen + ( nurl_str_len sval ) 1
-    : s enc ( encode_str sval 0 ( nurl_str_len sval ) )
+    : s enc ( encode_str sval )
     : i idx g_str_idx
     = g_str_idx + g_str_idx 1
     : s kstr ( nurl_str_int idx )
@@ -13939,10 +13961,10 @@ inline @ __ct_need i t i n → v {
 @ __ct_restore_w → i { ^ ( wv_pop g_ct_saved ) }
 
 // The string an interned id names (__core_in made it; 0 names none, the
-// empty string). Why this is `unsafe`, and sound: an id is the address of
-// an interned copy, and interned strings live for the whole compile
-// (nurl_intern_n: "a view valid for the compile"), so the view handed back
-// never dangles. (AGORA-905)
+// empty string).
+// SAFETY: g_cs_tab holds the addresses of interned copies alone (__core_in is
+// the one that writes it), and those stand for the whole compile. wv_at
+// checks the id, so a number that is no string's stops the compile.
 unsafe @ __core_str i id → s {
     ? == id 0 { ^ `` } {}
     ^ # s ( wv_at g_cs_tab - id 1 )
@@ -15255,7 +15277,10 @@ inline @ wv_len i h → i { ^ ( nt_get h 0 ) }
     ^ ( __sq_intern t 0 m )
 }
 
-// An interned string is a word to the engine; this is the string it names.
+// An interned string is a word to the engine; this is the string it names,
+// null where it names none.
+// SAFETY: as __core_str's: any word that wv_at answers for in g_cs_tab is the
+// address of an interned copy.
 unsafe @ eng_str i name → s {
     ? == name 0 { ^ # s 0 } {}
     ^ # s ( wv_at g_cs_tab - name 1 )
@@ -19147,11 +19172,7 @@ inline @ st_nextv i st i v → i {
 }
 
 // Byte `k` of `w` (0 past its end).
-unsafe @ eng_byte s w i k → i {
-    ? | < k 0 >= k ( nurl_str_len w ) { ^ 0 } {}
-    : *u p # *u w
-    ^ # i . p k
-}
+@ eng_byte s w i k → i { ^ ( nurl_str_get w k ) }
 
 // Is parameter `i` (captures first) of function `f` a capture? 1 / 0.
 @ efp_is_cap i f i i → i {
@@ -41966,6 +41987,10 @@ unsafe @ eng_byte s w i k → i {
 }
 
 // ── Core IR: the printer ──────────────────────────────────────────────
+// SAFETY: g_core_out is the address of g_core_out_cap bytes, or 0 with a
+// capacity of 0; the block is grown here to hold what is there, `x` and a
+// NUL before a byte is written. Only this and core_flush write the three.
+// A String would be an owning global, which checked code cannot read.
 unsafe @ __core_o s x → v {
     : i n ( nurl_str_len x )
     ? > + + g_core_out_n n 1 g_core_out_cap {
@@ -42366,21 +42391,23 @@ unsafe @ __core_o s x → v {
     ? | < ( nurl_str_find rv `%` ) 0 == 0 g_core_ptys { ^ rv } {}
     : s tys ( nurl_sym_get g_core_ptys f )
     ? == 0 ( nurl_str_len tys ) { ^ rv } {}
-    : i n ( nurl_str_len rv )
+    : ( Slice u ) rv_v ( slice_of_str rv )
+    : i n ( slice_len [u] rv_v )
     : ~ s out ( nurl_str_cat `:` `` )
     : ~ i p ? == ( nurl_str_get rv 0 ) 58 1 0
     ~ < p n {
-        : s w ( __next_item rv n 44 p )
+        : s w ( __next_item rv_v 44 p )
         : ~ b gone F
         ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 37 {
             : s ks ( nurl_str_slice w 1 - ( nurl_str_len w ) 1 )
             : i k ( nurl_str_to_int ks )
             ? ( seq ( nurl_str_int k ) ks ) {
-                : i tn ( nurl_str_len tys )
+                : ( Slice u ) tys_v ( slice_of_str tys )
+                : i tn ( slice_len [u] tys_v )
                 : ~ i tp 0
                 : ~ i j 0
-                ~ & < j k < tp tn { : s _t ( __next_item tys tn 10 tp ) = j + j 1 }
-                ? < tp tn { = gone ( __own_state_closed ( __next_item tys tn 10 tp ) F ) } {}
+                ~ & < j k < tp tn { : s _t ( __next_item tys_v 10 tp ) = j + j 1 }
+                ? < tp tn { = gone ( __own_state_closed ( __next_item tys_v 10 tp ) F ) } {}
             } {}
         } {}
         ? ! gone { = out ( nurl_str_cat3 out ? == 1 ( nurl_str_len out ) `` `,` w ) } {}
@@ -42840,10 +42867,11 @@ unsafe @ __core_o s x → v {
 // program from `main` alone has not seen it (AGORA-1068).
 @ core_print_inits → v {
     : s rest ( nurl_str_cat g_init_globals `` )
-    : i rest_n ( nurl_str_len rest )
+    : ( Slice u ) rest_v ( slice_of_str rest )
+    : i rest_n ( slice_len [u] rest_v )
     : ~ i rest_p 0
     ~ < rest_p rest_n {
-        : s ent ( __next_item rest rest_n 59 rest_p )
+        : s ent ( __next_item rest_v 59 rest_p )
         ( __core_o `init\t` ) ( __core_o ( str_first_word ent ) )
         ( __core_o `\t` ) ( __core_o ( str_first_word ( str_skip_word ent ) ) )
         ( __core_o `\t` ) ( __core_o ( str_skip_word ( str_skip_word ent ) ) )
@@ -42860,14 +42888,17 @@ unsafe @ __core_o s x → v {
 // (AGORA-1068, AGORA-1069 item 1).
 @ core_print_unsafe → v {
     : s rest ( __unsafe_lines )
-    : i rest_n ( nurl_str_len rest )
+    : ( Slice u ) rest_v ( slice_of_str rest )
+    : i rest_n ( slice_len [u] rest_v )
     : ~ i rest_p 0
     ~ < rest_p rest_n {
-        ( __core_o `unsafe\t` ) ( __core_o ( __next_item rest rest_n 10 rest_p ) ) ( __core_o `\n` )
+        ( __core_o `unsafe\t` ) ( __core_o ( __next_item rest_v 10 rest_p ) ) ( __core_o `\n` )
     }
 }
 
 // The module's IR to stdout, and what was not lowered to stderr.
+// SAFETY: the printed text's block (__core_o) has room for the NUL put after
+// it, and is released once: its address, length and capacity are 0 after.
 unsafe @ core_flush i syms → v {
     ? != 0 g_core_flushed { ^ } {}
     // (built for --slot-names' notes only: nothing asked for the IR itself)
@@ -127235,10 +127266,11 @@ unsafe @ __opens_close → v {
 // callee keeps the argument (its final keeps / escape summary).
 @ resolve_pending_owner_gone → v {
     : s rest ( nurl_str_cat ( nurl_sym_get g_pending_escape `og` ) `` )
-    : i rest_n ( nurl_str_len rest )
+    : ( Slice u ) rest_v ( slice_of_str rest )
+    : i rest_n ( slice_len [u] rest_v )
     : ~ i rest_p 0
     ~ < rest_p rest_n {
-        : ~ s r ( __next_item rest rest_n 10 rest_p )
+        : ~ s r ( __next_item rest_v 10 rest_p )
         : s cn ( str_first_word r ) = r ( str_skip_word r )
         : s ai ( str_first_word r ) = r ( str_skip_word r )
         : s file ( str_first_word r ) = r ( str_skip_word r )
@@ -135148,11 +135180,12 @@ unsafe @ __lazy_scan → v {
 // value that synchronises itself (a Locked, an Arc, a Channel, …).
 @ emit_global_inits → v {
     : s rest ( nurl_str_cat g_init_globals `` )
-    : i rest_n ( nurl_str_len rest )
+    : ( Slice u ) rest_v ( slice_of_str rest )
+    : i rest_n ( slice_len [u] rest_v )
     : ~ i rest_p 0
     : ~ i k 0
     ~ < rest_p rest_n {
-        : s ent ( __next_item rest rest_n 59 rest_p )
+        : s ent ( __next_item rest_v 59 rest_p )
         : s g ( str_first_word ent )
         : s fn ( str_first_word ( str_skip_word ent ) )
         : s ll ( str_skip_word ( str_skip_word ent ) )
@@ -136238,7 +136271,7 @@ unsafe @ __lazy_scan → v {
         } ? == tt TT_STR
         { : s sv ( nurl_lex_val lex )
             ( nurl_lex_advance lex )
-            : s enc ( encode_str sv 0 ( nurl_str_len sv ) )
+            : s enc ( encode_str sv )
             : i totlen + ( nurl_str_len sv ) 1
             : s slen_s ( nurl_str_int totlen )
             : s strname ( nurl_str_cat `@__const_` cname )
@@ -143106,10 +143139,11 @@ unsafe @ __char_swap s x i from s to → s {
 // Module end: every trace and table the program asked for.
 @ emit_pending_cc i syms → v {
     : s orest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_ccops__` ) `` )
-    : i orest_n ( nurl_str_len orest )
+    : ( Slice u ) orest_v ( slice_of_str orest )
+    : i orest_n ( slice_len [u] orest_v )
     : ~ i orest_p 0
     ~ < orest_p orest_n {
-        : s t ( __next_item orest orest_n 124 orest_p )
+        : s t ( __next_item orest_v 124 orest_p )
         : s m ( __cc_mangle t )
         // The value's own drop function, which nothing else may have asked
         // for: the last handle releases it through the runtime
@@ -143135,10 +143169,11 @@ unsafe @ __char_swap s x i from s to → s {
         ( nurl_print `  ret void\n}\n` )
     }
     : s trest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_cctraces__` ) `` )
-    : i trest_n ( nurl_str_len trest )
+    : ( Slice u ) trest_v ( slice_of_str trest )
+    : i trest_n ( slice_len [u] trest_v )
     : ~ i trest_p 0
     ~ < trest_p trest_n {
-        : s t ( __next_item trest trest_n 124 trest_p )
+        : s t ( __next_item trest_v 124 trest_p )
         ( emit_cc_trace_fn t syms )
     }
 }
@@ -143530,10 +143565,11 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // for more while it is instantiated — before this runs).
 @ emit_pending_sendck i syms → v {
     : s rest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_sendck__` ) `` )
-    : i rest_n ( nurl_str_len rest )
+    : ( Slice u ) rest_v ( slice_of_str rest )
+    : i rest_n ( slice_len [u] rest_v )
     : ~ i rest_p 0
     ~ < rest_p rest_n {
-        : s t ( __next_item rest rest_n 124 rest_p )
+        : s t ( __next_item rest_v 124 rest_p )
         ( emit_sendck_fn t syms )
     }
 }
@@ -143570,7 +143606,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
         : s nm ( nurl_str_cat `@.sk.` m )
         : i nl + ( nurl_str_len shown ) 1
         ( nurl_print nm ) ( nurl_print ` = linkonce_odr constant [` ) ( nurl_print ( nurl_str_int nl ) ) ( nurl_print ` x i8] c"` )
-        ( nurl_print ( encode_str shown 0 ( nurl_str_len shown ) ) ) ( nurl_print `\00"\n` )
+        ( nurl_print ( encode_str shown ) ) ( nurl_print `\00"\n` )
     } {}
     ( nurl_print `define linkonce_odr void ` ) ( nurl_print ( __sk_fn ty ) ) ( nurl_print `(ptr %p, ptr %w) {\nentry:\n` )
     ? ( __is_closure_ty ty ) {
