@@ -29,8 +29,9 @@ $ `tv_glue.nu`
 : TpIn { ( HashMap String i ) at ( Vec String ) defs ( HashMap String i ) slot ( Vec String ) slot_ty ( HashMap String i ) puts ( Vec String ) given }
 
 // `f` with each such put, and each release of an old value, read as said; none where it has none.
-@ tp_norm LlMod m TvCtx ctx LlFn f → ?LlFn {
-    ? ! ( __tp_asks f ) { ^ @ ?LlFn { F } } {}
+@ tp_norm LlMod m TvCtx ctx LlFn f i has → ?LlFn {
+    // (a slot's release, or a value put in where one was taken out)
+    ? && ( __tp_or_not has 2 ) | ( __tp_or_not has 1 ) ( __tp_or_not has 4 ) { ^ @ ?LlFn { F } } {}
     : TpIn in ( __tp_in f )
     : ~ ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
     : ~ b any F
@@ -55,20 +56,56 @@ $ `tv_glue.nu`
     ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
 }
 
-// Does `f` empty a place, or release an old value? (Most functions do neither.)
-@ __tp_asks LlFn f → b {
+// What `f` has of these, in one look (few functions have any): 1, it puts a value that owns, held by a
+// register, into memory; 2, it releases a value out of a slot by `@__nurl_rawdrop.<n>`; 4, it empties
+// a place, or releases a value by its register.
+@ tp_marks LlMod m TvCtx ctx LlFn f → i {
+    : ( HashMap String i ) slot ( map_new [String i] )
+    : ~ i has 0
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
-            : String l ( vec_at [String] ls j )
-            ? | | ( string_starts_with l `  call void @__nurl_rawdrop.` ) ( string_starts_with l `  call void @__dropifv_` ) && ( string_starts_with l `  store ` ) ( string_contains l ` zeroinitializer, ` ) { ^ T } {}
+            : s l ( string_data ( vec_at [String] ls j ) )
+            : ( Slice u ) t ( slice_of_str l )
+            : i c ? > ( slice_len [u] t ) 9 ( slice_byte t 2 ) 0
+            ? && == c 37 == b 0 {
+                : i e ( nurl_str_find l ` = alloca ` )
+                ? > e 0 { ( ll_map_set slot ( string_data ( ll_cut t 2 - e 2 ) ) 1 ) } {}
+            } {}
+            ? && == c 99 ( ll_at t 7 `void @__` ) {
+                ? ( ll_at t 13 `__nurl_rawdrop.` ) { = has ( __tp_or has 2 ) } {}
+                ? ( ll_at t 13 `__dropifv_` ) { = has ( __tp_or has 4 ) } {}
+            } {}
+            // (a number's store is told by its first letters)
+            ? && && == c 115 ( ll_at t 2 `store ` ) ! ( __tp_number t ) {
+                : LlStore st ( ll_parse_store l )
+                ? == . st status 1 {
+                    ? ( nc_is . st val `zeroinitializer` ) { = has ( __tp_or has 4 ) } {}
+                    ? && && ( __tp_or_not has 1 ) ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has slot ( string_data . st ptr ) ) {
+                        ? | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) { = has ( __tp_or has 1 ) } {}
+                    } {}
+                } {}
+            } {}
             = j + j 1
         }
         = b + b 1
     }
-    ^ F
+    ^ has
+}
+
+@ __tp_or_not i has i bit → b { ^ == 0 % / has bit 2 }
+
+@ __tp_or i has i bit → i { ^ ? ( __tp_or_not has bit ) + has bit has }
+
+// Is the store on the line `t` one of an integer (`  store i64 …`)?
+@ __tp_number ( Slice u ) t → b {
+    : i n ( slice_len [u] t )
+    ? || >= 8 n != ( slice_byte t 8 ) 105 { ^ F } {}
+    : ~ i p 9
+    ~ && < p n && >= ( slice_byte t p ) 48 <= ( slice_byte t p ) 57 { = p + p 1 }
+    ^ && && > p 9 < p n == ( slice_byte t p ) 32
 }
 
 @ __tp_in LlFn f → TpIn {

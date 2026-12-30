@@ -6146,7 +6146,8 @@ $ `tv_init.nu`
     // (AGORA-2156) a handle's destructor that lets its block go takes the handle over
     : LlFn f04 ?? ( tb_norm f03 m ctx ) { T g → g F → f03 }
     // (AGORA-2172) a value put into memory where another was taken out goes with the place
-    : LlFn f00 ?? ( tp_norm m ctx f04 ) { T g → g F → f04 }
+    : i has ( tp_marks m ctx f04 )
+    : LlFn f00 ?? ( tp_norm m ctx f04 has ) { T g → g F → f04 }
     // (AGORA-2055: first what a copy that stops leaves, then the copy itself)
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
@@ -6162,7 +6163,7 @@ $ `tv_init.nu`
         ^ ( __tv_res_unsup ( string_data . f00 name ) `a release of an address made of a number or read out of memory, in checked code` )
     } {}
     // (AGORA-2173) nor is a value put over one that was not taken out
-    ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) ( tp_puts_over m ctx f00 ) {
+    ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) && == 1 % has 2 ( tp_puts_over m ctx f00 ) {
         ^ ( __tv_res_unsup ( string_data . f00 name ) `a value put into memory where none was taken out, in checked code` )
     } {}
     ? && journal ( __tv_glue_astray m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot in the panic journal whose destructor a panic leaves out` ) } {}

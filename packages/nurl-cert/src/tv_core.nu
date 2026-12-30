@@ -1982,7 +1982,7 @@ $ `shape.nu`
 }
 
 @ __tv_core_calls s core_text → ?TvCalls {
-    : CoreIR ir ?? ( core_read core_text ) {
+    : CoreIR ir ?? ( core_read_as core_text T ) {
         T x → x
         F _ → { ^ @ ?TvCalls { F } }
     }

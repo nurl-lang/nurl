@@ -66,7 +66,7 @@ $ `tv_raw.nu`
             ? && == . st status 1 | ( nc_is . st ptr place ) ( nc_is . st val place ) { ^ F } {}
             // (nor by the same address worked out again, whole or a part of it: nothing is emptied in
             // memory, no owner or address put there, and no number by an address made of another type's)
-            ? && == . st status 1 ! ( __vw_is_slot f . st ptr ) {
+            ? && == . st status 1 ! ( __vw_alloca def_idx def_rhs . st ptr ) {
                 ? | | ( nc_is . st val `zeroinitializer` ) ( nc_is . st val `null` ) | ( __vw_owns m ctx ( string_data . st ty ) ) ( __vw_cast def_idx def_rhs . st ptr ) { ^ F } {}
             } {}
             = j + j 1
@@ -82,6 +82,11 @@ $ `tv_raw.nu`
     : String w ( string_clone . c callee )
     ? ! | | ( string_starts_with w `@llvm.mem` ) ( string_starts_with w `@nurl_poke` ) | ( string_starts_with w `@nurl_vec_slot_` ) | ( string_starts_with w `@__nurl_clear_if` ) ( string_starts_with w `@__nurl_zero_if` ) { ^ F } {}
     ^ ! && > ( vec_len [String] . c raw_args ) 0 ( nc_is ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 0 ) ) ) ) `false` )
+}
+
+@ __vw_alloca ( HashMap String i ) def_idx ( Vec String ) def_rhs String p → b {
+    : i di ( ll_map_get def_idx ( string_data p ) )
+    ^ && >= di 0 ( string_starts_with ( string_trim ( vec_at [String] def_rhs di ) ) `alloca ` )
 }
 
 // Is the address `p` one of another type, or a number's?
