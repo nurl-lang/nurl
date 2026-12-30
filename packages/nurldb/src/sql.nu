@@ -136,7 +136,7 @@ $ `value.nu`
             = k + k 2
             continue
         } {}
-        ? >= ( nurl_str_find `(),;.*+-/%=<>` ( nurl_str_slice ( string_data src ) k 1 ) ) 0 {
+        ? >= ( slice_find_bytes ( slice_of_str `(),;.*+-/%=<>` ) 0 ( slice_window [u] b k 1 ) ) 0 {
             : String t ( string_new )
             ( string_push_char t c )
             ( vec_push [SqlTok] out ( __tok TK_OP t ) )

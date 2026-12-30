@@ -143,7 +143,7 @@ $ `tv_help.nu`
 // the method a library handle's is named by, `Mutex_drop`, `Shared_drop__T`? What its
 // one parameter is typed as is checked by the caller. A part of one
 // (`drop__T.but0`, `drop_glue__T`) is not.
-@ __tg_is_dtor TvCtx ctx LlMod m s callee s ty → b {
+@ _tg_is_dtor TvCtx ctx LlMod m s callee s ty → b {
     : String c ( string_from callee )
     ? ! ( string_starts_with c `__nurl_fn.` ) { ^ F } {}
     : String nm ( string_substr c 10 - ( string_len c ) 10 )
@@ -371,7 +371,7 @@ $ `tv_help.nu`
                 } {}
                 ^ odd
             } {}
-            ^ ? & & == na 1 >= . v u TG_ALL ( __tg_is_dtor ctx m ( string_data cn ) ty ) ( __tg_line TG_DROP . v u ) odd
+            ^ ? & & == na 1 >= . v u TG_ALL ( _tg_is_dtor ctx m ( string_data cn ) ty ) ( __tg_line TG_DROP . v u ) odd
         }
         F → {}
     }

@@ -295,12 +295,14 @@ $ `stdlib/std/thread.nu`
     // A series that was there goes on from where it started; a new one
     // started after the last time.
     : ( Vec MetricPoint ) kept ( mem_dup out )
+    : ( Vec i ) places ( __places_of out )
+    : ( Vec i ) old_places ( __places_of . was points )
     : ~ i k 0
     ~ < k ( vec_len [MetricPoint] out ) {
         : ~ MetricPoint point ( mem_dup ( vec_at [MetricPoint] out k ) )
         = . point time_ns now
         = . point start_ns since
-        : i before ( __point_like . was points . point attrs )
+        : i before ( __point_like old_places . was points . point attrs )
         ? >= before 0 {
             : MetricPoint old ( vec_at [MetricPoint] . was points before )
             : b paused != . old time_ns . was last_ns
@@ -321,7 +323,7 @@ $ `stdlib/std/thread.nu`
     // Those it did not name this time are remembered too, up to a limit: named
     // again, only what came on top since is new.
     ~ old . was points {
-        ? && < ( vec_len [MetricPoint] kept ) * 2 . . p plan series_max < ( __point_like out . old attrs ) 0 {
+        ? && < ( vec_len [MetricPoint] kept ) * 2 . . p plan series_max < ( __point_like places out . old attrs ) 0 {
             ( vec_push [MetricPoint] kept ( mem_dup old ) )
         } {}
     }
@@ -345,14 +347,41 @@ $ `stdlib/std/thread.nu`
     ( vec_push [MetricWas] . state seen was )
 }
 
-@ __point_like ( Vec MetricPoint ) points ( Vec u ) attrs → i {
-    : ( Slice u ) want ( slice_from_vec [u] attrs )
+// Where each set of attributes is among a list of points: slots, a power of two
+// of them and more than twice as many as points, a point's place + 1 in each.
+@ __places_for i points → ( Vec i ) {
+    : ~ i n 8
+    ~ <= n * points 2 { = n * n 2 }
+    ^ ( vec_zeroed [i] n )
+}
+
+@ __places_of ( Vec MetricPoint ) points → ( Vec i ) {
+    : ( Vec i ) places ( __places_for ( vec_len [MetricPoint] points ) )
     : ~ i k 0
     ~ < k ( vec_len [MetricPoint] points ) {
-        ? ( slice_bytes_eq ( slice_from_vec [u] . ( vec_at [MetricPoint] points k ) attrs ) want ) { ^ k } {}
+        ( vec_put [i] places ( __place places points . ( vec_at [MetricPoint] points k ) attrs ) + k 1 )
         = k + k 1
     }
-    ^ -1
+    ^ places
+}
+
+// The slot of the point with these attributes, or the empty one where it would be.
+@ __place ( Vec i ) places ( Vec MetricPoint ) points ( Vec u ) attrs → i {
+    : ( Slice u ) want ( slice_from_vec [u] attrs )
+    : i mask - ( vec_len [i] places ) 1
+    : ~ i k & ( hash_untrusted_bytes want ) mask
+    ~ T {
+        : i at ( vec_at [i] places k )
+        ? == at 0 { ^ k } {}
+        ? ( slice_bytes_eq ( slice_from_vec [u] . ( vec_at [MetricPoint] points - at 1 ) attrs ) want ) { ^ k } {}
+        = k & + k 1 mask
+    }
+    ^ 0
+}
+
+// The place among `points` of the one with these attributes, -1 for none.
+@ __point_like ( Vec i ) places ( Vec MetricPoint ) points ( Vec u ) attrs → i {
+    ^ - ( vec_at [i] places ( __place places points attrs ) ) 1
 }
 
 // A point for each set of attributes the callback named: of one it named
@@ -360,16 +389,18 @@ $ `stdlib/std/thread.nu`
 // first `series_max` of them, and one for the rest.
 @ __points_of * MetricImpl p ( Vec MetricSeen ) seen → ( Vec MetricPoint ) {
     : ( Vec MetricPoint ) out ( vec_new [MetricPoint] )
+    : ( Vec i ) places ( __places_for ( vec_len [MetricSeen] seen ) )
     ~ s seen {
         : ~ ( Vec u ) attrs ( _metric_attrs_canonical ( slice_from_vec [u] . s attrs ) . . p plan keys )
-        : ~ i at ( __point_like out attrs )
+        : ~ i at ( __point_like places out attrs )
         ? && < at 0 >= ( vec_len [MetricPoint] out ) . . p plan series_max {
             : ~ OtelAttrs rest ( otel_attrs )
             ( otel_attr_bool rest `otel.metric.overflow` T )
             = attrs ( vec_clone [u] . rest bytes )
-            = at ( __point_like out attrs )
+            = at ( __point_like places out attrs )
         } {}
         ? < at 0 {
+            ( vec_put [i] places ( __place places out attrs ) + 1 ( vec_len [MetricPoint] out ) )
             ( vec_push [MetricPoint] out @ MetricPoint { attrs 0 0 . s n . s x 0 F 0.0 0.0 ( vec_new [i] ) @ ?MetricExpo { F } } )
         } {
             : ~ MetricPoint point ( mem_dup ( vec_at [MetricPoint] out at ) )

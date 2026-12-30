@@ -2905,6 +2905,10 @@ are dropped, moved and copied by the same rules:
   `arc_clone`, `rc_clone`, `rcbox_share`) or a copy of each field. A hook
   that hands its argument back is refused where it is written: every copy
   would be a second owner of one value.
+- **A copy hook may panic.** The copy of a value that holds such a handle (a
+  struct, an enum, a slice, a `Vec`, a closure's environment) stops there, and
+  under a `recover` the parts copied by then are released, each once. Nothing
+  has to be written for it.
 - **Fields.** A field of an owned struct handed to a consumer is emptied
   in the struct, so the struct's drop skips it — and so is one of an
   option's payload (in its owner), a cursor (in the binding it reads) and

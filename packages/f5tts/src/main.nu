@@ -56,7 +56,7 @@ $ `stdlib/core/slice.nu`
     ~ <= i n {
         ? | == i n == ( slice_byte data_v i ) 10 {
             ? | < i n > - i start 0 {
-                ( vec_push [String] out ( string_from ( nurl_str_slice data start - i start ) ) )
+                ( vec_push [String] out ( string_from_slice data_v start - i start ) )
             } {}
             = start + i 1
         } {}

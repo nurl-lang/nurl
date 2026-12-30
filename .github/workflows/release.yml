@@ -231,7 +231,9 @@ jobs:
           - target: linux-arm64-glibc
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    # (a quarter of an hour of it is the relink: nurlc is compiled twice, the
+    # second time by the counts of the first)
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -298,6 +300,8 @@ jobs:
       # `GLIBC_2.34 not found`. Relink the shipped nurlc + nurlpkg with the
       # bundled zig against an old glibc floor (zig provides the versioned
       # stubs), so they run on old distros too. Brings the floor to ~2.14.
+      # nurlc is optimised here by a profile of its own work
+      # (tools/profile-nurlc.sh) and held to the fixed point.
       - name: Relink toolchain for old-glibc portability
         run: |
           case "${{ matrix.target }}" in

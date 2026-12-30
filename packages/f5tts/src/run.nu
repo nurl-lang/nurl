@@ -470,7 +470,7 @@ i steps f cfg f sway f speed f fade_s i seed ( Vec f ) out → b {
                 : ~ i e + k 1
                 ~ & < e n ( __f5r_is_ws ( slice_byte text_v e ) ) { = e + e 1 }
                 ? >= e n { ^ 0 } {}
-                : String head ( string_from ( nurl_str_slice text 0 + k 1 ) )
+                : String head ( string_from_slice text_v 0 + k 1 )
                 : i wc ( f5_word_count ( string_data head ) )
                 ^ ? <= wc F5_LEAD_WORDS e 0
             } {}
@@ -850,7 +850,7 @@ i steps f cfg f sway f speed f fade_s i seed i retries f max_wer ( Vec f ) out (
             ? & < + k 1 n ( __f5r_is_ws ( slice_byte text_v + k 1 ) ) {
                 : ~ i e + k 1
                 ~ & < e n ( __f5r_is_ws ( slice_byte text_v e ) ) { = e + e 1 }
-                : String piece ( string_from ( nurl_str_slice text start - + k 1 start ) )
+                : String piece ( string_from_slice text_v start - + k 1 start )
                 : String tp ( string_trim piece )
                 ? > ( string_len tp ) 0 { ( vec_push [String] raw tp ) } {}
                 = start e
@@ -859,7 +859,7 @@ i steps f cfg f sway f speed f fade_s i seed i retries f max_wer ( Vec f ) out (
         } { = k + k 1 }
     }
     ? < start n {
-        : String piece ( string_from ( nurl_str_slice text start - n start ) )
+        : String piece ( string_from_slice text_v start - n start )
         : String tp ( string_trim piece )
         ? > ( string_len tp ) 0 { ( vec_push [String] raw tp ) } {}
     } {}

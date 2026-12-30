@@ -37,6 +37,9 @@ case "$mode" in
     echo "$src:3:5: error: a borrow outlives its owner"
     echo "error: compilation aborted — 1 borrow-checker violation"
     exit 1 ;;
+  "// arity")
+    echo "$src:3:5: error: the condition is '& a b', and 'c' behind it is no part of it"
+    exit 1 ;;
   "// no-runtime")
     echo "ERROR: stdlib/runtime.o not found at /tree/stdlib/runtime.o" >&2
     exit 1 ;;
@@ -102,6 +105,11 @@ class HolesCheck(unittest.TestCase):
         rc, v, out = self.run_check("rejected")
         self.assertEqual((rc, v), (0, ["REJECTED"]), out)
         self.assertIn("error: a borrow outlives its owner", out)
+
+    def test_a_probe_refused_for_its_arity_was_never_asked(self):
+        rc, v, out = self.run_check("arity=rejected")
+        self.assertEqual((rc, v), (1, []), out)
+        self.assertIn("MISMATCH  p0_arity.nu: refused for the arity", out)
 
     def test_a_clean_run_is_accepted(self):
         rc, v, out = self.run_check("clean")

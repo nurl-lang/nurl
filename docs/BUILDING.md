@@ -86,6 +86,8 @@ The build script performs a complete bootstrap:
 3. `nurlc_self` compiles `compiler/nurlc.nu` again → `build/nurlc_self2` (stage 2).
    This compile must print no warning.
 4. Verifies stages 1 and 2 produce **byte-identical LLVM IR** (the bootstrap fixed point).
+   A `--quick` or `--san` build then keeps stage 1's executable as stage 2's:
+   the same program.
 5. Atomically replaces `build/nurlc` with the completed stage 2 executable
    and updates the compiler entry at the repo root.
 6. Builds `build/nurlfmt` and `build/nurlpkg` (on Windows, run
@@ -102,7 +104,7 @@ on failure. All artefacts land under `build/`.
 | Flag | Effect |
 |---|---|
 | `--no-tests` | Skip step 7. The fixed point still has to hold. |
-| `--quick` | Link stage 2 from parallel parts. The build is about twice as fast and the compiler retires about 1% more instructions: for test jobs and work on the tree, not for a compiler that is shipped or measured. |
+| `--quick` | Link stage 1 from parallel parts, `-O2`, and keep it once the fixed point holds. The build is about three times as fast and the compiler retires about 1% more instructions: for test jobs and work on the tree, not for a compiler that is shipped or measured. |
 | `--san` | Build with sanitizers ([Sanitizer coverage](#sanitizer-coverage)); runs no tests. |
 | `--refresh-bootstrap` | Refresh the committed snapshot first ([Bootstrap chain](#bootstrap-chain)). |
 
@@ -259,6 +261,23 @@ bitcode instead, the runtime's too, and optimises there once more. `--debug`,
 `--coverage`, `--certify`, `NURL_SAN`, `zig cc`, macOS and Windows go their own
 ways.
 
+### The compiler that is shipped
+
+The `nurlc` of the Linux archives is compiled in one pass as well, and by a
+profile of its own work: `tools/profile-nurlc.sh` compiles it with counters,
+has it compile itself and two programs, and compiles it again by the counts.
+It takes a quarter of an hour, and the compiler then runs 18 % fewer
+instructions on its own source and 13 to 16 % fewer on other programs. For a
+compiler of your own, with LLVM 17 or later and its `llvm-profdata`
+(`tools/install-llvm.sh` installs both; an older clang takes no function of
+the runtime into a program, and `build.sh` leaves it no `runtime.hot.bc`):
+
+```sh
+./build.sh
+tools/profile-nurlc.sh build/nurlc.o
+clang -Wl,--gc-sections build/nurlc.o stdlib/runtime.native.o -lm -lpthread -o build/nurlc
+```
+
 ## Parallel lowering (`--split`)
 
 The clang step is the longest part of a build, and over one module LLVM's
@@ -284,8 +303,8 @@ larger. `examples/find.nu` builds in half of the time on four cores.
 Elsewhere, and with `NURL_LTO=thin`, the parts are linked with ThinLTO, which
 inlines across modules through its bitcode summaries and runs its own backend in
 parallel. `build.sh` splits the throwaway stage-1 compiler so, and links the
-stage-2 one it installs as `build/nurlc` as a single module (`--quick` splits
-that one too).
+stage-2 one it installs as `build/nurlc` as a single module (`--quick` installs
+the split stage-1 one).
 
 Controls:
 
@@ -535,8 +554,11 @@ Stages 0 and 1 each compile `nurlc.nu` once and are then thrown away, so
 `build.sh` links them `-O0`: optimising them takes longer than the speed
 gives back. Stage 2, the compiler that is kept, is linked `-O2`. The level
 cannot change the result, because the IR a stage emits does not depend on it
-and the fixed-point check compares that IR in every build. In a `--san`
-build stage 1 is the compiler that is kept, and it is linked `-O2`.
+and the fixed-point check compares that IR in every build. In a `--san` or
+`--quick` build stage 1 is the compiler that is kept, and it is linked `-O2`.
+Where lld links, the throwaway stages also ask it for code generation at
+level 0 (`--lto-CGO0`): `-O0` alone leaves that at level 2, which was most of
+the link.
 
 ## Continuous integration
 
@@ -553,8 +575,8 @@ request and every push to `main`, and
 |---|---|
 | `webdocs/**` alone | the web docs build |
 | `formal/`, `changes/` or `CHANGELOG.md` alone | the generated-files and revert checks |
-| other Markdown alone | the two gate jobs, which hold every check that reads a `.md` file |
-| `packages/` alone, when nothing outside `packages/` uses the changed packages (`tools/ci_package_only.py`) | the two gate jobs, which compile the packages |
+| other Markdown alone | the gate jobs, which hold every check that reads a `.md` file |
+| `packages/` alone, when nothing outside `packages/` uses the changed packages (`tools/ci_package_only.py`) | the gate jobs, which compile the packages |
 | anything else, in a pull request | the build, the corpus and the gates |
 | anything else, in the merge queue | everything |
 
@@ -590,15 +612,18 @@ touches `formal/` or the certificate chain; a diff that cannot be read, and a
 change to the classifier or the workflow, count as touching it. A change of
 `compiler/tests/` alone runs the interpreter gate (`tools/ncore/interp.sh`)
 and no other part of the chain, unless it changes a program the chain's own
-scripts name. A change of `stdlib/` runs the job that certifies programs and
-the parity job, since those programs import the library, and none of the other
-three. Each workflow ends in a job that always reports, **`formal gate`** and **`certify gate`**: it passes when its jobs passed or the change
+scripts name. A change of `stdlib/` runs the jobs that certify programs, the
+parity job and the elab job, since those programs import the library, and none
+of the other three. Each workflow ends in a job that always reports, **`formal gate`** and **`certify gate`**: it passes when its jobs passed or the change
 does not touch them, and fails on anything else. A push to `main` of a commit
 that the queue proved or certified runs neither again.
 
-**`certify.yml`'s Lean work.** The certify corpus and F.model
-(`tools/ncore/fmodel.sh`) run in separate jobs. Both run their Lean checks
-`JOBS` at a time (default `nproc`). `fmodel.sh` caps each Lean run at
+**`certify.yml`'s Lean work.** Each Linux job sets itself up with
+`.github/actions/certify-setup` and takes a part: the selftest in two jobs
+(`CERT_PART=A`, and `B` beside `C`, of `nurl-cert_test.sh`), the parity checks, elab in
+Lean (`tools/ncore/elab_parity.sh`) and F.model (`tools/ncore/fmodel.sh`).
+Each runs its Lean checks `JOBS` at a time (default `nproc`). nurl-cert's own
+certificate is made every night (`certify-coverage.yml`). `fmodel.sh` caps each Lean run at
 `FMODEL_MEM` MB and runs one that goes past the cap again, alone and
 uncapped, because the kernel check of a recursive model needs several times
 the memory of the others. Each certify job restores `formal/.lake` from a
@@ -643,10 +668,10 @@ body, one entry per undone commit.
 | MCP servers from the checkout | `packages/nurl-mcp/tests/stdio_test.sh` (nurl-mcp built from the tree and driven over stdio as an agent drives it) and `nurlapi/e2e_local.sh --native-only` (the playground server against the checkout's toolchain: native builds, the diagnostics contract, the MCP surface) |
 | `nurlfmt --check` | the whole tree is in canonical format (no drift) |
 | HTTP leak + HTTP/2 & HTTP/3 conformance | `tools/leakcheck/run.sh`, `tools/h2spec_gate.sh` (h2spec), and `tools/h3spec_gate.sh` (49/49 h3spec over QUIC) |
-| AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | `build.sh --san` + the whole corpus under ASan/UBSan/LSan (CI: targeted controls in one job, the corpus in three parallel shards via `NURL_SAN_SHARD=i/n`) |
+| AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | `build.sh --san` + the whole corpus under ASan/UBSan/LSan (CI: targeted controls in two jobs, the corpus in five parallel shards via `NURL_SAN_SHARD=i/n`) |
 | ThreadSanitizer | `tools/tsan_gate.sh` — programs with threads and fibers, after a control program whose race must be reported |
 | FreeBSD (VM) | full build + bootstrap + corpus on a real FreeBSD 14.2 guest (`vmactions/freebsd-vm`) |
-| unikernel: the corpus with no libc (shard 1/2, 2/2) | the corpus built with no libc at all, plus the nolibc/runtime_bare unit gates — and the x86_64 PVH image under cloud-hypervisor as a second loader |
+| unikernel: the corpus with no libc (three shards) | the corpus built with no libc at all, plus the nolibc/runtime_bare unit gates — and the x86_64 PVH image under cloud-hypervisor as a second loader |
 | unikernel: the guest under QEMU | the guest **booted** under QEMU on x86_64, AArch64 *and* RISC-V64 — devices, network demos, TLS, DNS, disk |
 | unikernel: nurlc.wasm and the swarm appliance | `wasmc_gate.sh` (the compiler as wasm, in the guest, byte-identical IR) and `swarm_gate.sh` (the swarm-mcp appliance) |
 | Windows x86_64 (`windows-latest`) | `build.bat` — bootstrap fixed point + the Windows golden corpus (`compiler/tests/outputs-windows/`), then `nurl.bat` builds and runs a program with the bundled zig *and* with clang, and builds piped source with `nurl.bat --stdin NAME` (diagnostics name NAME) |

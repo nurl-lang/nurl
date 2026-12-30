@@ -30,6 +30,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
+$ `stdlib/std/dict.nu`
 $ `stdlib/std/hash_sha256.nu`
 $ `stdlib/std/progress.nu`
 $ `stdlib/ext/env.nu`
@@ -176,81 +177,48 @@ $ `stdlib/core/slice.nu`
     ^ e
 }
 
-// Collect every blob sha referenced by a manifest into `out` (a Vec of
-// owned hex Strings). `j` is the parsed manifest (borrow, not freed).
-@ _hub_manifest_shas Json j ( Vec String ) out → v {
-    ?? ( json_obj_get j `files` ) {
-        T fa → {
-            : i n ( json_arr_len fa )
-            : ~ i k 0
-            ~ < k n {
-                ?? ( json_arr_get fa k ) {
-                    T fe → {
-                        ?? ( json_obj_get fe `sha` ) {
-                            T sj → {
-                                : s sd ( json_str_data sj )
-                                ? == ( nurl_str_len sd ) 64 {
-                                    ( vec_push [String] out ( string_from sd ) )
-                                } {}
-                            }
-                            F → {}
-                        }
+// The sha of every blob the parsed manifest `j` refers to, in order.
+@ _hub_manifest_shas Json j → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : Json files ?? ( json_obj_get j `files` ) { T fa → fa F → { ^ out } }
+    : ~ i k 0
+    ~ < k ( json_arr_len files ) {
+        ?? ( json_arr_get files k ) {
+            T fe → {
+                ?? ( json_obj_get fe `sha` ) {
+                    T sj → {
+                        : s sd ( json_str_data sj )
+                        ? == ( nurl_str_len sd ) 64 { ( vec_push [String] out ( string_from sd ) ) } {}
                     }
                     F → {}
                 }
-                = k + k 1
             }
+            F → {}
         }
-        F → {}
+        = k + k 1
     }
+    ^ out
 }
 
-// True when any manifest OTHER than `except_name` references blob `hex`.
-@ _hub_blob_shared String root s hex s except_name → b {
+// The blobs that manifests other than `except_name`'s refer to, by their sha.
+@ _hub_blobs_elsewhere String root s except_name → ( Dict b ) {
+    : ( Dict b ) out ( dict_new [b] )
     : String mdir ( path_join ( string_data root ) `manifests` )
     : String keep ( _hub_safe_name except_name )
-    : ~ b shared F
-    : !( Vec String ) IoErr lr ( dir_list ( string_data mdir ) )
-    ?? lr {
-        T names → {
-            : ~ i k 0
-            ~ & < k ( vec_len [String] names ) ! shared {
-                ?? ( vec_get [String] names k ) {
-                    T nm → {
-                        ? ( string_eq nm keep ) {} {
-                            : String mp ( path_join ( string_data mdir ) ( string_data nm ) )
-                            : !String IoErr rr ( read_file ( string_data mp ) )
-                            ?? rr {
-                                T txt → {
-                                    : !Json JsonError pj ( json_parse ( string_data txt ) )
-                                    ?? pj {
-                                        T j → {
-                                            : ( Vec String ) shas ( vec_new [String] )
-                                            ( _hub_manifest_shas j shas )
-                                            : ~ i s2 0
-                                            ~ < s2 ( vec_len [String] shas ) {
-                                                ?? ( vec_get [String] shas s2 ) {
-                                                    T sh → { ? ( nurl_str_eq ( string_data sh ) hex ) { = shared T } {} }
-                                                    F → {}
-                                                }
-                                                = s2 + s2 1
-                                            }
-                                        }
-                                        F _ → {}
-                                    }
-                                }
-                                F _ → {}
-                            }
-                        }
-                    }
-                    F → {}
+    : ( Vec String ) names ?? ( dir_list ( string_data mdir ) ) { T v → v F _ → ( vec_new [String] ) }
+    ~ nm names {
+        ? ( string_eq nm keep ) {} {
+            : String txt ?? ( read_file ( string_data ( path_join ( string_data mdir ) ( string_data nm ) ) ) ) { T t → t F _ → ( string_new ) }
+            ?? ( json_parse ( string_data txt ) ) {
+                T j → {
+                    : ( Vec String ) shas ( _hub_manifest_shas j )
+                    ~ sha shas { : b _new ( dict_add [b] out sha T ) }
                 }
-                = k + k 1
+                F _ → {}
             }
         }
-        F _ → {}
     }
-    ^ shared
+    ^ out
 }
 
 // Re-hash every blob a handle references and compare to the recorded

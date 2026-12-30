@@ -169,8 +169,9 @@ $ `stdlib/core/char.nu`
 
 // The first `needle` at or after byte `from` of `haystack`, as an index
 // into `haystack`; -1 when there is none, or `from` is outside
-// [0, len]. The scan-every-match loop (`= from + at 1`) a caller would
-// otherwise write by stepping a raw pointer into the haystack.
+// [0, len]. Every call measures the haystack first, as an `s` has no length:
+// a loop over all the matches in a long text asks slice_find_bytes, which
+// reads from `from` on alone.
 @ nurl_str_find_from s haystack i from s needle → i {
     ? | < from 0 > from ( strlen haystack ) { ^ -1 } {}
     : s p # s ( strstr # s + # i haystack from needle )
@@ -303,10 +304,11 @@ $ `stdlib/core/char.nu`
 }
 
 // Return bytes [start, start+len); result is heap-allocated, NUL-terminated.
-// Clamps `start` and `len` into the actual string length — measured only as
-// far as start+len: a slice near the front of a long string costs the
-// slice, not the string (a whole-string strlen per slice made cutting a
-// buffer into its lines quadratic).
+// Clamps `start` and `len` into the actual string length, which it has to
+// measure as far as start+len: what is cut near the front of a long string
+// costs little, what lies far in costs all before it. A loop that cuts a text
+// into its lines or words has the text as a slice and takes string_from_slice,
+// which measures nothing.
 @ nurl_str_slice s str i start i n → s {
     : ~ i st start
     : ~ i k n
@@ -941,8 +943,14 @@ inline @ __string_room_at String str i n → *u {
     ^ != 0 ( nurl_str_starts ( string_data str ) prefix )
 }
 
+// (The String knows its length: the suffix alone is read, however long the
+// text before it, and a zero byte in it is a byte like any other.)
 @ string_ends_with String str s suffix → b {
-    ^ != 0 ( nurl_str_ends ( string_data str ) suffix )
+    : ( Slice u ) all ( string_bytes str )
+    : ( Slice u ) end ( slice_of_str suffix )
+    : i m . end len
+    ? > m . all len { ^ F } {}
+    ^ ( slice_bytes_eq ( slice_window [u] all - . all len m m ) end )
 }
 
 @ string_contains String str s needle → b {
