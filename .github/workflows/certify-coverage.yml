@@ -87,6 +87,7 @@ jobs:
         if: ${{ matrix.part == 'rest' && !cancelled() }}
         run: python3 tools/ncore/sumcmp.py
       - name: Coverage
+        if: ${{ !cancelled() }}
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
           COV_OUT: ${{ github.workspace }}/build/coverage
