@@ -607,8 +607,6 @@ $ `stdlib/core/slice.nu`
     } {}
 }
 
-@ bx_is_blank i c → b { ^ | == c 32 == c 9 }
-
 @ __sort_numeric String line i from i to → f {
     : ~ i i from
     ~ & < i to ( bx_is_blank ( string_get line i ) ) { = i + i 1 }

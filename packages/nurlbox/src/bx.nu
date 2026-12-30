@@ -624,6 +624,8 @@ $ `stdlib/ext/env.nu`
 
 @ bx_is_digit i c → b { ^ & >= c 48 <= c 57 }
 
+@ bx_is_blank i c → b { ^ | == c 32 == c 9 }
+
 @ bx_is_hex i c → b {
     ^ | ( bx_is_digit c ) | & >= c 97 <= c 102 & >= c 65 <= c 70
 }
