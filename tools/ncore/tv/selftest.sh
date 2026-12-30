@@ -2216,6 +2216,27 @@ pnc1 a_value_put_over_one_in_a_slot "$ONE" '' "$VDG"
 pnc1 a_value_put_over_one_in_a_slot_never_released "validated 0," '{/@__nurl_rawdrop\./d}' "$VDG"
 pnc1 a_value_put_over_one_in_a_slot_released_twice "validated 0," '{s/^  call void @__nurl_rawdrop\..*/&\n&/}' "$VDG"
 pnc1 a_value_put_over_one_in_a_slot_after_a_call "validated 0," '{s/^  store %RawBlock %r6, /  call void @__nurl_fn.zz()\n&/}' "$VDG"
+# …and `unsafe` code that fills memory answers for its being empty: the verdict names it, but not where
+# the old value is released in its place first
+ovr() {  # ovr <name> <function> <1: it is named, 0: it is not> [<sed program for the function>]
+  sed "/@${2//./\\.}(/,/^}/${4:-s/^//}" "$TMP/pnc.ll" > "$TMP/pnc_e.ll"
+  if [ -n "${4:-}" ] && cmp -s "$TMP/pnc.ll" "$TMP/pnc_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  local out; out="$("$NURL_CERT" tv "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --fn "$2" -v)"
+  case "$3$out" in
+    1*"assumed: $2 (unsafe) puts a value into memory"*"$ONE"*) echo "ok: $1" ;;
+    0*assumed:*) echo "FAIL: $1"; fail=1 ;;
+    0*"$ONE"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+SPE="$ROOT/compiler/tests/trace_span.nu"
+"$NURLC" "$SPE" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SPE" > "$TMP/pnc.core"
+SPF="$(grep -o '@__nurl_fn\.__span_set_error[_a-z0-9]*(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
+ovr a_value_put_where_the_old_one_was_released "$SPF" 0
+ovr a_value_put_where_the_old_one_was_not_released "$SPF" 1 '{/@__nurl_rawdrop\./d}'
+PRE="$ROOT/compiler/tests/prometheus.nu"
+"$NURLC" "$PRE" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$PRE" > "$TMP/pnc.core"
+ovr a_value_put_into_memory_said_to_be_empty __nurl_fn.metric_expo_init 1
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

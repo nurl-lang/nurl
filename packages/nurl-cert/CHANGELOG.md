@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **A value put into memory over one that nobody took out** (AGORA-2173) left that one to nobody, and the function was `validated`. In checked code, where nurlc takes the old one out first, it has no answer now, but into memory the function made.
+- **A value put into memory over one that nobody took out** (AGORA-2173) left that one to nobody, and the function was `validated`. In checked code, where nurlc takes the old one out first, it has no answer now, but into memory the function made. In `unsafe` code, which may fill memory it was handed empty, the verdict names the function under `assumed:`: 30 functions of 323 programs.
 
 ### Changed
 

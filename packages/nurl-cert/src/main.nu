@@ -617,9 +617,12 @@ $ `panics.nu`
             = ri + ri 1
         }
     } {}
-    // (AGORA-2139) what a `validated` function's `unsafe` code releases on its author's word
+    // (AGORA-2139, AGORA-2173) what a `validated` function's `unsafe` code releases, and puts a value
+    // over, on its author's word
     : ~ i loose 0
     : ~ i loose_in 0
+    : ~ i over 0
+    : ~ i over_in 0
     = ri 0
     ~ < ri nr {
         : TvFnRes r ( vec_at [TvFnRes] res ri )
@@ -637,8 +640,28 @@ $ `panics.nu`
                 ( nurl_println ( string_data w ) )
             } {}
         } {}
+        : i o ? >= fi 0 ( tp_loose_puts m ctx ( vec_at [LlFn] . m fns fi ) ) 0
+        ? > o 0 {
+            = over + over o
+            = over_in + over_in 1
+            ? verb {
+                : String w ( string_from `assumed: ` )
+                ( string_push_str w rn )
+                ( string_push_str w ` (unsafe) puts a value into memory that holds none, as far as is seen here: ` )
+                ( string_push_int w o )
+                ( nurl_println ( string_data w ) )
+            } {}
+        } {}
         = ri + ri 1
     }
+    ? && > over 0 ! verb {
+        : String w ( string_from `assumed: ` )
+        ( string_push_int w over )
+        ( string_push_str w ` values put into memory that holds none, as far as is seen here, in unsafe code: functions ` )
+        ( string_push_int w over_in )
+        ( string_push_str w ` (-v names them)` )
+        ( nurl_println ( string_data w ) )
+    } {}
     ? && > loose 0 ! verb {
         : String w ( string_from `assumed: ` )
         ( string_push_int w loose )

@@ -321,11 +321,12 @@ $ `tv_glue.nu`
     ^ ( string_new )
 }
 
-// (AGORA-2173) Does `f`, as tp_norm leaves it, put a value that owns into memory where nothing was
-// taken out above? What was there, if anything, is nobody's after. Not into memory the function made
+// (AGORA-2173) How often does `f`, as tp_norm leaves it, put a value that owns into memory where nothing
+// was taken out above? What was there, if anything, is nobody's after. Not into memory the function made
 // (a call gave it the address), nor where a value is moved from place to place (it was read out of
 // memory too: a sort's exchange).
-@ tp_puts_over LlMod m TvCtx ctx LlFn f → b {
+@ tp_puts_over LlMod m TvCtx ctx LlFn f → i {
+    : ~ i n 0
     : TpIn in ( __tp_in f )
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
@@ -334,11 +335,40 @@ $ `tv_glue.nu`
         ~ < j ( vec_len [String] ls ) {
             : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
             ? && && == . st status 1 ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has . in slot ( string_data . st ptr ) ) {
-                ? && | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ! || ( __tp_made in . st ptr ) ( __tp_closure_over in ls j st ) { ^ T } {}
+                ? && | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ! || ( __tp_made in . st ptr ) || ( __tp_let_go_there in ls j . st ptr ) ( __tp_closure_over in ls j st ) { = n + n 1 } {}
             } {}
             = j + j 1
         }
         = b + b 1
+    }
+    ^ n
+}
+
+// How many such puts does `f`, as the module has it, make?
+@ tp_loose_puts LlMod m TvCtx ctx LlFn f → i {
+    : i has ( tp_marks m ctx f )
+    ? != 1 % has 2 { ^ 0 } {}
+    ^ ( tp_puts_over m ctx ?? ( tp_norm m ctx f has ) { T g → g F → f } )
+}
+
+// Is what lay at `p` released there above line `j`, by `call void @__nurl_rawdrop.<n>(i1 true, ptr %q)`
+// with %q the same address, and nothing called or stored in memory since?
+@ __tp_let_go_there TpIn in ( Vec String ) ls i j String p → b {
+    : String key ( __tp_addr in p 0 )
+    ? == 0 ( string_len key ) { ^ F } {}
+    : ~ i k - j 1
+    ~ >= k 0 {
+        : String l ( vec_at [String] ls k )
+        ? >= ( nurl_str_find ( string_data l ) `call ` ) 0 {
+            ? ! ( string_starts_with l `  call void @__nurl_rawdrop.` ) { ^ F } {}
+            : LlCall c ( ll_parse_call ( string_data l ) )
+            ? | ! . c is_call != 2 ( vec_len [String] . c raw_args ) { ^ F } {}
+            ? ! ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 true` ) { ^ F } {}
+            ^ ( string_eq key ( __tp_addr in ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) 0 ) )
+        } {}
+        : LlStore st ( ll_parse_store ( string_data l ) )
+        ? | == . st status -1 && == . st status 1 ! ( ll_map_has . in slot ( string_data . st ptr ) ) { ^ F } {}
+        = k - k 1
     }
     ^ F
 }
