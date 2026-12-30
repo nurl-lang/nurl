@@ -1,7 +1,7 @@
 ### Fixed
 
-- **A parameter that cannot be copied, given to a `: ~` name by `=`, is released once** (AGORA-2049). `: ~ H b ( mk )  = b a  ( eat a )` released `a` twice: use after free in safe code. The name borrows the parameter now, as one declared with it does.
-- **A changeable name of a value whose type has a `% Drop` and owns no memory gives it away once** (AGORA-2049). `: ~ N b a  : N z ? c b o  ( eat z )` ran the destructor twice, and through a second name it ran it not at all.
+- **A parameter that cannot be copied, given to a `: ~` name by `=`, is released once** (AGORA-2049). `: ~ H b ( mk )  = b a  ( eat a )` released `a` twice: use after free in safe code. So did an option or a result over such a value. The name borrows the parameter now, as one declared with it does.
+- **A changeable name of a value whose type has a `% Drop` and owns no memory gives it away once** (AGORA-2049). `: ~ N b a  : N z ? c b o  ( eat z )` ran the destructor twice, and through a second name it ran it not at all. The same of an enum on the runs its variant owns no memory.
 
 ### Changed
 

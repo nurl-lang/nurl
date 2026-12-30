@@ -74197,12 +74197,13 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : s at ( __src_at syms cg src )
     : s sv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty vt ) ) ( nurl_print `, ptr ` ) ( nurl_print at ) ( nurl_print `\n` )
-    : s sk ( mem_ud_ident_key cg vt sv )
-    : b parts && == 0 ( nurl_str_len sk ) && ( seq vt wt ) ( __told_by_parts vt )
+    // (A payload and the option it came out of too.)
+    : b parts && || ( seq vt wt ) && != 0 ( nurl_str_starts ( nurl_llty vt ) `{ i1, ` ) == 0 ( nurl_str_starts ( nurl_llty wt ) `{ i1, ` ) ( __told_by_parts wt )
+    : s sk ? parts `` ( mem_ud_ident_key cg vt sv )
     ? && == 0 ( nurl_str_len sk ) ! parts { ^ ( nurl_str_cat `` `` ) } {}
     : s pv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print pv ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty wt ) ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-    ? parts { ^ ( __not_i1 cg ( __parts_equal cg vt sv pv ) ) } {}
+    ? parts { ^ ( __not_i1 cg ( __same_at cg vt sv wt pv ) ) } {}
     : s pk ( mem_ud_ident_key cg wt pv )
     ? == 0 ( nurl_str_len pk ) { ^ ( nurl_str_cat `` `` ) } {}
     ^ ( __other_value cg vt sv sk wt pv pk )
@@ -74245,9 +74246,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : s at ( __src_at syms cg src )
     : s sv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print at ) ( nurl_print `\n` )
-    : s sk ( mem_ud_ident_key cg vt sv )
+    : b parts ( __told_by_parts vt )
+    : s sk ? parts `` ( mem_ud_ident_key cg vt sv )
     // (No key to tell by: the cursor holds another value where it owns it.)
-    : b parts && == 0 ( nurl_str_len sk ) ( __told_by_parts vt )
     ? && == 0 ( nurl_str_len sk ) ! parts {
         : s own ? == 0 ( nurl_sym_len2 syms ptr `__live` ) ( nurl_str_cat `0` `` ) ( mem_udrop_flag_get syms cg ptr )
         : s keep ? == 0 ( nurl_str_len copied ) ( nurl_str_cat own `` ) ( __or_i1 cg own copied )
@@ -74308,6 +74309,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // a struct a field of its own, `: ~ E x g  = . x t ( mk )`, x and g share the others,
 // and are one value only where they share them all. AGORA-2015)
 @ __same_value i cg s vt s av s ak s bv s bk → s {
+    ? ( __told_by_parts vt ) { ^ ( __parts_equal cg vt av bv ) } {}
     ? ( __may_be_split vt ) {
         : s q ( __same_parts cg vt av bv F )
         ? != 0 ( nurl_str_len q ) { ^ ( __and_not cg q ( __icmp_eq cg `i8*` ak `null` ) ) } {}
@@ -74414,8 +74416,8 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : s at ( __src_at syms cg w )
     : s wv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print wv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print at ) ( nurl_print `\n` )
-    : s wk ( mem_ud_ident_key cg vt wv )
-    : b parts && == 0 ( nurl_str_len wk ) ( __told_by_parts vt )
+    : b parts ( __told_by_parts vt )
+    : s wk ? parts `` ( mem_ud_ident_key cg vt wv )
     ? && == 0 ( nurl_str_len wk ) ! parts { ^ ( nurl_str_cat `` `` ) } {}
     : s pv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print pv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
@@ -74496,8 +74498,21 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // A type with no copy that owns nothing to know a value of it by, `: N { i n }` with a
 // `% Drop`: one is told from another by all of it. Two that are equal in every part are
 // one to their destructor too, so which of their owners gives way is seen by nobody, as
-// long as one does and the other does not (__ud_shares). AGORA-2049.
-@ __told_by_parts s vt → b { ^ && != 0 ( nurl_str_len vt ) && ( __nc_held_ty vt ) ! ( __ud_keyable vt ) }
+// long as one does and the other does not (__ud_shares). So is a value that may lack
+// one on some run, an enum with a variant of numbers beside one that owns a buffer, or
+// an option or a result over such. AGORA-2049.
+@ __told_by_parts s vt → b { ^ && != 0 ( nurl_str_len vt ) && ( __nc_held_ty vt ) ( __key_may_miss vt ) }
+
+@ __key_may_miss s vt → b {
+    : s ll ( nurl_llty vt )
+    ? != 0 ( nurl_str_starts ll `{ i1, ` ) {
+        : s pt ( __wrap_part_key ll 0 )
+        : s et ( __wrap_part_key ll 1 )
+        ^ || && ( __nc_held_ty pt ) ( __key_may_miss pt ) && && != 0 ( nurl_str_len et ) ( __nc_held_ty et ) ( __key_may_miss et )
+    } {}
+    ? ! ( __ud_keyable vt ) { ^ T } {}
+    ^ && ( __nc_enum vt ) ! ( __enum_keyed vt T )
+}
 
 // …an i1: are `a` and `b` of such a type equal? (One with no part at all is.)
 @ __parts_equal i cg s vt s a s b → s {
@@ -74537,8 +74552,8 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : s at ( __src_at syms cg src )
     : s sv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print at ) ( nurl_print `\n` )
-    : s sk ( mem_ud_ident_key cg vt sv )
-    : b parts && == 0 ( nurl_str_len sk ) ( __told_by_parts vt )
+    : b parts ( __told_by_parts vt )
+    : s sk ? parts `` ( mem_ud_ident_key cg vt sv )
     ? && && ! place ! parts == 0 ( nurl_str_len sk ) {
         ? == 0 ( nurl_str_len copied ) { ( mem_udrop_flag_set syms cg src `0` ) ^ v } {}
         ( mem_udrop_flag_set syms cg src ( __and_i1 cg ( mem_udrop_flag_get syms cg src ) copied ) )
@@ -75240,7 +75255,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ( nurl_print `  ` ) ( nurl_print ov ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
     : s ok ( mem_ud_ident_key cg vt ov )
     : s nk ( mem_ud_ident_key cg vt nv )
-    : b keyed && != 0 ( nurl_str_len ok ) != 0 ( nurl_str_len nk )
+    : b keyed && && != 0 ( nurl_str_len ok ) != 0 ( nurl_str_len nk ) ! ( __told_by_parts vt )
     ? && ! keyed ! ( __nc_drop_ty vt ) { ^ ( nurl_str_cat `` `` ) } {}
     : s sm ? keyed ( __icmp_eq cg `i8*` nk ok ) ( __same_parts cg vt ov nv F )
     ? == 0 ( nurl_str_len sm ) { ^ ( nurl_str_cat `` `` ) } {}
@@ -77506,15 +77521,16 @@ unsafe @ __src_has_raw_ptr s text → b {
 // name of what a closure's body captured by value: the environment, or the frame
 // the closure was made in, keeps that.
 @ __nc_cursor_slot i syms s ptr s src s ty → b {
-    ? ! ( __nc_drop_ty ty ) { ^ F } {}
-    ? != 0 ( nurl_sym_len2 syms src `__capval` ) { ^ T } {}
     // (Any name of a parameter this function only borrows, `: H b a`: its caller's
     // value, and where the function takes it over the parameter's own slot releases
     // it, as the engine has it. With the flag moved to `b`, `^ @ E { Yes a }` gave
     // away what `b` released on the way out. AGORA-2005)
-    // (Not an `inout` one, whose value a name takes over.)
+    // (Not an `inout` one, whose value a name takes over. An option or a result over a
+    // value with no copy too.)
     : s par ( nurl_sym_get2 syms src `__pname` )
-    ? && && != 0 ( nurl_str_len par ) ! ( seq ( nurl_sym_get2 syms par `__inout` ) `1` ) ! ( __param_owned_slot syms src ) { ^ T } {}
+    ? && && && != 0 ( nurl_str_len par ) ( __nc_held_ty ( __udty_val ty ) ) ! ( seq ( nurl_sym_get2 syms par `__inout` ) `1` ) ! ( __param_owned_slot syms src ) { ^ T } {}
+    ? ! ( __nc_drop_ty ty ) { ^ F } {}
+    ? != 0 ( nurl_sym_len2 syms src `__capval` ) { ^ T } {}
     // (Bound so, `: ~ H v a`. Given by `=`, the value moves into the name: what a
     // owns of it, below, and what a only names, __cursor_asn_takes.)
     // (And a name of a block that ends in the owner's, `: H z { a }`: it only
@@ -146285,8 +146301,8 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     : s ll ( nurl_llty vt )
     : s sv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print sv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print src ) ( nurl_print `\n` )
-    : s sk ( mem_ud_ident_key cg vt sv )
-    : b parts && == 0 ( nurl_str_len sk ) ( __told_by_parts vt )
+    : b parts ( __told_by_parts vt )
+    : s sk ? parts `` ( mem_ud_ident_key cg vt sv )
     ? && == 0 ( nurl_str_len sk ) ! parts { ^ ( nurl_str_cat `true` `` ) } {}
     : s pv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print pv ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
@@ -148441,7 +148457,8 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? != ( nurl_str_get ll 0 ) 37 {
         ? && all != 0 ( nurl_str_starts ll `i` ) { ^ ( __icmp_eq cg ll a b ) } {}
         // (a float by its bits: a NaN is the value it was, and -0 is not 0)
-        : s bits ? ( seq ll `double` ) `i64` ? ( seq ll `float` ) `i32` ``
+        // (…and a vector by all of its lanes)
+        : s bits ? ( seq ll `double` ) `i64` ? ( seq ll `float` ) `i32` ? ( seq ll `<4 x i32>` ) `i128` ? ( seq ll `<4 x i64>` ) `i256` ? ( seq ll `<8 x i64>` ) `i512` ``
         ? && all != 0 ( nurl_str_len bits ) { ^ ( __icmp_eq cg bits ( __bits_of cg ll a bits ) ( __bits_of cg ll b bits ) ) } {}
         ^ ( nurl_str_cat `` `` )
     } {}
