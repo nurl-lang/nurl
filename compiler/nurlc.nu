@@ -171,8 +171,8 @@ unsafe @ nt_new i n → i {
     ? > len 1152921504606846975 { ( nt_bad t len ) } {}
     // (a small one is zeroed here: most are, and a call that does it took as
     // long as the rest)
-    : i a # i ? > len 32 ( nurl_zalloc * len 8 ) ( nurl_alloc * len 8 )
-    ? <= len 32 {
+    : i a # i ? > len 64 ( nurl_zalloc * len 8 ) ( nurl_alloc * len 8 )
+    ? <= len 64 {
         : *i p # *i # s a
         : ~ i k 0
         ~ < k len { = . p k 0 = k + k 1 }
@@ -347,6 +347,43 @@ unsafe inline @ nt_push i t i w → b {
     = . p n w
     = . p 0 n
     ^ T
+}
+
+// The last word of the run at the start of `t`, taken off it. A run with none
+// stops the compile.
+// SAFETY: as nt_item.
+unsafe inline @ nt_pop i t → i {
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t 0 ) } {}
+    : *i r # *i # s + g_nt * t 16
+    : i len . r 1
+    ? == len 0 { ( nt_bad t 0 ) } {}
+    : *i p # *i # s . r 0
+    : i n . p 0
+    ? | < n 1 >= n len { ( nt_bad t n ) } {}
+    = . p 0 - n 1
+    ^ . p n
+}
+
+// Is `w` in the run at place `at` of `t`, whose words are in order?
+// SAFETY: see nt_*, above: the whole run is inside the table before a word of
+// it is read; in no order, the answer is wrong and the reads are not.
+unsafe @ nt_run_has i t i at i w → b {
+    ? >= # u64 t # u64 g_nt_n { ( nt_bad t at ) } {}
+    : *i r # *i # s + g_nt * t 16
+    : i len . r 1
+    ? >= # u64 at # u64 len { ( nt_bad t at ) } {}
+    : *i p # *i # s . r 0
+    : i n . p at
+    ? | < n 0 > n - - len at 1 { ( nt_bad t n ) } {}
+    : ~ i lo + at 1
+    : ~ i hi + lo n
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        : i x . p mid
+        ? == x w { ^ T } {}
+        ? < x w { = lo + mid 1 } { = hi mid }
+    }
+    ^ F
 }
 
 // A table one function makes for itself.
@@ -2581,7 +2618,7 @@ unsafe @ __strip_spaces s t → s {
 // read through a view the walk makes once.
 @ __next_item ( Slice u ) list i sep inout i pos → s {
     : i e ( __item_end list sep pos )
-    : s w ( __view_span list pos e )
+    : s w ( __item_text list pos e )
     = pos + e 1
     ^ w
 }
@@ -2596,7 +2633,7 @@ unsafe @ __strip_spaces s t → s {
 // Bytes [a, b) of `v` as a fresh string, empty where they are not all in it.
 // SAFETY: the range is held to the view's length, and a view's data is that
 // many bytes.
-unsafe @ __view_span ( Slice u ) v i a i b → s {
+unsafe @ __item_text ( Slice u ) v i a i b → s {
     ? | | < a 0 > b . v len >= a b { ^ ( nurl_str_cat `` `` ) } {}
     ^ ( __span_dup # s . v data a b )
 }
@@ -14985,12 +15022,7 @@ inline @ wv_put i h i k i w → v { ( nt_item_set h 0 k w ) }
     ? ! ( nt_push h w ) { ( __eng_ice `wv_push: no room was made` ) } {}
 }
 
-@ wv_pop i h → i {
-    : i n ( nt_get h 0 )
-    ? <= n 0 { ( __eng_ice `wv_pop: the vector is empty` ) ^ 0 } {}
-    ( nt_set h 0 - n 1 )
-    ^ ( nt_get h n )
-}
+@ wv_pop i h → i { ^ ( nt_pop h ) }
 
 // Longer, never shorter: words `w` added until it has `n`.
 @ wv_pad i h i n i w → v {
@@ -15170,16 +15202,7 @@ inline @ sq_at i id i k → i { ^ ( nt_item g_sq id k ) }
 // ── Sets: sorted sequences, each word once ──
 @ sq_has i a i w → b {
     ? ! ( __sq_ok a ) { ^ F } {}
-    : i st g_sq
-    : ~ i lo 0
-    : ~ i hi ( nt_get st a )
-    ~ < lo hi {
-        : i mid / + lo hi 2
-        : i x ( nt_get st + + a 1 mid )
-        ? == x w { ^ T } {}
-        ? < x w { = lo + mid 1 } { = hi mid }
-    }
-    ^ F
+    ^ ( nt_run_has g_sq a w )
 }
 
 // Do sets `a` and `b` have a word in common?
@@ -15346,7 +15369,8 @@ unsafe @ eng_str i name → s {
 // the entry count in word 1.
 @ im_new → i {
     : i m ( __wv_sized 34 )
-    ( wv_fill m 34 0 )
+    // (a new table is zeroes: 34 of them are its words)
+    ( nt_set m 0 34 )
     ( wv_put m 0 16 )
     ^ m
 }
