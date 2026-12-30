@@ -8,9 +8,7 @@
 
 ### Fixed
 
-- **What `mapped_bytes` and `mcp_task_args` lend is read-only**
-  (`stdlib/std/mmap.nu`, `stdlib/ext/mcp_tasks.nu`, AGORA-2094). Any number of
-  threads read a `MappedFile` and an `McpTask`'s arguments with no lock, yet
-  `slice_put` and `json_obj_set` were let through on them: a data race, and on
-  the pages of a file a segmentation fault. The compiler refuses the change;
-  copy what is to be changed (`slice_to_vec`, `json_clone`).
+- **What `mcp_task_args` lends is read-only** (`stdlib/ext/mcp_tasks.nu`,
+  AGORA-2094). Any number of threads read a task's arguments with no lock, yet
+  `json_obj_set` was let through on them: a data race. The compiler refuses the
+  change; `json_clone` what is to be changed.
