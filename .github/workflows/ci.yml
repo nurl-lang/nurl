@@ -1091,14 +1091,6 @@ jobs:
         # (tools/fuzz/faults.c); the weekly run does the network tests too.
         run: ./tools/fuzz/faults.sh --seeds 1
 
-      - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
-        # tools/fuzz/typematrix.py: every construct with a value of every
-        # type in its places. A fixed 1/23 of the 140 000 programs here,
-        # about a minute; fuzz.yml compiles all of them every week. An
-        # accepted module goes through llvm-as; a refusal must point into
-        # the source, and the code it says to write must compile.
-        run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
-
       - name: every stdlib foreign function has a capability row
         # A certificate's N.cap claim classes what a program can do by the
         # runtime functions its calls reach (stdlib/caps.tsv, AGORA-1013).
@@ -1139,19 +1131,6 @@ jobs:
         # the runtime then fails in the PR that adds it, not at boot in
         # Track B months later. Takes about a second.
         run: ./tools/check_nolibc_symbols.sh
-
-      - name: nolibc + runtime_bare unit gates (differentials, fuzz, schedule, deadlock)
-        # Differentials against glibc, not "it didn't crash": every
-        # mem*/str* over all alignments and lengths, %f/%e/%g at every
-        # precision, every libm entry in ULPS over the ranges where a
-        # libm actually breaks, and an allocator fuzzer that keeps a
-        # pattern in each live block (ASan cannot supervise an allocator
-        # it replaced). Plus the cooperative scheduler: its SCHEDULE
-        # asserted as a trace string, and the negative half — four
-        # deadlocks, a stack overflow, a guard-page write and a refusing
-        # entropy source, each of which must END THE PROCESS in bounded
-        # time rather than hang.
-        run: ./unikernel/tests/run_unit_tests.sh
 
       - name: runtime-builtins doc module in sync with the compiler preamble
         # stdlib/core/builtins.nu is the hand-written, nurl_api-indexed
@@ -1201,7 +1180,7 @@ jobs:
           ./tools/check_golden_twins.sh "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
 
   build-packages:
-    name: "build gates: packages compile"
+    name: "build gates: packages compile, arity, idle unsafe"
     needs: [changes, toolchain]
     if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1255,10 +1234,6 @@ jobs:
         # entry selection and the verdicts.
         run: |
           python3 tools/check_package_entries.py --ir
-          # every module by itself, as `nurlpkg publish` compiles it: seven
-          # packages leaned on an import only their main file had, and could
-          # not be published (AGORA-1908)
-          python3 tools/check_package_entries.py --modules
           python3 tools/tests/test_package_entries.py
 
       - name: a package's --version matches its manifest
@@ -1282,6 +1257,71 @@ jobs:
         # reserved characters, trailing dots or spaces, and paths that
         # differ only in case.
         run: ./tools/check_windows_paths.sh
+
+      - name: strict-arity gate (the n-ary '&'/'|' trap)
+        # `? & a b c d { then } { else }` reads as a four-way AND and is
+        # not one: `&` is BINARY, so `c` and `d` become the bare
+        # then/else values and the two blocks run as plain statements.
+        # The conditional logic is wrong and the compiler still emits a
+        # working binary, so nothing downstream can notice. nurlc
+        # refuses it; this runs it over the whole first-party tree. Its first run
+        # found examples/audio_sparcles2.nu culling every particle on
+        # every frame, which is the class of bug it exists to stop.
+        run: ./tools/check_strict_arity.sh
+
+      - name: no `unsafe` that guards nothing
+        # An `unsafe` turns the ownership rules off for a whole body. nurlc
+        # warns about one whose body needs none of it; here it is an error
+        # over the first-party tree, packages/ too.
+        run: ./tools/check_idle_unsafe.sh
+
+  build-modules:
+    name: "build gates: each package module by itself, type matrix, runtime units"
+    needs: [changes, toolchain]
+    if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      # The CI image (containers/ci/Dockerfile), as build-corpus says.
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Toolchain versions
+        run: clang --version | head -1
+
+      - uses: ./.github/actions/toolchain
+
+      - name: every package module compiles by itself, as `nurlpkg publish` compiles it
+        # Seven packages leaned on an import only their main file had, and
+        # could not be published (AGORA-1908). 655 compiles, five minutes.
+        run: python3 tools/check_package_entries.py --modules
+
+      - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
+        # tools/fuzz/typematrix.py: every construct with a value of every
+        # type in its places. A fixed 1/23 of the 140 000 programs here,
+        # about a minute; fuzz.yml compiles all of them every week. An
+        # accepted module goes through llvm-as; a refusal must point into
+        # the source, and the code it says to write must compile.
+        run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
+
+      - name: nolibc + runtime_bare unit gates (differentials, fuzz, schedule, deadlock)
+        # Differentials against glibc, not "it didn't crash": every
+        # mem*/str* over all alignments and lengths, %f/%e/%g at every
+        # precision, every libm entry in ULPS over the ranges where a
+        # libm actually breaks, and an allocator fuzzer that keeps a
+        # pattern in each live block (ASan cannot supervise an allocator
+        # it replaced). Plus the cooperative scheduler: its SCHEDULE
+        # asserted as a trace string, and the negative half — four
+        # deadlocks, a stack overflow, a guard-page write and a refusing
+        # entropy source, each of which must END THE PROCESS in bounded
+        # time rather than hang.
+        run: ./unikernel/tests/run_unit_tests.sh
 
   build-gates-2:
     name: "build gates: formatting, diagnostics, tooling, coverage"
@@ -1330,23 +1370,6 @@ jobs:
         # formatter, against the old tree, BEFORE the repo-wide --write
         # pass, to show that pass changes no IR.
         run: ./compiler/tests/nurlfmt_check.sh
-
-      - name: strict-arity gate (the n-ary '&'/'|' trap)
-        # `? & a b c d { then } { else }` reads as a four-way AND and is
-        # not one: `&` is BINARY, so `c` and `d` become the bare
-        # then/else values and the two blocks run as plain statements.
-        # The conditional logic is wrong and the compiler still emits a
-        # working binary, so nothing downstream can notice. nurlc
-        # refuses it; this runs it over the whole first-party tree. Its first run
-        # found examples/audio_sparcles2.nu culling every particle on
-        # every frame, which is the class of bug it exists to stop.
-        run: ./tools/check_strict_arity.sh
-
-      - name: no `unsafe` that guards nothing
-        # An `unsafe` turns the ownership rules off for a whole body. nurlc
-        # warns about one whose body needs none of it; here it is an error
-        # over the first-party tree, packages/ too.
-        run: ./tools/check_idle_unsafe.sh
 
       - name: the code the compiler does not check only shrinks
         # `unsafe` and `raw` functions, the lines inside them, those with no
@@ -1722,7 +1745,7 @@ jobs:
 
   build-test:
     name: build + bootstrap fixed point + test corpus
-    needs: [changes, build-corpus, build-probes, build-matrices, build-gates, build-packages, build-gates-2, build-protocols, build-failure-controls, pr-reverts, arc-race, runner-controls]
+    needs: [changes, build-corpus, build-probes, build-matrices, build-gates, build-packages, build-modules, build-gates-2, build-protocols, build-failure-controls, pr-reverts, arc-race, runner-controls]
     # Skipped exactly when its parts are (a docs-only change), so the
     # required check reads as satisfied then, as before. Otherwise it waits
     # for all of them and fails unless every one succeeded. A Markdown-only
@@ -1740,6 +1763,7 @@ jobs:
           MATRICES: ${{ needs.build-matrices.result }}
           GATES: ${{ needs.build-gates.result }}
           PACKAGES: ${{ needs.build-packages.result }}
+          MODULES: ${{ needs.build-modules.result }}
           GATES2: ${{ needs.build-gates-2.result }}
           PROTOCOLS: ${{ needs.build-protocols.result }}
           REVERTS: ${{ needs.pr-reverts.result }}
@@ -1750,16 +1774,16 @@ jobs:
           CODE: ${{ needs.changes.outputs.code }}
           TESTED: ${{ needs.changes.outputs.tested }}
         run: |
-          echo "build-corpus=$CORPUS build-probes=$PROBES build-matrices=$MATRICES build-gates=$GATES build-packages=$PACKAGES build-gates-2=$GATES2 build-protocols=$PROTOCOLS pr-reverts=$REVERTS arc-race=$ARC runner-controls=$RUNNER build-failure-controls=$FAULTS (apply: $FAULTS_APPLY) code=$CODE tested=$TESTED"
+          echo "build-corpus=$CORPUS build-probes=$PROBES build-matrices=$MATRICES build-gates=$GATES build-packages=$PACKAGES build-modules=$MODULES build-gates-2=$GATES2 build-protocols=$PROTOCOLS pr-reverts=$REVERTS arc-race=$ARC runner-controls=$RUNNER build-failure-controls=$FAULTS (apply: $FAULTS_APPLY) code=$CODE tested=$TESTED"
           # pr-reverts runs on a pull request only; anywhere else it is skipped.
           [ "$REVERTS" = success ] || [ "$REVERTS" = skipped ] || exit 1
           if [ "$FAULTS_APPLY" = true ]; then [ "$FAULTS" = success ]; else [ "$FAULTS" = skipped ]; fi || exit 1
           if [ "$CODE/$TESTED" = true/true ]; then
-            for g in "$CORPUS" "$ARC" "$RUNNER" "$PROBES" "$MATRICES" "$GATES" "$PACKAGES" "$GATES2" "$PROTOCOLS"; do [ "$g" = skipped ] || exit 1; done
+            for g in "$CORPUS" "$ARC" "$RUNNER" "$PROBES" "$MATRICES" "$GATES" "$PACKAGES" "$MODULES" "$GATES2" "$PROTOCOLS"; do [ "$g" = skipped ] || exit 1; done
             echo "::notice::the pull request's own run tested these files on this main: the rest of the jobs run"
             exit 0
           fi
-          for g in "$PROBES" "$MATRICES" "$GATES" "$PACKAGES" "$GATES2" "$PROTOCOLS"; do [ "$g" = success ] || exit 1; done
+          for g in "$PROBES" "$MATRICES" "$GATES" "$PACKAGES" "$MODULES" "$GATES2" "$PROTOCOLS"; do [ "$g" = success ] || exit 1; done
           # (runner-controls holds the check that no two corpus programs bind
           # one fixed port: a clash the corpus run may not happen to hit)
           if [ "$CODE" = true ]; then [ "$CORPUS" = success ] && [ "$ARC" = success ] && [ "$RUNNER" = success ]; else [ "$CORPUS" = skipped ]; fi
@@ -2075,14 +2099,15 @@ jobs:
             "$CLANG" --version | head -1
             "$CLANG" --version | grep -q "clang version ${want%%.*}\." || { echo "llvm23 is not LLVM ${want%%.*}" >&2; exit 1; }
             case "${{ matrix.shard }}" in
-              1) ./build.sh --quick --no-corpus ;;
+              1) ./build.sh --quick --no-corpus
+                 NURL_TEST_SHARD=1/25 ./compiler/tests/run_tests.sh ;;
               2) ./build.sh --no-tests
                  ./tools/check_examples.sh
-                 NURL_TEST_SHARD=1-5/25 ./compiler/tests/run_tests.sh ;;
+                 NURL_TEST_SHARD=2-7/25 ./compiler/tests/run_tests.sh ;;
               3) ./build.sh --no-tests --quick
-                 NURL_TEST_SHARD=6-15/25 ./compiler/tests/run_tests.sh ;;
+                 NURL_TEST_SHARD=8-16/25 ./compiler/tests/run_tests.sh ;;
               4) ./build.sh --no-tests --quick
-                 NURL_TEST_SHARD=16-25/25 ./compiler/tests/run_tests.sh ;;
+                 NURL_TEST_SHARD=17-25/25 ./compiler/tests/run_tests.sh ;;
             esac
 
   freebsd-result:
