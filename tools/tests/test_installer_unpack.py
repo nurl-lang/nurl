@@ -25,6 +25,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -676,6 +677,26 @@ class InstallerUnpack(unittest.TestCase):
             self.assertEqual(self.read("bin/nurlc"), "#!/bin/sh\necho new-nurlc\n")
             self.assertUserState()
             self.assertNoStagingLeft()
+
+    def test_a_run_that_ends_while_another_looks_is_no_stranger(self):
+        """Another run's directory is listed, and gone before its owner is read."""
+        self.publish(self.good_release())
+        self.prior_install()
+        work = os.path.join(self.prefix, ".nurl-install")
+        self.stopped_run("old/build/nurlc")
+        shim, done = os.path.join(self.tmp, "ls-shim"), os.path.join(self.tmp, "listed")
+        os.makedirs(shim)
+        with open(os.path.join(shim, "ls"), "w") as fh:
+            fh.write("#!/bin/sh\nPATH={path}\nls \"$@\"; r=$?\n"
+                     "if [ \"$2\" = {work} ] && [ ! -e {done} ]; then : > {done}; rm -rf {work}; fi\nexit $r\n".format(
+                         path=shlex.quote(os.environ["PATH"]), work=shlex.quote(work), done=shlex.quote(done)))
+        os.chmod(os.path.join(shim, "ls"), 0o755)
+        with unittest.mock.patch.dict(os.environ, {"PATH": shim + os.pathsep + os.environ["PATH"]}):
+            r = self.install()
+        self.assertTrue(os.path.exists(done))
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[-2000:])
+        self.assertEqual(self.read("build/nurlc"), "new compiler\n")
+        self.assertNoStagingLeft()
 
     def test_a_first_install_stuck_on_the_way_can_be_run_again(self):
         self.publish(self.good_release())

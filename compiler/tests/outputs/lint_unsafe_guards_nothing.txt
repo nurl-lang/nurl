@@ -1,0 +1,9 @@
+COMPILE OK
+WARNINGS
+compiler/tests/lint_unsafe_guards_nothing.nu:13:1: warning: 'unsafe' guards nothing on 'plain': its body does nothing that only 'unsafe' code may, and the word turns the ownership rules off for all of it. Remove 'unsafe'.
+compiler/tests/lint_unsafe_guards_nothing.nu:15:1: warning: 'unsafe' guards nothing on 'forwards': its body does nothing that only 'unsafe' code may, and the word turns the ownership rules off for all of it. Remove 'unsafe'.
+compiler/tests/lint_unsafe_guards_nothing.nu:23:1: warning: 'unsafe' guards nothing on 'same': its body does nothing that only 'unsafe' code may, and the word turns the ownership rules off for all of it. Remove 'unsafe'.
+compiler/tests/lint_unsafe_guards_nothing.nu:28:1: warning: 'unsafe' guards nothing on 'Plain_drop': its body does nothing that only 'unsafe' code may, and the word turns the ownership rules off for all of it. Remove 'unsafe'.
+compiler/tests/lint_unsafe_guards_nothing.nu:30:1: warning: 'unsafe' guards nothing on 'in_a_closure': its body does nothing that only 'unsafe' code may, and the word turns the ownership rules off for all of it. Remove 'unsafe'.
+compiler/tests/lint_unsafe_guards_nothing.nu:37:1: warning: 'unsafe' guards nothing on 'hands_a_field_to_a_reader': its body does nothing that only 'unsafe' code may, and the word turns the ownership rules off for all of it. Remove 'unsafe'.
+compiler/tests/lint_unsafe_guards_nothing.nu:17:1: warning: 'unsafe' guards nothing on 'generic': its body does nothing that only 'unsafe' code may, and the word turns the ownership rules off for all of it. Remove 'unsafe'.

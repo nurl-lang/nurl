@@ -16,7 +16,7 @@
 //   ( udp_send             UdpSocket s ( Vec u ) bytes )      → ! i NetErr
 //   ( udp_recv             UdpSocket s i max )                → ! ( Vec u ) NetErr
 //   ( udp_close            UdpSocket s )                      → v
-//   ( udp_peer_addr        UdpSocket s )                      → s (BORROWED)
+//   ( udp_peer_addr        UdpSocket s )                      → String (OWNED)
 //   ( udp_local_addr       UdpSocket s )                      → String (OWNED)
 //   ( udp_local_port       UdpSocket s )                      → i  the bound port (bind 0)
 //   ( udp_set_timeout      UdpSocket s i ms )                 → v
@@ -71,11 +71,9 @@
 //     Caller frees with `udp_packet_free`.
 //   * `udp_send_to` / `udp_send` / `udp_send_str_to` BORROW their input
 //     buffer — caller still owns the Vec[u] / `s` after the call.
-//   * `udp_peer_addr` returns a BORROWED view into the handle (the
-//     address of the last `recv_from` / `connect` peer). Copy via
-//     `string_from` if a long-lived String is needed.
-//   * `udp_local_addr` returns an owned String (the caller's) — computed
-//     fresh from `getsockname` each call.
+//   * `udp_peer_addr` (the address of the last `recv_from` / `connect`
+//     peer) and `udp_local_addr` (from `getsockname`) return a String of
+//     the caller's own: the next datagram changes neither.
 //
 // Multicast `iface` argument:
 //
@@ -299,11 +297,11 @@ raw : UdpSocketImpl {
 
 // ── Address accessors ──────────────────────────────────────────────
 
-// BORROWED view of the last-peer address ("ip:port" for IPv4,
-// "[ip]:port" for IPv6). Empty until the first recv_from / connect.
-@ udp_peer_addr UdpSocket sk → s {
-    : i raw ( __udp_raw sk )
-    ^ ( nurl_udp_peer_addr raw )
+// The last peer's address ("ip:port" for IPv4, "[ip]:port" for IPv6), a
+// copy: the socket's own text goes with the next datagram. Empty until the
+// first recv_from / connect.
+@ udp_peer_addr UdpSocket sk → String {
+    ^ ( string_from ( nurl_udp_peer_addr ( __udp_raw sk ) ) )
 }
 
 // OWNED String of the locally-bound endpoint (computed fresh from

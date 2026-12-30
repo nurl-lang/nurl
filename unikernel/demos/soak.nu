@@ -25,6 +25,9 @@ $ `stdlib/core/string.nu`
 // outcome for a question only this machine can answer.
 & `c` @ nurl_guest_mem i which → i
 
+// SAFETY: a number for a number; 0 for a question it does not know.
+unsafe @ guest_mem i which → i { ^ ( nurl_guest_mem which ) }
+
 @ warmup_at → i { ^ 20 }
 
 @ serve_until → i { ^ 200 }
@@ -38,7 +41,7 @@ $ `stdlib/core/string.nu`
     ( flush )
 }
 
-unsafe @ main → i {
+@ main → i {
     ?? ( tcp_listen `0.0.0.0` 8080 ) {
         F e → {
             ( nurl_print `listen failed: ` )
@@ -67,7 +70,7 @@ unsafe @ main → i {
                         }
                         ( tcp_close_conn c )
                         ? == answered ( warmup_at ) {
-                            = live_warm ( nurl_guest_mem 0 )
+                            = live_warm ( guest_mem 0 )
                             ( __report `soak: live after warm-up: ` live_warm )
                         } {}
                     }
@@ -75,9 +78,9 @@ unsafe @ main → i {
             }
             ( tcp_close_listener l )
 
-            : i live_end ( nurl_guest_mem 0 )
-            : i peak ( nurl_guest_mem 1 )
-            : i lost ( nurl_guest_mem 4 )
+            : i live_end ( guest_mem 0 )
+            : i peak ( guest_mem 1 )
+            : i lost ( guest_mem 4 )
             ( nurl_print `soak: answered ` )
             ( nurl_print ( nurl_str_int answered ) )
             ( nurl_print ` requests\n` )

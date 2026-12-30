@@ -18,7 +18,10 @@ $ `stdlib/std/time.nu`
 
 & `c` @ nurl_idle_hlt_count → i
 
-unsafe @ main → i {
+// SAFETY: a counter of the boot code's, read.
+unsafe @ hlt_count → i { ^ ( nurl_idle_hlt_count ) }
+
+@ main → i {
     : i t0 ( monotonic_ns )
     ( sleep_ms 300 )
     : i elapsed_ms / - ( monotonic_ns ) t0 1000000
@@ -26,7 +29,7 @@ unsafe @ main → i {
     ( nurl_print ? >= elapsed_ms 280 `yes` `no` )
     ( nurl_print `\n` )
     ( nurl_print `the machine idled on hlt: ` )
-    ( nurl_print ? > ( nurl_idle_hlt_count ) 0 `yes` `no` )
+    ( nurl_print ? > ( hlt_count ) 0 `yes` `no` )
     ( nurl_print `\n` )
     ^ 0
 }

@@ -12,7 +12,9 @@ $ `stdlib/core/vec.nu`
 // An `input` for proc_new: the host's standard input.
 @ host_input → ( @ i i ( Vec u ) ) { ^ \ i n ( Vec u ) out → i { ( __host_read n out ) } }
 
+// SAFETY: the buffer has the n bytes it is read into.
 unsafe @ __host_read i n ( Vec u ) out → i {
+    ? <= n 0 { ^ 0 } {}
     : ( Vec u ) got ( vec_zeroed [u] n )
     : i done ( nurl_fd_read # i32 0 ( vec_data [u] got ) n )
     ? < done 0 { ^ - 0 ( __linux_error ( nurl_errno_get ) ) } {}
@@ -33,6 +35,7 @@ unsafe @ __host_read i n ( Vec u ) out → i {
     }
 }
 
+// SAFETY: one record of eight bytes, a pollfd's size on every host.
 unsafe @ __stdin_ready → b {
     // struct pollfd: the descriptor, POLLIN, and what is so
     : ( Vec u ) fd ( vec_zeroed [u] 8 )
@@ -43,6 +46,7 @@ unsafe @ __stdin_ready → b {
 // An `output` for proc_new: the host's standard output and standard error.
 @ host_output → ( @ i i ( Vec u ) ) { ^ \ i fd ( Vec u ) bytes → i { ( __host_write fd bytes ) } }
 
+// SAFETY: writes what `bytes` holds, as long as it is.
 unsafe @ __host_write i fd ( Vec u ) bytes → i {
     : i done ( nurl_fd_write # i32 fd ( vec_data [u] bytes ) ( vec_len [u] bytes ) )
     ^ ? < done 0 - 0 ( __linux_error ( nurl_errno_get ) ) done
@@ -57,6 +61,7 @@ unsafe @ __host_write i fd ( Vec u ) bytes → i {
 
 // For a whole process that writes to pipes: from now on a write to one
 // nobody reads is an error instead of the end.
+// SAFETY: takes no memory; no handler is installed.
 unsafe @ host_outlives_pipes → v {
     : i pipe ( posix_const `SIGPIPE` )
     ? >= pipe 0 { ( signal # i32 pipe # *u ( posix_const `SIG_IGN` ) ) } {}

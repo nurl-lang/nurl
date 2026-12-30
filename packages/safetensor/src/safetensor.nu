@@ -382,6 +382,8 @@ $ `stdlib/std/hashmap.nu`
 
 // Their address, for a hand-off that takes a pointer (a device upload).
 // raw: the caller keeps `h` (any copy of it) alive while it is used.
+// SAFETY: the start of the checked view st_tensor_bytes gives; t.nbytes says
+// how many bytes are there.
 raw @ st_tensor_ptr St h StTensor t → *u {
     ^ ( slice_data [u] ( st_tensor_bytes h t ) )
 }

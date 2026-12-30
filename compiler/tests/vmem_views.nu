@@ -150,7 +150,7 @@ unsafe @ arena → v {
     ( nurl_code_arena_free w rx * PAGE 2 )
 }
 
-unsafe @ main → i {
+@ main → i {
     ( views )
     ( arena )
     ^ 0

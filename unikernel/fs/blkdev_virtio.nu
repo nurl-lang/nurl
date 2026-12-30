@@ -14,77 +14,62 @@
 // than re-probing MMIO registers on every read of a filesystem that is
 // not there.
 $ `stdlib/core/vec.nu`
-$ `stdlib/hal/mmio.nu`
-$ `stdlib/hal/virtq.nu`
-$ `stdlib/hal/virtio.nu`
-$ `stdlib/hal/blockdev.nu`
 $ `unikernel/drivers/virtioblk.nu`
 
 @ blkdev_virtio_max → i { ^ 8 }
 
-// Per device number: the driver object's address, 0 when there is none,
+// Per device number: the driver, one that is not ready when there is none,
 // and whether the command line was already asked.
-: ~ ( Vec i ) g_blks 0
-: ~ ( Vec i ) g_probed 0
+: BlkSlot { VirtioBlk disk b asked }
+
+: ~ ( Vec BlkSlot ) g_blks 0
 : ~ b g_blks_made F
 
-@ __blkv_at ( Vec i ) v i k → i { ^ ?? ( vec_get [i] v k ) { T x → x F → 0 } }
-
-// The only function that touches the table, so the one place that
-// vouches (as `unsafe`) that nothing races on it: the guest's block
-// layer is driven from one context.
-unsafe @ __blkdev i dev → *VirtioBlk {
-    ? | < dev 0 >= dev ( blkdev_virtio_max ) { ^ # *VirtioBlk 0 } {}
+// The device's table entry, opened on first use, handed to `f`; `none` for a
+// number that has no entry.
+// SAFETY: the one function that touches the table. Nothing races on it: the
+// guest is one CPU without preemption, and a request waits without yielding,
+// so no `f` is entered while another runs.
+unsafe @ __with_blk i dev i none ( @ i inout VirtioBlk ) f → i {
     ? ! g_blks_made {
         = g_blks_made T
-        = g_blks ( vec_new [i] )
-        = g_probed ( vec_new [i] )
+        = g_blks ( vec_new [BlkSlot] )
         : ~ i k 0
         ~ < k ( blkdev_virtio_max ) {
-            ( vec_push [i] g_blks 0 )
-            ( vec_push [i] g_probed 0 )
+            ( vec_push [BlkSlot] g_blks @ BlkSlot { ( vblk_none ) F } )
             = k + k 1
         }
     } {}
-    : i have ( __blkv_at g_blks dev )
-    ? != have 0 { ^ # *VirtioBlk have } {}
-    ? != ( __blkv_at g_probed dev ) 0 { ^ # *VirtioBlk 0 } {}
-    : b _p ( vec_set [i] g_probed dev 1 )
-    : *VirtioBlk d ( vblk_open dev 16 )
-    ? ! ( vblk_ready d ) { ^ # *VirtioBlk 0 } {}
-    : b _s ( vec_set [i] g_blks dev # i d )
-    ^ d
+    ^ ( vec_apply [BlkSlot i] g_blks dev none \ inout BlkSlot b → i {
+        ? ! . b asked {
+            = . b asked T
+            = . b disk ( vblk_open dev 16 )
+        } {}
+        ^ ( f . b disk )
+    } )
 }
 
-unsafe @ nurl_blk_sector_count i dev → i {
-    : *VirtioBlk d ( __blkdev dev )
-    ? == # i d 0 { ^ 0 } {}
-    ^ ( vblk_capacity d )
+@ nurl_blk_sector_count i dev → i {
+    ^ ( __with_blk dev 0 \ inout VirtioBlk d → i { ^ ( vblk_capacity d ) } )
 }
 
-unsafe @ nurl_blk_read i dev i lba s buf i nsec → i {
-    : *VirtioBlk d ( __blkdev dev )
-    ? == # i d 0 { ^ - 0 1 } {}
-    ^ ? ( vblk_read d lba buf nsec ) nsec - 0 1
+// SAFETY: requires that `buf` holds `nsec` sectors.
+raw @ nurl_blk_read i dev i lba * u buf i nsec → i {
+    ^ ( __with_blk dev -1 \ inout VirtioBlk d → i { ^ ? ( vblk_read d lba buf nsec ) nsec -1 } )
 }
 
-unsafe @ nurl_blk_write i dev i lba s buf i nsec → i {
-    : *VirtioBlk d ( __blkdev dev )
-    ? == # i d 0 { ^ - 0 1 } {}
-    ^ ? ( vblk_write d lba buf nsec ) nsec - 0 1
+// SAFETY: requires that `buf` holds `nsec` sectors.
+raw @ nurl_blk_write i dev i lba * u buf i nsec → i {
+    ^ ( __with_blk dev -1 \ inout VirtioBlk d → i { ^ ? ( vblk_write d lba buf nsec ) nsec -1 } )
 }
 
-unsafe @ nurl_blk_flush i dev → i {
-    : *VirtioBlk d ( __blkdev dev )
-    ? == # i d 0 { ^ - 0 1 } {}
-    ^ ? ( vblk_flush d ) 0 - 0 1
+@ nurl_blk_flush i dev → i {
+    ^ ( __with_blk dev -1 \ inout VirtioBlk d → i { ^ ? ( vblk_flush d ) 0 -1 } )
 }
 
 // Whether the DEVICE refuses writes, which is a different question from
 // whether the volume was mounted read-only: `-drive …,readonly=on` is
 // the hypervisor's decision and `disk=ro` is ours.
-unsafe @ nurl_blk_device_readonly i dev → i {
-    : *VirtioBlk d ( __blkdev dev )
-    ? == # i d 0 { ^ 1 } {}
-    ^ ? ( vblk_readonly d ) 1 0
+@ nurl_blk_device_readonly i dev → i {
+    ^ ( __with_blk dev 1 \ inout VirtioBlk d → i { ^ ? ( vblk_readonly d ) 1 0 } )
 }
