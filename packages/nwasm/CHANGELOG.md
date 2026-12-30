@@ -1,5 +1,64 @@
 # Changelog
 
+## [3.17.0] — 2026-12-30
+
+Requires NURL 0.106.0.
+
+### Security
+
+Each of these let a module reach what is not its own. `tests/sandbox_test.nu`
+has them.
+
+- **`--dir`: a path could leave the directory** with `..` or through a symbolic
+  link, to read, create, rename or delete any file the host process may. Such a
+  path is refused with `EPERM`, as the reference runtime does.
+- **`wasi.thread-spawn` in a module whose memory is not shared** started a thread
+  whose memory began at the host's address 0: its loads and stores went to any
+  host address below the memory's size. Only a shared memory gets threads.
+- **A table that one thread grew while another used it** was freed under the
+  other: `table.set` then wrote to released host memory. Every thread has a
+  table and dropped segments of its own, as in the reference runtime.
+- **A thread started while the program's end waited for the threads** went on
+  after the memory it ran on was released.
+- **`nurl_net` (`--allow-net`)**: a socket let go of twice (`tcp_unref`), or closed
+  by one thread while another used it, was read after its release; a UDP socket was
+  taken for a TCP one and the other way round; a length whose sum with the
+  address wraps passed the bounds check. In a shared memory, a string another
+  thread changed could be read past the memory's end.
+- An address near 2⁶³ handed to a WASI call, which a module can declare with
+  64-bit parameters, passed the bounds check and ended the host process.
+- A function type with more than 65 535 results or parameters wrapped where the
+  two counts are packed: the import bridge wrote past the frame, and a
+  `call_indirect` could be taken for one of another type. More than 1000 of
+  either are refused, as every other runtime does.
+- `--allow-gpu`: what the guest hands to the GPU libraries is checked against its
+  memory and the handles it was given.
+
+### Fixed
+
+- `table.grow` keeps to 10 000 000 entries when the module declares a larger
+  maximum.
+- `fd_readdir` with a negative cookie starts at the first entry instead of
+  ending the host process.
+- Instances in several host threads: two could each set up the lock behind the
+  atomics, mix up what the template tier knows of a register, or leave the JIT
+  off for all.
+
+### Changed
+
+- The guest's memory and the pages of generated code are reached through
+  `src/raw.nu` alone, whose functions check what they are given. Of 95
+  functions with 3595 lines that the compiler did not check, 77 with
+  1655 are left, 544 of those lines the interpreter's driver; each says why it
+  is sound.
+
+### Performance
+
+- **The interpreter** loads and stores at any alignment in one host instruction:
+  10 % less time on ChaCha20, 11 % on matmul, 18 % on `dynamic_method_mix`, 24 %
+  on nbody and 28 % on a sieve. fib, which is all calls, takes 9 % more time for
+  5 % fewer instructions. Generated code runs as before.
+
 ## [3.16.2] — 2026-12-29
 
 Requires NURL 0.106.0.

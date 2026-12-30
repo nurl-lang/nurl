@@ -23,89 +23,20 @@ $ `stdlib/std/thread.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/arc.nu`
+$ `stdlib/std/path.nu`
+$ `stdlib/std/sysinfo.nu`
 $ `stdlib/std/dict.nu`
 $ `floats.nu`
 $ `simd.nu`
 $ `module.nu`
+$ `raw.nu`
 $ `rjit.nu`
 $ `validate.nu`
 $ `stdlib/core/slice.nu`
 
-// The JIT substrate: an executable page and a call through a raw address.
-// On wasm32 alloc returns 0 (no executable memory) and the runtime stays
-// on the interpreter — a capability probe, not an error.
-& `c` @ nurl_code_alloc i n → *u
-
-& `c` @ nurl_code_seal *u p i n → i
-
-& `c` @ nurl_call_code *u fn *u a → i
-
-& `c` @ nurl_call_code_at *u fn *u a i off → i
-
-& `c` @ nurl_call_code2 *u fn *u a *u b → i
-
+// Calls into generated code (rjit.nu, __jit_try), and what tells how it may
+// be called. Its pages, and the guard pages it relies on, are raw.nu's.
 & `c` @ nurl_call_code2_sj *u fn *u a *u b → i
-
-& `c` @ nurl_code_trap_addr → i
-
-// What is left of the stack this runs on, in bytes; 0 where the host cannot
-// say.
-& `c` @ nurl_stack_left → i
-
-& `c` @ nurl_call_code_at2 *u fn i off *u a *u b → i
-
-& `c` @ nurl_code_free *u p i n → v
-
-// The way back from nurl_code_seal: functions are packed into shared pages,
-// so a page holding sealed code turns writable only while a neighbour is
-// copied in, then executable again.
-& `c` @ nurl_code_open *u p i n → i
-
-// NURL_NWASM_PERFMAP=1: a perf JIT map (/tmp/perf-<pid>.map, "start size
-// name" per line), which `perf report` reads to name generated code
-& `c` @ getpid → i32
-
-& `c` @ creat in s path i32 mode → i32
-
-// Guard-page linear memory: an 8 GiB PROT_NONE reservation swallows every
-// address a 32-bit index + 32-bit offset can form, so JIT code needs no
-// bounds checks — an out-of-bounds access faults and the runtime's SIGSEGV
-// handler steers the faulting frame to its function's trap stub. Reserve
-// returning 0 means the platform has no fault-to-trap plumbing and the
-// bounds-checked path stays — a capability probe, like nurl_code_alloc.
-& `c` @ nurl_vmem_reserve i span → *u
-
-& `c` @ nurl_vmem_commit *u base i old i new → i
-
-& `c` @ nurl_vmem_release *u base i span → v
-
-& `c` @ nurl_guard_mem_add *u base i span → i
-
-& `c` @ nurl_guard_mem_del *u base → v
-
-& `c` @ nurl_guard_code_room → i
-
-& `c` @ nurl_guard_code_add *u code i len *u stub → i
-
-& `c` @ nurl_guard_code_del *u code → v
-
-// The one lock behind the 0xfe atomics (see __atom_init). Declared here
-// rather than taken from std/thread.nu because the handles live in file
-// globals, and a NURL global holds a pointer as an integer.
-& `c` @ pthread_mutex_init *u m *u attr → i32
-
-& `c` @ pthread_mutex_lock *u m → i32
-
-& `c` @ pthread_mutex_unlock *u m → i32
-
-& `c` @ pthread_cond_init *u c *u attr → i32
-
-& `c` @ pthread_cond_wait *u c *u m → i32
-
-& `c` @ pthread_cond_broadcast *u c → i32
-
-// unlink(2): path_unlink_file must NOT remove directories (remove(3) would).
-& `c` @ unlink in s path → i32
 
 // ── raw sockets, for the "nurl_net" host-import bridge ────────────
 // The listen/accept/read/write/close/err_kind/peer_addr/set_timeout half
@@ -134,9 +65,9 @@ $ `stdlib/core/slice.nu`
 
 & `c` @ nurl_tcp_set_nonblock i handle i on → v
 
-& `c` @ nurl_tcp_ref i handle → v
+& `c` @ nurl_tcp_conn_shutdown i handle i both → v
 
-& `c` @ nurl_tcp_unref i handle → v
+& `c` @ nurl_udp_shutdown i handle → v
 
 & `c` @ nurl_tcp_local_addr i handle → sink s
 
@@ -150,7 +81,9 @@ $ `stdlib/core/slice.nu`
 
 & `c` @ nurl_udp_send_to i handle in s buf i n in s host i port → i
 
-& `c` @ nurl_udp_recv_from i handle s buf i n → i
+& `c` @ nurl_udp_recv_into i handle *u buf i cap *u addr_out → i
+
+& `c` @ nurl_udp_addr_format in *u addr → sink s
 
 & `c` @ nurl_udp_close i handle → v
 
@@ -200,19 +133,19 @@ $ `stdlib/core/slice.nu`
 
 & `cuda` @ cuDeviceGetName *u name i32 len i32 dev → i32
 
-& `cuda` @ cuCtxCreate *u pctx i32 flags i32 dev → i32
+& `cuda` @ cuCtxCreate inout i pctx i32 flags i32 dev → i32
 
 & `cuda` @ cuCtxDestroy i ctx → i32
 
 & `cuda` @ cuCtxSynchronize → i32
 
-& `cuda` @ cuModuleLoadData *u module *u image → i32
+& `cuda` @ cuModuleLoadData inout i module *u image → i32
 
 & `cuda` @ cuModuleUnload i module → i32
 
-& `cuda` @ cuModuleGetFunction *u hfunc i hmod in s name → i32
+& `cuda` @ cuModuleGetFunction inout i hfunc i hmod in s name → i32
 
-& `cuda` @ cuMemAlloc *u dptr i bytesize → i32
+& `cuda` @ cuMemAlloc inout i dptr i bytesize → i32
 
 & `cuda` @ cuMemFree i dptr → i32
 
@@ -222,7 +155,7 @@ $ `stdlib/core/slice.nu`
 
 & `cuda` @ cuLaunchKernel i f i32 gx i32 gy i32 gz i32 bx i32 by i32 bz i32 sh i stream *u params i extra → i32
 
-& `nvrtc` @ nvrtcCreateProgram *u prog in s src in s name i32 nh *u headers *u incs → i32
+& `nvrtc` @ nvrtcCreateProgram inout i prog in s src in s name i32 nh *u headers *u incs → i32
 
 & `nvrtc` @ nvrtcCompileProgram i prog i32 nopt *u opts → i32
 
@@ -234,7 +167,7 @@ $ `stdlib/core/slice.nu`
 
 & `nvrtc` @ nvrtcGetProgramLog i prog *u log → i32
 
-& `nvrtc` @ nvrtcDestroyProgram *u prog → i32
+& `nvrtc` @ nvrtcDestroyProgram inout i prog → i32
 
 // ── value + control stacks ───────────────────────────────────────
 
@@ -295,22 +228,8 @@ $ `stdlib/core/slice.nu`
 @ __fd_kind WasiCtx c i fd → i { ?? ( vec_get [WFd] . c fds fd ) { T x → { ^ . x kind } F → { ^ 0 } } }
 
 : InterpImpl {
-    s mod  // *ModuleImpl
     ( Vec i ) vs  // value stack
-    ( Vec u ) mem  // linear memory (bytes)
-    i mem_pages  // current size in 64 KiB pages
-    // Bytes the guest may address = mem_pages * 64 KiB. Usually the whole
-    // buffer, but a SHARED memory reserves its declared maximum up front —
-    // growth must never move the buffer, because another thread is reading
-    // it through the same pointer — so there the buffer is larger than
-    // what the guest may touch, and every bounds check reads this instead
-    // of the Vec's length.
-    i mem_bytes
-    // Guard-page mode: the raw base of an 8 GiB PROT_NONE reservation
-    // (0 = the memory lives in the `mem` Vec instead). Growth commits
-    // pages in place, so this address never moves; every reader goes
-    // through __mem_base, which picks whichever representation is live.
-    i mem_raw
+    Lin lin  // linear memory (raw.nu)
     // The globals' distance in front of the memory's base, 0 when they are
     // elsewhere (no guard pages, or more of them than fit): generated code
     // reaches one through the register that holds the base (interp_new).
@@ -332,7 +251,7 @@ $ `stdlib/core/slice.nu`
     i pending_call  // callee set by call/call_indirect for the driver (-1 none)
     i max_depth  // frame-stack depth limit (trap when exceeded)
     i fuel  // remaining budget in predecoded records (-1 = unlimited)
-    i jit_ctx_free  // freelist of reusable 7-word JIT call contexts (0 = empty)
+    ( Vec i ) jit_ctx_free  // the call contexts (of jit_ctx_mem) no run uses
     i jit_lc_fidx  // last JIT callee fidx (-1 = none) and its resolved PFunc
     i jit_lc_pf
     // Inline call-out bridge: a capture-decomposed closure the emitted
@@ -341,6 +260,8 @@ $ `stdlib/core/slice.nu`
     i jit_co_fn
     i jit_co_env
     i jit_cur_cd
+    i jit_depth  // runs of generated code inside each other; beyond a cap, callees are interpreted
+    b jit_off  // the slab is full: what is called now is interpreted
     // Tier-6 direct-call state. The slab is a bump stack of raw slot
     // frames for JIT execution. jit_spcell is the JIT anchor block, held
     // in r8 for the whole native execution: word 0 = the absolute
@@ -350,19 +271,12 @@ $ `stdlib/core/slice.nu`
     i jit_slab  // raw slab base address (0 = not yet allocated)
     i jit_slab_end  // slab base + byte length
     i jit_spcell  // address of the anchor block [sp, slab end, ftab..]
-    // The code arena: compiled functions are packed into shared chunks
-    // instead of one mapping each — a page per function put every entry
-    // point at the same page offset, so the hot ones fought over the same
-    // L1i sets, and spread the code over an iTLB entry apiece. Each chunk
-    // starts with a 64-byte header [previous chunk, chunk bytes].
-    i jit_arena  // current chunk (0 = none yet)
-    i jit_arena_used  // bytes handed out in it
-    i jit_arena_cap  // its size
+    Arena arena  // where compiled functions live (raw.nu)
     // The storage behind the raw words above, owned here: the slab, the
     // anchor block, every call context ever made (the freelist only links
     // them) and the call-out bridge's closure environment (jit_co_env).
     ( Vec u ) jit_slab_mem
-    ( Vec u ) jit_spcell_mem
+    ( Vec i ) jit_anchor
     ( Vec ( Vec i ) ) jit_ctx_mem
     ( Vec i ) jit_canon  // per type of the module: the first one of the same signature
     JitCoEnv jit_co
@@ -385,37 +299,48 @@ $ `stdlib/core/slice.nu`
     b osr  // the interpreter's driver stopped at a loop's head to look around (__spent)
     b gpu_ok  // env/CUDA host imports enabled (opt-in; default off)
     b net_ok  // nurl_net host imports (real sockets) enabled (opt-in; default off)
-    // Shared memory changes what a narrow store is allowed to touch: see
-    // __mem_store. Cached here because every store reads it.
-    b shared_mem
-    // Guest socket handle → host handle. The guest never sees a host
-    // pointer: it gets an index into this table, so a forged handle can
-    // only miss, never become a host address the runtime dereferences.
-    // Slot 0 is reserved — the stdlib reads handle 0 as "failed".
-    ( Vec i ) nethandles
-    ( Vec i ) netkinds  // 1 = TCP, 2 = UDP (which close the runtime owes it)
+    b shared_mem  // a memory several threads have, or may get
     ( Vec s ) pfuncs  // *PFunc per defined function, predecoded lazily (#s 0 until first call)
     ( Vec ( Box PFunc ) ) pf_owned  // the records `pfuncs` points at: this instance owns them
-    // Threads (wasi-threads). A spawned thread runs its OWN Interp — own
-    // value stack, frames, globals and therefore its own `__stack_pointer`,
-    // exactly as the proposal's "one instance per thread" says — over the
-    // SHARED linear memory, table and module. `owner` points at the
-    // instantiating Interp (0 in it), and the host-side tables that must
-    // stay common (file descriptors, socket handles, captured output) are
-    // reached through it; `__host` is that hop.
-    s owner  // *InterpImpl of the instantiating thread, 0 when this IS it
-    i next_tid  // owner only: thread ids handed to wasi.thread-spawn
-    ( Vec i ) thread_kids  // owner only: live child *InterpImpl, for memory.grow
-    ( Vec Thread ) thread_joins  // owner only: host threads, joined before free
-    i tstart_fidx  // cached export index of `wasi_thread_start` (-2 = not looked up)
-    i sp_global  // cached global index of `__stack_pointer` (-2 = not looked up)
+    // Threads (wasi-threads). A spawned thread runs its OWN instance of the
+    // module, exactly as the proposal's "one instance per thread" says: own
+    // value stack, frames, globals (and therefore its own `__stack_pointer`),
+    // table and segments. What it has in common with the others are the
+    // linear memory and what is the process's in the guest's terms: the WASI
+    // state, the arguments, and `group`.
+    ( Locked Group ) group
+    b first  // the instance the embedder made: it ends the group
     ( Vec i ) import_ids  // per import: its dispatch number (__wasi_resolve; -3 = not yet)
     ( Vec i ) import_sigs  // per import: params | results << 16 (-1 = not yet)
     ( Vec Rj ) rj  // tier 8's tables while no function is being compiled: one of each, or none …
     ( Vec Ra ) ra  // … and its register allocator's
-    // The module this instance runs, held so it outlives every user of `mod`
-    // (owner only; a thread borrows its owner's).
-    Module modh
+    Module modh  // the module this instance runs
+}
+
+// What the threads of one program have in common besides their memory.
+: Group {
+    ( Vec NetSlot ) nets
+    i next_tid  // thread ids handed to wasi.thread-spawn
+    ( Vec GpuHandle ) handles  // what the GPU libraries gave this program
+    ( Vec Thread ) joins  // every thread started, joined before the first instance goes
+}
+
+// A guest's socket. The guest never sees a host pointer: its handle is an
+// index into this table, so a forged one can only miss, and `tcp` keeps it
+// from naming a socket of the other kind. Slot 0 is reserved: the stdlib
+// reads handle 0 as "failed".
+//   h     the host's handle, 0 when the slot is free
+//   refs  the guest's references (tcp_ref); the socket ends with the last
+//   busy  host calls running on it: h is released when there are none
+//   from  who sent the last datagram (nurl_udp_recv_into's 24 bytes), or empty
+: NetSlot { i h b tcp b listener i refs i busy ( Vec u ) from }
+
+@ __net_free → NetSlot { ^ @ NetSlot { 0 F F 0 0 ( vec_new [u] ) } }
+
+@ __group_new → Group {
+    : ( Vec NetSlot ) nets ( vec_new [NetSlot] )
+    ( vec_push [NetSlot] nets ( __net_free ) )
+    ^ @ Group { nets 1 ( vec_new [GpuHandle] ) ( vec_new [Thread] ) }
 }
 
 // The instance's WASI state, checked out for one call (every other thread's
@@ -431,28 +356,21 @@ $ `stdlib/core/slice.nu`
 // raw *InterpImpl only.
 : JitCoEnv { s env }
 
-% Drop JitCoEnv { unsafe @ drop JitCoEnv c → v { ( nurl_closure_drop # *u . c env ) } }
+% Drop JitCoEnv {
+    // SAFETY: env is null or the copy __jit_bridge made for this instance,
+    // whose code, the only one to call with it, is no longer running.
+    unsafe @ drop JitCoEnv c → v { ( nurl_closure_drop # *u . c env ) }
+}
 
 // An Interp is a handle on its instance state in an Arc
 // (stdlib/std/arc.nu): every copy is the same instance, and the last owner
-// releases it. A spawned thread's instance is an Arc too, held by the
-// thread that runs it (__wasi_thread_spawn); it owns only its own stacks,
-// globals and caches — the memory, table, segments and argv it shares are
-// its owner's, reached through `__host`.
+// releases it. A spawned thread's instance lives in the frame of the thread
+// that runs it (__wasi_thread_spawn).
 : Interp { ( Locked InterpImpl ) l }
 
 @ Interp_share Interp h → Interp { ^ @ Interp { ( Locked_share [InterpImpl] . h l ) } }
 
 @ Interp_drop sink Interp h → v {}
-
-// The instance's address — fixed for its life: the Locked keeps its value
-// in one heap block, and the JIT and the call-out bridge hold this address.
-unsafe @ __Interp_ptr Interp h → *InterpImpl {
-    : ~ * ( LockedImpl InterpImpl ) p ( shared_ptr [( LockedImpl InterpImpl )] . . h l ctl )
-    ^ ( __it_addr . p val )
-}
-
-unsafe @ __it_addr inout InterpImpl x → *InterpImpl { ^ ( mem_addr x ) }
 
 // One activation record on the explicit call stack: the function, its locals,
 // its control stack, and the instruction cursor [pos, end) — pos/end are
@@ -487,33 +405,13 @@ unsafe @ __it_addr inout InterpImpl x → *InterpImpl { ^ ( mem_addr x ) }
 // and re-deriving them per call means walking funcs → typeidx → types and
 // two `vec_len`s inside `module_func_type` — pure repeat work on a value
 // that is fixed for the life of the module.
-: PFunc { ( Vec i ) code ( Vec i ) aux i count i nlocals i nslots i nparams i nresults i code_start i sbase ( Vec i ) kv s pool ( Vec i ) bytes s jit i jitlen ( Vec i ) refl ( Vec ( Box Frame ) ) frames i heat i osrat i osroff }
+: PFunc { ( Vec i ) code ( Vec i ) aux i count i nlocals i nslots i nparams i nresults i code_start i sbase ( Vec i ) kv s pool ( Vec i ) bytes i jit ( Vec i ) refl ( Vec ( Box Frame ) ) frames i heat i osrat i osroff }
 
-// A function's compiled code goes with its record: its own mapping (jitlen
-// > 0), or a stretch of the code arena (< 0), which the arena releases.
-% Drop PFunc {
-    unsafe @ drop PFunc pf → v {
-        ? != . pf jitlen 0 {
-            ( nurl_guard_code_del # *u . pf jit )  // no-op when never registered
-            ? > . pf jitlen 0 { ( nurl_code_free # *u . pf jit . pf jitlen ) } {}
-        } {}
-    }
-}
-
-@ __page → i { ^ 65536 }
-
-// The guard reservation: 4 GiB of index + 4 GiB of constant offset + the
-// widest access, rounded up a page. Every address wasm32 can form from
-// a masked index and a u32 offset lands inside it.
-@ __vmem_span → i { ^ + 17179869184 65536 }
-
-// … behind the globals' room, which the guest cannot address: an address of
-// its own is 32 unsigned bits and an offset of as many more.
-@ __vmem_front → i { ^ 65536 }
-
-// The last words of that room are tier 8's: the address of tslots at -8,
-// how many slots it has at -16.
-@ __vmem_cells → i { ^ 16 }
+// The last words of the room in front of a guarded memory are tier 8's: the
+// address of tslots at -8, how many slots it has at -16. They are the last
+// two of `globals`, which is that room (interp_new).
+: i CELL_TSLOTS 8191
+: i CELL_TSLOT_COUNT 8190
 
 // Guard-page memory is on wherever the runtime supports it; main.nu turns
 // it off for NURL_NWASM_GUARD=0 (the A/B and debugging escape).
@@ -521,179 +419,90 @@ unsafe @ __it_addr inout InterpImpl x → *InterpImpl { ^ ( mem_addr x ) }
 
 @ interp_disable_guard → v { = g_guard 0 }
 
-// The linear memory's base address, whichever representation is live.
-unsafe inline @ __mem_base inout InterpImpl it → i {
-    ? != 0 . it mem_raw { ^ . it mem_raw } { ^ # i ( vec_data [u] . ( __host it ) mem ) }
-}
-
 // Instantiate `m`. The instance holds a share of the module, so the module
 // lives as long as any instance of it.
-unsafe @ interp_new Module m__h → Interp {
-    : ~ * ModuleImpl m ( _Module_ptr m__h )
-    : Interp h @ Interp { ( locked_zero [InterpImpl] ) }
-    : ~ * InterpImpl it ( __Interp_ptr h )
-    = . it mod # s m
-    = . it modh ( Module_share m__h )
-    = . it pfuncs ( vec_new [s] )
-    = . it import_ids ( vec_new [i] )
-    = . it import_sigs ( vec_new [i] )
-    = . it rj ( vec_new [Rj] )
-    = . it ra ( vec_new [Ra] )
-    = . it pf_owned ( vec_new [( Box PFunc )] )
-    = . it jit_ctx_mem ( vec_new [( Vec i )] )
-    = . it jit_canon ( vec_new [i] )
-    = . it vs ( vec_new [i] )
-    // Linear memory is ONE zero-filled block of the declared minimum.
-    // `vec_zeroed` hands the whole size to calloc, so the pages arrive
-    // from the kernel already zero and stay untouched until the guest
-    // writes them. The push-a-zero-per-byte loop this replaces ran
-    // 16.8 million bounds-checked pushes for the 257-page minimum a
-    // wasi command module declares — 78 % of the wall clock of a run
-    // whose guest printed one line and exited.
-    // A shared memory is allocated at its declared maximum immediately: the
-    // threads proposal lets several threads hold the same buffer, so a
-    // reallocating grow would pull it out from under them.
-    : i __mpages ? == . m has_mem 1 . m mem_min 0
-    : i __mreserve ? & == . m has_mem 1 != . m mem_shared 0 . m mem_max __mpages
-    // Guard-page mode first (non-shared memory only): reserve 8 GiB of
-    // PROT_NONE, commit the declared minimum, register the region with
-    // the fault-to-trap handler. Any step failing falls back to the Vec —
-    // the two representations are behaviour-identical, guard mode just
-    // lets the JIT drop its bounds checks.
-    = . it mem_raw 0
-    ? & & == . m has_mem 1 == . m mem_shared 0 != 0 g_guard {
-        : i gspan + ( __vmem_front ) ( __vmem_span )
-        : *u gall ( nurl_vmem_reserve gspan )
-        ? != # i gall 0 {
-            : *u gbase # *u + # i gall ( __vmem_front )
-            ? & == 0 ( nurl_vmem_commit gall 0 ( __vmem_front ) ) == 0 ( nurl_vmem_commit gbase 0 * __mpages ( __page ) ) {
-                ? == 0 ( nurl_guard_mem_add gbase ( __vmem_span ) ) {
-                    = . it mem_raw # i gbase
-                } { ( nurl_vmem_release gall gspan ) }
-            } { ( nurl_vmem_release gall gspan ) }
+@ interp_new Module m__h → Interp {
+    : ModuleImpl m ( module_impl m__h )
+    : b shared & == . m has_mem 1 != . m mem_shared 0
+    : i pages ? == . m has_mem 1 . m mem_min 0
+    // Guard pages are for a memory of one instance: a shared one runs on the
+    // interpreter, which checks bounds itself.
+    : ~ InterpImpl it ( __instance_new m__h ( lin_new pages . m mem_max shared & == . m has_mem 1 != 0 g_guard ) ( locked_new [Group] ( __group_new ) ) ( __wasi_ctx_new ) ( arc_new [ArgEnv] @ ArgEnv { ( vec_new [Arg] ) ( vec_new [Arg] ) } ) )
+    = . it first T
+    ( __globals_near it )
+    ( __data_apply it m )
+    ^ @ Interp { ( locked_new [InterpImpl] it ) }
+}
+
+// An instance of m__h over `lin`: everything but its memory's contents.
+@ __instance_new Module m__h sink Lin lin sink ( Locked Group ) group sink ( Locked WasiCtx ) wasi sink ( Arc ArgEnv ) argenv → InterpImpl {
+    : ModuleImpl m ( module_impl m__h )
+    : ~ Lin mem lin
+    : b shared ( lin_shared mem )
+    : ( Vec i ) globals ( vec_clone [i] . m global_init )
+    // the high half of a v128 global is that many words behind the low one
+    ? != 0 . m vglobals { ( vec_extend [i] globals . m global_high ) } {}
+    // active (and declared) segments count as dropped once instantiated
+    : ( Vec i ) dd ( vec_new [i] )
+    : ~ i k 0
+    ~ < k ( vec_len [( Box DataSeg )] . m datas ) {
+        ( vec_push [i] dd ? == 1 . ( box_get [DataSeg] ( vec_at [( Box DataSeg )] . m datas k ) ) passive 0 1 )
+        = k + k 1
+    }
+    : ( Vec i ) ed ( vec_new [i] )
+    = k 0
+    ~ < k ( vec_len [( Box ElemSeg )] . m elems ) {
+        ( vec_push [i] ed ? == 1 . ( box_get [ElemSeg] ( vec_at [( Box ElemSeg )] . m elems k ) ) passive 0 1 )
+        = k + k 1
+    }
+    ^ @ InterpImpl {
+        ( vec_new [i] )  // vs
+        mem  // lin
+        0  // gnear
+        globals ( vec_clone [i] . m table ) dd ed
+        wasi argenv F  // cap
+        0 0 ( vec_new [u] )  // halt, exit_code, trapmsg
+        -1 65536 -1  // pending_call, max_depth, fuel
+        ( vec_new [i] ) -1 0  // jit_ctx_free, jit_lc_fidx, jit_lc_pf
+        0 0 -1  // jit_co_fn, jit_co_env, jit_cur_cd
+        0 F  // jit_depth, jit_off
+        0 0 0  // jit_slab, jit_slab_end, jit_spcell
+        ( arena_new )
+        ( vec_new [u] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) @ JitCoEnv { # s 0 }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )  // jit_lhead .. jit_fast, tslots
+        F F F shared  // osr, gpu_ok, net_ok, shared_mem
+        ( vec_new [s] ) ( vec_new [( Box PFunc )] )
+        group F
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [Rj] ) ( vec_new [Ra] )
+        ( Module_share m__h )
+    }
+}
+
+// The globals go in front of a guarded memory where they fit: generated code
+// reaches one through the register that holds the memory's base.
+// SAFETY: the view is as long as the room and `lin`, which owns that, is of
+// the same instance: nothing reads `globals` once it goes.
+unsafe @ __globals_near inout InterpImpl it → v {
+    : ( Vec i ) near ( lin_front . it lin )
+    : i n ( vec_len [i] . it globals )
+    ? | == 0 ( vec_len [i] near ) > n CELL_TSLOT_COUNT { ^ v } {}
+    : ~ i k 0
+    ~ < k n { ( vec_put [i] near k ( vec_at [i] . it globals k ) ) = k + k 1 }
+    = . it globals near
+    = . it gnear GUARD_FRONT
+}
+
+// The active data segments. One that does not fit is an instantiation error,
+// as the specification says and the decoder already did.
+@ __data_apply inout InterpImpl it ModuleImpl m → v {
+    : ~ i k 0
+    ~ < k ( vec_len [( Box DataSeg )] . m datas ) {
+        : DataSeg ds ( box_get [DataSeg] ( vec_at [( Box DataSeg )] . m datas k ) )
+        ? & == . ds passive 0 ! ( lin_put . it lin . ds offset ( slice_from_vec [u] . ds bytes ) ) {
+            ( __trap it `data segment does not fit in linear memory` )
         } {}
-    } {}
-    = . it mem ? != 0 . it mem_raw ( vec_new [u] ) ( vec_zeroed [u] * __mreserve ( __page ) )
-    = . it mem_pages __mpages
-    = . it mem_bytes * __mpages ( __page )
-    = . it globals ( vec_new [i] )
-    = . it wasi ( __wasi_ctx_new )
-    = . it argenv ( arc_new [ArgEnv] @ ArgEnv { ( vec_new [Arg] ) ( vec_new [Arg] ) } )
-    = . it cap F
-    // fds 0/1/2 = stdin/stdout/stderr (kind 1); higher slots filled by preopen.
-    : ~ i sfd 0
-    = . it halt 0
-    = . it exit_code 0
-    = . it trapmsg ( vec_new [u] )
-    = . it pending_call -1
-    = . it max_depth 65536
-    = . it fuel -1
-    = . it jit_ctx_free 0
-    = . it jit_lc_fidx -1
-    = . it jit_slab 0
-    = . it jit_slab_end 0
-    = . it jit_spcell 0
-    = . it jit_arena 0
-    = . it jit_arena_used 0
-    = . it jit_arena_cap 0
-    = . it jit_lhead ( vec_new [i] )
-    = . it jit_lnext ( vec_new [i] )
-    = . it jit_laddr ( vec_new [i] )
-    = . it jit_lkind ( vec_new [i] )
-    = . it jit_fast ( vec_new [i] )
-    = . it tslots ( vec_new [i] )
-    = . it jit_lc_pf 0
-    = . it jit_co_fn 0
-    = . it jit_co_env 0
-    = . it jit_cur_cd 0
-    = . it gpu_ok F
-    = . it net_ok F
-    = . it shared_mem ? & == . m has_mem 1 != . m mem_shared 0 T F
-    = . it nethandles ( vec_new [i] )
-    = . it netkinds ( vec_new [i] )
-    ( vec_push [i] . it nethandles 0 )
-    ( vec_push [i] . it netkinds 0 )
-    = . it owner # s 0
-    = . it next_tid 1
-    = . it thread_kids ( vec_new [i] )
-    = . it thread_joins ( vec_new [Thread] )
-    = . it tstart_fidx -2
-    = . it sp_global -2
-    // copy global initial values
-    : i ng ( vec_len [i] . m global_init )
-    : ~ i gi 0
-    ~ < gi ng { ( vec_push [i] . it globals ?? ( vec_get [i] . m global_init gi ) { T x → x F → 0 } ) = gi + gi 1 }
-    // the high half of a v128 global is ng behind the low one
-    ? != 0 . m vglobals { ( vec_extend [i] . it globals . m global_high ) } {}
-    : i ngs ( vec_len [i] . it globals )
-    ? & != 0 . it mem_raw <= * ngs 8 - ( __vmem_front ) ( __vmem_cells ) {
-        : *i near # *i - . it mem_raw ( __vmem_front )
-        = gi 0
-        ~ < gi ngs { = . near gi ( vec_at [i] . it globals gi ) = gi + gi 1 }
-        = . it globals ( vec_borrow_raw [i] near / ( __vmem_front ) 8 )
-        = . it gnear ( __vmem_front )
-    } {}
-    // runtime table = the decoded initial image (mutable from here on)
-    = . it table ( vec_new [i] )
-    : i tn ( vec_len [i] . m table )
-    : ~ i ti 0
-    ~ < ti tn { ( vec_push [i] . it table ?? ( vec_get [i] . m table ti ) { T x → x F → -1 } ) = ti + ti 1 }
-    // segment drop state: active segments count as dropped once instantiated
-    = . it data_dropped ( vec_new [i] )
-    = . it elem_dropped ( vec_new [i] )
-    : i ndd ( vec_len [( Box DataSeg )] . m datas )
-    : ~ i dd 0
-    ~ < dd ndd {
-        : s dpp ?? ( vec_get [( Box DataSeg )] . m datas dd ) { T x → # s ( box_ptr [DataSeg] x ) F → # s 0 }
-        : ~ i drp 1
-        ? != # i dpp 0 { : *DataSeg dsg # *DataSeg dpp ? == . dsg passive 1 { = drp 0 } {} } {}
-        ( vec_push [i] . it data_dropped drp )
-        = dd + dd 1
+        = k + k 1
     }
-    : i ned ( vec_len [( Box ElemSeg )] . m elems )
-    : ~ i ee 0
-    ~ < ee ned {
-        : s epp ?? ( vec_get [( Box ElemSeg )] . m elems ee ) { T x → # s ( box_ptr [ElemSeg] x ) F → # s 0 }
-        : ~ i drp 1
-        ? != # i epp 0 { : *ElemSeg esg # *ElemSeg epp ? == . esg passive 1 { = drp 0 } {} } {}
-        ( vec_push [i] . it elem_dropped drp )
-        = ee + ee 1
-    }
-    ? == . m has_mem 1 {
-        // Copy active data segments into memory: one memcpy per segment.
-        // Per byte this used to cost a bounds check, an Option unwrap and
-        // a bounds-checked store, and a module carries as much data as it
-        // has initialised globals — nurlc.wasm ships 110 KB of it.
-        //
-        // A segment that does not fit is an instantiation error, as the
-        // spec says and as the reference runtime reports it. The loop
-        // this replaces silently dropped the overhanging bytes, and for a
-        // negative offset it wrote the segment's tail at the wrong
-        // address instead of rejecting the module.
-        : i cap . it mem_bytes
-        : i nd ( vec_len [( Box DataSeg )] . m datas )
-        : ~ i di 0
-        ~ < di nd {
-            : s dp ?? ( vec_get [( Box DataSeg )] . m datas di ) { T x → # s ( box_ptr [DataSeg] x ) F → # s 0 }
-            ? & != # i dp 0 == . # *DataSeg dp passive 0 {  // passive: memory.init only
-                : *DataSeg ds # *DataSeg dp
-                : i dn ( vec_len [u] . ds bytes )
-                : i off . ds offset
-                // `off > cap - dn` rather than `off + dn > cap`: the offset
-                // is a number the module chose, and the sum can wrap.
-                ? | < off 0 > off - cap dn {
-                    ( __trap . it 0 `data segment does not fit in linear memory` )
-                } {
-                    ? > dn 0 {
-                        : s dst # s + ( __mem_base . it 0 ) off
-                        ( nurl_memcpy dst # s ( vec_data [u] . ds bytes ) dn )
-                    } {}
-                }
-            } {}
-            = di + di 1
-        }
-    } {}
-    ^ h
 }
 
 // A fresh file-descriptor record of the given kind (0 = closed).
@@ -701,41 +510,26 @@ unsafe @ interp_new Module m__h → Interp {
     ^ @ WFd { kind ( vec_new [u] ) 0 ( vec_new [u] ) ( vec_new [u] ) F F F }
 }
 
-// The JIT's code arena: chunks of executable memory, each mapped from the
-// system (a reservation or a code mapping), unmapped with the instance.
-unsafe @ __jit_arena_unmap i arena → v {
-    : ~ i ch arena
-    ~ != 0 ch {
-        : *i h # *i ch
-        : i nx . h 0
-        : i sz . h 1
-        ? < sz 0 { ( nurl_vmem_release # *u ch - 0 sz ) } { ( nurl_code_free # *u ch sz ) }
-        = ch nx
+// The first instance ends what the program's threads have in common: it
+// waits for every thread (the guest's own join only proves the thread's BODY
+// finished) and closes the sockets the guest left open.
+% Drop InterpImpl {
+    @ drop InterpImpl it → v {
+        ? . it first { ( __group_end . it group ) } {}
     }
 }
 
-// What an instance holds outside its fields — the guard reservation, the
-// JIT's code arena, the guest's open sockets — goes with its last owner
-// (Interp_drop); its fields (the predecoded records first, which may point
-// into the arena) are dropped after this returns. Threads first: the guest's own join only
-// proves the thread's BODY finished, and the host thread is still inside
-// the interpreter for a moment after that, reading this memory and table.
-% Drop InterpImpl {
-    unsafe @ drop InterpImpl it → v {
-        : i tjn ( vec_len [Thread] . it thread_joins )
-        : ~ i tji 0
-        ~ < tji tjn {
-            ?? ( vec_get [Thread] . it thread_joins tji ) { T t → { ( thread_join t ) } F → {} }
-            = tji + tji 1
+@ __group_end ( Locked Group ) g → v {
+    // A thread that is still running may start another: its handle is in the
+    // list before that thread ends, so an empty list is the end of all.
+    : ~ b more T
+    ~ more {
+        ?? ( locked_apply [Group ? Thread] g \ inout Group x → ?Thread { ^ ( vec_pop [Thread] . x joins ) } ) {
+            T t → { : i _r ( thread_join t ) }
+            F → { = more F }
         }
-        ( __net_close_handles . it nethandles . it netkinds )
-        ? != 0 . it mem_raw {
-            ( nurl_guard_mem_del # *u . it mem_raw )
-            ( nurl_vmem_release # *u - . it mem_raw ( __vmem_front ) + ( __vmem_front ) ( __vmem_span ) )
-        } {}
-        ( vec_clear [( Box PFunc )] . it pf_owned )
-        ( __jit_arena_unmap . it jit_arena )
     }
+    ( __net_close_all g )
 }
 
 // Let go of `it` now rather than at the end of its owner's scope.
@@ -838,122 +632,8 @@ unsafe @ __jit_arena_unmap i arena → v {
     ( locked_restore [WasiCtx] w c )
 }
 
-// Run the module's start-section function, if any — the final instantiation
+// Run the module's start-section function, if any: the final instantiation
 // step, before any export is invoked.
-// The Interp that owns the shared host state — this one, or the thread
-// that instantiated it. File descriptors, socket handles and captured
-// output are per-INSTANCE in wasm terms but per-PROCESS in the guest's:
-// a file opened by one thread has to be the same fd in another.
-unsafe inline @ __host inout InterpImpl it → *InterpImpl {
-    ? == # i . it owner 0 { ^ ( mem_addr it ) } {}
-    ^ # *InterpImpl . it owner
-}
-
-// A fresh Interp for a spawned thread: its own stacks and globals over
-// the owner's memory, table and module. What they share — the memory, the
-// table, the segments' dropped flags, argv and envp, every host table —
-// stays in the owner, reached through `__host` (a threaded module's memory
-// is allocated at its maximum up front and never moves), so the thread's
-// instance owns, and drops with its last owner, only what is its own.
-unsafe @ __interp_thread_new inout InterpImpl parent → ( Arc InterpImpl ) {
-    : ~ * InterpImpl ho ( __host parent )
-    : ~ * ModuleImpl m # *ModuleImpl . ho mod
-    // Zeroed: the fields not set below (mem_raw, the JIT state, the shared
-    // tables) read as "none" — mem_raw is the memory base's selector.
-    : ( Arc InterpImpl ) cb ( arc_zero [InterpImpl] )
-    : ~ * InterpImpl it ( arc_ptr [InterpImpl] cb )
-    = . it mod . ho mod
-    = . it modh ( Module_share . ho modh )
-    = . it vs ( vec_new [i] )
-    = . it mem_pages . ho mem_pages
-    = . it mem_bytes . ho mem_bytes
-    = . it wasi ( Locked_share [WasiCtx] . ho wasi )
-    = . it argenv ( arc_clone [ArgEnv] . ho argenv )
-    = . it cap . ho cap
-    = . it halt 0
-    = . it exit_code 0
-    = . it trapmsg ( vec_new [u] )
-    = . it pending_call -1
-    = . it max_depth . ho max_depth
-    = . it fuel -1
-    = . it gpu_ok . ho gpu_ok
-    = . it net_ok . ho net_ok
-    = . it shared_mem . ho shared_mem
-    = . it nethandles ( vec_new [i] )
-    = . it netkinds ( vec_new [i] )
-    = . it owner # s ho
-    = . it next_tid 0
-    = . it thread_kids ( vec_new [i] )
-    = . it thread_joins ( vec_new [Thread] )
-    = . it tstart_fidx -2
-    = . it sp_global -2
-    // Mutable globals are per-instance, which is precisely what gives the
-    // thread its own __stack_pointer. They start from the module's
-    // initialisers, as a fresh instantiation would.
-    = . it globals ( vec_new [i] )
-    : i ng ( vec_len [i] . m global_init )
-    : ~ i gi 0
-    ~ < gi ng { ( vec_push [i] . it globals ?? ( vec_get [i] . m global_init gi ) { T x → x F → 0 } ) = gi + gi 1 }
-    // the high half of a v128 global is ng behind the low one
-    ? != 0 . m vglobals { ( vec_extend [i] . it globals . m global_high ) } {}
-    // Predecoded bodies are per-Interp (the cache is filled lazily and
-    // mutated in place), so a thread decodes what it actually runs.
-    = . it pfuncs ( vec_new [s] )
-    = . it import_ids ( vec_new [i] )
-    = . it import_sigs ( vec_new [i] )
-    = . it rj ( vec_new [Rj] )
-    = . it ra ( vec_new [Ra] )
-    = . it pf_owned ( vec_new [( Box PFunc )] )
-    = . it jit_ctx_mem ( vec_new [( Vec i )] )
-    = . it jit_canon ( vec_new [i] )
-    : i nf ( vec_len [( Box WFunc )] . m funcs )
-    : ~ i fi 0
-    ~ < fi nf { ( vec_push [s] . it pfuncs # s 0 ) = fi + fi 1 }
-    // How much memory is addressable is per-Interp (the bounds check is on
-    // the hot path and must stay one field read), so a growing thread has
-    // to publish the new bound to its siblings. Joining the group and
-    // growing both happen under the atomics lock, so a thread can never
-    // start life with a bound that was already raised.
-    ( __atom_lock )
-    = . it mem_pages . ho mem_pages
-    = . it mem_bytes . ho mem_bytes
-    ( vec_push [i] . ho thread_kids # i it )
-    ( __atom_unlock )
-    ^ cb
-}
-
-// Publish a new memory size to every Interp in the group. Called with the
-// atomics lock held.
-unsafe @ __mem_publish inout InterpImpl ho i pages i bytes → v {
-    = . ho mem_pages pages
-    = . ho mem_bytes bytes
-    : i n ( vec_len [i] . ho thread_kids )
-    : ~ i k 0
-    ~ < k n {
-        : i kp ?? ( vec_get [i] . ho thread_kids k ) { T x → x F → 0 }
-        ? != kp 0 {
-            : ~ * InterpImpl kid # *InterpImpl # s kp
-            = . kid mem_pages pages
-            = . kid mem_bytes bytes
-        } {}
-        = k + k 1
-    }
-}
-
-// Leave the group (the thread is done with its Interp).
-unsafe @ __thread_unregister inout InterpImpl it → v {
-    ? == # i . it owner 0 { ^ v } {}
-    : ~ * InterpImpl ho ( __host it )
-    ( __atom_lock )
-    : i n ( vec_len [i] . ho thread_kids )
-    : ~ i k 0
-    ~ < k n {
-        ? == ?? ( vec_get [i] . ho thread_kids k ) { T x → x F → 0 } # i ( mem_addr it ) { ( vec_set [i] . ho thread_kids k 0 ) } {}
-        = k + k 1
-    }
-    ( __atom_unlock )
-}
-
 @ interp_run_start Interp h → v {
     : i sf ( locked_apply [InterpImpl i] . h l \ inout InterpImpl it → i { ^ . ( module_impl . it modh ) start_func } )
     ? >= sf 0 { ( exec_func h sf ) } {}
@@ -1056,23 +736,41 @@ unsafe @ __thread_unregister inout InterpImpl it → v {
     ^ r
 }
 
-// Parameter slots of a block type.
-@ __bt_params inout ModuleImpl m i bt → i {
-    ? < bt 0 { ^ 0 } {}
-    ?? ( vec_get [( Box FuncType )] . m types bt ) {
-        T x → { : FuncType ft ( box_get [FuncType] x ) ^ ( __nslots . ft params ) }
-        F → { ^ 0 }
+// How many slots a function of type `ti` takes its arguments in and leaves
+// its results in; none when there is no such type.
+: Arity { i params i results }
+
+@ __type_slots inout ModuleImpl m i ti → Arity {
+    ?? ( vec_get [( Box FuncType )] . m types ti ) {
+        T x → {
+            : FuncType ft ( box_get [FuncType] x )
+            // (no type names a v128 while has_vec is 0)
+            ? == 0 . m has_vec { ^ @ Arity { ( vec_len [i] . ft params ) ( vec_len [i] . ft results ) } } {}
+            ^ @ Arity { ( __nslots . ft params ) ( __nslots . ft results ) }
+        }
+        F → { ^ @ Arity { 0 0 } }
     }
 }
+
+@ __fn_slots inout ModuleImpl m i fidx → Arity { ^ ( __type_slots m ( _module_func_typeidx m fidx ) ) }
+
+// May a call_indirect of type `ti` call function `fidx`? "" or why not.
+@ __ind_check inout ModuleImpl m i ti i fidx → s {
+    : i have ( _module_func_typeidx m fidx )
+    : i n ( vec_len [( Box FuncType )] . m types )
+    ? | | | < ti 0 >= ti n < have 0 >= have n { ^ `call_indirect: bad type index` } {}
+    ? | == ti have ( functype_eq ( box_get [FuncType] ( vec_at [( Box FuncType )] . m types ti ) ) ( box_get [FuncType] ( vec_at [( Box FuncType )] . m types have ) ) ) { ^ `` } {}
+    ^ `call_indirect: signature mismatch`
+}
+
+// Parameter slots of a block type.
+@ __bt_params inout ModuleImpl m i bt → i { ^ ? < bt 0 0 . ( __type_slots m bt ) params }
 
 // Result slots of a block type.
 @ __bt_results inout ModuleImpl m i bt → i {
     ? == bt -64 { ^ 0 } {}
     ? < bt 0 { ^ ? == bt -5 2 1 } {}
-    ?? ( vec_get [( Box FuncType )] . m types bt ) {
-        T x → { : FuncType ft ( box_get [FuncType] x ) ^ ( __nslots . ft results ) }
-        F → { ^ 0 }
-    }
+    ^ . ( __type_slots m bt ) results
 }
 
 // ── arithmetic helpers ───────────────────────────────────────────
@@ -1171,163 +869,43 @@ unsafe @ __thread_unregister inout InterpImpl it → v {
 }
 
 // ── linear memory ────────────────────────────────────────────────
-// The byte-crossing paths of a load and a store: an access whose n bytes
-// straddle two 8-byte words. Every naturally-aligned access — which is what
-// a wasm compiler emits — takes the single-word path in the two callers and
-// never comes here, so these stay out of line. Inlined, they put a loop
-// neither ever enters inside all twenty-odd access arms of the driver, and
-// the driver is instruction-cache bound: hoisting them out was 1.9 % of the
-// whole corpus with the instruction count unchanged to the digit.
-unsafe @ __mem_load_split s base i ea i n → i {
-    : ~ i v 0
-    : ~ i k 0
-    ~ < k n {
-        : i off + ea k
-        : i w ( nurl_peek base >> off 3 )
-        = v | v << & ( __lshr64 w * & off 7 8 ) 255 * 8 k
-        = k + k 1
-    }
-    ^ v
-}
-
-unsafe @ __mem_store_split s base i ea i n i val → v {
-    : ~ i k 0
-    ~ < k n {
-        : i off + ea k
-        : i wi >> off 3
-        : i sh * & off 7 8
-        : i w ( nurl_peek base wi )
-        : i cleared & w ^^ << 255 sh -1
-        ( nurl_poke base wi | cleared << & ( __lshr64 val * 8 k ) 255 sh )
-        = k + k 1
-    }
-}
-
-// Read n bytes little-endian from mem[ea]; sign-extend when `signed` and n<8.
-// One bounds check up front, then raw word access on the linear-memory
-// buffer. The old body did a bounds-checked vec_get + Option unwrap PER
-// BYTE — an i64.load was eight of each. Aligned 8- and 4-byte accesses are
-// a single machine load; a straddling one goes out of line.
-// The base pointer is re-fetched from the Vec every call (one dereference)
-// so memory.grow can never leave a stale pointer behind.
+// The memory itself is raw.nu's; here an access that is not inside it traps.
 //
-// `ea` is the sum of an operand slot masked to u32 and a memarg offset the
-// predecoder masked to u32, so it cannot wrap negative past the check.
-//
-// `inline` (grammar v2.7): every driver arm calls this with `n` and
+// `inline` (grammar v2.7): every driver arm calls these with `n` and
 // `signed` as literals, so an inlined copy folds to a bounds check, one
 // load and a shift — but LLVM scores the callee's whole body, sees the
-// sign-extension it will never reach from that site, and declines. Forcing
-// it was 9.5 % off the benchmark corpus, 24 % off nbody and matmul, 19 %
-// off sieve.
-unsafe inline @ __mem_load inout InterpImpl it i ea i n i signed → i {
-    ? | < ea 0 > + ea n . it mem_bytes {
-        ( __trap_oob it `memory load out of bounds` ea n )
-        ^ 0
-    } {}
-    // The memory Vec is always a whole number of 64 KiB pages, so any
-    // in-bounds byte's containing 8-byte word is in-bounds too — word reads
-    // below can never run past the buffer.
-    : s base # s ( __mem_base it )
-    : i lo & ea 7
-    : ~ i v 0
-    ? <= + lo n 8 {
-        // the access sits inside one word — every naturally-aligned load
-        // (i64 at 8, i32 at 0/4, halves and bytes anywhere) lands here
-        : i w ( nurl_peek base >> ea 3 )
-        : i mask ? == n 8 -1 - << 1 * 8 n 1
-        = v & ( __lshr64 w * lo 8 ) mask
-    } { = v ( __mem_load_split base ea n ) }
-    ? & == signed 1 < n 8 {
-        : i bits * 8 n
-        ? != 0 & v << 1 - bits 1 { = v - v << 1 bits } {}
-    } {}
-    ^ v
+// arms it will never reach from that site, and declines. Forcing it was
+// 9.5 % off the benchmark corpus, 24 % off nbody and matmul, 19 % off sieve.
+
+// [ea, ea + n) is not in the memory as far as this instance knows. Of a
+// shared one it may only not know yet: F, and a trap, when it still is not.
+@ __mem_late inout InterpImpl it s what i ea i n → b {
+    : i _now ( lin_bytes . it lin )
+    ? ( lin_has . it lin ea n ) { ^ T } {}
+    ( __trap_oob it what ea n )
+    ^ F
 }
 
-// Store the low n bytes one byte at a time. On a SHARED memory this is
-// the only correct way to write fewer than eight bytes: the fast path
-// below reads the containing 64-bit word, patches its own bytes and
-// writes the word back, and two threads writing NEIGHBOURING bytes of one
-// word then lose one of the two updates. wasm says those bytes are
-// independent locations, and guests rely on it — two malloc headers, two
-// struct fields, a length beside a flag. The symptom is a heap that grows
-// a wrong size field and hands out a wild pointer somewhere else.
-unsafe @ __mem_store_bytes inout InterpImpl it i ea i n i val → v {
-    : *u mb # *u ( __mem_base it )
-    : ~ i k 0
-    ~ < k n {
-        = . mb + ea k # u & ( __lshr64 val * 8 k ) 255
-        = k + k 1
-    }
+// The n bytes at ea, little-endian; sign-extended when `signed` and n < 8.
+inline @ __mem_load inout InterpImpl it i ea i n i signed → i {
+    ? ! ( lin_has . it lin ea n ) { ? ! ( __mem_late it `memory load out of bounds` ea n ) { ^ 0 } {} } {}
+    : i x ( lin_load . it lin ea n )
+    ? & == signed 1 < n 8 { ^ >> << x - 64 * 8 n - 64 * 8 n } {}
+    ^ x
 }
 
-// Write the low n bytes of val little-endian to mem[ea].
-unsafe inline @ __mem_store inout InterpImpl it i ea i n i val → v {
-    ? | < ea 0 > + ea n . it mem_bytes {
-        ( __trap_oob it `memory store out of bounds` ea n )
-        ^ v
-    } {}
-    // A shared memory takes the byte-wise path for anything narrower than
-    // the word it would otherwise rewrite.
-    ? & . it shared_mem < n 8 { ( __mem_store_bytes it ea n val ) ^ v } {}
-    : s base # s ( __mem_base it )
-    : i lo & ea 7
-    ? <= + lo n 8 {
-        // within one word: read-modify-write it once
-        : i wi >> ea 3
-        : i mask ? == n 8 -1 - << 1 * 8 n 1
-        : i sh * lo 8
-        : i w ( nurl_peek base wi )
-        : i cleared & w ^^ << mask sh -1
-        ( nurl_poke base wi | cleared << & val mask sh )
-        ^ v
-    } {}
-    ? . it shared_mem { ( __mem_store_bytes it ea n val ) ^ v } {}
-    ( __mem_store_split base ea n val )
+// The low n bytes of val to ea.
+inline @ __mem_store inout InterpImpl it i ea i n i val → v {
+    ? ! ( lin_has . it lin ea n ) { ? ! ( __mem_late it `memory store out of bounds` ea n ) { ^ v } {} } {}
+    ( lin_store . it lin ea n val )
 }
 
-// Grow linear memory by `delta` pages. Returns the old page count, or −1 when
-// the declared maximum (or the wasm32 hard limit of 65536 pages) would be
+// Grow linear memory by `delta` pages. The old page count, or −1 when the
+// declared maximum (or the 65536 pages a 32-bit memory can have) would be
 // exceeded — the value memory.grow pushes.
-unsafe @ __mem_grow inout InterpImpl it i delta → i {
-    : ~ * ModuleImpl m # *ModuleImpl . it mod
-    : ~ i limit 65536
-    ? & >= . m mem_max 0 < . m mem_max limit { = limit . m mem_max } {}
-    // A shared memory already owns its maximum: growing is only raising
-    // the addressable bound, never a realloc — another thread may be
-    // holding the buffer's base pointer right now. The WHOLE operation
-    // has to be atomic, current size included: two threads that each read
-    // the old size before either published would both grow from the same
-    // base, one growth would be lost, and both guests would take the same
-    // pages for their own — one heap on top of another, and addresses
-    // past a bound that never moved. (memory.grow returns the OLD size,
-    // which is exactly what the guest allocator uses as its new arena.)
-    ? != . m mem_shared 0 {
-        ( __atom_lock )
-        : ~ * InterpImpl ho ( __host it )
-        : i old . ho mem_pages
-        ? == delta 0 { ( __atom_unlock ) ^ old } {}
-        ? | < delta 0 > + old delta limit { ( __atom_unlock ) ^ -1 } {}
-        ( __mem_publish . ho 0 + old delta * + old delta ( __page ) )
-        ( __atom_unlock )
-        ^ old
-    } {}
-    : i old . it mem_pages
-    ? == delta 0 { ^ old } {}
-    ? | < delta 0 > + old delta limit { ^ -1 } {}
-    ? != 0 . it mem_raw {
-        // Guard-page mode: commit the new pages in place — the base
-        // never moves, the pages arrive zeroed from the kernel.
-        ? != 0 ( nurl_vmem_commit # *u . it mem_raw * old ( __page ) * + old delta ( __page ) ) { ^ -1 } {}
-    } {
-        // One resize, zero-filling the new tail in a single memset, instead
-        // of a push per byte: growing by a single page was 65 536 pushes.
-        : b _ok ( vec_resize_zeroed [u] . it mem * + old delta ( __page ) )
-    }
-    = . it mem_pages + old delta
-    = . it mem_bytes * . it mem_pages ( __page )
-    ^ old
+@ __mem_grow inout InterpImpl it i delta → i {
+    : i most . ( module_impl . it modh ) mem_max
+    ^ ( lin_grow . it lin delta ? < most 0 PAGES_MOST most )
 }
 
 // ── the executor ─────────────────────────────────────────────────
@@ -1335,17 +913,18 @@ unsafe @ __mem_grow inout InterpImpl it i delta → i {
 // the function's results are left on top. Recurses for `call`.
 
 // Dispatch an imported function to the WASI host layer (no frame needed).
-unsafe @ __call_import inout InterpImpl it inout ModuleImpl m i fidx → v {
+@ __call_import inout InterpImpl it i fidx → v {
     // Resolved once per import: the by-name match is a chain of string
     // compares, and a module calling the host in a loop paid it per call.
+    ? | < fidx 0 >= fidx . ( module_impl . it modh ) num_import_funcs { ( __trap it `bad import index` ) ^ v } {}
     ~ <= ( vec_len [i] . it import_ids ) fidx { ( vec_push [i] . it import_ids -3 ) }
     : ~ i id ( vec_at [i] . it import_ids fidx )
     // (The import record itself only to resolve it, and for an import no
     // dispatch number covers.)
     ? != id -3 { ? ( __wasi_dispatch_id it id ) { ^ v } {} } {}
-    : s wp ?? ( vec_get [( Box WImport )] . m imports fidx ) { T x → # s ( box_ptr [WImport] x ) F → # s 0 }
-    ? == # i wp 0 { ( __trap it `bad import index` ) ^ v } {}
-    : *WImport w # *WImport wp
+    : Module mh ( Module_share . it modh )
+    : ModuleImpl m ( module_impl mh )
+    : WImport w ( box_get [WImport] ( vec_at [( Box WImport )] . m imports fidx ) )
     ? == id -3 {
         = id ( __wasi_resolve . w module . w field ) ( vec_put [i] . it import_ids fidx id )
         ? ( __wasi_dispatch_id it id ) { ^ v } {}
@@ -1360,13 +939,20 @@ unsafe @ __call_import inout InterpImpl it inout ModuleImpl m i fidx → v {
 // arguments straight from the caller's slots, so only the outermost frame
 // touches the value stack.
 // the reference-typed declared locals of a fresh or recycled frame: null
-unsafe @ __refl_null inout PFunc pf * i rb → v {
+// The caller's part: rb is a frame's slots, pf's.
+// SAFETY: `refl` names declared locals, which a frame has slots for.
+raw @ __refl_null inout PFunc pf * i rb → v {
     : i nr ( vec_len [i] . pf refl )
     : ~ i k 0
     ~ < k nr { = . rb ( vec_at [i] . pf refl k ) -1 = k + k 1 }
 }
 
-unsafe @ __frame_new inout InterpImpl it inout ModuleImpl m i fidx i ret_dst → s {
+// The caller's part: `ret_dst` is a slot of the frame that calls, with room
+// for the results behind it.
+// SAFETY: `pool` links frames of this function, which its record owns
+// (`frames`) and never frees while it lives; each has nslots slots, and
+// locals, constants and parameters are below that (__predecode).
+raw @ __frame_new inout InterpImpl it inout ModuleImpl m i fidx i ret_dst → s {
     : s pins ( __pfunc_for it m fidx )
     ? == # i pins 0 { ^ # s 0 } {}
     : ~ * PFunc pfc # *PFunc pins
@@ -1427,7 +1013,11 @@ unsafe @ __frame_new inout InterpImpl it inout ModuleImpl m i fidx i ret_dst →
 // Write the current frame's saved position through the MUTABLE frame
 // handle — the driver rebinds `tp` on inline call/return, so no arm may
 // hold the frame through an immutable binding.
-unsafe inline @ __fr_setpos s tp i v → v {
+// The caller's part: tp is a frame.
+// SAFETY: writes a field of it.
+raw
+
+inline @ __fr_setpos s tp i v → v {
     : *Frame fr # *Frame tp
     = . fr pos v
 }
@@ -1435,7 +1025,9 @@ unsafe inline @ __fr_setpos s tp i v → v {
 // Return a frame to its function's pool instead of freeing it. The pool is
 // unbounded by design: its high-water mark is the deepest simultaneous
 // recursion into that one function, which max_depth already caps.
-unsafe @ __frame_recycle s pp → v {
+// The caller's part: pp is a frame nothing runs any more, or null.
+// SAFETY: its record is the one that made it (__frame_new) and outlives it.
+raw @ __frame_recycle s pp → v {
     ? == # i pp 0 { ^ v } {}
     : *Frame fr # *Frame pp
     : ~ * PFunc pf # *PFunc . fr pins
@@ -1853,10 +1445,8 @@ unsafe @ __frame_recycle s pp → v {
 // value site*2 → record A-field, site*2+1 → aux word `site`.
 : PBlk { i kind i base i params i results i live_entry i t0 i else_br i bt ( Vec i ) patches }
 
-// (Boxed in the open-block list: a *PBlk into one stays put while the list
-// grows.)
-@ __pblk_new i kind i base i params i results i live i t0 i bt → ( Box PBlk ) {
-    ^ ( box_new [PBlk] @ PBlk { kind base params results live t0 -1 bt ( vec_new [i] ) } )
+@ __pblk_new i kind i base i params i results i live i t0 i bt → PBlk {
+    ^ @ PBlk { kind base params results live t0 -1 bt ( vec_new [i] ) }
 }
 
 // npops of the vs-bridged float/conversion family: compares and the binary
@@ -1891,7 +1481,7 @@ unsafe @ __frame_recycle s pp → v {
 // that `end`, which is past the fused record, never inside the pair.
 //
 // W5 packs cmpop<<21 | rhs-slot; the byte offset lives in the side table.
-unsafe @ __fuse_addbr inout PFunc pf i lastp i labfloor i tgt i lop i lb i lc i byte → i {
+@ __fuse_addbr inout PFunc pf i lastp i labfloor i tgt i lop i lb i lc i byte → i {
     ? | < lastp 1 > labfloor - lastp 1 { ^ -1 } {}
     ? | < byte 0 >= byte 4294967296 { ^ -1 } {}
     ? | < lc 0 >= lc 2097152 { ^ -1 } {}
@@ -1907,8 +1497,8 @@ unsafe @ __fuse_addbr inout PFunc pf i lastp i labfloor i tgt i lop i lb i lc i 
     ( vec_set [i] . pf code + abase 3 as1 )
     ( vec_set [i] . pf code + abase 4 as2 )
     ( vec_set [i] . pf code + abase 5 | << lop 21 lc )
-    : b _ok ( vec_set_len [i] . pf code * lastp 6 )
-    : b _ok2 ( vec_set_len [i] . pf bytes lastp )
+    : b _ok ( vec_truncate [i] . pf code * lastp 6 )
+    : b _ok2 ( vec_truncate [i] . pf bytes lastp )
     ^ - lastp 1
 }
 
@@ -1987,12 +1577,10 @@ unsafe @ __fuse_addbr inout PFunc pf i lastp i labfloor i tgt i lop i lb i lc i 
 // condition slot for br_if (-1 = unconditional). `h` is the height AFTER any
 // condition pop. Fills patch sites for forward targets. Returns nothing; the
 // caller handles liveness.
-unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open ( Vec i ) vm i k i cond i sb i h i byte i lastp i labfloor → v {
-    : i n ( vec_len [( Box PBlk )] open )
+@ __emit_branch inout PFunc pf ( Vec PBlk ) open ( Vec i ) vm i k i cond i sb i h i byte i lastp i labfloor → v {
+    : i n ( vec_len [PBlk] open )
     ? >= k n { ( __pf_emit pf ( __R_TRAPUN ) 0 0 0 0 byte ) ^ v } {}
-    : s bp ?? ( vec_get [( Box PBlk )] open - - n 1 k ) { T x → # s ( box_ptr [PBlk] x ) F → # s 0 }
-    ? == # i bp 0 { ( __pf_emit pf ( __R_TRAPUN ) 0 0 0 0 byte ) ^ v } {}
-    : *PBlk blk # *PBlk bp
+    : PBlk blk ( vec_at [PBlk] open - - n 1 k )
     : i arity ? == . blk kind 1 . blk params . blk results
     : i dst + sb . blk base
     : i src + sb - h arity
@@ -2319,7 +1907,7 @@ unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open ( Vec i ) vm i k
 // Returns `base << 21 | index` (slots are capped at 2^20), or -1 when there
 // is nothing to fold. On success the add record is gone, so the load takes
 // its index and every earlier record index still means what it did.
-unsafe @ __fuse_addr inout PFunc pf i lastp i addr i sb → i {
+@ __fuse_addr inout PFunc pf i lastp i addr i sb → i {
     ? < lastp 0 { ^ -1 } {}
     ? != ( vec_len [i] . pf code ) * + lastp 1 6 { ^ -1 } {}
     : i base * lastp 6
@@ -2328,8 +1916,8 @@ unsafe @ __fuse_addr inout PFunc pf i lastp i addr i sb → i {
     ? | != dst addr < dst sb { ^ -1 } {}
     : i s1 ?? ( vec_get [i] . pf code + base 2 ) { T x → x F → 0 }
     : i s2 ?? ( vec_get [i] . pf code + base 3 ) { T x → x F → 0 }
-    : b _ok ( vec_set_len [i] . pf code base )
-    : b _ok2 ( vec_set_len [i] . pf bytes lastp )
+    : b _ok ( vec_truncate [i] . pf code base )
+    : b _ok2 ( vec_truncate [i] . pf bytes lastp )
     ^ | << s1 21 s2
 }
 
@@ -2454,7 +2042,7 @@ unsafe @ __fuse_addr inout PFunc pf i lastp i addr i sb → i {
 
 // Does `f`'s body, from its first instruction on, spell `hex` byte for byte,
 // with `nloc` declared locals, all i64?
-unsafe @ __m3_eq inout ModuleImpl m WFunc f s hex i nloc → b {
+@ __m3_eq inout ModuleImpl m WFunc f s hex i nloc → b {
     : i n - . f code_end . f code_start
     : i hl ( nurl_str_len hex )
     ? != * n 2 hl { ^ F } {}
@@ -2462,11 +2050,12 @@ unsafe @ __m3_eq inout ModuleImpl m WFunc f s hex i nloc → b {
     : ( Vec i ) locals ( _func_locals m f )
     : ~ i k 0
     ~ < k nloc { ? != ( vec_at [i] locals k ) 126 { ^ F } {} = k + k 1 }
-    : *u cp ( vec_data [u] . m code )
+    : ( Slice u ) hv ( slice_of_str hex )
+    : ( Slice u ) cv ( slice_from_vec [u] . m code )
     = k 0
     ~ < k n {
-        : i want + << ( __m3_nib ( nurl_str_at hex hl * k 2 ) ) 4 ( __m3_nib ( nurl_str_at hex hl + * k 2 1 ) )
-        ? != # i . cp + . f code_start k want { ^ F } {}
+        : i want + << ( __m3_nib ( slice_byte hv * k 2 ) ) 4 ( __m3_nib ( slice_byte hv + * k 2 1 ) )
+        ? != ( slice_byte cv + . f code_start k ) want { ^ F } {}
         = k + k 1
     }
     ^ T
@@ -2474,21 +2063,22 @@ unsafe @ __m3_eq inout ModuleImpl m WFunc f s hex i nloc → b {
 
 // 1 when function `fi` is compiler-rt's __multi3, 2 when it is
 // compiler-builtins' (the two store their halves in opposite orders), else 0.
-unsafe @ __m3_kind inout ModuleImpl m i fi → i {
-    : i ni . m num_import_funcs
-    ? < fi ni { ^ 0 } {}
-    : s ct ( _module_func_type m fi )
-    ? == # i ct 0 { ^ 0 } {}
-    : *FuncType ft # *FuncType ct
-    ? | != ( vec_len [i] . ft params ) 5 != ( vec_len [i] . ft results ) 0 { ^ 0 } {}
-    ? != ( vec_at [i] . ft params 0 ) 127 { ^ 0 } {}
-    : ~ i k 1
-    ~ < k 5 { ? != ( vec_at [i] . ft params k ) 126 { ^ 0 } {} = k + k 1 }
-    : s fs ?? ( vec_get [( Box WFunc )] . m funcs - fi ni ) { T x → # s ( box_ptr [WFunc] x ) F → # s 0 }
-    ? == # i fs 0 { ^ 0 } {}
-    : ~ * WFunc f # *WFunc fs
-    ? ( __m3_eq m . f 0 ( __m3_crt ) 1 ) { ^ 1 } {}
-    ? ( __m3_eq m . f 0 ( __m3_rust ) 6 ) { ^ 2 } {}
+@ __m3_kind inout ModuleImpl m i fi → i {
+    : i d - fi . m num_import_funcs
+    ? | < d 0 >= d ( vec_len [( Box WFunc )] . m funcs ) { ^ 0 } {}
+    : WFunc f ( box_get [WFunc] ( vec_at [( Box WFunc )] . m funcs d ) )
+    ?? ( vec_get [( Box FuncType )] . m types . f typeidx ) {
+        T x → {
+            : FuncType ft ( box_get [FuncType] x )
+            ? | != ( vec_len [i] . ft params ) 5 != ( vec_len [i] . ft results ) 0 { ^ 0 } {}
+            ? != ( vec_at [i] . ft params 0 ) 127 { ^ 0 } {}
+            : ~ i k 1
+            ~ < k 5 { ? != ( vec_at [i] . ft params k ) 126 { ^ 0 } {} = k + k 1 }
+        }
+        F → { ^ 0 }
+    }
+    ? ( __m3_eq m f ( __m3_crt ) 1 ) { ^ 1 } {}
+    ? ( __m3_eq m f ( __m3_rust ) 6 ) { ^ 2 } {}
     ^ 0
 }
 
@@ -2592,29 +2182,20 @@ unsafe @ __m3_kind inout ModuleImpl m i fi → i {
     ^ | >= op 1024 != 0 & 192 ( simd_shape - op ( __R_SIMD ) )
 }
 
-unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
-    // The record is filled in place through `pf`; the box is the owner the
-    // caller keeps (it.pf_owned).
-    : ( Box PFunc ) pfb ( box_new [PFunc] @ PFunc { ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0 0 0 ( vec_new [i] ) # s 0 ( vec_new [i] ) # s 0 0 ( vec_new [i] ) ( vec_new [( Box Frame )] ) 0 -1 0 } )
-    : ~ * PFunc pf # *PFunc ( box_ptr [PFunc] pfb )
-    = . pf code ( vec_new [i] )
-    = . pf aux ( vec_new [i] )
-    = . pf bytes ( vec_new [i] )
-    : s ftp ?? ( vec_get [( Box FuncType )] . m types . f typeidx ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 }
-    : ~ i nparams 0
-    : ~ i nresults 0
-    ? != # i ftp 0 {
-        : *FuncType ftt # *FuncType ftp
-        = nparams ( __nslots . ftt params )
-        = nresults ( __nslots . ftt results )
-    } {}
+@ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
+    : ~ PFunc pf @ PFunc { ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0 0 0 ( vec_new [i] ) # s 0 ( vec_new [i] ) 0 ( vec_new [i] ) ( vec_new [( Box Frame )] ) 0 -1 0 }
+    : i ntypes ( vec_len [( Box FuncType )] . m types )
+    ? | < . f typeidx 0 >= . f typeidx ntypes { ^ ( box_new [PFunc] pf ) } {}  // (never of a valid function)
+    : FuncType ft ( box_get [FuncType] ( vec_at [( Box FuncType )] . m types . f typeidx ) )
+    : i nparams ( __nslots . ft params )
+    : i nresults ( __nslots . ft results )
     : ( Vec i ) locals ( _func_locals m f )
     : i L + nparams ( __nslots locals )
     // the locals' slots; empty while local k is slot k
     : ( Vec i ) lsl ( vec_new [i] )
-    ? & != 0 . m has_vec != # i ftp 0 {
-        : *FuncType ftt # *FuncType ftp
-        ? != L + ( vec_len [i] . ftt params ) ( vec_len [i] locals ) { ( __local_slots lsl . ftt params ) ( __local_slots lsl locals ) } {}
+    ? & != 0 . m has_vec != L + ( vec_len [i] . ft params ) ( vec_len [i] locals ) {
+        ( __local_slots lsl . ft params )
+        ( __local_slots lsl locals )
     } {}
     = . pf nlocals L
     // declared locals of a reference type start out null (-1), not zero
@@ -2622,7 +2203,7 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
     : ~ i rlk 0
     ~ < rlk ( vec_len [i] locals ) {
         : i rlt ( vec_at [i] locals rlk )
-        ? | == rlt 111 == rlt 112 { ( vec_push [i] . pf refl & 1048575 ( __lslot lsl + ? != # i ftp 0 ( __type_arity m . f typeidx ) 0 rlk ) ) } {}
+        ? | == rlt 111 == rlt 112 { ( vec_push [i] . pf refl & 1048575 ( __lslot lsl + ( vec_len [i] . ft params ) rlk ) ) } {}
         = rlk + rlk 1
     }
     // Locals occupy [0, L); the constant pool [L, L + |kv|); the operand
@@ -2632,10 +2213,9 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
     ( __const_pool m f kv )
     : i SB + L ( vec_len [i] kv )
     = . pf sbase SB
-    = . pf kv kv
-    : ( Vec ( Box PBlk ) ) open ( vec_new [( Box PBlk )] )
+    : ~ ( Vec PBlk ) open ( vec_new [PBlk] )
     // the function body behaves as one enclosing block returning the results
-    ( vec_push [( Box PBlk )] open ( __pblk_new 0 0 0 nresults 1 -1 . f typeidx ) )
+    ( vec_push [PBlk] open ( __pblk_new 0 0 0 nresults 1 -1 . f typeidx ) )
     : ~ Wc c ( wc_new . m code )
     = . c pos . f code_start
     = . c len . f code_end
@@ -2648,18 +2228,18 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
     // (block/loop/if/else/end) — see __fuse_addbr
     : ~ i labfloor 0
     : ( Vec i ) vm ( vec_new [i] )
-    ~ & < . c pos . f code_end > ( vec_len [( Box PBlk )] open ) 0 {
+    ~ & < . c pos . f code_end > ( vec_len [PBlk] open ) 0 {
         : i byte . c pos
         : i recs0 ( vec_len [i] . pf code )
         : i op ( wc_u8 c )
         ? | == op 2 == op 3 {  // block / loop
             = labfloor / ( vec_len [i] . pf code ) 6
-            ( __vflush . pf 0 vm SB h live byte )
+            ( __vflush pf vm SB h live byte )
             : i bt ( wc_sleb c )
             : i p ( __bt_params m bt )
             : i r ( __bt_results m bt )
             : i t0 ? == op 3 / ( vec_len [i] . pf code ) 6 -1
-            ( vec_push [( Box PBlk )] open ( __pblk_new ? == op 3 1 0 - h p p r live t0 bt ) )
+            ( vec_push [PBlk] open ( __pblk_new ? == op 3 1 0 - h p p r live t0 bt ) )
         } {
             ? == op 4 {  // if: pop cond, IFZ to else/end (patched)
                 = labfloor / ( vec_len [i] . pf code ) 6
@@ -2669,74 +2249,71 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                 ? != 0 live {
                     = h - h 1
                     : i cnd ( __vg vm SB h )
-                    ( __vflush . pf 0 vm SB h live byte )
-                    : i rec ( __pf_emit . pf 0 ( __R_IFZ ) -1 cnd 0 0 byte )
-                    ( vec_push [( Box PBlk )] open ( __pblk_new 2 - h p p r 1 rec bt ) )
-                } { ( vec_push [( Box PBlk )] open ( __pblk_new 2 h p r 0 -1 bt ) ) }
+                    ( __vflush pf vm SB h live byte )
+                    : i rec ( __pf_emit pf ( __R_IFZ ) -1 cnd 0 0 byte )
+                    ( vec_push [PBlk] open ( __pblk_new 2 - h p p r 1 rec bt ) )
+                } { ( vec_push [PBlk] open ( __pblk_new 2 h p r 0 -1 bt ) ) }
             } {
                 ? == op 5 {  // else
                     = labfloor / ( vec_len [i] . pf code ) 6
-                    ( __vflush . pf 0 vm SB h live byte )
-                    : i n ( vec_len [( Box PBlk )] open )
-                    : s bp ?? ( vec_get [( Box PBlk )] open - n 1 ) { T x → # s ( box_ptr [PBlk] x ) F → # s 0 }
-                    ? != # i bp 0 {
-                        : *PBlk blk # *PBlk bp
-                        ? != 0 . blk live_entry {
-                            // end of a live then-arm jumps past the else arm
-                            ? != 0 live { = . blk else_br ( __pf_emit . pf 0 ( __R_BR ) -1 0 0 0 byte ) } {}
-                            // the cond==0 edge lands here
-                            ? >= . blk t0 0 { ( vec_set [i] . pf code + * . blk t0 6 1 ( vec_len [i] . pf code ) ) = . blk t0 -1 } {}
-                            = h + . blk base . blk params
-                            = live 1
-                            ? != 0 . m has_vec { ( __vmark vm . blk base ( __bt_types m . blk bt F ) ) } {}
-                        } {}
+                    ( __vflush pf vm SB h live byte )
+                    : i top - ( vec_len [PBlk] open ) 1
+                    : PBlk blk ( vec_at [PBlk] open top )
+                    ? != 0 . blk live_entry {
+                        : i t0 . blk t0
+                        : i bbase . blk base
+                        : i bbt . blk bt
+                        = h + bbase . blk params
+                        // end of a live then-arm jumps past the else arm
+                        : i jump ? != 0 live ( __pf_emit pf ( __R_BR ) -1 0 0 0 byte ) . blk else_br
+                        // the cond==0 edge lands here
+                        ? >= t0 0 { ( vec_set [i] . pf code + * t0 6 1 ( vec_len [i] . pf code ) ) } {}
+                        : b _ok ( vec_update [PBlk] open top \ inout PBlk b → v { = . b else_br jump = . b t0 -1 } )
+                        = live 1
+                        ? != 0 . m has_vec { ( __vmark vm bbase ( __bt_types m bbt F ) ) } {}
                     } {}
                 } {
                     ? == op 11 {  // end: close the frame, patch all forward targets here
                         = labfloor / ( vec_len [i] . pf code ) 6
-                        ( __vflush . pf 0 vm SB h live byte )
-                        : i n ( vec_len [( Box PBlk )] open )
-                        : s bp ?? ( vec_get [( Box PBlk )] open - n 1 ) { T x → # s ( box_ptr [PBlk] x ) F → # s 0 }
-                        : ?( Box PBlk ) popped ( vec_pop [( Box PBlk )] open )  // dropped with this arm
-                        ? != # i bp 0 {
-                            : *PBlk blk # *PBlk bp
-                            // the word offset just past this frame — what a jump to
-                            // the end of the construct has to land on
-                            : i here ( vec_len [i] . pf code )
-                            : ~ i out live
-                            // no-else if: the cond==0 edge lands past the construct
-                            ? & == . blk kind 2 >= . blk t0 0 {
-                                ( vec_set [i] . pf code + * . blk t0 6 1 here )
-                                ? != 0 . blk live_entry { = out 1 } {}
-                            } {}
-                            ? >= . blk else_br 0 { ( vec_set [i] . pf code + * . blk else_br 6 1 here ) = out 1 } {}
-                            : i np ( vec_len [i] . blk patches )
-                            ? > np 0 { = out 1 } {}
-                            : ~ i pk 0
-                            ~ < pk np {
-                                : i site ?? ( vec_get [i] . blk patches pk ) { T x → x F → 0 }
-                                ? == 0 & site 1 { ( vec_set [i] . pf code + * / site 2 6 1 here ) }
-                                { ( vec_set [i] . pf aux / site 2 here ) }
-                                = pk + pk 1
-                            }
-                            ? != 0 out {
-                                = h + . blk base . blk results
-                                = live 1
-                                ? != 0 . m has_vec { ( __vmark vm . blk base ( __bt_types m . blk bt T ) ) } {}
-                            } { = live 0 }
-                        } {}
+                        ( __vflush pf vm SB h live byte )
+                        ?? ( vec_pop [PBlk] open ) { F → {} T blk → {
+                                // the word offset just past this frame — what a jump to
+                                // the end of the construct has to land on
+                                : i here ( vec_len [i] . pf code )
+                                : ~ i out live
+                                // no-else if: the cond==0 edge lands past the construct
+                                ? & == . blk kind 2 >= . blk t0 0 {
+                                    ( vec_set [i] . pf code + * . blk t0 6 1 here )
+                                    ? != 0 . blk live_entry { = out 1 } {}
+                                } {}
+                                ? >= . blk else_br 0 { ( vec_set [i] . pf code + * . blk else_br 6 1 here ) = out 1 } {}
+                                : i np ( vec_len [i] . blk patches )
+                                ? > np 0 { = out 1 } {}
+                                : ~ i pk 0
+                                ~ < pk np {
+                                    : i site ?? ( vec_get [i] . blk patches pk ) { T x → x F → 0 }
+                                    ? == 0 & site 1 { ( vec_set [i] . pf code + * / site 2 6 1 here ) }
+                                    { ( vec_set [i] . pf aux / site 2 here ) }
+                                    = pk + pk 1
+                                }
+                                ? != 0 out {
+                                    = h + . blk base . blk results
+                                    = live 1
+                                    ? != 0 . m has_vec { ( __vmark vm . blk base ( __bt_types m . blk bt T ) ) } {}
+                                } { = live 0 }
+                            } }
                     } {
                         ? == op 12 {  // br
                             : i k ( wc_uleb c )
-                            ? != 0 live { ( __vflush . pf 0 vm SB h live byte ) ( __emit_branch . pf 0 open vm k -1 SB h byte -1 -1 ) = live 0 } {}
+                            ? != 0 live { ( __vflush pf vm SB h live byte ) ( __emit_branch pf open vm k -1 SB h byte -1 -1 ) = live 0 } {}
                         } {
                             ? == op 13 {  // br_if: pop cond, branch on it, fall through otherwise
                                 : i k ( wc_uleb c )
                                 ? != 0 live {
                                     = h - h 1
                                     : i cnd ( __vg vm SB h )
-                                    ( __vflush . pf 0 vm SB h live byte )
-                                    ( __emit_branch . pf 0 open vm k cnd SB h byte lastp labfloor )
+                                    ( __vflush pf vm SB h live byte )
+                                    ( __emit_branch pf open vm k cnd SB h byte lastp labfloor )
                                     ? != 0 . m has_vec { = labfloor / ( vec_len [i] . pf code ) 6 } {}  // the branch may have jumped over moves
                                 } {}
                             } {
@@ -2745,15 +2322,14 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                     ? == 0 live { : ~ i sk 0 ~ <= sk nl { ( wc_uleb c ) = sk + sk 1 } } {
                                         = h - h 1
                                         : i idxs ( __vg vm SB h )
-                                        ( __vflush . pf 0 vm SB h live byte )
+                                        ( __vflush pf vm SB h live byte )
                                         : i astart ( vec_len [i] . pf aux )
-                                        : i non ( vec_len [( Box PBlk )] open )
+                                        : i non ( vec_len [PBlk] open )
                                         : ~ i lk 0
                                         ~ <= lk nl {
                                             : i dep ( wc_uleb c )
                                             ? >= dep non { ( vec_push [i] . pf aux -1 ) ( vec_push [i] . pf aux 0 ) ( vec_push [i] . pf aux 0 ) ( vec_push [i] . pf aux 0 ) } {
-                                                : s bp2 ?? ( vec_get [( Box PBlk )] open - - non 1 dep ) { T x → # s ( box_ptr [PBlk] x ) F → # s 0 }
-                                                : *PBlk b2 # *PBlk bp2
+                                                : PBlk b2 ( vec_at [PBlk] open - - non 1 dep )
                                                 : i ar ? == . b2 kind 1 . b2 params . b2 results
                                                 : i tg ? == . b2 kind 1 * . b2 t0 6 -1
                                                 : i auxpos ( vec_len [i] . pf aux )
@@ -2765,31 +2341,30 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                             }
                                             = lk + lk 1
                                         }
-                                        ( __pf_emit . pf 0 ( __R_BRTBL ) astart idxs nl 0 byte )
+                                        ( __pf_emit pf ( __R_BRTBL ) astart idxs nl 0 byte )
                                         = live 0
                                     }
                                 } {
                                     ? == op 15 {  // return
                                         ? != 0 live {
-                                            ( __vflush . pf 0 vm SB h live byte )
-                                            ( __pf_emit . pf 0 ( __R_RET ) + SB - h nresults nresults 0 0 byte )
+                                            ( __vflush pf vm SB h live byte )
+                                            ( __pf_emit pf ( __R_RET ) + SB - h nresults nresults 0 0 byte )
                                             = live 0
                                         } {}
                                     } {
                                         ? == op 16 {  // call
                                             : i fi ( wc_uleb c )
                                             ? != 0 live {
-                                                ( __vflush . pf 0 vm SB h live byte )
+                                                ( __vflush pf vm SB h live byte )
                                                 : i m3 ( __m3_kind m fi )
                                                 ? != m3 0 {
-                                                    ( __m3_emit . pf 0 + SB - h 5 m3 byte )
+                                                    ( __m3_emit pf + SB - h 5 m3 byte )
                                                     = h - h 5
                                                 } {
-                                                    : s ct ( _module_func_type m fi )
-                                                    : ~ i cp 0
-                                                    : ~ i cr 0
-                                                    ? != # i ct 0 { : *FuncType ctt # *FuncType ct = cp ( __nslots . ctt params ) = cr ( __nslots . ctt results ) } {}
-                                                    ( __pf_emit . pf 0 ? < fi . m num_import_funcs ( __R_CALLIMP ) ( __R_CALL ) fi + SB - h cp 0 0 byte )
+                                                    : Arity ar ( __fn_slots m fi )
+                                                    : i cp . ar params
+                                                    : i cr . ar results
+                                                    ( __pf_emit pf ? < fi . m num_import_funcs ( __R_CALLIMP ) ( __R_CALL ) fi + SB - h cp 0 0 byte )
                                                     = h + - h cp cr
                                                     ? != 0 . m has_vec { ( __vmark vm - h cr ( __bt_types m ( _vd_functype m fi ) T ) ) } {}
                                                     ? > h maxh { = maxh h } {}
@@ -2801,51 +2376,50 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                 ? != 0 live {
                                                     = h - h 1
                                                     : i idxs ( __vg vm SB h )
-                                                    ( __vflush . pf 0 vm SB h live byte )
-                                                    : s ct ?? ( vec_get [( Box FuncType )] . m types ti ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 }
-                                                    : ~ i cp 0
-                                                    : ~ i cr 0
-                                                    ? != # i ct 0 { : *FuncType ctt # *FuncType ct = cp ( __nslots . ctt params ) = cr ( __nslots . ctt results ) } {}
-                                                    ( __pf_emit . pf 0 ( __R_CALLIND ) ti + SB - h cp idxs 0 byte )
+                                                    ( __vflush pf vm SB h live byte )
+                                                    : Arity ar ( __type_slots m ti )
+                                                    : i cp . ar params
+                                                    : i cr . ar results
+                                                    ( __pf_emit pf ( __R_CALLIND ) ti + SB - h cp idxs 0 byte )
                                                     = h + - h cp cr
                                                     ? != 0 . m has_vec { ( __vmark vm - h cr ( __bt_types m ti T ) ) } {}
                                                     ? > h maxh { = maxh h } {}
                                                 } {}
                                             } {
-                                                ? == op 0 { ? != 0 live { ( __vflush . pf 0 vm SB 0 live byte ) ( __pf_emit . pf 0 ( __R_UNREACH ) 0 0 0 0 byte ) = live 0 } {} } {
+                                                ? == op 0 { ? != 0 live { ( __vflush pf vm SB 0 live byte ) ( __pf_emit pf ( __R_UNREACH ) 0 0 0 0 byte ) = live 0 } {} } {
                                                     ? == op 1 {} {  // nop
                                                         ? == op 26 { ? != 0 live { = h - h ? ( __is_vec vm - h 1 ) 2 1 } {} } {  // drop
                                                             ? | == op 27 == op 28 {  // select (typed select folds to the same record)
                                                                 ? == op 28 { : i tc ( wc_uleb c ) ( wc_skip c tc ) } {}
                                                                 ? & != 0 live ( __is_vec vm - h 2 ) {
-                                                                    ( __pf_emit . pf 0 ( __R_VSEL ) + SB - h 5 ( __vg vm SB - h 5 ) ( __vg vm SB - h 3 ) ( __vg vm SB - h 1 ) byte )
+                                                                    ( __pf_emit pf ( __R_VSEL ) + SB - h 5 ( __vg vm SB - h 5 ) ( __vg vm SB - h 3 ) ( __vg vm SB - h 1 ) byte )
                                                                     ( __vset vm - h 5 -1 )
                                                                     = h - h 3
                                                                 } {
                                                                     ? != 0 live {
-                                                                        ( __pf_emit . pf 0 ( __R_SEL ) + SB - h 3 ( __vg vm SB - h 3 ) ( __vg vm SB - h 2 ) ( __vg vm SB - h 1 ) byte ) ( __vset vm - h 3 -1 )
+                                                                        ( __pf_emit pf ( __R_SEL ) + SB - h 3 ( __vg vm SB - h 3 ) ( __vg vm SB - h 2 ) ( __vg vm SB - h 1 ) byte ) ( __vset vm - h 3 -1 )
                                                                         = h - h 2
                                                                     } {}
                                                                 }
                                                             } {
                                                                 ? == op 32 { : i li ( __lslot lsl ( wc_uleb c ) ) ? != 0 live { ( __vset vm h li ) = h + h 1 ? > li 1048575 { ( __vset vm h -2 ) = h + h 1 } {} ? > h maxh { = maxh h } {} } {} } {
-                                                                    ? == op 33 { : i li ( __lslot lsl ( wc_uleb c ) ) ? != 0 live { = h - h ? > li 1048575 2 1 ( __set_local . pf 0 vm lastp SB h li live byte ) } {} } {
-                                                                        ? == op 34 { : i li ( __lslot lsl ( wc_uleb c ) ) ? != 0 live { : i th - h ? > li 1048575 2 1 ( __set_local . pf 0 vm lastp SB th li live byte ) ( __vset vm th li ) } {} } {
+                                                                    ? == op 33 { : i li ( __lslot lsl ( wc_uleb c ) ) ? != 0 live { = h - h ? > li 1048575 2 1 ( __set_local pf vm lastp SB h li live byte ) } {} } {
+                                                                        ? == op 34 { : i li ( __lslot lsl ( wc_uleb c ) ) ? != 0 live { : i th - h ? > li 1048575 2 1 ( __set_local pf vm lastp SB th li live byte ) ( __vset vm th li ) } {} } {
                                                                             ? == op 35 { : i gi ( wc_uleb c ) ? != 0 live { ? == 123 ( vec_at [i] . m global_type gi ) {
-                                                                                        ( __pf_emit . pf 0 ( __R_VGG ) + SB h gi + gi ( vec_len [i] . m global_init ) 0 byte )
+                                                                                        ( __pf_emit pf ( __R_VGG ) + SB h gi + gi ( vec_len [i] . m global_init ) 0 byte )
                                                                                         ( __vset vm h -1 ) ( __vset vm + h 1 -2 )
                                                                                         = h + h 2
-                                                                                    } { ( __pf_emit . pf 0 ( __R_GG ) + SB h gi ? == 127 ( vec_at [i] . m global_type gi ) 1 0 0 byte ) ( __vset vm h -1 ) = h + h 1 } ? > h maxh { = maxh h } {} } {} } {
+                                                                                    } { ( __pf_emit pf ( __R_GG ) + SB h gi ? == 127 ( vec_at [i] . m global_type gi ) 1 0 0 byte ) ( __vset vm h -1 ) = h + h 1 } ? > h maxh { = maxh h } {} } {} } {
                                                                                 ? == op 36 { : i gi ( wc_uleb c ) ? != 0 live { ? == 123 ( vec_at [i] . m global_type gi ) {
                                                                                             = h - h 2
-                                                                                            ( __pf_emit . pf 0 ( __R_VGS ) gi ( __vg vm SB h ) + gi ( vec_len [i] . m global_init ) 0 byte )
-                                                                                        } { ( __pf_emit . pf 0 ( __R_GS ) gi ( __vg vm SB - h 1 ) ? == 127 ( vec_at [i] . m global_type gi ) 1 0 0 byte ) = h - h 1 } } {} } {
-                                                                                    ? == op 37 { ( wc_uleb c ) ? != 0 live { ( __pf_emit . pf 0 ( __R_TABGET ) + SB - h 1 ( __vg vm SB - h 1 ) 0 0 byte ) ( __vset vm - h 1 -1 ) } {} } {
-                                                                                        ? == op 38 { ( wc_uleb c ) ? != 0 live { ( __pf_emit . pf 0 ( __R_TABSET ) ( __vg vm SB - h 2 ) ( __vg vm SB - h 1 ) 0 0 byte ) = h - h 2 } {} } {
-                                                                                            ? == op 65 { : i cv ( wc_sleb c ) ? != 0 live { ( __kbind . pf 0 vm kv L SB h ( __w32 cv ) live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
-                                                                                                ? == op 66 { : i cv ( wc_sleb c ) ? != 0 live { ( __kbind . pf 0 vm kv L SB h cv live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
-                                                                                                    ? == op 67 { : i cv ( __read_le c 4 ) ? != 0 live { ( __kbind . pf 0 vm kv L SB h cv live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
-                                                                                                        ? == op 68 { : i cv ( __read_le c 8 ) ? != 0 live { ( __kbind . pf 0 vm kv L SB h cv live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
+                                                                                            ( __pf_emit pf ( __R_VGS ) gi ( __vg vm SB h ) + gi ( vec_len [i] . m global_init ) 0 byte )
+                                                                                        } { ( __pf_emit pf ( __R_GS ) gi ( __vg vm SB - h 1 ) ? == 127 ( vec_at [i] . m global_type gi ) 1 0 0 byte ) = h - h 1 } } {} } {
+                                                                                    ? == op 37 { ( wc_uleb c ) ? != 0 live { ( __pf_emit pf ( __R_TABGET ) + SB - h 1 ( __vg vm SB - h 1 ) 0 0 byte ) ( __vset vm - h 1 -1 ) } {} } {
+                                                                                        ? == op 38 { ( wc_uleb c ) ? != 0 live { ( __pf_emit pf ( __R_TABSET ) ( __vg vm SB - h 2 ) ( __vg vm SB - h 1 ) 0 0 byte ) = h - h 2 } {} } {
+                                                                                            ? == op 65 { : i cv ( wc_sleb c ) ? != 0 live { ( __kbind pf vm kv L SB h ( __w32 cv ) live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
+                                                                                                ? == op 66 { : i cv ( wc_sleb c ) ? != 0 live { ( __kbind pf vm kv L SB h cv live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
+                                                                                                    ? == op 67 { : i cv ( __read_le c 4 ) ? != 0 live { ( __kbind pf vm kv L SB h cv live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
+                                                                                                        ? == op 68 { : i cv ( __read_le c 8 ) ? != 0 live { ( __kbind pf vm kv L SB h cv live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
                                                                                                             ? & >= op 40 <= op 53 {  // loads: A=dst B=base C=off D=index
                                                                                                                 ( wc_uleb c )
                                                                                                                 : i off & ( wc_uleb c ) 4294967295
@@ -2853,10 +2427,10 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                                                                                     : i adr ( __vg vm SB - h 1 )
                                                                                                                     : i ldst + SB - h 1
                                                                                                                     : i lio ( __iop op )
-                                                                                                                    ? ( __fuse_loadshl . pf 0 lastp lio SB ldst adr off ) {} {
-                                                                                                                        : i fz ( __fuse_addr . pf 0 lastp adr SB )
-                                                                                                                        ? & >= fz 0 ( __fuse_loadshladd . pf 0 labfloor lio SB ldst fz off byte ) {} {
-                                                                                                                            ( __pf_emit . pf 0 lio ldst ? < fz 0 adr >> fz 21 off ? < fz 0 L & fz 2097151 byte )
+                                                                                                                    ? ( __fuse_loadshl pf lastp lio SB ldst adr off ) {} {
+                                                                                                                        : i fz ( __fuse_addr pf lastp adr SB )
+                                                                                                                        ? & >= fz 0 ( __fuse_loadshladd pf labfloor lio SB ldst fz off byte ) {} {
+                                                                                                                            ( __pf_emit pf lio ldst ? < fz 0 adr >> fz 21 off ? < fz 0 L & fz 2097151 byte )
                                                                                                                         }
                                                                                                                     }
                                                                                                                     ( __vset vm - h 1 -1 )
@@ -2868,19 +2442,19 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                                                                                     ? != 0 live {
                                                                                                                         : i sad ( __vg vm SB - h 2 )
                                                                                                                         : i sva ( __vg vm SB - h 1 )
-                                                                                                                        ? & == op 57 ( __fuse_addstoref . pf 0 lastp SB sad sva off ) {} {
-                                                                                                                            ( __pf_emit . pf 0 ( __iop op ) sad sva off 0 byte )
+                                                                                                                        ? & == op 57 ( __fuse_addstoref pf lastp SB sad sva off ) {} {
+                                                                                                                            ( __pf_emit pf ( __iop op ) sad sva off 0 byte )
                                                                                                                         }
                                                                                                                         = h - h 2
                                                                                                                     } {}
                                                                                                                 } {
-                                                                                                                    ? == op 63 { ( wc_u8 c ) ? != 0 live { ( __pf_emit . pf 0 ( __R_MEMSZ ) + SB h 0 0 0 byte ) ( __vset vm h -1 ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
-                                                                                                                        ? == op 64 { ( wc_u8 c ) ? != 0 live { ( __pf_emit . pf 0 ( __R_MEMGROW ) + SB - h 1 ( __vg vm SB - h 1 ) 0 0 byte ) ( __vset vm - h 1 -1 ) } {} } {
+                                                                                                                    ? == op 63 { ( wc_u8 c ) ? != 0 live { ( __pf_emit pf ( __R_MEMSZ ) + SB h 0 0 0 byte ) ( __vset vm h -1 ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
+                                                                                                                        ? == op 64 { ( wc_u8 c ) ? != 0 live { ( __pf_emit pf ( __R_MEMGROW ) + SB - h 1 ( __vg vm SB - h 1 ) 0 0 byte ) ( __vset vm - h 1 -1 ) } {} } {
                                                                                                                             ? | == op 69 | == op 80 | & >= op 103 <= op 105 | & >= op 121 <= op 123 & >= op 192 <= op 196 {
                                                                                                                                 // integer unary: in place at the top slot
                                                                                                                                 ? != 0 live {
                                                                                                                                     : i usrc ( __vg vm SB - h 1 )
-                                                                                                                                    ? & == op 69 ( __fuse_eqz2 . pf 0 lastp SB usrc ) {} { ( __pf_emit . pf 0 ( __iop op ) + SB - h 1 usrc 0 0 byte ) }
+                                                                                                                                    ? & == op 69 ( __fuse_eqz2 pf lastp SB usrc ) {} { ( __pf_emit pf ( __iop op ) + SB - h 1 usrc 0 0 byte ) }
                                                                                                                                     ( __vset vm - h 1 -1 )
                                                                                                                                 } {}
                                                                                                                             } {
@@ -2891,8 +2465,8 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                                                                                                         : i bdst + SB - h 2
                                                                                                                                         : i bx1 ( __vg vm SB - h 2 )
                                                                                                                                         : i bx2 ( __vg vm SB - h 1 )
-                                                                                                                                        ? ( __fuse_alu2 . pf 0 lastp bio SB bdst bx1 bx2 byte ) {} {
-                                                                                                                                            ( __pf_emit . pf 0 bio bdst bx1 bx2 0 byte )
+                                                                                                                                        ? ( __fuse_alu2 pf lastp bio SB bdst bx1 bx2 byte ) {} {
+                                                                                                                                            ( __pf_emit pf bio bdst bx1 bx2 0 byte )
                                                                                                                                         }
                                                                                                                                         ( __vset vm - h 2 -1 )
                                                                                                                                         = h - h 1
@@ -2911,17 +2485,17 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                                                                                                                 : i fdst + SB - h np
                                                                                                                                                 : i fx1 ( __vg vm SB - h np )
                                                                                                                                                 : i fx2 ? == np 2 ( __vg vm SB - h 1 ) 0
-                                                                                                                                                ? & == np 2 ( __fuse_aluf . pf 0 lastp fio SB fdst fx1 fx2 . pf nlocals ) {} {
-                                                                                                                                                    ( __pf_emit . pf 0 fio fdst fx1 fx2 0 byte )
+                                                                                                                                                ? & == np 2 ( __fuse_aluf pf lastp fio SB fdst fx1 fx2 . pf nlocals ) {} {
+                                                                                                                                                    ( __pf_emit pf fio fdst fx1 fx2 0 byte )
                                                                                                                                                 }
                                                                                                                                                 ( __vset vm - h np -1 )
                                                                                                                                                 = h + - h np 1
                                                                                                                                             }
                                                                                                                                         } {}
                                                                                                                                     } {
-                                                                                                                                        ? == op 208 { ( wc_u8 c ) ? != 0 live { ( __kbind . pf 0 vm kv L SB h -1 live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
-                                                                                                                                            ? == op 209 { ? != 0 live { ( __pf_emit . pf 0 ( __R_ISNULL ) + SB - h 1 ( __vg vm SB - h 1 ) 0 0 byte ) ( __vset vm - h 1 -1 ) } {} } {
-                                                                                                                                                ? == op 210 { : i rfi ( wc_uleb c ) ? != 0 live { ( __kbind . pf 0 vm kv L SB h rfi live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
+                                                                                                                                        ? == op 208 { ( wc_u8 c ) ? != 0 live { ( __kbind pf vm kv L SB h -1 live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
+                                                                                                                                            ? == op 209 { ? != 0 live { ( __pf_emit pf ( __R_ISNULL ) + SB - h 1 ( __vg vm SB - h 1 ) 0 0 byte ) ( __vset vm - h 1 -1 ) } {} } {
+                                                                                                                                                ? == op 210 { : i rfi ( wc_uleb c ) ? != 0 live { ( __kbind pf vm kv L SB h rfi live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
                                                                                                                                                     ? == op 252 {  // 0xfc family: vs bridge, pops/pushes per sub
                                                                                                                                                         : i sub ( wc_uleb c )
                                                                                                                                                         : ~ i bop 0
@@ -2940,8 +2514,8 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                                                                                                                                 ? | == sub 8 | == sub 10 | == sub 11 | == sub 12 | == sub 14 == sub 17 { = pops 3 } {
                                                                                                                                                                     ? == sub 15 { = pops 2 = push 1 } {
                                                                                                                                                                         ? == sub 16 { = push 1 } {} } } }
-                                                                                                                                                            ( __vflush . pf 0 vm SB h live byte )
-                                                                                                                                                            ( __pf_emit . pf 0 ( __R_FCB ) sub bop + SB - h pops | << pops 1 push byte )
+                                                                                                                                                            ( __vflush pf vm SB h live byte )
+                                                                                                                                                            ( __pf_emit pf ( __R_FCB ) sub bop + SB - h pops | << pops 1 push byte )
                                                                                                                                                             = h + - h pops push
                                                                                                                                                             ? > h maxh { = maxh h } {}
                                                                                                                                                         } {}
@@ -2954,18 +2528,18 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                                                                                                                                 : i shape ( __atom_shape asub )
                                                                                                                                                                 : i pops >> shape 1
                                                                                                                                                                 : i push & shape 1
-                                                                                                                                                                ( __vflush . pf 0 vm SB h live byte )
-                                                                                                                                                                ( __pf_emit . pf 0 ( __R_ATOM ) asub aoff + SB - h pops | << pops 1 push byte )
+                                                                                                                                                                ( __vflush pf vm SB h live byte )
+                                                                                                                                                                ( __pf_emit pf ( __R_ATOM ) asub aoff + SB - h pops | << pops 1 push byte )
                                                                                                                                                                 = h + - h pops push
                                                                                                                                                                 ? > h maxh { = maxh h } {}
                                                                                                                                                             } {}
                                                                                                                                                         } {
                                                                                                                                                             ? == op 253 {
-                                                                                                                                                                = h ( __pre_simd . pf 0 vm kv L SB h live c byte )
+                                                                                                                                                                = h ( __pre_simd pf vm kv L SB h live c byte )
                                                                                                                                                                 ? > h maxh { = maxh h } {}
                                                                                                                                                             } {
                                                                                                                                                                 // unknown: a trap if ever executed
-                                                                                                                                                                ? != 0 live { ( __vflush . pf 0 vm SB 0 live byte ) ( __pf_emit . pf 0 ( __R_TRAPUN ) 0 0 0 0 byte ) } {}
+                                                                                                                                                                ? != 0 live { ( __vflush pf vm SB 0 live byte ) ( __pf_emit pf ( __R_TRAPUN ) 0 0 0 0 byte ) } {}
                                                                                                                                                             }
                                                                                                                                                         }
                                                                                                                                                     } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }
@@ -2982,7 +2556,7 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
         // can enable a fold but never corrupt one; __wrap_skippable's
         // comment covers the skipped-wrap case.)
         : b same == recs0 ( vec_len [i] . pf code )
-        : b folds | ( __straightline op ) & == op 253 | same ( __simd_folds . pf 0 )
+        : b folds | ( __straightline op ) & == op 253 | same ( __simd_folds pf )
         = lastp ? & != 0 live folds ? same lastp - / ( vec_len [i] . pf code ) 6 1 -1
         ? & != 0 . m has_vec != 0 live { ~ > ( vec_len [i] vm ) h { : ?i gone ( vec_pop [i] vm ) } } {}
     }
@@ -2990,7 +2564,7 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
     // `end` was reachable — the return arm performs the whole frame
     // transition inline, so falling off the end (an outer-loop round
     // trip) is left to hostile modules only.
-    ? != 0 live { ( __pf_emit . pf 0 ( __R_RET ) + SB - h nresults nresults 0 0 . f code_end ) } {}
+    ? != 0 live { ( __pf_emit pf ( __R_RET ) + SB - h nresults nresults 0 0 . f code_end ) } {}
 
     // Past the slot cap the packed operand fields would wrap, so the body is
     // replaced by a single trap: the module still loads and still decodes,
@@ -2999,13 +2573,9 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
     // arguments the caller copies in, no declared locals to zero and no
     // constant pool to fill, so nothing writes past it.
     ? >= + SB + maxh 4 ( __slot_cap ) {
-        ( vec_free [i] . pf code )
-        ( vec_free [i] . pf kv )
-        ( vec_free [i] . pf bytes )
         = . pf code ( vec_new [i] )
-        = . pf kv ( vec_new [i] )
         = . pf bytes ( vec_new [i] )
-        ( __pf_emit . pf 0 ( __R_TRAPUN ) 0 0 0 0 . f code_start )
+        ( __pf_emit pf ( __R_TRAPUN ) 0 0 0 0 . f code_start )
         = . pf count 1
         = . pf nlocals nparams
         ( vec_clear [i] . pf refl )
@@ -3014,24 +2584,22 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
         = . pf nparams nparams
         = . pf nresults nresults
         = . pf code_start . f code_start
-        = . pf pool # s 0
-        = . pf jit # s 0
-        = . pf jitlen 0
-        ^ pfb
+        ^ ( box_new [PFunc] pf )
     } {}
+    = . pf kv kv
     = . pf count / ( vec_len [i] . pf code ) 6
     = . pf nslots + SB + maxh 4
     = . pf nparams nparams
     = . pf nresults nresults
     = . pf code_start . f code_start
-    = . pf pool # s 0
-    = . pf jit # s 0
-    = . pf jitlen 0
-    ^ pfb
+    ^ ( box_new [PFunc] pf )
 }
 // Get-or-build the PFunc for defined function `fidx`: its body is validated,
 // then predecoded, once. 0: there is no such function, or it is not valid,
 // and the trap says which.
+// The address stays good for the instance's life: `pf_owned` holds the box, and
+// nothing takes one out.
+// SAFETY: only makes an address of a box this instance keeps.
 unsafe @ __pfunc_for inout InterpImpl it inout ModuleImpl m i fidx → s {
     : i di - fidx . m num_import_funcs
     // Bound first: `di` comes from a call record, i.e. straight out of the
@@ -3040,62 +2608,69 @@ unsafe @ __pfunc_for inout InterpImpl it inout ModuleImpl m i fidx → s {
     ~ <= ( vec_len [s] . it pfuncs ) di { ( vec_push [s] . it pfuncs # s 0 ) }
     : s have ?? ( vec_get [s] . it pfuncs di ) { T x → x F → # s 0 }
     ? != # i have 0 { ^ have } {}
-    : s fp ?? ( vec_get [( Box WFunc )] . m funcs di ) { T x → # s ( box_ptr [WFunc] x ) F → # s 0 }
-    ? == # i fp 0 { ( __trap it `bad function index` ) ^ # s 0 } {}
-    : ~ * WFunc f # *WFunc fp
-    : String why ( validate_func m di )
-    ? > ( string_len why ) 0 {
-        : String msg ( string_from `invalid function ` )
-        ( string_push_int msg fidx )
-        ( string_push_str msg `: ` )
-        ( string_push_str msg ( string_data why ) )
-        ( __trap it ( string_data msg ) )
-        ^ # s 0
-    } {}
-    : ( Box PFunc ) owned ( __predecode m . f 0 )
-    : s built # s ( box_ptr [PFunc] owned )
-    ( vec_push [( Box PFunc )] . it pf_owned owned )
-    ( vec_set [s] . it pfuncs di built )
-    ^ built
+    ?? ( __pfunc_make it m di ) {
+        T owned → {
+            : s built # s ( box_ptr [PFunc] owned )
+            ( vec_push [( Box PFunc )] . it pf_owned owned )
+            ( vec_set [s] . it pfuncs di built )
+            ^ built
+        }
+        F → { ^ # s 0 }
+    }
 }
 
-// On trap: append a wasm backtrace (innermost first) to the trap message,
-// naming frames from the module's name section when present.
-unsafe @ __trap_backtrace inout InterpImpl it inout ModuleImpl m s top → v {
-    : ( Vec u ) msg . it trapmsg
+// Defined function `di`, validated and predecoded; none, and a trap, when it
+// is not valid.
+@ __pfunc_make inout InterpImpl it inout ModuleImpl m i di → ?( Box PFunc ) {
+    : String why ( validate_func m di )
+    ? == ( string_len why ) 0 {
+        : WFunc f ( box_get [WFunc] ( vec_at [( Box WFunc )] . m funcs di ) )
+        ^ @ ?( Box PFunc ) { T ( __predecode m f ) }
+    } {}
+    : String msg ( string_from `invalid function ` )
+    ( string_push_int msg + di . m num_import_funcs )
+    ( string_push_str msg `: ` )
+    ( string_push_str msg ( string_data why ) )
+    ( __trap it ( string_data msg ) )
+    ^ @ ?( Box PFunc ) { F }
+}
+
+// On trap: a wasm backtrace (innermost first) behind the trap message.
+// The caller's part: `top` is a frame, or null.
+// SAFETY: `prev` links frames that are on the call stack, all of them live.
+raw @ __trap_backtrace inout InterpImpl it inout ModuleImpl m s top → v {
     : ~ s pp top
     : ~ i shown 0
     ~ & != # i pp 0 < shown 16 {
-        ? != # i pp 0 {
-            : *Frame fr # *Frame pp
-            ( __msg_push_str msg `\n  at ` )
-            : ( Vec u ) nm ( _module_func_name m . fr fidx )
-            ? > ( vec_len [u] nm ) 0 { ( __msg_push_vec msg nm ) } { ( __msg_push_str msg `<unknown>` ) }
-            ( __msg_push_str msg ` (func ` )
-            ( __msg_push_int msg . fr fidx )
-            ( __msg_push_str msg `, +` )
-            // fr.pos is a word offset into `code` (6 words per record); the
-            // record's BYTE slot maps it back to the module image so the
-            // offset stays meaningful against a wasm-objdump of the file.
-            // pos can sit one past the last record (fell off the end) —
-            // clamp before reading.
-            : ~ * PFunc bpf # *PFunc . fr pins
-            : ~ i bpos . fr pos
-            ? >= bpos * . bpf count 6 { = bpos - * . bpf count 6 6 } {}
-            : ~ i boff 0
-            ? >= bpos 0 {
-                : i bw5 ?? ( vec_get [i] . bpf bytes / bpos 6 ) { T x → x F → . fr code_start }
-                = boff - bw5 . fr code_start
-            } {}
-            ( __msg_push_int msg boff )
-            ( __msg_push_str msg `)` )
-        } {}
+        : *Frame fr # *Frame pp
+        : ~ * PFunc bpf # *PFunc . fr pins
+        ( __backtrace_line . it trapmsg m . fr fidx ( __pf_byte . bpf 0 . fr pos ) )
         = shown + shown 1
-        : *Frame pfr # *Frame pp
-        = pp . pfr prev
+        = pp . fr prev
     }
-    ? != # i pp 0 { ( __msg_push_str msg `\n  …` ) } {}
-    = . it trapmsg msg
+    ? != # i pp 0 { ( __msg_push_str . it trapmsg `\n  …` ) } {}
+}
+
+// How far into the function's code the record at word `pos` of its predecoded
+// form was. A position one past the last record (fell off the end) counts as
+// that record's.
+@ __pf_byte inout PFunc pf i pos → i {
+    : i words * . pf count 6
+    : i at ? >= pos words - words 6 pos
+    ^ ? < at 0 0 - ?? ( vec_get [i] . pf bytes / at 6 ) { T x → x F → . pf code_start } . pf code_start
+}
+
+// One line of it, with the function's name from the module's name section
+// when there is one.
+@ __backtrace_line ( Vec u ) msg inout ModuleImpl m i fidx i off → v {
+    ( __msg_push_str msg `\n  at ` )
+    : ( Vec u ) nm ( _module_func_name m fidx )
+    ? > ( vec_len [u] nm ) 0 { ( __msg_push_vec msg nm ) } { ( __msg_push_str msg `<unknown>` ) }
+    ( __msg_push_str msg ` (func ` )
+    ( __msg_push_int msg fidx )
+    ( __msg_push_str msg `, +` )
+    ( __msg_push_int msg off )
+    ( __msg_push_str msg `)` )
 }
 
 @ __msg_push_str ( Vec u ) msg s str → v {
@@ -3131,12 +2706,11 @@ unsafe @ __trap_backtrace inout InterpImpl it inout ModuleImpl m s top → v {
 // `reload` test, and two byte loads for the trap and exit flags, none of
 // which can change between two records of the same basic block.
 : ~ i g_jit 0  // tier-0 JIT opt-in (NURL_NWASM_JIT); off by default
-: ~ i g_jit_depth 0  // JIT call-out nesting; beyond a cap, callees interpret (1M-deep-safe)
 : ~ i g_pin 1  // tier-7 slot pinning (NURL_NWASM_PIN=0 keeps every slot in memory; A/B, debug)
 : ~ i g_jitdump 0  // NURL_NWASM_JIT_DUMP=1: emit every sealed page as decimal bytes on stderr
 : ~ i g_rjit 1  // tier 8 (rjit.nu) first; NURL_NWASM_RJIT=0 keeps the template tier alone (A/B, debug)
 : ~ i g_rjdbg 0  // NURL_NWASM_RJIT_DBG=1: say on stderr which functions tier 8 declined, and why
-: ~ i g_perfmap -1  // NURL_NWASM_PERFMAP=1: fd of /tmp/perf-<pid>.map (-1 = off)
+: ~ b g_perfmap F  // NURL_NWASM_PERFMAP=1: keep /tmp/perf-<pid>.map
 // When a function is compiled: after the interpreter has run as many records
 // of it as this many passes over all of them. Compiling a record costs a
 // hundred times what interpreting it does, and most functions of a large
@@ -3147,6 +2721,8 @@ unsafe @ __trap_backtrace inout InterpImpl it inout ModuleImpl m s top → v {
 // has just been given (__jit_callee). NURL_NWASM_TIER=<passes>, 0: compile
 // everything at its first call.
 : ~ i g_ripe 64
+
+@ __jit_on inout InterpImpl it → b { ^ & != 0 g_jit ! . it jit_off }
 
 @ interp_enable_jit → v { = g_jit 1 }
 
@@ -3176,11 +2752,19 @@ unsafe @ __trap_backtrace inout InterpImpl it inout ModuleImpl m s top → v {
 
 @ interp_enable_rjdbg → v { = g_rjdbg 1 }
 
-unsafe @ interp_enable_perfmap → v {
+// The perf JIT map, "start size name" per line, which `perf report` reads to
+// name generated code.
+@ __perfmap_path → String {
     : String p ( string_from `/tmp/perf-` )
-    ( string_push_int p # i ( getpid ) )
+    ( string_push_int p ( sys_pid ) )
     ( string_push_str p `.map` )
-    = g_perfmap # i ( creat ( string_data p ) # i32 420 )
+    ^ p
+}
+
+@ interp_enable_perfmap → v {
+    : String p ( __perfmap_path )
+    = g_perfmap T
+    ?? ( write_file_bytes ( string_data p ) ( vec_new [u] ) ) { T _ → {} F _ → { = g_perfmap F } }
 }
 
 @ __pm_hex ( Vec u ) out i x → v {
@@ -3197,7 +2781,7 @@ unsafe @ interp_enable_perfmap → v {
 }
 
 // one perf-map line for a function just placed at [start, start+len)
-unsafe @ __perfmap_add inout ModuleImpl m i fidx i start i len → v {
+@ __perfmap_add inout ModuleImpl m i fidx i start i len → v {
     : ( Vec u ) line ( vec_new [u] )
     ( __pm_hex line start ) ( vec_push [u] line # u 32 ) ( __pm_hex line len ) ( vec_push [u] line # u 32 )
     : ( Vec u ) nm ( _module_func_name m fidx )
@@ -3213,7 +2797,8 @@ unsafe @ __perfmap_add inout ModuleImpl m i fidx i start i len → v {
         ~ < k nw { ( vec_push [u] line ( vec_at [u] w k ) ) = k + k 1 }
     }
     ( vec_push [u] line # u 10 )
-    : i _w ( write # i32 g_perfmap # *u ( vec_data [u] line ) ( vec_len [u] line ) )
+    : String p ( __perfmap_path )
+    ?? ( append_file_bytes ( string_data p ) line ) { T _ → {} F _ → {} }
 }
 
 @ interp_disable_pin → v { = g_pin 0 }
@@ -3314,6 +2899,7 @@ unsafe @ __perfmap_add inout ModuleImpl m i fidx i start i len → v {
 // Set by an emitter that used a pin-direct form: the record ran without
 // touching rax, so the walk keeps its rax cache instead of assuming the
 // result went through it. Consumed (and reset) once per record.
+: Mutex g_emit_mx ( mutex_new )  // instances of several host threads take turns in the template tier: g_jit_noax is one
 : ~ i g_jit_noax 0
 
 // The rax-cache update for a record that did NOT touch rax: keep the
@@ -3953,13 +3539,11 @@ unsafe @ __perfmap_add inout ModuleImpl m i fidx i start i len → v {
 
 // Argument/result window of a call record: nargs*65536+nres (or -1 when
 // the type cannot be resolved — the walker then treats it as a full read).
-unsafe @ __jit_call_win inout ModuleImpl m i op i a → i {
-    : ~ s ct # s 0
-    ? | == op 50 == op 210 { = ct ( _module_func_type m a ) } {
-        ? == op 170 { = ct ?? ( vec_get [( Box FuncType )] . m types a ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 } } {} }
-    ? == # i ct 0 { ^ -1 } {}
-    : *FuncType cf # *FuncType ct
-    ^ + * ( __nslots . cf params ) 65536 ( __nslots . cf results )
+@ __jit_call_win inout ModuleImpl m i op i a → i {
+    : i ti ? | == op 50 == op 210 ( _module_func_typeidx m a ) ? == op 170 a -1
+    ? | < ti 0 >= ti ( vec_len [( Box FuncType )] . m types ) { ^ -1 } {}
+    : Arity ar ( __type_slots m ti )
+    ^ + * . ar params 65536 . ar results
 }
 
 // Is slot s provably dead at record `start` — overwritten before any
@@ -4221,35 +3805,28 @@ unsafe @ __jit_call_win inout ModuleImpl m i op i a → i {
     ? != 0 is32 { ( __jit_b buf 57 ) ( __jit_b buf 200 ) } { ( __jit_b buf 72 ) ( __jit_b buf 57 ) ( __jit_b buf 200 ) }  // cmp e/rax, e/rcx
 }
 
-// A reusable 7-word JIT call context from the per-Interp freelist (word 0
-// links the free chain). This replaces a Vec per call-out — the profile
-// showed vec_new/push/grow/free dominating recursive guest calls.
-unsafe @ __jit_ctx_get inout InterpImpl it → *i {
-    : i h . it jit_ctx_free
-    ? != h 0 {
-        : *i b # *i h
-        = . it jit_ctx_free . b 0
-        ^ b
-    } {}
-    // A new one: kept by the instance (jit_ctx_mem) for its whole life.
-    // Words 9 and 10 never change: the table's control block and the function
-    // descriptors, for tier 8's calls through the table (__jit_state_init).
-    : ( Vec i ) blk ( vec_zeroed [i] 11 )
-    : *i b ( vec_data [i] blk )
+// A JIT call context of eleven words, by its index in jit_ctx_mem, that no
+// run uses: a recursive guest takes and returns one per call-out.
+@ __jit_ctx_get inout InterpImpl it → i {
+    ?? ( vec_pop [i] . it jit_ctx_free ) { T k → { ^ k } F → {} }
+    // A new one: kept by the instance for its whole life. Words 9 and 10
+    // never change: the table's control block and the function descriptors,
+    // for tier 8's calls through the table (__jit_state_init).
     : i nf ( vec_len [i] . it jit_lhead )
-    : ~ * ModuleImpl m # *ModuleImpl . it mod
-    : i nall + nf . m num_import_funcs
-    : *i spc # *i . it jit_spcell
-    = . b 9 . spc + + 2 nf nall
-    = . b 10 + . it jit_spcell * 8 + + 3 nf nall
-    ( vec_push [( Vec i )] . it jit_ctx_mem blk )
-    ^ b
+    : i nall + nf . ( module_impl . it modh ) num_import_funcs
+    : ( Vec i ) cd ( vec_zeroed [i] 11 )
+    ( vec_put [i] cd 9 ( vec_at [i] . it jit_anchor + + 2 nf nall ) )
+    ( vec_put [i] cd 10 + . it jit_spcell * 8 + + 3 nf nall )
+    ( vec_push [( Vec i )] . it jit_ctx_mem cd )
+    ^ - ( vec_len [( Vec i )] . it jit_ctx_mem ) 1
 }
 
-unsafe @ __jit_ctx_put inout InterpImpl it * i b → v {
-    = . b 0 . it jit_ctx_free
-    = . it jit_ctx_free # i b
-}
+// Word w of the context of the run that is on, the innermost.
+@ __cw inout InterpImpl it i w → i { ^ ( vec_at [i] ( vec_at [( Vec i )] . it jit_ctx_mem . it jit_cur_cd ) w ) }
+
+@ __cw_put inout InterpImpl it i w i x → v { ( vec_put [i] ( vec_at [( Vec i )] . it jit_ctx_mem . it jit_cur_cd ) w x ) }
+
+@ __jit_ctx_put inout InterpImpl it i k → v { ( vec_push [i] . it jit_ctx_free k ) }
 
 // The ops beyond the original tier set: extend/wrap, select, and the
 // fused memory/f64 records the predecoder emits. Falls through to the
@@ -4627,16 +4204,16 @@ unsafe @ __jit_ctx_put inout InterpImpl it * i b → v {
 // cd[6] on entry, and the result status is written back there: 0 = done,
 // 1 = trap/halt recorded (the code exits with status 11, "already
 // recorded", which every driver maps to a plain trapped return).
-unsafe @ __jit_inline_co inout InterpImpl it → v {
-    : *i cd # *i . it jit_cur_cd
-    : i st . cd 6
-    : ~ * ModuleImpl m # *ModuleImpl . it mod
-    : i tr ( __jit_callout it . m 0 st cd )
+// The caller's part: it is generated code that calls, __jit_run is running it,
+// and it has written its request to its context.
+// SAFETY: __jit_callout's.
+raw @ __jit_inline_co inout InterpImpl it → v {
+    : i tr ( __jit_callout it )
     // memory.grow moved the guest memory: the emitted code reloads its
     // base/limit registers from these words after the call returns
-    = . cd 1 ( __mem_base it )
-    = . cd 2 . it mem_bytes
-    = . cd 6 ? != 0 tr 1 ? | ( __interp_trapped it ) != 0 . it halt 1 0
+    ( __cw_put it 1 ( lin_addr . it lin ) )
+    ( __cw_put it 2 ( lin_bytes . it lin ) )
+    ( __cw_put it 6 ? != 0 tr 1 ? | ( __interp_trapped it ) != 0 . it halt 1 0 )
 }
 
 // Lazy tier-6 state: the frame slab, its top-of-stack cell and the
@@ -4679,18 +4256,19 @@ unsafe @ __jit_inline_co inout InterpImpl it → v {
 // How many of the table's slots tslots has room for: as many as the table
 // may ever have, within reason. A call through one past those takes the slow
 // path.
-@ __tslots_most inout InterpImpl it inout ModuleImpl m → i {
+@ __tslots_most inout InterpImpl it → i {
     ? == 0 . it gnear { ^ 0 } {}
-    : i most ? >= . m table_max 0 . m table_max + 1024 * 4 ( vec_len [i] . m table )
+    : i tmax . ( module_impl . it modh ) table_max
+    : i most ? >= tmax 0 tmax + 1024 * 4 ( vec_len [i] . ( module_impl . it modh ) table )
     ^ ? > most 65536 65536 most
 }
 
 // The calls may use the slots the table has now.
-@ __tslots_fit inout InterpImpl it inout ModuleImpl m → v {
+@ __tslots_fit inout InterpImpl it → v {
     ? | == 0 . it gnear == 0 . it jit_slab { ^ v } {}
     : i tn ( vec_len [i] . it table )
-    : i most ( __tslots_most it m )
-    ( vec_put [i] . it globals / - ( __vmem_front ) ( __vmem_cells ) 8 ? > tn most most tn )
+    : i most ( __tslots_most it )
+    ( vec_put [i] . it globals CELL_TSLOT_COUNT ? > tn most most tn )
 }
 
 // n slots of the table from dst on have been written.
@@ -4705,11 +4283,11 @@ unsafe @ __jit_inline_co inout InterpImpl it → v {
 // (__jit_run reads one bound off the other).
 @ __jit_step i nslots i npin → i { ^ ? > nslots + npin 3 nslots + npin 3 }
 
-unsafe @ __jit_state_init inout InterpImpl it inout ModuleImpl m → v {
+@ __jit_state_init inout InterpImpl it inout ModuleImpl m → v {
     ? != 0 . it jit_slab { ^ v } {}
     : i bytes 16777216
     = . it jit_slab_mem ( vec_zeroed [u] bytes )
-    = . it jit_slab # i ( vec_data [u] . it jit_slab_mem )
+    = . it jit_slab ( bytes_addr . it jit_slab_mem )
     // (a frame that does not fit may still put five arguments behind the end)
     = . it jit_slab_end + . it jit_slab - bytes 64
     // anchor block, held in r8 by the emitted code: [sp, slab end,
@@ -4722,27 +4300,37 @@ unsafe @ __jit_state_init inout InterpImpl it inout ModuleImpl m → v {
     // direct-entry table.
     : i nf ( vec_len [( Box WFunc )] . m funcs )
     : i nall + nf . m num_import_funcs
-    = . it jit_spcell_mem ( vec_zeroed [u] + + 16 * nf 8 * + * nall 3 1 8 )
-    = . it jit_spcell # i ( vec_data [u] . it jit_spcell_mem )
-    : *i spc # *i . it jit_spcell
-    = . spc 0 . it jit_slab
-    = . spc 1 . it jit_slab_end
+    = . it jit_anchor ( vec_zeroed [i] + + 2 nf + * nall 3 1 )
+    = . it jit_spcell ( words_addr . it jit_anchor )
+    ( vec_put [i] . it jit_anchor 0 . it jit_slab )
+    ( vec_put [i] . it jit_anchor 1 . it jit_slab_end )
     ( __jit_canon_types it m )
     : ~ i fk 0
     ~ < fk nall {
-        = . spc + + 2 nf fk ( __jit_sigcanon it ( _module_func_typeidx m fk ) )
-        = . spc + + + 3 nf nall * 2 fk -1
+        ( vec_put [i] . it jit_anchor + + 2 nf fk ( __jit_sigcanon it ( _module_func_typeidx m fk ) ) )
+        ( vec_put [i] . it jit_anchor + + + 3 nf nall * 2 fk -1 )
         = fk + fk 1
     }
-    = . spc + + 2 nf nall # i . . ( __host it ) table ctl
+    ( vec_put [i] . it jit_anchor + + 2 nf nall ( __table_ctl it ) )
     ? != 0 . it gnear {
-        = . it tslots ( vec_zeroed [i] * 2 ( __tslots_most it m ) )
-        : *i cells # *i - . it mem_raw ( __vmem_cells )
-        = . cells 1 # i ( vec_data [i] . it tslots )
-        ( __tslots_fit it m )
+        = . it tslots ( vec_zeroed [i] * 2 ( __tslots_most it ) )
+        ( vec_put [i] . it globals CELL_TSLOTS ( words_addr . it tslots ) )
+        ( __tslots_fit it )
     } {}
     : ~ i lk 0
     ~ < lk nf { ( vec_push [i] . it jit_lhead -1 ) ( vec_push [i] . it jit_fast 0 ) = lk + lk 1 }
+    ( __jit_bridge it )
+}
+
+// The address of the table's control block (its data's address and its
+// length are words 0 and 1), which stays put while the table grows.
+// SAFETY: a number for generated code; the table is never another Vec.
+unsafe @ __table_ctl inout InterpImpl it → i { ^ # i . . it table ctl }
+
+// SAFETY: the closure captures the instance's address, and only its own code
+// calls it, while __jit_run runs on it: the instance is behind a Locked and
+// does not move meanwhile, and jit_co, which it owns, is the environment.
+unsafe @ __jit_bridge inout InterpImpl it → v {
     // The inline call-out bridge: decompose a capturing closure into
     // (fn, env) the way recover/thread_spawn do — the emitted code calls
     // fn(env) directly. The instance keeps its own copy of the env
@@ -5013,96 +4601,29 @@ unsafe @ __jit_state_init inout InterpImpl it inout ModuleImpl m → v {
     ^ pins
 }
 
-@ __jit_pg_lo i p → i { ^ & p -4096 }
-
-@ __jit_pg_hi i p → i { ^ & + p 4095 -4096 }
-
-// n bytes of code space at a 64-byte boundary in the instance's arena, the
-// pages under it writable (0 when no executable memory exists).
-unsafe @ __jit_arena_alloc inout InterpImpl it i n → i {
-    : i need & + n 63 -64
-    // First use: one 1 GiB address-space reservation, committed page by
-    // page as code arrives, so every function stays within a rel32 call of
-    // every other — separate mappings landed gigabytes apart (the guard
-    // memory's reservation between them) and left direct calls on their
-    // stubs. A negative size in the header marks it for vmem release.
-    ? == 0 . it jit_arena {
-        : i rspan 1073741824
-        : *u rv ( nurl_vmem_reserve rspan )
-        ? != # i rv 0 {
-            ? == 0 ( nurl_vmem_commit rv 0 4096 ) {
-                : *i rh # *i rv
-                = . rh 0 0
-                = . rh 1 - 0 rspan
-                = . it jit_arena # i rv
-                = . it jit_arena_used 64
-                = . it jit_arena_cap rspan
-            } { ( nurl_vmem_release rv rspan ) }
-        } {}
-    } {}
-    ? | == 0 . it jit_arena > + . it jit_arena_used need . it jit_arena_cap {
-        : i want + need 64
-        : i csz ? > want 1048576 ( __jit_pg_hi want ) 1048576
-        : *u ch ( nurl_code_alloc csz )
-        ? == # i ch 0 { ^ 0 } {}
-        : *i hd # *i ch
-        = . hd 0 . it jit_arena
-        = . hd 1 csz
-        = . it jit_arena # i ch
-        = . it jit_arena_used 64
-        = . it jit_arena_cap csz
-    } {}
-    : i p + . it jit_arena . it jit_arena_used
-    = . it jit_arena_used + . it jit_arena_used need
-    : i lo ( __jit_pg_lo p )
-    ? != 0 ( nurl_code_open # *u lo - ( __jit_pg_hi + p n ) lo ) { ^ 0 } {}
-    ^ p
-}
-
-// Point the rel32 at `site` to `entry`; false when it cannot reach (the
-// site then stays on its stub, which is correct, only slower).
-unsafe @ __jit_put_rel32 i site i ent → b {
-    : i rel - ent + site 4
-    ? | < rel -2147483648 > rel 2147483647 { ^ F } {}
-    : *u q # *u site
-    = . q 0 # u & rel 255
-    = . q 1 # u & >> rel 8 255
-    = . q 2 # u & >> rel 16 255
-    = . q 3 # u & >> rel 24 255
-    ^ T
-}
-
 // Publish defined function d's direct entry, and link every call site that
 // was waiting for it (their pages are sealed: writable just for the patch).
-unsafe @ __jit_publish inout InterpImpl it i d i ent → v {
-    : *i ftw # *i + . it jit_spcell 16
-    = . ftw d ent
-    : i nf ( vec_len [i] . it jit_lhead )
-    ? & & >= d 0 < d nf > ( vec_at [i] . it jit_fast d ) 0 {
-        // behind the table's control block: the descriptors
-        : *i spc # *i . it jit_spcell
-        : ~ * ModuleImpl m # *ModuleImpl . it mod
-        : i nimp . m num_import_funcs
-        : i dx + + + 3 nf + nf nimp * 2 + nimp d
-        = . spc + dx 1 ( vec_at [i] . it jit_fast d )
-        = . spc dx . spc + + + 2 nf nimp d
-    } {}
+// The caller's part: `ent` is the direct entry of function d's code.
+// SAFETY: jit_laddr holds the rel32 of call sites __jit_install put in the
+// arena, each in the list of the function it calls.
+raw @ __jit_publish inout InterpImpl it i d i ent → v {
     ? | < d 0 >= d ( vec_len [i] . it jit_lhead ) { ^ v } {}
+    ( vec_put [i] . it jit_anchor + 2 d ent )
+    : i nf ( vec_len [i] . it jit_lhead )
     : i fast ( vec_at [i] . it jit_fast d )
+    ? > fast 0 {
+        // behind the table's control block: the descriptors
+        : i nimp . ( module_impl . it modh ) num_import_funcs
+        : i dx + + + 3 nf + nf nimp * 2 + nimp d
+        ( vec_put [i] . it jit_anchor + dx 1 fast )
+        ( vec_put [i] . it jit_anchor dx ( vec_at [i] . it jit_anchor + + + 2 nf nimp d ) )
+    } {}
     : ~ i sk ( vec_at [i] . it jit_lhead d )
     ~ >= sk 0 {
-        : i site ( vec_at [i] . it jit_laddr sk )
         // a register-argument site only links to a register-argument entry;
         // with none (the template tier compiled the callee) its stub stays
         : i tgt ? == 1 ( vec_at [i] . it jit_lkind sk ) fast ent
-        ? != tgt 0 {
-            : i lo ( __jit_pg_lo site )
-            : i hi ( __jit_pg_hi + site 4 )
-            ? == 0 ( nurl_code_open # *u lo - hi lo ) {
-                : b _ok ( __jit_put_rel32 site tgt )
-                : i _r ( nurl_code_seal # *u lo - hi lo )
-            } {}
-        } {}
+        ? != tgt 0 { : b _ok ( arena_link . it arena ( vec_at [i] . it jit_laddr sk ) tgt ) } {}
         = sk ( vec_at [i] . it jit_lnext sk )
     }
     ( vec_put [i] . it jit_lhead d -1 )
@@ -5113,58 +4634,62 @@ unsafe @ __jit_publish inout InterpImpl it i d i ent → v {
 // stub (label n) with the fault-to-trap handler in guard mode. Shared by the
 // template tier and tier 8 (rjit.nu): both hand over the code, the label
 // table and the page-relative jump-table entries.
-unsafe @ __jit_install inout InterpImpl it inout ModuleImpl m inout PFunc pf ( Vec u ) buf ( Vec i ) lab ( Vec i ) pta_off ( Vec i ) pta_stub ( Vec i ) cs_off ( Vec i ) cs_fx ( Vec i ) cs_kind i n i guard i fidx9 → v {
+// The caller's part: these are a compiler's output for pf, whole, for this
+// instance: every branch in it stays in it, and it keeps to the slots of its
+// frame and to the guest's memory.
+// SAFETY: the bytes go to room of the arena nothing else has (arena_room).
+raw @ __jit_install inout InterpImpl it inout ModuleImpl m inout PFunc pf ( Vec u ) buf ( Vec i ) lab ( Vec i ) pta_off ( Vec i ) pta_stub ( Vec i ) cs_off ( Vec i ) cs_fx ( Vec i ) cs_kind i n i guard i fidx9 → v {
     : i len ( vec_len [u] buf )
-    : i pa ( __jit_arena_alloc it + len 16 )
-    ? == pa 0 { = . pf jit # s -1 ^ v } {}  // no executable memory (wasm)
-    : *u page # *u pa
-    : ~ i k 0
-    ~ < k len { = . page k ?? ( vec_get [u] buf k ) { T x → x F → # u 0 } = k + k 1 }
-    // jump-table entries become absolute addresses now that the page is known
+    : i pa ( arena_room . it arena + len 16 )
+    ? == pa 0 { = . pf jit -1 ^ v } {}  // no executable memory (wasm)
+    // the code is finished where its address is known: jump-table entries
+    // become absolute addresses
     : i npt ( vec_len [i] pta_off )
     : ~ i ptk 0
     ~ < ptk npt {
-        : i eo ?? ( vec_get [i] pta_off ptk ) { T x → x F → 0 }
-        : i av + # i page ?? ( vec_get [i] pta_stub ptk ) { T x → x F → 0 }
+        : i eo ( vec_at [i] pta_off ptk )
+        : i av + pa ( vec_at [i] pta_stub ptk )
         : ~ i bb 0
-        ~ < bb 8 { = . page + eo bb # u & ( __lshr64 av * bb 8 ) 255 = bb + bb 1 }
+        ~ < bb 8 { ( vec_put [u] buf + eo bb # u & >> av * bb 8 255 ) = bb + bb 1 }
         = ptk + ptk 1
     }
     // direct call sites: to the callee now when it is compiled, else queued
     // until it is published
     : i ncs ( vec_len [i] cs_off )
-    : *i ftab # *i + . it jit_spcell 16
     : ~ i ck 0
     ~ < ck ncs {
-        : i site + pa ( vec_at [i] cs_off ck )
+        : i off ( vec_at [i] cs_off ck )
         : i d - ( vec_at [i] cs_fx ck ) . m num_import_funcs
         : i kind ( vec_at [i] cs_kind ck )
         : b ind & >= d 0 < d ( vec_len [i] . it jit_lhead )
-        : i ent ? ind . ftab d 0
+        : i ent ? ind ( vec_at [i] . it jit_anchor + 2 d ) 0
         : i tgt ? == kind 1 ? ind ( vec_at [i] . it jit_fast d ) 0 ent
-        ? != tgt 0 { : b _ok ( __jit_put_rel32 site tgt ) } {
-            ? & ind == ent 0 {  // not compiled yet: wait for its publication
+        : i rel - tgt + + pa off 4
+        ? & != tgt 0 & >= rel -2147483648 <= rel 2147483647 {
+            : ~ i bb 0
+            ~ < bb 4 { ( vec_put [u] buf + off bb # u & >> rel * bb 8 255 ) = bb + bb 1 }
+        } {
+            ? & & ind == tgt 0 == ent 0 {  // not compiled yet: wait for its publication
                 ( vec_push [i] . it jit_lnext ( vec_at [i] . it jit_lhead d ) )
-                ( vec_push [i] . it jit_laddr site )
+                ( vec_push [i] . it jit_laddr + pa off )
                 ( vec_push [i] . it jit_lkind kind )
                 ( vec_put [i] . it jit_lhead d - ( vec_len [i] . it jit_laddr ) 1 )
             } {}
         }
         = ck + ck 1
     }
-    : i plo ( __jit_pg_lo pa )
-    ? != 0 ( nurl_code_seal # *u plo - ( __jit_pg_hi + + pa len 16 ) plo ) { = . pf jit # s -1 ^ v } {}
-    ? >= g_perfmap 0 { ( __perfmap_add m fidx9 pa len ) } {}
+    ? ! ( arena_put . it arena pa buf ) { = . pf jit -1 ^ v } {}
+    ? g_perfmap { ( __perfmap_add m fidx9 pa len ) } {}
     ? != 0 g_jitdump {  // decimal byte stream; tools/jitdump.py turns it back into objdump input
         ( nurl_eprint `[jitdump] cs=` ) ( nurl_eprint ( nurl_str_int . pf code_start ) )
         ( nurl_eprint ` fidx=` ) ( nurl_eprint ( nurl_str_int fidx9 ) )
-        ( nurl_eprint ` page=` ) ( nurl_eprint ( nurl_str_int # i page ) )
+        ( nurl_eprint ` page=` ) ( nurl_eprint ( nurl_str_int pa ) )
         ( nurl_eprint ` len=` ) ( nurl_eprint ( nurl_str_int len ) )
         ( nurl_eprint ` bytes=` )
         : ~ i jdk 0
         ~ < jdk len {
             ? > jdk 0 { ( nurl_eprint `,` ) } {}
-            ( nurl_eprint ( nurl_str_int # i . page jdk ) )
+            ( nurl_eprint ( nurl_str_int # i ( vec_at [u] buf jdk ) ) )
             = jdk + jdk 1
         }
         ( nurl_eprint `\n` )
@@ -5174,14 +4699,10 @@ unsafe @ __jit_install inout InterpImpl it inout ModuleImpl m inout PFunc pf ( V
     // frame to this function's out-of-bounds stub (label n). Room was
     // checked before emitting; failing here anyway would leave unguarded
     // uncheckable code, so the page is dropped instead.
-    ? != 0 guard {
-        : i oobs ?? ( vec_get [i] lab n ) { T x → x F → 0 }
-        ? != 0 ( nurl_guard_code_add page + len 16 # *u + # i page oobs ) {
-            = . pf jit # s -1 ^ v  // the space stays in the arena
-        } {}
+    ? & != 0 guard ! ( arena_guard . it arena pa + len 16 + pa ( vec_at [i] lab n ) ) {
+        = . pf jit -1 ^ v  // the space stays in the arena
     } {}
-    = . pf jit # s page
-    = . pf jitlen - 0 + len 16  // < 0: arena-placed
+    = . pf jit pa
 }
 
 // valtype byte → the rjit local-type code (0 i32, 1 i64, 2 f32, 3 f64)
@@ -5193,9 +4714,6 @@ unsafe @ __jit_install inout InterpImpl it inout ModuleImpl m inout PFunc pf ( V
     ^ 1
 }
 
-// Tier 8: compile pf with the register allocator (rjit.nu). Guard-page mode
-// only — it emits no bounds checks. False leaves the function to the
-// template tier.
 // The slots of values of these types that hold a vector's low half, a bit
 // each; -1 when there is one past bit 61.
 @ __vec_mask ( Vec i ) ts → i {
@@ -5214,43 +4732,41 @@ unsafe @ __jit_install inout InterpImpl it inout ModuleImpl m inout PFunc pf ( V
     ^ mask
 }
 
-unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 i guard → b {
+// the slots values of these types take, as rjit's codes
+@ __rj_types ( Vec i ) out ( Vec i ) ts → v {
+    : i n ( vec_len [i] ts )
+    : ~ i k 0
+    ~ < k n {
+        : i t ( vec_at [i] ts k )
+        ( vec_push [i] out ( __rj_ty t ) )
+        ? == t 123 { ( vec_push [i] out ( __rj_ty t ) ) } {}  // its high half's slot
+        = k + k 1
+    }
+}
+
+// Tier 8: compile pf with the register allocator (rjit.nu). Guard-page mode
+// only — it emits no bounds checks. False leaves the function to the
+// template tier.
+@ __rj_emit inout InterpImpl it inout ModuleImpl m inout PFunc pf inout Rj c inout Ra a i fidx9 → b {
     : i n . pf count
     : ( Vec i ) lt ( vec_new [i] )
     : ~ i pv 0
     : ~ i rv 0
     : ~ b ri32 F
-    : s ftp ( _module_func_type m fidx9 )
-    ? != # i ftp 0 {
-        : *FuncType ft # *FuncType ftp
-        : i npar ( vec_len [i] . ft params )
-        : ~ i k 0
-        = pv ( __vec_mask . ft params )
-        = rv ( __vec_mask . ft results )
-        = ri32 & > ( vec_len [i] . ft results ) 0 == 127 ( vec_at [i] . ft results 0 )
-        ~ < k npar {
-            : i t ( vec_at [i] . ft params k )
-            ( vec_push [i] lt ( __rj_ty t ) )
-            ? == t 123 { ( vec_push [i] lt ( __rj_ty t ) ) } {}  // its high half's slot
-            = k + k 1
+    ?? ( vec_get [( Box FuncType )] . m types ( _module_func_typeidx m fidx9 ) ) {
+        T x → {
+            : FuncType ft ( box_get [FuncType] x )
+            = pv ( __vec_mask . ft params )
+            = rv ( __vec_mask . ft results )
+            = ri32 & > ( vec_len [i] . ft results ) 0 == 127 ( vec_at [i] . ft results 0 )
+            ( __rj_types lt . ft params )
         }
-    } {}
-    : i di - fidx9 . m num_import_funcs
-    ? & >= di 0 < di ( vec_len [( Box WFunc )] . m funcs ) {
-        : s wfp # s ( box_ptr [WFunc] ( vec_at [( Box WFunc )] . m funcs di ) )
-        ? != # i wfp 0 {
-            : ~ * WFunc wf # *WFunc wfp
-            : ( Vec i ) locals ( _func_locals m . wf 0 )
-            : i nloc ( vec_len [i] locals )
-            : ~ i k 0
-            ~ < k nloc {
-                : i t ( vec_at [i] locals k )
-                ( vec_push [i] lt ( __rj_ty t ) )
-                ? == t 123 { ( vec_push [i] lt ( __rj_ty t ) ) } {}
-                = k + k 1
-            }
-        } {}
-    } {}
+        F → {}
+    }
+    ?? ( vec_get [( Box WFunc )] . m funcs - fidx9 . m num_import_funcs ) {
+        T x → { ( __rj_types lt ( _func_locals m ( box_get [WFunc] x ) ) ) }
+        F → {}
+    }
     ? & != 0 | pv rv | | < | pv rv 0 > . pf nparams 62 > . pf nresults 62 { ^ F } {}
     // per record: a call's callee arity, and which of its parameters are i32
     : ( Vec i ) rsig ( vec_new [i] )
@@ -5260,14 +4776,9 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
     : ~ i r 0
     ~ < r n {
         : i op ( vec_at [i] code * r 6 )
-        : ~ s cft # s 0
-        ? | == op 50 == op 210 { = cft ( _module_func_type m ( vec_at [i] code + * r 6 1 ) ) } {}
-        ? == op 170 {
-            : i tix ( vec_at [i] code + * r 6 1 )
-            ? & >= tix 0 < tix ( vec_len [( Box FuncType )] . m types ) { = cft # s ( box_ptr [FuncType] ( vec_at [( Box FuncType )] . m types tix ) ) } {}
-        } {}
-        ? != # i cft 0 {
-            : *FuncType cf # *FuncType cft
+        : i tix ? | == op 50 == op 210 ( _module_func_typeidx m ( vec_at [i] code + * r 6 1 ) ) ? == op 170 ( vec_at [i] code + * r 6 1 ) -1
+        ? & >= tix 0 < tix ( vec_len [( Box FuncType )] . m types ) {
+            : FuncType cf ( box_get [FuncType] ( vec_at [( Box FuncType )] . m types tix ) )
             : i canon ? == op 170 ( __jit_sigcanon it ( vec_at [i] code + * r 6 1 ) ) 0
             : i cpv ( __vec_mask . cf params )
             : i crv ( __vec_mask . cf results )
@@ -5291,56 +4802,26 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
         } { ( vec_push [i] rsig -1 ) ( vec_push [i] pi32 0 ) ( vec_push [i] masks 0 ) ( vec_push [i] masks 0 ) }
         = r + r 1
     }
-    // the compiler's own tables serve one function after the other
-    : ~ Rj c ?? ( vec_pop [Rj] . it rj ) { T x → x F → ( rj_new ) }
-    : ~ Ra a ?? ( vec_pop [Ra] . it ra ) { T x → x F → ( ra_new ) }
     ( rj_start c . pf code . pf aux . pf kv lt n . pf nlocals . pf nslots . pf nparams . pf nresults . pf sbase )
     ( rj_set_pi32 c pi32 )
     ( rj_set_vectors c masks pv rv )
     ? ri32 { ( rj_set c ( rjs_ri32 ) 1 ) } {}
     ( rj_set c ( rjs_gnear ) . it gnear )
     ( rj_set c ( rjs_osr ) . pf osrat )
-    ( rj_set c ( rjs_tsd ) * 8 ( __tslots_most it m ) )
+    ( rj_set c ( rjs_tsd ) * 8 ( __tslots_most it ) )
     : i nfd ( vec_len [( Box WFunc )] . m funcs )
     : i sigoff + 16 * nfd 8
     : i tbloff + sigoff * + nfd . m num_import_funcs 8
-    : b done ( rj_compile c a rsig . m num_import_funcs . it jit_spcell ( nurl_code_trap_addr ) . it jit_co_fn . it jit_co_env fidx9 sigoff tbloff )
-    ? done {
-        ( __jit_install it m pf . c buf . c lab . c pta_off . c pta_stub . c cs_off . c cs_fx . c cs_kind n guard fidx9 )
-        ? & != 0 g_rjdbg == # i . pf jit -1 { ( nurl_eprint `[rjit] compiled but not installed fidx=` ) ( nurl_eprint ( nurl_str_int fidx9 ) ) ( nurl_eprint `\n` ) } {}
-        // the register-argument entry, for sites the publication links
-        ? != # i . pf jit -1 { = . pf osroff ( rj_get c ( rjs_osroff ) ) } {}
-        : i foff ( rj_get c ( rjs_fastoff ) )
-        : i fd - fidx9 . m num_import_funcs
-        ? & & > foff 0 != # i . pf jit -1 & >= fd 0 < fd ( vec_len [i] . it jit_fast ) {
-            ( vec_put [i] . it jit_fast fd + # i . pf jit foff )
-        } {}
-    } {}
-    ? & ! done != 0 g_rjdbg {
-        ( nurl_eprint `[rjit] declined fidx=` ) ( nurl_eprint ( nurl_str_int fidx9 ) )
-        ( nurl_eprint ` reason=` ) ( nurl_eprint ( nurl_str_int ( rj_get c ( rjs_fail ) ) ) ) ( nurl_eprint `\n` )
-    } {}
-    ( vec_push [Rj] . it rj c )
-    ( vec_push [Ra] . it ra a )
-    ^ done
+    ^ ( rj_compile c a rsig . m num_import_funcs . it jit_spcell ( trap_exit_addr ) . it jit_co_fn . it jit_co_env fidx9 sigoff tbloff )
 }
 
-unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 → v {
-    ? != # i . pf jit 0 { ^ v } {}  // already tried (handle or -1)
-    // tier 8 emits no bounds checks: guard-page memory, or no memory at all
-    ? & != 0 g_rjit | != 0 . it mem_raw != 1 . m has_mem {
-        ( __jit_state_init it m )
-        // fault-to-trap registration only for code that can touch a guard
-        // memory: with no memory there is nothing to fault on, and the
-        // registry exists only once a guard memory does
-        : i rguard ? != 0 . it mem_raw 1 0
-        ? | == 0 rguard != 0 ( nurl_guard_code_room ) { ? ( __rj_try it m pf fidx9 rguard ) { ^ v } {} } {}
-    } {}
-    ? == 0 ( __jit_ok pf ) { = . pf jit # s -1 ^ v } {}
-    ( __jit_state_init it m )
-    // Guard-page mode decides r10's availability as a pin, so it is
-    // settled before pin selection.
-    : i guard ? & != 0 . it mem_raw != 0 ( nurl_guard_code_room ) 1 0
+// What a compiled function is before it has a place: its code, where each
+// record starts in it (`lab`; the label behind the last one's is where an
+// access past the memory goes on), and the jump tables' entries.
+: JitOut { ( Vec u ) buf ( Vec i ) lab ( Vec i ) pta_off ( Vec i ) pta_stub }
+
+// The template tier: every record's code from a pattern of its own.
+@ __jit_emit inout InterpImpl it inout ModuleImpl m inout PFunc pf i guard i fidx9 → JitOut {
     // Tier 7: the hottest slots ride in r12.. (plus r10/r9 when free,
     // and pure-f64 slots in xmm8..) for the whole function.
     : ( Vec i ) xpins ( vec_new [i] )
@@ -5379,14 +4860,14 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
     // registry pre-check keeps a full table from producing a function whose
     // faults nobody converts — such a function keeps its explicit checks.
     : i spcell . it jit_spcell  // anchor block, held in r8: [sp, slab end, ftab..]
-    : i trapfn ( nurl_code_trap_addr )  // traps CALL here (edi = status) and longjmp back to the entry
+    : i trapfn ( trap_exit_addr )  // traps CALL here (edi = status) and longjmp back to the entry
     : i cofn9 . it jit_co_fn  // the inline call-out bridge (fn, env)
     : i coenv9 . it jit_co_env
     : i nimp . m num_import_funcs
     : i np . pf nparams
     : i nl . pf nlocals
     : i knum ( vec_len [i] . pf kv )
-    : i kvdata # i ( vec_data [i] . pf kv )
+    : i kvdata ( words_addr . pf kv )
     // Constant slots become immediates at their use sites: mark them in
     // pmap (-2) and keep their values at hand. The prologue still writes
     // the pool to memory — the f64 templates and any site without an
@@ -5610,14 +5091,9 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
                                             // frame's slots, so they only need the memory round trip when
                                             // one overlaps the argument/result window. xmm pins are
                                             // caller-saved: they always sync and reload.
-                                            : s ctw ( _module_func_type m a )
-                                            : ~ i wargs 0
-                                            : ~ i wres 0
-                                            ? != # i ctw 0 {
-                                                : *FuncType ctwf # *FuncType ctw
-                                                = wargs ( __nslots . ctwf params )
-                                                = wres ( __nslots . ctwf results )
-                                            } {}
+                                            : Arity ctw ( __fn_slots m a )
+                                            : i wargs . ctw params
+                                            : i wres . ctw results
                                             : i wspan ? > wargs wres wargs wres
                                             : ~ i pinw 0  // 1 = some int pin lives in [b, b+wspan)
                                             : ~ i pwk 0
@@ -5970,8 +5446,64 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
         ( vec_set [u] buf + at 3 # u & ( __lshr64 rel 24 ) 255 )
         = pk + pk 1
     }
+    ^ @ JitOut { buf lab pta_off pta_stub }
+}
+
+// Compile pf: tier 8 (rjit.nu), or where that declines the template tier. A
+// function neither takes stays on the interpreter (jit -1).
+// SAFETY: what is installed is what the two compilers made of a validated
+// function's records, for this instance's memory: with `guard` 0 the code
+// checks every access against the size in its context, unless there is no
+// memory; with 1 it leaves that to the guard pages the memory then has. That
+// the compilers keep to a frame's slots is tested (tests/run.sh), not proven.
+unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 → v {
+    ? != . pf jit 0 { ^ v } {}  // already tried (handle or -1)
+    // tier 8 emits no bounds checks: guard-page memory, or no memory at all
+    ? & != 0 g_rjit | ( lin_guarded . it lin ) != 1 . m has_mem {
+        // fault-to-trap registration only for code that can touch a guard
+        // memory: with no memory there is nothing to fault on, and the
+        // registry exists only once a guard memory does
+        : i rguard ? ( lin_guarded . it lin ) 1 0
+        ? | == 0 rguard ( guard_has_room ) {
+            ( __jit_state_init it m )
+            // the compiler's own tables serve one function after the other
+            : ~ Rj c ?? ( vec_pop [Rj] . it rj ) { T x → x F → ( rj_new ) }
+            : ~ Ra a ?? ( vec_pop [Ra] . it ra ) { T x → x F → ( ra_new ) }
+            : b done ( __rj_emit it m pf c a fidx9 )
+            ? done {
+                ( __jit_install it m pf . c buf . c lab . c pta_off . c pta_stub . c cs_off . c cs_fx . c cs_kind . pf count rguard fidx9 )
+                ( __rj_entries it pf fidx9 - fidx9 . m num_import_funcs ( rj_get c ( rjs_osroff ) ) ( rj_get c ( rjs_fastoff ) ) )
+            } {
+                ? != 0 g_rjdbg {
+                    ( nurl_eprint `[rjit] declined fidx=` ) ( nurl_eprint ( nurl_str_int fidx9 ) )
+                    ( nurl_eprint ` reason=` ) ( nurl_eprint ( nurl_str_int ( rj_get c ( rjs_fail ) ) ) ) ( nurl_eprint `\n` )
+                } {}
+            }
+            ( vec_push [Rj] . it rj c )
+            ( vec_push [Ra] . it ra a )
+            ? done { ^ v } {}
+        } {}
+    } {}
+    ? == 0 ( __jit_ok pf ) { = . pf jit -1 ^ v } {}
+    ( __jit_state_init it m )
+    : i guard ? & ( lin_guarded . it lin ) ( guard_has_room ) 1 0
+    ( mutex_lock g_emit_mx )
+    : JitOut o ( __jit_emit it m pf guard fidx9 )
+    ( mutex_unlock g_emit_mx )
     : ( Vec i ) nocs ( vec_new [i] )
-    ( __jit_install it m pf buf lab pta_off pta_stub nocs nocs nocs n guard fidx9 )
+    ( __jit_install it m pf . o buf . o lab . o pta_off . o pta_stub nocs nocs nocs . pf count guard fidx9 )
+}
+
+// Tier 8's other entries into defined function d: at the loop the
+// interpreter wants to go over from, and with the arguments in registers,
+// for the sites the publication links.
+@ __rj_entries inout InterpImpl it inout PFunc pf i fidx9 i d i osroff i fastoff → v {
+    ? == . pf jit -1 {
+        ? != 0 g_rjdbg { ( nurl_eprint `[rjit] compiled but not installed fidx=` ) ( nurl_eprint ( nurl_str_int fidx9 ) ) ( nurl_eprint `\n` ) } {}
+        ^ v
+    } {}
+    = . pf osroff osroff
+    ? & > fastoff 0 & >= d 0 < d ( vec_len [i] . it jit_fast ) { ( vec_put [i] . it jit_fast d + . pf jit fastoff ) } {}
 }
 
 // Run an already-built, JIT-compiled frame `fj` to completion, handling
@@ -5981,14 +5513,19 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
 // to read.
 // Handle one pending call-out (the request is in cd; `st` says which
 // kind). Returns 0 to continue, 1 when a trap/halt was recorded.
-unsafe @ __jit_callout inout InterpImpl it inout ModuleImpl m i st * i cd → i {
-    : ~ * InterpImpl tho ( __host it )
-    : ~ i callee . cd 4
-    : i argbase . cd 5
-    : *i jrb # *i . cd 0
+// The caller's part: __jit_inline_co's.
+// SAFETY: word 0 is the base of the frame that asks, or the arguments of a call
+// that found no room, and word 5 the window of its slots the callee's arguments
+// and results take, as the predecoder laid it out.
+raw @ __jit_callout inout InterpImpl it → i {
+    : ~ * ModuleImpl m ( _Module_ptr . it modh )
+    : i st ( __cw it 6 )
+    : ~ i callee ( __cw it 4 )
+    : i argbase ( __cw it 5 )
+    : *i jrb # *i ( __cw it 0 )
     ? == st 19 {  // FCB bridge: run the fc op through the interpreter's own handler
-        : i fc7 & . cd 7 4294967295
-        : i fdd ( __lshr64 . cd 7 32 )
+        : i fc7 & ( __cw it 7 ) 4294967295
+        : i fdd ( __lshr64 ( __cw it 7 ) 32 )
         : i fpops >> fdd 1
         : ~ i fbk 0
         ~ < fbk fpops { ( __push it . jrb + fc7 fbk ) = fbk + fbk 1 }
@@ -5999,34 +5536,31 @@ unsafe @ __jit_callout inout InterpImpl it inout ModuleImpl m i st * i cd → i 
     ? == st 18 {  // memory.grow: realloc on the host side, result to the dst slot
         // the dst is a dword store into cd[7] — mask off whatever an
         // earlier FCB call-out left in the upper half
-        = . jrb & . cd 7 4294967295 ( __mem_grow it ( __u32 callee ) )
+        = . jrb & ( __cw it 7 ) 4294967295 ( __mem_grow it ( __u32 callee ) )
         ^ 0
     } {}
     ? == st 17 {  // call_indirect: resolve through the table, trapping like the interpreter
         : i ei & callee 4294967295
-        ? | < ei 0 >= ei ( vec_len [i] . tho table ) { ( __trap it `call_indirect: index out of range` ) ^ 1 } {}
-        = callee ?? ( vec_get [i] . tho table ei ) { T x → x F → -1 }
+        ? | < ei 0 >= ei ( vec_len [i] . it table ) { ( __trap it `call_indirect: index out of range` ) ^ 1 } {}
+        = callee ?? ( vec_get [i] . it table ei ) { T x → x F → -1 }
         ? < callee 0 { ( __trap it `call_indirect: null table element` ) ^ 1 } {}
-        : s want ?? ( vec_get [( Box FuncType )] . m types & . cd 7 4294967295 ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 }
-        : s have ( _module_func_type m callee )
-        ? | == # i want 0 == # i have 0 { ( __trap it `call_indirect: bad type index` ) ^ 1 } {}
-        ? ! ( functype_eq . # *FuncType want 0 . # *FuncType have 0 ) { ( __trap it `call_indirect: signature mismatch` ) ^ 1 } {}
+        : s bad ( __ind_check . m 0 & ( __cw it 7 ) 4294967295 callee )
+        ? != 0 ( nurl_str_len bad ) { ( __trap it bad ) ^ 1 } {}
     } {}
     ? == st 20 {  // slab exhausted at an entry: run this call on the interpreter
         // jrb is the raw args pointer (the entry passed it as the frame
-        // base, argbase 0). g_jit off for the subtree — the slab stays
+        // base, argbase 0). jit_off for the subtree — the slab stays
         // full for exactly as long as this call is running.
         ? != 0 g_rjdbg { ( nurl_eprint `[rjit] slab exhausted entering fidx=` ) ( nurl_eprint ( nurl_str_int callee ) ) ( nurl_eprint `, interpreting its calls\n` ) } {}
-        : s ct20 ( _module_func_type m callee )
-        : ~ i cp20 0
-        : ~ i cr20 0
-        ? != # i ct20 0 { : *FuncType ctt20 # *FuncType ct20 = cp20 ( __nslots . ctt20 params ) = cr20 ( __nslots . ctt20 results ) } {}
+        : Arity ar20 ( __fn_slots . m 0 callee )
+        : i cp20 . ar20 params
+        : i cr20 . ar20 results
         : ~ i ak20 0
         ~ < ak20 cp20 { ( __push it . jrb + argbase ak20 ) = ak20 + ak20 1 }
-        : i sg20 g_jit
-        = g_jit 0
+        : b was . it jit_off
+        = . it jit_off T
         ( __exec_func it callee )
-        = g_jit sg20
+        = . it jit_off was
         ? | ( __interp_trapped it ) != 0 . it halt { ^ 1 } {}
         : ~ i rk20 cr20
         ~ > rk20 0 { = rk20 - rk20 1 = . jrb + argbase rk20 ( __pop it ) }
@@ -6034,41 +5568,47 @@ unsafe @ __jit_callout inout InterpImpl it inout ModuleImpl m i st * i cd → i 
     } {}
     // A non-zero tr means the callee trapped — the message is already
     // recorded; the halt check in the resume walk sees it.
-    : i tr ( __jit_callee it m callee jrb argbase 0 )
+    : i tr ( __jit_callee it . m 0 callee jrb argbase 0 )
     ? != 0 tr { ^ 1 } {}
     ^ ? | ( __interp_trapped it ) != 0 . it halt 1 0
 }
 
 // Call compiled pfj with the driver's convention, at offset `at` of its
 // code (0: its beginning).
-unsafe @ __jit_run inout InterpImpl it inout ModuleImpl m inout PFunc pfj i argsp i at → i {
-    : s jh . pfj jit
-    : *i cd ( __jit_ctx_get it )
-    : *i spc # *i . it jit_spcell
-    : i sp0 . spc 0
+// The caller's part: pfj has code (jit is neither 0 nor -1), `at` is one of its
+// entries, and argsp leads to as many slots as it has parameters or results.
+// SAFETY: the context is this run's alone until it is put back, its words hold
+// the instance's own addresses, and the frame's slots come out of the slab,
+// whose end the code compares with.
+raw @ __jit_run inout InterpImpl it inout PFunc pfj i argsp i at → i {
+    : i jh . pfj jit
+    : i ck ( __jit_ctx_get it )
+    : *i cd ( vec_data [i] ( vec_at [( Vec i )] . it jit_ctx_mem ck ) )
+    : *i anchor ( vec_data [i] . it jit_anchor )
+    : i sp0 . anchor 0
     // Generated code calls on the host's stack and checks only the slab. A
     // frame's step in the slab is at least what its entry pushes there
     // (__jit_step, rj_frame_end), so a slab no longer than the stack that is
     // left bounds both. The reserve is for what guest code calls: the
     // call-outs, the interpreter, the host functions.
-    : i end0 . spc 1
-    : i room - ( nurl_stack_left ) 131072
+    : i end0 . anchor 1
+    : i room - ( stack_left ) 131072
     : i lim ? < room - end0 sp0 + sp0 ? > room 0 room 0 end0
-    = . spc 1 lim
+    = . anchor 1 lim
+    : i occ0 . it jit_cur_cd
+    = . it jit_cur_cd ck
     = . cd 0 0
-    = . cd 1 ( __mem_base it )
-    = . cd 2 . it mem_bytes
-    = . cd 3 # i ( vec_data [i] . it globals )
+    = . cd 1 ( lin_addr . it lin )
+    = . cd 2 ( lin_bytes . it lin )
+    = . cd 3 ( words_addr . it globals )
     = . cd 4 0 = . cd 5 0 = . cd 6 0 = . cd 7 0
     = . cd 8 lim  // tier 8's frame check reads it here (no anchor register needed)
-    : i occ0 . it jit_cur_cd
-    = . it jit_cur_cd # i cd
-    : i status ( nurl_call_code2_sj # *u + # i jh at # *u cd # *u argsp )
+    : i status ( nurl_call_code2_sj # *u + jh at # *u cd # *u argsp )
     = . it jit_cur_cd occ0
     // whatever this invocation allocated is reclaimed here
-    = . spc 0 sp0
-    = . spc 1 end0
-    ( __jit_ctx_put it cd )
+    = . anchor 0 sp0
+    = . anchor 1 end0
+    ( __jit_ctx_put it ck )
     ^ status
 }
 
@@ -6086,9 +5626,13 @@ unsafe @ __jit_run inout InterpImpl it inout ModuleImpl m inout PFunc pfj i args
 // `callee`'s and stands at that record, a loop's head: run the rest of the
 // call in code, if the function has earned it. The arguments are the frame's
 // slots then, and the results come back in the first of them.
-unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller_rbase i argbase i how → i {
+// The caller's part: caller_rbase is a frame's slots, and from argbase on it has
+// as many as the callee has parameters or results.
+// SAFETY: that window is all it touches; what the callee's code does is
+// __jit_run's.
+raw @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller_rbase i argbase i how → i {
     : b driver != how 0
-    ? & driver | | | == 0 g_jit != 0 . it shared_mem >= . it fuel 0 < callee . m num_import_funcs { ^ -1 } {}
+    ? & driver | | | ! ( __jit_on it ) != 0 . it shared_mem >= . it fuel 0 < callee . m num_import_funcs { ^ -1 } {}
     // imports and the depth cap take the interpreter's bridge
     ? < callee . m num_import_funcs {
         ( __rdo_import it m callee argbase caller_rbase )
@@ -6102,26 +5646,25 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
         = . it jit_lc_pf # i cpins
     } {}
     : ~ * PFunc pfc # *PFunc cpins
-    ? & driver | > g_jit_depth 11999 < ( nurl_stack_left ) 262144 { ^ -1 } {}
-    ? & == # i . pfc jit 0 ( __jit_ripe . pfc 0 ? > how 1 ( __tier_step ) . pfc count ) {
+    ? & driver | > . it jit_depth 11999 < ( stack_left ) 262144 { ^ -1 } {}
+    ? & == . pfc jit 0 ( __jit_ripe . pfc 0 ? > how 1 ( __tier_step ) . pfc count ) {
         ? > how 1 { = . pfc osrat - how 2 } {}
         ( __jit_try it m . pfc 0 callee )
         // compiled and call-out-free: publish the direct entry so JIT
         // callers stop coming through this driver at all
-        : s njh . pfc jit
-        ? & != # i njh 0 != # i njh -1 {
+        : i njh . pfc jit
+        ? & != njh 0 != njh -1 {
             // publish the DIRECT entry: page + the 28-byte driver preamble
-            ( __jit_publish it - callee . m num_import_funcs + # i njh 28 )
+            ( __jit_publish it - callee . m num_import_funcs + njh 28 )
         } {}
     } {}
-    : s jh . pfc jit
-    ? | == # i jh 0 == # i jh -1 {
+    : i jh . pfc jit
+    ? | == jh 0 == jh -1 {
         ? driver { ^ -1 } {}
         // not compiled: interpret it, bridging args/results through the vs
-        : s ct ( _module_func_type m callee )
-        : ~ i cp 0
-        : ~ i cr 0
-        ? != # i ct 0 { : *FuncType ctt # *FuncType ct = cp ( __nslots . ctt params ) = cr ( __nslots . ctt results ) } {}
+        : Arity ar ( __fn_slots m callee )
+        : i cp . ar params
+        : i cr . ar results
         : ~ i ak 0
         ~ < ak cp { ( __push it . caller_rbase + argbase ak ) = ak + ak 1 }
         ( __exec_func it callee )
@@ -6134,16 +5677,15 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
         ? | == 0 . pfc osroff != - how 2 . pfc osrat { ^ -1 } {}
         // (its frame in the slab and what it pushes must fit: this entry
         // does not look, and there is no way back)
-        : *i spc # *i . it jit_spcell
         : i need * 8 . pfc nslots
-        ? | > + . spc 0 + 1024 need . it jit_slab_end < ( nurl_stack_left ) + 262144 need { ^ -1 } {}
+        ? | > + ( vec_at [i] . it jit_anchor 0 ) + 1024 need . it jit_slab_end < ( stack_left ) + 262144 need { ^ -1 } {}
     } {}
     // JIT-able: the entry allocates its own slab frame, reads args
     // through the pointer and writes results back there — no Frame.
     : i argsp + # i caller_rbase * argbase 8
-    = g_jit_depth + g_jit_depth 1
-    : i st ? > g_jit_depth 12000 9 ( __jit_run it m . pfc 0 argsp ? > how 1 . pfc osroff 0 )
-    = g_jit_depth - g_jit_depth 1
+    = . it jit_depth + . it jit_depth 1
+    : i st ? > . it jit_depth 12000 9 ( __jit_run it . pfc 0 argsp ? > how 1 . pfc osroff 0 )
+    = . it jit_depth - . it jit_depth 1
     ? == st 9 {  // depth cap: the interpreter has no such limit
         : ~ i ak2 0
         : i np . pfc nparams
@@ -6172,14 +5714,19 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
     ^ F
 }
 
+// SAFETY: the driver reads and writes a frame's slots and the function's
+// records through their addresses. A function gets here only through
+// __pfunc_for, that is validated: the operand stack has the height the
+// predecoder computed at every instruction, so every slot a record names is
+// below nslots, and every jump leads to a record. Guest memory is not reached
+// through a raw address here but through raw.nu, which checks.
+// With slices in the place of the two addresses the interpreter takes 11 %
+// longer on ChaCha20, 17 % on fib and 38 % on a sieve.
 unsafe @ __exec_func inout InterpImpl it i fidx → v {
     ? != 0 . it halt { ^ v } {}
-    : ~ * ModuleImpl m # *ModuleImpl . it mod
-    // The table is the instantiating thread's (a spawned thread's own
-    // instance shares it).
-    : ~ * InterpImpl tho ( __host it )
+    : ~ * ModuleImpl m ( _Module_ptr . it modh )
     // Imported functions occupy the low indices → dispatch to the host (WASI).
-    ? < fidx . m num_import_funcs { ( __call_import it . m 0 fidx ) ^ v } {}
+    ? < fidx . m num_import_funcs { ( __call_import it fidx ) ^ v } {}
     // The activation stack is the frames themselves: `prev` links each to
     // its caller (and doubles as the recycle freelist link while parked),
     // `depth` bounds recursion — no vector, no counter register, and a
@@ -6199,21 +5746,21 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
     // JIT only unlimited-fuel, non-shared-memory runs: a metered run keeps
     // the interpreter (exact fuel), and shared memory needs the byte-wise
     // store path the templates skip.
-    ? & & != 0 g_jit == 0 . it shared_mem & < . it fuel 0 != # i fr0 0 {
+    ? & & ( __jit_on it ) == 0 . it shared_mem & < . it fuel 0 != # i fr0 0 {
         : *Frame fj # *Frame fr0
         : ~ * PFunc pfj # *PFunc . fj pins
-        ? & == # i . pfj jit 0 ( __jit_ripe . pfj 0 . pfj count ) {
+        ? & == . pfj jit 0 ( __jit_ripe . pfj 0 . pfj count ) {
             ( __jit_try it . m 0 . pfj 0 fidx )
-            : s njh . pfj jit
-            ? & != # i njh 0 != # i njh -1 {
+            : i njh . pfj jit
+            ? & != njh 0 != njh -1 {
                 // publish the DIRECT entry: page + the 28-byte driver preamble
-                ( __jit_publish it - fidx . m num_import_funcs + # i njh 28 )
+                ( __jit_publish it - fidx . m num_import_funcs + njh 28 )
             } {}
         } {}
-        : s jh . pfj jit
-        ? & != # i jh 0 != # i jh -1 {
+        : i jh . pfj jit
+        ? & != jh 0 != jh -1 {
             : *i jrb ( vec_data [i] . fj regs )
-            : i status ( __jit_run it . m 0 . pfj 0 # i jrb 0 )
+            : i status ( __jit_run it . pfj 0 # i jrb 0 )
             ? & != 0 g_rjdbg != 0 status { ( nurl_eprint `[rjit] outermost fidx=` ) ( nurl_eprint ( nurl_str_int fidx ) ) ( nurl_eprint ` status=` ) ( nurl_eprint ( nurl_str_int status ) ) ( nurl_eprint `\n` ) } {}
             // status 8 (slab full before anything ran) falls through to the
             // interpreter driver below — the args are still in the frame.
@@ -6254,7 +5801,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
     // instructions before trapping, and the sentinel is restored on the
     // way out so the field keeps its public meaning.
     : i fuel0 . it fuel
-    : b looks & & != 0 g_jit != 0 g_ripe == 0 . it shared_mem
+    : b looks & & ( __jit_on it ) != 0 g_ripe == 0 . it shared_mem
     : i step ( __tier_step )
     : ~ i fuel ? < fuel0 0 ? looks step 4611686018427387904 fuel0
     : i left ? < fuel0 0 step -1  // the budget once this one is spent
@@ -6493,17 +6040,17 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? == op 159 { = . rbase ra ( __runary 194 . rbase rb ) } {  // i64.extend8_s
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ? == op 160 { = . rbase ra ( __runary 195 . rbase rb ) } {  // i64.extend16_s
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ? == op 161 { = . rbase ra ( __runary 196 . rbase rb ) } {  // i64.extend32_s
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 162 { = . rbase ra . it mem_pages } {  // __R_MEMSZ
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 162 { = . rbase ra >> ( lin_bytes . it lin ) 16 } {  // __R_MEMSZ
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? == op 163 { = . rbase ra ( __mem_grow it ( __u32 . rbase rb ) ) } {  // __R_MEMGROW
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ? == op 164 {  // __R_TABGET
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 : i ei ( __u32 . rbase rb )
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? >= ei ( vec_len [i] . tho table ) { ( __trap it `out of bounds table access` ) ( __fr_setpos tp r0 ) = pc pend } {
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    = . rbase ra ?? ( vec_get [i] . tho table ei ) { T x → x F → -1 } }
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? >= ei ( vec_len [i] . it table ) { ( __trap it `out of bounds table access` ) ( __fr_setpos tp r0 ) = pc pend } {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    = . rbase ra ?? ( vec_get [i] . it table ei ) { T x → x F → -1 } }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             } {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ? == op 165 {  // __R_TABSET
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     : i ei ( __u32 . rbase ra )
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? >= ei ( vec_len [i] . tho table ) { ( __trap it `out of bounds table access` ) ( __fr_setpos tp r0 ) = pc pend } {
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ( vec_set [i] . tho table ei . rbase rb ) ( __tslot_drop it ei 1 ) }
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? >= ei ( vec_len [i] . it table ) { ( __trap it `out of bounds table access` ) ( __fr_setpos tp r0 ) = pc pend } {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ( vec_set [i] . it table ei . rbase rb ) ( __tslot_drop it ei 1 ) }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 } {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ? == op 166 { = . rbase ra ? == . rbase rb -1 1 0 } {  // __R_ISNULL
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? == op 167 {  // __R_BRM
@@ -6542,13 +6089,11 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 } {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ? == op 170 {  // __R_CALLIND
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         : i ei & . rbase rc 4294967295
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? | < ei 0 >= ei ( vec_len [i] . tho table ) { ( __trap it `call_indirect: index out of range` ) ( __fr_setpos tp r0 ) = pc pend } {
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            : i cfi ?? ( vec_get [i] . tho table ei ) { T x → x F → -1 }
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? | < ei 0 >= ei ( vec_len [i] . it table ) { ( __trap it `call_indirect: index out of range` ) ( __fr_setpos tp r0 ) = pc pend } {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            : i cfi ?? ( vec_get [i] . it table ei ) { T x → x F → -1 }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ? < cfi 0 { ( __trap it `call_indirect: null table element` ) ( __fr_setpos tp r0 ) = pc pend } {
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                : s want ?? ( vec_get [( Box FuncType )] . m types ra ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 }
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                : s have ( _module_func_type . m 0 cfi )
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? | == # i want 0 == # i have 0 { ( __trap it `call_indirect: bad type index` ) ( __fr_setpos tp r0 ) = pc pend } {
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? ! ( functype_eq . # *FuncType want 0 . # *FuncType have 0 ) { ( __trap it `call_indirect: signature mismatch` ) ( __fr_setpos tp r0 ) = pc pend } {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                : s bad ( __ind_check . m 0 ra cfi )
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? != 0 ( nurl_str_len bad ) { ( __trap it bad ) ( __fr_setpos tp r0 ) = pc pend } { {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ( __fr_setpos tp pc )
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         = fuel - fuel 1
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? >= ( __jit_callee it . m 0 cfi rbase rb 1 ) 0 {} {
@@ -6734,7 +6279,10 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
 // the first execution, so the per-call cost is the freelist pop, the
 // argument copy and the chain link — no lookups, no nested call on the
 // pooled path. Returns the new frame, or 0 on trap.
-unsafe @ __rdo_call inout InterpImpl it inout ModuleImpl m s caller i callee i argbase * i caller_rbase * i rpb i rec0 → s {
+// The caller's part: `caller` is the frame that calls, caller_rbase its slots,
+// with the callee's arguments from argbase on, and rpb + rec0 the call's record.
+// SAFETY: as __frame_new; the record's word 4 is written here only.
+raw @ __rdo_call inout InterpImpl it inout ModuleImpl m s caller i callee i argbase * i caller_rbase * i rpb i rec0 → s {
     : ~ s cpins # s . rpb + rec0 4
     ? == # i cpins 0 {
         = cpins ( __pfunc_for it m callee )
@@ -6778,7 +6326,9 @@ unsafe @ __rdo_call inout InterpImpl it inout ModuleImpl m s caller i callee i a
 // The import bridge (its own record since the predecoder knows), and the
 // dynamic spelling call_indirect still needs: resolve at run time, bridge
 // imports through the value stack.
-unsafe @ __rdo_dyn inout InterpImpl it inout ModuleImpl m s caller i callee i argbase * i caller_rbase → s {
+// The caller's part: __rdo_call's, without the record.
+// SAFETY: as __frame_new.
+raw @ __rdo_dyn inout InterpImpl it inout ModuleImpl m s caller i callee i argbase * i caller_rbase → s {
     ? < callee . m num_import_funcs {
         ( __rdo_import it m callee argbase caller_rbase )
         ^ # s 0
@@ -6800,22 +6350,25 @@ unsafe @ __rdo_dyn inout InterpImpl it inout ModuleImpl m s caller i callee i ar
     ^ nf
 }
 
-unsafe @ __rdo_import inout InterpImpl it inout ModuleImpl m i callee i argbase * i caller_rbase → v {
+// The caller's part: caller_rbase is a frame's slots, and from argbase on it has
+// as many as the import has parameters or results.
+// SAFETY: no type has more than TYPE_MOST of either, so both counts fit `sig`,
+// and that window is all it touches.
+raw @ __rdo_import inout InterpImpl it inout ModuleImpl m i callee i argbase * i caller_rbase → v {
     // The import's parameter and result counts, looked up once: a module
     // calling the host in a loop paid the signature walk per call.
     ~ <= ( vec_len [i] . it import_sigs ) callee { ( vec_push [i] . it import_sigs -1 ) }
     : ~ i sig ( vec_at [i] . it import_sigs callee )
     ? < sig 0 {
-        : s wt ( _module_func_type m callee )
-        = sig 0
-        ? != # i wt 0 { : *FuncType wft # *FuncType wt = sig | ( __nslots . wft params ) << ( __nslots . wft results ) 16 } {}
+        : Arity ar ( __fn_slots m callee )
+        = sig | . ar params << . ar results 16
         ( vec_put [i] . it import_sigs callee sig )
     } {}
     : i np & sig 65535
     : i nr >> sig 16
     : ~ i ak 0
     ~ < ak np { ( __push it . caller_rbase + argbase ak ) = ak + ak 1 }
-    ( __call_import it m callee )
+    ( __call_import it callee )
     ? ! ( __interp_trapped it ) {
         : ~ i rk nr
         ~ > rk 0 { = rk - rk 1 = . caller_rbase + argbase rk ( __pop it ) }
@@ -6931,9 +6484,8 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : b lane & >= sub 84 <= sub 91
     : i n ? | == sub 0 == sub 11 16 ? | == sub 7 | == sub 84 == sub 88 1 ? | == sub 8 | == sub 85 == sub 89 2 ? | == sub 9 | == sub 92 | == sub 86 == sub 90 4 8
     : i ea + & ( vec_at [i] regs ? store a b0 ) 4294967295 ? & lane ! store >> d 8 cc
-    ? > + ea n . it mem_bytes {
-        ( __trap_oob it ? store `memory store out of bounds` `memory load out of bounds` ea n )
-        ^ v
+    ? ! ( lin_has . it lin ea n ) {
+        ? ! ( __mem_late it ? store `memory store out of bounds` `memory load out of bounds` ea n ) { ^ v } {}
     } {}
     ? store {
         ? == sub 11 {
@@ -7041,7 +6593,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     ? <= len 0 { ^ v } {}
     // A write cannot cover more bytes than linear memory holds; a larger length
     // is a hostile iovec — trap rather than pre-allocate gigabytes for it.
-    ? > len . it mem_bytes { ( __trap it `fd_write length exceeds memory` ) ^ v } {}
+    ? > len ( lin_bytes . it lin ) { ( __trap it `fd_write length exceeds memory` ) ^ v } {}
     : ( Vec u ) buf ( vec_with_cap [u] len )
     : ~ i k 0
     ~ < k len { ( vec_push [u] buf # u & ( __mem_load it + ptr k 1 0 ) 255 ) = k + k 1 }
@@ -7097,7 +6649,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     // The iovec array cannot hold more entries than linear memory has bytes;
     // clamp so a bogus iovs_len can neither loop unboundedly nor over-read. The
     // trap guard stops the loop the moment an iovec header is out of bounds.
-    : i maxio . it mem_bytes
+    : i maxio ( lin_bytes . it lin )
     : ~ i total 0
     : ~ i i 0
     ~ & & ! ( __interp_trapped it ) < i iovs_len <= i maxio {
@@ -7147,7 +6699,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     // the end still trap in __mem_load, so this only bounds the up-front cap.
     : ~ i n len
     ? < n 0 { = n 0 } {}
-    ? > n . it mem_bytes { = n . it mem_bytes } {}
+    ? > n ( lin_bytes . it lin ) { = n ( lin_bytes . it lin ) } {}
     : ( Vec u ) b ( vec_with_cap [u] ? > n 0 n 1 )
     : ~ i k 0
     ~ < k n { ( vec_push [u] b # u & ( __mem_load it + ptr k 1 0 ) 255 ) = k + k 1 }
@@ -7170,31 +6722,81 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     ^ ?? r { T names → T F e → F }
 }
 
-// Join a dir fd's host path + "/" + `len` guest bytes at `ptr` into an owned
-// String; #s 0 (as String data) is never returned — the caller checked the fd.
-@ __join_path inout InterpImpl it ( Vec u ) dhost i ptr i len → String {
-    : ( Vec u ) full ( vec_new [u] )
-    : i hn ( vec_len [u] dhost )
-    : ~ i k 0
-    ~ < k hn { ( vec_push [u] full ?? ( vec_get [u] dhost k ) { T x → x F → # u 0 } ) = k + k 1 }
-    ? & > hn 0 != ?? ( vec_get [u] dhost - hn 1 ) { T x → # i x F → 0 } 47 { ( vec_push [u] full # u 47 ) } {}
-    : ( Vec u ) rel ( __mem_slice it ptr len )
-    : i rn ( vec_len [u] rel )
-    : ~ i j 0
-    ~ < j rn { ( vec_push [u] full ?? ( vec_get [u] rel j ) { T x → x F → # u 0 } ) = j + j 1 }
-    : String hs ( bytes_to_str full )
-    ^ hs
+// Where a guest's path leads on the host: the path, or the errno of a call
+// that may not go there.
+: HostPath { i errno String path }
+
+// The host path of the `len` guest bytes at `ptr`, below directory
+// descriptor `fd`. Whatever the guest writes, it stays there: a path that is
+// absolute or climbs out with `..` is refused, and so is one that a symbolic
+// link takes out. `last`: the call acts on what the path names, so its last
+// part is followed if it is a link; else the call acts on the link itself.
+@ __dir_path inout InterpImpl it i fd i ptr i len b last → HostPath {
+    ?? ( __dir_host it fd ) {
+        F → { ^ @ HostPath { 8 ( string_new ) } }  // EBADF
+        T dir → {
+            : ( Vec u ) rel ( __mem_slice it ptr len )
+            ? ( __bytes_has rel 0 ) { ^ @ HostPath { 28 ( string_new ) } } {}  // EINVAL
+            : String root ( bytes_to_str dir )
+            : String part ( bytes_to_str rel )
+            : String full ( __join_path2 root ( string_data part ) )
+            ? | ! ( __path_below ( string_data part ) ) ! ( __path_inside ( string_data root ) ( string_data full ) last ) {
+                ^ @ HostPath { 63 ( string_new ) }  // EPERM
+            } {}
+            ^ @ HostPath { 0 full }
+        }
+    }
 }
 
-// The dir fd record for `fd`, or #s 0 unless it is a directory (preopen or
-// opened) — the base every path_* call resolves against.
-// Join dir fd `fd`'s host path and `len` guest bytes at `ptr`; F when `fd`
-// is not a directory.
-@ __dir_path inout InterpImpl it i fd i ptr i len → ?String {
-    ?? ( __dir_host it fd ) {
-        T dh → { ^ @ ?String { T ( __join_path it dh ptr len ) } }
-        F → { ^ @ ?String { F } }
+@ __bytes_has ( Vec u ) v i x → b {
+    : i n ( vec_len [u] v )
+    : ~ i k 0
+    ~ < k n { ? == x # i ( vec_at [u] v k ) { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// Does relative path p never climb above where it starts? (As a host reads
+// it: on Windows both slashes separate, and a drive is not relative.)
+@ __path_below s p → b {
+    ? ( path_is_absolute p ) { ^ F } {}
+    ? ( path_rel_ok p ) { ^ T } {}
+    : ( Slice u ) t ( slice_of_str p )
+    : i n ( slice_len [u] t )
+    : ~ i depth 0
+    : ~ i from 0
+    : ~ i k 0
+    ~ <= k n {
+        : i ch ? < k n ( slice_byte t k ) 47
+        ? | == ch 47 == ch 92 {
+            : i m - k from
+            : b dot & > m 0 == 46 ( slice_byte t from )
+            ? & & dot == m 2 == 46 ( slice_byte t + from 1 ) { = depth - depth 1 } {
+                ? & > m 0 ! & dot == m 1 { = depth + depth 1 } {}
+            }
+            ? < depth 0 { ^ F } {}
+            = from + k 1
+        } {}
+        = k + k 1
     }
+    ^ T
+}
+
+// Is `full`, a path under `root`, still under it with every link resolved?
+// What does not exist yet is where its directory is. A root that does not
+// resolve holds nothing: the call itself says so.
+@ __path_inside s root s full b last → b {
+    ? ! ( path_within root root ) { ^ T } {}
+    : ~ String at ( string_from full )
+    ? ! last { = at ( path_dirname full ) } {}
+    ~ > ( string_len at ) 0 {
+        ? ( path_within root ( string_data at ) ) { ^ T } {}
+        // there, and not inside: a link that leads out, or nowhere
+        ?? ( fs_lstat ( string_data at ) ) { T _ → { ^ F } F _ → {} }
+        : String up ( path_dirname ( string_data at ) )
+        ? == ( string_len up ) ( string_len at ) { ^ F } {}
+        = at up
+    }
+    ^ F
 }
 
 // path_open(dirfd, dirflags, path_ptr, path_len, oflags, rights_base,
@@ -7212,11 +6814,9 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : i path_p ( __pop it )
     ( __pop it )  // dirflags
     : i dirfd ( __pop it )
-    : ?String hp ( __dir_path it dirfd path_p path_len )
-    ?? hp {
-        T hs → { ( __path_open_in it hs ofd_p fdflags rights oflags ) }
-        F → { ( __push it 8 ) }  // EBADF
-    }
+    : HostPath hp ( __dir_path it dirfd path_p path_len T )
+    ? != 0 . hp errno { ( __push it . hp errno ) ^ v } {}
+    ( __path_open_in it . hp path ofd_p fdflags rights oflags )
 }
 
 @ __path_open_in inout InterpImpl it String hs i ofd_p i fdflags i rights i oflags → v {
@@ -7286,7 +6886,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
         ? == . f kind 0 { ^ 8 } {}
         ? != . f kind 3 { ( __m_put_u32 it nread_p 0 ) ^ 0 } {}
         : i dn ( vec_len [u] . f data )
-        : i maxio . it mem_bytes
+        : i maxio ( lin_bytes . it lin )
         : ~ i at offset
         : ~ i total 0
         : ~ i iv 0
@@ -7319,7 +6919,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : i rc ( vec_apply [WFd i] . c fds fd 8 \ inout WFd f → i {
         ? == . f kind 0 { ^ 8 } {}
         ? ! . f writable { ^ 8 } {}
-        : i maxio . it mem_bytes
+        : i maxio ( lin_bytes . it lin )
         : ~ i at offset
         : ~ i total 0
         : ~ i iv 0
@@ -7346,42 +6946,28 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : i path_len ( __pop it )
     : i path_p ( __pop it )
     : i dirfd ( __pop it )
-    : ?String hp ( __dir_path it dirfd path_p path_len )
-    ?? hp {
-        T hs → {
-            : !v IoErr r ( dir_create ( string_data hs ) )
-            ( __push it ?? r { T x → 0 F e → ( __ioerr_errno e ) } )
-        }
-        F → { ( __push it 8 ) }
-    }
+    : HostPath hp ( __dir_path it dirfd path_p path_len F )
+    ? != 0 . hp errno { ( __push it . hp errno ) ^ v } {}
+    ( __push it ?? ( dir_create ( string_data . hp path ) ) { T x → 0 F e → ( __ioerr_errno e ) } )
 }
 
 @ __wasi_path_remove_directory inout InterpImpl it → v {
     : i path_len ( __pop it )
     : i path_p ( __pop it )
     : i dirfd ( __pop it )
-    : ?String hp ( __dir_path it dirfd path_p path_len )
-    ?? hp {
-        T hs → {
-            : i rc ( nurl_dir_remove ( string_data hs ) )
-            ( __push it ? == rc 0 0 ( __ioerr_errno ( _io_err_of_kind ( errno_kind ) ) ) )
-        }
-        F → { ( __push it 8 ) }
-    }
+    : HostPath hp ( __dir_path it dirfd path_p path_len F )
+    ? != 0 . hp errno { ( __push it . hp errno ) ^ v } {}
+    : i rc ( nurl_dir_remove ( string_data . hp path ) )
+    ( __push it ? == rc 0 0 ( __ioerr_errno ( _io_err_of_kind ( errno_kind ) ) ) )
 }
 
 @ __wasi_path_unlink_file inout InterpImpl it → v {
     : i path_len ( __pop it )
     : i path_p ( __pop it )
     : i dirfd ( __pop it )
-    : ?String hp ( __dir_path it dirfd path_p path_len )
-    ?? hp {
-        T hs → {
-            : !v IoErr r ( file_delete ( string_data hs ) )
-            ( __push it ?? r { T x → 0 F e → ( __ioerr_errno e ) } )
-        }
-        F → { ( __push it 8 ) }
-    }
+    : HostPath hp ( __dir_path it dirfd path_p path_len F )
+    ? != 0 . hp errno { ( __push it . hp errno ) ^ v } {}
+    ( __push it ?? ( file_delete ( string_data . hp path ) ) { T x → 0 F e → ( __ioerr_errno e ) } )
 }
 
 @ __wasi_path_rename inout InterpImpl it → v {
@@ -7391,20 +6977,11 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : i old_len ( __pop it )
     : i old_p ( __pop it )
     : i old_dirfd ( __pop it )
-    : ?String op ( __dir_path it old_dirfd old_p old_len )
-    : ?String np ( __dir_path it new_dirfd new_p new_len )
-    ?? op {
-        T os → {
-            ?? np {
-                T ns → {
-                    : !v IoErr r ( fs_rename ( string_data os ) ( string_data ns ) )
-                    ( __push it ?? r { T x → 0 F e → ( __ioerr_errno e ) } )
-                }
-                F → { ( __push it 8 ) }
-            }
-        }
-        F → { ( __push it 8 ) }
-    }
+    : HostPath op ( __dir_path it old_dirfd old_p old_len F )
+    ? != 0 . op errno { ( __push it . op errno ) ^ v } {}
+    : HostPath np ( __dir_path it new_dirfd new_p new_len F )
+    ? != 0 . np errno { ( __push it . np errno ) ^ v } {}
+    ( __push it ?? ( fs_rename ( string_data . op path ) ( string_data . np path ) ) { T x → 0 F e → ( __ioerr_errno e ) } )
 }
 
 // path_filestat_get(dirfd, flags, path_ptr, path_len, st_p): 64-byte filestat —
@@ -7415,11 +6992,9 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : i path_p ( __pop it )
     ( __pop it )  // lookup flags
     : i dirfd ( __pop it )
-    : ?String hp ( __dir_path it dirfd path_p path_len )
-    ?? hp {
-        T hs → { ( __path_filestat_in it hs st_p ) }
-        F → { ( __push it 8 ) }
-    }
+    : HostPath hp ( __dir_path it dirfd path_p path_len T )
+    ? != 0 . hp errno { ( __push it . hp errno ) ^ v } {}
+    ( __path_filestat_in it . hp path st_p )
 }
 
 @ __path_filestat_in inout InterpImpl it String hs i st_p → v {
@@ -7465,7 +7040,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
         F e → { = rc ( __ioerr_errno e ) }
         T names → {
             : i n ( vec_len [String] names )
-            : ~ i idx cookie
+            : ~ i idx ? < cookie 0 0 cookie
             : ~ b full F
             ~ & ! full < idx n {
                 : String nm ( vec_at [String] names idx )
@@ -7531,7 +7106,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : i rc ( vec_apply [WFd i] . c fds fd -1 \ inout WFd f → i {
         ? != . f kind 3 { ^ -1 } {}  // stdin/dir/closed → EOF
         : i dn ( vec_len [u] . f data )
-        : i maxio . it mem_bytes
+        : i maxio ( lin_bytes . it lin )
         : ~ i total 0
         : ~ i iv 0
         ~ & & ! ( __interp_trapped it ) < iv iovs_len <= iv maxio {
@@ -7816,7 +7391,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : i nsubs ( __pop it )
     : i out ( __pop it )
     : i in ( __pop it )
-    ? | < nsubs 0 > * nsubs 48 . it mem_bytes { ( __m_put_u32 it nev_p 0 ) ( __push it 28 ) ^ v } {}  // EINVAL
+    ? | < nsubs 0 > * nsubs 48 ( lin_bytes . it lin ) { ( __m_put_u32 it nev_p 0 ) ( __push it 28 ) ^ v } {}  // EINVAL
     : ~ i nev 0
     : ~ i sleep_ns -1  // shortest clock wait seen, -1 = none
     : ~ i k 0
@@ -7882,7 +7457,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     : i buf ( __pop it )
     // The destination buffer lives in linear memory, so a length larger than
     // memory is bogus — trap instead of allocating it.
-    ? > len . it mem_bytes { ( __trap it `random_get length exceeds memory` ) ( __push it 0 ) ^ v } {}
+    ? > len ( lin_bytes . it lin ) { ( __trap it `random_get length exceeds memory` ) ( __push it 0 ) ^ v } {}
     ? > len 0 {
         : ( Vec u ) tmp ( rand_bytes len )
         : ~ i k 0
@@ -7902,9 +7477,9 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     ( string_push_str m `+` )
     ( string_push_int m n )
     ( string_push_str m `, limit ` )
-    ( string_push_int m . it mem_bytes )
+    ( string_push_int m . . it lin bytes )
     ( string_push_str m `, pages ` )
-    ( string_push_int m . it mem_pages )
+    ( string_push_int m >> . . it lin bytes 16 )
     ( string_push_char m 41 )
     = . it trapmsg ( bytes_from_str ( string_data m ) )
 }
@@ -7921,118 +7496,222 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 
 // ── GPU host bridge (CUDA driver + NVRTC) ─────────────────────────
 // Guest imports (module "env") are hand-bridged to the real libcuda /
-// libnvrtc. Marshalling rule, matching packages/gpu/src/cuda.nu's ABI:
-//   • a `*u` parameter is a GUEST linear-memory OFFSET → host address is
-//     (host base of guest memory) + offset; NULL(0) stays NULL. libcuda
-//     reads/writes guest memory in place — data copies are zero-copy.
-//   • an `i` handle (CUcontext/CUmodule/CUfunction/nvrtcProgram) or a
-//     CUdeviceptr is a raw 64-bit value → passed straight through.
-// NOTE: raw host handles/device pointers are visible to the guest, exactly
-// as in native NURL. Safe for trusted compute (our own kernels); an
-// untrusted-guest deployment would add an id↔pointer handle table here.
+// libnvrtc, after packages/gpu/src/cuda.nu's ABI:
+//   • a pointer parameter is a guest linear-memory OFFSET, and what the
+//     library reads or writes there lies inside the memory or the call fails
+//     as one with an invalid argument does; data copies are made in place;
+//   • a handle (CUcontext, CUmodule, CUfunction, nvrtcProgram) is the
+//     library's own 64-bit value, and one it did not hand this program, or
+//     that is gone, fails the call: `handles` of the group lists them;
+//   • a device address goes to the driver as it is, which knows its own.
+// What a kernel does on the device is not checked by anybody: that is why
+// the embedder has to allow these imports (interp_allow_gpu).
 
-// Host base address of the guest linear memory (recomputed per call — a
-// memory.grow between host calls may relocate the backing).
-@ __gpu_base inout InterpImpl it → i { ^ ( __mem_base it ) }
+: i GPU_CTX 1
+: i GPU_MODULE 2
+: i GPU_FUNC 3
+: i GPU_PROG 4
 
-// Guest offset → host pointer (NULL stays NULL).
-unsafe @ __gpu_ptr inout InterpImpl it i off → *u {
-    : i o & off 4294967295
-    ? == o 0 { ^ # *u 0 } {}
-    ^ # *u + ( __gpu_base it ) o
+: i CUDA_INVALID 1  // CUDA_ERROR_INVALID_VALUE
+: i NVRTC_INVALID 3  // NVRTC_ERROR_INVALID_INPUT
+
+// A handle the library gave out, and what it belongs to (a function to its
+// module; otherwise 0).
+: GpuHandle { i kind i h i of }
+
+@ __gpu_has inout InterpImpl it i kind i h → b {
+    ^ ( locked_apply [Group b] . it group \ inout Group g → b {
+        ^ ( vec_any [GpuHandle] . g handles \ GpuHandle x → b { ^ & == . x kind kind == . x h h } )
+    } )
 }
 
+@ __gpu_add inout InterpImpl it i kind i h i of → v {
+    ( locked_update [Group] . it group \ inout Group g → v { ( vec_push [GpuHandle] . g handles @ GpuHandle { kind h of } ) } )
+}
+
+// The handle is gone, and what belongs to it.
+@ __gpu_gone inout InterpImpl it i kind i h → v {
+    ( locked_update [Group] . it group \ inout Group g → v {
+        ( vec_retain [GpuHandle] . g handles \ GpuHandle x → b { ^ ! | & == . x kind kind == . x h h & == . x of h == kind GPU_MODULE } )
+    } )
+}
+
+// The host's address of n bytes at guest offset `off`; null for offset 0,
+// a guest's null pointer, and when they are not all inside its memory. The
+// caller's part: raw.nu's lin_at's.
+// SAFETY: lin_at checks the range.
+raw @ __gpu_ptr inout InterpImpl it i off i n → *u {
+    : i o & off 4294967295
+    ? | == o 0 < n 0 { ^ # *u 0 } {}
+    : i _now ( lin_bytes . it lin )
+    ^ ( lin_at . it lin o n )
+}
+
+// Is there room for an n-byte answer at `off`?
+@ __gpu_slot inout InterpImpl it i off i n → b {
+    : i _now ( lin_bytes . it lin )
+    ^ & != 0 & off 4294967295 ( lin_has . it lin & off 4294967295 n )
+}
+
+@ __gpu_answer inout InterpImpl it i off i n i x → v { ( __mem_store it & off 4294967295 n x ) }
+
+// SAFETY: takes no memory.
 unsafe @ __cu_init inout InterpImpl it → v {
     : i flags ( __pop it )
     ( __push it # i ( cuInit # i32 flags ) )
 }
 
+// SAFETY: an int goes to four bytes of the guest's memory.
 unsafe @ __cu_device_get_count inout InterpImpl it → v {
-    : i count ( __pop it )
-    ( __push it # i ( cuDeviceGetCount ( __gpu_ptr it count ) ) )
+    : *u p ( __gpu_ptr it ( __pop it ) 4 )
+    ( __push it ? == # i p 0 CUDA_INVALID # i ( cuDeviceGetCount p ) )
 }
 
+// SAFETY: as __cu_device_get_count.
 unsafe @ __cu_device_get inout InterpImpl it → v {
     : i ordinal ( __pop it )
-    : i device ( __pop it )
-    ( __push it # i ( cuDeviceGet ( __gpu_ptr it device ) # i32 ordinal ) )
+    : *u p ( __gpu_ptr it ( __pop it ) 4 )
+    ( __push it ? == # i p 0 CUDA_INVALID # i ( cuDeviceGet p # i32 ordinal ) )
 }
 
+// SAFETY: at most `len` bytes are written, and they are inside; the library
+// takes an int.
 unsafe @ __cu_device_get_name inout InterpImpl it → v {
     : i dev ( __pop it )
-    : i len ( __pop it )
-    : i name ( __pop it )
-    ( __push it # i ( cuDeviceGetName ( __gpu_ptr it name ) # i32 len # i32 dev ) )
+    : i len & ( __pop it ) 2147483647
+    : *u p ( __gpu_ptr it ( __pop it ) len )
+    ( __push it ? | == # i p 0 == len 0 CUDA_INVALID # i ( cuDeviceGetName p # i32 len # i32 dev ) )
 }
 
+// SAFETY: the library writes the handle to a word of this function's.
 unsafe @ __cu_ctx_create inout InterpImpl it → v {
     : i dev ( __pop it )
     : i flags ( __pop it )
     : i pctx ( __pop it )
-    ( __push it # i ( cuCtxCreate ( __gpu_ptr it pctx ) # i32 flags # i32 dev ) )
+    ? ! ( __gpu_slot it pctx 8 ) { ( __push it CUDA_INVALID ) ^ v } {}
+    : ~ i h 0
+    : i rc # i ( cuCtxCreate h # i32 flags # i32 dev )
+    ? == rc 0 { ( __gpu_add it GPU_CTX h 0 ) } {}
+    ( __gpu_answer it pctx 8 h )
+    ( __push it rc )
 }
 
+// SAFETY: the context is one of this program's.
 unsafe @ __cu_ctx_destroy inout InterpImpl it → v {
     : i ctx ( __pop it )
+    ? ! ( __gpu_has it GPU_CTX ctx ) { ( __push it CUDA_INVALID ) ^ v } {}
+    ( __gpu_gone it GPU_CTX ctx )
     ( __push it # i ( cuCtxDestroy ctx ) )
 }
 
+// SAFETY: takes no memory.
 unsafe @ __cu_ctx_sync inout InterpImpl it → v { ( __push it # i ( cuCtxSynchronize ) ) }
 
-unsafe @ __cu_module_load inout InterpImpl it → v {
-    : i image ( __pop it )
-    : i module ( __pop it )
-    ( __push it # i ( cuModuleLoadData ( __gpu_ptr it module ) ( __gpu_ptr it image ) ) )
+// A module's image has no length of its own: PTX is text that ends with a
+// NUL, a cubin an ELF file whose header says where its tables are. A copy
+// of it, empty when it does not end inside the guest's memory.
+@ __gpu_image inout InterpImpl it i off → ( Vec u ) {
+    : ( Vec u ) out ( vec_new [u] )
+    : i o & off 4294967295
+    : i have - ( lin_bytes . it lin ) o
+    ? == o 0 { ^ out } {}
+    ? == 1179403647 ( lin_load . it lin o 4 ) {  // 7f 45 4c 46
+        : i secs ( lin_load . it lin + o 40 8 )
+        : i progs ( lin_load . it lin + o 32 8 )
+        ? | | | < secs 0 > secs have < progs 0 > progs have { ^ out } {}
+        : i secs_end + secs * ( lin_load . it lin + o 58 2 ) ( lin_load . it lin + o 60 2 )
+        : i progs_end + progs * ( lin_load . it lin + o 54 2 ) ( lin_load . it lin + o 56 2 )
+        : b _all ( lin_get . it lin o ? > secs_end progs_end secs_end progs_end out )
+        ^ out
+    } {}
+    : ~ i n 0
+    ~ & < n have != 0 ( lin_load . it lin + o n 1 ) { = n + n 1 }
+    ? < n have { : b _all ( lin_get . it lin o + n 1 out ) } {}
+    ^ out
 }
 
+// SAFETY: the image is whole (__gpu_image), and the library keeps its own
+// copy; the handle goes to a word of this function's.
+unsafe @ __cu_module_load inout InterpImpl it → v {
+    : ( Vec u ) image ( __gpu_image it ( __pop it ) )
+    : i pmod ( __pop it )
+    ? | == 0 ( vec_len [u] image ) ! ( __gpu_slot it pmod 8 ) { ( __push it CUDA_INVALID ) ^ v } {}
+    : ~ i h 0
+    : i rc # i ( cuModuleLoadData h ( vec_data [u] image ) )
+    ? == rc 0 { ( __gpu_add it GPU_MODULE h 0 ) } {}
+    ( __gpu_answer it pmod 8 h )
+    ( __push it rc )
+}
+
+// SAFETY: the module is one of this program's, and its functions go with it.
 unsafe @ __cu_module_unload inout InterpImpl it → v {
     : i module ( __pop it )
+    ? ! ( __gpu_has it GPU_MODULE module ) { ( __push it CUDA_INVALID ) ^ v } {}
+    ( __gpu_gone it GPU_MODULE module )
     ( __push it # i ( cuModuleUnload module ) )
 }
 
+// SAFETY: the module is one of this program's, the name a copy, and the
+// handle goes to a word of this function's.
 unsafe @ __cu_module_get_function inout InterpImpl it → v {
-    : i name ( __pop it )
+    : String name ( __net_cstr it ( __pop it ) )
     : i hmod ( __pop it )
-    : i hfunc ( __pop it )
-    ( __push it # i ( cuModuleGetFunction ( __gpu_ptr it hfunc ) hmod # s ( __gpu_ptr it name ) ) )
+    : i pfunc ( __pop it )
+    ? | ! ( __gpu_has it GPU_MODULE hmod ) ! ( __gpu_slot it pfunc 8 ) { ( __push it CUDA_INVALID ) ^ v } {}
+    : ~ i h 0
+    : i rc # i ( cuModuleGetFunction h hmod ( string_data name ) )
+    ? & == rc 0 ! ( __gpu_has it GPU_FUNC h ) { ( __gpu_add it GPU_FUNC h hmod ) } {}
+    ( __gpu_answer it pfunc 8 h )
+    ( __push it rc )
 }
 
+// SAFETY: the device address goes to a word of this function's.
 unsafe @ __cu_mem_alloc inout InterpImpl it → v {
     : i bytesize ( __pop it )
-    : i dptr ( __pop it )
-    ( __push it # i ( cuMemAlloc ( __gpu_ptr it dptr ) bytesize ) )
+    : i pdptr ( __pop it )
+    ? ! ( __gpu_slot it pdptr 8 ) { ( __push it CUDA_INVALID ) ^ v } {}
+    : ~ i at 0
+    : i rc # i ( cuMemAlloc at bytesize )
+    ( __gpu_answer it pdptr 8 at )
+    ( __push it rc )
 }
 
+// SAFETY: a device address, which the driver looks up.
 unsafe @ __cu_mem_free inout InterpImpl it → v {
     : i dptr ( __pop it )
     ( __push it # i ( cuMemFree dptr ) )
 }
 
+// SAFETY: the n bytes read are inside the guest's memory; the other address
+// is the device's.
 unsafe @ __cu_memcpy_htod inout InterpImpl it → v {
     : i n ( __pop it )
-    : i src ( __pop it )
+    : *u src ( __gpu_ptr it ( __pop it ) n )
     : i dst ( __pop it )
-    ( __push it # i ( cuMemcpyHtoD dst ( __gpu_ptr it src ) n ) )
+    ( __push it ? == n 0 0 ? == # i src 0 CUDA_INVALID # i ( cuMemcpyHtoD dst src n ) )
 }
 
+// SAFETY: as __cu_memcpy_htod, for the n bytes written.
 unsafe @ __cu_memcpy_dtoh inout InterpImpl it → v {
     : i n ( __pop it )
     : i src ( __pop it )
-    : i dst ( __pop it )
-    ( __push it # i ( cuMemcpyDtoH ( __gpu_ptr it dst ) src n ) )
+    : *u dst ( __gpu_ptr it ( __pop it ) n )
+    ( __push it ? == n 0 0 ? == # i dst 0 CUDA_INVALID # i ( cuMemcpyDtoH dst src n ) )
 }
-// cuLaunchKernel's `params` is a guest void** — an array of guest pointers,
-// each addressing an 8-byte argument cell in guest memory. CUDA needs a
-// HOST void** whose entries are host addresses. Since the arg cells live in
-// guest memory, translate each entry to (base + entry). The kernel's own
-// parameter count bounds how many entries CUDA reads; the guest builds the
-// array contiguously and each entry points at base_args + i*8, so the region
-// is contiguous — reconstruct a host copy the same length as the guest array
-// implies. We don't know the exact count here, so we translate a bounded run
-// (up to __GPU_MAX_ARGS) of entries; CUDA reads only the real count and
-// ignores the rest, and each translated entry is a valid host address.
-@ __GPU_MAX_ARGS → i { ^ 64 }
 
+// The most a kernel's parameters may have between them, and how many of them
+// a launch hands on.
+: i GPU_PARAM_BYTES 32768
+: i GPU_PARAMS 256
+
+// cuLaunchKernel's `params` is a guest void**: each entry the guest address
+// of an argument. The library reads as many entries as the kernel has
+// parameters, and at each as many bytes as that parameter has, both of which
+// only it knows. So it gets an array of its own with every entry there may
+// be, and each leads to GPU_PARAM_BYTES bytes: the guest's memory itself, or
+// zeros for an entry that is null or leads too close to the memory's end.
+// SAFETY: that, and the function is one of this program's. A stream would
+// be a handle the guest made up, `extra` a pointer: neither is passed on.
 unsafe @ __cu_launch_kernel inout InterpImpl it → v {
     : i extra ( __pop it )
     : i params ( __pop it )
@@ -8045,100 +7724,153 @@ unsafe @ __cu_launch_kernel inout InterpImpl it → v {
     : i gy ( __pop it )
     : i gx ( __pop it )
     : i f ( __pop it )
-    : i base ( __gpu_base it )
+    ? | | ! ( __gpu_has it GPU_FUNC f ) != stream 0 != extra 0 { ( __push it CUDA_INVALID ) ^ v } {}
     : i poff & params 4294967295
-    // Build a host void** by translating each guest entry (guest ptr → host
-    // ptr) into a fresh host buffer. Entry i lives at guest offset poff+i*8.
-    : ( Vec i ) hostv ( vec_zeroed [i] ( __GPU_MAX_ARGS ) )
-    : *u hostp # *u ( vec_data [i] hostv )
-    : i memlen . it mem_bytes
+    : i _now ( lin_bytes . it lin )
+    // copies of the arguments at the memory's end, behind GPU_PARAM_BYTES zeros
+    : ( Vec i ) ends ( vec_new [i] )
+    : ( Vec u ) tail ( vec_zeroed [u] GPU_PARAM_BYTES )
+    : ( Vec i ) host ( vec_new [i] )
     : ~ i k 0
-    ~ & < k ( __GPU_MAX_ARGS ) <= + + poff * k 8 8 memlen {
-        : i ent & ( __mem_load it + poff * k 8 8 0 ) 4294967295
-        ( nurl_poke hostp k ? == ent 0 0 + base ent )
+    ~ < k GPU_PARAMS {
+        : i ent ? == poff 0 0 & ( lin_load . it lin + poff * k 8 8 ) 4294967295
+        : i at # i ( __gpu_ptr it ent GPU_PARAM_BYTES )
+        ( vec_push [i] host at )
+        ( vec_push [i] ends -1 )
+        ? & == at 0 & != ent 0 ( lin_has . it lin ent 1 ) {
+            ( vec_put [i] ends k ( vec_len [u] tail ) )
+            : b _ok ( lin_get . it lin ent - . . it lin bytes ent tail )
+            : b _ok2 ( vec_resize_zeroed [u] tail + ( vec_len [u] tail ) GPU_PARAM_BYTES )
+        } {}
         = k + k 1
     }
-    : i rc # i ( cuLaunchKernel f # i32 gx # i32 gy # i32 gz # i32 bx # i32 by # i32 bz # i32 sh stream hostp extra )
-    ( __push it rc )
+    : i base ( bytes_addr tail )
+    = k 0
+    ~ < k GPU_PARAMS {
+        ? == 0 ( vec_at [i] host k ) { ( vec_put [i] host k + base ? < ( vec_at [i] ends k ) 0 0 ( vec_at [i] ends k ) ) } {}
+        = k + k 1
+    }
+    ( __push it # i ( cuLaunchKernel f # i32 gx # i32 gy # i32 gz # i32 bx # i32 by # i32 bz # i32 sh 0 # *u ( vec_data [i] host ) 0 ) )
 }
 
 @ __cu_get_error_name inout InterpImpl it → v {
-    // Writes a HOST const char* into the guest out-slot — unusable as a guest
-    // offset. Write NULL so cuda_error_name falls back to a static string;
-    // diagnostics only, never on the compute path.
+    // The library's answer is a HOST const char*, no use to the guest: null,
+    // so cuda_error_name falls back to a static string; diagnostics only.
     : i pstr ( __pop it )
     : i err ( __pop it )
     ( __mem_store it & pstr 4294967295 8 0 )
     ( __push it 0 )
 }
 
+// A guest char** of n strings, copied.
+@ __gpu_strings inout InterpImpl it i off i n → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : i _now ( lin_bytes . it lin )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_push [String] out ( __net_cstr it ( lin_load . it lin + & off 4294967295 * k 8 8 ) ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+// Their addresses, for the library.
+// The caller keeps the strings as long as it uses them.
+@ __gpu_addrs ( Vec String ) v → ( Vec i ) {
+    : ( Vec i ) out ( vec_with_cap [i] + ( vec_len [String] v ) 1 )
+    : ~ i k 0
+    ~ < k ( vec_len [String] v ) { ( vec_push [i] out # i ( string_data ( vec_at [String] v k ) ) ) = k + k 1 }
+    ( vec_push [i] out 0 )
+    ^ out
+}
+
+: i NVRTC_STRINGS 256  // of a compile's options, or a program's headers
+
+// SAFETY: every string is a copy that outlives the call, and both lists have
+// `nh` of them; the handle goes to a word of this function's.
 unsafe @ __nvrtc_create inout InterpImpl it → v {
     : i incs ( __pop it )
     : i headers ( __pop it )
-    : i nh ( __pop it )
-    : i name ( __pop it )
-    : i src ( __pop it )
-    : i prog ( __pop it )
-    ( __push it # i ( nvrtcCreateProgram ( __gpu_ptr it prog ) # s ( __gpu_ptr it src ) # s ( __gpu_ptr it name ) # i32 nh ( __gpu_ptr it headers ) ( __gpu_ptr it incs ) ) )
-}
-// nvrtcCompileProgram's `opts` is a guest char** — like cuLaunchKernel's
-// params, each ENTRY is itself a guest pointer libnvrtc would dereference, so
-// a host copy of the array is built with every entry translated (guest offset
-// → host address). nopt bounds the array exactly; entries past guest memory
-// (a hostile/broken module) become NULL rather than wild host pointers.
-unsafe @ __nvrtc_compile inout InterpImpl it → v {
-    : i opts ( __pop it )
-    : i nopt ( __pop it )
-    : i prog ( __pop it )
-    : i n & nopt 4294967295
-    : i poff & opts 4294967295
-    ? | <= n 0 == poff 0 {
-        ( __push it # i ( nvrtcCompileProgram prog # i32 nopt # *u 0 ) )
-        ^ v
-    } {}
-    ? > n 256 { ( __trap it `nvrtcCompileProgram: too many options` ) ^ v } {}
-    : i base ( __gpu_base it )
-    : ( Vec i ) hostv ( vec_zeroed [i] n )
-    : *u hostp # *u ( vec_data [i] hostv )
-    : i memlen . it mem_bytes
-    : ~ i k 0
-    ~ < k n {
-        : ~ i ent 0
-        ? <= + + poff * k 8 8 memlen { = ent & ( __mem_load it + poff * k 8 8 0 ) 4294967295 } {}
-        ( nurl_poke hostp k ? == ent 0 0 + base ent )
-        = k + k 1
-    }
-    : i rc # i ( nvrtcCompileProgram prog # i32 nopt hostp )
+    : i nh & ( __pop it ) 4294967295
+    : String name ( __net_cstr it ( __pop it ) )
+    : String src ( __net_cstr it ( __pop it ) )
+    : i pprog ( __pop it )
+    ? | > nh NVRTC_STRINGS ! ( __gpu_slot it pprog 8 ) { ( __push it NVRTC_INVALID ) ^ v } {}
+    : ( Vec String ) hs ( __gpu_strings it headers nh )
+    : ( Vec String ) is ( __gpu_strings it incs nh )
+    : ( Vec i ) ha ( __gpu_addrs hs )
+    : ( Vec i ) ia ( __gpu_addrs is )
+    : ~ i h 0
+    : i rc # i ( nvrtcCreateProgram h ( string_data src ) ( string_data name ) # i32 nh ? == nh 0 # *u 0 # *u ( vec_data [i] ha ) ? == nh 0 # *u 0 # *u ( vec_data [i] ia ) )
+    ? == rc 0 { ( __gpu_add it GPU_PROG h 0 ) } {}
+    ( __gpu_answer it pprog 8 h )
     ( __push it rc )
 }
 
-unsafe @ __nvrtc_ptx_size inout InterpImpl it → v {
-    : i sz ( __pop it )
+// SAFETY: the program is one of this guest's, and there are `n` options,
+// copies that outlive the call.
+unsafe @ __nvrtc_compile inout InterpImpl it → v {
+    : i opts ( __pop it )
+    : i n & ( __pop it ) 4294967295
     : i prog ( __pop it )
-    ( __push it # i ( nvrtcGetPTXSize prog ( __gpu_ptr it sz ) ) )
+    ? ! ( __gpu_has it GPU_PROG prog ) { ( __push it NVRTC_INVALID ) ^ v } {}
+    ? > n NVRTC_STRINGS { ( __trap it `nvrtcCompileProgram: too many options` ) ^ v } {}
+    : ( Vec String ) os ( __gpu_strings it opts n )
+    : ( Vec i ) oa ( __gpu_addrs os )
+    ( __push it # i ( nvrtcCompileProgram prog # i32 n ? == n 0 # *u 0 # *u ( vec_data [i] oa ) ) )
 }
 
+// SAFETY: the program is one of this guest's; the size goes to eight bytes
+// of its memory.
+unsafe @ __nvrtc_ptx_size inout InterpImpl it → v {
+    : *u p ( __gpu_ptr it ( __pop it ) 8 )
+    : i prog ( __pop it )
+    ( __push it ? | == # i p 0 ! ( __gpu_has it GPU_PROG prog ) NVRTC_INVALID # i ( nvrtcGetPTXSize prog p ) )
+}
+
+// SAFETY: as __nvrtc_ptx_size; the library writes as many bytes as it says
+// the PTX has.
 unsafe @ __nvrtc_get_ptx inout InterpImpl it → v {
     : i ptx ( __pop it )
     : i prog ( __pop it )
-    ( __push it # i ( nvrtcGetPTX prog ( __gpu_ptr it ptx ) ) )
+    ? ! ( __gpu_has it GPU_PROG prog ) { ( __push it NVRTC_INVALID ) ^ v } {}
+    : ( Vec i ) size ( vec_zeroed [i] 1 )
+    : i rc # i ( nvrtcGetPTXSize prog # *u ( vec_data [i] size ) )
+    ? != rc 0 { ( __push it rc ) ^ v } {}
+    : *u p ( __gpu_ptr it ptx ( vec_at [i] size 0 ) )
+    ( __push it ? == # i p 0 NVRTC_INVALID # i ( nvrtcGetPTX prog p ) )
 }
 
+// SAFETY: as __nvrtc_ptx_size.
 unsafe @ __nvrtc_log_size inout InterpImpl it → v {
-    : i sz ( __pop it )
+    : *u p ( __gpu_ptr it ( __pop it ) 8 )
     : i prog ( __pop it )
-    ( __push it # i ( nvrtcGetProgramLogSize prog ( __gpu_ptr it sz ) ) )
+    ( __push it ? | == # i p 0 ! ( __gpu_has it GPU_PROG prog ) NVRTC_INVALID # i ( nvrtcGetProgramLogSize prog p ) )
 }
 
+// SAFETY: as __nvrtc_get_ptx, for the log.
 unsafe @ __nvrtc_get_log inout InterpImpl it → v {
     : i log ( __pop it )
     : i prog ( __pop it )
-    ( __push it # i ( nvrtcGetProgramLog prog ( __gpu_ptr it log ) ) )
+    ? ! ( __gpu_has it GPU_PROG prog ) { ( __push it NVRTC_INVALID ) ^ v } {}
+    : ( Vec i ) size ( vec_zeroed [i] 1 )
+    : i rc # i ( nvrtcGetProgramLogSize prog # *u ( vec_data [i] size ) )
+    ? != rc 0 { ( __push it rc ) ^ v } {}
+    : *u p ( __gpu_ptr it log ( vec_at [i] size 0 ) )
+    ( __push it ? == # i p 0 NVRTC_INVALID # i ( nvrtcGetProgramLog prog p ) )
 }
 
+// The guest passes the address of its handle, which is null afterwards.
+// SAFETY: the program is one of this guest's.
 unsafe @ __nvrtc_destroy inout InterpImpl it → v {
-    : i prog ( __pop it )
-    ( __push it # i ( nvrtcDestroyProgram ( __gpu_ptr it prog ) ) )
+    : i pprog ( __pop it )
+    ? ! ( __gpu_slot it pprog 8 ) { ( __push it NVRTC_INVALID ) ^ v } {}
+    : ~ i h ( __mem_load it & pprog 4294967295 8 0 )
+    ? ! ( __gpu_has it GPU_PROG h ) { ( __push it NVRTC_INVALID ) ^ v } {}
+    ( __gpu_gone it GPU_PROG h )
+    : i rc # i ( nvrtcDestroyProgram h )
+    ( __gpu_answer it pprog 8 h )
+    ( __push it rc )
 }
 
 // GPU host-import dispatch (module "env"). Returns T if handled.
@@ -8194,28 +7926,24 @@ unsafe @ __nvrtc_destroy inout InterpImpl it → v {
 //     dereference on demand. An index can only miss.
 
 // Guest (ptr,len) span → host pointer; 0 when it leaves linear memory.
-unsafe @ __net_span inout InterpImpl it i off i len → s {
-    : i o & off 4294967295
-    : i n . it mem_bytes
-    ? | < len 0 > + o len n { ^ # s 0 } {}
-    ^ # s + ( __mem_base it ) o
+// The caller's part: raw.nu's lin_at's.
+// SAFETY: lin_at checks the range.
+raw @ __net_span inout InterpImpl it i off i len → s {
+    : i _now ( lin_bytes . it lin )
+    ^ # s ( lin_at . it lin & off 4294967295 len )
 }
 
-// Guest pointer to a NUL-terminated string → host `s`. A string with no
-// terminator inside linear memory reads as empty rather than running off
-// the end of the buffer.
-unsafe @ __net_cstr inout InterpImpl it i off → s {
+// The guest's NUL-terminated string at `off`, copied: what another of its
+// threads writes meanwhile does not matter to the host. A string with no
+// terminator inside linear memory reads as empty.
+@ __net_cstr inout InterpImpl it i off → String {
     : i o & off 4294967295
-    : i n . it mem_bytes
-    ? >= o n { ^ `` } {}
-    : *u mb # *u ( __mem_base it )
+    : i n ( lin_bytes . it lin )
     : ~ i k o
-    : ~ b term F
-    ~ & < k n ! term {
-        ? == # i . mb k 0 { = term T } { = k + k 1 }
-    }
-    ? term { ^ # s + ( __mem_base it ) o } {}
-    ^ ``
+    ~ & < k n != 0 ( lin_load . it lin k 1 ) { = k + k 1 }
+    : ( Vec u ) text ( vec_new [u] )
+    ? < k n { : b _ok ( lin_get . it lin o - k o text ) } {}
+    ^ ( bytes_to_str text )
 }
 
 // Copy a host string into the guest's buffer, truncating at `cap`, and
@@ -8242,239 +7970,304 @@ unsafe @ __net_cstr inout InterpImpl it i off → s {
     ^ ( __net_put_str it off cap ( string_data own ) )
 }
 
-// The handle table is per-INSTANCE, so every thread of a threaded guest
-// shares it — and they open sockets concurrently (a relay's accept
-// fibers, a worker, an MCP coordinator, all in one module). Without a
-// lock two registrations race for the same free slot: one handle
-// overwrites the other, and the loser then reads a socket that belongs
-// to somebody else. That surfaced far away as a wild pointer inside the
-// guest's own frame parser. The critical sections here are table-only —
-// no blocking host call happens while the lock is held.
-unsafe @ __net_reg inout InterpImpl it0 i h i kind → i {
+// The table of sockets is the program's, shared by its threads (`group`):
+// they open and close sockets at once, and each step on the table is one
+// under its lock. No host call that can block is made while it is held.
+
+// A slot for host handle h; its index, 0 when h is none.
+@ __net_reg inout InterpImpl it i h b tcp b listener → i {
     ? == h 0 { ^ 0 } {}
-    : ~ * InterpImpl it ( __host it0 )
-    ( __atom_lock )
-    : i n ( vec_len [i] . it nethandles )
-    : ~ i slot 0
-    : ~ i k 1
-    ~ & < k n == slot 0 {
-        ?? ( vec_get [i] . it nethandles k ) { T v → { ? == v 0 { = slot k } {} } F → {} }
-        = k + k 1
-    }
-    ? == slot 0 {
-        ( vec_push [i] . it nethandles h )
-        ( vec_push [i] . it netkinds kind )
-        ( __atom_unlock )
+    : NetSlot x @ NetSlot { h tcp listener 1 0 ( vec_new [u] ) }
+    ^ ( locked_apply [Group i] . it group \ inout Group g → i {
+        : i n ( vec_len [NetSlot] . g nets )
+        : ~ i k 1
+        ~ < k n {
+            ? == 0 . ( vec_at [NetSlot] . g nets k ) h { ( vec_put [NetSlot] . g nets k x ) ^ k } {}
+            = k + k 1
+        }
+        ( vec_push [NetSlot] . g nets x )
         ^ n
-    } {}
-    ( vec_set [i] . it nethandles slot h )
-    ( vec_set [i] . it netkinds slot kind )
-    ( __atom_unlock )
-    ^ slot
+    } )
 }
 
-// Guest index → host handle; 0 for anything the guest made up.
-unsafe @ __net_h inout InterpImpl it0 i idx → i {
-    : ~ * InterpImpl it ( __host it0 )
-    ? <= idx 0 { ^ 0 } {}
-    ( __atom_lock )
-    : ~ i h 0
-    ? < idx ( vec_len [i] . it nethandles ) {
-        = h ?? ( vec_get [i] . it nethandles idx ) { T v → v F → 0 }
-    } {}
-    ( __atom_unlock )
-    ^ h
+// One host call on a socket: while this lives, `h` is a live host handle of
+// the kind that was asked for, or 0.
+: NetUse { ( Locked Group ) g i idx i h }
+
+@ NetUse_drop sink NetUse u → v { ? != 0 . u h { ( __net_leave . u g . u idx ) } {} }
+
+// Guest index → host handle; 0 for anything the guest made up, closed, or
+// got for a socket of the other kind.
+@ __net_use inout InterpImpl it i idx b tcp → NetUse {
+    : i h ( locked_apply [Group i] . it group \ inout Group g → i {
+        ^ ( vec_apply [NetSlot i] . g nets idx 0 \ inout NetSlot x → i {
+            ? | | == . x h 0 <= . x refs 0 != . x tcp tcp { ^ 0 } {}
+            = . x busy + . x busy 1
+            ^ . x h
+        } )
+    } )
+    ^ @ NetUse { ( Locked_share [Group] . it group ) idx h }
 }
 
-// Retire an index — the host handle is already closed by the caller.
-unsafe @ __net_drop inout InterpImpl it0 i idx → v {
-    : ~ * InterpImpl it ( __host it0 )
-    ( __atom_lock )
-    ? | <= idx 0 >= idx ( vec_len [i] . it nethandles ) { ( __atom_unlock ) ^ v } {}
-    ( vec_set [i] . it nethandles idx 0 )
-    ( vec_set [i] . it netkinds idx 0 )
-    ( __atom_unlock )
+// A host call is over. Whoever ends the last one on a socket the guest has
+// let go of releases it.
+// SAFETY: the slot is emptied before the handle is released, by the one call
+// that found nobody else on it.
+unsafe @ __net_leave ( Locked Group ) grp i idx → v {
+    : NetSlot was ( locked_apply [Group NetSlot] grp \ inout Group g → NetSlot {
+        ^ ( vec_apply [NetSlot NetSlot] . g nets idx ( __net_free ) \ inout NetSlot x → NetSlot {
+            = . x busy - . x busy 1
+            ? | > . x busy 0 > . x refs 0 { ^ ( __net_free ) } {}
+            : NetSlot old @ NetSlot { . x h . x tcp . x listener 0 0 ( vec_new [u] ) }
+            = x ( __net_free )
+            ^ old
+        } )
+    } )
+    ? == . was h 0 { ^ v } {}
+    ? . was tcp { ( nurl_tcp_close . was h ) } { ( nurl_udp_close . was h ) }
+}
+
+@ __net_ref inout InterpImpl it i idx → v {
+    : NetUse u ( __net_use it idx T )
+    ? == 0 . u h { ^ v } {}
+    : b _ok ( locked_apply [Group b] . it group \ inout Group g → b { ^ ( vec_update [NetSlot] . g nets idx \ inout NetSlot x → v { = . x refs + . x refs 1 } ) } )
+}
+
+// The guest lets go of one reference to a socket; with the last one it is
+// closed, and calls other threads have running on it end.
+// SAFETY: `u` keeps the handle alive over the shutdown.
+unsafe @ __net_unref inout InterpImpl it i idx b tcp → v {
+    : NetUse u ( __net_use it idx tcp )
+    ? == 0 . u h { ^ v } {}
+    : NetSlot now ( locked_apply [Group NetSlot] . it group \ inout Group g → NetSlot {
+        ^ ( vec_apply [NetSlot NetSlot] . g nets idx ( __net_free ) \ inout NetSlot x → NetSlot { = . x refs - . x refs 1 ^ x } )
+    } )
+    ? | != . now refs 0 <= . now busy 1 { ^ v } {}  // (alone on it: closed as `u` goes)
+    ? . now listener { ( nurl_tcp_shutdown . u h ) } { ? tcp { ( nurl_tcp_conn_shutdown . u h 1 ) } { ( nurl_udp_shutdown . u h ) } }
 }
 
 // Close every socket the guest left open. A wasm module that exits (or
 // traps) mid-flight would otherwise leak the host's descriptors, which
 // matters most for the embedded case: swarm-mcp runs kernels in-process.
-@ __interp_net_close_all inout InterpImpl it → v { ( __net_close_handles . it nethandles . it netkinds ) }
-
-unsafe @ __net_close_handles ( Vec i ) hs ( Vec i ) kinds → v {
-    : i n ( vec_len [i] hs )
+@ __net_close_all ( Locked Group ) grp → v {
+    : i n ( locked_apply [Group i] grp \ inout Group g → i { ^ ( vec_len [NetSlot] . g nets ) } )
     : ~ i k 1
     ~ < k n {
-        : i h ?? ( vec_get [i] hs k ) { T v → v F → 0 }
-        ? != h 0 {
-            : i kind ?? ( vec_get [i] kinds k ) { T v → v F → 0 }
-            ? == kind 2 { ( nurl_udp_close h ) } { ( nurl_tcp_close h ) }
-            ( vec_set [i] hs k 0 )
-            ( vec_set [i] kinds k 0 )
-        } {}
+        : b open ( locked_apply [Group b] grp \ inout Group g → b {
+            ^ ( vec_apply [NetSlot b] . g nets k F \ inout NetSlot x → b {
+                ? == 0 . x h { ^ F } {}
+                = . x refs 0
+                = . x busy + . x busy 1
+                ^ T
+            } )
+        } )
+        ? open { ( __net_leave grp k ) } {}
         = k + k 1
     }
 }
 
-@ interp_net_close_all Interp h → v { ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v { ( __interp_net_close_all it ) } ) }
+@ interp_net_close_all Interp h → v { ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v { ( __net_close_all . it group ) } ) }
 
+// Who a UDP socket talks to is text the host's record of it owns and
+// udp_connect replaces, and who sent the last datagram is the slot's: both
+// are read and written under the table's lock, since two threads may use the
+// socket at once.
+// SAFETY: `u` keeps the handle alive, and the host's text is replaced and
+// copied only here and in __udp_peer.
+unsafe @ __udp_connect NetUse u String host i port → i {
+    : i h . u h
+    : i idx . u idx
+    ^ ( locked_apply [Group i] . u g \ inout Group g → i {
+        : b _ok ( vec_update [NetSlot] . g nets idx \ inout NetSlot x → v { = . x from ( vec_new [u] ) } )
+        ^ ( nurl_udp_connect h ( string_data host ) port )
+    } )
+}
+
+// SAFETY: as __udp_connect.
+unsafe @ __udp_peer NetUse u → String {
+    : i h . u h
+    : i idx . u idx
+    ^ ( locked_apply [Group String] . u g \ inout Group g → String {
+        : ( Vec u ) from ( vec_apply [NetSlot ( Vec u )] . g nets idx ( vec_new [u] ) \ inout NetSlot x → ( Vec u ) { ^ ( vec_clone [u] . x from ) } )
+        ? == 0 ( vec_len [u] from ) { ^ ( string_from ( nurl_udp_peer_addr h ) ) } {}
+        ^ ( string_adopt ( nurl_udp_addr_format ( vec_data [u] from ) ) )
+    } )
+}
+
+// The caller's part: n bytes at p to write to.
+// SAFETY: `from` has the 24 bytes an address takes.
+raw @ __udp_recv_from NetUse u s p i n → i {
+    : ( Vec u ) from ( vec_zeroed [u] 24 )
+    : i got ( nurl_udp_recv_into . u h # *u p n ( vec_data [u] from ) )
+    ? < got 0 { ^ got } {}
+    : i idx . u idx
+    : b _ok ( locked_apply [Group b] . u g \ inout Group g → b { ^ ( vec_update [NetSlot] . g nets idx \ inout NetSlot x → v { = . x from ( vec_clone [u] from ) } ) } )
+    ^ got
+}
+
+// SAFETY: `u` keeps the host's handle alive for the call it is made for, and a
+// span lies inside the guest's memory, which neither moves nor goes while a
+// host function runs; text is handed over as a copy.
 unsafe @ __net_dispatch inout InterpImpl it ( Vec u ) field → b {
     // ── TCP ──
     ? ( __feq field `tcp_listen` ) {
         : i backlog ( __pop it ) : i port ( __pop it ) : i hp ( __pop it )
-        ( __push it ( __net_reg it ( nurl_tcp_listen ( __net_cstr it hp ) port backlog ) 1 ) ) ^ T } {}
+        : String host ( __net_cstr it hp )
+        ( __push it ( __net_reg it ( nurl_tcp_listen ( string_data host ) port backlog ) T T ) ) ^ T } {}
     ? ( __feq field `tcp_connect` ) {
         : i port ( __pop it ) : i hp ( __pop it )
-        ( __push it ( __net_reg it ( nurl_tcp_connect ( __net_cstr it hp ) port ) 1 ) ) ^ T } {}
+        : String host ( __net_cstr it hp )
+        ( __push it ( __net_reg it ( nurl_tcp_connect ( string_data host ) port ) T F ) ) ^ T } {}
     ? ( __feq field `tcp_accept` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 0 ( __net_reg it ( nurl_tcp_accept h ) 1 ) ) ^ T } {}
+        : NetUse u ( __net_use it ( __pop it ) T )
+        ( __push it ? == . u h 0 0 ( __net_reg it ( nurl_tcp_accept . u h ) T F ) ) ^ T } {}
     ? ( __feq field `tcp_read` ) {
-        : i n ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
+        : i n ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
         : s p ( __net_span it bp n )
-        ( __push it ? | == h 0 == # i p 0 -1 ( nurl_tcp_read h p n ) ) ^ T } {}
+        ( __push it ? | == . u h 0 == # i p 0 -1 ( nurl_tcp_read . u h p n ) ) ^ T } {}
     ? ( __feq field `tcp_write` ) {
-        : i n ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
+        : i n ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
         : s p ( __net_span it bp n )
-        ( __push it ? | == h 0 == # i p 0 -1 ( nurl_tcp_write h p n ) ) ^ T } {}
+        ( __push it ? | == . u h 0 == # i p 0 -1 ( nurl_tcp_write . u h p n ) ) ^ T } {}
     ? ( __feq field `tcp_close` ) {
-        : i idx ( __pop it ) : i h ( __net_h it idx )
-        ? != h 0 { ( nurl_tcp_close h ) ( __net_drop it idx ) } {}
-        ^ T } {}
+        ( __net_unref it ( __pop it ) T ) ^ T } {}
     ? ( __feq field `tcp_shutdown` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ? != h 0 { ( nurl_tcp_shutdown h ) } {}
+        : NetUse u ( __net_use it ( __pop it ) T )
+        ? != . u h 0 { ( nurl_tcp_shutdown . u h ) } {}
         ^ T } {}
     ? ( __feq field `tcp_err_kind` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 8 ( nurl_tcp_err_kind h ) ) ^ T } {}
+        : NetUse u ( __net_use it ( __pop it ) T )
+        ( __push it ? == . u h 0 8 ( nurl_tcp_err_kind . u h ) ) ^ T } {}
     ? ( __feq field `tcp_set_timeout` ) {
-        : i ms ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ? != h 0 { ( nurl_tcp_set_timeout h ms ) } {}
+        : i ms ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
+        ? != . u h 0 { ( nurl_tcp_set_timeout . u h ms ) } {}
         ^ T } {}
     ? ( __feq field `tcp_set_send_buffer` ) {
-        : i bytes ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 6 ( nurl_tcp_set_send_buffer h bytes ) ) ^ T } {}
+        : i bytes ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
+        ( __push it ? == . u h 0 6 ( nurl_tcp_set_send_buffer . u h bytes ) ) ^ T } {}
     ? ( __feq field `tcp_timeout_ms` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 0 ( nurl_tcp_timeout_ms h ) ) ^ T } {}
+        : NetUse u ( __net_use it ( __pop it ) T )
+        ( __push it ? == . u h 0 0 ( nurl_tcp_timeout_ms . u h ) ) ^ T } {}
     ? ( __feq field `tcp_set_write_deadline` ) {
-        : i ns ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ? != h 0 { ( nurl_tcp_set_write_deadline h ns ) } {}
+        : i ns ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
+        ? != . u h 0 { ( nurl_tcp_set_write_deadline . u h ns ) } {}
         ^ T } {}
     ? ( __feq field `tcp_write_deadline` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 0 ( nurl_tcp_write_deadline h ) ) ^ T } {}
+        : NetUse u ( __net_use it ( __pop it ) T )
+        ( __push it ? == . u h 0 0 ( nurl_tcp_write_deadline . u h ) ) ^ T } {}
     ? ( __feq field `tcp_write_wait_ms` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 0 ( nurl_tcp_write_wait_ms h ) ) ^ T } {}
+        : NetUse u ( __net_use it ( __pop it ) T )
+        ( __push it ? == . u h 0 0 ( nurl_tcp_write_wait_ms . u h ) ) ^ T } {}
     ? ( __feq field `tcp_write_nowait` ) {
-        : i n ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
+        : i n ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
         : s p ( __net_span it bp n )
-        ( __push it ? | == h 0 == # i p 0 -1 ( nurl_tcp_write_nowait h p n ) ) ^ T } {}
+        ( __push it ? | == . u h 0 == # i p 0 -1 ( nurl_tcp_write_nowait . u h p n ) ) ^ T } {}
     ? ( __feq field `tcp_wait_io` ) {
-        : i ms ( __pop it ) : i events ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 -1 ( nurl_tcp_wait_io h events ms ) ) ^ T } {}
+        : i ms ( __pop it ) : i events ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
+        ( __push it ? == . u h 0 -1 ( nurl_tcp_wait_io . u h events ms ) ) ^ T } {}
     ? ( __feq field `tcp_read_nowait` ) {
-        : i n ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
+        : i n ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
         : s p ( __net_span it bp n )
-        ( __push it ? | == h 0 == # i p 0 -1 ( nurl_tcp_read_nowait h p n ) ) ^ T } {}
+        ( __push it ? | == . u h 0 == # i p 0 -1 ( nurl_tcp_read_nowait . u h p n ) ) ^ T } {}
     ? ( __feq field `tcp_peer_addr` ) {
-        : i cap ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 0 ( __net_put_str it bp cap ( nurl_tcp_peer_addr h ) ) ) ^ T } {}
+        : i cap ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
+        ( __push it ? == . u h 0 0 ( __net_put_str it bp cap ( nurl_tcp_peer_addr . u h ) ) ) ^ T } {}
     ? ( __feq field `tcp_local_addr` ) {
-        : i cap ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 0 ( __net_put_owned it bp cap ( nurl_tcp_local_addr h ) ) ) ^ T } {}
+        : i cap ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
+        ( __push it ? == . u h 0 0 ( __net_put_owned it bp cap ( nurl_tcp_local_addr . u h ) ) ) ^ T } {}
     ? ( __feq field `tcp_get_fd` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 -1 ( nurl_tcp_get_fd h ) ) ^ T } {}
+        : NetUse u ( __net_use it ( __pop it ) T )
+        ( __push it ? == . u h 0 -1 ( nurl_tcp_get_fd . u h ) ) ^ T } {}
     ? ( __feq field `tcp_set_nonblock` ) {
-        : i on ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ? != h 0 { ( nurl_tcp_set_nonblock h on ) } {}
+        : i on ( __pop it ) : NetUse u ( __net_use it ( __pop it ) T )
+        ? != . u h 0 { ( nurl_tcp_set_nonblock . u h on ) } {}
         ^ T } {}
     ? ( __feq field `tcp_ref` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ? != h 0 { ( nurl_tcp_ref h ) } {}
-        ^ T } {}
+        ( __net_ref it ( __pop it ) ) ^ T } {}
     ? ( __feq field `tcp_unref` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ? != h 0 { ( nurl_tcp_unref h ) } {}
-        ^ T } {}
+        ( __net_unref it ( __pop it ) T ) ^ T } {}
     // ── UDP ──
     ? ( __feq field `udp_bind` ) {
         : i port ( __pop it ) : i hp ( __pop it )
-        ( __push it ( __net_reg it ( nurl_udp_bind ( __net_cstr it hp ) port ) 2 ) ) ^ T } {}
+        : String host ( __net_cstr it hp )
+        ( __push it ( __net_reg it ( nurl_udp_bind ( string_data host ) port ) F F ) ) ^ T } {}
     ? ( __feq field `udp_connect` ) {
-        : i port ( __pop it ) : i hp ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 -1 ( nurl_udp_connect h ( __net_cstr it hp ) port ) ) ^ T } {}
+        : i port ( __pop it ) : i hp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
+        ( __push it ? == . u h 0 -1 ( __udp_connect u ( __net_cstr it hp ) port ) ) ^ T } {}
     ? ( __feq field `udp_send` ) {
-        : i n ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
+        : i n ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
         : s p ( __net_span it bp n )
-        ( __push it ? | == h 0 == # i p 0 -1 ( nurl_udp_send h p n ) ) ^ T } {}
+        ( __push it ? | == . u h 0 == # i p 0 -1 ( nurl_udp_send . u h p n ) ) ^ T } {}
     ? ( __feq field `udp_recv` ) {
-        : i n ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
+        : i n ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
         : s p ( __net_span it bp n )
-        ( __push it ? | == h 0 == # i p 0 -1 ( nurl_udp_recv h p n ) ) ^ T } {}
+        ( __push it ? | == . u h 0 == # i p 0 -1 ( nurl_udp_recv . u h p n ) ) ^ T } {}
     ? ( __feq field `udp_send_to` ) {
-        : i port ( __pop it ) : i hp ( __pop it ) : i n ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
+        : i port ( __pop it ) : i hp ( __pop it ) : i n ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
         : s p ( __net_span it bp n )
-        ( __push it ? | == h 0 == # i p 0 -1 ( nurl_udp_send_to h p n ( __net_cstr it hp ) port ) ) ^ T } {}
+        : String host ( __net_cstr it hp )
+        ( __push it ? | == . u h 0 == # i p 0 -1 ( nurl_udp_send_to . u h p n ( string_data host ) port ) ) ^ T } {}
     ? ( __feq field `udp_recv_from` ) {
-        : i n ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
+        : i n ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
         : s p ( __net_span it bp n )
-        ( __push it ? | == h 0 == # i p 0 -1 ( nurl_udp_recv_from h p n ) ) ^ T } {}
+        ( __push it ? | == . u h 0 == # i p 0 -1 ( __udp_recv_from u p n ) ) ^ T } {}
     ? ( __feq field `udp_close` ) {
-        : i idx ( __pop it ) : i h ( __net_h it idx )
-        ? != h 0 { ( nurl_udp_close h ) ( __net_drop it idx ) } {}
-        ^ T } {}
+        ( __net_unref it ( __pop it ) F ) ^ T } {}
     ? ( __feq field `udp_err_kind` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 8 ( nurl_udp_err_kind h ) ) ^ T } {}
+        : NetUse u ( __net_use it ( __pop it ) F )
+        ( __push it ? == . u h 0 8 ( nurl_udp_err_kind . u h ) ) ^ T } {}
     ? ( __feq field `udp_peer_addr` ) {
-        : i cap ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 0 ( __net_put_str it bp cap ( nurl_udp_peer_addr h ) ) ) ^ T } {}
+        : i cap ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
+        ( __push it ? == . u h 0 0 ( __net_put_str it bp cap ( string_data ( __udp_peer u ) ) ) ) ^ T } {}
     ? ( __feq field `udp_local_addr` ) {
-        : i cap ( __pop it ) : i bp ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 0 ( __net_put_owned it bp cap ( nurl_udp_local_addr h ) ) ) ^ T } {}
+        : i cap ( __pop it ) : i bp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
+        ( __push it ? == . u h 0 0 ( __net_put_owned it bp cap ( nurl_udp_local_addr . u h ) ) ) ^ T } {}
     ? ( __feq field `udp_set_timeout` ) {
-        : i ms ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ? != h 0 { ( nurl_udp_set_timeout h ms ) } {}
+        : i ms ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
+        ? != . u h 0 { ( nurl_udp_set_timeout . u h ms ) } {}
         ^ T } {}
     ? ( __feq field `udp_set_nonblock` ) {
-        : i on ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ? != h 0 { ( nurl_udp_set_nonblock h on ) } {}
+        : i on ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
+        ? != . u h 0 { ( nurl_udp_set_nonblock . u h on ) } {}
         ^ T } {}
     ? ( __feq field `udp_family` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 -1 ( nurl_udp_family h ) ) ^ T } {}
+        : NetUse u ( __net_use it ( __pop it ) F )
+        ( __push it ? == . u h 0 -1 ( nurl_udp_family . u h ) ) ^ T } {}
     ? ( __feq field `udp_get_fd` ) {
-        : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 -1 ( nurl_udp_get_fd h ) ) ^ T } {}
+        : NetUse u ( __net_use it ( __pop it ) F )
+        ( __push it ? == . u h 0 -1 ( nurl_udp_get_fd . u h ) ) ^ T } {}
     ? ( __feq field `udp_set_broadcast` ) {
-        : i on ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 -1 ( nurl_udp_set_broadcast h on ) ) ^ T } {}
+        : i on ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
+        ( __push it ? == . u h 0 -1 ( nurl_udp_set_broadcast . u h on ) ) ^ T } {}
     ? ( __feq field `udp_join_group` ) {
-        : i ip ( __pop it ) : i gp ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 -1 ( nurl_udp_join_group h ( __net_cstr it gp ) ( __net_cstr it ip ) ) ) ^ T } {}
+        : i ip ( __pop it ) : i gp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
+        : String group ( __net_cstr it gp )
+        : String iface ( __net_cstr it ip )
+        ( __push it ? == . u h 0 -1 ( nurl_udp_join_group . u h ( string_data group ) ( string_data iface ) ) ) ^ T } {}
     ? ( __feq field `udp_leave_group` ) {
-        : i ip ( __pop it ) : i gp ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 -1 ( nurl_udp_leave_group h ( __net_cstr it gp ) ( __net_cstr it ip ) ) ) ^ T } {}
+        : i ip ( __pop it ) : i gp ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
+        : String group ( __net_cstr it gp )
+        : String iface ( __net_cstr it ip )
+        ( __push it ? == . u h 0 -1 ( nurl_udp_leave_group . u h ( string_data group ) ( string_data iface ) ) ) ^ T } {}
     ? ( __feq field `udp_set_multicast_ttl` ) {
-        : i ttl ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 -1 ( nurl_udp_set_multicast_ttl h ttl ) ) ^ T } {}
+        : i ttl ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
+        ( __push it ? == . u h 0 -1 ( nurl_udp_set_multicast_ttl . u h ttl ) ) ^ T } {}
     ? ( __feq field `udp_set_multicast_loop` ) {
-        : i on ( __pop it ) : i h ( __net_h it ( __pop it ) )
-        ( __push it ? == h 0 -1 ( nurl_udp_set_multicast_loop h on ) ) ^ T } {}
+        : i on ( __pop it ) : NetUse u ( __net_use it ( __pop it ) F )
+        ( __push it ? == . u h 0 -1 ( nurl_udp_set_multicast_loop . u h on ) ) ^ T } {}
     // ── DNS ──
     ? ( __feq field `dns_resolve` ) {
         : i cap ( __pop it ) : i bp ( __pop it ) : i hp ( __pop it )
-        ( __push it ( __net_put_owned it bp cap ( nurl_dns_resolve ( __net_cstr it hp ) ) ) ) ^ T } {}
+        : String host ( __net_cstr it hp )
+        ( __push it ( __net_put_owned it bp cap ( nurl_dns_resolve ( string_data host ) ) ) ) ^ T } {}
     ? ( __feq field `dns_resolve_port` ) {
         : i cap ( __pop it ) : i bp ( __pop it ) : i port ( __pop it ) : i hp ( __pop it )
-        ( __push it ( __net_put_owned it bp cap ( nurl_dns_resolve_port ( __net_cstr it hp ) port ) ) ) ^ T } {}
+        : String host ( __net_cstr it hp )
+        ( __push it ( __net_put_owned it bp cap ( nurl_dns_resolve_port ( string_data host ) port ) ) ) ^ T } {}
     ? ( __feq field `dns_reverse` ) {
         : i cap ( __pop it ) : i bp ( __pop it ) : i ip ( __pop it )
-        ( __push it ( __net_put_owned it bp cap ( nurl_dns_reverse ( __net_cstr it ip ) ) ) ) ^ T } {}
+        : String text ( __net_cstr it ip )
+        ( __push it ( __net_put_owned it bp cap ( nurl_dns_reverse ( string_data text ) ) ) ) ^ T } {}
     ^ F
 }
 
@@ -8492,50 +8285,59 @@ unsafe @ __net_dispatch inout InterpImpl it ( Vec u ) field → b {
 // the host sets the new instance's exported `__stack_pointer` from it
 // before the first call. Without the export the spawn is refused rather
 // than letting two threads share one stack.
-unsafe @ __wasi_thread_spawn inout InterpImpl it → v {
+@ __wasi_thread_spawn inout InterpImpl it → v {
     : i start_arg ( __pop it )
-    : ~ * InterpImpl ho ( __host it )
-    : ~ * ModuleImpl m # *ModuleImpl . ho mod
-    ? == . ho tstart_fidx -2 {
-        = . ho tstart_fidx ( _module_export_func . m 0 `wasi_thread_start` )
-        = . ho sp_global ( _module_export_global . m 0 `__stack_pointer` )
-    } {}
-    : i fidx . ho tstart_fidx
-    : i spg . ho sp_global
-    ? | < fidx 0 < spg 0 { ( __push it -1 ) ^ v } {}
-    : i stack_top ( __m_get_u32 it + start_arg 8 )
-    ? == stack_top 0 { ( __push it -1 ) ^ v } {}
-    ( __atom_lock )
-    : i tid . ho next_tid
-    = . ho next_tid + tid 1
-    ( __atom_unlock )
-    // The runtime runs the thread on its own copy of this closure's env, so
-    // nothing here has to outlive the spawn.
+    // Only a shared memory may be another thread's too: it never moves.
+    ?? ( lin_share . it lin ) {
+        T mem → {
+            : ModuleImpl m ( module_impl . it modh )
+            : i fidx ( _module_export_func m `wasi_thread_start` )
+            : i spg ( _module_export_global m `__stack_pointer` )
+            : i stack_top ( __m_get_u32 it + start_arg 8 )
+            ? | | < fidx 0 < spg 0 == stack_top 0 { ( __push it -1 ) ^ v } {}
+            ( __push it ( __thread_start it mem fidx spg stack_top start_arg ) )
+        }
+        F → { ( __push it -1 ) }
+    }
+}
+
+// Runs function `fidx` on a thread of its own; its id, -1 when the host has
+// no thread to give.
+@ __thread_start inout InterpImpl it LinShare mem i fidx i spg i stack_top i start_arg → i {
+    : i tid ( locked_apply [Group i] . it group \ inout Group g → i { : i t . g next_tid = . g next_tid + t 1 ^ t } )
+    : Module mh ( Module_share . it modh )
+    : ( Locked Group ) grp ( Locked_share [Group] . it group )
+    : ( Locked WasiCtx ) wasi ( Locked_share [WasiCtx] . it wasi )
+    : ( Arc ArgEnv ) ae ( arc_clone [ArgEnv] . it argenv )
+    : i depth . it max_depth
+    : b cap . it cap
+    : b gpu . it gpu_ok
+    : b net . it net_ok
     : ( @ v ) body \ → v {
-        // The thread's instance, dropped when the body ends.
-        : ( Arc InterpImpl ) cinst ( __interp_thread_new . ho 0 )
-        : ~ * InterpImpl child ( arc_ptr [InterpImpl] cinst )
+        : ~ InterpImpl child ( __instance_new mh ( lin_of_share ( lin_share_again mem ) ) ( Locked_share [Group] grp ) ( Locked_share [WasiCtx] wasi ) ( arc_clone [ArgEnv] ae ) )
+        = . child max_depth depth
+        = . child cap cap
+        = . child gpu_ok gpu
+        = . child net_ok net
+        // C cannot assign a wasm global: the host gives the thread its stack.
         ( vec_set [i] . child globals spg stack_top )
         ( vec_push [i] . child vs tid )
         ( vec_push [i] . child vs start_arg )
-        ( __exec_func . child 0 fidx )
+        ( __exec_func child fidx )
         // A trap kills only this thread, so it has to be reported here or
         // it is silent: the guest's join just never completes.
-        ? ( __interp_trapped . child 0 ) {
+        ? ( __interp_trapped child ) {
             ( nurl_eprint `nwasm: thread trap: ` )
             ( nurl_eprintln ( string_data ( bytes_to_str . child trapmsg ) ) )
         } {}
-        ( __interp_flush . child 0 )
-        ( __thread_unregister . child 0 )
+        ( __interp_flush child )
     }
-    ?? ( thread_spawn body ) {
+    ^ ?? ( thread_spawn body ) {
         T t → {
-            ( __atom_lock )
-            ( vec_push [Thread] . ho thread_joins t )
-            ( __atom_unlock )
-            ( __push it tid )
+            ( locked_update [Group] grp \ inout Group g → v { ( vec_push [Thread] . g joins t ) } )
+            tid
         }
-        F e → { ( __push it -1 ) }
+        F e → -1
     }
 }
 
@@ -8674,32 +8476,6 @@ unsafe @ __wasi_thread_spawn inout InterpImpl it → v {
     ? != 0 & lo << 1 - nbits 1 { ^ - lo << 1 nbits } { ^ lo }
 }
 
-// Callers bounds-check dst/src/n before calling (memory.copy / memory.fill
-// / memory.init do it up front, spec-style); these just move the bytes.
-// nurl_memmove is the overlap-safe one — memory.copy allows aliasing.
-unsafe @ __mem_copy inout InterpImpl it i dst i src i n → v {
-    ? <= n 0 { ^ v } {}
-    : s base # s ( __mem_base it )
-    ( nurl_memmove # s + # i base dst # s + # i base src n )
-}
-
-unsafe @ __mem_fill inout InterpImpl it i dst i val i n → v {
-    ? <= n 0 { ^ v } {}
-    : s base # s ( __mem_base it )
-    ( nurl_memset # s + # i base dst & val 255 n )
-}
-
-// The *DataSeg / *ElemSeg at segment index k (#s 0 if out of range).
-unsafe @ __data_at inout ModuleImpl m i k → s {
-    ? | < k 0 >= k ( vec_len [( Box DataSeg )] . m datas ) { ^ # s 0 } {}
-    ^ ?? ( vec_get [( Box DataSeg )] . m datas k ) { T x → # s ( box_ptr [DataSeg] x ) F → # s 0 }
-}
-
-unsafe @ __elem_at inout ModuleImpl m i k → s {
-    ? | < k 0 >= k ( vec_len [( Box ElemSeg )] . m elems ) { ^ # s 0 } {}
-    ^ ?? ( vec_get [( Box ElemSeg )] . m elems k ) { T x → # s ( box_ptr [ElemSeg] x ) F → # s 0 }
-}
-
 // `sub` and the one index operand some subops carry (`bop`) arrive predecoded.
 // ── 0xfe: the threads proposal's atomics ──────────────────────────
 //
@@ -8717,37 +8493,21 @@ unsafe @ __elem_at inout ModuleImpl m i k → s {
 // names: spurious wakeups are explicitly allowed, and the guest already
 // re-tests its condition in a loop.
 
-: ~ i g_atom_mx 0  // *pthread_mutex_t, the one atomics lock
-: ~ i g_atom_cv 0  // *pthread_cond_t, where waiters sleep
+: Mutex g_atom_mx ( mutex_new )  // the one atomics lock
+: Cond g_atom_cv ( cond_new )  // where waiters sleep
 : ~ i g_atom_gen 0  // bumped by every notify; a waiter watches it change
 : ~ i g_atom_waiters 0  // sleepers right now, for notify's return value
 
-// The lock and the condvar live side by side in this buffer, which is
-// never grown, so their addresses stay put.
-: ~ ( Vec u ) g_atom_mem 0
+@ __atom_lock → v { ( mutex_lock g_atom_mx ) }
 
-// Created once, from the thread that instantiates — before any guest
-// thread exists, so this is not itself a race.
-unsafe @ __atom_init → v {
-    ? != g_atom_mx 0 { ^ v } {}
-    : i at & + ( nurl_native_sizeof `pthread_mutex_t` ) 15 -16  // the condvar's offset, 16-aligned
-    = g_atom_mem ( vec_zeroed [u] + at ( nurl_native_sizeof `pthread_cond_t` ) )
-    : i base # i ( vec_data [u] g_atom_mem )
-    ( pthread_mutex_init # *u base # *u 0 )
-    = g_atom_mx base
-    ( pthread_cond_init # *u + base at # *u 0 )
-    = g_atom_cv + base at
-}
-
-unsafe @ __atom_lock → v { ( __atom_init ) ( pthread_mutex_lock # *u # s g_atom_mx ) }
-
-unsafe @ __atom_unlock → v { ( pthread_mutex_unlock # *u # s g_atom_mx ) }
+@ __atom_unlock → v { ( mutex_unlock g_atom_mx ) }
 
 // Natural alignment is required by the spec: an unaligned atomic traps
 // rather than being emulated.
 @ __atom_check inout InterpImpl it i ea i w → b {
     ? != 0 % ea w { ( __trap it `unaligned atomic access` ) ^ F } {}
-    ? | < ea 0 > + ea w . it mem_bytes { ( __trap it `atomic access out of bounds` ) ^ F } {}
+    : i _now ( lin_bytes . it lin )
+    ? ! ( lin_has . it lin ea w ) { ( __trap it `atomic access out of bounds` ) ^ F } {}
     ^ T
 }
 
@@ -8757,36 +8517,30 @@ unsafe @ __atom_unlock → v { ( pthread_mutex_unlock # *u # s g_atom_mx ) }
     ^ & v - << 1 * 8 w 1
 }
 
-unsafe @ __atom_notify i count → i {
+@ __atom_notify i count → i {
     ( __atom_lock )
     = g_atom_gen + g_atom_gen 1
     : i woke ? < count g_atom_waiters count g_atom_waiters
-    ( pthread_cond_broadcast # *u # s g_atom_cv )
+    ( cond_broadcast g_atom_cv )
     ( __atom_unlock )
     ^ ? < woke 0 0 woke
 }
 
 // 0 = woken, 1 = the value had already changed, 2 = timed out.
 // `timeout` is nanoseconds, negative for "no timeout".
-unsafe @ __atom_wait inout InterpImpl it i ea i w i expected i timeout → i {
+@ __atom_wait inout InterpImpl it i ea i w i expected i timeout → i {
     ( __atom_lock )
     : i cur ( __mem_load it ea w 0 )
     ? != cur ( __atom_mask expected w ) { ( __atom_unlock ) ^ 1 } {}
     : i g0 g_atom_gen
     = g_atom_waiters + g_atom_waiters 1
     : ~ i res 0
-    ? < timeout 0 {
-        ~ == g_atom_gen g0 { ( pthread_cond_wait # *u # s g_atom_cv # *u # s g_atom_mx ) }
-    } {
-        // A finite timeout polls rather than using pthread_cond_timedwait:
-        // one less FFI surface (and one less struct timespec) for a path
-        // the guest's own mutexes take only when they gave up spinning.
-        : i deadline + ( monotonic_ns ) timeout
-        ~ & == g_atom_gen g0 == res 0 {
-            ( __atom_unlock )
-            ( sleep_ms 1 )
-            ( __atom_lock )
-            ? >= ( monotonic_ns ) deadline { = res 2 } {}
+    : i start ( monotonic_ns )
+    ~ & == g_atom_gen g0 == res 0 {
+        ? < timeout 0 { ( cond_wait g_atom_cv g_atom_mx ) } {
+            : i left - timeout - ( monotonic_ns ) start
+            // (an hour at most in one go: milliseconds the host can count)
+            ? <= left 0 { = res 2 } { : b _w ( cond_wait_ms g_atom_cv g_atom_mx ? > left 3600000000000 3600000 + / left 1000000 1 ) }
         }
     }
     = g_atom_waiters - g_atom_waiters 1
@@ -8887,49 +8641,40 @@ unsafe @ __atom_wait inout InterpImpl it i ea i w i expected i timeout → i {
     ( __trap it `unsupported atomic opcode` )
 }
 
-unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
-    // Table and segments are the instantiating thread's (shared).
-    : ~ * InterpImpl tho ( __host it )
+@ __exec_fc inout InterpImpl it i sub i bop → v {
     ? == sub 8 {  // memory.init dataidx: copy from a passive data segment
         : i didx bop
         : i n ( __u32 ( __pop it ) )
         : i src ( __u32 ( __pop it ) )
         : i dst ( __u32 ( __pop it ) )
-        : ~ * ModuleImpl m # *ModuleImpl . it mod
-        : s dp ( __data_at . m 0 didx )
-        : i dropped ?? ( vec_get [i] . tho data_dropped didx ) { T x → x F → 1 }
-        ? | == # i dp 0 & == dropped 1 > n 0 { ( __trap it `memory.init: dropped or bad data segment` ) ^ v } {}
-        : *DataSeg ds # *DataSeg dp
-        ? | > + src n ( vec_len [u] . ds bytes ) > + dst n . it mem_bytes {
-            ( __trap it `memory access out of bounds` ) ^ v } {}
-        : *u mb # *u ( __mem_base it )
-        : ~ i k 0
-        ~ < k n {
-            = . mb + dst k ?? ( vec_get [u] . ds bytes + src k ) { T x → x F → # u 0 }
-            = k + k 1
-        }
+        : ModuleImpl m ( module_impl . it modh )
+        : i dropped ?? ( vec_get [i] . it data_dropped didx ) { T x → x F → 1 }
+        ? | >= didx ( vec_len [( Box DataSeg )] . m datas ) & == dropped 1 > n 0 { ( __trap it `memory.init: dropped or bad data segment` ) ^ v } {}
+        : DataSeg ds ( box_get [DataSeg] ( vec_at [( Box DataSeg )] . m datas didx ) )
+        : i _now ( lin_bytes . it lin )
+        ? | > + src n ( vec_len [u] . ds bytes ) ! ( lin_put . it lin dst ( slice_window [u] ( slice_from_vec [u] . ds bytes ) src n ) ) {
+            ( __trap it `memory access out of bounds` ) } {}
         ^ v
     } {}
     ? == sub 9 {  // data.drop
         : i didx bop
-        ? < didx ( vec_len [i] . tho data_dropped ) { ( vec_set [i] . tho data_dropped didx 1 ) } {}
+        ? < didx ( vec_len [i] . it data_dropped ) { ( vec_set [i] . it data_dropped didx 1 ) } {}
         ^ v
     } {}
     ? == sub 10 {  // memory.copy — bounds checked up front (no partial writes)
         : i n ( __u32 ( __pop it ) )
         : i src ( __u32 ( __pop it ) )
         : i dst ( __u32 ( __pop it ) )
-        : i mn . it mem_bytes
-        ? | > + src n mn > + dst n mn { ( __trap it `memory access out of bounds` ) ^ v } {}
-        ( __mem_copy it dst src n )
+        : i _now ( lin_bytes . it lin )
+        ? ! ( lin_copy . it lin dst src n ) { ( __trap it `memory access out of bounds` ) } {}
         ^ v
     } {}
     ? == sub 11 {  // memory.fill — bounds checked up front
         : i n ( __u32 ( __pop it ) )
         : i val & ( __pop it ) 255
         : i dst ( __u32 ( __pop it ) )
-        ? > + dst n . it mem_bytes { ( __trap it `memory access out of bounds` ) ^ v } {}
-        ( __mem_fill it dst val n )
+        : i _now ( lin_bytes . it lin )
+        ? ! ( lin_fill . it lin dst val n ) { ( __trap it `memory access out of bounds` ) } {}
         ^ v
     } {}
     ? == sub 12 {  // table.init elemidx: copy from a passive element segment
@@ -8937,64 +8682,62 @@ unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
         : i n ( __u32 ( __pop it ) )
         : i src ( __u32 ( __pop it ) )
         : i dst ( __u32 ( __pop it ) )
-        : ~ * ModuleImpl m # *ModuleImpl . it mod
-        : s ep ( __elem_at . m 0 eidx )
-        : i dropped ?? ( vec_get [i] . tho elem_dropped eidx ) { T x → x F → 1 }
-        ? | == # i ep 0 & == dropped 1 > n 0 { ( __trap it `table.init: dropped or bad element segment` ) ^ v } {}
-        : *ElemSeg es # *ElemSeg ep
-        ? | > + src n ( vec_len [i] . es funcs ) > + dst n ( vec_len [i] . tho table ) {
+        : ModuleImpl m ( module_impl . it modh )
+        : i dropped ?? ( vec_get [i] . it elem_dropped eidx ) { T x → x F → 1 }
+        ? | >= eidx ( vec_len [( Box ElemSeg )] . m elems ) & == dropped 1 > n 0 { ( __trap it `table.init: dropped or bad element segment` ) ^ v } {}
+        : ElemSeg es ( box_get [ElemSeg] ( vec_at [( Box ElemSeg )] . m elems eidx ) )
+        ? | > + src n ( vec_len [i] . es funcs ) > + dst n ( vec_len [i] . it table ) {
             ( __trap it `out of bounds table access` ) ^ v } {}
         ( __tslot_drop it dst n )
         : ~ i k 0
         ~ < k n {
-            ( vec_set [i] . tho table + dst k ?? ( vec_get [i] . es funcs + src k ) { T x → x F → -1 } )
+            ( vec_set [i] . it table + dst k ?? ( vec_get [i] . es funcs + src k ) { T x → x F → -1 } )
             = k + k 1
         }
         ^ v
     } {}
     ? == sub 13 {  // elem.drop
         : i eidx bop
-        ? < eidx ( vec_len [i] . tho elem_dropped ) { ( vec_set [i] . tho elem_dropped eidx 1 ) } {}
+        ? < eidx ( vec_len [i] . it elem_dropped ) { ( vec_set [i] . it elem_dropped eidx 1 ) } {}
         ^ v
     } {}
     ? == sub 14 {  // table.copy — overlap-safe within the one table
         : i n ( __u32 ( __pop it ) )
         : i src ( __u32 ( __pop it ) )
         : i dst ( __u32 ( __pop it ) )
-        : i tn ( vec_len [i] . tho table )
+        : i tn ( vec_len [i] . it table )
         ? | > + src n tn > + dst n tn { ( __trap it `out of bounds table access` ) ^ v } {}
         ( __tslot_drop it dst n )
         ? > dst src {
             : ~ i k - n 1
-            ~ >= k 0 { ( vec_set [i] . tho table + dst k ?? ( vec_get [i] . tho table + src k ) { T x → x F → -1 } ) = k - k 1 }
+            ~ >= k 0 { ( vec_set [i] . it table + dst k ?? ( vec_get [i] . it table + src k ) { T x → x F → -1 } ) = k - k 1 }
         } {
             : ~ i k 0
-            ~ < k n { ( vec_set [i] . tho table + dst k ?? ( vec_get [i] . tho table + src k ) { T x → x F → -1 } ) = k + k 1 }
+            ~ < k n { ( vec_set [i] . it table + dst k ?? ( vec_get [i] . it table + src k ) { T x → x F → -1 } ) = k + k 1 }
         }
         ^ v
     } {}
     ? == sub 15 {  // table.grow: [init n] → old size, or −1 past the maximum
         : i n ( __u32 ( __pop it ) )
         : i init ( __pop it )
-        : ~ * ModuleImpl m # *ModuleImpl . it mod
-        : i old ( vec_len [i] . tho table )
-        : ~ i limit 10000000
-        ? >= . m table_max 0 { = limit . m table_max } {}
+        : i tmax . ( module_impl . it modh ) table_max
+        : i old ( vec_len [i] . it table )
+        : i limit ? & >= tmax 0 < tmax 10000000 tmax 10000000
         ? > + old n limit { ( __push it -1 ) ^ v } {}
         : ~ i k 0
-        ~ < k n { ( vec_push [i] . tho table init ) = k + k 1 }
-        ( __tslots_fit it . m 0 )
+        ~ < k n { ( vec_push [i] . it table init ) = k + k 1 }
+        ( __tslots_fit it )
         ( __push it old )
         ^ v
     } {}
-    ? == sub 16 { ( __push it ( vec_len [i] . tho table ) ) ^ v } {}  // table.size
+    ? == sub 16 { ( __push it ( vec_len [i] . it table ) ) ^ v } {}  // table.size
     ? == sub 17 {  // table.fill
         : i n ( __u32 ( __pop it ) )
         : i val ( __pop it )
         : i dst ( __u32 ( __pop it ) )
-        ? > + dst n ( vec_len [i] . tho table ) { ( __trap it `out of bounds table access` ) ^ v } {}
+        ? > + dst n ( vec_len [i] . it table ) { ( __trap it `out of bounds table access` ) ^ v } {}
         : ~ i k 0
-        ~ < k n { ( vec_set [i] . tho table + dst k val ) = k + k 1 }
+        ~ < k n { ( vec_set [i] . it table + dst k val ) = k + k 1 }
         ( __tslot_drop it dst n )
         ^ v
     } {}
