@@ -100,7 +100,7 @@ unsafe @ __io_woken → b { ^ != ( nurl_bare_io_woken ) 0 }
 : Waiter { i fd i wr i coro i adm i prev i next }
 
 // Per fd slot, what its last read and its last write were told (-1: none yet),
-// and the coroutine that write was of (IoNow.who; 0: it has read since) — see
+// and the coroutine that write was of (__who; 0: it has read since) — see
 // nurl_tcp_err_kind.
 : IoSaid { ( Vec i ) r_err ( Vec i ) w_err ( Vec i ) w_by }
 
@@ -790,21 +790,18 @@ unsafe @ __wake_at i slot → v {
 
 // ── the ABI ──────────────────────────────────────────────────────
 
-// What the calls were told, and the running coroutine (the main context
-// included; never 0).
-: IoNow { IoSaid said i who }
-
-@ __io_now → IoNow { ^ @ IoNow { . ( __shim ) said + ( nurl_fiber_current ) 1 } }
+// The running coroutine, the main context included; never 0.
+@ __who → i { ^ + ( nurl_fiber_current ) 1 }
 
 // What went wrong is asked for after the call, by the coroutine that made it,
 // while another may read from or write to the same connection: a caller is told
 // of its own call, as errno is a thread's.
 @ nurl_tcp_err_kind i handle → i {
-    : IoNow io ( __io_now )
+    : Shim sh ( __shim )
     : i slot - handle 3
-    ? && >= slot 0 < slot ( vec_len [i] . . io said w_by ) {
-        ? == ( vec_at [i] . . io said w_by slot ) . io who { ^ ( vec_at [i] . . io said w_err slot ) } {}
-        ? >= ( vec_at [i] . . io said r_err slot ) 0 { ^ ( vec_at [i] . . io said r_err slot ) } {}
+    ? && >= slot 0 < slot ( vec_len [i] . . sh said w_by ) {
+        ? == ( vec_at [i] . . sh said w_by slot ) ( __who ) { ^ ( vec_at [i] . . sh said w_err slot ) } {}
+        ? >= ( vec_at [i] . . sh said r_err slot ) 0 { ^ ( vec_at [i] . . sh said r_err slot ) } {}
     } {}
     ^ ( sock_err ( __tab ) handle )
 }
@@ -824,23 +821,23 @@ unsafe @ __wake_at i slot → v {
 
 // A read of `conn` ends with `err` (0: none), and `answer` is what it answers.
 @ __read_ends i conn i err i answer → i {
-    : IoNow io ( __io_now )
-    : i slot ( __io_slot . io said conn )
+    : Shim sh ( __shim )
+    : i slot ( __io_slot . sh said conn )
     ? >= slot 0 {
-        : b _e ( vec_set [i] . . io said r_err slot err )
+        : b _e ( vec_set [i] . . sh said r_err slot err )
         // (only its own: another may write meanwhile)
-        ? == ( vec_at [i] . . io said w_by slot ) . io who { : b _w ( vec_set [i] . . io said w_by slot 0 ) } {}
+        ? == ( vec_at [i] . . sh said w_by slot ) ( __who ) { : b _w ( vec_set [i] . . sh said w_by slot 0 ) } {}
     } {}
     ^ answer
 }
 
 // … a write.
 @ __write_ends i conn i err i answer → i {
-    : IoNow io ( __io_now )
-    : i slot ( __io_slot . io said conn )
+    : Shim sh ( __shim )
+    : i slot ( __io_slot . sh said conn )
     ? >= slot 0 {
-        : b _e ( vec_set [i] . . io said w_err slot err )
-        : b _w ( vec_set [i] . . io said w_by slot . io who )
+        : b _e ( vec_set [i] . . sh said w_err slot err )
+        : b _w ( vec_set [i] . . sh said w_by slot ( __who ) )
     } {}
     ^ answer
 }
