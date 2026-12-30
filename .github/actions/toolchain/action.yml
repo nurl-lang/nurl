@@ -1,0 +1,24 @@
+name: toolchain
+description: >-
+  The toolchain that this run's job of the same name built from this tree
+  (tools/ci_toolchain.sh), in place of a build of two minutes.
+inputs:
+  name:
+    description: "the artifact: toolchain, toolchain-san (built with --san) or toolchain-certify (with nurl-cert)"
+    default: toolchain
+runs:
+  using: composite
+  steps:
+    # (Not tools/fetch_artifacts.sh: it asks the REST API, which answers a
+    # repository's workflows a thousand times an hour, and a run has twenty of
+    # these. The action does not; the Buffer that Node warns of is its own.)
+    - name: Fetch the toolchain this run built
+      uses: actions/download-artifact@v8
+      env:
+        NODE_OPTIONS: --no-deprecation
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/toolchain
+    - name: Unpack it
+      shell: bash
+      run: tools/ci_toolchain.sh unpack "$RUNNER_TEMP/toolchain/toolchain.tar.zst"

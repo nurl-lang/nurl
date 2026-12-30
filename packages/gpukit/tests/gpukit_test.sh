@@ -337,6 +337,13 @@ else
     bad "piecescheck build"; tail -4 "$WORK/piecesbuild.err"
 fi
 
+# Buffers, tables and memory let go of while something still stands for them.
+if $NURL tests/lifecheck.nu "$WORK/lifecheck" >/dev/null 2>"$WORK/lifebuild.err"; then
+    two_backends life "$WORK/lifecheck" "nothing in use is freed"
+else
+    bad "lifecheck build"; tail -4 "$WORK/lifebuild.err"
+fi
+
 # PERM: byte selection from two words (__byte_perm), against a host
 # recomputation — the C build and the device.
 if $NURL tests/permcheck.nu "$WORK/permcheck" >/dev/null 2>"$WORK/permbuild.err"; then
@@ -398,11 +405,11 @@ else
 fi
 
 # AddressSanitizer over the device layer + op family.
-for t in devcheck opscheck checkedcheck; do
+for t in devcheck opscheck checkedcheck lifecheck; do
     if NURL_SAN=1 $NURL "tests/$t.nu" "$WORK/${t}_san" >/dev/null 2>"$WORK/${t}_san_build.err"; then
-        "$WORK/${t}_san" >/dev/null 2>"$WORK/${t}_san.out" || true
-        if grep -qE "ERROR: AddressSanitizer|detected memory leaks" "$WORK/${t}_san.out"; then
-            bad "ASan $t"; grep -m3 "ERROR\|leak" "$WORK/${t}_san.out"
+        "$WORK/${t}_san" >"$WORK/${t}_san.out" 2>&1; rc=$?
+        if [ $rc -ne 0 ] || grep -qE "^FAIL|ERROR: AddressSanitizer|detected memory leaks" "$WORK/${t}_san.out"; then
+            bad "ASan $t (exit $rc)"; grep -m3 "^FAIL\|ERROR\|leak" "$WORK/${t}_san.out"
         else
             ok "ASan $t clean"
         fi

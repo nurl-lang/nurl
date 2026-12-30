@@ -20,6 +20,8 @@ on:
       - 'tools/formal_cache_prune.sh'
       - 'tools/install-lean.sh'
       - '.github/actions/certify-setup/**'
+      - '.github/actions/toolchain/**'
+      - 'tools/ci_toolchain.sh'
       - 'examples/**'
       - 'compiler/nurlc.nu'
       # (the interpreter gate's corpus: compiler/tests/*.nu and its goldens)
@@ -105,7 +107,7 @@ jobs:
           elif [ "$(python3 tools/ci_touches.py --base "$BASE" \
               'formal/**' '!formal/rules/**' 'packages/nurl-cert/**' 'tools/ncore/**' \
               'tools/cert_summaries.py' 'tools/formal_cache_prune.sh' 'tools/install-lean.sh' \
-              '.github/actions/certify-setup/**' 'examples/**' 'compiler/nurlc.nu' \
+              '.github/actions/certify-setup/**' '.github/actions/toolchain/**' 'tools/ci_toolchain.sh' 'examples/**' 'compiler/nurlc.nu' \
               'stdlib/runtime_core.c' 'stdlib/caps.tsv' 'nurl.sh' 'nurl.bat' 'build.bat' \
               'docs/dev/certificate.schema.json' '.github/workflows/certify.yml' "${named[@]}")" != false ]; then
             scope=chain
@@ -149,13 +151,45 @@ jobs:
           { echo "certify=$certify"; echo "interp=$interp"; } >> "$GITHUB_OUTPUT"
           echo "scope: $scope (the certificates run: $certify; the interpreter gate alone: $interp)"
 
+  # The toolchain and nurl-cert, built once for the Linux x86-64 jobs.
+  toolchain:
+    name: the toolchain and nurl-cert, for this run's other jobs
+    needs: changes
+    if: needs.changes.outputs.certify != 'false' || needs.changes.outputs.interp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the toolchain
+        run: ./build.sh --no-tests --quick
+      - name: Build nurl-cert
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+        run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
+      - name: Pack it for the jobs that need it
+        shell: bash
+        run: tools/ci_toolchain.sh pack "$RUNNER_TEMP/toolchain.tar.zst"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: toolchain-certify
+          path: ${{ runner.temp }}/toolchain.tar.zst
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
   # Six Linux jobs, about eight minutes each, of what one runner did in an
-  # hour: each sets itself up (.github/actions/certify-setup, three minutes)
+  # hour: each sets itself up (.github/actions/certify-setup, a minute)
   # and takes a part. nurl-cert's own certificate, one check of nine minutes
   # that is reported and not gated, is certify-coverage.yml's.
   certify:
     name: certify programs, verify the bundles, tamper selftest (part ${{ matrix.part }})
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -176,6 +210,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/certify-setup
+        with:
+          toolchain: fetch
       # (section 4 of the selftest holds every manifest to its schema with it)
       - name: Install jsonschema
         run: python3 -m pip install --quiet --break-system-packages --root-user-action=ignore jsonschema==4.26.0
@@ -210,7 +246,7 @@ jobs:
 
   certify-parity:
     name: certify parity (values IR, interpreter, summaries, coverage)
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -226,6 +262,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/certify-setup
+        with:
+          toolchain: fetch
       - name: The values IR reads as the plain IR for ownership (AGORA-1021)
         run: tools/ncore/values_parity.sh
       - name: The values IR's interpreter agrees with the binary (AGORA-1021)
@@ -244,7 +282,7 @@ jobs:
 
   certify-elab:
     name: certify elab in Lean builds the translator's term (AGORA-1029, shard ${{ matrix.shard }}/2)
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -260,6 +298,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/certify-setup
+        with:
+          toolchain: fetch
       - name: elab in Lean builds the translator's term (AGORA-1029; scalar subset)
         env:
           NURL_STDLIB: ${{ github.workspace }}
@@ -270,7 +310,7 @@ jobs:
     # A change of compiler tests alone. In a run of the whole chain this is
     # the job above's step "The values IR's interpreter agrees with the binary".
     name: the interpreter gate (a change of compiler tests alone)
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.interp == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -281,12 +321,9 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
-      - name: Build the toolchain
-        run: ./build.sh --no-tests --quick
-      - name: Build nurl-cert
-        env:
-          NURL_STDLIB: ${{ github.workspace }}
-        run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
+      - uses: ./.github/actions/toolchain
+        with:
+          name: toolchain-certify
       - name: The values IR's interpreter agrees with the binary (AGORA-1021)
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
@@ -296,7 +333,7 @@ jobs:
 
   certify-fmodel:
     name: certify F.model over the certify corpus (model, differential, mutants)
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.certify == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -308,6 +345,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/certify-setup
+        with:
+          toolchain: fetch
       - name: F.model over the certify corpus, with its mutation selftest and each model run against its binary (AGORA-1022)
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
@@ -494,7 +533,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/certify-setup
         with:
-          toolchain: 'false'
+          toolchain: none
 
   lake-cache-windows:
     name: save formal/'s Lake build for pull requests (Windows)

@@ -177,7 +177,8 @@ every push to `main`, on every pull request labelled `ci:macos`, and as a
 gate on every release tag ([`docs/PLATFORMS.md`](docs/PLATFORMS.md)). The
 Windows release job builds with `--no-tests`; the `windows-tests`
 workflow runs `build.bat` (the bootstrap fixed point and the Windows
-golden corpus) on every push to `main` and every pull request.
+golden corpus) in the merge queue, on the commit that lands on `main`, and
+on pull requests labelled `ci:windows`.
 
 ## Runtime dependencies
 

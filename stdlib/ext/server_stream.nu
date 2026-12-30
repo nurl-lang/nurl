@@ -72,9 +72,10 @@ $ `stdlib/ext/http.nu`
 
 : SsQueue { ( Shared SsQueueImpl ) ctl }
 
-// Every copy is the same list, reached only under its mutex (never held
-// while a caller's code runs): an assertion, backed by every function
-// below taking the lock first (stdlib/core/marker.nu).
+// SAFETY: `dirty` is read and changed under `m`; `w` is a Waker, itself Sync, and
+// `poke`, which the streams' fibers call at once, stays as made, the compiler
+// asking that what it captured be Sync. Not derived: all of it lies behind an
+// address.
 % Sync SsQueue {}
 
 @ SsQueue_share SsQueue x → SsQueue { ^ @ SsQueue { ( shared_clone [SsQueueImpl] . x ctl ) } }
@@ -160,7 +161,10 @@ $ `stdlib/ext/http.nu`
     b tunnel  // an extended CONNECT (`:protocol`): its DATA is a tunnel's, not a body under the body limit
 }
 
-// As H2Mux: one stream's state, reached only under its mutex.
+// SAFETY: what changes in a stream is read and changed under `m`, by its handler
+// and by the loop (__h2mx_pump and http3_conn.nu's lock it first). Read without
+// it are `sid`, `peer`, `tunnel`, `w`, `q` and `cap`, which stay as made. Not
+// derived: the state lies behind an address.
 % Sync ServerStream {}
 
 @ ServerStream_share ServerStream x → ServerStream { ^ @ ServerStream { ( shared_clone [SsImpl] . x ctl ) } }
@@ -457,8 +461,9 @@ $ `stdlib/ext/http.nu`
 
 : SsHandler { ( Shared SsHandlerImpl ) ctl }
 
-// The closure is run by many fibers at once: what it captures is checked
-// for that where it is handed over (ssh_new's parameter goes to them).
+// SAFETY: the closure stays as made and is run by many fibers at once: what it
+// captured must be Sync, which the compiler asks where it is handed to ssh_new.
+// Not derived: it lies behind an address.
 % Sync SsHandler {}
 
 @ SsHandler_share SsHandler x → SsHandler { ^ @ SsHandler { ( shared_clone [SsHandlerImpl] . x ctl ) } }

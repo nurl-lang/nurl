@@ -52,8 +52,9 @@ $ `stdlib/core/rcbox.nu`
 
 @ DosState_drop sink DosState g → v {}
 
-// Every copy is the same counters, and every function here takes `mu`
-// around what it reads and writes of them: workers share one.
+// SAFETY: every function here holds `mu` around all it reads and writes of the
+// counters and the tables, and lends nothing of them. Not derived: they lie
+// behind an address.
 % Sync DosState {}
 
 @ __dos DosState g → *DosImpl { ^ ( shared_ptr [DosImpl] . g ctl ) }

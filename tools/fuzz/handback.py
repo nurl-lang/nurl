@@ -159,8 +159,11 @@ KNOWN = {r"\.made\.in_block(_\w+)?\.assigned_call$": "AGORA-1641", r"\.(inout_)?
          r"\.(inout_)?(element|option)\.second\.(falls_)?(block|defer)_join$": "AGORA-1646",
          r"^(?!nocopy)\w+\.inout_field\.second\.(falls_)?(block|defer)_join$": "AGORA-1646",
          r"^maybe\.(inout_)?element\.at\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1646",
-         r"^closure\.made\.in_block_lent\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1822",
-         r"\.wrapped\.param_field\.(struct|nested|enum|early)-in-function$": "AGORA-2048"}
+         r"^closure\.made\.in_block_lent\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1822"}
+# Right, and dearer than it need be: a struct or an enum of a program's own around
+# what is the caller's, on every run or on some, takes a copy of it (AGORA-2048;
+# an option or a result lends it). Nothing else is let pass there.
+COPIES = re.compile(r"\.wrapped\.(param_field|param_or_local|local_or_param|param_or_fresh|param_twice)\.(struct|nested|enum|early)-in-function$")
 FRESH = {"join_fresh", "early_fresh", "assigned_fresh", "join_local", "join_local_bound", "join_local_mutable", "made_through", "made", "early_literal", "early_named",
          "block_join_local", "block_join_match", "defer_join_local", "falls_block_join_local", "falls_join_local"}
 
@@ -405,9 +408,8 @@ def expected(name, c):
     if src == "wrapped":
         own, whose = "1 0 0 0 0 0", WRAPPED[acc][1:]
         lent = "1 " + " ".join("2" if o == whose[not c] else "0" for o in ("p", "x", "kp", "kx", "kf"))
-        # (…copied where the value is the function's own on the other runs, and in
-        # the literal of a join's arm)
-        return [own] if way.endswith("-in-closure") or way.startswith("arm-") else [lent] if whose[0] == whose[1] else [lent, own]
+        # (…copied in the literal of a join's arm)
+        return [own] if way.endswith("-in-closure") or way.startswith("arm-") or COPIES.search(name) else [lent]
     if src == "name":
         first, second, third = (GIVEN[g][3] for g in acc.split("-"))
         whose = [{"p if c": "p" if c else ""}.get(g, g) for g in (third, second if c else first)]

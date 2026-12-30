@@ -114,12 +114,11 @@ $ `stdlib/core/rcbox.nu`
 // last owner releases them.
 : DStore { ( Shared DStoreImpl ) ctl }
 
-// Everything in the store is reached under its own mutex, and a queue's
-// items and flag under the queue's: the handlers a Registry runs on its
-// server's threads share one store and its queues.
+// SAFETY: the table of queues is read and changed under the store's `m`, a
+// queue's items and flag under the queue's. A queue is never taken out of the
+// table, so one found stays while the store does, and values go in and out as
+// copies. Not derived: all of it lies behind an address.
 % Sync DStore {}
-
-% Sync DQ {}
 
 @ DStore_share DStore h → DStore { ^ @ DStore { ( shared_clone [DStoreImpl] . h ctl ) } }
 

@@ -113,7 +113,7 @@ $ `stdlib/std/time.nu`
 
 : Metric { ( Shared MetricImpl ) ctl }
 
-// SAFETY (both): what changes in a MetricImpl as threads measure is `table`,
+// SAFETY: (of both) what changes in a MetricImpl as threads measure is `table`,
 // `plain`, `full` and `planned`, words read and written with atomic
 // instructions, and `series` and the rest of a table's making, under `grow`.
 // An entry, a series and a cell are complete before the word that leads to
@@ -122,6 +122,7 @@ $ `stdlib/std/time.nu`
 // derived, for the count and the words lie behind addresses.
 unsafe % Send Metric {}
 
+// SAFETY: as Send, above.
 % Sync Metric {}
 
 @ Metric_share Metric m → Metric { ^ @ Metric { ( shared_clone [MetricImpl] . m ctl ) } }

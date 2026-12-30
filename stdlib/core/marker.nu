@@ -67,7 +67,7 @@
 // handle. `Mutex` is literally `{ Cell c }`, and a bare `Cell` is !Sync,
 // yet a Mutex is the thing that MAKES its contents shareable. Assert it:
 //
-//     % Sync Mutex { }        // and `% Send Mutex { }`
+//     % Sync Mutex { }
 //
 // An explicit impl STOPS the walk at that type: nothing inside is
 // examined, because you have taken responsibility for it. That is why a

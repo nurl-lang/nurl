@@ -141,7 +141,8 @@ on the device between kernels:
   `off` of piece `k` is); a piece that is not there reads as zeros, and such a
   kernel writes to no page-locked memory;
 - views that keep their block alive: `gk_buf_view b off n`,
-  `gk_buf_view_as b byte_off n dtype`; `gk_buf_none dtype` (empty) and
+  `gk_buf_view_as b byte_off n dtype` (none where the first element would not
+  be aligned); `gk_buf_none dtype` (empty) and
   `gk_buf_wrap dptr n dtype` (`raw`, an unowned wrapper over foreign device
   memory);
 - `GkHBuf` (half or bfloat16: `gk_hbuf_new`, `gk_hbuf_upload_bytes`) and
@@ -327,8 +328,13 @@ constant too every window is checked at compile time.
 
 ## Limits
 
-- `gk_run`, `gk_run_dev`, `gk_buf_wrap` and `gk_dbuf_upload_raw` are
+- `gk_run`, `gk_run_dev`, `gk_compile`, `gk_buf_in` / `gk_buf_out`,
+  `gk_buf_wrap` and `gk_dbuf_upload_raw` are
   `raw`: their callers vouch for the kernel source or the address.
+- A captured graph holds the device memory its launches use, not its contents:
+  the block of a `GkBuf` let go of goes back to the pool, and the graph reads
+  what the next buffer in it holds. Keep a graph's buffers for as long as it
+  runs.
 - Shared arrays in checked kernels are limited to 48 KB a block.
 - Profiling and tensor cores are CUDA only.
 
@@ -344,3 +350,12 @@ against NumPy. The other programs in `tests/` check single features:
 `opscheck.nu` (the `gkd_*` family), `ropecheck.nu`, `mmacheck.nu`,
 `immacheck.nu`, `ldqcheck.nu`, `permcheck.nu` and `multidev.nu` (two
 devices in one process).
+
+`./tests/stand_in_test.sh` runs the CUDA path with no device, on the `gpu`
+package's stand-in for the driver: `tests/lifecheck.nu` (buffers, kernels,
+tables and page-locked memory let go of under graphs, launches and copies that
+nobody has waited for, and copies the driver refuses), the checked kernels, the
+transfer, graph and two-device checks, and the `gpu` package's own.
+
+`./tests/holes_test.sh`: each `tests/holes/*.nu` is safe code reaching for memory
+it does not own through the package, which the compiler must refuse.

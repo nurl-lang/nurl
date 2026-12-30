@@ -187,7 +187,25 @@ decoder or corrupts memory. Concretely:
   rather than predecoded: a ten-byte function can declare a million locals, and
   a record that packs two slot indices into one word needs the index to fit in
   twenty bits;
+- an import has whatever signature the module gives it, so every address a host
+  function is handed is checked as the 64-bit number it is: outside the memory
+  it traps, one near 2⁶³ too, whose sum with a length would wrap;
+- a function type has at most 1000 parameters and 1000 results, as everywhere;
+- a path stays below the directory it is opened in: absolute paths, `..` that
+  climbs out and symbolic links that lead out are refused (`EPERM`), as is
+  creating a file through a link that leads nowhere. What is open is checked
+  against that directory again each time it is used, so renaming a link to where
+  it was opened leads nowhere either. A directory that `--dir` names and that
+  is not there holds nothing. This holds against the module, not against another
+  program of the host that renames things in the directory meanwhile;
 - the `env`/GPU import surface is opt-in (`--allow-gpu`), off by default.
+
+The guest's memory and the pages of generated code are reached through one file,
+`src/raw.nu`, whose functions check every address and length against the block
+they reach into. What else is not checked by the compiler is the interpreter's
+driver with its frames, the entry into generated code and the calls to the
+host's sockets and GPU libraries; each such function says why it is sound
+(`// SAFETY:`). `tests/sandbox_test.nu` holds modules that try to get out.
 
 `tests/fuzz_valid.py` compares the verdict with the reference's on random and
 mutated modules. The decoder was run under an ASan-instrumented mutation fuzzer and an exhaustive
@@ -202,10 +220,14 @@ forever exactly as it does on any other runtime.)
 
 A module built for threads — `wasmbuilder --threads` — declares a SHARED
 memory, imports `wasi.thread-spawn` and exports `wasi_thread_start`. This
-runtime implements that: a spawn creates a host thread with its own Interp —
-own value stack, own frames, own globals, and therefore its own
-`__stack_pointer` — over the *same* linear memory, table and module. The host
-sets that stack pointer from the block the guest passes, because C cannot
+runtime implements that: a spawn creates a host thread with its own instance of
+the module — own value stack, frames, table, segments and globals, and
+therefore its own `__stack_pointer` — over the *same* linear memory. As the
+proposal has it, the module's start function runs in each instance, before
+`wasi_thread_start` and on the thread's stack, and a thread whose start
+function traps runs nothing else; active data segments are written once, when
+the memory is made. A module whose memory is not shared gets no thread. The
+host sets that stack pointer from the block the guest passes, because C cannot
 assign a wasm global; everything else about the thread is the guest's own libc
 code in `stdlib/runtime_ffi.c`.
 
@@ -217,11 +239,13 @@ code in `stdlib/runtime_ffi.c`.
   spec says.
 - **A shared memory is reserved at its declared maximum** when the module is
   instantiated, and `memory.grow` only raises the addressable bound: growth
-  must never move a buffer another thread is reading. The new bound is
-  published to every thread of the instance under the same lock.
+  must never move a buffer another thread is reading. The bound is one atomic
+  word all threads have; one whose access is past the bound it knows looks
+  again before it traps.
 - **The host-side tables are shared**: file descriptors, socket handles and
-  captured output belong to the instantiating Interp, so a file opened by one
-  thread is the same fd in another.
+  captured output are the program's, so a file opened by one thread is the same
+  fd in another. The first instance waits for every thread, those included that
+  threads start, before it goes.
 - **`poll_oneoff`** is implemented (clock subscriptions sleep, fd subscriptions
   on files and stdio are ready immediately), which is what libc's
   `sleep`/`nanosleep` and every timeout go through.
@@ -254,8 +278,10 @@ plaintext sockets.
 
 Two details make the bridge safe to hand an untrusted module:
 
-- **The guest never sees a host handle.** It gets an index into a per-instance
-  table; a forged handle can only miss. (It is also what makes handles work at
+- **The guest never sees a host handle.** It gets an index into a table of its
+  program's; a forged handle can only miss, a UDP socket is none where a TCP one
+  belongs, and a socket is released when nothing uses it any more, however often
+  the guest lets go of it and whichever of its threads does. (It is also what makes handles work at
   all on wasm32: a host handle is a 64-bit pointer and the guest's stdlib keeps
   socket handles in a pointer-sized field.)
 - **Every guest pointer is bounds-checked** against linear memory before the
@@ -281,22 +307,30 @@ A wasm module built from a GPU-using NURL package (`packages/gpu` →
 symbols under module `env`. This runtime resolves them to the real `libcuda` /
 `libnvrtc` on the host, marshalling guest linear memory ↔ host:
 
-- a `*u` (pointer) FFI parameter is a guest linear-memory offset → the host
-  address is `vec_data(mem) + offset`; libcuda reads/writes guest memory in
-  place, so `cuMemcpyHtoD` / `cuMemcpyDtoH` and every out-slot are zero-copy;
+- a pointer parameter is a guest linear-memory offset, and what the library
+  reads or writes there has to lie inside the memory, else the call fails with
+  `CUDA_ERROR_INVALID_VALUE`; `cuMemcpyHtoD` / `cuMemcpyDtoH` read and write
+  guest memory in place;
 - opaque handles (`CUcontext` / `CUmodule` / `CUfunction` / `nvrtcProgram`) and
   `CUdeviceptr` travel as raw `i64` values (the portable handle model in
-  `packages/gpu`, so nothing truncates on wasm's 32-bit pointers);
+  `packages/gpu`, so nothing truncates on wasm's 32-bit pointers); a handle the
+  library did not give this program, or that is gone, fails the call. A module
+  goes with the context it was loaded in, and its functions with it;
 - `cuLaunchKernel`'s guest `void**` argument array is reconstructed as a host
-  `void**` with each entry translated to its host address.
+  `void**`, each entry of which leads to as many readable bytes as a kernel's
+  parameters may have. A launch hands on 256 arguments; a kernel whose image
+  says that it has more is refused, and one that does not say it reads zeros
+  for the rest. An argument that is null or lies outside the guest's memory is
+  the exception to the first rule: the kernel is launched and reads zeros, and
+  no error says so. Streams and `extra` are refused.
 
 `nurl.sh` auto-links `libcuda`/`libnvrtc` when these symbols appear and links
 stub objects on a GPU-less host, so `nwasm` always builds; a guest then just
 sees non-zero `CUresult` codes.
 
-The `env`/GPU import surface is **off by default** — those imports hand the
-guest raw host pointers into linear memory and forward them to `libcuda`, so
-they are only safe for trusted compute. Pass `--allow-gpu` to enable them (the
+The `env`/GPU import surface is **off by default**: the bridge checks what the
+guest hands to `libcuda`, but nobody checks what a kernel does on the device.
+Allow it for kernels you trust. Pass `--allow-gpu` to enable it (the
 embedder API is `interp_allow_gpu`); without it, an `env` import traps cleanly.
 
 ```sh
@@ -308,13 +342,6 @@ Verified on an RTX 4090: a self-contained vector-add (NVRTC compile → module
 load → alloc → HtoD → launch → DtoH) and the `onnx` package's inference test (a
 full GPU forward pass) both run through this runtime with output **identical to
 native** — the `onnx` test even matches its onnxruntime reference.
-
-> Security note: this surface is **off by default** and only enabled with
-> `--allow-gpu`, because raw host handles / device pointers are visible to the
-> guest exactly as in native NURL — safe for trusted compute (your own
-> kernels), not for untrusted guests. A hardened untrusted-guest deployment
-> would additionally add an id↔pointer handle table in the bridge; the seam is a
-> single `__gpu_ptr` / handle-passthrough boundary.
 
 ## The JIT
 
@@ -554,6 +581,12 @@ It runs from any directory of a NURL checkout after `./build.sh`; all but
   /tmp/it`, with `NURL_NWASM_RJIT=0` (tier 7), `NURL_NWASM_JIT=0` (the
   interpreter), `NURL_NWASM_PIN=0`, `NURL_NWASM_GUARD=0` or
   `NURL_NWASM_BMI2=0` in its environment.
+- **The GPU bridge** (`tests/gpu_sim.nu`) with a stand-in for the CUDA driver and
+  NVRTC in their place (`tests/sim/cuda_sim.c`): it reads all of an image and
+  every argument of a launch, and counts calls with a handle that is gone.
+- **Calls on sockets** (`tests/net_sim.nu`) that a thread is in: closing all
+  sockets ends them, and a slow name server (`tests/sim/slow_dns.c`) holds up
+  nobody else.
 - **Endless recursion** (`tests/stack_test.nu`) again under stack limits of
   8 MiB, 512 KiB and 200 KiB.
 - **Random programs against the reference wasmtime**, on every engine:

@@ -1632,6 +1632,87 @@ for f in given_another second_name; do
   ed1 "a_view_in_a_slot_with_a_flag_used_past_its_owners_release_in_${f}" "$SOM" "__nurl_fn.$f" "validated 0," '/^  call void @__dropif_Row(i1 true, ptr %r8)/d; s/^  %r[0-9]* = call i64 @__nurl_fn.len(/  call void @__dropif_Row(i1 true, ptr %r8)\n&/'
 done
 ed1 a_result_of_another_call_asked_about "$SOM" __nurl_fn.once "validated 0," 's/^  %r8 = call i1 @__nurl_ret_own/  %zq = call %String @__nurl_fn.string_new()\n&/'
+# (AGORA-1970) What such a function says itself of who owns its result, at each return:
+# turned round (a lent one said to be the caller's, one of its own said to be lent, which no
+# one releases then), always the same, not said, said under another function's key, said of
+# another value, or said before a call that may say something else
+WFS="$D/what_a_function_says_of_its_result.nu"
+for f in pick whole kept held both pair paired wrapped given vec_get__String; do ed1 "what_${f}_says_of_its_result" "$WFS" "__nurl_fn.$f" "$ONE" ""; done
+for f in pick whole held vec_get__String; do
+  ed1 "a_lent_result_said_to_be_the_caller_s_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," 's/^  store i1 false, ptr %r0/  store i1 true, ptr %r0/'
+  ed1 "an_answer_not_given_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," '/@__nurl_hown_pub(/d'
+  ed1 "one_answer_of_two_not_given_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," '/^  store i1 false, ptr %r0/{n;d}'
+  ed1 "an_answer_under_another_key_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," 's/\(@__nurl_hown_pub(ptr @.__nurl_retdyn\.\)[0-9]*/\10/'
+  ed1 "an_answer_before_a_call_in_${f}" "$WFS" "__nurl_fn.$f" "validated 0," 's/^  call void @__nurl_hown_pub(.*/&\n  call void @nurl_ret_hown_set(i64 1)/'
+done
+for f in pick whole held; do ed1 "a_result_of_its_own_said_to_be_lent_in_${f}" "$WFS" "__nurl_fn.$f" "$MIS" 's/^  store i1 true, ptr %r0/  store i1 false, ptr %r0/'; done
+ed1 a_parameter_said_to_be_the_caller_s "$WFS" __nurl_fn.whole "$MIS" 's/^  store i1 false, ptr %r0/  store i1 true, ptr %r0/'
+KEP='s/^  store i1 \(%r[0-9]*\), ptr %r0/'
+ed1 a_drop_flag_s_answer_turned_round "$WFS" __nurl_fn.kept "validated 0," "${KEP}  %zi = xor i1 \\1, 1\\n  store i1 %zi, ptr %r0/"
+ed1 a_drop_flag_s_answer_taken_for_owned "$WFS" __nurl_fn.kept "validated 0," "${KEP}  store i1 true, ptr %r0/"
+ed1 a_drop_flag_s_answer_taken_for_lent "$WFS" __nurl_fn.kept "validated 0," "${KEP}  store i1 false, ptr %r0/"
+ed1 a_drop_flag_read_past_a_change_of_its_slot "$WFS" __nurl_fn.kept "validated 0," 's/^  %r17 = load i1, i1\* %r9/  store i1 true, i1* %r9\n&/'
+ed1 an_answer_that_is_another_flag_s "$WFS" __nurl_fn.kept "validated 0," 's/^  %r17 = load i1, i1\* %r9/  %r17 = load i1, i1* %zf/;s/^entry:/&\n  %zf = alloca i1\n  store i1 true, i1* %zf/'
+# …through a helper that says something else, or asks something else; and read out of a slot
+# that another name of it wrote to, or that a value read before it was cleared went back into
+hlp1() {  # hlp1 <what> <program> <helper edited> <function asked> <sed on the helper>
+  "$NURLC" "$2" > "$TMP/hl.ll" && "$NURLC" --emit-core "$2" > "$TMP/hl.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
+  sed "/^define .*@$3(/,/^}/{ $5 }" "$TMP/hl.ll" > "$TMP/hl_e.ll"
+  if cmp -s "$TMP/hl.ll" "$TMP/hl_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  case "$("$NURL_CERT" tv "$TMP/hl_e.ll" --sums "$TMP/hl.core" --fn "$4" | tail -1)" in
+    "validated 0, unsupported 1,"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+hlp1 an_answer_by_a_helper_that_says_owned_always "$WFS" __nurl_hown_pub __nurl_fn.whole 's/i64 %z)/i64 1)/'
+hlp1 a_question_by_a_helper_that_is_turned_round "$SOM" __nurl_ret_own __nurl_fn.once 's/icmp ne i64 %g/icmp eq i64 %g/'
+WHO='s/^  store i1 false, ptr %r0/'
+ed1 an_answer_read_out_of_a_slot "$WFS" __nurl_fn.whole "$ONE" "s/^entry:/&\n  %zs = alloca i1/;${WHO}  store i1 false, ptr %zs\n  %zv = load i1, ptr %zs\n  store i1 %zv, ptr %r0/"
+ed1 an_answer_read_out_of_a_slot_with_another_name "$WFS" __nurl_fn.whole "validated 0," "s/^entry:/&\n  %zs = alloca i1\n  %za = getelementptr i1, ptr %zs, i64 0/;${WHO}  store i1 false, ptr %zs\n  store i1 true, ptr %za\n  %zv = load i1, ptr %zs\n  store i1 %zv, ptr %r0/"
+AGN="${WHO}  %zn = and i1 %zo, true\n  store i1 %zn, ptr %zs\n  br label %zp\nzp:\n  %zv = load i1, ptr %zs\n  store i1 %zv, ptr %r0/"
+ed1 an_answer_out_of_a_slot_that_is_false_from_the_start "$WFS" __nurl_fn.whole "$ONE" "s/^entry:/&\n  %zs = alloca i1\n  store i1 true, ptr %zs\n  store i1 false, ptr %zs\n  %zo = load i1, ptr %zs/;$AGN"
+ed1 an_answer_out_of_a_slot_given_what_it_held_before "$WFS" __nurl_fn.whole "validated 0," "s/^entry:/&\n  %zs = alloca i1\n  store i1 true, ptr %zs\n  %zo = load i1, ptr %zs\n  store i1 false, ptr %zs/;$AGN"
+# …the result handed back by way of a slot that is written again once it is read, of the
+# caller's memory, or of one it is not read out of; and an element whose address stands in a
+# slot that is written to by another name, or handed to a call
+ONQ="s/^entry:/&\n  %zq = alloca %String/"
+RDQ='store %String %r22, ptr %zq\n  %zr = load %String, ptr %zq'
+ed1 a_lent_result_by_way_of_a_slot "$WFS" __nurl_fn.whole "$ONE" "$ONQ;s/^  ret %String %r22/  $RDQ\n  ret %String %zr/"
+ed1 a_slot_written_again_once_its_value_is_read "$WFS" __nurl_fn.whole "validated 0," "$ONQ;${WHO}  %zg = getelementptr [6 x i8], ptr @.str.2, i64 0, i64 0\n  %zw = call %String @__nurl_fn.string_from(i8* %zg)\n  store i1 true, ptr %r0/;s/^  ret %String %r22/  $RDQ\n  store %String %zw, ptr %zq\n  ret %String %zr/"
+ed1 a_result_put_in_the_caller_s_memory "$WFS" __nurl_fn.whole "validated 0," "s/i1 %.own)/i1 %.own, ptr %.out)/;s/^  ret %String %r9/  store %String %r9, ptr %.out\n  %zr = load %String, ptr %.out\n  ret %String %zr/"
+ed1 a_result_left_in_a_slot "$WFS" __nurl_fn.whole "validated 0," "$ONQ;s/^  ret %String %r9/  store %String %r9, ptr %zq\n  ret %String %.s/"
+ed1 an_element_s_address_replaced_by_another_name "$WFS" __nurl_fn.vec_get__String "validated 0," 's/^  %r27 = load/  %za = getelementptr %String*, ptr %r26, i64 0\n  %zp = inttoptr i64 %.idx to ptr\n  store ptr %zp, ptr %za\n&/'
+ed1 an_element_s_address_handed_to_a_call "$WFS" __nurl_fn.vec_get__String "validated 0," 's/^  %r27 = load/  call void @nurl_free(ptr %r26)\n&/'
+# …a result said to be lent with a value of the function's own beside the lent one, before it
+# or behind it
+ed1 a_lent_pair_with_a_second_value_of_its_own "$WFS" __nurl_fn.both "validated 0," 's/^\(  %r[0-9]* = insertvalue %Two %r[0-9]*, %String \)%r32, 1/  %zg = getelementptr [4 x i8], ptr @.str.4, i64 0, i64 0\n  %zf = call %String @__nurl_fn.string_from(i8* %zg)\n\1%zf, 1/'
+ed1 a_lent_pair_with_a_first_value_of_its_own "$WFS" __nurl_fn.both "validated 0," 's/^\(  %r[0-9]* = insertvalue %Two zeroinitializer, %String \)%r29, 0/  %zg = getelementptr [4 x i8], ptr @.str.4, i64 0, i64 0\n  %zf = call %String @__nurl_fn.string_from(i8* %zg)\n\1%zf, 0/'
+# …a parameter of its own handed back as it came, said to be lent; and a value put in a slot
+# and read back that is not what is handed back
+ed1 a_parameter_of_its_own_said_to_be_lent "$WFS" __nurl_fn.given "validated 0," 's/^  store i1 true, ptr %r0/  store i1 false, ptr %r0/;s/^  ret %String %r12/  ret %String %.a/;/%r12 = load/d;/store %String %.a, /d;/__dropif_String(i1 true, ptr %r1)/d;/%r1 = alloca/d'
+ed1 a_value_read_back_and_left "$WFS" __nurl_fn.whole "validated 0," "$ONQ;${WHO}  %zg = getelementptr [6 x i8], ptr @.str.2, i64 0, i64 0\n  %zw = call %String @__nurl_fn.string_from(i8* %zg)\n  store i1 false, ptr %r0/;s/^  ret %String %r22/  store %String %zw, ptr %zq\n  %zr = load %String, ptr %zq\n&/"
+# …the same in a pair that is put into another struct
+for k in "zeroinitializer, %String \\)%r[0-9]*, 0" "%r[0-9]*, %String \\)%r[0-9]*, 1"; do
+  ed1 "a_lent_pair_with_a_value_of_its_own_in_a_struct (${k: -1})" "$WFS" __nurl_fn.wrapped "validated 0," "/^end_4:/,/^  br/s/^\\(  %r[0-9]* = insertvalue %Two $k/  %zg = getelementptr [4 x i8], ptr @.str.4, i64 0, i64 0\\n  %zf = call %String @__nurl_fn.string_from(i8* %zg)\\n\\1%zf, ${k: -1}/"
+done
+# …a parameter by the name of what stood for no register at all, right and said to be the
+# caller's; and what a function lends of two parameters, where its summary names one of them
+ed1 a_parameter_named_none "$WFS" __nurl_fn.whole "$ONE" 's/%\.s\b/%.none/g'
+ed1 a_parameter_named_none_said_to_be_the_caller_s "$WFS" __nurl_fn.whole "validated 0," 's/%\.s\b/%.none/g;s/^  store i1 false, ptr %r0/  store i1 true, ptr %r0/;s/^  ret %String %r22/  ret %String %.none/'
+"$NURLC" "$WFS" > "$TMP/two.ll" && "$NURLC" --emit-core "$WFS" > "$TMP/two.core" || { echo "FAIL: two parameters lent: not compiled"; fail=1; }
+for f in pair paired wrapped; do
+  for k in 200 020; do
+    sed "/^sum	$f	/s/lkind=220/lkind=$k/" "$TMP/two.core" > "$TMP/two_e.core"
+    if cmp -s "$TMP/two.core" "$TMP/two_e.core"; then echo "FAIL: ${f}_with_a_summary_that_lends_one_of_two_($k): the edit did not apply"; fail=1; continue; fi
+    case "$("$NURL_CERT" tv "$TMP/two.ll" --sums "$TMP/two_e.core" --fn "__nurl_fn.$f" | tail -1)" in
+      "validated 0,"*) echo "ok: ${f}_with_a_summary_that_lends_one_of_two ($k)" ;;
+      *) echo "FAIL: ${f}_with_a_summary_that_lends_one_of_two ($k)"; fail=1 ;;
+    esac
+  done
+done
+# …and a lend of a struct that views its own text, by a call that lends on every call: right,
+# and no leak
+ed1 a_lend_of_a_struct_that_views_its_own_text "$ROOT/tools/fuzz/holes/binding_of_a_per_call_struct_viewing_its_own_string_handed_back_in_a_literal_runs_clean.nu" __nurl_fn.either "validated 0, unsupported 1, mismatch 0" ""
 # (AGORA-1973) A slot released, or named in the journal, by the helper of another type; a
 # drop flag nothing sets; a flag put up over a view; a literal of fresh values whose flag
 # stays down
@@ -1649,6 +1730,7 @@ mut1() {  # mut1 <program> <functions> [<lines>]
 mut1 "$D/destructors_nurlc_writes.nu" 'drop|glue|elem'
 mut1 "$D/enum_and_trait_object_destructors.nu" 'drop|glue|elem'
 mut1 "$SOM" 'fn\.(once|each|joined|out_of_its_own|name_of|given_another|second_name)$' 'dropif|store i1|ret_own|store %'
+mut1 "$WFS" 'fn\.(pick|whole|kept|held|both|pair|paired|wrapped|given|vec_get__String)$' 'hown_pub|store i1|ret %|dropif'
 mut1 "$D/values_in_an_enums_word.nu" 'fn\.(words|local|fresh|two|temp)$' 'String|Txt|%P|store i1|ptrtoint'
 mut1 "$D/views_out_of_a_borrowed_value.nu" 'fn\.(field|element|chosen)$' 'dropif|store i1|store %'
 # (AGORA-1972) A closure environment's destructors with their stages, and the drops known by
@@ -1916,6 +1998,14 @@ pnc1 a_slice_literal_released_twice "validated 0," '{s/^  call void @__dropifv_s
 pnc1 a_slice_literal_released_on_one_way_alone "validated 0," '{s/^  call void @__dropifv_sl\.i64(.*/  %rc = icmp eq i64 %.n, 3\n  br i1 %rc, label %w1, label %w2\nw1:\n&\n  br label %w2\nw2:/}' __nurl_fn.joined
 pnc1 two_slice_literals_of_one_block "validated 0," '{s/^  \(%r[0-9]*\) = insertvalue { i64\*, i64 } undef, i64\* \(%r[0-9]*\), 0$/&\n  %za = insertvalue { i64*, i64 } undef, i64* \2, 0\n  %zb = insertvalue { i64*, i64 } %za, i64 2, 1\n  call void @__dropifv_sl.i64(i1 true, { i64*, i64 } %zb)/}' __nurl_fn.joined
 pnc1 two_slice_literals_of_two_casts_of_one_block "validated 0," '{s/^  \(%r[0-9]*\) = bitcast i8\* \(%r[0-9]*\) to i64\*$/&\n  %zc = bitcast i8* \2 to i64*\n  %za = insertvalue { i64*, i64 } undef, i64* %zc, 0\n  %zb = insertvalue { i64*, i64 } %za, i64 2, 1\n  call void @__dropifv_sl.i64(i1 true, { i64*, i64 } %zb)/}' __nurl_fn.joined
+pnc1 a_slice_of_a_place_in_a_literal_s_block "validated 0," '{s/^  \(%r[0-9]*\) = bitcast i8\* \(%r[0-9]*\) to i64\*$/&\n  %zc = getelementptr i64, i64* \1, i64 0\n  %za = insertvalue { i64*, i64 } undef, i64* %zc, 0\n  %zb = insertvalue { i64*, i64 } %za, i64 2, 1\n  call void @__dropifv_sl.i64(i1 true, { i64*, i64 } %zb)/}' __nurl_fn.joined
+pnc1 a_literal_s_block_freed_by_the_place_of_an_element "validated 0," '{s/^  \(%r[0-9]*\) = bitcast i8\* \(%r[0-9]*\) to i64\*$/&\n  %zc = getelementptr i64, i64* \1, i64 0\n  %zd = bitcast i64* %zc to i8*\n  call void @nurl_free(i8* %zd)/}' __nurl_fn.joined
+# (a block from the module's own `nurl_malloc` is no new one)
+cp "$TMP/pnc.ll" "$TMP/pnc_rt.ll"
+sed 's/^declare i8\* *@nurl_malloc(i64).*/@own.b = global [64 x i8] zeroinitializer\ndefine i8* @nurl_malloc(i64 %n) {\nentry:\n  ret i8* getelementptr ([64 x i8], [64 x i8]* @own.b, i64 0, i64 0)\n}/' "$TMP/pnc_rt.ll" > "$TMP/pnc.ll"
+cmp -s "$TMP/pnc.ll" "$TMP/pnc_rt.ll" && { echo "FAIL: a_slice_literal_of_the_module_s_own_malloc: the edit did not apply"; fail=1; }
+pnc1 a_slice_literal_of_the_module_s_own_malloc "validated 0," '' __nurl_fn.joined
+cp "$TMP/pnc_rt.ll" "$TMP/pnc.ll"
 pnc1 a_slice_literal_in_no_journal_where_a_call_may_panic "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_fn.joined
 SLC="$D/a_copy_of_a_slice_of_numbers.nu"
 "$NURLC" "$SLC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SLC" > "$TMP/pnc.core"
@@ -1935,6 +2025,76 @@ pnc1 one_more_owner_and_another_to_nobody "validated 0, unsupported 0, mismatch 
 pnc1 one_more_owner_not_released_on_one_way "validated 0, unsupported 0, mismatch 1" '{/^then_1:/,/ret/{/dropif/d}}' __nurl_fn.size
 # (AGORA-2059) …and a call of the name that the checker gives a slice literal, in the module itself
 pnc1 a_call_of_the_checker_s_own_name "validated 0, unsupported 1" 's/@__nurl_fn.Hd_share(%Hd %r7)/@__tv.slice_literal()/' __nurl_fn.another
+SLB="$D/slice_literals_on_both_ways_in_a_loop.nu"
+"$NURLC" "$SLB" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SLB" > "$TMP/pnc.core"
+pnc1 slice_literals_on_both_ways_in_a_loop "$ONE" '' __nurl_fn.body
+# (AGORA-2112) What a function takes is its own from the start, whether or not a line names it
+TNL="$D/a_text_taken_and_not_looked_at.nu"
+"$NURLC" "$TNL" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TNL" > "$TMP/pnc.core"
+pnc1 a_text_taken_and_released "$ONE" '' __nurl_fn.gone
+pnc1 a_text_taken_that_no_line_names "validated 0," '{/%r0/d}' __nurl_fn.gone
+pnc1 a_text_taken_and_released_on_one_way_alone "validated 0," '{/ = alloca \|^  store \|@__dropif_/d; s/^  ret i64 \(.*\)$/  %w = icmp eq i64 %.k, 3\n  br i1 %w, label %w1, label %w2\nw1:\n  call void @__dropifv_String(i1 true, %String %.a)\n  br label %w2\nw2:\n&/}' __nurl_fn.gone
+pnc1 a_raw_text_kept_a_view_of "$ONE" '' __nurl_fn.named
+# (…and is no mismatch in a module that releases a raw text somewhere: there `i8*` is a type
+# that owns)
+cp "$TMP/pnc.ll" "$TMP/pnc_rt.ll"
+printf 'define void @__dropifv_rawstr(i1 %%c, i8* %%v) {\nentry:\n  call void @nurl_free(i8* %%v)\n  ret void\n}\ndefine void @__nurl_fn.uses_it(i8* %%.v) {\nentry:\n  call void @__dropifv_rawstr(i1 true, i8* %%.v)\n  ret void\n}\n' >> "$TMP/pnc.ll"
+pnc1 a_raw_text_kept_a_view_of_where_others_are_owned "validated 0, unsupported 1, mismatch 0" '' __nurl_fn.named
+cp "$TMP/pnc_rt.ll" "$TMP/pnc.ll"
+# A buffer given the name of another type (`( Vec u8 )` to `String`) is the same value yet
+pnc1 a_buffer_made_a_string "$ONE" '' __nurl_fn.string_from
+SFS="$(sed -n '/@__nurl_fn\.string_from(/,/^}/s/^  %[a-z0-9]* = getelementptr %Vec__u8, ptr \(%r[0-9]*\), i32 0, i32 0$/\1/p' "$TMP/pnc.ll")"
+pnc1 a_buffer_released_and_handed_back_as_a_string "validated 0," '{s/^\(  %r[0-9]*\) = insertvalue %String zeroinitializer, i8\* \(%r[0-9]*\), 0$/&\n  call void @__dropif_Vec__u8(i1 true, ptr '"$SFS"')/}' __nurl_fn.string_from
+pnc1 a_buffer_released_and_handed_back_through_a_cast "validated 0," '{s/^\(  %r[0-9]*\) = insertvalue %String zeroinitializer, i8\* \(%r[0-9]*\), 0$/  %zc = ptrtoint i8* \2 to i64\n  %zp = inttoptr i64 %zc to i8*\n\1 = insertvalue %String zeroinitializer, i8* %zp, 0\n  call void @__dropif_Vec__u8(i1 true, ptr '"$SFS"')/}' __nurl_fn.string_from
+pnc1 a_buffer_released_and_handed_back_through_a_local "validated 0," '{s/^\(  %r[0-9]*\) = insertvalue %String zeroinitializer, i8\* \(%r[0-9]*\), 0$/  %zl = alloca i8*\n  store i8* \2, i8** %zl\n  %zp = load i8*, i8** %zl\n\1 = insertvalue %String zeroinitializer, i8* %zp, 0\n  call void @__dropif_Vec__u8(i1 true, ptr '"$SFS"')/}' __nurl_fn.string_from
+CNM="$D/a_copy_not_made_cannot_panic.nu"
+"$NURLC" "$CNM" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CNM" > "$TMP/pnc.core"
+pnc1 a_copy_not_made_cannot_panic "$ONE" '' __nurl_fn.keep
+pnc1 a_copy_that_is_made_may "validated 0," '{s/@__nurl_cloneif_Num(i1 %[a-z0-9]*,/@__nurl_cloneif_Num(i1 true,/}' __nurl_fn.keep
+# (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
+HKN="$D/helpers_known_by_name.nu"
+"$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
+for h in __nurl_clone_Job __nurl_clone_Hold __nurl_clone_Vec__opt_String __nurl_cloneif_Job "$(cenv_of oclone 3)"; do
+  pnc1 "a_helper_as_nurlc_writes_it_${h}" "$ONE" '' "$h"
+done
+if out="$(NURL_CERT="$NURL_CERT" python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --need __nurl_cloneif,__nurl_cloneifk,__nurl_cloneptr,__cenv_clone,__cenv_oclone,__cenv_adopt,__nurl_clear_if,__nurl_taken_check)"; then
+  echo "ok: no_helper_broken_is_validated"
+else echo "FAIL: no_helper_broken_is_validated: $out"; fail=1; fi
+GIV="$D/captures_given_away.nu"
+"$NURLC" "$GIV" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$GIV" > "$TMP/pnc.core"
+if [ "$(grep -c '^  store i1 0, i1\* %nsf' "$TMP/pnc.ll")" -lt 2 ]; then echo "FAIL: captures_given_away: no two marks let down"; fail=1; fi
+if out="$(NURL_CERT="$NURL_CERT" python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --each 9 --need __cenv_clone)"; then
+  echo "ok: no_capture_given_away_wrong_is_validated"
+else echo "FAIL: no_capture_given_away_wrong_is_validated: $out"; fail=1; fi
+# (AGORA-2051) …and an enum's copy copies what the variant there owns, each payload in its place
+ENC="$D/copies_of_enums.nu"
+"$NURLC" "$ENC" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$ENC" > "$TMP/pnc.core"
+for h in __nurl_clone_Tree __nurl_clone_Two __nurl_clone_Vec__Tree __nurl_cloneptr_Tree __nurl_cloneslot_Pair __nurl_cloneslot_String __nurl_clone_Holds; do
+  pnc1 "a_copy_of_an_enum_${h}" "$ONE" '' "$h"
+done
+pnc1 a_copy_of_an_enum_lost_where_the_next_panics "validated 0," '{/@nurl_journal_push_drop2(/d}' __nurl_clone_Two
+if out="$(NURL_CERT="$NURL_CERT" python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --each 9 --need __nurl_clone,__nurl_cloneslot,__nurl_cloneptr)"; then
+  echo "ok: no_copy_of_an_enum_broken_is_validated"
+else echo "FAIL: no_copy_of_an_enum_broken_is_validated: $out"; fail=1; fi
+# (…a box or an environment that a function of the module's own makes is no new one)
+cp "$TMP/pnc.ll" "$TMP/pnc_rt.ll"
+own_rt() {  # own_rt <name> <the runtime's function> <its body> <function asked about>
+  sed "s/^declare [^@]*@$2(.*/$3/" "$TMP/pnc_rt.ll" > "$TMP/pnc.ll"
+  if cmp -s "$TMP/pnc.ll" "$TMP/pnc_rt.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; else pnc1 "$1" "validated 0," '' "$4"; fi
+}
+own_rt a_box_of_the_module_s_own_allocator nurl_alloc '@own.b = global [64 x i8] zeroinitializer\ndefine i8* @nurl_alloc(i64 %n) {\nentry:\n  ret i8* getelementptr ([64 x i8], [64 x i8]* @own.b, i64 0, i64 0)\n}' __nurl_cloneslot_Pair
+"$NURLC" "$HKN" > "$TMP/pnc_rt.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
+own_rt an_environment_of_the_module_s_own_copy nurl_closure_clone 'define i8* @nurl_closure_clone(i8* %p) {\nentry:\n  ret i8* %p\n}' __nurl_cloneif_Job
+own_rt a_release_of_the_module_s_own nurl_free_nonnull 'define void @nurl_free_nonnull(i8* %p) {\nentry:\n  ret void\n}' __nurl_cloneif_Job
+OSL="$D/copies_of_owned_slices.nu"
+"$NURLC" "$OSL" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$OSL" > "$TMP/pnc.core"
+for h in __nurl_clone_sl..Num __nurl_clone_sl..String __nurl_clone_Bag; do pnc1 "a_copy_of_owners_in_a_slice_${h}" "$ONE" '' "$h"; done
+if out="$(NURL_CERT="$NURL_CERT" python3 "$D/break_helpers.py" "$TMP/pnc.ll" "$TMP/pnc.core" --each 9 --need __nurl_clone)"; then
+  echo "ok: no_copy_of_a_slice_broken_is_validated"
+else echo "FAIL: no_copy_of_a_slice_broken_is_validated: $out"; fail=1; fi
+# (…a text in a struct is a view of it, but where the struct has a destructor of the program's own)
+printf 'define void @__nurl_fn.Bag_drop(%%Bag %%.b) {\nentry:\n  ret void\n}\n' >> "$TMP/pnc.ll"
+pnc1 a_copy_of_a_text_that_a_destructor_may_release "validated 0," '' __nurl_clone_Bag
 # (AGORA-1874) A capture the body gives away is marked in the environment, by
 # its own bit, or by the drop flag of whoever owns it. Each mark taken out, or
 # written for the other capture: the value is released twice, caught. A mark
