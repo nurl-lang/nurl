@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.33.5] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2105) where a number is written into a `Vec` of numbers while a slice over it is in use, `( vec_put [f] d k x )` in a loop that reads the slice on. A2 gave the write the effect of dropping an element, which ends every view. It ends none now: the buffer stays where it is, and nothing is released. The proof of that is new (`MInv.sim`, `formal/A2/NumEq.lean`); no theorem's statement changes. A set of an element that owns, or that is a view, ends what it ended.
+
+### Known remaining
+
+- A slice does not outlive a call that writes the number: a function that does so takes the `Vec` `inout .drop`, and its caller ends its views.
+
 ## [0.33.4] — 2026-12-30
 
 ### Changed
