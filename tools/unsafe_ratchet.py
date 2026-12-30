@@ -22,6 +22,7 @@ conflict over it. `unsafe` and `raw` count together, so writing one for the
 other changes nothing. An area REV does not have (a new package) has no bound;
 each of its functions must carry `// SAFETY:`.
 """
+from bisect import bisect_left
 import re
 import subprocess
 import sys
@@ -50,20 +51,26 @@ def area(path):
 def code(text):
     """`text` with every comment blanked, and every string but its marks: a
     line inside one has a `"` for each character, so it is no empty line."""
-    return re.sub(r"`[^`]*`|//[^\n]*",
-                  lambda m: re.sub(r"[^\n]", " " if m[0][0] == "/" else '"', m[0]), text)
+    def hide(m):
+        w = m[0]
+        if w[0] == "/":
+            return " " * len(w)
+        return "\n".join('"' * len(x) for x in w.split("\n"))
+    return re.sub(r"`[^`]*`|//[^\n]*", hide, text)
 
 
 def functions(text):
     """(line, lines, name, reviewed) of each unsafe or raw function."""
     raw, blank = text.split("\n"), code(text)
     lines, out = blank.split("\n"), []
+    ends = [m.start() for m in re.finditer("\n", blank)]
+    braces = re.compile(r"[{}]")
     for m in DECL.finditer(blank):
         if not re.search(r"\b(unsafe|raw)\b", m[1]):
             continue
-        i = blank.count("\n", 0, m.start())
+        i = bisect_left(ends, m.start())
         depth, end = 0, len(blank) - 1
-        for b in re.compile(r"[{}]").finditer(blank, m.end()):
+        for b in braces.finditer(blank, m.end()):
             depth += 1 if b[0] == "{" else -1
             if depth == 0:
                 end = b.start()
@@ -74,7 +81,7 @@ def functions(text):
         while k >= 0 and not lines[k].strip() and raw[k].lstrip().startswith("//"):
             k -= 1
         reviewed = any(re.match(r"\s*//\s*SAFETY:", c) for c in raw[k + 1:i])
-        out.append((i + 1, blank.count("\n", m.start(), end) + 1, m[2], reviewed))
+        out.append((i + 1, bisect_left(ends, end) - i + 1, m[2], reviewed))
     return out
 
 
