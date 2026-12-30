@@ -14,7 +14,7 @@
 
 ### Fixed
 
-- **`range_guard` flagged every point of a model with a text column of 17 or more values that are about as common as each other** (AGORA-2152): stations, machines, times of day. Each of them is rare, and the guard asked how rare the value is. It asks now how rare values are that are at most twice as common. One rare value among common ones counts as it did.
+- **`range_guard` flagged every point of a model with a text column of 17 or more values that are about as common as each other** (AGORA-2152): stations, machines, times of day. Each of them is rare, and the guard asked how rare the value is. It asks now how rare values are that are at most twice as common. One rare value among common ones counts as it did. A stored scan is made again.
 
 ### Performance
 

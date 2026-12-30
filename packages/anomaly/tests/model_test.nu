@@ -187,6 +187,11 @@ $ `src/score.nu`
     // (rows that the data does not hold are no points: no information)
     : ( Vec f ) past ( iforest_score_rows_at . g forest data @ IfRows { * - rows 2 2 2 4 } 1 )
     ( check & & != ( vec_at [f] past 1 ) 0.5 == ( vec_at [f] past 2 ) 0.5 == ( vec_at [f] past 3 ) 0.5 `views: rows past the end score 0.5` )
+    : ( Vec f ) before ( iforest_score_rows_at . g forest data @ IfRows { 2 -2 4 } 1 )
+    ( check & & & != ( vec_at [f] before 0 ) 0.5 != ( vec_at [f] before 1 ) 0.5 == ( vec_at [f] before 2 ) 0.5 == ( vec_at [f] before 3 ) 0.5 `views: and rows before the start` )
+    // (enough of them for the accelerated path, which does not take them)
+    : ( Vec f ) mostly ( anom_decisions_at g data @ IfRows { * - rows 1 2 2 200 } )
+    ( check & != ( vec_at [f] mostly 0 ) ( vec_at [f] mostly 1 ) == ( vec_at [f] mostly 1 ) - -0.5 . g offset `views: nor does an accelerator read others for them` )
 }
 
 @ main → i {

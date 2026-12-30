@@ -277,7 +277,9 @@ ST(out, gid, total);`
 }
 
 @ __ag_scores VerModel vm ( Vec f ) scaled IfRows at → ( Vec f ) {
-    ? >= . at count ANOM_GPU_MIN_ROWS {
+    // (rows that the data does not hold score "no information" on the pure path;
+    // the kernel would read others for them)
+    ? & >= . at count ANOM_GPU_MIN_ROWS == ( iforest_rows_held scaled at . . vm forest n_cols ) . at count {
         : ?( Vec f ) got ( __ag_scores_at vm scaled at )
         ?? got {
             T out → { ^ out }

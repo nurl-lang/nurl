@@ -404,18 +404,19 @@ inline @ __path_len_c IfCols c ( Slice f ) cl i root ( Slice f ) xs i base → f
     ^ ( __if_score_all fo data @ IfRows { 0 . fo n_cols n_rows } )
 }
 
-// How many of the rows `at` the data holds, for a forest of n_cols columns.
-@ __if_rows_there ( Vec f ) data IfRows at i n_cols → i {
+// How many of the rows `at`, from the first on, the data holds, for a forest of
+// n_cols columns.
+@ iforest_rows_held ( Vec f ) data IfRows at i n_cols → i {
     : i last - ( vec_len [f] data ) + . at first n_cols
     ? | < . at first 0 < last 0 { ^ 0 } {}
-    ? <= . at step 0 { ^ . at count } {}
-    : i have + / last . at step 1
+    ? == . at step 0 { ^ . at count } {}
+    : i have + ? > . at step 0 / last . at step / . at first - 0 . at step 1
     ^ ? > . at count have have . at count
 }
 
 @ __if_score_all IForest fo ( Vec f ) data IfRows at → ( Vec f ) {
     : i n_rows . at count
-    : i n ( __if_rows_there data at . fo n_cols )
+    : i n ( iforest_rows_held data at . fo n_cols )
     : ( Vec f ) out ( vec_with_cap [f] n_rows )
     ( __if_score_span fo ( __if_cleaf fo ) data at 0 n out )
     : ~ i r n
@@ -436,7 +437,7 @@ inline @ __path_len_c IfCols c ( Slice f ) cl i root ( Slice f ) xs i base → f
 @ iforest_score_rows_at IForest fo ( Vec f ) data IfRows at i nt → ( Vec f ) {
     : i n_rows . at count
     ? | <= nt 1 < n_rows 4096 { ^ ( __if_score_all fo data at ) } {}
-    : i n ( __if_rows_there data at . fo n_cols )
+    : i n ( iforest_rows_held data at . fo n_cols )
     : i nch * nt 8
     : i per / + n - nch 1 nch
     : ( Arc __IfJob ) ja ( arc_new [__IfJob] @ __IfJob { fo ( __if_cleaf fo ) ( vec_clone [f] data ) at n per } )

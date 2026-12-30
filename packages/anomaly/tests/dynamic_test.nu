@@ -455,6 +455,7 @@ $ `src/dynamic.nu`
         }
         F e → { ( pline ( string_data e ) ) }
     }
+    ( check F `range_guard has a verdict of each point` )
     ^ @ GuardSays { F 999.0 }
 }
 
@@ -511,6 +512,9 @@ $ `src/dynamic.nu`
         = k + k 1
     }
     ( check & ! ( model_is_trained only ) > . only next_train_at 60 `only orders: not trained, and not tried at each point` )
+    : ~ Model later ( model_open_at st `only` + T0 3600 )
+    ( check == . later next_train_at . only next_train_at `only orders: nor at each opening` )
+    ( check == ( vec_len [String] ( meta_left_out . later meta ) ) 1 `only orders: the column is named as left out` )
     ( check ( string_starts_with ( model_untrained_why only ) `Nothing to train on` ) `only orders: says why` )
 }
 

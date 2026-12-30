@@ -102,8 +102,9 @@ value. Every metadata response lists them as `editable_fields`.
   points.
 - The learned metadata — column kinds, categories, feature order, scaler —
   is never accepted from a client. `left_out` names the text columns that
-  have no feature, as their values do not repeat (README.md, "What a model
-  does").
+  have no feature, as their values do not repeat, and `with_rest` those and
+  the columns whose less frequent values share `<column>_(other)`
+  (README.md, "What a model does").
 - A margin the patch moves is written to the audit log (`edit`).
 
 ## Importing a file of history
