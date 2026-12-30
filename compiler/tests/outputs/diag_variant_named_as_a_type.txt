@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_variant_named_as_a_type.nu:5:13: error: variant 'Place' has the name of a type, declared at compiler/tests/diag_variant_named_as_a_type.nu:6. A name at file scope is one thing: rename one of the two.
+: | Moves { Place Turn }
+            ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
