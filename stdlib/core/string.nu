@@ -488,6 +488,9 @@ inline @ __string_short * u src i n i room → String {
 // is full, or its buffer is past `max` bytes.
 // Both are `raw`: a kind belongs to one element type (core/vec.nu,
 // "Recycling"), and kind 2 is the HTTP server's header Strings.
+// SAFETY: the caller names a kind that only string_stash fills, so the block
+// is a String's: length 0, a NUL at data[0], and nobody else's since the
+// stash gave it up.
 raw @ string_unstash i kind → String {
     : s ctl ( nurl_stash_pop kind )
     ? == # i ctl 0 { ^ ( string_new ) } {}
@@ -495,6 +498,10 @@ raw @ string_unstash i kind → String {
     ^ @ String { ctl }
 }
 
+// SAFETY: the caller names a kind that only Strings go into. `str` is owned
+// here; the stash takes its block, which is then forgotten, or refuses it and
+// `str` is dropped as usual. A buffer it can hold has room for the NUL
+// (capacity ≥ 1).
 raw @ string_stash i kind sink String str i max → v {
     : s ctl . str ctl
     : i cap ( nurl_peek ctl 2 )
@@ -756,6 +763,9 @@ inline @ string_from_slice ( Slice u ) s i from i n → String {
 
 // requires: the `n` bytes after the String's length were reserved with
 // string_reserve_at and written (its `unsafe` caller's half of the pair).
+// SAFETY: the caller reserved the `n` bytes and the NUL's behind them
+// (string_reserve_at) and has written the n: the new length and the NUL lie
+// in that room.
 raw @ string_commit String str i n → v {
     ? <= n 0 { ^ } {}
     : s ctl . str ctl

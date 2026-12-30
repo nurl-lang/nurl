@@ -200,6 +200,9 @@ $ `stdlib/std/fs.nu`
     ^ @ !PFile IoErr { T @ PFile { ( shared_new [PFileImpl] @ PFileImpl { fd F } ) } }
 }
 
+// SAFETY: the kernel writes p[got .. n) of the view, never more than is left
+// of it, and the view is borrowed for the call. A negative `off`, or one past
+// what a file can have, is an error.
 unsafe @ pfile_read_at PFile f ( Slice u ) dst i off → !i IoErr {
     : i n ( slice_len [u] dst )
     : *u p ( slice_data [u] dst )
@@ -221,6 +224,7 @@ unsafe @ pfile_read_at PFile f ( Slice u ) dst i off → !i IoErr {
     ^ @ !v IoErr { T 0 }
 }
 
+// SAFETY: as pfile_read_at, reading the view.
 unsafe @ pfile_write_at PFile f ( Slice u ) src i off → !v IoErr {
     : i n ( slice_len [u] src )
     : *u p ( slice_data [u] src )
