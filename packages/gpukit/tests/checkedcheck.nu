@@ -56,6 +56,31 @@ $ `src/dev.nu`
     ( verdict kit `auto f = [](){};` F )
     ( verdict kit `ST(y, gid, static_cast<double>(n));` F )
     ( verdict kit `goto out; out: ;` F )
+    // helpers and vectors
+    ( verdict kit `FN(double, sq, double a) { return a * a; } ST(y, gid, sq(LD(x, gid)));` T )
+    ( verdict kit `FN(double, one) { return 1.0; } FN(double, two) { return one() + one(); } ST(y, gid, two());` T )
+    ( verdict kit `FN(void, put, long long k, double v) { ST(y, k, v); } put(gid, 1.0);` T )
+    ( verdict kit `FN(unsigned int, h, unsigned int a) { if (a > 1u) { return a ^ 3u; } } ST(y, gid, h(1u));` T )
+    ( verdict kit `vec3 a, b = vec3(1.0f, 2.0f, 3.0f); a.x = b.z; a += b * 2.0f; ST(y, gid, dot(a, normalize(b)) + length(cross(a, b)));` T )
+    ( verdict kit `ST(y, gid, AS_UINT(AS_FLOAT(7u) + 0.0f) + CLZ(1u) + POPC(255u));` T )
+    ( verdict kit `FN(double, f, double a) { return f(a); }` F )
+    ( verdict kit `ST(y, gid, g(1.0)); FN(double, g, double a) { return a; }` F )
+    ( verdict kit `if (gid > 0) { FN(double, f, double a) { return a; } }` F )
+    ( verdict kit `FN(double, f, double a) { FN(double, g) { return 1.0; } return g(); }` F )
+    ( verdict kit `FN(double, x, double a) { return a; }` F )
+    ( verdict kit `FN(double, f) { return 1.0; } FN(double, f) { return 2.0; }` F )
+    ( verdict kit `FN(double, LD, double a) { return a; }` F )
+    ( verdict kit `FN(double, f, double *a) { return 1.0; }` F )
+    ( verdict kit `FN(double, f, double &a) { return 1.0; }` F )
+    ( verdict kit `FN(auto, f, double a) { return a; }` F )
+    ( verdict kit `FN(double, f, double a) return a;` F )
+    ( verdict kit `FN(double, f, double a) { return a;` F )
+    ( verdict kit `FN(double, dot, double a) { return a; }` F )
+    ( verdict kit `FN(double, __f, double a) { return a; }` F )
+    ( verdict kit `vec3 a; double v = a.data;` F )
+    ( verdict kit `vec3 a; vec3 *b = &a;` F )
+    ( verdict kit `vec3 a; double v = a.xy;` F )
+    ( verdict kit `long long t = threadIdx;` F )
 }
 
 // Run a checked kernel for real: in-range work, an index past the end and
@@ -76,6 +101,46 @@ $ `src/dev.nu`
     : b want_ok ( nurl_str_eq ( string_data got ) `3,5,7,9,9,0` )
     ? & ok != 0 want_ok { ( nurl_print `ok   checked kernel ran: ` ) } { ( nurl_print `FAIL checked kernel ran: ` ) = g_fail + g_fail 1 }
     ( nurl_print ( string_data got ) ) ( nurl_print `\n` )
+}
+
+// Helpers and vectors: what they compute, that a helper which runs on to its
+// end gives back zero, and that a load inside one is checked as any other.
+@ run_helpers GpuKit kit → v {
+    : ~ ( Vec f ) xs ( vec_new [f] )
+    ( vec_push [f] xs 1.0 ) ( vec_push [f] xs 2.0 ) ( vec_push [f] xs 3.0 )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_in_f c `x` xs )
+    ( gk_call_out_f c `y` ( vec_zeroed [f] 6 ) )
+    : b ok ( gk_run_checked kit c `checked_helpers` `
+int calls;
+FN(vec3, at, long long k) { calls++; return vec3(LD(x, k), LD(x, k + 1), LD(x, k + 2)); }
+FN(float, end, int k) { if (k > 5) { return 9.0f; } }
+FN(float, twice, vec3 v) { v = v + v; return v.x + v.y + v.z; }
+vec3 a = at(0), b = at(1);
+if (gid == 0) { ST(y, 0, dot(a, b)); }
+if (gid == 1) { ST(y, 1, cross(a, b).z); }
+if (gid == 2) { ST(y, 2, twice(a) + end(6)); }
+if (gid == 3) { ST(y, 3, end(3)); }
+if (gid == 4) { vec4 q = vec4(a, 4.0f); q -= 1.0f; q /= 2.0f; ST(y, 4, dot(q, vec4(1.0f)) + mix(0.0f, 10.0f, 0.5f)); }
+if (gid == 5) { ST(y, 5, calls + clamp(7.0f, 0.0f, 1.0f) + reflect(vec3(1.0f, -1.0f, 0.0f), vec3(0.0f, 1.0f, 0.0f)).y); }
+` 6 64 )
+    ? ok {} { ( nurl_print ( gk_checked_error c ) ) ( nurl_print `\n` ) }
+    : ( Vec f ) ys ( gk_call_take_f c `y` )
+    : ~ String got ( string_new )
+    : ~ i k 0
+    ~ < k ( vec_len [f] ys ) { ? > k 0 { ( string_push_char got 44 ) } {} ( string_push_float got ( vec_at [f] ys k ) ) = k + k 1 }
+    // a = (1 2 3), b = (2 3 3): the load at 3 is the last element
+    ? & ok != 0 ( nurl_str_eq ( string_data got ) `17,-1,21,0,8,4` ) { ( nurl_print `ok   helpers and vectors: ` ) } { ( nurl_print `FAIL helpers and vectors: ` ) = g_fail + g_fail 1 }
+    ( nurl_print ( string_data got ) ) ( nurl_print `\n` )
+}
+
+// A cooperative kernel has neither: the rule for SYNC() follows plain names.
+@ coop_refuses GpuKit kit s body → v {
+    : GkBuf d ( gk_dbuf_new kit 64 GK_F32 )
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev c `d` d )
+    ? ( gk_run_checked_dev kit c `coop_vec` body 1 64 ) { ( nurl_print `FAIL accepts ` ) = g_fail + g_fail 1 } { ( nurl_print `ok   rejects ` ) }
+    ( nurl_print body ) ( nurl_print `\n` )
 }
 
 // Inputs bound as views (gk_call_view_f / _i): read in place, an index
@@ -1070,6 +1135,10 @@ if (tid == 0) {
     ? ( gk_ok kit ) {} { ( nurl_print `SKIP no device\n` ) ^ 0 }
     ( subset kit )
     ( run kit )
+    ( run_helpers kit )
+    ( coop_refuses kit `vec3 a; a.x = tid; if (a.x > 3.0f) { SYNC(); }` )
+    ( coop_refuses kit `FN(int, f) { return tid; } if (f() > 3) { SYNC(); }` )
+    ( coop_refuses kit `if (threadIdx > 3) { SYNC(); }` )
     ( run_views kit )
     ( run_outs kit )
     ( dsubset kit )

@@ -45055,6 +45055,21 @@ unsafe @ core_flush i syms → v {
     ^ out
 }
 
+// Has the text `t` a `:` that is not of a path's `::` (`lib::Vec`)?
+@ __fr_lone_colon s t → b {
+    : ( Slice u ) v ( slice_of_str t )
+    : i n ( slice_len [u] v )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( slice_byte v k ) 58 {
+            ? || >= + k 1 n != ( slice_byte v + k 1 ) 58 { ^ T } {}
+            = k + k 1
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // `@ f i a, i b → i {`, `@ f a: i → i {`: NURL's header, its parameters from
 // `o` on another's.
 @ __fr_flat s t i k s f i o → s {
@@ -45062,9 +45077,7 @@ unsafe @ core_flush i syms → v {
     ~ && != ( __fr_c t a ) 0 && != ( __fr_c t a ) 226 && != ( __fr_c t a ) 123 ! & == ( __fr_c t a ) 45 == ( __fr_c t + a 1 ) 62 { = a + a 1 }
     : i ac ( __fr_c t a )
     : s part ( __fr_cut t o a )
-    // (`geo::Point p` is no `name: type`)
-    : i co ( nurl_str_find part `:` )
-    ? | & != ac 226 != ac 45 & < ( nurl_str_find part `,` ) 0 | < co 0 == ( __fr_c part + co 1 ) 58 { ^ ( nurl_str_cat `` `` ) } {}
+    ? | & != ac 226 != ac 45 & < ( nurl_str_find part `,` ) 0 ! ( __fr_lone_colon part ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ i p o
     : s ps ( __fr_params t p ac )
     ? < p 0 { ^ ( nurl_str_cat `` `` ) } {}

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.10] — 2026-12-30
+
+### Fixed
+
+- **Soundness: an `unreachable` that a run can come to** (AGORA-2140). A block that ends in one was taken to end the run, so a function whose panic was taken out in front of it was `validated`, though LLVM may continue such a run as it likes. Each is asked for its reason now: a call that does not return is in front of it (the runtime's, or a function of the module whose every run ends in one), a branch on a constant leads elsewhere, or every value of the tag was asked for on the way there. No function that nurlc wrote loses its answer.
+- **Soundness: a release of memory nothing in the function follows** (AGORA-2139): `nurl_free` of an address made of a number, or read out of memory that is no slot of it, was in no graph and nothing was said of it. In checked code, where nurlc writes none, it has no answer now. In `unsafe` code, whose author answers for it, `tv` says so: `assumed: 7 releases of memory nothing here follows, in unsafe code: functions 5`, and `-v` names each function.
+
 ## [0.33.9] — 2026-12-30
 
 ### Changed

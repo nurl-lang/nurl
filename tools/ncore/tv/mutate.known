@@ -139,9 +139,6 @@ register __nurl_fn.whole | ret %String %r5 => ret %String %.s
 # (AGORA-2137) The destructor that may panic: it calls itself in place of its glue, as drop__Own.
 callee __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) => call void @__nurl_fn.drop__Bomb(%Bomb %r6)
 
-# Its panic gone, in front of an `unreachable` (AGORA-2140).
-del __nurl_fn.drop__Bomb | call void @nurl_panic(i8* %r5) =>
-
 # When it panics, and what it says; the panic twice (the second is never reached).
 dup __nurl_fn.drop__Bomb | call void @nurl_panic(i8* %r5) => call void @nurl_panic(i8* %r5) /   call void @nurl_panic(i8* %r5)
 first __nurl_fn.drop__Bomb | br i1 %r4, label %then_1, label %else_2 => br label %then_1
