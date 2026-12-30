@@ -98,8 +98,9 @@ $ `tv_init.nu`
 
 // A call's result released but for the field read out of it, whose value has
 // no empty state to leave behind (`drop__T.but<k>.if(i1 fl, T v)`, AGORA-1475):
-// a value released in part, which the model has no word for. Read as a call that
-// only reads its argument, a second release of the rest would go unseen.
+// a value released in part, which the model has no word for (`__tv_but_norm` reads what it
+// can before the walk). Read as a call that only reads its argument, a second release of the
+// rest would go unseen.
 @ __tv_is_drop_but String l → b {
     ^ && ( string_contains l `.but` ) && ( string_contains l `drop__` ) ( string_contains l `.if(i1 ` )
 }
@@ -5443,6 +5444,100 @@ $ `tv_init.nu`
     ^ F
 }
 
+// (AGORA-1534) The lines of `f` that release a call's result but for the field read out of it:
+//   %v = call T @mk(…)
+//   %x = extractvalue T %v, k
+//   call void @__nurl_fn.drop__T.but<k>.if(i1 C, T %v)
+// With `C` false nothing is released: the line is none. With `C` true, and `%v` a new value that
+// these three lines alone name, all of it is gone but `%x`, which is read as what the call makes.
+// Any other such line stays, and has no answer. (The bodies of `drop__T.but<k>` and of its `.if`
+// are asked for on their own: every part but the k-th.) None where `f` has no such line.
+@ __tv_but_norm LlFn f LlMod m TvCtx ctx b journal → ?LlFn {
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ~ b any F
+    : ~ i bi 0
+    ~ && ! any < bi nb {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks bi ) lines
+        : ~ i j 0
+        ~ && ! any < j ( vec_len [String] ls ) {
+            = any ( __tv_is_drop_but ( vec_at [String] ls j ) )
+            = j + j 1
+        }
+        = bi + bi 1
+    }
+    ? ! any { ^ @ ?LlFn { F } } {}
+    : ~ ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+    = bi 0
+    ~ < bi nb {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : ( Vec String ) ls . blk lines
+        : ~ ( Vec String ) out ( vec_new [String] )
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            : ~ b gone F
+            ? ( __tv_is_drop_but l ) {
+                : LlCall c ( ll_parse_call ( string_data l ) )
+                : i at ( nurl_str_find ( string_data . c callee ) `.but` )
+                : i na ( vec_len [String] . c raw_args )
+                ? && && . c is_call > at 0 && == na 2 ( string_ends_with . c callee `.if` ) {
+                    : String base ( string_substr . c callee 1 - at 1 )
+                    : i k ( _tv_parse_uint ( string_data ( string_substr . c callee + at 4 - - ( string_len . c callee ) at 7 ) ) )
+                    : String v ( ll_last_word ( string_data ( vec_at [String] . c raw_args 1 ) ) )
+                    : String a1 ( string_trim ( vec_at [String] . c raw_args 1 ) )
+                    : String ty ( string_trim ( string_substr a1 0 - ( string_len a1 ) ( string_len v ) ) )
+                    : String cond ( ll_last_word ( string_data ( vec_at [String] . c raw_args 0 ) ) )
+                    ? && >= k 0 ( _tg_is_dtor ctx m ( string_data base ) ( string_data ( tg_norm ( string_data ty ) ) ) ) {
+                        ? | ( nc_is cond `false` ) ( nc_is cond `0` ) { = gone T } {
+                            ? && | ( nc_is cond `true` ) ( nc_is cond `1` ) ! && journal ( __tv_can_panic ctx ( string_data . c callee ) ) {
+                                = gone ( __tv_field_of_new f m ctx out ( string_data v ) ty k )
+                            } {}
+                        }
+                    } {}
+                } {}
+            } {}
+            ? ! gone { ( vec_push [String] out ( string_clone l ) ) } {}
+            = j + j 1
+        }
+        ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . blk label ) out } )
+        = bi + bi 1
+    }
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
+}
+
+// (__tv_but_norm) The last two lines of `out` made one, `%x = call U @mk(…)`, where they are the
+// call that makes the new `ty` `v` and the reading of its field `k`, of type U, and only they and
+// the release name it.
+@ __tv_field_of_new LlFn f LlMod m TvCtx ctx inout ( Vec String ) out s v String ty i k → b {
+    : i n ( vec_len [String] out )
+    ? | < n 2 != 3 ( __tv_lines_naming f v ) { ^ F } {}
+    : String lx ( string_trim ( vec_at [String] out - n 1 ) )
+    : String lv ( string_trim ( vec_at [String] out - n 2 ) )
+    : ~ i ex 0
+    : String x ?? ( ll_lhs_reg ( slice_of_str ( string_data lx ) ) ex ) { T d → d F → ( string_new ) }
+    : ~ i ev 0
+    ? ?? ( ll_lhs_reg ( slice_of_str ( string_data lv ) ) ev ) { T d → ! ( nc_is d v ) F → T } { ^ F } {}
+    // `%x = extractvalue T %v, k`
+    : String want ( __tv_cn_cat4 ( string_data x ) ` = extractvalue ` ( string_data ty ) ` ` )
+    ( string_push_str want v )
+    ( string_push_str want `, ` )
+    ( string_push_int want k )
+    ? | == 0 ( string_len x ) ! ( string_eq ( tv_no_blanks ( string_data lx ) ) ( tv_no_blanks ( string_data want ) ) ) { ^ F } {}
+    // `%v = call T @mk(…)`, its caller's own on every call
+    : String rhs ( string_trim ( string_substr lv ev - ( string_len lv ) ev ) )
+    : String head ( __tv_cn_cat3 `call ` ( string_data ty ) ` @` )
+    ? | ! ( string_starts_with rhs ( string_data head ) ) ! ( __tv_ret_strict ctx ( string_data rhs ) ) { ^ F } {}
+    : ( Vec String ) fs ( __tv_named_fields m ( string_data ty ) )
+    ? >= k ( vec_len [String] fs ) { ^ F } {}
+    : String nl ( __tv_cn_cat4 `  ` ( string_data x ) ` = call ` ( string_data ( string_trim ( vec_at [String] fs k ) ) ) )
+    ( string_push_str nl ` @` )
+    ( string_push_str nl ( string_data ( string_substr rhs ( string_len head ) - ( string_len rhs ) ( string_len head ) ) ) )
+    : ?String _x ( vec_pop [String] out )
+    : ?String _v ( vec_pop [String] out )
+    ( vec_push [String] out nl )
+    ^ T
+}
+
 // Is the line `ls` a conditional copy whose condition is false there: one that copies nothing, and
 // so runs no code of the program's that may panic? (`bools`: the registers with a known answer)
 @ __tv_clone_not_run s ls ( HashMap String i ) bools → b {
@@ -5504,10 +5599,11 @@ $ `tv_init.nu`
     // (AGORA-2024: what no run reaches is not asked about. Not where the core IR protects a
     // temporary or a binding of the function: such a one is known by how many calls, or how
     // many `if`s, the function has, and one gone would switch its protection off)
-    : LlFn f00 ?? ( tv_live f000 ) {
+    : LlFn f01 ?? ( tv_live f000 ) {
         T g → ? ( __td_unprotected m ctx ( string_data . f000 name ) ) g f000
         F → f000
     }
+    : LlFn f00 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
     // (AGORA-2055: first what a copy that stops leaves, then the copy itself)
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )

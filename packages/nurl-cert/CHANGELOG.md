@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.4] — 2026-12-30
+
+### Changed
+
+- **A field read out of a call's result, and the rest released, is followed** (AGORA-1534): the field is what the call made for the function, and the rest is gone, once. Where the result is only lent, `drop__T.but<k>.if(i1 false, …)` releases nothing and is read so. Of 323 programs, 51 more functions are `validated`. Where a destructor among the rest may panic there is no answer yet.
+
 ## [0.33.3] — 2026-12-30
 
 ### Fixed
