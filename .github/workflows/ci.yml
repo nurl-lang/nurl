@@ -1858,7 +1858,7 @@ jobs:
           if-no-files-found: error
 
   unikernel-nolibc:
-    name: "unikernel: the corpus with no libc (shard ${{ matrix.shard }}/3)"
+    name: "unikernel: the corpus with no libc, RISC-V, AArch64, simulation (shard ${{ matrix.shard }}/3)"
     needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.unikernel == 'true'
     runs-on: ubuntu-latest
@@ -1944,8 +1944,54 @@ jobs:
         if: matrix.shard == 1
         run: ./unikernel/tests/run_unit_tests.sh
 
+      # The rest of the unikernel's gates, each a part of its own, where there is
+      # room: shard 1 has the unit gates.
+      - name: The guest, on the THIRD architecture
+        if: matrix.shard == 2
+        # …including the entropy gate: this ISA has no instruction for
+        # randomness, so the RISC-V guest drives a virtio-rng device
+        # and the gate checks both halves — real bytes with the device,
+        # a refusal BY NAME without it.
+        # RISC-V, QEMU's virt board with OpenSBI underneath. The third
+        # port is the one that proves the second was not a coincidence:
+        # by now the per-architecture surface is four files and a
+        # linker script, and everything above it is the same code
+        # running against the same hosted goldens.
+        env:
+          NURL_ZIG: /opt/zig/zig
+        run: ./unikernel/run_qemu_riscv64_tests.sh
+
+      - name: The guest, on the OTHER architecture
+        if: matrix.shard == 3
+        # The claim the aarch64 port makes is that nothing above the
+        # bottom edge changed: the same corpus programs against the same
+        # hosted goldens, plus the device demos, on QEMU's virt board.
+        # A second architecture is what turns "portable" from a design
+        # intention into a measured property.
+        env:
+          NURL_ZIG: /opt/zig/zig
+        run: ./unikernel/run_qemu_arm64_tests.sh
+
+      - name: Deterministic simulation (build_nolibc.sh --sim)
+        if: matrix.shard == 3
+        # The no-libc runtime with a virtual clock, seeded entropy and a
+        # seeded schedule (agora #260): each program prints its hosted
+        # golden under five seeds, repeats itself byte for byte under
+        # one, explores (where it has a choice to make, seeds give
+        # different schedules), and simulates more time than it takes.
+        # Here rather than beside the no-libc corpus: that job already
+        # spends most of its 20 minutes on the corpus.
+        run: ./unikernel/run_sim_tests.sh
+
+      - name: nurlpkg test --sim (seed sweeps and exact replays)
+        if: matrix.shard == 3
+        # agora #261, DST 3/4: on tools/nurlpkg/sim-fixture/, a correct
+        # test passes every seed, a racy one fails under some seeds and
+        # not all, and the replay line it prints fails 10/10, identically.
+        run: ./tools/nurlpkg/test-sim.sh
+
   unikernel-qemu:
-    name: "unikernel: the guest under QEMU (x86-64, RISC-V, AArch64)"
+    name: "unikernel: the guest under QEMU (x86-64)"
     needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.unikernel == 'true'
     runs-on: ubuntu-latest
@@ -1998,29 +2044,6 @@ jobs:
             /opt/zig/zig cc -target "$t" -O2 -c stdlib/runtime.c -o /tmp/rt-gate.o
           done
 
-      - name: The guest, on the THIRD architecture
-        # …including the entropy gate: this ISA has no instruction for
-        # randomness, so the RISC-V guest drives a virtio-rng device
-        # and the gate checks both halves — real bytes with the device,
-        # a refusal BY NAME without it.
-        # RISC-V, QEMU's virt board with OpenSBI underneath. The third
-        # port is the one that proves the second was not a coincidence:
-        # by now the per-architecture surface is four files and a
-        # linker script, and everything above it is the same code
-        # running against the same hosted goldens.
-        env:
-          NURL_ZIG: /opt/zig/zig
-        run: ./unikernel/run_qemu_riscv64_tests.sh
-
-      - name: The guest, on the OTHER architecture
-        # The claim the aarch64 port makes is that nothing above the
-        # bottom edge changed: the same corpus programs against the same
-        # hosted goldens, plus the device demos, on QEMU's virt board.
-        # A second architecture is what turns "portable" from a design
-        # intention into a measured property.
-        env:
-          NURL_ZIG: /opt/zig/zig
-        run: ./unikernel/run_qemu_arm64_tests.sh
 
   unikernel-appliance:
     name: "unikernel: nurlc.wasm and the swarm appliance in the guest"
@@ -2055,22 +2078,6 @@ jobs:
         env:
           NURL_ZIG: /opt/zig/zig
         run: ./unikernel/tests/swarm_gate.sh
-
-      - name: Deterministic simulation (build_nolibc.sh --sim)
-        # The no-libc runtime with a virtual clock, seeded entropy and a
-        # seeded schedule (agora #260): each program prints its hosted
-        # golden under five seeds, repeats itself byte for byte under
-        # one, explores (where it has a choice to make, seeds give
-        # different schedules), and simulates more time than it takes.
-        # Here rather than beside the no-libc corpus: that job already
-        # spends most of its 20 minutes on the corpus.
-        run: ./unikernel/run_sim_tests.sh
-
-      - name: nurlpkg test --sim (seed sweeps and exact replays)
-        # agora #261, DST 3/4: on tools/nurlpkg/sim-fixture/, a correct
-        # test passes every seed, a racy one fails under some seeds and
-        # not all, and the replay line it prints fails 10/10, identically.
-        run: ./tools/nurlpkg/test-sim.sh
 
   # The one check over the unikernel jobs, for main to require: skipped exactly
   # when they are (a pull request without ci:full, a change they do not test),
