@@ -103,7 +103,7 @@ $ `stdlib/std/thread.nu`
 
 // ── measuring ──────────────────────────────────────────────────────
 
-inline @ metric_on Metric m → b { ^ != 0 . ( _metric m ) plain }
+inline @ metric_on Metric m → b { ^ != 0 ( _metric_plain ( _metric m ) ) }
 
 // The series for `a`, whose buffer goes back to the next collection of
 // attributes this thread makes. 0: nobody collects.
@@ -133,15 +133,30 @@ inline @ metric_on Metric m → b { ^ != 0 . ( _metric m ) plain }
     ( _series_set series ? . p whole n ( f64_to_bits x ) )
 }
 
-inline @ metric_add Metric m i n → v { ? ( metric_on m ) { ( __add ( _metric m ) . ( _metric m ) plain n ) } {} }
+inline @ metric_add Metric m i n → v {
+    : i s ( _metric_plain ( _metric m ) )
+    ? != s 0 { ( __add ( _metric m ) s n ) } {}
+}
 
-inline @ metric_add_f Metric m f x → v { ? ( metric_on m ) { ( __add_f ( _metric m ) . ( _metric m ) plain x ) } {} }
+inline @ metric_add_f Metric m f x → v {
+    : i s ( _metric_plain ( _metric m ) )
+    ? != s 0 { ( __add_f ( _metric m ) s x ) } {}
+}
 
-inline @ metric_set Metric m i n → v { ? ( metric_on m ) { ( __set ( _metric m ) . ( _metric m ) plain # f n n ) } {} }
+inline @ metric_set Metric m i n → v {
+    : i s ( _metric_plain ( _metric m ) )
+    ? != s 0 { ( __set ( _metric m ) s # f n n ) } {}
+}
 
-inline @ metric_set_f Metric m f x → v { ? ( metric_on m ) { ( __set ( _metric m ) . ( _metric m ) plain x # i x ) } {} }
+inline @ metric_set_f Metric m f x → v {
+    : i s ( _metric_plain ( _metric m ) )
+    ? != s 0 { ( __set ( _metric m ) s x # i x ) } {}
+}
 
-inline @ metric_record Metric m f x → v { ? ( metric_on m ) { ( _series_record . ( _metric m ) plain x ) } {} }
+inline @ metric_record Metric m f x → v {
+    : i s ( _metric_plain ( _metric m ) )
+    ? != s 0 { ( _series_record s x ) } {}
+}
 
 @ metric_add_with Metric m i n sink OtelAttrs a → v { ( __add ( _metric m ) ( __with m a ) n ) }
 
@@ -163,6 +178,8 @@ inline @ metric_record Metric m f x → v { ? ( metric_on m ) { ( _series_record
 
 : MetricBound { ( Shared MetricBoundImpl ) ctl }
 
+// SAFETY (both): `at` is the one word that changes, with atomic instructions,
+// and always to the same series; `m` is a Metric and `attrs` stays as made.
 unsafe % Send MetricBound {}
 
 % Sync MetricBound {}
@@ -177,7 +194,10 @@ unsafe % Send MetricBound {}
 
 inline @ __bound MetricBound b → *MetricBoundImpl { ^ ( shared_ptr [MetricBoundImpl] . b ctl ) }
 
-inline @ __bound_series * MetricBoundImpl b → i { ^ ? != . b at 0 . b at ( __bound_find b ) }
+inline @ __bound_series * MetricBoundImpl b → i {
+    : i at ( _metric_word # i b )
+    ^ ? != at 0 at ( __bound_find b )
+}
 
 @ __bound_find * MetricBoundImpl b → i {
     : *MetricImpl p ( _metric . b m )

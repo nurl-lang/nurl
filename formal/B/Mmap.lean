@@ -8,9 +8,10 @@ public import B.Arc
 # B17: `MappedFile`, a file's bytes mapped read-only (`stdlib/std/mmap.nu`)
 
 A `MappedFile` is `{ ( Arc MappedFileImpl ) a }`, and a `MappedFileImpl` is
-`{ *u p  i n  b mapped  ( Vec u ) owned }`: the address and length of the
-bytes, whether they are a mapping the runtime made (`nurl_file_map`), and
-the `Vec` that owns them when they were read into memory instead. The
+`{ ( Slice u ) map  b mapped  ( Vec u ) owned }`: the mapping the runtime
+made (`nurl_file_map`), whether there is one, and the `Vec` that owns the
+bytes when they were read into memory instead. The model's `p` and `n` are
+the address and length of the bytes, `map`'s or `owned`'s. The
 handle is B5's `Arc` (`B/Arc.lean`), so its count block, `arc_new`,
 `arc_clone` (`MappedFile_share`) and `Arc_drop` (`MappedFile_drop`) are B5's
 `arcNew`, `cntInc` and `arcDrop`, theorems included. No `ArcWeak` is ever
@@ -28,8 +29,9 @@ The bytes are made in one of two ways:
   which block they are. `file_map_stat` maps the same
   way (`nurl_file_map_stat`: the same fresh block, and the file's stat);
 * `__mf_of_vec v` (the empty file, a platform that maps no files, and
-  `mapped_of_bytes`) takes `p` and `n` from a `Vec` the call is handed
-  (`vec_data`, `vec_len`) and moves the `Vec` into `owned`. The move copies
+  `mapped_of_bytes`) takes a `Vec` the call is handed
+  and moves it into `owned`; `p` is its data pointer (`vec_data`) and `n`
+  its length. The move copies
   the control triple and leaves the buffer where it is, so `p` still points
   at it (`mfAdopt` of `impl p n false (some p)`, or of `impl 0 0 false none`
   for a `Vec` with no buffer).
@@ -158,7 +160,7 @@ def mapBytes (h : Heap (RcCell MfV)) (n : Nat) (f : Nat → Nat) : Heap (RcCell 
      nid := h.nid + 1 }, h.nid)
 
 /-- `__file_map`'s `n > 0` case: the mapping, then `arc_new` of
-    `MappedFileImpl { m n T ( vec_new [u] ) }`. -/
+    `MappedFileImpl { ( slice_from_raw [u] m n ) T ( vec_new [u] ) }`. -/
 def mfMap (h : Heap (RcCell MfV)) (n : Nat) (f : Nat → Nat) : Heap (RcCell MfV) × Nat :=
   arcNew (mapBytes h n f).1 (.impl (mapBytes h n f).2 n true none)
 

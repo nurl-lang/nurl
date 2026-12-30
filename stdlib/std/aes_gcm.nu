@@ -801,7 +801,9 @@ $ `stdlib/core/rcbox.nu`
 
 // AES-128 key schedule → 11 round keys at `rk`. RotWord on a
 // little-endian word is a rotate right by 8.
-unsafe inline @ __aes_hw_expand128 * u key * u rk → v {
+// SAFETY: requires 16 bytes at key and 11 round keys of 16 at rk, and the
+// crypto tier. Called by __gcm_hw_init.
+inline raw @ __aes_hw_expand128 * u key * u rk → v {
     : ~ v128 k ( nurl_v128_ld # s key )
     ( nurl_v128_st # s rk k )
     : ~ i rc 1
@@ -816,7 +818,9 @@ unsafe inline @ __aes_hw_expand128 * u key * u rk → v {
 
 // AES-256 key schedule → 15 round keys at `rk`: alternating steps, the
 // odd ones SubWord without RotWord or a round constant.
-unsafe inline @ __aes_hw_expand256 * u key * u rk → v {
+// SAFETY: requires 32 bytes at key and 15 round keys of 16 at rk, and the
+// crypto tier. Called by __gcm_hw_init.
+inline raw @ __aes_hw_expand256 * u key * u rk → v {
     : ~ v128 ka ( nurl_v128_ld # s key )
     : ~ v128 kb ( nurl_v128_ld # s + # i key 16 )
     ( nurl_v128_st # s rk ka )
@@ -836,7 +840,8 @@ unsafe inline @ __aes_hw_expand256 * u key * u rk → v {
 }
 
 // One block through the cipher.
-unsafe @ __aes_hw_enc1 * u rk i nr v128 x → v128 {
+// SAFETY: requires nr + 1 round keys of 16 bytes at rk, and the crypto tier.
+raw @ __aes_hw_enc1 * u rk i nr v128 x → v128 {
     : ~ v128 b ( nurl_v128_xor x ( nurl_v128_ld # s rk ) )
     : ~ i r 1
     ~ < r nr { = b ( nurl_v128_aesenc b ( nurl_v128_ld # s + # i rk * r 16 ) ) = r + r 1 }
@@ -880,7 +885,10 @@ unsafe @ __aes_hw_enc1 * u rk i nr v128 x → v128 {
 
 // The whole key state at `hk` (layout above) from a 16- or 32-byte key.
 // `simd`, so the schedule and GHASH helpers inline into its clones.
-unsafe simd @ __gcm_hw_init * u key i klen * u hk → v {
+// SAFETY: requires klen bytes at key (16 or 32), 16·(nr + 1) + 256 at hk, and
+// the crypto tier: _aes_gcm_key_tier, the one caller, has checked the key's
+// length and makes hk of that size or more.
+simd raw @ __gcm_hw_init * u key i klen * u hk → v {
     : i nr ? == klen 32 14 10
     ? == klen 32 { ( __aes_hw_expand256 key hk ) } { ( __aes_hw_expand128 key hk ) }
     // H = E_K(0^128), reflected.
@@ -912,7 +920,8 @@ unsafe simd @ __gcm_hw_init * u key i klen * u hk → v {
 // Eight ciphertext blocks at `c` folded into `acc` with one reduction:
 // block j times H^(8-j) (G and KX tables at `gt`), lo / hi / middle
 // summed unreduced.
-unsafe @ __ghw_fold8 v128 acc * u c * u gt → v128 {
+// SAFETY: requires 128 bytes at c and the 256 of the G and KX tables at gt.
+raw @ __ghw_fold8 v128 acc * u c * u gt → v128 {
     : v128 x0 ( nurl_v128_xor acc ( nurl_v128_bswap128 ( nurl_v128_ld # s c ) ) )
     : v128 g0 ( nurl_v128_ld # s gt )
     : ~ v128 lo ( nurl_v128_clmul_ll x0 g0 )
@@ -995,7 +1004,8 @@ unsafe @ __ghw_fold8 v128 acc * u c * u gt → v128 {
 // at a throughput of one or two per cycle). Four when that is enough —
 // eight blocks of a 10-round cipher are 80 AESENCs, which on a
 // one-per-cycle core outlast the latency four of them hide behind.
-unsafe @ __aes_hw_enc2 * u rk i nr inout v128 b0 inout v128 b1 → v {
+// SAFETY: as __aes_hw_enc1.
+raw @ __aes_hw_enc2 * u rk i nr inout v128 b0 inout v128 b1 → v {
     : v128 k0 ( nurl_v128_ld # s rk )
     = b0 ( nurl_v128_xor b0 k0 )
     = b1 ( nurl_v128_xor b1 k0 )
@@ -1011,7 +1021,8 @@ unsafe @ __aes_hw_enc2 * u rk i nr inout v128 b0 inout v128 b1 → v {
     = b1 ( nurl_v128_aesenclast b1 kl )
 }
 
-unsafe @ __aes_hw_enc4 * u rk i nr inout v128 b0 inout v128 b1 inout v128 b2 inout v128 b3 → v {
+// SAFETY: as __aes_hw_enc1.
+raw @ __aes_hw_enc4 * u rk i nr inout v128 b0 inout v128 b1 inout v128 b2 inout v128 b3 → v {
     : v128 k0 ( nurl_v128_ld # s rk )
     = b0 ( nurl_v128_xor b0 k0 )
     = b1 ( nurl_v128_xor b1 k0 )
@@ -1033,7 +1044,8 @@ unsafe @ __aes_hw_enc4 * u rk i nr inout v128 b0 inout v128 b1 inout v128 b2 ino
     = b3 ( nurl_v128_aesenclast b3 kl )
 }
 
-unsafe @ __aes_hw_enc8 * u rk i nr inout v128 b0 inout v128 b1 inout v128 b2 inout v128 b3 inout v128 b4 inout v128 b5 inout v128 b6 inout v128 b7 → v {
+// SAFETY: as __aes_hw_enc1.
+raw @ __aes_hw_enc8 * u rk i nr inout v128 b0 inout v128 b1 inout v128 b2 inout v128 b3 inout v128 b4 inout v128 b5 inout v128 b6 inout v128 b7 → v {
     : v128 k0 ( nurl_v128_ld # s rk )
     = b0 ( nurl_v128_xor b0 k0 )
     = b1 ( nurl_v128_xor b1 k0 )
@@ -1069,7 +1081,10 @@ unsafe @ __aes_hw_enc8 * u rk i nr inout v128 b0 inout v128 b1 inout v128 b2 ino
 // unchanged. Opening, `prev` is this batch's own input: the ciphertext
 // is there before the cipher runs, and every load of it precedes the
 // stores, so `op` may be `inp` (an in-place open).
-unsafe @ __gcm_hw_stitch8 * u rk i nr i n0 i n1 i n2 i ctr * u inp * u op v128 acc * u prev * u gt → v128 {
+// SAFETY: requires nr + 1 round keys at rk with nr 10 or 14, 128 bytes at inp
+// and at op, the two equal or apart, 128 at prev or a null prev, and the
+// tables at gt.
+raw @ __gcm_hw_stitch8 * u rk i nr i n0 i n1 i n2 i ctr * u inp * u op v128 acc * u prev * u gt → v128 {
     : v128 k0 ( nurl_v128_ld # s rk )
     : v128 cb ( __ctr_blk n0 n1 n2 ctr )
     : ~ v128 b0 cb
@@ -1164,7 +1179,11 @@ unsafe @ __gcm_hw_stitch8 * u rk i nr i n0 i n1 i n2 i ctr * u inp * u op v128 a
 // either the tail and the length block after the steps or, with no
 // step, all three in one run — one reduction for a record up to 96
 // bytes behind a 5-byte TLS header.
-unsafe simd @ __gcm_hw_run * u hk i nr * u nonce * u aadp i aadlen * u inp i n * u op i sealing * u tagp * u ks → v {
+// SAFETY: requires a key state of __gcm_hw_init's at hk and its nr, 12 bytes
+// at nonce, aadlen at aadp, n at inp and at op, the two equal or apart, 16 at
+// tagp and 128 at ks. The steps stop at n & −128; the tail is at most eight
+// blocks, its last one loaded and stored by its length. Called by __gcm_core.
+simd raw @ __gcm_hw_run * u hk i nr * u nonce * u aadp i aadlen * u inp i n * u op i sealing * u tagp * u ks → v {
     : *u gt # *u + # i hk * 16 + nr 1
     : i n0 # i ( __ld32le nonce 0 )
     : i n1 # i ( __ld32le nonce 4 )
@@ -1287,7 +1306,9 @@ unsafe simd @ __gcm_hw_run * u hk i nr * u nonce * u aadp i aadlen * u inp i n *
 }
 
 // One raw AES block on the hardware path (aes_block_encrypt).
-unsafe @ __aes_hw_block * u hk i nr * u inb * u outb → v {
+// SAFETY: as __aes_hw_enc1, with 16 bytes at inb and at outb. Its callers
+// have checked both.
+raw @ __aes_hw_block * u hk i nr * u inb * u outb → v {
     ( nurl_v128_st # s outb ( __aes_hw_enc1 hk nr ( nurl_v128_ld # s inb ) ) )
 }
 
@@ -1329,7 +1350,10 @@ unsafe @ __aes_hw_block * u hk i nr * u inb * u outb → v {
 
 // The wide state for the key whose narrow state __gcm_hw_init already
 // wrote at `hk`. `simd`, so the AES-tier helpers inline into its clones.
-unsafe simd @ __gcm_vaes_init * u hk i nr → v {
+// SAFETY: requires __gcm_hw_init's state at hk and room after it for
+// __gcm_vaes_len nr bytes. _aes_gcm_key_tier, the one caller, makes hk that
+// long.
+simd raw @ __gcm_vaes_init * u hk i nr → v {
     : *u w # *u + # i hk ( __gcm_vaes_at nr )
     : ~ i r 0
     ~ <= r nr {
@@ -1367,7 +1391,8 @@ unsafe simd @ __gcm_vaes_init * u hk i nr → v {
 // One block pair of a fold: x (byte-swapped; for the first pair, the
 // accumulator already in its low lane) times the power pair at `g`,
 // added to the unreduced lo / hi / middle.
-unsafe @ __ghw2_acc v256 x * u g inout v256 lo inout v256 hi inout v256 md → v {
+// SAFETY: requires 32 bytes at g, a pair of the power table's entries.
+raw @ __ghw2_acc v256 x * u g inout v256 lo inout v256 hi inout v256 md → v {
     : v256 gv ( nurl_v256_ld # s g )
     = lo ( nurl_v256_xor lo ( nurl_v256_clmul_ll x gv ) )
     = hi ( nurl_v256_xor hi ( nurl_v256_clmul_hh x gv ) )
@@ -1409,7 +1434,8 @@ unsafe @ __ghw2_acc v256 x * u g inout v256 lo inout v256 hi inout v256 md → v
 // reduction: pair j times the powers at entry 2j (H^(16-2j), H^(15-2j)).
 // The products are spelled out rather than __ghw2_acc calls, so this is
 // itself a tier function (see __ghw2_finish).
-unsafe @ __ghw_fold16 v128 acc * u c * u gp → v128 {
+// SAFETY: requires 256 bytes at c and at gp.
+raw @ __ghw_fold16 v128 acc * u c * u gp → v128 {
     : v256 z ( nurl_v256_zero )
     : ~ v256 lo z
     : ~ v256 hi z
@@ -1444,7 +1470,10 @@ unsafe @ __ghw_fold16 v128 acc * u c * u gp → v128 {
 // pair `cb` is carried from step to step by a byte add (inout), where
 // building it from the scalar counter costs two byte swaps and three
 // inserts a step; it is rebuilt only when its low byte would carry.
-unsafe @ __gcm_vaes_stitch16 * u rk2 i nr i n0 i n1 i n2 i ctr inout v256 cb * u inp * u op v128 acc * u prev * u gp → v128 {
+// SAFETY: requires nr + 1 doubled round keys (32 bytes each) at rk2 with nr
+// 10 or 14, and 256 bytes at each of inp, op, prev and gp, inp and op equal
+// or apart.
+raw @ __gcm_vaes_stitch16 * u rk2 i nr i n0 i n1 i n2 i ctr inout v256 cb * u inp * u op v128 acc * u prev * u gp → v128 {
     : v256 k0 ( nurl_v256_ld # s rk2 )
     : ~ v256 b0 cb
     : ~ v256 b1 b0
@@ -1521,7 +1550,11 @@ unsafe @ __gcm_vaes_stitch16 * u rk2 i nr i n0 i n1 i n2 i ctr inout v256 cb * u
 // pair's input is read before its output is written, so `op` may be
 // `inp`; the GHASH input is the ciphertext — the output when sealing,
 // with the keystream past a short pair's bytes cleared.
-unsafe @ __gcm_vaes_tail * u rk2 i nr i n0 i n1 i n2 i ctr * u inp * u op i sealing i rem v128 acc * u gp * u pad → v128 {
+// SAFETY: requires the doubled round keys at rk2, 1 ≤ rem ≤ 255 bytes at inp
+// and at op, 32 at pad, and the power table with its three zero entries at
+// gp: an odd last pair loads the first of them. A pair short of 32 bytes goes
+// through pad by its length.
+raw @ __gcm_vaes_tail * u rk2 i nr i n0 i n1 i n2 i ctr * u inp * u op i sealing i rem v128 acc * u gp * u pad → v128 {
     : i m / + rem 15 16
     : v256 z ( nurl_v256_zero )
     : ~ v256 lo z
@@ -1568,7 +1601,9 @@ unsafe @ __gcm_vaes_tail * u rk2 i nr i n0 i n1 i n2 i ctr * u inp * u op i seal
 // The AAD's GHASH for the wide kernels, from zero: blocks through
 // __ghw_take, one reduction per eight (a TLS record's 5- or 13-byte AAD
 // is one block, one reduction), a short last block zero-padded.
-unsafe @ __ghw_aad * u aadp i aadlen * u gt → v128 {
+// SAFETY: requires aadlen bytes at aadp, the last block loaded by its length,
+// and the tables at gt.
+raw @ __ghw_aad * u aadp i aadlen * u gt → v128 {
     : v128 z ( nurl_v128_zero )
     : ~ v128 acc z
     : ~ v128 lo z
@@ -1589,7 +1624,9 @@ unsafe @ __ghw_aad * u aadp i aadlen * u gt → v128 {
 // a key with the wide state and a message of at least 256 bytes.
 // Marked `simd` so its helpers inline: it calls VAES-tier functions, so
 // it is compiled once, for that tier, and gated on it.
-unsafe simd @ __gcm_vaes_run * u hk i nr * u nonce * u aadp i aadlen * u inp i n * u op i sealing * u tagp * u pad → v {
+// SAFETY: as __gcm_hw_run, for a key with __gcm_vaes_init's state and the
+// VAES tier; `pad` is 32 bytes. __gcm_core asks the key's tier first.
+simd raw @ __gcm_vaes_run * u hk i nr * u nonce * u aadp i aadlen * u inp i n * u op i sealing * u tagp * u pad → v {
     : *u gt # *u + # i hk * 16 + nr 1
     : *u rk2 # *u + # i hk ( __gcm_vaes_at nr )
     : *u gp # *u + # i rk2 * 32 + nr 1
@@ -1673,7 +1710,8 @@ unsafe simd @ __gcm_vaes_run * u hk i nr * u nonce * u aadp i aadlen * u inp i n
 
 // One quadruple of a fold, as __ghw2_acc: blocks 4j .. 4j+3 times the
 // four powers at `g`.
-unsafe @ __ghw4_acc v512 x * u g inout v512 lo inout v512 hi inout v512 md → v {
+// SAFETY: requires 64 bytes at g, four of the power table's entries.
+raw @ __ghw4_acc v512 x * u g inout v512 lo inout v512 hi inout v512 md → v {
     : v512 gv ( nurl_v512_ld # s g )
     = lo ( nurl_v512_xor lo ( nurl_v512_clmul_ll x gv ) )
     = hi ( nurl_v512_xor hi ( nurl_v512_clmul_hh x gv ) )
@@ -1682,7 +1720,8 @@ unsafe @ __ghw4_acc v512 x * u g inout v512 lo inout v512 hi inout v512 md → v
 
 // Sixteen blocks held in four registers, folded into `acc` with one
 // reduction: quadruple j times the four powers at entry 4j.
-unsafe @ __ghw4_fold v128 acc v512 c0 v512 c1 v512 c2 v512 c3 * u gp → v128 {
+// SAFETY: requires 256 bytes at gp.
+raw @ __ghw4_fold v128 acc v512 c0 v512 c1 v512 c2 v512 c3 * u gp → v128 {
     : v512 z ( nurl_v512_zero )
     : ~ v512 lo z
     : ~ v512 hi z
@@ -1716,7 +1755,9 @@ unsafe @ __ghw4_fold v128 acc v512 c0 v512 c1 v512 c2 v512 c3 * u gp → v128 {
 // those stores straddles two cache lines. A split store cannot forward
 // to a load, so every load waited for its store to reach L1, and that
 // cost 3–7 % of a sealed 16 KB record on Sapphire Rapids.
-unsafe @ __gcm_vaes512_stitch16 * u rk i nr i n0 i n1 i n2 i ctr inout v512 cb * u inp * u op v128 acc inout v512 c0 inout v512 c1 inout v512 c2 inout v512 c3 * u gp → v128 {
+// SAFETY: requires nr + 1 round keys at rk with nr 10 or 14, and 256 bytes at
+// each of inp, op and gp, inp and op equal or apart.
+raw @ __gcm_vaes512_stitch16 * u rk i nr i n0 i n1 i n2 i ctr inout v512 cb * u inp * u op v128 acc inout v512 c0 inout v512 c1 inout v512 c2 inout v512 c3 * u gp → v128 {
     : v512 k0 ( nurl_v512_bcast128 ( nurl_v128_ld # s rk ) )
     : ~ v512 b0 cb
     : ~ v512 b1 b0
@@ -1774,7 +1815,8 @@ unsafe @ __gcm_vaes512_stitch16 * u rk i nr i n0 i n1 i n2 i ctr inout v512 cb *
 
 // One AES-GCM pass on the AVX-512 path: __gcm_vaes_run with the bulk
 // loop on zmm. `simd` for the reason that one is.
-unsafe simd @ __gcm_vaes512_run * u hk i nr * u nonce * u aadp i aadlen * u inp i n * u op i sealing * u tagp * u pad → v {
+// SAFETY: as __gcm_vaes_run, on the AVX-512 tier.
+simd raw @ __gcm_vaes512_run * u hk i nr * u nonce * u aadp i aadlen * u inp i n * u op i sealing * u tagp * u pad → v {
     : *u gt # *u + # i hk * 16 + nr 1
     : *u rk2 # *u + # i hk ( __gcm_vaes_at nr )
     : *u gp # *u + # i rk2 * 32 + nr 1
@@ -1988,7 +2030,11 @@ unsafe simd @ __gcm_vaes512_run * u hk i nr * u nonce * u aadp i aadlen * u inp 
 // append never regrows the buffer or lands on the scratch.
 @ __gcm_scr_at i n → i { ^ & + n 31 -16 }
 
-unsafe @ __gcm_core * AesGcmKeyImpl k * u np * u aadp i aadlen * u inp i n * u op i sealing * u scr → v {
+// SAFETY: requires a live key at k, 12 bytes at np, aadlen at aadp, n at inp
+// and at op, the two equal or apart, and __gcm_scratch bytes at scr,
+// 16-aligned and apart from the rest. Its callers check their offsets and
+// take scr from room they reserved past the buffer's end.
+raw @ __gcm_core * AesGcmKeyImpl k * u np * u aadp i aadlen * u inp i n * u op i sealing * u scr → v {
     ? > ( vec_len [u] . k hkey ) 0 {
         : *u hk ( vec_data [u] . k hkey )
         : *u tagp # *u + # i scr 208

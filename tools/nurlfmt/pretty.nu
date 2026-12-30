@@ -88,7 +88,7 @@ $ `tools/nurlfmt/tokenize.nu`
 }
 
 // Whether token `k` (of n) is `@` or `:` — what a `raw` prefix precedes.
-unsafe @ __pp_next_is_decl FmtToks ts i k i n → b {
+@ __pp_next_is_decl FmtToks ts i k i n → b {
     ? >= k n { ^ F } {}
     ?? ( vec_get [FmtTok] . ts toks k ) {
         T t → {
