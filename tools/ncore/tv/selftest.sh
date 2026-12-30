@@ -2072,6 +2072,25 @@ pnc1 a_field_taken_and_kept "validated 0," '{/@__dropif_Conn(/d}' __nurl_fn.take
 pnc1 a_field_taken_and_the_whole_released "validated 0," '{s/^\(  call void @\)__nurl_fn\.drop__Pair\.but1\.if(i1 true, \(.*\)$/&\n\1__nurl_fn.drop__Pair(\2/}' __nurl_fn.taken
 pnc1 a_field_taken_and_another_left "validated 0," '{s/drop__Pair\.but1\.if/drop__Pair.but0.if/}' __nurl_fn.taken
 pnc1 a_field_taken_and_another_read "validated 0," '{s/\(= extractvalue %Pair %r[0-9]*\), 1$/\1, 0/}' __nurl_fn.taken
+# (AGORA-2130) A slot with no drop flag in the panic journal: always owned, till it is handed on
+AHO="$D/a_value_always_handed_on.nu"
+"$NURLC" "$AHO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$AHO" > "$TMP/pnc.core"
+AHS="$(sed -n '/@__nurl_fn\.built(/,/^}/s/^  call void @nurl_journal_push_drop2(ptr \(%r[0-9]*\), ptr null, .*/\1/p' "$TMP/pnc.ll")"
+AHF="  call void @nurl_journal_forget_slot(ptr $AHS)"
+pnc1 a_value_always_handed_on "$ONE" '' __nurl_fn.built
+pnc1 a_value_always_handed_on_in_no_journal "validated 0," '{/@nurl_journal_push_drop2(/d; /@nurl_journal_forget_slot(/d}' __nurl_fn.built
+pnc1 a_value_always_handed_on_left_in_the_journal "validated 0," '{/@nurl_journal_forget_slot(/d}' __nurl_fn.built
+pnc1 a_value_always_handed_on_out_of_the_journal_at_once "validated 0," "{/@nurl_journal_forget_slot(/d; s/^  call void @nurl_journal_push_drop2(.*/&\n$AHF/}" __nurl_fn.built
+pnc1 a_value_always_handed_on_in_the_journal_twice "validated 0," '{s/^  call void @nurl_journal_push_drop2(.*/&\n&/}' __nurl_fn.built
+pnc1 a_value_always_handed_on_as_another_type "validated 0," '{s/@__jdrop_Vec__i64)/@__jdrop_String)/}' __nurl_fn.built
+pnc1 a_value_always_handed_on_and_released "validated 0," "{s/^  ret %Vec__i64 /  call void @__dropif_Vec__i64(i1 true, ptr $AHS)\n&/}" __nurl_fn.built
+pnc1 a_value_always_handed_on_and_kept "validated 0," '{s/^  ret %Vec__i64 .*/  ret %Vec__i64 zeroinitializer/}' __nurl_fn.built
+# …and no slot of a frame that is gone, whatever it holds: here a view of a capture, its flag down
+MVR="$ROOT/tools/fuzz/holes/moved_release_of_a_vec_whose_destructor_panics_runs_clean.nu"
+"$NURLC" "$MVR" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$MVR" > "$TMP/pnc.core"
+MVF="$(awk '/^define.*@__closure_/{match($0,/__closure_[0-9]+/); n=substr($0,RSTART,RLENGTH); v=0} /@__nurl_fn\.vec_truncate__Bomb\(/{v=1} /@nurl_journal_forget_slot\(/{ if (v && n) { print n; exit } } /^}/{n=""}' "$TMP/pnc.ll")"
+pnc1 a_view_in_the_journal_with_its_flag_down "$ONE" '' "$MVF"
+pnc1 a_view_left_in_the_journal "validated 0," '{/@nurl_journal_forget_slot(/d}' "$MVF"
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

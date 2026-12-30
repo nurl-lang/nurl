@@ -3917,6 +3917,171 @@ $ `tv_init.nu`
 // a number written so.) Comments are no use.
 @ __tv_whole_only s sl ( Vec String ) lines → b { ^ ( __tv_only_accessed sl lines T ) }
 
+// (AGORA-2130) May `f` return with a slot of its own registered in the panic journal
+// (`@nurl_journal_push_drop2(ptr %slot, …)` with no `@nurl_journal_forget_slot(ptr %slot)` after
+// it on some path)? A later panic would read the slot, and its flag, in a frame that is gone,
+// whatever the walk makes of the slot: one that holds a view is none of its owners.
+@ __tv_journal_left LlFn f → b {
+    : i nb ( vec_len [LlBlock] . f blocks )
+    // (most functions register nothing: asked first)
+    : ~ b any F
+    : ~ i a 0
+    ~ && ! any < a nb {
+        : ( Vec String ) al . ( vec_at [LlBlock] . f blocks a ) lines
+        : ~ i aj 0
+        ~ && ! any < aj ( vec_len [String] al ) {
+            = any ( string_starts_with ( vec_at [String] al aj ) `  call void @nurl_journal_push_drop2(` )
+            = aj + aj 1
+        }
+        = a + a 1
+    }
+    ? ! any { ^ F } {}
+    // (the lines are read once: each about the journal and a slot, by the slot's number, its
+    // block, and 1 where it registers it, 0 where it takes it out)
+    : ( HashMap String i ) own ( map_new [String i] )
+    : ~ ( Vec i ) slot_no ( vec_new [i] )
+    : ~ ( Vec i ) ends ( vec_new [i] )
+    : ~ ( Vec i ) ends_on ( vec_new [i] )
+    : ~ i ns 0
+    : ~ i b 0
+    ~ < b nb {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : s l ( string_data ( vec_at [String] ls j ) )
+            ? >= ( nurl_str_find l ` = alloca ` ) 0 {
+                : LlAlloca pa ( ll_parse_alloca l )
+                ? == . pa status 1 {
+                    ( ll_map_set own ( string_data . pa reg ) ns )
+                    = ns + ns 1
+                } {}
+            } {
+                ? >= ( nurl_str_find l `@nurl_journal_` ) 0 {
+                    : i on ? >= ( nurl_str_find l `@nurl_journal_push_drop2(` ) 0 1 ? >= ( nurl_str_find l `@nurl_journal_forget_slot(` ) 0 0 -1
+                    : i sn ? >= on 0 ( ll_map_get own ( string_data ( __tv_first_arg l ) ) ) -1
+                    ? >= sn 0 {
+                        ( vec_push [i] slot_no sn )
+                        ( vec_push [i] ends b )
+                        ( vec_push [i] ends_on on )
+                    } {}
+                } {}
+            }
+            = j + j 1
+        }
+        = b + b 1
+    }
+    : i ne ( vec_len [i] ends )
+    ? == ne 0 { ^ F } {}
+    // (the ways out of each block: -1 a `ret`)
+    : ( HashMap String i ) at ( map_new [String i] )
+    = b 0
+    ~ < b nb { ( ll_map_set at ( string_data . ( vec_at [LlBlock] . f blocks b ) label ) b ) = b + b 1 }
+    : ~ ( Vec ( Vec i ) ) outs ( vec_new [( Vec i )] )
+    = b 0
+    ~ < b nb { ( vec_push [( Vec i )] outs ( __tv_ways_out ( vec_at [LlBlock] . f blocks b ) at ) ) = b + b 1 }
+    // (slot by slot, from each block that leaves it registered)
+    : ~ ( Vec i ) asked ( vec_new [i] )
+    : ~ i e 0
+    ~ < e ne {
+        : i sn ( vec_at [i] slot_no e )
+        ? ! ( tv_vec_has_i asked sn ) {
+            ( vec_push [i] asked sn )
+            // (each block's last word on it, 2 where it says none; then, once walked through, 3)
+            : ( Vec i ) says ( vec_with_cap [i] nb )
+            = b 0
+            ~ < b nb { ( vec_push [i] says 2 ) = b + b 1 }
+            : ~ i q e
+            ~ < q ne {
+                ? == ( vec_at [i] slot_no q ) sn { ( vec_set [i] says ( vec_at [i] ends q ) ( vec_at [i] ends_on q ) ) } {}
+                = q + q 1
+            }
+            : ~ ( Vec i ) work ( vec_new [i] )
+            = b 0
+            ~ < b nb { ? == ( vec_at [i] says b ) 1 { ( vec_push [i] work b ) } {} = b + b 1 }
+            : ~ b more T
+            ~ more {
+                ?? ( vec_pop [i] work ) {
+                    T x → {
+                        : ( Vec i ) os ( vec_at [( Vec i )] outs x )
+                        : ~ i o 0
+                        ~ < o ( vec_len [i] os ) {
+                            : i to ( vec_at [i] os o )
+                            ? < to 0 { ^ T } {}
+                            ? == ( vec_at [i] says to ) 2 {
+                                ( vec_set [i] says to 3 )
+                                ( vec_push [i] work to )
+                            } {}
+                            = o + o 1
+                        }
+                    }
+                    F → { = more F }
+                }
+            }
+        } {}
+        = e + e 1
+    }
+    ^ F
+}
+
+// Where block `blk` goes: the blocks its `br` names (`at`: by label), -1 for a `ret`.
+@ __tv_ways_out LlBlock blk ( HashMap String i ) at → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i n ( vec_len [String] . blk lines )
+    ? == n 0 { ^ out } {}
+    : String t ( string_trim ( vec_at [String] . blk lines - n 1 ) )
+    ? ( string_starts_with t `ret ` ) { ( vec_push [i] out -1 ) } {}
+    ? ( string_starts_with t `br ` ) {
+        : ( Vec String ) ws ( string_split t ` ` )
+        : ~ i w 1
+        ~ < w ( vec_len [String] ws ) {
+            ? ( nc_is ( vec_at [String] ws - w 1 ) `label` ) {
+                // (`%X`, or `%X,`)
+                : String x ( vec_at [String] ws w )
+                : i ti ( ll_map_get at ( string_data ( string_substr x 1 - ( string_len x ) ? ( string_ends_with x `,` ) 2 1 ) ) )
+                ? >= ti 0 { ( vec_push [i] out ti ) } {}
+            } {}
+            = w + w 1
+        }
+    } {}
+    ^ out
+}
+
+@ __tv_first_arg s l → String {
+    : LlCall c ( ll_parse_call l )
+    ^ ? && . c is_call > ( vec_len [String] . c raw_args ) 0 ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 0 ) ) ) ) ( string_new )
+}
+
+// (AGORA-2130) Is slot `sl`, which has no drop flag, used only as itself (__tv_whole_only) but for
+// the panic journal: registered with no flag, to be released as the type it is made for, and taken
+// out?
+@ __tv_held_whole LlMod m TvCtx ctx s sl ( Vec String ) lines → b {
+    : ~ String ty ( string_new )
+    : ~ ( Vec String ) rest ( vec_new [String] )
+    : ~ i held 0
+    : i n ( vec_len [String] lines )
+    : ~ i k 0
+    ~ < k n {
+        : String l ( vec_at [String] lines k )
+        : s ls ( string_data l )
+        ? ( ll_has_reg_tok ls sl ) {
+            : LlAlloca pa ( ll_parse_alloca ls )
+            ? && == . pa status 1 ( nc_is . pa reg sl ) { = ty ( string_clone . pa ty ) } {}
+            : LlCall c ( ll_parse_call ls )
+            : i na ? . c is_call ( vec_len [String] . c raw_args ) 0
+            : b mine && > na 0 ( nc_is ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 0 ) ) ) ) sl )
+            : b push && && mine == na 3 ( nc_is . c callee `@nurl_journal_push_drop2` )
+            ? push {
+                ? || == 0 ( string_len ty ) || ! ( nc_is ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) `null` ) ! ( __tv_jdrop_of m ctx ( vec_at [String] . c raw_args 2 ) ( string_data ty ) ) { ^ F } {}
+                = held + held 1
+            } {
+                ? ! && && mine == na 1 ( nc_is . c callee `@nurl_journal_forget_slot` ) { ( vec_push [String] rest ( string_clone l ) ) } {}
+            }
+        } {}
+        = k + k 1
+    }
+    ^ && > held 0 ( __tv_whole_only sl rest )
+}
+
 // (AGORA-1943) The tracked slot that address `p` is a field's of (`getelementptr` on
 // it, of a field of a field too, or the slot's own by another type), or -1.
 @ __tv_field_slot TvPtrInfo pi ( HashMap String i ) slot_idx s p i depth → i {
@@ -5610,6 +5775,9 @@ $ `tv_init.nu`
     : TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
     // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
     ? != . r status 0 { ^ ? && by_form == . r status 1 ( __tv_res_one ( string_data . f000 name ) ) r } {}
+    // (AGORA-2130) …nor what the journal has of a slot that is no owner there: it names none of a
+    // frame that is gone
+    ? && journal ( __tv_journal_left f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot of its own left in the panic journal at a return` ) } {}
     : s why ( ti_unset f00 m )
     ^ ? == 0 ( nurl_str_len why ) r ( __tv_res_unsup ( string_data . f00 name ) why )
 }
@@ -8102,7 +8270,8 @@ $ `tv_init.nu`
             // checker then asks that every path hands its value on (no live
             // block at a return, none at a call that may panic unjournaled).
             // An unflagged slot used any other way stays refused.
-            ? | ( ll_map_has esc sl ) ! ( __tv_whole_only sl . pinfo all_lines ) {
+            // (AGORA-2130: but for the panic journal's, which holds it as one always owned)
+            ? | ( ll_map_has esc sl ) ! || ( __tv_whole_only sl . pinfo all_lines ) ( __tv_held_whole m ctx sl . pinfo all_lines ) {
                 ^ ( __tv_res_unsup fname ? ( ll_map_has esc sl ) `its address goes elsewhere` `it is read or written in part` )
             } {}
             // (AGORA-1874: nor is a capture whose owner is not known one)

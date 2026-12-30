@@ -22,6 +22,7 @@ and the commit from git, and the benchmark results from the `bench-data` branch.
 | `app/(home)`, `lib/home-content.ts` | The homepage and its text |
 | `app/docs` | The layout of a documentation page |
 | `components/formal-explorer.tsx`, `scripts/gen-formal-data.mjs` | The proof explorer, and the script that reads its data from `formal/` and `tools/fuzz/holes/` |
+| `lib/link-preview.ts`, `components/og-cards.tsx`, `app/og` | What a shared link shows: the Open Graph tags, and the pictures drawn at build time. The playground (`nurlapi/static/*.html`) and the registry (`registry/src/index.ts`) use `/og/playground.png` and `/og/registry.png` from here; `scripts/check-link-previews.mjs` checks all three after a build |
 | `app/api/search/route.ts` | The search index |
 | `lib/source.ts` | Where Fumadocs finds the pages |
 | `source.config.ts` | Fumadocs MDX options, such as the front matter schema |

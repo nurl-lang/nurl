@@ -8,6 +8,7 @@ import { benchmarkStats } from '@/lib/benchmark-stats.generated';
 import { contributors } from '@/lib/contributors.generated';
 import targetFacts from '@/site-facts.json';
 import { formalFacts, nurlVersion, releaseFacts } from '@/lib/release-facts.generated';
+import { openGraph, previewCards, previewCardUrl } from '@/lib/link-preview';
 import { gitConfig, registryUrl, repoUrl } from '@/lib/shared';
 import {
   addExample,
@@ -20,6 +21,8 @@ import {
   packageUrl,
   packages,
   projects,
+  sharedDescription,
+  sharedTitle,
   sponsors,
   tagline,
 } from '@/lib/home-content';
@@ -30,6 +33,13 @@ export const metadata: Metadata = {
     canonical: '/',
     types: { 'text/markdown': '/index.md', 'text/plain': '/llms.txt' },
   },
+  openGraph: openGraph({
+    title: sharedTitle,
+    description: sharedDescription,
+    path: '/',
+    image: previewCardUrl('home'),
+    alt: previewCards.home,
+  }),
 };
 
 function SponsorLogo({ sponsor, className }: { sponsor: (typeof sponsors)[number]; className: string }) {

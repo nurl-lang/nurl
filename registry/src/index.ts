@@ -864,6 +864,16 @@ function siteOrigin(env: Env): string {
   return (env.REGISTRY_URL || "https://reg.nurl-lang.org").replace(/\/+$/, "");
 }
 
+// The picture of a shared link, on every page. The site's build draws it
+// (webdocs/lib/link-preview.ts): messengers take no SVG, and the size is
+// stated because some leave the picture out of the first share without it.
+const PREVIEW_IMAGE =
+  `<meta property="og:image" content="https://nurl-lang.org/og/registry.png">` +
+  `<meta property="og:image:type" content="image/png">` +
+  `<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">` +
+  `<meta property="og:image:alt" content="The NURL registry: packages for the NURL language">` +
+  `<meta name="twitter:card" content="summary_large_image">`;
+
 interface PageMeta {
   description?: string;   // <meta name=description> + og:description
   canonical?: string;     // absolute URL
@@ -884,7 +894,7 @@ function htmlPage(title: string, bodyHtml: string, status = 200, meta: PageMeta 
     `<meta property="og:title" content="${esc(title)}">` +
     (desc ? `<meta property="og:description" content="${desc}">` : "") +
     (meta.canonical ? `<meta property="og:url" content="${esc(meta.canonical)}">` : "") +
-    `<meta name="twitter:card" content="summary">` +
+    PREVIEW_IMAGE +
     `<meta name=color-scheme content="light dark">` +
     `<link rel="icon" type="image/svg+xml" href="/favicon.svg">` +
     (meta.jsonLd

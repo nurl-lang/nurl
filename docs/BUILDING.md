@@ -648,6 +648,8 @@ that the queue proved or certified runs neither again.
 `.github/actions/certify-setup` and takes a part: the selftest in two jobs
 (`CERT_PART=A`, and `B` beside `C`, of `nurl-cert_test.sh`), the parity checks, elab in
 Lean (`tools/ncore/elab_parity.sh`) and F.model (`tools/ncore/fmodel.sh`).
+A change of `formal/`'s modules builds them in a job of their own, once for
+all of these; any other change finds main's build in the cache.
 Each runs its Lean checks `JOBS` at a time (default `nproc`). nurl-cert's own
 certificate is made every night (`certify-coverage.yml`). `fmodel.sh` caps each Lean run at
 `FMODEL_MEM` MB and runs one that goes past the cap again, alone and
@@ -694,7 +696,7 @@ body, one entry per undone commit.
 | MCP servers from the checkout | `packages/nurl-mcp/tests/stdio_test.sh` (nurl-mcp built from the tree and driven over stdio as an agent drives it) and `nurlapi/e2e_local.sh --native-only` (the playground server against the checkout's toolchain: native builds, the diagnostics contract, the MCP surface) |
 | `nurlfmt --check` | the whole tree is in canonical format (no drift) |
 | HTTP leak + HTTP/2 & HTTP/3 conformance | `tools/leakcheck/run.sh`, `tools/h2spec_gate.sh` (h2spec), and `tools/h3spec_gate.sh` (49/49 h3spec over QUIC) |
-| AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | `build.sh --san` + the whole corpus under ASan/UBSan/LSan (CI: targeted controls in two jobs, the corpus in five parallel shards via `NURL_SAN_SHARD=i/n`) |
+| AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | `build.sh --san` + the whole corpus under ASan/UBSan/LSan (CI: targeted controls in two jobs, the corpus in six parallel shards via `NURL_SAN_SHARD=i/n`) |
 | ThreadSanitizer | `tools/tsan_gate.sh` — programs with threads and fibers, after a control program whose race must be reported |
 | FreeBSD (VM) | full build + bootstrap + corpus on a real FreeBSD 14.2 guest (`vmactions/freebsd-vm`) |
 | unikernel: the corpus with no libc (three shards) | the corpus built with no libc at all, plus the nolibc/runtime_bare unit gates — and the x86_64 PVH image under cloud-hypervisor as a second loader |
