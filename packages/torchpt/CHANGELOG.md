@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.3] — 2026-12-30
+
+### Changed
+
+- `pt_tensor_ptr` and `pt_read_f64` say what makes them sound and which checked function does the same (`// SAFETY:`).
+
 ## [0.4.2] — 2026-11-11
 
 ### Changed

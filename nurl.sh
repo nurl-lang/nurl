@@ -51,24 +51,20 @@
 #
 #  Environment:
 #    NURL_OPT=-O0..-O3   Override default -O2 when no CLI flag given
-#    NURL_SPLIT=N        Lower the program as up to N independent modules
+#    NURL_SPLIT=N        Lower a large program as up to N independent modules
 #                        at once instead of one (default: one per core,
-#                        capped at 16). 5.6x off the clang step on a large
-#                        program, at a measured 3.4% of the program's own
-#                        speed — ThinLTO cannot import every callee back
-#                        across a module boundary. NURL_SPLIT=0 turns it
-#                        off: use that for a release build.
+#                        capped at 16). NURL_SPLIT=0 turns it off, for a file
+#                        up to a tenth smaller.
 #                        Details: docs/BUILDING.md → Parallel lowering.
-#    NURL_SPLIT_MIN=N    Smallest a part may be, in bytes of IR (default
-#                        131072). A program too small for two of them is
-#                        never split — cutting a small module up makes it
-#                        slower, not just cheaper to build.
+#    NURL_SPLIT_MIN=N    Smallest a part may be, in bytes of IR (default:
+#                        163840, in a program of 409600 and more). A program
+#                        too small for two of them is never split.
 #    NURL_LTO=thin|full  Optimise at the link (Linux native). By default
 #                        a program that is not split is compiled once, to
 #                        machine code, and linked with the runtime's
-#                        ("One pass" below). `thin` goes the way that split
-#                        programs go, with the runtime's bitcode in the
-#                        link; `full` is ONE full-LTO module, of which
+#                        ("One pass" below), and one that is, each part so.
+#                        `thin` links bitcode, the runtime's too, and
+#                        optimises there once more; `full` is ONE full-LTO module, of which
 #                        nothing is cached.
 #    NURL_CACHE=0        Disable the build caches (default on): the
 #                        ThinLTO codegen cache (Linux native builds —
@@ -366,23 +362,17 @@ if [ "$EMIT_IR" -eq 0 ] && [ "$EMIT_ASM" -eq 0 ]; then
 fi
 
 # ── Parallel lowering ────────────────────────────────────────
-# The clang step is what a NURL build waits on — 11.3 s of the
-# compiler's own 12.0 s — and it is ONE single-threaded LLVM -O2
-# pipeline over ONE module, so a twelve-core box finishes no sooner
-# than a two-core one. `nurlc --split=N` additionally writes the module
-# as N independent ones (stdout still carries the whole thing, so
-# $LLFILE and the FFI-symbol greps further down are unchanged); this
-# script then lowers those N at once and links them with ThinLTO,
-# whose summaries carry cross-module inlining across the parts.
-# Measured on the compiler itself, twelve parts: 11.3 s → 2.0 s.
+# The clang step is what a NURL build waits on, and it is ONE single-threaded
+# LLVM pipeline over ONE module, so a twelve-core box finishes no sooner than a
+# two-core one. `nurlc --split=N` additionally writes the module as N independent
+# ones (stdout still carries the whole thing, so $LLFILE and the FFI-symbol greps
+# further down are unchanged); this script then lowers those N at once and links
+# them: to machine code each and plainly ("One pass", below), or where that is
+# not to be had with ThinLTO, whose summaries carry inlining across the parts.
 #
-# The trade is real and is not hidden: ThinLTO does not import every
-# callee back across a boundary, and the split-built compiler retires
-# 3.4% more instructions than the single-module one. Five and a half
-# times the build speed for 3.4% of the program's — worth it while you
-# iterate, not worth it for what you ship, so set NURL_SPLIT=0 for a
-# release build. (build.sh applies the same rule to itself: it splits
-# the throwaway stage-1 compiler and not the one it installs.)
+# A program in parts is as fast as one compiled whole (bench/additional, 40 rows:
+# 1 % apart, less than the rows' own spread) and up to a tenth larger, so set
+# NURL_SPLIT=0 for the smallest file.
 #
 # N is a CEILING: nurlc splits only as far as it can keep each part
 # above --split-min, and a small program is not split at all — cutting
@@ -432,11 +422,14 @@ if [ "$SPLIT_N" -lt 2 ]; then SPLIT_N=0; fi
 # hits, a count, a release, go into the compile as bitcode with bodies and no
 # definitions (stdlib/runtime.hot.bc, made of runtime_hot.h).
 #
+# A large program comes in parts, one to a processor (nurlc says from what size
+# on: WHOLE_MAX): each is compiled this way, all at once, and the same link joins
+# them. nurlc cuts where few calls cross, and gives a part copies of the small
+# functions that it calls of another.
+#
 # Not for what needs its own way: a sanitizer, -g, --coverage, a certificate
-# (which records its commands), another -O, NURL_LTO, a split that was asked for
-# (NURL_SPLIT, NURL_SPLIT_MIN), and zig cc. And a large program is split still:
-# nurlc says from what size on (WHOLE_MAX). Asked for here, before nurlc runs;
-# what the runtime has for it is looked at below.
+# (which records its commands), another -O, NURL_LTO, and zig cc. Asked for here,
+# before nurlc runs; what the runtime has for it is looked at below.
 ONE_PASS=0
 case "${CLI_OPT:-${NURL_OPT:--O2}}" in
     -O2|-O3)
@@ -444,7 +437,6 @@ case "${CLI_OPT:-${NURL_OPT:--O2}}" in
         if { [ "$_os" = Linux ] || [ "$_os" = FreeBSD ]; } && [ -z "${NURL_LTO:-}" ] && [ "$SAN" = 0 ] \
            && [ "$DEBUG_INFO" -eq 0 ] && [ "$COVERAGE" -eq 0 ] && [ "$CERTIFY" -eq 0 ] \
            && [ "$EMIT_IR" -eq 0 ] && [ "$EMIT_ASM" -eq 0 ] \
-           && { [ "$SPLIT_N" -eq 0 ] || [ -z "${NURL_SPLIT:-}${NURL_SPLIT_MIN:-}" ]; } \
            && [ ! -x "${NURL_ZIG:-$SCRIPT_DIR/zig/zig}" ]; then
             ONE_PASS=1
         fi ;;
@@ -1204,7 +1196,7 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
             mv "$_rt_own.$$" "$_rt_own"
             rm -f "${_rt_own%.o}.hot.bc" "${_rt_own%.o}.hot.none"
         fi
-        if [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -eq 0 ] && [ ! -f "${_rt_own%.o}.hot.bc" ] && [ ! -f "${_rt_own%.o}.hot.none" ]; then
+        if [ "$ONE_PASS" -eq 1 ] && [ ! -f "${_rt_own%.o}.hot.bc" ] && [ ! -f "${_rt_own%.o}.hot.none" ]; then
             # Its machine code and the bodies to inline, as build.sh makes them,
             # and as there none for a compiler that would pass them over.
             _rt_b="${_rt_own%.o}"
@@ -1239,7 +1231,7 @@ fi
 # whose build.sh made none links its bitcode.
 RUNTIME_HOT="${RUNTIME_TO_LINK%.o}.hot.bc"
 RUNTIME_NATIVE="${RUNTIME_TO_LINK%.o}.native.o"
-if [ "$SPLIT_N" -gt 0 ] || [ ! -f "$RUNTIME_HOT" ] || [ ! -f "$RUNTIME_NATIVE" ]; then ONE_PASS=0; fi
+if [ ! -f "$RUNTIME_HOT" ] || [ ! -f "$RUNTIME_NATIVE" ]; then ONE_PASS=0; fi
 
 # ── ThinLTO for a split program, with a persistent codegen cache ────
 #
@@ -1386,10 +1378,14 @@ fi
 # cc_c <src.ll> <out.o> — one module: to thin bitcode, or in one pass to machine
 # code. (-O3 there, as the thin link's code generation is; each function on a
 # 64-byte line for the reason given above.)
+# (A part of a split program keeps what other parts may name: each global in a
+# section of its own, so that the link drops those that none does.)
+PART_FLAGS=""
+if [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -gt 0 ]; then PART_FLAGS="-fdata-sections"; fi
 cc_c() {
     if [ "$ONE_PASS" -eq 1 ]; then
         # shellcheck disable=SC2086
-        cc_run -O3 -ffunction-sections -mllvm -align-all-functions=6 -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" \
+        cc_run -O3 -ffunction-sections $PART_FLAGS -mllvm -align-all-functions=6 -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" \
             $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
     else
         # shellcheck disable=SC2086
@@ -1400,7 +1396,7 @@ cc_c() {
 # is part of the key: $OPT and $OPAQUE_FLAGS, or one pass and its bodies.
 cc_c_cached() {
     if [ -n "$OBJ_CACHE_DIR" ]; then
-        _ck="$( { cksum < "$1"; [ "$ONE_PASS" -eq 1 ] && { echo one1; cksum < "$RUNTIME_HOT"; }; echo "$OPT$OPAQUE_FLAGS${PROBE_CACHE##*.}"; } | cksum | tr -s ' \t' '_')"
+        _ck="$( { cksum < "$1"; [ "$ONE_PASS" -eq 1 ] && { echo "one1$PART_FLAGS"; cksum < "$RUNTIME_HOT"; }; echo "$OPT$OPAQUE_FLAGS${PROBE_CACHE##*.}"; } | cksum | tr -s ' \t' '_')"
         _hit="$OBJ_CACHE_DIR/$_ck.o"
         if [ -f "$_hit" ] && cp "$_hit" "$2" 2>/dev/null; then
             touch "$_hit" 2>/dev/null || true
@@ -1421,7 +1417,9 @@ cc_c_cached() {
     cc_c "$_src" "$2"
 }
 
-if [ "$SPLIT_N" -gt 0 ]; then
+if [ "$SPLIT_N" -gt 0 ] && [ "$ONE_PASS" -eq 1 ]; then
+    echo "[2/2] $LLFILE → $OUTBASE  (-O3 one pass ×$SPLIT_N${LTO_CACHED:-}${EXTRA_LIBS:+ $EXTRA_LIBS})"
+elif [ "$SPLIT_N" -gt 0 ]; then
     echo "[2/2] $LLFILE → $OUTBASE  ($OPT -flto=thin ×$SPLIT_N${LTO_CACHED:-}${EXTRA_LIBS:+ $EXTRA_LIBS})"
 elif [ "$ONE_PASS" -eq 1 ]; then
     echo "[2/2] $LLFILE → $OUTBASE  (-O3 one pass${LTO_CACHED:-}${EXTRA_LIBS:+ $EXTRA_LIBS})"
@@ -1463,7 +1461,7 @@ if [ "$CERTIFY" -eq 1 ] && [ "$USING_ZIG" != "1" ] && [ "$DEBUG_INFO" -eq 0 ] \
     cc_run $CERT_CC_FLAGS -c -x ir - -o "$CERT_OBJ" < "$LLFILE"
     # shellcheck disable=SC2086
     cc_run $OPT $LTO_FLAG $LTO_TUNE_FLAGS $LINK_LEAN $OPAQUE_FLAGS $QUIET_FLAGS "$CERT_OBJ" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
-elif [ "$ONE_PASS" -eq 1 ]; then
+elif [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -eq 0 ]; then
     cc_c_cached "$LLFILE" "$OUTBASE.__cc.o" || { rm -f "$OUTBASE.__cc.o"; exit 1; }
     # shellcheck disable=SC2086
     cc_run $LINK_LEAN "$OUTBASE.__cc.o" "$RUNTIME_NATIVE" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS || { rm -f "$OUTBASE.__cc.o"; exit 1; }
@@ -1499,8 +1497,13 @@ elif [ "$SPLIT_N" -gt 0 ]; then
         echo "ERROR: lowering a module part failed (parts left in $OUTBASE.N.ll)" >&2
         exit 1
     fi
-    # shellcheck disable=SC2086
-    cc_run $OPT $ZIG_OPT_FIX -flto=thin $LTO_TUNE_FLAGS $LINK_LEAN $OPAQUE_FLAGS $QUIET_FLAGS "$@" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
+    if [ "$ONE_PASS" -eq 1 ]; then
+        # shellcheck disable=SC2086
+        cc_run $LINK_LEAN "$@" "$RUNTIME_NATIVE" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
+    else
+        # shellcheck disable=SC2086
+        cc_run $OPT $ZIG_OPT_FIX -flto=thin $LTO_TUNE_FLAGS $LINK_LEAN $OPAQUE_FLAGS $QUIET_FLAGS "$@" "$RUNTIME_TO_LINK" $EXTRA_OBJS -o "$LINK_OUTPUT" -lm -lpthread $DL_LIB $EXTRA_LIBS
+    fi
     # The parts are an artifact of how the link was parallelised; the
     # documented one is $LLFILE, which still holds the whole module.
     _k=0
