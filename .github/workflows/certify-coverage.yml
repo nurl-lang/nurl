@@ -29,12 +29,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     # The tests run apart: some take 10 GB, so coverage.sh runs them one at a
-    # time, and all four corpora in a row would not fit the limit.
+    # time. The packages, too: all corpora in a row would not fit the limit.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {part: rest, corpora: certify holes examples packages}
+          - {part: rest, corpora: certify holes examples}
+          - {part: packages, corpora: packages}
           - {part: tests, corpora: tests}
     container:
       image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
