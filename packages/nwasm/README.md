@@ -196,7 +196,8 @@ decoder or corrupts memory. Concretely:
   creating a file through a link that leads nowhere. What is open is checked
   against that directory again each time it is used, so renaming a link to where
   it was opened leads nowhere either. A directory that `--dir` names and that
-  is not there holds nothing;
+  is not there holds nothing. This holds against the module, not against another
+  program of the host that renames things in the directory meanwhile;
 - the `env`/GPU import surface is opt-in (`--allow-gpu`), off by default.
 
 The guest's memory and the pages of generated code are reached through one file,
