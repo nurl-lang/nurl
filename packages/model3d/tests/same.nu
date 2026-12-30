@@ -1,0 +1,133 @@
+// tests/same.nu — what two scenes differ in, "" for nothing. Numbers of vertices
+// are held to the last bit; places, angles and colours to `eps`.
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/floatbits.nu`
+$ `deps/scene3d/src/scene3d.nu`
+
+@ same_f32 ( Vec f32 ) a ( Vec f32 ) b f eps → b {
+    ? != ( vec_len [f32] a ) ( vec_len [f32] b ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( vec_len [f32] a ) {
+        : f x # f ( vec_at [f32] a k )
+        : f y # f ( vec_at [f32] b k )
+        ? <= ( float_abs - x y ) eps {} { ^ F }
+        = k + k 1
+    }
+    ^ T
+}
+
+@ same_f ( Vec f ) a ( Vec f ) b f eps → b {
+    ? != ( vec_len [f] a ) ( vec_len [f] b ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( vec_len [f] a ) {
+        ? <= ( float_abs - ( vec_at [f] a k ) ( vec_at [f] b k ) ) eps {} { ^ F }
+        = k + k 1
+    }
+    ^ T
+}
+
+@ near_f f a f b f eps → b { ^ <= ( float_abs - a b ) * eps ( f_max 1.0 ( float_abs a ) ) }
+
+@ near_v V3 a V3 b f eps → b { ^ & & ( near_f . a x . b x eps ) ( near_f . a y . b y eps ) ( near_f . a z . b z eps ) }
+
+@ __say s what i k s more → String {
+    : ~ String o ( string_from what )
+    ( string_push_char o 32 ) ( string_push_int o k ) ( string_push_str o more )
+    ^ o
+}
+
+@ part_differs Part a Part b → s {
+    ? ! ( same_f32 . a pos . b pos 0.0 ) { ^ ` positions` } {}
+    ? ! ( same_f32 . a nrm . b nrm 0.0005 ) { ^ ` normals` } {}
+    ? ! ( same_f32 . a tan . b tan 0.0005 ) { ^ ` tangents` } {}
+    ? ! ( same_f32 . a uv . b uv 0.0 ) { ^ ` uv` } {}
+    ? ! ( same_f32 . a uv1 . b uv1 0.0 ) { ^ ` second uv` } {}
+    ? ! ( same_f32 . a col . b col 0.0 ) { ^ ` colours` } {}
+    ? ! ( vec_eq [u32] . a idx . b idx \ u32 x u32 y → b { ^ == x y } ) { ^ ` triangles` } {}
+    ? != ( vec_len [i32] . a joints ) ( vec_len [i32] . b joints ) { ^ ` joints` } {}
+    ? ! ( same_f32 . a weights . b weights 1.0e-3 ) { ^ ` weights` } {}
+    ? != ( vec_len [Morph] . a morphs ) ( vec_len [Morph] . b morphs ) { ^ ` morph targets` } {}
+    : ~ i k 0
+    ~ m . a morphs {
+        : Morph o ( vec_at [Morph] . b morphs k )
+        ? & ( same_f32 . m pos . o pos 0.0 ) ( same_f32 . m nrm . o nrm 0.0 ) {} { ^ ` a morph target` }
+        = k + k 1
+    }
+    ? != . a material . b material { ^ ` material` } {}
+    ^ ``
+}
+
+@ material_differs Material a Material b f e → s {
+    ? ! ( string_eq . a name . b name ) { ^ ` name` } {}
+    ? ! & ( near_v . a base . b base e ) ( near_f . a alpha . b alpha e ) { ^ ` base colour` } {}
+    ? ! & ( near_f . a metallic . b metallic e ) ( near_f . a rough . b rough e ) { ^ ` metal or roughness` } {}
+    ? ! ( near_v . a emit . b emit e ) { ^ ` light` } {}
+    ? ! & & ( near_f . a ior . b ior e ) ( near_f . a spec . b spec e ) ( near_v . a spec_tint . b spec_tint e ) { ^ ` reflection` } {}
+    ? ! & & ( near_f . a transmit . b transmit e ) == . a thin . b thin ( near_v . a absorb . b absorb e ) { ^ ` transmission` } {}
+    ? ! & ( near_f . a coat . b coat e ) ( near_v . a sheen . b sheen e ) { ^ ` coat or sheen` } {}
+    ? ! & & ( near_f . a aniso . b aniso e ) ( near_f . a through . b through e ) == . a unlit . b unlit { ^ ` the rest` } {}
+    ? ! & == < . . a base_tex tex 0 < . . b base_tex tex 0 == < . . a nrm_tex tex 0 < . . b nrm_tex tex 0 { ^ ` textures` } {}
+    ? ! & ( near_f . . a base_tex rot . . b base_tex rot e ) ( near_f . . a base_tex su . . b base_tex su e ) { ^ ` how the texture lies` } {}
+    ^ ``
+}
+
+@ scene_differs Scene a Scene b f eps → String {
+    ? != ( vec_len [Mesh] . a meshes ) ( vec_len [Mesh] . b meshes ) { ^ ( __say `meshes` ( vec_len [Mesh] . b meshes ) `` ) } {}
+    ? != ( vec_len [Material] . a materials ) ( vec_len [Material] . b materials ) { ^ ( __say `materials` ( vec_len [Material] . b materials ) `` ) } {}
+    ? != ( vec_len [SceneNode] . a nodes ) ( vec_len [SceneNode] . b nodes ) { ^ ( __say `nodes` ( vec_len [SceneNode] . b nodes ) `` ) } {}
+    ? != ( vec_len [Camera] . a cameras ) ( vec_len [Camera] . b cameras ) { ^ ( __say `cameras` 0 `` ) } {}
+    ? != ( vec_len [Light] . a lights ) ( vec_len [Light] . b lights ) { ^ ( __say `lights` 0 `` ) } {}
+    ? != ( vec_len [Skin] . a skins ) ( vec_len [Skin] . b skins ) { ^ ( __say `skins` 0 `` ) } {}
+    ? != ( vec_len [Anim] . a anims ) ( vec_len [Anim] . b anims ) { ^ ( __say `animations` 0 `` ) } {}
+    ? != ( vec_len [Scatter] . a scatters ) ( vec_len [Scatter] . b scatters ) { ^ ( __say `scatters` 0 `` ) } {}
+    : ~ i k 0
+    ~ m . a meshes {
+        : Mesh o ( vec_at [Mesh] . b meshes k )
+        ? != ( vec_len [Part] . m parts ) ( vec_len [Part] . o parts ) { ^ ( __say `mesh` k ` parts` ) } {}
+        : ~ i j 0
+        ~ p . m parts {
+            : s w ( part_differs p ( vec_at [Part] . o parts j ) )
+            ? != 0 ( nurl_str_len w ) { ^ ( __say `mesh` k w ) } {}
+            = j + j 1
+        }
+        = k + k 1
+    }
+    = k 0
+    ~ m . a materials {
+        : s w ( material_differs m ( vec_at [Material] . b materials k ) eps )
+        ? != 0 ( nurl_str_len w ) { ^ ( __say `material` k w ) } {}
+        = k + k 1
+    }
+    : ( Vec Aff ) wa . ( pose_at a -1 0.0 ) world
+    : ( Vec Aff ) wb . ( pose_at b -1 0.0 ) world
+    = k 0
+    ~ n . a nodes {
+        : SceneNode o ( vec_at [SceneNode] . b nodes k )
+        ? ! ( string_eq . n name . o name ) { ^ ( __say `node` k ` name` ) } {}
+        ? | != . n mesh . o mesh | != . n camera . o camera | != . n light . o light != . n hidden . o hidden { ^ ( __say `node` k ` what it shows` ) } {}
+        : Aff x ( vec_at [Aff] wa k )
+        : Aff y ( vec_at [Aff] wb k )
+        ? ! & & & ( near_v . x x . y x eps ) ( near_v . x y . y y eps ) ( near_v . x z . y z eps ) ( near_v . x t . y t eps ) { ^ ( __say `node` k ` place` ) } {}
+        = k + k 1
+    }
+    = k 0
+    ~ s0 . a skins {
+        : Skin o ( vec_at [Skin] . b skins k )
+        ? & ( same_f32 . s0 bind . o bind 0.0 ) ( vec_eq [i] . s0 joints . o joints \ i x i y → b { ^ == x y } ) {} { ^ ( __say `skin` k `` ) }
+        = k + k 1
+    }
+    = k 0
+    ~ an . a anims {
+        : Anim o ( vec_at [Anim] . b anims k )
+        ? != ( vec_len [Motion] . an motions ) ( vec_len [Motion] . o motions ) { ^ ( __say `animation` k ` motions` ) } {}
+        : ~ i j 0
+        ~ m . an motions {
+            : Motion q ( vec_at [Motion] . o motions j )
+            ? & & == . m node . q node ( same_f . m times . q times 1.0e-5 ) ( same_f . m values . q values 1.0e-5 ) {} { ^ ( __say `animation` k ` a motion` ) }
+            = j + j 1
+        }
+        = k + k 1
+    }
+    ^ ( string_new )
+}
