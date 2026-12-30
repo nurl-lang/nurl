@@ -540,8 +540,10 @@ raw @ vec_stash [A] i kind sink ( Vec A ) v i max → v {
 // What every `( vec_at [T] v i )` call compiles to: vec_at, with the
 // CALLER's location — "main.nu:7:24", passed by nurlc as a constant — so
 // an index past the end names the line that asked for it ("" names none).
-// Inlined, the constant costs nothing until the check fails.
-@ vec_at_loc [A] ( Vec A ) v i idx s at → A {
+// Inlined, the constant costs nothing until the check fails. (`inline`: the
+// whole of it is a call's worth of code, and in a loop behind a long chain of
+// tests LLVM takes the call for one that hardly runs, and leaves it.)
+inline @ vec_at_loc [A] ( Vec A ) v i idx s at → A {
     // Both loads ahead of the check: on every path through the function,
     // so the optimiser can lift them, and the check with them, out of a
     // loop.

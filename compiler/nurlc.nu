@@ -3175,6 +3175,12 @@ unsafe @ __strip_spaces s t → s {
 : ~ i g_fn_link_sources 0  // ordinary/instantiated source function names
 : ~ i g_fn_link_exports 0  // explicit & declarations and --keep C roots
 : ~ b g_fn_link_program F  // no-main modules retain their external ABI
+// --whole-program: the module is compiled by itself to machine code and linked
+// with objects that name nothing of it but `main` (nurl.sh, "One pass"). So
+// every function and global that is not exported is `internal`: what is inlined
+// into its last caller, or never called, is gone without a link that sees the
+// whole program. Not for a module that is split (__sp_parts).
+: ~ b g_whole F
 
 @ llvm_source_fn s name → s {
     ? ( seq name `main` ) { ^ ( nurl_str_cat `_nurl_main` `` ) } {}
@@ -54434,8 +54440,8 @@ unsafe @ __sym_entry_name i h i k → s {
 // never overwrite compiler metadata (`__user_drops__`, `n__ptr`, ...).
 // Kept complete by tools/tests/test_compiler_cleanup.py.
 : ~ i g_comp_keys 0
-: s __COMP_WHOLE_KEYS `__agg_blk_call__ __agg_blk_sink__ __agg_copied__ __agg_fpfx__ __agg_kept__ __agg_lends__ __agg_lends_call__ __agg_lends_part__ __agg_pcopy__ __agg_ret__ __agg_take_ost__ __agg_take_own__ __argtmp_joinown__ __argtmp_litown__ __argtmp_one__ __argtmp_owned__ __argtmp_part__ __argtmp_udrop__ __arm_body__ __assign_name__ __blk_value_own__ __bv_last_inst__ __bv_seen__ __cenvs_final__ __clo_brask__ __clo_cap_impl__ __clo_cap_ptrs__ __clo_consumed__ __clo_fassigned__ __clo_fn__ __consume_count__ __ctext_arm__ __ctext_guard__ __ctext_makers__ __ctext_node__ __ctext_reads__ __current_src_file__ __deferred_count__ __deferred_drops__ __dkeep_pre__ __dkhead__ __dkr_origin__ __dord_a__ __dord_new__ __dret_flags__ __dret_held__ __dret_skips__ __drop_glue_moved__ __dsnap_cenv__ __dsnap_keep__ __dsnap_live__ __dsnap_sfield__ __dsnap_str__ __dsnap_udrop__ __dtor_recv__ __env_ptr__ __env_tk_p__ __env_tk_ty__ __flag_by__ __flag_count__ __fn_builds_view__ __fn_cleanup__ __fn_hdr_lex__ __fn_hdr_pos__ __fn_inferred_escape__ __fn_inferred_handkeep__ __fn_inferred_keep__ __fn_inferred_sink__ __fn_inferred_store__ __fn_inferred_vcopy__ __fn_io_edges__ __fn_io_lituse__ __fn_io_locals__ __fn_nurl_ret__ __fn_params__ __fn_pending_esc_impl__ __fn_pending_keep_impl__ __fn_pending_rp_impl__ __fn_rc_param__ __fn_rckeep__ __fn_ret_alias__ __fn_ret_asks__ __fn_ret_borrow__ __fn_ret_borrow_read__ __fn_ret_borrow_x__ __fn_ret_borrow_xo__ __fn_ret_fresh__ __fn_ret_param__ __fn_ret_proof_live__ __fn_ret_str_mixed__ __fn_ret_str_owned__ __fn_retcap__ __fn_retclo__ __fn_retlend__ __fn_retpass__ __fn_retwhole__ __fn_rp_bad__ __fn_rp_defer__ __fn_rp_done__ __fn_scalar_params__ __fn_scratch_objs__ __fn_storage_params__ __fns__ __fr_elem__ __fs_ffsrc__ __fs_same__ __glue_journaled__ __hown_saw_false__ __hown_saw_lendp__ __hown_saw_owned__ __hown_saw_sink__ __imported_files__ __in_call_arg__ __in_defer_body__ __inst_sink_tv__ __jpb_owners__ __last_agg_clo__ __last_agg_owned_fields__ __last_arith_params__ __last_backslash_try__ __last_block_params__ __last_call_argovals__ __last_call_argreads__ __last_call_backs__ __last_call_clo_effects__ __last_call_clo_member__ __last_call_forward__ __last_call_guard__ __last_call_join_phi__ __last_call_lend_key__ __last_call_lendback__ __last_call_lendy_nm__ __last_call_opt_nurl_t__ __last_call_own__ __last_call_own_k__ __last_call_owns_all__ __last_call_param_args__ __last_call_part_idents__ __last_call_ref_args__ __last_call_res_e_llvm__ __last_call_res_t_llvm__ __last_call_ret_ms__ __last_call_ret_view__ __last_call_udargs__ __last_cast_ident__ __last_cast_lit__ __last_cast_of_call__ __last_cast_params__ __last_cast_src__ __last_clo_members__ __last_closure_assigns__ __last_closure_caps__ __last_closure_effects__ __last_closure_fldroots__ __last_closure_frees__ __last_elem_addr__ __last_env_of__ __last_expr_refdepth__ __last_field_addr__ __last_field_fld__ __last_fresh_reg__ __last_ident_env_moved__ __last_join_arm_lends__ __last_join_lend_args__ __last_join_lend_key__ __last_join_lend_roots__ __last_join_ovals__ __last_join_params__ __last_join_reads__ __last_join_scr_lend__ __last_join_tails__ __last_join_vals__ __last_lc_pair__ __last_lc_reg__ __last_local_lend0__ __last_local_lend_idx__ __last_match_params__ __last_member_call__ __last_member_of_call__ __last_nested_root__ __last_nurl_call__ __last_opt_nurl_t__ __last_param_inout__ __last_param_sink__ __last_phi_cause__ __last_phi_definite__ __last_pl_dynlent__ __last_pl_lentrun__ __last_raw_place__ __last_raw_prov__ __last_raw_slot__ __last_res_err_llvm__ __last_res_nurl__ __last_res_t_llvm__ __last_store_wb__ __last_tmp_field_rk__ __last_value_alias__ __last_value_borrow__ __last_value_hown__ __last_vec_get__ __loop_check__ __loop_depth__ __loop_exit__ __loop_hand__ __loop_sdepth__ __loop_snap_cenv__ __loop_snap_dd__ __loop_snap_strs__ __loop_snap_structs__ __loop_snap_user__ __lost_field__ __lost_obj__ __lost_ty__ __m_tmp_slot__ __nc_who__ __origin_escape__ __origin_return__ __origin_sink__ __out_seen__ __owned_closure_envs__ __owned_struct_fields__ __pend_exits__ __pending_drop_types__ __pending_glue__ __pending_glueifs__ __pending_hjdrops__ __pending_memfields__ __pending_opt_drops__ __pending_ujdrops__ __pending_wrap_drops__ __pk_c0__ __ptr_src__ __raw_view_drop__ __raw_view_maker__ __ret_agg__ __ret_bit__ __ret_clo__ __ret_clo_join__ __ret_clo_names__ __ret_dguard__ __ret_hown_slot__ __ret_owner_any__ __ret_owner_slot__ __ret_path_lends__ __ret_path_sink__ __ret_proof_slot__ __ret_raw_ids__ __ret_raw_val__ __ret_slguard__ __rhand_key__ __rslots__ __scanned__ __scanned_files__ __tail_call_pending__ __tail_callee__ __tail_first_deep__ __tail_first_tt__ __tail_first_val__ __tail_name__ __tail_ptr__ __tail_root_ptr__ __tail_root_tt__ __tn_scanned__ __udrops_nf__ __user_drops__ __vb_lets__`
-: s __COMP_SIDE_KEYS `__abstract __agg_arg_call__ __agg_arg_own__ __agg_arg_sink__ __agg_direct__ __agg_dyn_own__ __agg_whole__ __aggglobal __alias __alias_part __arity __assoc __bdepth __bfpath __bid __blitpos __bname __body __body_done __born __borrow __borrowers __bound__ __brf __brfty __btail __byval __call_own0__ __capcopy __capk __capname __captured_byref __capval __cexpr __cfsrc __cin __clo __clo_inout_amp__ __clo_place __clo_self__ __clocs __clolend __clolendk __clonode __cloparam __closure_assigns __closure_caps __closure_effects __closure_fldroots __closure_frees __closure_nonsend __col __cstr __ctal __ctmk __cty __cur_lbl__ __cv __cvn __cvp __cvt __dead __declfile __declline __defaults __defer_top_fn__ __deferred_ids__ __deferred_temps__ __depth __dloop_top__ __done __dord_b__ __drop_slot __dsel __dyn__ __eaddr __econt __ekeep_tmp __emptybody __enum_of __enum_pl __enum_plp __env_of __envown __envslot __epl_names__ __eslot __eslot_at __eslot_dd __etake __etake_of __etake_ofm __etakedp __faddr __faddrel __fe_copy __ff __ffi __ffi_emitted __ffi_nocapture __ffi_nofree __ffi_params __ffi_raw __ffi_return_capture __ffi_scanned __ffi_sig __ffi_src __ffi_writes __ffleave __ffof __ffrec __ffsrc __ffvia __fgone __fheld __field__ __field_count __field_store_indirect__ __field_store_manual__ __field_store_nested__ __field_store_rawptr__ __file __flagvar __fn __fn_hparams__ __fn_io_caps__ __fn_ownstr_params__ __fn_param_lltys__ __fn_param_names__ __fn_param_valueread__ __fn_pending_sink_impl__ __fn_ret_struct_owned__ __fn_ret_ty__ __fn_retpart__ __fn_self_name__ __fp __fra __fresh __fs_late__ __fsrc __ftk __fview __fwdcarry __g __garity __generic __global __gshare __gslot __gsrc __guardkey __guardslot __hand_viewed__ __has_inout __idx __idx_ __idx_0 __idx_0__type __idx_1 __impl_seen __impls __initglobal __initglobal_at __inl __inout __iocap __iogate __ioplace __iosl __ioslot __is_type __istrait __jalends __jalias __jbind __jdyn __jlargs __jlent __jlkey __jopen __jparts __jpb __jpbby __jpbcur __jpbcv __jpbenv __jpkept __jsel __jtown __kind __kw_ __kw_hasdef __kw_n __last_agg_cs__ __last_agg_param_idents__ __last_borrow_src__ __last_call_argcalls__ __last_call_args__ __last_call_clo_cap_idents__ __last_call_clo_lend_idents__ __last_call_cs__ __last_call_hold_ms__ __last_call_lend_idents__ __last_call_name__ __last_call_ret_owned__ __last_call_ret_param_idents__ __last_call_ret_struct_fields__ __last_closure_env__ __last_closure_param_idents__ __last_dup_operand__ __last_field_obj__ __last_field_read__ __last_ident_name__ __last_join_out__ __last_join_own__ __last_join_variant_enum__ __last_join_vbsel__ __last_local_hand__ __last_local_lend__ __last_member_root__ __last_nested_idx__ __last_nested_names__ __last_phi_idents__ __last_retown_const__ __last_tmp_field_own__ __lcpos __ldepth __ldroot __lendcopy __lentcopy __lentvia __lexfile __lhand __line __lit_rawparams__ __live __llocal __lserial __lview __lvroot __max_payloads __methods __mlent __most __mostrd __mostv __mostw __mtmpslot __mutable __mutsl __name __ncla __nclk __nclv __ncname __ncsx __needs_stdlib __newsyntax __nparam __nullguard __nurl_ret __nurlfn __oname __opt_nurl_T __opt_nurl_t __opt_pl __optparam __origin __ostcur __outer_owned __owned_strings__ __ownflag __ownglobal __ownk __owns __ownstr __param __paramsrc __paycount __payload__ __payload__0 __payload__1 __payload__2 __pdpath __pending_ccops__ __pending_cctraces__ __pending_clones__ __pending_capdrops__ __pending_dkparks__ __pending_dkparks_sl__ __pending_drop_buts__ __pending_dropifs__ __pending_dropifvs__ __pending_elemdrops__ __pending_sendck__ __pending_slicedrops__ __pinit __pk __plbind __plend __plfsrc __pljd __pljk __pljr __plp __plroot __plwhole __pmove __pname __pr __pslot __psrc __ptr __ptr_dead__ __ptypes __ptypes_src __pub __putback __q __raw __rawcall __rawlit __rawparam __rawrep __rawret __rawsrc __rcfresh __rcof __refdepth __repsl __res_e_llvm __res_nurl_E __res_nurl_T __res_t_llvm __ret_borrow __ret_borrow_x __ret_owned __ret_owned_fields __ret_unowned __ret_val__ __rlent __roots__ __safe __sbcn __sbcn0 __sbody __sborrow __sbost __sdecl __sealed_view __sfile __shadowed __shdepth __shof __show __sig __simd __sink_tvk __sinkflag __sinkp __slel __src __src_file __src_line __store_rhs_tok__ __stparams __strict __supers __svis __tag __takecn __tmpclr __tmpdyn __tmpj __tmpown __tparam __tparams __type __udty __ujs __unc__ __variadic __variadic_fixed __variadic_sig __variants __vbgone __velem __vget __vgetl __vljk __vljr __x_hold __x_hown __x_rawstr __x_result __x_sfields __x_udrops __x_viewed __x_viewhere __x_viewids`
+: s __COMP_WHOLE_KEYS `__agg_blk_call__ __agg_blk_sink__ __agg_copied__ __agg_fpfx__ __agg_kept__ __agg_lends__ __agg_lends_call__ __agg_lends_part__ __agg_pcopy__ __agg_ret__ __agg_take_ost__ __agg_take_own__ __argtmp_joinown__ __argtmp_litown__ __argtmp_one__ __argtmp_owned__ __argtmp_part__ __argtmp_udrop__ __arm_body__ __assign_name__ __blk_value_own__ __bv_last_inst__ __bv_seen__ __cenvs_final__ __clo_brask__ __clo_cap_impl__ __clo_cap_ptrs__ __clo_consumed__ __clo_fassigned__ __clo_fn__ __consume_count__ __ctext_arm__ __ctext_guard__ __ctext_makers__ __ctext_node__ __ctext_reads__ __current_src_file__ __deferred_count__ __deferred_drops__ __dkeep_pre__ __dkhead__ __dkr_origin__ __dord_a__ __dord_new__ __dret_flags__ __dret_held__ __dret_skips__ __drop_glue_moved__ __dsnap_cenv__ __dsnap_keep__ __dsnap_live__ __dsnap_sfield__ __dsnap_str__ __dsnap_udrop__ __dtor_recv__ __env_ptr__ __env_tk_p__ __env_tk_ty__ __flag_by__ __flag_count__ __fn_builds_view__ __fn_cleanup__ __fn_hdr_lex__ __fn_hdr_pos__ __fn_inferred_escape__ __fn_inferred_handkeep__ __fn_inferred_keep__ __fn_inferred_sink__ __fn_inferred_store__ __fn_inferred_vcopy__ __fn_io_edges__ __fn_io_lituse__ __fn_io_locals__ __fn_nurl_ret__ __fn_params__ __fn_pending_esc_impl__ __fn_pending_keep_impl__ __fn_pending_rp_impl__ __fn_rc_param__ __fn_rckeep__ __fn_ret_alias__ __fn_ret_asks__ __fn_ret_borrow__ __fn_ret_borrow_read__ __fn_ret_borrow_x__ __fn_ret_borrow_xo__ __fn_ret_fresh__ __fn_ret_param__ __fn_ret_proof_live__ __fn_ret_str_mixed__ __fn_ret_str_owned__ __fn_retcap__ __fn_retclo__ __fn_retlend__ __fn_retpass__ __fn_retwhole__ __fn_rp_bad__ __fn_rp_defer__ __fn_rp_done__ __fn_scalar_params__ __fn_scratch_objs__ __fn_storage_params__ __fns__ __fr_elem__ __fs_ffsrc__ __fs_same__ __glue_journaled__ __hown_saw_false__ __hown_saw_lendp__ __hown_saw_owned__ __hown_saw_sink__ __imported_files__ __in_call_arg__ __in_defer_body__ __inst_sink_tv__ __jpb_owners__ __last_agg_clo__ __last_agg_owned_fields__ __last_arith_params__ __last_backslash_try__ __last_block_params__ __last_call_argovals__ __last_call_argreads__ __last_call_backs__ __last_call_clo_effects__ __last_call_clo_member__ __last_call_forward__ __last_call_guard__ __last_call_join_phi__ __last_call_lend_key__ __last_call_lendback__ __last_call_lendy_nm__ __last_call_opt_nurl_t__ __last_call_own__ __last_call_own_k__ __last_call_owns_all__ __last_call_param_args__ __last_call_part_idents__ __last_call_ref_args__ __last_call_res_e_llvm__ __last_call_res_t_llvm__ __last_call_ret_ms__ __last_call_ret_view__ __last_call_udargs__ __last_cast_ident__ __last_cast_lit__ __last_cast_of_call__ __last_cast_params__ __last_cast_src__ __last_clo_members__ __last_closure_assigns__ __last_closure_caps__ __last_closure_effects__ __last_closure_fldroots__ __last_closure_frees__ __last_elem_addr__ __last_env_of__ __last_expr_refdepth__ __last_field_addr__ __last_field_fld__ __last_fresh_reg__ __last_ident_env_moved__ __last_join_arm_lends__ __last_join_lend_args__ __last_join_lend_key__ __last_join_lend_roots__ __last_join_ovals__ __last_join_params__ __last_join_reads__ __last_join_scr_lend__ __last_join_tails__ __last_join_vals__ __last_lc_pair__ __last_lc_reg__ __last_local_lend0__ __last_local_lend_idx__ __last_match_params__ __last_member_call__ __last_member_of_call__ __last_nested_root__ __last_nurl_call__ __last_opt_nurl_t__ __last_param_inout__ __last_param_sink__ __last_phi_cause__ __last_phi_definite__ __last_pl_dynlent__ __last_pl_lentrun__ __last_raw_place__ __last_raw_prov__ __last_raw_slot__ __last_res_err_llvm__ __last_res_nurl__ __last_res_t_llvm__ __last_store_wb__ __last_tmp_field_rk__ __last_value_alias__ __last_value_borrow__ __last_value_hown__ __last_vec_get__ __loop_check__ __loop_depth__ __loop_exit__ __loop_hand__ __loop_sdepth__ __loop_snap_cenv__ __loop_snap_dd__ __loop_snap_strs__ __loop_snap_structs__ __loop_snap_user__ __lost_field__ __lost_obj__ __lost_ty__ __m_tmp_slot__ __nc_who__ __origin_escape__ __origin_return__ __origin_sink__ __out_seen__ __owned_closure_envs__ __owned_struct_fields__ __pend_exits__ __pending_drop_types__ __pending_dync__ __pending_glue__ __pending_glueifs__ __pending_hjdrops__ __pending_memfields__ __pending_opt_drops__ __pending_ujdrops__ __pending_wrap_drops__ __pk_c0__ __ptr_src__ __raw_view_drop__ __raw_view_maker__ __ret_agg__ __ret_bit__ __ret_clo__ __ret_clo_join__ __ret_clo_names__ __ret_dguard__ __ret_hown_slot__ __ret_owner_any__ __ret_owner_slot__ __ret_path_lends__ __ret_path_sink__ __ret_proof_slot__ __ret_raw_ids__ __ret_raw_val__ __ret_slguard__ __rhand_key__ __rslots__ __scanned__ __scanned_files__ __tail_call_pending__ __tail_callee__ __tail_first_deep__ __tail_first_tt__ __tail_first_val__ __tail_name__ __tail_ptr__ __tail_root_ptr__ __tail_root_tt__ __tn_scanned__ __udrops_nf__ __user_drops__ __vb_lets__`
+: s __COMP_SIDE_KEYS `__abstract __agg_arg_call__ __agg_arg_own__ __agg_arg_sink__ __agg_direct__ __agg_dyn_own__ __agg_whole__ __aggglobal __alias __alias_part __arity __assoc __bdepth __bfpath __bid __blitpos __bname __body __body_done __born __borrow __borrowers __bound__ __brf __brfty __btail __byval __call_own0__ __capcopy __capk __capname __captured_byref __capval __cexpr __cfsrc __cin __clo __clo_inout_amp__ __clo_place __clo_self__ __clocs __clolend __clolendk __clonode __cloparam __closure_assigns __closure_caps __closure_effects __closure_fldroots __closure_frees __closure_nonsend __col __cstr __ctal __ctmk __cty __cur_lbl__ __cv __cvn __cvp __cvt __dead __declfile __declline __defaults __defer_top_fn__ __deferred_ids__ __deferred_temps__ __depth __dloop_top__ __done __dord_b__ __drop_slot __dsel __dyn__ __eaddr __econt __ekeep_tmp __emptybody __enum_of __enum_pl __enum_plp __env_of __envown __envslot __epl_names__ __eslot __eslot_at __eslot_dd __etake __etake_of __etake_ofm __etakedp __faddr __faddrel __fe_copy __ff __ffi __ffi_emitted __ffi_nocapture __ffi_nofree __ffi_params __ffi_raw __ffi_return_capture __ffi_scanned __ffi_sig __ffi_src __ffi_writes __ffleave __ffof __ffrec __ffsrc __ffvia __fgone __fheld __field__ __field_count __field_store_indirect__ __field_store_manual__ __field_store_nested__ __field_store_rawptr__ __file __flagvar __fn __fn_hparams__ __fn_io_caps__ __fn_ownstr_params__ __fn_param_lltys__ __fn_param_names__ __fn_param_valueread__ __fn_pending_sink_impl__ __fn_ret_struct_owned__ __fn_ret_ty__ __fn_retpart__ __fn_self_name__ __fp __fra __fresh __fs_late__ __fsrc __ftk __fview __fwdcarry __g __garity __generic __global __gshare __gslot __gsrc __guardkey __guardslot __hand_viewed__ __has_inout __idx __idx_ __idx_0 __idx_0__type __idx_1 __impl_seen __impls __initglobal __initglobal_at __inl __inline __inout __iocap __iogate __ioplace __iosl __ioslot __is_type __istrait __jalends __jalias __jbind __jdyn __jlargs __jlent __jlkey __jopen __jparts __jpb __jpbby __jpbcur __jpbcv __jpbenv __jpkept __jsel __jtown __kind __kw_ __kw_hasdef __kw_n __last_agg_cs__ __last_agg_param_idents__ __last_borrow_src__ __last_call_argcalls__ __last_call_args__ __last_call_clo_cap_idents__ __last_call_clo_lend_idents__ __last_call_cs__ __last_call_hold_ms__ __last_call_lend_idents__ __last_call_name__ __last_call_ret_owned__ __last_call_ret_param_idents__ __last_call_ret_struct_fields__ __last_closure_env__ __last_closure_param_idents__ __last_dup_operand__ __last_field_obj__ __last_field_read__ __last_ident_name__ __last_join_out__ __last_join_own__ __last_join_variant_enum__ __last_join_vbsel__ __last_local_hand__ __last_local_lend__ __last_member_root__ __last_nested_idx__ __last_nested_names__ __last_phi_idents__ __last_retown_const__ __last_tmp_field_own__ __lcpos __ldepth __ldroot __lendcopy __lentcopy __lentvia __lexfile __lhand __line __lit_rawparams__ __live __llocal __lserial __lview __lvroot __max_payloads __methods __mlent __most __mostrd __mostv __mostw __mtmpslot __mutable __mutsl __name __ncla __nclk __nclv __ncname __ncsx __needs_stdlib __newsyntax __nparam __nullguard __nurl_ret __nurlfn __oname __opt_nurl_T __opt_nurl_t __opt_pl __optparam __origin __ostcur __outer_owned __owned_strings__ __ownflag __ownglobal __ownk __owns __ownstr __param __paramsrc __paycount __payload__ __payload__0 __payload__1 __payload__2 __pdpath __pending_capdrops__ __pending_ccops__ __pending_cctraces__ __pending_clones__ __pending_dkparks__ __pending_dkparks_sl__ __pending_drop_buts__ __pending_dropifs__ __pending_dropifvs__ __pending_elemdrops__ __pending_sendck__ __pending_slicedrops__ __pinit __pk __plbind __plend __plfsrc __pljd __pljk __pljr __plp __plroot __plwhole __pmove __pname __pr __pslot __psrc __ptr __ptr_dead__ __ptypes __ptypes_src __pub __putback __q __raw __rawcall __rawlit __rawparam __rawrep __rawret __rawsrc __rcfresh __rcof __refdepth __repsl __res_e_llvm __res_nurl_E __res_nurl_T __res_t_llvm __ret_borrow __ret_borrow_x __ret_owned __ret_owned_fields __ret_unowned __ret_val__ __rlent __roots__ __safe __sbcn __sbcn0 __sbody __sborrow __sbost __sdecl __sealed_view __sfile __shadowed __shdepth __shof __show __sig __simd __sink_tvk __sinkflag __sinkp __slel __src __src_file __src_line __store_rhs_tok__ __stparams __strict __supers __svis __tag __takecn __tmpclr __tmpdyn __tmpj __tmpown __tparam __tparams __type __udty __ujs __unc__ __variadic __variadic_fixed __variadic_sig __variants __vbgone __velem __vget __vgetl __vljk __vljr __x_hold __x_hown __x_rawstr __x_result __x_sfields __x_udrops __x_viewed __x_viewhere __x_viewids`
 : s __COMP_PREFIX_KEYS `__argtmp_udk__ __clo_brtk__ __ddn __fr __fra __frp __mpl __mplc __mplcc __mplx __mtmp `
 
 @ __ident_keys_add i t s list s tag → v {
@@ -63720,18 +63726,24 @@ unsafe @ bck_list_len i which → i {
             ( nurl_print `  ` ) ( nurl_print __data ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty __dynty ) ) ( nurl_print ` ` ) ( nurl_print __fat ) ( nurl_print `, 0\n` )
             : s __vtp ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print __vtp ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty __dynty ) ) ( nurl_print ` ` ) ( nurl_print __fat ) ( nurl_print `, 1\n` )
-            : i __vsz ( dyn_vt_size __dtrait )
-            : s __vszs ( nurl_str_int __vsz )
-            : s __arr ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __arr ) ( nurl_print ` = bitcast i8* ` ) ( nurl_print __vtp ) ( nurl_print ` to [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*]*\n` )
-            : s __sp ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __sp ) ( nurl_print ` = getelementptr [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*], [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*]* ` ) ( nurl_print __arr ) ( nurl_print `, i64 0, i64 ` ) ( nurl_print_int __slot ) ( nurl_print `\n` )
-            : s __fp ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __fp ) ( nurl_print ` = load i8*, i8** ` ) ( nurl_print __sp ) ( nurl_print `\n` )
             : s __dt ( dyn_method_decltrait __dtrait fname )
             : s __parts ( dyn_subst_parts __dt fname `i64` )
             : s __ret ( pipe_first __parts )
             : s __fnty ( dyn_call_fnty __parts )
+            // In a program compiled whole the call names the few there are to
+            // call (emit_pending_dync); else it goes through the slot.
+            : b __few ( __dync_ask __dtrait __dt fname __parts )
+            : ~ s __fp ( nurl_str_cat `` `` )
+            ? ! __few {
+                : i __vsz ( dyn_vt_size __dtrait )
+                : s __vszs ( nurl_str_int __vsz )
+                : s __arr ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print __arr ) ( nurl_print ` = bitcast i8* ` ) ( nurl_print __vtp ) ( nurl_print ` to [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*]*\n` )
+                : s __sp ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print __sp ) ( nurl_print ` = getelementptr [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*], [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*]* ` ) ( nurl_print __arr ) ( nurl_print `, i64 0, i64 ` ) ( nurl_print_int __slot ) ( nurl_print `\n` )
+                = __fp ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print __fp ) ( nurl_print ` = load i8*, i8** ` ) ( nurl_print __sp ) ( nurl_print `\n` )
+            } {}
             // Trait-declared arity at the dyn call site: params after
             // the erased self = the fn-ptr spelling's top-level commas
             // (the self slot is comma-free, like a closure's env).
@@ -63740,9 +63752,10 @@ unsafe @ bck_list_len i which → i {
             // signature — and the thunk read an unset register.
             ( __closure_arity_check lex fname __fnty T - arg_idx 1 )
             ( __callargs_agree lex fname rest_argstr ( __fnty_param_lltys __fnty T ) __arg_ats 1 )
-            : s __fnr ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __fnr ) ( nurl_print ` = bitcast i8* ` ) ( nurl_print __fp ) ( nurl_print ` to ` ) ( nurl_print __fnty ) ( nurl_print `\n` )
-            : s __cargs ? == 0 ( nurl_str_len rest_argstr ) ( nurl_str_cat `i8* ` __data ) ( nurl_str_cat4 `i8* ` __data `, ` rest_argstr )
+            : s __fnr ? __few ( nurl_str_cat4 `@__dync.` __dtrait `.` fname ) ( nurl_cg_reg cg )
+            ? ! __few { ( nurl_print `  ` ) ( nurl_print __fnr ) ( nurl_print ` = bitcast i8* ` ) ( nurl_print __fp ) ( nurl_print ` to ` ) ( nurl_print __fnty ) ( nurl_print `\n` ) } {}
+            : s __cself ? __few ( nurl_str_cat4 `i8* ` __vtp `, i8* ` __data ) ( nurl_str_cat `i8* ` __data )
+            : s __cargs ? == 0 ( nurl_str_len rest_argstr ) ( nurl_str_cat __cself `` ) ( nurl_str_cat3 __cself `, ` rest_argstr )
             ? ( seq __ret `void` )
             { ( nurl_print `  call void ` ) ( nurl_print __fnr ) ( nurl_print `(` ) ( nurl_print __cargs ) ( nurl_print `)` ) ( emit_dbg_eol )
                 ( mem_drop_arg_temps syms cg owned_arg_temps ) ( mem_drop_closure_temps closure_envs_free )
@@ -134135,18 +134148,15 @@ unsafe @ __lazy_scan → v {
         // Generic declaration: store template, emit no IR now.
         ? generic
         {  // A generic is stored now and instantiated later, from
-            // flush_deferred_instantiations — by which point the
-            // `simd` prefix has long been read and cleared, so the
-            // monomorphisations would come out unmarked. Say so
+            // flush_deferred_instantiations. `inline` goes with the
+            // template, and each instance is compiled as if it stood
+            // there (emit_one_instantiation). `simd` does not: say so
             // instead of accepting a prefix that does nothing.
-            ? != g_pending_simd 0
-            { ( die lex `'simd' cannot be applied to a generic function — a generic is monomorphised after the whole program is parsed, and the CPU-dispatch prefix does not survive to its instantiations. Mark the concrete function that calls it instead` ) }
-            {}
-            // Same reason for `inline`: the prefix is read and cleared
-            // here, and the monomorphisations are emitted later.
-            ? != g_pending_inline 0
-            { ( die lex `'inline' cannot be applied to a generic function — a generic is monomorphised after the whole program is parsed, and the prefix does not survive to its instantiations` ) }
-            {}
+            : i simd_level g_pending_simd
+            = g_pending_simd 0
+            ? != g_pending_inline 0 { ( nurl_sym_def g_generic_syms ( nurl_str_cat fname `__inline` ) `1` ) } {}
+            = g_pending_inline 0
+            ? != simd_level 0 { ( die lex `'simd' cannot be applied to a generic function — a generic is monomorphised after the whole program is parsed, and the CPU-dispatch prefix does not survive to its instantiations. Mark the concrete function that calls it instead` ) } {}
             ( gen_generic_fn_store lex syms fname ) }
         { ( gen_fn_decl_or_lazy fname fname_raw lex syms cg ) }
     }
@@ -140862,6 +140872,7 @@ unsafe @ __lazy_scan → v {
     ( emit_pending_dkparks )
     ( emit_pending_drop_buts syms )
     ( emit_pending_dropifs )
+    ( emit_pending_dync )
     ? != 0 g_need_rawstr_dup_if {
         ( nurl_print `define linkonce_odr i8* @__nurl_rawstr_dup_if(i1 %c, i8* %v) alwaysinline {\nentry:\n  br i1 %c, label %t, label %x\nt:\n  %d = call i8* @nurl_strdup(i8* %v)\n  br label %x\nx:\n  %r = phi i8* [ null, %entry ], [ %d, %t ]\n  ret i8* %r\n}\n` )
     } {}
@@ -153129,6 +153140,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : s saved_tmpl g_inst_tmpl
     = g_inst_tmpl ( __keep fname )
     = g_decl_ident ( __keep ? __named_apart ( nurl_str_cat mangled `` ) `` )
+    = g_pending_inline ? != 0 ( nurl_sym_len2 g_generic_syms fname `__inline` ) 1 0
     ? != g_lint 0
     { : s saved_uf ( nurl_sym_get g_lint_syms `use_file` )
         ( nurl_sym_def g_lint_syms `use_file`
@@ -158801,6 +158813,117 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     ( nurl_print ` ]\n` )
 }
 
+// ── A call of an object's method in a whole program ─────────────────
+//
+// A call through the vtable loads the method's slot from it and jumps there.
+// In a program that is compiled whole (--whole-program) every object is made
+// by a `( dyn Trait v )` of its own (gen_dyn_construct is the one place that
+// names a vtable), so once all is compiled it is known which types there are.
+// Where they are few the call compares the vtable's address with each and
+// calls the method by its name: no load between the object and the jump, and
+// LLVM may put the method in the call's place. With one type nothing is left
+// to ask. The call is written before the types are known, so it names
+// `@__dync.<Trait>.<method>`, which is written last: that chain, or the call
+// through the slot where the types are many.
+
+: i DYNC_MAX 4  // so many types at most are compared with
+
+// Whether the call of `m` (declared by `declTrait`, `parts` its signature) on a
+// `%tname` goes by name; notes that its function is wanted. Not one that hands
+// over a wide vector: where such a one lies depends on the caller's CPU.
+@ __dync_ask s tname s declTrait s m s parts → b {
+    ? ! & g_whole g_fn_link_program { ^ F } {}
+    ? ( __vabi_sig ( nurl_llty ( pipe_first parts ) ) ( __dync_params parts ) ) { ^ F } {}
+    : s key ( nurl_str_cat4 `dynca##` tname `##` m )
+    ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ T } {}
+    ( nurl_sym_def g_impl_name_syms key `1` )
+    : s was ( nurl_sym_get g_impl_name_syms `__pending_dync__` )
+    : s one ( nurl_str_cat ( nurl_str_cat4 tname ` ` declTrait ` ` ) m )
+    ( nurl_sym_def g_impl_name_syms `__pending_dync__` ? == 0 ( nurl_str_len was ) one ( nurl_str_cat3 was ` ` one ) )
+    ^ T
+}
+
+// An object of `tname` is made of the type `mangle`.
+@ __dync_made s tname s mangle → v {
+    ? ! g_whole { ^ } {}
+    : s key ( nurl_str_cat `dyncm##` tname )
+    ( nurl_sym_def g_impl_name_syms key ( __word_add ( nurl_sym_get g_impl_name_syms key ) mangle ) )
+}
+
+// The parameters after self of the signature `parts`: `, T %a1, U %a2`.
+@ __dync_params s parts → s {
+    : s r1 ( pipe_rest parts )
+    : s r2 ( pipe_rest r1 )
+    : ~ s pr ( pipe_rest r2 )
+    : ~ s out ( nurl_str_cat `` `` )
+    : ~ i k 1
+    ~ != 0 ( nurl_str_len pr ) {
+        : s pt ( pipe_first pr ) = pr ( pipe_rest pr )
+        : s ll ( nurl_llty pt )
+        = out ( nurl_str_cat ( nurl_str_cat4 out `, ` ll ` %a` ) ( nurl_str_int k ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+@ emit_pending_dync → v {
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_dync__` ) `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s tname ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s dt ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s m ( str_first_word rest ) = rest ( str_skip_word rest )
+        ( __emit_dync tname m ( dyn_subst_parts dt m `i64` ) )
+    }
+}
+
+@ __emit_dync s tname s m s parts → v {
+    : s ret ( nurl_llty ( pipe_first parts ) )
+    : s params ( __dync_params parts )
+    : ~ s made ( nurl_str_cat ( nurl_sym_get g_impl_name_syms ( nurl_str_cat `dyncm##` tname ) ) `` )
+    : i n ( count_words made )
+    : b few & > n 0 <= n DYNC_MAX
+    : s vsz ( nurl_str_int ( dyn_vt_size tname ) )
+    ( nurl_print `define linkonce_odr ` ) ( nurl_print ret ) ( nurl_print ` @__dync.` ) ( nurl_print tname ) ( nurl_print `.` ) ( nurl_print m )
+    ( nurl_print `(i8* %vt, i8* %self` ) ( nurl_print params ) ( nurl_print ? few `) {\nentry:\n` `) alwaysinline {\nentry:\n` )
+    ? ! few {
+        : s arr ( nurl_str_cat3 `[` vsz ` x i8*]` )
+        : s fnty ( dyn_call_fnty parts )
+        ( nurl_print `  %tab = bitcast i8* %vt to ` ) ( nurl_print arr ) ( nurl_print `*\n  %slot = getelementptr ` ) ( nurl_print arr ) ( nurl_print `, ` ) ( nurl_print arr )
+        ( nurl_print `* %tab, i64 0, i64 ` ) ( nurl_print_int ( dyn_method_slot tname m ) )
+        ( nurl_print `\n  %at = load i8*, i8** %slot\n  %fn = bitcast i8* %at to ` ) ( nurl_print fnty ) ( nurl_print `\n` )
+        ( __dync_arm ret `%fn` params 0 )
+        ( nurl_print `}\n` )
+        ^
+    } {}
+    : ~ i k 1
+    ~ < k n {
+        : s one ( str_first_word made ) = made ( str_skip_word made )
+        : s ks ( nurl_str_int k )
+        ( nurl_print `  %is` ) ( nurl_print ks ) ( nurl_print ` = icmp eq i8* %vt, bitcast ([` ) ( nurl_print vsz ) ( nurl_print ` x i8*]* @__vt.` ) ( nurl_print tname ) ( nurl_print `.` ) ( nurl_print one )
+        ( nurl_print ` to i8*)\n  br i1 %is` ) ( nurl_print ks ) ( nurl_print `, label %do` ) ( nurl_print ks ) ( nurl_print `, label %else` ) ( nurl_print ks ) ( nurl_print `\ndo` ) ( nurl_print ks ) ( nurl_print `:\n` )
+        ( __dync_arm ret ( __dynm_name tname one m ) params k )
+        ( nurl_print `else` ) ( nurl_print ks ) ( nurl_print `:\n` )
+        = k + k 1
+    }
+    // (No other is left: every object is of one of them.)
+    ( __dync_arm ret ( __dynm_name tname ( str_first_word made ) m ) params n )
+    ( nurl_print `}\n` )
+}
+
+// The method thunk of the type `mangle` (emit_dyn_method_thunk).
+@ __dynm_name s tname s mangle s m → s {
+    ^ ( nurl_str_cat ( nurl_str_cat4 `@__dynm.` tname `.` mangle ) ( nurl_str_cat `.` m ) )
+}
+
+// The call of `fn` that ends a branch, and its answer.
+@ __dync_arm s ret s fn s params i k → v {
+    : b none ( seq ret `void` )
+    : s ks ( nurl_str_int k )
+    ? none { ( nurl_print `  tail call void ` ) } { ( nurl_print `  %r` ) ( nurl_print ks ) ( nurl_print ` = tail call ` ) ( nurl_print ret ) ( nurl_print ` ` ) }
+    ( nurl_print fn ) ( nurl_print `(i8* %self` ) ( nurl_print params )
+    ? none { ( nurl_print `)\n  ret void\n` ) } { ( nurl_print `)\n  ret ` ) ( nurl_print ret ) ( nurl_print ` %r` ) ( nurl_print ks ) ( nurl_print `\n` ) }
+}
+
 // emit_dyn_drop_fn: the synthesized Drop for `%dyn.<T>` — run the vtable's
 // slot-0 destructor on the boxed value, then free the box. Registered under
 // `drop##%dyn.<T>` so the ordinary owned-value drop path picks it up.
@@ -159012,6 +159135,7 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     : i vsize ( dyn_vt_size tname )
     : s vti8 ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print vti8 ) ( nurl_print ` = bitcast [` ) ( nurl_print_int vsize ) ( nurl_print ` x i8*]* @__vt.` ) ( nurl_print tname ) ( nurl_print `.` ) ( nurl_print cmangle ) ( nurl_print ` to i8*\n` )
+    ( __dync_made tname cmangle )
     : s f0 ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print f0 ) ( nurl_print ` = insertvalue ` ) ( nurl_print dynty ) ( nurl_print ` undef, i8* ` ) ( nurl_print box ) ( nurl_print `, 0\n` )
     : s f1 ( nurl_cg_reg cg )
@@ -161042,12 +161166,6 @@ unsafe @ __print_unwind → v { ( nurl_print_buf_unwind ) }
     }
 }
 
-// --whole-program: the module is compiled by itself to machine code and linked
-// with objects that name nothing of it but `main` (nurl.sh, "One pass"). So
-// every function and global that is not exported is `internal`: what is inlined
-// into its last caller, or never called, is gone without a link that sees the
-// whole program. Not for a module that is split (__sp_parts).
-: ~ b g_whole F
 // A module of so many bytes and more is written in parts all the same, where the
 // caller lets it (--split=), a clang to a processor: each is machine code by itself
 // too, and a plain link joins them. What a part has to itself is `internal` in
