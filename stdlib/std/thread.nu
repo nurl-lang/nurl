@@ -216,9 +216,10 @@ $ `stdlib/core/rcbox.nu`
 : ThreadImpl { i settled RawBlock tid }
 
 % Drop ThreadImpl {
-    // SAFETY: the last handle goes once, and `settled` is 0 only while a thread
-    // runs that nobody joined or detached: __thread_start sets it to 0 when the
-    // block holds the thread, __thread_claim takes it from there.
+    // SAFETY: the last handle goes once, and `settled` is 0 only from the start of
+    // a thread until somebody joins or detaches it, over or not: __thread_start
+    // sets it to 0 when the block holds the thread, __thread_claim takes it from
+    // there.
     unsafe @ drop ThreadImpl t → v {
         ? == 0 . t settled { ( nurl_pthread_detach_ptr ( raw_block_ptr . t tid ) ) } {}
     }
@@ -237,7 +238,9 @@ $ `stdlib/core/rcbox.nu`
 
 % Drop MutexImpl {
     // SAFETY: the block holds a mutex from mutex_new on, and stands until after
-    // this. No other handle is left, so no thread locks it or waits for it.
+    // this. No other handle is left, so no thread waits for it or can lock it. One
+    // that was never unlocked may go too: the C libraries the runtime is built on
+    // answer EBUSY for it or do nothing, and touch nothing.
     unsafe @ drop MutexImpl m → v { ( pthread_mutex_destroy ( raw_block_ptr . m blk ) ) }
 }
 

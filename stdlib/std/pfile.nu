@@ -202,7 +202,8 @@ $ `stdlib/std/fs.nu`
 
 // SAFETY: the kernel writes p[got .. n) of the view, never more than is left
 // of it, and the view is borrowed for the call. A negative `off`, or one past
-// what a file can have, is an error.
+// what a file can have, is the kernel's to refuse; a view of nothing asks it for
+// nothing.
 unsafe @ pfile_read_at PFile f ( Slice u ) dst i off → !i IoErr {
     : i n ( slice_len [u] dst )
     : *u p ( slice_data [u] dst )
