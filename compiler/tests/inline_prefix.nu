@@ -6,7 +6,7 @@
 // order, and leaves the values a marked function computes identical to an
 // unmarked twin's.
 //
-// The rejections (`inline` on a generic, on a non-`@` declaration, together
+// The rejections (`inline` on a non-`@` declaration, together
 // with `simd`, or as a binding name) are covered by should_fail_inline_*.
 
 @ plain i a i b → i { ^ + * a b 3 }

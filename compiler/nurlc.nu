@@ -3175,6 +3175,12 @@ unsafe @ __strip_spaces s t → s {
 : ~ i g_fn_link_sources 0  // ordinary/instantiated source function names
 : ~ i g_fn_link_exports 0  // explicit & declarations and --keep C roots
 : ~ b g_fn_link_program F  // no-main modules retain their external ABI
+// --whole-program: the module is compiled by itself to machine code and linked
+// with objects that name nothing of it but `main` (nurl.sh, "One pass"). So
+// every function and global that is not exported is `internal`: what is inlined
+// into its last caller, or never called, is gone without a link that sees the
+// whole program. Not for a module that is split (__sp_parts).
+: ~ b g_whole F
 
 @ llvm_source_fn s name → s {
     ? ( seq name `main` ) { ^ ( nurl_str_cat `_nurl_main` `` ) } {}
@@ -63720,18 +63726,24 @@ unsafe @ bck_list_len i which → i {
             ( nurl_print `  ` ) ( nurl_print __data ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty __dynty ) ) ( nurl_print ` ` ) ( nurl_print __fat ) ( nurl_print `, 0\n` )
             : s __vtp ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print __vtp ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty __dynty ) ) ( nurl_print ` ` ) ( nurl_print __fat ) ( nurl_print `, 1\n` )
-            : i __vsz ( dyn_vt_size __dtrait )
-            : s __vszs ( nurl_str_int __vsz )
-            : s __arr ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __arr ) ( nurl_print ` = bitcast i8* ` ) ( nurl_print __vtp ) ( nurl_print ` to [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*]*\n` )
-            : s __sp ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __sp ) ( nurl_print ` = getelementptr [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*], [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*]* ` ) ( nurl_print __arr ) ( nurl_print `, i64 0, i64 ` ) ( nurl_print_int __slot ) ( nurl_print `\n` )
-            : s __fp ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __fp ) ( nurl_print ` = load i8*, i8** ` ) ( nurl_print __sp ) ( nurl_print `\n` )
             : s __dt ( dyn_method_decltrait __dtrait fname )
             : s __parts ( dyn_subst_parts __dt fname `i64` )
             : s __ret ( pipe_first __parts )
             : s __fnty ( dyn_call_fnty __parts )
+            // In a program compiled whole the call names the few there are to
+            // call (emit_pending_dync); else it goes through the slot.
+            : b __few ( __dync_ask __dtrait __dt fname __parts )
+            : ~ s __fp ( nurl_str_cat `` `` )
+            ? ! __few {
+                : i __vsz ( dyn_vt_size __dtrait )
+                : s __vszs ( nurl_str_int __vsz )
+                : s __arr ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print __arr ) ( nurl_print ` = bitcast i8* ` ) ( nurl_print __vtp ) ( nurl_print ` to [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*]*\n` )
+                : s __sp ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print __sp ) ( nurl_print ` = getelementptr [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*], [` ) ( nurl_print __vszs ) ( nurl_print ` x i8*]* ` ) ( nurl_print __arr ) ( nurl_print `, i64 0, i64 ` ) ( nurl_print_int __slot ) ( nurl_print `\n` )
+                = __fp ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print __fp ) ( nurl_print ` = load i8*, i8** ` ) ( nurl_print __sp ) ( nurl_print `\n` )
+            } {}
             // Trait-declared arity at the dyn call site: params after
             // the erased self = the fn-ptr spelling's top-level commas
             // (the self slot is comma-free, like a closure's env).
@@ -63740,9 +63752,10 @@ unsafe @ bck_list_len i which → i {
             // signature — and the thunk read an unset register.
             ( __closure_arity_check lex fname __fnty T - arg_idx 1 )
             ( __callargs_agree lex fname rest_argstr ( __fnty_param_lltys __fnty T ) __arg_ats 1 )
-            : s __fnr ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __fnr ) ( nurl_print ` = bitcast i8* ` ) ( nurl_print __fp ) ( nurl_print ` to ` ) ( nurl_print __fnty ) ( nurl_print `\n` )
-            : s __cargs ? == 0 ( nurl_str_len rest_argstr ) ( nurl_str_cat `i8* ` __data ) ( nurl_str_cat4 `i8* ` __data `, ` rest_argstr )
+            : s __fnr ? __few ( nurl_str_cat4 `@__dync.` __dtrait `.` fname ) ( nurl_cg_reg cg )
+            ? ! __few { ( nurl_print `  ` ) ( nurl_print __fnr ) ( nurl_print ` = bitcast i8* ` ) ( nurl_print __fp ) ( nurl_print ` to ` ) ( nurl_print __fnty ) ( nurl_print `\n` ) } {}
+            : s __cself ? __few ( nurl_str_cat4 `i8* ` __vtp `, i8* ` __data ) ( nurl_str_cat `i8* ` __data )
+            : s __cargs ? == 0 ( nurl_str_len rest_argstr ) ( nurl_str_cat __cself `` ) ( nurl_str_cat3 __cself `, ` rest_argstr )
             ? ( seq __ret `void` )
             { ( nurl_print `  call void ` ) ( nurl_print __fnr ) ( nurl_print `(` ) ( nurl_print __cargs ) ( nurl_print `)` ) ( emit_dbg_eol )
                 ( mem_drop_arg_temps syms cg owned_arg_temps ) ( mem_drop_closure_temps closure_envs_free )
@@ -134132,18 +134145,15 @@ unsafe @ __lazy_scan → v {
         // Generic declaration: store template, emit no IR now.
         ? generic
         {  // A generic is stored now and instantiated later, from
-            // flush_deferred_instantiations — by which point the
-            // `simd` prefix has long been read and cleared, so the
-            // monomorphisations would come out unmarked. Say so
+            // flush_deferred_instantiations. `inline` goes with the
+            // template, and each instance is compiled as if it stood
+            // there (emit_one_instantiation). `simd` does not: say so
             // instead of accepting a prefix that does nothing.
-            ? != g_pending_simd 0
-            { ( die lex `'simd' cannot be applied to a generic function — a generic is monomorphised after the whole program is parsed, and the CPU-dispatch prefix does not survive to its instantiations. Mark the concrete function that calls it instead` ) }
-            {}
-            // Same reason for `inline`: the prefix is read and cleared
-            // here, and the monomorphisations are emitted later.
-            ? != g_pending_inline 0
-            { ( die lex `'inline' cannot be applied to a generic function — a generic is monomorphised after the whole program is parsed, and the prefix does not survive to its instantiations` ) }
-            {}
+            : i simd_level g_pending_simd
+            = g_pending_simd 0
+            ? != g_pending_inline 0 { ( nurl_sym_def g_generic_syms ( nurl_str_cat fname `__inline` ) `1` ) } {}
+            = g_pending_inline 0
+            ? != simd_level 0 { ( die lex `'simd' cannot be applied to a generic function — a generic is monomorphised after the whole program is parsed, and the CPU-dispatch prefix does not survive to its instantiations. Mark the concrete function that calls it instead` ) } {}
             ( gen_generic_fn_store lex syms fname ) }
         { ( gen_fn_decl_or_lazy fname fname_raw lex syms cg ) }
     }
@@ -140859,6 +140869,7 @@ unsafe @ __lazy_scan → v {
     ( emit_pending_dkparks )
     ( emit_pending_drop_buts syms )
     ( emit_pending_dropifs )
+    ( emit_pending_dync )
     ? != 0 g_need_rawstr_dup_if {
         ( nurl_print `define linkonce_odr i8* @__nurl_rawstr_dup_if(i1 %c, i8* %v) alwaysinline {\nentry:\n  br i1 %c, label %t, label %x\nt:\n  %d = call i8* @nurl_strdup(i8* %v)\n  br label %x\nx:\n  %r = phi i8* [ null, %entry ], [ %d, %t ]\n  ret i8* %r\n}\n` )
     } {}
@@ -153126,6 +153137,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : s saved_tmpl g_inst_tmpl
     = g_inst_tmpl ( __keep fname )
     = g_decl_ident ( __keep ? __named_apart ( nurl_str_cat mangled `` ) `` )
+    = g_pending_inline ? != 0 ( nurl_sym_len2 g_generic_syms fname `__inline` ) 1 0
     ? != g_lint 0
     { : s saved_uf ( nurl_sym_get g_lint_syms `use_file` )
         ( nurl_sym_def g_lint_syms `use_file`
@@ -158798,6 +158810,117 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     ( nurl_print ` ]\n` )
 }
 
+// ── A call of an object's method in a whole program ─────────────────
+//
+// A call through the vtable loads the method's slot from it and jumps there.
+// In a program that is compiled whole (--whole-program) every object is made
+// by a `( dyn Trait v )` of its own (gen_dyn_construct is the one place that
+// names a vtable), so once all is compiled it is known which types there are.
+// Where they are few the call compares the vtable's address with each and
+// calls the method by its name: no load between the object and the jump, and
+// LLVM may put the method in the call's place. With one type nothing is left
+// to ask. The call is written before the types are known, so it names
+// `@__dync.<Trait>.<method>`, which is written last: that chain, or the call
+// through the slot where the types are many.
+
+: i DYNC_MAX 4  // so many types at most are compared with
+
+// Whether the call of `m` (declared by `declTrait`, `parts` its signature) on a
+// `%tname` goes by name; notes that its function is wanted. Not one that hands
+// over a wide vector: where such a one lies depends on the caller's CPU.
+@ __dync_ask s tname s declTrait s m s parts → b {
+    ? ! & g_whole g_fn_link_program { ^ F } {}
+    ? ( __vabi_sig ( nurl_llty ( pipe_first parts ) ) ( __dync_params parts ) ) { ^ F } {}
+    : s key ( nurl_str_cat4 `dynca##` tname `##` m )
+    ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ T } {}
+    ( nurl_sym_def g_impl_name_syms key `1` )
+    : s was ( nurl_sym_get g_impl_name_syms `__pending_dync__` )
+    : s one ( nurl_str_cat ( nurl_str_cat4 tname ` ` declTrait ` ` ) m )
+    ( nurl_sym_def g_impl_name_syms `__pending_dync__` ? == 0 ( nurl_str_len was ) one ( nurl_str_cat3 was ` ` one ) )
+    ^ T
+}
+
+// An object of `tname` is made of the type `mangle`.
+@ __dync_made s tname s mangle → v {
+    ? ! g_whole { ^ } {}
+    : s key ( nurl_str_cat `dyncm##` tname )
+    ( nurl_sym_def g_impl_name_syms key ( __word_add ( nurl_sym_get g_impl_name_syms key ) mangle ) )
+}
+
+// The parameters after self of the signature `parts`: `, T %a1, U %a2`.
+@ __dync_params s parts → s {
+    : s r1 ( pipe_rest parts )
+    : s r2 ( pipe_rest r1 )
+    : ~ s pr ( pipe_rest r2 )
+    : ~ s out ( nurl_str_cat `` `` )
+    : ~ i k 1
+    ~ != 0 ( nurl_str_len pr ) {
+        : s pt ( pipe_first pr ) = pr ( pipe_rest pr )
+        : s ll ( nurl_llty pt )
+        = out ( nurl_str_cat ( nurl_str_cat4 out `, ` ll ` %a` ) ( nurl_str_int k ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+@ emit_pending_dync → v {
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_dync__` ) `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s tname ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s dt ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s m ( str_first_word rest ) = rest ( str_skip_word rest )
+        ( __emit_dync tname m ( dyn_subst_parts dt m `i64` ) )
+    }
+}
+
+@ __emit_dync s tname s m s parts → v {
+    : s ret ( nurl_llty ( pipe_first parts ) )
+    : s params ( __dync_params parts )
+    : ~ s made ( nurl_str_cat ( nurl_sym_get g_impl_name_syms ( nurl_str_cat `dyncm##` tname ) ) `` )
+    : i n ( count_words made )
+    : b few & > n 0 <= n DYNC_MAX
+    : s vsz ( nurl_str_int ( dyn_vt_size tname ) )
+    ( nurl_print `define linkonce_odr ` ) ( nurl_print ret ) ( nurl_print ` @__dync.` ) ( nurl_print tname ) ( nurl_print `.` ) ( nurl_print m )
+    ( nurl_print `(i8* %vt, i8* %self` ) ( nurl_print params ) ( nurl_print ? few `) {\nentry:\n` `) alwaysinline {\nentry:\n` )
+    ? ! few {
+        : s arr ( nurl_str_cat3 `[` vsz ` x i8*]` )
+        : s fnty ( dyn_call_fnty parts )
+        ( nurl_print `  %tab = bitcast i8* %vt to ` ) ( nurl_print arr ) ( nurl_print `*\n  %slot = getelementptr ` ) ( nurl_print arr ) ( nurl_print `, ` ) ( nurl_print arr )
+        ( nurl_print `* %tab, i64 0, i64 ` ) ( nurl_print_int ( dyn_method_slot tname m ) )
+        ( nurl_print `\n  %at = load i8*, i8** %slot\n  %fn = bitcast i8* %at to ` ) ( nurl_print fnty ) ( nurl_print `\n` )
+        ( __dync_arm ret `%fn` params 0 )
+        ( nurl_print `}\n` )
+        ^
+    } {}
+    : ~ i k 1
+    ~ < k n {
+        : s one ( str_first_word made ) = made ( str_skip_word made )
+        : s ks ( nurl_str_int k )
+        ( nurl_print `  %is` ) ( nurl_print ks ) ( nurl_print ` = icmp eq i8* %vt, bitcast ([` ) ( nurl_print vsz ) ( nurl_print ` x i8*]* @__vt.` ) ( nurl_print tname ) ( nurl_print `.` ) ( nurl_print one )
+        ( nurl_print ` to i8*)\n  br i1 %is` ) ( nurl_print ks ) ( nurl_print `, label %do` ) ( nurl_print ks ) ( nurl_print `, label %else` ) ( nurl_print ks ) ( nurl_print `\ndo` ) ( nurl_print ks ) ( nurl_print `:\n` )
+        ( __dync_arm ret ( __dynm_name tname one m ) params k )
+        ( nurl_print `else` ) ( nurl_print ks ) ( nurl_print `:\n` )
+        = k + k 1
+    }
+    // (No other is left: every object is of one of them.)
+    ( __dync_arm ret ( __dynm_name tname ( str_first_word made ) m ) params n )
+    ( nurl_print `}\n` )
+}
+
+// The method thunk of the type `mangle` (emit_dyn_method_thunk).
+@ __dynm_name s tname s mangle s m → s {
+    ^ ( nurl_str_cat ( nurl_str_cat4 `@__dynm.` tname `.` mangle ) ( nurl_str_cat `.` m ) )
+}
+
+// The call of `fn` that ends a branch, and its answer.
+@ __dync_arm s ret s fn s params i k → v {
+    : b none ( seq ret `void` )
+    : s ks ( nurl_str_int k )
+    ? none { ( nurl_print `  tail call void ` ) } { ( nurl_print `  %r` ) ( nurl_print ks ) ( nurl_print ` = tail call ` ) ( nurl_print ret ) ( nurl_print ` ` ) }
+    ( nurl_print fn ) ( nurl_print `(i8* %self` ) ( nurl_print params )
+    ? none { ( nurl_print `)\n  ret void\n` ) } { ( nurl_print `)\n  ret ` ) ( nurl_print ret ) ( nurl_print ` %r` ) ( nurl_print ks ) ( nurl_print `\n` ) }
+}
+
 // emit_dyn_drop_fn: the synthesized Drop for `%dyn.<T>` — run the vtable's
 // slot-0 destructor on the boxed value, then free the box. Registered under
 // `drop##%dyn.<T>` so the ordinary owned-value drop path picks it up.
@@ -159009,6 +159132,7 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     : i vsize ( dyn_vt_size tname )
     : s vti8 ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print vti8 ) ( nurl_print ` = bitcast [` ) ( nurl_print_int vsize ) ( nurl_print ` x i8*]* @__vt.` ) ( nurl_print tname ) ( nurl_print `.` ) ( nurl_print cmangle ) ( nurl_print ` to i8*\n` )
+    ( __dync_made tname cmangle )
     : s f0 ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print f0 ) ( nurl_print ` = insertvalue ` ) ( nurl_print dynty ) ( nurl_print ` undef, i8* ` ) ( nurl_print box ) ( nurl_print `, 0\n` )
     : s f1 ( nurl_cg_reg cg )
@@ -161031,12 +161155,6 @@ unsafe @ __print_unwind → v { ( nurl_print_buf_unwind ) }
     }
 }
 
-// --whole-program: the module is compiled by itself to machine code and linked
-// with objects that name nothing of it but `main` (nurl.sh, "One pass"). So
-// every function and global that is not exported is `internal`: what is inlined
-// into its last caller, or never called, is gone without a link that sees the
-// whole program. Not for a module that is split (__sp_parts).
-: ~ b g_whole F
 // A module of so many bytes and more is written in parts all the same, where the
 // caller lets it (--split=), a clang to a processor: each is machine code by itself
 // too, and a plain link joins them. What a part has to itself is `internal` in

@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+sq 9
+rect 20
+four 12
+unit 4
+sq 45
+rect 60
+four 28
+unit 8
+sq 49
+rect 30
+four+ 5
+unit 1
+only one
+11 22 33 44 55 
