@@ -22,6 +22,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/hashmap.nu`
+$ `stdlib/std/sort.nu`
 $ `gcov.nu`
 $ `lines.nu`
 $ `stdlib/std/arc.nu`
@@ -111,6 +112,11 @@ $ `stdlib/core/slice.nu`
         }
         = i + i 1
     }
+    ^ ( __cov_file_new c path )
+}
+
+@ __cov_file_new inout Cov c s path → i {
+    : i n ( vec_len [CovFile] . c files )
     ( vec_push [CovFile] . c files @ CovFile {
         ( string_from path )
         ( vec_new [i] )
@@ -127,17 +133,33 @@ $ `stdlib/core/slice.nu`
 
 @ cov_add_object inout Cov c GcovObj o → v {
     : i nf ( gcov_file_count o )
+    // Where each path's row is, for this object's files.
+    : ( HashMap String i ) at ( map_new [String i] )
+    : ~ i row 0
+    ~ < row ( vec_len [CovFile] . c files ) {
+        : CovFile f ( vec_at [CovFile] . c files row )
+        : ?i _had ( map_set [String i] at ( string_clone . f path ) row \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+        = row + row 1
+    }
     : ~ i src 0
     ~ < src nf {
         : LineTab t ( lines_build o src )
-        ( __cov_add_file c o t src )
+        : String path ( string_from ( gcov_file_path o src ) )
+        : ~ i fidx -1
+        ?? ( map_get [String i] at path \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+            T k → { = fidx k }
+            F _ → {
+                = fidx ( __cov_file_new c ( string_data path ) )
+                : ?i _new ( map_set [String i] at path fidx \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+            }
+        }
+        ( __cov_add_file c o t fidx )
         = src + src 1
     }
     = . c objects + 1 . c objects
 }
 
-@ __cov_add_file inout Cov c GcovObj o LineTab t i src → v {
-    : i fidx ( cov_file_idx c ( gcov_file_path o src ) )
+@ __cov_add_file inout Cov c GcovObj o LineTab t i fidx → v {
     ?? ( vec_get [CovFile] . c files fidx ) {
         T f → {
             : i n ( linetab_lines t )
@@ -268,22 +290,7 @@ $ `stdlib/core/slice.nu`
 
 // Order the report the way a person reads it: by path.
 @ cov_sort inout Cov c → v {
-    : i n ( vec_len [CovFile] . c files )
-    : ~ i i 1
-    ~ < i n {
-        : ~ i j i
-        ~ > j 0 {
-            : b swap ?? ( vec_get [CovFile] . c files - j 1 ) {
-                T a → ?? ( vec_get [CovFile] . c files j ) {
-                    T b → > ( nurl_str_cmp ( string_data . a path ) ( string_data . b path ) ) 0
-                    F _ → F
-                }
-                F _ → F
-            }
-            ? swap { ( vec_swap [CovFile] . c files - j 1 j ) = j - j 1 } { = j 0 }
-        }
-        = i + i 1
-    }
+    ( sort_by [CovFile] . c files \ CovFile a CovFile b → i { ^ ( nurl_str_cmp ( string_data . a path ) ( string_data . b path ) ) } )
 }
 
 // ── Reading the model back ───────────────────────────────────────

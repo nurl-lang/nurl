@@ -122,7 +122,7 @@ $ `stdlib/core/slice.nu`
         = k + k 1
     }
 
-    : ( Vec String ) lines ( __gt_source_lines path )
+    : ( Vec String ) lines ( _gcov_source_lines path )
     : i nsrc ( vec_len [String] lines )
     : i last ? > nsrc ( linetab_maxline t ) nsrc ( linetab_maxline t )
     : i nbr ( linetab_br_rows t )
@@ -204,44 +204,4 @@ $ `stdlib/core/slice.nu`
     : i scaled * part 100
     ? < scaled whole { ^ 1 } {}
     ^ / scaled whole
-}
-
-// ── Source text ──────────────────────────────────────────────────
-
-@ __gt_source_lines s path → ( Vec String ) {
-    ^ ?? ( read_file path ) {
-        T text → {
-            : ( Vec String ) v ( __gt_split_lines ( string_data text ) )
-            // Not redundant yet: the compiler does not drop an arm's binding
-            // when a value-producing `??` over a call yields another value.
-            ( string_free text )
-            v
-        }
-        F _ → ( vec_new [String] )
-    }
-}
-
-// Split on newlines without inventing a final empty line for a file that
-// ends in one: gcov numbers the lines a person would count.
-@ __gt_split_lines s text → ( Vec String ) {
-    : ( Vec String ) out ( vec_new [String] )
-    : ( Slice u ) text_b ( slice_of_str text )
-    : i n ( slice_len [u] text_b )
-    : ~ i start 0
-    : ~ i i 0
-    ~ < i n {
-        ? == 10 ( slice_byte text_b i ) {
-            ( vec_push [String] out ( __gt_slice text start - i start ) )
-            = start + i 1
-        } {}
-        = i + i 1
-    }
-    ? < start n { ( vec_push [String] out ( __gt_slice text start - n start ) ) } {}
-    ^ out
-}
-
-@ __gt_slice s text i from i len → String {
-    : String out ( string_new )
-    ( string_push_window out ( slice_of_str text ) from len )
-    ^ out
 }

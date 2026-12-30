@@ -511,7 +511,7 @@ $ `stdlib/core/slice.nu`
 }
 
 @ ap_xargs ( Vec String ) argv → i {
-    : BxOpts o ( bx_getopt argv 1 `0n:I:rtes:` `null=0,max-args=n,replace=I,no-run-if-empty=r,verbose=t` )
+    : BxOpts o ( bx_getopt argv 1 `+0n:I:rtes:` `null=0,max-args=n,replace=I,no-run-if-empty=r,verbose=t` )
     : ~ i rc 0
     ? ! ( bx_ok o ) { = rc 1 } {
         : ( Vec String ) items ( vec_new [String] )

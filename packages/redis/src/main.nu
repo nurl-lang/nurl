@@ -43,35 +43,49 @@ $ `stdlib/core/slice.nu`
 
 // ── reply rendering (redis-cli style) ──────────────────────────────
 
-@ __print_node RedisReply r i node i depth → v {
-    : i k ( resp_node_kind r node )
-    ? == k 0 { ( nurl_print `(nil)\n` ) ^ v } {}
-    ? == k 1 { ( nurl_print `(integer) ` ) ( __print_int ( resp_node_int r node ) ) ( nurl_print `\n` ) ^ v } {}
-    ? == k 3 { ( nurl_print `(error) ` ) ( nurl_print ( resp_node_str r node ) ) ( nurl_print `\n` ) ^ v } {}
-    ? == k 2 {
-        ( nurl_print `"` ) ( nurl_print ( resp_node_str r node ) ) ( nurl_print `"\n` )
-        ^ v
-    } {}
-    // array
-    : i n ( resp_node_arr_len r node )
-    ? == n 0 { ( nurl_print `(empty array)\n` ) ^ v } {}
-    : ~ i j 0
-    ~ < j n {
-        : i el ( resp_node_arr_at r node j )
-        ( __print_int + j 1 ) ( nurl_print `) ` )
-        ? == ( resp_node_kind r el ) 4 {
-            ( nurl_print `\n` ) ( __print_node r el + depth 1 )
-        } {
-            ( __print_node r el depth )
+// An array whose elements are being printed, and the next of them.
+: PrintAt { i node i next }
+
+// One node; the elements of an array behind it, each with its number. (The
+// arrays round the one being printed are on `open`, not on our own stack: a
+// server may nest them as deep as it likes.)
+@ __print_node RedisReply r i root → v {
+    : ( Vec PrintAt ) open ( vec_new [PrintAt] )
+    : ~ i node root
+    ~ T {
+        : i k ( resp_node_kind r node )
+        ? == k 0 { ( nurl_print `(nil)\n` ) } {}
+        ? == k 1 { ( nurl_print `(integer) ` ) ( __print_int ( resp_node_int r node ) ) ( nurl_print `\n` ) } {}
+        ? == k 2 { ( nurl_print `"` ) ( nurl_print ( resp_node_str r node ) ) ( nurl_print `"\n` ) } {}
+        ? == k 3 { ( nurl_print `(error) ` ) ( nurl_print ( resp_node_str r node ) ) ( nurl_print `\n` ) } {}
+        ? == k 4 {
+            ? == ( resp_node_arr_len r node ) 0 { ( nurl_print `(empty array)\n` ) } {
+                ( vec_push [PrintAt] open @ PrintAt { node 0 } )
+            }
+        } {}
+        // The next element of the innermost array that has one.
+        : ~ b found F
+        ~ ! found {
+            ?? ( vec_pop [PrintAt] open ) {
+                F → { ^ v }
+                T at → {
+                    ? < . at next ( resp_node_arr_len r . at node ) {
+                        ( vec_push [PrintAt] open @ PrintAt { . at node + . at next 1 } )
+                        = node ( resp_node_arr_at r . at node . at next )
+                        ( __print_int + . at next 1 ) ( nurl_print `) ` )
+                        ? & == ( resp_node_kind r node ) 4 > ( resp_node_arr_len r node ) 0 { ( nurl_print `\n` ) } {}
+                        = found T
+                    } {}
+                }
+            }
         }
-        = j + j 1
     }
 }
 
 // Send one already-built command, print its reply, and free args.
 @ __run_cmd RedisConn c ( Vec String ) args → v {
     ?? ( redis_command c args ) {
-        T rep → { ( __print_node rep ( resp_reply_root rep ) 0 ) }
+        T rep → { ( __print_node rep ( resp_reply_root rep ) ) }
         F e → {
             : b srv ?? e { RedisServerError → T _ → F }
             ? srv {
