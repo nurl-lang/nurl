@@ -44990,7 +44990,7 @@ unsafe @ core_flush i syms → v {
         : i nx ( __fr_sp t + p ( nurl_str_len w ) )
         : i d ( __fr_c t nx )
         : ~ s ty ( nurl_str_cat `` `` )
-        ? & != 0 ( nurl_str_len w ) == d 58 {
+        ? & & != 0 ( nurl_str_len w ) == d 58 != ( __fr_c t + nx 1 ) 58 {
             = p + nx 1
             = ty ( __fr_type t p )
         } {
@@ -45059,10 +45059,16 @@ unsafe @ core_flush i syms → v {
 // `o` on another's.
 @ __fr_flat s t i k s f i o → s {
     : ~ i a o
-    ~ && != ( __fr_c t a ) 0 && != ( __fr_c t a ) 226 && != ( __fr_c t a ) 123 ! & == ( __fr_c t a ) 45 == ( __fr_c t + a 1 ) 62 { = a + a 1 }
+    // (a `:` by itself; the `::` behind an import's alias is NURL's own)
+    : ~ b colon F
+    ~ && != ( __fr_c t a ) 0 && != ( __fr_c t a ) 226 && != ( __fr_c t a ) 123 ! & == ( __fr_c t a ) 45 == ( __fr_c t + a 1 ) 62 {
+        ? != ( __fr_c t a ) 58 { = a + a 1 } {
+            ? == ( __fr_c t + a 1 ) 58 { = a + a 2 } { = colon T = a + a 1 }
+        }
+    }
     : i ac ( __fr_c t a )
     : s part ( __fr_cut t o a )
-    ? | & != ac 226 != ac 45 & < ( nurl_str_find part `,` ) 0 < ( nurl_str_find part `:` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+    ? | & != ac 226 != ac 45 & < ( nurl_str_find part `,` ) 0 ! colon { ^ ( nurl_str_cat `` `` ) } {}
     : ~ i p o
     : s ps ( __fr_params t p ac )
     ? < p 0 { ^ ( nurl_str_cat `` `` ) } {}

@@ -1,0 +1,10 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_aliased_type_in_the_parameters.nu:8:62: error: argument 2 to 'vec_push' is '*u' (a pointer), and the parameter is 's' (a raw string). Write '# s p' if what it points at really is that type — nothing checks it.
+@ element * u p ( zq::Vec s ) v → v { ( zq::vec_push [s] v p ) }
+                                                           ^
+compiler/tests/diag_aliased_type_in_the_parameters.nu:10:48: error: argument 1 ('t') to 'takes' is '*u' (a pointer), and the parameter is 's' (a raw string). Write '# s p' if what it points at really is that type — nothing checks it.
+@ held ( zq::Vec s ) v * u p → i { ^ ( takes p ) }
+                                             ^
+error: aborting due to 2 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

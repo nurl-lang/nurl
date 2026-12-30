@@ -1480,9 +1480,14 @@ jobs:
       - name: An import alias of a library module changes no answer
         # tools/metamorph/library_alias.py: the hole probes, the corpus and the
         # examples, each with and without an alias on its library imports: the
-        # same module, or the same refusal. Every 8th here, half a minute on
-        # four cores; fuzz.yml compares all of them every week.
-        run: ./tools/metamorph/library_alias.py --shard 1/8
+        # same module, or the same refusal. An eighth here and every one
+        # that the change touches, half a minute on four cores; fuzz.yml compares
+        # all of them every week.
+        run: |
+          base="${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
+          # (a run started by hand goes on nothing: main is its base)
+          git fetch --no-tags --depth=1 origin "${base:-main}"
+          ./tools/metamorph/library_alias.py --shard 1/8 --base "${base:-$(git rev-parse FETCH_HEAD)}"
 
       - name: trait declaration-order and method ABI gate
         run: ./tools/metamorph/trait_order.py
