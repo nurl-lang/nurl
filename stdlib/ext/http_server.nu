@@ -119,6 +119,7 @@
 
 $ `stdlib/std/net.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/atomic.nu`
 $ `stdlib/std/dos.nu`
 $ `stdlib/core/rcbox.nu`
@@ -182,13 +183,12 @@ $ `stdlib/core/slice.nu`
 // own, so the server outlives whichever side finishes first.
 : HttpServer { ( Shared HttpServerImpl ) ctl }
 
-// Its copies are made to be used by several threads at once — the
-// workers serving, another thread stopping or draining them. That is an
-// assertion, not a proof (stdlib/core/marker.nu). What backs it: the
-// configuration fields are written once, by the constructor; the one
-// knob set after it (acceptors) is an Atomic; the listener is Sync; the
-// connection registry is changed under its Mutex, with Atomic counters;
-// the DoS counters live behind the runtime's own lock.
+// SAFETY: the configuration stays as the constructor made it, but for
+// `acceptors`, an Atomic; the listener and the DoS counters are Sync; `drain`'s
+// slots are changed under its `mu` and hold what shuts a socket, never the
+// connection its thread uses; `handler` is run by every worker, for which the
+// compiler asks that what it captured be Sync. Not derived: the state lies
+// behind an address.
 % Sync HttpServer {}
 
 @ HttpServer_share HttpServer h → HttpServer { ^ @ HttpServer { ( shared_clone [HttpServerImpl] . h ctl ) } }
@@ -211,14 +211,44 @@ $ `stdlib/core/slice.nu`
 // it (doing so is harmless: a TcpConn closes once). Returning F means
 // "not mine", and the request falls through
 // to the normal handler. Process-global (one server per process here);
-// default unset = behaviour-neutral.
-: __WsUpgrade { ( @ b TcpConn HttpRequest ) fn }
-: ~ __WsUpgrade g_ws_upgrade 0
-: ~ b g_ws_upgrade_set F
+// default unset = behaviour-neutral. Any thread may set it, for the
+// connections that come after; every connection's thread runs it, so what it
+// captured and changes must be Sync.
+: HttpHooks {
+    ( Locked ? ( Arc ( @ b TcpConn HttpRequest ) ) ) upgrade
+    ( Locked ? ( Arc ( @ b TcpConn HttpRequest ) ) ) stream
+}
+
+@ __hook_none → ( Locked ? ( Arc ( @ b TcpConn HttpRequest ) ) ) { ^ ( locked_new [? ( Arc ( @ b TcpConn HttpRequest ) )] @ ?( Arc ( @ b TcpConn HttpRequest ) ) { F } ) }
+
+// The program's hooks, made with the first that is set.
+@ __hooks_made → *HttpHooks {
+    : *HttpHooks there ( shared_published [HttpHooks] 20 )
+    ? != 0 # i there { ^ there } {}
+    ^ ( shared_publish_once [HttpHooks] 20 ( shared_new [HttpHooks] @ HttpHooks { ( __hook_none ) ( __hook_none ) } ) )
+}
+
+// A share of the hook set now: a connection asks once, as it begins.
+@ __hook_now b upgrade → ?( Arc ( @ b TcpConn HttpRequest ) ) {
+    : *HttpHooks h ( shared_published [HttpHooks] 20 )
+    ? == 0 # i h { ^ @ ?( Arc ( @ b TcpConn HttpRequest ) ) { F } } {}
+    ^ ( locked_get [? ( Arc ( @ b TcpConn HttpRequest ) )] ? upgrade . h upgrade . h stream )
+}
+
+// Has the hook taken the request over? F where there is none.
+@ __hook_takes ? ( Arc ( @ b TcpConn HttpRequest ) ) hook TcpConn conn HttpRequest req → b {
+    ?? hook {
+        T a → {
+            // (Out of its field, not by arc_get: a closure a call answers is a copy.)
+            : ( @ b TcpConn HttpRequest ) f . # *( ArcImpl ( @ b TcpConn HttpRequest ) ) . a ctl value
+            ^ ( f conn req )
+        }
+        F → { ^ F }
+    }
+}
 
 @ server_set_upgrade ( @ b TcpConn HttpRequest ) f → v {
-    = g_ws_upgrade @ __WsUpgrade { f }
-    = g_ws_upgrade_set T
+    ( locked_set [? ( Arc ( @ b TcpConn HttpRequest ) )] . ( __hooks_made ) upgrade @ ?( Arc ( @ b TcpConn HttpRequest ) ) { T ( arc_new [( @ b TcpConn HttpRequest )] f ) } )
 }
 
 // ── Streaming-response hook (SSE / NDJSON / chunked bodies) ──────
@@ -230,14 +260,10 @@ $ `stdlib/core/slice.nu`
 // server closes the finished connection (a streamed response is the
 // connection's last; the hook leaves the conn open). Return F for
 // "not mine" and the request falls through to the router untouched.
-// Process-global like the upgrade hook; default unset = neutral.
-: __StreamHook { ( @ b TcpConn HttpRequest ) fn }
-: ~ __StreamHook g_stream_hook 0
-: ~ b g_stream_hook_set F
-
+// Process-global like the upgrade hook, and set like it; default unset =
+// neutral.
 @ server_set_stream ( @ b TcpConn HttpRequest ) f → v {
-    = g_stream_hook @ __StreamHook { f }
-    = g_stream_hook_set T
+    ( locked_set [? ( Arc ( @ b TcpConn HttpRequest ) )] . ( __hooks_made ) stream @ ?( Arc ( @ b TcpConn HttpRequest ) ) { T ( arc_new [( @ b TcpConn HttpRequest )] f ) } )
 }
 
 // DoS connection caps (server-wide + per-source-IP). All caps are
@@ -362,7 +388,7 @@ $ `stdlib/core/slice.nu`
 //      ends and the kernel refuses new connections. A connection accepted
 //      in the same instant is closed before it is served.
 //   2. Every keep-alive connection that is IDLE — waiting for its next
-//      request — has its read side shut (tcp_conn_shutdown): the wait
+//      request — has its read side shut (tcp_shutter_shut): the wait
 //      returns EOF and the connection closes at once, as when a peer
 //      closes. An HTTP/2 connection is answered with GOAWAY (NO_ERROR,
 //      the last stream it processed) on its way out.
@@ -373,8 +399,8 @@ $ `stdlib/core/slice.nu`
 //      write fails) and their loops end. T when everything finished in
 //      time.
 //
-// Every connection registers on entry: a slot holding a share of its
-// TcpConn and a state word — 0 idle, 1 busy, 2 shut by the drain — which
+// Every connection registers on entry: a slot holding what shuts its
+// socket (std/net.nu's TcpShutter) and a state word — 0 idle, 1 busy, 2 shut by the drain — which
 // the serve loop flips per request with one atomic compare-and-swap (no
 // lock on the request path; the registry's mutex is taken only when a
 // connection opens or closes, and by the drain). The handshake is
@@ -389,7 +415,7 @@ $ `stdlib/core/slice.nu`
 // connection, which RFC 9112 §9.6 obliges a client to handle (it retries
 // an idempotent request).
 
-: DrainEntry { TcpConn conn Atomic st }
+: DrainEntry { TcpShutter conn Atomic st }
 
 : DrainImpl {
     Mutex mu
@@ -427,11 +453,11 @@ $ `stdlib/core/slice.nu`
     ?? ( vec_pop [i] . p free ) {
         T k → {
             = slot k
-            : b _ok ( vec_set [? DrainEntry] . p slots k @ ?DrainEntry { T @ DrainEntry { ( TcpConn_share c ) ( Atomic_share st ) } } )
+            : b _ok ( vec_set [? DrainEntry] . p slots k @ ?DrainEntry { T @ DrainEntry { ( tcp_conn_shutter c ) ( Atomic_share st ) } } )
         }
         F → {
             = slot ( vec_len [? DrainEntry] . p slots )
-            ( vec_push [? DrainEntry] . p slots @ ?DrainEntry { T @ DrainEntry { ( TcpConn_share c ) ( Atomic_share st ) } } )
+            ( vec_push [? DrainEntry] . p slots @ ?DrainEntry { T @ DrainEntry { ( tcp_conn_shutter c ) ( Atomic_share st ) } } )
         }
     }
     : i _n ( atomic_add . p active 1 )
@@ -465,7 +491,7 @@ $ `stdlib/core/slice.nu`
                         ? < from 0 { : i _o ( atomic_swap . e st 2 ) = go T } {
                             = go ( atomic_cas . e st from 2 )
                         }
-                        ? go { ( tcp_conn_shutdown . e conn both ) } {}
+                        ? go { ( tcp_shutter_shut . e conn both ) } {}
                     }
                     F → {}
                 }
@@ -1154,6 +1180,8 @@ $ `stdlib/core/slice.nu`
     // tells the two apart.
     : ( @ HttpResponse HttpRequest ) f . ( __srv s ) handler
     : ~ ? HttpResponse handed @ ?HttpResponse { F }
+    : ?( Arc ( @ b TcpConn HttpRequest ) ) upgrade ( __hook_now T )
+    : ?( Arc ( @ b TcpConn HttpRequest ) ) stream ( __hook_now F )
     : ~ HttpPeer peer ( http_peer_none )
     : ( @ v ) call_handler \ → v { = handed @ ?HttpResponse { T ( f req ) } }
     : ~ b done F
@@ -1182,18 +1210,9 @@ $ `stdlib/core/slice.nu`
                         // Upgrade hook (e.g. WebSocket) gets first crack. If it takes
                         // over the connection, run nothing else and let the loop end
                         // so the server closes the finished conn.
-                        : ~ b __ws_handled F
-                        ? g_ws_upgrade_set {
-                            : ( @ b TcpConn HttpRequest ) __upf . g_ws_upgrade fn
-                            ? ( __upf conn req ) { = __ws_handled T } {}
-                        } {}
-                        // Streaming hook: same takeover contract as the
-                        // upgrade hook, for chunked/SSE/NDJSON responses.
-                        ? & ! __ws_handled g_stream_hook_set {
-                            : ( @ b TcpConn HttpRequest ) __shf . g_stream_hook fn
-                            ? ( __shf conn req ) { = __ws_handled T } {}
-                        } {}
-                        ? __ws_handled { = done T } {
+                        // The streaming hook next: the same takeover contract,
+                        // for chunked/SSE/NDJSON responses.
+                        ? || ( __hook_takes upgrade conn req ) ( __hook_takes stream conn req ) { = done T } {
                             : b req_close ( __request_says_close req )
                             // The handler runs under `recover`, so a panic in it
                             // answers 500 and keeps the worker; the message is

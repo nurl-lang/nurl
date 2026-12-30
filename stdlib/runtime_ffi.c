@@ -4022,12 +4022,27 @@ long long nurl_ktls_rtype(long long handle) {
 long long nurl_tcp_get_fd(long long handle) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
     if (!h) return -1;
-    return (long long)h->fd;
+    return (long long)__atomic_load_n(&h->fd, __ATOMIC_RELAXED);
+}
+
+/* May the caller use h->fd? On a listener another thread may be stopping,
+ * counted in as an accept is, so that the descriptor is not closed (and its
+ * number given to somebody else) before nurl__tcp_fd_done. */
+static int nurl__tcp_fd_use(NurlTcp *h) {
+    if (h->kind != NURL_TCP_KIND_LISTENER) return h->fd != NURL_INVALID_SOCK;
+    __atomic_add_fetch(&h->accepting, 1, __ATOMIC_SEQ_CST);
+    if (!__atomic_load_n(&h->shutting_down, __ATOMIC_SEQ_CST) && h->fd != NURL_INVALID_SOCK) return 1;
+    __atomic_sub_fetch(&h->accepting, 1, __ATOMIC_SEQ_CST);
+    return 0;
+}
+
+static void nurl__tcp_fd_done(NurlTcp *h) {
+    if (h->kind == NURL_TCP_KIND_LISTENER) __atomic_sub_fetch(&h->accepting, 1, __ATOMIC_SEQ_CST);
 }
 
 void nurl_tcp_set_nonblock(long long handle, long long on) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
-    if (!h || h->fd == NURL_INVALID_SOCK) return;
+    if (!h) return;
     /* Memoized on h->nonblock — every mutation of the fd's O_NONBLOCK
      * goes through here (or through the accept path, which normalises
      * the flag AND the cache together), so a matching cache means the
@@ -4036,18 +4051,21 @@ void nurl_tcp_set_nonblock(long long handle, long long on) {
      * syscalls per operation = 4 per HTTP request, 46% of the async
      * server's syscall time. */
     if (NURL_NONBLOCK(h) == (on ? 1 : 0)) return;
+    if (!nurl__tcp_fd_use(h)) return;
+    int set = 1;
 #if defined(_WIN32)
     u_long mode = on ? 1 : 0;
     ioctlsocket(h->fd, FIONBIO, &mode);
 #else
     int fl = fcntl(h->fd, F_GETFL, 0);
-    if (fl < 0) return;
-    if (on) fl |=  O_NONBLOCK;
-    else    fl &= ~O_NONBLOCK;
-    fcntl(h->fd, F_SETFL, fl);
+    if (fl < 0) set = 0;
+    else        fcntl(h->fd, F_SETFL, on ? fl | O_NONBLOCK : fl & ~O_NONBLOCK);
 #endif
-    __atomic_store_n(&h->nonblock, on ? 1 : 0, __ATOMIC_RELAXED);
+    if (set) __atomic_store_n(&h->nonblock, on ? 1 : 0, __ATOMIC_RELAXED);
+    nurl__tcp_fd_done(h);
 }
+
+void nurl_tcp_conn_shutdown(long long handle, long long both);
 
 /* Full teardown — the destructor reached when the last reference drops.
  * Conn closes run this immediately (refcount 1 → 0); listeners that an
@@ -4129,6 +4147,10 @@ void nurl_tcp_close(long long handle) {
      * destroy), preserving the exact SSL_shutdown-before-fd-close
      * ordering inside nurl__tcp_destroy. */
     if (h->kind == NURL_TCP_KIND_LISTENER) nurl__tcp_listener_stop(h);
+    /* A CONNECTION somebody else may still shut (std/net.nu's TcpShutter holds
+     * a ref) ends now for its peer; its descriptor goes with the last ref, so
+     * that a shutdown under way never meets one given to somebody else. */
+    else if (__atomic_load_n(&h->refcount, __ATOMIC_ACQUIRE) > 1) nurl_tcp_conn_shutdown(handle, 1);
     nurl_tcp_unref(handle);
 }
 
@@ -4227,7 +4249,7 @@ static char *nurl__net_format_sockaddr(const struct sockaddr *sa,
  * Mirrors nurl_udp_local_addr exactly, including the ownership rule. */
 char *nurl_tcp_local_addr(long long handle) {
     NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
-    if (!h || h->fd == NURL_INVALID_SOCK) return strdup("");
+    if (!h || !nurl__tcp_fd_use(h)) return strdup("");
     struct sockaddr_storage sa;
     memset(&sa, 0, sizeof(sa));
 #ifdef _WIN32
@@ -4235,9 +4257,9 @@ char *nurl_tcp_local_addr(long long handle) {
 #else
     socklen_t salen = (socklen_t)sizeof(sa);
 #endif
-    if (getsockname(h->fd, (struct sockaddr*)&sa, &salen) != 0) {
-        return strdup("");
-    }
+    int named = getsockname(h->fd, (struct sockaddr*)&sa, &salen) == 0;
+    nurl__tcp_fd_done(h);
+    if (!named) return strdup("");
     char *out = nurl__net_format_sockaddr((struct sockaddr*)&sa,
                                           (socklen_t)salen);
     return out ? out : strdup("");
@@ -4251,27 +4273,25 @@ char *nurl_tcp_local_addr(long long handle) {
  * is not that moment on every host: on macOS the server side of a
  * loopback handshake completes in a later kernel step, which a busy
  * server thread only lets run at its next kevent call (agora #500).
- * Counted in like an accept, so a concurrent stop closes the fd only
- * after this poll (nurl__tcp_listener_stop); any thread may ask while
- * another accepts. */
+ * Counted in like an accept, and woken like one, so a concurrent stop
+ * closes the fd only after this poll and does not wait for a connection
+ * (nurl__tcp_listener_stop); any thread may ask while another accepts. */
 long long nurl_tcp_listener_pending(long long listener, long long timeout_ms) {
     NurlTcp *l = (NurlTcp*)(uintptr_t)listener;
     if (!l || l->kind != NURL_TCP_KIND_LISTENER) return -1;
-    __atomic_add_fetch(&l->accepting, 1, __ATOMIC_SEQ_CST);
+    if (!nurl__tcp_fd_use(l)) return -1;
     long long verdict = -1;
-    if (!__atomic_load_n(&l->shutting_down, __ATOMIC_SEQ_CST) && l->fd != NURL_INVALID_SOCK) {
-        nurl_pollfd_t p;
-        p.fd = l->fd;
-        p.events = POLLIN;
-        p.revents = 0;
-        int ms = timeout_ms < 0 ? -1 : timeout_ms > INT_MAX ? INT_MAX : (int)timeout_ms;
-        int r = nurl__poll(&p, 1, ms);
+    nurl_pollfd_t p[2];
+    p[0].fd = l->fd;       p[0].events = POLLIN; p[0].revents = 0;
+    p[1].fd = l->wake_rfd; p[1].events = POLLIN; p[1].revents = 0;
+    int n = l->wake_rfd != NURL_INVALID_SOCK ? 2 : 1;
+    int ms = timeout_ms < 0 ? -1 : timeout_ms > INT_MAX ? INT_MAX : (int)timeout_ms;
+    int r = nurl__poll(p, n, ms);
 #ifndef _WIN32
-        while (r < 0 && errno == EINTR) r = nurl__poll(&p, 1, ms);
+    while (r < 0 && errno == EINTR) r = nurl__poll(p, n, ms);
 #endif
-        if (r >= 0) verdict = (r > 0 && (p.revents & POLLIN)) ? 1 : 0;
-    }
-    __atomic_sub_fetch(&l->accepting, 1, __ATOMIC_SEQ_CST);
+    if (r >= 0 && !p[1].revents) verdict = (r > 0 && (p[0].revents & POLLIN)) ? 1 : 0;
+    nurl__tcp_fd_done(l);
     return verdict;
 }
 
