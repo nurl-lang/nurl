@@ -37,7 +37,8 @@
 #
 # Env: NURLC (default build/nurlc), NURL_CERT (default build/nurl-cert),
 #      JOBS (default nproc), KERNEL (default 1), PARITY_DIR (keep the work
-#      there; default a temporary directory, removed).
+#      there; default a temporary directory, removed), PARITY_SHARD=i/n (every
+#      n-th program from the i-th: the n shards are together the whole run).
 # Needs formal/ built (`cd formal && lake build C`) and python3 (the JSON
 # rewrite only).
 set -u
@@ -116,6 +117,13 @@ if [ $# -ge 1 ]; then
 else
     { ls tools/ncore/certify/*.nu && find tools/fuzz/holes -name '*.nu' | sort && ls tools/ncore/elab/*.nu; } > "$W/progs.new" \
         || { echo "elab_parity.sh: can not list the programs"; exit 1; }
+fi
+if [ -n "${PARITY_SHARD:-}" ]; then
+    if [[ ! "$PARITY_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || (( BASH_REMATCH[1] > BASH_REMATCH[2] )); then
+        echo "elab_parity.sh: PARITY_SHARD must be i/n with 1 <= i <= n (got '$PARITY_SHARD')"; exit 1; fi
+    awk -v i="${BASH_REMATCH[1]}" -v n="${BASH_REMATCH[2]}" 'NR % n == i % n' "$W/progs.new" > "$W/progs.shard" \
+        && mv -f "$W/progs.shard" "$W/progs.new" || exit 1
+    echo "shard $PARITY_SHARD: $(grep -c '' "$W/progs.new") programs"
 fi
 mv -f "$W/progs.new" "$W/progs.txt" || exit 1
 # Programs written for this test that the translator declines on purpose,

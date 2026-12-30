@@ -616,7 +616,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Shard 1 is build.sh itself: the compiler as it is shipped, the checks
-    # beside the corpus, and half of the corpus. Shard 2 runs the other half
+    # beside the corpus, and half of the corpus. Shard 2 runs the rest
     # with the --quick build's compiler, the same program linked from parts.
     strategy:
       fail-fast: false
@@ -648,16 +648,16 @@ jobs:
         # the relevant diff so we don't need extra grep here.
         if: matrix.shard == 1
         env:
-          NURL_TEST_SHARD: 1/2
+          NURL_TEST_SHARD: 1/3
         run: ./build.sh
 
-      - name: The other half of the corpus
+      - name: The rest of the corpus
         if: matrix.shard == 2
-        env:
-          NURL_TEST_SHARD: 2/2
         run: |
           ./build.sh --no-tests --quick
-          ./compiler/tests/run_tests.sh
+          rc=0
+          for part in 2/3 3/3; do NURL_TEST_SHARD="$part" ./compiler/tests/run_tests.sh || rc=1; done
+          exit "$rc"
 
       - name: Named types defined before they are parameters (LLVM 23)
         # LLVM 18 resolves a forward reference to a named struct anywhere
@@ -666,7 +666,7 @@ jobs:
         # for function argument"). Checks every module the corpus just
         # emitted and names the rule, rather than leaving the reader a
         # parser error from whichever clang a user has.
-        run: python3 tools/check_ir_type_order.py "$(ls -td build/tests/run.* | head -1)"/*.ll
+        run: python3 tools/check_ir_type_order.py build/tests/run.*/*.ll
 
       - name: Retain complete build logs
         if: always()
@@ -1870,15 +1870,10 @@ jobs:
         with:
           release: "14.2"
           usesh: true
-          # The bootstrap self-compile (nurlc compiling nurlc.nu) is the
-          # memory peak: it holds the whole 18k-line unit's IR + symbol
-          # tables resident, and the peak grows with the compiler. Measured
-          # ~13.2 GB RSS at this size (up from ~9.5 GB when this job was
-          # added), so give the guest 14 GB and leave ~2 GB of the 16 GB
-          # runner for the host + KVM. Raise this in step with the peak
-          # rather than living 35 MB from the edge. KVM keeps it near-native.
+          # All of the runner's four processors, and what it has of memory
+          # but 2 GB for the host. KVM keeps it near-native.
           mem: 14336
-          cpu: 3
+          cpu: 4
           prepare: |
             # clang/LLVM 23 from ports' `latest` branch (the base system's
             # clang is 18 and quarterly trails); lld from the same LLVM as

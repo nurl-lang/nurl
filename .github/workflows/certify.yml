@@ -131,9 +131,9 @@ jobs:
                 chain="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | startswith("certify ")) and .name != "certify gate" and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
                 interp="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | startswith("the interpreter gate")) and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
               fi
-              # (the chain is seven jobs named "certify …", a change of the
-              # library four of them)
-              if [ "${chain:-0}" -ge 7 ] || { [ "$scope" = lib ] && [ "${chain:-0}" -ge 4 ]; } \
+              # (the chain is eight jobs named "certify …", a change of the
+              # library five of them)
+              if [ "${chain:-0}" -ge 8 ] || { [ "$scope" = lib ] && [ "${chain:-0}" -ge 5 ]; } \
                   || { [ "$scope" = tests ] && [ "${interp:-0}" -ge 1 ]; }; then
                 echo "::notice::the merge queue certified ${{ github.sha }} (certify.yml merge_group run); this push certifies nothing again"
                 scope=none
@@ -149,7 +149,7 @@ jobs:
           { echo "certify=$certify"; echo "interp=$interp"; } >> "$GITHUB_OUTPUT"
           echo "scope: $scope (the certificates run: $certify; the interpreter gate alone: $interp)"
 
-  # Five Linux jobs, about ten minutes each, of what one runner did in an
+  # Six Linux jobs, about eight minutes each, of what one runner did in an
   # hour: each sets itself up (.github/actions/certify-setup, three minutes)
   # and takes a part. nurl-cert's own certificate, one check of nine minutes
   # that is reported and not gated, is certify-coverage.yml's.
@@ -243,11 +243,15 @@ jobs:
         run: packages/nurl-cert/tests/coverage.sh certify | tee -a "$GITHUB_STEP_SUMMARY"
 
   certify-elab:
-    name: certify elab in Lean builds the translator's term (AGORA-1029)
+    name: certify elab in Lean builds the translator's term (AGORA-1029, shard ${{ matrix.shard }}/2)
     needs: changes
     if: needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     container:
       image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
@@ -259,6 +263,7 @@ jobs:
       - name: elab in Lean builds the translator's term (AGORA-1029; scalar subset)
         env:
           NURL_STDLIB: ${{ github.workspace }}
+          PARITY_SHARD: ${{ matrix.shard }}/2
         run: tools/ncore/elab_parity.sh
 
   interp:
