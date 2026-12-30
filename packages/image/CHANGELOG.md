@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.6] — 2026-12-30
+
+### Performance
+
+- A progressive JPEG takes 4 % less memory, as much as before 0.8.4: which coefficients of a block are not zero is noted where its samples come to be, and no longer in a table beside them.
+
 ## [0.8.5] — 2026-12-30
 
 ### Performance
