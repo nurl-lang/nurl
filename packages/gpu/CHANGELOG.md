@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.19.11] — 2026-12-30
+
+What the device still uses is held, whatever a program lets go of. No signature
+changed; `gpu_upload`, `gpu_download` and `gpu_host_register` are `raw`, as
+their callers always had to vouch for the address.
+
+### Fixed
+
+- A captured graph holds its kernels and the memory its launches used. Launching
+  one after a kernel or a buffer had gone ran code and wrote memory that was
+  freed.
+- Page-locked memory and modules are released once every kernel under way is
+  over, in every context. Only started graphs were waited for, so the last owner
+  of a `GpuPinned` could unlock and free memory a launched kernel was writing.
+- A transfer or a staged upload of which the driver refuses one copy waits for
+  the copies it had started, also while a graph is being captured.
+- A transfer, `gpu_graph_behind`, a timer mark and a batch of uploads made while a
+  graph is being captured are no part of the graph. Their events went into it.
+- Two threads that launch at once each have their own argument layer. They shared
+  one, and a kernel could start with the other's arguments.
+- `gpu_open` of a device that is not there, beside one that is open, gives a `Gpu`
+  that is not ok. It switched the process to the CPU backend, which took the
+  addresses of the live buffers for the host's.
+- Copies on the CPU backend may overlap.
+- A cached PTX file that does not end in a zero is not handed to the driver.
+
+### Changed
+
+- The backend chosen, the captured stream, the staging pair and what a graph is
+  to hold are out of a program's reach: safe code could assign the globals.
+- A buffer of the CPU backend starts as zeros, and so does page-locked memory.
+  A failed `gpu_alloc` has no bytes.
+- An upload of 64 MB or more goes through the same staged stream as a batch.
+
+### Added
+
+- `gpu_download_bytes`, `gpu_bytes_f`, `gpu_bytes_i`, `gpu_bytes_f32`,
+  `gpu_launch_held`, `gpu_recording`.
+- `tests/sim`: a stand-in for the CUDA driver.
+
 ## [0.19.10] — 2026-12-29
 
 ### Added
