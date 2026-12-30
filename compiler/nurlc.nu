@@ -22812,7 +22812,7 @@ inline @ st_nextv i st i v → i {
 
 // `held`, what a literal `dest` of a sealed representation `ty` holds
 // (eng_raw_rep), less the loans a raw-pointer field of it holds on another
-// of its own fields: `MappedFileImpl { p n F v }`, `p` made from `v`'s
+// of its own fields: `MappedFileImpl { p F v }`, `p` a view of `v`'s
 // buffer. Safe code cannot write those fields or move them out (a write to
 // a field of a sealed representation is raw memory), so nothing it does
 // can change what the pointer points to short of the struct's own drop:
