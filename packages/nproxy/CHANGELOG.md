@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3] — 2026-12-30
+
+Requires NURL 0.108.0.
+
+### Changed
+
+- The spans of a request are reached by `trace_async_ref`, as NURL 0.108.0 asks.
+
 ## [0.4.2] — 2026-12-29
 
 Requires NURL 0.106.0.

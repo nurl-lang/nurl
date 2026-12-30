@@ -133,7 +133,7 @@ $ `stdlib/std/utf8.nu`
 }
 
 // A null string is an empty one.
-unsafe @ none → s { ^ # s 0 }
+@ none → s { ^ # s 0 }
 
 @ of_a_null s t → i {
     : ~ i sum 0

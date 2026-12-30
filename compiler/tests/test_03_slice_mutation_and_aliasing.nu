@@ -82,7 +82,7 @@ unsafe @ double_slice [i src → [i {
     ^ @ [i { buf n }
 }
 
-unsafe @ main → i {
+@ main → i {
     // (1) Slice-literaali ja length
     : [i nums [i | 10 20 30 40 50]
     ( puts `len=` )

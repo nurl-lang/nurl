@@ -240,6 +240,8 @@ $ `stdlib/std/simd.nu`
 // only an `unsafe` (or `raw`) caller may make it.
 // requires: `bytes` stays alive and unchanged until the response has been
 // written (a buffer that outlives every request, such as one main owns).
+// SAFETY: the address and the length are of one live Vec, taken together;
+// that it stays as it is until the response is written is the caller's half.
 raw @ response_set_body_borrowed_bytes HttpResponse r ( Vec u ) bytes → v {
     ( response_set_body_borrowed r ( vec_data [u] bytes ) ( vec_len [u] bytes ) )
 }
@@ -495,6 +497,9 @@ raw @ response_set_body_borrowed_bytes HttpResponse r ( Vec u ) bytes → v {
 // one name against every header: the name is measured once and most
 // headers are rejected on length alone.
 // requires: lb <= nurl_str_len raw (`raw` has at least `lb` bytes).
+// SAFETY: the compare runs only when the name has exactly `lb` bytes, over
+// `la` = `lb` of each: the name's own, and the ones the caller vouches for in
+// `raw`.
 raw @ _header_name_eq_ci_n String name s raw i lb → b {
     : i la ( string_len name )
     ? != la lb { ^ F } {}

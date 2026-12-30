@@ -22,8 +22,6 @@ $ `stdlib/std/bytes.nu`
     ( Vec u ) opus
 }
 
-@ voicemsg_free sink VoiceMsg m → v { ( vec_free [u] . m opus ) }
-
 // Build a VOICE frame carrying `opus` at sequence `seq`.
 @ proto_voice_encode i seq ( Vec u ) opus → ( Vec u ) {
     : ( Vec u ) b ( vec_new [u] )

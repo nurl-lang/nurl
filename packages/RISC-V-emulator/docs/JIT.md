@@ -21,10 +21,11 @@ The sources are in `src/jit/`, one job each:
 | `store.nu` | what generated code consists of, as data |
 | `jit.nu` | the runtime: when to translate, entering and leaving, withdrawing |
 | `space.nu` | a whole machine's memory as generated code sees it |
-| `native.nu` | generated code let loose on a guest's memory and a hart |
+| `native.nu` | the arena, for code let loose on a guest's memory and a hart |
 
 The package `x64` writes the instructions and keeps the executable pages.
-Here only `native.nu` and `src/raw.nu` are `unsafe`.
+Here only `native.nu`, `src/raw.nu` and the function of `jit.nu` that runs
+generated code (`__go`) are `unsafe`.
 
 ## The unit
 

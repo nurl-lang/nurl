@@ -63,7 +63,7 @@ unsafe @ map_i [i src ( @ i i ) f → [i {
     ^ f
 }
 
-unsafe @ main → i {
+@ main → i {
     // (1) Parametri-vapaa closure
     : ( @ s ) greet ( make_greeting )
     ( puts `greet=` )

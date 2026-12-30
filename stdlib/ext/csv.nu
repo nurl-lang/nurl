@@ -28,11 +28,10 @@
 //
 //   content     — owned file buffer; cells point into here
 //   headers     — owned column-name Strings (deep copies of cells)
-//   cells       — a word a cell, row behind row: its place in `content` and its
-//                 length; a place below 0 is one in `plain`
-//   starts      — which cell is the first of row r
-//   width       — how many each row has, or `lens` where they differ
-//   plain       — the quoted cells that had a doubled quote, with one
+//   cells       — row behind row, 32 bits for each cell: where in `content` it
+//                 is from the row's begin on, and its length
+//   starts      — where in `cells` row r stands
+//   long        — the cells of rows of 64 KiB and more
 //
 // Allocation profile (1 M-row × 8-col fixture): ~10 calloc / realloc
 // total — one file buffer + 4 row-index vecs + headers. Per-cell
@@ -441,12 +440,14 @@ $ `stdlib/core/rcbox.nu`
     i at  // where the next row begins
     i block  // the 64 bytes whose bits are at hand…
     u64 marks  // …the ends of cells among them that are not passed yet
+    u64 rows  // …those that end a row too, among others
     u64 twice  // …the doubled quotes
     u64 before  // of the byte before the next 64: 1 it ends a cell, 2 a quote, 4 a CR; 8 in quotes
     b by_mark
     i delim
     i quote  // or -1
     i n  // cells in the row
+    b doubled  // has one of them a doubled quote? Such a cell's length l is -1 - l
 }
 
 @ csv_rows ( Slice u ) text CSVDialect dia → CSVRows {
@@ -457,7 +458,7 @@ $ `stdlib/core/rcbox.nu`
     : i delim . dia delimiter
     : i quote ? == . dia quote_char 0 -1 . dia quote_char
     : b odd | | == delim quote | == delim 10 == delim 13 | == quote 10 == quote 13
-    ^ @ CSVScan { text 0 -64 0 0 1 odd delim quote 0 }
+    ^ @ CSVScan { text 0 -64 0 0 0 1 odd delim quote 0 F }
 }
 
 inline @ __csv_marks16 v128 x v128 delim v128 quote → u64 {
@@ -496,8 +497,9 @@ inline @ __csv_marks16 v128 x v128 delim v128 quote → u64 {
 
 // On to the next row; F where there is none.
 @ csv_rows_next inout CSVRows r → b {
-    ( vec_clear [u] . r plain )
-    ^ ( __csv_row . r scan . r cells . r plain )
+    : b there ( __csv_row . r scan . r cells )
+    ? . . r scan doubled { ( __csv_to_plain . r scan . r cells . r plain ) } {}
+    ^ there
 }
 
 // Which of the 64 bytes in `low` and `high` are `c`.
@@ -524,15 +526,17 @@ inline @ __csv_parity u64 q → u64 {
 }
 
 // …its cells from `first` on.
-simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
+simd @ __csv_row inout CSVScan r ( Vec i ) index → b {
     // (Where there are no registers of 32 bytes, by mark is the faster way.)
-    ? | . r by_mark == ( nurl_cpu_x86_v3 ) 0 { ^ ( __csv_row_by_mark r index plain ) } {}
+    ? | . r by_mark == ( nurl_cpu_x86_v3 ) 0 { ^ ( __csv_row_by_mark r index ) } {}
+    = . r doubled F
     : ( Slice u ) text . r text
     : i n ( slice_len [u] text )
     : i delim . r delim
     : i quote . r quote
     : ~ i block . r block
     : ~ u64 marks . r marks
+    : ~ u64 rows . r rows
     : ~ u64 twice . r twice
     : ~ u64 before . r before
     : ~ i from . r at
@@ -551,7 +555,8 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
                 : v256 high ( __csv_load text + block 32 )
                 // (No quote and no CR, and none that matters behind them: most blocks.)
                 ? & < before 2 == | ( __csv_bits low high ? < quote 0 13 quote ) ( __csv_bits low high 13 ) 0 {
-                    = marks | ( __csv_bits low high delim ) ( __csv_bits low high 10 )
+                    = rows ( __csv_bits low high 10 )
+                    = marks | ( __csv_bits low high delim ) rows
                     = twice 0
                     = before >> marks 63
                 } {
@@ -559,7 +564,8 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
                     : u64 within ^^ ( __csv_parity q ) - 0 & >> before 3 1
                     : u64 cr & ( __csv_bits low high 13 ) ^^ within -1
                     : u64 lf & ( __csv_bits low high 10 ) ^^ within -1
-                    : u64 ends | | cr lf & ( __csv_bits low high delim ) ^^ within -1
+                    = rows | cr lf
+                    : u64 ends | rows & ( __csv_bits low high delim ) ^^ within -1
                     : u64 opens & q within
                     : u64 behind_quote | << q 1 & >> before 1 1
                     // (A quote that begins no cell and stands behind none, or text behind
@@ -577,30 +583,50 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
                 } {}
             }
             // (Behind the last line's end there may be a quote that never closes.)
-            : i end ? == marks 0 n + block # i ( nurl_ctz marks )
-            ? | == marks 0 != odd 0 { = . r at start ^ ( __csv_row_odd r index plain ) } {}
-            : i quoted # i == ( slice_byte text from ) quote
-            : ( Slice i ) pair ( slice_window [i] cells * 2 cell 2 )
-            ( slice_put [i] pair 0 + from quoted )
-            ( slice_put [i] pair 1 - - end from * 2 quoted )
-            = cell + cell 1
-            = marks & marks - marks 1
-            = more == ( slice_byte text end ) delim
-            = from + end 1
+            ? | == marks 0 != odd 0 { = . r at start ^ ( __csv_row_odd r index ) } {}
+            // The cells that end among these bytes, up to the row's end.
+            : u64 stop & marks rows
+            : u64 upto ^^ stop - stop 1
+            : ~ u64 mine & marks upto
+            = marks & marks ^^ upto -1
+            : ( Slice i ) pairs ( slice_window [i] cells * 2 cell 130 )
+            : ~ i j 0
+            ~ != mine 0 {
+                : i end + block # i ( nurl_ctz mine )
+                : i quoted # i == ( slice_byte text from ) quote
+                ( slice_put [i] pairs * 2 j + from quoted )
+                ( slice_put [i] pairs + * 2 j 1 - - end from * 2 quoted )
+                = mine & mine - mine 1
+                = from + end 1
+                = j + j 1
+            }
+            = cell + cell j
+            = more == stop 0
         }
-        ? != odd 0 { = . r at start ^ ( __csv_row_odd r index plain ) } {}
+        ? != odd 0 { = . r at start ^ ( __csv_row_odd r index ) } {}
         : u64 passed - << # u64 1 - - from 1 block 1
         = doubled | doubled & twice passed
         = twice & twice ^^ passed -1
         ? & < from n == ( slice_byte text from ) 10 {
             = from + from # i == ( slice_byte text - from 1 ) 13
         } {}
-        ? != doubled 0 { ( __csv_undouble r index plain cell ) } {}
+        ? != doubled 0 {
+            // (Any quoted one: where nothing is doubled, nothing goes.)
+            : ( Slice i ) pairs ( slice_window [i] cells 0 * 2 cell )
+            : ~ i k 0
+            ~ < k cell {
+                : i place ( slice_at [i] pairs * 2 k )
+                ? && > place 0 == ( slice_byte text - place 1 ) quote { ( slice_put [i] pairs + * 2 k 1 - -1 ( slice_at [i] pairs + * 2 k 1 ) ) } {}
+                = k + k 1
+            }
+            = . r doubled T
+        } {}
         // (A blank line: one cell, empty and not quoted.)
         ? & & == cell 1 == ( slice_at [i] cells 1 ) 0 == ( slice_at [i] cells 0 ) start {} {
             = . r at from
             = . r block block
             = . r marks marks
+            = . r rows rows
             = . r twice twice
             = . r before before
             = . r n cell
@@ -613,42 +639,56 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
 }
 
 // The row that begins at `at`, and all behind it, mark by mark.
-@ __csv_row_odd inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
+@ __csv_row_odd inout CSVScan r ( Vec i ) index → b {
     = . r by_mark T
     : i skip & . r at 63
     = . r block - . r at skip
     = . r marks & ( __csv_marks . r text . r block . r delim . r quote ) << # u64 -1 skip
-    ^ ( __csv_row_by_mark r index plain )
+    ^ ( __csv_row_by_mark r index )
 }
 
-// Those of the row's `n` cells that have a doubled quote, to `plain` with one for
-// it.
-@ __csv_undouble inout CSVScan r ( Vec i ) index ( Vec u ) plain i n → v {
-    : ( Slice u ) text . r text
+// The cells of the row that have a doubled quote, in `plain` with one for it.
+@ __csv_to_plain CSVScan r ( Vec i ) index ( Vec u ) plain → v {
+    ( vec_clear [u] plain )
     : ~ i k 0
-    ~ < k n {
-        : i place ( vec_at [i] index * 2 k )
-        : i end + place ( vec_at [i] index + * 2 k 1 )
-        ? & > place 0 == ( slice_byte text - place 1 ) . r quote {
+    ~ < k . r n {
+        : i len ( vec_at [i] index + * 2 k 1 )
+        ? < len 0 {
             : i before ( vec_len [u] plain )
-            : ~ i done place
-            : ~ i at ( _slice_index_byte text place end . r quote )
-            ~ < at end {
-                ( bytes_extend_slice plain ( slice_window [u] text done - + at 1 done ) )
-                = done + at 2
-                = at ( _slice_index_byte text done end . r quote )
-            }
-            ? > done place {
-                ( bytes_extend_slice plain ( slice_window [u] text done - end done ) )
-                ( vec_put [i] index * 2 k - - 0 before 1 )
-                ( vec_put [i] index + * 2 k 1 - ( vec_len [u] plain ) before )
-            } {}
+            ( bytes_extend_slice plain ( slice_window [u] . r text ( vec_at [i] index * 2 k ) - -1 len ) )
+            : i left ( __csv_undouble ( slice_window [u] ( slice_from_vec [u] plain ) before - ( vec_len [u] plain ) before ) . r quote )
+            ( vec_truncate [u] plain + before left )
+            ( vec_put [i] index * 2 k - -1 before )
+            ( vec_put [i] index + * 2 k 1 left )
         } {}
         = k + k 1
     }
 }
 
-@ __csv_row_by_mark inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
+// One quote for each two in `w`, whose quotes all stand doubled. How long it is
+// then.
+@ __csv_undouble ( Slice u ) w i quote → i {
+    : i n ( slice_len [u] w )
+    : ~ i from 0
+    : ~ i to 0
+    ~ > - n from 64 {
+        : i at ( _slice_index_byte w from n quote )
+        : i run - ? < at n + at 1 n from
+        ? < to from { ( slice_move [u] w from to run ) } {}
+        = to + to run
+        = from ? < at n + at 2 n
+    }
+    ~ < from n {
+        : i c ( slice_byte w from )
+        ( slice_put [u] w to # u c )
+        = to + to 1
+        = from + from ? == c quote 2 1
+    }
+    ^ to
+}
+
+@ __csv_row_by_mark inout CSVScan r ( Vec i ) index → b {
+    = . r doubled F
     : ( Slice u ) text . r text
     : i n ( slice_len [u] text )
     : ~ i cell 0
@@ -663,12 +703,9 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
             : ~ i end 0
             ? & >= . r quote 0 == ( slice_byte text from ) . r quote {
                 = place + from 1
-                = end ( __csv_quoted r plain from )
-                ? < . r n 0 {
-                    // (what `plain` took of it)
-                    = place . r n
-                    = len + + ( vec_len [u] plain ) . r n 1
-                } { = len - . r n + from 1 }
+                = end ( __csv_quoted r from )
+                // (r.n: where its text ends)
+                = len ? < . r n 0 + . r n place - . r n place
             } {
                 = end ( __csv_mark r )
                 ~ & < end n == ( slice_byte text end ) . r quote { = end ( __csv_mark r ) }
@@ -701,14 +738,12 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
 }
 
 // The cell that begins with the quote at `from`: where the delimiter or the
-// line's end behind it is. In r.n, where its text ends; or, where a doubled
-// quote made `plain` take it, where that begins, as `cells` has it.
-@ __csv_quoted inout CSVScan r ( Vec u ) plain i from → i {
+// line's end behind it is. In r.n, where its text ends: e, or -1 - e where a
+// doubled quote is in it.
+@ __csv_quoted inout CSVScan r i from → i {
     : ( Slice u ) text . r text
     : i n ( slice_len [u] text )
-    : i before ( vec_len [u] plain )
     : ~ b doubled F
-    : ~ i done + from 1  // up to here `plain` has it
     : ~ i at ( __csv_mark r )  // the opening one
     ~ T {
         = at ( __csv_mark r )
@@ -716,14 +751,10 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
         ? != ( slice_byte text at ) . r quote { continue } {}
         ? != ( slice_byte text + at 1 ) . r quote { break } {}
         : i _second ( __csv_mark r )
-        ( bytes_extend_slice plain ( slice_window [u] text done - + at 1 done ) )
         = doubled T
-        = done + at 2
     }
-    ? doubled {
-        ? < done at { ( bytes_extend_slice plain ( slice_window [u] text done - at done ) ) } {}
-        = . r n - - 0 before 1
-    } { = . r n at }
+    = . r n ? doubled - -1 at at
+    = . r doubled | . r doubled doubled
     // What stands between the closing quote and the next delimiter is passed
     // over.
     ? >= at n { ^ n } {}
@@ -749,18 +780,18 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
 
 // ── CSVTable: arena-backed bulk container ──────────────────────────
 
+// A row stands in `cells` as 2 + n words. The first two are one number: where the
+// row's text begins, and below that, in 24 bits, how many cells n it has. Then a
+// word for each: how far from there it begins and how long it is, 16 bits each.
+// Of a row that does not fit those (of 64 KiB and more), the 24 bits are all set
+// and the number is a place in `long`: n stands there, and behind it place and
+// length of each cell.
 : CSVTableImpl {
     String content
     ( Vec String ) headers
-    // A cell in a word: its place, and its length in the low 24 bits. A place
-    // below 0 is in `plain`, from -place - 1 on. Of a cell of 16 MiB or more, those
-    // bits all set, the place is one in `long`, where the two stand in full.
-    ( Vec i ) cells
+    ( Vec u32 ) cells
     ( Vec i ) long
-    ( Vec i ) starts  // the first cell of row r
-    i width  // the cells of each row; -1: rows differ, and `lens` has them
-    ( Vec i ) lens
-    ( Vec u ) plain
+    ( Vec i ) starts  // where in `cells` row r stands
     // The column that a `*_typed_f` load was told is one of floats, parsed as
     // the rows were found; -1: none was.
     ( Vec f ) typed_floats
@@ -768,17 +799,14 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
     b failed  // a failed csv_table_load*: empty, csv_table_ok F
 }
 
-: i CSV_LONG 16777215  // the length bits of a cell whose length is in `long`
+: i CSV_LONG 16777215  // the number of cells of a row that is in `long`
 
 // A table as views of what it holds: what every accessor and filter reads.
 : CSVLook {
     ( Slice u ) text
-    ( Slice u ) plain
-    ( Slice i ) cells
+    ( Slice u32 ) cells
     ( Slice i ) long
     ( Slice i ) starts
-    ( Slice i ) lens
-    i width
 }
 
 // A CSVTable is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -793,8 +821,7 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
 
 @ csv_table_new → CSVTable {
     ^ @ CSVTable { ( shared_new [CSVTableImpl] @ CSVTableImpl {
-            ( string_new ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] )
-            ( vec_new [u] ) ( vec_new [f] ) -1 F
+            ( string_new ) ( vec_new [String] ) ( vec_new [u32] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [f] ) -1 F
         } ) }
 }
 
@@ -802,8 +829,7 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
 // accessor reads it as one) that csv_table_ok answers F for.
 @ __csv_table_failed → CSVTable {
     ^ @ CSVTable { ( shared_new [CSVTableImpl] @ CSVTableImpl {
-            ( string_new ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] )
-            ( vec_new [u] ) ( vec_new [f] ) -1 T
+            ( string_new ) ( vec_new [String] ) ( vec_new [u32] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [f] ) -1 T
         } ) }
 }
 
@@ -847,63 +873,50 @@ simd @ __csv_row inout CSVScan r ( Vec i ) index ( Vec u ) plain → b {
 // The views are of the table: they are read out of the handle, not through a
 // pointer bound first, so the borrow checker holds them to `h` (a view ends where
 // the table is released, as a Vec's does).
-@ __csv_look CSVTable h → CSVLook {
+inline @ __csv_look CSVTable h → CSVLook {
     : CSVTableImpl t . ( __CSVTable_ptr h ) 0
-    ^ @ CSVLook {
-        ( string_bytes . t content ) ( slice_from_vec [u] . t plain ) ( slice_from_vec [i] . t cells ) ( slice_from_vec [i] . t long )
-        ( slice_from_vec [i] . t starts ) ( slice_from_vec [i] . t lens ) . t width
-    }
+    ^ @ CSVLook { ( string_bytes . t content ) ( slice_from_vec [u32] . t cells ) ( slice_from_vec [i] . t long ) ( slice_from_vec [i] . t starts ) }
+}
+
+// The number that the row at `at` in `cells` begins with.
+inline @ __csv_head ( Slice u32 ) cells i at → i {
+    ^ | # i ( slice_at [u32] cells at ) << # i ( slice_at [u32] cells + at 1 ) 32
 }
 
 // How many cells the row has; 0 for one that is not there.
 inline @ __csv_width CSVLook t i row → i {
     ? >= # u64 row # u64 ( slice_len [i] . t starts ) { ^ 0 } {}
-    ? >= . t width 0 { ^ . t width } {}
-    ^ ( slice_at [i] . t lens row )
+    : i head ( __csv_head . t cells ( slice_at [i] . t starts row ) )
+    : i n & head CSV_LONG
+    ^ ? != n CSV_LONG n ( slice_at [i] . t long >> head 24 )
 }
 
 inline @ __csv_has CSVLook t i row i col → b { ^ < # u64 col # u64 ( __csv_width t row ) }
 
 // The cell at (row, col), the empty view where there is none.
 inline @ __csv_at CSVLook t i row i col → ( Slice u ) {
-    ? ! ( __csv_has t row col ) { ^ ( slice_empty [u] ) } {}
-    : i cell ( slice_at [i] . t cells + ( slice_at [i] . t starts row ) col )
-    : i place >> cell 24
-    : i len & cell CSV_LONG
-    ? & >= place 0 != len CSV_LONG { ^ ( slice_window [u] . t text place len ) } {}
-    ^ ( __csv_at_odd t place len )
+    ? >= # u64 row # u64 ( slice_len [i] . t starts ) { ^ ( slice_empty [u] ) } {}
+    : i at ( slice_at [i] . t starts row )
+    : i head ( __csv_head . t cells at )
+    : i n & head CSV_LONG
+    ? == n CSV_LONG { ^ ( __csv_at_long t >> head 24 col ) } {}
+    ? >= # u64 col # u64 n { ^ ( slice_empty [u] ) } {}
+    : i cell # i ( slice_at [u32] . t cells + + at 2 col )
+    ^ ( slice_window [u] . t text + >> head 24 >> cell 16 & cell 65535 )
 }
 
-@ __csv_at_odd CSVLook t i cell_place i cell_len → ( Slice u ) {
-    : ~ i place cell_place
-    : ~ i len cell_len
-    ? == len CSV_LONG {
-        = len ( slice_at [i] . t long + place 1 )
-        = place ( slice_at [i] . t long place )
-    } {}
-    ? >= place 0 { ^ ( slice_window [u] . t text place len ) } {}
-    ^ ( slice_window [u] . t plain - - 0 place 1 len )
+// …of the row that stands at `at` in `long`.
+@ __csv_at_long CSVLook t i at i col → ( Slice u ) {
+    ? >= # u64 col # u64 ( slice_at [i] . t long at ) { ^ ( slice_empty [u] ) } {}
+    : ( Slice i ) cell ( slice_window [i] . t long + + at 1 * 2 col 2 )
+    ^ ( slice_window [u] . t text ( slice_at [i] cell 0 ) ( slice_at [i] cell 1 ) )
 }
 
 // Borrowed view of (row, col): the cell's bytes and their length (a cell
 // is not NUL-terminated, so a plain `s` of it read on past its end). The
 // empty view when (row, col) is out of range. Nothing is copied: a cell lies in
-// the text, or, where it had a doubled quote, in `plain`.
-@ csv_table_view CSVTable h i row i col → ( Slice u ) {
-    // Most cells are of a table whose rows are all as wide, and lie in its text.
-    : CSVTableImpl t . ( __CSVTable_ptr h ) 0
-    : ( Slice i ) starts ( slice_from_vec [i] . t starts )
-    ? & < # u64 row # u64 ( slice_len [i] starts ) < # u64 col # u64 . t width {
-        ? >= . t width 0 {
-            : i cell ( slice_at [i] ( slice_from_vec [i] . t cells ) + ( slice_at [i] starts row ) col )
-            : i len & cell CSV_LONG
-            ? & >= cell 0 != len CSV_LONG { ^ ( slice_window [u] ( string_bytes . t content ) >> cell 24 len ) } {}
-        } {}
-    } {}
-    ^ ( __csv_view_odd h row col )
-}
-
-@ __csv_view_odd CSVTable h i row i col → ( Slice u ) { ^ ( __csv_at ( __csv_look h ) row col ) }
+// the table's text.
+inline @ csv_table_view CSVTable h i row i col → ( Slice u ) { ^ ( __csv_at ( __csv_look h ) row col ) }
 
 @ csv_table_view_len CSVTable t i row i col → i { ^ ( slice_len [u] ( csv_table_view t row col ) ) }
 
@@ -989,23 +1002,21 @@ inline @ __csv_at CSVLook t i row i col → ( Slice u ) {
 //
 // The rows as a CSVRows has them, but all of their cells kept, one row's behind
 // the other's. The table is built around `content` as a literal, so the buffer
-// moves into it: the cells are places in it.
+// moves into it: the cells are places in it, and a cell with a doubled quote gets
+// one for it there.
 @ __csv_table_build sink String content i typed_float_col CSVDialect dia → CSVTable {
     : ( Vec String ) headers ( vec_new [String] )
     : ( Vec i ) long ( vec_new [i] )
-    : ( Vec i ) lens ( vec_new [i] )
-    : ( Vec u ) plain ( vec_new [u] )
     : ( Vec i ) index ( vec_zeroed [i] 256 )
     : ~ CSVScan scan ( __csv_scan ( string_bytes content ) dia )
-    : ~ i width 0
     : ~ i rows 0
     : ~ i most 0
-    ? ( __csv_row scan index plain ) {
-        = width . scan n
-        ( vec_reserve [String] headers width )
+    ? ( __csv_row scan index ) {
+        ( __csv_in_place scan index )
+        ( vec_reserve [String] headers . scan n )
         : ~ i k 0
-        ~ < k width {
-            ( vec_push [String] headers ( __csv_text ( __csv_cell scan index plain k ) ) )
+        ~ < k . scan n {
+            ( vec_push [String] headers ( __csv_text ( __csv_kept scan index k ) ) )
             = k + k 1
         }
         // Every row but the last ends in a line's end, so there are no more than
@@ -1014,47 +1025,66 @@ inline @ __csv_at CSVLook t i row i col → ( Slice u ) {
         // or of longer rows, grows past it.)
         = rows + ( slice_count_byte . scan text 10 ) 1
         : i room + - ( string_len content ) . scan at 1
-        = most ? > width / room rows room * rows width
+        = most + * 2 rows ? > . scan n / room rows room * rows . scan n
     } {}
-    : ( Vec i ) cells ( vec_with_cap [i] + most 1024 )
+    : ( Vec u32 ) cells ( vec_with_cap [u32] + most 1024 )
     : ( Vec i ) starts ( vec_with_cap [i] rows )
     : ( Vec f ) floats ( vec_with_cap [f] ? >= typed_float_col 0 rows 0 )
     : ~ i total 0
-    ~ ( __csv_row scan index plain ) {
+    ~ ( __csv_row scan index ) {
         : i n . scan n
-        // (The first row that is not as long as those before it.)
-        ? & >= width 0 != n width {
-            ? == total 0 { = width n } {
-                ( vec_reserve [i] lens rows )
-                ~ < ( vec_len [i] lens ) ( vec_len [i] starts ) { ( vec_push [i] lens width ) }
-                = width -1
-            }
-        } {}
-        ? < width 0 { ( vec_push [i] lens n ) } {}
-        ( vec_push [i] starts total )
-        ? > + total n ( vec_len [i] cells ) { ( vec_resize_zeroed [i] cells + + total n 512 ) } {}
-        : ( Slice i ) from ( slice_window [i] ( slice_from_vec [i] index ) 0 * 2 n )
-        : ( Slice i ) to ( slice_window [i] ( slice_from_vec [i] cells ) total n )
-        : ~ i k 0
-        ~ < k n {
-            : i place ( slice_at [i] from * 2 k )
-            : i len ( slice_at [i] from + * 2 k 1 )
-            ? < len CSV_LONG { ( slice_put [i] to k | << place 24 len ) } {
-                ( slice_put [i] to k | << ( vec_len [i] long ) 24 CSV_LONG )
-                ( vec_push [i] long place )
-                ( vec_push [i] long len )
-            }
-            = k + k 1
-        }
+        ? . scan doubled { ( __csv_in_place scan index ) } {}
         // (Read while its bytes are at hand: a filter by the column need not go
         // to the text again.)
-        ? >= typed_float_col 0 { ( vec_push [f] floats ( slice_parse_float ( __csv_cell scan index plain typed_float_col ) ) ) } {}
-        = total + total n
+        ? >= typed_float_col 0 { ( vec_push [f] floats ( slice_parse_float ( __csv_kept scan index typed_float_col ) ) ) } {}
+        ( vec_push [i] starts total )
+        : i words + 2 n
+        ? > + total words ( vec_len [u32] cells ) { ( vec_resize_zeroed [u32] cells + + total words 1024 ) } {}
+        : ( Slice i ) from ( slice_window [i] ( slice_from_vec [i] index ) 0 * 2 n )
+        : ( Slice u32 ) to ( slice_window [u32] ( slice_from_vec [u32] cells ) total words )
+        : i begin ( slice_at [i] from 0 )
+        ? & < - . scan at begin 65536 < begin << 1 39 {
+            : i head | << begin 24 n
+            ( slice_put [u32] to 0 # u32 head )
+            ( slice_put [u32] to 1 # u32 >> head 32 )
+            : ~ i k 0
+            ~ < k n {
+                : ( Slice i ) cell ( slice_window [i] from * 2 k 2 )
+                ( slice_put [u32] to + 2 k # u32 | << - ( slice_at [i] cell 0 ) begin 16 ( slice_at [i] cell 1 ) )
+                = k + k 1
+            }
+            = total + total words
+        } {
+            : i head | << ( vec_len [i] long ) 24 CSV_LONG
+            ( slice_put [u32] to 0 # u32 head )
+            ( slice_put [u32] to 1 # u32 >> head 32 )
+            ( vec_push [i] long n )
+            ( vec_extend_range [i] long index 0 * 2 n )
+            = total + total 2
+        }
     }
-    ( vec_truncate [i] cells total )
-    ^ @ CSVTable { ( shared_new [CSVTableImpl] @ CSVTableImpl {
-            content headers cells long starts width lens plain floats typed_float_col F
-        } ) }
+    ( vec_truncate [u32] cells total )
+    ^ @ CSVTable { ( shared_new [CSVTableImpl] @ CSVTableImpl { content headers cells long starts floats typed_float_col F } ) }
+}
+
+// The cells of the row that have a doubled quote, with one for it where they
+// stand: the text is the table's own.
+@ __csv_in_place CSVScan r ( Vec i ) index → v {
+    : ( Slice i ) pairs ( slice_from_vec [i] index )
+    : ~ i k 0
+    ~ < k . r n {
+        : i len ( slice_at [i] pairs + * 2 k 1 )
+        ? < len 0 {
+            ( slice_put [i] pairs + * 2 k 1 ( __csv_undouble ( slice_window [u] . r text ( slice_at [i] pairs * 2 k ) - -1 len ) . r quote ) )
+        } {}
+        = k + k 1
+    }
+}
+
+// The row's cell `k` then.
+@ __csv_kept CSVScan r ( Vec i ) index i k → ( Slice u ) {
+    ? >= # u64 k # u64 . r n { ^ ( slice_empty [u] ) } {}
+    ^ ( slice_window [u] . r text ( vec_at [i] index * 2 k ) ( vec_at [i] index + * 2 k 1 ) )
 }
 
 // Build a table from a String. Consumes `content`: the table takes the
@@ -1210,14 +1240,12 @@ inline @ __csv_at CSVLook t i row i col → ( Slice u ) {
 // Row `from` moved to place `to`, not behind it.
 inline @ __csv_keep CSVLook t i to i from → v {
     ( slice_put [i] . t starts to ( slice_at [i] . t starts from ) )
-    ? < . t width 0 { ( slice_put [i] . t lens to ( slice_at [i] . t lens from ) ) } {}
 }
 
 // The first `n` rows stay.
 @ __csv_cut CSVTable h i n → v {
     : *CSVTableImpl t ( __CSVTable_ptr h )
     ( vec_truncate [i] . t starts n )
-    ? < . t width 0 { ( vec_truncate [i] . t lens n ) } {}
 }
 
 // The rows are those that `rows` names, in its order.
@@ -1225,22 +1253,16 @@ inline @ __csv_keep CSVLook t i to i from → v {
     : CSVLook t ( __csv_look h )
     : i n ( vec_len [i] rows )
     : ( Vec i ) starts ( vec_with_cap [i] n )
-    : ( Vec i ) lens ( vec_with_cap [i] ? < . t width 0 n 0 )
     : ~ i k 0
     ~ < k n {
-        : i r ( vec_at [i] rows k )
-        ( vec_push [i] starts ( slice_at [i] . t starts r ) )
-        ? < . t width 0 { ( vec_push [i] lens ( slice_at [i] . t lens r ) ) } {}
+        ( vec_push [i] starts ( slice_at [i] . t starts ( vec_at [i] rows k ) ) )
         = k + k 1
     }
-    ( __csv_set_rows ( __CSVTable_ptr h ) starts lens )
+    ( __csv_set_rows ( __CSVTable_ptr h ) starts )
 }
 
 // The old row index leaves the table (dropped here), the new one moves in.
-@ __csv_set_rows * CSVTableImpl t sink ( Vec i ) starts sink ( Vec i ) lens → v {
-    = . t starts starts
-    = . t lens lens
-}
+@ __csv_set_rows * CSVTableImpl t sink ( Vec i ) starts → v { = . t starts starts }
 
 // Numeric int sort: each cell is parsed once. Parses cell at `col` as a signed
 // decimal integer; unparseable cells compare as 0.

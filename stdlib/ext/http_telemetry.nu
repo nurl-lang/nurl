@@ -501,11 +501,11 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
     ? == what HTTP_ANSWERS { ( __answers n ) ^ } {}
     : *HttpSeen r # *HttpSeen at
     ? == what HTTP_CAME {
-        ( http_client_span_done . . r sent span n word )
+        ( http_client_span_done ( trace_async_ref . r sent ) n word )
         ( http_client_timed_done . r timed n word )
     } {}
     ? == what HTTP_FAILED {
-        ( http_client_span_failed . . r sent span ( __error_word n ) )
+        ( http_client_span_failed ( trace_async_ref . r sent ) ( __error_word n ) )
         ( http_client_timed_failed . r timed ( __error_word n ) )
     } {}
 }

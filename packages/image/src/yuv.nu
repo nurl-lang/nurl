@@ -128,23 +128,21 @@ simd @ __yuv_down ( Slice u ) near ( Slice u ) far ( Slice u ) out i n i32 bias 
     ^ ( slice_prefix [u] keep . p width )
 }
 
-// Row `y` of the picture out of plane `p`, at full width, into `out`. `sums`
-// holds the plane's width and two more, `ka` and `kb` its width each.
-@ __yuv_row ( Slice u ) data YuvPic f YuvPlane p i y ( Slice u ) out ( Slice i16 ) sums ( Slice u ) ka ( Slice u ) kb → v {
+// Row `y` of the picture out of plane `p`, at full width: the plane's own where
+// that has it, else in `out`. `sums` holds the plane's width and two more, `ka`
+// and `kb` its width each.
+@ __yuv_row ( Slice u ) data YuvPic f YuvPlane p i y ( Slice u ) out ( Slice i16 ) sums ( Slice u ) ka ( Slice u ) kb → ( Slice u ) {
     : i cw . p width
     : b two_across & == * . p h 2 . f hmax > cw 2
     : b two_down == * . p v 2 . f vmax
     : b full_down == . p v . f vmax
     : i sy ? two_down / y 2 / * y . p v . f vmax
     : ( Slice u ) near ( __yuv_line data p sy . f depth ka )
-    ? & == . p h . f hmax full_down {
-        : i _c ( slice_copy [u] out near )
-        ^
-    } {}
+    ? & == . p h . f hmax full_down { ^ near } {}
     ? & two_across full_down {
         ( __yuv_lift near sums cw )
         ( __yuv_across sums out cw 1 2 2 )
-        ^
+        ^ out
     } {}
     : i fy + sy ? == & y 1 0 -1 1
     ? & two_down | two_across == . p h . f hmax {
@@ -153,13 +151,14 @@ simd @ __yuv_down ( Slice u ) near ( Slice u ) far ( Slice u ) out i n i32 bias 
             ( __yuv_sums near far sums cw )
             ( __yuv_across sums out cw 8 7 4 )
         } { ( __yuv_down near far out cw ? == & y 1 0 1 2 ) }
-        ^
+        ^ out
     } {}
     : ~ i x 0
     ~ < x . f width {
         ( slice_put [u] out x ( slice_at [u] near / * x . p h . f hmax ) )
         = x + x 1
     }
+    ^ out
 }
 
 // ── To RGB ──────────────────────────────────────────────────────────
@@ -302,25 +301,27 @@ simd @ __yuv_rgb_jfif ( Slice u ) ly ( Slice u ) lb ( Slice u ) lr ( Slice u ) o
     ? ! straight { : b _all ( vec_resize_zeroed [u] out * * w h ch ) } {}
     // A plane at half size may come out one sample wider than the picture.
     : i room + w 2
-    : ( Vec u ) rows ( vec_zeroed [u] * room 5 )
+    : ( Vec u ) rows ( vec_zeroed [u] * room 7 )
     : ( Vec u ) rgb ( vec_zeroed [u] * w ch )
     : ( Vec i16 ) sums_v ( vec_zeroed [i16] room )
     : ( Slice u ) all ( slice_from_vec [u] rows )
-    : ( Slice u ) ly ( slice_window [u] all 0 room )
-    : ( Slice u ) lb ( slice_window [u] all room room )
-    : ( Slice u ) lr ( slice_window [u] all * room 2 room )
+    : ( Slice u ) full0 ( slice_window [u] all 0 room )
+    : ( Slice u ) full1 ( slice_window [u] all room room )
+    : ( Slice u ) full2 ( slice_window [u] all * room 2 room )
     : ( Slice u ) ka ( slice_window [u] all * room 3 room )
     : ( Slice u ) kb ( slice_window [u] all * room 4 room )
+    : ( Slice u ) kc ( slice_window [u] all * room 5 room )
+    : ( Slice u ) kd ( slice_window [u] all * room 6 room )
     : ( Slice i16 ) sums ( slice_from_vec [i16] sums_v )
     : YuvMatrix usual ( yuv_jfif )
     : b jfif & & & == . m y0 . usual y0 == . m ys . usual ys == . m rv . usual rv & & == . m gu . usual gu == . m gv . usual gv == . m bu . usual bu
     : ~ i row 0
     ~ < row h {
         : ( Slice u ) to ( slice_from_vec [u] rgb )
-        ( __yuv_row y f . f p0 row ly sums ka kb )
+        : ( Slice u ) ly ( __yuv_row y f . f p0 row full0 sums kd kb )
         ? == ch 1 { ( __yuv_grey ly to w m ) } {
-            ( __yuv_row cb f . f p1 row lb sums ka kb )
-            ( __yuv_row cr f . f p2 row lr sums ka kb )
+            : ( Slice u ) lb ( __yuv_row cb f . f p1 row full1 sums ka kb )
+            : ( Slice u ) lr ( __yuv_row cr f . f p2 row full2 sums kc kb )
             : i done ? jfif ( __yuv_rgb_jfif ly lb lr to w ) 0
             : i left - w done
             ( __yuv_rgb ( slice_window [u] ly done left ) ( slice_window [u] lb done left ) ( slice_window [u] lr done left ) ( slice_window [u] to * done 3 * left 3 ) left m )

@@ -2295,15 +2295,21 @@ class FnCheck:
                 out |= {a} if aty is None else {(v, self.cut_view(a[1] + p)) for p in self.view_paths(aty, ty)}
         return out
 
-    def behind_view(self, av, op, path):
+    def behind_view(self, av, op, path, kind):
         """The places that `path` below an argument `av`, the operand `op`, is
         of, where the path goes through a slice the argument holds: a slice is
         a view, so what lies behind it is inside what it views, not inside the
-        argument.  Empty: the path goes through none, or nothing says what it
-        views.  (nurlc's behind_view)"""
+        argument.  So is a view (`kind`) made of a slice that the path ends at,
+        where the argument is of views and numbers alone (AGORA-2086).  Empty:
+        the path goes through none, or nothing says what it views.  (nurlc's
+        behind_view)"""
         path = tuple(path)
         t = self.ty_of_place((op[1], tuple(op[2]))) if op[0] == "v" else None
         n = self.view_step(t, path)
+        if not n and path and kind == "view" and t is not None and self.T.nodrop(t):
+            ty = self.T.at(t, path)
+            if ty is not None and ty[0] == "slice":
+                n = len(path)
         if not n:
             return set()
         part = hsub(av.held, path[:n])
@@ -5367,7 +5373,7 @@ class FnCheck:
                     vcopy_own = True
             else:
                 held |= hfrom(avs[k].loans, dpath)
-                behind = self.behind_view(avs[k], ops[k], path)
+                behind = self.behind_view(avs[k], ops[k], path, kind)
                 for q in behind:
                     held.add((dpath, self.loan(st, (site, "bvr", k, dpath, q), q, kind)))
                 for a in avs[k].alias if not behind else ():
@@ -5497,7 +5503,7 @@ class FnCheck:
                 if (k == 0 and len(ops) == 2 and tuple(path) == ("*",) and kind == "handle"
                         and ops[1][0] == "c" and len(ops[1]) > 2 and idx_callee(name) and self.lib_callee(name)):
                     kix = ops[1][2]
-                behind = self.behind_view(av, ops[k], path)
+                behind = self.behind_view(av, ops[k], path, kind)
                 for q in behind:
                     alias.add(q)
                     loans.add(self.loan(st, (site, "bv", k, q), q, kind))

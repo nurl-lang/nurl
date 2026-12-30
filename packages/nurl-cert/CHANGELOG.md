@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.32.0] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2038) where a closure gives a binding it captures a new value, `\ → v { = out ( txt ) }`, and is called more than once, or in a loop. The closure's package names the binding, and the first call, which replaces what the binding holds, ended the package with every other view of it. Where a function does nothing with such a closure but call it, its variable holds the environment, and each call is a call of the closure's code on the environment, the arguments and the captured bindings: what a call through the package runs (`Step.callc`). A view of the old value is still ended by the call. The stub of an assumed function names the closure's code for such a call, as its term would. Both the translator and the kernel's own (`C.Elab`) do so.
+
+### Known remaining
+
+- Such a closure handed to a function, or captured by another closure, has no proof yet: a function handed it cannot say what the call replaces (`NoRepl`).
+
+## [0.30.3] — 2026-12-30
+
+### Changed
+
+- **One more owner of a shared state is followed, whatever the state holds** (AGORA-2051). Where a state may hold a view, a closure's or a `dyn` object's, the core IR says of `shared_clone`, `arc_clone` or a type's `_share` that the result holds what the parameter views (`rviews=:%0`). `tv` took that for a borrow of the parameter, and had no answer on the function that hands the result on. It is a value of the caller's own. Of 323 programs, 611 more functions are `validated`, and none loses its answer.
+
+### Fixed
+
+- **An owned slice literal is followed from where it is made** (AGORA-2059). `[i | a b]` made for a call was met at its release alone: with no release, or one on one way of two, the function was `validated` though the block leaked. And with the literal in the panic journal over the join of a later argument's two ways, a right release was a mismatch, as in packages/nurllama. It is read as the result of a call that makes one now. Of 323 programs no function loses its answer.
+- What nurlc does not write in the copy of a closure's environment is refused there too
+  (AGORA-2055): a copy kept in its register while the next is made, a constant put over one
+  the journal holds, an address whose index has another width.
+- A slice of a new block that is not made as nurlc writes a literal has no answer (AGORA-2059):
+  two slices of one block were both released, and the second release was passed over. The copy
+  of an owned slice of numbers is read line for line.
+- A module that calls a function by a name of the checker's own, `@__tv.…`, has no answer there
+  (AGORA-2059); nurlc writes none.
+
 ## [0.30.2] — 2026-12-30
 
 ### Changed
