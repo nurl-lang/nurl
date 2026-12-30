@@ -34,9 +34,19 @@ $ `guide.nu`
     ?? ( __arg_script a T ) {
         F why → { ^ ( mcp_tool_result_error ( string_data why ) ) }
         T p0 → {
+            : [s nums [s | `at` `width` `paths`]
+            ~ w nums {
+                ?? ( json_obj_get a w ) {
+                    T v → { ?? ( json_num_as_f v ) { T _ → {} F → { : ~ String o ( string_from w ) ( string_push_str o ` is a number` ) ^ ( mcp_tool_result_error ( string_data o ) ) } } }
+                    F → {}
+                }
+            }
             : ~ Script p ( mem_dup p0 )
-            : i w # i ( f_clamp ( __arg_num a `width` 640.0 ) 64.0 1920.0 )
-            : i h / * w . . p shot height . . p shot width
+            : f tall / # f . . p shot height # f . . p shot width
+            // (neither side of a picture is longer than 1920)
+            : f wide ( f_min ( f_clamp ( __arg_num a `width` 640.0 ) 64.0 1920.0 ) / 1920.0 tall )
+            : i w # i ( f_max 16.0 wide )
+            : i h # i ( f_min 1920.0 * # f w tall )
             = . . p shot height ? < h 16 16 h
             = . . p shot width w
             = . . p shot paths # i ( f_clamp ( __arg_num a `paths` 48.0 ) 1.0 4096.0 )

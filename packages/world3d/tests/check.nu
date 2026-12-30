@@ -49,7 +49,7 @@ $ `src/script.nu`
     ( __says t `{"world": {"view": "sea"}}` `world.view: a view is lake` `a view nobody knows` )
     ( __says t `{"falling": [{"kind": "frogs"}]}` `falling[0].kind: what falls is` `what does not fall from the sky` )
     ( __says t `{"sound": {"file": "nothing.wav"}}` `sound.file: there is no such file` `a sound that is not there` )
-    ( __says t `[film\nfps = 3` `Toml` `a text that is no script` )
+    ( __says t `[film\nfps = 3` `line 1, column 6` `a text that is no script` )
 
     // ── numbers and files that would do harm ──
     ( __says t `{"things": [{"shape": "box", "size": 1e40}]}` `things[0].size: this number is too large` `a box as large as nothing is` )
@@ -65,6 +65,35 @@ $ `src/script.nu`
     ( __says t `{"things": [{"model": "../model.glb"}]}` `only files in the server's own directory` `a model from above the directory` )
     ( __says t `{"sound": {"file": "/etc/passwd"}}` `only files in the server's own directory` `a sound from the root` )
     ( __says t `{"things": [{"shape": "plane", "size": 20, "stands": true}, {"shape": "sphere", "at": [0, 3, 0], "falls": true}]}` `nothing` `a sheet is a floor` )
+
+    ( __says t `{"things": [{"stands": true}]}` `things[0]: what falls or stands has a shape or a model` `nothing at all cannot stand` )
+    ( __says t `{"things": [{"shape": "plane", "falls": true}]}` `a plane has no body` `a plane does not fall` )
+    ( __says t `{"sky": {"sun": [9, 9], "moves": 5}}` `sky.moves: a list of moments` `moves that are no list` )
+    ( __says t `{"sky": {"color": "#102030", "clouds": {"cover": 1}}}` `sky.clouds: a sky of one colour has none` `clouds in a sky of one colour` )
+    ( __says t `[sky]\nsun = [28.0 -50.0]` `line 2, column` `TOML that is wrong says where` )
+    ( __ok t == 10.0 . . . ( __script `{"sky": {"haze": 10}}` ) scene sky haze `haze without a sun of its own` )
+    : ~ Alive none @ Alive { ( vec_new [Hearth] ) ( vec_new [Shower] ) }
+    : Script fp ( __script `{"camera": {"from": [0, 0, 5], "to": [0, 0, 0], "moves": [{"t": 0, "focus": 0}]}}` )
+    : ~ Scene fs ( mem_dup . fp scene )
+    : ~ Look fl ( look_new )
+    : i _fc ( script_at fp none fs fl 0.0 )
+    ( __ok t ( __near . ( vec_at [Camera] . fs cameras 0 ) focus 5.0 1.0e-9 ) `a focus of 0 is what the camera looks at, in moves too` )
+    : Script lp ( __script `{"film": {"seconds": 36000}, "things": [{"name": "a", "shape": "box", "moves": [{"t": 0, "at": [0, 0, 0]}, {"t": 0.9, "at": [0, 0, 0]}, {"t": 1.1, "at": [5, 0, 0]}, {"t": 36000, "at": [5, 0, 0]}]}]}` )
+    ( __ok t & ( __near . ( __at lp `a` 0.5 ) x 0.0 1.0 ) ( __near . ( __at lp `a` 1.1 ) x 5.0 0.01 ) `a quick move in a film of hours` )
+
+    // ── a model falls, and holds ──
+    : ~ Scene table ( scene_new `table` )
+    : i tm ( scene_mesh table ( mesh_of_part `top` ( shape_box ( v3 2.0 0.2 2.0 ) ) -1 ) )
+    : i _t ( scene_put table `top` ( mesh_at tm ) ( v3 0.0 0.9 0.0 ) )
+    : b saved ?? ( model_save table `check_table.glb` ) { T _ → T F _ → F }
+    : Script mp ( __script `{"film": {"seconds": 3}, "things": [
+        {"name": "floor", "shape": "box", "size": [20, 1, 20], "at": [0, -0.5, 0], "stands": true},
+        {"name": "table", "model": "check_table.glb", "stands": true},
+        {"name": "ball", "shape": "sphere", "size": 0.5, "at": [0, 3, 0], "falls": true},
+        {"name": "loose", "model": "check_table.glb", "at": [6, 2, 0], "falls": true, "bounce": 0}]}` )
+    ( __ok t & saved ( __near . ( __at mp `ball` 3.0 ) y 1.25 0.03 ) `a ball comes to rest on a model` )
+    ( __ok t ( __near . ( __at mp `loose` 3.0 ) y -0.8 0.03 ) `a model falls with all it shows` )
+    : !v IoErr _gone ( file_delete `check_table.glb` )
 
     // ── falling ──
     : s text `{"film": {"seconds": 4}, "things": [

@@ -119,7 +119,8 @@ and sounds that a script names are read, only in the directory the server runs i
 below it.
 
 `world3d view` answers pages of its own alone: a page of another site gets no picture.
-It serves this machine unless `--host` says otherwise, and asks nobody for a password.
+It serves this machine unless `--host` says otherwise, and asks nobody for a password;
+from another machine it is opened by its address in numbers.
 
 ## The same again
 
@@ -131,6 +132,9 @@ the same film to the eye, not to the bit.
 - A film with sound is at most half an hour long; its sound is made in memory.
 - At most two million flakes, drops and leaves in one film.
 - Land stops things that fall within 50 m of the place `[world]` found.
+- Things fall for the first hour of a film.
+- The view is for one page at a time: two that look at different places or moments take
+  the picture from each other before it is fine.
 - The view begins a fire anew where time jumps: its flames there are not the film's.
 - Every place, size and time is at most 10,000,000.
 

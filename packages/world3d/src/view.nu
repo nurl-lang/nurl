@@ -122,11 +122,13 @@ const r8=()=>parseInt(N.textContent)||0;go();
 
 // Does the browser ask for a page of ours? One of another site may name this machine in a
 // picture's address, or have a name of its own lead here: then the browser says so.
-@ __from_us HttpRequest rq s host → b {
-    ?? ( header_get . rq headers `Sec-Fetch-Site` ) {
-        T w → { ? | != 0 ( nurl_str_eq ( string_data w ) `same-origin` ) != 0 ( nurl_str_eq ( string_data w ) `none` ) {} { ^ F } }
-        F → {}
-    }
+// A link that somebody follows to the page itself (`page`) is no harm.
+@ __from_us HttpRequest rq s host b page → b {
+    : b opened & page ?? ( header_get . rq headers `Sec-Fetch-Dest` ) { T w → != 0 ( nurl_str_eq ( string_data w ) `document` ) F → F }
+    ? opened {} { ?? ( header_get . rq headers `Sec-Fetch-Site` ) {
+            T w → { ? | != 0 ( nurl_str_eq ( string_data w ) `same-origin` ) != 0 ( nurl_str_eq ( string_data w ) `none` ) {} { ^ F } }
+            F → {}
+        } }
     ^ ?? ( header_get . rq headers `Host` ) {
         T h → {
             : ( Slice u ) b ( string_bytes h )
@@ -169,7 +171,7 @@ const r8=()=>parseInt(N.textContent)||0;go();
     : ( Locked Viewer ) held ( locked_new [Viewer] v0 )
     : HttpApp a ( http_app_new )
     ( http_app_get a `/` \ HttpRequest rq Params _p → HttpResponse {
-        ? ( __from_us rq ( string_data here ) ) {} { ^ ( response_text 403 `not from here` ) }
+        ? ( __from_us rq ( string_data here ) T ) {} { ^ ( response_text 403 `not from here` ) }
         : HttpResponse r ( response_new 200 )
         ( response_set_header r `Content-Type` `text/html; charset=utf-8` )
         ( response_set_header r `Cache-Control` `no-store` )
@@ -177,7 +179,7 @@ const r8=()=>parseInt(N.textContent)||0;go();
         ^ r
     } )
     ( http_app_get a `/picture` \ HttpRequest rq Params _p → HttpResponse {
-        ? ( __from_us rq ( string_data here ) ) {} { ^ ( response_text 403 `not from here` ) }
+        ? ( __from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
         : String q ?? ( query_value ( slice_of_str ( string_data . rq query ) ) `q` ) { T x → ( string_from_slice x 0 ( slice_len [u] x ) ) F → ( string_from `0` ) }
         : b _b ( gk_bind_thread kit )
         : ~ i paths 0

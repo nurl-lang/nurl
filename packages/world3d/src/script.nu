@@ -75,6 +75,7 @@ $ `sound.nu`
     V3 from
     V3 to
     b placed  // the script says where the camera is
+    b aimed  // …and what it looks at
     Moving cam
     b sun  // the sky has one
     f height  // degrees
@@ -374,26 +375,37 @@ $ `sound.nu`
     }
 }
 
-// A track as keys thirty a second, as far as the film goes; fewer in one of hours.
+// A track as keys thirty a second, as far as the film goes. Between two moments that lie
+// far apart as many as its curve needs: 200, and one for every ten degrees it turns.
 @ __baked inout Anim a i node Track3 t Moves what b angles f seconds → v {
     : i n ( vec_len [f] . t t )
     ? == n 0 { ^ } {}
-    : f from ( vec_at [f] . t t 0 )
-    : f len ( f_max 0.0 - ( f_min ( vec_at [f] . t t - n 1 ) + 1.0 ( f_max from seconds ) ) from )
-    : i m ? > len 0.0 + 1 # i ( float_ceil * 30.0 ( f_min len 1200.0 ) ) 0
     : ~ Motion mo @ Motion { node what @ Between { Linear } ( vec_new [f] ) ( vec_new [f] ) }
-    : ~ i k 0
-    ~ <= k m {
-        : f x + from ? > m 0 / * len # f k # f m 0.0
-        : V3 v ( track3_at t x )
-        ( vec_push [f] . mo times x )
-        ? angles {
-            : Quat q ( __turned v )
-            ( vec_push [f] . mo values . q x ) ( vec_push [f] . mo values . q y ) ( vec_push [f] . mo values . q z ) ( vec_push [f] . mo values . q w )
-        } { ( vec_push [f] . mo values . v x ) ( vec_push [f] . mo values . v y ) ( vec_push [f] . mo values . v z ) }
+    : f end + 1.0 seconds
+    : ~ f from ( vec_at [f] . t t 0 )
+    ( __bake_one mo t angles from )
+    : ~ i k 1
+    ~ & < k n < from end {
+        : f to ( vec_at [f] . t t k )
+        : V3 d ( v3_sub ( vec_at [V3] . t v k ) ( vec_at [V3] . t v - k 1 ) )
+        : f turns ? angles / ( f_max ( float_abs . d x ) ( f_max ( float_abs . d y ) ( float_abs . d z ) ) ) 10.0 0.0
+        : f most ( f_clamp turns 200.0 100000.0 )
+        : i m # i ( float_ceil ( f_clamp * 30.0 - to from 1.0 most ) )
+        : ~ i q 1
+        ~ <= q m { ( __bake_one mo t angles ? == q m to + from / * - to from # f q # f m ) = q + q 1 }
+        = from to
         = k + k 1
     }
     ( vec_push [Motion] . a motions mo )
+}
+
+@ __bake_one inout Motion mo Track3 t b angles f x → v {
+    : V3 v ( track3_at t x )
+    ( vec_push [f] . mo times x )
+    ? angles {
+        : Quat q ( __turned v )
+        ( vec_push [f] . mo values . q x ) ( vec_push [f] . mo values . q y ) ( vec_push [f] . mo values . q z ) ( vec_push [f] . mo values . q w )
+    } { ( vec_push [f] . mo values . v x ) ( vec_push [f] . mo values . v y ) ( vec_push [f] . mo values . v z ) }
 }
 
 // What falls and what it falls on, while the things are read.
@@ -433,7 +445,8 @@ $ `sound.nu`
     ( __thing_moves r sc j where node )
     : b drops ( __flag r j where `falls` F )
     ? | drops ( __flag r j where `stands` F ) {
-        ? | > ( string_len shape ) 0 ! drops {} { ( __wrong r ( string_data ( __sub where `falls` ) ) `only a shape falls; give a model one with hidden = true and of = its name` ) }
+        ? | > ( string_len shape ) 0 ( json_obj_has j `model` ) {} { ( __wrong r where `what falls or stands has a shape or a model` ) }
+        ? & drops != 0 ( nurl_str_eq ( string_data shape ) `plane` ) { ( __wrong r ( string_data ( __sub where `falls` ) ) `a plane has no body to fall with: a thin box has` ) } {}
         ? >= parent 0 { ( __wrong r where `a thing that falls or stands is on no other ("of")` ) } {}
         ? ( json_obj_has j `moves` ) { ( __wrong r where `a thing that falls or stands has no "moves"` ) } {}
         : ~ Drop d ( drop_new )
@@ -499,13 +512,27 @@ $ `sound.nu`
 
 @ __key3 Moving m i k f t V3 v → v { ( __key m k t . v x ) ( __key m + k 1 t . v y ) ( __key m + k 2 t . v z ) }
 
+// Is the key there, or in one of the moves?
+@ __told Json j s key → b {
+    ? ( json_obj_has j key ) { ^ T } {}
+    ?? ( json_obj_get j `moves` ) {
+        T list → {
+            : ~ i k 0
+            ~ < k ( json_arr_len list ) { ?? ( json_arr_get list k ) { T m → { ? ( json_obj_has m key ) { ^ T } {} } F → {} } = k + k 1 }
+        }
+        F → {}
+    }
+    ^ F
+}
+
 @ __camera inout _Reading r inout Script p Json j → v {
     : s where `camera`
     ( __only r j where `from to fov lens focus blades moves on_land` )
     = . p rides ( __flag r j where `on_land` F )
     = . p from ( __vec3 r j where `from` . p from )
     = . p to ( __vec3 r j where `to` . p to )
-    = . p placed ( json_obj_has j `from` )
+    = . p placed ( __told j `from` )
+    = . p aimed ( __told j `to` )
     : ~ Camera c ( camera_new `camera` ( __rad ( f_clamp ( __num r j where `fov` 40.0 ) 0.1 170.0 ) ) )
     = . c lens ( __num r j where `lens` 0.0 )
     = . c focus ( __num r j where `focus` 0.0 )
@@ -546,7 +573,14 @@ $ `sound.nu`
         = . p height ( vec_at [f] a 0 )
         = . p around ( vec_at [f] a 1 )
         = . . p scene sky ( sky_physical ( v3 0.0 1.0 0.0 ) ( __num r j where `haze` 2.0 ) )
-    } { ? ( json_obj_has j `color` ) { = . p sun F = . . p scene sky ( sky_color ( __color r j where `color` ( v3_all 0.5 ) ) ) } {} }
+    } {
+        ? ( json_obj_has j `color` ) {
+            = . p sun F
+            = . . p scene sky ( sky_color ( __color r j where `color` ( v3_all 0.5 ) ) )
+            : [s real [s | `haze` `clouds` `aurora`]
+            ~ w real { ? ( json_obj_has j w ) { ( __wrong r ( string_data ( __sub where w ) ) `a sky of one colour has none: leave color out, or give it a sun` ) } {} }
+        } { = . . . p scene sky haze ( __num r j where `haze` 2.0 ) }
+    }
     = . . . p scene sky stars ( __num r j where `stars` 1.0 )
     = . . . p scene sky aurora ( __num r j where `aurora` 0.0 )
     ?? ( json_obj_get j `clouds` ) {
@@ -579,6 +613,7 @@ $ `sound.nu`
     ?? ( json_obj_get j `moves` ) {
         T list → {
             ? . p sun {} { ( __wrong r `sky.moves` `only a sky with a sun moves` ) }
+            ? ( json_is_arr list ) {} { ( __wrong r `sky.moves` `a list of moments is meant to stand here` ) }
             : ~ i k 0
             ~ < k ( json_arr_len list ) {
                 ?? ( json_arr_get list k ) {
@@ -685,12 +720,13 @@ $ `sound.nu`
     ? ( gk_ok kit ) {} { ( __wrong r where `no graphics card, and no C++ compiler to do without one` ) ^ }
     // where the camera will be, twice a second
     : ( Vec V3 ) eyes ( vec_new [V3] )
-    ? | ( __moves . p cam 0 ) . p placed {
+    ? . p placed {
         : ~ i k 0
         ~ <= k # i ( f_min 2000.0 * 2.0 . p seconds ) { ( vec_push [V3] eyes ( __eye p * 0.5 # f k ) ) = k + k 1 }
     } {}
     : Site pl ( site_new kit . p scene w eyes )
-    ? . p placed {} { = . p from . pl eye = . p to . pl to }
+    ? . p placed {} { = . p from . pl eye }
+    ? | . p placed . p aimed {} { = . p to . pl to }
     : V3 blow ( aff_dir . pl at wind )
     = . . . p scene sky wind ( v2 . blow x . blow z )
     ( vec_push [Site] . p land pl )
@@ -734,7 +770,9 @@ $ `sound.nu`
     : String file ( __text r j where `file` `` )
     ? > ( string_len file ) 0 {
         = . a file ( __beside r `sound.file` ( string_data file ) )
-        ? ( file_exists ( string_data . a file ) ) {} { ( __wrong r `sound.file` `there is no such file` ) }
+        ? ( file_exists ( string_data . a file ) ) {
+            ? == 0 ( string_len . r why ) { ?? ( wav_open ( string_data . a file ) ) { T _ → {} F why → { ( __wrong r `sound.file` ( string_data why ) ) } } } {}
+        } { ( __wrong r `sound.file` `there is no such file` ) }
     } {}
     = . a wind ( f_clamp ( __num r j where `wind` 0.0 ) 0.0 1.0 )
     = . a leaves ( f_clamp ( __num r j where `leaves` 0.0 ) 0.0 1.0 )
@@ -742,7 +780,7 @@ $ `sound.nu`
     = . a fire ( f_clamp ( __num r j where `fire` 0.0 ) 0.0 1.0 )
     = . a birds ( f_clamp ( __num r j where `birds` 0.0 ) 0.0 1.0 )
     = . a room ( f_clamp ( __num r j where `room` 0.15 ) 0.0 1.0 )
-    ?? ( json_obj_get j `fade` ) { T v → { : ( Vec f ) x ( __nums r v `sound.fade` 2 ) = . a fade_in ( vec_at [f] x 0 ) = . a fade_out ( vec_at [f] x 1 ) } F → {} }
+    ?? ( json_obj_get j `fade` ) { T v → { : ( Vec f ) x ( __nums r v `sound.fade` 2 ) = . a fade_in ( f_max 0.0 ( vec_at [f] x 0 ) ) = . a fade_out ( f_max 0.0 ( vec_at [f] x 1 ) ) } F → {} }
     ?? ( json_obj_get j `notes` ) {
         T list → {
             ? ( json_is_arr list ) {} { ( __wrong r `sound.notes` `a list of notes is meant to stand here` ) }
@@ -802,7 +840,7 @@ $ `sound.nu`
     : i cam ( scene_put sc `camera` ( camera_at ( scene_camera sc ( camera_new `camera` 0.7 ) ) ) ( v3_zero ) )
     = . sc sky ( sky_physical ( v3 0.0 1.0 0.0 ) 2.0 )
     : ~ Script p @ Script {
-        sc ( shot_new ) ( look_new ) 5.0 cam ( v3 0.0 1.6 6.0 ) ( v3 0.0 1.0 0.0 ) F ( __moving CAM_TRACKS ) T 40.0 30.0 ( v3_zero ) ( __moving SKY_TRACKS )
+        sc ( shot_new ) ( look_new ) 5.0 cam ( v3 0.0 1.6 6.0 ) ( v3 0.0 1.0 0.0 ) F F ( __moving CAM_TRACKS ) T 40.0 30.0 ( v3_zero ) ( __moving SKY_TRACKS )
         ( vec_new [Site] ) F 0.0 ( vec_new [FireAsk] ) ( vec_new [FallingAsk] ) ( __quiet )
     }
     ?? ( json_obj_get root `film` ) { T j → { ( __film r p j ) } F → {} }
@@ -886,7 +924,7 @@ $ `sound.nu`
     ? & < k ( slice_len [u] t ) == ( slice_byte t k ) 123 {
         ^ ?? ( json_parse text ) { T j → @ !Json String { T j } F e → @ !Json String { F ( json_format_error e ) } }
     } {}
-    ^ ?? ( toml_parse text ) { T v → @ !Json String { T ( __of_toml v ) } F e → @ !Json String { F ( string_from ( toml_err_name e ) ) } }
+    ^ ?? ( toml_parse text ) { T v → @ !Json String { T ( __of_toml v ) } F e → @ !Json String { F ( toml_error text ) } }
 }
 
 @ script_read s path b whole → !Script String {
@@ -926,7 +964,8 @@ $ `sound.nu`
     = . cm yfov ( __value c 6 t . was yfov )
     = . cm lens ( __value c 7 t . was lens )
     // (with no focus said, what the camera looks at is sharp)
-    = . cm focus ( __value c 8 t ? > . was focus 0.0 . was focus ( f_max 0.01 ( v3_dist from to ) ) )
+    : f sharp ( __value c 8 t . was focus )
+    = . cm focus ? > sharp 0.0 sharp ( f_max 0.01 ( v3_dist from to ) )
     ( vec_put [Camera] . sc cameras 0 cm )
     ~ q . p land {
         ? . p rides {

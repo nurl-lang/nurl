@@ -5,7 +5,7 @@
 //   : !v String b ( falls_drop w sc ball ( drop_new ) )       a node that falls
 //   ( falls_run w sc 6.0 )                                    six seconds, as an animation
 //
-// A node's own mesh is its body: a ball and a box as they are, any other shape as the
+// What a node shows, with the nodes under it, is its body: a ball and a box as they are, any other shape as the
 // hull around it; what stands is met triangle by triangle. Nodes that fall have no
 // parent, or one that is only moved and turned about +Y and has no other above it.
 
@@ -27,21 +27,43 @@ $ `deps/physics3d/src/bridge.nu`
 
 @ __done ! i String x → !v String { ^ ?? x { T _ → @ !v String { T 0 } F e → @ !v String { F e } } }
 
-// The corners of a node's mesh, by its size, and its triangles.
+// The corners of what a node shows, by its size, and their triangles: its own mesh, and
+// those of the nodes under it as they stand, which is what a model from a file is.
 : _Body { ( Vec V3 ) at ( Vec i ) idx }
 
 @ __body_of Scene sc i node → _Body {
-    : _Body o @ _Body { ( vec_new [V3] ) ( vec_new [i] ) }
-    : SceneNode n ( vec_at [SceneNode] . sc nodes node )
-    ? < . n mesh 0 { ^ o } {}
-    ~ p . ( vec_at [Mesh] . sc meshes . n mesh ) parts {
-        : i base ( vec_len [V3] . o at )
-        : i nv ( part_vertices p )
-        : ~ i k 0
-        ~ < k nv { ( vec_push [V3] . o at ( v3_mul ( at3 . p pos k ) . n s ) ) = k + k 1 }
-        ~ x . p idx { ( vec_push [i] . o idx + base # i x ) }
+    : ~ _Body o @ _Body { ( vec_new [V3] ) ( vec_new [i] ) }
+    : i n ( vec_len [SceneNode] . sc nodes )
+    : V3 size . ( vec_at [SceneNode] . sc nodes node ) s
+    : ~ i k 0
+    ~ < k n {
+        ? >= . ( vec_at [SceneNode] . sc nodes k ) mesh 0 {
+            : ~ Aff m ( aff_one )
+            : ~ i at k
+            : ~ i steps 0
+            ~ & & != at node >= at 0 <= steps n {
+                : SceneNode x ( vec_at [SceneNode] . sc nodes at )
+                = m ( aff_mul ( node_local x ) m )
+                = at . x parent
+                = steps + steps 1
+            }
+            ? == at node { ( __corners sc k m size o ) } {}
+        } {}
+        = k + k 1
     }
     ^ o
+}
+
+@ __corners Scene sc i k Aff m V3 size inout _Body o → v {
+    : i mesh . ( vec_at [SceneNode] . sc nodes k ) mesh
+    ? >= mesh ( vec_len [Mesh] . sc meshes ) { ^ } {}
+    ~ p . ( vec_at [Mesh] . sc meshes mesh ) parts {
+        : i base ( vec_len [V3] . o at )
+        : i nv ( part_vertices p )
+        : ~ i j 0
+        ~ < j nv { ( vec_push [V3] . o at ( v3_mul ( aff_point m ( at3 . p pos j ) ) size ) ) = j + j 1 }
+        ~ x . p idx { ( vec_push [i] . o idx + base # i x ) }
+    }
 }
 
 // Is every corner as far from the middle as every other? Then it is a ball of that size.
@@ -77,7 +99,7 @@ $ `deps/physics3d/src/bridge.nu`
 // Node `node` stands where it is, and stops what comes.
 @ falls_stand inout Falls w Scene sc i node f friction f bounce → !v String {
     : _Body o ( __body_of sc node )
-    ? == ( vec_len [i] . o idx ) 0 { ^ @ !v String { T 0 } } {}
+    ? == ( vec_len [i] . o idx ) 0 { ^ @ !v String { F ( string_from `a thing without a surface stops nothing` ) } } {}
     : f ball ( __ball_of . o at )
     : V3 half ( __box_of . o at )
     // (a ball and a box have an inside; other shapes stop from both sides of their surface)

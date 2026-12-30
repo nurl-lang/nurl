@@ -27,7 +27,7 @@ Angles are degrees. Colours are "#rrggbb" (as on a screen) or [r, g, b] in linea
            or model = "file" (glb, gltf, obj, fbx, usd, stl, ply, 3mf, dae, splat), its animations run by themselves
            material = NAME  at  turn = [x, y, z]  scale  detail = 64  of = NAME (moves along with that thing)  hidden
            moves = [{ t = 0, at = […], turn = […], scale = […] }, …]     smooth between the moments
-           falls = true: a shape that falls, rolls and knocks others over, for the length of the film;
+           falls = true: a shape or a model that falls, rolls and knocks others over, for the length of the film;
            speed = [x, y, z] m/s  spin (degrees a second)  density = 700 (kg/m³)  friction = 0.6  bounce = 0.25
            stands = true: it stops what falls (a floor, a wall); land does so by itself.  on_land = true: at's height is over the land
            A cylinder and a cone stand on their place; a box, a ball and a ring are around it. A torus lies flat.
