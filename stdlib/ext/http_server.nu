@@ -465,14 +465,17 @@ $ `stdlib/core/slice.nu`
     ^ slot
 }
 
-@ __drain_leave ServerDrain d i slot → v {
-    ? < slot 0 { ^ v } {}
+// The connection is served: its slot goes first, then `conn`, the server's own
+// hold on it, so that the peer reads the end when the descriptor is free, and
+// not before; and it counts till then.
+@ __drain_leave ServerDrain d i slot sink TcpConn conn → v {
     : *DrainImpl p ( __drain_p d )
     ( mutex_lock . p mu )
     : b _ok ( vec_set [? DrainEntry] . p slots slot @ ?DrainEntry { F } )
     ( vec_push [i] . p free slot )
-    : i _n ( atomic_sub . p active 1 )
     ( mutex_unlock . p mu )
+    { : TcpConn _last conn }
+    : i _n ( atomic_sub . p active 1 )
 }
 
 // Shut every registered connection whose state moves `from` → 2 (any
@@ -1034,8 +1037,8 @@ $ `stdlib/core/slice.nu`
     ? < slot 0 { ^ v } {}
     : i ito . ( __srv s ) idle_timeout_ms
     ? > ito 0 { ( tcp_set_timeout conn ito ) } {}
-    ( _serve_keepalive_loop s conn st )
-    ( __drain_leave . ( __srv s ) drain slot )
+    ( _serve_keepalive_loop s ( TcpConn_share conn ) st )
+    ( __drain_leave . ( __srv s ) drain slot conn )
 }
 
 @ __serve_gated HttpServer s DosState g TcpConn conn → v {
@@ -1074,8 +1077,8 @@ $ `stdlib/core/slice.nu`
     ? >= slot 0 {
         : i ito . ( __srv s ) idle_timeout_ms
         ? > ito 0 { ( tcp_set_timeout conn ito ) } {}
-        ( _serve_keepalive_loop s conn st )
-        ( __drain_leave . ( __srv s ) drain slot )
+        ( _serve_keepalive_loop s ( TcpConn_share conn ) st )
+        ( __drain_leave . ( __srv s ) drain slot conn )
     } {}
     ( dos_state_release g peer_ip )
 }
@@ -1556,7 +1559,7 @@ $ `stdlib/std/async.nu`
     // layer has already closed the socket; there is no one to answer.
     : !TcpConn NetErr hs ( tcp_conn_complete_tls . ( __srv s ) listener c0 )
     ?? hs {
-        T c → { ( __serve_accepted s c ) }
+        T c → { ( __serve_accepted s ( TcpConn_share c ) ) }
         F _ → {}
     }
 }
