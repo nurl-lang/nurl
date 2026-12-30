@@ -8,23 +8,24 @@ name: windows-tests
 # workflow the 447 Windows goldens were exercised only on a developer's
 # machine.
 #
-# It used to run on main pushes only, reasoning that PRs are already
-# gated by the Linux+FreeBSD corpus and "a main breakage surfaces here
-# within one push". That rationale was falsified: run_tests.ps1 is a
-# separate implementation of "how do I run this test", so two corpus
-# additions that carry a compiler flag (borrow_strict_* →
-# --strict-borrowck, lint_* → --lint) passed every PR gate and turned main red the moment
-# they merged. Surfacing within one push is not the same as being
-# caught, and it cost a second PR to undo each time.
-#
-# So: PRs too. That is what makes Windows a per-PR merge gate, and what
-# moves it to tier 1 in docs/PLATFORMS.md.
+# It runs in the merge queue, on the commit that lands, and there it holds
+# up what breaks Windows: `windows gate` is the check for main to require. A
+# pull request runs it with the label `ci:windows`: put that on a change of
+# what differs here (run_tests.ps1, the .bat files, the Windows goldens, the
+# runtime's _WIN32 branches), or it is the queue that finds out and throws the
+# pull request out. run_tests.ps1 is an implementation of its own of "how do I
+# run this test": a test that needs a compiler flag of its own is a case. A push
+# to main runs it only for a commit that no queue run has tested.
 
 on:
   push:
     branches: [main]
+  merge_group:
+    types: [checks_requested]
   pull_request:
     branches: [main]
+    # `labeled`: adding ci:windows starts the run without a push.
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       update_goldens:
@@ -35,11 +36,12 @@ on:
         type: boolean
         default: false
 
-# The Windows leg is the slowest runner in the repo; do not leave a
-# superseded PR run burning it. On main a run finishes (Agora #251): a
-# cancelled main run is minutes spent for no verdict.
+# A superseded pull request run is cancelled, and a queue group's by the group
+# that takes its branch name (a dropped group's: ci.yml). A `labeled` event for
+# another label gets a group of its own, so that it cancels nothing. On main a
+# run finishes (Agora #251).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:windows' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -50,39 +52,58 @@ env:
 
 jobs:
   changes:
-    name: classify changed paths
+    name: does Windows run for this change
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Nothing to decide for a `labeled` event with some other label.
+    if: ${{ github.event.action != 'labeled' || github.event.label.name == 'ci:windows' }}
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      code: ${{ steps.decide.outputs.code }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      # Same shape as ci.yml, and for the same reason recorded there: the
-      # skip is an `if:` on the job rather than workflow-level
-      # `paths-ignore`, because a skipped job still satisfies a branch
-      # -protection required check while a path-filtered workflow that
-      # never starts would leave a docs-only PR blocked forever.
-      - uses: dorny/paths-filter@v4
-        id: filter
-        with:
-          # git, not the REST API (ci.yml's `filter` step says why).
-          token: ''
-          # Every exclusion must hold (see ci.yml's `code` step, which
-          # also says why CHANGELOG.md is one).
-          predicate-quantifier: 'every'
-          filters: |
-            code:
-              - '!webdocs/**'
-              - '!formal/**'
-              - '!CHANGELOG.md'
-              - '!changes/**'
+      # The skip is an `if:` on each job, not a workflow-level `paths:`: a
+      # skipped job satisfies a required check, and a workflow that never starts
+      # leaves the pull request blocked. A diff that cannot be read runs them.
+      - name: Do the Windows jobs run?
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'ci:windows') }}
+        run: |
+          code=true
+          files=""
+          if [ -n "$BASE" ]; then
+            git fetch -q --no-tags --depth=1 origin "$BASE" || true
+            files="$(git diff --name-only "$BASE" HEAD || true)"
+            # (as ci.yml's `code`: nothing is built from these)
+            if [ -n "$files" ] && ! grep -qvE '^(webdocs/|formal/|changes/|CHANGELOG\.md$)' <<< "$files"; then code=false; fi
+          fi
+          case "$EVENT" in
+            pull_request)
+              if [ "$LABELLED" != true ]; then
+                code=false
+                if own="$(grep -E '\.(bat|ps1)$|^compiler/tests/outputs-windows/|^stdlib/[^/]*\.[ch]$|^compiler/tests/run_tests\.' <<< "$files")"; then
+                  echo "::notice::this change touches what differs on Windows ($(head -3 <<< "$own" | tr '\n' ' ')): label it ci:windows to test it before the merge queue does"
+                fi
+              fi ;;
+            push)
+              n="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows-tests.yml/runs?event=merge_group&status=success&head_sha=$GITHUB_SHA" --jq .total_count || echo 0)"
+              if [ "${n:-0}" -gt 0 ]; then
+                code=false
+                echo "::notice::the merge queue tested $GITHUB_SHA on Windows; this push runs nothing"
+              fi ;;
+          esac
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
   windows:
     needs: changes
-    # On a push or a manual dispatch there is no PR base to diff against,
-    # so the filter has nothing to say — run. On a PR, skip a docs-only
-    # change rather than spend an hour of the slowest runner on it.
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.code == 'true' }}
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -284,7 +305,7 @@ jobs:
   windows-corpus:
     name: windows golden corpus (shard ${{ matrix.shard }}/3)
     needs: changes
-    if: ${{ !inputs.update_goldens && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !inputs.update_goldens && needs.changes.outputs.code == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -314,7 +335,7 @@ jobs:
   windows-installer:
     name: windows installer (get-nurl.ps1)
     needs: changes
-    if: ${{ !inputs.update_goldens && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !inputs.update_goldens && needs.changes.outputs.code == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -337,12 +358,12 @@ jobs:
           cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\tests\test_installer_unpack.ps1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  # The one check over the three jobs, for whoever wants to require it: it is
-  # skipped exactly when they are, and fails unless each of them passed.
+  # The one check over the three jobs, for main to require: it is skipped
+  # exactly when they are, and fails unless each of them passed.
   windows-result:
     name: windows gate
     needs: [changes, windows, windows-corpus, windows-installer]
-    if: ${{ always() && !inputs.update_goldens && (needs.changes.result != 'success' || github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') }}
+    if: ${{ always() && !inputs.update_goldens && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

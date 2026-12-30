@@ -101,7 +101,7 @@ jobs:
       # ci.yml is ~123 job-minutes and one of certify.yml ~60 whose result
       # nothing reads, and they hold runner slots that the new groups wait
       # for. A new group's ci.yml run (there is one for every group) cancels
-      # the queue runs of the three workflows the queue starts whose
+      # the queue runs of the workflows the queue starts whose
       # branch is gone and whose commit main does not contain: a 404 for the
       # branch and a diverged commit, so an API error cancels nothing and a
       # merged group's run finishes.
@@ -112,7 +112,7 @@ jobs:
           REPO: ${{ github.repository }}
           SELF: ${{ github.run_id }}
         run: |
-          for w in ci.yml certify.yml formal.yml; do
+          for w in ci.yml certify.yml formal.yml windows-tests.yml; do
             for s in queued in_progress pending; do
               gh api "repos/$REPO/actions/workflows/$w/runs?event=merge_group&status=$s&per_page=100" \
                 --jq '.workflow_runs[] | "\(.id) \(.head_branch) \(.head_sha)"' || true
@@ -601,12 +601,105 @@ jobs:
       - name: Compile and link the whole runtime against msvcrt
         run: ./tools/check_mingw_cross.sh
 
+  # The toolchain that the gate jobs and the unikernel jobs of this run use
+  # (.github/actions/toolchain): built once, not once a job. It starts with the
+  # run, beside `changes`, so that waiting for it costs them half a minute. It
+  # builds nothing where nothing will ask: a push of a commit the queue tested,
+  # a pull request that no job compiles anything for. A job that asks all the
+  # same finds no artifact and fails.
+  toolchain:
+    name: the toolchain, for this run's other jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    container:
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Will any job ask for it?
+        id: asked
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          asked=true
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ "$EVENT" = push ]; then
+            n="$(curl -fsS --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" | jq .total_count || echo 0)"
+            [ "${n:-0}" = 0 ] || asked=false
+          elif [ "$EVENT" = pull_request ] && files="$(git diff --name-only HEAD^1 HEAD)" && [ -n "$files" ]; then
+            # (as `changes` has it: nothing is compiled for these)
+            grep -qvE '^(webdocs/|formal/|changes/|CHANGELOG\.md$)' <<< "$files" || asked=false
+          fi
+          echo "asked=$asked" | tee -a "$GITHUB_OUTPUT"
+      - name: Build the toolchain
+        if: steps.asked.outputs.asked == 'true'
+        run: ./build.sh --no-tests --quick
+      - name: Pack it for the jobs that need it
+        if: steps.asked.outputs.asked == 'true'
+        shell: bash
+        run: tools/ci_toolchain.sh pack "$RUNNER_TEMP/toolchain.tar.zst"
+      - uses: actions/upload-artifact@v7
+        if: steps.asked.outputs.asked == 'true'
+        with:
+          name: toolchain
+          path: ${{ runner.temp }}/toolchain.tar.zst
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
+  # The same, instrumented, for the sanitizer jobs.
+  toolchain-san:
+    name: the sanitized toolchain, for this run's other jobs
+    needs: changes
+    # (when `sanitizers` runs, and so whenever its corpus does)
+    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.compiler == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      # --no-tests: run_san_tests.sh is the sanitizer-aware corpus driver.
+      - name: ./build.sh --san (instrumented bootstrap)
+        run: ./build.sh --san --no-tests
+      - name: Retain sanitized build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sanitizer-build-logs
+          path: build/logs/
+      - name: Pack it for the jobs that need it
+        shell: bash
+        run: tools/ci_toolchain.sh pack "$RUNNER_TEMP/toolchain.tar.zst"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: toolchain-san
+          path: ${{ runner.temp }}/toolchain.tar.zst
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
   # build-test is split in jobs that run at once (Agora #251, part 2).
   # build-corpus is ./build.sh itself (the bootstrap fixed point and the test
   # corpus, in two shards). The gate jobs (build-probes, -matrices, -gates,
-  # -packages, -gates-2, -protocols) build the toolchain with --quick, a
-  # minute and a half, and take the gates between them: some seven minutes
-  # each. A new gate goes to the job with the most room.
+  # -packages, -gates-2, -protocols) take the `toolchain` job's compiler
+  # and the gates between them: some seven minutes each. A new gate goes to the job with the most room.
   # The required check keeps its name: `build-test` below is that check,
   # and it passes only when all of its parts did.
   build-corpus:
@@ -675,7 +768,7 @@ jobs:
 
   build-probes:
     name: "build gates: ownership probes"
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     # The probes were the first ten minutes of `build-gates` below, which
@@ -701,8 +794,7 @@ jobs:
       - name: Toolchain versions
         run: clang --version | head -1
 
-      - name: Build the toolchain (the corpus runs in build-corpus)
-        run: ./build.sh --no-tests --quick
+      - uses: ./.github/actions/toolchain
 
       - name: Soundness hole probes (every one rejected, or clean under ASan/LSan)
         # tools/fuzz/holes: each probe is a way safe code once broke the
@@ -720,7 +812,7 @@ jobs:
 
   build-matrices:
     name: "build gates: ownership matrices, thread races"
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -738,8 +830,7 @@ jobs:
       - name: Toolchain versions
         run: clang --version | head -1
 
-      - name: Build the toolchain (the corpus runs in build-corpus)
-        run: ./build.sh --no-tests --quick
+      - uses: ./.github/actions/toolchain
 
       - name: Values of every type stored, replaced, read back and handed on (typematrix, sanitized)
         # tools/fuzz/typematrix.py's `own` contexts: right programs, each
@@ -807,7 +898,7 @@ jobs:
 
   build-gates:
     name: "build gates: controls, input and output, runtime"
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     # The gates of the old single job (see build-corpus above). Measure
@@ -832,8 +923,7 @@ jobs:
       - name: Toolchain versions
         run: clang --version | head -1
 
-      - name: Build the toolchain (the corpus runs in build-corpus)
-        run: ./build.sh --no-tests --quick
+      - uses: ./.github/actions/toolchain
 
       - name: A fiber's stack holds the deepest JSON in a plain -O0 build
         # -O0 colours no stack slot, so walking a JSON document at
@@ -1049,14 +1139,10 @@ jobs:
           python3 tools/check_pinned_downloads.py
           python3 tools/tests/test_check_pinned_downloads.py
 
-      - name: Windows goldens not stale (they are checked on main, not per-PR)
-        # outputs-windows/ is a parallel corpus and windows-tests.yml runs
-        # on pushes to main, so a PR that adds assertions updates outputs/
-        # and the Windows copy silently keeps the old expectation — the
-        # break lands on main, on whoever pushes next. float_extra went
-        # seven lines stale in July and reported FAIL weeks later. The
-        # shape (Windows missing lines, adding none) is detectable here,
-        # without a Windows machine.
+      - name: Windows goldens not stale (they are checked in the queue, not per-PR)
+        # A PR that adds assertions updates outputs/, and the Windows copy
+        # silently keeps the old expectation: it lacks lines and adds none.
+        # That shape is seen here, without a Windows machine.
         run: ./tools/check_windows_goldens.sh
 
       - name: Windows golden twins carry this PR's changes (change-based, exact)
@@ -1074,7 +1160,7 @@ jobs:
 
   build-packages:
     name: "build gates: packages compile, altered programs"
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1092,8 +1178,7 @@ jobs:
       - name: Toolchain versions
         run: clang --version | head -1
 
-      - name: Build the toolchain (the corpus runs in build-corpus)
-        run: ./build.sh --no-tests --quick
+      - uses: ./.github/actions/toolchain
 
       - name: package imports resolve once installed (no packages/… self-imports, every deps/ import declared, every requirement met by the tree)
         # In this repo every build runs from the root, so a
@@ -1164,7 +1249,7 @@ jobs:
 
   build-gates-2:
     name: "build gates: formatting, diagnostics, tooling, coverage"
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     # The gates of the old single job (see build-corpus above). Measure
@@ -1189,8 +1274,7 @@ jobs:
       - name: Toolchain versions
         run: clang --version | head -1
 
-      - name: Build the toolchain (the corpus runs in build-corpus)
-        run: ./build.sh --no-tests --quick
+      - uses: ./.github/actions/toolchain
 
       - name: nurlfmt --check (canonical-form gate)
         # Every first-party .nu file must be in canonical nurlfmt
@@ -1360,7 +1444,7 @@ jobs:
 
   build-protocols:
     name: "build gates: the library and the examples compile, protocols, codecs"
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1378,8 +1462,7 @@ jobs:
       - name: Toolchain versions
         run: clang --version | head -1
 
-      - name: Build the toolchain (the corpus runs in build-corpus)
-        run: ./build.sh --no-tests --quick
+      - uses: ./.github/actions/toolchain
 
       - name: examples corpus frontend gate
         # Frontend-compiles every examples/ + bench/ + duo/ program.
@@ -1616,7 +1699,7 @@ jobs:
 
   unikernel-nolibc:
     name: "unikernel: the corpus with no libc (shard ${{ matrix.shard }}/3)"
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     # Round-robin shards of the corpus (NOLIBC_SHARD, as the sanitizer
@@ -1657,8 +1740,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Build the compiler
-        run: ./build.sh --no-tests --quick
+      - uses: ./.github/actions/toolchain
 
       - name: The corpus, with no libc at all
         # A FAIL here is a nolibc or runtime_bare bug: the program
@@ -1697,7 +1779,7 @@ jobs:
 
   unikernel-qemu:
     name: "unikernel: the guest under QEMU (x86-64, RISC-V, AArch64)"
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -1710,8 +1792,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Build the compiler
-        run: ./build.sh --no-tests --quick
+      - uses: ./.github/actions/toolchain
 
       - name: The guest, under QEMU
         # TCG, because a runner may or may not have /dev/kvm and the
@@ -1776,7 +1857,7 @@ jobs:
 
   unikernel-appliance:
     name: "unikernel: nurlc.wasm and the swarm appliance in the guest"
-    needs: changes
+    needs: [changes, toolchain]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -1789,8 +1870,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Build the compiler
-        run: ./build.sh --no-tests --quick
+      - uses: ./.github/actions/toolchain
 
       - name: The compiler itself, as wasm, in the guest
         # nurlc.wasm compiles corpus programs inside the machine; the IR
@@ -1918,7 +1998,7 @@ jobs:
 
   sanitizers:
     name: "sanitizer controls: compiler, tools, formats"
-    needs: changes
+    needs: [changes, toolchain-san]
     # On a PR as well when it changes the compiler or the runtime (the
     # `compiler` class): this job holds nurlc's own leak gate and the
     # sanitizer controls, and a compiler change that leaks was otherwise
@@ -1943,18 +2023,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: ./build.sh --san (instrumented bootstrap)
-        # --no-tests so the standard runner does not run with the
-        # sanitised runtime; run_san_tests.sh below is the
-        # sanitiser-aware corpus driver.
-        run: ./build.sh --san --no-tests
-
-      - name: Retain sanitized build logs
-        if: always()
-        uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/toolchain
         with:
-          name: sanitizer-build-logs
-          path: build/logs/
+          name: toolchain-san
 
       - name: Parser fuzz harness smoke (every target runs, briefly)
         # The weekly fuzz run (fuzz.yml) is the only other place the
@@ -2058,7 +2129,7 @@ jobs:
 
   sanitizers-2:
     name: "sanitizer controls: gRPC, ext4, the registry, rejected sources"
-    needs: changes
+    needs: [changes, toolchain-san]
     # (when `sanitizers` runs)
     if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.full == 'true' || needs.changes.outputs.compiler == 'true')
     runs-on: ubuntu-latest
@@ -2073,8 +2144,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: ./build.sh --san (instrumented bootstrap)
-        run: ./build.sh --san --no-tests
+      - uses: ./.github/actions/toolchain
+        with:
+          name: toolchain-san
 
       - name: Instrumented gRPC interoperability and connection cleanup
         run: |
@@ -2158,7 +2230,7 @@ jobs:
 
   sanitizers-corpus:
     name: ASan + UBSan + LSan corpus (shard ${{ matrix.shard }}/5)
-    needs: changes
+    needs: [changes, toolchain-san]
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     # Each shard is the --san build (2.4 min) and a fifth of the corpus. The
@@ -2181,8 +2253,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: ./build.sh --san (instrumented bootstrap)
-        run: ./build.sh --san --no-tests
+      - uses: ./.github/actions/toolchain
+        with:
+          name: toolchain-san
 
       - name: ASan + UBSan + LSan corpus
         # The whole corpus, leak check on (run_san_tests.sh's default):
