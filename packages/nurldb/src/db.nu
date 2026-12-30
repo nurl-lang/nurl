@@ -549,6 +549,20 @@ $ `btree.nu`
     ^ -1
 }
 
+// What `body` does in a transaction of its own, which it commits. When it
+// fails, by its result or by a panic, the transaction is rolled back: its
+// locks would stay for good, and whoever writes to the table wait for ever.
+@ __ddl Db d ( @ !i String Txn ) body → !i String {
+    : ~ Txn x ( db_begin d )
+    ( db_statement x )
+    = . x wrote T
+    : ~ ! i String out @ !i String { F ( string_new ) }
+    : !v PanicInfo r ( recover \ → v { = out ( body x ) } )
+    ?? r { T _ → {} F p → { = out @ !i String { F ( string_clone . p msg ) } ( panic_info_free p ) } }
+    ?? out { T _ → {} F _ → { ( db_abort d x ) } }
+    ^ out
+}
+
 // CREATE TABLE: its id. `pk`: the columns of its primary key (a unique
 // index named <table>_pkey), none when empty.
 @ db_create_table Db d String name ( Vec ColDef ) cols ( Vec String ) pk → !i String {
@@ -564,11 +578,29 @@ $ `btree.nu`
 }
 
 @ __create_table Db d String name ( Vec ColDef ) cols ( Vec String ) pk → !i String {
-    : DbImpl dx ( db_impl d )
     ?? ( db_table d name ) { T _ → { ^ @ !i String { F ( string_concat ( string_from `nurldb: the table already exists: ` ) ( string_clone name ) ) } } F → {} }
-    : ~ Txn x ( db_begin d )
-    ( db_statement x )
-    = . x wrote T
+    // (its columns before the table is there, which the index comes after)
+    ~ k pk {
+        : ~ b there F
+        ~ c cols { ? ( string_eq . c name k ) { = there T } {} }
+        ? ! there { ^ @ !i String { F ( string_concat ( string_from `nurldb: no such column: ` ) ( string_clone k ) ) } } {}
+    }
+    ?? ( __ddl d \ Txn x → !i String { ^ ( __create_table_in d x name cols ) } ) {
+        T id → {
+            ? > ( vec_len [String] pk ) 0 {
+                ?? ( __create_index d ( string_concat ( string_clone name ) ( string_from `_pkey` ) ) name pk T T ) {
+                    T _ → {}
+                    F e → { ^ @ !i String { F e } }
+                }
+            } {}
+            ^ @ !i String { T id }
+        }
+        F e → { ^ @ !i String { F e } }
+    }
+}
+
+@ __create_table_in Db d Txn x String name ( Vec ColDef ) cols → !i String {
+    : DbImpl dx ( db_impl d )
     : i id ( __next_oid d )
     : i root {
         : PageWrite pw ( heap_new_page . dx st )
@@ -597,12 +629,6 @@ $ `btree.nu`
     ( __meta_set_oid d )
     ( db_commit d x )
     ( __cat_put d ti )
-    ? > ( vec_len [String] pk ) 0 {
-        ?? ( __create_index d ( string_concat ( string_clone name ) ( string_from `_pkey` ) ) name pk T T ) {
-            T _ → {}
-            F e → { ^ @ !i String { F e } }
-        }
-    } {}
     ^ @ !i String { T id }
 }
 
@@ -622,6 +648,10 @@ $ `btree.nu`
 }
 
 @ __create_index Db d String name String table ( Vec String ) cols b unique b primary → !i String {
+    ^ ( __ddl d \ Txn x → !i String { ^ ( __create_index_in d x name table cols unique primary ) } )
+}
+
+@ __create_index_in Db d Txn x String name String table ( Vec String ) cols b unique b primary → !i String {
     : DbImpl dx ( db_impl d )
     : TableInfo ti ?? ( db_table d table ) { T t → t F → { ^ @ !i String { F ( string_concat ( string_from `nurldb: no such table: ` ) ( string_clone table ) ) } } }
     : TableMeta m ( ti_meta ti )
@@ -636,9 +666,6 @@ $ `btree.nu`
         ? > ( string_len collist ) 0 { ( string_push_char collist 44 ) } {}
         ( string_push_int collist k )
     }
-    : ~ Txn x ( db_begin d )
-    ( db_statement x )
-    = . x wrote T
     // Writers to the table wait (and are waited for).
     ( __lock d x + RES_TABLE . m id LK_X )
     : i id ( __next_oid d )

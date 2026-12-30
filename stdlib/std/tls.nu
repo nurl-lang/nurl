@@ -196,9 +196,9 @@ raw @ __tt_release i w → v { : ( Shared TlsTransportBox ) _back ( shared_from_
 
 & `c` @ nurl_ktls_supported → i
 
-& `c` @ nurl_ktls_set i conn i dir i cipher *u key *u iv i seq → i
+& `c` @ nurl_ktls_set i conn i dir i cipher in *u key in *u iv i seq → i
 
-& `c` @ nurl_ktls_send i conn i rtype *u buf i n → i
+& `c` @ nurl_ktls_send i conn i rtype in *u buf i n → i
 
 & `c` @ nurl_ktls_recv i conn *u buf i n i nowait → i
 
@@ -210,7 +210,7 @@ unsafe & `c` @ nurl_ktls_rtype i conn → i
 // empty it is exactly nurl_tcp_write. Declared here rather than in the
 // compiler preamble, like the other stdlib-only runtime entry points
 // (std/net.nu, which imports this file, writes with it as well).
-unsafe & `c` @ nurl_tcp_write2 i conn *u b1 i n1 *u b2 i n2 → i
+unsafe & `c` @ nurl_tcp_write2 i conn in *u b1 i n1 in *u b2 i n2 → i
 
 : | TlsErr {
     TlsConnect

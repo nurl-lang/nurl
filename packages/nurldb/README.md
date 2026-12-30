@@ -127,6 +127,8 @@ one-thread plan (scan, filter, hash aggregate).
 
 ## Limits
 
+- A statement nests 1 000 deep: parentheses, `NOT`, signs, `IN` lists. Its
+  length has no limit, and neither has a chain of operators.
 - A dead row version is taken out by an `INSERT`, `UPDATE` or `DELETE` on
   its table, not by a `SELECT`, and there is no `VACUUM` statement. Its room
   goes to other rows of the table; the file never shrinks. The overflow pages

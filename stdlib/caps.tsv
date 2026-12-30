@@ -378,6 +378,7 @@ nurl_read_stdin	stdio.in+panic	reads the process's standard input or controls it
 nurl_realloc	mem	allocates, shares or releases memory of the process
 nurl_realtime_ns	clock	reads a clock or sleeps
 nurl_recover	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_recover_active	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_rsa16_mulm_adx	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_rsa16_sqrm_adx	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_runtime_init	thread	starts, joins, schedules or synchronises threads and fibers

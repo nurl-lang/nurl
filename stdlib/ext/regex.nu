@@ -25,6 +25,7 @@
 // Nothing else: a letter or a digit after `\` that is not above (`\b`, `\1`),
 // a counted repeat (`a{2}`), a lazy one (`a+?`) and `(?…)` are BadFormat, so
 // that a pattern written for another engine is refused and not taken for text.
+// So is a pattern whose groups nest more than 1,000 deep (REGEX_MAX_NEST).
 //
 // `.` matches any byte except `\n`. Anchors `^` and `$` are zero-width
 // and match only at text start / end (no multiline mode). All
@@ -124,7 +125,12 @@ $ `stdlib/ext/regex_table.nu`
     ( Vec i ) sets
     i nlive
     i ngroups
+    i nest  // groups open where it is
 }
+
+// How deep groups may nest: a pattern may come from anyone, and is read by
+// calls. (RE2 has the same; a pattern beyond it does not compile.)
+: i REGEX_MAX_NEST 1000
 
 // ── State table helpers ─────────────────────────────────────────────
 
@@ -403,7 +409,10 @@ $ `stdlib/ext/regex_table.nu`
                     // every regex dialect promises: `((a)(b))` is 1, 2, 3.
                     = . p ngroups + . p ngroups 1
                     : i g . p ngroups
+                    ? >= . p nest REGEX_MAX_NEST { ^ -1 } {}
+                    = . p nest + . p nest 1
                     : i inner ( __parse_alt p )
+                    = . p nest - . p nest 1
                     ? < inner 0 { ^ -1 } {}
                     ? != ( __rx_peek p ) 41 { ^ -1 } {}
                     = . p pos + . p pos 1
@@ -603,7 +612,7 @@ $ `stdlib/ext/regex_table.nu`
     } {}
     // Room for two states and one byte set per pattern byte, so few
     // patterns grow a table; __rx_reach fills the first two sets.
-    : ~ RxParser p @ RxParser { pattern n 0 ( vec_with_cap [i] + 8 * n 8 ) ( vec_with_cap [i] + 8 * n 4 ) 0 0 }
+    : ~ RxParser p @ RxParser { pattern n 0 ( vec_with_cap [i] + 8 * n 8 ) ( vec_with_cap [i] + 8 * n 4 ) 0 0 0 }
     : i _start ( __rx_set_new p )
     : i _later ( __rx_set_new p )
     : i frag ( __parse_alt p )

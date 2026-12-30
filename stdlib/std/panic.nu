@@ -54,6 +54,8 @@
 
 $ `stdlib/core/string.nu`
 
+& `c` @ nurl_recover_active → i
+
 : PanicInfo {
     String msg
 }
@@ -77,6 +79,11 @@ $ `stdlib/core/string.nu`
     : s c ( nurl_str_cat ( string_data m ) `` )
     ( nurl_panic c )
 }
+
+// Would a panic raised here be caught? For a library that does part of its
+// caller's work on another thread, where the caller's `recover` does not reach
+// (stdlib/std/par.nu).
+@ recover_active → b { ^ != 0 ( nurl_recover_active ) }
 
 // Run `closure` under a recover guard. Closure must be a zero-arg
 // void-returning closure (`(@ v)` shape). Returns Ok(0) if the closure
