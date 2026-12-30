@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.13] — 2026-12-30
+
+### Changed
+
+- **A value put into memory where another was taken out is followed** (AGORA-2172): `= . p f v` through a pointer, and `mem_replace`. The old value, loaded whole from the place, is a new value of the function's, to release or hand on; the new one goes with the place. The two addresses are compared by how they are worked out, and between the two there is no call but the old value's own release, where that cannot stop half way, and nothing is stored in memory. Of 323 programs, 1,056 more functions are `validated`, and none fewer.
+
 ## [0.33.12] — 2026-12-30
 
 ### Changed
