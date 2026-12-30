@@ -41676,9 +41676,13 @@ unsafe @ eng_print_types → v {
 // LLVM type, but an unsigned number keeps its internal name (`u8`..`u64`,
 // A1), as a `v` line's type does - the IR's readers take a field's
 // signedness from it (a division, a comparison or a widening of a `u64`
-// field is unsigned; the LLVM type `i64` would say signed, AGORA-1108).
+// field is unsigned; the LLVM type `i64` would say signed, AGORA-1108). So
+// does a slice of them, `{ u64*, i64 }`, whose elements are read in place.
 @ __core_sty s t → s {
     ? ( ty_is_unsigned t ) { ^ t } {}
+    ? & != 0 ( nurl_str_starts t `{ u` ) != 0 ( nurl_str_ends t `*, i64 }` ) {
+        ? ( ty_is_unsigned ( nurl_str_slice t 2 - ( nurl_str_len t ) 10 ) ) { ^ t } {}
+    } {}
     ^ ( nurl_llty t )
 }
 
@@ -42352,8 +42356,13 @@ unsafe @ __ws_syncd s f i np → s {
 // handed back on one path and a value of its own on another,
 // __hown_mixed), for a function a call asks (`retown##`). Before, only
 // the body's mark was listed, and nurl-cert read the module's per-call
-// answers as static ones (AGORA-1205).
+// answers as static ones (AGORA-1205). Or the engine's answer, the one that
+// constant holds in the end (eng_ret_whose): the walk knows no per-call answer
+// of `^ v`, `v` a payload of a call's lent option, beside `^ ( json_null )`
+// (AGORA-2030). (Only that one: `--emit-core` keeps no answer of the engine's
+// for each `^`, so its other two are not the last word here.)
 @ __core_ret_dyn i syms s f → b {
+    ? ( __core_eng_dyn f ) { ^ T } {}
     ? != 0 ( nurl_sym_len2 g_pending_impl `retdyn##` f ) { ^ T } {}
     ? == 0 ( nurl_sym_len2 g_pending_impl `retown##` f ) { ^ F } {}
     ^ ( __hown_dyn syms f )
@@ -42639,6 +42648,16 @@ unsafe @ __ws_syncd s f i np → s {
     ^ out
 }
 
+// Does the engine say that `f`'s result is its caller's own on some runs and
+// lent on others (eng_ret_whose)? (AGORA-2030)
+@ __core_eng_dyn s f → b {
+    ? == 0 g_eng_quiet { ^ F } {}
+    : i fi ( ef_find ( eng_intern f ) )
+    ? | < fi 0 ( __core_raw_ty ( et_of ( ef_at fi EF_RET ) ) ) { ^ F } {}
+    : i sm ( eng_summary_of ( ef_at fi EF_NAME ) )
+    ^ & >= sm 0 == ( eng_ret_whose fi sm ) 3
+}
+
 // Does the engine say that `f` hands back a value of its caller's own, which
 // views and holds nothing of a parameter, on every call? The answer callers
 // bind the result by (eng_answers): what the walk says such a result may lend
@@ -42774,6 +42793,11 @@ unsafe @ __ws_syncd s f i np → s {
         = any T
         = __cbor `1`
         = rl ( __core_eng_rlend f __crd T lk named ( __core_tab g_fn_vcopies f ) )
+    } {}
+    // (AGORA-2030: per call, of the parameters the engine lends it from too)
+    ? ( __core_eng_dyn f ) {
+        = lk ( __core_eng_lkind f np lk )
+        = any T
     } {}
     ( __core_sum_kv `ret_borrow` ? __own `` __cbor )
     ( __core_sum_kv `ret_unowned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_unowned` ) `` ) )
