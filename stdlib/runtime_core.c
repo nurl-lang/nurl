@@ -5762,15 +5762,16 @@ static void nurl__heap_freed(size_t h) {
     __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
 }
 __attribute__((noinline, cold))
-static void nurl__heap_yield_now(void) {
-    if (__atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED) == NURL__HEAP_FIRST) {
+static void nurl__heap_yield_now(size_t n) {
+    if (n < NURL__HEAP_LARGE && __atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED) == NURL__HEAP_FIRST) {
         /* glibc gives the end of its heap back as soon as 128 KiB of it are
          * free, and takes a block of 128 KiB or more from the system by itself -
          * until such a block is freed: then both limits follow its size. A
          * program whose Vecs grow and go, none of them so large, never frees
          * one, and bought its memory again each round, page by page (eight
          * columns of 4,096 numbers built and dropped: half of the time). So one
-         * is freed here, before the first block of any size. Nothing touches
+         * is freed here, before the first block of any size - but for one that
+         * is so large itself: that one does it when it goes. Nothing touches
          * it: it costs two system calls, and no memory. */
         __atomic_store_n(&nurl__heap_own, ~(size_t)0, __ATOMIC_RELAXED);
         void *volatile block = (malloc)((size_t)1 << 18);
@@ -5780,7 +5781,7 @@ static void nurl__heap_yield_now(void) {
     if (__atomic_exchange_n(&nurl__heap_free, 0, __ATOMIC_RELAXED)) malloc_trim(0);
 }
 static inline void nurl__heap_yield(size_t n) {
-    if (__builtin_expect(n >= __atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED), 0)) nurl__heap_yield_now();
+    if (__builtin_expect(n >= __atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED), 0)) nurl__heap_yield_now(n);
 }
 
 static __thread struct { char *at; size_t left; unsigned next, kept; } nurl__tl_rest[NURL__TL_CLASSES];

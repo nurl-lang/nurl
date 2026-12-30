@@ -22616,11 +22616,18 @@ unsafe @ eng_byte s w i k → i {
 
 // The places that `path` below an argument `av` of type `t` is of, where the
 // path goes through a slice the argument holds: a slice is a view, so what lies
-// behind it is inside what it views, not inside the argument. Empty: the path
-// goes through none, or nothing says what it views. (check.py's behind_view)
-@ behind_view i av i t i path → i {
-    ? || || <= ( ep_len path ) 1 == t ET_NONE ! ( et_has_view t ET_NONE PATH_MAX ) { ^ 0 } {}
-    : i n ( view_step t path )
+// behind it is inside what it views, not inside the argument. So is a view
+// (`kind`) made of a slice that the path ends at, where the argument is of
+// views and numbers alone, `( slice_window . t text 0 4 )`: AGORA-2086. Empty:
+// the path goes through none, or nothing says what it views. (check.py's
+// behind_view)
+@ behind_view i av i t i path i kind → i {
+    ? || || == path 0 == t ET_NONE ! ( et_has_view t ET_NONE PATH_MAX ) { ^ 0 } {}
+    : ~ i n ( view_step t path )
+    ? && && == n 0 == kind LK_VIEW ( et_nodrop t ) {
+        : i ty ( eng_ty_at t path )
+        ? && != ty ET_NONE == ( et_kind ty ) EK_SLICE { = n ( ep_len path ) } {}
+    } {}
     ? == n 0 { ^ 0 } {}
     : i at ( ep_take path n )
     : i part ( held_sub ( av_held av ) at )
@@ -31802,7 +31809,7 @@ unsafe @ eng_byte s w i k → i {
                     } {
                         = held ( sq_union held ( held_from ( av_loans av ) dpath ) )
                         : i rop ( wv_at ops rk )
-                        : i behind ( behind_view av ? ( op_is_place rop ) ( eng_ty_of rop ) ET_NONE rpath )
+                        : i behind ( behind_view av ? ( op_is_place rop ) ( eng_ty_of rop ) ET_NONE rpath kind )
                         : ~ i bh 0
                         ~ < bh ( sq_len behind ) {
                             ( el_key4 TG_BV site + rk 4096 ( pl_make dpath ( sq_at behind bh ) ) )
@@ -31989,7 +31996,7 @@ unsafe @ eng_byte s w i k → i {
                             ( st_gone_add st ( pl_make ( pl_var ok ) lpath ) )
                             = part T
                         } {
-                            : i behind ( behind_view av ? ( op_is_place ok ) ( eng_ty_of ok ) ET_NONE lpath )
+                            : i behind ( behind_view av ? ( op_is_place ok ) ( eng_ty_of ok ) ET_NONE lpath lkind )
                             : ~ i bh 0
                             ~ < bh ( sq_len behind ) {
                                 : i q ( sq_at behind bh )
