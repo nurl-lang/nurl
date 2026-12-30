@@ -14033,7 +14033,7 @@ unsafe @ __core_str i id → s {
 // number, not the copy's address: the engine keeps the module's IR to the
 // end, and every word of it fits 32 bits so (AGORA-877).
 @ __core_in s x → i {
-    : i a # i ( nurl_intern_n x ( nurl_str_len x ) -1 )
+    : i a ( __in_id x )
     ? < g_cs_tab 0 { = g_cs_tab ( wv_new ) = g_cs_ix ( im_new ) } {}
     : i have ( im_get g_cs_ix a 0 )
     ? != have 0 { ^ have } {}
@@ -52161,7 +52161,10 @@ inline @ __sym_fold i b → i {
 // loop took a byte at a time: a window of 4 to 7 bytes is two of 4 that
 // overlap, one of 2 or 3 two of 2 (the bytes both hold agree, so the OR
 // is the window). Each stays inside [off, off + cnt).
-unsafe @ __sym_w8 s p i off i cnt → i {
+// SAFETY: bytes [off, off + cnt) of `p` can be read, 0 <= cnt; no byte outside
+// them is. The key's length is what its caller measured or keeps, and a hash
+// is taken for every key that is no literal, so nothing here asks it again.
+raw @ __sym_w8 s p i off i cnt → i {
     : *u q # *u p
     : ~ i k 0
     ? == cnt 8 {
@@ -52196,7 +52199,9 @@ unsafe @ __sym_w8 s p i off i cnt → i {
 // The hash of a key of more than 24 bytes: every window between the first
 // and the last one, folded in turn. (The last of them ends where the last
 // window starts, and overlaps the one before it.)
-@ __sym_hash_long s name i n → i {
+// SAFETY: `name` is `n` bytes that can be read, and n > 24: the windows start
+// at 0, 8, 16, … and end at `n` at the latest.
+raw @ __sym_hash_long s name i n → i {
     : ~ i b ( __sym_w8 name 8 8 )
     : ~ i off 16
     ~ < off - n 16 {
@@ -52208,7 +52213,9 @@ unsafe @ __sym_w8 s p i off i cnt → i {
 
 // The hash of the first `n` bytes of `name`, for a caller that has
 // already measured it.
-@ __sym_hash_n s name i n → i {
+// SAFETY: the first `n` bytes of `name` can be read. A key of 8 bytes or more
+// holds three whole windows, a shorter one is one window of `n`.
+raw @ __sym_hash_n s name i n → i {
     ? > n 24 { ^ ( __sym_hash_long name n ) } {}
     ? < n 8 { ^ ( __sym_mix n ( __sym_w8 name 0 n ) 0 0 ) } {}
     // (From 8 bytes on the three windows all lie inside the key, so no test
@@ -52252,10 +52259,24 @@ unsafe @ __sym_w8 s p i off i cnt → i {
 : ~ i g_in_end 0
 : ~ i g_in_empty 0  // the entry of the empty string, once one is asked for
 
+// SAFETY (all of __in_* and nurl_intern_n): the arena is a chain of chunks from
+// g_in_chunk, each with the next one's address and its own end in its first
+// two words; none moves or is released before nurl_intern_free. g_in_bases has
+// the addresses of the g_in_nb chunks. An interned string is its length in
+// four bytes, that many bytes and a NUL, all inside one chunk, and its address
+// is given out only with all of them written. g_in_tab is g_in_cap slots, a
+// power of two, or 0 with g_in_cap 0; a slot is 0 or names an interned string,
+// and a quarter of them at least is 0, so a probe ends. Only the functions here
+// write any of it. (Not Vecs: a view of a text must outlive every growth, and
+// a compile asks millions of times.)
+
 // Room in the arena for a string of `n` bytes: its length in the four
 // bytes before it (what a probe compares first), the bytes, a NUL. Each
 // starts four-byte aligned.
-unsafe @ __in_room i n → s {
+// SAFETY: n >= 0, and the caller writes the length, the `n` bytes and the NUL
+// before anyone reads the place. The room is in the chunk being filled, or in
+// a new one made large enough for it.
+raw @ __in_room i n → s {
     : i need + n 5
     = g_in_pos & + g_in_pos 3 -4
     ? > + g_in_pos need g_in_end {
@@ -52291,7 +52312,11 @@ unsafe @ __in_room i n → s {
 // was read past the chunk; and an entry with a NUL inside matched a
 // shorter key. With the length first, a compare reads only the entry's
 // own bytes and is exact.
-unsafe inline @ __in_len i a → i {
+// SAFETY: `a` is the address of an interned string (__in_*, above), which has
+// its length in the four bytes before it.
+raw
+
+inline @ __in_len i a → i {
     : *i32 lp # *i32 # s - a 4
     ^ # i . lp 0
 }
@@ -52302,7 +52327,11 @@ unsafe inline @ __in_len i a → i {
 // a long string's own chunk too). The index is the interner's largest part
 // at a compile's peak - every page of it touched, the slots hashed all
 // over it - and is half that so (AGORA-1150).
-unsafe inline @ __in_slot i id → i {
+// SAFETY: `id` is a slot of g_in_tab that is not 0: its chunk is one of the
+// g_in_nb, its offset the start of a string in it.
+raw
+
+inline @ __in_slot i id → i {
     : *i bs # *i # s g_in_bases
     ^ + . bs >> id 18 << & id 262143 2
 }
@@ -52312,6 +52341,9 @@ unsafe inline @ __in_slot i id → i {
 // again from its own bytes: a probe tells entries apart by length, then
 // bytes, so the arena keeps the length (which the compare needs) and not
 // the hash.
+// SAFETY: takes nothing: the slots it reads are the g_in_cap of the table as
+// it stands, each string it places again is hashed over its own stored length,
+// and the new table has twice the slots, so a free one is always met.
 unsafe @ __in_grow → v {
     : i ncap ? == g_in_cap 0 65536 * g_in_cap 2
     : *i32 nt # *i32 ( nurl_zalloc * ncap 4 )
@@ -52338,11 +52370,15 @@ unsafe @ __in_grow → v {
 // `h`: __sym_hash_n of the `n` bytes when the caller has it already
 // (nurl_sym_def hashes the name for its bucket: interning it hashed the
 // same bytes a second time), masked to 31 bits as the index wants, or -1.
-unsafe @ nurl_intern_n s p i n i h → s {
+// SAFETY: `n` bytes at `p` can be read (n <= 0: none are), and `h` is their
+// hash or -1. An entry is compared by its stored length first, so no read
+// passes its end; the copy made is written whole before it is given out. What
+// comes back is nobody's to release.
+raw @ nurl_intern_n s p i n i h → s {
     // The empty string too is an entry with its length before it, so a
     // symbol table's lookup can read any name's length (__in_len) where
     // it measured each candidate with strlen.
-    ? == n 0 {
+    ? <= n 0 {
         ? == g_in_empty 0 {
             : s e ( __in_room 0 )
             : *i32 ep # *i32 # s - # i e 4
@@ -52382,6 +52418,11 @@ unsafe @ nurl_intern_n s p i n i h → s {
     ^ cp
 }
 
+// The interned copy of a string, as its address: one number for every
+// spelling of the same bytes, for the whole compile.
+// SAFETY: the bytes given to nurl_intern_n are the string's, measured here.
+unsafe @ __in_id s v → i { ^ # i ( nurl_intern_n v ( nurl_str_len v ) -1 ) }
+
 // The compile's own copy of `v`: what a string global holds. It lives as long
 // as the compile, so a global given another text leaves nobody reading a freed
 // one, and a text is kept once however often it is stored.
@@ -52407,11 +52448,12 @@ unsafe @ __keep s v → s {
 // that are there once a literal on them is asked for: the number of the
 // literal's cell, 0 for none yet. A cell (g_lit_tab) is three words: the
 // literal's __sym_hash_n, its length, its interned copy.
-// (`unsafe`, all that read them: the question is about an address, which safe
-// code cannot ask, and the tables asked are raw blocks named by a number. The
-// blocks here are owned, by the three `Buf`s, and every read is of a cell
-// inside one: an offset into the image is compared with its size, and a
-// cell's number is one __lit_new gave out.)
+// SAFETY (all that read them): the question is about an address, which checked
+// code cannot ask. The two blocks are owned by the `Buf`s. g_lit_at has
+// g_lit_len words, one for each byte of the image, and is asked only for an
+// offset below that; g_lit_tab has g_lit_cap cells, and a number in g_lit_at is
+// 0 or that of a cell __lit_new has filled. Before the first table is made, and
+// after nurl_intern_free, g_lit_len is 0 and no offset is below it.
 : ~ i g_lit_tab 0
 : ~ Buf g_lit_tab_own 0  // …and whose it is
 : ~ i g_lit_cap 0
@@ -52424,7 +52466,12 @@ unsafe @ __keep s v → s {
 
 // The cell of the literal `p` of `n` bytes, or 0 when `p` is no literal, or one
 // asked for by a part of its text.
-unsafe inline @ __lit_cell s p i n → i {
+// SAFETY: `n` bytes at `p` can be read, for the hash of a literal asked for
+// the first time. That it is one is told from its address alone (see above);
+// any other address reads nothing.
+raw
+
+inline @ __lit_cell s p i n → i {
     : i at - # i p g_lit_lo
     ? >= # u64 at # u64 g_lit_len { ^ 0 } {}
     : *i32 ids # *i32 # s g_lit_at
@@ -52435,7 +52482,10 @@ unsafe inline @ __lit_cell s p i n → i {
 }
 
 // …made, the first time it is asked for. (Cell 0 is nobody's.)
-unsafe @ __lit_new i at s p i n → i {
+// SAFETY: `at` is below g_lit_len and `p` is that place in the image, with `n`
+// bytes that can be read: __lit_cell has asked. The table is grown before the
+// new cell is written, and its number is noted for `at` only here.
+raw @ __lit_new i at s p i n → i {
     = g_lit_n + g_lit_n 1
     ? >= g_lit_n g_lit_cap {
         : s more ( nurl_alloc * g_lit_cap 48 )
@@ -52456,7 +52506,12 @@ unsafe @ __lit_new i at s p i n → i {
 
 // Is the interned name `cand` the key `name` of `n` bytes, whose interned
 // copy is `lit` when it is a literal (0 when it is none)?
-unsafe inline @ __sym_is s cand s name i n i lit → b {
+// SAFETY: `cand` is an interned string (its length stands before it), `name`
+// is `n` bytes that can be read, and `lit` is that key's interned copy or 0.
+// Bytes are compared only where the two lengths agree.
+raw
+
+inline @ __sym_is s cand s name i n i lit → b {
     ? != lit 0 { ^ == # i cand lit } {}
     ? != ( __in_len # i cand ) n { ^ F } {}
     // (Most keys are 8 to 24 bytes: three windows that cover them.)
@@ -52475,7 +52530,11 @@ unsafe inline @ __sym_is s cand s name i n i lit → b {
 
 : ~ i g_key2_cap 0
 
-unsafe @ __sym_key2 s base i bl s suffix i sl → s {
+// SAFETY: `base` is `bl` bytes that can be read and `suffix` `sl`, neither of
+// them in g_key2. The buffer is larger than their sum before either is copied.
+// What comes back holds until the next call, so a caller is done with it by
+// then: the four that ask look the key up at once.
+raw @ __sym_key2 s base i bl s suffix i sl → s {
     ? >= + bl sl g_key2_cap {
         = g_key2_cap + * + bl sl 2 256
         = g_key2_own @ Buf { # i ( nurl_alloc g_key2_cap ) }
@@ -52511,7 +52570,10 @@ unsafe inline @ __sym_lit_head i h s name i nl → i {
 }
 
 // Exit-time release of the arena and its index.
-unsafe @ nurl_intern_free → v {
+// SAFETY: no view of an interned string is read after it, and no table or
+// lexer is in use: main calls it last, with every one of them released. It
+// leaves all the globals 0, from which the next compile in the process starts.
+raw @ nurl_intern_free → v {
     = g_lit_tab_own @ Buf { 0 }
     = g_lit_at_own @ Buf { 0 }
     = g_lit_tab 0
@@ -105018,7 +105080,10 @@ unsafe @ bck_loop_mask s pre s post → s {
 }
 
 // Every byte of `v`, eight at a time.
-@ bck_hash_all s v → i {
+// SAFETY: every window starts below the length measured here and is cut to
+// what is left of it, so any string will do. Eight bytes a step, where a slice
+// gives one.
+unsafe @ bck_hash_all s v → i {
     : i n ( nurl_str_len v )
     : ~ i h + 1469598103934665603 n
     : ~ i k 0
@@ -120473,7 +120538,7 @@ unsafe @ __lty_base_end s lty → i {
 
 // A name's key in the maps: its interned copy, the same for every
 // spelling of the same bytes.
-@ __cfx_key s name → i { ^ # i ( nurl_intern_n name ( nurl_str_len name ) -1 ) }
+@ __cfx_key s name → i { ^ ( __in_id name ) }
 
 // Does the question about the rest from `s0` (a token's start) of the
 // function whose header is at `hp` read the index? T: it is ready, made
@@ -127504,7 +127569,7 @@ unsafe @ __opens_close → v {
 
 // A word's key in a word set: the address of its interned copy, which
 // names the word's bytes for the whole compile.
-@ word_key s w → i { ^ # i ( nurl_intern_n w ( nurl_str_len w ) -1 ) }
+@ word_key s w → i { ^ ( __in_id w ) }
 
 // The word entry `k` of `v`, a vector of word keys, is: a view valid for the
 // compile.
