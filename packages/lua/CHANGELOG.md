@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.3] — 2026-12-30
+
+### Fixed
+
+- `tests/lua_test.sh`: the official suite's test of ^C takes the shell's `$!` and the first line of the script it starts out of one pipe, and interrupted process 12 where the script was faster. The script waits half a second now.
+
 ## [0.1.2] — 2026-12-29
 
 ### Performance

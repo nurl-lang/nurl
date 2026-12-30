@@ -6968,6 +6968,51 @@ if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/rz.out" && grep -q "term: Cert.ela
     && [ "$grc" = 0 ] && grep -q "M.safe proved" "$UR/rzg.out" && grep -q "M.leak proved" "$UR/rzg.out" && grep -q "term: Cert.elab" "$UR/rzg.out"; then
     ok "a parameter handed on to an assumed function and to one that grows it under another name"
 else bad "a parameter handed on to one that asks more of it (certify rc $crc, $grc)"; tail -3 "$UR/rz.out" "$UR/rzg.out"; fi
+
+echo "== 3z8. a number written into a Vec while a slice over it is in use (AGORA-2105)"
+# the write moves no buffer and releases nothing: the slice reads on. (What the
+# rule must not carry over to: C.NumSetWitness, in formal/check.sh.)
+"$C" certify tools/ncore/elab/number_written_under_a_slice.nu --out "$UR/nws.cert" "${CA[@]}" > "$UR/nws.out" 2>&1; crc=$?
+# (and the slice read by its elements, `slice_at` assumed)
+cat > "$UR/nwr.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Row { ( Vec i ) xs i n }
+
+@ first ( Slice i ) s → i { ^ ( slice_at [i] s 0 ) }
+
+@ shift ( Vec i ) d i n → i {
+    : ( Slice i ) s ( slice_from_vec [i] d )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_put [i] d k + ( first s ) k )
+        = k + k 1
+    }
+    ^ ( first s )
+}
+
+@ field inout Row r → i {
+    : ( Slice i ) s ( slice_from_vec [i] . r xs )
+    ( vec_put [i] . r xs 0 7 )
+    ^ ( first s )
+}
+
+@ main → i {
+    : ( Vec i ) d ( vec_new [i] )
+    ( vec_push [i] d 3 )
+    ( vec_push [i] d 4 )
+    ( nurl_println_int ( shift d 2 ) )
+    : ~ Row r @ Row { d 2 }
+    ( nurl_println_int ( field r ) )
+    ^ 0
+}
+NU
+"$C" certify "$UR/nwr.nu" "${CA[@]}" > "$UR/nwr.out" 2>&1; rrc=$?
+if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/nws.out" && grep -q "M.leak proved" "$UR/nws.out" && grep -q "term: Cert.elab" "$UR/nws.out" \
+    && [ "$rrc" = 0 ] && grep -q "^accepted" "$UR/nwr.out" && grep -q "term: Cert.elab" "$UR/nwr.out"; then
+    ok "a number written into a Vec under a slice: proved, and accepted where the elements are read"
+else bad "a number written into a Vec under a slice (certify rc $crc, $rrc)"; tail -3 "$UR/nws.out" "$UR/nwr.out"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"

@@ -78,7 +78,7 @@ syntax "look9" : tactic
 macro_rules
   | `(tactic| look9) => `(tactic| simp [A2.setE, upd, A2.kill, killE, hits, A2.exitScope, Entry.vdeps,
       Mode.ownSlot, derive, Mode.isRoot, rootKind, projE, projDeps, str, vstr, vvstr, intE, Evv, Ew, Es,
-      Eb, Eff.kills, comp, roots, A2.killThru, A2.killNames, thruDeps, memDeps, Kind.isName, Kind.bound,
+      Eb, Eff.kills, comp, roots, A2.killThru, A2.killNames, thruDeps, Edit.numSet, memDeps, Kind.isName, Kind.bound,
       Edit.effAt, argE, elemE, compE, ownHeld, Ty.holdsView, Ty.elem, List.foldr_cons, List.foldr_nil,
       List.map_cons, List.map_nil, List.filter_cons, List.filter_nil])
 

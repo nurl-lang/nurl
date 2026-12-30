@@ -10,6 +10,8 @@ is wrong with the former shows in no other test. Three things were (AGORA-1910):
   * a build without LTO (`-g`, `--coverage`, `--emit-asm`) was for the CPU of the
     machine it was made on, and died with SIGILL on one without AVX2;
   * the runtime's debug information was linked into every program.
+
+And it is compiled once, as clang's is (AGORA-2084): nurl.sh's "One pass".
 """
 import os
 from pathlib import Path
@@ -31,6 +33,11 @@ COUNTER = '''$ `stdlib/std/atomic.nu`
     ( atomic_add a 2 )
     ^ ( atomic_load a )
 }
+'''
+# A panic that nobody catches, two calls deep.
+PANIC = '''$ `stdlib/core/vec.nu`
+@ inner ( Vec i ) v i k → i { ^ ( vec_at [i] v k ) }
+@ main → i { : ( Vec i ) v ( vec_new [i] ) ( vec_push [i] v 3 ) ^ + 1 ( inner v 5 ) }
 '''
 # A shift by a variable count: `shlx` where the CPU has BMI2, `shl` anywhere.
 SHIFT = '''@ shifted i a i n → i { ^ << a & n 63 }
@@ -65,11 +72,13 @@ class ZigProgramTest(unittest.TestCase):
 
     def test_the_runtime_is_inlined(self):
         # (a part is 128 kB at least unless told: this program would be one)
-        for name, env, split in (('counter', {'NURL_SPLIT': '0'}, False),
-                                 ('counter_parts', {'NURL_SPLIT': '2', 'NURL_SPLIT_MIN': '1'}, True)):
+        one, parts, thin = {'NURL_SPLIT': '0'}, {'NURL_SPLIT': '2', 'NURL_SPLIT_MIN': '1'}, {'NURL_LTO': 'thin'}
+        for name, env in (('counter', one), ('counter_parts', parts),
+                          ('counter_thin', one | thin), ('counter_thin_parts', parts | thin)):
             with self.subTest(name):
                 program = self.build(name, COUNTER, **env)
-                (self.assertIn if split else self.assertNotIn)('×2', self.said)
+                (self.assertIn if 'parts' in name else self.assertNotIn)('×2', self.said)
+                (self.assertNotIn if 'thin' in name else self.assertIn)('one pass', self.said)
                 self.assertEqual(subprocess.run([str(program)], timeout=60).returncode, 42)
                 self.assertNotIn('nurl_atomic_', self.symbols(program))
 
@@ -87,6 +96,15 @@ class ZigProgramTest(unittest.TestCase):
         subprocess.run([ZIG, 'cc', '-O2', '-Xclang', '-O2', '-Wno-override-module', '-S', 'shift.ll', '-o', 'own.s'],
                        cwd=self.dir, check=True, capture_output=True)
         self.assertIsNotNone(BMI2.search((self.dir / 'own.s').read_text()))
+
+    def test_a_threads_own_variables_are_read_in_place(self):
+        # (zig compiles for a shared library unasked: a call for the address of each)
+        self.assertNotIn('__tls_get_addr', self.symbols(self.build('own', COUNTER)))
+
+    def test_a_panic_says_where_it_came_from(self):
+        done = subprocess.run([str(self.build('panic', PANIC))], capture_output=True, text=True, timeout=60)
+        self.assertIn('the index is 5 but the length is 1', done.stderr)
+        self.assertGreaterEqual(done.stderr.partition('stack backtrace:')[2].count('panic['), 2, done.stderr)
 
     def test_no_debug_information_unasked(self):
         self.assertNotIn(b'.debug_info', self.build('plain', SHIFT).read_bytes())

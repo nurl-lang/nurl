@@ -461,6 +461,19 @@ $ `shape.nu`
     ^ mk
 }
 
+// `t` without its blanks: a parameter's or a field's type is kept so.
+@ tv_no_blanks s t → String {
+    : String o ( string_new )
+    : i n ( nurl_str_len t )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( nurl_str_get t k )
+        ? & != c 32 != c 9 { ( string_push_char o c ) } {}
+        = k + k 1
+    }
+    ^ o
+}
+
 // A core IR type as the LLVM IR spells it: an unsigned number, which a
 // `ty` line names as nurlc's internal type (`u8`..`u64`), is the LLVM
 // integer of its width; anything else is as written.

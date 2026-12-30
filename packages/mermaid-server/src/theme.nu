@@ -267,10 +267,10 @@ $ `stdlib/std/sort.nu`
 @ mmd_templates_count MmdTemplateSet ts → i { ^ ( vec_len [MmdTemplate] . ts items ) }
 
 // Index of the template with this name, or -1. An empty name means "the
-// default one".
+// default one", which a set with no template has none of.
 @ mmd_templates_find MmdTemplateSet ts s name → i {
     ? == ( nurl_str_len name ) 0 {
-        ^ ( mmd_templates_find ts ( string_data . ts default_name ) )
+        ^ ? == 0 ( string_len . ts default_name ) -1 ( mmd_templates_find ts ( string_data . ts default_name ) )
     } {}
     : i n ( vec_len [MmdTemplate] . ts items )
     : ~ i i 0

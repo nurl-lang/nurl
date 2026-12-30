@@ -389,14 +389,12 @@ $ `stdlib/core/slice.nu`
 }
 
 @ sst_open s path → !SstReader String {
-    : !File IoErr fr ( file_open path )
-    : ~ File f ( file_none )
-    ?? fr { T h → { = f h } F _ → {
-            ^ @ !SstReader String { F ( __sst_err path `cannot open table` ) } } }
+    : File f ?? ( file_open path ) { T h → h F _ → { ^ @ !SstReader String { F ( __sst_err path `cannot open table` ) } } }
 
-    // The state first: every early return below lets go of it, and its
-    // drop closes the file.
-    : ~ SstReaderImpl r @ SstReaderImpl { ( File_share f ) ( string_from path ) ( vec_new [u] ) ( vec_new [i] )
+    // The state first, the file's only owner: every early return below lets go
+    // of it, and its drop closes the file. (A second owner left here would be
+    // one too many for `locked_new`: the state is read by other threads.)
+    : ~ SstReaderImpl r @ SstReaderImpl { f ( string_from path ) ( vec_new [u] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] ) 0 0 0 0 0 0 0 ( crc32_ctx )
         ( vec_with_cap [( Vec u )] SST_CACHE ) ( vec_with_cap [i] SST_CACHE ) }
     : ~ i cs 0
@@ -406,14 +404,14 @@ $ `stdlib/core/slice.nu`
         = cs + cs 1
     }
 
-    : !i IoErr sr ( file_seek f 0 FS_SEEK_END )
+    : !i IoErr sr ( file_seek . r f 0 FS_SEEK_END )
     ?? sr { T sz → { = . r filesize sz } F _ → {
             ^ @ !SstReader String { F ( __sst_err path `cannot size table` ) } } }
     ? < . r filesize SST_FOOTER {
         ^ @ !SstReader String { F ( __sst_err path `too short to be a table` ) }
     } {}
 
-    : !( Vec u ) IoErr foot ( file_read_at f - . r filesize SST_FOOTER SST_FOOTER )
+    : !( Vec u ) IoErr foot ( file_read_at . r f - . r filesize SST_FOOTER SST_FOOTER )
     : ~ ( Vec u ) fb ( vec_new [u] )
     ?? foot { T v → { = fb v } F _ → {
             ^ @ !SstReader String { F ( __sst_err path `cannot read footer` ) } } }

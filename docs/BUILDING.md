@@ -104,6 +104,7 @@ on failure. All artefacts land under `build/`.
 | Flag | Effect |
 |---|---|
 | `--no-tests` | Skip step 7. The fixed point still has to hold. |
+| `--no-corpus` | Of step 7, run the checks beside the corpus only. |
 | `--quick` | Link stage 1 from parallel parts, `-O2`, and keep it once the fixed point holds. The build is about three times as fast and the compiler retires about 1% more instructions: for test jobs and work on the tree, not for a compiler that is shipped or measured. |
 | `--san` | Build with sanitizers ([Sanitizer coverage](#sanitizer-coverage)); runs no tests. |
 | `--refresh-bootstrap` | Refresh the committed snapshot first ([Bootstrap chain](#bootstrap-chain)). |
@@ -223,7 +224,7 @@ or for linking a NURL object into a C program by hand.
 
 ## One pass
 
-On Linux and FreeBSD with clang, `nurl.sh` compiles a program once, to machine code, and
+On Linux, with clang and with the bundled zig, and on FreeBSD `nurl.sh` compiles a program once, to machine code, and
 links it with the runtime's machine code. No LLVM runs in the linker, so
 nothing is optimised twice, and the 650 KB of the runtime's bitcode are not
 read for the few functions a program needs of it. What a link-time
@@ -258,7 +259,7 @@ clang -Wl,--gc-sections myprogram.o stdlib/runtime.native.o -lm -lpthread -o myp
 The object is kept in the cache (`objs/`, below) under the bytes it was made
 of, so building again what did not change is a link. `NURL_LTO=thin` links
 bitcode instead, the runtime's too, and optimises there once more. `--debug`,
-`--coverage`, `--certify`, `NURL_SAN`, `zig cc`, macOS and Windows go their own
+`--coverage`, `--certify`, `NURL_SAN`, macOS and Windows go their own
 ways.
 
 ### The compiler that is shipped
@@ -387,8 +388,8 @@ Controls:
 | `NURL_CACHE_DIR=DIR` | Move the caches (default `$XDG_CACHE_HOME/nurl`). |
 | `NURL_OBJ_CACHE_MB=N` | Cap the object cache at N MB (default 2048). |
 
-The caches apply to native Linux builds with clang.
-Builds through `zig cc` on Linux link with ThinLTO too, without the cache;
+The caches apply to native Linux builds. A thin link through `zig cc` goes
+without its cache of code generation, for which zig has no option;
 macOS builds link with plain `-flto`; Windows builds link without LTO.
 
 ## Debugging with `gdb` / `lldb` (DWARF)
@@ -601,6 +602,11 @@ unpack it (`tools/ci_toolchain.sh`, `.github/actions/toolchain`); the sanitizer
 jobs share a `--san` one, and `certify.yml`'s Linux jobs one with `nurl-cert`.
 It names the tree it was built from, and a job of another tree refuses it. A new
 job takes it with `needs: toolchain` and `uses: ./.github/actions/toolchain`.
+
+**The unikernel jobs** run in the queue, and with `ci:full`, for a change of
+what they test: `unikernel/`, `compiler/`, `stdlib/`, `nurl.sh`, `build.sh`,
+`tools/nurlpkg/` and the packages the guest runs (`swarm-mcp`, `nwasm`,
+`wasmbuilder`). `unikernel gate` sums them up.
 
 **The merge queue.** The queue tests `main` plus the queued pull requests as
 one commit, merges exactly that commit (one squash per pull request), and

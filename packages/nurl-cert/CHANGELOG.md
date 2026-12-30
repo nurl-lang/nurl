@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.33.5] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2105) where a number is written into a `Vec` of numbers while a slice over it is in use, `( vec_put [f] d k x )` in a loop that reads the slice on. A2 gave the write the effect of dropping an element, which ends every view. It ends none now: the buffer stays where it is, and nothing is released. The proof of that is new (`MInv.sim`, `formal/A2/NumEq.lean`); no theorem's statement changes. A set of an element that owns, or that is a view, ends what it ended.
+
+### Known remaining
+
+- A slice does not outlive a call that writes the number: a function that does so takes the `Vec` `inout .drop`, and its caller ends its views.
+
+## [0.33.4] — 2026-12-30
+
+### Changed
+
+- **A field read out of a call's result, and the rest released, is followed** (AGORA-1534): the field is what the call made for the function, and the rest is gone, once. Where the result is only lent, `drop__T.but<k>.if(i1 false, …)` releases nothing and is read so. Of 323 programs, 51 more functions are `validated`. Where a destructor among the rest may panic there is no answer yet.
+
+## [0.33.3] — 2026-12-30
+
+### Fixed
+
+- **A correct function was a mismatch** where a new value is lent to a call inside an option, `( start @ ?Mark { T ( mark_share m ) } ups dns )`: the option was counted as one more owner of it, that no journal held. The value is the owner, and is let go of after the call by its own name (`gpu_xfer_after`, in nurllama).
+
+## [0.33.2] — 2026-12-30
+
+### Fixed
+
+- **An owner that a function takes (`sink`) is its own from the start** (AGORA-2112), as in the model. It was met where a line first named it: a function in which none did was `validated`, though it leaked what it was given on every call. nurlc writes no such function; no program of the tree loses its answer.
+- **A buffer released and handed back under another type's name was `validated`**: `String` and `( Vec u8 )` are made of each other by the pointer alone, and what came of it was taken for a value of its own. It is the value in the slot, and followed as that; made in any other way of an owner's memory, there is no answer. nurlc writes no such release.
+- A conditional copy that copies nothing cannot panic: a value taken out of an option and pushed was a mismatch where its type's copy may (`__pfunc_for` in nwasm).
+- **A helper that its callers know by its name has the body that name stands for** (AGORA-2107), or no answer. `__nurl_cloneif_T`, `__nurl_cloneptr_T`, `__nurl_clear_if`, `__nurl_hown_pub` and their like were walked as functions with no summary, and one that did something else was `validated`: a conditional copy that handed its argument back, say. The methods that copy a closure's environment were too: each capture's copy goes to its own place, once, and what the environment's destructor releases is copied, or given away by the mark that is its own. nurlc writes all of these right: of 323 programs none loses its answer. `tools/ncore/tv/break_helpers.py` breaks each helper of a module in turn.
+- A slice made of a place in a new block, and one whose element's place is used for more than a store (freed, say), have no answer (AGORA-2059); nurlc writes neither.
+- A module that defines a function that the reading knows as the runtime's (`nurl_malloc`, `nurl_vec_clone`, the panic journal's …) has no answer; nurlc writes none.
+- **A copy made part by part keeps each part for its release where a later one may panic** (AGORA-2055), or has no answer. That was asked of a closure's environment alone; of a struct, a copy whose registration in the panic journal was gone, or whose flag was never raised, or written over, was `validated`.
+
+### Changed
+
+- `string_from`, `string_new` and the other functions of std's that make a `String` of a buffer, or lend it as one, have an answer: 831 more functions of 323 programs, and none fewer.
+- **The copy of an enum is followed, of one that holds others of its own type too** (AGORA-2051): `Json` and all that holds one, a tree. Each variant copies the payloads that it owns, each in its place, as the core IR says what it owns. So is a copy of a closure in a field and of a `Vec` of options, and a conditional copy of any value whose copy is. Of 323 programs, 1,248 more functions are `validated` than in 0.30.3, and none fewer.
+- **The copy of an owned slice of owners is followed** (AGORA-2051), `[String` or `[Json`: a loop that puts each element's copy in its place, with what is made so far in the panic journal where an element's copy may panic. So is the copy of a struct with a text (`s`) that it views, and of a `Vec` of over-aligned elements. Every copy that nurlc makes has an answer now in each of the programs among the 323; four modules compiled on their own, with no `main`, have copies with none.
+
 ## [0.33.1] — 2026-12-30
 
 ### Fixed

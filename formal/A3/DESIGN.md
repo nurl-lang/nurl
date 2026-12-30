@@ -28,7 +28,7 @@ sequentially consistent runs has a data race behaves as if it were
 sequentially consistent. The theorem is cited, not mechanized (Boehm and
 Adve, PLDI 2008; Batty et al., POPL 2011). It asks that the program's atomics
 are `seq_cst` and its locks the model's. `stdlib/std/atomic.nu` uses
-`nurl_atomic_i64_*` (`stdlib/runtime_core.c`), which are `seq_cst`, and
+`nurl_atomic_i64_*` (`stdlib/runtime_hot.h`), which are `seq_cst`, and
 `Locked`, `Mutex` and `RwLocked` are the runtime's locks. The runtime's own
 weaker atomics are C code and in the trusted base. Scalar globals use relaxed
 atomics; `CLAIM.md` says why the claim still covers them.

@@ -428,7 +428,7 @@ if [ "$SPLIT_N" -lt 2 ]; then SPLIT_N=0; fi
 # functions that it calls of another.
 #
 # Not for what needs its own way: a sanitizer, -g, --coverage, a certificate
-# (which records its commands), another -O, NURL_LTO, and zig cc. Asked for here,
+# (which records its commands), another -O and NURL_LTO. Asked for here,
 # before nurlc runs; what the runtime has for it is looked at below.
 ONE_PASS=0
 case "${CLI_OPT:-${NURL_OPT:--O2}}" in
@@ -436,8 +436,7 @@ case "${CLI_OPT:-${NURL_OPT:--O2}}" in
         _os="$(uname -s)"
         if { [ "$_os" = Linux ] || [ "$_os" = FreeBSD ]; } && [ -z "${NURL_LTO:-}" ] && [ "$SAN" = 0 ] \
            && [ "$DEBUG_INFO" -eq 0 ] && [ "$COVERAGE" -eq 0 ] && [ "$CERTIFY" -eq 0 ] \
-           && [ "$EMIT_IR" -eq 0 ] && [ "$EMIT_ASM" -eq 0 ] \
-           && [ ! -x "${NURL_ZIG:-$SCRIPT_DIR/zig/zig}" ]; then
+           && [ "$EMIT_IR" -eq 0 ] && [ "$EMIT_ASM" -eq 0 ]; then
             ONE_PASS=1
         fi ;;
 esac
@@ -803,7 +802,12 @@ esac
 # still make a call to them while it links (nurl_zalloc,
 # stdlib/runtime_core.c).
 LINK_LEAN="-Wl,--as-needed -Wl,--gc-sections"
-case "$(uname -s)" in Darwin) LINK_LEAN="-Wl,-dead_strip_dylibs" ;; esac
+# (zig writes two hash tables of the dynamic symbols unless told; every
+# glibc and musl of today reads the GNU one.)
+case "$(uname -s)" in
+    Darwin) LINK_LEAN="-Wl,-dead_strip_dylibs" ;;
+    Linux) if [ "$USING_ZIG" = "1" ]; then LINK_LEAN="$LINK_LEAN -Wl,--hash-style=gnu"; fi ;;
+esac
 if grep -qE '@nurl_canvas_[a-z_]+' "$LLFILE"; then
     CANVAS_O="$SCRIPT_DIR/stdlib/canvas.o"
     if [ ! -f "$CANVAS_O" ]; then
@@ -1184,6 +1188,8 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
             echo "[runtime] building a runtime for $PROBED_CC_ID"
             # The same bitcode flavour build.sh gives runtime.o on this OS.
             _rt_lto="-flto"; [ "$(uname -s)" = "Linux" ] && _rt_lto="-flto=thin"
+            # (zig compiles for a shared library unasked; build.sh)
+            [ "$USING_ZIG" = "1" ] && _rt_lto="$_rt_lto -Xclang -pic-is-pie"
             mkdir -p "$_rt_dir"
             # (-g0: zig writes debug information unasked; build.sh)
             # shellcheck disable=SC2046
@@ -1200,15 +1206,16 @@ elif [ -f "$SCRIPT_DIR/stdlib/runtime.cflags" ] && [ -f "$SCRIPT_DIR/stdlib/runt
             # Its machine code and the bodies to inline, as build.sh makes them,
             # and as there none for a compiler that would pass them over.
             _rt_b="${_rt_own%.o}"
+            _rt_pie=""; [ "$USING_ZIG" = "1" ] && _rt_pie="-Xclang -pic-is-pie"
             printf 'declare i64 @nurl_simd128_native()\ndefine i64 @p() {\n  %%r = call i64 @nurl_simd128_native()\n  ret i64 %%r\n}\n' > "$_rt_b.probe.$$.ll"
             # shellcheck disable=SC2046,SC2086
-            if cc_run -O2 -g0 -ffunction-sections -fdata-sections $(cat "$SCRIPT_DIR/stdlib/runtime.cflags") \
+            if cc_run -O2 -g0 $_rt_pie -ffunction-sections -fdata-sections $(cat "$SCRIPT_DIR/stdlib/runtime.cflags") \
                     -c "$SCRIPT_DIR/stdlib/runtime.c" -o "$_rt_b.native.o.$$" \
-               && cc_run -O2 -g0 -flto=thin -c "$SCRIPT_DIR/stdlib/runtime_hot.c" -o "$_rt_b.hot.bc.$$"; then
+               && cc_run -O2 -g0 $_rt_pie -flto=thin -c "$SCRIPT_DIR/stdlib/runtime_hot.c" -o "$_rt_b.hot.bc.$$"; then
                 # (That it passes them over is remembered; that one of the two
                 # did not compile is not, and the next build tries again.)
                 # shellcheck disable=SC2086
-                if cc_run -O3 -Xclang -mlink-builtin-bitcode -Xclang "$_rt_b.hot.bc.$$" $OPAQUE_FLAGS $QUIET_FLAGS \
+                if cc_run -O3 -Xclang -O3 -Xclang -mlink-builtin-bitcode -Xclang "$_rt_b.hot.bc.$$" $OPAQUE_FLAGS $QUIET_FLAGS \
                         -S "$_rt_b.probe.$$.ll" -o "$_rt_b.probe.$$.s" \
                    && ! grep -q nurl_simd128_native "$_rt_b.probe.$$.s"; then
                     mv "$_rt_b.native.o.$$" "$_rt_b.native.o"
@@ -1330,6 +1337,8 @@ fi
 # module that only the compiler sees ($LLFILE stays what nurlc wrote).
 # A function with features of its own and no CPU (`+neon,+aes`) gets the
 # CPU and its features in front of them; one with a CPU keeps it.
+#
+# (One pass needs none of it: there the CPU is told to the compiler itself.)
 ZIG_STAMP=0
 if [ "$USING_ZIG" = "1" ] && [ -n "$LTO_FLAG" ] && [ -n "$ZIG_CPU" ]; then ZIG_STAMP=1; fi
 zig_stamp() { # <src.ll> <out.ll>
@@ -1382,10 +1391,11 @@ fi
 # section of its own, so that the link drops those that none does.)
 PART_FLAGS=""
 if [ "$ONE_PASS" -eq 1 ] && [ "$SPLIT_N" -gt 0 ]; then PART_FLAGS="-fdata-sections"; fi
+# (-Xclang -O3: zig drops the -O of an IR input, see ZIG_BIN above.)
 cc_c() {
     if [ "$ONE_PASS" -eq 1 ]; then
         # shellcheck disable=SC2086
-        cc_run -O3 -ffunction-sections $PART_FLAGS -mllvm -align-all-functions=6 -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" \
+        cc_run -O3 -Xclang -O3 -ffunction-sections $PART_FLAGS -mllvm -align-all-functions=6 -Xclang -mlink-builtin-bitcode -Xclang "$RUNTIME_HOT" \
             $OPAQUE_FLAGS $QUIET_FLAGS -c "$1" -o "$2"
     else
         # shellcheck disable=SC2086
@@ -1396,7 +1406,7 @@ cc_c() {
 # is part of the key: $OPT and $OPAQUE_FLAGS, or one pass and its bodies.
 cc_c_cached() {
     if [ -n "$OBJ_CACHE_DIR" ]; then
-        _ck="$( { cksum < "$1"; [ "$ONE_PASS" -eq 1 ] && { echo "one1$PART_FLAGS"; cksum < "$RUNTIME_HOT"; }; echo "$OPT$OPAQUE_FLAGS${PROBE_CACHE##*.}"; } | cksum | tr -s ' \t' '_')"
+        _ck="$( { cksum < "$1"; [ "$ONE_PASS" -eq 1 ] && { echo "one3$PART_FLAGS"; cksum < "$RUNTIME_HOT"; }; echo "$OPT$OPAQUE_FLAGS${PROBE_CACHE##*.}"; } | cksum | tr -s ' \t' '_')"
         _hit="$OBJ_CACHE_DIR/$_ck.o"
         if [ -f "$_hit" ] && cp "$_hit" "$2" 2>/dev/null; then
             touch "$_hit" 2>/dev/null || true
