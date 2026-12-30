@@ -25,6 +25,7 @@ $ `stdlib/std/thread.nu`
     : ~ i seen 0
     : ~ i rounds 0
     ~ && == seen 0 < rounds 100000 {
+        : ( Vec MetricShot ) _shots ( metric_read r )
         = seen 1
         ~ m all { ? || == 0 ( vec_len [f] ( metric_bounds m ) ) ( metric_is_exponential m ) { = seen 0 } {} }
         = rounds + rounds 1
