@@ -1946,6 +1946,25 @@ pnc1 a_call_of_the_checker_s_own_name "validated 0, unsupported 1" 's/@__nurl_fn
 SLB="$D/slice_literals_on_both_ways_in_a_loop.nu"
 "$NURLC" "$SLB" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SLB" > "$TMP/pnc.core"
 pnc1 slice_literals_on_both_ways_in_a_loop "$ONE" '' __nurl_fn.body
+# (AGORA-2112) What a function takes is its own from the start, whether or not a line names it
+TNL="$D/a_text_taken_and_not_looked_at.nu"
+"$NURLC" "$TNL" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TNL" > "$TMP/pnc.core"
+pnc1 a_text_taken_and_released "$ONE" '' __nurl_fn.gone
+pnc1 a_text_taken_that_no_line_names "validated 0," '{/%r0/d}' __nurl_fn.gone
+pnc1 a_text_taken_and_released_on_one_way_alone "validated 0," '{/ = alloca \|^  store \|@__dropif_/d; s/^  ret i64 \(.*\)$/  %w = icmp eq i64 %.k, 3\n  br i1 %w, label %w1, label %w2\nw1:\n  call void @__dropifv_String(i1 true, %String %.a)\n  br label %w2\nw2:\n&/}' __nurl_fn.gone
+pnc1 a_raw_text_kept_a_view_of "$ONE" '' __nurl_fn.named
+# (…and is no mismatch in a module that releases a raw text somewhere: there `i8*` is a type
+# that owns)
+cp "$TMP/pnc.ll" "$TMP/pnc_rt.ll"
+printf 'define void @__dropifv_rawstr(i1 %%c, i8* %%v) {\nentry:\n  call void @nurl_free(i8* %%v)\n  ret void\n}\ndefine void @__nurl_fn.uses_it(i8* %%.v) {\nentry:\n  call void @__dropifv_rawstr(i1 true, i8* %%.v)\n  ret void\n}\n' >> "$TMP/pnc.ll"
+pnc1 a_raw_text_kept_a_view_of_where_others_are_owned "validated 0, unsupported 1, mismatch 0" '' __nurl_fn.named
+cp "$TMP/pnc_rt.ll" "$TMP/pnc.ll"
+# A buffer given the name of another type (`( Vec u8 )` to `String`) is the same value yet
+pnc1 a_buffer_made_a_string "$ONE" '' __nurl_fn.string_from
+SFS="$(sed -n '/@__nurl_fn\.string_from(/,/^}/s/^  %[a-z0-9]* = getelementptr %Vec__u8, ptr \(%r[0-9]*\), i32 0, i32 0$/\1/p' "$TMP/pnc.ll")"
+pnc1 a_buffer_released_and_handed_back_as_a_string "validated 0," '{s/^\(  %r[0-9]*\) = insertvalue %String zeroinitializer, i8\* \(%r[0-9]*\), 0$/&\n  call void @__dropif_Vec__u8(i1 true, ptr '"$SFS"')/}' __nurl_fn.string_from
+pnc1 a_buffer_released_and_handed_back_through_a_cast "validated 0," '{s/^\(  %r[0-9]*\) = insertvalue %String zeroinitializer, i8\* \(%r[0-9]*\), 0$/  %zc = ptrtoint i8* \2 to i64\n  %zp = inttoptr i64 %zc to i8*\n\1 = insertvalue %String zeroinitializer, i8* %zp, 0\n  call void @__dropif_Vec__u8(i1 true, ptr '"$SFS"')/}' __nurl_fn.string_from
+pnc1 a_buffer_released_and_handed_back_through_a_local "validated 0," '{s/^\(  %r[0-9]*\) = insertvalue %String zeroinitializer, i8\* \(%r[0-9]*\), 0$/  %zl = alloca i8*\n  store i8* \2, i8** %zl\n  %zp = load i8*, i8** %zl\n\1 = insertvalue %String zeroinitializer, i8* %zp, 0\n  call void @__dropif_Vec__u8(i1 true, ptr '"$SFS"')/}' __nurl_fn.string_from
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

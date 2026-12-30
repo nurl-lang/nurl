@@ -142,9 +142,10 @@ def main():
                 fh.write(text[:m.start()] + body + text[m.end():])
             run = subprocess.run([cert, "tv", path, "--sums", a.core, "--core", a.core, "--journal", "--fn", name],
                                  capture_output=True, text=True, check=False)
-            # (a run with no summary has said nothing: not that the edit is refused)
+            # (a run with no summary, or that ends in a crash, has said nothing: not that the edit is refused)
             got = re.search(r"^validated (\d+), unsupported \d+, mismatch \d+", run.stdout, re.M)
-            if not got:
+            # (3: a mismatch among the answers)
+            if not got or run.returncode not in (0, 3):
                 sys.exit("%s: no answer for %s (exit %d): %s" % (cert, name, run.returncode, run.stderr.strip()[-300:]))
             return got.group(1) == "1"
 

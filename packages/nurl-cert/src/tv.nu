@@ -5229,6 +5229,13 @@ $ `tv_init.nu`
 
 // Does `f` name a function `@__tv.…`? Such a name is this checker's own (`__tv_slice_norm`
 // writes calls of one, and they are taken for what they are read as), never a program's.
+// Does the summary of the function `fkey` say that it takes parameter `pi`, to release or hand on?
+@ __tv_param_sunk TvCtx ctx s fkey i pi → b {
+    : i si ( ll_map_get . ctx sink_of fkey )
+    // (not one it only keeps a view of, `keeps=`: that stays its caller's)
+    ^ && && >= si 0 ( tv_vec_has_i ( vec_at [( Vec i )] . ctx sink_idxs si ) pi ) ! ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs si ) pi )
+}
+
 @ __tv_names_own LlFn f → b {
     : ~ i k 0
     ~ < k ( vec_len [LlBlock] . f blocks ) {
@@ -5365,6 +5372,186 @@ $ `tv_init.nu`
     }
     ? ! made { ^ @ ?LlFn { F } } {}
     ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
+}
+
+// Does `f` make a value of a type from a pointer alone (`U zeroinitializer, i8* %q, 0`)?
+@ __tv_wraps_a_pointer LlFn f → b {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( string_ends_with l `, 0` ) | ( string_contains l ` zeroinitializer, i8* ` ) ( string_contains l ` zeroinitializer, ptr ` ) { ^ T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// A buffer in a slot given the name of another type, as std's `String` and `( Vec u8 )` are of each
+// other:
+//   %p = getelementptr T, ptr %slot, i32 0, i32 0
+//   %q = load i8*, ptr %p
+//   %v = insertvalue U zeroinitializer, i8* %q, 0
+// Both are one pointer, to a `Vec`'s memory with elements of one type: what `U` releases is what
+// `T` does. Where nothing else names `%p` or `%q`, `%v` is the value in the slot: read as a load
+// of it, it is followed as any is. None where the function has no such lines.
+@ __tv_retype_norm LlFn f LlMod m TvCtx ctx → ?LlFn {
+    : ~ ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+    : ~ b made F
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ~ i bi 0
+    ~ < bi nb {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
+        : ( Vec String ) ls . blk lines
+        : ~ ( Vec String ) out ( vec_new [String] )
+        : ~ i li 0
+        ~ < li ( vec_len [String] ls ) {
+            : String l ? < + li 2 ( vec_len [String] ls ) ( __tv_retyped f m ctx ls + li 2 ) ( string_new )
+            ? == 0 ( string_len l ) { ( vec_push [String] out ( string_clone ( vec_at [String] ls li ) ) ) } {
+                ( vec_push [String] out l )
+                = made T
+                = li + li 2
+            }
+            = li + li 1
+        }
+        ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . blk label ) out } )
+        = bi + bi 1
+    }
+    ? ! made { ^ @ ?LlFn { F } } {}
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
+}
+
+// Does a value of type `ty` own something, and hold a pointer first?
+@ __tv_ptr_owner TvCtx ctx LlMod m String ty → b {
+    ? ! ( tv_owns ctx m ( string_data ty ) ) { ^ F } {}
+    : ( Vec String ) fs ( __tv_named_fields m ( string_data ty ) )
+    ? == 0 ( vec_len [String] fs ) { ^ F } {}
+    : String f0 ( string_trim ( vec_at [String] fs 0 ) )
+    ^ | ( nc_is f0 `ptr` ) ( string_ends_with f0 `*` )
+}
+
+// Is the memory of an owner in `f` still made a value of an owning type by its pointer alone
+// (__tv_retype_norm has read what it can): `U zeroinitializer` with a pointer taken from the first
+// field of an owner, in a slot or a register? The walk takes that for a value of its own, and would
+// pass over that the owner had released it.
+@ __tv_retype_stray LlFn f LlMod m TvCtx ctx → b {
+    // (by register: 1 the place of an owner's first field, 2 the pointer there)
+    : ( HashMap String i ) of ( map_new [String i] )
+    // (what the function is lent, and the slots it is put in, once: no release of those passes
+    // anyway, and one more count of a shared one, `arc_clone`, is made so)
+    : ( HashMap String i ) lent ( map_new [String i] )
+    : ( HashMap String i ) given ( map_new [String i] )
+    : String fkey ( __tv_core_key m ctx ( string_data . f name ) )
+    : ~ i pk 0
+    ~ < pk ( vec_len [String] . f params ) {
+        ? ! ( __tv_param_sunk ctx ( string_data fkey ) pk ) { ( ll_map_set lent ( string_data ( vec_at [String] . f params pk ) ) 1 ) } {}
+        = pk + pk 1
+    }
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : s l ( string_data ( vec_at [String] ls j ) )
+            : i gp ( nurl_str_find l ` = getelementptr %` )
+            : i ex ( nurl_str_find l ` = extractvalue %` )
+            : i to ? >= gp 0 ( nurl_str_find l `, ` ) ( nurl_str_find l ` %` )
+            : ~ i kind 0
+            ? && >= gp 0 != 0 ( nurl_str_ends l `, i32 0, i32 0` ) {
+                ? && ! ( ll_map_has lent ( string_data ( __tv_gep_base l ) ) ) ( __tv_ptr_owner ctx m ( string_from ( nurl_str_slice l + gp 17 - to + gp 17 ) ) ) { = kind 1 } {}
+            } {}
+            ? && >= ex 0 != 0 ( nurl_str_ends l `, 0` ) {
+                : String rest ( string_from ( nurl_str_slice l + ex 16 - ( nurl_str_len l ) + ex 16 ) )
+                : i sp ( nurl_str_find ( string_data rest ) ` ` )
+                ? && && > sp 0 ! ( ll_map_has lent ( string_data ( string_substr rest + sp 1 - - ( string_len rest ) sp 4 ) ) ) ( __tv_ptr_owner ctx m ( string_substr rest 0 sp ) ) { = kind 2 } {}
+            } {}
+            : LlStore st ( ll_parse_store l )
+            ? != . st status 0 {
+                // (a slot given something else too is lent no more)
+                ? && ( ll_map_has lent ( string_data . st val ) ) ! ( ll_map_has given ( string_data . st ptr ) ) { ( ll_map_set lent ( string_data . st ptr ) 1 ) } { ( ll_map_del lent ( string_data . st ptr ) ) }
+                ( ll_map_set given ( string_data . st ptr ) 1 )
+            } {}
+            ? && == kind 0 > ( map_len [String i] of ) 0 {
+                : LlLoad ld ( ll_parse_load l )
+                ? && == . ld status 1 == 1 ( ll_map_get of ( string_data . ld ptr ) ) { = kind 2 } {}
+                // (…put in a local, to be read again there)
+                ? && == . st status 1 == 2 ( ll_map_get of ( string_data . st val ) ) { ( ll_map_set of ( string_data . st ptr ) 1 ) } {}
+                // (a cast of it)
+                ? | | >= ( nurl_str_find l ` = bitcast ` ) 0 >= ( nurl_str_find l ` = ptrtoint ` ) 0 >= ( nurl_str_find l ` = inttoptr ` ) 0 {
+                    : ( Vec String ) ws ( string_split ( string_trim ( vec_at [String] ls j ) ) ` ` )
+                    ? && > ( vec_len [String] ws ) 4 == 2 ( ll_map_get of ( string_data ( vec_at [String] ws 4 ) ) ) { = kind 2 } {}
+                } {}
+                : i iv ( nurl_str_find l ` = insertvalue %` )
+                : i zi ( nurl_str_find l ` zeroinitializer, ` )
+                ? && >= iv 0 > zi iv {
+                    : LlInsert in ( ll_insertvalue l )
+                    ? && && . in ok == 2 ( ll_map_get of ( string_data . in elt_reg ) ) ( tv_owns ctx m ( nurl_str_slice l + iv 15 - zi + iv 15 ) ) { ^ T } {}
+                } {}
+            } {}
+            ? > kind 0 {
+                : ~ i e 0
+                ?? ( ll_lhs_reg ( slice_of_str l ) e ) { T d → { ( ll_map_set of ( string_data d ) kind ) } F → {} }
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// The load that line `li` and the two above it are (__tv_retype_norm); `` where they are none.
+@ __tv_retyped LlFn f LlMod m TvCtx ctx ( Vec String ) ls i li → String {
+    : s l ( string_data ( vec_at [String] ls li ) )
+    ? < ( nurl_str_find l ` zeroinitializer, ` ) 0 { ^ ( string_new ) } {}
+    : LlInsert in ( ll_insertvalue l )
+    ? | ! . in ok ! ( nc_is . in idx_key `0` ) { ^ ( string_new ) } {}
+    : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls - li 1 ) ) )
+    : ~ i e1 0
+    : String q ?? ( ll_lhs_reg ( slice_of_str ( string_data ( vec_at [String] ls - li 1 ) ) ) e1 ) { T d → d F → ( string_new ) }
+    ? | | != . ld status 1 ! ( nc_is . ld ty `i8*` ) ! ( string_eq q . in elt_reg ) { ^ ( string_new ) } {}
+    : String g ( string_trim ( vec_at [String] ls - li 2 ) )
+    : ~ i e2 0
+    : String p ?? ( ll_lhs_reg ( slice_of_str ( string_data g ) ) e2 ) { T d → d F → ( string_new ) }
+    : i at ( nurl_str_find ( string_data g ) ` = getelementptr %` )
+    : i to ( nurl_str_find ( string_data g ) `, ptr %` )
+    ? | | | < at 0 < to at ! ( string_eq p . ld ptr ) ! ( string_ends_with g `, i32 0, i32 0` ) { ^ ( string_new ) } {}
+    : String t ( string_substr g + at 17 - to + at 17 )
+    : String slot ( string_substr g + to 6 - - ( string_len g ) + to 6 14 )
+    // (the other type: after `insertvalue `)
+    : i ui ( nurl_str_find l ` = insertvalue %` )
+    ? | < ui 0 ! ( ll_is_reg ( string_data slot ) ) { ^ ( string_new ) } {}
+    : String u ( string_substr ( vec_at [String] ls li ) + ui 15 - ( nurl_str_find l ` zeroinitializer, ` ) + ui 15 )
+    // (each a `Vec`'s one pointer, of elements of one type)
+    : i kt ( ll_map_get . ctx vec_elem ( string_data t ) )
+    : i ku ( ll_map_get . ctx vec_elem ( string_data u ) )
+    ? | < kt 0 < ku 0 { ^ ( string_new ) } {}
+    ? ! ( string_eq ( tg_norm ( string_data ( vec_at [String] . ctx vec_elems kt ) ) ) ( tg_norm ( string_data ( vec_at [String] . ctx vec_elems ku ) ) ) ) { ^ ( string_new ) } {}
+    ? | ! ( nc_is ( __tv_one_ptr_path m t 0 ) `, 0` ) ! ( nc_is ( __tv_one_ptr_path m u 0 ) `, 0` ) { ^ ( string_new ) } {}
+    // (nothing else names the place or the pointer)
+    : ~ i np 0
+    : ~ i nq 0
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) bl . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] bl ) {
+            : s x ( string_data ( vec_at [String] bl j ) )
+            ? ( ll_has_reg_tok x ( string_data p ) ) { = np + np 1 } {}
+            ? ( ll_has_reg_tok x ( string_data q ) ) { = nq + nq 1 } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ? | != np 2 != nq 2 { ^ ( string_new ) } {}
+    : String o ( __tv_cn_cat4 `  ` ( string_data . in res ) ` = load ` ( string_data t ) )
+    ( string_push_str o `, ` )
+    ( string_push_str o ( string_data t ) )
+    ( string_push_str o `* ` )
+    ( string_push_str o ( string_data slot ) )
+    ^ o
 }
 
 // The base of the line `l`, a `getelementptr`: the last word of its second operand.
@@ -5547,8 +5734,13 @@ $ `tv_init.nu`
     : ( HashMap String i ) clo_own ( map_new [String i] )
     : LlFn f1 ?? ( __tv_clo_norm f0 clo_own ) { T g → g F → f0 }
     // (AGORA-2059) a slice literal read as a call that makes one
-    : LlFn f ?? ( __tv_slice_norm f1 m ) { T g → g F → f1 }
+    : LlFn f2 ?? ( __tv_slice_norm f1 m ) { T g → g F → f1 }
+    // a buffer read as another type of the same one
+    // (most functions make no such value: asked once)
+    : b wraps ( __tv_wraps_a_pointer f2 )
+    : LlFn f ?? ? wraps ( __tv_retype_norm f2 m ctx ) @ ?LlFn { F } { T g → g F → f2 }
     : i flat ( __tv_clone_flat_slice f00 m ctx )
+    ? && wraps ( __tv_retype_stray f m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a value's memory given the name of another type, where nothing follows it` ) } {}
     : i owners ( __tv_clone_own_slice f00 m ctx )
     ? == owners 1 { ^ ( __tv_res_one ( string_data . f00 name ) ) } {}
     ? || | == flat 2 == owners 2 && == flat 0 ( __tv_slice_stray f ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slice of a new block, not made as nurlc writes a literal` ) } {}
@@ -8306,6 +8498,14 @@ $ `tv_init.nu`
                     ( vec_push [TvOp] ops lop )
                     : b _ok ( tv_step_abs abs lop )
                 } {}
+                // (AGORA-2112) one its summary says it takes: the function's own from here on
+                // (`D.Tie`'s arrival of a `sink`), whether or not a line names it
+                : b changed ( tv_vec_has_i chg_slots ( vec_at [i] param_slots j ) )
+                ? && && ! ( vec_at [b] param_is_lent j ) ! changed ( __tv_param_sunk ctx fkey ( vec_at [i] param_index j ) ) {
+                    : TvOp nop @ TvOp { OP_NEW ( vec_at [i] param_slots j ) 0 }
+                    ( vec_push [TvOp] ops nop )
+                    : b _ok ( tv_step_abs abs nop )
+                } {}
                 // (AGORA-1269) a parameter changed through its handle: no op,
                 // its value marked the caller's
                 ? ( tv_vec_has_i chg_slots ( vec_at [i] param_slots j ) ) { ( vec_set [i] . abs sg ( vec_at [i] param_slots j ) SG_CHG ) } {}
@@ -9313,11 +9513,13 @@ $ `tv_init.nu`
                                         ? >= psrc 0 {
                                             // Moved/copied from register slot `psrc` (or borrowed param -> stays SS_LENT)
                                             : i psk ( vec_at [i] . abs sk psrc )
-                                            ? & & == psk SS_EMPTY & >= psrc n_alloca < psrc n_fixed ! ( tv_chg abs psrc ) {
+                                            ? & & | == psk SS_EMPTY == psk SS_LIVE & >= psrc n_alloca < psrc n_fixed ! ( tv_chg abs psrc ) {
                                                 // Owning (non-lent) parameter materialized into local slot `si`
-                                                : TvOp nop @ TvOp { OP_NEW psrc 0 }
-                                                ( vec_push [TvOp] ops nop )
-                                                : b _o1 ( tv_step_abs abs nop )
+                                                ? == psk SS_EMPTY {
+                                                    : TvOp nop @ TvOp { OP_NEW psrc 0 }
+                                                    ( vec_push [TvOp] ops nop )
+                                                    : b _o1 ( tv_step_abs abs nop )
+                                                } {}
                                                 : TvOp cop @ TvOp { OP_COPY si psrc }
                                                 ( vec_push [TvOp] ops cop )
                                                 ? ! ( tv_step_abs abs cop ) {

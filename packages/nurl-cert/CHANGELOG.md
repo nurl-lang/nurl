@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.32.2] — 2026-12-30
+
+### Fixed
+
+- **An owner that a function takes (`sink`) is its own from the start** (AGORA-2112), as in the model. It was met where a line first named it: a function in which none did was `validated`, though it leaked what it was given on every call. nurlc writes no such function; no program of the tree loses its answer.
+- **A buffer released and handed back under another type's name was `validated`**: `String` and `( Vec u8 )` are made of each other by the pointer alone, and what came of it was taken for a value of its own. It is the value in the slot, and followed as that; made in any other way of an owner's memory, there is no answer. nurlc writes no such release.
+
+### Changed
+
+- `string_from`, `string_new` and the other functions of std's that make a `String` of a buffer, or lend it as one, have an answer: 831 more functions of 323 programs, and none fewer.
+
 ## [0.32.1] — 2026-12-30
 
 ### Fixed
