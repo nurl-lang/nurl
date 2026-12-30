@@ -1566,7 +1566,9 @@ boundary:
   shared, or lends only read-only views), and `% Resource` only changes
   when a cycle is collected (§7.7). A safe module may write
   `% Frozen T { }` on a type with a `Cell` inside: the compiler then
-  rejects more, never less — what a frozen `T` lends is read-only, and
+  rejects more, never less — what a frozen `T` lends is read-only, also
+  where `T` is asserted `% Sync` as well (the two marks together promise that
+  threads read it at once, not that `T` orders changes), and
   the `Cell` still does not make `T` `Sync`, so it cannot reach two
   threads through an `Arc` or a read guard either.
 - **Foreign-function claims.** A foreign (`&`) declaration's `in`, `sync`
