@@ -178,6 +178,10 @@ if $NURL tests/jpeg_whole.nu "$WORK/whole" >/dev/null 2>"$WORK/build.err"; then
     got=$("$WORK/whole" "$WORK/jm/three_scans.jpg" "$WORK/jm/one_scan_of_three.jpg" "$WORK/jm/a_scan_twice.jpg" "$WORK/j420.jpg"); rc=$?
     if [ "$rc" = 0 ] && [ "$(echo $got)" = "1 2 2 1" ]; then echo "  PASS a missing component is reported"
     else echo "  FAIL a missing component is reported: $got"; V=1; fi
+    # made as its rows come in, a picture is the one that its whole planes give
+    got=$("$WORK/whole" "$WORK"/jm/*.jpg | grep -c '^-'); n=$(ls "$WORK"/jm/*.jpg | wc -l)
+    if [ "$got" = 0 ] && [ "$n" -gt 200 ]; then echo "  PASS $n files, cut and changed at 48 places each: the same picture both ways"
+    else echo "  FAIL $got of $n files differ between jpeg_decode and jpeg_planes_image"; V=1; fi
 else echo "  FAIL could not build jpeg_whole:"; tail -8 "$WORK/build.err"; V=1; fi
 
 echo "[5/5] JPEG encode (444/420/422/gray; self-decode + Pillow re-decode)"
