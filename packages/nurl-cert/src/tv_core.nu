@@ -150,6 +150,9 @@ $ `shape.nu`
     ( HashMap String i ) asked
     // (AGORA-2140) the functions that do not return (tv_end.nu), filled at the first question
     ( HashMap String i ) stops
+    // (AGORA-2139) the functions of the core IR, and those of them it says are `unsafe` (tv_raw.nu)
+    ( HashMap String i ) of_core
+    ( HashMap String i ) unsafe_fn
 }
 
 @ tv_capture_changed TvCtx ctx s fnm i k → b {
@@ -196,6 +199,8 @@ $ `shape.nu`
         ( map_new [String i] )
         ( vec_new [( Vec String )] )
         ( vec_new [( Vec TvPay )] )
+        ( map_new [String i] )
+        ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
@@ -618,6 +623,9 @@ $ `shape.nu`
             : s c0 ( string_data ( vec_at [String] cols 0 ) )
             ? & != 0 ( nurl_str_eq c0 `fn` ) > nc 1 {
                 = cur ( tv_ll_name ( string_data ( vec_at [String] cols 1 ) ) )
+                ( ll_map_set . ctx of_core ( string_data cur ) 1 )
+                // (the first bit of its flags, the seventh word)
+                ? && > nc 6 == 1 % ( nurl_str_to_int ( string_data ( vec_at [String] cols 6 ) ) ) 2 { ( ll_map_set . ctx unsafe_fn ( string_data cur ) 1 ) } {}
                 ? > nc 2 {
                     ( ll_map_set fret ( string_data cur ) ( vec_len [String] frets ) )
                     ( vec_push [String] frets ( string_clone ( vec_at [String] cols 2 ) ) )

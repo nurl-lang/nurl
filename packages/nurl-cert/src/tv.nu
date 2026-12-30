@@ -16,6 +16,7 @@ $ `llvm_ir.nu`
 $ `tv_core.nu`
 $ `tv_env.nu`
 $ `tv_end.nu`
+$ `tv_raw.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -6149,6 +6150,10 @@ $ `tv_init.nu`
     // frame that is gone
     // (AGORA-2140) a run that comes to an `unreachable` is LLVM's to continue as it likes
     ? ( te_falls_off ctx f000 . ctx stops ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a run may come to a line that says none does (unreachable)` ) } {}
+    // (AGORA-2139) and in checked code nobody releases an address nothing follows
+    ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) > ( tr_loose f000 ) 0 {
+        ^ ( __tv_res_unsup ( string_data . f00 name ) `a release of an address made of a number or read out of memory, in checked code` )
+    } {}
     ? && journal ( __tv_glue_astray m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot in the panic journal whose destructor a panic leaves out` ) } {}
     ? && journal ( __tv_journal_left f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot of its own left in the panic journal at a return` ) } {}
     : s why ( ti_unset f00 m )
