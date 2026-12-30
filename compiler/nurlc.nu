@@ -24964,7 +24964,11 @@ unsafe @ eng_byte s w i k → i {
     ~ < k ( sq_len al ) {
         : i a ( sq_at al k )
         : i x ( pl_var a )
-        ? && && == ( pl_path a ) 0 == ( fv_kind x ) VK_PARAM && >= ( fv_pidx x ) g_f_ncap && == ( st_own st x ) OW_P || ! lent_back == ( fp_mode ( fv_pidx x ) ) PM_INOUT { = out ( sq_add out a ) } {}
+        // (…or the payload of its option or result, `?? o { T p → { : ~ X b p ? c { = b (
+        // mk ) } {} ( vec_push [X] v b ) } … }`: the push took it, and nothing said so.
+        // AGORA-2113)
+        : b pay && && != ( pl_path a ) 0 ( __ep_wrapped a ) && ! g_own_ret == ( fv_kind x ) VK_PARAM
+        ? && && || pay == ( pl_path a ) 0 == ( fv_kind x ) VK_PARAM && >= ( fv_pidx x ) g_f_ncap && == ( st_own st x ) OW_P ? pay == ( fp_mode ( fv_pidx x ) ) PM_IN || ! lent_back == ( fp_mode ( fv_pidx x ) ) PM_INOUT { = out ( sq_add out a ) } {}
         = k + k 1
     }
     ^ out
@@ -24978,6 +24982,8 @@ unsafe @ eng_byte s w i k → i {
     ~ < k ( sq_len names ) {
         : i a ( sq_at names k )
         : i x ( pl_var a )
+        // (A payload leaves its option, as it does by its own name.)
+        ? != ( pl_path a ) 0 { ( take_payload st ( av_make OW_L 0 ( sq_add 0 a ) 0 F ) line T ) = k + k 1 continue } {}
         // (…or, an `inout` one, is given an empty place: __take_payload.)
         ? ( __eng_inout_name_empties x ) { ( st_gone_add st ( pl_make x 0 ) ) } { ( __eng_param_given st x ) }
         ( eng_effect st a EF_REPLACE line 0 )

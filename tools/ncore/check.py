@@ -3017,17 +3017,27 @@ class FnCheck:
         if av is None or not av.alias or not self.nc_local(vid) or vid in self.join_lent or vid in self.call_binds or av.call:
             return frozenset()
         lent_back = is_ret and vid in self.join_bound
+        # (…or the payload of its option or result, `?? o { T p → { : ~ X b p
+        # ? c { = b ( mk ) } {} ( vec_push [X] v b ) } … }`, AGORA-2113)
+        def stands(a):
+            mode = self.fn.modes[self.pidx[a[0]]]
+            if a[1]:
+                return not is_ret and mode == "in" and all(e.startswith("#") for e in a[1])
+            return not lent_back or mode == "inout"
         return frozenset(a for a in av.alias
-                         if not a[1] and a[0] in self.fn.vars and self.fn.vars[a[0]].kind == "param"
+                         if a[0] in self.fn.vars and self.fn.vars[a[0]].kind == "param"
                          and self.pidx.get(a[0], -1) >= self.ncap
-                         and a[0] in st.vals and st.vals[a[0]].own == "P"
-                         and (not lent_back or self.fn.modes[self.pidx[a[0]]] == "inout"))
+                         and a[0] in st.vals and st.vals[a[0]].own == "P" and stands(a))
 
     def params_given(self, st, vid, av, line, is_ret=False):
         """…which such a name, taken over, takes with it: this function takes
         the parameter over, and it is moved on some paths."""
         names = self.param_names(st, vid, av, is_ret)
         for a in sorted(names):
+            if a[1]:
+                # (a payload leaves its option, as it does by its own name)
+                self.take_payload(st, AV("L", (), {a}, frozenset()), line)
+                continue
             if self.inout_empties(a[0]):
                 # (an `inout` one is given an empty place: take_payload)
                 st.gone = st.gone | {(a[0], ())}
