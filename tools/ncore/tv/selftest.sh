@@ -26,7 +26,10 @@ fi
 if [ "${NURL_TV_REQUIRE_LEAN:-0}" = 1 ] && [ -z "$LEAN_BIN" ]; then
   echo "FAIL: NURL_TV_REQUIRE_LEAN=1, but no lean or no built formal/.lake/build/lib/lean"; exit 1
 fi
-lean_checks=0
+# The kernel's part is by far the longest and its files share nothing: each is
+# kept in KERNEL_DIR with the name of what it proves, and they are checked
+# side by side at the end.
+KERNEL_DIR="$TMP/kernel"; mkdir -p "$KERNEL_DIR"
 # AGORA-1056: a refusal is the kernel's too. Every `tv` run below goes
 # through a wrapper that also writes, for each refused function, the graph
 # read and a failing run of it (`--refute-lean`); at the end the kernel
@@ -70,7 +73,7 @@ read -r VS VF WS WF AC <<< "$(regs_a "$TMP/a.ll")"
 [ -n "$AC" ] || { echo "FAIL: f's slots and branch are not found in the LLVM"; fail=1; }
 # vok <fn> <.ll> [args]: a positive control: no mismatch in the module,
 # <fn> itself validated (not merely left unsupported), and Lean `Drops.lean`
-# passes `decide +kernel` when Lean is available.
+# passes `decide +kernel` when Lean is available (kept here, checked at the end).
 vok() {
   local fn="$1" out; shift
   out="$("$NURL_CERT" tv "$@" --emit-lean "$TMP/vok_drops.lean" -v)"
@@ -79,8 +82,9 @@ vok() {
   case "$(echo "$out" | tail -1)" in *"mismatch 0"*) ;; *) return 1 ;; esac
   ! echo "$out" | grep -q "$fn[: ]" || return 1
   if [ -n "$LEAN_BIN" ]; then
-    "$LEAN_BIN" --threads=2 "$TMP/vok_drops.lean" >/dev/null 2>&1 || return 1
-    lean_checks=$((lean_checks + 1))
+    local kept; kept="$(mktemp "$KERNEL_DIR/control.XXXXXX")" || return 1
+    cp "$TMP/vok_drops.lean" "$kept.lean" || return 1
+    printf '%s of %s\n' "$fn" "$(basename "$1")" > "$kept.what"
   fi
 }
 vok __nurl_fn.f "$TMP/a.ll" || { echo "FAIL: the unedited program does not validate"; fail=1; }
@@ -3497,9 +3501,26 @@ for rf in "$REF_DIR"/*.lean; do
     echo "FAIL: a refusal with no run for the kernel: ${u#-- unrefuted: }"; fail=1
   done < <(grep "^-- unrefuted: " "$rf")
   if [ -n "$LEAN_BIN" ] && grep -q "^theorem " "$rf"; then
-    "$LEAN_BIN" --threads=2 "$rf" > "$rf.out" 2>&1 || { echo "FAIL: the kernel does not check the refutations in $(basename "$rf")"; sed 's/^/    /' "$rf.out" | head -20; fail=1; }
+    cp "$rf" "$KERNEL_DIR/refuted.$(basename "$rf")" || fail=1
+    echo "the refutations in $(basename "$rf")" > "$KERNEL_DIR/refuted.$(basename "$rf" .lean).what"
   fi
 done
+# Every kept file through the kernel, a core each. A file is checked when its
+# own `.ok` is there: one that was not run at all has none.
+lean_checks=0
+if [ -n "$LEAN_BIN" ]; then
+  export LEAN_BIN
+  find "$KERNEL_DIR" -name '*.lean' -print0 | xargs -0 -r -n 1 -P "${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}" \
+    bash -c '"$LEAN_BIN" --threads=1 "$1" > "${1%.lean}.out" 2>&1 && : > "${1%.lean}.ok"' _
+  for kf in "$KERNEL_DIR"/*.lean; do
+    [ -e "$kf" ] || continue
+    if [ -e "${kf%.lean}.ok" ]; then
+      case "$(basename "$kf")" in control.*) lean_checks=$((lean_checks + 1)) ;; esac
+    else
+      echo "FAIL: the kernel does not check $(cat "${kf%.lean}.what")"; sed 's/^/    /' "${kf%.lean}.out" | head -20; fail=1
+    fi
+  done
+fi
 [ $((refuted + prot)) = "$expected" ] || { echo "FAIL: $expected refusals, $((refuted + prot)) refutations"; fail=1; }
 [ "$expected" -gt 0 ] || { echo "FAIL: no refusal was refuted"; fail=1; }
 if [ -n "$LEAN_BIN" ]; then

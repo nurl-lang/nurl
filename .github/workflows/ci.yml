@@ -875,7 +875,7 @@ jobs:
         run: ./tools/fuzz/holes/open_check.sh
 
   build-matrices:
-    name: "build gates: ownership matrices"
+    name: "build gates: ownership and type matrices"
     needs: [changes, toolchain]
     if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -922,6 +922,14 @@ jobs:
         # clean under ASan/LSan with the text it has where one name owns it
         # all, or refused and listed. A quarter of a minute on four cores.
         run: python3 tools/fuzz/split_owner.py
+
+      - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
+        # tools/fuzz/typematrix.py: every construct with a value of every
+        # type in its places. A fixed 1/23 of the 140 000 programs here,
+        # about a minute; fuzz.yml compiles all of them every week. An
+        # accepted module goes through llvm-as; a refusal must point into
+        # the source, and the code it says to write must compile.
+        run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
 
   build-ownership:
     name: "build gates: ownership against the base's compiler"
@@ -974,7 +982,7 @@ jobs:
           python3 tools/fuzz/ownmatrix.py --count 20000 --seed "$SEED" --base "$base"
 
   build-gates:
-    name: "build gates: controls, input and output, runtime"
+    name: "build gates: controls, input and output, runtime units"
     needs: [changes, toolchain]
     if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1229,6 +1237,21 @@ jobs:
           git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}" || true
           ./tools/check_golden_twins.sh "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}"
 
+      - name: nolibc + runtime_bare unit gates (differentials, fuzz, schedule, deadlock)
+        # (unless this run has the unikernel jobs: shard 1 of them runs it)
+        if: ${{ !(needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.unikernel == 'true') }}
+        # Differentials against glibc, not "it didn't crash": every
+        # mem*/str* over all alignments and lengths, %f/%e/%g at every
+        # precision, every libm entry in ULPS over the ranges where a
+        # libm actually breaks, and an allocator fuzzer that keeps a
+        # pattern in each live block (ASan cannot supervise an allocator
+        # it replaced). Plus the cooperative scheduler: its SCHEDULE
+        # asserted as a trace string, and the negative half — four
+        # deadlocks, a stack overflow, a guard-page write and a refusing
+        # entropy source, each of which must END THE PROCESS in bounded
+        # time rather than hang.
+        run: ./unikernel/tests/run_unit_tests.sh
+
   build-packages:
     name: "build gates: packages and the library compile, arity, idle unsafe"
     needs: [changes, toolchain]
@@ -1334,14 +1357,8 @@ jobs:
         # refused here, not in the first program that calls it.
         run: ./tools/stdlib_eager.sh
 
-      - name: Altered programs (one slip each, and LLVM or a message answers)
-        # tools/fuzz/alter.py: programs of the tree with one word changed.
-        # The same 4 000 each time, whatever tests come or go beside them;
-        # fuzz.yml takes 60 000 others every week.
-        run: python3 tools/fuzz/alter.py --n 4000
-
   build-modules:
-    name: "build gates: each package module by itself, type matrix, runtime units"
+    name: "build gates: each package module by itself"
     needs: [changes, toolchain]
     if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1367,29 +1384,8 @@ jobs:
         # could not be published (AGORA-1908). 655 compiles, five minutes.
         run: python3 tools/check_package_entries.py --modules
 
-      - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
-        # tools/fuzz/typematrix.py: every construct with a value of every
-        # type in its places. A fixed 1/23 of the 140 000 programs here,
-        # about a minute; fuzz.yml compiles all of them every week. An
-        # accepted module goes through llvm-as; a refusal must point into
-        # the source, and the code it says to write must compile.
-        run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
-
-      - name: nolibc + runtime_bare unit gates (differentials, fuzz, schedule, deadlock)
-        # Differentials against glibc, not "it didn't crash": every
-        # mem*/str* over all alignments and lengths, %f/%e/%g at every
-        # precision, every libm entry in ULPS over the ranges where a
-        # libm actually breaks, and an allocator fuzzer that keeps a
-        # pattern in each live block (ASan cannot supervise an allocator
-        # it replaced). Plus the cooperative scheduler: its SCHEDULE
-        # asserted as a trace string, and the negative half — four
-        # deadlocks, a stack overflow, a guard-page write and a refusing
-        # entropy source, each of which must END THE PROCESS in bounded
-        # time rather than hang.
-        run: ./unikernel/tests/run_unit_tests.sh
-
   build-gates-2:
-    name: "build gates: formatting, diagnostics, tooling, coverage"
+    name: "build gates: formatting, diagnostics, altered programs, tooling, coverage"
     needs: [changes, toolchain]
     if: (needs.changes.outputs.code == 'true' && needs.changes.outputs.tested != 'true') || needs.changes.outputs.md == 'true'
     runs-on: ubuntu-latest
@@ -1581,6 +1577,12 @@ jobs:
           path: build/template-coverage.html
           retention-days: 7
           if-no-files-found: error
+
+      - name: Altered programs (one slip each, and LLVM or a message answers)
+        # tools/fuzz/alter.py: programs of the tree with one word changed.
+        # The same 4 000 each time, whatever tests come or go beside them;
+        # fuzz.yml takes 60 000 others every week.
+        run: python3 tools/fuzz/alter.py --n 4000
 
   build-protocols:
     name: "build gates: the examples compile, protocols, codecs, thread races"
@@ -2043,7 +2045,6 @@ jobs:
                    aarch64-linux-gnu.2.31 riscv64-linux-musl; do
             /opt/zig/zig cc -target "$t" -O2 -c stdlib/runtime.c -o /tmp/rt-gate.o
           done
-
 
   unikernel-appliance:
     name: "unikernel: nurlc.wasm and the swarm appliance in the guest"
