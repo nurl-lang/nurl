@@ -234,53 +234,80 @@ unsafe @ nt_free i t → v {
 % Drop NTab { @ drop NTab t → v { ( nt_free . t h ) } }
 
 // ── Handles ─────────────────────────────────────────────────────
-// A symbol table or a lexer is known by a number: its row in g_hd, which has
-// its block's address and its kind. 0 is none.
-// SAFETY (all of hd_*): only hd_new writes a row, for a block that stands
-// until hd_drop takes it out, and hd_at gives an address out for the row's own
-// kind alone: a number that is no such handle stops the compile. What it gives
-// is the block, to the functions that keep it and to no others.
-: ~ i g_hd 0
-: ~ i g_hd_n 0
-: ~ i g_hd_cap 0
-// The first free row, linked by their address words; 0: none.
-: ~ i g_hd_idle 0
+// A symbol table or a lexer is known by a number: its place, in bytes, in one
+// block that holds all of its kind. 0 is none.
+// SAFETY (sy_at, lx_at and the two that make one): the block is allocated
+// once, zeroed, and stands as long as the process. A number is cut to the
+// block's places before it is used, so whatever comes in, what goes out is the
+// address of one of them. A place nobody uses is all zeroes: a table with no
+// entry, whose bucket array is at the null page, which no process has.
+: ~ i g_sy 0
+: ~ i g_sy_n 0
+: ~ i g_sy_idle 0
+: ~ i g_lx 0
+: ~ i g_lx_n 0
+: ~ i g_lx_idle 0
 
-: i HD_SYMS 1
-: i HD_LEXER 2
+: i SY_STEP 128
+: i SY_MASK 2097024  // 16384 places
+: i LX_STEP 512
+: i LX_MASK 4193792  // 8192 places
 
-@ hd_bad i h → v { ( nurl_panic ( nurl_str_cat3 `nurlc: handle ` ( nurl_str_int h ) ` is not of the kind asked for` ) ) }
+// SAFETY: see above.
+unsafe inline @ sy_at i h → s { ^ # s + g_sy & h SY_MASK }
 
-// SAFETY: `block` is one of `kind`'s, allocated for this handle alone.
-raw @ hd_new s block i kind → i {
-    ? & == g_hd_idle 0 >= + g_hd_n 1 g_hd_cap {
-        = g_hd_cap ? == g_hd_cap 0 256 * g_hd_cap 2
-        = g_hd # i ( nurl_realloc # s g_hd * g_hd_cap 16 )
-        ? == g_hd_n 0 { ( nurl_poke # s g_hd 0 0 ) ( nurl_poke # s g_hd 1 0 ) = g_hd_n 1 } {}
+// SAFETY: see above.
+unsafe inline @ lx_at i h → s { ^ # s + g_lx & h LX_MASK }
+
+@ hd_full s what → v {
+    ( nurl_eprintln ( nurl_str_cat3 `nurlc: the program needs more ` what ` at once than the compiler has room for` ) )
+    ( nurl_exit 1 )
+}
+
+// A place for a new symbol table. A free one's first word is the next free.
+// SAFETY: see above.
+unsafe @ sy_take → i {
+    ? == g_sy 0 { = g_sy # i ( nurl_zalloc + SY_MASK SY_STEP ) = g_sy_n SY_STEP } {}
+    ? != g_sy_idle 0 {
+        : i h g_sy_idle
+        = g_sy_idle ( nurl_peek ( sy_at h ) 0 )
+        ( nurl_poke ( sy_at h ) 0 0 )
+        ^ h
     } {}
-    : i h ? != g_hd_idle 0 g_hd_idle g_hd_n
-    ? != g_hd_idle 0 { = g_hd_idle ( nurl_peek # s g_hd * h 2 ) } { = g_hd_n + h 1 }
-    ( nurl_poke # s g_hd * h 2 # i block )
-    ( nurl_poke # s g_hd + * h 2 1 kind )
+    ? > g_sy_n SY_MASK { ( hd_full `symbol tables` ) } {}
+    : i h g_sy_n
+    = g_sy_n + h SY_STEP
     ^ h
 }
 
-// SAFETY: see hd_*, above. The address is for the functions of its kind.
-raw
-
-inline @ hd_at i h i kind → s {
-    ? >= # u64 h # u64 g_hd_n { ( hd_bad h ) } {}
-    : s row # s + g_hd * h 16
-    ? != ( nurl_peek row 1 ) kind { ( hd_bad h ) } {}
-    ^ # s ( nurl_peek row 0 )
+// SAFETY: see above.
+unsafe @ sy_give i h → v {
+    ( nurl_memset ( sy_at h ) 0 SY_STEP )
+    ( nurl_poke ( sy_at h ) 0 g_sy_idle )
+    = g_sy_idle & h SY_MASK
 }
 
-// Its row is the next new handle's; the block is the caller's to free.
-// SAFETY: see hd_*, above.
-raw @ hd_drop i h → v {
-    ( nurl_poke # s g_hd * h 2 g_hd_idle )
-    ( nurl_poke # s g_hd + * h 2 1 0 )
-    = g_hd_idle h
+// A place for a new lexer.
+// SAFETY: see above.
+unsafe @ lx_take → i {
+    ? == g_lx 0 { = g_lx # i ( nurl_zalloc + LX_MASK LX_STEP ) = g_lx_n LX_STEP } {}
+    ? != g_lx_idle 0 {
+        : i h g_lx_idle
+        = g_lx_idle ( nurl_peek ( lx_at h ) 0 )
+        ( nurl_poke ( lx_at h ) 0 0 )
+        ^ h
+    } {}
+    ? > g_lx_n LX_MASK { ( hd_full `source texts` ) } {}
+    : i h g_lx_n
+    = g_lx_n + h LX_STEP
+    ^ h
+}
+
+// SAFETY: see above.
+unsafe @ lx_give i h → v {
+    ( nurl_memset ( lx_at h ) 0 LX_STEP )
+    ( nurl_poke ( lx_at h ) 0 g_lx_idle )
+    = g_lx_idle & h LX_MASK
 }
 
 : ~ i g_err_count 0
@@ -52452,9 +52479,9 @@ unsafe inline @ __sym_lit_head i h s name i nl → i {
     ? == id 0 { ^ -2 } {}
     : *i cell # *i # s + g_lit_tab * id 24
     ? != . cell 1 nl { ^ -2 } {}
-    : *i tt # *i ( hd_at h HD_SYMS )
+    : *i tt # *i ( sy_at h )
     : *i32 buckets # *i32 # s . tt 7
-    : i idx - # i . buckets & . cell 0 - . tt 6 1 1
+    : i idx - # i . buckets & . cell 0 . tt 6 1
     ? < idx 0 { ^ -1 } {}
     : *s names # *s # s . tt 3
     ^ ? == # i . names idx . cell 2 idx -2
@@ -52582,13 +52609,13 @@ raw @ __sym_buf s t i idx i extra → s {
 // `& h - nb 1`, the same bucket `% h nb` named, without a 64-bit divide on
 // every lookup (agora #226).
 unsafe @ __sym_rehash i h → v {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
-    : i nb * ( nurl_peek t 6 ) 4
+    : i nb * + ( nurl_peek t 6 ) 1 4
     ( nurl_free # s ( nurl_peek t 7 ) )
     : s nbk # s ( nurl_zalloc * nb 4 )
     ( nurl_poke t 7 # i nbk )
-    ( nurl_poke t 6 nb )
+    ( nurl_poke t 6 - nb 1 )
     : *i32 buckets # *i32 nbk
     : *i32 prev # *i32 # s ( nurl_peek t 8 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
@@ -52602,9 +52629,9 @@ unsafe @ __sym_rehash i h → v {
 }
 
 unsafe @ __sym_grow i h → v {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i cap ( nurl_peek t 2 )
-    : i newcap * cap 2
+    : i newcap ? == cap 0 64 * cap 2
     : i count ( nurl_peek t 0 )
     : s names_old # s ( nurl_peek t 3 )
     : s types_old # s ( nurl_peek t 4 )
@@ -52654,7 +52681,7 @@ unsafe @ nurl_sym_new → i {
     // (The per-entry arrays 5, 7, 8, 11, 12 and 13 hold 4-byte words; 3
     // and 4 hold pointers. See __sym_n32.)
     // 12 slots: 0 count, 1 depth, 2 cap, 3 names, 4 types, 5 depths,
-    // 6 nbuckets, 7 buckets (head index+1 per bucket; 0 = empty),
+    // 6 the bucket count less one, 7 buckets (head index+1 per bucket; 0 = empty),
     // 8 prev (per-entry link to the previous entry in the same bucket),
     // 11 lens (cached byte length of the value, including zero),
     // 12 hashes (each name's full hash: chains compare it before the bytes,
@@ -52680,12 +52707,12 @@ unsafe @ nurl_sym_new → i {
         } {}
     } {}
     : i h ( __sym_alloc )
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     // Compilation owns every table until its explicit release. Intrusive
     // links (slots 9/10) let final cleanup reclaim handles abandoned by a
     // diagnostic without scanning on normal release or allocating a tracker.
     ( nurl_poke t 10 g_live_symtables )
-    ? != g_live_symtables 0 { ( nurl_poke ( hd_at g_live_symtables HD_SYMS ) 9 h ) } {}
+    ? != g_live_symtables 0 { ( nurl_poke ( sy_at g_live_symtables ) 9 h ) } {}
     = g_live_symtables h
     ^ h
 }
@@ -52697,18 +52724,19 @@ unsafe @ nurl_sym_new → i {
 // (agora #715).
 unsafe @ __sym_alloc → i {
     : i nb 256
-    : s t # s ( nurl_zalloc 120 )
+    : i h ( sy_take )
+    : s t ( sy_at h )
     ( nurl_poke t 2 64 )
     ( nurl_poke t 3 # i # s ( nurl_alloc * 64 8 ) )
     ( nurl_poke t 4 # i # s ( nurl_alloc * 64 8 ) )
     ( nurl_poke t 5 # i # s ( nurl_alloc * 64 4 ) )
-    ( nurl_poke t 6 nb )
+    ( nurl_poke t 6 - nb 1 )
     ( nurl_poke t 7 # i # s ( nurl_zalloc * nb 4 ) )
     ( nurl_poke t 8 # i # s ( nurl_alloc * 64 4 ) )
     ( nurl_poke t 11 # i # s ( nurl_zalloc * 64 4 ) )
     ( nurl_poke t 12 # i # s ( nurl_alloc * 64 4 ) )
     ( nurl_poke t 13 # i # s ( nurl_zalloc * 64 4 ) )
-    ^ ( hd_new t HD_SYMS )
+    ^ h
 }
 
 // Release a symbol table: every entry's strdup'd name and value, the
@@ -52716,14 +52744,14 @@ unsafe @ __sym_alloc → i {
 // the compilation's ownership list before reclaiming its storage.
 unsafe @ nurl_sym_free sink i h → v {
     ? == h 0 { ^ } {}
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i previous ( nurl_peek t 9 )
     : i following ( nurl_peek t 10 )
     // (A table no list links — __sym_alloc's — has neither neighbour and is
     // not the head.)
-    ? != previous 0 { ( nurl_poke ( hd_at previous HD_SYMS ) 10 following ) }
+    ? != previous 0 { ( nurl_poke ( sy_at previous ) 10 following ) }
     { ? == g_live_symtables h { = g_live_symtables following } {} }
-    ? != following 0 { ( nurl_poke ( hd_at following HD_SYMS ) 9 previous ) } {}
+    ? != following 0 { ( nurl_poke ( sy_at following ) 9 previous ) } {}
     : i count ( nurl_peek t 0 )
     // `*s`, not `*i`: these are the POINTER arrays every other reader
     // in this file walks as `*s` (nurl_sym_def writes them that way).
@@ -52753,12 +52781,11 @@ unsafe @ nurl_sym_free sink i h → v {
     ( nurl_free # s ( nurl_peek t 12 ) )
     ( nurl_free # s ( nurl_peek t 13 ) )
     ( nurl_sym_free ( nurl_peek t 14 ) )
-    ( hd_drop h )
-    ( nurl_free t )
+    ( sy_give h )
 }
 
 unsafe @ __sym_def_any i h s name i nl s type i tl → v {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : i cap ( nurl_peek t 2 )
     ? >= count cap { ( __sym_grow h ) } {}
@@ -52775,7 +52802,7 @@ unsafe @ __sym_def_any i h s name i nl s type i tl → v {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     // A name defined again in the scope that already holds it (the
     // compiler's side channels — `__last_call_guard__` and the like —
     // are redefined on every call) takes the new value in place: the
@@ -52828,7 +52855,7 @@ unsafe @ __sym_def_any i h s name i nl s type i tl → v {
     = . prev count # i32 # i . buckets bh
     = . buckets bh # i32 + count 1
     ( nurl_poke t 0 + count 1 )
-    ? > + count 1 * 2 ( nurl_peek t 6 ) { ( __sym_rehash h ) } {}
+    ? > + count 1 * 2 + ( nurl_peek t 6 ) 1 { ( __sym_rehash h ) } {}
 }
 
 // (Two of three definitions store in a channel what it holds: nothing to do.
@@ -52837,7 +52864,7 @@ unsafe @ __sym_def_any i h s name i nl s type i tl → v {
 unsafe @ __sym_def_n i h s name i nl s type i tl → v {
     : i e ( __sym_lit_head h name nl )
     ? >= e 0 {
-        : *i tt # *i ( hd_at h HD_SYMS )
+        : *i tt # *i ( sy_at h )
         : *i32 depths # *i32 # s . tt 5
         : *i32 lens # *i32 # s . tt 11
         ? & == # i . depths e . tt 1 == # i . lens e tl {
@@ -52853,7 +52880,7 @@ unsafe @ __sym_def_n i h s name i nl s type i tl → v {
 inline @ nurl_sym_def i h s name s type → v { ( __sym_def_n h name ( nurl_str_len name ) type ( nurl_str_len type ) ) }
 
 unsafe @ __sym_get_any i h s name i nl → s {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -52862,7 +52889,7 @@ unsafe @ __sym_get_any i h s name i nl → s {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     // Walk this name's bucket chain newest-first. Entries are stored as
     // index+1 (0 = chain end); pop unlinks, so every chained index is < count.
@@ -52881,7 +52908,7 @@ unsafe @ __sym_get_any i h s name i nl → s {
 unsafe @ __sym_get_n i h s name i nl → s {
     : i e ( __sym_lit_head h name nl )
     ? == e -1 { ^ `` } {}
-    ? >= e 0 { ^ ( __sym_view ( hd_at h HD_SYMS ) e ) } {}
+    ? >= e 0 { ^ ( __sym_view ( sy_at h ) e ) } {}
     ^ ( __sym_get_any h name nl )
 }
 // The table entry point: measuring the key here, where it is inlined,
@@ -52901,7 +52928,7 @@ inline @ nurl_sym_get i h s name → s { ^ ( __sym_get_n h name ( nurl_str_len n
 // apart the same way. Same table, same probe order, same result: only
 // the key never exists.
 unsafe @ __sym_get2_n i h s base i bl s suffix i sl → s {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -52910,7 +52937,7 @@ unsafe @ __sym_get2_n i h s base i bl s suffix i sl → s {
     : i nl + bl sl
     : s name ( __sym_key2 base bl suffix sl )
     : i hn ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -52945,7 +52972,7 @@ inline @ nurl_sym_get2 i h s base s suffix → s { ^ ( __sym_get2_n h base ( nur
 unsafe @ nurl_sym_set i h s name s value → v {
     : i idx ( __sym_find_here h name )
     ? < idx 0 { ( nurl_sym_def h name value ) ^ } {}
-    ( __sym_put ( hd_at h HD_SYMS ) idx value ( nurl_str_len value ) )
+    ( __sym_put ( sy_at h ) idx value ( nurl_str_len value ) )
 }
 
 // Overwrite the value of `name` WHERE IT LIVES, at whatever scope depth
@@ -52966,7 +52993,7 @@ unsafe @ nurl_sym_set i h s name s value → v {
 // Falls back to `def` when the name is absent, so the first write in a
 // function still lands normally.
 unsafe @ nurl_sym_set_deep i h s name s value → v {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -52976,7 +53003,7 @@ unsafe @ nurl_sym_set_deep i h s name s value → v {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     // Same newest-first bucket walk as nurl_sym_get — the entry it would
     // read is the entry we overwrite, so reads and writes cannot disagree.
@@ -53004,13 +53031,13 @@ unsafe @ nurl_sym_set_deep i h s name s value → v {
 unsafe @ nurl_sym_append i h s name s suffix → v {
     : i idx ( __sym_find_here h name )
     ? < idx 0 { ( nurl_sym_def h name suffix ) ^ } {}
-    : *i32 lens # *i32 # s ( nurl_peek ( hd_at h HD_SYMS ) 11 )
+    : *i32 lens # *i32 # s ( nurl_peek ( sy_at h ) 11 )
     : i ol # i . lens idx
     : i sl ( nurl_str_len suffix )
     // A buffer of the entry's own, grown with nurl_realloc, not malloc +
     // copy + free: for a value that only ever grows, glibc extends the
     // block in place and the accumulated prefix never moves at all.
-    : s grown ( __sym_buf ( hd_at h HD_SYMS ) idx sl )
+    : s grown ( __sym_buf ( sy_at h ) idx sl )
     ( memcpy # s + # i # *u grown ol suffix + sl 1 )
     = . lens idx ( __sym_n32 + ol sl )
 }
@@ -53032,7 +53059,7 @@ unsafe @ nurl_sym_append i h s name s suffix → v {
 // single space, and only a non-empty list needs one, which is a fact the
 // append already knows and the caller would have to re-derive.
 unsafe @ nurl_sym_append_word i h s name s word → v {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -53042,7 +53069,7 @@ unsafe @ nurl_sym_append_word i h s name s word → v {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     // Same newest-first bucket walk as nurl_sym_set_deep, so the entry
     // this grows is the entry nurl_sym_get would read back.
@@ -53077,7 +53104,7 @@ unsafe @ nurl_sym_append_word i h s name s word → v {
 // roots are the empty line for a call with no arguments) takes a break
 // before every line. The name must be there: the caller asked for it.
 unsafe @ nurl_sym_append_line i h s name s line → v {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
@@ -53086,7 +53113,7 @@ unsafe @ nurl_sym_append_line i h s name s line → v {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53111,7 +53138,7 @@ unsafe @ nurl_sym_append_line i h s name s line → v {
 // Index of the newest entry for `name` when it sits at the CURRENT
 // depth, else -1 (absent, or only defined by an enclosing scope).
 unsafe @ __sym_find_here i h s name → i {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *i32 depths # *i32 # s ( nurl_peek t 5 )
@@ -53121,7 +53148,7 @@ unsafe @ __sym_find_here i h s name → i {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53140,7 +53167,7 @@ unsafe @ __sym_find_here i h s name → i {
 // `( nurl_sym_len h name )` — 75 sites in this file —
 // allocates a copy of the value just to measure it.
 unsafe @ __sym_len_any i h s name i nl → i {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -53149,7 +53176,7 @@ unsafe @ __sym_len_any i h s name i nl → i {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53165,7 +53192,7 @@ unsafe @ __sym_len_n i h s name i nl → i {
     : i e ( __sym_lit_head h name nl )
     ? == e -1 { ^ 0 } {}
     ? >= e 0 {
-        : *i tt # *i ( hd_at h HD_SYMS )
+        : *i tt # *i ( sy_at h )
         : *i32 lens # *i32 # s . tt 11
         ^ # i . lens e
     } {}
@@ -53177,7 +53204,7 @@ inline @ nurl_sym_len i h s name → i { ^ ( __sym_len_n h name ( nurl_str_len n
 
 // The scope depth of the newest entry for `name`; -1 when it has none.
 unsafe @ nurl_sym_depth_of i h s name → i {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *i32 depths # *i32 # s ( nurl_peek t 5 )
@@ -53187,7 +53214,7 @@ unsafe @ nurl_sym_depth_of i h s name → i {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53202,7 +53229,7 @@ unsafe @ nurl_sym_depth_of i h s name → i {
 // The index of the newest entry for `name`, in any scope, or -1: of two
 // names, the one with the higher index was defined last.
 unsafe @ nurl_sym_index_of i h s name → i {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *i32 buckets # *i32 # s ( nurl_peek t 7 )
@@ -53211,7 +53238,7 @@ unsafe @ nurl_sym_index_of i h s name → i {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53232,7 +53259,7 @@ raw @ __sym_vlen s t * s types i idx → i {
 
 // nurl_sym_len for a two-part key. See nurl_sym_get2.
 unsafe @ __sym_len2_n i h s base i bl s suffix i sl → i {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -53241,7 +53268,7 @@ unsafe @ __sym_len2_n i h s base i bl s suffix i sl → i {
     : i nl + bl sl
     : s name ( __sym_key2 base bl suffix sl )
     : i hn ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53263,7 +53290,7 @@ inline @ nurl_sym_len2 i h s base s suffix → i { ^ ( __sym_len2_n h base ( nur
 // asked once per record, and a copy of a few digits to parse is a malloc
 // and a free each time.
 unsafe @ nurl_sym_int i h s name → i {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -53273,7 +53300,7 @@ unsafe @ nurl_sym_int i h s name → i {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53287,7 +53314,7 @@ unsafe @ nurl_sym_int i h s name → i {
 
 // nurl_sym_int for a two-part key. See nurl_sym_get2.
 unsafe @ nurl_sym_int2 i h s base s suffix → i {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -53298,7 +53325,7 @@ unsafe @ nurl_sym_int2 i h s base s suffix → i {
     : i nl + bl sl
     : s name ( __sym_key2 base bl suffix sl )
     : i hn ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53331,7 +53358,7 @@ unsafe @ __sym_vint s v → i {
 // The value of `name` from byte `off` on (a copy of that tail only): an
 // accumulator read for what was added to it since `off`.
 unsafe @ nurl_sym_tail i h s name i off → s {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -53341,7 +53368,7 @@ unsafe @ nurl_sym_tail i h s name i off → s {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53361,7 +53388,7 @@ unsafe @ nurl_sym_tail i h s name i off → s {
 // `( nurl_sym_has_word h k w )` idiom copied the whole
 // list (a scope's `__user_drops__`, …) to ask about one word.
 unsafe @ nurl_sym_has_word i h s name s word → b {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -53371,7 +53398,7 @@ unsafe @ nurl_sym_has_word i h s name s word → b {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53419,7 +53446,7 @@ unsafe @ __sym_last_word i h s name s word → b {
 // lists, read whole by the resolvers, were 850 KB of such copies in a
 // self-compile (agora #305).
 unsafe @ __sym_peek i h s name → s {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -53429,7 +53456,7 @@ unsafe @ __sym_peek i h s name → s {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53443,7 +53470,7 @@ unsafe @ __sym_peek i h s name → s {
 
 // nurl_sym_has_word for a two-part key. See nurl_sym_get2.
 unsafe @ nurl_sym_has_word2 i h s base s suffix s word → b {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -53454,7 +53481,7 @@ unsafe @ nurl_sym_has_word2 i h s base s suffix s word → b {
     : i nl + bl sl
     : s name ( __sym_key2 base bl suffix sl )
     : i hn ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53478,7 +53505,7 @@ unsafe @ nurl_sym_has_word2 i h s base s suffix s word → b {
 
 // str_word_index of `word` in `name`'s value, read in place (-1: absent).
 unsafe @ nurl_sym_word_index i h s name s word → i {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : i count ( nurl_peek t 0 )
     : *s names # *s # s ( nurl_peek t 3 )
     : *s types # *s # s ( nurl_peek t 4 )
@@ -53488,7 +53515,7 @@ unsafe @ nurl_sym_word_index i h s name s word → i {
     : i cell ( __lit_cell name nl )
     : i lit ? != cell 0 ( nurl_peek # s cell 2 ) 0
     : i hn ? != cell 0 ( nurl_peek # s cell 0 ) ( __sym_hash_n name nl )
-    : i bh & hn - ( nurl_peek t 6 ) 1
+    : i bh & hn ( nurl_peek t 6 )
     : *i32 hashes # *i32 # s ( nurl_peek t 12 )
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
@@ -53501,13 +53528,13 @@ unsafe @ nurl_sym_word_index i h s name s word → i {
 }
 
 unsafe @ nurl_sym_push i h → v {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     ( nurl_poke t 1 + ( nurl_peek t 1 ) 1 )
 }
 
 // The table's current scope depth.
 unsafe @ nurl_sym_depth i h → i {
-    ^ ( nurl_peek ( hd_at h HD_SYMS ) 1 )
+    ^ ( nurl_peek ( sy_at h ) 1 )
 }
 
 // The value of `name` where its newest entry is in the CURRENT scope,
@@ -53515,11 +53542,11 @@ unsafe @ nurl_sym_depth i h → i {
 unsafe @ nurl_sym_get_here i h s name → s {
     : i idx ( __sym_find_here h name )
     ? < idx 0 { ^ `` } {}
-    ^ ( __sym_view ( hd_at h HD_SYMS ) idx )
+    ^ ( __sym_view ( sy_at h ) idx )
 }
 
 unsafe @ nurl_sym_pop i h → v {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     : ~ i count ( nurl_peek t 0 )
     : i depth ( nurl_peek t 1 )
     : *s names # *s # s ( nurl_peek t 3 )
@@ -53533,7 +53560,7 @@ unsafe @ nurl_sym_pop i h → v {
         // The top entry is the newest def for its name, hence the head of
         // its bucket chain — unlink it so the chain stays consistent.
         : *i32 hashes # *i32 # s ( nurl_peek t 12 )
-        : i bh % & # i . hashes idx 4294967295 nb
+        : i bh & # i . hashes idx nb
         = . buckets bh # i32 # i . prev idx
         : *i32 owns # *i32 # s ( nurl_peek t 13 )
         ? != 0 # i . owns idx { ( nurl_free . types idx ) } {}
@@ -53545,11 +53572,11 @@ unsafe @ nurl_sym_pop i h → v {
     // into the one it returns to (nurl_sym_def_module).
     : i pins ( nurl_peek t 14 )
     ? != pins 0 {
-        : i pn ( nurl_peek ( hd_at pins HD_SYMS ) 0 )
-        : *s pnames # *s # s ( nurl_peek ( hd_at pins HD_SYMS ) 3 )
+        : i pn ( nurl_peek ( sy_at pins ) 0 )
+        : *s pnames # *s # s ( nurl_peek ( sy_at pins ) 3 )
         : ~ i k 0
         ~ < k pn {
-            ( nurl_sym_def h . pnames k ( __sym_view ( hd_at pins HD_SYMS ) k ) )
+            ( nurl_sym_def h . pnames k ( __sym_view ( sy_at pins ) k ) )
             = k + k 1
         }
         ? <= depth 1 {
@@ -53565,7 +53592,7 @@ unsafe @ nurl_sym_pop i h → v {
 // visible at once, and each pop carries it into the enclosing scope until
 // the table is back at depth 0, where it stays.
 unsafe @ nurl_sym_def_module i h s name s value → v {
-    : s t ( hd_at h HD_SYMS )
+    : s t ( sy_at h )
     ( nurl_sym_def h name value )
     ? == 0 ( nurl_peek t 1 ) { ^ } {}
     // (The pins are this table's own: __sym_alloc, in no list.)
@@ -53577,12 +53604,12 @@ unsafe @ nurl_sym_def_module i h s name s value → v {
 
 // Flat-entry iteration over the symbol table, for the suggestion scan.
 unsafe @ __sym_count i h → i {
-    ^ ( nurl_peek ( hd_at h HD_SYMS ) 0 )
+    ^ ( nurl_peek ( sy_at h ) 0 )
 }
 
 // BORROW of the table's interned key — do not free.
 unsafe @ __sym_entry_name i h i k → s {
-    : *s names # *s # s ( nurl_peek ( hd_at h HD_SYMS ) 3 )
+    : *s names # *s # s ( nurl_peek ( sy_at h ) 3 )
     ^ . names k
 }
 
@@ -54254,7 +54281,7 @@ unsafe @ __tok_span i lex i base i type i n i inum i line i start → v {
 }
 
 unsafe @ __tok_put i lex i base i type s val i inum i line i start i valid → v {
-    : s p ( hd_at lex HD_LEXER )
+    : s p ( lx_at lex )
     // Every slot val is a fresh heap string (strdup'd operator spelling
     // or malloc'd ident/number/str buffer) — release the one this write
     // overwrites, or every token of every compile leaks its text
@@ -54276,7 +54303,7 @@ unsafe @ __tok_put i lex i base i type s val i inum i line i start i valid → v
 // Copy a token from src_base into dst_base within the same lexer.
 // Both must be valid token-slot bases.
 unsafe @ __tok_shift i lex i src_base i dst_base → v {
-    : s p ( hd_at lex HD_LEXER )
+    : s p ( lx_at lex )
     // The destination's old val is overwritten — release it (see
     // __tok_write). The SOURCE slot is invalidated at the bottom of
     // this function, not by the caller: nurl_lex_advance shifts a
@@ -54300,7 +54327,7 @@ unsafe @ __tok_shift i lex i src_base i dst_base → v {
 // ── Whitespace + comment skip ────────────────────────────────────
 
 unsafe @ __lx_skip_ws i lex → v {
-    : s p ( hd_at lex HD_LEXER )
+    : s p ( lx_at lex )
     : *u src # *u # s ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
     : ~ i pos ( nurl_peek p LX_POS )
@@ -54362,7 +54389,7 @@ unsafe @ __bytes_at * u src i at i end s lit → b {
 // Past `pkg_version )` (blanks allowed around the word, on one line) when
 // the source at `from` — just past a `(` — spells exactly that, else -1.
 unsafe @ __lx_pkg_version_end i lex i from → i {
-    : s p ( hd_at lex HD_LEXER )
+    : s p ( lx_at lex )
     : *u src # *u # s ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
     : ~ i q from
@@ -54461,7 +54488,7 @@ unsafe @ __pkg_manifest_version s toml → s {
 
 unsafe @ __lex_one i lex i base → v {
     ( __lx_skip_ws lex )
-    : s p ( hd_at lex HD_LEXER )
+    : s p ( lx_at lex )
     : *u src # *u # s ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
     : ~ i pos ( nurl_peek p LX_POS )
@@ -55148,12 +55175,12 @@ inline @ nurl_lex_new s src s filename → i { ^ ( nurl_lex_new_at src filename 
 // bodies and instances cost O(n²) in the lines they sit on — 16 000
 // generic instances spent half the compile there, AGORA-1325.)
 unsafe @ nurl_lex_new_at s src s filename i first → i {
-    : s lx # s ( nurl_zalloc LX_SIZE )
-    : i self ( hd_new lx HD_LEXER )
+    : i self ( lx_take )
+    : s lx ( lx_at self )
     = g_lexers_made + g_lexers_made 1
     ( nurl_poke lx LX_ID g_lexers_made )
     ( nurl_poke lx LX_NEXT g_live_lexers )
-    ? != g_live_lexers 0 { ( nurl_poke ( hd_at g_live_lexers HD_LEXER ) LX_PREV self ) } {}
+    ? != g_live_lexers 0 { ( nurl_poke ( lx_at g_live_lexers ) LX_PREV self ) } {}
     = g_live_lexers self
     // A whole file's text is interned (compiler_read_source keeps it for
     // the compile): read in place, it is not held twice at the compile's
@@ -55210,7 +55237,7 @@ unsafe @ nurl_lex_new_at s src s filename i first → i {
 // lexer of its own, and the next instance's may stand where that one stood. What
 // __exit_ahead knew of the first was then its answer for the second, and an
 // argument was read before the one behind it released it (AGORA-1932).
-unsafe inline @ nurl_lex_id i h → i { ^ ( nurl_peek ( hd_at h HD_LEXER ) LX_ID ) }
+unsafe inline @ nurl_lex_id i h → i { ^ ( nurl_peek ( lx_at h ) LX_ID ) }
 
 // Release a lexer: every valid token slot's val string, the strdup'd
 // source and filename, the line-number table, and the struct itself.
@@ -55221,12 +55248,12 @@ unsafe @ nurl_lex_free sink i h → v {
     ? == h 0 { ^ } {}
     ? == g_stmt_lex h { = g_stmt_lex 0 } {}
     ? == g_try_lex h { = g_try_lex 0 } {}
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     : i previous ( nurl_peek p LX_PREV )
     : i following ( nurl_peek p LX_NEXT )
-    ? != previous 0 { ( nurl_poke ( hd_at previous HD_LEXER ) LX_NEXT following ) }
+    ? != previous 0 { ( nurl_poke ( lx_at previous ) LX_NEXT following ) }
     { = g_live_lexers following }
-    ? != following 0 { ( nurl_poke ( hd_at following HD_LEXER ) LX_PREV previous ) } {}
+    ? != following 0 { ( nurl_poke ( lx_at following ) LX_PREV previous ) } {}
     : ~ i b LX_CUR
     ~ <= b LX_PEEK3 {
         ? == 1 ( nurl_peek p + b TF_VALID ) {
@@ -55244,17 +55271,16 @@ unsafe @ nurl_lex_free sink i h → v {
     ? & != 0 tp == 0 ( nurl_peek p LX_SRC_BORROWED ) { ( nurl_free # s tp ) } {}
     : i mk ( nurl_peek p LX_MEMOKEY )
     ? != 0 mk { ( nurl_free # s mk ) } {}
-    ( hd_drop h )
-    ( nurl_free p )
+    ( lx_give h )
 }
 
 unsafe @ nurl_lex_type i h → i {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ^ ( nurl_peek p + LX_CUR TF_TYPE )
 }
 
 unsafe @ nurl_lex_val i h → s {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ? == 3 ( nurl_peek p + LX_CUR TF_VALID ) {
         ^ # s ( nurl_strdup_n # s + ( nurl_peek p LX_SRC ) ( nurl_peek p + LX_CUR TF_START ) ( nurl_peek p + LX_CUR TF_VAL ) )
     } {}
@@ -55266,7 +55292,7 @@ unsafe @ nurl_lex_val i h → s {
 // of an aliased module the way that module's own text meant it, where
 // only the parser can tell which name it is (__alias_field_tok).
 unsafe @ nurl_lex_set_cur_text i h s t → v {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ? == 1 ( nurl_peek p + LX_CUR TF_VALID ) {
         : i old ( nurl_peek p + LX_CUR TF_VAL )
         ? != 0 old { ( nurl_free # s old ) } {}
@@ -55288,7 +55314,7 @@ unsafe @ __tok_text s p i base → s {
 }
 
 unsafe @ nurl_lex_inum i h → i {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ^ ( nurl_peek p + LX_CUR TF_INUM )
 }
 
@@ -55297,7 +55323,7 @@ unsafe @ nurl_lex_inum i h → i {
 // val string directly into the LLVM IR), but the symbol stays for
 // backward-compat with any external code that may declare it.
 unsafe @ nurl_lex_fnum i h → f {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     // (A float's text is always its own: a name's is a span, no float.)
     ? != 1 ( nurl_peek p + LX_CUR TF_VALID ) { ^ 0.0 } {}
     : s v # s ( nurl_peek p + LX_CUR TF_VAL )
@@ -55305,12 +55331,12 @@ unsafe @ nurl_lex_fnum i h → f {
 }
 
 unsafe @ nurl_lex_line i h → i {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ^ ( nurl_peek p + LX_CUR TF_LINE )
 }
 
 unsafe @ nurl_lex_filename i h → s {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ^ # s ( nurl_strdup # s ( nurl_peek p LX_FILENAME ) )
 }
 
@@ -55321,7 +55347,7 @@ unsafe @ nurl_lex_filename i h → s {
 // unknown-generic diagnostic shows `n::Piar`, not the `m__Piar` an import
 // alias resolves it to).
 unsafe @ __lex_src_word i h i at → s {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     : *u src # *u # s ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
     // (every way out hands back a fresh string - an empty one past the
@@ -55341,7 +55367,7 @@ unsafe @ __lex_src_word i h i at → s {
 }
 
 unsafe @ nurl_lex_cur_start i h → i {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ^ ( nurl_peek p + LX_CUR TF_START )
 }
 
@@ -55358,7 +55384,7 @@ unsafe @ nurl_lex_cur_start i h → i {
 // an array literal written on one line spent most of its compile here
 // (AGORA-1355).
 unsafe @ nurl_lex_col i h → i {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     : *u src # *u # s ( nurl_peek p LX_SRC )
     : i base ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
@@ -55394,7 +55420,7 @@ unsafe @ nurl_lex_col i h → i {
 // pointers line up. Heap-allocated; caller does not free (process
 // is about to exit).
 unsafe @ nurl_lex_line_text i h → s {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     : *u src # *u # s ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
     : ~ i base ( nurl_peek p + LX_CUR TF_START )
@@ -55467,7 +55493,7 @@ unsafe @ __src_line_text s src i len i at i l0 i line → s {
 // (A line before the text's first — the template's file above it — is
 // blank, as the padding that stood for it was.)
 unsafe @ nurl_lex_line_text_at i h i line → s {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     : i l - line ( nurl_peek p LX_LINE_OFF )
     ? < l 1 { ^ ( nurl_strdup `` ) } {}
     // (from the last block, of those the line index counts the breaks before,
@@ -55484,7 +55510,7 @@ unsafe @ nurl_lex_line_text_at i h i line → s {
 }
 
 unsafe @ nurl_lex_src_slice i h i start i n → s {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     : i len ( nurl_peek p LX_LEN )
     : ~ i st start
     : ~ i k n
@@ -55559,7 +55585,7 @@ unsafe @ nurl_lex_src_slice i h i start i n → s {
 // Does the source hold the one byte `needle` in [from, to)? (`to` < 0: to
 // its end.) For a scan that would otherwise have to lex the range.
 unsafe @ nurl_lex_src_has i h i from i to s needle → b {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     : i len ( nurl_peek p LX_LEN )
     : ~ i st from
     : ~ i en to
@@ -55570,7 +55596,7 @@ unsafe @ nurl_lex_src_has i h i from i to s needle → b {
 }
 
 unsafe @ nurl_lex_set_pos i h i new_pos → v {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     : i len ( nurl_peek p LX_LEN )
     : ~ i np new_pos
     ? < np 0 { = np 0 } {}
@@ -55633,7 +55659,7 @@ unsafe @ nurl_lex_set_pos i h i new_pos → v {
 // Shift cur ← peek ← peek2 ← peek3; reload tail. Drops the
 // old cur (leaks its val string — same as the C version).
 unsafe @ nurl_lex_advance i h → v {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ? != 0 ( nurl_peek p + LX_PEEK TF_VALID ) {
         ( __tok_shift h LX_PEEK LX_CUR )
         ? != 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) {
@@ -55653,7 +55679,7 @@ unsafe @ nurl_lex_advance i h → v {
 }
 
 unsafe @ nurl_lex_peek_type i h → i {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) {
         ( __lex_one h LX_PEEK )
     } {}
@@ -55668,7 +55694,7 @@ unsafe @ nurl_lex_peek_type i h → i {
 // Return an owned string copy; nurl_strdup is the raw, manually managed
 // allocator, whereas nurl_str_cat publishes ownership to the caller.
 unsafe @ nurl_lex_peek_val i h → s {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) {
         ( __lex_one h LX_PEEK )
     } {}
@@ -55676,7 +55702,7 @@ unsafe @ nurl_lex_peek_val i h → s {
 }
 
 unsafe @ nurl_lex_peek2_type i h → i {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one h LX_PEEK ) } {}
     ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one h LX_PEEK2 ) } {}
     ^ ( nurl_peek p + LX_PEEK2 TF_TYPE )
@@ -55688,14 +55714,14 @@ unsafe @ nurl_lex_peek2_type i h → i {
 // an aggregate chain BEFORE consuming anything — a decision it cannot take
 // back. An owned string copy, with the same contract as peek_val.
 unsafe @ nurl_lex_peek2_val i h → s {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one h LX_PEEK ) } {}
     ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one h LX_PEEK2 ) } {}
     ^ ( __tok_text p LX_PEEK2 )
 }
 
 unsafe @ nurl_lex_peek3_type i h → i {
-    : s p ( hd_at h HD_LEXER )
+    : s p ( lx_at h )
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one h LX_PEEK ) } {}
     ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one h LX_PEEK2 ) } {}
     ? == 0 ( nurl_peek p + LX_PEEK3 TF_VALID ) { ( __lex_one h LX_PEEK3 ) } {}
@@ -57782,7 +57808,7 @@ unsafe @ bck_list_len i which → i {
         ? < slot 0 { ^ 0 } {}
         ? == which 0 { = g_bck_rd_slot slot } { = g_bck_pm_slot slot }
     } {}
-    : *i32 lens # *i32 # s ( nurl_peek ( hd_at g_bck HD_SYMS ) 11 )
+    : *i32 lens # *i32 # s ( nurl_peek ( sy_at g_bck ) 11 )
     ^ # i . lens slot
 }
 
@@ -71305,7 +71331,7 @@ unsafe @ __is_fall_value_stmt i lex i syms i tt → b {
         ^ ( __fall_join_is_tail lex syms )
     } {}
     ? & & & & != tt TT_LPAREN != tt TT_DOT != tt TT_AT != tt TT_LBRACE != tt TT_BACKSLASH { ^ F } {}
-    : s p ( hd_at lex HD_LEXER )
+    : s p ( lx_at lex )
     : *u src # *u # s ( nurl_peek p LX_SRC )
     : i len ( nurl_peek p LX_LEN )
     : i e ? == tt TT_LBRACE ( __src_group_end src len ( nurl_lex_cur_start lex ) 123 125 ) ( __src_operand_end src len ( nurl_lex_cur_start lex ) )
@@ -128320,7 +128346,7 @@ unsafe @ __tb_take i mark → s {
 
 // The current token's source text and the space after it.
 unsafe @ __tb_tok i lex → v {
-    : s p ( hd_at lex HD_LEXER )
+    : s p ( lx_at lex )
     ? & == 3 ( nurl_peek p + LX_CUR TF_VALID ) != ( nurl_lex_type lex ) TT_STR {
         ( __tb_put # s + ( nurl_peek p LX_SRC ) ( nurl_peek p + LX_CUR TF_START ) ( nurl_peek p + LX_CUR TF_VAL ) )
     } {
@@ -156395,7 +156421,7 @@ unsafe @ __src_hash * u p i n → i {
 }
 
 unsafe @ __body_end_key i lex i at → s {
-    ^ ( nurl_str_cat3 # s ( nurl_peek ( hd_at lex HD_LEXER ) LX_MEMOKEY ) ` ` ( nurl_str_int at ) )
+    ^ ( nurl_str_cat3 # s ( nurl_peek ( lx_at lex ) LX_MEMOKEY ) ` ` ( nurl_str_int at ) )
 }
 
 // Where the body whose `{` is at `at` ends, as noted by an earlier walk,
@@ -156410,11 +156436,11 @@ unsafe @ __body_end_key i lex i at → s {
 // The scan pass that first steps over a body lexed every token of it to
 // find its end; reading the bytes is a fraction of that (AGORA-1282).
 unsafe @ __body_end_known i lex i at b find → i {
-    : b memo ! | == g_body_ends 0 == 0 ( nurl_peek ( hd_at lex HD_LEXER ) LX_MEMOKEY )
+    : b memo ! | == g_body_ends 0 == 0 ( nurl_peek ( lx_at lex ) LX_MEMOKEY )
     ? memo {
-        ? == 1 ( nurl_peek ( hd_at lex HD_LEXER ) LX_SRC_BORROWED ) {
+        ? == 1 ( nurl_peek ( lx_at lex ) LX_SRC_BORROWED ) {
             ? != g_be_tab 0 {
-                : i sa ( nurl_peek ( hd_at lex HD_LEXER ) LX_SRC )
+                : i sa ( nurl_peek ( lx_at lex ) LX_SRC )
                 : *i tb # *i # s g_be_tab
                 : i mask - g_be_cap 1
                 : ~ i j & ( __be_hash sa at ) mask
@@ -156429,9 +156455,9 @@ unsafe @ __body_end_known i lex i at b find → i {
         }
     } {}
     ? ! find { ^ -1 } {}
-    : *u src # *u # s ( nurl_peek ( hd_at lex HD_LEXER ) LX_SRC )
-    : i base ( nurl_peek ( hd_at lex HD_LEXER ) LX_SRC )
-    : i len ( nurl_peek ( hd_at lex HD_LEXER ) LX_LEN )
+    : *u src # *u # s ( nurl_peek ( lx_at lex ) LX_SRC )
+    : i base ( nurl_peek ( lx_at lex ) LX_SRC )
+    : i len ( nurl_peek ( lx_at lex ) LX_LEN )
     : ~ i p + at 1
     : ~ i depth 1
     ~ & > depth 0 < p len {
@@ -156463,8 +156489,8 @@ unsafe @ __body_end_known i lex i at b find → i {
 }
 
 unsafe @ __body_end_note i lex i at i stop → v {
-    ? | == g_body_ends 0 == 0 ( nurl_peek ( hd_at lex HD_LEXER ) LX_MEMOKEY ) { ^ } {}
-    ? != 1 ( nurl_peek ( hd_at lex HD_LEXER ) LX_SRC_BORROWED ) {
+    ? | == g_body_ends 0 == 0 ( nurl_peek ( lx_at lex ) LX_MEMOKEY ) { ^ } {}
+    ? != 1 ( nurl_peek ( lx_at lex ) LX_SRC_BORROWED ) {
         ( nurl_sym_def g_body_ends ( __body_end_key lex at ) ( nurl_str_int stop ) )
         ^
     } {}
@@ -156492,7 +156518,7 @@ unsafe @ __body_end_note i lex i at i stop → v {
         = g_be_tab # i nt
         = g_be_cap ncap
     } {}
-    : i sa ( nurl_peek ( hd_at lex HD_LEXER ) LX_SRC )
+    : i sa ( nurl_peek ( lx_at lex ) LX_SRC )
     : *i tb # *i # s g_be_tab
     : i mask - g_be_cap 1
     : ~ i j & ( __be_hash sa at ) mask
@@ -157103,7 +157129,7 @@ unsafe @ defer_trait_impl i lex i impl_pos s tname s impl_nurl s impl_llvm s imp
     // for every impl would make this ostensibly shared capture quadratic.
     ? < ( __sym_find_here g_trait_pending skey ) 0
     { ( nurl_sym_def g_trait_pending skey
-        ( nurl_lex_src_slice lex 0 ( nurl_peek ( hd_at lex HD_LEXER ) LX_LEN ) ) ) } {}
+        ( nurl_lex_src_slice lex 0 ( nurl_peek ( lx_at lex ) LX_LEN ) ) ) } {}
 }
 
 // Resolve against the WHOLE program, before any body or vtable is emitted.
