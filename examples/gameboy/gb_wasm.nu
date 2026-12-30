@@ -33,9 +33,11 @@ $ `stdlib/ext/canvas.nu`
 // Copy the 160×144 GB framebuffer into the canvas surface (one i64 per
 // pixel; the low 32 bits carry the ARGB value).
 @ blit inout Gb m ( Vec i ) fb → v {
+    : ( Slice u ) src ( slice_prefix [u] . m fb 23040 )
+    : ( Slice i ) dst ( slice_prefix [i] ( slice_from_vec [i] fb ) 23040 )
     : ~ i i 0
     ~ < i 23040 {
-        ( vec_put [i] fb i ( shade_argb ( at . m fb i ) ) )
+        ( slice_put [i] dst i ( shade_argb ( slice_byte src i ) ) )
         = i + i 1
     }
 }

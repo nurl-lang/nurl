@@ -131,13 +131,13 @@ inline @ ram_of inout Gb m → ( Slice u ) { ^ ( slice_prefix [u] . m ram 0x1000
 inline @ io_of inout Gb m → ( Slice u ) { ^ ( slice_window [u] . m ram 0xFF00 0x100 ) }
 
 // Raw byte access (no joypad/IO interception) — for VRAM/OAM/registers.
-@ pb inout Gb m i addr → i { ^ ( at . m ram & addr 0xFFFF ) }
+@ pb inout Gb m i addr → i { ^ ( slice_byte . m ram & addr 0xFFFF ) }
 
 @ pw inout Gb m i addr i val → v { ( put . m ram & addr 0xFFFF val ) }
 
 // Cartridge-ROM byte, masked to the ROM size (a power of two).
 @ rom_byte inout Gb m i off → i {
-    ^ ( at . m rom & off - ( slice_len [u] . m rom ) 1 )
+    ^ ( slice_byte . m rom & off - ( slice_len [u] . m rom ) 1 )
 }
 
 // ── Joypad (JOYP / P1, 0xFF00) ───────────────────────────────────
@@ -167,7 +167,7 @@ inline @ io_of inout Gb m → ( Slice u ) { ^ ( slice_window [u] . m ram 0xFF00 
     ? < a 0x8000 { ^ ( rom_byte m + * g_rombank 0x4000 - a 0x4000 ) } {}  // banked ROM
     ? & >= a 0xA000 < a 0xC000 {  // external RAM
         ? == 0 g_ram_en { ^ 0xFF } {}
-        ^ ( at . m eram + * g_rambank 0x2000 - a 0xA000 )
+        ^ ( slice_byte . m eram + * g_rambank 0x2000 - a 0xA000 )
     } {}
     ? == a 0xFF00 { ^ ( joypad_read ) } {}
     ^ ( pb m a )
@@ -1270,7 +1270,7 @@ inline @ io_of inout Gb m → ( Slice u ) { ^ ( slice_window [u] . m ram 0xFF00 
     ? == 0 & lcdc 0x80 {  // LCD off → LY=0, mode 0
         = g_dot 0
         ( slice_put [u] io 0x44 # u 0 )
-        ( slice_put [u] io 0x41 # u ( slice_byte io 0x41 ) )
+        ( slice_put [u] io 0x41 # u & ( slice_byte io 0x41 ) 0xFC )
         ^ v
     } {}
     : ~ i dot + g_dot cyc
@@ -1359,7 +1359,7 @@ inline @ io_of inout Gb m → ( Slice u ) { ^ ( slice_window [u] . m ram 0xFF00 
         ( string_with_cap 64 )
     }
     ( slice_copy [u] . m rom image )
-    = g_mbc ( mbc_of ( at . m rom 0x147 ) )
+    = g_mbc ( mbc_of ( slice_byte . m rom 0x147 ) )
     = g_rombank 1
     = g_rambank 0
     = g_ram_en 0
