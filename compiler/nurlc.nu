@@ -4967,8 +4967,8 @@ unsafe @ emit_coverage_modules s module → b {
 // `--lib-classes` (tools/stdlib_eager.sh): 1 while each library function's
 // class, safe code or raw (__lib_body_raw), is listed on stderr.
 : ~ i g_lib_classes 0
-: ~ s g_unsafe_list ``
-// The report's lines so far, as keys: one asked twice is listed once.
+// The report's lines so far, as keys - one asked twice is listed once - and
+// under `` all of them, a line each.
 : ~ i g_unsafe_seen 0
 
 @ note_unsafe_fn s pos s name → v { ( note_unsafe_item pos name ) }
@@ -4995,8 +4995,10 @@ unsafe @ note_unsafe_item s pos s what → v {
     ? == 0 g_unsafe_seen { = g_unsafe_seen ( nurl_sym_new ) } {}
     ? != 0 ( nurl_str_len ( nurl_sym_get g_unsafe_seen rec ) ) { ^ v } {}
     ( nurl_sym_def g_unsafe_seen rec `1` )
-    = g_unsafe_list ? == 0 ( nurl_str_len g_unsafe_list ) rec ( nurl_str_cat3 g_unsafe_list `\n` rec )
+    ( nurl_sym_append_line g_unsafe_seen `` rec )
 }
+
+@ __unsafe_lines → s { ^ ? == 0 g_unsafe_seen ( nurl_str_cat `` `` ) ( nurl_str_cat ( nurl_sym_get g_unsafe_seen `` ) `` ) }
 
 // Is `line` one of the `\n`-separated lines of `text`?
 @ str_contains_line s text s line → b {
@@ -42889,7 +42891,7 @@ unsafe @ __core_o s x → v {
 // ledger's `unsafe-<n>` rows again from it, not from the ledger
 // (AGORA-1068, AGORA-1069 item 1).
 @ core_print_unsafe → v {
-    : s rest ( nurl_str_cat g_unsafe_list `` )
+    : s rest ( __unsafe_lines )
     : i rest_n ( nurl_str_len rest )
     : ~ i rest_p 0
     ~ < rest_p rest_n {
@@ -48482,12 +48484,31 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 // field store): settled at module end (resolve_owned_strings_kept) — an
 // error when that call may hand over its result.
 @ mem_note_owned_string_field i lex i syms i line → v {
-    : s mk ( __last_call_pair syms )
+    : s mk ( __kept_call_words syms )
     ? == 0 ( nurl_str_len mk ) { ^ v } {}
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `osfield_n` ) )
     ( nurl_sym_def g_pending_impl `osfield_n` ( nurl_str_int + n 1 ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `osfield#` ( nurl_str_int n ) )
-    ( nurl_str_cat4 mk ` ` ( nurl_str_int line ) ( nurl_str_cat ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
+    ( nurl_str_cat4 ( nurl_str_cat3 mk ` ` ( __unsafe_asker syms ) ) ` ` ( nurl_str_int line ) ( nurl_str_cat ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
+}
+
+// The rule's words for a fresh string given to a string global (gen_assign).
+@ __owned_global_msg s name → s {
+    ^ ( nurl_str_cat3 `the global '` name `' would own this string, and every thread can read it: the next assignment frees the string it owns, under a reader in another thread. A mutable 's' global holds literals in safe code. Keep text that changes at run time in a '( Locked String )' global set at start (': ( Locked String ) g ( make )'), or assign it from an 'unsafe' function, which vouches that nothing races on it.` )
+}
+
+// A string global given what a call answering per call hands back, in safe code
+// (gen_assign): settled at module end (resolve_owned_strings_kept), an error
+// when that call may hand over its result. T: noted.
+@ mem_note_owned_global i lex i syms s name → b {
+    ? ! ( __raw_asked ) { ^ F } {}
+    : s mk ( __kept_call_words syms )
+    ? == 0 ( nurl_str_len mk ) { ^ F } {}
+    : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `osglob_n` ) )
+    ( nurl_sym_def g_pending_impl `osglob_n` ( nurl_str_int + n 1 ) )
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `osglob#` ( nurl_str_int n ) )
+    ( nurl_str_cat4 ( nurl_str_cat3 mk ` ` ( __unsafe_asker syms ) ) ` ` name ( nurl_str_cat4 ` ` ( nurl_str_int ( nurl_lex_line lex ) ) ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ) )
+    ^ T
 }
 
 @ mem_arg_owner i syms i cg s callee s generic i index s value → s {
@@ -48585,6 +48606,49 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     ^ own
 }
 
+// Which arguments of the call just emitted are strings made for it that the
+// callee may hand back (`__last_call_backs__`: `,0,2` or ``): its result may be
+// one of them, whoever keeps it.
+: ~ b g_call_backs F
+
+@ __call_backs_note i syms s words → v {
+    ? && == 0 ( nurl_str_len words ) ! g_call_backs { ^ } {}
+    = g_call_backs != 0 ( nurl_str_len words )
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat words `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        // (owner|value|callee|generic|index|asked)
+        : ( Slice u ) w ( slice_of_str rest )
+        : ~ i at 0
+        : ~ i bars 0
+        ~ < bars 4 { ? == ( slice_byte w at ) 124 { = bars + bars 1 } {} = at + at 1 }
+        = out ( nurl_str_cat3 out `,` ( nurl_str_slice rest at ( nurl_str_find ( nurl_str_slice rest at - ( slice_len [u] w ) at ) `|` ) ) )
+        = rest ( str_skip_word rest )
+    }
+    ( nurl_sym_def syms `__last_call_backs__` out )
+}
+
+// What resolve_owned_strings_kept asks of the call just emitted, whose result
+// is kept by something that owns no string: `callee generic -,0,2`, the
+// indices __call_backs_note's. "": no call was named.
+@ __kept_call_words i syms → s {
+    : s mk ( __last_call_pair syms )
+    ? == 0 ( nurl_str_len mk ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( nurl_str_cat3 mk ` -` ? g_call_backs ( nurl_sym_get syms `__last_call_backs__` ) `` )
+}
+
+// May the string such a call hands back be its caller's to release: the
+// callee's own, or one of the strings `backs` made for it?
+@ __kept_call_owned i syms s ic s ig s backs → b {
+    ? ( __result_may_be_own syms ic ig ) { ^ T } {}
+    : ~ s lent ? ( seq backs `-` ) `` ( mem_fn_lent_params syms ? != 0 ( nurl_sym_len2 syms ic `__body_done` ) ic ig )
+    ~ != 0 ( nurl_str_len lent ) {
+        ? >= ( nurl_str_find ( nurl_str_cat backs `,` ) ( nurl_str_cat3 `,` ( str_first_word lent ) `,` ) ) 0 { ^ T } {}
+        = lent ( str_skip_word lent )
+    }
+    ^ F
+}
+
 // After a call returning a raw string, per temporary the callee may lend
 // back (mem_fn_lend_kind), decided by this call's own answers:
 //   * the result is not the callee's own and IS the temporary: the
@@ -48598,6 +48662,7 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
 // A result type other than a raw string keeps the argdrop rule alone.
 // `cn` is the name the call's guard was decided for (mem_emit_fwd_own_guard).
 @ mem_raw_lendback i syms i cg s cn s words s res s rlt → v {
+    ( __call_backs_note syms words )
     ? | == 0 ( nurl_str_len words ) ! ( seq ( nurl_llty rlt ) `i8*` ) { ^ } {}
     : ~ s guard ( nurl_sym_get syms `__last_call_guard__` )
     // A callee that hands over its result on no path (`__ret_unowned`, or a
@@ -108662,8 +108727,11 @@ unsafe @ gen_assign i lex i syms i cg → v {
             // changes at run time lives in a `( Locked String )` set at
             // start; an `unsafe` function may still store an owned string
             // here, vouching that nothing races on the global.
-            ? && & ( bck_sound ) | | lhs_glob_owned rhs_is_owned_call2 & ! rhs_is_owned_call2 != 0 ( nurl_str_len __ggd ) ! ( bck_raw_ok ) {
-                ( die lex ( nurl_str_cat3 `the global '` name `' would own this string, and every thread can read it: the next assignment frees the string it owns, under a reader in another thread. A mutable 's' global holds literals in safe code. Keep text that changes at run time in a '( Locked String )' global set at start (': ( Locked String ) g ( make )'), or assign it from an 'unsafe' function, which vouches that nothing races on it.` ) )
+            // (A call that answers per call, and nothing else, may only ever
+            // lend: that is known once its summary is final.)
+            ? && && & ( bck_sound ) | | lhs_glob_owned rhs_is_owned_call2 & ! rhs_is_owned_call2 != 0 ( nurl_str_len __ggd )
+            ! && && ! | lhs_glob_owned rhs_is_owned_call2 == bck_rhs_tt TT_LPAREN ( mem_note_owned_global lex syms name ) ! ( bck_raw_ok ) {
+                ( die lex ( __owned_global_msg name ) )
             } {}
             ? & & ! lhs_glob_owned ! rhs_is_owned_call2 != 0 ( nurl_str_len __ggd ) {
                 : s __gv ( nurl_cg_reg cg )
@@ -111614,7 +111682,7 @@ inline @ gen_field_store i lex i syms i cg → v {
                 ? != 0 ( nurl_str_len __fs_guard ) { ( __ctext_note syms __fs_guard `- - 0` ) } {}
                 ? && ( __raw_asked ) & & != 0 g_auto_drop_strings ( seq ( nurl_llty ftype ) `i8*` ) ! __fs_sreg {
                     ? && __fs_fresh ! ( bck_raw_ok ) { ( own_die_pos lex __fs_l1 __fs_c1 ( __owned_s_field_msg F `` ) ) } {}
-                    ? && & ! __fs_fresh != 0 ( nurl_str_len __fs_guard ) ! ( bck_raw_ok ) { ( mem_note_owned_string_field lex syms __fs_l1 ) } {}
+                    ? & ! __fs_fresh != 0 ( nurl_str_len __fs_guard ) { ( mem_note_owned_string_field lex syms __fs_l1 ) } {}
                 } {}
                 ? & & != 0 g_auto_drop_strings ( seq ( nurl_llty ftype ) `i8*` ) __fs_sreg {
                     ? ! __fs_fresh {
@@ -115560,7 +115628,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // …and one that may be fresh (a call that answers per call), once
         // the call's summaries are final.
         ? && ( __raw_asked ) & & & != 0 g_auto_drop_strings ! is_str_fresh ( seq ( nurl_llty fty ) `i8*` ) == fld_first_tt TT_LPAREN {
-            ? && != 0 ( nurl_sym_len syms `__last_call_guard__` ) ! ( bck_raw_ok ) { ( mem_note_owned_string_field lex syms __fld_line ) } {}
+            ? != 0 ( nurl_sym_len syms `__last_call_guard__` ) { ( mem_note_owned_string_field lex syms __fld_line ) } {}
         } {}
         ? == fld_first_tt TT_LPAREN { ( __ctext_note syms ( nurl_sym_get syms `__last_call_guard__` ) `- - 0` ) } {}
         : s idx_str ( nurl_str_int idx )
@@ -116699,7 +116767,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ? == __setok TT_LPAREN { ( __ctext_note syms ( nurl_sym_get syms `__last_call_guard__` ) `- - 0` ) } {}
         ? && ( __raw_asked ) & != 0 g_auto_drop_strings ( seq ( nurl_llty vt ) `i8*` ) {
             ? && ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) ! ( bck_raw_ok ) { ( own_die_pos lex __sel __sec ( __owned_s_field_msg F `` ) ) } {}
-            ? && & == __setok TT_LPAREN != 0 ( nurl_sym_len syms `__last_call_guard__` ) ! ( bck_raw_ok ) { ( mem_note_owned_string_field lex syms __sel ) } {}
+            ? & == __setok TT_LPAREN != 0 ( nurl_sym_len syms `__last_call_guard__` ) { ( mem_note_owned_string_field lex syms __sel ) } {}
         } {}
         // A slice of closures owns its elements' envs (docs/MEMORY.md
         // §7.4): a borrowed element is cloned in.
@@ -142297,11 +142365,26 @@ unsafe @ __cc_note_call i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
         : ~ s fr ( nurl_sym_get g_pending_impl ( nurl_str_cat `osfield#` ( nurl_str_int fj ) ) )
         : s fic ( str_first_word fr ) = fr ( str_skip_word fr )
         : s fig ( str_first_word fr ) = fr ( str_skip_word fr )
+        : s fbk ( str_first_word fr ) = fr ( str_skip_word fr )
+        : s fwho ( str_first_word fr ) = fr ( str_skip_word fr )
         : s fline ( str_first_word fr ) = fr ( str_skip_word fr )
-        ? ( __result_may_be_own syms fic fig ) {
+        ? && ( __kept_call_owned syms fic fig fbk ) ! ( __unsafe_needed fwho ) {
             ( bck_emit_error fr ( nurl_str_to_int fline ) ( nurl_str_cat3 `the string '` ( bck_fn_show fic ) `' hands back here may be a fresh one, owned by nothing once it is stored as a raw string: a raw string ('s') held by a struct, an option, an enum or a slice is a view (docs/MEMORY.md §2.13). Hold a String instead (string_from), or bind the result first (': s x ( … )') and store the binding.` ) )
         } {}
         = fj + fj 1
+    }
+    : i gnn ( nurl_str_to_int ( nurl_sym_get g_pending_impl `osglob_n` ) )
+    : ~ i gj 0
+    ~ < gj gnn {
+        : ~ s gr ( nurl_sym_get g_pending_impl ( nurl_str_cat `osglob#` ( nurl_str_int gj ) ) )
+        : s gic ( str_first_word gr ) = gr ( str_skip_word gr )
+        : s gig ( str_first_word gr ) = gr ( str_skip_word gr )
+        : s gbk ( str_first_word gr ) = gr ( str_skip_word gr )
+        : s gwho ( str_first_word gr ) = gr ( str_skip_word gr )
+        : s gname ( str_first_word gr ) = gr ( str_skip_word gr )
+        : s gline ( str_first_word gr ) = gr ( str_skip_word gr )
+        ? && ( __kept_call_owned syms gic gig gbk ) ! ( __unsafe_needed gwho ) { ( bck_emit_error gr ( nurl_str_to_int gline ) ( __owned_global_msg gname ) ) } {}
+        = gj + gj 1
     }
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `oskept_n` ) )
     : ~ i j 0
@@ -168120,8 +168203,8 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         // borrow-clean program leaves g_bck_errors at 0 and this is a
         // no-op.
         ? != 0 g_unsafe_report {
-            ? == 0 ( nurl_str_len g_unsafe_list ) { ( nurl_eprintln `unsafe: none — every function and type is held to the ownership rules` ) } {
-                ( nurl_eprintln g_unsafe_list )
+            ? == 0 g_unsafe_seen { ( nurl_eprintln `unsafe: none — every function and type is held to the ownership rules` ) } {
+                ( nurl_eprintln ( __unsafe_lines ) )
             }
         } {}
         // (While reports wait for the module's answer, resolve_unw_refills,

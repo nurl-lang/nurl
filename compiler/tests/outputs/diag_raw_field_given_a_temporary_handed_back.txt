@@ -1,0 +1,15 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_raw_field_given_a_temporary_handed_back.nu:16:5: error: the string 'same' hands back here may be a fresh one, owned by nothing once it is stored as a raw string: a raw string ('s') held by a struct, an option, an enum or a slice is a view (docs/MEMORY.md §2.13). Hold a String instead (string_from), or bind the result first (': s x ( … )') and store the binding.
+    : R r @ R { ( same ( nurl_str_int n ) ) 1 }
+    ^
+compiler/tests/diag_raw_field_given_a_temporary_handed_back.nu:22:5: error: the string 'second' hands back here may be a fresh one, owned by nothing once it is stored as a raw string: a raw string ('s') held by a struct, an option, an enum or a slice is a view (docs/MEMORY.md §2.13). Hold a String instead (string_from), or bind the result first (': s x ( … )') and store the binding.
+    = . r t ( second `x` ( nurl_str_int n ) )
+    ^
+compiler/tests/diag_raw_field_given_a_temporary_handed_back.nu:27:5: error: the string 'same' hands back here may be a fresh one, owned by nothing once it is stored as a raw string: a raw string ('s') held by a struct, an option, an enum or a slice is a view (docs/MEMORY.md §2.13). Hold a String instead (string_from), or bind the result first (': s x ( … )') and store the binding.
+    : ?s o @ ?s { T ( same ( nurl_str_int n ) ) }
+    ^
+compiler/tests/diag_raw_field_given_a_temporary_handed_back.nu:32:5: error: the string 'same' hands back here may be a fresh one, owned by nothing once it is stored as a raw string: a raw string ('s') held by a struct, an option, an enum or a slice is a view (docs/MEMORY.md §2.13). Hold a String instead (string_from), or bind the result first (': s x ( … )') and store the binding.
+    : E e @ E { Text ( same ( nurl_str_int n ) ) }
+    ^
+error: compilation aborted — 4 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
