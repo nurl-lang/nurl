@@ -7,6 +7,11 @@ import { registryUrl, repoUrl, siteUrl } from './shared';
 export const tagline =
   'A compiled language without a virtual machine, garbage collector, or interpreter — designed as a target for LLM code generation, with a deterministic compiler, native code through LLVM, and an optional Lean 4 certificate of a program’s memory safety.';
 
+// What a shared link to the homepage says; messengers cut a longer text.
+export const sharedTitle = 'NURL — a compiled language for generated code';
+export const sharedDescription =
+  'Native code through LLVM, without a virtual machine or a garbage collector, and an optional Lean 4 certificate of a program’s memory safety.';
+
 export const addExample = `@ add i a i b → i { ^ + a b }
 
 ( add 3 4 )     // → 7`;
