@@ -67,7 +67,6 @@ $ `yuv.nu`
     ( Vec i ) places  // jidct_places
     ( Vec i ) order  // zigzag place to a coefficient's place in its block
     ( Vec i16 ) coefs  // progressive: every component's blocks
-    ( Vec u64 ) set  // progressive: which coefficients of each are not 0 (zigzag; not the first)
     i restart
     // the scan
     ( Vec i ) scomp
@@ -470,8 +469,10 @@ simd @ __jpg_scan inout Jpeg j i at ( Slice u ) dst → i {
 // A progressive frame sends the coefficients over several scans, each one
 // band of them (ss..se) at one bit of precision (ah / al). They gather in
 // Jpeg.coefs and are transformed after the last scan. Most of them stay 0 to
-// the end: Jpeg.set tells which are not, so that a scan goes from one of those
-// to the next and never looks at the others.
+// the end. Which are not (a bit each, by zigzag place; not the first) stands where
+// the block's first eight samples come to be, in the planes, which are written
+// after the last scan: so a scan goes from one of those to the next, never looks at
+// the others, and takes no memory for it.
 
 // The first coefficient: its value at reduced precision, then one more bit
 // of it a scan.
@@ -575,13 +576,12 @@ inline @ __jpg_prog_refine inout JBits b ( Slice i16 ) blk ( Slice i32 ) ac ( Sl
     ^ T
 }
 
-simd @ __jpg_prog_scan inout Jpeg j i at → i {
+simd @ __jpg_prog_scan inout Jpeg j i at ( Slice u ) dst → i {
     : ( Vec JPart ) parts_v ( __jpg_parts j )
     : ( Slice JPart ) parts ( slice_from_vec [JPart] parts_v )
     : JUnits units ( __jpg_units j )
     : ( Slice i ) order ( slice_window [i] ( slice_from_vec [i] . j order ) 0 80 )
     : ( Slice i16 ) coefs ( slice_from_vec [i16] . j coefs )
-    : ( Slice u64 ) sets ( slice_from_vec [u64] . j set )
     : ( Slice i32 ) huff ( slice_from_vec [i32] . j huff )
     : ( Vec i ) preds_v ( vec_zeroed [i] 4 )
     : ( Slice i ) preds ( slice_from_vec [i] preds_v )
@@ -623,11 +623,12 @@ simd @ __jpg_prog_scan inout Jpeg j i at → i {
                             ? ! ( __jpg_prog_dc b ( slice_window [i16] coefs * no 64 64 ) dc ah al pred ) { ^ 0 } {}
                         } {
                             // (Within a run of blocks that have nothing new.)
-                            : ~ u64 set ( slice_at [u64] sets no )
+                            : i to + . c off * 8 + * + * my . c nv v . c stride + * mx . c nh h
+                            : ~ u64 set # u64 ( slice_u64_le dst to )
                             ? & > eobrun 0 | == ah 0 == set # u64 0 { = eobrun - eobrun 1 } {
                                 : ( Slice i16 ) blk ( slice_window [i16] coefs * no 64 64 )
                                 ? ! ? == ah 0 ( __jpg_prog_first b blk ac order ss se al eobrun set ) ( __jpg_prog_refine b blk ac order ss se al eobrun set ) { ^ 0 } {}
-                                ( slice_put [u64] sets no set )
+                                ( slice_put_u64_le dst to # i set )
                             }
                         }
                         = h + h 1
@@ -646,8 +647,8 @@ simd @ __jpg_prog_scan inout Jpeg j i at → i {
     ^ . b pos
 }
 
-// Room for a progressive frame's coefficients.
-@ __jpg_prog_alloc inout Jpeg j → v {
+// Room for a progressive frame's coefficients, none of which is known yet.
+@ __jpg_prog_alloc inout Jpeg j ( Slice u ) dst → v {
     : ~ i total 0
     : ~ i k 0
     ~ < k . . . j info pic planes {
@@ -655,10 +656,17 @@ simd @ __jpg_prog_scan inout Jpeg j i at → i {
         = . c first total
         = total + total * . c bw . c bh
         ( vec_put [JComp] . j comp k c )
+        : YuvPlane p ( yuv_plane . . j info pic k )
+        : ~ i by 0
+        ~ < by . c bh {
+            : ( Slice u ) row ( slice_window [u] dst + . p off * * by 8 . p stride * . c bw 8 )
+            : ~ i bx 0
+            ~ < bx . c bw { ( slice_put_u64_le row * 8 bx 0 ) = bx + bx 1 }
+            = by + by 1
+        }
         = k + k 1
     }
     = . j coefs ( vec_zeroed [i16] * total 64 )
-    = . j set ( vec_zeroed [u64] total )
 }
 
 // After the last scan: transform every block.
@@ -671,7 +679,6 @@ simd @ __jpg_prog_scan inout Jpeg j i at → i {
     : ( Vec i32 ) tmp_v ( vec_zeroed [i32] 128 )
     : JSteps tables @ JSteps { ( slice_from_vec [i16] . j steps ) ( slice_from_vec [i32] . j qt ) ( slice_from_vec [i] . j places ) ( slice_from_vec [i32] tmp_v ) }
     : ( Slice i16 ) coefs ( slice_from_vec [i16] . j coefs )
-    : ( Slice u64 ) sets ( slice_from_vec [u64] . j set )
     = ci 0
     ~ < ci . . . j info pic planes {
         : JPart c ( vec_at [JPart] parts ci )
@@ -685,7 +692,7 @@ simd @ __jpg_prog_scan inout Jpeg j i at → i {
                 : i dc * # i ( slice_at [i16] coefs * no 64 ) # i ( slice_at [i32] . tables qt . c q )
                 // (A first coefficient of no real picture goes the long way, where
                 // it runs over as in the reference library.)
-                ? & == ( slice_at [u64] sets no ) # u64 0 <= ? < dc 0 - 0 dc dc JIDCT_SMALL {
+                ? & == ( slice_u64_le dst to ) 0 <= ? < dc 0 - 0 dc dc JIDCT_SMALL {
                     ( jidct_flat dc dst to . c stride )
                 } { ( __jpg_samples ( slice_window [i16] coefs * no 64 64 ) tables c dst to ) }
                 = bx + bx 1
@@ -706,7 +713,7 @@ simd @ __jpg_prog_scan inout Jpeg j i at → i {
     ^ @ Jpeg {
         data f ( vec_new [JComp] )
         ( vec_zeroed [i32] 256 ) ( vec_zeroed [i16] 256 ) 0 ( vec_zeroed [i32] * 8 JHUFF_WORDS ) 0
-        zz places order ( vec_new [i16] ) ( vec_new [u64] ) 0
+        zz places order ( vec_new [i16] ) 0
         ( vec_new [i] ) 0 63 0 0
         0 F 0
     }
@@ -726,7 +733,7 @@ simd @ __jpg_prog_scan inout Jpeg j i at → i {
 }
 
 // The components as the frame header at `dp` names them.
-@ __jpg_components inout Jpeg j i dp → v {
+@ __jpg_components inout Jpeg j i dp ( Slice u ) dst → v {
     : ~ i k 0
     ~ < k . . . j info pic planes {
         : YuvPlane p ( yuv_plane . . j info pic k )
@@ -737,7 +744,7 @@ simd @ __jpg_prog_scan inout Jpeg j i at → i {
         } )
         = k + k 1
     }
-    ? . . j info progressive { ( __jpg_prog_alloc j ) } {}
+    ? . . j info progressive { ( __jpg_prog_alloc j dst ) } {}
 }
 
 // Decode a JPEG's planes into `dst`, laid out as `f` — jpeg_info's answer
@@ -759,7 +766,7 @@ simd @ __jpg_prog_scan inout Jpeg j i at → i {
         ? == m 219 { ? ! ( __jpg_dqt j . g dp . g dend ) { ^ 0 } {} } {}
         ? == m 196 { ? ! ( __jpg_dht j . g dp . g dend ) { ^ 0 } {} } {}
         ? == m 221 { = . j restart ( __jpg_u16 data . g dp ) } {}
-        ? & ( __jpg_is_sof m ) ! framed { ( __jpg_components j . g dp ) = framed T } {}
+        ? & ( __jpg_is_sof m ) ! framed { ( __jpg_components j . g dp dst ) = framed T } {}
         ? == m 218 {
             ? | ! framed ! ( __jpg_sos j . g dp . g dend ) { ^ 0 } {}
             = scans + scans 1
@@ -771,7 +778,7 @@ simd @ __jpg_prog_scan inout Jpeg j i at → i {
             // which only a scan of all components codes. (A progressive frame
             // comes out whole, whatever its scans had.)
             ? & & == scans 1 ! . f progressive != ( vec_len [i] . j scomp ) . . f pic planes { ( __jpg_grey dst 0 . f size ) } {}
-            : i after ? . f progressive ( __jpg_prog_scan j . g dend ) ( __jpg_scan j . g dend dst )
+            : i after ? . f progressive ( __jpg_prog_scan j . g dend dst ) ( __jpg_scan j . g dend dst )
             ? == after 0 { ^ 0 } {}
             ~ c . j scomp { = . j seen | . j seen << 1 c }
             : ~ JBits b ( jbits_at data after )

@@ -104,3 +104,34 @@ register __nurl_fn.drop__Own | %r3 = load %String, ptr %r2 => %r3 = load %String
 # A destructor that calls itself in place of its glue: it comes to no end, so there is no
 # return at which something is still owned (AGORA-2021).
 callee __nurl_fn.drop__Own | call void @__nurl_fn.drop_glue__Own(%Own %r5) => call void @__nurl_fn.drop__Own(%Own %r5)
+
+# What a function that says who owns its result (AGORA-1970) puts into its answer first: each
+# way out puts its own there.
+del __nurl_fn.held | store i1 true, ptr %r1 =>
+del __nurl_fn.both | store i1 true, ptr %r1 =>
+del __nurl_fn.given | store i1 true, ptr %r1 =>
+del __nurl_fn.kept | store i1 true, ptr %r1 =>
+del __nurl_fn.pair | store i1 true, ptr %r1 =>
+del __nurl_fn.paired | store i1 true, ptr %r1 =>
+del __nurl_fn.pick | store i1 true, ptr %r1 =>
+del __nurl_fn.vec_get__String | store i1 true, ptr %r1 =>
+del __nurl_fn.whole | store i1 true, ptr %r1 =>
+del __nurl_fn.wrapped | store i1 true, ptr %r1 =>
+
+# The drop flag of a parameter that is only borrowed: false whatever is done here.
+del __nurl_fn.kept | call void @__dropif_String(i1 %r34, ptr %r2) =>
+del __nurl_fn.kept | store i1 %r32, i1* %r3 =>
+del __nurl_fn.kept | store i1 1, i1* %r3 =>
+dup __nurl_fn.kept | call void @__dropif_String(i1 %r34, ptr %r2) => call void @__dropif_String(i1 %r34, ptr %r2) /   call void @__dropif_String(i1 %r34, ptr %r2)
+number __nurl_fn.kept | store i1 1, i1* %r3 => store i1 0, i1* %r3
+number __nurl_fn.kept | store i1 1, i1* %r3 => store i1 2, i1* %r3
+register __nurl_fn.kept | call void @__dropif_String(i1 %r34, ptr %r2) => call void @__dropif_String(i1 %r19, ptr %r2)
+register __nurl_fn.kept | call void @__dropif_String(i1 %r34, ptr %r2) => call void @__dropif_String(i1 %r31, ptr %r2)
+
+# The old value of a slot whose flag is not up yet there.
+dup __nurl_fn.kept | call void @__dropif_String(i1 %r9, ptr %r4) => call void @__dropif_String(i1 %r9, ptr %r4) /   call void @__dropif_String(i1 %r9, ptr %r4)
+
+# The same flag loaded again, the parameter by the register it came in.
+register __nurl_fn.kept | store i1 %r21, ptr %r1 => store i1 %r11, ptr %r1
+register __nurl_fn.given | ret %String %r5 => ret %String %.b
+register __nurl_fn.whole | ret %String %r5 => ret %String %.s

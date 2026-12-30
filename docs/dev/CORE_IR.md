@@ -52,7 +52,7 @@ model (`formal/A2`), extended where NURL has more.
   string, a struct or an option of them) is bound to a temporary, `let t
   use <place>`, and the call is handed `t`, which views what the place
   does there; the place keeps its value. So is a closure, lent out of its
-  binding. A number, a raw string or a closure that is a whole variable
+  binding. A number, a raw string, a closure or a `( Slice A )` that is a whole variable
   given its value once (a temporary, a binding with no `~`, a parameter
   that is not `inout`) needs no temporary: it is the same whenever it is
   read, and one that a later argument moved or ended is refused at the
