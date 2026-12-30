@@ -10,7 +10,7 @@
  *   1  how many calls were bad (0 is what a test wants)
  *   2  how many modules were loaded
  *   3  the last image: the sum of the bytes of an ELF file's sections (only
- *      those that have bytes in it), or how long a text is
+ *      those that have bytes in it) and segments, or how long a text is
  *   4  how many parameters the last kernel launched had
  *   5  the sum of the first byte of each
  *
@@ -92,6 +92,9 @@ int cuModuleLoadData(void **m, const void *image) {
         for (unsigned k = 0; k < rd(b + 60, 2); k++, s += rd(b + 58, 2))
             if (rd(s + 4, 4) && rd(s + 4, 4) != 8)
                 for (uint64_t j = 0; j < rd(s + 32, 8); j++) seen += b[rd(s + 24, 8) + j];
+        s = b + rd(b + 32, 8);
+        for (unsigned k = 0; k < rd(b + 56, 2); k++, s += rd(b + 54, 2))
+            for (uint64_t j = 0; j < rd(s + 32, 8); j++) seen += b[rd(s + 8, 8) + j];
     } else seen = (long long)strlen(image);
     atomic_store(&last_image, seen);
     atomic_fetch_add(&loads, 1);

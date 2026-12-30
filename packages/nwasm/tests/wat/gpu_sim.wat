@@ -35,6 +35,12 @@
  (data (i32.const 4228) "\03") (data (i32.const 4248) "\00\01\00\00\00\00\00\00\10")
  (data (i32.const 4288) "\01\00\00\00\00\00\00\70") (data (i32.const 4312) "\00\02")
  (data (i32.const 4352) "\00.nv.info.k300\00")
+ ;; at 12288 an ELF file of one section, 10 bytes of 1, and behind it a segment of
+ ;; 100 bytes of 2 that no section has
+ (data (i32.const 12288) "\7fELF\02") (data (i32.const 12320) "\40\00\00\00\00\00\00\00\80")
+ (data (i32.const 12342) "\38\00\01\00\40\00\01\00")
+ (data (i32.const 12360) "\00\02") (data (i32.const 12384) "\64")
+ (data (i32.const 12420) "\01") (data (i32.const 12440) "\00\01\00\00\00\00\00\00\0a")
  (func $say (param i32) (global.set $r (i64.add (i64.mul (global.get $r) (i64.const 1000)) (i64.extend_i32_u (local.get 0)))))
  (func $seen (param $k i32) (result i32) (drop (call $stat (i32.const 200) (local.get $k))) (i32.load (i32.const 200)))
  (func $put (param $from i32)
@@ -67,6 +73,10 @@
    (memory.fill (i32.const 1792) (i32.const 1) (i32.const 100))
    (call $module (i32.const 1024)) (call $say (call $seen (i32.const 3)))
    (global.get $r))
+ (func (export "segment") (result i64)
+   (memory.fill (i32.const 12544) (i32.const 1) (i32.const 10)) (memory.fill (i32.const 12800) (i32.const 2) (i32.const 100))
+   (call $module (i32.const 12288)) (call $say (call $seen (i32.const 3)))
+   (global.get $r))
  ;; a section that ends past the memory, and a table without a place: the
  ;; library is not asked
  (func (export "refused") (result i64) (local $n i32)
@@ -98,6 +108,7 @@
  (func (export "silent") (result i64)
    (call $kernel (i32.const 32) (i32.const 1)) (call $module (i32.const 65536)) (call $take (i32.const 32)) (call $run)
    (call $say (i32.eq (call $seen (i32.const 4)) (i32.const 32764)))
+   (call $say (call $seen (i32.const 5))) ;; every argument is a zero
    (global.get $r))
  ;; a module goes with the context it was loaded in, which need not be the one
  ;; created last, and no other
