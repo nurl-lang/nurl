@@ -104,6 +104,7 @@ on failure. All artefacts land under `build/`.
 | Flag | Effect |
 |---|---|
 | `--no-tests` | Skip step 7. The fixed point still has to hold. |
+| `--no-corpus` | Of step 7, run the checks beside the corpus only. |
 | `--quick` | Link stage 1 from parallel parts, `-O2`, and keep it once the fixed point holds. The build is about three times as fast and the compiler retires about 1% more instructions: for test jobs and work on the tree, not for a compiler that is shipped or measured. |
 | `--san` | Build with sanitizers ([Sanitizer coverage](#sanitizer-coverage)); runs no tests. |
 | `--refresh-bootstrap` | Refresh the committed snapshot first ([Bootstrap chain](#bootstrap-chain)). |
@@ -601,6 +602,11 @@ unpack it (`tools/ci_toolchain.sh`, `.github/actions/toolchain`); the sanitizer
 jobs share a `--san` one, and `certify.yml`'s Linux jobs one with `nurl-cert`.
 It names the tree it was built from, and a job of another tree refuses it. A new
 job takes it with `needs: toolchain` and `uses: ./.github/actions/toolchain`.
+
+**The unikernel jobs** run in the queue, and with `ci:full`, for a change of
+what they test: `unikernel/`, `compiler/`, `stdlib/`, `nurl.sh`, `build.sh`,
+`tools/nurlpkg/` and the packages the guest runs (`swarm-mcp`, `nwasm`,
+`wasmbuilder`). `unikernel gate` sums them up.
 
 **The merge queue.** The queue tests `main` plus the queued pull requests as
 one commit, merges exactly that commit (one squash per pull request), and
