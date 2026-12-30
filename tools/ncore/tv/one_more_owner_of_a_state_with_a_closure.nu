@@ -14,8 +14,11 @@ $ `stdlib/core/rcbox.nu`
 
 @ another Hd h → Hd { ^ ( Hd_share h ) }
 
+// SAFETY: a state with a closure in it asks for the word, since the closure may
+// hold a view. This one holds `n`, a number.
 unsafe @ made i n → Hd { ^ @ Hd { ( shared_new [State] @ State { \ i x → i { ^ + x n } ( string_from `s` ) } ) } }
 
+// SAFETY: `e` owns the state for as long as `p` is read.
 unsafe @ size Hd h i k → i {
     : Hd e ( another h )
     ? > k 0 { ^ k } {}

@@ -908,6 +908,9 @@ $ `check.nu`
     : Win w ( win_new_shared 16 )
     // a count whose size in bytes wraps to that of one view
     : Views v ( views_new 268435457 )
+    // (the host may have no room, and may refuse a view for reasons of its own:
+    // that the count was cut is what the reservation says)
+    ? ( views_ok v ) { ( eq t `as many views as there may be` ( views_reserved v ) * VIEWS_MOST VIEW_STRIDE ) } {}
     ( check t `no view that is not there` ! ( view_map v 100 0 4096 w 0 3 ) )
     ( check t `none before the first` ! ( view_map v -1 0 4096 w 0 3 ) )
     ( check t `nothing past a view's end` ! ( view_map v 0 274877902848 8192 w 0 3 ) )

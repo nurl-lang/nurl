@@ -96,9 +96,7 @@ $ `stdlib/core/slice.nu`
 
 // ── stderr chrome ─────────────────────────────────────────────────────
 
-unsafe @ eput s msg → v {
-    : i _w ( write 2 # *u msg ( nurl_str_len msg ) )
-}
+@ eput s msg → v { ( nurl_eprint msg ) }
 
 // ── input ─────────────────────────────────────────────────────────────
 
@@ -194,7 +192,7 @@ unsafe @ eput s msg → v {
 
 // ── evaluation ────────────────────────────────────────────────────────
 
-unsafe @ __repl_eval ( Vec String ) imports ( Vec String ) defs s body → v {
+@ __repl_eval ( Vec String ) imports ( Vec String ) defs s body → v {
     : String prog ( __build_program imports defs body )
     : !v IoErr _w ( write_file `/tmp/nurl_repl_eval.nu` ( string_data prog ) )
     ?? _w { T _ → {} F e → { ( eput `could not write temp file\n` ) } }
@@ -215,10 +213,8 @@ unsafe @ __repl_eval ( Vec String ) imports ( Vec String ) defs s body → v {
     ? built {
         ?? ( process_run_shell `/tmp/nurl_repl_eval_bin` ) {
             T out → {
-                : i olen ( output_stdout_len out )
-                ? > olen 0 {
-                    : i _w2 ( write 1 # *u ( output_stdout out ) olen )
-                } {}
+                ( write_bytes ( slice_to_vec [u] ( output_stdout_bytes out ) ) )
+                ( flush )
                 : i elen ( output_stderr_len out )
                 ? > elen 0 { ( eput ( output_stderr out ) ) } {}
             }

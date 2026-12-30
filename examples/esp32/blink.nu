@@ -20,14 +20,17 @@
 // --- ESP32-C3 GPIO register map (TRM ch. "IO MUX and GPIO Matrix") ---
 //     addresses are `i` (i64) because in this nurlc `u` lowers to i8;
 //     the MMIO access itself is a 32-bit store via a `*i32` pointer.
+: i GPIO_BASE 0x60004000
 : i REG_GPIO_OUT_W1TS 0x60004008  // set output bits
 : i REG_GPIO_OUT_W1TC 0x6000400C  // clear output bits
 : i REG_GPIO_ENABLE_W1TS 0x60004024  // enable as output
 : i PIN_MASK 256  // 1 << 8       GPIO8
 
 // 32-bit memory-mapped write: *(volatile u32*)addr = val
+// SAFETY: The C3's GPIO registers are the 4 KiB at GPIO_BASE. The address is
+// cut to a word of that page, so no argument reaches other memory.
 unsafe @ poke i addr i32 val → v {
-    : *i32 p # *i32 addr
+    : *i32 p # *i32 + GPIO_BASE & addr 0xFFC
     = . p 0 val
 }
 
