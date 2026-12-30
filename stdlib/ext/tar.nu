@@ -47,7 +47,10 @@
 // defaults to 0644 (files) / 0755 (dirs) when the entry carries 0.
 // `tar_head_bytes` writes any name, as GNU tar does ('L' and 'K' members), any
 // kind of member and any size. Reading takes the `prefix` field, GNU's long
-// names and the pax records path, linkpath, size and mtime.
+// names and the pax records path, linkpath, size, mtime, uid, gid, uname and
+// gname, of the next member ('x') and of all that follow ('g'). What is said of
+// a member in more than one way counts in this order: 'x', 'g', GNU's long
+// name, the header itself.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -305,9 +308,11 @@ $ `stdlib/std/path.nu`
 }
 
 // The header of `h`: 512 bytes, and before them, for a name or a link's target
-// that does not fit in, a member that has it (GNU's `././@LongLink`).
+// that does not fit in, a member that has it (GNU's `././@LongLink`); for an
+// owner's or a group's name that does not, one with pax records.
 @ tar_head_bytes TarHead h → ( Vec u ) {
     : ( Vec u ) out ( vec_new [u] )
+    ( __tar_long_owner out h )
     ( __tar_long_name out . h link 75 )
     ( __tar_long_name out . h path 76 )
     ( bytes_extend_bytes out ( __tar_block h ) )
@@ -322,6 +327,33 @@ $ `stdlib/std/path.nu`
     ( bytes_extend_bytes out ( __tar_block h ) )
     ( bytes_extend_slice out ( string_bytes name ) )
     ( __tar_zeros out + 1 ( tar_padding + n 1 ) )
+}
+
+// (The two fields have 32 bytes, the last one a NUL.)
+@ __tar_long_owner ( Vec u ) out TarHead h → v {
+    : String records ( string_new )
+    ? > ( string_len . h user ) 31 { ( __tar_record records `uname` . h user ) } {}
+    ? > ( string_len . h group ) 31 { ( __tar_record records `gname` . h group ) } {}
+    : i n ( string_len records )
+    ? == n 0 { ^ } {}
+    : ~ TarHead x ( tar_head `././@PaxHeader` 120 )
+    = . x size n
+    ( bytes_extend_bytes out ( __tar_block x ) )
+    ( bytes_extend_slice out ( string_bytes records ) )
+    ( __tar_zeros out ( tar_padding n ) )
+}
+
+// `LENGTH KEY=VALUE\n`: the length counts its own digits.
+@ __tar_record String records s key String value → v {
+    : i rest + + ( nurl_str_len key ) ( string_len value ) 3
+    : ~ i n + rest 1
+    ~ < n + rest ( nurl_str_len ( nurl_str_int n ) ) { = n + rest ( nurl_str_len ( nurl_str_int n ) ) }
+    ( string_push_int records n )
+    ( string_push_char records 32 )
+    ( string_push_str records key )
+    ( string_push_char records 61 )
+    ( string_append records value )
+    ( string_push_char records 10 )
 }
 
 // The header block of `e`.
@@ -397,16 +429,31 @@ $ `stdlib/std/path.nu`
 
 // ── A member at a time ────────────────────────────────────────────────
 
-// What the members before said of the next one ('L', 'K' and 'x').
-: TarScan {
-    i kind  // of the TarMore that is being read
-    String path
-    String link
-    i size  // -1: not said
-    i mtime
+// What pax records say of a member, or of all that follow.
+: TarSaid {
+    ? String path
+    ? String link
+    ? i size
+    ? i mtime
+    ? i uid
+    ? i gid
+    ? String user
+    ? String group
 }
 
-@ tar_scan → TarScan { ^ @ TarScan { 0 ( string_new ) ( string_new ) -1 -1 } }
+@ __tar_said → TarSaid { ^ @ TarSaid { @ ?String { F } @ ?String { F } @ ?i { F } @ ?i { F } @ ?i { F } @ ?i { F } @ ?String { F } @ ?String { F } } }
+
+// What the members before said of the next one ('L', 'K' and 'x') and of all of
+// them ('g'): one for a whole archive.
+: TarScan {
+    i kind  // of the TarMore that is being read
+    String path  // GNU's long names
+    String link
+    TarSaid next
+    TarSaid all
+}
+
+@ tar_scan → TarScan { ^ @ TarScan { 0 ( string_new ) ( string_new ) ( __tar_said ) ( __tar_said ) } }
 
 : | TarBlock {
     TarMember TarHead  // a member; its `size` bytes and their padding follow
@@ -425,7 +472,7 @@ $ `stdlib/std/path.nu`
     ? ! ( __tar_has_magic p 0 ) { ^ @ !TarBlock TarErr { F # TarErr TarBadHeader } } {}
     ? ! ( __tar_verify_chksum p 0 ) { ^ @ !TarBlock TarErr { F # TarErr TarBadChecksum } } {}
     : i kind # i . p 156
-    : i size ( __tar_read_number p 124 12 )
+    : i size ?? ( __tar_read_number p 124 12 ) { T n → n F _ → -1 }
     ? < size 0 { ^ @ !TarBlock TarErr { F # TarErr TarBadHeader } } {}
     ? | | == kind 76 == kind 75 | == kind 120 == kind 103 {
         ? > size TAR_MORE_MOST { ^ @ !TarBlock TarErr { F # TarErr TarBadHeader } } {}
@@ -436,20 +483,36 @@ $ `stdlib/std/path.nu`
         ? > ( string_len . t path ) 0 ( string_clone . t path ) ? == # i . p 263 48 ( __tar_read_path p 0 ) ( __tar_read_cstr p 0 100 )
         ? == kind 0 48 kind
         ? > ( string_len . t link ) 0 ( string_clone . t link ) ( __tar_read_cstr p 157 100 )
-        & ( __tar_read_number p 100 8 ) 4095
-        ? >= . t size 0 . t size size
-        ? >= . t mtime 0 . t mtime ( __tar_read_number p 136 12 )
-        ( __tar_read_number p 108 8 )
-        ( __tar_read_number p 116 8 )
+        & ?? ( __tar_read_number p 100 8 ) { T n → n F _ → 0 } 4095
+        size
+        0
+        ?? ( __tar_read_number p 108 8 ) { T n → n F _ → 0 }
+        ?? ( __tar_read_number p 116 8 ) { T n → n F _ → 0 }
         ( __tar_read_cstr p 265 32 )
         ( __tar_read_cstr p 297 32 )
     }
+    ?? ( __tar_read_number p 136 12 ) { T n → { = . h mtime n } F _ → { ^ @ !TarBlock TarErr { F # TarErr TarBadHeader } } }
+    ( __tar_apply h . t all )
+    ( __tar_apply h . t next )
     // (Archives older than the flag '5' end a directory's name with a slash. Only
     // a file has bytes; what a link says of its size is its target's.)
     ? & == . h typeflag 48 != 0 ( nurl_str_ends ( string_data . h path ) `/` ) { = . h typeflag 53 } {}
     ? & >= . h typeflag 49 <= . h typeflag 54 { = . h size 0 } {}
-    = t ( tar_scan )
+    = . t path ( string_new )
+    = . t link ( string_new )
+    = . t next ( __tar_said )
     ^ @ !TarBlock TarErr { T @ TarBlock { TarMember h } }
+}
+
+@ __tar_apply inout TarHead h TarSaid said → v {
+    ?? . said path { T x → { = . h path ( string_clone x ) } F _ → {} }
+    ?? . said link { T x → { = . h link ( string_clone x ) } F _ → {} }
+    ?? . said size { T x → { = . h size x } F _ → {} }
+    ?? . said mtime { T x → { = . h mtime x } F _ → {} }
+    ?? . said uid { T x → { = . h uid x } F _ → {} }
+    ?? . said gid { T x → { = . h gid x } F _ → {} }
+    ?? . said user { T x → { = . h user ( string_clone x ) } F _ → {} }
+    ?? . said group { T x → { = . h group ( string_clone x ) } F _ → {} }
 }
 
 // The bytes of the TarMore before.
@@ -457,11 +520,17 @@ $ `stdlib/std/path.nu`
     : i kind . t kind
     : *u p ( vec_data [u] data )
     : i n ( vec_len [u] data )
-    ? == kind 76 { = . t path ( __tar_read_cstr p 0 n ) } {}
-    ? == kind 75 { = . t link ( __tar_read_cstr p 0 n ) } {}
-    // (What 'g' says holds for all that follow: comments, as a rule.)
-    ? != kind 120 { ^ @ !v TarErr { T 0 } } {}
-    // Records `LENGTH KEY=VALUE\n`, the length that of the whole record.
+    ? == kind 76 { = . t path ( __tar_read_cstr p 0 n ) ^ @ !v TarErr { T 0 } } {}
+    ? == kind 75 { = . t link ( __tar_read_cstr p 0 n ) ^ @ !v TarErr { T 0 } } {}
+    : b ok ? == kind 103 ( __tar_records . t all data ) ( __tar_records . t next data )
+    ^ ? ok @ !v TarErr { T 0 } @ !v TarErr { F # TarErr TarBadHeader }
+}
+
+// Records `LENGTH KEY=VALUE\n`, the length that of the whole record. F for what
+// is none, and for a number that is not one: the size is where the next header
+// is looked for.
+@ __tar_records inout TarSaid said ( Vec u ) data → b {
+    : i n ( vec_len [u] data )
     : ( Slice u ) all ( slice_from_vec [u] data )
     : ~ i at 0
     ~ < at n {
@@ -469,39 +538,88 @@ $ `stdlib/std/path.nu`
         : ~ i k at
         ~ & < k n & >= # i ( slice_at [u] all k ) 48 <= # i ( slice_at [u] all k ) 57 {
             = length + * length 10 - # i ( slice_at [u] all k ) 48
-            ? > length n { ^ @ !v TarErr { F # TarErr TarBadHeader } } {}
+            ? > length n { ^ F } {}
             = k + k 1
         }
-        ? | | < length 5 > length - n at | >= k n != # i ( slice_at [u] all k ) 32 { ^ @ !v TarErr { F # TarErr TarBadHeader } } {}
-        ? | < - + at length k 2 != # i ( slice_at [u] all - + at length 1 ) 10 { ^ @ !v TarErr { F # TarErr TarBadHeader } } {}
+        ? | | < length 5 > length - n at | >= k n != # i ( slice_at [u] all k ) 32 { ^ F } {}
+        ? | < - + at length k 2 != # i ( slice_at [u] all - + at length 1 ) 10 { ^ F } {}
         : ( Slice u ) record ( slice_window [u] all + k 1 - - + at length k 2 )
         : i eq ( slice_find_bytes record 0 ( slice_of_str `=` ) )
-        ? < eq 0 { ^ @ !v TarErr { F # TarErr TarBadHeader } } {}
-        : ( Slice u ) key ( slice_window [u] record 0 eq )
-        : String value ( string_new )
-        ( string_push_window value record + eq 1 - ( slice_len [u] record ) + eq 1 )
-        ? ( slice_bytes_eq key ( slice_of_str `path` ) ) { = . t path ( string_clone value ) } {}
-        ? ( slice_bytes_eq key ( slice_of_str `linkpath` ) ) { = . t link ( string_clone value ) } {}
-        // (Of a time, the seconds.)
-        ? ( slice_bytes_eq key ( slice_of_str `size` ) ) { = . t size ( nurl_str_to_int ( string_data value ) ) } {}
-        ? ( slice_bytes_eq key ( slice_of_str `mtime` ) ) { = . t mtime ( nurl_str_to_int ( string_data value ) ) } {}
+        ? < eq 0 { ^ F } {}
+        ? ! ( __tar_said_of said ( slice_window [u] record 0 eq ) ( slice_window [u] record + eq 1 - ( slice_len [u] record ) + eq 1 ) ) { ^ F } {}
         = at + at length
     }
-    ^ @ !v TarErr { T 0 }
+    ^ T
 }
 
-// A number in octal digits, or in GNU's form, its bytes from the highest down.
-@ __tar_read_number * u p i off i len → i {
-    : i first # i . p off
-    ? < first 128 { ^ ( __tar_read_octal p off len ) } {}
-    : ~ i v & first 63
-    : ~ i k 1
-    ~ < k len {
-        ? > v 36028797018963967 { ^ -1 } {}
-        = v | << v 8 # i . p + off k
+// One record. An empty value takes back what was said. F where the value is
+// not one for this key.
+@ __tar_said_of inout TarSaid said ( Slice u ) key ( Slice u ) value → b {
+    ? ( slice_bytes_eq key ( slice_of_str `path` ) ) { = . said path ( __tar_text value ) ^ T } {}
+    ? ( slice_bytes_eq key ( slice_of_str `linkpath` ) ) { = . said link ( __tar_text value ) ^ T } {}
+    ? ( slice_bytes_eq key ( slice_of_str `uname` ) ) { = . said user ( __tar_text value ) ^ T } {}
+    ? ( slice_bytes_eq key ( slice_of_str `gname` ) ) { = . said group ( __tar_text value ) ^ T } {}
+    : b size ( slice_bytes_eq key ( slice_of_str `size` ) )
+    : b mtime ( slice_bytes_eq key ( slice_of_str `mtime` ) )
+    : b uid ( slice_bytes_eq key ( slice_of_str `uid` ) )
+    : b gid ( slice_bytes_eq key ( slice_of_str `gid` ) )
+    ? ! | | size mtime | uid gid { ^ T } {}
+    : ?i x ? == ( slice_len [u] value ) 0 @ ?i { F } ( __tar_decimal value mtime )
+    ? & > ( slice_len [u] value ) 0 ?? x { T _ → F F _ → T } { ^ F } {}
+    ? size { = . said size x } {}
+    ? mtime { = . said mtime x } {}
+    ? uid { = . said uid x } {}
+    ? gid { = . said gid x } {}
+    ^ T
+}
+
+@ __tar_text ( Slice u ) value → ?String {
+    ? == ( slice_len [u] value ) 0 { ^ @ ?String { F } } {}
+    : String out ( string_new )
+    ( string_push_window out value 0 ( slice_len [u] value ) )
+    ^ @ ?String { T out }
+}
+
+// A decimal number that is all of `value` and none below zero; a `time` may be,
+// and may have a fraction: it is the second that it lies in.
+@ __tar_decimal ( Slice u ) value b time → ?i {
+    : i n ( slice_len [u] value )
+    : b minus & & time > n 0 == # i ( slice_at [u] value 0 ) 45
+    : ~ i k ? minus 1 0
+    : i first k
+    : ~ i x 0
+    ~ & < k n & >= # i ( slice_at [u] value k ) 48 <= # i ( slice_at [u] value k ) 57 {
+        ? > x 922337203685477579 { ^ @ ?i { F } } {}
+        = x + * x 10 - # i ( slice_at [u] value k ) 48
         = k + k 1
     }
-    ^ ? >= first 192 -1 v
+    ? == k first { ^ @ ?i { F } } {}
+    : ~ b part F
+    ? && time && < k n == # i ( slice_at [u] value k ) 46 {
+        = k + k 1
+        ~ & < k n & >= # i ( slice_at [u] value k ) 48 <= # i ( slice_at [u] value k ) 57 {
+            ? != # i ( slice_at [u] value k ) 48 { = part T } {}
+            = k + k 1
+        }
+    } {}
+    ? < k n { ^ @ ?i { F } } {}
+    ^ @ ?i { T ? minus - ? part -1 0 x x }
+}
+
+// A number in octal digits, or in GNU's form: the bytes of its two's complement
+// from the highest down, bit 7 of the first one the mark and bit 6 the sign.
+// None for one that is too large.
+@ __tar_read_number * u p i off i len → ?i {
+    : i first # i . p off
+    ? < first 128 { ^ @ ?i { T ( __tar_read_octal p off len ) } } {}
+    : ~ i v - & first 63 & first 64
+    : ~ i k 1
+    ~ < k len {
+        ? | > v 36028797018963967 < v -36028797018963968 { ^ @ ?i { F } } {}
+        = v + * v 256 # i . p + off k
+        = k + k 1
+    }
+    ^ @ ?i { T v }
 }
 
 // Whether a member of this name lands under the directory it is unpacked to.

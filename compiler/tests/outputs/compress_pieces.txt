@@ -15,4 +15,5 @@ ok   a wrong sum or length
 ok   a byte behind the end
 ok   no gzip stream
 ok   nothing
+ok   raw, cut anywhere
 ok   raw, and what follows

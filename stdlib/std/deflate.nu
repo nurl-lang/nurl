@@ -278,15 +278,12 @@ $ `stdlib/std/deflate_encode.nu`
     = . z start keep
 }
 
-// A block is begun once so much of the input is there: few are longer.
-: i INFLATE_AHEAD 131072
-
-// A raw DEFLATE stream being read.
+// A raw DEFLATE stream being read. It holds the last INFL_KEEP bytes and up to a
+// DEFLATE_PIECE of what is being produced, however long a block is.
 : Inflater {
     Infl s
     InflWork w
     ( Vec u ) held  // the input from `s.pos` on
-    i ahead  // begin the next block with so much of it
     b ended  // the last block is read
 }
 
@@ -295,7 +292,9 @@ $ `stdlib/std/deflate_encode.nu`
 
 // …`limit` as it is: 0 is no byte at all, -1 any number.
 @ _inflate_new i limit → Inflater {
-    ^ @ Inflater { ( _infl_new INFL_CHUNK limit 32768 ( slice_empty [u] ) ) ( _infl_work ) ( vec_new [u] ) INFLATE_AHEAD F }
+    : ~ Infl s ( _infl_new INFL_CHUNK limit 32768 ( slice_empty [u] ) )
+    = . s pause DEFLATE_PIECE
+    ^ @ Inflater { s ( _infl_work ) ( vec_new [u] ) F }
 }
 
 // Whether the stream has come to its end. What was handed over beyond it is
@@ -325,23 +324,19 @@ $ `stdlib/std/deflate_encode.nu`
 }
 
 @ __inflate_blocks inout Inflater z b final ( Vec u ) out → !v DeflateErr {
-    ~ & ! . z ended | final >= - ( vec_len [u] . z held ) . . z s pos . z ahead {
-        : ( Slice u ) src ( slice_from_vec [u] . z held )
+    // (An error stays one.)
+    ? != . . z s err 0 { ^ @ !v DeflateErr { F ( _infl_err . . z s err ) } } {}
+    = . . z s more ! final
+    : ~ b waits F
+    ~ & ! . z ended ! waits {
         : i from . . z s at
-        ? final { = . z ended ( _infl_one . z s src . z w ) } {
-            : ~ b last F
-            ? ! ( _infl_try . z s src . z w last ) {
-                // A long one: again when there is twice as much.
-                = . z ahead * 2 - ( vec_len [u] . z held ) . . z s pos
-                ^ @ !v DeflateErr { T 0 }
-            } {}
-            = . z ended last
-            = . z ahead INFLATE_AHEAD
-        }
+        : i now ( _infl_on . z s ( slice_from_vec [u] . z held ) . z w )
+        = waits == now INFL_WAITS
+        = . z ended & == now INFL_DONE == . . z s err 0
         : i at . . z s at
         ( bytes_extend_slice out ( slice_window [u] ( slice_from_vec [u] . . z s out ) from - at from ) )
         ? != . . z s err 0 { ^ @ !v DeflateErr { F ( _infl_err . . z s err ) } } {}
-        ? > at DEFLATE_PIECE { ( __inflate_shift z ) } {}
+        ? >= at DEFLATE_PIECE { ( __inflate_shift z ) } {}
     }
     // The input that is used up goes. (Whole bytes in the bit buffer were read
     // ahead: what is behind the stream's end may begin with them.)
@@ -351,10 +346,11 @@ $ `stdlib/std/deflate_encode.nu`
     ^ @ !v DeflateErr { T 0 }
 }
 
-// Of the bytes produced, only the last 32 KB can still be reached back to.
+// Of the bytes produced, only the last 32 KB can still be reached back to; the
+// fast loop wants INFL_KEEP of them there.
 @ __inflate_shift inout Inflater z → v {
-    : i drop - . . z s at 32768
-    ( slice_move [u] ( slice_from_vec [u] . . z s out ) drop 0 32768 )
-    = . . z s at 32768
+    : i drop - . . z s at INFL_KEEP
+    ( slice_move [u] ( slice_from_vec [u] . . z s out ) drop 0 INFL_KEEP )
+    = . . z s at INFL_KEEP
     = . . z s base - . . z s base drop
 }

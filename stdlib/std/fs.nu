@@ -385,6 +385,10 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 
 @ stat_is_symlink FileStat st → b { ^ == ( stat_kind st ) FS_KIND_SYMLINK }
 
+// Whether both are of one file, whatever the names they were asked for by. F
+// where the file system numbers no files.
+@ stat_same FileStat a FileStat b → b { ^ & & == . a dev . b dev == . a ino . b ino != . a ino 0 }
+
 // The permission bits alone — 0777 plus setuid / setgid / sticky (07777).
 @ stat_mode_bits FileStat st → i { ^ & . st mode 4095 }
 
@@ -1193,8 +1197,13 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
 // Copy `src` to `dst` (truncating / creating `dst`). Streams in 64 KiB
 // chunks through libc stdio so arbitrarily large files copy in bounded
 // memory — never slurps the whole file. Does NOT preserve mode/mtime
-// (a plain content copy); layer chmod on top if needed.
+// (a plain content copy); layer chmod on top if needed. `dst` is emptied for
+// what can be copied only: a directory as `src` is an error, and so is the file
+// itself, by whatever name (a hard link, a symlink): AlreadyExists.
 @ fs_copy_file s src s dst → !v IoErr {
+    : FileStat st \ ( fs_stat src )
+    ? ( stat_is_dir st ) { ^ @ !v IoErr { F @ IoErr { Other } } } {}
+    ? && ( stat_is_file st ) ?? ( fs_stat dst ) { T there → ( stat_same st there ) F _ → F } { ^ @ !v IoErr { F @ IoErr { AlreadyExists } } } {}
     : s rf # s ( __fs_fopen src `rb` )
     ? == # i rf 0 { ^ @ !v IoErr { F ( _io_err_of_kind ( errno_kind ) ) } } {}
     : s wf # s ( __fs_fopen dst `wb` )

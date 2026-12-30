@@ -1,12 +1,22 @@
 ### Added
 
 - **MD5, SHA-1, SHA-384 and SHA-512 of a message in pieces** (AGORA-2166):
-  `md5_init`, `md5_update` and `md5_final`, and the same for `sha1`, `sha384` and
-  `sha512`, as `std/hash_sha256.nu` has them. What is larger than memory can be
-  hashed.
+  `md5_init`, `md5_update` and `md5_final`, and the same for `sha1` and `sha512`,
+  as `std/hash_sha256.nu` has them; SHA-384 is `sha384_init`, and then
+  `sha512_update` and `sha512_final`. What is larger than memory can be hashed.
 - **`bufreader_read_line_lf`** (std/bufio): a line without its `\n`, and with the
   `\r` before it, which `bufreader_read_line` and `_into` take away as well; it
   says whether there was a `\n`.
+
+- **`stat_same`** (std/fs): whether two `FileStat`s are of one file, whatever the
+  names. **`PFILE_WRITE`** (std/pfile): a file one may write to but not read.
+
+### Fixed
+
+- **`fs_copy_file` emptied the file** when `src` and `dst` were the same one (by a
+  hard link or a symlink, too), and `dst` when `src` was a directory
+  (AGORA-2166). Both are errors now, `AlreadyExists` the first, and nothing is
+  written.
 
 ### Performance
 

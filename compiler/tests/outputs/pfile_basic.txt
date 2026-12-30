@@ -10,6 +10,8 @@ byte 14 (w): 119
 short read:  5
 exact eof:   1
 after cut:   3
+write only:  -1
+then:        6104
 thread errors: 0
 final size:    131072
 wrong blocks:  0

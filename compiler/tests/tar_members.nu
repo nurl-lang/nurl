@@ -70,8 +70,13 @@ $ `stdlib/ext/tar.nu`
 @ add ( Vec u ) archive TarHead h → v { ( bytes_extend_bytes archive ( tar_head_bytes h ) ) }
 
 // A pax member with `records` for the one after it.
-@ add_pax ( Vec u ) archive s records → v {
-    : ~ TarHead h ( tar_head `pax` 120 )
+@ add_pax ( Vec u ) archive s records → v { ( add_records archive 120 records ) }
+
+// GNU's member with a name, or a link's target, for the one after it.
+@ add_long ( Vec u ) archive i kind s name → v { ( add_records archive kind name ) }
+
+@ add_records ( Vec u ) archive i kind s records → v {
+    : ~ TarHead h ( tar_head `pax` kind )
     : i n ( nurl_str_len records )
     = . h size n
     ( add archive h )
@@ -103,11 +108,19 @@ $ `stdlib/ext/tar.nu`
         ( add a k )
         = n + n 1
     }
-    // More than 8 GB, a time before 1970, an owner with a large number.
+    // More than 8 GB, times before 1970, an owner with a large number, one whose
+    // name fills its field and one whose name does not fit.
     : ~ TarHead big ( tar_head `big` 48 )
     = . big size 123456789012
     = . big uid 4000000000
+    = . big mtime -2
     ( add a big )
+    = . big mtime -123456789012
+    = . big user ( string_from `an-owner-with-a-name-of-31-byte` )
+    ( add a big )
+    = . big user ( string_from `an-owner-with-a-name-of-32-bytes` )
+    ( add a big )
+    ( add a ( tar_head `nobody's` 48 ) )
     ( bytes_extend_bytes a ( vec_zeroed [u] TAR_END_BYTES ) )
     ( walk `written and read back` a )
 
@@ -117,7 +130,36 @@ $ `stdlib/ext/tar.nu`
     ( add p ( tar_head `next` 48 ) )
     ( add_pax p `22 linkpath=elsewhere\n` )
     ( add p l )
+    ( add_pax p `12 mtime=-2\n14 mtime=-3.5\n17 uname=someone\n10 uid=77\n` )
+    ( add p ( tar_head `before 1970` 48 ) )
+    ( add_pax p `14 mtime=-4.0\n` )
+    ( add p ( tar_head `before 1970, too` 48 ) )
     ( walk `pax records` p )
+
+    // GNU's long name counts less than a record, in either order.
+    : ( Vec u ) both ( vec_new [u] )
+    ( add_pax both `17 path=pax-name\n18 linkpath=there\n` )
+    ( add_long both 76 `gnu-name` )
+    ( add_long both 75 `gnu-link` )
+    ( add both l )
+    ( add_long both 76 `gnu-name` )
+    ( add_pax both `17 path=pax-name\n` )
+    ( add both l )
+    ( add_long both 76 `gnu-name` )
+    ( add both l )
+    ( walk `both` both )
+
+    // What is said of all holds until it is said anew, or taken back; what is
+    // said of one member goes before it.
+    : ( Vec u ) all ( vec_new [u] )
+    ( add_records all 103 `20 mtime=1600000000\n13 uname=all\n` )
+    ( add all ( tar_head `one` 48 ) )
+    ( add_pax all `20 mtime=1500000000\n` )
+    ( add all ( tar_head `two` 48 ) )
+    ( add all ( tar_head `three` 48 ) )
+    ( add_records all 103 `9 mtime=\n` )
+    ( add all ( tar_head `four` 48 ) )
+    ( walk `for all` all )
 
     // What is no record.
     : ( Vec u ) q ( vec_new [u] )
@@ -127,6 +169,13 @@ $ `stdlib/ext/tar.nu`
     ( add_pax q `18 path=other/name\n` )
     ( add_pax q `99999999999999999999 path=x\n` )
     ( add_pax q `0 path=x\n` )
+    // …and no number: where the next header is depends on the size.
+    ( add_pax q `13 size=nope\n` )
+    ( add_pax q `12 size=12x\n` )
+    ( add_pax q `11 size=-1\n` )
+    ( add_pax q `29 size=99999999999999999999\n` )
+    ( add_pax q `12 mtime=1-\n` )
+    ( add_pax q `11 mtime=-\n` )
     ( add q ( tar_head `after them` 48 ) )
     ( walk `no records` q )
 

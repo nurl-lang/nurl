@@ -124,6 +124,25 @@ $ `stdlib/ext/compress.nu`
     ( say `no gzip stream` ( refused ( unpacked ( text 0 100 ) 1 0 ) ) )
     ( say `nothing` ( refused ( unpacked ( vec_new [u] ) 1 0 ) ) )
 
+    // Raw DEFLATE, cut anywhere: stored, with the fixed codes and with its own.
+    : ~ b raws T
+    : ~ i way 0
+    ~ < way 3 {
+        : i level ?? way { 0 → 0 1 → 1 _ → 9 }
+        : ( Vec u ) whole_raw ( deflate_at ( text 0 ? == level 1 40 900 ) level )
+        = n 0
+        ~ < n ( vec_len [u] whole_raw ) {
+            : ~ Inflater c ( inflate_init 0 )
+            : ( Vec u ) got ( vec_new [u] )
+            : b begun ?? ( inflate_update c ( part whole_raw 0 n ) got ) { T _ → T F _ → F }
+            : b ended ?? ( inflate_final c got ) { T _ → T F _ → F }
+            = raws & raws & begun & ! ended ! ( inflate_ended c )
+            = n + n 1
+        }
+        = way + way 1
+    }
+    ( say `raw, cut anywhere` raws )
+
     // Raw DEFLATE: what lies behind the last block is handed back.
     : ( Vec u ) raw ( deflate one )
     ( bytes_extend_str raw `behind` )
