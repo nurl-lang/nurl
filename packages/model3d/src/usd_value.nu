@@ -7,6 +7,7 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/floatbits.nu`
 $ `stdlib/std/sort.nu`
+$ `deps/scene3d/src/polygon.nu`
 $ `textscan.nu`
 $ `usd_names.nu`
 $ `usd_lz4.nu`
