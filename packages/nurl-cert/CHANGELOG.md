@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.16] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2171) where a function hands a closure it was handed to `recover`. A library function that takes a closure and calls none was taken for one that keeps it, and a closure that is kept must be one a thread could take. `recover` has the runtime run it, at once. What a library function does with a closure is read off its summary now: `invoke_only`, which nurlc writes for `recover` too.
+
 ## [0.33.14] — 2026-12-30
 
 ### Fixed

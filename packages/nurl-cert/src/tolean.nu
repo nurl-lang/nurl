@@ -12992,12 +12992,21 @@ $ `marks.nu`
 // library function's statements are left out: TlMod's `libclo`)?
 @ __has_callind TlMod m i p → b { ^ ( vec_at [b] . m libclo ( __cf m p ) ) }
 
+// Does function `f` run its closure parameter `j` and no more: its summary's
+// `invoke_only` (nurlc verified, or declares, that it keeps it nowhere and
+// hands it to nothing that may), and no `keeps`, `stores`, `escapes` or `sink`
+// of it?
+@ __only_runs TlMod m s f i j → b {
+    ^ && && && && ( __sum_has_word m f `invoke_only` j ) ! ( __sum_has_word m f `keeps` j ) ! ( __sum_has_word m f `stores` j ) ! ( __sum_has_word m f `escapes` j ) ! ( __sum_has_word m f `sink` j )
+}
+
 // AGORA-1293: the closure values each program function hands to a library
 // function that keeps them. A function of the standard library's whose
 // body calls no closure, itself or through a function it calls (no
 // `callind`, `__clo_callers`), takes a closure parameter over to keep it,
-// or hands it on to one that keeps it, never to one that runs it: a router's handler is stored in
-// the route's cell (`Shared RouteImpl`), whose payload holds closures of
+// or hands it on to one that keeps it; not where its summary says it only
+// runs it (`__only_runs`, AGORA-2171: `recover`, whose closure the runtime
+// runs at once): a router's handler is stored in the route's cell (`Shared RouteImpl`), whose payload holds closures of
 // class `send` (`__lean_ty`). Its closure parameters are of class `send`,
 // and so is each closure value a call hands it: the argument, through its
 // `use` copies back to its literal (`let v closure code …`), no binding of
@@ -13015,7 +13024,7 @@ $ `marks.nu`
             : ~ i k 0
             ~ < k np {
                 : ( Vec String ) sig ( vec_new [String] )
-                ?? ( __clo_sig ( __vty m p k ) sig ) { T isclo → { ? isclo { ( vec_push [i] cv k ) } {} } F _e → {} }
+                ?? ( __clo_sig ( __vty m p k ) sig ) { T isclo → { ? & isclo ! ( __only_runs m ( __name m p ) k ) { ( vec_push [i] cv k ) } {} } F _e → {} }
                 = k + k 1
             }
         } {}
@@ -14690,8 +14699,7 @@ $ `marks.nu`
                 T cty → {
                     : s ct ( string_data cty )
                     : i sg ( __clo_param_sigma ct )
-                    : b kept | ! ( __sum_has_word m snm `invoke_only` cj ) | | | ( __sum_has_word m snm `keeps` cj ) ( __sum_has_word m snm `stores` cj ) ( __sum_has_word m snm `escapes` cj ) ( __sum_has_word m snm `sink` cj )
-                    ? & >= sg 0 ! kept {
+                    ? & >= sg 0 ( __only_runs m snm cj ) {
                         ? ! ( __in sigmas sg ) { ( vec_push [i] sigmas sg ) } {}
                     } {
                         // (…or of class `lent`, AGORA-1319: the stub would not
