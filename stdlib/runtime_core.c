@@ -2663,7 +2663,7 @@ int nurl__atof_plain(const char *at, long long n, double *out, int json) {
     uint64_t neg = *at == '-', v, bits, unit = 10000000000000000U;
     __m128i x, z;
     int c = 0, r = 0, dots;
-    uint32_t lead = 0;
+    uint32_t lead, u = 0x30303030U;
     n -= (long long)neg;
     at += neg;
     if ((unsigned long long)n - 1 > 18) return 0;
@@ -2671,6 +2671,7 @@ int nurl__atof_plain(const char *at, long long n, double *out, int json) {
     if (n >= 16) {
         x = _mm_loadu_si128((const __m128i *)(at + n - 16));
         c = (int)n - 16;
+        memcpy(&u, at, 4);
     } else x = nurl__right16(at, n);
     dots = _mm_movemask_epi8(_mm_cmpeq_epi8(x, _mm_set1_epi8('.')));
     if (dots) {
@@ -2682,30 +2683,29 @@ int nurl__atof_plain(const char *at, long long n, double *out, int json) {
         x = _mm_or_si128(_mm_andnot_si128(m, x),
                          _mm_and_si128(m, _mm_or_si128(_mm_slli_si128(x, 1), _mm_cvtsi32_si128('0'))));
         unit = 1000000000000000U;
-        if (n == 1) return 0;
+    } else if (c) {
+        /* The point is among the bytes before these, or nowhere. */
+        int k = 0;
+        while (k < c && at[k] != '.') k++;
+        if (k < c) {
+            r = 15 + c - k;
+            u = (u & ((1U << (8 * k)) - 1)) << 8 | (u & ~((2U << (8 * k + 7)) - 1)) | '0';
+        }
     }
     z = _mm_sub_epi8(x, _mm_set1_epi8('0'));
     if (_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_max_epu8(z, _mm_set1_epi8(10)), z))) return 0;
-    if (c) {
-        uint32_t u;
-        memcpy(&u, at, 4);
-        if (!dots) {
-            /* The point is among these, or nowhere. */
-            int k = 0;
-            while (k < c && at[k] != '.') k++;
-            if (k < c) {
-                r = 15 + c - k;
-                u = (u & ((1U << (8 * k)) - 1)) << 8 | (u & ~((2U << (8 * k + 7)) - 1)) | '0';
-            }
-        }
-        /* (a byte that is no digit borrows from the next one, but shows itself) */
-        u = (u - 0x30303030U) << (8 * (4 - c));
-        if (((u + 0x76767676U) | u) & 0x80808080U) return 0;
-        u = (u * 10 + (u >> 8)) & 0x00ff00ffU;
-        lead = (u * 100 + (u >> 16)) & 0xffffU;
-    }
+    /* The `c` bytes before them, none to three: no branch asks how many, since
+     * nothing foretells it. (A byte that is no digit borrows from the next one,
+     * but shows itself.) */
+    u = (uint32_t)((uint64_t)(u - 0x30303030U) << (8 * (4 - c)));
+    if (((u + 0x76767676U) | u) & 0x80808080U) return 0;
+    u = (u * 10 + (u >> 8)) & 0x00ff00ffU;
+    lead = (u * 100 + (u >> 16)) & 0xffffU;
     v = nurl__number16(z) + lead * unit;
-    if (__builtin_expect(v == 0, 0)) bits = 0;
+    if (__builtin_expect(v == 0, 0)) {
+        if (n == 1 && dots) return 0;                /* "." */
+        bits = 0;
+    }
     else if (__builtin_expect(!nurl__tenth_once(v, r, &bits), 0)) return 0;
     bits |= neg << 63;
     memcpy(out, &bits, 8);
@@ -3012,7 +3012,7 @@ int nurl_cpu_x86_v3(void);
 #define NURL__FLOAT_PLAIN(name, json) \
     static double name(const char *p, long long n) { \
         double v; \
-        return p && n > 0 && nurl__atof_plain(p, n, &v, json) ? v : nurl__qnan(); \
+        return (unsigned long long)n - 1 < 20 && p && nurl__atof_plain(p, n, &v, json) ? v : nurl__qnan(); \
     }
 __attribute__((noinline, target("avx2,bmi,bmi2,lzcnt"))) NURL__FLOAT_PLAIN(nurl__float_plain_v3, 0)
 __attribute__((noinline)) NURL__FLOAT_PLAIN(nurl__float_plain_v1, 0)
@@ -3204,25 +3204,24 @@ static inline unsigned long long nurl__zero_bytes_from_first(unsigned long long 
     return (w - NURL_BYTES(1)) & ~w & NURL_BYTES(0x80);
 }
 
-/* Count occurrences of `target` in p[0..len). A libc has a vector memchr,
- * or, on wasm, one that reads a byte at a time. */
+/* Count occurrences of `target` in p[0..len). */
 long long nurl_count_byte(const char *p, long long len, long long target) {
     if (!p || len <= 0) return 0;
-    unsigned char t = (unsigned char)target;
+    const unsigned char *at = (const unsigned char *)p, t = (unsigned char)target;
     long long n = 0;
-    const char *end = p + len;
-#if defined(__wasm__)
-    for (; end - p >= 8; p += 8) {
-        n += __builtin_popcountll(nurl__zero_bytes(nurl__word8(p) ^ NURL_BYTES(t)));
+#if defined(__wasm__) && !defined(__wasm_simd128__)
+    for (; len >= 8; len -= 8, at += 8) {
+        n += __builtin_popcountll(nurl__zero_bytes(nurl__word8((const char *)at) ^ NURL_BYTES(t)));
     }
-    for (; p < end; p++) n += (unsigned char)*p == t;
 #endif
-    while (p < end) {
-        const void *q = memchr(p, (int)t, (size_t)(end - p));
-        if (!q) break;
-        n++;
-        p = (const char*)q + 1;
+    /* 240 bytes are counted in bytes, sixteen side by side: a lane counts
+     * fifteen of them, and none can run over. */
+    for (; len >= 240; len -= 240, at += 240) {
+        unsigned char c = 0;
+        for (int k = 0; k < 240; k++) c = (unsigned char)(c + (at[k] == t));
+        n += c;
     }
+    for (; len > 0; len--, at++) n += *at == t;
     return n;
 }
 
@@ -5720,6 +5719,70 @@ static inline void *nurl__huge(void *p, size_t n) { (void)n; return p; }
 #endif
 
 #ifdef NURL__TILED
+/* glibc's heap, between the rounds of a loop.
+ *
+ * A large block comes from the system by itself, until one is freed: then glibc
+ * gives blocks of up to that size, 32 MiB at most, out of its heap, and gives the
+ * heap's end back to the system as soon as twice as much is free there. A
+ * program that builds and drops a few such blocks in a loop bought them all again
+ * each time, a fault for each 4 KiB. Here the first is done as glibc does it
+ * (mallopt ends its own way of doing it), and of the end sixteen times as much
+ * stays, up to 128 MiB.
+ *
+ * It is memory that the program has had, and it never comes on top: before a
+ * block is taken from the system by itself, what is free goes back
+ * (nurl__heap_yield). So a program has no more at its highest than it had. */
+#include <malloc.h>
+#define NURL__HEAP_LARGE ((size_t)1 << 17)
+#define NURL__HEAP_FIRST ((size_t)1 << 12)
+/* Blocks from this size on come from the system by themselves (~0: glibc says
+ * from where on); NURL__HEAP_FIRST until a program asks for one of that size. */
+static size_t nurl__heap_own = NURL__HEAP_FIRST;
+static unsigned char nurl__heap_free;           /* has a large one been freed since the last yield? */
+__attribute__((noinline))
+static void nurl__heap_freed(size_t h) {
+    static char busy;
+    const size_t most = (size_t)1 << 25;
+    size_t size = h & ~(size_t)7, own;
+    __atomic_store_n(&nurl__heap_free, 1, __ATOMIC_RELAXED);
+    /* (bit 1 of the size word: the system's, by itself) */
+    if (!(h & 2) || size > most) return;
+    /* One thread at a time, so that the four agree and only grow. Another one
+     * does not wait - a fork may have left no one to wait for - and the next
+     * such block it frees says the same again. */
+    if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) return;
+    own = __atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED);
+    if (own == ~(size_t)0 || size > own) {
+        size_t keep = size > most / 4 ? most * 4 : size * 16;
+        mallopt(M_MMAP_THRESHOLD, (int)size);
+        mallopt(M_TRIM_THRESHOLD, (int)keep);
+        mallopt(M_TOP_PAD, (int)keep);
+        __atomic_store_n(&nurl__heap_own, size, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+}
+__attribute__((noinline, cold))
+static void nurl__heap_yield_now(void) {
+    if (__atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED) == NURL__HEAP_FIRST) {
+        /* glibc gives the end of its heap back as soon as 128 KiB of it are
+         * free, and takes a block of 128 KiB or more from the system by itself -
+         * until such a block is freed: then both limits follow its size. A
+         * program whose Vecs grow and go, none of them so large, never frees
+         * one, and bought its memory again each round, page by page (eight
+         * columns of 4,096 numbers built and dropped: half of the time). So one
+         * is freed here, before the first block of any size. Nothing touches
+         * it: it costs two system calls, and no memory. */
+        __atomic_store_n(&nurl__heap_own, ~(size_t)0, __ATOMIC_RELAXED);
+        void *volatile block = (malloc)((size_t)1 << 18);
+        (free)(block);
+        return;
+    }
+    if (__atomic_exchange_n(&nurl__heap_free, 0, __ATOMIC_RELAXED)) malloc_trim(0);
+}
+static inline void nurl__heap_yield(size_t n) {
+    if (__builtin_expect(n >= __atomic_load_n(&nurl__heap_own, __ATOMIC_RELAXED), 0)) nurl__heap_yield_now();
+}
+
 static __thread struct { char *at; size_t left; unsigned next, kept; } nurl__tl_rest[NURL__TL_CLASSES];
 /* The class a chunk of size word h is of (its low four bits are flags). */
 static inline size_t nurl__tl_of(size_t h) { return (h >> 4) - 2; }
@@ -5800,6 +5863,7 @@ __attribute__((noinline))
 static void *nurl__tl_miss(size_t n) {
     size_t c = nurl__tl_class(n);
     if (c >= NURL__TL_CLASSES || !nurl__sc_live() || !__atomic_load_n(&nurl__sc_hdr, __ATOMIC_RELAXED)) {
+        nurl__heap_yield(n);
         void *p = malloc(n);
         return n < NURL__HUGE ? p : nurl__huge(p, n);
     }
@@ -5887,6 +5951,7 @@ static void *nurl__zalloc_miss(long long bytes) {
      * need no clearing.) */
     if (nurl__tl_class((size_t)bytes) >= NURL__TL_CLASSES) {
         nurl__actr_bump(&nurl__actr_slot()->alloc);
+        nurl__heap_yield((size_t)bytes);
         void *p = calloc(1, (size_t)bytes);
         return (size_t)bytes < NURL__HUGE || (size_t)bytes > NURL__HUGE_ZEROED ? p : nurl__huge(p, (size_t)bytes);
     }
@@ -6009,7 +6074,11 @@ NURL_TLS_FN static void *nurl__tl_realloc(void *ptr, size_t n) {
             if (!nurl__tl_park(ptr)) free(ptr);
             return q;
         }
+        /* (A large one that was filled and is made to fit: the size it had is
+         * what its maker asks for again.) */
+        if (h >= NURL__HEAP_LARGE && n < h) nurl__heap_freed(h);
     }
+    nurl__heap_yield(n);
     return realloc(ptr, n);
 }
 #endif
@@ -6881,6 +6950,8 @@ __attribute__((noinline))
 static void nurl__free_big(void *ptr) {
     if (ptr == (void *)nurl__empty_str) return;
     nurl__actr_bump(&nurl__tl_ctr->freed);
+    size_t h = *(volatile size_t *)nurl__tl_word(ptr);
+    if (h >= NURL__HEAP_LARGE) nurl__heap_freed(h);
     free(ptr);
 }
 /* The common free: the class from the size word, a push, a count. */

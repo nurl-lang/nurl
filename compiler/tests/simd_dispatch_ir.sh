@@ -163,8 +163,9 @@ fi
 if [ -r /proc/cpuinfo ] && [ "$(uname -m)" = "x86_64" ] &&
         command -v clang >/dev/null 2>&1; then
     want=0
-    if grep -qm1 ' avx2 ' /proc/cpuinfo && grep -qm1 ' bmi2 ' /proc/cpuinfo &&
-            grep -qm1 ' fma ' /proc/cpuinfo; then
+    has() { grep -qm1 "^flags.* $1\( \|\$\)" /proc/cpuinfo; }
+    # (`abm` is LZCNT.)
+    if has avx2 && has bmi1 && has bmi2 && has fma && has abm && has movbe && has f16c; then
         want=1
     fi
     cat > "$WORK/cpu.c" <<'CEOF'
@@ -254,6 +255,68 @@ if "$NURLC" --cpu-dispatch "$WORK/fold.nu" > "$WORK/fold.ll" 2> "$WORK/fold.err"
     fi
 else
     bad "each clone answers its own nurl_cpu_x86_v3" "nurlc failed: $(head -1 "$WORK/fold.err")"
+fi
+
+# ── 8c. What a slice is, said to LLVM (AGORA-2003) ──────────────────
+# A loop up to the shorter of two slices that reads the second only where a
+# test of the first holds: with the length known not to be negative and the
+# elements known to be there, no bounds check is left and it is vectorised.
+# Said where a `simd` function has a loop, and nowhere else.
+cat > "$WORK/facts.nu" <<'NEOF'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+simd @ both ( Slice f ) a ( Slice f ) b f x → i {
+    : i na ( slice_len [f] a )
+    : i nb ( slice_len [f] b )
+    : i n ? < na nb na nb
+    : ~ i c 0
+    : ~ i k 0
+    ~ < k n {
+        ? & > ( slice_at [f] a k ) x < ( slice_at [f] b k ) 0.75 { = c + c 1 } {}
+        = k + k 1
+    }
+    ^ c
+}
+simd @ first ( Slice f ) a → f { ^ ( slice_at [f] a 0 ) }
+@ plain ( Slice f ) a → f {
+    : ~ f s 0.0
+    : ~ i k 0
+    ~ < k ( slice_len [f] a ) { = s + s ( slice_at [f] a k ) = k + k 1 }
+    ^ s
+}
+@ main → i {
+    : ( Vec f ) held ( vec_zeroed [f] 40 )
+    : ( Slice f ) v ( slice_from_vec [f] held )
+    ( nurl_println_int + ( both v v 0.1 ) # i + ( first v ) ( plain v ) )
+    ^ 0
+}
+NEOF
+if "$NURLC" --cpu-dispatch "$WORK/facts.nu" > "$WORK/facts.ll" 2> "$WORK/facts.err"; then
+    facts() { awk -v f="$1" 'index($0, "define") == 1 && index($0, f) { p = 1 } p { print } p && /^}/ { exit }' "$WORK/facts.ll" | grep -c '"dereferenceable"'; }
+    n_both=$(facts 'both.x86v3(')
+    n_else=$(( $(facts 'first.x86v3(') + $(facts 'plain(') ))
+    if [ "$n_both" -eq 2 ] && [ "$n_else" -eq 0 ]; then
+        ok "a looping simd function states its slices" "2 there, 0 elsewhere"
+    else
+        bad "a looping simd function states its slices" "$n_both there, $n_else elsewhere"
+    fi
+    if command -v clang >/dev/null 2>&1 && command -v objdump >/dev/null 2>&1 &&
+            clang -O2 -c -Wno-override-module --target=x86_64-unknown-linux-gnu "$WORK/facts.ll" -o "$WORK/facts.o" 2>/dev/null; then
+        n_cmp=$(objdump -d "$WORK/facts.o" | awk '/^[0-9a-f]+ <[^>]*both\.x86v3>:/{p=1} /^$/{p=0} p' | grep -cE 'vcmp[a-z]*pd.*ymm')
+        if [ "$n_cmp" -gt 0 ]; then ok "a filter over two slices is vectorised" "$n_cmp ymm compares"
+        else bad "a filter over two slices is vectorised" "no ymm compare"; fi
+        # …and none of the two slices' bounds is asked for in it any more.
+        if clang -O2 -S -emit-llvm -Wno-override-module --target=x86_64-unknown-linux-gnu "$WORK/facts.ll" -o "$WORK/facts.opt.ll" 2>/dev/null; then
+            body() { awk -v f="$1" 'index($0, "define") == 1 && index($0, f) { p = 1 } p { print } p && /^}/ { exit }' "$WORK/facts.opt.ll"; }
+            n_checks=$(body 'both.x86v3(' | grep -c 'panic')
+            n_lines=$(body 'both.x86v3(' | grep -c '= load <4 x double>\|masked.load')
+            n_there=$(body 'first.x86v3(' | grep -c 'panic')
+            if [ "$n_checks" -eq 0 ] && [ "$n_lines" -gt 0 ] && [ "$n_there" -gt 0 ]; then ok "no bounds check is left in it" "0; $n_there where one is needed"
+            else bad "no bounds check is left in it" "$n_checks left, $n_lines wide loads; $n_there where one is needed"; fi
+        fi
+    fi
+else
+    bad "a looping simd function states its slices" "nurlc failed: $(head -1 "$WORK/facts.err")"
 fi
 
 # ── The v256 lowering ChaCha20-Poly1305 depends on ────────────────────

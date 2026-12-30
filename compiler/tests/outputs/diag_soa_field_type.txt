@@ -1,0 +1,6 @@
+COMPILE FAIL
+ERRORS
+stdlib/std/soa.nu:49:5: error: 'Soa' takes records whose fields are all numbers of eight bytes, and field 1 of 'Named' is a 'String'. Make every field an 'i', a 'u64' or an 'f', or keep the records whole, in a Vec.
+    : i fields & ( mem_field_kinds [P] Soa ) 255
+    ^
+compiler/tests/diag_soa_field_type.nu:9:23: note: in 'soa_new [P = Named]', instantiated here — the error may depend on these type arguments

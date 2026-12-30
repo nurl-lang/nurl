@@ -223,9 +223,9 @@ inline @ __zs_symbols i use → i { ^ ? == use ZSD_FOR_LL 36 ? == use ZSD_FOR_ML
 
 // An entry:
 //
-//   bits 0-7    how many bits go into the next state
-//   bits 8-15   those and the extra bits; past ZSD_WORD for a value that does
-//               not fit the last field
+//   bits 0-7    how many bits go into the next state and are extra; past
+//               ZSD_WORD for a value that does not fit the last field
+//   bits 8-15   how many go into the next state
 //   bits 16-31  what the next state's bits are added to
 //   bits 32-58  what the extra bits are added to
 //   bits 59-63  how many extra bits
@@ -235,11 +235,13 @@ inline @ __zs_symbols i use → i { ^ ? == use ZSD_FOR_LL 36 ? == use ZSD_FOR_ML
 
 inline @ __zs_extra i e → i { ^ # i >> # u64 e 59 }
 
+inline @ __zs_next i e → i { ^ & >> e 8 63 }
+
 inline @ __zs_base i e → i { ^ & >> e 32 0x7FFFFFF }
 
 @ __zs_value i use i sym → i {
     ? == use ZSD_FOR_WT { ^ << sym 32 } {}
-    ? == use ZSD_FOR_OF { ^ | << sym 59 ? > sym 26 << + sym 64 8 | << 1 + 32 sym << sym 8 } {}
+    ? == use ZSD_FOR_OF { ^ | << sym 59 ? > sym 26 + sym 64 | << 1 + 32 sym sym } {}
     : i direct ? == use ZSD_FOR_LL 16 32
     : i least ? == use ZSD_FOR_LL 0 3
     ? < sym direct { ^ << + sym least 32 } {}
@@ -250,7 +252,7 @@ inline @ __zs_base i e → i { ^ & >> e 32 0x7FFFFFF }
     ~ T {
         : i j - k direct
         = extra ? < j 4 1 ? < j 8 >> j 1 ? == use ZSD_FOR_LL ? == j 8 4 - j 3 ? < j 10 4 ? == j 10 5 - j 4
-        ? == k sym { ^ | | << extra 59 << base 32 << extra 8 } {}
+        ? == k sym { ^ | | << extra 59 << base 32 extra } {}
         = base + base << 1 extra
         = k + k 1
     }
@@ -655,12 +657,12 @@ inline @ __zs_low u64 w i n → i { ^ # i & w - << # u64 1 & n 63 1 }
     = . s left - . s left 1
     ? == . s left 0 { ^ } {}
     : ~ u64 x ( __zs_below src . s p )
-    = . s ll + & >> le 16 65535 ( __zs_top x & le 63 )
-    = x << x & le 63
-    = . s ml + & >> me 16 65535 ( __zs_top x & me 63 )
-    = x << x & me 63
-    = . s of + & >> oe 16 65535 ( __zs_top x & oe 63 )
-    = . s p - . s p & + + le me oe 255
+    = . s ll + & >> le 16 65535 ( __zs_top x ( __zs_next le ) )
+    = x << x ( __zs_next le )
+    = . s ml + & >> me 16 65535 ( __zs_top x ( __zs_next me ) )
+    = x << x ( __zs_next me )
+    = . s of + & >> oe 16 65535 ( __zs_top x ( __zs_next oe ) )
+    = . s p - . s p & >> + + le me oe 8 255
 }
 
 // Read sequences into `todo`, from place `from` until `to`, and answer how far
@@ -685,19 +687,19 @@ simd @ __zs_read inout ZsSeq s ( Slice u ) src ( Slice i ) tables ( Slice i ) to
         : i le ( slice_at [i] lt lls )
         : i me ( slice_at [i] mt mls )
         : i oe ( slice_at [i] ot ofs )
-        : i takes & >> + + oe me le 8 255
+        : i takes & + + oe me le 255
         : i at - >> + p 7 3 8
         ? > takes ZSD_WORD { break } {}
         ? > # u64 at # u64 last_in { break } {}
         // (Both ends of the word are a multiple of 64 bits from where it ends.)
         : ~ u64 w >> # u64 ( slice_u64_le src at ) & - - p & + p 7 -8 takes 63
         = p - p takes
-        = ofs + & >> oe 16 65535 ( __zs_low w & oe 63 )
-        = w >> w & oe 63
-        = mls + & >> me 16 65535 ( __zs_low w & me 63 )
-        = w >> w & me 63
-        = lls + & >> le 16 65535 ( __zs_low w & le 63 )
-        = w >> w & le 63
+        = ofs + & >> oe 16 65535 ( __zs_low w ( __zs_next oe ) )
+        = w >> w ( __zs_next oe )
+        = mls + & >> me 16 65535 ( __zs_low w ( __zs_next me ) )
+        = w >> w ( __zs_next me )
+        = lls + & >> le 16 65535 ( __zs_low w ( __zs_next le ) )
+        = w >> w ( __zs_next le )
         : i ll + ( __zs_base le ) ( __zs_low w ( __zs_extra le ) )
         = w >> w ( __zs_extra le )
         : i ml + ( __zs_base me ) ( __zs_low w ( __zs_extra me ) )
