@@ -168,41 +168,37 @@ unsafe @ gk_bbuf_of GkBuf b i boff i n → GkBBuf {
 
 // ── a buffer's bytes, for the gpu package's own transfers ────────────────
 
-// [dptr, dptr + bytes) on the device the buffer lives on: a part of its block,
-// which it holds, or of memory that has none (a census kit's, page-locked
-// memory, a gk_buf_wrap).
-// SAFETY: requires a buffer's own address, size and `mem`, and that the
-// GpuBuffer is used no longer than the buffer is (a block it holds itself).
+// [dptr, dptr + bytes) of the block `mem` holds, which the GpuBuffer then holds
+// itself, however long it lives. A table's is none: nobody but gk_pieces_put
+// writes one. A buffer over memory of no block (gk_buf_wrap) gives one that
+// holds nothing, as it does itself.
+// SAFETY: requires a buffer's own address, size and `mem`: without a block,
+// whoever wrapped the address vouched for both.
 raw @ __gk_span ? GkMem mem GpuKit kit i dptr i bytes → GpuBuffer {
     ?? mem {
         T x → {
-            : GkMemImpl m ( arc_get [GkMemImpl] . x a )
-            ? != 0 . . m buf dptr { ^ ( gpu_buffer_sub . m buf - dptr . . m buf dptr bytes ) } {}
-            ^ ( gpu_buffer_view ( gk_gpu . m kit ) dptr bytes )
+            : GpuBuffer all . ( arc_get [GkMemImpl] . x a ) buf
+            ^ ( gpu_buffer_sub all - dptr . all dptr bytes )
         }
         F → { ^ ( gpu_buffer_view ( gk_gpu kit ) dptr bytes ) }
     }
 }
 
-// SAFETY: a GkBuf's own fields, and the compiler takes what is handed back for
-// a view of `b`.
+// SAFETY: a GkBuf's own fields.
 unsafe @ _gk_buf_span GkBuf b GpuKit kit → GpuBuffer { ^ ( __gk_span . b mem kit . b dptr ( _gk_p2 . b n ( _gk_esz . b dtype ) ) ) }
 
-// SAFETY: as _gk_buf_span.
+// SAFETY: a GkHBuf's own fields.
 unsafe @ _gk_hbuf_span GkHBuf h GpuKit kit → GpuBuffer { ^ ( __gk_span . h mem kit . h dptr * . h n 2 ) }
 
-// (None for a table: nobody but gk_pieces_put writes one.)
-// SAFETY: as _gk_buf_span.
-unsafe @ _gk_bbuf_span GkBBuf q GpuKit kit → GpuBuffer {
-    ? . q tab { ^ ( gpu_buffer_none ) } {}
-    ^ ( __gk_span . q mem kit . q dptr . q n )
-}
+// SAFETY: a GkBBuf's own fields.
+unsafe @ _gk_bbuf_span GkBBuf q GpuKit kit → GpuBuffer { ^ ( __gk_span . q mem kit . q dptr . q n ) }
 
 // A buffer over device memory something else owns (another package's
 // allocation, a raw pointer out of a C library). It owns nothing.
 // SAFETY: requires that `dptr` is a multiple of the element's size, holds `n`
 // elements of `dtype` on the device of the kits it is used with, and stays
-// alive for as long as the GkBuf (or a graph that captured it) is used.
+// alive for as long as the GkBuf, a GpuBuffer made of it or a graph that
+// captured it is used.
 raw @ gk_buf_wrap i dptr i n i dtype → GkBuf { ^ @ GkBuf { dptr n dtype ( __gk_nomem ) } }
 
 @ _gk_esz i dtype → i { ? == dtype GK_F32 { ^ 4 } {} ^ 8 }
@@ -258,7 +254,7 @@ unsafe @ gk_dbuf_new GpuKit h i n i dtype → GkBuf {
     ( locked_restore [GkState] . h st st )
     ? == 0 . gb dptr { ^ ( gk_buf_none dtype ) } {}
     : i dptr . gb dptr
-    ^ ( __gk_buf_over dptr n dtype ( __gk_mem_new gb h ( vec_new [u] ) ( gpu_pinned_none ) @ ?GpuRes { F } ) )
+    ^ ( __gk_buf_over dptr n dtype ( __gk_mem_new gb T F h @ ?GpuRes { F } ) )
 }
 
 // A buffer over the block `mem` holds.
@@ -266,11 +262,11 @@ unsafe @ gk_dbuf_new GpuKit h i n i dtype → GkBuf {
 // `n` elements of `dtype` from there on.
 raw @ __gk_buf_over i dptr i n i dtype GkMem mem → GkBuf { ^ @ GkBuf { dptr n dtype @ ?GkMem { T mem } } }
 
-// The owner of a new block of kit `h`'s: one of those of GkMemImpl's.
-// SAFETY: each is a handle that releases itself; a `buf` that is not there goes
-// back to no pool.
-unsafe @ __gk_mem_new sink GpuBuffer buf GpuKit h sink ( Vec u ) host sink GpuPinned pin sink ? GpuRes own → GkMem {
-    ^ @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { buf ( GpuKit_share h ) host pin own } ) }
+// The owner of a new block of kit `h`'s (one of those of GkMemImpl's).
+// SAFETY: a GpuBuffer holds its own memory, and a pool it is given back to
+// shares that.
+unsafe @ __gk_mem_new sink GpuBuffer buf b pooled b pinned GpuKit h sink ? GpuRes own → GkMem {
+    ^ @ GkMem { ( arc_new [GkMemImpl] @ GkMemImpl { buf pooled pinned ( GpuKit_share h ) own } ) }
 }
 
 // A census kit launches nothing, so no kernel ever reads its buffers. Each
@@ -278,14 +274,14 @@ unsafe @ __gk_mem_new sink GpuBuffer buf GpuKit h sink ( Vec u ) host sink GpuPi
 // elements — so a census buffer handed to a real kit by mistake points at
 // memory that exists (a CPU kernel sees zeros, CUDA reports an invalid
 // address), never at a made-up one.
-// SAFETY: the address is the Vec's own data, `n` elements long, and the Vec
-// stays where it is inside the GkMem, never resized.
+// SAFETY: the bytes are the GpuHost's own, `n` elements' worth, aligned to 16,
+// and the GpuBuffer holds what owns them.
 unsafe @ __gk_census_buf GpuKit h i n i dtype → GkBuf {
     : i bytes ( _gk_p2 n ( _gk_esz dtype ) )
     ? < bytes 1 { ^ ( gk_buf_none dtype ) } {}
-    : ( Vec u ) host ( vec_zeroed [u] bytes )
-    : i dptr # i ( vec_data [u] host )
-    ^ ( __gk_buf_over dptr n dtype ( __gk_mem_new ( gpu_buffer_none ) h host ( gpu_pinned_none ) @ ?GpuRes { F } ) )
+    : GpuHost host ( gpu_host_alloc bytes )
+    : i dptr # i . host ptr
+    ^ ( __gk_buf_over dptr n dtype ( __gk_mem_new @ GpuBuffer { dptr bytes 0 ( mem_dup . host own ) } F F h @ ?GpuRes { F } ) )
 }
 
 // A block of `bytes` for a new buffer — a block this size an earlier
@@ -499,14 +495,15 @@ raw @ gk_dbuf_upload_raw GpuKit kit GkBuf b * u src → b {
 // host put there with no copy to wait for, answers it can read once the
 // kernel that wrote them is over (gk_mark). It holds the memory. None when
 // they are not inside it, or the device does not see it.
-// SAFETY: the bytes are inside `h` (checked), on a multiple of 8, and the GkMem
-// holds the memory.
+// SAFETY: the bytes are inside `h` (gpu_pinned_buffer checks), whose memory
+// starts on GPU_PIN_ALIGN, and `off` is a multiple of 8.
 unsafe @ gk_pinned_buf GpuKit kit GpuPinned h i off i n i dtype → GkBuf {
     : i bytes ( _gk_p2 n ( _gk_esz dtype ) )
     ? | | | | ! ( _gk_ok kit ) < off 0 != % off 8 0 < bytes 1 > bytes - ( gpu_pinned_bytes h ) off { ^ ( gk_buf_none dtype ) } {}
-    : i at ( gpu_pinned_addr ( gk_gpu kit ) h )
+    : GpuBuffer gb ( gpu_pinned_buffer ( gk_gpu kit ) h off bytes )
+    : i at . gb dptr
     ? == at 0 { ^ ( gk_buf_none dtype ) } {}
-    ^ ( __gk_buf_over + at off n dtype ( __gk_mem_new ( gpu_buffer_none ) kit ( vec_new [u] ) ( gpu_pinned_share h ) @ ?GpuRes { F } ) )
+    ^ ( __gk_buf_over at n dtype ( __gk_mem_new gb F T kit @ ?GpuRes { F } ) )
 }
 
 // Room for `n` pieces of page-locked memory, `bytes` at most in each, that
@@ -533,13 +530,12 @@ unsafe @ gk_pieces GpuKit kit i n i bytes → GkPieces {
 // SAFETY: requires that somebody clears it before a kernel reads it.
 raw @ __gk_table GpuKit kit i bytes → GkBBuf {
     ? ( _gk_census kit ) {
-        : ( Vec u ) host ( vec_zeroed [u] bytes )
-        : i at # i ( vec_data [u] host )
-        ^ @ GkBBuf { at bytes T @ ?GkMem { T ( __gk_mem_new ( gpu_buffer_none ) kit host ( gpu_pinned_none ) @ ?GpuRes { F } ) } }
+        : GpuHost host ( gpu_host_alloc bytes )
+        ^ @ GkBBuf { # i . host ptr bytes T @ ?GkMem { T ( __gk_mem_new ( gpu_buffer_none ) F F kit ( mem_dup . host own ) ) } }
     } {}
     : GpuBuffer gb ( gpu_alloc ( gk_gpu kit ) bytes )
     ?? . gb own {
-        T r → { ^ @ GkBBuf { . gb dptr bytes T @ ?GkMem { T ( __gk_mem_new ( gpu_buffer_none ) kit ( vec_new [u] ) ( gpu_pinned_none ) @ ?GpuRes { T ( GpuRes_share r ) } ) } } }
+        T r → { ^ @ GkBBuf { . gb dptr bytes T @ ?GkMem { T ( __gk_mem_new ( gpu_buffer_none ) F F kit @ ?GpuRes { T ( GpuRes_share r ) } ) } } }
         F → { ^ ( gk_bbuf_none ) }
     }
 }
@@ -549,7 +545,8 @@ raw @ __gk_table GpuKit kit i bytes → GkBBuf {
 // SAFETY: requires that each address among them is memory the device sees, with
 // the bytes beside it, for as long as it stands there.
 raw @ __gk_table_put GpuKit kit GkBBuf tab i off ( Vec i ) w → b {
-    : GpuBuffer all ( __gk_span . tab mem kit . tab dptr . tab n )
+    // (a view for this call: `tab` holds the memory)
+    : GpuBuffer all ( gpu_buffer_view ( gk_gpu kit ) . tab dptr . tab n )
     ^ == ( gpu_upload_bytes ( gpu_buffer_sub all off * 8 ( vec_len [i] w ) ) ( gpu_bytes_i ( slice_from_vec [i] w ) ) ) 0
 }
 

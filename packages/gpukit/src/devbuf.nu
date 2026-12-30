@@ -64,14 +64,14 @@ raw : GkPiecesImpl { GpuKit kit GkBBuf tab i n i shift ( Vec GpuPinned ) held }
 @ GkPieces_share GkPieces t → GkPieces { ^ @ GkPieces { ( arc_clone [GkPiecesImpl] . t a ) } }
 
 // The owner of one block of device memory, and the kit it was made on (held, so
-// the kit — and its device — outlive it). `buf` is a block of the kit's pool,
-// and goes back there. One of no pool holds what it is itself: a census
-// kit's `host` bytes, a gk_pinned_buf's page-locked memory `pin`, a table's
-// (GkPieces) own block `own`.
-raw : GkMemImpl { GpuBuffer buf GpuKit kit ( Vec u ) host GpuPinned pin ? GpuRes own }
+// the kit — and its device — outlive it). `buf` is the block, and holds the
+// memory it is: one of the kit's pool (`pooled`), which goes back there, page-locked
+// memory of the host's (`pinned`), a census kit's host bytes. A table's
+// (GkPieces) is no `buf`, for a buffer can be uploaded to: `own` holds it.
+raw : GkMemImpl { GpuBuffer buf b pooled b pinned GpuKit kit ? GpuRes own }
 
 % Drop GkMemImpl {
-    @ drop GkMemImpl x → v { ? != 0 . . x buf dptr { ( _gk_pool_give . x kit . x buf ) } {} }
+    @ drop GkMemImpl x → v { ? . x pooled { ( _gk_pool_give . x kit . x buf ) } {} }
 }
 
 : GkMem { ( Arc GkMemImpl ) a }
@@ -96,7 +96,7 @@ raw : GkMemImpl { GpuBuffer buf GpuKit kit ( Vec u ) host GpuPinned pin ? GpuRes
 }
 
 // Does it lie in the host's page-locked memory (gk_pinned_buf)?
-@ _gk_mem_pinned ? GkMem m → b { ?? m { T x → { ^ ( gpu_pinned_ok . ( arc_get [GkMemImpl] . x a ) pin ) } F → { ^ F } } }
+@ _gk_mem_pinned ? GkMem m → b { ?? m { T x → { ^ . ( arc_get [GkMemImpl] . x a ) pinned } F → { ^ F } } }
 
 // What a graph that reads or writes the buffer holds (gpu_launch_held).
 @ _gk_mem_keep ? GkMem m inout ( Vec GpuRes ) keep → v {
@@ -104,7 +104,6 @@ raw : GkMemImpl { GpuBuffer buf GpuKit kit ( Vec u ) host GpuPinned pin ? GpuRes
         T x → {
             : GkMemImpl b ( arc_get [GkMemImpl] . x a )
             ?? . . b buf own { T r → { ( vec_push [GpuRes] keep ( GpuRes_share r ) ) } F → {} }
-            ?? . . b pin own { T r → { ( vec_push [GpuRes] keep ( GpuRes_share r ) ) } F → {} }
             ?? . b own { T r → { ( vec_push [GpuRes] keep ( GpuRes_share r ) ) } F → {} }
         }
         F → {}

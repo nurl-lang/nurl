@@ -178,6 +178,7 @@ kernel under way is over.
 | `gpu_pinned g bytes → GpuPinned` | page-locked host memory the device copies to and from by itself (plain memory on the CPU backend); `gpu_pinned_ok` / `gpu_pinned_bytes` / `gpu_pinned_share` / `gpu_pinned_none`. The system can neither swap it out nor reclaim it: ask `sys_mem_available` first |
 | `gpu_xfer g ups dns → GpuXfer` | copies between it and device buffers (`GpuPinCopy { dev host off }`), up and down at the same time and beside running kernels, started behind the work already submitted; `gpu_xfer_wait` finishes them (so does the last owner). A transfer keeps both sides of its copies alive; one that does not fit, or an upload and a download that share bytes, refuses the whole set |
 | `gpu_pinned_addr g h → i` | where kernels find that memory: they read and write it over the bus (0: they cannot) |
+| `gpu_pinned_buffer g h off bytes → GpuBuffer` | part of that memory as a buffer, which holds it |
 | `gpu_pinned_i64 h off` / `gpu_pinned_put_i64 h off x` | a word of it, read or written by the host; outside it panics |
 | `gpu_mark g → GpuMark` | a point behind the work submitted so far, started graphs included; `gpu_mark_wait` waits for it while the device goes on, `gpu_mark_share` holds it once more |
 | `gpu_xfer_after g mark ups dns → GpuXfer` | `gpu_xfer` that begins at the mark: copies beside kernels already under way, which must neither read nor write what is copied |

@@ -215,8 +215,10 @@ raw : GpuCtxImpl { i dev i backend String name i ctx }
 : i GPU_RES_HOST 5  // host staging memory (the resource's own Vec)
 : i GPU_RES_PINNED 6  // page-locked host memory of the driver's (cuMemFreeHost)
 : i GPU_RES_LOCKED 7  // … of the resource's own Vec (cuMemHostUnregister)
+: i GPU_RES_PART 8  // nothing of its own: another resource's memory, in a context of its choice
 
-raw : GpuResImpl { i kind i h i backend ? GpuCtx ctx ( Vec u ) host }  // host: a GPU_RES_HOST buffer's memory
+// `host` is a GPU_RES_HOST buffer's memory, and `under` what a GPU_RES_PART lies in.
+raw : GpuResImpl { i kind i h i backend ? GpuCtx ctx ( Vec u ) host ( Vec GpuRes ) under }
 
 % Drop GpuResImpl {
     // SAFETY: the resource is this value's own, and its last owner is going.
@@ -234,7 +236,7 @@ raw : GpuResImpl { i kind i h i backend ? GpuCtx ctx ( Vec u ) host }  // host: 
 // SAFETY: requires a live resource `h` of that kind and backend, made in
 // `ctx`, given up here.
 raw @ __gpu_res_release i kind i h i backend i ctx → v {
-    ? == kind GPU_RES_HOST { ^ } {}  // the memory is the resource's own Vec
+    ? | == kind GPU_RES_HOST == kind GPU_RES_PART { ^ } {}  // the memory is the resource's own Vec, or `under`'s
     ? == kind GPU_RES_MEM {
         ? == backend 3 { ( wgpu_free h ) ^ } {}
         ? != backend 0 { ^ } {}  // the CPU backend's: the resource's own Vec
@@ -268,7 +270,7 @@ raw : GpuBuffer { i dptr i bytes i ctx ? GpuRes own }  // device memory, in cont
 // else's to release.
 raw @ __gpu_res Gpu g i kind i h → ?GpuRes {
     ? == h 0 { ^ @ ?GpuRes { F } } {}
-    ^ @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { kind h ( gpu_backend ) . g own ( vec_new [u] ) } ) } }
+    ^ @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { kind h ( gpu_backend ) . g own ( vec_new [u] ) ( vec_new [GpuRes] ) } ) } }
 }
 
 @ __gpu_nores → ?GpuRes { ^ @ ?GpuRes { F } }
@@ -876,7 +878,7 @@ unsafe @ gpu_kernel_none → GpuKernel { ^ @ GpuKernel { 0 0 0 ( __gpu_nores ) }
 unsafe @ __gpu_host_over sink ( Vec u ) buf → GpuHost {
     : i nb ( vec_len [u] buf )
     : *u p ( vec_data [u] buf )
-    ^ @ GpuHost { p nb @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_HOST # i p 1 @ ?GpuCtx { F } buf } ) } } }
+    ^ @ GpuHost { p nb @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_HOST # i p 1 @ ?GpuCtx { F } buf ( vec_new [GpuRes] ) } ) } } }
 }
 
 // Zero-filled, so a read before the first write sees 0, never what the
@@ -1032,7 +1034,7 @@ unsafe @ gpu_alloc Gpu g i bytes → GpuBuffer {
     ? & != ( gpu_backend ) 3 != ( gpu_backend ) 0 {
         : ( Vec u ) buf ( vec_zeroed [u] bytes )
         : i hp # i ( vec_data [u] buf )
-        ^ @ GpuBuffer { hp bytes . g ctx @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_MEM hp ( gpu_backend ) . g own buf } ) } } }
+        ^ @ GpuBuffer { hp bytes . g ctx @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_MEM hp ( gpu_backend ) . g own buf ( vec_new [GpuRes] ) } ) } } }
     } {}
     ? ( gpu_bind_thread g ) {} { ^ ( gpu_buffer_none ) }
     : i at ? == ( gpu_backend ) 3 ( wgpu_alloc bytes ) ( cuda_malloc bytes )
@@ -1102,7 +1104,7 @@ unsafe @ gpu_pinned Gpu g i bytes → GpuPinned {
     // 0.1 s. (In 4 KiB pages: huge ones take four times as long to lock.)
     : ( Vec u ) buf ( vec_zeroed [u] + bytes GPU_PIN_ALIGN )
     : i a & + # i ( vec_data [u] buf ) - GPU_PIN_ALIGN 1 - 0 GPU_PIN_ALIGN
-    ? ! cuda { ^ @ GpuPinned { a bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_HOST a 1 @ ?GpuCtx { F } buf } ) } } } } {}
+    ? ! cuda { ^ @ GpuPinned { a bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_HOST a 1 @ ?GpuCtx { F } buf ( vec_new [GpuRes] ) } ) } } } } {}
     : i32 _h ( madvise # *u a bytes # i32 15 )
     // (a byte a page)
     : ~ i at 0
@@ -1111,7 +1113,7 @@ unsafe @ gpu_pinned Gpu g i bytes → GpuPinned {
         = at + at 4096
     }
     ? == ( cuda_host_lock # *u a bytes ) 0 {
-        ^ @ GpuPinned { a bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_LOCKED a 0 . g own buf } ) } } }
+        ^ @ GpuPinned { a bytes @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_LOCKED a 0 . g own buf ( vec_new [GpuRes] ) } ) } } }
     } {}
     // (a system that will not lock it: the driver's own, cleared: a program
     // may read it before anything is copied there)
@@ -1179,6 +1181,20 @@ unsafe @ gpu_pinned_addr Gpu g GpuPinned h → i {
     ? != ( gpu_backend ) 0 { ^ . h base } {}
     ? ( cuda_ctx_bind . g ctx ) {} { ^ 0 }
     ^ ( cuda_host_dptr # *u . h base )
+}
+
+// Bytes [off, off + bytes) of it as a buffer of `g`'s, which holds the memory and
+// `g`'s context: for kernels, and for copies like any buffer's. An empty one
+// when they are not all inside it, or the device does not see it.
+// SAFETY: the range is checked against the handle's own memory, and the resource
+// made here holds that memory's.
+unsafe @ gpu_pinned_buffer Gpu g GpuPinned h i off i bytes → GpuBuffer {
+    ? | | < off 0 < bytes 1 > bytes - . h bytes off { ^ ( gpu_buffer_none ) } {}
+    : i at ( gpu_pinned_addr g h )
+    ? == at 0 { ^ ( gpu_buffer_none ) } {}
+    : ~ ( Vec GpuRes ) under ( vec_new [GpuRes] )
+    ?? . h own { T r → { ( vec_push [GpuRes] under ( GpuRes_share r ) ) } F → {} }
+    ^ @ GpuBuffer { + at off bytes . g ctx @ ?GpuRes { T @ GpuRes { ( arc_new [GpuResImpl] @ GpuResImpl { GPU_RES_PART at ( gpu_backend ) . g own ( vec_new [u] ) under } ) } } }
 }
 
 // ── marks ───────────────────────────────────────────────────────────

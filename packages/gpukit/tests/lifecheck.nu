@@ -202,6 +202,33 @@ $ `src/dev.nu`
     ( expect ! ( gk_run_checked_dev kit c `life_table` `ST(q, gid, 1);` 1 64 ) `nor a kernel's store` )
 }
 
+// What the gpu package's own calls take a buffer for holds the memory itself:
+// here it is all that is left of it.
+@ span_of GpuKit kit i kind → GpuBuffer {
+    : GpuPinned h ( gk_pinned kit 4096 )
+    : GkBuf b ( gk_pinned_buf kit h 0 512 GK_I64 )
+    ? == kind 0 { ^ ( _gk_buf_span b kit ) } {}
+    ? == kind 1 { ^ ( _gk_hbuf_span ( gk_hbuf_of b 0 2048 F ) kit ) } {}
+    ? == kind 2 { ^ ( _gk_bbuf_span ( gk_bbuf_of b 0 4096 ) kit ) } {}
+    ? == kind 3 { ^ ( _gk_buf_span ( gk_dbuf_new kit 512 GK_I64 ) kit ) } {}
+    ^ ( gpu_pinned_buffer ( gk_gpu kit ) h 0 4096 )
+}
+
+@ spans GpuKit kit → v {
+    : ( Vec u ) v ( vec_zeroed [u] 4096 )
+    ( vec_put [u] v 4095 # u 9 )
+    : ~ i k 0
+    ~ < k 5 {
+        : GpuBuffer s ( span_of kit k )
+        ( gk_pool_release kit )
+        ( expect == 0 ( gpu_upload_vec s v ) `an upload to memory whose buffers are gone` )
+        ( expect == 9 # i ( vec_at [u] ( gpu_download_vec s ) 4095 ) `its bytes` )
+        = k + k 1
+    }
+    : GkBuf census ( gk_dbuf_new ( gk_open_census ) 512 GK_I64 )
+    ( expect ( gk_buf_ok census ) `a census kit's buffer` )
+}
+
 // The n-th copy is refused: what was started before it is waited for, and the
 // next one works.
 @ refused GpuKit kit i tell → v {
@@ -243,6 +270,7 @@ $ `src/dev.nu`
         ( side_by_side )
         ( parts kit )
         ( tables kit )
+        ( spans kit )
     }
     ? == g_bad 0 { ( nurl_print `life|ok ` ) ( nurl_print ( gk_backend kit ) ) ( nurl_print ` ` ) ( nurl_print ( nurl_str_int g_n ) ) ( nurl_print ` checks\n` ) } {}
     ^ ? == g_bad 0 0 1

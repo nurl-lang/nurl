@@ -39,6 +39,7 @@ their callers always had to vouch for the address.
 
 ### Added
 
+- `gpu_pinned_buffer`: part of page-locked memory as a buffer that holds it.
 - `gpu_download_bytes`, `gpu_bytes_f`, `gpu_bytes_i`, `gpu_bytes_f32`,
   `gpu_launch_held`, `gpu_recording`.
 - `tests/sim`: a stand-in for the CUDA driver.

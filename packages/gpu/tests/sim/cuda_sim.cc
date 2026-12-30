@@ -141,6 +141,18 @@ bool pinned(uintptr_t p, size_t n) {
 
 bool on_device(uintptr_t p, size_t n) { return home(p, n) == cur || pinned(p, n); }
 
+// A block ends against a page nobody may touch, but for up to 15 bytes that
+// keep its start on a multiple of 16, as a program expects of device memory.
+// They hold PAD: a write there shows once the kernel is over, or as the block is
+// freed.
+const unsigned char PAD = 0xA5;
+size_t padded(size_t n) { return (n + 15) / 16 * 16; }
+void check_pad(uintptr_t p, const Block &b) {
+    auto *c = reinterpret_cast<const unsigned char *>(p);
+    for (size_t k = b.bytes; k < padded(b.bytes); k++)
+        if (c[k] != PAD) wrong("a write past the end of a block");
+}
+
 // Nothing under way may still use the page-locked memory [lo, hi).
 void let_go(uintptr_t lo, uintptr_t hi) {
     for (auto *s : streams)
@@ -235,9 +247,11 @@ int cuMemAlloc_v2(uintptr_t *p, size_t n) {
     char *m = static_cast<char *>(mmap(nullptr, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
     if (m == MAP_FAILED) return 2;
     mprotect(m + span - page, page, PROT_NONE);
-    // (against the page nobody may touch, on a multiple of 16: an access past
-    // the block's end is a fault)
-    *p = reinterpret_cast<uintptr_t>(m) + span - page - (n + 15) / 16 * 16;
+    // Its last 16-byte group ends at the page nobody may touch: an access from
+    // there on is a fault at once. In the padding before it (check_pad) a write
+    // is found afterwards, and a read is not found.
+    *p = reinterpret_cast<uintptr_t>(m) + span - page - padded(n);
+    memset(reinterpret_cast<char *>(*p) + n, PAD, padded(n) - n);
     blocks[*p] = Block{cur, n, span, m, false};
     return 0;
 }
@@ -249,6 +263,7 @@ int cuMemFree_v2(uintptr_t p) {
     if (it == blocks.end() || it->second.dead) wrong("a free of memory that is not there");
     if (it->second.ctx != cur) wrong("a free in another device's context");
     drain_ctx(l, cur);
+    check_pad(p, it->second);
     it->second.dead = true;
     madvise(it->second.map, it->second.span, MADV_DONTNEED);
     mprotect(it->second.map, it->second.span, PROT_NONE);
@@ -441,6 +456,14 @@ int cuLaunchKernel(Fn *f, int gx, int, int, int bx, int, int, int, i64 st, void 
         }
         std::vector<i64> p = a;
         f->launch(p.data(), gx, bx);
+        // (the blocks it was given)
+        Lock l2(mu);
+        for (i64 v : a) {
+            auto it = blocks.upper_bound(uintptr_t(v));
+            if (it == blocks.begin()) continue;
+            --it;
+            if (!it->second.dead && uintptr_t(v) < it->first + it->second.bytes) check_pad(it->first, it->second);
+        }
     };
     if (s->capturing) s->graph.push_back(op); else send(s, op);
     return 0;

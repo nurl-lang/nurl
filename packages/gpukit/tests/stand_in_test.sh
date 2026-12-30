@@ -32,6 +32,20 @@ run() { # label binary verdict
     else echo "    exit $rc"; bad "$1"; fi
 }
 
+# the stand-in stops what it is there to stop
+if ( cd ../gpu && $NURL tests/sim/strict.nu "$WORK/strict" >/dev/null 2>"$WORK/out" ); then
+    run "a program that does nothing wrong" "$WORK/strict" '^in order'
+    while IFS=: read -r w say; do
+        SIM_WRONG=$w CUDA_SIM_DEVICES=2 "$WORK/strict" >"$WORK/out" 2>&1; rc=$?
+        if [ $rc -eq 99 ] && grep -qx "CUDA_SIM: $say" "$WORK/out"; then ok "stopped: $say ($w)"; else echo "    exit $rc"; bad "not stopped: $w"; fi
+    done <<'WRONG'
+padding:a write past the end of a block
+page:work touched memory that is not there any more
+freed:work touched memory that is not there any more
+device:a kernel given another device's memory
+WRONG
+else bad "build the stand-in's own check"; fi
+
 if build tests/lifecheck.nu "$WORK/life"; then
     CUDA_SIM_DEVICES=1 run "nothing the device uses is freed" "$WORK/life" '^life|ok cuda'
     # the allocator of page-locked memory where the system locks none of ours
