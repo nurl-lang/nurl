@@ -27,6 +27,7 @@
 // random bytes is a valid secret.
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/modinv.nu`
 
 // ── tiny accessors ────────────────────────────────────────────────
@@ -41,14 +42,10 @@ $ `stdlib/std/modinv.nu`
     ( vec_set [i] v k val )
 }
 
-// The gf routines below (_A / _Z / _M / _S, _gf_copy, _sel25519, …)
-// index their limbs through `*i` instead of the two accessors above.
-// Every one of those loops is fixed-count over a five-limb gf, so the
-// bounds check is provably redundant — but it is a real call, and one
-// fixed-base X25519 (the comb behind x25519_base, inversion included)
-// makes ~1200 field multiplies and squarings. X25519 itself keeps its
-// words in u64 locals (__f4_mul_in / __f4_sq_in) instead. Constant time is unaffected: the trip counts are fixed and
-// the data takes no branch.
+// X25519 itself keeps its words in u64 locals (__f4_mul_in / __f4_sq_in);
+// the five-limb gf routines below (_A / _Z / _M / _S) work through `*i`.
+// Both are constant time: the trip counts are fixed and the data takes no
+// branch.
 
 @ _x_bget ( Vec u ) v i k → i {
     ?? ( vec_get [u] v k ) { T x → ^ # i x F _ → ^ 0 }
@@ -90,60 +87,64 @@ $ `stdlib/std/modinv.nu`
 //
 // M51 = 2^51−1 = 2251799813685247 recurs as the limb mask throughout.
 
-// The five-limb helpers below are `raw` (spec §3.3e): each requires its
-// gf operands to hold five limbs (a `_gf_zero`, `_gf_copy` or
-// `_unpack25519` result) and reads and writes them through `vec_data`
-// with no length check — a check per limb op would cost std/ed25519 more
-// than the op. Their callers here and in std/ed25519 build every gf
-// themselves; a program calls the public surface, which checks lengths.
+// The field operations below (_A, _Z, _M, _S, _sqn25519) are `raw` (spec
+// §3.3e): each requires its gf operands to hold five limbs (a `_gf_zero`,
+// `_gf_copy` or `_unpack25519` result) and reads and writes them through
+// `vec_data` with no length check — one per operand adds 13 % to the
+// instructions of an ed25519 signature and 5 % to its time. Their callers
+// here and in std/ed25519 build every gf themselves; a program calls the
+// public surface, which checks lengths. The other helpers check theirs.
 
 // A fresh field element, all zero.
 @ _gf_zero → ( Vec i ) { ^ ( _zeros_i 5 ) }
 
 // Copy the five limbs of `a` into a new gf.
-raw @ _gf_copy ( Vec i ) a → ( Vec i ) {
+@ _gf_copy ( Vec i ) a → ( Vec i ) {
     : ( Vec i ) o ( _gf_zero )
-    : *i op ( vec_data [i] o )
-    : *i ap ( vec_data [i] a )
-    : ~ i k 0
-    ~ < k 5 { = . op k . ap k = k + k 1 }
+    ( _gf_into o a )
     ^ o
 }
 
+// The five limbs of a gf, as a view: panics when `v` holds fewer. One
+// check, after which an index below 5 needs none.
+inline @ __gf5 ( Vec i ) v → ( Slice i ) { ^ ( slice_prefix [i] ( slice_from_vec [i] v ) 5 ) }
+
 // dst ← src (five limbs), in place.
-raw @ _gf_into ( Vec i ) dst ( Vec i ) src → v {
-    : *i dp ( vec_data [i] dst )
-    : *i sp ( vec_data [i] src )
+@ _gf_into ( Vec i ) dst ( Vec i ) src → v {
+    : ( Slice i ) d ( __gf5 dst )
+    : ( Slice i ) s ( __gf5 src )
     : ~ i k 0
-    ~ < k 5 { = . dp k . sp k = k + k 1 }
+    ~ < k 5 { ( slice_put [i] d k ( slice_at [i] s k ) ) = k + k 1 }
 }
 
 // Constant-time conditional swap of p and q when b = 1.
-raw @ _sel25519 ( Vec i ) p ( Vec i ) q i b → v {
+@ _sel25519 ( Vec i ) p ( Vec i ) q i b → v {
     : i c - 0 b
-    : *i pp ( vec_data [i] p )
-    : *i qp ( vec_data [i] q )
+    : ( Slice i ) x ( __gf5 p )
+    : ( Slice i ) y ( __gf5 q )
     : ~ i i 0
     ~ < i 5 {
-        : i t & c ^^ . pp i . qp i
-        = . pp i ^^ . pp i t
-        = . qp i ^^ . qp i t
+        : i xi ( slice_at [i] x i )
+        : i yi ( slice_at [i] y i )
+        : i t & c ^^ xi yi
+        ( slice_put [i] x i ^^ xi t )
+        ( slice_put [i] y i ^^ yi t )
         = i + i 1
     }
 }
 
-// Little-endian 64-bit load of the 8 bytes at n[off..off+7].
-// requires: off ≥ 0 and off + 8 ≤ vec_len n.
-inline raw @ _ld64u ( Vec u ) n i off → i {
-    : *u p ( vec_data [u] n )
-    : i b0 # i . p off
-    : i b1 # i . p + off 1
-    : i b2 # i . p + off 2
-    : i b3 # i . p + off 3
-    : i b4 # i . p + off 4
-    : i b5 # i . p + off 5
-    : i b6 # i . p + off 6
-    : i b7 # i . p + off 7
+// Little-endian 64-bit load of the 8 bytes at n[off..off+7]: one check for
+// all eight, panicking when they are not there.
+inline @ _ld64u ( Vec u ) n i off → i {
+    : ( Slice u ) p ( slice_window [u] ( slice_from_vec [u] n ) off 8 )
+    : i b0 ( slice_byte p 0 )
+    : i b1 ( slice_byte p 1 )
+    : i b2 ( slice_byte p 2 )
+    : i b3 ( slice_byte p 3 )
+    : i b4 ( slice_byte p 4 )
+    : i b5 ( slice_byte p 5 )
+    : i b6 ( slice_byte p 6 )
+    : i b7 ( slice_byte p 7 )
     : i lo | | | b0 << b1 8 << b2 16 << b3 24
     : i hi | | | b4 << b5 8 << b6 16 << b7 24
     ^ | lo << hi 32
@@ -201,16 +202,15 @@ inline @ __fe_pack u64 a0 u64 a1 u64 a2 u64 a3 u64 a4 → ( Vec u ) {
 }
 
 // Decode 32 little-endian bytes into a gf (top bit dropped, per RFC 7748
-// §5); requires vec_len n ≥ 32. Five overlapping 64-bit loads, each shifted to its limb boundary
-// and masked to 51 bits (donna-c64 fexpand).
-raw @ _unpack25519 ( Vec u ) n → ( Vec i ) {
+// §5); panics on a shorter `n`. Five overlapping 64-bit loads, each shifted
+// to its limb boundary and masked to 51 bits (donna-c64 fexpand).
+@ _unpack25519 ( Vec u ) n → ( Vec i ) {
     : ( Vec i ) o ( _gf_zero )
-    : *i op ( vec_data [i] o )
-    = . op 0 # i & # u64 ( _ld64u n 0 ) 2251799813685247
-    = . op 1 # i & >> # u64 ( _ld64u n 6 ) 3 2251799813685247
-    = . op 2 # i & >> # u64 ( _ld64u n 12 ) 6 2251799813685247
-    = . op 3 # i & >> # u64 ( _ld64u n 19 ) 1 2251799813685247
-    = . op 4 # i & >> # u64 ( _ld64u n 24 ) 12 2251799813685247
+    ( vec_put [i] o 0 # i & # u64 ( _ld64u n 0 ) 2251799813685247 )
+    ( vec_put [i] o 1 # i & >> # u64 ( _ld64u n 6 ) 3 2251799813685247 )
+    ( vec_put [i] o 2 # i & >> # u64 ( _ld64u n 12 ) 6 2251799813685247 )
+    ( vec_put [i] o 3 # i & >> # u64 ( _ld64u n 19 ) 1 2251799813685247 )
+    ( vec_put [i] o 4 # i & >> # u64 ( _ld64u n 24 ) 12 2251799813685247 )
     ^ o
 }
 
@@ -220,13 +220,13 @@ raw @ _unpack25519 ( Vec u ) n → ( Vec i ) {
 // constant time; the final carry has no ×19 fold, so masking limb 4 drops
 // the 2^255 bit and leaves the canonical residue. The five 51-bit limbs
 // are then repacked into four 64-bit words and emitted as bytes.
-raw @ _pack25519 ( Vec i ) n → ( Vec u ) {
-    : *i np ( vec_data [i] n )
-    : ~ u64 h0 # u64 . np 0
-    : ~ u64 h1 # u64 . np 1
-    : ~ u64 h2 # u64 . np 2
-    : ~ u64 h3 # u64 . np 3
-    : ~ u64 h4 # u64 . np 4
+@ _pack25519 ( Vec i ) n → ( Vec u ) {
+    : ( Slice i ) x ( __gf5 n )
+    : ~ u64 h0 # u64 ( slice_at [i] x 0 )
+    : ~ u64 h1 # u64 ( slice_at [i] x 1 )
+    : ~ u64 h2 # u64 ( slice_at [i] x 2 )
+    : ~ u64 h3 # u64 ( slice_at [i] x 3 )
+    : ~ u64 h4 # u64 ( slice_at [i] x 4 )
     : ~ i pass 0
     ~ < pass 2 {
         = h1 + h1 >> h0 51 = h0 & h0 2251799813685247
@@ -275,6 +275,8 @@ raw @ _pack25519 ( Vec i ) n → ( Vec u ) {
 // or b. _M / _S read all inputs into locals first, same guarantee.
 
 // o ← a + b (limbwise; limbs grow, the next multiply carries them).
+// SAFETY: requires o, a and b to be gfs: limbs 0 … 4 of each are read or
+// written with no check (see above for what one costs).
 raw @ _A ( Vec i ) o ( Vec i ) a ( Vec i ) b → v {
     : *i op ( vec_data [i] o )
     : *i ap ( vec_data [i] a )
@@ -285,6 +287,7 @@ raw @ _A ( Vec i ) o ( Vec i ) a ( Vec i ) b → v {
 
 // o ← a − b mod p. Add 2p limbwise before subtracting so no limb goes
 // negative (donna-c64 fdifference_backwards): 2p = [2^52−38, 2^52−2, …].
+// SAFETY: as _A.
 raw @ _Z ( Vec i ) o ( Vec i ) a ( Vec i ) b → v {
     : *i op ( vec_data [i] o )
     : *i ap ( vec_data [i] a )
@@ -300,6 +303,7 @@ raw @ _Z ( Vec i ) o ( Vec i ) a ( Vec i ) b → v {
 // 128-bit sum of products held as an (lo, hi) pair (nurl_umulhi high
 // half), with the 2^255 ≡ 19 wrap folded into the r1..r4 factors. Then
 // one carry pass reduces the ten 128-bit words back to five 51-bit limbs.
+// SAFETY: as _A; o is written after every operand has been read.
 raw @ _M ( Vec i ) o ( Vec i ) a ( Vec i ) b → v {
     : *i ap ( vec_data [i] a )
     : *i bp ( vec_data [i] b )
@@ -357,6 +361,7 @@ raw @ _M ( Vec i ) o ( Vec i ) a ( Vec i ) b → v {
 
 // o ← a² mod 2^255−19. donna-c64 fsquare: the cross terms are doubled
 // once via d0..d4 instead of appearing twice, so 15 products, not 25.
+// SAFETY: as _M, of one operand.
 raw @ _S ( Vec i ) o ( Vec i ) a → v {
     : *i ap ( vec_data [i] a )
     : u64 r0 # u64 . ap 0
@@ -441,12 +446,16 @@ raw @ _S ( Vec i ) o ( Vec i ) a → v {
 
 // io ← io^(p-2) = io^-1  (Fermat inversion, 254 squarings).
 // io ← io^(2^n) — n back-to-back squarings.
+// SAFETY: requires io to be a gf, as _S, which it runs n times (none for n ≤
+// 0).
 raw @ _sqn25519 ( Vec i ) io i n → v {
     : ~ i k 0
     ~ < k n { ( _S io io ) = k + k 1 }
 }
 
-raw @ _inv25519 ( Vec i ) io → v {
+// SAFETY: _gf_copy panics when io is no gf; every other operand is a gf made
+// here, and io is written by _gf_into, which checks too.
+unsafe @ _inv25519 ( Vec i ) io → v {
     // io ← io^(p−2), p = 2^255−19 — Fermat, via the standard ref10
     // addition chain: 254 squarings + 11 multiplies. The old
     // tweetnacl-style ladder multiplied on every exponent bit — 254 S
@@ -1058,8 +1067,9 @@ inline @ __xk_cmadd * u64 o * u64 p * u64 d → v {
 
 // ── for x25519_kernel_agrees: the kernels against the register form ──
 // Elements are 32 little-endian bytes — any 256-bit pattern — and come
-// back reduced. Each requires 32-byte operands (`raw`: the test vouches). `over` writes the kernel's result over its first operand
-// (the ladder's own `( __xk_sq d d )`).
+// back reduced; one shorter than 32 bytes panics, and the ladders answer a
+// length that is not 32 as x25519 does. `over` writes the kernel's result over
+// its first operand (the ladder's own `( __xk_sq d d )`).
 @ __xk_load * u64 o ( Vec u ) a → v {
     = . o 0 # u64 ( _ld64u a 0 )
     = . o 1 # u64 ( _ld64u a 8 )
@@ -1067,7 +1077,9 @@ inline @ __xk_cmadd * u64 o * u64 p * u64 d → v {
     = . o 3 # u64 ( _ld64u a 24 )
 }
 
-raw @ _x25519_mul_k ( Vec u ) a ( Vec u ) b b over → ( Vec u ) {
+// SAFETY: the kernels read and write four words an element, and x, y and r are
+// three elements of the 12-word buffer made here; _ld64u checks the operands.
+unsafe @ _x25519_mul_k ( Vec u ) a ( Vec u ) b b over → ( Vec u ) {
     : ( Vec u64 ) kb ( vec_zeroed [u64] 12 )
     : *u64 x ( vec_data [u64] kb )
     : *u64 y ( __xk_at x 1 )
@@ -1078,7 +1090,8 @@ raw @ _x25519_mul_k ( Vec u ) a ( Vec u ) b b over → ( Vec u ) {
     ^ ( __f4_pack . r 0 . r 1 . r 2 . r 3 )
 }
 
-raw @ _x25519_sq_k ( Vec u ) a b over → ( Vec u ) {
+// SAFETY: as _x25519_mul_k, with two elements in 8 words.
+unsafe @ _x25519_sq_k ( Vec u ) a b over → ( Vec u ) {
     : ( Vec u64 ) kb ( vec_zeroed [u64] 8 )
     : *u64 x ( vec_data [u64] kb )
     : *u64 r ? over x ( __xk_at x 1 )
@@ -1087,7 +1100,7 @@ raw @ _x25519_sq_k ( Vec u ) a b over → ( Vec u ) {
     ^ ( __f4_pack . r 0 . r 1 . r 2 . r 3 )
 }
 
-raw @ _x25519_mul_r ( Vec u ) a ( Vec u ) b → ( Vec u ) {
+@ _x25519_mul_r ( Vec u ) a ( Vec u ) b → ( Vec u ) {
     : ~ u64 w0 0
     : ~ u64 w1 0
     : ~ u64 w2 0
@@ -1096,19 +1109,30 @@ raw @ _x25519_mul_r ( Vec u ) a ( Vec u ) b → ( Vec u ) {
     ^ ( __f4_pack w0 w1 w2 w3 )
 }
 
-raw @ _x25519_ladder_k ( Vec u ) scalar ( Vec u ) point → ( Vec u ) {
+// SAFETY: the 68 words are its own, four to each of the 17 elements
+// __scalarmult_k indexes; both inputs are 32 bytes from here on.
+unsafe @ _x25519_ladder_k ( Vec u ) scalar ( Vec u ) point → ( Vec u ) {
+    ? | ( __x_not32 scalar ) ( __x_not32 point ) { ^ ( _zeros_u 32 ) } {}
     : ( Vec u64 ) kb ( vec_zeroed [u64] 68 )
     ^ ( __scalarmult_k ( vec_data [u64] kb ) scalar point )
 }
 
-raw @ _x25519_ladder_r ( Vec u ) scalar ( Vec u ) point → ( Vec u ) { ^ ( __scalarmult_r scalar point ) }
+@ _x25519_ladder_r ( Vec u ) scalar ( Vec u ) point → ( Vec u ) {
+    ? | ( __x_not32 scalar ) ( __x_not32 point ) { ^ ( _zeros_u 32 ) } {}
+    ^ ( __scalarmult_r scalar point )
+}
 
-raw @ _x25519_base_k ( Vec u ) scalar → ( Vec u ) {
+// SAFETY: as _x25519_ladder_k: 52 words for the 13 elements of __xe_base_k.
+unsafe @ _x25519_base_k ( Vec u ) scalar → ( Vec u ) {
+    ? ( __x_not32 scalar ) { ^ ( _zeros_u 32 ) } {}
     : ( Vec u64 ) kb ( vec_zeroed [u64] 52 )
     ^ ( __xe_base_k ( vec_data [u64] kb ) scalar )
 }
 
-raw @ _x25519_base_r ( Vec u ) scalar → ( Vec u ) { ^ ( __xe_base_r scalar ) }
+@ _x25519_base_r ( Vec u ) scalar → ( Vec u ) {
+    ? ( __x_not32 scalar ) { ^ ( _zeros_u 32 ) } {}
+    ^ ( __xe_base_r scalar )
+}
 
 // A scalar or point that is not 32 bytes is no X25519 input. The ladders
 // read 32 bytes through `vec_data`, so the public surface answers it
