@@ -6684,6 +6684,89 @@ $ `tv_init.nu`
     ^ F
 }
 
+// The new results that the literal `lit` carries, where `f` lends it to one call and names it
+// nowhere else, and lets go of each of them by its own name (`@__dropifv_T(i1 true, T %r)`), which
+// is otherwise put in the literal and in a slot of the journal's alone. Empty where that is not so.
+@ __tv_lit_parts LlFn f ( HashMap String i ) def_idx ( Vec String ) def_rhs ( HashMap String i ) tmp_roots ( HashMap String i ) slot_idx ( Vec b ) slot_jonly s lit → ( Vec String ) {
+    : ~ ( Vec String ) out ( vec_new [String] )
+    : ~ ( Vec String ) work ( vec_new [String] )
+    ( vec_push [String] work ( string_from lit ) )
+    : ~ b more T
+    ~ more {
+        ?? ( vec_pop [String] work ) {
+            T at → {
+                : i di ( ll_map_get def_idx ( string_data at ) )
+                ? >= di 0 {
+                    : String ln ( string_clone at )
+                    ( string_push_str ln ` = ` )
+                    ( string_push_str ln ( string_data ( vec_at [String] def_rhs di ) ) )
+                    : LlInsert ins ( ll_insertvalue ( string_data ln ) )
+                    ? . ins ok {
+                        // (named by the line that makes it and by the one that takes it)
+                        ? != 2 ( __tv_lines_naming f ( string_data at ) ) { ^ ( vec_new [String] ) } {}
+                        ( vec_push [String] work . ins base_reg )
+                        ( vec_push [String] work . ins elt_reg )
+                    } {
+                        ? == 2 ( ll_map_get tmp_roots ( string_data at ) ) {
+                            ? ! ( __tv_part_let_go f slot_idx slot_jonly ( string_data at ) ) { ^ ( vec_new [String] ) } {}
+                            ( vec_push [String] out ( string_clone at ) )
+                        } {}
+                    }
+                } {}
+            }
+            F → { = more F }
+        }
+    }
+    ^ out
+}
+
+@ __tv_lines_naming LlFn f s r → i {
+    : ~ i n 0
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            ? ( ll_has_reg_tok ( string_data ( vec_at [String] ls j ) ) r ) { = n + n 1 } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ n
+}
+
+// Is `r` made by a line, put in one literal, kept in slots of the journal's alone, released by its
+// name whatever happens, and named nowhere else?
+@ __tv_part_let_go LlFn f ( HashMap String i ) slot_idx ( Vec b ) slot_jonly s r → b {
+    : ~ i puts 0
+    : ~ i lets 0
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : s l ( string_data ( vec_at [String] ls j ) )
+            ? ( ll_has_reg_tok l r ) {
+                : ~ i e 0
+                : b made ?? ( ll_lhs_reg ( slice_of_str l ) e ) { T d → ( nc_is d r ) F → F }
+                : LlStore st ( ll_parse_store l )
+                : i si ? == . st status 1 ( ll_map_get slot_idx ( string_data . st ptr ) ) -1
+                ? made {} {
+                    ? && >= ( nurl_str_find l ` = insertvalue ` ) 0 == puts 0 { = puts 1 } {
+                        ? >= ( nurl_str_find l `call void @__dropifv_` ) 0 {
+                            ? < ( nurl_str_find l `(i1 true, ` ) 0 { ^ F } {}
+                            = lets + lets 1
+                        } { ? | < si 0 ! && >= si 0 ( vec_at [b] slot_jonly ? >= si 0 si 0 ) { ^ F } {} }
+                    }
+                }
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ && == puts 1 > lets 0
+}
+
 // Before a panic point (a call that may panic, or a destructor that may):
 // deferred flag clears land, journaled flags must be the slots' own, and no
 // aggregate may be owed a hand-on that a journal entry covers only in part
@@ -11359,7 +11442,26 @@ $ `tv_init.nu`
                                 // leaks it, as one never lets go of a call's result (a
                                 // callee that may hand it back says whose it is then)
                                 ? & & == ( ll_map_get tmp_roots ur ) 3 ( ll_map_has lit_fresh ur ) | ! ( __tv_call_ret_aggr rhs ) ( __tv_ret_strict ctx rhs ) {
-                                    : i _lv ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta ur )
+                                    // (but where its parts are let go of one by one after the call,
+                                    // by their own names, those are what the function owns: each
+                                    // is what the journal's slot has of it, if one does)
+                                    : ( Vec String ) lps ( __tv_lit_parts f . pinfo def_idx . pinfo def_rhs tmp_roots slot_idx slot_jonly ur )
+                                    : ~ i lpk 0
+                                    ~ < lpk ( vec_len [String] lps ) {
+                                        : s lpr ( string_data ( vec_at [String] lps lpk ) )
+                                        : i lvs ( __tv_get_vslot vslot_map total_slots lpr abs )
+                                        : i lhs ( ll_map_get lit_held lpr )
+                                        : b inj && && >= lhs 0 < lhs n_alloca && ( tv_vec_has_i . abs jr lhs ) >= ( tv_ss_grp abs lhs ) 0
+                                        : TvOp lop @ TvOp { ? inj OP_COPY OP_NEW lvs ? inj lhs 0 }
+                                        ( vec_push [TvOp] ops lop )
+                                        ? ! ( tv_step_abs abs lop ) { ^ ( __tv_res_unsup fname `a temporary still owned where its literal is made again` ) } {}
+                                        ( ll_map_set tmp_roots lpr 1 )
+                                        ( __tv_tmp_names meta tmp_alias tmp_src lpr lvs )
+                                        = lpk + lpk 1
+                                    }
+                                    ? > lpk 0 { ( ll_map_set tmp_roots ur 2 ) } {
+                                        : i _lv ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta ur )
+                                    }
                                 } {}
                                 ? & ! ( __tv_use_read abs ops meta pinfo ur ) == 0 ( string_len lax_mis ) {
                                     ^ ( __tv_res_unsup fname `a value used after it may have been released or handed on` )

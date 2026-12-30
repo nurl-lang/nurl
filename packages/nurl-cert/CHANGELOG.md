@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.3] — 2026-12-30
+
+### Fixed
+
+- **A correct function was a mismatch** where a new value is lent to a call inside an option, `( start @ ?Mark { T ( mark_share m ) } ups dns )`: the option was counted as one more owner of it, that no journal held. The value is the owner, and is let go of after the call by its own name (`gpu_xfer_after`, in nurllama).
+
 ## [0.33.2] — 2026-12-30
 
 ### Fixed
