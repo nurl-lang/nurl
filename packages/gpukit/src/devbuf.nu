@@ -42,10 +42,13 @@ raw : GkHBuf {
 // little-endian 16- / 32-bit word holding byte i — the word starting at
 // i rounded down to a multiple of 2 / 4, so a word load never straddles an
 // alignment the device would fault on. Its start is 4-byte aligned and it
-// holds at least 4 bytes (gk_bbuf_of refuses anything else).
+// holds at least 4 bytes (gk_bbuf_of refuses anything else). `tab`: it is a
+// table of addresses (GkPieces), which only gk_pieces_put writes: no upload
+// and no kernel does.
 raw : GkBBuf {
     i dptr
     i n
+    b tab
     ? GkMem mem
 }
 
@@ -54,20 +57,21 @@ raw : GkBBuf {
 // checked.nu: gk_call_pieces_in). `tab` is what a kernel finds them by: the
 // shift from a byte to its piece, then each one's address and length (0: it
 // is not there).
-raw : GkPiecesImpl { GpuKit kit GkBuf tab i n i shift ( Vec GpuPinned ) held }
+raw : GkPiecesImpl { GpuKit kit GkBBuf tab i n i shift ( Vec GpuPinned ) held }
 
 : GkPieces { ( Arc GkPiecesImpl ) a }
 
 @ GkPieces_share GkPieces t → GkPieces { ^ @ GkPieces { ( arc_clone [GkPiecesImpl] . t a ) } }
 
-// The owner of one pooled block: its device pointer and the kit whose
-// pool it came from (held, so the kit — and its device — outlive it).
-// A census kit's block is `host` itself — bytes this owner holds, given
-// back to no pool — and a gk_pinned_buf's the page-locked memory `pin`.
-raw : GkMemImpl { i dptr GpuKit kit ( Vec u ) host GpuPinned pin }
+// The owner of one block of device memory, and the kit it was made on (held, so
+// the kit — and its device — outlive it). `buf` is the block, and holds the
+// memory it is: one of the kit's pool (`pooled`), which goes back there, page-locked
+// memory of the host's (`pinned`), a census kit's host bytes. A table's
+// (GkPieces) is no `buf`, for a buffer can be uploaded to: `own` holds it.
+raw : GkMemImpl { GpuBuffer buf b pooled b pinned GpuKit kit ? GpuRes own }
 
 % Drop GkMemImpl {
-    @ drop GkMemImpl x → v { ? & == 0 ( vec_len [u] . x host ) ! ( gpu_pinned_ok . x pin ) { ( _gk_pool_give . x kit . x dptr ) } {} }
+    @ drop GkMemImpl x → v { ? . x pooled { ( _gk_pool_give . x kit . x buf ) } {} }
 }
 
 : GkMem { ( Arc GkMemImpl ) a }
@@ -76,23 +80,32 @@ raw : GkMemImpl { i dptr GpuKit kit ( Vec u ) host GpuPinned pin }
 
 @ GkMem_drop sink GkMem h → v {}
 
-// The device a buffer lives on: its block's kit's — the kit it was
-// allocated through — or, for a buffer over memory something else owns (a
-// gk_buf_wrap: no block), `kit`'s, which its wrapper vouched for. Every
-// transfer goes through this device's context, whatever kit it is asked
-// of, and a checked launch refuses a buffer of another device than its own.
-@ _gk_mem_gpu ? GkMem m GpuKit kit → Gpu {
+// The driver context a buffer lives in: its block's — or, for a buffer over
+// memory something else owns (a gk_buf_wrap: no block), `kit`'s, which its
+// wrapper vouched for. Every transfer goes through this context, whatever kit
+// it is asked of, and a checked launch refuses a buffer of another one than
+// its kit's.
+@ _gk_mem_ctx ? GkMem m GpuKit kit → i {
     ?? m {
-        T x → { ^ ( gk_gpu . ( arc_get [GkMemImpl] . x a ) kit ) }
-        F → { ^ ( gk_gpu kit ) }
+        T x → {
+            : GkMemImpl b ( arc_get [GkMemImpl] . x a )
+            ^ ? != 0 . . b buf dptr . . b buf ctx . ( gk_gpu . b kit ) ctx
+        }
+        F → { ^ . ( gk_gpu kit ) ctx }
     }
 }
 
 // Does it lie in the host's page-locked memory (gk_pinned_buf)?
-@ _gk_mem_pinned ? GkMem m → b { ?? m { T x → { ^ ( gpu_pinned_ok . ( arc_get [GkMemImpl] . x a ) pin ) } F → { ^ F } } }
+@ _gk_mem_pinned ? GkMem m → b { ?? m { T x → { ^ . ( arc_get [GkMemImpl] . x a ) pinned } F → { ^ F } } }
 
-@ _gk_buf_gpu GkBuf b GpuKit kit → Gpu { ^ ( _gk_mem_gpu . b mem kit ) }
-
-@ _gk_hbuf_gpu GkHBuf b GpuKit kit → Gpu { ^ ( _gk_mem_gpu . b mem kit ) }
-
-@ _gk_bbuf_gpu GkBBuf b GpuKit kit → Gpu { ^ ( _gk_mem_gpu . b mem kit ) }
+// What a graph that reads or writes the buffer holds (gpu_launch_held).
+@ _gk_mem_keep ? GkMem m inout ( Vec GpuRes ) keep → v {
+    ?? m {
+        T x → {
+            : GkMemImpl b ( arc_get [GkMemImpl] . x a )
+            ?? . . b buf own { T r → { ( vec_push [GpuRes] keep ( GpuRes_share r ) ) } F → {} }
+            ?? . b own { T r → { ( vec_push [GpuRes] keep ( GpuRes_share r ) ) } F → {} }
+        }
+        F → {}
+    }
+}
