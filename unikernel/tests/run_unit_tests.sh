@@ -16,6 +16,9 @@
 #                     in every block, re-checked on every touch. Built
 #                     -nostdlib, because ASan cannot supervise an
 #                     allocator it has replaced.
+#    virtio_drivers   the virtio-net and virtio-blk drivers against a
+#                     device that lies about lengths and descriptors and
+#                     one that never answers (a buffer stands for it).
 #    stdio_error      a write that failed leaves the stream's error mark,
 #                     through the buffer or past it (/dev/full).
 #    sched_gate       the cooperative scheduler's SCHEDULE, asserted as
@@ -170,6 +173,15 @@ $CC -O2 "$ROOT/unikernel/tests/math_diff.c" "$OUT/test_math_renamed.o" \
 for seed in 7 99 12345; do
     step "math_diff(seed $seed)" "$OUT/math_diff" 60000 "$seed"
 done
+
+# 5b. the device drivers, hosted, against a device played by hand.
+if [ -x "$ROOT/build/nurlc" ]; then
+    virtio_drivers() {
+        "$ROOT/nurl.sh" "$ROOT/unikernel/tests/virtio_drivers.nu" "$OUT/virtio_drivers" >/dev/null || return 1
+        "$OUT/virtio_drivers"
+    }
+    step virtio_drivers virtio_drivers
+fi
 
 # 6. build_unikernel.sh is a tool: foreign cwd, read-only repo,
 #    concurrent byte-identical builds, loud failures. Skips itself

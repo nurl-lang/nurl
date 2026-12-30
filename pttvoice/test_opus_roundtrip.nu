@@ -24,10 +24,10 @@ $ `pttvoice/opus.nu`
 @ yn s label b v → v { ( nurl_print label ) ( nurl_print ? v `YES\n` `NO\n` ) }
 
 @ main → i {
-    : s enc ( opus_enc_new )
-    : s dec ( opus_dec_new )
-    ( yn `encoder created: ` != # i enc 0 )
-    ( yn `decoder created: ` != # i dec 0 )
+    : OpusEnc enc ( opus_enc_new )
+    : OpusDec dec ( opus_dec_new )
+    ( yn `encoder created: ` . enc ok )
+    ( yn `decoder created: ` . dec ok )
 
     : ~ i last_samples 0
     : ~ i last_energy 0
@@ -40,7 +40,6 @@ $ `pttvoice/opus.nu`
         = last_pkt ( vec_len [u] pkt )
         = last_samples ( pcm_samples out )
         = last_energy ( pcm_energy out )
-        ( vec_free [u] pcm ) ( vec_free [u] pkt ) ( vec_free [u] out )
         = f + f 1
     }
 
@@ -48,6 +47,13 @@ $ `pttvoice/opus.nu`
     ( yn `decoded a full 960-sample frame: ` == last_samples 960 )
     ( yn `decoded frame carries energy (lossy roundtrip): ` > last_energy 0 )
 
-    ( opus_enc_free enc ) ( opus_dec_free dec )
+    // libopus reads a whole frame however little it is given, and answers a
+    // damaged packet with a negative number.
+    : ( Vec u ) short ( make_frame 0 )
+    ( vec_truncate [u] short 100 )
+    ( yn `less than a frame gives no packet: ` == 0 ( vec_len [u] ( opus_encode_frame enc short ) ) )
+    : ( Vec u ) damaged ( vec_new [u] )
+    ( vec_push [u] damaged # u 255 )
+    ( yn `a damaged packet gives no samples: ` == 0 ( pcm_samples ( opus_decode_frame dec damaged ) ) )
     ^ 0
 }

@@ -43,6 +43,8 @@ $ `detect.nu`
 
 // The host imports write and read through raw addresses; these wrappers
 // hand them a buffer of exactly the size the protocol above names.
+// SAFETY: the buffer is as large as the embedder says the model is, and what it
+// writes is its word: the module's memory is its to write anyway.
 unsafe @ __od_model → ( Vec u ) {
     : i n ( host_blob_size 0 )
     ? <= n 0 { ^ ( vec_new [u] ) } {}
@@ -51,17 +53,20 @@ unsafe @ __od_model → ( Vec u ) {
     ^ mb
 }
 
+// SAFETY: the frame has the size the protocol names, and the control words at
+// least the one it reads and writes.
 unsafe @ __od_frame GpuHost nchw GpuHost ctl → i {
     ? | != ( gpu_host_bytes nchw ) * * * 3 OD_N OD_N 4 < ( gpu_host_bytes ctl ) 4 { ^ 1 } {}
     ^ ( host_frame ( gpu_host_ptr nchw ) ( gpu_host_ptr ctl ) )
 }
 
+// SAFETY: nd boxes are in the buffer.
 unsafe @ __od_result GpuHost dets i nd → v {
-    ? > * nd 24 ( gpu_host_bytes dets ) { ^ } {}
+    ? | < nd 0 > nd / ( gpu_host_bytes dets ) 24 { ^ } {}
     ( host_result ( gpu_host_ptr dets ) nd )
 }
 
-// Two integers, no memory.
+// SAFETY: two integers, no memory.
 unsafe @ __od_status i code i extra → v { ( host_status code extra ) }
 
 @ main → i {

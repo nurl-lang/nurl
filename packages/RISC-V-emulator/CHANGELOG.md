@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.4.2] — 2026-12-30
+
+### Fixed
+
+- `views_new` takes at most 64 views. The size of very many wrapped, and
+  `view_map` then took a view for there that was not. No machine asks for more
+  than a handful.
+- A machine drops its generated code before the memory the code works on: the
+  registration for faults went after the reservation, whose place another
+  machine may have by then.
+- Reading less than nothing from the host's standard input reads nothing.
+
+### Changed
+
+- Every `unsafe` and `raw` function says why it is sound (`// SAFETY:`), and
+  `raw.nu` says what an access that runs past the end of a guarded window does:
+  it faults. `cells_fill` and what leads into and out of generated code are
+  checked code; one function runs it (`__go`).
+
 ## [0.4.1] — 2026-12-25
 
 ### Fixed
