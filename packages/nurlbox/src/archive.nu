@@ -85,31 +85,47 @@ $ `bx.nu`
     ^ @ ?String { F # String 0 }
 }
 
+// So much of a gzip stream is unpacked at a time: a byte of it can stand for
+// 1,032.
+: i GZ_PART 4096
+
 // All of `src` through gzip, or back (`k` is `packed` then not), to `k`.
 @ __gz_pump inout BxSource src b decompress inout BxSink k s name → b {
     : ~ b ok T
     : ~ Gunzip z ( gunzip_init 0 )
     : ~ b more T
+    : ( Vec u ) out ( vec_new [u] )
     ~ & more & ok . k ok {
         : ( Vec u ) piece ( bx_next src BX_PIECE ok )
         = more > ( vec_len [u] piece ) 0
         ? ! ok { break } {}
         ? decompress {
-            : ( Vec u ) out ( vec_new [u] )
-            : !v CompressErr r ? more ( gunzip_update z piece out ) ( gunzip_final z out )
-            ( __sink_put k out )
-            ?? r {
-                T _ → {}
-                F e → {
-                    ( flush )
-                    ( bx_err_at name ( compress_err_name e ) )
-                    = ok F
+            : ~ i at 0
+            ~ T {
+                ( vec_clear [u] out )
+                : ( Vec u ) part ( __gz_part piece at )
+                = at + at ( vec_len [u] part )
+                : !v CompressErr r ? more ( gunzip_update z part out ) ( gunzip_final z out )
+                ( __sink_put k out )
+                ?? r {
+                    T _ → {}
+                    F e → {
+                        ( flush )
+                        ( bx_err_at name ( compress_err_name e ) )
+                        = ok F
+                    }
                 }
+                ? | | ! ok ! . k ok >= at ( vec_len [u] piece ) { break } {}
             }
         } { ( __sink_put k piece ) }
     }
     ( __sink_end k )
     ^ & ok . k ok
+}
+
+@ __gz_part ( Vec u ) piece i at → ( Vec u ) {
+    : i left - ( vec_len [u] piece ) at
+    ^ ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] piece ) at ? < left GZ_PART left GZ_PART ) )
 }
 
 @ ap_gzip ( Vec String ) argv → i {
@@ -153,7 +169,9 @@ $ `bx.nu`
 
 // `p` in a file beside it, with its mode and time, and then `p` goes unless
 // `keep`: that is what makes `gzip x` leave only `x.gz`. Nothing that is there is
-// written over (without `force`), and what is not whole does not stay.
+// written over (without `force`), and what is not whole does not stay: it is
+// written under another name, and takes its own when it is. (So with `force`,
+// too, for a name that is one more of `p` itself.)
 @ __gz_file s p b decompress i level b keep b force → b {
     : ~ String target ( string_from p )
     ? decompress {
@@ -181,22 +199,34 @@ $ `bx.nu`
         ( bx_err_at to ( bx_ioerr @ IoErr { AlreadyExists } ) )
         ^ F
     } {}
-    ?? ( file_create to ) {
+    : String beside ?? ( fs_tempfile ( string_data ( path_dirname to ) ) `.gz-` ) {
+        T name → name
         F e → {
             ( bx_err_at to ( bx_ioerr e ) )
             ^ F
         }
+    }
+    : s tmp ( string_data beside )
+    : b whole ?? ( file_create tmp ) {
         T f → {
             : ~ BxSink k ( __sink f ! decompress level to )
             : ~ BxSource src ( bx_source p )
-            ? ! ( __gz_pump src decompress k p ) {
-                ?? ( file_delete to ) { T _ → {} F _ → {} }
-                ^ F
-            } {}
+            ( __gz_pump src decompress k p )
+        }
+        F e → {
+            ( bx_err_at to ( bx_ioerr e ) )
+            F
         }
     }
-    ?? ( set_permissions to ( stat_mode_bits st ) ) { T _ → {} F _ → {} }
-    ?? ( fs_set_times to . st atime . st atime_ns . st mtime . st mtime_ns T ) { T _ → {} F _ → {} }
+    ? whole {
+        ?? ( set_permissions tmp ( stat_mode_bits st ) ) { T _ → {} F _ → {} }
+        ?? ( fs_set_times tmp . st atime . st atime_ns . st mtime . st mtime_ns T ) { T _ → {} F _ → {} }
+    } {}
+    : b placed && whole ?? ( fs_rename tmp to ) { T _ → T F e → { ( bx_err_at to ( bx_ioerr e ) ) F } }
+    ? ! placed {
+        ?? ( file_delete tmp ) { T _ → {} F _ → {} }
+        ^ F
+    } {}
     ? ! keep { ?? ( file_delete p ) { T _ → {} F e → { ( bx_err_at p ( bx_ioerr e ) ) ^ F } } } {}
     ^ T
 }
@@ -379,8 +409,11 @@ $ `bx.nu`
     BxSource src
     b packed
     Gunzip z
+    ( Vec u ) piece  // of a packed one: what is read, unpacked up to `unpacked`
+    i unpacked
     ( Vec u ) buf  // bytes of the archive, not used yet from `at` on
     i at
+    TarScan scan
     b more
     b ok
     String name
@@ -391,15 +424,26 @@ $ `bx.nu`
     ? | ! . a more ! . a ok { ^ F } {}
     ( bytes_drop_front . a buf . a at )
     = . a at 0
-    : ~ b ok T
-    : ( Vec u ) piece ( bx_next . a src BX_PIECE ok )
-    ? ! ok { = . a ok F ^ F } {}
-    = . a more > ( vec_len [u] piece ) 0
+    ? >= . a unpacked ( vec_len [u] . a piece ) {
+        : ~ b ok T
+        = . a piece ( bx_next . a src BX_PIECE ok )
+        = . a unpacked 0
+        ? ! ok { = . a ok F ^ F } {}
+        = . a more > ( vec_len [u] . a piece ) 0
+    } {}
     ? ! . a packed {
-        ( bytes_extend_bytes . a buf piece )
+        ( bytes_extend_bytes . a buf . a piece )
+        = . a unpacked ( vec_len [u] . a piece )
         ^ . a more
     } {}
-    : !v CompressErr r ? . a more ( gunzip_update . a z piece . a buf ) ( gunzip_final . a z . a buf )
+    ? ! . a more { ( __tar_unpacked a ( gunzip_final . a z . a buf ) ) ^ . a ok } {}
+    : ( Vec u ) part ( __gz_part . a piece . a unpacked )
+    = . a unpacked + . a unpacked ( vec_len [u] part )
+    ( __tar_unpacked a ( gunzip_update . a z part . a buf ) )
+    ^ . a ok
+}
+
+@ __tar_unpacked inout TarIn a ! v CompressErr r → v {
     ?? r {
         T _ → {}
         F e → {
@@ -407,7 +451,13 @@ $ `bx.nu`
             = . a ok F
         }
     }
-    ^ . a ok
+}
+
+// Behind the last member of a packed archive: the stream is read to its end,
+// which is where its checksum and its length are.
+@ __tar_drain inout TarIn a → v {
+    ? ! . a packed { ^ } {}
+    ~ ( __tar_fetch a ) { = . a at ( vec_len [u] . a buf ) }
 }
 
 // Whether `n` bytes are there.
@@ -446,18 +496,15 @@ $ `bx.nu`
 }
 
 @ __tar_open s file b gz → TarIn {
-    : ~ TarIn a @ TarIn { ( bx_source file ) F ( gunzip_init 0 ) ( vec_new [u] ) 0 T T ( string_from file ) }
+    : ~ TarIn a @ TarIn { ( bx_source file ) F ( gunzip_init 0 ) ( vec_new [u] ) 0 ( vec_new [u] ) 0 ( tar_scan ) T T ( string_from file ) }
     // A gzip member starts 1f 8b; `-z` is then a formality rather than a
     // requirement, which is what every modern tar does.
     ( __tar_ready a 2 )
     ? & & . a ok >= ( vec_len [u] . a buf ) 2 & == 31 # i ( vec_at [u] . a buf 0 ) == 139 # i ( vec_at [u] . a buf 1 ) {
         = . a packed T
-        : ( Vec u ) raw . a buf
-        = . a buf ( vec_new [u] )
-        ?? ( gunzip_update . a z raw . a buf ) {
-            T _ → {}
-            F e → { ( bx_err_at file ( compress_err_name e ) ) = . a ok F }
-        }
+        = . a piece ( vec_clone [u] . a buf )
+        = . a unpacked 0
+        ( vec_clear [u] . a buf )
     } {
         ? & gz . a ok {
             ( bx_err_at file `not in gzip format` )
@@ -470,7 +517,6 @@ $ `bx.nu`
 // The next member's header; none at the end of the archive, or where it is not
 // one, which is said and makes `a.ok` F.
 @ __tar_next inout TarIn a → ?TarHead {
-    : ~ TarScan t ( tar_scan )
     ~ . a ok {
         ? ! ( __tar_ready a 512 ) {
             // (An archive may end without its zeros.)
@@ -478,7 +524,7 @@ $ `bx.nu`
             ^ @ ?TarHead { F }
         } {}
         : ( Vec u ) block ( __tar_take a 512 )
-        ?? ( tar_scan_block t ( slice_from_vec [u] block ) ) {
+        ?? ( tar_scan_block . a scan ( slice_from_vec [u] block ) ) {
             F e → { ( __tar_bad a ( tar_err_name e ) ) }
             T kind → {
                 ?? kind {
@@ -488,7 +534,7 @@ $ `bx.nu`
                         ? ( __tar_ready a + n ( tar_padding n ) ) {
                             : ( Vec u ) data ( __tar_take a + n ( tar_padding n ) )
                             ( vec_truncate [u] data n )
-                            ?? ( tar_scan_more t data ) { T _ → {} F e → { ( __tar_bad a ( tar_err_name e ) ) } }
+                            ?? ( tar_scan_more . a scan data ) { T _ → {} F e → { ( __tar_bad a ( tar_err_name e ) ) } }
                         } { ( __tar_bad a `short read` ) }
                     }
                 }
@@ -548,11 +594,28 @@ $ `bx.nu`
     ( string_push_char out 10 )
 }
 
-// What waits for the end: links, so that no member is written through one the
-// archive itself has made, and the directories' modes and times.
-: TarAfter {
-    ( Vec TarHead ) links
-    ( Vec TarHead ) dirs
+// A member is written where its name leads, through links, too, that the archive
+// has made before: so none of those may lead out of the directory. A symlink whose
+// target could, one from the root or with a `..` in it, is made at the end; until
+// then an empty file stands in for it, which a later member can take the place of
+// or link to, as it could with the link. (What GNU tar does.) Places are kept
+// with every link in them resolved, so that no link made later changes them.
+: TarWait {
+    String at
+    String target
+    i mtime
+    String id  // the empty file's (`device:inode`)
+    i first  // which of the waiting ones the file was made for
+}
+
+// The modes and times of directories wait, too: a member put into one changes
+// its time, and may not be allowed any more.
+: TarDir {
+    String at
+    String id
+    i depth
+    i nr  // the last word on one that is there twice is the later member's
+    TarHead h
 }
 
 : TarTo {
@@ -561,6 +624,22 @@ $ `bx.nu`
     b to_stdout
     b slash_said
     b ok
+    ( Vec TarWait ) waits
+    ( Vec i ) over  // of each: 1, its file is gone
+    ( HashMap String i ) standing  // the files that stand in for one, by their id
+    ( Vec TarDir ) dirs
+}
+
+@ __tar_to BxOpts o → TarTo {
+    ^ @ TarTo { ? ( bx_has o `C` ) ( bx_val o `C` ) `.` ( bx_has o `k` ) ( bx_has o `O` ) F T ( vec_new [TarWait] ) ( vec_new [i] ) ( map_new [String i] ) ( vec_new [TarDir] ) }
+}
+
+@ __tar_id FileStat st → String {
+    : String id ( string_new )
+    ( string_push_int id . st dev )
+    ( string_push_char id 58 )
+    ( string_push_int id . st ino )
+    ^ id
 }
 
 @ __tar_oops inout TarTo w String path s why → v {
@@ -568,7 +647,22 @@ $ `bx.nu`
     = . w ok F
 }
 
-@ __tar_place TarTo w String name → String { ^ ( path_join . w dest ( string_data name ) ) }
+// Where the member `name` goes. (A slash at its end would ask for what a link
+// there leads to.)
+@ __tar_place TarTo w String name → String {
+    : ~ i n ( string_len name )
+    ~ & > n 1 == 47 ( nurl_str_get ( string_data name ) - n 1 ) { = n - n 1 }
+    ^ ( path_join . w dest ( string_data ( string_substr name 0 n ) ) )
+}
+
+// `full` with the links in its directory's name resolved.
+@ __tar_resolved String full → String {
+    : String parent ( path_dirname ( string_data full ) )
+    ^ ?? ( path_canonical ( path_new ( string_data parent ) ) ) {
+        T p → ( path_join ( path_str p ) ( string_data ( path_basename ( string_data full ) ) ) )
+        F _ → ( string_clone full )
+    }
+}
 
 // The directory `full` is to be in, and nothing at `full` itself. F, and said,
 // where that cannot be had; F alone when what is there is to stay.
@@ -582,10 +676,22 @@ $ `bx.nu`
         F _ → { ^ T }
         T st → {
             ? . w keep { ^ F } {}
-            ? ( stat_is_dir st ) { ( __tar_oops w name `there is a directory of this name` ) ^ F } {}
+            ? ( stat_is_dir st ) {
+                // (An empty one makes room.)
+                ?? ( dir_remove ( string_data full ) ) { T _ → { ^ T } F _ → { ( __tar_oops w name `there is a directory of this name` ) ^ F } }
+            } {}
             // (Not written into: it may have other names, or be a link to
             // somewhere else.)
-            ?? ( file_delete ( string_data full ) ) { T _ → { ^ T } F e → { ( __tar_oops w name ( bx_ioerr e ) ) ^ F } }
+            ?? ( file_delete ( string_data full ) ) { T _ → {} F e → { ( __tar_oops w name ( bx_ioerr e ) ) ^ F } }
+            // With its last name an empty file is gone, and its number free for
+            // the next one.
+            ? == . st nlink 1 {
+                ?? ( map_remove [String i] . w standing ( __tar_id st ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+                    T k → { ( vec_put [i] . w over k 1 ) }
+                    F _ → {}
+                }
+            } {}
+            ^ T
         }
     }
 }
@@ -625,7 +731,7 @@ $ `bx.nu`
     ?? ( fs_set_times ( string_data full ) . h mtime 0 . h mtime 0 T ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
 }
 
-@ __tar_extract inout TarIn a inout TarTo w TarHead h TarAfter after → v {
+@ __tar_extract inout TarIn a inout TarTo w TarHead h → v {
     ? ! ( tar_name_ok ( string_data . h path ) ) {
         ( __tar_oops w . h path `leads out of the directory; left out` )
         ( __tar_pass a + . h size ( tar_padding . h size ) )
@@ -633,65 +739,120 @@ $ `bx.nu`
     } {}
     ? == . h typeflag 48 { ( __tar_unfile a w h ) ^ } {}
     ? . w to_stdout { ^ } {}
-    ? == . h typeflag 53 {
-        ?? ( dir_create_all ( string_data ( __tar_place w . h path ) ) ) {
-            T _ → { ( vec_push [TarHead] . after dirs h ) }
-            F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) }
-        }
-        ^
-    } {}
-    ? | == . h typeflag 49 == . h typeflag 50 {
-        ? & == . h typeflag 49 ! ( tar_name_ok ( string_data . h link ) ) {
-            ( __tar_oops w . h path `a link to something outside of the directory; left out` )
-        } { ( vec_push [TarHead] . after links h ) }
-        ^
-    } {}
+    ? == . h typeflag 53 { ( __tar_undir w h ) ^ } {}
+    ? == . h typeflag 49 { ( __tar_hard_link w h ) ^ } {}
+    ? == . h typeflag 50 { ( __tar_symlink w h ) ^ } {}
     ( __tar_oops w . h path `a device or a FIFO; left out` )
     ( __tar_pass a + . h size ( tar_padding . h size ) )
 }
 
-// Hard links first, then symlinks, then the hard links whose first name is a
-// symlink.
-@ __tar_after inout TarTo w TarAfter after → v {
-    : ( Vec TarHead ) links . after links
-    : ( Vec TarHead ) waiting ( vec_new [TarHead] )
-    : ~ i k 0
-    ~ < k ( vec_len [TarHead] links ) {
-        : TarHead h ( vec_at [TarHead] links k )
-        ? == . h typeflag 49 {
-            ? ( file_exists_itself ( string_data ( __tar_place w . h link ) ) ) { ( __tar_link w h ) } { ( vec_push [TarHead] waiting h ) }
-        } {}
-        = k + k 1
+@ __tar_undir inout TarTo w TarHead h → v {
+    : String full ( __tar_place w . h path )
+    // Something else of this name makes room, a link to a directory, too.
+    ?? ( fs_lstat ( string_data full ) ) {
+        T st → { ? & ! ( stat_is_dir st ) ! ( __tar_room w . h path full ) { ^ } {} }
+        F _ → {}
     }
-    = k 0
-    ~ < k ( vec_len [TarHead] links ) {
-        : TarHead h ( vec_at [TarHead] links k )
-        ? == . h typeflag 50 { ( __tar_link w h ) } {}
-        = k + k 1
-    }
-    = k 0
-    ~ < k ( vec_len [TarHead] waiting ) {
-        ( __tar_link w ( vec_at [TarHead] waiting k ) )
-        = k + k 1
-    }
-    // The innermost first: a directory's time changes with what is put in it.
-    : ( Vec TarHead ) dirs . after dirs
-    = k ( vec_len [TarHead] dirs )
-    ~ > k 0 {
-        = k - k 1
-        : TarHead h ( vec_at [TarHead] dirs k )
-        ( __tar_finish w h ( __tar_place w . h path ) )
+    ?? ( dir_create_all ( string_data full ) ) {
+        T _ → {
+            : String id ?? ( fs_lstat ( string_data full ) ) { T st → ( __tar_id st ) F _ → ( string_new ) }
+            : String at ?? ( path_canonical ( path_new ( string_data full ) ) ) { T p → ( string_from ( path_str p ) ) F _ → full }
+            : ( Slice u ) name ( string_bytes at )
+            : ~ i depth 0
+            : ~ i k 0
+            ~ < k ( slice_len [u] name ) { ? == 47 # i ( slice_at [u] name k ) { = depth + depth 1 } {} = k + k 1 }
+            ( vec_push [TarDir] . w dirs @ TarDir { at id depth ( vec_len [TarDir] . w dirs ) h } )
+        }
+        F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) }
     }
 }
 
-@ file_exists_itself s path → b { ^ ?? ( fs_lstat path ) { T _ → T F _ → F } }
+@ __tar_hard_link inout TarTo w TarHead h → v {
+    ? ! ( tar_name_ok ( string_data . h link ) ) {
+        ( __tar_oops w . h path `a link to something outside of the directory; left out` )
+        ^
+    } {}
+    : String full ( __tar_place w . h path )
+    : String first ( __tar_place w . h link )
+    : FileStat st ?? ( fs_lstat ( string_data first ) ) {
+        T x → x
+        F e → {
+            ( __tar_oops w . h path ( bx_ioerr e ) )
+            ?? ( dir_create_all ( string_data ( path_dirname ( string_data full ) ) ) ) { T _ → {} F _ → {} }
+            ^
+        }
+    }
+    // (One that is there already, or a link to itself.)
+    : String id ( __tar_id st )
+    ? ?? ( fs_lstat ( string_data full ) ) { T there → ( string_eq id ( __tar_id there ) ) F _ → F } { ^ } {}
+    ? ! ( __tar_room w . h path full ) { ^ } {}
+    ?? ( fs_link ( string_data first ) ( string_data full ) ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) ^ } }
+    // One more name for an empty file is one more link to make of it.
+    ?? ( map_get [String i] . w standing id \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+        T k → {
+            : TarWait one ( vec_at [TarWait] . w waits k )
+            ( vec_push [TarWait] . w waits @ TarWait { ( __tar_resolved full ) ( string_clone . one target ) . one mtime id k } )
+            ( vec_push [i] . w over 0 )
+        }
+        F _ → {}
+    }
+}
 
-@ __tar_link inout TarTo w TarHead h → v {
+@ __tar_symlink inout TarTo w TarHead h → v {
     : String full ( __tar_place w . h path )
     ? ! ( __tar_room w . h path full ) { ^ } {}
-    : !v IoErr r ? == . h typeflag 50 ( fs_symlink ( string_data . h link ) ( string_data full ) )
-    ( fs_link ( string_data ( __tar_place w . h link ) ) ( string_data full ) )
-    ?? r { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
+    ? ( tar_name_ok ( string_data . h link ) ) {
+        ?? ( fs_symlink ( string_data . h link ) ( string_data full ) ) {
+            T _ → { ?? ( fs_set_times ( string_data full ) . h mtime 0 . h mtime 0 F ) { T _ → {} F _ → {} } }
+            F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) }
+        }
+        ^
+    } {}
+    ?? ( file_create ( string_data full ) ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) ^ } }
+    ?? ( set_permissions ( string_data full ) 0 ) { T _ → {} F _ → {} }
+    ?? ( fs_lstat ( string_data full ) ) {
+        T st → {
+            : i k ( vec_len [TarWait] . w waits )
+            ( vec_push [TarWait] . w waits @ TarWait { ( __tar_resolved full ) ( string_clone . h link ) . h mtime ( __tar_id st ) k } )
+            ( vec_push [i] . w over 0 )
+            : ?i _none ( map_set [String i] . w standing ( __tar_id st ) k \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+        }
+        F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) }
+    }
+}
+
+// The links that waited, where their empty files still are, and then what the
+// archive says of directories, the innermost first.
+@ __tar_after inout TarTo w → v {
+    : i n ( vec_len [TarWait] . w waits )
+    : ( Vec i ) made ( vec_zeroed [i] n )  // of the first one of a file: 1 + which has become the link
+    : ~ i k 0
+    ~ < k n {
+        : TarWait one ( vec_at [TarWait] . w waits k )
+        : s at ( string_data . one at )
+        : b there & == 0 ( vec_at [i] . w over . one first ) ?? ( fs_lstat at ) { T st → ( string_eq . one id ( __tar_id st ) ) F _ → F }
+        ? there {
+            : i before ( vec_at [i] made . one first )
+            ?? ( file_delete at ) { T _ → {} F _ → {} }
+            : !v IoErr r ? > before 0 ( fs_link ( string_data . ( vec_at [TarWait] . w waits - before 1 ) at ) at ) ( fs_symlink ( string_data . one target ) at )
+            ?? r {
+                T _ → {
+                    ? == before 0 { ( vec_put [i] made . one first + k 1 ) } {}
+                    ?? ( fs_set_times at . one mtime 0 . one mtime 0 F ) { T _ → {} F _ → {} }
+                }
+                F e → { ( __tar_oops w . one at ( bx_ioerr e ) ) }
+            }
+        } {}
+        = k + k 1
+    }
+    ( sort_by [TarDir] . w dirs \ TarDir a TarDir b → i { ^ ? != . a depth . b depth - . b depth . a depth - . a nr . b nr } )
+    = k 0
+    ~ < k ( vec_len [TarDir] . w dirs ) {
+        : TarDir dir ( vec_at [TarDir] . w dirs k )
+        // (Unless it has made room for something else.)
+        ? ?? ( fs_lstat ( string_data . dir at ) ) { T st → && ( stat_is_dir st ) ( string_eq . dir id ( __tar_id st ) ) F _ → F } { ( __tar_finish w . dir h . dir at ) } {}
+        = k + k 1
+    }
 }
 
 // ── tar ───────────────────────────────────────────────────────────
@@ -765,8 +926,7 @@ $ `bx.nu`
 @ __tar_read BxOpts o s file b list → i {
     : b verbose ( bx_has o `v` )
     : ~ TarIn a ( __tar_open file ( bx_has o `z` ) )
-    : ~ TarTo w @ TarTo { ? ( bx_has o `C` ) ( bx_val o `C` ) `.` ( bx_has o `k` ) ( bx_has o `O` ) F T }
-    : TarAfter after @ TarAfter { ( vec_new [TarHead] ) ( vec_new [TarHead] ) }
+    : ~ TarTo w ( __tar_to o )
     : ( Vec i ) used ( vec_zeroed [i] ( bx_operand_count o ) )
     : ~ b more T
     ~ more {
@@ -777,6 +937,7 @@ $ `bx.nu`
                 ? ! list {
                     : ~ b said . w slash_said
                     = . h path ( __tar_inside ( string_data . h path ) said )
+                    ? == . h typeflag 49 { = . h link ( __tar_inside ( string_data . h link ) said ) } {}
                     = . w slash_said said
                 } {}
                 ? ! ( __tar_wanted o ( string_data . h path ) used ) {
@@ -789,12 +950,13 @@ $ `bx.nu`
                     } {}
                     ? list {
                         ? ! ( __tar_pass a + . h size ( tar_padding . h size ) ) { ( __tar_bad a `short read` ) } {}
-                    } { ( __tar_extract a w h after ) }
+                    } { ( __tar_extract a w h ) }
                 }
             }
         }
     }
-    ? & ! list ! . w to_stdout { ( __tar_after w after ) } {}
+    ? . a ok { ( __tar_drain a ) } {}
+    ? & ! list ! . w to_stdout { ( __tar_after w ) } {}
     : ~ i k 0
     ~ < k ( bx_operand_count o ) {
         ? == 0 ( vec_at [i] used k ) {

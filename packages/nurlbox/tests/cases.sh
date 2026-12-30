@@ -700,3 +700,34 @@ want="$(head -c 100 "$FX/hundred.txt"; printf 'XXXX'; tail -c +105 "$FX/hundred.
 mkdir "$WORK/pieces"
 "$NB" split -l 1 -a 1 "$FX/hundred.txt" "$WORK/pieces/x" 2>/dev/null && bad "split runs out of names and says nothing" || ok
 [ "$(cat "$WORK/pieces/xa")" = 1 ] && ok || bad "split writes over its first file"
+# What is written to is not what is read from, by whatever name.
+printf 'abcdef' > "$WORK/in"; head -c 3000 "$FX/binary.bin" > "$WORK/xaa"; cat "$FX/hundred.txt" "$FX/hundred.txt" >> "$WORK/xaa"; cp "$WORK/xaa" "$WORK/xaa.was"
+(cd "$WORK" && "$NB" split -b 100 xaa) 2>/dev/null && bad "split writes over its input" || ok
+(cd "$WORK" && ln xaa pab && "$NB" split -b 100 - p < xaa) 2>/dev/null && bad "split writes over its input under another name" || ok
+cmp -s "$WORK/xaa" "$WORK/xaa.was" && ok || bad "split leaves its input as it was"
+ln -s in "$WORK/link"
+"$NB" dd if="$WORK/in" of="$WORK/link" status=none 2>/dev/null && bad "dd empties its input" || ok
+[ "$(cat "$WORK/in")" = abcdef ] && ok || bad "dd leaves its input as it was"
+# An output is not emptied for an input that is not there.
+"$NB" dd if="$WORK/nope" of="$WORK/in" status=none 2>/dev/null && bad "dd of nothing" || ok
+"$NB" dd if="$WORK/nope" of="$WORK/in" count=0 status=none 2>/dev/null && bad "dd of nothing, no block of it" || ok
+[ "$(cat "$WORK/in")" = abcdef ] && ok || bad "dd leaves the output of an input that is not there"
+for c in "od -N 0" "hexdump -n 0" "xxd -l 0" "head -c 0" "tail -c 0" "cmp -n 0 $WORK/in" tac strings; do
+    "$NB" $c "$WORK/nope" > /dev/null 2> "$WORK/err"
+    [ $? != 0 ] && [ -s "$WORK/err" ] && ok || bad "$c of a file that is not there"
+done
+# `bs=` goes before the two others wherever it stands; `append` alone empties.
+[ "$("$NB" dd if="$WORK/in" bs=1 ibs=2 obs=3 skip=1 status=none)" = bcdef ] && ok || bad "dd bs=1 ibs=2 skip=1"
+printf new | "$NB" dd of="$WORK/in" oflag=append status=none; [ "$(cat "$WORK/in")" = new ] && ok || bad "dd oflag=append"
+printf er | "$NB" dd of="$WORK/in" oflag=append conv=notrunc status=none; [ "$(cat "$WORK/in")" = newer ] && ok || bad "dd oflag=append conv=notrunc"
+if [ "$(id -u)" = 0 ] && command -v setpriv > /dev/null; then
+    # (One may write to a file that one may not read.)
+    D="$(mktemp -d /tmp/nurlbox-dd.XXXXXX)"; chmod 755 "$D"; cp "$NB" "$D/nurlbox"; printf 0123456789 > "$D/image"; chmod 0222 "$D/image"
+    printf XY | setpriv --reuid=65534 --regid=65534 --clear-groups "$D/nurlbox" dd of="$D/image" bs=1 seek=3 conv=notrunc status=none
+    [ "$(cat "$D/image")" = 012XY56789 ] && ok || bad "dd into a file that cannot be read: $(cat "$D/image")"
+    rm -rf "$D"
+else SKIP=$((SKIP+1)); fi
+# A FIFO is opened once: its writer does not come again.
+mkfifo "$WORK/fifo"; (cat "$FX/four.txt" > "$WORK/fifo" &)
+[ "$(timeout 10 "$NB" tac "$WORK/fifo")" = "$(tac "$FX/four.txt")" ] && ok || bad "tac of a FIFO"
+[ "$(printf 'AA\vAB\fAA' | "$NB" base64 -d | od -An -tx1)" = " 00 00 01 00" ] && ok || bad "base64 -d of a text with a vertical tab"

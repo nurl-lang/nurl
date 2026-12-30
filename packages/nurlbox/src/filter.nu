@@ -49,30 +49,32 @@ $ `stdlib/core/slice.nu`
     : ~ i k 0
     ~ < k ( vec_len [String] ins ) {
         : s path ( bx_at ins k )
-        : i size ( __tac_file path )
-        ? < size 0 {
-            : ~ b ok T
-            : ( Vec u ) data ( bx_slurp path ok )
-            ? ! ok { = rc 1 } {}
+        : ~ b ok T
+        : ~ BxSource src ( bx_source path )
+        ? && ( bx_open src ok ) ! ( __tac_file . src f path ok ) {
+            : ( Vec u ) data ( bx_rest src ok )
             : String out ( string_new )
             : ( Vec ( Vec u ) ) rest ( vec_new [( Vec u )] )
             ( __tac_piece out ( slice_from_vec [u] data ) rest )
             ( __tac_line out ( slice_empty [u] ) rest )
             ( bx_write out )
         } {}
+        ? ! ok { = rc 1 } {}
         = k + k 1
     }
     ^ rc
 }
 
-// The lines of `path` from the last to the first; -1, and nothing done, when
-// it is not a file one can go to the end of.
-@ __tac_file s path → i {
-    ? ( bx_is_stdin path ) { ^ -1 } {}
-    : File f ?? ( file_open path ) { T x → x F _ → { ^ -1 } }
-    : i size ?? ( file_seek f 0 FS_SEEK_END ) { T n → n F _ → { ^ -1 } }
+// The lines of `f` from the last to the first; F, and nothing done, when it is
+// not a file one can go to the end of.
+@ __tac_file File f s path inout b ok → b {
+    ? ! ( file_is_open f ) { ^ F } {}
+    : i size ?? ( file_seek f 0 FS_SEEK_END ) { T n → n F _ → { ^ F } }
     // (What the kernel makes up has no size: it is read whole.)
-    ? <= size 0 { ^ -1 } {}
+    ? <= size 0 {
+        ?? ( file_seek f 0 FS_SEEK_SET ) { T _ → {} F _ → {} }
+        ^ F
+    } {}
     : String out ( string_new )
     : ( Vec ( Vec u ) ) rest ( vec_new [( Vec u )] )
     : ~ i at size
@@ -87,13 +89,14 @@ $ `stdlib/core/slice.nu`
             F e → {
                 ( bx_write out )
                 ( bx_err_at path ( bx_ioerr e ) )
-                ^ 0
+                = ok F
+                ^ T
             }
         }
     }
     ( __tac_line out ( slice_empty [u] ) rest )
     ( bx_write out )
-    ^ size
+    ^ T
 }
 
 // The lines that begin in `t`, last first. `rest` is what comes behind it and

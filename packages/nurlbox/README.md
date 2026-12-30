@@ -67,10 +67,11 @@ permission bits — because that is a `cp`'s real output, not what it
 printed.
 
 ```sh
-./tests/nurlbox_test.sh          # ~680 differential cases, and the five below
+./tests/nurlbox_test.sh          # ~700 differential cases, and the six below
 ./tests/sh_fuzz.py NURLBOX       # random words, against dash and busybox
 ./tests/bytes_fuzz.py NURLBOX    # random inputs and options, against busybox and GNU
-./tests/tar_fuzz.py NURLBOX      # random trees packed by one tar, unpacked by another
+./tests/names_fuzz.py NURLBOX    # random cp, mv and ln on names of the same few files, against GNU
+./tests/tar_fuzz.py NURLBOX      # random trees and archives, packed by one tar, unpacked by another
 ./tests/memory.py NURLBOX        # what a tool holds in memory on 2 MB and on 32
 ./tests/scaling.sh NURLBOX       # what an applet costs on 4n against n
 BUSYBOX=/path/to/busybox ./tests/nurlbox_test.sh

@@ -236,7 +236,7 @@ $ `bx.nu`
         : ~ i k 0
         ~ < k n {
             : i c # i ( slice_at [u] t k )
-            ? ! | == c 10 | == c 13 | == c 32 == c 9 { ( string_push_char held c ) } {}
+            ? ! | == c 32 & >= c 9 <= c 13 { ( string_push_char held c ) } {}
             = k + k 1
         }
         : i have ( string_len held )

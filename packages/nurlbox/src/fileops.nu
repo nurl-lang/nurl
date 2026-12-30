@@ -16,6 +16,8 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
 $ `stdlib/std/sort.nu`
 $ `stdlib/std/cmp.nu`
+$ `stdlib/std/hash.nu`
+$ `stdlib/std/hashmap.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/term.nu`
 $ `stdlib/ext/env.nu`
@@ -843,6 +845,7 @@ $ `stdlib/core/slice.nu`
 : i CP_VERBOSE 8
 : i CP_NODEREF 16
 : i CP_NOCLOBBER 32
+: i CP_LINKS 64
 
 @ __cp_verbose s src s dst → v {
     ( nurl_print `'` )
@@ -857,104 +860,139 @@ $ `stdlib/core/slice.nu`
     ?? ( fs_set_times dst . st atime . st atime_ns . st mtime . st mtime_ns T ) { T _ → {} F _ → {} }
 }
 
-@ __cp_one s src s dst i flags → i {
-    ?? ( fs_lstat src ) {
+@ __same_said s src s dst → i {
+    ( bx_err_at src ( nurl_str_cat3 `and '` dst `' are the same file` ) )
+    ^ 1
+}
+
+// The bytes of `src` to `dst`. With `force`, one that cannot be written to makes
+// way; but not for a `src` that cannot be read.
+@ __cp_bytes s src s dst b force → !v IoErr {
+    : !v IoErr first ( fs_copy_file src dst )
+    ? ! force { ^ first } {}
+    ?? first {
+        T _ → { ^ @ !v IoErr { T 0 } }
         F e → {
-            ( bx_err_at src ( bx_ioerr e ) )
-            ^ 1
-        }
-        T st → {
-            // -n: an existing destination is left alone, silently.
-            ? != 0 & flags CP_NOCLOBBER {
-                ?? ( fs_lstat dst ) {
-                    T _ → { ^ 0 }
-                    F _ → {}
-                }
-            } {}
-            ? & ( stat_is_symlink st ) != 0 & flags CP_NODEREF {
-                ?? ( fs_readlink src ) {
-                    T tgt → {
-                        ? != 0 & flags CP_FORCE {
-                            ?? ( file_delete dst ) { T _ → {} F _ → {} }
-                        } {}
-                        : ~ i rc 0
-                        ?? ( fs_symlink ( string_data tgt ) dst ) {
-                            T _ → { ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {} }
-                            F e2 → {
-                                ( bx_err_at dst ( bx_ioerr e2 ) )
-                                = rc 1
-                            }
-                        }
-                        ^ rc
-                    }
-                    F e3 → {
-                        ( bx_err_at src ( bx_ioerr e3 ) )
-                        ^ 1
-                    }
-                }
-            } {}
-            ? ( stat_is_dir st ) {
-                ? == 0 & flags CP_RECURSE {
-                    ( bx_err_at src `omitting directory` )
-                    ^ 1
-                } {}
-                : ~ i rc 0
-                ?? ( dir_create dst ) {
-                    T _ → {}
-                    F _ → {
-                        // Already a directory is fine; anything else is
-                        // reported when the first child fails.
-                        ?? ( fs_stat dst ) {
-                            T dstat → { ? ! ( stat_is_dir dstat ) { = rc 1 } {} }
-                            F _ → { = rc 1 }
-                        }
-                    }
-                }
-                ? != rc 0 {
-                    ( bx_err_at dst `cannot create directory` )
-                    ^ 1
-                } {}
-                ?? ( dir_list src ) {
-                    T names → {
-                        : i n ( vec_len [String] names )
-                        : ~ i k 0
-                        ~ < k n {
-                            : String s2 ( path_join src ( bx_at names k ) )
-                            : String d2 ( path_join dst ( bx_at names k ) )
-                            : i one ( __cp_one ( string_data s2 ) ( string_data d2 ) flags )
-                            ? != one 0 { = rc 1 } {}
-                            = k + k 1
-                        }
-                    }
-                    F e4 → {
-                        ( bx_err_at src ( bx_ioerr e4 ) )
-                        = rc 1
-                    }
-                }
-                ? != 0 & flags CP_PRESERVE { ( __cp_preserve dst st ) } {}
-                ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
-                ^ rc
-            } {}
-            ? != 0 & flags CP_FORCE {
-                ?? ( file_delete dst ) { T _ → {} F _ → {} }
-            } {}
-            ?? ( fs_copy_file src dst ) {
-                T _ → {
-                    // Without -p the destination still gets the source's
-                    // permission bits, as POSIX cp specifies; -p adds the
-                    // timestamps.
-                    ?? ( set_permissions dst ( stat_mode_bits st ) ) { T _ → {} F _ → {} }
-                    ? != 0 & flags CP_PRESERVE { ( __cp_preserve dst st ) } {}
-                    ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
-                    ^ 0
-                }
-                F e5 → {
-                    ( bx_err_at dst ( bx_ioerr e5 ) )
-                    ^ 1
-                }
-            }
+            ?? ( file_open src ) { T _ → {} F _ → { ^ @ !v IoErr { F e } } }
+            ?? ( file_delete dst ) { T _ → {} F _ → { ^ @ !v IoErr { F e } } }
+            ^ ( fs_copy_file src dst )
         }
     }
+}
+
+// What one command has done so far.
+: CpSeen {
+    ( HashMap String String ) at  // where the first name of a file with several went: `device:inode`, its copy
+    ( HashMap String i ) made  // the names it has put something under
+}
+
+@ __cp_seen → CpSeen { ^ @ CpSeen { ( map_new [String String] ) ( map_new [String i] ) } }
+
+// Whether this command has put another of its sources under `dst`: two with the
+// same last name, and only the second would be left. (Directories are joined.)
+// What `rc` says was made is noted.
+@ __now_made inout CpSeen seen s dst i rc → i {
+    ? == rc 0 { : ?i _before ( map_set [String i] . seen made ( string_from dst ) 1 \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) } {}
+    ^ rc
+}
+
+@ __just_made inout CpSeen seen s dst → b {
+    : ?i before ( map_get [String i] . seen made ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+    ? | ?? before { T _ → F F _ → T } ( __is_dir dst ) { ^ F } {}
+    ( bx_err_at dst `made by this command just now; not written over` )
+    ^ T
+}
+
+@ __cp_fail s path s why → i { ( bx_err_at path why ) ^ 1 }
+
+@ __cp_one s src s dst i flags inout CpSeen seen → i {
+    : ~ FileStat st ?? ( fs_lstat src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } }
+    // -n: an existing destination is left alone, silently.
+    ? && != 0 & flags CP_NOCLOBBER ( __is_there dst ) { ^ 0 } {}
+    ? & ( stat_is_symlink st ) != 0 & flags CP_NODEREF { ^ ( __cp_link src dst flags ) } {}
+    // (Else it is what the link leads to that is copied, its mode too.)
+    ? ( stat_is_symlink st ) { = st ?? ( fs_stat src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } } } {}
+    ? ( stat_is_dir st ) {
+        ? == 0 & flags CP_RECURSE { ^ ( __cp_fail src `omitting directory` ) } {}
+        ^ ( __cp_dir src dst st flags seen )
+    } {}
+    ^ ( __cp_file src dst st flags seen )
+}
+
+// Anything of this name, a link that leads nowhere too.
+@ __is_there s path → b { ^ ?? ( fs_lstat path ) { T _ → T F _ → F } }
+
+// A symlink as one, in the place of what is there.
+@ __cp_link s src s dst i flags → i {
+    ? | ( bx_same_name src dst ) ( bx_same_file src dst ) { ^ ( __same_said src dst ) } {}
+    : String target ?? ( fs_readlink src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } }
+    ?? ( __ln_one ( string_data target ) dst T T ) { T _ → {} F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
+    ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
+    ^ 0
+}
+
+@ __cp_dir s src s dst FileStat st i flags inout CpSeen seen → i {
+    ?? ( dir_create dst ) {
+        T _ → {}
+        // (One that is there will do, but not what a link leads to.)
+        F _ → { ? ! ?? ( fs_lstat dst ) { T old → ( stat_is_dir old ) F _ → F } { ^ ( __cp_fail dst `cannot create directory` ) } {} }
+    }
+    : ( Vec String ) names ?? ( dir_list src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } }
+    : ~ i rc 0
+    : ~ i k 0
+    ~ < k ( vec_len [String] names ) {
+        : String from ( path_join src ( bx_at names k ) )
+        : String to ( path_join dst ( bx_at names k ) )
+        ? != 0 ( __cp_one ( string_data from ) ( string_data to ) flags seen ) { = rc 1 } {}
+        = k + k 1
+    }
+    ? != 0 & flags CP_PRESERVE { ( __cp_preserve dst st ) } {}
+    ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
+    ^ rc
+}
+
+@ __cp_file s src s dst FileStat st i flags inout CpSeen seen → i {
+    ? ( bx_same_file src dst ) { ^ ( __same_said src dst ) } {}
+    : ~ b there F
+    ?? ( fs_stat dst ) {
+        T old → {
+            ? ( stat_is_dir old ) { ^ ( __cp_fail dst `there is a directory of this name` ) } {}
+            = there T
+            // -d, -a: the others that share the old file do not get the new bytes.
+            ? & != 0 & flags CP_LINKS > . old nlink 1 {
+                ?? ( file_delete dst ) { T _ → { = there F } F _ → {} }
+            } {}
+        }
+        F e → {
+            // (A link round in a circle is no file: -f takes its place.)
+            : b nowhere ?? e { NotFound → T _ → == 0 & flags CP_FORCE }
+            ? && nowhere ( __is_there dst ) { ^ ( __cp_fail dst `not written through a link that leads nowhere` ) } {}
+        }
+    }
+    // …and names that shared one share one again.
+    ? & != 0 & flags CP_LINKS > . st nlink 1 {
+        : String id ( string_new )
+        ( string_push_int id . st dev )
+        ( string_push_char id 58 )
+        ( string_push_int id . st ino )
+        ?? ( map_get [String String] . seen at id \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+            T first → {
+                ?? ( __ln_one ( string_data first ) dst F T ) { T _ → {} F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
+                ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
+                ^ 0
+            }
+            F _ → {}
+        }
+        : ?String _before ( map_set [String String] . seen at id ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+    } {}
+    ?? ( __cp_bytes src dst != 0 & flags CP_FORCE ) { T _ → {} F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
+    // A new file gets the source's permission bits, as POSIX has it (setuid is not
+    // one), and one that was there keeps its own; -p sets them all, and the times.
+    ? != 0 & flags CP_PRESERVE { ( __cp_preserve dst st ) } {
+        ? ! there { ?? ( set_permissions dst & ( stat_mode_bits st ) 511 ) { T _ → {} F _ → {} } } {}
+    }
+    ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
+    ^ 0
 }
 
 // `cp a b/` and `cp a b c dir` both end at a directory: the destination
@@ -989,21 +1027,28 @@ $ `stdlib/core/slice.nu`
             // otherwise: dereferencing turns one link into a second full
             // copy of its target, and a link loop into an infinite one.
             ? | ( bx_has o `d` ) | ( bx_has o `P` ) | ( bx_has o `a` ) != 0 & flags CP_RECURSE { = flags | flags CP_NODEREF } {}
+            ? | ( bx_has o `d` ) ( bx_has o `a` ) { = flags | flags CP_LINKS } {}
             ? ( bx_has o `L` ) { = flags & flags ~ CP_NODEREF } {}
             ? ( bx_has o `f` ) { = flags | flags CP_FORCE } {}
             ? ( bx_has o `v` ) { = flags | flags CP_VERBOSE } {}
             ? ( bx_has o `n` ) { = flags | flags CP_NOCLOBBER } {}
             : s dst ( bx_operand o - nops 1 )
             : b into_dir & ( __is_dir dst ) ! ( bx_has o `T` )
-            ? & > nops 3 ! into_dir {
+            ? & > nops 2 ! into_dir {
                 ( bx_err_at dst `not a directory` )
                 = rc 1
             } {
                 : ~ i i 0
+                : ~ CpSeen seen ( __cp_seen )
                 ~ < i - nops 1 {
                     : s src ( bx_operand o i )
                     : String d ( __dest_for dst src into_dir )
-                    : i one ( __cp_one src ( string_data d ) flags )
+                    // (A link that is copied as one is no directory.)
+                    : b link && != 0 & flags CP_NODEREF ?? ( fs_lstat src ) { T st → ( stat_is_symlink st ) F _ → F }
+                    : i one ? && & ! link != 0 & flags CP_RECURSE && ( __is_dir src ) ( bx_inside ( string_data d ) src ) {
+                        ( bx_err_at src ( nurl_str_cat3 `cannot copy a directory into itself, '` ( string_data d ) `'` ) )
+                        1
+                    } { ? && ( __is_there src ) ( __just_made seen ( string_data d ) ) 1 ( __now_made seen ( string_data d ) ( __cp_one src ( string_data d ) flags seen ) ) }
                     ? != one 0 { = rc 1 } {}
                     = i + i 1
                 }
@@ -1015,24 +1060,48 @@ $ `stdlib/core/slice.nu`
 
 // ── mv ────────────────────────────────────────────────────────────
 
-@ __mv_one s src s dst b force b verbose → i {
-    ? ! force {
-        ?? ( fs_lstat dst ) {
-            T _ → {}
-            F _ → {}
+// Whether the link `src` leads to this very name.
+@ __leads_to s src s dst → b { ^ ?? ( path_canonical ( path_new src ) ) { T p → ( bx_same_name ( path_str p ) dst ) F _ → F } }
+
+// Whether `src` may be moved to `dst` by copying it there: a directory takes the
+// place of an empty one only, which goes for it here, and nothing else that of a
+// directory.
+@ __mv_may s src s dst b dir → b {
+    ^ ?? ( fs_lstat dst ) {
+        F _ → T
+        T there → ? ( stat_is_dir there ) && dir ?? ( dir_remove dst ) { T _ → T F _ → F } ! dir
+    }
+}
+
+@ __mv_one s src s dst b verbose → i {
+    // A rename to another name of the same file does nothing, and one of a link
+    // to the only name of the file it leads to leaves a link to itself.
+    ?? ( fs_lstat dst ) {
+        T there → {
+            ?? ( fs_lstat src ) {
+                T st → { ? || ( stat_same st there ) && ! ( stat_is_symlink there ) && ( bx_same_file src dst ) || == . there nlink 1 ( __leads_to src dst ) { ^ ( __same_said src dst ) } {} }
+                F _ → {}
+            }
         }
+        F _ → {}
+    }
+    : b dir ?? ( fs_lstat src ) { T st → ( stat_is_dir st ) F _ → F }
+    ? && dir ( bx_inside dst src ) {
+        ( bx_err_at src ( nurl_str_cat3 `cannot move a directory into itself, '` dst `'` ) )
+        ^ 1
     } {}
     ?? ( fs_rename src dst ) {
         T _ → {
             ? verbose { ( __cp_verbose src dst ) } {}
             ^ 0
         }
-        F _ → {}
+        F e → { ? ! ?? e { Other → ( __mv_may src dst dir ) _ → F } { ^ ( __cp_fail src ( nurl_str_cat4 `cannot move to '` dst `': ` ( bx_ioerr e ) ) ) } {} }
     }
     // A rename across filesystems is EXDEV; copy then remove is what
     // every mv does about it, and the copy must preserve metadata
     // because a move is not supposed to change the file.
-    : i c ( __cp_one src dst | | CP_RECURSE CP_PRESERVE CP_NODEREF )
+    : ~ CpSeen seen ( __cp_seen )
+    : i c ( __cp_one src dst | | | CP_RECURSE CP_PRESERVE CP_NODEREF CP_LINKS seen )
     ? != c 0 { ^ 1 } {}
     : i r ( __rm_one src T T F )
     ? != r 0 { ^ 1 } {}
@@ -1051,6 +1120,13 @@ $ `stdlib/core/slice.nu`
         } {
             : s dst ( bx_operand o - nops 1 )
             : b into_dir & ( __is_dir dst ) ! ( bx_has o `T` )
+            // (Several into one place that is no directory: only the last would be
+            // left.)
+            ? & > nops 2 ! into_dir {
+                ( bx_err_at dst `not a directory` )
+                ^ 1
+            } {}
+            : ~ CpSeen seen ( __cp_seen )
             : ~ i i 0
             ~ < i - nops 1 {
                 : s src ( bx_operand o i )
@@ -1063,7 +1139,7 @@ $ `stdlib/core/slice.nu`
                     }
                 } {}
                 ? ! skip {
-                    : i one ( __mv_one src ( string_data d ) ( bx_has o `f` ) ( bx_has o `v` ) )
+                    : i one ? && ( __is_there src ) ( __just_made seen ( string_data d ) ) 1 ( __now_made seen ( string_data d ) ( __mv_one src ( string_data d ) ( bx_has o `v` ) ) )
                     ? != one 0 { = rc 1 } {}
                 } {}
                 = i + i 1
@@ -1074,6 +1150,24 @@ $ `stdlib/core/slice.nu`
 }
 
 // ── ln ────────────────────────────────────────────────────────────
+
+@ __ln_make s src s at b symbolic → !v IoErr { ^ ? symbolic ( fs_symlink src at ) ( fs_link src at ) }
+
+// A link at `at`. With `force` it takes the place of what is there, which goes
+// only when the link is made: it is made beside it, and moved.
+@ __ln_one s src s at b symbolic b force → !v IoErr {
+    : !v IoErr first ( __ln_make src at symbolic )
+    ? | ! force ?? ( fs_lstat at ) { T st → ( stat_is_dir st ) F _ → T } { ^ first } {}
+    ?? first { T _ → { ^ @ !v IoErr { T 0 } } F _ → {} }
+    : String beside \ ( fs_tempfile ( string_data ( path_dirname at ) ) `.ln-` )
+    : s tmp ( string_data beside )
+    \ ( file_delete tmp )
+    \ ( __ln_make src tmp symbolic )
+    : !v IoErr moved ( fs_rename tmp at )
+    // (A move onto another name of the same file leaves both.)
+    ?? ( file_delete tmp ) { T _ → {} F _ → {} }
+    ^ moved
+}
 
 @ ap_ln ( Vec String ) argv → i {
     : BxOpts o ( bx_getopt argv 1 `sfvnT` `symbolic=s,force=f,verbose=v,no-target-directory=T` )
@@ -1088,24 +1182,19 @@ $ `stdlib/core/slice.nu`
             : s dst ? > nops 1 ( bx_operand o - nops 1 ) `.`
             : b into_dir | == nops 1 & ( __is_dir dst ) ! ( bx_has o `T` )
             : i last ? > nops 1 - nops 1 nops
+            ? & > last 1 ! into_dir {
+                ( bx_err_at dst `not a directory` )
+                ^ 1
+            } {}
+            : ~ CpSeen seen ( __cp_seen )
             : ~ i i 0
             ~ < i last {
                 : s src ( bx_operand o i )
                 : String d ( __dest_for dst src into_dir )
-                ? ( bx_has o `f` ) {
-                    ?? ( file_delete ( string_data d ) ) { T _ → {} F _ → {} }
-                } {}
-                ? ( bx_has o `s` ) {
-                    ?? ( fs_symlink src ( string_data d ) ) {
-                        T _ → { ? ( bx_has o `v` ) { ( __cp_verbose ( string_data d ) src ) } {} }
-                        F e → {
-                            ( bx_err_at ( string_data d ) ( bx_ioerr e ) )
-                            = rc 1
-                        }
-                    }
-                } {
-                    ?? ( fs_link src ( string_data d ) ) {
-                        T _ → { ? ( bx_has o `v` ) { ( __cp_verbose ( string_data d ) src ) } {} }
+                ? && ( bx_has o `f` ) && ( __is_there ( string_data d ) ) ( bx_same_name src ( string_data d ) ) { = rc ( __same_said src ( string_data d ) ) } {
+                    ? ( __just_made seen ( string_data d ) ) { = rc 1 = i + i 1 continue } {}
+                    ?? ( __ln_one src ( string_data d ) ( bx_has o `s` ) ( bx_has o `f` ) ) {
+                        T _ → { ( __now_made seen ( string_data d ) 0 ) ? ( bx_has o `v` ) { ( __cp_verbose ( string_data d ) src ) } {} }
                         F e → {
                             ( bx_err_at ( string_data d ) ( bx_ioerr e ) )
                             = rc 1

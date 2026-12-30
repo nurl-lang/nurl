@@ -226,6 +226,12 @@ if ! command -v python3 >/dev/null 2>&1; then SKIP=$((SKIP+1))
 elif OUT=$(python3 "$PKG/tests/bytes_fuzz.py" "$NB" 2000); then ok
 else bad "bytes_fuzz.py"; echo "$OUT" | sed 's/^/    /'; fi
 
+echo "[cp, mv and ln: names of the same file]"
+if ! command -v python3 >/dev/null 2>&1; then SKIP=$((SKIP+1))
+elif OUT=$(python3 "$PKG/tests/names_fuzz.py" "$NB" 1500); then
+    case "$OUT" in *skipped*) SKIP=$((SKIP+1));; *) ok;; esac
+else bad "names_fuzz.py"; echo "$OUT" | sed 's/^/    /'; fi
+
 echo "[tar and gzip: random trees]"
 if ! command -v python3 >/dev/null 2>&1; then SKIP=$((SKIP+1))
 elif OUT=$(python3 "$PKG/tests/tar_fuzz.py" "$NB" 60); then

@@ -304,6 +304,7 @@ $ `stdlib/core/slice.nu`
 @ __head_bytes s path i count → i {
     : ~ BxSource src ( bx_source path )
     : ~ b ok T
+    ( bx_open src ok )
     ( __copy_bytes src count ok )
     ^ ? ok 0 1
 }

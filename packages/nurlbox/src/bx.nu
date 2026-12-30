@@ -462,32 +462,99 @@ $ `stdlib/ext/env.nu`
     ^ ( bx_sources one )
 }
 
+// Open the next input, where none is being read; F when there is none left. One
+// that cannot be opened is reported, makes `ok` F, and is passed over. (For a
+// tool that must know that it is there before the first byte is asked for.)
+@ bx_open inout BxSource src inout b ok → b {
+    ~ ! . src reading {
+        ? >= . src next ( vec_len [String] . src paths ) { ^ F } {}
+        : s path ( bx_at . src paths . src next )
+        = . src next + . src next 1
+        ? ( bx_is_stdin path ) {
+            = . src f ( file_none )
+            = . src reading T
+        } {
+            ?? ( file_open path ) {
+                T f → { = . src f f = . src reading T }
+                F e → { ( bx_err_at path ( bx_ioerr e ) ) = ok F }
+            }
+        }
+    }
+    ^ T
+}
+
 // The next bytes, `max` at the most; none at the end of the last input. One
 // that cannot be opened or read is reported, makes `ok` F, and is passed over.
 @ bx_next inout BxSource src i max inout b ok → ( Vec u ) {
     ? <= max 0 { ^ ( vec_new [u] ) } {}
-    ~ T {
-        ? ! . src reading {
-            ? >= . src next ( vec_len [String] . src paths ) { break } {}
-            : s path ( bx_at . src paths . src next )
-            = . src next + . src next 1
-            ? ( bx_is_stdin path ) {
-                = . src f ( file_none )
-                = . src reading T
-            } {
-                ?? ( file_open path ) {
-                    T f → { = . src f f = . src reading T }
-                    F e → { ( bx_err_at path ( bx_ioerr e ) ) = ok F }
-                }
-            }
-        } {
-            : ( Vec u ) got ( __bx_read src max ok )
-            ? > ( vec_len [u] got ) 0 { ^ got } {}
-            = . src f ( file_none )
-            = . src reading F
-        }
+    ~ ( bx_open src ok ) {
+        : ( Vec u ) got ( __bx_read src max ok )
+        ? > ( vec_len [u] got ) 0 { ^ got } {}
+        = . src f ( file_none )
+        = . src reading F
     }
     ^ ( vec_new [u] )
+}
+
+// All that is still to come.
+@ bx_rest inout BxSource src inout b ok → ( Vec u ) {
+    : ( Vec u ) all ( vec_new [u] )
+    ~ T {
+        : ( Vec u ) piece ( bx_next src BX_PIECE ok )
+        ? == ( vec_len [u] piece ) 0 { ^ all } {}
+        ( bytes_extend_bytes all piece )
+    }
+    ^ all
+}
+
+// ── Two names, one file ───────────────────────────────────────────
+//
+// A tool that writes must not write to what it reads from: emptying the one
+// empties the other. Names say nothing (hard links, symlinks, `d/../f`).
+
+// What `path`, or for `-` standard input, leads to.
+@ bx_stat_input s path → ?FileStat {
+    ^ ?? ? ( bx_is_stdin path ) ( fs_fstat 0 ) ( fs_stat path ) { T st → @ ?FileStat { T st } F _ → @ ?FileStat { F } }
+}
+
+// Whether writing to `to` writes to the file that `from` is read from. (Of a
+// device or a pipe nothing is lost.)
+@ bx_same_file s from s to → b {
+    ^ ?? ( fs_stat to ) {
+        T there → && ( stat_is_file there ) ?? ( bx_stat_input from ) { T st → ( stat_same st there ) F _ → F }
+        F _ → F
+    }
+}
+
+// Whether both are the same entry of the same directory.
+@ bx_same_name s a s b → b {
+    ? ! ( string_eq ( path_basename a ) ( path_basename b ) ) { ^ F } {}
+    ^ ?? ( fs_stat ( string_data ( path_dirname a ) ) ) {
+        T there → ?? ( fs_stat ( string_data ( path_dirname b ) ) ) { T st → ( stat_same st there ) F _ → F }
+        F _ → F
+    }
+}
+
+// Whether `path` is `dir` or lies in it, `path` itself perhaps not there yet.
+@ bx_inside s path s dir → b {
+    : String root ?? ( path_canonical ( path_new dir ) ) { T p → ( string_from ( path_str p ) ) F _ → { ^ F } }
+    : ~ String at ( string_from path )
+    ~ T {
+        ?? ( path_canonical ( path_new ( string_data at ) ) ) {
+            T p → {
+                ? ( bx_streq ( path_str p ) ( string_data root ) ) { ^ T } {}
+                : String within ( string_clone root )
+                ? ! ( string_ends_with within `/` ) { ( string_push_char within 47 ) } {}
+                ^ ( string_starts_with ( string_from ( path_str p ) ) ( string_data within ) )
+            }
+            F _ → {}
+        }
+        // Not there: what it is to be put in.
+        : String up ( path_dirname ( string_data at ) )
+        ? ( string_eq up at ) { ^ F } {}
+        = at up
+    }
+    ^ F
 }
 
 @ __bx_read inout BxSource src i max inout b ok → ( Vec u ) {

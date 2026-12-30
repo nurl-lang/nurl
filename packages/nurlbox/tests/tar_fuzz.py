@@ -4,8 +4,9 @@
 Random trees (long names, links of both kinds, modes, times, empty files and
 ones of many pieces) are packed by one tool and unpacked by another, plain and
 through gzip, from a file and from a pipe: what comes out must be the tree.
-Then archives that lead out of the directory they are unpacked to, and gzip on
-files it must not touch.
+Then random archives that are of no tree (a name more than once, members through
+links and in the place of others), unpacked as GNU's does; archives that lead out
+of the directory they are unpacked to; and gzip on files it must not touch.
 
     tests/tar_fuzz.py NURLBOX [ROUNDS] [SEED]
 """
@@ -148,6 +149,18 @@ try:
         # Cut short, it is an error, and never one that ends the program.
         with open(arch, "rb") as f:
             whole = f.read()
+        # (Of a packed one the last byte is needed, whatever tar has got by then;
+        # of a plain one what is missing of its last header or its last member is.)
+        short = whole[:-R.randrange(1, 9)] if z else None
+        if not z:
+            with tarfile.open(arch) as t:
+                last = list(t)[-1]
+            end = last.offset_data + last.size if last.isreg() and last.size else last.offset + 512
+            short = whole[:end - R.randrange(1, 512 if end == last.offset + 512 else last.size + 1)]
+        for how in ("-tf", "-xOf"):
+            p = run([NB, "tar", how, "-"], work, short)
+            if p.returncode != 1 or not p.stderr:
+                fail(f"round {r}: {how} of {packer}'s{' z' if z else ''} without its last {len(whole) - len(short)} bytes: status {p.returncode}")
         cut = whole[:R.randrange(1, len(whole))]
         p = run([NB, "tar", "-tf", "-"], work, cut)
         if p.returncode not in (0, 1):
@@ -164,6 +177,62 @@ try:
         shutil.rmtree(dst)
         shutil.rmtree(src)
 
+    REG, SYM, LNK, DIR = tarfile.REGTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.DIRTYPE
+
+    def jumble(names, targets, modes, most):
+        """An archive of members that have nothing to do with each other."""
+        out, said = io.BytesIO(), []
+        with tarfile.open(fileobj=out, mode="w", format=R.choice([tarfile.GNU_FORMAT, tarfile.PAX_FORMAT])) as t:
+            for i in range(R.randrange(1, most)):
+                h = tarfile.TarInfo(R.choice(names))
+                h.type = R.choice([REG, REG, SYM, SYM, LNK, DIR])
+                h.mtime = 1000000000 + i
+                h.mode = R.choice(modes) | (0o700 if h.type == DIR else 0)
+                h.linkname = R.choice(targets) if h.type == SYM else R.choice(names) if h.type == LNK else ""
+                body = b"%d" % i if h.type == REG else b""
+                h.size = len(body)
+                t.addfile(h, io.BytesIO(body))
+                said.append((h.name, h.type.decode(), h.linkname, oct(h.mode)))
+        return out.getvalue(), said
+
+    # (Targets that stay inside: these links are made at once.)
+    names = ["a", "b", "c", "d", "d/a", "d/b", "d/e", "d/e/a", "e", "e/a", "e/f/g"]
+    for r in range(ROUNDS * 5):
+        arch, said = jumble(names, ["a", "b", "d", "d/e", ".", "nowhere", "e/a", "e"], [0o644, 0o755, 0o600], 9)
+        got = []
+        for cmd in ([NB, "tar"], [GNU]):
+            dst = os.path.join(work, "dst")
+            os.mkdir(dst)
+            p = run(cmd + ["-xpf", "-", "-C", dst], work, arch)
+            got.append((tree(dst), p.returncode != 0))
+            shutil.rmtree(dst)
+        (a, a_bad), (b, b_bad) = got
+        for k, v in b.items():  # (GNU's sets no time where the directory was there before its member.)
+            if v and v[0] == "dir" and v[2] > 1500000000 and a.get(k) and a[k][:2] == v[:2]:
+                a[k] = v
+        if (a, a_bad) != (b, b_bad):
+            d = [k for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
+            fail(f"archive {r}: {said}: " + "; ".join(f"{k}: {a.get(k)} for {b.get(k)}" for k in d[:3]) + f" status {a_bad} for {b_bad}")
+
+    # A directory that is listed after what is in it, and that nobody may enter.
+    if os.geteuid() == 0 and shutil.which("setpriv"):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as t:
+            for name, mode in (("a/b", 0o750), ("a", 0o000)):
+                h = tarfile.TarInfo(name)
+                h.type, h.mode, h.mtime = DIR, mode, 1234567890
+                t.addfile(h)
+        dst = tempfile.mkdtemp(prefix="nurlbox-tar.", dir="/tmp")
+        try:
+            os.chmod(dst, 0o777)
+            tool = shutil.copy(NB, os.path.join(dst, "nurlbox"))
+            p = subprocess.run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", tool, "tar", "-xf", "-"], cwd=dst, input=out.getvalue(), capture_output=True)
+            st = os.lstat(dst + "/a/b")
+            if p.returncode or (oct(st.st_mode & 0o777), st.st_mtime) != ("0o750", 1234567890) or os.lstat(dst + "/a").st_mode & 0o777:
+                fail(f"a directory that is closed before the one in it: status {p.returncode} {p.stderr[-200:]}")
+        finally:
+            shutil.rmtree(dst)
+
     # Ways out.
     def evil(*members):
         out = io.BytesIO()
@@ -177,7 +246,6 @@ try:
                 t.addfile(h, io.BytesIO(body))
         return out.getvalue()
 
-    REG, SYM, LNK, DIR = tarfile.REGTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.DIRTYPE
     outside = os.path.join(work, "outside")
     for what, members in {
         "a name with ..": [("../outside/x", REG, "")],
@@ -188,6 +256,8 @@ try:
         "a directory over a symlink": [("s", SYM, outside), ("s", DIR, ""), ("s/x", REG, "")],
         "a hard link to outside": [("h", LNK, "../outside/there"), ("h", REG, "")],
         "a hard link through a symlink": [("s", SYM, "../outside"), ("h", LNK, "s/there"), ("h", REG, "")],
+        "a hard link to one that a link leads to": [("evil", REG, ""), ("d", SYM, "."), ("s", SYM, "../outside"), ("s/there", LNK, "d/evil")],
+        "a directory in what becomes a link": [("e", SYM, "d"), ("d", DIR, ""), ("e/y", DIR, ""), ("e", SYM, "../outside")],
         "a file over a hard link": [("s", SYM, "../outside/there"), ("h", LNK, "s"), ("h", REG, "")],
     }.items():
         os.mkdir(outside)
@@ -202,6 +272,33 @@ try:
             intact = f.read() == "was there"
         if os.listdir(outside) != ["there"] or not intact or p.returncode not in (0, 1):
             fail(f"{what}: outside holds {os.listdir(outside)}, {'the file is intact' if intact else 'the file is changed'}, status {p.returncode}")
+        shutil.rmtree(dst)
+        shutil.rmtree(outside)
+
+    # …and random ones: nothing outside changes, not its mode, time or links.
+    def snap():
+        out = {}
+        for base, dirs, files in os.walk(outside):
+            for n in dirs + files + ["."]:
+                st = os.lstat(os.path.join(base, n))
+                out[os.path.join(base, n)] = (st.st_mode, st.st_mtime_ns, st.st_nlink, st.st_size)
+        return out
+
+    names = ["a", "s", "s/there", "s/sub", "s/sub/x", "s/new", "d", "d/s", "d/s/there", "d/s/sub", "e", "e/s", "e/s/there", "e/s/sub/x", "d/e", "d/e/there", "s/s"]
+    targets = ["../outside", "../../outside", outside, "..", ".", "d", "e", "s", "../outside/there", "../outside/sub", "d/../..", "e/..", "d/s", "s/sub", "a", "./d/", "../dst/s"]
+    for r in range(ROUNDS * 5):
+        os.makedirs(outside + "/sub")
+        for f in ("there", "sub/x"):
+            with open(f"{outside}/{f}", "w") as f:
+                f.write("was there")
+        before = snap()
+        dst = os.path.join(work, "dst")
+        os.mkdir(dst)
+        arch, said = jumble(names, targets, [0o777, 0o4755, 0], 11)
+        p = run([NB, "tar", "-xf", "-", "-C", dst], work, arch)
+        if snap() != before or p.returncode not in (0, 1):
+            fail(f"a way out: {said}: {sorted(k for k, v in snap().items() if before.get(k) != v)}, status {p.returncode}")
+        subprocess.run(["chmod", "-R", "u+rwx", dst], stderr=subprocess.DEVNULL)
         shutil.rmtree(dst)
         shutil.rmtree(outside)
 
@@ -230,9 +327,21 @@ try:
         fail("gzip must not write over a file that is there")
     if gz("gzip", "-f", "one").returncode or have("one") is not None or gz("gunzip", "one.gz").returncode or have("one") != b"new":
         fail("gzip -f, and back")
+    # A name that is one more of the file itself.
+    for link in (os.link, os.symlink):
+        link("one" if link is os.symlink else os.path.join(work, "one"), os.path.join(work, "one.gz"))
+        if gz("gzip", "-f", "one").returncode or have("one") is not None or gz("gunzip", "one.gz").returncode or have("one") != b"new":
+            fail(f"gzip -f over a {link.__name__} of the file: {have('one')} {have('one.gz')}")
     put("bad.gz", packed[:-3])
+    put("bad", b"was here")
+    if gz("gunzip", "-f", "bad.gz").returncode != 1 or have("bad") != b"was here":
+        fail("gunzip -f of a file cut short must leave what is in its way")
+    if have("bad") is not None:
+        os.remove(os.path.join(work, "bad"))
     if gz("gunzip", "bad.gz").returncode != 1 or have("bad.gz") is None or have("bad") is not None:
         fail("gunzip of a file cut short must leave it, and nothing beside it")
+    if [n for n in os.listdir(work) if n.startswith(".gz-")]:
+        fail("gzip leaves its own files behind")
     os.chmod(os.path.join(work, "one"), 0o640)
     os.utime(os.path.join(work, "one"), (5, 1234567890))
     gz("gzip", "-k", "one")

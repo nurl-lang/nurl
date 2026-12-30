@@ -171,6 +171,7 @@ $ `bx.nu`
         : String out ( string_new )
         : String line ( string_new )
         : ~ BxElide same ( __elide_new verbose )
+        ( bx_open src ok )
         : ~ i off ( bx_skip src skip ok )
         ? < off skip {
             ( bx_err `cannot skip past the end of the input` )
@@ -252,6 +253,7 @@ $ `bx.nu`
         : String out ( string_new )
         : String line ( string_new )
         : ~ BxElide same ( __elide_new verbose )
+        ( bx_open src ok )
         : ~ i off ( bx_skip src skip ok )
         : ~ BxRows rows ( bx_rows src 16 limit )
         : ~ i take ( bx_row rows ok )
@@ -341,6 +343,7 @@ $ `bx.nu`
     : ~ BxSource src ( bx_source p )
     : ~ b ok T
     : String out ( string_new )
+    ( bx_open src ok )
     : ~ i off ( bx_skip src skip ok )
     : ~ BxRows rows ( bx_rows src cols limit )
     : ~ i take ( bx_row rows ok )
@@ -487,7 +490,9 @@ $ `bx.nu`
     : ~ b differ F
     : ~ b ok T
     : String out ( string_new )
-    ~ != left 0 {
+    ( bx_open s1 ok )
+    ( bx_open s2 ok )
+    ~ & ok != left 0 {
         ? >= ia ( vec_len [u] a ) { = a ( bx_next s1 BX_PIECE ok ) = ia 0 } {}
         ? >= ib ( vec_len [u] b ) { = b ( bx_next s2 BX_PIECE ok ) = ib 0 } {}
         ? ! ok { break } {}
@@ -620,6 +625,7 @@ $ `bx.nu`
 // The files split writes, one after the other: PREFIXaa, PREFIXab, … or
 // PREFIX00, … with -d. Each is made when the first byte for it comes.
 : SplitOut {
+    String input  // no piece may be the file they are read from
     String prefix
     i width
     b grows  // no width was asked for: the names get longer as they must
@@ -668,6 +674,11 @@ $ `bx.nu`
             F _ → { ( bx_err `output file suffixes exhausted` ) = . w ok F ^ }
             T name → {
                 = . w index + . w index 1
+                ? ( bx_same_file ( string_data . w input ) ( string_data name ) ) {
+                    ( bx_err_at ( string_data name ) `would be written over the input` )
+                    = . w ok F
+                    ^
+                } {}
                 ?? ( file_create ( string_data name ) ) {
                     T f → { = . w f f = . w open T }
                     F e → { ( bx_err_at ( string_data name ) ( bx_ioerr e ) ) = . w ok F ^ }
@@ -707,7 +718,7 @@ $ `bx.nu`
     } {}
     : s input ? > ( bx_operand_count o ) 0 ( bx_operand o 0 ) `-`
     : s prefix ? > ( bx_operand_count o ) 1 ( bx_operand o 1 ) `x`
-    : ~ SplitOut w @ SplitOut { ( string_from prefix ) width ! ( bx_has o `a` ) ( bx_has o `d` ) 0 F ( file_none ) T }
+    : ~ SplitOut w @ SplitOut { ( string_from input ) ( string_from prefix ) width ! ( bx_has o `a` ) ( bx_has o `d` ) 0 F ( file_none ) T }
     : ~ BxSource src ( bx_source input )
     : ~ b ok T
     : ~ i left each  // bytes or lines the file being written still takes
@@ -751,6 +762,7 @@ $ `bx.nu`
 : DdArgs {
     String in
     String out
+    i bs  // 0: not given; else the two others are as this one, in whatever order
     i ibs
     i obs
     i count  // blocks, or bytes with `count_bytes`; -1: all
@@ -816,11 +828,7 @@ $ `bx.nu`
 @ __dd_arg inout DdArgs a s tok s name s value → v {
     ? ( bx_streq name `if` ) { = . a in ( string_from value ) ^ } {}
     ? ( bx_streq name `of` ) { = . a out ( string_from value ) ^ } {}
-    ? ( bx_streq name `bs` ) {
-        = . a ibs ( __dd_number a name value 1 )
-        = . a obs . a ibs
-        ^
-    } {}
+    ? ( bx_streq name `bs` ) { = . a bs ( __dd_number a name value 1 ) ^ } {}
     ? ( bx_streq name `ibs` ) { = . a ibs ( __dd_number a name value 1 ) ^ } {}
     ? ( bx_streq name `obs` ) { = . a obs ( __dd_number a name value 1 ) ^ } {}
     ? ( bx_streq name `count` ) { = . a count ( __dd_number a name value 0 ) ^ } {}
@@ -833,7 +841,7 @@ $ `bx.nu`
 }
 
 @ __dd_args ( Vec String ) argv → DdArgs {
-    : ~ DdArgs a @ DdArgs { ( string_new ) ( string_new ) 512 512 -1 0 0 F F F F F F F F T }
+    : ~ DdArgs a @ DdArgs { ( string_new ) ( string_new ) 0 512 512 -1 0 0 F F F F F F F F T }
     : ~ i i 1
     ~ < i ( vec_len [String] argv ) {
         : s tok ( bx_at argv i )
@@ -843,6 +851,10 @@ $ `bx.nu`
         ( __dd_arg a tok name value )
         = i + i 1
     }
+    ? > . a bs 0 {
+        = . a ibs . a bs
+        = . a obs . a bs
+    } {}
     ? & > . a seek 0 | . a append == ( string_len . a out ) 0 {
         ( bx_err ? . a append `oflag=append writes at the end: it cannot seek` `cannot seek in standard output` )
         = . a ok F
@@ -850,8 +862,9 @@ $ `bx.nu`
     ^ a
 }
 
-// Where a copy goes: standard output, a file written from its beginning (or on
-// from its end), or, for `seek=` and `conv=notrunc`, a file written in place.
+// Where a copy goes: standard output, a file written from its beginning (or,
+// for `oflag=append` with `conv=notrunc`, on from its end), or, for `seek=` and
+// `conv=notrunc`, a file written in place.
 : | DdOut {
     DdStdout
     DdFile File
@@ -860,9 +873,9 @@ $ `bx.nu`
 
 @ __dd_open DdArgs a i seek → !DdOut IoErr {
     ? == ( string_len . a out ) 0 { ^ @ !DdOut IoErr { T @ DdOut { DdStdout } } } {}
-    ? . a append { ^ @ !DdOut IoErr { T @ DdOut { DdFile \ ( file_append ( string_data . a out ) ) } } } {}
+    ? & . a append . a notrunc { ^ @ !DdOut IoErr { T @ DdOut { DdFile \ ( file_append ( string_data . a out ) ) } } } {}
     ? & == seek 0 ! . a notrunc { ^ @ !DdOut IoErr { T @ DdOut { DdFile \ ( file_create ( string_data . a out ) ) } } } {}
-    : PFile p \ ( pfile_open ( string_data . a out ) PFILE_CREATE )
+    : PFile p \ ( pfile_open ( string_data . a out ) PFILE_WRITE )
     // What lies before the place it goes to stays; without `notrunc`, what lay
     // behind goes. (A device has no length to set.)
     ? ! . a notrunc {
@@ -911,6 +924,13 @@ $ `bx.nu`
     ? ! . a ok { ^ 1 } {}
     : ~ BxSource src ( bx_source ( string_data . a in ) )
     : ~ b ok T
+    // The input is there before the output is emptied, and is not the output.
+    ( bx_open src ok )
+    ? ! ok { ^ 1 } {}
+    ? && ! . a notrunc && > ( string_len . a out ) 0 ( bx_same_file ( string_data . a in ) ( string_data . a out ) ) {
+        ( bx_err_at ( string_data . a out ) `is the input: emptied, it has nothing to copy (conv=notrunc writes in place)` )
+        ^ 1
+    } {}
     : i _s ( bx_skip src ? . a skip_bytes . a skip * . a skip . a ibs ok )
     ? ! ok { ^ 1 } {}
     : ~ i left ? | . a count_bytes < . a count 0 . a count * . a count . a ibs

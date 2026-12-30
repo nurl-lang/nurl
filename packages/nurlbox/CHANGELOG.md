@@ -2,30 +2,37 @@
 
 ## [0.7.0] — 2026-12-30
 
-Requires NURL 0.108.1 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in pieces; `tar_scan`).
+Requires NURL 0.108.1 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in pieces; `tar_scan`; `stat_same`, `PFILE_WRITE`).
 
 ### Data loss
 
 - **`dd conv=notrunc` cut the file off behind what it wrote** (AGORA-2166): a patch of 4 bytes in an image of 8,893 left 104. It writes in place now, and nothing else changes. Without `notrunc`, what lies before `seek=` is kept as well: it became zeros.
 - **`split` began again at the first name when the names ran out**, wrote over its first files and answered 0. It stops with an error, as the original does; without `-a` the names grow longer (`xyz`, `xzaaa`), as GNU's do.
 - **`gunzip FILE` of a name without `.gz` deleted the file** and answered 0 (AGORA-2174). It says `unknown suffix - ignored` and leaves it.
+- **`cp` emptied the file it was to copy** when the target was the same file by another name (`cp f f`, a hard link, a symlink, `cp f .`), and answered 0; `cp -f f f` deleted it, and so did `ln -f f f`. `mv LINK FILE`, `LINK` leading to `FILE`, and `ln -sf f f` left a link to itself in the file's place. They say `are the same file`, as the originals do.
+- **`cp DIRLINK FILE` emptied `FILE`** before it saw that a directory cannot be read, and `cp -f` and `ln -f` deleted the target of a copy or a link that could not be made (`cp -f nope f`, `ln -f DIR f`). The target goes when its successor is there.
+- **`mv a/x b/x DIR` kept the second file only**, as did `cp` and `ln -f`, and `cp a b FILE` and `mv a b FILE` wrote both into one. The second one is refused.
+- **`mv -T DIR DIR2` put one directory's files over the other's** where `DIR2` was not empty. `cp -r d d` and `mv d d/n` copied a directory into itself until its names were too long.
 - **`gzip` and `gunzip` wrote over a file that was there.** They refuse without `-f`. When the input is damaged or the disk is full, the original stays and nothing is left beside it.
 
 ### Memory
 
 - **Twenty tools read all of their input before they did anything** (AGORA-2166): `od` held 607 MB for a text of 127, `base64` 448, `dd` 366, `tac` 318, `cmp` 244. They hold 2 MB now, however much there is, and so `yes | uniq -c`, `head -c 10 /dev/zero` and `dd if=/dev/zero count=3` work: the first never wrote anything, the others ended for want of memory. `tac` reads a file from its end: the last line of 127 MB is there after 2 ms.
 - **`gzip`, `gunzip` and `tar` hold 3 to 6 MB** for any size (AGORA-2174). An archive of 139 MB took 273 MB to write, 409 to list and 544 to unpack; `gunzip` of 127 MB took 276. Listing does not read the members' bytes (0.25 seconds, now 0.00), unpacking takes 0.07 seconds where it took 0.42, `gunzip` 0.08 where it took 0.19.
-- `tests/memory.py` holds both.
+- A single block of gzip's may stand for any number of bytes: one of 256 MB is unpacked in 6 MB, too.
+- `tests/memory.py` holds all of this.
 
 ### Changed
 
 - **`tar` is a tar for real archives** (AGORA-2174). It reads GNU's, pax's and ustar's, and writes GNU's: symlinks and hard links, which were stored as copies and could not be unpacked, names of more than 100 bytes, which were refused, files of more than 8 GB. Unpacked files have their modes and times: a script was no longer executable. `-O`, `-k` and the names of single members work, which were passed over, and `-tv` prints owner and time as busybox does.
-- No member is unpacked outside of the directory, whatever the archive's links say: `tests/tar_fuzz.py`, nine ways to try.
+- Members that are there twice, that go through links of the archive or take the place of one, end as with GNU's tar (`tests/tar_fuzz.py`: random archives, unpacked by both). No member is unpacked outside of the directory, whatever the archive's links say. (A link out of it that was there before is followed, as one that you have made yourself.)
+- A packed archive that is cut short or damaged behind its last member is an error.
 - `gzip` knows its levels, and keeps the mode and the time of the file.
+- `cp` gives a new file the permission bits of what a link leads to, not the link's own (0777), and leaves those of a file that was there; setuid is copied by `-p` only. `-a` and `-d` keep hard links among what is copied, and an old target's other names keep the old bytes. A link that leads nowhere is not written through.
 
 ### Fixed
 
-Over random inputs (`tests/bytes_fuzz.py`), 936 runs in 3,000 gave neither busybox's bytes nor GNU's. None in 20,000 does now.
+Over random inputs (`tests/bytes_fuzz.py`), 936 runs in 3,000 gave neither busybox's bytes nor GNU's. None in 20,000 does now. Of random `cp`, `mv` and `ln` commands on names of a few files (`tests/names_fuzz.py`), 351 in 1,500 left another tree or another kind of status than GNU's; none in 16,000 does now.
 
 - **A `\r` before the newline is kept** by `cut`, `grep`, `sort`, `uniq`, `nl`, `rev`, `tac`, `comm`, `paste`, `expand`, `unexpand` and `fold`. They took it away.
 - **`dd`** knows `ibs=`, `obs=`, `conv=sync`, `conv=fsync`, `iflag=skip_bytes,count_bytes`, `oflag=seek_bytes,append`, and refuses what it does not know: `ibs=2 skip=1` copied nothing, `count=x` everything, and `conv=ucase` was passed over, each with status 0.

@@ -7,7 +7,7 @@ must be written, and what is asked for a count must stop there.
 
     tests/memory.py NURLBOX
 """
-import os, resource, subprocess, sys, tempfile, threading
+import os, resource, struct, subprocess, sys, tempfile, threading, zlib
 
 NB = os.path.abspath(sys.argv[1])
 SMALL, LARGE, MORE = 2 << 20, 32 << 20, 1024  # (kilobytes, as ru_maxrss is)
@@ -54,6 +54,29 @@ def peak(args, path, piped, where):
     return usage.ru_maxrss, os.waitstatus_to_exitcode(status)
 
 
+def one_block(path, n):
+    """A gzip file of one block, however much it stands for: `a`, and then matches
+    of 258 bytes from one byte back. Eight of them are 13 bytes."""
+    bits, at = 0b011 | int(f"{0x30 + 97:08b}"[::-1], 2) << 3, 11
+    for _ in range(16):
+        bits |= int("11000101"[::-1], 2) << at
+        at += 13
+    head = bits.to_bytes((at + 7) // 8, "little")
+    rounds = n // (258 * 8)
+    crc, left = zlib.crc32(b"a"), rounds * 258 * 8
+    with open(path, "wb") as f:
+        f.write(b"\x1f\x8b\x08\0\0\0\0\0\0\3" + head[:1])
+        for k in range(rounds):
+            f.write(head[1:14])
+        # (The end of the block is seven zero bits behind the 11 + 104 n.)
+        f.write(bytes([head[1] & 7, 0]))
+        while left:
+            piece = b"a" * min(left, 1 << 16)
+            crc = zlib.crc32(piece, crc)
+            left -= len(piece)
+        f.write(struct.pack("<II", crc, rounds * 258 * 8 + 1))
+
+
 fails = 0
 runs = 0
 with tempfile.TemporaryDirectory(prefix="nurlbox-memory.") as work:
@@ -91,6 +114,24 @@ with tempfile.TemporaryDirectory(prefix="nurlbox-memory.") as work:
             if seen[1] > seen[0] + MORE:
                 print(f"FAIL {' '.join(tool)}{' (pipe)' if piped else ''}: {seen[0]} KB for {SMALL >> 20} MB, {seen[1]} KB for {LARGE >> 20} MB")
                 fails += 1
+
+    # A single block, and a byte of it that stands for a thousand.
+    seen = []
+    for n in (SMALL, LARGE, 8 * LARGE):
+        path = os.path.join(work, f"block{n}.gz")
+        one_block(path, n)
+        kb, status = peak(["gunzip", "-c", path], path, False, work)
+        seen.append(kb)
+        out = subprocess.Popen([NB, "gunzip", "-c", path], stdout=subprocess.PIPE)
+        count = subprocess.run([NB, "wc", "-c"], stdin=out.stdout, capture_output=True, text=True).stdout.strip()
+        out.stdout.close()
+        if status or out.wait() or count != str(n // (258 * 8) * 258 * 8 + 1):
+            print(f"FAIL gunzip of one block of {n} bytes: status {status}, {count} bytes")
+            fails += 1
+    runs += 1
+    if seen[2] > seen[0] + MORE or seen[2] > 12000:
+        print(f"FAIL gunzip of one block: {seen} KB for 2, 32 and 256 MB")
+        fails += 1
 
     # Without an end.
     counting = "i=0; while :; do echo $i word; i=$((i+1)); done"
