@@ -145,7 +145,7 @@ $ `tv_core.nu`
     }
     // (kept in a slot while a destructor runs that may stop, it is handed back out of there)
     : String kept ( __tn_kept f out . h res )
-    ? > ( string_len kept ) 0 {
+    ? && > ( string_len kept ) 0 ! ( ll_fn_has f `.zkept` ) {
         : String back ( string_from `  ret ` )
         ( string_push_str back ( string_data hty ) )
         ( string_push_str back ` ` )

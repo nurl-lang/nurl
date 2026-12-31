@@ -1096,6 +1096,21 @@ $ `util.nu`
     ^ F
 }
 
+// Is `word` in a name or a line of `f`? A reader that makes registers of its own with it in their names
+// leaves such a function as it is.
+@ ll_fn_has LlFn f s word → b {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . f params ) { ? ( string_contains ( vec_at [String] . f params k ) word ) { ^ T } {} = k + k 1 }
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) { ? ( string_contains ( vec_at [String] ls j ) word ) { ^ T } {} = j + j 1 }
+        = b + b 1
+    }
+    ^ F
+}
+
 // A mark at each place that a register of `m` may have by its last two letters and its length: one
 // whose place has none is not in `m`, and is not looked for (ll_names_marked).
 @ ll_marks ( HashMap String i ) m → ( Vec b ) {
