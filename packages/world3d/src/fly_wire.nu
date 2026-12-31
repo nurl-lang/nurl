@@ -181,7 +181,7 @@ $ `fly.nu`
         : i z ? < + k 1 lists ( vec_at [i] . w starts + k 1 ) ( slice_len [u] all )
         : ( Slice u ) s ( slice_window [u] all a - z a )
         : i before ( vec_len [u] data )
-        : b skin & >= k 3 < k - lists 5
+        : b skin & >= k 3 < k - lists 6
         ? skin { ( vec_extend [u] data ( __skin ( slice_window [u] s 0 ( __square_bytes ( slice_len [u] s ) ) ) ) ) } {
             : i late - lists k
             : ( Vec u ) laid ? == k 0 ( __slopes s places ) ? == k 1 {

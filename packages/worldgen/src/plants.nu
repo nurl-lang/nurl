@@ -170,11 +170,13 @@ $ `deps/flora/src/tree.nu`
 }
 
 // A trunk on the ground, along x, broken at one end, stubs of limbs on it.
-@ log_part i seed f len f thick → Part {
+@ log_part i seed f len f thick → Part { ^ ( log_part_in seed len thick 28 24.0 ) }
+
+// …of `around` sides, in `rows` rings a metre.
+@ log_part_in i seed f len f thick i around f rows → Part {
     : ~ Part p ( part_new 0 )
     : ~ Luck l ( luck_new + seed 8300 )
-    : i around 28
-    : i up # i * len 24.0
+    : i up # i * len rows
     : ~ i j 0
     ~ <= j up {
         : f t / # f j # f up

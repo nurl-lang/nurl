@@ -17,6 +17,7 @@ $ `deps/scene3d/src/scene3d.nu`
 $ `deps/worldgen/src/worldgen.nu`
 $ `deps/worldgen/src/sites.nu`
 $ `deps/flora/src/grow.nu`
+$ `deps/flora/src/floor.nu`
 
 // The land of a seed: each has its own height, sharpness, season and rivers.
 @ fly_plan i seed → Plan {
@@ -221,6 +222,60 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         = k + k 1
     }
     ( string_push_str . out head `]` )
+    // trunks that fell long ago
+    ( __key out `logs` )
+    ( string_push_str . out head `[` )
+    = k 0
+    ~ < k 3 {
+        : ~ Scene sc ( scene_new `log` )
+        : ~ Part r ( log_part_in + + * . p seed 1000 90 k + 4.0 * 1.6 # f k + 0.13 * 0.05 # f % * 2 k 3 14 6.0 )
+        = . r material ( scene_material sc ( material_new `log` ( v3_all 1.0 ) 0.0 0.9 ) )
+        ? > k 0 { ( string_push_str . out head `,` ) } {}
+        = from ( __mesh out sc ( mesh_of_part `log` r . r material ) 5.0 1.0 1000000 @ Clad { Whole } k from )
+        = k + k 1
+    }
+    ( string_push_str . out head `]` )
+    ( __floor out p from )
+}
+
+@ __pair_of inout FlyPack out s name f a f b2 → v {
+    ( string_push_str . out head `,"` ) ( string_push_str . out head name ) ( string_push_str . out head `":[` )
+    ( string_push_float . out head a ) ( string_push_str . out head `,` ) ( string_push_float . out head b2 ) ( string_push_str . out head `]` )
+}
+
+// The plants of the forest floor, near by and further off, and what each of them needs: the
+// page puts them where it is so (`floor_suits`, in its own words).
+@ __floor inout FlyPack out Plan p i from0 → v {
+    : ~ i from from0
+    ( __key out `floor` )
+    ( string_push_str . out head `[` )
+    : ~ i k 0
+    ~ < k FLOOR_KINDS {
+        : FloorKind t ( floor_kind k )
+        : ~ Scene sc ( scene_new `floor` )
+        : FloorPaint c ( floor_paint sc t )
+        : Mesh m ( floor_mesh t c . p autumn + + * . p seed 100 300 k )
+        : f size 1.8
+        : Clad clad ?? . t build { Frond → @ Clad { Leafage ( f_max 0.007 * 0.030 . t leaf ) } _ → @ Clad { Whole } }
+        ? > k 0 { ( string_push_str . out head `,` ) } {}
+        ( string_push_str . out head `{"name":"` ) ( string_append . out head . t name )
+        ( string_push_str . out head `","size":` ) ( string_push_float . out head size )
+        ( string_push_str . out head `,"through":0.40,"high":` ) ( string_push_float . out head . t high )
+        ( string_push_str . out head `,"shade":` ) ( string_push_float . out head . t shade )
+        ( string_push_str . out head `,"often":` ) ( string_push_float . out head . t often )
+        ( __pair_of out `rich` . t rich0 . t rich1 )
+        ( __pair_of out `wet` . t wet0 . t wet1 )
+        ( string_push_str . out head `,"near":` )
+        = from ( __mesh out sc m size . t high 100000 clad k from )
+        // (of what stands further off no stem is seen)
+        : ~ Mesh few ( mesh_new `few` )
+        ~ r . m parts { ? == . r material . c leaf { ( vec_push [Part] . few parts r ) } {} }
+        ( string_push_str . out head `,"far":` )
+        = from ( __mesh out sc few size . t high 84 clad k from )
+        ( string_push_str . out head `}` )
+        = k + k 1
+    }
+    ( string_push_str . out head `]` )
 }
 
 // ── the wood ──
@@ -278,12 +333,11 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 }
 
 // Eight bytes a tree: where it stands in its square, its form, how large, how turned, how light.
-@ __trees inout FlyPack out GpuKit kit World w ( Vec TreeForm ) forms → v {
+@ __trees inout FlyPack out GpuKit kit World w ( Vec TreeForm ) forms WoodMap wood → v {
     : Plan p . w plan
     : ( Vec TreeKind ) all ( vec_new [TreeKind] )
     : ~ i k 0
     ~ < k TREES { ( vec_push [TreeKind] all ( tree_species k ) ) = k + k 1 }
-    : WoodMap wood ( __wood_map w all )
     : Stands standing ( stand_trees kit w ( soil_new kit w ( vec_new [V3] ) ) )
     : i n ( stands_len standing )
     : f wide / . p size # f SQUARES
@@ -425,6 +479,20 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     }
     ( string_push_str . out head `]` )
 
+    // what the soil is to plants: how rich, how wet
+    : ( Vec TreeKind ) all ( vec_new [TreeKind] )
+    = k 0
+    ~ < k TREES { ( vec_push [TreeKind] all ( tree_species k ) ) = k + k 1 }
+    : WoodMap wood ( __wood_map w all )
+    ( __number out `sites` # f . wood n )
+    ( __list out `site` )
+    = k 0
+    ~ < k * . wood n . wood n {
+        ( vec_push [u] . out data # u # i * 255.0 ( f_clamp # f ( vec_at [f32] . wood more * 4 k ) 0.0 1.0 ) )
+        ( vec_push [u] . out data # u # i * 255.0 ( f_clamp # f ( vec_at [f32] . wood more + * 4 k 1 ) 0.0 1.0 ) )
+        = k + k 1
+    }
+
     // the mountains outside
     : Part far ( vec_at [Part] . ( vec_at [Mesh] . sc meshes 0 ) parts 0 )
     ( __number out `beyond_corners` # f ( vec_len [u32] . far idx ) )
@@ -449,7 +517,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ( __color out `heather` ( v3_lerp ( v3 0.075 0.075 0.030 ) ( v3 0.13 0.062 0.030 ) a ) )
     : ( Vec TreeForm ) forms ( __form_list )
     ( __forms out p forms )
-    ( __trees out kit w forms )
+    ( __trees out kit w forms wood )
 
     ^ out
 }

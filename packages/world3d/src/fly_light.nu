@@ -189,7 +189,7 @@ void main() {
 </script>
 
 <script type="x-shader" id="ground_f">
-in vec3 v_at; out vec4 o; uniform sampler2DArray t_skin; uniform vec4 u_layer[4]; uniform vec3 u_wood; uniform float u_leaves;
+in vec3 v_at; out vec4 o; uniform sampler2DArray t_skin; uniform sampler2D t_site; uniform vec4 u_layer[4]; uniform vec3 u_wood; uniform float u_leaves;
 vec3 skin(float k, vec2 p, float across) { vec2 q = mat2(0.825, 0.565, -0.565, 0.825) * p / across; vec3 a = texture(t_skin, vec3(q, k)).rgb; vec3 b = texture(t_skin, vec3(q.yx * 0.137 + 0.37, k)).rgb; return mix(vec3(0.36), a, k < 0.5 ? 0.42 : 0.85) * (0.45 + 1.1 * b); }
 void main() {
     vec2 u = to_uv(v_at.xz); vec4 nm = texture(t_normal, u); vec3 n; n.xz = nm.xy * 2.0 - 1.0; n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz))); vec3 r = v_at - eye.xyz; float d = length(r);
@@ -198,8 +198,18 @@ void main() {
     k = max(k + vec4(w, -w, w * 0.5, -0.2 * w) * step(0.02, k) * 0.6, 0.0); k = k * k; k /= max(dot(k, vec4(1.0)), 1e-3);
     vec3 c = vec3(0.0); float steep = smoothstep(0.80, 0.60, n.y);
     if (k.x > 0.01) { vec3 s = skin(0.0, v_at.xz, u_layer[0].w); if (steep > 0.01) { vec2 side = abs(n.x) > abs(n.z) ? v_at.zy : v_at.xy; s = mix(s, skin(0.0, side, u_layer[0].w), steep); } c += k.x * u_layer[0].rgb * s; }
-    if (k.y > 0.01) { c += k.y * u_layer[1].rgb * skin(1.0, v_at.xz, u_layer[1].w); }
-    if (k.z > 0.01) { c += k.z * u_layer[2].rgb * skin(2.0, v_at.xz, u_layer[2].w); }
+    // what lies on the soil follows from how it feeds and how wet it is: lichen on barren heaths,
+    // feather mosses on the common ones, peat moss in mires, litter and mould in groves
+    if (k.y + k.z > 0.01) {
+        vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; vec3 base = (k.y * u_layer[1].rgb * skin(1.0, v_at.xz, u_layer[1].w) + k.z * u_layer[2].rgb * skin(2.0, v_at.xz, u_layer[2].w)) / (k.y + k.z);
+        float p = texture(t_detail, v_at.xz / 3.1).b * 0.6 + fine.b * 0.4; float q = mid.b; float grainy = 0.55 + 0.9 * texture(t_detail, v_at.xz / 0.43).b;
+        float bog = smoothstep(0.70, 0.86, s.g) * (1.0 - 0.7 * smoothstep(0.75, 0.95, s.r)); float dry = 1.0 - smoothstep(0.35, 0.60, s.g);
+        float lichen = dry * smoothstep(0.30, 0.06, s.r) * smoothstep(0.30, 0.52, p + 0.25 * (q - 0.5) + 0.25 * (0.15 - s.r));
+        float moss = smoothstep(0.10, 0.34, s.r) * (1.0 - 0.72 * smoothstep(0.62, 0.84, s.r)) * smoothstep(0.26, 0.50, p + 0.30 * (q - 0.5) + 0.12) * (1.0 - bog);
+        vec3 moss_c = mix(vec3(0.062, 0.082, 0.016), vec3(0.105, 0.112, 0.022), smoothstep(0.40, 0.62, fine.b)); vec3 peat = mix(vec3(0.120, 0.140, 0.028), vec3(0.150, 0.060, 0.030), smoothstep(0.52, 0.66, texture(t_detail, v_at.zx / 11.0).b));
+        base = mix(base, base * vec3(0.72, 0.62, 0.50), smoothstep(0.78, 0.95, s.r)); base = mix(base, moss_c * grainy, moss * 0.88); base = mix(base, vec3(0.165, 0.172, 0.135) * grainy, lichen * 0.85); base = mix(base, peat * grainy, bog * 0.9);
+        c += (k.y + k.z) * base;
+    }
     c += k.w * u_layer[3].rgb;
     float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0); n = normalize(n + vec3(g.x, 0.0, g.y));
     // wet at the water's edge
@@ -257,13 +267,22 @@ void main() {
 }
 </script>
 <script type="x-shader" id="mesh_f">
-uniform float u_through; in vec3 v_at; in vec3 v_n; in vec4 v_c; in vec2 v_open; in vec3 v_twig; in vec4 v_sky; in vec3 v_thru; in vec3 v_air; out vec4 o;
+uniform float u_through; uniform sampler2D t_site; in vec3 v_at; in vec3 v_n; in vec4 v_c; in vec2 v_open; in vec3 v_twig; in vec4 v_sky; in vec3 v_thru; in vec3 v_air; out vec4 o;
 void main() {
     if (v_open.y < 1.0 && grain(gl_FragCoord.xy) >= v_open.y) { discard; }
     float a = cover(v_twig); if (a < 0.04) { discard; }
     vec3 n = normalize(v_n); vec3 dir = normalize(v_at - eye.xyz); if (v_c.a < 0.5 && dot(n, dir) > 0.0) { n = -n; }
+    // stones are green with moss from above, more so in the shade of a wood that is not dry
+    vec3 own = v_c.rgb; if (u_through <= 0.0) { vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; float wood = textureLod(t_normal, to_uv(v_at.xz), 0.0).a; float p = texture(t_detail, v_at.xz / 1.9 + v_at.y * 0.21).b; own = mix(own, vec3(0.066, 0.086, 0.016) * (0.55 + 0.9 * texture(t_detail, v_at.xz / 0.37).b), smoothstep(0.0, 0.5, n.y + 1.6 * (p - 0.5) - 0.5 + 0.7 * wood * smoothstep(0.1, 0.5, s.g)) * wood); }
+    // bark is furrowed along the trunk; a birch's has dark scars across it
+    else if (v_c.a < 0.5) {
+        float d = distance(v_at, eye.xyz); float near = 1.0 - smoothstep(18.0, 45.0, d); if (near > 0.0) {
+            float turn = atan(n.z, n.x); float l = max(0.0, log2(d * 0.45)); float white = smoothstep(0.16, 0.30, own.g); float a = textureLod(t_detail, vec2(turn * 0.42, v_at.y * 0.16), l).b; float b = textureLod(t_detail, vec2(turn * 0.95 + 0.3, v_at.y * 0.55), l).b;
+            float rough = 0.42 + 1.15 * smoothstep(0.30, 0.66, a * 0.6 + b * 0.4); float scar = smoothstep(0.60, 0.68, textureLod(t_detail, vec2(turn * 0.10, v_at.y * 1.7), l).b); own *= mix(1.0, mix(rough, 1.0 - 0.78 * scar, white), near);
+        }
+    }
     float shade = v_sky.a * map_shade(v_at, n * 2.0 + sun.xyz * 3.0);
-    vec3 c = v_c.a > 0.5 ? leaf_light(v_c.rgb, n, v_open.x, u_through, shade, dir, v_sky.rgb) : v_c.rgb / PI * (sunlight.rgb * shade * sat(dot(n, sun.xyz)) + v_sky.rgb * v_open.x);
+    vec3 c = v_c.a > 0.5 ? leaf_light(v_c.rgb, n, v_open.x, u_through, shade, dir, v_sky.rgb) : own / PI * (sunlight.rgb * shade * sat(dot(n, sun.xyz)) + v_sky.rgb * v_open.x);
     o = vec4(c * v_thru + v_air, a);
 }
 </script>
@@ -327,12 +346,14 @@ void main() {
 
 <script type="x-shader" id="grass_v">
 layout(location = 0) in vec4 a_blade; layout(location = 1) in vec4 a_root; layout(location = 2) in vec4 a_block; // side, up, bend, which; root in the block, turn, chance
-uniform vec3 u_grass, u_berry, u_heather; out vec3 v_at; out vec3 v_c; out vec3 v_n; out float v_up;
+uniform vec3 u_grass, u_berry, u_heather; uniform float u_plants; uniform sampler2D t_site; out vec3 v_at; out vec3 v_c; out vec3 v_n; out float v_up;
 void main() {
     vec2 r = a_block.xy + a_root.xy * a_block.z; vec2 u = to_uv(r); vec4 k = textureLod(t_kinds, u, 0.0); vec4 nm = textureLod(t_normal, u, 0.0); float d = distance(r, eye.xz); float y = grid(t_height, r); float over = y - grid(t_water, r);
     float n1 = textureLod(t_detail, r / 17.0, 0.0).b; float n2 = textureLod(t_detail, r.yx / 53.0, 0.0).b; float soil = k.y + k.z; float there = soil * step(a_root.w, soil * 1.25 - 0.2) * step(0.12, over) * smoothstep(a_block.w, a_block.w * 0.7, d + 9.0 * a_root.w);
     // leaves of berries under the trees, grass and heather where it is open
     float berry = step(0.50, n1 * 0.7 + n2 * 0.3 + 0.16 * (k.y - k.z) + 0.10 * (a_root.w - 0.5)); float heath = (1.0 - berry) * step(0.52, n2 + 0.2 * (a_root.w - 0.5)) * step(0.35, k.z);
+    // (near by the shrubs of the floor stand there themselves; barren and boggy ground has less grass)
+    vec2 s = textureLod(t_site, r / land.x + 0.5, 0.0).rg; if (berry + heath > 0.5) { there *= smoothstep(0.55, 0.95, d / max(u_plants, 1.0) + 0.25 * (a_root.w - 0.5)); } there *= step(a_root.w * 0.9, smoothstep(-0.12, 0.42, s.r));
     float high = berry > 0.5 ? 0.20 : (heath > 0.5 ? 0.26 : 0.30 + 0.35 * smoothstep(0.45, 0.62, n2)); float wide = berry > 0.5 ? 0.035 : (heath > 0.5 ? 0.013 : 0.0065); high *= (0.6 + 0.8 * fract(a_root.w * 7.31)) * there; wide *= 1.0 + d * 0.045;
     float t = eye.w; float up = a_blade.y; float a = a_root.z; vec2 along = vec2(cos(a), sin(a)); vec2 side = vec2(-along.y, along.x); float w = berry > 0.5 ? sin(up * 2.9 + 0.25) : 1.0 - up * 0.85; float g = 0.5 + 0.5 * sin(t * 1.3 + dot(r, vec2(0.31, 0.22))); vec2 blow = vec2(0.8, 0.45) * (0.10 + 0.22 * g + 0.05 * sin(t * 5.0 + a_root.w * 40.0));
     vec2 off = side * a_blade.x * wide * w + along * a_blade.z * up * up * high * 0.9 + blow * up * up * high; vec3 p = vec3(r.x + off.x, y - 0.02 + up * high * (1.0 - 0.25 * a_blade.z * up), r.y + off.y); v_at = p; v_up = up;

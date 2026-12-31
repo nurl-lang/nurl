@@ -4,6 +4,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/float.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `src/grow.nu`
+$ `src/floor.nu`
 
 : Tally { i bad }
 
@@ -56,6 +57,42 @@ $ `src/grow.nu`
     : ~ f most 0.0
     ~ p line { = most ( f_max most ( v3_dist p ( v3_lerp a b2 / - . p y . a y ( f_max 0.01 - . b2 y . a y ) ) ) ) }
     ^ / most . g high
+}
+
+// The floor plant that takes most of the ground there.
+@ rules Habitat h → i {
+    : ~ i best -1
+    : ~ f most 0.0
+    : ~ i k 0
+    ~ < k FLOOR_KINDS { : f s ( floor_suits ( floor_kind k ) h ) ? > s most { = most s = best k } {} = k + k 1 }
+    ^ best
+}
+
+@ floor_checks inout Tally t → v {
+    ( say t == LING ( rules ( place 0.12 0.2 0.6 0.3 ) ) `heather rules a dry heath` )
+    ( say t == LINGONBERRY ( rules ( place 0.30 0.25 0.5 0.3 ) ) `lingonberry the heath that is less dry` )
+    ( say t == BILBERRY ( rules ( place 0.55 0.45 0.4 0.3 ) ) `bilberry the fresh one` )
+    ( say t == WOOD_SORREL ( rules ( place 0.78 0.45 0.3 0.2 ) ) `wood sorrel the herb-rich one` )
+    ( say t == OSTRICH_FERN ( rules ( place 0.95 0.82 0.4 0.1 ) ) `ostrich ferns a grove by a brook` )
+    ( say t > ( floor_suits ( floor_kind LABRADOR_TEA ) ( place 0.25 0.88 0.5 0.3 ) ) 0.5 `labrador tea stands in a pine mire` )
+    ( say t < ( floor_suits ( floor_kind LABRADOR_TEA ) ( place 0.25 0.3 0.5 0.3 ) ) 0.01 `and on no dry heath` )
+    : ~ b whole T
+    : ~ b low T
+    : ~ b again T
+    : ~ i k 0
+    ~ < k FLOOR_KINDS {
+        : FloorKind fk ( floor_kind k )
+        : ~ Scene sc ( scene_new `f` )
+        : FloorPaint c ( floor_paint sc fk )
+        : Mesh m ( floor_mesh fk c 0.5 7 )
+        ? ( all_finite m ) {} { = whole F }
+        ~ p . m parts { : ~ i j 0 ~ < j ( part_vertices p ) { ? > . ( at3 . p pos j ) y + 0.05 * 1.6 . fk high { = low F } {} = j + j 1 } }
+        ? ( same_mesh m ( floor_mesh fk c 0.5 7 ) ) {} { = again F }
+        = k + k 1
+    }
+    ( say t whole `every floor plant is whole` )
+    ( say t low `none is much higher than its kind` )
+    ( say t again `and the same plant again` )
 }
 
 @ main → i {
@@ -120,6 +157,7 @@ $ `src/grow.nu`
     ( say t crooked `those that are bent are bent` )
     ( say t aged `old crowns are wider than young ones` )
     ( say t again `the same tree again` )
+    ( floor_checks t )
     ? > . t bad 0 { ( nurl_println `flora: FAILED` ) ^ 1 } {}
     ( nurl_println `flora: all passed` )
     ^ 0

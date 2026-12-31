@@ -8,6 +8,7 @@
 - `sites.nu`: what each place is to a plant. `habitat_at` gives soil, water, light and slope,
   in the shares forest types have in Finland; `tree_odds` says which species stand there and
   `wood_years` how old the wood is.
+- `log_part_in`: a fallen trunk of as many sides and rings as asked for.
 - Trees stand straight, as most do; one in two hundred is bent for good (`BENT_SHARE`,
   `growth_bent`). Until now each species had a few forms, some of them bent, so a wood was
   full of the same crooked birch.

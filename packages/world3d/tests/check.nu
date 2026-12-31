@@ -53,7 +53,7 @@ $ `src/fly_wire.nu`
             ?? ( json_obj_get j `wire` ) { T v → { : ~ i k 0 ~ < k ( json_arr_len v ) { ?? ( json_arr_get v k ) { T x → { ( vec_push [i] long ( json_as_int x ) ) } F → {} } = k + k 1 } } F → {} }
             : ~ i sum + 4 head
             ~ x long { = sum + sum x }
-            ( __ok t & == 11 ( vec_len [i] long ) == sum ( vec_len [u] b ) `its lists fill it` )
+            ( __ok t & == 12 ( vec_len [i] long ) == sum ( vec_len [u] b ) `its lists fill it` )
             ( __ok t == ( __num j `whole` ) ( vec_len [u] . w data ) `it says how long it was` )
             : i n . w n
             ?? ( zlib_decompress ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] b ) + 4 head ( vec_at [i] long 0 ) ) ) ) {

@@ -176,12 +176,13 @@ $ `deps/vmath/src/vmath.nu`
 // drier, one to the north moister and poorer in light.
 @ habitat_wet Habitat s → f { ^ ( f_clamp - . s wet * * 0.30 . s south ( f_min 1.0 * 1.6 . s slope ) 0.0 1.0 ) }
 
-@ __within f x f lo f hi f soft → f { ^ * ( f_smoothstep - lo soft + lo * 0.35 soft x ) - 1.0 ( f_smoothstep - hi * 0.35 soft + hi soft x ) }
+// How far x is within lo … hi: 1 well inside, 0 a while outside.
+@ habitat_within f x f lo f hi f soft → f { ^ * ( f_smoothstep - lo soft + lo * 0.35 soft x ) - 1.0 ( f_smoothstep - hi * 0.35 soft + hi soft x ) }
 
 // How well the place suits: 0 not at all, 1 as well as any.
 @ tree_suits TreeKind t Habitat s → f {
     : f warm ( f_smoothstep -0.12 0.06 - + . t north * 0.10 . s south . s north )
-    ^ * * ( __within . s rich . t rich0 . t rich1 0.14 ) ( __within ( habitat_wet s ) . t wet0 . t wet1 0.14 ) * warm ( f_lerp 1.0 ( f_max 0.03 . t shade ) - 1.0 ( f_smoothstep 0.0 0.5 . s light ) )
+    ^ * * ( habitat_within . s rich . t rich0 . t rich1 0.14 ) ( habitat_within ( habitat_wet s ) . t wet0 . t wet1 0.14 ) * warm ( f_lerp 1.0 ( f_max 0.03 . t shade ) - 1.0 ( f_smoothstep 0.0 0.5 . s light ) )
 }
 
 // How high it is after so many years there, m.
