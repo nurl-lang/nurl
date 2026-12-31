@@ -4357,14 +4357,13 @@ unsafe @ __table_ctl inout InterpImpl it → i { ^ # i . . it table ctl }
 // calls it, while __jit_run runs on it: the instance is behind a Locked and
 // does not move meanwhile, and jit_co, which it owns, is the environment.
 unsafe @ __jit_bridge inout InterpImpl it → v {
-    // The inline call-out bridge: decompose a capturing closure into
-    // (fn, env) the way recover/thread_spawn do — the emitted code calls
-    // fn(env) directly. The instance keeps its own copy of the env
-    // (jit_co, released with the instance; the closure itself is dropped
-    // at the end of this scope, docs/MEMORY.md §7.4).
-    // (The bridge runs against THIS instance: it captures the address.)
-    : ~ * InterpImpl itp ( mem_addr it )
-    : ( @ v ) co \ → v { ( __jit_inline_co . itp 0 ) }
+    // The inline call-out bridge: a closure taken apart into (fn, env), which the
+    // emitted code calls as fn(env). The instance keeps a copy of the env (jit_co);
+    // the closure ends with this scope (docs/MEMORY.md §7.4). It captures the
+    // address of THIS instance as a value: nurlc 0.108.0 took a `~` pointer that
+    // the body writes through by reference, a place that ends with this scope, too.
+    : *InterpImpl at ( mem_addr it )
+    : ( @ v ) co \ → v { : ~ * InterpImpl itp at ( __jit_inline_co . itp 0 ) }
     : *u cofn # *u co 0
     : *u coenv ( nurl_closure_clone # *u co 1 )
     = . it jit_co @ JitCoEnv { # s coenv }
