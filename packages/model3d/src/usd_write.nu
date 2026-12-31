@@ -476,13 +476,13 @@ $ `fbx_keys.nu`
     ( __close w )
 }
 
-// Every part of a mesh as a Mesh of its own under `above`. `skin`: whose joints
-// hold its vertices, -1 for none.
+// Every part of a mesh as a Mesh of its own under `above`, one without triangles
+// as Points. `skin`: whose joints hold its vertices, -1 for none.
 @ __parts inout UsOut w Scene sc Mesh m String above b shapes i skin → v {
     ~ p . m parts {
         : String name ( __unique w above ( string_from `mesh` ) `mesh` )
         : b bent | shapes >= skin 0
-        ( __def w `def Mesh` name . m name ? bent `prepend apiSchemas = ["SkelBindingAPI", "MaterialBindingAPI"]` `prepend apiSchemas = ["MaterialBindingAPI"]` )
+        ( __def w ? ( __is_cloud p ) `def Points` `def Mesh` name . m name ? bent `prepend apiSchemas = ["SkelBindingAPI", "MaterialBindingAPI"]` `prepend apiSchemas = ["MaterialBindingAPI"]` )
         ( __part w sc p ( __under above name ) shapes skin )
         ( __close w )
     }
@@ -496,14 +496,17 @@ $ `fbx_keys.nu`
     ? > n 0 {
         ( __line w `float3[] extent = [` ) ( __tuple w . box lo ) ( __put w `, ` ) ( __tuple w . box hi ) ( __put w `]` ) ( __end w )
     } {}
-    ( __line w `int[] faceVertexCounts = [` )
+    : b cloud ( __is_cloud p )
     : ~ i k 0
-    ~ < k nt { ( __put w ? > k 0 `, 3` `3` ) = k + k 1 }
-    ( __put w `]` ) ( __end w )
-    ( __line w `int[] faceVertexIndices = [` )
-    = k 0
-    ~ < k * 3 nt { ? > k 0 { ( __put w `, ` ) } {} ( string_push_int . w o # i ( vec_at [u32] . p idx k ) ) = k + k 1 }
-    ( __put w `]` ) ( __end w )
+    ? cloud {} {
+        ( __line w `int[] faceVertexCounts = [` )
+        ~ < k nt { ( __put w ? > k 0 `, 3` `3` ) = k + k 1 }
+        ( __put w `]` ) ( __end w )
+        ( __line w `int[] faceVertexIndices = [` )
+        = k 0
+        ~ < k * 3 nt { ? > k 0 { ( __put w `, ` ) } {} ( string_push_int . w o # i ( vec_at [u32] . p idx k ) ) = k + k 1 }
+        ( __put w `]` ) ( __end w )
+    }
     : b tinted ( __is_tinted sc p )
     ?? ( vec_get [String] ? tinted . w tinted . w mats . p material ) { T mp → { ( __line w `rel material:binding = <` ) ( __put w ( string_data mp ) ) ( __put w `>` ) ( __end w ) } F → {} }
     ? == ( vec_len [f32] . p nrm ) * 3 n { ( __array w `normal3f[] normals` . p nrm 3 F `interpolation = "vertex"` ) } {}
@@ -529,8 +532,10 @@ $ `fbx_keys.nu`
         ( __array w `float[] primvars:skel:jointWeights` . p weights 1 F `elementSize = 4; interpolation = "vertex"` )
     } {}
     ? shapes { ( __blends w p path ) } {}
-    ( __ln w `uniform token subdivisionScheme = "none"` )
+    ? cloud {} { ( __ln w `uniform token subdivisionScheme = "none"` ) }
 }
+
+@ __is_cloud Part p → b { ^ & == 0 ( vec_len [u32] . p idx ) > ( part_vertices p ) 0 }
 
 // The colours times `by`, and how much is there times `there`.
 @ __colours inout UsOut w ( Vec f32 ) col i n V3 by f there → v {
@@ -1161,7 +1166,12 @@ $ `fbx_keys.nu`
     ~ < k n { ? > k 0 { ( __put w `, ` ) } {} : V3 z . ( aff_split ( scatter_at c k ) ) s ( __put w `(` ) ( __num w . z x ) ( __put w `, ` ) ( __num w . z y ) ( __put w `, ` ) ( __num w . z z ) ( __put w `)` ) = k + k 1 }
     ( __put w `]` ) ( __end w )
     ( __def w `def Xform` ( string_from `Prototype` ) ( string_new ) `` )
-    ( __parts w sc m ( __under path ( string_from `Prototype` ) ) F -1 )
+    // (one of a crowd has the shape that the mesh itself says)
+    : ~ Mesh as ( mesh_new ( string_data . m name ) )
+    : Pose none @ Pose { ( vec_new [Aff] ) ( vec_new [( Vec f )] ) ( vec_new [b] ) }
+    = k 0
+    ~ < k ( vec_len [Part] . m parts ) { ( vec_push [Part] . as parts ( _flat_part sc none @ FlatPart { -1 . c mesh k ( aff_one ) ( string_new ) } ) ) = k + k 1 }
+    ( __parts w sc as ( __under path ( string_from `Prototype` ) ) F -1 )
     ( __close w )
     ( __close w )
 }

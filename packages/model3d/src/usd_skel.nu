@@ -160,13 +160,15 @@ $ `usd_mesh.nu`
 // is k + 1.
 : UsTies { i n Bonds bonds ( Vec i ) joints Aff bind }
 
+@ us_ties_none → UsTies { ^ @ UsTies { 0 ( bonds_new 0 ) ( vec_new [i] ) ( aff_one ) } }
+
 @ us_ties inout UsStage s UsPrim p i points f t → UsTies {
     : UsAttr ia ( us_attr s p US_PRIMVARS_SKEL_JOINT_INDICES )
     : UsAttr wa ( us_attr s p US_PRIMVARS_SKEL_JOINT_WEIGHTS )
     : ( Vec f ) ix ( us_nums_at s ia t )
     : ( Vec f ) w ( us_nums_at s wa t )
     : i n ( vec_len [f] ix )
-    ? | == n 0 != n ( vec_len [f] w ) { ^ @ UsTies { 0 ( bonds_new 0 ) ( vec_new [i] ) ( aff_one ) } } {}
+    ? | == n 0 != n ( vec_len [f] w ) { ^ ( us_ties_none ) } {}
     : b all == ( us_prop_word s p US_PRIMVARS_SKEL_JOINT_INDICES US_INTERPOLATION ) US_CONSTANT
     : i per ? all n ( whole_within ( us_prop_number s p US_PRIMVARS_SKEL_JOINT_INDICES US_ELEMENT_SIZE 1.0 ) 1 100000 )
     : Bonds o ( bonds_new points )

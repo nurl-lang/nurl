@@ -556,7 +556,4 @@ $ `usd_files.nu`
 
 @ us_stage_may inout UsStage s i n i width → b { ^ ( us_may . s state n width ) }
 
-// Is there room for that, without an error where there is not?
-@ us_stage_has UsStage s i n i width → b { ^ & ! ( us_bad . s state ) <= n / . . s state room width }
-
 @ us_stage_fail inout UsStage s s why → v { ( us_fail . s state why ) }
