@@ -235,7 +235,11 @@ $ `src/dynamic.nu`
 
 @ main → i {
     : String root ( env_var_or `ANOMALY_TEST_DIR` `./anomaly_tv_test` )
-    : !v IoErr _junk ( dir_remove_all ( string_data root ) )  // (of a run before)
+    // What a run before has left. (NotFound: there was none.)
+    ?? ( dir_remove_all ( string_data root ) ) {
+        T _ → {}
+        F e → { ?? e { NotFound → {} _ → { ( nurl_eprintln `the directory of an earlier run cannot be removed` ) ^ 1 } } }
+    }
     : Store st ( store_open ( string_data root ) )
     ( test_sequence st )
     ( test_absent st )

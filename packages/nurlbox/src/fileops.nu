@@ -943,7 +943,13 @@ $ `stdlib/core/slice.nu`
     ? | == 0 & flags CP_LINKS <= . st nlink 1 { ^ @ ?i {} } {}
     ?? ( map_get [String String] . seen at ( __cp_id st ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
         T first → {
-            ?? ( __ln_one ( string_data first ) dst F T ) { T _ → {} F e → { ^ @ ?i { T ( __cp_fail dst ( bx_ioerr e ) ) } } }
+            : !v IoErr joined ( __ln_one ( string_data first ) dst F T )
+            ? ( stat_is_symlink st ) {
+                // (macOS's link(2) follows a symlink and names what it leads to, and some
+                // file systems give a symlink no second name: it gets a copy, then.)
+                : b is ?? joined { T _ → ?? ( fs_lstat dst ) { T now → ( stat_is_symlink now ) F _ → F } F _ → F }
+                ? ! is { ^ @ ?i {} } {}
+            } { ?? joined { T _ → {} F e → { ^ @ ?i { T ( __cp_fail dst ( bx_ioerr e ) ) } } } }
             ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
             ^ @ ?i { T 0 }
         }
