@@ -207,6 +207,9 @@ $ `src/interp.nu`
         ( exec_func it ( module_export_func m `exit` ) )
         ( nurl_print `exit: ` ) ( nurl_println_int ( interp_exit_code it ) )
         ? | ! ( interp_exited it ) != 7 ( interp_exit_code it ) { ( nurl_println `FAIL: want an exit with 7` ) = g_fail + g_fail 1 } {}
+        ( interp_reset it )
+        ( exec_func it ( module_export_func m `_start` ) )
+        ? | ( interp_trapped it ) != 0 ( interp_exit_code it ) { ( nurl_println `FAIL: _start ends with what the call before it ended with` ) = g_fail + g_fail 1 } {}
         ( ck it m `alone` `` 5 `` )
     }
     {

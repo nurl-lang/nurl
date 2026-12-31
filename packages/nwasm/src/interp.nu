@@ -681,12 +681,14 @@ unsafe @ __globals_near inout InterpImpl it → v {
     ^ ( locked_apply [InterpImpl i] . h l \ inout InterpImpl it → i { ^ ?? ( vec_get [i] . it vs k ) { T x → x F → 0 } } )
 }
 
-// Forget a trap and what is left on the value stack: the instance can be
+// Forget a trap, an exit and what is left on the value stack: the instance can be
 // called again, its memory, table and globals as they are. Where the program
 // had ended, its threads are over first.
 @ interp_reset Interp h → v {
     ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v {
         = . it halt 0
+        = . it exit_code 0
+        ( vec_clear [u] . it trapmsg )
         ( vec_clear [i] . it vs )
         ? ( __is_over . it group ) {
             ( __group_join . it group )
@@ -8407,12 +8409,14 @@ raw @ __net_span inout InterpImpl it i off i len → s {
 // they open and close sockets at once, and each step on the table is one
 // under its lock. No host call that can block is made while it is held.
 
-// A slot for host handle h; its index, 0 when h is none.
+// A slot for host handle h; its index, 0 when h is none. A socket opened while
+// the program ended may have missed the closing of them all (__group_over): it
+// is closed here, and the guest gets none.
 @ __net_reg inout InterpImpl it i h b tcp b listener → i {
     ? == h 0 { ^ 0 } {}
     : NetSlot x @ NetSlot { h tcp listener 1 0 ( vec_new [u] ) ( vec_new [Mutex] ) }
     ? ! tcp { ( vec_push [Mutex] . x peer ( mutex_new ) ) } {}
-    ^ ( locked_apply [Group i] . it group \ inout Group g → i {
+    : i idx ( locked_apply [Group i] . it group \ inout Group g → i {
         : i n ( vec_len [NetSlot] . g nets )
         : ~ i k 1
         ~ < k n {
@@ -8422,6 +8426,9 @@ raw @ __net_span inout InterpImpl it i off i len → s {
         ( vec_push [NetSlot] . g nets x )
         ^ n
     } )
+    ? ! ( __is_over . it group ) { ^ idx } {}
+    ( __net_let_go . it group idx -1 T )
+    ^ 0
 }
 
 // One host call on a socket: while this lives, `h` is a live host handle of

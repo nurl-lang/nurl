@@ -28,6 +28,8 @@ the release after it does.
   at where a loop goes back. It is at every call now.
 - **A thread in a UDP receive** is woken when its socket is closed, with the
   runtime of the release after 0.109.0 (AGORA-2117).
+- **`interp_reset` forgets the exit code and the trap's message**, too: a
+  `_start` that returned was told as an exit with the code of the call before.
 
 ## [3.17.1] — 2026-12-31
 
