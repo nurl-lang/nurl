@@ -2716,6 +2716,10 @@ run again.)
   runs.) A body that gives the binding a new value before it ends leaves
   it whole; where a `recover` catches a panic between the two, the binding
   counts as given away.
+- What another value keeps, on some paths at least, is no closure's to give
+  away, as it is not the function's own: `: ~ H b ( id a )  ? c { = b o } {}`,
+  where `id` lends `a` back, is refused in a closure that does `( eat b )`.
+  A plain name of a `sink` parameter, `: ~ H b a`, is given away with it.
 - A closure that took a value over where it was made and gives it away runs
   once: a second run that the function shows (another call, a loop, a call
   of a function that runs it, a second name of it) is an error. One to run
