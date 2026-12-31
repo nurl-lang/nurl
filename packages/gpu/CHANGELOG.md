@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.12] — 2026-12-31
+
+### Fixed
+
+- Memory may be made, released and waited for while a CUDA graph is captured, as
+  0.19.11 promised. On a real driver the first such call was refused and the graph
+  was lost (`gpu_graph_end` gave none): the capture was opened in the thread-local
+  mode. It is relaxed now, and `gpu_sync` waits for the package's own streams
+  instead of the context, which a driver refuses in any mode. (AGORA-2230)
+- `tests/sim`, the stand-in for the driver, refuses what a driver of API 13.2
+  refuses during a capture, in each of the three modes, and loses the graph.
+
 ## [0.19.11] — 2026-12-30
 
 What the device still uses is held, whatever a program lets go of. No signature

@@ -90,6 +90,7 @@ $ `src/dev.nu`
     : ( Vec ( Slice u ) ) from ( vec_new [( Slice u )] )
     ( vec_push [( Slice u )] from ( gpu_bytes_i ( slice_from_vec [i] threes ) ) )
     ( expect ( gk_dbuf_upload_batch kit to from T ) `a batch of uploads during a capture` )
+    ( expect ( gk_sync kit ) `a wait during a capture` )
     ( gk_autosync F )
     : b ok & & ( add kit x y 2 ) ( add kit y z 1 ) ( gk_replay l )
     ( gk_autosync T )
