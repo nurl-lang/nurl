@@ -51,6 +51,9 @@ $ `usd_skel.nu`
 // move, and its points over time.
 : UsMade { i mesh ( Vec UsBlend ) blends UsTies ties ( Vec f ) times }
 
+// A mesh with weights of its own, and the one whose parts it has.
+: UsShaped { i mesh i from }
+
 // A part of a mesh that shows both its sides.
 : UsBoth { i mesh i part }
 
@@ -69,6 +72,7 @@ $ `usd_skel.nu`
     ( Vec Motion ) motions
     ( Vec b ) one_sided  // by material: something that shows one side wears it
     ( Vec UsBoth ) both
+    ( Vec UsShaped ) shaped
     ( Vec UsCoarse ) coarse  // the surfaces that are still to be made
     KeyRoom keys
     i prims  // how many may still be visited
@@ -95,7 +99,7 @@ $ `usd_skel.nu`
     : ~ UsBuild b @ UsBuild {
         st ( us_looks ) @ UsClock { start ( us_rate st 0 ) unit } axes != up US_T_Z
         ( vec_new [i] ) 0 ( map_new [String i] ) ( vec_new [UsMade] ) ( vec_new [UsBones] ) ( vec_new [UsBound] ) ( vec_new [Motion] )
-        ( vec_new [b] ) ( vec_new [UsBoth] ) ( vec_new [UsCoarse] ) ( key_room ( slice_len [u] ( us_layer_bytes st 0 ) ) ) US_PRIMS_MOST steps
+        ( vec_new [b] ) ( vec_new [UsBoth] ) ( vec_new [UsShaped] ) ( vec_new [UsCoarse] ) ( key_room ( slice_len [u] ( us_layer_bytes st 0 ) ) ) US_PRIMS_MOST steps
     }
     = . . b s start start
     : UsPrim root ( us_prim_at . b s US_ROOT )
@@ -172,6 +176,11 @@ $ `usd_skel.nu`
     ? > ( vec_len [i] sk ) 0 { = . here skeleton ( vec_at [i] sk 0 ) } {}
     : ( Vec i ) an ( us_targets . b s p US_SKEL_ANIMATION_SOURCE )
     ? > ( vec_len [i] an ) 0 { = . here anim ( vec_at [i] an 0 ) } {}
+    // (what moves a skeleton moves the shapes of the meshes it wears, too)
+    ? > ( vec_len [i] sk ) 0 {
+        : ( Vec i ) own ( us_targets . b s ( us_prim_at . b s . here skeleton ) US_SKEL_ANIMATION_SOURCE )
+        ? > ( vec_len [i] own ) 0 { = . here anim ( vec_at [i] own 0 ) } {}
+    } {}
     // what it shows
     ? | == type US_T_MESH == type US_T_POINTS { ( __mesh b p == type US_T_POINTS here node sc ) } {
         ? == type US_T_POINT_INSTANCER { ( __instancer b p here node sc ) ^ } {
@@ -543,6 +552,18 @@ $ `usd_skel.nu`
         } {}
         ? != to mat { = . p material to ( vec_put [Part] parts . x part p ) } {}
     }
+    // (what has another's parts wears what that one does)
+    ~ x . b shaped {
+        : ( Vec Part ) from . ( vec_at [Mesh] . sc meshes . x from ) parts
+        : ( Vec Part ) to . ( vec_at [Mesh] . sc meshes . x mesh ) parts
+        : ~ i k 0
+        ~ < k ( vec_len [Part] to ) {
+            : ~ Part p ( mem_dup ( vec_at [Part] to k ) )
+            = . p material . ( vec_at [Part] from k ) material
+            ( vec_put [Part] to k p )
+            = k + k 1
+        }
+    }
 }
 
 // Points that move from sample to sample: each further sample is a morph
@@ -720,6 +741,34 @@ $ `usd_skel.nu`
     }
 }
 
+// The mesh of a node as its weights shape it: one of a crowd has no weights of its
+// own, so a mesh of the same parts gets them; one for all that are shaped alike.
+@ __as_shaped inout UsBuild b SceneNode nd inout Scene sc → i {
+    ? == 0 ( vec_len [f] . nd weights ) { ^ . nd mesh } {}
+    : ( Vec f ) was . ( vec_at [Mesh] . sc meshes . nd mesh ) weights
+    : ~ b same == ( vec_len [f] was ) ( vec_len [f] . nd weights )
+    : ~ i k 0
+    ~ & same < k ( vec_len [f] . nd weights ) { = same == ( vec_at [f] was k ) ( vec_at [f] . nd weights k ) = k + k 1 }
+    ? same { ^ . nd mesh } {}
+    : ~ String key ( string_from `shaped ` )
+    ( string_push_int key . nd mesh )
+    ~ x . nd weights { ( string_push_char key 32 ) ( string_push_float key x ) }
+    : i had ( _us_find_text . b meshes key )
+    ? >= had 0 { ^ had } {}
+    : ~ i numbers 0
+    ~ p . ( vec_at [Mesh] . sc meshes . nd mesh ) parts {
+        = numbers + + + numbers * 24 ( part_vertices p ) ( vec_len [u32] . p idx ) + ( vec_len [f32] . p uv1 ) ( vec_len [f32] . p col )
+        ~ t . p morphs { = numbers + numbers + ( vec_len [f32] . t pos ) ( vec_len [f32] . t nrm ) }
+    }
+    ? ( us_stage_may . b s numbers 4 ) {} { ^ . nd mesh }
+    : ~ Mesh m ( mem_dup ( vec_at [Mesh] . sc meshes . nd mesh ) )
+    = . m weights ( vec_clone [f] . nd weights )
+    : i to ( scene_mesh sc m )
+    ( vec_push [UsShaped] . b shaped @ UsShaped { to . nd mesh } )
+    ( _us_keep_text . b meshes key to )
+    ^ to
+}
+
 // The meshes of a prototype, told from its own root (whose place counts too).
 // It is read into the scene as any prim is, and its nodes taken away again.
 @ __pieces inout UsBuild b i path UsAbove here inout Scene sc → ( Vec UsPiece ) {
@@ -749,7 +798,7 @@ $ `usd_skel.nu`
         ( vec_push [Aff] world w )
         : b dark | . nd hidden ? & >= up 0 < up k ( vec_at [b] unseen up ) F
         ( vec_push [b] unseen dark )
-        ? & >= . nd mesh 0 ! dark { ( vec_push [UsPiece] out @ UsPiece { . nd mesh w } ) } {}
+        ? & >= . nd mesh 0 ! dark { ( vec_push [UsPiece] out @ UsPiece { ( __as_shaped b nd sc ) w } ) } {}
         = k + k 1
     }
     = k crowds

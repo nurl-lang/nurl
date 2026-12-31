@@ -759,6 +759,8 @@ inline @ __pick DaeSource s i k i c f or → f {
     : i jo ( _xd_child d skin `joints` )
     : ( Vec String ) names ( __shown_words x ( __source_of x jo `JOINT` ) )
     : i nj ( vec_len [String] names )
+    // (its places and names are kept, once for every time it is worn)
+    ? ( __take e * 80 nj ) {} { ^ names }
     : ( Vec f ) shape ( __floats x ( _xd_child d skin `bind_shape_matrix` ) )
     : Aff bs ? >= ( vec_len [f] shape ) 16 ( __matrix shape 0 ) ( aff_one )
     : ( Vec f ) inv ( __shown_floats x ( __source_of x jo `INV_BIND_MATRIX` ) )
@@ -1300,24 +1302,31 @@ inline @ __pick DaeSource s i k i c f or → f {
 }
 
 // The scene's node of a joint for a skin worn at `at`: under the skeleton that the
-// skin names, of its instances the nearest; where it names none that has the
-// joint, the nearest of all.
+// skin names, of its instances the nearest; of several skeletons that have it, the
+// one that is nearest, too; where none has it, the nearest of all.
 @ __joint_node DaeRigs o DaeWorld w ( Vec i ) roots i element i at → i {
     : i n ( __nearest o w element at )
     ? | == 0 ( vec_len [i] . o from ) < n 0 { ^ n } {}
     : i lo ( vec_at [i] . o from element )
     : i hi ( vec_at [i] . o from + element 1 )
     ? < - hi lo 2 { ^ n } {}
+    : ( Vec i ) found ( vec_new [i] )
     ~ r roots {
         : i top ( __nearest o w r at )
         ? >= top 0 {
             : i end ( vec_at [i] . o ends top )
             ? & >= n top < n end { ^ n } {}
             : i k ( __not_before . o all lo hi top )
-            ? & < k hi < ( vec_at [i] . o all ? < k hi k lo ) end { ^ ( vec_at [i] . o all k ) } {}
+            ? & < k hi < ( vec_at [i] . o all ? < k hi k lo ) end { ( vec_push [i] found ( vec_at [i] . o all k ) ) } {}
         } {}
     }
-    ^ n
+    ? == 0 ( vec_len [i] found ) { ^ n } {}
+    : ~ i a at
+    ~ >= a 0 {
+        ~ f0 found { ? & >= f0 a < f0 ( vec_at [i] . o ends a ) { ^ f0 } {} }
+        = a ( vec_at [i] . o up a )
+    }
+    ^ ( vec_at [i] found 0 )
 }
 
 // The nodes under element r by their sids, in `under` as `r sid`.
@@ -1379,12 +1388,13 @@ inline @ __pick DaeSource s i k i c f or → f {
                 }
             }
         } {}
-        : ( Vec i ) roots ? few ( vec_clone [i] . q roots ) ( vec_new [i] )
+        // (…but not where the joints stand many times: which one is meant is not known then)
+        ? | few | == 0 ( vec_len [i] . rigs from ) == 0 ( vec_len [i] . q roots ) {} { ( __wrong e `a skin of too many skeletons and joints` ) ^ }
         ~ name . q names {
             : ~ i n ( __joint x w name . q roots few under )
             ? < n 0 { = n ?? ( dict_get [i] sids ( string_data name ) ) { T v → v F → -1 } } {}
             ? < n 0 { ( __wrong e `a skin names a joint that is not there` ) ^ } {}
-            ( vec_push [i] . s0 joints ( __joint_node rigs w roots n . q at ) )
+            ( vec_push [i] . s0 joints ( __joint_node rigs w . q roots n . q at ) )
         }
         ? . q still {
             ? < still 0 { = still ( scene_node sc ( scene_node_new `bind shape` . w root ( nothing ) ) ) } {}

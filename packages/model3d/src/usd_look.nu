@@ -350,8 +350,9 @@ $ `usd_prim.nu`
     } {}
     : UsTex at ( __tex s k q US_INPUTS_OCCLUSION )
     ? ( __usable k at w ) {
-        : i t ? == . at channel 0 ( tex_plain . k pool sc . at source F . at way )
-        ( tex_mix . k pool sc ( tex_channel . at source . at channel ) ( tex_channel_of 1.0 ) ( tex_channel_of 1.0 ) ( tex_channel_of 1.0 ) 3 F . at way )
+        : TexChannel shade ( __channel at . at channel )
+        : i t ? & & == . at channel 0 == . shade scale 1.0 == . shade bias 0.0 ( tex_plain . k pool sc . at source F . at way )
+        ( tex_mix . k pool sc shade ( tex_channel_of 1.0 ) ( tex_channel_of 1.0 ) ( tex_channel_of 1.0 ) 3 F . at way )
         = . m occ_tex ( __placed at t w )
     } {}
     : f ior ( __first ( __value s q US_INPUTS_IOR ) 1.5 )

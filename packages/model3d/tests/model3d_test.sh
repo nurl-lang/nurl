@@ -93,9 +93,10 @@ chmod 640 kept/a.gltf; rm kept/a.bin; ln -s real.bin kept/a.bin
 ./model3d check kept/a.gltf >check.out || { cat check.out; echo "FAIL the model written over another"; exit 1; }
 long=$(printf '%0247d' 0).glb
 ./model3d convert cube.obj "kept/$long" 2>/dev/null && ./model3d check "kept/$long" >/dev/null || { echo "FAIL a name as long as names may be"; exit 1; }
-rm "kept/$long"; (umask 027; ./model3d convert cube.obj kept/new.glb 2>/dev/null)
+rm "kept/$long"; ln -s "$WORK/elsewhere" kept/new.glb.part; (umask 027; ./model3d convert cube.obj kept/new.glb 2>/dev/null)
 [ "$(ls -l kept/new.glb | cut -c1-10)" = "-rw-r-----" ] || { ls -l kept; echo "FAIL a new file is as the umask says"; exit 1; }
-[ "$(ls -A kept | wc -l)" -eq 4 ] || { ls -A kept; echo "FAIL something is left behind"; exit 1; }
+[ ! -e "$WORK/elsewhere" ] && [ ! -L kept/new.glb ] || { echo "FAIL a link that lay in wait is followed"; exit 1; }
+[ "$(ls -A kept | wc -l)" -eq 5 ] || { ls -A kept; echo "FAIL something is left behind"; exit 1; }
 echo "ok   a model is written whole or not at all"
 
 splat() { printf 'ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\nproperty float opacity\nproperty float scale_0\nproperty float scale_1\nproperty float scale_2\nproperty float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\nend_header\n%s 2 3 0 0 0 0 %s 0 0 1 0 0 0\n' "$1" "$2"; }
@@ -136,7 +137,23 @@ if [ "${MODEL3D_SAN:-1}" = 0 ]; then echo "     (without the sanitizers, as MODE
     SAN=1
 fi
 NURL_SAN=$SAN $NURL tests/fuzz.nu "$WORK/fuzz" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; echo "FAIL tests/fuzz.nu does not compile"; exit 1; }
-ASAN_OPTIONS=symbolize=0 "$WORK/fuzz" "${MODEL3D_ROUNDS:-300}" 1 "$WORK/out.glb" "$WORK/out.gltf" "$WORK/cube.obj" "$WORK/out.stl" "$WORK/out.ply" "$WORK/out.3mf" "$WORK/holed.dae" "$WORK/model/m.obj" 2>"$WORK/fuzz.err" || { tail -20 "$WORK/fuzz.err"; exit 1; }
+# every round names itself before it begins: a round that is still the last after $1
+# seconds never ends, and is stopped
+watched() {
+    most=$1; shift
+    ASAN_OPTIONS=symbolize=0 "$WORK/fuzz" "$@" 2>"$WORK/fuzz.err" &
+    pid=$!; last=""; same=0
+    while kill -0 $pid 2>/dev/null; do
+        sleep 1
+        now="$(tail -n 1 "$WORK/fuzz.err")"
+        if [ "$now" = "$last" ]; then same=$((same + 1)); else same=0; last="$now"; fi
+        if [ $same -ge "$most" ]; then kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; echo "FAIL it never ends: $last"; return 1; fi
+    done
+    wait $pid
+}
+FUZZ_STALL=2 watched 3 5 1 "$WORK/cube.obj" >"$WORK/stall.out" 2>&1 && { echo "FAIL a round without end is not noticed"; exit 1; }
+grep -q 'never ends: .*cube.obj round 2$' "$WORK/stall.out" || { cat "$WORK/stall.out"; echo "FAIL a round without end is not named"; exit 1; }
+watched 60 "${MODEL3D_ROUNDS:-300}" 1 "$WORK/out.glb" "$WORK/out.gltf" "$WORK/cube.obj" "$WORK/out.stl" "$WORK/out.ply" "$WORK/out.3mf" "$WORK/holed.dae" "$WORK/model/m.obj" || { tail -20 "$WORK/fuzz.err"; exit 1; }
 
 if [ -n "${MODEL3D_SAMPLES:-}" ]; then
     find "$MODEL3D_SAMPLES" -type f \( -iname '*.gltf' -o -iname '*.glb' -o -iname '*.obj' -o -iname '*.stl' -o -iname '*.ply' -o -iname '*.dae' -o -iname '*.3mf' \) >"$WORK/list" || { echo "FAIL not every model under $MODEL3D_SAMPLES can be found"; exit 1; }
