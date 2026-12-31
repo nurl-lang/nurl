@@ -896,7 +896,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     ( Dict i ) meshes  // a geometry with its materials, once; -1: nothing to show
     ( Dict i ) worn  // which of `skins` a geometry was made with
     ( Vec DaeSkin ) skins
-    ( Vec ( Vec String ) ) joints  // the names that a skin of the file has for them, once
+    ( Vec ( Vec String ) ) joints  // the names of each list of joints that a skin names, once
     ( Dict i ) joints_of  // which of them
     ( Vec i ) weight  // what it costs to read each source or sampler once, -1:
     //                   not looked at yet
@@ -1095,12 +1095,14 @@ inline @ __pick DaeSource s i k i c f or → f {
     ? >= skin 0 {
         : ~ Skin made @ Skin { ( string_clone name ) ( vec_new [i] ) ( vec_new [f32] ) -1 }
         : ~ b still F
+        // (skins that name one list of joints share it)
+        : i said ( __source_of x ( _xd_child d skin `joints` ) `JOINT` )
         : ~ String which ( string_new )
-        ( string_push_int which skin )
+        ( string_push_int which said )
         : ?i had ( dict_get [i] . w joints_of ( string_data which ) )
         : i names ?? had { T k → k F → ( vec_len [( Vec String )] . w joints ) }
         ? == names ( vec_len [( Vec String )] . w joints ) {
-            ( vec_push [( Vec String )] . w joints ( __shown_words x ( __source_of x ( _xd_child d skin `joints` ) `JOINT` ) ) )
+            ( vec_push [( Vec String )] . w joints ( __shown_words x said ) )
             : b _j ( dict_set [i] . w joints_of ( string_data which ) names )
         } {}
         ( __weigh x skin ( vec_len [String] ( vec_at [( Vec String )] . w joints names ) ) parts made still e )

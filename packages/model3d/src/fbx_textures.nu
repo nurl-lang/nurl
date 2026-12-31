@@ -317,12 +317,13 @@ inline @ __raw ( Slice u ) d i lane i at → i {
 // `w` × `h` that is moved, so that none of its own is passed over; what is
 // asked for by a scale alone ends at 8192.
 @ __across_of Image im TexMap m → i {
-    : f x ( f_max * ( float_abs . m a ) # f . im width * ( float_abs . m c ) # f . im height )
+    // (a step to the side may go through both of its directions at once)
+    : f x + * ( float_abs . m a ) # f . im width * ( float_abs . m c ) # f . im height
     ^ ( __most . im width ( whole_within x 1 8192 ) )
 }
 
 @ __down_of Image im TexMap m → i {
-    : f x ( f_max * ( float_abs . m b ) # f . im width * ( float_abs . m d ) # f . im height )
+    : f x + * ( float_abs . m b ) # f . im width * ( float_abs . m d ) # f . im height
     ^ ( __most . im height ( whole_within x 1 8192 ) )
 }
 

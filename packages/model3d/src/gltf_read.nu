@@ -89,7 +89,7 @@ $ `gltf_gloss.nu`
     : ~ i from 0
     : ~ i k 0
     ~ < k ( slice_len [u] uri ) { ? == ( slice_byte uri k ) 47 { = from + k 1 } {} = k + k 1 }
-    ^ ( string_from_slice uri from - ( slice_len [u] uri ) from )
+    ^ ( _tx_name ( slice_window [u] uri from - ( slice_len [u] uri ) from ) )
 }
 
 // The scene's number of the file's texture t. A picture that cannot be had, or
