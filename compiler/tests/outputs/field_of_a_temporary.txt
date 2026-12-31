@@ -1,0 +1,22 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+
+to the end: ~10 1 2 ~1 ~2
+numbers: ~1 ~2 ~10 1
+break: ~10 1 ~1 ~2
+continue: ~10 2 ~1 ~2
+return: ~10 ~1 ~2 got 2
+try: ~10 ~1 ~2 no
+panic: ~10 ~1 ~2 recovered
+each round its own: ~1 ~2 ~10 1 ~2 ~3 ~20 2
+one of two: ~5 ~6 ~50 5
+a block's: ~7 ~8 ~70 7
+a view in a call: a text for its reader ~1
+its number:  ~121
+a view out of one of two: a text for its reader ~1
+a view out of a block: a text for its reader ~1
+views in a loop: a text for its reader ~1
+a view in a match: a text for its reader ~1
+named in another order: a text for its reader ~1
