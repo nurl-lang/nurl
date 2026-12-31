@@ -20,6 +20,7 @@ $ `deps/image/src/image.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `files.nu`
 $ `fbx_poly.nu`
+$ `textscan.nu`
 
 : TexSource { String name ? Image img }
 
