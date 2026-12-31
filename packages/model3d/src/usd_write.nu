@@ -1170,7 +1170,7 @@ $ `fbx_keys.nu`
     : ~ Mesh as ( mesh_new ( string_data . m name ) )
     : Pose none @ Pose { ( vec_new [Aff] ) ( vec_new [( Vec f )] ) ( vec_new [b] ) }
     = k 0
-    ~ < k ( vec_len [Part] . m parts ) { ( vec_push [Part] . as parts ( _flat_part sc none @ FlatPart { -1 . c mesh k ( aff_one ) ( string_new ) } ) ) = k + k 1 }
+    ~ < k ( vec_len [Part] . m parts ) { ( vec_push [Part] . as parts ( _flat_part sc none @ FlatPart { -1 . c mesh k ( aff_one ) } ) ) = k + k 1 }
     ( __parts w sc as ( __under path ( string_from `Prototype` ) ) F -1 )
     ( __close w )
     ( __close w )
