@@ -1088,12 +1088,14 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
 
 @ __no_mesh → DrMesh { ^ @ DrMesh { 0 ( vec_new [i32] ) ( vec_new [i32] ) ( vec_new [i32] ) ( vec_new [b] ) } }
 
-@ __sequential ( Slice u ) b i room inout DrIn r → DrShape {
+// `most`: how many bytes it may unfold to.
+@ __sequential ( Slice u ) b i room i most inout DrIn r → DrShape {
     : i faces ( __var b r )
     : i points ( __var b r )
     : i how ( __u8 b r )
     : ~ ( Vec u32 ) idx ( vec_new [u32] )
     ? | > faces room > points * 3 room { ( __wrong r `more triangles than it can hold` ) } {}
+    ? > * 24 faces most { ( __wrong r `it unfolds to far more than the file holds` ) } {}
     ? & ! ( __bad r ) == how 0 {
         : ( Vec i32 ) sy ( __symbols b * 3 faces 1 r )
         : ~ i last 0
@@ -1120,7 +1122,6 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     ^ @ DrShape { ( __no_mesh ) points idx ( vec_new [( Vec b )] ) 0 }
 }
 
-// `most`: how many bytes it may unfold to.
 @ __edgebreaker ( Slice u ) b i room i most inout DrIn r → DrShape {
     : DrShape none @ DrShape { ( __no_mesh ) 0 ( vec_new [u32] ) ( vec_new [( Vec b )] ) 0 }
     : i how ( __u8 b r )
@@ -1134,6 +1135,9 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
         ( __wrong r `more triangles than it can hold` )
         ^ none
     } {}
+    // the tables of its triangles, corners and vertices, before any is made
+    : i tables + + * 24 faces * 5 + verts split_symbols + * 4 symbols ? == how 2 * 4 + verts split_symbols 0
+    ? > tables most { ( __wrong r `it unfolds to far more than the file holds` ) ^ none } {}
     // where one symbol's edge is kept for another
     : i ns ( __var b r )
     ? > ns faces { ( __wrong r `more splits than triangles` ) ^ none } {}
@@ -1168,9 +1172,11 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     ~ & < k data ! ( __bad r ) { ( vec_push [DrFlags] seam_bits ( __flags b r ) ) = k + k 1 }
     ? == how 2 {
         = k 0
+        : ~ i all 0
         ~ & < k 6 ! ( __bad r ) {
             : i n ( __var b r )
-            ? > n faces { ( __wrong r `more symbols than triangles` ) ^ none } {}
+            = all + all n
+            ? | > n faces > all faces { ( __wrong r `more symbols than triangles` ) ^ none } {}
             ( vec_push [i] . sy left n )
             ( vec_push [( Vec i32 )] . sy contexts ( __symbols b n 1 r ) )
             = k + k 1
@@ -1184,7 +1190,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     ~ v . m vert { ? < # i v 0 { ( __wrong r `its triangles are damaged` ) ^ none } {} }
     // where values jump: of each corner whether they do, and three numbers of
     // the mesh that is cut open there
-    ? > * * 39 faces data most { ( __wrong r `it unfolds to far more than the file holds` ) ^ none } {}
+    ? > + tables * * 39 faces data most { ( __wrong r `it unfolds to far more than the file holds` ) ^ none } {}
     : ( Vec ( Vec b ) ) seams ( vec_new [( Vec b )] )
     : ( Vec DrAns ) coders ( vec_new [DrAns] )
     ~ w seam_bits { ( vec_push [( Vec b )] seams ( vec_zeroed [b] * 3 faces ) ) ( vec_push [DrAns] coders . w a ) }
@@ -1219,7 +1225,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     : DrMesh m . sh m
     : ~ i points 0
     : ~ i steps 0
-    : i limit * 8 + 16 ( vec_len [i32] . m opp )
+    : i limit * * 8 + 1 ( vec_len [DrSeen] seen ) + 16 ( vec_len [i32] . m opp )
     : ~ i v 0
     ~ < v ( vec_len [i32] . m left ) {
         : i c0 ( __get . m left v )
@@ -1301,7 +1307,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     // (a stream says nothing about a million flat triangles in a few bytes: so
     // many more than its bytes are believed)
     : i room + 65536 * 256 ( slice_len [u] b )
-    : DrShape sh ? == how 0 ( __sequential b room r ) ( __edgebreaker b room most r )
+    : DrShape sh ? == how 0 ( __sequential b room most r ) ( __edgebreaker b room most r )
     ? ( __bad r ) { ^ ( __no . r why ) } {}
 
     // the coders of attributes, and what each has

@@ -187,31 +187,35 @@ $ `usd_write.nu`
     ^ @ !v String { F w }
 }
 
-// A file on its way: whole in `part`, which is to become `to`. An empty `part`:
-// `to` is no plain file (a link, a pipe) and is written where it is.
-: Staged { String part String to }
+// A file on its way: whole in `part`, which is to become `to`. It waits in a new
+// directory `room` beside it that is its owner's alone: nobody reads it before it
+// has its place, and nothing that was put there leads it elsewhere. An empty
+// `part`: `to` is no plain file (a link, a pipe) and is written where it is.
+: Staged { String room String part String to }
 
 @ __stage s path ( Vec u ) bytes inout ( Vec Staged ) all → !v String {
     : ~ i mode -1
     ?? ( fs_lstat path ) {
         T st → {
-            ? ( stat_is_file st ) {} { ( vec_push [Staged] all @ Staged { ( string_new ) ( string_from path ) } ) ^ @ !v String { T 0 } }
+            ? ( stat_is_file st ) {} { ( vec_push [Staged] all @ Staged { ( string_new ) ( string_new ) ( string_from path ) } ) ^ @ !v String { T 0 } }
             // (one that may not be written to is not to be put aside either)
             ?? ( file_append path ) { T _ → {} F _ → { ^ ( __no_way `cannot write ` path ) } }
             = mode ( stat_mode_bits st )
         }
         F _ → {}
     }
-    : ~ String part ( string_from path )
-    ( string_push_str part `.part` )
-    ~ ( file_exists ( string_data part ) ) { ( string_push_char part 95 ) }
-    ( vec_push [Staged] all @ Staged { ( string_clone part ) ( string_from path ) } )
+    : String dir ( path_dirname path )
+    : String room ?? ( fs_tempdir ( string_data dir ) `.model3d-` ) { T d → d F _ → { ^ ( __no_way `cannot write ` path ) } }
+    : String part ( path_join ( string_data room ) `model` )
+    ( vec_push [Staged] all @ Staged { room ( string_clone part ) ( string_from path ) } )
     ?? ( write_file_bytes ( string_data part ) bytes ) { T _ → {} F _ → { ^ ( __no_way `cannot write ` path ) } }
-    ? >= mode 0 { : !v IoErr _m ( set_permissions ( string_data part ) mode ) } {}
+    : b same ?? ( fs_lstat ( string_data part ) ) { T st → | < mode 0 == mode ( stat_mode_bits st ) F _ → F }
+    ? same {} { ?? ( set_permissions ( string_data part ) mode ) { T _ → {} F _ → { ^ ( __no_way `cannot keep who may read ` path ) } } }
     ^ @ !v String { T 0 }
 }
 
-@ __forget ( Vec Staged ) all → v { ~ x all { ? > ( string_len . x part ) 0 { : !v IoErr _d ( file_delete ( string_data . x part ) ) } {} } }
+// What is left of them goes; a file that has its place stays there.
+@ __forget ( Vec Staged ) all → v { ~ x all { ? > ( string_len . x room ) 0 { : !v IoErr _d ( dir_remove_all ( string_data . x room ) ) } {} } }
 
 @ model_save Scene sc s path → !v String {
     : String ext ( path_extension path )
@@ -242,6 +246,7 @@ $ `usd_write.nu`
                 ?? done { T _ → {} F _ → { ( __forget all ) ^ ( __no_way `cannot write ` ( string_data . x to ) ) } }
                 = k + k 1
             }
+            ( __forget all )
             ^ @ !v String { T 0 }
         }
         F e → { ^ @ !v String { F e } }

@@ -1469,6 +1469,17 @@ $ `tests/same.nu`
     ~ < k 255 { ( vec_push [u] cut # u 255 ) ( vec_push [u] cut # u 0 ) = k + k 1 }
     ~ < ( vec_len [u] cut ) 40000 { ( vec_push [u] cut # u 0 ) }
     ( refused `Draco: seams that unfold to far more than the file` ( read_text ( string_data ( with_buffer cut `"bufferViews":[{"buffer":0,"byteLength":40000}],"accessors":[{"componentType":5126,"count":300000,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"extensions":{"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0}}}}]}]` ) ) `gltf` ) `unfolds` )
+    // a hundred million triangles in 400 kB that is nothing but noughts
+    : s big `"bufferViews":[{"buffer":0,"byteLength":400000}],"accessors":[{"componentType":5126,"count":3,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"extensions":{"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0}}}}]}]`
+    : ~ i coder 0
+    ~ < coder 2 {
+        : ( Vec u ) huge ( vec_new [u] )
+        : ( Vec i ) begins ? == coder 1 ( ints `68 82 65 67 79 2 2 1 1 0 0 2 128 198 134 143 1 128 194 215 47 0 128 194 215 47 0 0` ) ( ints `68 82 65 67 79 2 2 1 0 0 0 128 194 215 47 3 0` )
+        ~ c begins { ( vec_push [u] huge # u c ) }
+        ~ < ( vec_len [u] huge ) 400000 { ( vec_push [u] huge # u 0 ) }
+        ( refused ? == coder 1 `Draco: triangles that unfold to far more than the file` `…one after the other, too` ( read_text ( string_data ( with_buffer huge big ) ) `gltf` ) `unfolds` )
+        = coder + coder 1
+    }
     ( refused `a face that names vertex 0` ( read_text `v 0 0 0\nv 1 0 0\nv 0 1 0\nf 0 1 2\n` `obj` ) `counted from 1` )
     ( refused `a point that names vertex 0` ( read_text `v 0 0 0\nv 1 0 0\nv 0 1 0\np 1 0 2\n` `obj` ) `counted from 1` )
     // one picture that repeats and one that is held at its edges
@@ -1546,6 +1557,14 @@ $ `tests/same.nu`
     ~ < k 100000 { ( string_push_str empty `<e/>` ) = k + k 1 }
     = t ( string_replace ( dae_text `Y_UP` ) `<source id="t">` ( string_data empty ) )
     = t ( string_replace t `<channel source="#a" target="spin/rz.ANGLE"/>` ( string_data channels ) )
+    // two thousand times a corner of two thousand places
+    : ~ String corners ( string_new )
+    : ~ String places ( string_new )
+    = k 0
+    ~ < k 2000 { ( string_push_str corners `<input semantic="VERTEX" source="#v" offset="0"/>` ) ( string_push_str places `<input semantic="POSITION" source="#p"/>` ) = k + k 1 }
+    = t ( string_replace ( dae_text `Y_UP` ) `<input semantic="VERTEX" source="#v" offset="0"/>` ( string_data corners ) )
+    = t ( string_replace t `<input semantic="POSITION" source="#p"/>` ( string_data places ) )
+    ( refused `corners of very many places` ( read_text ( string_data t ) `dae` ) `unfolds` )
     ( refused `one source of very many elements for very many channels` ( read_text ( string_data t ) `dae` ) `unfolds` )
     // a thing with its bone, and the same once more, five further on
     = t ( string_replace ( dae_text `Y_UP` ) `</node><node id="b"` `</node><node id="rig" name="rig"><node id="b"` )
@@ -1553,6 +1572,11 @@ $ `tests/same.nu`
     : Scene rigs ( got ( read_text ( string_data t ) `dae` ) )
     : Box3 all ( world_box rigs )
     ( ok `each skin goes with the bones it stands beside` & & == 2 ( vec_len [Skin] . rigs skins ) ( near . . all lo x 0.0 1.0e-6 ) ( near . . all hi x 7.0 1.0e-6 ) )
+    // a thing beside neither, that names the second's skeleton
+    = t ( string_replace ( dae_text `Y_UP` ) `<node id="b"` `<node id="one" name="one"><node id="b"` )
+    = t ( string_replace t `<translate>0 50 0</translate></node>` `<translate>0 50 0</translate></node></node><node id="two" name="two"><translate>500 0 0</translate><instance_node url="#b"/></node>` )
+    ( ok `a skin goes with the skeleton it names` ( near . . ( world_box ( got ( read_text ( string_data ( string_replace t `<skeleton>#b<` `<skeleton>#two<` ) ) `dae` ) ) ) hi x 7.0 1.0e-6 ) )
+    ( ok `…and with the other where it names that` ( near . . ( world_box ( got ( read_text ( string_data ( string_replace t `<skeleton>#b<` `<skeleton>#one<` ) ) `dae` ) ) ) hi x 2.0 1.0e-6 ) )
     ( ok `a number of a letter may begin with zeros` & >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#0000000000110;">` ) `leftn` ) 0 >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#x000000000006E;">` ) `leftn` ) 0 )
     // a byte that marks nothing
     : ~ String name ( string_from `left` )
