@@ -759,6 +759,8 @@ inline @ __pick DaeSource s i k i c f or → f {
     : i jo ( _xd_child d skin `joints` )
     : ( Vec String ) names ( __shown_words x ( __source_of x jo `JOINT` ) )
     : i nj ( vec_len [String] names )
+    // (its places and names are kept, once for every time it is worn)
+    ? ( __take e * 80 nj ) {} { ^ names }
     : ( Vec f ) shape ( __floats x ( _xd_child d skin `bind_shape_matrix` ) )
     : Aff bs ? >= ( vec_len [f] shape ) 16 ( __matrix shape 0 ) ( aff_one )
     : ( Vec f ) inv ( __shown_floats x ( __source_of x jo `INV_BIND_MATRIX` ) )

@@ -1546,7 +1546,7 @@ $ `tests/same.nu`
         ( beside steps `h.png` ( painted 3 1 1 ( ints `0 128 255` ) ) )
         : Scene hills ( got ( read_with `mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n` `obj` steps ) )
         : i left ( pixel hills . . ( material0 hills 0 ) nrm_tex tex 0 0 )
-        ( ok ? == held 1 `heights that are held at the edge rise from it` `…and that go on fall towards it` ? == held 1 < left 100 > left 150 )
+        ( ok ? == held 1 `heights that are held at the edge rise from it` `…and that go on fall towards it` ? == held 1 & >= left 0 < left 100 > left 150 )
         = held + held 1
     }
     // one picture that repeats and one that is held at its edges
@@ -1624,6 +1624,22 @@ $ `tests/same.nu`
     ~ < k 100000 { ( string_push_str empty `<e/>` ) = k + k 1 }
     = t ( string_replace ( dae_text `Y_UP` ) `<source id="t">` ( string_data empty ) )
     = t ( string_replace t `<channel source="#a" target="spin/rz.ANGLE"/>` ( string_data channels ) )
+    // twelve hundred skins of ten thousand joints, each with materials of its own
+    : s once `<instance_controller url="#k"><skeleton>#b</skeleton></instance_controller>`
+    : ~ String worn ( string_new )
+    : ~ String joints ( string_from `<source id="kj"><Name_array count="10000">bone` )
+    = k 1
+    ~ < k 10000 { ( string_push_str joints ` bone` ) = k + k 1 }
+    ( string_push_str joints `</Name_array></source>` )
+    = k 0
+    ~ < k 1200 {
+        ( string_push_str worn `<instance_controller url="#k"><skeleton>#b</skeleton><bind_material><technique_common><instance_material symbol="s` ) ( string_push_int worn k )
+        ( string_push_str worn `" target="#m"/></technique_common></bind_material></instance_controller>` )
+        = k + k 1
+    }
+    : ~ String skins ( string_replace ( dae_text `Y_UP` ) once ( string_data worn ) )
+    = skins ( string_replace skins `<source id="kj"><Name_array count="1">bone</Name_array></source>` ( string_data joints ) )
+    ( refused `one skin of very many joints for very many things` ( read_text ( string_data skins ) `dae` ) `unfolds` )
     ( refused `one source of very many elements for very many channels` ( read_text ( string_data t ) `dae` ) `unfolds` )
     // two thousand times a corner of two thousand places
     : ~ String corners ( string_new )

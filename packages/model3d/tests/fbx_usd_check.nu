@@ -912,16 +912,38 @@ def Skeleton "sk" { uniform token[] joints = []
 rel skel:animationSource = </crowd/p/a>
 }
 def Mesh "m" { uniform token subdivisionScheme = "none"
+uniform bool doubleSided = 1
+rel material:binding = </Paint>
 uniform token[] skel:blendShapes = ["up"]
 rel skel:blendShapeTargets = </crowd/p/m/up>
 rel skel:skeleton = </crowd/p/sk>
 ` )
     ( string_push_str bent QUADS )
-    ( string_push_str bent `def BlendShape "up" { uniform vector3f[] offsets = [(0, 0, 5)]\nuniform int[] pointIndices = [0]\n}\n}\n}\n}\n` )
+    ( string_push_str bent `def BlendShape "up" { uniform vector3f[] offsets = [(0, 0, 5)]\nuniform int[] pointIndices = [0]\n}\n}\n}\n}
+def PointInstancer "more" { rel prototypes = [</crowd/p>]
+int[] protoIndices = [0]
+point3f[] positions = [(0, 9, 0)]
+}
+def Material "Paint" { token outputs:surface.connect = <S.outputs:surface>
+def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+}
+}
+def Mesh "single" { rel material:binding = </Paint>
+uniform token subdivisionScheme = "none"
+` )
+    ( string_push_str bent QUADS )
+    ( string_push_str bent `}\n` )
     : Scene crowd ( usd_of `bent` ( string_data bent ) files 0 )
     : ~ f much 0.0
     ~ c . crowd scatters { ~ x . ( vec_at [Mesh] . crowd meshes . c mesh ) weights { = much + much x } }
-    ( ok `one of a crowd is bent as its first is` & == 1 ( vec_len [Scatter] . crowd scatters ) ( near much 1.0 1.0e-6 ) )
+    ( ok `one of a crowd is bent as its first is` & == 2 ( vec_len [Scatter] . crowd scatters ) ( near much 2.0 1.0e-6 ) )
+    ? == 2 ( vec_len [Scatter] . crowd scatters ) {
+        : i m0 . ( vec_at [Scatter] . crowd scatters 0 ) mesh
+        ( ok `…and one mesh does for two crowds` == m0 . ( vec_at [Scatter] . crowd scatters 1 ) mesh )
+        : i mat . ( vec_at [Part] . ( vec_at [Mesh] . crowd meshes m0 ) parts 0 ) material
+        ( ok `…that shows both its sides, as told` . ( vec_at [Material] . crowd materials mat ) two_sided )
+        ( ok `…while what wears the same paint shows one` ! . ( material_of crowd `single` 0 ) two_sided )
+    } {}
     // two motions of one node: the later one is what a pose shows
     : ~ Scene two ( scene_new `two` )
     : i it ( scene_put two `it` ( mesh_at ( scene_mesh two ( mesh_of_part `it` ( shape_box ( v3_all 1.0 ) ) -1 ) ) ) ( v3_zero ) )
