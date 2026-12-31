@@ -63,7 +63,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
     '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"world_render","arguments":{"script":"[film]\nsize = [96, 64]\nseconds = 0.1","out":"escape.mp4"}}}' |
     ./world3d mcp >link.out 2>/dev/null
 grep '"id":5' link.out | grep -q 'is a directory' && [ -z "$(ls -A away)" ] || no "a link leads an agent's pictures elsewhere"
-"$WORK/north" shot 0 none.mp4 2>/dev/null && no "a shot that is not there"
+for k in 0 9 8.5 x; do "$WORK/north" shot $k none.mp4 2>/dev/null && no "shot $k, which is not there"; done
 [ ! -e none.mp4 ] || no "a file for a shot that is not there"
 grep '"id":2' mcp.out | grep -q 'film.fps' || no "an agent is told what is wrong"
 grep '"id":3' mcp.out | grep -q '"image/png"' || no "an agent gets a picture"

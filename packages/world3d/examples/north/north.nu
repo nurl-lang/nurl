@@ -463,7 +463,7 @@ $ `src/sound.nu`
     ? < ( nurl_argv_count ) 3 { ( nurl_eprintln `north film OUT.mp4 | shot K OUT.mp4 | still K T OUT.png   [WIDTH HEIGHT PATHS [SECONDS]]` ) ^ 2 } {}
     : s what ( nurl_argv_get 1 )
     : f which ? != 0 ( nurl_str_eq what `film` ) 1.0 ( number 2 0.0 )
-    ? & >= which 1.0 < which # f + SHOTS 1 {} { ( nurl_eprintln `north: a shot is 1 to 8` ) ^ 2 }
+    ? & & >= which 1.0 <= which # f SHOTS == which ( float_floor which ) {} { ( nurl_eprintln `north: a shot is 1 to 8` ) ^ 2 }
     : GpuKit kit ( gk_open_best )
     ? != 0 ( nurl_str_eq what `still` ) {
         : ~ Studio st @ Studio { ( GpuKit_share kit ) ( sizes 5 ) ( vec_new [VidFilm] ) ( string_new ) 0 0.0 T }
