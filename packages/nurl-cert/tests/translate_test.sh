@@ -16,6 +16,8 @@
 #     Python prototype was, an operand count past the words there are or
 #     a block with no `end`) is exit 1, never a term; a sparse variable
 #     id or many variables cost no more than their number.
+#  2. The cost of `translate` and `fmodel` grows with a function's length, not
+#     with its square (tests/scaling.sh, on counts).
 #  The term is compared with formal/C's own elaborator, `elabIR`, over the
 #  corpus (tools/ncore/elab_parity.sh). The Python prototype it was
 #  once compared with byte for byte is retired (AGORA-1048: no Python
@@ -920,6 +922,43 @@ if [ "$rc" = 0 ] && [ "$ldepth" -ge 600 ] && grep -q '^def P : Prog := \[fn0\]$'
     ok "a body of 3000 statements and blocks $ldepth deep translates in $lstack, every statement in its term"
 else bad "a long, deep body in $lstack (exit $rc, blocks $ldepth deep, $nite ite, $nasg assignments)"; sed 's/^/        /' "$TMP/err" | head -3; fi
 [ "$lcap" = 1 ] || echo "  SKIP  the 1 MB cap: this shell cannot set ulimit -s"
+
+echo "== 1e. a variable's number may have as many digits as fit (AGORA-2073)"
+# long PREFIX CORE: the core IR, with PREFIX and three digits as the number of each variable that is no parameter.
+long() {
+    awk -v pre="$1" 'function big(d) { return d + 0 < np ? d : pre sprintf("%03d", d) }
+        BEGIN { FS = OFS = "\t" }
+        /^fn\t/ { np = $4 }
+        /^v\t/ { $2 = big($2) }
+        !/\t/ {
+            n = split($0, w, " "); own = 1
+            for (j = 1; j <= n; j++) {
+                if (w[j] == "::") own = 0
+                if (own && match(w[j], /^v[0-9]+/)) w[j] = "v" big(substr(w[j], 2, RLENGTH - 1)) substr(w[j], RLENGTH + 1)
+                else if (j == 2 && w[1] ~ /^(let|drop|foreach)$/ && w[j] ~ /^[0-9]+$/) w[j] = big(w[j])
+            }
+            $0 = w[1]; for (j = 2; j <= n; j++) $0 = $0 " " w[j]
+        }
+        { print }' "$2"
+}
+# One of 18 digits and the same with a zero more give the same term, but for that zero.
+same=0 differ=""
+for f in tools/ncore/certify/*.nu; do
+    "$NURLC" --emit-core "$f" > "$TMP/p.core" 2> /dev/null || continue
+    long 100000000000000 "$TMP/p.core" > "$TMP/18.core"
+    long 1000000000000000 "$TMP/p.core" > "$TMP/19.core"
+    [ "$(tl "$TMP/18.core")" = 0 ] || continue
+    mv "$TMP/out" "$TMP/18.out"
+    if [ "$(tl "$TMP/19.core")" = 0 ] && sed 's/1000000000000000\([0-9][0-9][0-9]\)/100000000000000\1/g' "$TMP/out" | cmp -s - "$TMP/18.out"; then same=$((same + 1))
+    else differ="$differ $(basename "$f")"; fi
+done
+if [ "$same" -ge 50 ] && [ -z "$differ" ]; then ok "$same programs: the terms of 18 and of 19 digits are one"
+else bad "$same programs of one term with 18 digits and with 19; not$differ"; fi
+
+echo "== 2. what a longer function costs"
+if out=$(NURLC="$NURLC" packages/nurl-cert/tests/scaling.sh "$CERT" 2>&1); then
+    case "$out" in *skipped*) echo "  SKIP  $out" ;; *) ok "$(tail -1 <<< "$out")" ;; esac
+else bad "scaling.sh"; grep -v '^ok ' <<< "$out" | sed 's/^/        /'; fi
 
 echo
 echo "translate: $pass passed, $fail failed"

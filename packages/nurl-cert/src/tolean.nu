@@ -205,8 +205,18 @@ $ `marks.nu`
 
 // Is `a` the text `v<k>`?
 @ __is_v s a i k → b {
-    : String w ( __ns k )
-    ^ & ( __sw a `v` ) ( __eq ( string_data ( __from a 1 ) ) ( string_data w ) )
+    : ( Slice u ) t ( slice_of_str a )
+    : ~ i j ( slice_len [u] t )
+    ? | | < j 2 != ( slice_byte t 0 ) 118 < k 0 { ^ F } {}
+    // Its digits from the last one on, and none too many.
+    : ~ i x k
+    ~ > j 1 {
+        = j - j 1
+        ? != ( slice_byte t j ) + 48 % x 10 { ^ F } {}
+        = x / x 10
+        ? == x 0 { ^ == j 1 } {}
+    }
+    ^ F
 }
 
 // `tpl` with each `%` replaced by the next argument.
@@ -267,9 +277,7 @@ $ `marks.nu`
 
 @ __sc s t → b { ^ | | ( __eq t `i` ) ( __eq t `u` ) ( __eq t `b` ) }
 
-@ __opener s w → b {
-    ^ | | | | | ( __eq w `scope` ) ( __eq w `if` ) ( __eq w `loop` ) ( __eq w `match` ) ( __eq w `foreach` ) ( __eq w `defer` )
-}
+@ __opener s w → b { ^ ( core_opener w ) }
 
 @ __in ( Vec i ) v i x → b {
     : i n ( vec_len [i] v )
@@ -489,6 +497,9 @@ $ `marks.nu`
     // (AGORA-1625) What `__slice_param_d` answered, by function, parameter and
     // the depth it was asked at: 0 for no, 1 for yes.
     ( HashMap i i ) slpd
+    // What was asked of a variable, and the answer (`__told`): read off the
+    // functions' lines as they stand.
+    ( HashMap i i ) told
     // (AGORA-2136) Does a library function write numbers through a view
     // (`__num_writes`), and a function of the program's own read an element
     // of a slice as the model holds it (`__elt_read`)? (C.Elab's CloTab.nwr,
@@ -556,6 +567,10 @@ $ `marks.nu`
     // through, by id: `let T call …`, `let X use vT`, `drop T` (C.Elab's
     // mvOf); the term binds the value at X (__new_s)
     ( Vec i ) ft_mv
+    // …the A2 variables that those are, sorted (__moved_through), as `__var`
+    // numbered them by `ft_mvn` entries of `vmap`; -1: not made yet
+    ( Vec i ) ft_mvx
+    i ft_mvn
     // (AGORA-1009) cursors split at their `assign` (__split_ok): from the
     // `assign` on, variable ren_k[j] is A2 variable ren_v[j] (a stack, the
     // newest last; a SPLIT frame takes its entry off when its rest is made)
@@ -646,6 +661,86 @@ $ `marks.nu`
 
 @ __wd TlMod m i p i k i j → s { ^ ( core_word ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) k j ) }
 
+// The lines of function `p` that name variable `k` (core_lines): `p` is one of the module's,
+// whose table `__mod_base_x` has made.
+@ __lines TlMod m i p i k → ( Slice i ) { ^ ( core_lines ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) k ) }
+
+// The `end` of the innermost block of function `p` that line `l` lies in, or past its end.
+@ __block_end TlMod m i p i l → i {
+    : i nl ( __nl m p )
+    : ( Vec i ) stop . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) stop
+    : i b ( vec_at [i] . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) within l )
+    : ~ i e ? < b 0 nl ( vec_at [i] stop b )
+    ~ & < e nl ! ( __eq ( __wd m p e 0 ) `end` ) { = e ( vec_at [i] stop e ) }
+    ^ e
+}
+
+// Is line `l` of function `p` in a loop that opens behind line `a`?
+@ __loop_since TlMod m i p i a i l → b {
+    : ( Vec i ) within . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) within
+    : ~ i u ( vec_at [i] within l )
+    ~ > u a {
+        ? | ( __eq ( __wd m p u 0 ) `loop` ) ( __eq ( __wd m p u 0 ) `foreach` ) { ^ T } {}
+        = u ( vec_at [i] within u )
+    }
+    ^ F
+}
+
+// The first line `let <id> …` of function `p` with three words or more, or past its end.
+@ __bound_at TlMod m i p i id → i {
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p id 0 )
+    ~ & < l nl ! & & >= ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) id { = l ( __next_line m p id + l 1 ) }
+    ^ l
+}
+
+// Does a line of function `p` give variable `id` another value, whole?
+@ __reassigned TlMod m i p i id → b {
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p id 0 )
+    ~ < l nl {
+        ? & & >= ( __nw m p l ) 2 ( __eq ( __wd m p l 0 ) `assign` ) ( __is_v ( __wd m p l 1 ) id ) { ^ T } {}
+        = l ( __next_line m p id + l 1 )
+    }
+    ^ F
+}
+
+// The first line of function `p` from `l` on that names one of the variables `ks`, or past
+// its end.
+@ __next_any TlMod m i p ( Vec i ) ks i l → i {
+    : ~ i z ( __nl m p )
+    ~ k ks {
+        : i x ( __next_line m p k l )
+        ? < x z { = z x } {}
+    }
+    ^ z
+}
+
+// The lines of function `p` that name one of the variables `ks`, in order, each once.
+@ __lines_any TlMod m i p ( Vec i ) ks → ( Vec i ) {
+    : ( Vec i ) all ( vec_new [i] )
+    ~ k ks {
+        : ( Slice i ) ls ( __lines m p k )
+        : ~ i q 0
+        ~ < q ( slice_len [i] ls ) { ( vec_push [i] all ( slice_at [i] ls q ) ) = q + q 1 }
+    }
+    ? == ( vec_len [i] ks ) 1 { ^ all } {}
+    ^ ( core_sorted all )
+}
+
+// The first line of function `p` from `l` on that names variable `k` (__lines), or past its
+// end where none does: a walk that looks for what is done with `k` goes from one to the next.
+@ __next_line TlMod m i p i k i l → i {
+    : ( Slice i ) ls ( __lines m p k )
+    : ~ i lo 0
+    : ~ i hi ( slice_len [i] ls )
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        ? < ( slice_at [i] ls mid ) l { = lo + mid 1 } { = hi mid }
+    }
+    ^ ? < lo ( slice_len [i] ls ) ( slice_at [i] ls lo ) ( __nl m p )
+}
+
 @ __vix TlMod m i p i id → i { ^ ( core_var ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) id ) }
 
 @ __vhas TlMod m i p i id → b { ^ >= ( __vix m p id ) 0 }
@@ -678,6 +773,48 @@ $ `marks.nu`
     ^ . ( vec_at [CoreVar] . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) vars k ) flags
 }
 
+// What is asked of one variable of a function again and again, and what the module's lines
+// alone answer, is worked out once (`TlMod.told`): the questions, and how far each may look
+// (up to 7) added.
+: i ASK_JOIN 0
+: i ASK_FRESH 8
+: i ASK_CAPTURED 16
+: i ASK_ASSIGNED 17
+: i ASK_ROOT 18
+: i ASK_LENT 19
+
+@ __told_key TlMod m i p i id i q → i {
+    : i k ( core_var_pos ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) id )
+    ^ ? < k 0 -1 + * + * p 1073741824 k 32 q
+}
+
+// The answer kept to question `q` on variable `id` of function `p`: 1 yes, 0 no, -1 not asked
+// yet (or `id` is none of its variables, for which none is kept).
+@ __told TlMod m i p i id i q → i {
+    : i key ( __told_key m p id q )
+    ^ ? < key 0 -1 ?? ( map_get [i i] . m told key \ i x → i { ^ x } \ i a i b → b { ^ == a b } ) { T v → v F → -1 }
+}
+
+@ __tell TlMod m i p i id i q b yes → b {
+    : i key ( __told_key m p id q )
+    ? >= key 0 { : ?i _o ( map_set [i i] . m told key ? yes 1 0 \ i x → i { ^ x } \ i a i b → b { ^ == a b } ) } {}
+    ^ yes
+}
+
+// Does a line of function `p` assign variable `id`, or a part of it?
+@ __ever_assigned TlMod m i p i id → b {
+    : i known ( __told m p id ASK_ASSIGNED )
+    ? >= known 0 { ^ == known 1 } {}
+    : ~ b yes F
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p id 0 )
+    ~ < l nl {
+        ? & & ! yes >= ( __nw m p l ) 2 ( __eq ( __wd m p l 0 ) `assign` ) { = yes == ( __root_id ( __wd m p l 1 ) ) id } {}
+        = l ( __next_line m p id + l 1 )
+    }
+    ^ ( __tell m p id ASK_ASSIGNED yes )
+}
+
 // AGORA-1243: is variable `id` raw text nurlc binds a literal's constant to,
 // untracked (nurlc.nu's gen_let: only a mutable binding, flag 1, gets an
 // `nurl_strdup` copy of a literal, and CPCOPY 512 marks one codegen copied)?
@@ -706,53 +843,21 @@ $ `marks.nu`
 @ __lit_join_d TlMod m i p i id i d → b {
     ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
     ? ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ F } {}
-    // (the joins of each depth up to `d`, a set a depth, each from the one
-    // below: a pass of the body a candidate a depth. A recursion into each
-    // arm's join checked one again for every path that reached it, a body
-    // pass each, which grows as the arms' count to the depth)
-    : ( Vec i ) cands ( __lit_join_cands m p )
-    : ~ ( Vec i ) prev ( vec_new [i] )
-    : ~ i e 0
-    ~ <= e d {
-        : ( Vec i ) cur ( vec_new [i] )
-        : ~ i q 0
-        ~ < q ( vec_len [i] cands ) {
-            : i k ( vec_at [i] cands q )
-            ? ( __lit_join_at m p k prev > e 0 ) { ( vec_push [i] cur k ) } {}
-            = q + q 1
-        }
-        = prev cur
-        = e + e 1
-    }
-    ^ ( __in prev id )
+    : i known ( __told m p id + ASK_JOIN d )
+    ? >= known 0 { ^ == known 1 } {}
+    ^ ( __tell m p id + ASK_JOIN d ( __lit_join_at m p id d ) )
 }
 
-// (AGORA-1187) The variables of function `p` a join of literals may be:
-// named raw text (`i8*`) a `let k none` declares.
-@ __lit_join_cands TlMod m i p → ( Vec i ) {
-    : ( Vec i ) out ( vec_new [i] )
-    : i nl ( __nl m p )
-    : ~ i l 0
-    ~ < l nl {
-        ? & & >= ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `none` ) {
-            : i k ( __nid ( __wd m p l 1 ) )
-            ? & & >= k 0 ! ( __in out k ) & ( __vhas m p k ) ( __eq ( __vtyd m p k `` ) `i8*` ) { ( vec_push [i] out k ) } {}
-        } {}
-        = l + l 1
-    }
-    ^ out
-}
-
-// (AGORA-1187) Is `id` a join of literals whose arms give it a literal, or
-// (`deeper`) the value of a join of `prev`, one of the depth below?
-@ __lit_join_at TlMod m i p i id ( Vec i ) prev b deeper → b {
+// (AGORA-1187) Is `id` a join of literals whose arms give it a literal, or, with `d` above 0,
+// the value of a join of the depth below (another one than `id`)?
+@ __lit_join_at TlMod m i p i id i d → b {
     // (each binding and store named by the number its word parses to, as
     // C.Elab's idOf / varOf read it: a word spelled another way names the
     // same variable)
-    : i nl ( __nl m p )
     : ~ b decl F
     : ~ i nasg 0
-    : ~ i l 0
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p id 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         ? > nw 1 {
@@ -766,15 +871,15 @@ $ `marks.nu`
                 ? | < nw 4 ! ( __eq ( __wd m p l 2 ) `use` ) { ^ F } {}
                 : s w3 ( __wd m p l 3 )
                 : ~ b okv ( __eq w3 `c` )
-                ? & & ! okv deeper ( __vref w3 ) {
+                ? & & ! okv > d 0 ( __vref w3 ) {
                     : i jv ( __nid ( string_data ( __from w3 1 ) ) )
-                    = okv & != jv id ( __in prev jv )
+                    = okv & != jv id ( __lit_join_d m p jv - d 1 )
                 } {}
                 ? ! okv { ^ F } {}
                 = nasg + nasg 1
             } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p id + l 1 )
     }
     ^ & & decl > nasg 0 ! ( __lit_captured m p id )
 }
@@ -789,10 +894,10 @@ $ `marks.nu`
     : i p . t p
     ? | ! ( __vhas m p id ) ! g_tl_static { ^ F } {}
     ? ! ( __eq ( __vtyd m p id `` ) `i8*` ) { ^ F } {}
-    : i nl ( __nl m p )
     : ~ b decl F
     : ~ i nasg 0
-    : ~ i l 0
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p id 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         ? > nw 1 {
@@ -814,7 +919,7 @@ $ `marks.nu`
                 = nasg + nasg 1
             } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p id + l 1 )
     }
     ^ & & decl > nasg 0 ! ( __lit_captured m p id )
 }
@@ -831,12 +936,12 @@ $ `marks.nu`
         ? ( __lit_join m p k ) { ^ T } {}
         // (the binding `let k use vY` gives `k` its value, if one does)
         : ~ i y -1
-        : ~ i l 0
+        : ~ i l ( __next_line m p k 0 )
         ~ < l nl {
             ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) {
                 ? & == ( __nid ( __wd m p l 1 ) ) k ( __vref ( __wd m p l 3 ) ) { = y ( __pint_from ( __wd m p l 3 ) 1 ) } {}
             } {}
-            = l + l 1
+            = l ( __next_line m p k + l 1 )
         }
         ? < y 0 { ^ F } {}
         // (`k` an immutable binding of raw text no codegen copied; its source
@@ -850,31 +955,31 @@ $ `marks.nu`
     ^ F
 }
 
-// `id` and the bindings a `let j use vM` chain gives its value, passes
-// until one adds nothing. (C.Elab's litAliases.)
-@ __lit_aliases TlMod m i p i id → ( Vec i ) {
-    : ( Vec i ) al ( vec_new [i] )
-    ( vec_push [i] al id )
+// The bindings `let j use v<id>` lines of function `p` make of variable `id`, put behind `out`,
+// those that are not in it yet.
+@ __bound_to TlMod m i p i id inout ( Vec i ) out → v {
     : i nl ( __nl m p )
-    : ~ b changed T
-    ~ changed {
-        = changed F
-        : ~ i l 0
-        ~ < l nl {
-            ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) {
-                : s op ( __wd m p l 3 )
-                ? ( __vref op ) {
-                    : i j ( __pint ( __wd m p l 1 ) )
-                    ? & ( __in al ( __pint_from op 1 ) ) ! ( __in al j ) {
-                        ( vec_push [i] al j )
-                        = changed T
-                    } {}
-                } {}
-            } {}
-            = l + l 1
-        }
+    : ~ i l ( __next_line m p id 0 )
+    ~ < l nl {
+        ? & & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) {
+            : i j ( __pint ( __wd m p l 1 ) )
+            ? & == ( __pint_from ( __wd m p l 3 ) 1 ) id ! ( __in out j ) { ( vec_push [i] out j ) } {}
+        } {}
+        = l ( __next_line m p id + l 1 )
     }
-    ^ al
+}
+
+// Is closure literal line `l` one that captures variable `id` itself?
+@ __captures_at TlMod m i p i l i id → b {
+    : i nw ( __nw m p l )
+    ? | <= nw 5 ! & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) { ^ F } {}
+    : ~ i q 5
+    ~ < q nw {
+        : s w ( __wd m p l q )
+        ? ( __vref w ) { ? == ( __pint_from w 1 ) id { ^ T } {} } {}
+        = q + q 1
+    }
+    ^ F
 }
 
 // AGORA-1253: is `let j use vY` an alias nurlc binds as a view of Y's raw
@@ -896,21 +1001,38 @@ $ `marks.nu`
 // shares its classification as a view, __view_vars)? (C.Elab's
 // litCapturedB.)
 @ __lit_captured TlMod m i p i id → b {
-    : ( Vec i ) al ( __lit_aliases m p id )
-    : i nl ( __nl m p )
-    : ~ i l 0
-    ~ < l nl {
-        : i nw ( __nw m p l )
-        ? & & > nw 5 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) {
-            : ~ i q 5
-            ~ < q nw {
-                : s w ( __wd m p l q )
-                ? ( __vref w ) { ? ( __in al ( __pint_from w 1 ) ) { ^ T } {} } {}
-                = q + q 1
+    : i known ( __told m p id ASK_CAPTURED )
+    ? >= known 0 { ^ == known 1 } {}
+    // `id` and what a `let … use` chain gives its value (C.Elab's litAliases), and for each
+    // of them the one it was reached from.
+    : ~ ( Vec i ) al ( vec_new [i] )
+    : ( Vec i ) from ( __vec1 -1 )
+    ( vec_push [i] al id )
+    : ~ i q 0
+    ~ < q ( vec_len [i] al ) {
+        : i a ( vec_at [i] al q )
+        : i ka ? == q 0 -1 ( __told m p a ASK_CAPTURED )
+        : ~ b hit == ka 1
+        ? < ka 0 {
+            : i nl ( __nl m p )
+            : ~ i l ( __next_line m p a 0 )
+            ~ < l nl {
+                = hit | hit ( __captures_at m p l a )
+                = l ( __next_line m p a + l 1 )
             }
         } {}
-        = l + l 1
+        ? hit {
+            : ~ i x q
+            ~ >= x 0 { ( __tell m p ( vec_at [i] al x ) ASK_CAPTURED T ) = x ( vec_at [i] from x ) }
+            ^ T
+        } {}
+        ? < ka 0 {
+            ( __bound_to m p a al )
+            ~ < ( vec_len [i] from ) ( vec_len [i] al ) { ( vec_push [i] from q ) }
+        } {}
+        = q + q 1
     }
+    ~ a al { ( __tell m p a ASK_CAPTURED F ) }
     ^ F
 }
 
@@ -919,28 +1041,44 @@ $ `marks.nu`
 // itself as a static capture of its code (`__stat_cap`)? (C.Elab's
 // litCaptStaticB.)
 @ __lit_capt_static TlMod m i p i id → b {
-    : ( Vec i ) al ( __lit_aliases m p id )
+    ? ! ( __lit_captured m p id ) { ^ T } {}
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p id 0 )
     ~ < l nl {
-        : i nw ( __nw m p l )
-        ? & & > nw 5 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `closure` ) {
+        ? ( __captures_at m p l id ) {
+            : i nw ( __nw m p l )
             : i q ( __mget . m names ( __wd m p l 3 ) )
             : ( Vec i ) ck ? >= q 0 ( __cap_ids m q ) ( vec_new [i] )
             : ~ i a 5
             ~ < a nw {
                 : s w ( __wd m p l a )
                 ? ( __vref w ) {
-                    : i y ( __pint_from w 1 )
-                    ? ( __in al y ) {
-                        ? | | != y id < q 0 >= - a 5 ( vec_len [i] ck ) { ^ F } {}
+                    ? == ( __pint_from w 1 ) id {
+                        ? | < q 0 >= - a 5 ( vec_len [i] ck ) { ^ F } {}
                         ? ! ( __stat_cap m q ( vec_at [i] ck - a 5 ) ) { ^ F } {}
                     } {}
                 } {}
                 = a + a 1
             }
         } {}
-        = l + l 1
+        = l ( __next_line m p id + l 1 )
+    }
+    // (and none of the bindings it gives its value is captured)
+    : ~ ( Vec i ) al ( vec_new [i] )
+    ( vec_push [i] al id )
+    : ~ i q 0
+    ~ < q ( vec_len [i] al ) {
+        : i a ( vec_at [i] al q )
+        ? & > q 0 ( __lit_captured m p a ) {
+            : i nl ( __nl m p )
+            : ~ i l ( __next_line m p a 0 )
+            ~ < l nl {
+                ? ( __captures_at m p l a ) { ^ F } {}
+                = l ( __next_line m p a + l 1 )
+            }
+        } {}
+        ? | == q 0 ( __lit_captured m p a ) { ( __bound_to m p a al ) } {}
+        = q + q 1
     }
     ^ T
 }
@@ -966,7 +1104,7 @@ $ `marks.nu`
     : i nl ( __nl m p )
     : ~ i nb 0
     : ~ b lit F
-    : ~ i l 0
+    : ~ i l ( __next_line m p id 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         ? > nw 1 {
@@ -977,7 +1115,7 @@ $ `marks.nu`
             } {}
             ? & ( __eq w0 `assign` ) ( __is_v ( __wd m p l 1 ) id ) { ^ F } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p id + l 1 )
     }
     ^ & lit == nb 1
 }
@@ -1466,6 +1604,24 @@ $ `marks.nu`
     ^ @ !v String { T }
 }
 
+// Is `y` a closure literal that captures nothing, `let y closure f 0`, bound once?
+@ __bare_once TlMod m i p i y → b {
+    : ( Slice i ) ls ( __lines m p y )
+    : ~ i lets 0
+    : ~ b bare F
+    : ~ i q 0
+    ~ < q ( slice_len [i] ls ) {
+        : i l ( slice_at [i] ls q )
+        : i nw ( __nw m p l )
+        ? & & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) == ( __pint ( __wd m p l 1 ) ) y {
+            = lets + lets 1
+            ? & & == nw 5 ( __eq ( __wd m p l 2 ) `closure` ) ( __eq ( __wd m p l 4 ) `0` ) { = bare T } {}
+        } {}
+        = q + q 1
+    }
+    ^ & bare == lets 1
+}
+
 // (AGORA-1293) Does function `p` store a closure into a value, or read one
 // out of one, where nurlc copies it (mem_clo_into_store; its engine reads
 // every such store as the value's own copy): a literal (`agg`) with a
@@ -1474,22 +1630,7 @@ $ `marks.nu`
 // store (`vec_push`, `vec_set`, `vec_put`)?
 @ __clo_copy_site TlMod m i p → b {
     : i nl ( __nl m p )
-    // (one pass first: each variable's `let`s, and the closure literals
-    // that capture nothing, `let y closure f 0`, bound once - read once
-    // for every store below)
-    : ( Vec i ) bare ( vec_new [i] )
-    : ( Vec i ) lets ( vec_new [i] )
     : ~ i l 0
-    ~ < l nl {
-        : i nw ( __nw m p l )
-        ? & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) {
-            : i y ( __pint ( __wd m p l 1 ) )
-            ? ( __in lets y ) { ( vec_push [i] lets - -1 y ) } { ( vec_push [i] lets y ) }
-            ? & & == nw 5 ( __eq ( __wd m p l 2 ) `closure` ) ( __eq ( __wd m p l 4 ) `0` ) { ( vec_push [i] bare y ) } {}
-        } {}
-        = l + l 1
-    }
-    = l 0
     ~ < l nl {
         : i nw ( __nw m p l )
         ? > nw 2 {
@@ -1515,7 +1656,7 @@ $ `marks.nu`
                             // (a literal that captures nothing stored as it
                             // is made: nurlc adopts no capture, copies
                             // nothing)
-                            ? & yc ! & ( __in bare y ) ! ( __in lets - -1 y ) { ^ T } {}
+                            ? & yc ! ( __bare_once m p y ) { ^ T } {}
                         } {}
                     } {}
                     = q + q 1
@@ -1883,9 +2024,10 @@ $ `marks.nu`
 // option `y` (an early return `\` of a `None`): that `None` is made of a
 // temporary, its payload not read (__rhs's `agg`; C.Elab's payloadNoneB).
 @ __unnamed TlMod m i p i k → b {
-    : i nl ( __nl m p )
-    : ~ i l 0
-    ~ < l nl {
+    : ( Slice i ) ls ( __lines m p k )
+    : ~ i q 0
+    ~ < q ( slice_len [i] ls ) {
+        : i l ( slice_at [i] ls q )
         : i nw ( __nw m p l )
         ? & >= nw 2 & ( __eq ( __wd m p l 0 ) `drop` ) == ( __nid ( __wd m p l 1 ) ) k { ^ F } {}
         : ~ i j 0
@@ -1899,7 +2041,7 @@ $ `marks.nu`
             ? == ( __root_id w ) k { ^ F } {}
             = j + j 1
         }
-        = l + l 1
+        = q + q 1
     }
     ^ T
 }
@@ -1993,7 +2135,7 @@ $ `marks.nu`
 @ __enum_lent TlMod m i p i k i d → b {
     ? <= d 0 { ^ T } {}
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k {
             : s h ( __wd m p l 2 )
@@ -2007,7 +2149,7 @@ $ `marks.nu`
             } {}
             ^ & & ( __eq h `use` ) ( __vref w ) ( __enum_lent m p ( __pint_from w 1 ) - d 1 )
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ F
 }
@@ -2033,7 +2175,7 @@ $ `marks.nu`
     // (the last statement naming it, and whether every one before it lends
     // it whole to a call: no list kept)
     : ~ i last -1
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         : ~ b hit F
@@ -2049,7 +2191,7 @@ $ `marks.nu`
             } {}
             = last l
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ? < last 0 { ^ F } {}
     ^ | ( __moves_whole m p k last ) == ( __args_of m p k 1 last ) 1
@@ -2096,13 +2238,13 @@ $ `marks.nu`
 // parameter's? (C.Elab's payloadLentB.)
 @ __payload_lent TlMod m i p i k → b {
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         ? & & == ( __nw m p l ) 6 ( __eq ( __wd m p l 0 ) `let` ) & == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `payload` ) {
             ? ! & & ( __eq ( __wd m p l 4 ) `T` ) ( __eq ( __wd m p l 5 ) `0` ) ( __vref ( __wd m p l 3 ) ) { ^ F } {}
             ^ | < ( __pint_from ( __wd m p l 3 ) 1 ) ( __np m p ) ! ( __payload_taken m p k )
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ F
 }
@@ -2118,7 +2260,7 @@ $ `marks.nu`
     ? ! ( __eq ( __vtyd m p k `-` ) `` ) { ^ F } {}
     : i nl ( __nl m p )
     : ~ b found F
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         ? & & == ( __nw m p l ) 6 ( __eq ( __wd m p l 0 ) `let` ) & == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `payload` ) {
             ? & & ( __eq ( __wd m p l 4 ) `F` ) ( __eq ( __wd m p l 5 ) `0` ) ( __vref ( __wd m p l 3 ) ) {
@@ -2127,7 +2269,7 @@ $ `marks.nu`
                 ? ( __opt_ty yty ) { = found T } {}
             } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ & found ( __unnamed m p k )
 }
@@ -3173,139 +3315,136 @@ $ `marks.nu`
     ^ F
 }
 
-// views_of: `k` and the variables that may view it.
+// views_of: `k` and the variables that may view it. What makes a variable a view of
+// another names that one, on the line that binds it: so the lines that name each one
+// found are looked at, and no others.
 @ __views_of TlMod m TlSt t i k → ( Vec i ) {
-    : i p . t p
     : ( Vec i ) out ( vec_new [i] )
     ( vec_push [i] out k )
-    : i nl ( __nl m p )
-    : ~ b changed T
-    ~ changed {
-        = changed F
-        : ~ i l 0
-        ~ < l nl {
-            : i nw ( __nw m p l )
-            ? & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) {
-                : i j ( __pint ( __wd m p l 1 ) )
-                ? ! ( __in out j ) {
-                    // args = {a.split("/")[0] for a in w[3:]}: does one name a variable of `out`?
-                    : ~ b hit F
-                    // (…and whether one names a variable of `out` other than
-                    // `k` itself: a view of `k`, or a value holding one)
-                    : ~ b hit2 F
-                    : i no ( vec_len [i] out )
-                    : ~ i a 3
-                    ~ & < a nw ! hit2 {
-                        : s arg ( __wd m p l a )
-                        : i sl ( nurl_str_find arg `/` )
-                        : String base ? < sl 0 ( string_from arg ) ( __sl arg 0 sl )
-                        : ~ i q 0
-                        ~ & < q no ! hit2 {
-                            ? ( __is_v ( string_data base ) ( vec_at [i] out q ) ) {
-                                = hit T
-                                ? != ( vec_at [i] out q ) k { = hit2 T } {}
-                            } {}
-                            = q + q 1
-                        }
-                        = a + a 1
-                    }
-                    : s w2a ( __wd m p l 2 )
-                    ? & & hit2 | ( __eq w2a `agg` ) ( __eq w2a `use` ) ! ( __int_ty ( __vtyd m p j `` ) ) {
-                        // (AGORA-1101: a literal holding a view of `k`, or a
-                        // copy of a value holding one, views `k` - a struct
-                        // with a raw-text field; a `use` of `k` itself is a
-                        // move, not a view, and a number holds none;
-                        // CodeRabbit on github#2572)
-                        ( vec_push [i] out j )
-                        = changed T
-                        = hit F
-                    } {}
-                    ? hit {
-                        : s w2 ( __wd m p l 2 )
-                        // (AGORA-1187: an enum's or an option's payload, lent
-                        // where its arm matched, unless a number, which is
-                        // copied out: a view of the matched variable; C.Elab's
-                        // `viewEdges` reads it so)
-                        ? & ( __eq w2 `payload` ) ! ( __int_ty ( __vtyd m p j `` ) ) {
-                            ( vec_push [i] out j )
-                            = changed T
-                        } {}
-                        ? ( __eq w2 `call` ) {
-                            : s f ( __wd m p l 3 )
-                            // (AGORA-1270: static text, `__static_view`,
-                            // views none of the arguments)
-                            // (AGORA-1319: a result that keeps copies of
-                            // the `lent` closures it is handed, __clo_ret_lent,
-                            // views none of the arguments: each is a copy)
-                            ? | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) & & ( __borrowed m f ) ! ( __static_view m f ) ! ( __lent_ret_name m f ) {
-                                ( vec_push [i] out j )
-                                = changed T
-                            } {
-                                // (…or one whose result lends an argument
-                                // whole, __lends_whole: a borrow of the ones
-                                // its `lkind` names - unless what is dropped
-                                // is a lent binding itself, AGORA-1129)
-                                ? & & ( __lends_whole m f ) ! ( __in . t lh k ) ( __lent_hit m p l f out ) {
-                                    ( vec_push [i] out j )
-                                    = changed T
-                                } {
-                                    // (…or a `Slice` handed back that
-                                    // borrows an argument, AGORA-1193: of
-                                    // the ones its summary names, `retptr`
-                                    // too, besides any it lends whole)
-                                    ? & ! ( __in . t lh k ) ( __slice_lent_hit m p l f F out ) {
-                                        ( vec_push [i] out j )
-                                        = changed T
-                                    } {}
-                                }
-                            }
-                        } {
-                            // (a raw view temporary, or a binding of a lent
-                            // result, __lent_holds - when what is dropped is
-                            // not one itself, whose drop releases nothing)
-                            : b lent & ( __in . t lh j ) ! ( __in . t lh k )
-                            // (…or a cursor: a named binding without the
-                            // owning flag over a variable that is not a
-                            // temporary nor a lent binding, AGORA-1129)
-                            : s op ( __wd m p l 3 )
-                            : ~ b cur F
-                            ? & & == ( __vkind m p j ) 1 == 0 & ( __vflags_raw m p j ) 4096 ( __vref op ) {
-                                : i y ( __pint_from op 1 )
-                                = cur & != 2 ( __vkind m p y ) ! ( __in . t lh y )
-                            } {}
-                            ? & ( __eq w2 `use` ) | | & == ( __vkind m p j ) 2 ( __in . t views j ) lent cur {
-                                ( vec_push [i] out j )
-                                = changed T
-                            } {}
-                        }
-                    } {}
-                } {}
-            } {}
-            // (AGORA-1187) a join of views given a value (`assign vJ use …`,
-            // `J` a view, __view_vars' join): a copy, a view of what the
-            // value views (C.Elab's viewEdges)
-            ? & & >= nw 4 ( __eq ( __wd m p l 0 ) `assign` ) & ( __vref ( __wd m p l 1 ) ) ( __eq ( __wd m p l 2 ) `use` ) {
-                : i jv ( __pint_from ( __wd m p l 1 ) 1 )
-                ? & ! ( __in out jv ) ( __in . t views jv ) {
-                    : ~ b ahit F
-                    : ~ i a 3
-                    ~ & < a nw ! ahit {
-                        : i ra ( __root_id ( __wd m p l a ) )
-                        // (a copy: through a variable other than `k`, whose
-                        // own drop, a view's, releases nothing of it)
-                        ? & & >= ra 0 != ra k ( __in out ra ) { = ahit T } {}
-                        = a + a 1
-                    }
-                    ? ahit {
-                        ( vec_push [i] out jv )
-                        = changed T
-                    } {}
-                } {}
-            } {}
-            = l + l 1
-        }
+    : ~ i at 0
+    ~ < at ( vec_len [i] out ) {
+        : ( Slice i ) ls ( __lines m . t p ( vec_at [i] out at ) )
+        : ~ i q 0
+        ~ < q ( slice_len [i] ls ) { ( __view_line m t k ( slice_at [i] ls q ) out ) = q + q 1 }
+        = at + at 1
     }
     ^ out
+}
+
+// …line `l`: the variable it binds goes to `out` if it may view one of `out` by it.
+@ __view_line TlMod m TlSt t i k i l ( Vec i ) out → v {
+    : i p . t p
+    : i nw ( __nw m p l )
+    ? & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) {
+        : i j ( __pint ( __wd m p l 1 ) )
+        ? ! ( __in out j ) {
+            // args = {a.split("/")[0] for a in w[3:]}: does one name a variable of `out`?
+            : ~ b hit F
+            // (…and whether one names a variable of `out` other than
+            // `k` itself: a view of `k`, or a value holding one)
+            : ~ b hit2 F
+            : i no ( vec_len [i] out )
+            : ~ i a 3
+            ~ & < a nw ! hit2 {
+                : s arg ( __wd m p l a )
+                : i sl ( nurl_str_find arg `/` )
+                : String base ? < sl 0 ( string_from arg ) ( __sl arg 0 sl )
+                : ~ i q 0
+                ~ & < q no ! hit2 {
+                    ? ( __is_v ( string_data base ) ( vec_at [i] out q ) ) {
+                        = hit T
+                        ? != ( vec_at [i] out q ) k { = hit2 T } {}
+                    } {}
+                    = q + q 1
+                }
+                = a + a 1
+            }
+            : s w2a ( __wd m p l 2 )
+            ? & & hit2 | ( __eq w2a `agg` ) ( __eq w2a `use` ) ! ( __int_ty ( __vtyd m p j `` ) ) {
+                // (AGORA-1101: a literal holding a view of `k`, or a
+                // copy of a value holding one, views `k` - a struct
+                // with a raw-text field; a `use` of `k` itself is a
+                // move, not a view, and a number holds none;
+                // CodeRabbit on github#2572)
+                ( vec_push [i] out j )
+                = hit F
+            } {}
+            ? hit {
+                : s w2 ( __wd m p l 2 )
+                // (AGORA-1187: an enum's or an option's payload, lent
+                // where its arm matched, unless a number, which is
+                // copied out: a view of the matched variable; C.Elab's
+                // `viewEdges` reads it so)
+                ? & ( __eq w2 `payload` ) ! ( __int_ty ( __vtyd m p j `` ) ) {
+                    ( vec_push [i] out j )
+                } {}
+                ? ( __eq w2 `call` ) {
+                    : s f ( __wd m p l 3 )
+                    // (AGORA-1270: static text, `__static_view`,
+                    // views none of the arguments)
+                    // (AGORA-1319: a result that keeps copies of
+                    // the `lent` closures it is handed, __clo_ret_lent,
+                    // views none of the arguments: each is a copy)
+                    ? | | | | ( __sw f `string_data` ) ( __sw f `slice_from_vec__` ) ( __sw f `vec_at__` ) ( __sw f `slice_at__` ) & & ( __borrowed m f ) ! ( __static_view m f ) ! ( __lent_ret_name m f ) {
+                        ( vec_push [i] out j )
+                    } {
+                        // (…or one whose result lends an argument
+                        // whole, __lends_whole: a borrow of the ones
+                        // its `lkind` names - unless what is dropped
+                        // is a lent binding itself, AGORA-1129)
+                        ? & & ( __lends_whole m f ) ! ( __in . t lh k ) ( __lent_hit m p l f out ) {
+                            ( vec_push [i] out j )
+                        } {
+                            // (…or a `Slice` handed back that
+                            // borrows an argument, AGORA-1193: of
+                            // the ones its summary names, `retptr`
+                            // too, besides any it lends whole)
+                            ? & ! ( __in . t lh k ) ( __slice_lent_hit m p l f F out ) {
+                                ( vec_push [i] out j )
+                            } {}
+                        }
+                    }
+                } {
+                    // (a raw view temporary, or a binding of a lent
+                    // result, __lent_holds - when what is dropped is
+                    // not one itself, whose drop releases nothing)
+                    : b lent & ( __in . t lh j ) ! ( __in . t lh k )
+                    // (…or a cursor: a named binding without the
+                    // owning flag over a variable that is not a
+                    // temporary nor a lent binding, AGORA-1129)
+                    : s op ( __wd m p l 3 )
+                    : ~ b cur F
+                    ? & & == ( __vkind m p j ) 1 == 0 & ( __vflags_raw m p j ) 4096 ( __vref op ) {
+                        : i y ( __pint_from op 1 )
+                        = cur & != 2 ( __vkind m p y ) ! ( __in . t lh y )
+                    } {}
+                    ? & ( __eq w2 `use` ) | | & == ( __vkind m p j ) 2 ( __in . t views j ) lent cur {
+                        ( vec_push [i] out j )
+                    } {}
+                }
+            } {}
+        } {}
+    } {}
+    // (AGORA-1187) a join of views given a value (`assign vJ use …`,
+    // `J` a view, __view_vars' join): a copy, a view of what the
+    // value views (C.Elab's viewEdges)
+    ? & & >= nw 4 ( __eq ( __wd m p l 0 ) `assign` ) & ( __vref ( __wd m p l 1 ) ) ( __eq ( __wd m p l 2 ) `use` ) {
+        : i jv ( __pint_from ( __wd m p l 1 ) 1 )
+        ? & ! ( __in out jv ) ( __in . t views jv ) {
+            : ~ b ahit F
+            : ~ i a 3
+            ~ & < a nw ! ahit {
+                : i ra ( __root_id ( __wd m p l a ) )
+                // (a copy: through a variable other than `k`, whose
+                // own drop, a view's, releases nothing of it)
+                ? & & >= ra 0 != ra k ( __in out ra ) { = ahit T } {}
+                = a + a 1
+            }
+            ? ahit {
+                ( vec_push [i] out jv )
+            } {}
+        } {}
+    } {}
 }
 
 // vlean: variable `k`'s A2 type: a raw string that holds a view is a slice.
@@ -3382,12 +3521,12 @@ $ `marks.nu`
 @ __cursor_of TlMod m TlSt t i y → b {
     : i p . t p
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p y 0 )
     ~ < l nl {
         ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_var ( __wd m p l 3 ) y ) {
             ? ( __cursor m t ( __nid ( __wd m p l 1 ) ) y ) { ^ T } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p y + l 1 )
     }
     ^ F
 }
@@ -3436,7 +3575,7 @@ $ `marks.nu`
     // owner, from there on: `ren_k`)
     ? | < k ( __np m p ) ( __in . t ren_k k ) { ^ F } {}
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         ? & & > ( __nw m p l ) 1 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k {
             : i nw ( __nw m p l )
@@ -3449,7 +3588,7 @@ $ `marks.nu`
             } {}
             ^ & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __cursor m t k y )
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ F
 }
@@ -3469,7 +3608,7 @@ $ `marks.nu`
     : i k ( __pint_from op 1 )
     ? < k ( __np m p ) { ^ F } {}
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         ? & & > ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k {
             : s w2 ( __wd m p l 2 )
@@ -3486,7 +3625,7 @@ $ `marks.nu`
             ? & & > d 0 >= y ( __np m p ) == ( __vkind m p y ) 2 { ^ ( __push_lent m t w3 0 ) } {}
             ^ ( __cursor m t k y )
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ F
 }
@@ -3544,14 +3683,14 @@ $ `marks.nu`
 @ __cursor_let TlMod m i p i k → b {
     ? | != ( __vkind m p k ) 1 == 0 & ( __vflags_raw m p k ) 1 { ^ F } {}
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         ? & & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `use` ) {
             ? ! ( __vref ( __wd m p l 3 ) ) { ^ F } {}
             : i ky ( __vkind m p ( __pint_from ( __wd m p l 3 ) 1 ) )
             ^ | == ky 0 == ky 1
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ F
 }
@@ -3622,9 +3761,10 @@ $ `marks.nu`
 @ __own_root TlMod m i p i k → b {
     ? | < k 0 ! ( __vhas m p k ) { ^ F } {}
     ? == ( __vkind m p k ) 0 { ^ != 0 & ( __vflags m p k ) 6 } {}
+    : i known ( __told m p k ASK_ROOT )
+    ? >= known 0 { ^ == known 1 } {}
     : i j ( __agg_let m p k )
-    ? >= j 0 { ^ & == ( __vkind m p j ) 2 == ( __agg_let m p j ) -1 } {}
-    ^ == j -1
+    ^ ( __tell m p k ASK_ROOT ? >= j 0 & == ( __vkind m p j ) 2 == ( __agg_let m p j ) -1 == j -1 )
 }
 
 // How the one `let` of local `k`, which nothing assigns whole, binds it: -1 a
@@ -3633,7 +3773,7 @@ $ `marks.nu`
     : i nl ( __nl m p )
     : ~ i out -2
     : ~ i nb 0
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         ? > nw 2 {
@@ -3646,7 +3786,7 @@ $ `marks.nu`
                 ? & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { = out ( __pint_from ( __wd m p l 3 ) 1 ) } {}
             } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ out
 }
@@ -3677,6 +3817,13 @@ $ `marks.nu`
 }
 
 @ __own_fresh_d TlMod m i p i k i d → b {
+    ? | < d 0 > d 7 { ^ ( __own_fresh_at m p k d ) } {}
+    : i known ( __told m p k + ASK_FRESH d )
+    ? >= known 0 { ^ == known 1 } {}
+    ^ ( __tell m p k + ASK_FRESH d ( __own_fresh_at m p k d ) )
+}
+
+@ __own_fresh_at TlMod m i p i k i d → b {
     ? ! ( __vhas m p k ) { ^ F } {}
     : i kd ( __vkind m p k )
     // (a parameter taken `sink` or `inout`; AGORA-1187: or one the
@@ -3691,7 +3838,7 @@ $ `marks.nu`
     : i nl ( __nl m p )
     : ~ i nb 0
     : ~ b ok F
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         ? > nw 1 {
@@ -3716,7 +3863,7 @@ $ `marks.nu`
                 } {}
             } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ & ok == nb 1
 }
@@ -5060,6 +5207,22 @@ $ `marks.nu`
     = . t ft_lline lline
     = . t ft_once once
     = . t ft_mv mv
+    = . t ft_mvn -1
+}
+
+// Is A2 variable `x` one of the temporaries a value only passes through (ft_mv)? (None of
+// them is a cursor that `ren_k` renames: it is a call's temporary, dropped at once.)
+@ __moved_through inout TlSt t i x → b {
+    : i n ? . t has_vmap ( vec_len [i] . t vmap ) 0
+    ? != . t ft_mvn n {
+        : ( Vec i ) xs ( vec_new [i] )
+        : ~ i j 0
+        ~ < j ( vec_len [i] . t ft_mv ) { ( vec_push [i] xs ( __var t ( vec_at [i] . t ft_mv j ) ) ) = j + j 1 }
+        ( sort_by [i] xs \ i a i b → i { ^ - a b } )
+        = . t ft_mvx xs
+        = . t ft_mvn n
+    } {}
+    ^ >= ( core_bsearch . t ft_mvx x ) 0
 }
 
 // (AGORA-1190, C.Elab's newS) A fresh value, right-hand side `rhs`
@@ -5072,9 +5235,7 @@ $ `marks.nu`
 @ __new_s TlMod m inout TlSt t i x s rhs s rest → String {
     ( __ft_build m t )
     : String xs ( __ns x )
-    : ~ b hit F
-    : ~ i j 0
-    ~ & ! hit < j ( vec_len [i] . t ft_mv ) { ? == ( __var t ( vec_at [i] . t ft_mv j ) ) x { = hit T } {} = j + j 1 }
+    : b hit ( __moved_through t x )
     ? & hit ( __sw rest `(.letv ` ) {
         // (read in place: `rest` is the whole term after this binding)
         : ( Slice u ) r ( slice_of_str rest )
@@ -5126,7 +5287,7 @@ $ `marks.nu`
     : i nl ( __nl m p )
     : ~ i lk -1
     : ~ i la -1
-    : ~ i l 0
+    : ~ i l ( __next_line m p y 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         ? > nw 1 {
@@ -5160,7 +5321,7 @@ $ `marks.nu`
                 }
             } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p y + l 1 )
     }
     : i rr ? < sr 0 - -1 sr sr
     ? | | < lk 0 != la rr >= lk la { ^ -1 } {}
@@ -5196,7 +5357,7 @@ $ `marks.nu`
     : i tv ( __pint_from ( __lw m p sr 3 ) 1 )
     ? ! | == ( __vkind m p tv ) 2 & == ( __vkind m p tv ) 1 != 0 & ( __vflags_raw m p tv ) 4096 { ^ F } {}
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p y 0 )
     ~ < l nl {
         ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __is_id ( __wd m p l 1 ) y ) {
             ? ! & ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ F } {}
@@ -5208,7 +5369,7 @@ $ `marks.nu`
                 F _ → F
             }
         } {}
-        = l + l 1
+        = l ( __next_line m p y + l 1 )
     }
     ^ F
 }
@@ -5227,10 +5388,10 @@ $ `marks.nu`
 // The line of variable `k`'s first `let` in function `p`, -1 without one.
 @ __let_line TlMod m i p i k → i {
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         ? & & > ( __nw m p l ) 2 ( __eq ( __wd m p l 0 ) `let` ) ( __is_id ( __wd m p l 1 ) k ) { ^ l } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ -1
 }
@@ -5276,12 +5437,12 @@ $ `marks.nu`
     ? == ( vec_len [i] . t ow_k ) 0 { ^ F } {}
     : i p . t p
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p z 0 )
     ~ < l nl {
         ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_var ( __wd m p l 3 ) z ) {
             ? & ( __vref ( __wd m p l 1 ) ) >= ( __own_var t ( __pint_from ( __wd m p l 1 ) 1 ) ) 0 { ^ == ( __own_given m p z ) 0 } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p z + l 1 )
     }
     ^ F
 }
@@ -5292,7 +5453,7 @@ $ `marks.nu`
 // binding of it (`let k use vX`, `: `) that is only read so in its turn? (C.Elab's ownReads.)
 @ __own_reads TlMod m i p i x b top → b {
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p x 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         : s w0 ? > nw 0 ( __wd m p l 0 ) ``
@@ -5310,7 +5471,7 @@ $ `marks.nu`
             : i k ( __nid ( __wd m p l 1 ) )
             ? ! & & == ( __vkind m p k ) 1 == 0 & ( __vflags m p k ) 1 ( __own_reads m p k F ) { ^ F } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p x + l 1 )
     }
     ^ T
 }
@@ -5322,29 +5483,17 @@ $ `marks.nu`
 // binding on, given one of its own)? (C.Elab's ownAsgOk.)
 @ __own_asg_ok TlMod m inout TlSt t i x i ll b cur → b {
     : i p . t p
-    : i nl ( __nl m p )
     : s ty ( __vtyd m p x `` )
-    : ( Vec b ) open ( vec_new [b] )
-    : ~ i loops 0
+    // (up to where the block of the binding itself ends: nothing gives after it)
+    : i end ( __block_end m p ll )
     : ~ b why F
-    : ~ i l + ll 1
-    ~ < l nl {
+    : ~ i l ( __next_line m p x + ll 1 )
+    ~ < l end {
         : i nw ( __nw m p l )
         : s w ? > nw 0 ( __wd m p l 0 ) ``
-        ? ( __opener w ) {
-            : b lp | ( __eq w `loop` ) ( __eq w `foreach` )
-            ( vec_push [b] open lp )
-            ? lp { = loops + loops 1 } {}
-        } {}
-        ? ( __eq w `end` ) {
-            // (the block of the binding itself ends: nothing gives after it)
-            ? == ( vec_len [b] open ) 0 { ^ why } {}
-            ? ( vec_at [b] open - ( vec_len [b] open ) 1 ) { = loops - loops 1 } {}
-            : b _e ( vec_truncate [b] open - ( vec_len [b] open ) 1 )
-        } {}
         ? & & > nw 1 ( __eq w `assign` ) == ( __root_id ( __wd m p l 1 ) ) x {
             ? ! & & & == nw 4 ( __is_var ( __wd m p l 1 ) x ) ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ F } {}
-            ? | > loops 0 >= ( __split_ok m t l ) 0 { ^ F } {}
+            ? | ( __loop_since m p ll l ) >= ( __split_ok m t l ) 0 { ^ F } {}
             : i z ( __pint_from ( __wd m p l 3 ) 1 )
             : i g ( __own_given m p z )
             ? | < g 0 ! ( __eq ( __vtyd m p z `` ) ty ) { ^ F } {}
@@ -5353,7 +5502,7 @@ $ `marks.nu`
                 ? & & == g 0 >= lz 0 & ( __eq ( __wd m p lz 2 ) `payload` ) ( __payload_taken m p z ) { = why T } {}
             }
         } {}
-        = l + l 1
+        = l ( __next_line m p x + l 1 )
     }
     ^ why
 }
@@ -5384,12 +5533,12 @@ $ `marks.nu`
             ? & & cand ! | ( __int_ty ( __vtyd m p x `` ) ) ( __eq ( __vtyd m p x `` ) `i8*` ) == ( __let_line m p x ) l {
                 : ~ b ok ! cur
                 ? cur {
-                    : ~ i a + l 1
+                    : ~ i a ( __next_line m p x + l 1 )
                     ~ & ! ok < a nl {
                         ? & & == ( __nw m p a ) 4 ( __eq ( __wd m p a 0 ) `assign` ) ( __is_var ( __wd m p a 1 ) x ) {
                             ? ( __borrow_given_owner m t a x ) { = ok T } {}
                         } {}
-                        = a + a 1
+                        = a ( __next_line m p x + a 1 )
                     }
                 } {}
                 ? & & ok ( __own_asg_ok m t x l cur ) ( __own_reads m p x T ) {
@@ -5577,12 +5726,12 @@ $ `marks.nu`
 // it, whole or a place under it? (AGORA-1060)
 @ __never_assigned TlMod m i p i v → b {
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p v 0 )
     ~ < l nl {
         ? & > ( __nw m p l ) 1 ( __eq ( __wd m p l 0 ) `assign` ) {
             ? == ( __place_id ( __wd m p l 1 ) ) v { ^ F } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p v + l 1 )
     }
     ^ T
 }
@@ -5839,10 +5988,10 @@ $ `marks.nu`
     ? ! & & == ( __vkind m p j ) 2 ( __eq ( __vtyd m p j `` ) `i8*` ) ( __eq ( __wd m p lj 2 ) `none` ) { ^ out } {}
     : i nl ( __nl m p )
     : ~ i la -1
-    : ~ i l lj
+    : ~ i l ( __next_line m p j lj )
     ~ < l nl {
         ? & > ( __nw m p l ) 1 ( __eq ( __wd m p l 0 ) `assign` ) { ? ( __is_var ( __wd m p l 1 ) j ) { = la l } {} } {}
-        = l + l 1
+        = l ( __next_line m p j + l 1 )
     }
     = l + lj 1
     ~ < l la {
@@ -5863,7 +6012,7 @@ $ `marks.nu`
     ? ! | ( __eq ty `%String` ) ( __sw ty `%Vec__` ) { ^ -1 } {}
     : i nl ( __nl m p )
     : ~ i at -1
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         ? & & > ( __nw m p l ) 1 | ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 0 ) `foreach` ) ( __is_id ( __wd m p l 1 ) k ) {
             ? >= at 0 { ^ -1 } {}
@@ -5872,7 +6021,7 @@ $ `marks.nu`
             = at l
         } {}
         ? & > ( __nw m p l ) 1 ( __eq ( __wd m p l 0 ) `assign` ) { ? ( __is_var ( __wd m p l 1 ) k ) { ^ -1 } {} } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ at
 }
@@ -5886,10 +6035,10 @@ $ `marks.nu`
         ? & & == ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `none` ) {
             : i j ( __nid ( __wd m p l 1 ) )
             ? & & & >= j 0 ( __vhas m p j ) == ( __vkind m p j ) 2 ( __eq ( __vtyd m p j `` ) `i8*` ) {
-                : ~ i q + lk 1
+                : ~ i q ( __next_line m p j + lk 1 )
                 ~ < q nl {
                     ? & > ( __nw m p q ) 1 ( __eq ( __wd m p q 0 ) `assign` ) { ? ( __is_var ( __wd m p q 1 ) j ) { ^ l } {} } {}
-                    = q + q 1
+                    = q ( __next_line m p j + q 1 )
                 }
             } {}
         } {}
@@ -5924,18 +6073,19 @@ $ `marks.nu`
 @ __second_name TlMod m i p i k i fuel → b {
     ? | | <= fuel 0 ! ( __vhas m p k ) != ( __vkind m p k ) 1 { ^ F } {}
     : b mut != 0 & ( __vflags m p k ) 1
-    : i nl ( __nl m p )
     : ~ i src -1
     : ~ i nb 0
-    : ~ i l 0
-    ~ < l nl {
+    : ( Slice i ) ks_l ( __lines m p k )
+    : ~ i q 0
+    ~ < q ( slice_len [i] ks_l ) {
+        : i l ( slice_at [i] ks_l q )
         : i nw ( __nw m p l )
         ? & > nw 1 ( __eq ( __wd m p l 0 ) `assign` ) { ? ( __is_var ( __wd m p l 1 ) k ) { ^ F } {} } {}
         ? & & > nw 1 ( __eq ( __wd m p l 0 ) `let` ) ( __is_id ( __wd m p l 1 ) k ) {
             = nb + nb 1
             ? & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) { = src ( __var_id ( __wd m p l 3 ) ) } {}
         } {}
-        = l + l 1
+        = q + q 1
     }
     ? | | != nb 1 < src 0 ! ( __vhas m p src ) { ^ F } {}
     : i ks ( __vkind m p src )
@@ -5945,15 +6095,17 @@ $ `marks.nu`
     // (a join: its temporary bound to nothing, a name in one of its arms)
     : ~ b join F
     : ~ b named F
-    = l 0
-    ~ < l nl {
+    : ( Slice i ) src_l ( __lines m p src )
+    = q 0
+    ~ < q ( slice_len [i] src_l ) {
+        : i l ( slice_at [i] src_l q )
         : i nw ( __nw m p l )
         ? & & == nw 3 ( __eq ( __wd m p l 0 ) `let` ) & ( __is_id ( __wd m p l 1 ) src ) ( __eq ( __wd m p l 2 ) `none` ) { = join T } {}
         ? & & == nw 4 ( __eq ( __wd m p l 0 ) `assign` ) & ( __is_var ( __wd m p l 1 ) src ) ( __eq ( __wd m p l 2 ) `use` ) {
             : i n ( __var_id ( __wd m p l 3 ) )
             ? & >= n 0 ( __vhas m p n ) { ? | == ( __vkind m p n ) 0 == ( __vkind m p n ) 1 { = named T } {} } {}
         } {}
-        = l + l 1
+        = q + q 1
     }
     ^ & join named
 }
@@ -5963,7 +6115,7 @@ $ `marks.nu`
 @ __mv_sites TlMod m i p i y → ( Vec i ) {
     : ( Vec i ) out ( vec_new [i] )
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p y 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         ? & & > nw 5 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `agg` ) {
@@ -5975,7 +6127,7 @@ $ `marks.nu`
         ? & & == nw 6 ( __eq ( __wd m p l 0 ) `eval` ) & ( __eq ( __wd m p l 1 ) `call` ) ( __sw ( __wd m p l 2 ) `vec_push__` ) {
             ? ( __is_var ( __wd m p l 5 ) y ) { ( vec_push [i] out l ) } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p y + l 1 )
     }
     ^ out
 }
@@ -7371,9 +7523,7 @@ $ `marks.nu`
         : ~ i y x
         : ~ String sr ( string_from rest )
         ( __ft_build m t )
-        : ~ b hit F
-        : ~ i j 0
-        ~ & ! hit < j ( vec_len [i] . t ft_mv ) { ? == ( __var t ( vec_at [i] . t ft_mv j ) ) x { = hit T } {} = j + j 1 }
+        : b hit ( __moved_through t x )
         ? & hit ( __sw rest `(.letv ` ) {
             // (__new_s's fold: `rest` is `(.letv K (.var x) S)`)
             : ( Slice u ) rr ( slice_of_str rest )
@@ -7870,10 +8020,10 @@ $ `marks.nu`
     ? ! ( __eq ( string_data vl ) `(.vec .int)` ) { ^ @ !b String { T F } } {}
     : String w ( __ns id )
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p id 0 )
     ~ < l nl {
         ? & & >= ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 1 ) ( string_data w ) ) ( __eq ( __wd m p l 2 ) `call` ) { ^ @ !b String { T T } } {}
-        = l + l 1
+        = l ( __next_line m p id + l 1 )
     }
     ^ @ !b String { T F }
 }
@@ -8232,7 +8382,7 @@ $ `marks.nu`
 @ __slice_lent_ok TlMod m i p i k ( Vec i ) c → b {
     : i nl ( __nl m p )
     : ~ i nlet 0
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         : s w0 ( __wd m p l 0 )
@@ -8258,7 +8408,7 @@ $ `marks.nu`
             } {}
             = j + j 1
         }
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ == nlet 1
 }
@@ -8304,7 +8454,7 @@ $ `marks.nu`
 // not say. (In C.Elab's sliceOwnedLines.)
 @ __slice_last TlMod m i p i l i k → b {
     : i nl ( __nl m p )
-    : ~ i q + l 1
+    : ~ i q ( __next_line m p k + l 1 )
     ~ < q nl {
         : i nw ( __nw m p q )
         : b arm & & == nw 4 ( __eq ( __wd m p q 0 ) `assign` ) & ( __is_var ( __wd m p q 3 ) k ) ( __eq ( __wd m p q 1 ) ( __wd m p l 1 ) )
@@ -8316,7 +8466,7 @@ $ `marks.nu`
                 = j + j 1
             }
         } {}
-        = q + q 1
+        = q ( __next_line m p k + q 1 )
     }
     ^ T
 }
@@ -8356,7 +8506,7 @@ $ `marks.nu`
     : i nl ( __nl m p )
     : ~ i nlet 0
     : ~ b pay F
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         : s w0 ( __wd m p l 0 )
@@ -8406,7 +8556,7 @@ $ `marks.nu`
             } {}
             = j + j 1
         }
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ == nlet ? par 0 1
 }
@@ -8418,7 +8568,7 @@ $ `marks.nu`
     : i nl ( __nl m p )
     : ~ i b -1
     : ~ i nagg 0
-    : ~ i l 0
+    : ~ i l ( __next_line m p a 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         ? & & > nw 2 ( __eq ( __wd m p l 0 ) `let` ) ( __is_id ( __wd m p l 1 ) a ) {
@@ -8438,13 +8588,13 @@ $ `marks.nu`
             } {}
             = j + j 1
         }
-        = l + l 1
+        = l ( __next_line m p a + l 1 )
     }
     ? | != nagg 1 < b 0 { ^ -1 } {}
     ? | ! ( __vhas m p b ) != ( __vkind m p b ) 1 { ^ -1 } {}
     ? ! ( __eq ( __vty m p b ) ( __vty m p a ) ) { ^ -1 } {}
     : ~ i nlet 0
-    = l 0
+    = l ( __next_line m p b 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         ? & & > nw 1 ( __eq ( __wd m p l 0 ) `let` ) ( __is_id ( __wd m p l 1 ) b ) { = nlet + nlet 1 } {}
@@ -8456,7 +8606,7 @@ $ `marks.nu`
             } {}
             = j + j 1
         }
-        = l + l 1
+        = l ( __next_line m p b + l 1 )
     }
     ? != nlet 1 { ^ -1 } {}
     ^ b
@@ -8530,7 +8680,7 @@ $ `marks.nu`
     // (a chain longer than `d`: undecided, so not taken for an owner)
     ? <= d 0 { ^ T } {}
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p z 0 )
     ~ < l nl {
         ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 1 ) ( string_data ( __ns z ) ) ) {
             : s h2 ( __wd m p l 2 )
@@ -8540,7 +8690,7 @@ $ `marks.nu`
             ? ( __eq h2 `call` ) { ^ ( __lends_whole m ( __wd m p l 3 ) ) } {}
             ^ F
         } {}
-        = l + l 1
+        = l ( __next_line m p z + l 1 )
     }
     ^ F
 }
@@ -8625,12 +8775,12 @@ $ `marks.nu`
 // lends, or (AGORA-1738) an `Arc`'s payload? (C.Elab's elemTempB.)
 @ __elem_temp TlMod m i p i k → b {
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         ? & & > ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k {
             ^ & ( __eq ( __wd m p l 2 ) `call` ) | ( __sw ( __wd m p l 3 ) `vec_at__` ) ( __sw ( __wd m p l 3 ) `arc_get__` )
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ F
 }
@@ -8642,12 +8792,12 @@ $ `marks.nu`
     ? < x 0 { ^ F } {}
     ? != 0 & ( __vflags_raw m p x ) 4096 { ^ T } {}
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p x 0 )
     ~ < l nl {
         ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) {
             ? == ( __pint_from ( __wd m p l 3 ) 1 ) x { ^ != 0 & ( __vflags_raw m p ( __nid ( __wd m p l 1 ) ) ) 4096 } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p x + l 1 )
     }
     ^ F
 }
@@ -8686,7 +8836,6 @@ $ `marks.nu`
     : ( Slice u ) lk ( slice_of_str ( __sval m f `lkind` `` ) )
     : i n ( __pcount ( __rw m t r off 2 ) )
     : i nw ( __lnw m p r )
-    : i nl ( __nl m p )
     : ~ i j 0
     ~ & < j n < + + off 3 j nw {
         ? & < j ( slice_len [u] lk ) != 48 ( slice_byte lk j ) {
@@ -8700,13 +8849,16 @@ $ `marks.nu`
             } {}
             ? == 3 ( __vkind m p src ) { ^ ( __f1 `a part of a capture lent back by %` f ) } {}
             ? & ! unl ! ( __vref op ) { ^ ( __f2 `a field of a struct (%) lent back by %` op f ) } {}
-            : ~ i l 0
-            ~ < l nl {
-                ? & & ! loose >= ( __nw m p l ) 2 & ( __eq ( __wd m p l 0 ) `assign` ) ( __within op ( __wd m p l 1 ) ) {
-                    ^ ( __f1 `an argument lent by % given a new value, which hands its old one over` f )
-                } {}
-                = l + l 1
-            }
+            ? & ! loose ( __ever_assigned m p src ) {
+                : i nl ( __nl m p )
+                : ~ i l ( __next_line m p src 0 )
+                ~ < l nl {
+                    ? & & >= ( __nw m p l ) 2 ( __eq ( __wd m p l 0 ) `assign` ) ( __within op ( __wd m p l 1 ) ) {
+                        ^ ( __f1 `an argument lent by % given a new value, which hands its old one over` f )
+                    } {}
+                    = l ( __next_line m p src + l 1 )
+                }
+            } {}
         } {}
         = j + j 1
     }
@@ -8719,19 +8871,18 @@ $ `marks.nu`
     // nothing, is refused above)
     ? & & ! unl ! lit != 0 & ( __vflags_raw m p x ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
     // the variables holding the result: `x`, and what binds it by `use`
-    : ( Vec i ) hold ( vec_new [i] )
-    ( vec_push [i] hold x )
-    : ~ b changed T
-    ~ changed {
-        = changed F
-        : ~ i l 0
+    : ( Vec i ) hold ( __vec1 x )
+    : ~ i h 0
+    ~ < h ( vec_len [i] hold ) {
+        : i nl ( __nl m p )
+        : ~ i l ( __next_line m p ( vec_at [i] hold h ) 0 )
         ~ < l nl {
             ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) {
                 : s op ( __wd m p l 3 )
                 ? & ( __vref op ) ( __in hold ( __pint_from op 1 ) ) {
                     : i y ( __pint ( __wd m p l 1 ) )
                     ? & & ! unl ! lit != 0 & ( __vflags_raw m p y ) 4096 { ^ ( __f1 `a result lent by % taken as owned` f ) } {}
-                    ? ! ( __in hold y ) { ( vec_push [i] hold y ) = changed T } {}
+                    ? ! ( __in hold y ) { ( vec_push [i] hold y ) } {}
                 } {}
             } {}
             // (what a `match` binds of a literal of lent parts, but a number)
@@ -8740,15 +8891,15 @@ $ `marks.nu`
                 : i y ( __nid ( __wd m p l 1 ) )
                 ? & & ( __vref op ) ( __in hold ( __pint_from op 1 ) ) & ! ( __in hold y ) ! ( __int_ty ( __vtyd m p y `` ) ) {
                     ( vec_push [i] hold y )
-                    = changed T
                 } {}
             } {}
-            = l + l 1
+            = l ( __next_line m p ( vec_at [i] hold h ) + l 1 )
         }
+        = h + h 1
     }
     // every other word naming one of them, line by line
-    : ~ i l 0
-    ~ < l nl {
+    : ( Vec i ) held ( __lines_any m p hold )
+    ~ l held {
         : i lw ( __nw m p l )
         : s w0 ( __wd m p l 0 )
         : ~ i k 1
@@ -8807,7 +8958,6 @@ $ `marks.nu`
             } {}
             = k + k 1
         }
-        = l + l 1
     }
     ^ ( string_new )
 }
@@ -9435,6 +9585,16 @@ $ `marks.nu`
 // block_of: the statements from ls[i0] to the matching `end` / `else` /
 // `arm` at depth 0: the index of that closing statement (or b).
 @ __block_of TlMod m i p ( Vec i ) ls i i0 i b → i {
+    // (a list of statements is a run of the function's lines, one after the other, but for a
+    // last one that stands for a `retnx`: where the arm that starts here ends is known)
+    ? > i0 0 {
+        : i l ( vec_at [i] ls - i0 1 )
+        ? >= l 0 {
+            : i z ( vec_at [i] . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) stop l )
+            : i at + - i0 1 - z l
+            ? & < at b >= at i0 { ? == ( vec_at [i] ls at ) z { ^ at } {} } {}
+        } {}
+    } {}
     : ~ i depth 0
     : ~ i i i0
     ~ < i b {
@@ -9514,7 +9674,7 @@ $ `marks.nu`
 // __lit_temp) and every term is the one it made. Memory is the frames
 // (a few integers each) and the terms not yet used, on the heap.
 @ __stmts TlMod m inout TlSt t ( Vec i ) ls i a i b s tail → !String String {
-    : ~ TlRun r @ TlRun { ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) T 0 a b 0 }
+    : ~ TlRun r @ TlRun { ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) T 0 a b 0 ( vec_new [String] ) }
     ( vec_push [( Vec i )] . r lists ( vec_clone [i] ls ) )
     ( vec_push [String] . r tails ( string_from tail ) )
     ( vec_push [String] . r tails ( string_from `.skip` ) )
@@ -9539,7 +9699,7 @@ $ `marks.nu`
             ? bare { : b _w ( vec_truncate [i] . r fr - nf 3 ) } { : b _r \ ( __st_resume m t r ) }
         }
     }
-    ^ @ !String String { T ( __rpop r ) }
+    ^ @ !String String { T ( __whole r ( __rpop r ) ) }
 }
 
 // The walk of __stmts (AGORA-1049). `lists`: the lists of statements
@@ -9560,6 +9720,8 @@ $ `marks.nu`
     i a
     i b
     i ti
+    // the middles of long terms, put aside (__aside)
+    ( Vec String ) parts
 }
 
 // The frames' kinds and fields (`sv`: the terms each has on top of it):
@@ -9619,11 +9781,78 @@ $ `marks.nu`
 
 @ __rpop inout TlRun r → String {
     ?? ( vec_pop [String] . r sv ) {
-        T x → { ^ x }
+        T x → { ^ ( __aside r x ) }
         F → {}
     }
     ( panic `internal: a frame with no term of its own` )
     ^ ( string_new )
+}
+
+// A binding is put around the term of all that follows it, and so was each one after it: a
+// term that is copied into each of the n around it is n² bytes. So of a long one the frame
+// that takes it gets its head and its end, and between them, for the middle, `1 k 2` (the
+// bytes 1 and 2, which no term has): middle k is in r.parts, and __whole puts them back. A
+// frame only writes around a term, but for `.skip` (__seq) and the first few words of a
+// `.letv` with its last `)` (__new_s, vec_with_cap), which are all there.
+@ __aside inout TlRun r String x → String {
+    : i n ( string_len x )
+    ? < n 1024 { ^ x } {}
+    : ( Slice u ) t ( string_bytes x )
+    : i a ( __mark_free t 256 )
+    : i z ( __mark_free t - n 16 )
+    : String mid ( string_with_cap - z a )
+    ( string_push_window mid t a - z a )
+    : String o ( string_with_cap + a 48 )
+    ( string_push_window o t 0 a )
+    ( string_push_char o 1 )
+    ( string_push_int o ( vec_len [String] . r parts ) )
+    ( string_push_char o 2 )
+    ( string_push_window o t z - n z )
+    ( vec_push [String] . r parts mid )
+    ^ o
+}
+
+// Place `at` of a term, or before the mark it is in.
+@ __mark_free ( Slice u ) t i at → i {
+    : ~ i k at
+    ~ & > k 0 > k - at 24 {
+        = k - k 1
+        : i c ( slice_byte t k )
+        ? == c 1 { ^ k } {}
+        ? == c 2 { ^ at } {}
+    }
+    ^ at
+}
+
+// Term `x` with the middles in their places.
+@ __whole TlRun r String x → String {
+    ? == 0 ( vec_len [String] . r parts ) { ^ x } {}
+    : String o ( string_new )
+    // The texts being written, the innermost last: which (-1: `x`), and up to where.
+    : ( Vec i ) in ( __vec1 -1 )
+    : ( Vec i ) at ( __vec1 0 )
+    ~ > ( vec_len [i] in ) 0 {
+        : i d - ( vec_len [i] in ) 1
+        : i k ( vec_at [i] in d )
+        : ( Slice u ) t ? < k 0 ( string_bytes x ) ( string_bytes ( vec_at [String] . r parts k ) )
+        : i n ( slice_len [u] t )
+        : i a ( vec_at [i] at d )
+        : ~ i z a
+        ~ & < z n != ( slice_byte t z ) 1 { = z + z 1 }
+        ( string_push_window o t a - z a )
+        ? >= z n {
+            : b _i ( vec_truncate [i] in d )
+            : b _a ( vec_truncate [i] at d )
+        } {
+            : ~ i part 0
+            = z + z 1
+            ~ != ( slice_byte t z ) 2 { = part + * part 10 - ( slice_byte t z ) 48 = z + z 1 }
+            ( vec_put [i] at d + z 1 )
+            ( vec_push [i] in part )
+            ( vec_push [i] at 0 )
+        }
+    }
+    ^ o
 }
 
 // Statement k of list li, and its word j (__ls_word: past lim stops the run).
@@ -9632,6 +9861,48 @@ $ `marks.nu`
 @ __rlw TlMod m i p TlRun r i li i k i lim i j → s {
     ? >= k lim { ( panic `internal: a block the core IR does not close` ) } {}
     ^ ( __lw m p ( __rl r li k ) j )
+}
+
+// Has function `p` a `drop k`?
+@ __dropped TlMod m i p i k → b {
+    : ( Slice i ) ls ( __lines m p k )
+    : ~ i q 0
+    ~ < q ( slice_len [i] ls ) {
+        : i l ( slice_at [i] ls q )
+        ? & & >= ( __nw m p l ) 2 ( __eq ( __wd m p l 0 ) `drop` ) == ( __nid ( __wd m p l 1 ) ) k { ^ T } {}
+        = q + q 1
+    }
+    ^ F
+}
+
+// Does a line of function `p` behind line `r` have `v<d>` for a word, or for a part of one
+// between slashes?
+@ __read_after TlMod m i p i r i d → b {
+    : ( Slice i ) ls ( __lines m p d )
+    : ~ i q ( slice_len [i] ls )
+    ~ & > q 0 > ( slice_at [i] ls - q 1 ) r {
+        = q - q 1
+        : i l ( slice_at [i] ls q )
+        : ~ i j 0
+        ~ < j ( __nw m p l ) {
+            ? ( __has_part ( __wd m p l j ) d ) { ^ T } {}
+            = j + j 1
+        }
+    }
+    ^ F
+}
+
+@ __has_part s w i d → b {
+    : ( Slice u ) t ( slice_of_str w )
+    : i n ( slice_len [u] t )
+    : ~ i x 0
+    ~ < x n {
+        : ~ i z x
+        ~ & < z n != ( slice_byte t z ) 47 { = z + z 1 }
+        ? & < x z == ( slice_byte t x ) 118 { ? ( __is_v ( string_data ( __sl w x z ) ) d ) { ^ T } {} } {}
+        = x + z 1
+    }
+    ^ F
 }
 
 // st_step: the walk r begins (list li, statements [a, b), tail ti): its
@@ -9689,38 +9960,7 @@ $ `marks.nu`
         ? | ! ( __eq ( string_data lt ) `.int` ) & ( __vhas m p k ) ( __eq ( __vtyd m p k `` ) `i8*` ) {
             : ( Vec i ) dead ( __views_of m t k )
             ? < r0 0 { ^ @ !b String { F ( __u m p `a drop whose place in the body is unknown` ) } } {}
-            : i nl ( __nl m p )
-            : i nd ( vec_len [i] dead )
-            : ~ i l + r0 1
-            ~ < l nl {
-                // the line's tokens, split at whitespace and `/`
-                : i nw ( __nw m p l )
-                : ~ i q 0
-                ~ < q nw {
-                    : String wq ( string_from ( __wd m p l q ) )
-                    : ( Slice u ) tq ( slice_of_str ( string_data wq ) )
-                    : i nq ( slice_len [u] tq )
-                    : ~ i x 0
-                    ~ < x nq {
-                        : ~ i z x
-                        ~ & < z nq != ( slice_byte tq z ) 47 { = z + z 1 }
-                        ? < x z {
-                            : String tok ( string_new )
-                            ( string_push_window tok tq x - z x )
-                            : ~ i d 0
-                            ~ < d nd {
-                                ? ( __is_v ( string_data tok ) ( vec_at [i] dead d ) ) {
-                                    ^ @ !b String { F ( __u m p `a temporary, or a view of it, read after its drop` ) }
-                                } {}
-                                = d + d 1
-                            }
-                        } {}
-                        = x + z 1
-                    }
-                    = q + q 1
-                }
-                = l + l 1
-            }
+            ~ d dead { ? ( __read_after m p r0 d ) { ^ @ !b String { F ( __u m p `a temporary, or a view of it, read after its drop` ) } } {} }
         } {}
         ( __rcall r li + a 1 b ti )
         ^ @ !b String { T T }
@@ -11794,7 +12034,7 @@ $ `marks.nu`
             = any_ret T
             // (AGORA-1187: or a join of literals, or an immutable binding
             // a `let … use` chain gives one's value)
-            ? ! & > ( __nw m p j ) 1 | ( __eq ( __wd m p j 1 ) `c` ) ( __static_join_ref m p ( __wd m p j 1 ) ) { = lit_only F } {}
+            ? & lit_only ! & > ( __nw m p j ) 1 | ( __eq ( __wd m p j 1 ) `c` ) ( __static_join_ref m p ( __wd m p j 1 ) ) { = lit_only F } {}
         } {}
         = j + j 1
     }
@@ -11882,6 +12122,9 @@ $ `marks.nu`
     ^ @ !v String { T }
 }
 
+// What `at` holds for number `y`, -1 for nothing.
+@ __at_id ( HashMap i i ) at i y → i { ^ ?? ( map_get [i i] at y \ i x → i { ^ x } \ i a i b → b { ^ == a b } ) { T v → v F → -1 } }
+
 // (AGORA-1187) Is every payload read (`let k payload vY …`) one its arm
 // has named `vY` nowhere before, in a statement other than a payload read,
 // and no loop of the arm holds? nurlc binds an arm's payloads first, then
@@ -11890,11 +12133,14 @@ $ `marks.nu`
 // the projection reading another variant, as one a loop runs again after a
 // write. A read so placed is refused (C.Elab's `payloadFresh`). The blocks
 // open, innermost last: the matched variable of a `match`, -2 for a loop, -1
-// for another block; and whether the arm walked so far named it.
+// for another block; and the line where the arm being walked begins.
 @ __payload_fresh TlMod m i p → !v String {
     : i nl ( __nl m p )
     : ( Vec i ) kind ( vec_new [i] )
-    : ( Vec b ) touched ( vec_new [b] )
+    : ( Vec i ) since ( vec_new [i] )
+    // The matched variables' numbers met so far, each with the last line that named it.
+    : ( HashMap i i ) named ( map_new [i i] )
+    : ~ i open 0
     : ~ i l 0
     ~ < l nl {
         : s w ( __wd m p l 0 )
@@ -11904,15 +12150,16 @@ $ `marks.nu`
             ? | ( __eq w `loop` ) ( __eq w `foreach` ) { = y -2 } {}
             ? & & ( __eq w `match` ) > nw 1 ( __vref ( __wd m p l 1 ) ) { = y ( __pint_from ( __wd m p l 1 ) 1 ) } {}
             ( vec_push [i] kind y )
-            ( vec_push [b] touched F )
+            ( vec_push [i] since l )
+            ? >= y 0 { = open + open 1 } {}
         } {
             ? ( __eq w `end` ) {
-                : ?i _a ( vec_pop [i] kind )
-                : ?b _b ( vec_pop [b] touched )
+                ? >= ?? ( vec_pop [i] kind ) { T y → y F → -1 } 0 { = open - open 1 } {}
+                : ?i _b ( vec_pop [i] since )
             } {
                 ? ( __eq w `arm` ) {
                     : i d ( vec_len [i] kind )
-                    ? > d 0 { : b _s ( vec_set [b] touched - d 1 F ) } {}
+                    ? > d 0 { ( vec_put [i] since - d 1 l ) } {}
                 } {
                     ? | | | | ( __eq w `let` ) ( __eq w `assign` ) ( __eq w `eval` ) ( __eq w `drop` ) ( __eq w `ret` ) {
                         : b pay & & ( __eq w `let` ) > nw 3 & ( __eq ( __wd m p l 2 ) `payload` ) ( __vref ( __wd m p l 3 ) )
@@ -11924,23 +12171,16 @@ $ `marks.nu`
                                 ? == ( vec_at [i] kind q ) -2 { = loop T } {}
                                 = q - q 1
                             }
-                            ? & >= q 0 | loop ( vec_at [b] touched q ) {
+                            ? & >= q 0 | loop > ( __at_id named y ) ( vec_at [i] since q ) {
                                 ^ @ !v String { F ( __u m p `a payload read after its arm named the matched value, or in a loop of the arm` ) }
                             } {}
                         } {
                             : ~ i j 1
-                            ~ < j nw {
-                                : s a ( __wd m p l j )
-                                : i sl ( nurl_str_find a `/` )
-                                : String base ? < sl 0 ( string_from a ) ( __sl a 0 sl )
-                                : ~ i q 0
-                                ~ < q ( vec_len [i] kind ) {
-                                    : i y ( vec_at [i] kind q )
-                                    // (named by its number, as __vref and
-                                    // __pint_from read it: `v00` is `v0`)
-                                    ? & & & >= y 0 ( __sw ( string_data base ) `v` ) ( __isdig_from ( string_data base ) 1 ) == ( __pint_from ( string_data base ) 1 ) y { : b _t ( vec_set [b] touched q T ) } {}
-                                    = q + q 1
-                                }
+                            ~ & > open 0 < j nw {
+                                // (named by its number, as __vref and
+                                // __pint_from read it: `v00` is `v0`)
+                                : i y ( __root_id ( __wd m p l j ) )
+                                ? >= y 0 { : ?i _t ( map_set [i i] named y l \ i x → i { ^ x } \ i a i b → b { ^ == a b } ) } {}
                                 = j + j 1
                             }
                         }
@@ -12744,12 +12984,10 @@ $ `marks.nu`
     : ( Slice u ) t ( slice_of_str inner )
     : i n ( slice_len [u] t )
     : ~ i at -1
-    : ~ i from 0
     ~ res {
-        : i f ( nurl_str_find ( string_data ( __from inner from ) ) mark )
+        : i f ( slice_find_bytes t + at 1 ( slice_of_str mark ) )
         ? < f 0 { break } {}
-        = at + from f
-        = from + at 1
+        = at f
     }
     : ~ String out ( string_from inner )
     ? >= at 0 {
@@ -12839,7 +13077,7 @@ $ `marks.nu`
     ( vec_push [i] ts x )
     : ~ i round 0
     ~ < round 2 {
-        : ~ i l + li 1
+        : ~ i l ( __next_any m p ts + li 1 )
         ~ < l nl {
             : i nw ( __nw m p l )
             : s w0 ( __wd m p l 0 )
@@ -12861,7 +13099,7 @@ $ `marks.nu`
                     } {}
                 }
             } {}
-            = l + l 1
+            = l ( __next_any m p ts + l 1 )
         }
         = round + round 1
     }
@@ -12921,42 +13159,13 @@ $ `marks.nu`
                         // temporary, is moved)
                         : i kd ( __vkind m p ( __pint_from op 1 ) )
                         ? & | == kd 1 == kd 2 ! ( __eq ( __vtyd m p ( __pint_from op 1 ) `` ) `i8*` ) {
-                            : String num ( __from op 1 )
-                            : ~ b dropped F
-                            : ~ i l 0
-                            ~ & < l nl ! dropped {
-                                ? & >= ( __nw m p l ) 2 & ( __eq ( __wd m p l 0 ) `drop` ) ( __eq ( __wd m p l 1 ) ( string_data num ) ) { = dropped T } {}
-                                = l + l 1
-                            }
-                            : ~ b used F
-                            = l + li 1
-                            ~ & & ! dropped < l nl ! used {
-                                : i nw ( __nw m p l )
-                                : ~ i q2 0
-                                ~ & < q2 nw ! used {
-                                    : String wq ( string_from ( __wd m p l q2 ) )
-                                    : ( Slice u ) tq ( slice_of_str ( string_data wq ) )
-                                    : i nq ( slice_len [u] tq )
-                                    : ~ i x 0
-                                    ~ & < x nq ! used {
-                                        : ~ i z x
-                                        ~ & < z nq != ( slice_byte tq z ) 47 { = z + z 1 }
-                                        ? < x z {
-                                            : String tok ( string_new )
-                                            ( string_push_window tok tq x - z x )
-                                            ? ( __eq ( string_data tok ) op ) { = used T } {}
-                                        } {}
-                                        = x + z 1
-                                    }
-                                    = q2 + q2 1
-                                }
-                                = l + l 1
-                            }
+                            : i y ( __pint_from op 1 )
+                            : b gone | ( __dropped m p y ) ( __read_after m p li y )
                             // (AGORA-1678: not one the function may hand
                             // back, where the IR does not say that the
                             // environment owns the capture: nurlc's holds
                             // the handle, and the frame releases the value)
-                            ? & & ! dropped ! used | ( __cap_owned m ( __mget . m names code ) j ) ! ( __clo_leaves m p li ( __pint ( __wd m p li 1 ) ) ) { ( vec_push [i] moved j ) } {}
+                            ? & ! gone | ( __cap_owned m ( __mget . m names code ) j ) ! ( __clo_leaves m p li ( __pint ( __wd m p li 1 ) ) ) { ( vec_push [i] moved j ) } {}
                         } {}
                     } {}
                     = j + j 1
@@ -13194,14 +13403,14 @@ $ `marks.nu`
     : i nl ( __nl m p )
     : ~ i nb 0
     : ~ b lit F
-    : ~ i l 0
+    : ~ i l ( __next_line m p id 0 )
     ~ < l nl {
         ? & >= ( __nw m p l ) 3 & ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) id {
             = nb + nb 1
             = lit ( __eq ( __wd m p l 2 ) `closure` )
         } {}
         ? & >= ( __nw m p l ) 2 & ( __eq ( __wd m p l 0 ) `assign` ) == ( __root_id ( __wd m p l 1 ) ) id { = nb + nb 2 } {}
-        = l + l 1
+        = l ( __next_line m p id + l 1 )
     }
     ^ & lit == nb 1
 }
@@ -13408,8 +13617,7 @@ $ `marks.nu`
     : ~ b go T
     ~ & go < steps nl {
         = steps + steps 1
-        : ~ i d 0
-        ~ & < d nl ! & & >= ( __nw m p d ) 3 ( __eq ( __wd m p d 0 ) `let` ) == ( __nid ( __wd m p d 1 ) ) id { = d + d 1 }
+        : i d ( __bound_at m p id )
         ? >= d nl { = go F } {
             ( vec_push [i] chain id )
             : s h ( __wd m p d 2 )
@@ -13422,18 +13630,7 @@ $ `marks.nu`
         }
     }
     ? ! lit { ^ ( vec_new [i] ) } {}
-    : ~ i d2 0
-    ~ < d2 nl {
-        ? & >= ( __nw m p d2 ) 2 ( __eq ( __wd m p d2 0 ) `assign` ) {
-            : i pr ( __root_id ( __wd m p d2 1 ) )
-            : ~ i q 0
-            ~ < q ( vec_len [i] chain ) {
-                ? == pr ( vec_at [i] chain q ) { ^ ( vec_new [i] ) } {}
-                = q + q 1
-            }
-        } {}
-        = d2 + d2 1
-    }
+    ~ k chain { ? ( __ever_assigned m p k ) { ^ ( vec_new [i] ) } {} }
     ^ chain
 }
 
@@ -13513,19 +13710,10 @@ $ `marks.nu`
     : i nl ( __nl m p )
     : i lit ( vec_at [i] dl - ( vec_len [i] dl ) 1 )
     // (a loop opened between the literal and the spawn, still open there)
-    : ( Vec String ) open ( vec_new [String] )
-    : ~ i l + lit 1
-    ~ < l sl {
-        : s w ( __wd m p l 0 )
-        ? ( __opener w ) { ( vec_push [String] open ( string_from w ) ) } {
-            ? & ( __eq w `end` ) > ( vec_len [String] open ) 0 { : ?String _o ( vec_pop [String] open ) } {}
-        }
-        = l + l 1
-    }
-    ? | ( __sin open `loop` ) ( __sin open `foreach` ) {
+    ? ( __loop_since m p lit sl ) {
         ^ ( string_from `a spawned closure used again after its spawn (thread_spawn_owned copies the environment; the copy is not translated yet)` )
     } {}
-    = l 0
+    : ~ i l ( __next_any m p chain 0 )
     ~ < l nl {
         ? ( __names_chain m p l chain dl sl ) {
             ? > l sl {
@@ -13537,7 +13725,7 @@ $ `marks.nu`
             } {}
             ^ ( string_from `a spawned closure used other than by its spawn` )
         } {}
-        = l + l 1
+        = l ( __next_any m p chain + l 1 )
     }
     ^ ( string_new )
 }
@@ -13569,10 +13757,8 @@ $ `marks.nu`
                     : ~ b go T
                     ~ & go < steps nl {
                         = steps + steps 1
-                        : String vs ( __ns id )
                         // the statement that binds it
-                        : ~ i d 0
-                        ~ & < d nl ! & & >= ( __nw m p d ) 3 ( __eq ( __wd m p d 0 ) `let` ) ( __eq ( __wd m p d 1 ) ( string_data vs ) ) { = d + d 1 }
+                        : i d ( __bound_at m p id )
                         ? >= d nl { = go F } {
                             ( vec_push [i] chain id )
                             ( vec_push [i] dl d )
@@ -13587,18 +13773,7 @@ $ `marks.nu`
                     }
                     // (no binding of the chain given another value)
                     : ~ b assigned F
-                    : ~ i d2 0
-                    ~ < d2 nl {
-                        ? & >= ( __nw m p d2 ) 2 ( __eq ( __wd m p d2 0 ) `assign` ) {
-                            : s pl ( __wd m p d2 1 )
-                            : ~ i q 0
-                            ~ < q ( vec_len [i] chain ) {
-                                ? ( __is_v pl ( vec_at [i] chain q ) ) { = assigned T } {}
-                                = q + q 1
-                            }
-                        } {}
-                        = d2 + d2 1
-                    }
+                    ~ k chain { = assigned | assigned ( __reassigned m p k ) }
                     ? & & >= code 0 ! assigned == 0 ( string_len err ) {
                         : String why ( __spawn_uses m p chain dl l )
                         ? > ( string_len why ) 0 { = err ( __u m p ( string_data why ) ) } {}
@@ -13667,12 +13842,11 @@ $ `marks.nu`
 // marks?
 @ __taken_first TlMod m i p i cap → b {
     : i nl ( __nl m p )
+    : ~ i first 0
+    ~ & < first nl | | ( __eq ( __wd m p first 0 ) `scope` ) ( __eq ( __wd m p first 0 ) `line` ) ( __eq ( __wd m p first 0 ) `end` ) { = first + first 1 }
     : ~ i uses 0
-    : ~ i first -1
-    : ~ i l 0
+    : ~ i l ( __next_line m p cap 0 )
     ~ < l nl {
-        : s w0 ( __wd m p l 0 )
-        ? & < first 0 ! | | ( __eq w0 `scope` ) ( __eq w0 `line` ) ( __eq w0 `end` ) { = first l } {}
         : i nw ( __nw m p l )
         : ~ i k 1
         ~ < k nw {
@@ -13682,7 +13856,7 @@ $ `marks.nu`
             } {}
             = k + k 1
         }
-        = l + l 1
+        = l ( __next_line m p cap + l 1 )
     }
     ^ == uses 1
 }
@@ -13743,21 +13917,20 @@ $ `marks.nu`
 
 // The `use` copies of the closure value `v0` in function `p`, `v0` first.
 @ __use_chain TlMod m i p i v0 → ( Vec i ) {
-    : ( Vec i ) ds ( vec_new [i] )
-    ( vec_push [i] ds v0 )
+    : ( Vec i ) ds ( __vec1 v0 )
     : i nl ( __nl m p )
-    : ~ b more T
-    ~ more {
-        = more F
-        : ~ i l 0
+    : ~ i q 0
+    ~ < q ( vec_len [i] ds ) {
+        : i src ( vec_at [i] ds q )
+        : ~ i l ( __next_line m p src 0 )
         ~ < l nl {
             ? & & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) {
-                : i src ( __pidx ( string_data ( __from ( __wd m p l 3 ) 1 ) ) )
                 : i dst ( __pidx ( __wd m p l 1 ) )
-                ? & & ( __in ds src ) >= dst 0 ! ( __in ds dst ) { ( vec_push [i] ds dst ) = more T } {}
+                ? & & == ( __pidx ( string_data ( __from ( __wd m p l 3 ) 1 ) ) ) src >= dst 0 ! ( __in ds dst ) { ( vec_push [i] ds dst ) } {}
             } {}
-            = l + l 1
+            = l ( __next_line m p src + l 1 )
         }
+        = q + q 1
     }
     ^ ds
 }
@@ -13766,10 +13939,9 @@ $ `marks.nu`
 // variables `ds` hold (`__use_chain`)? Each is given a value once, and a line
 // names one as the closure it calls or as the source of a copy, no other way.
 @ __only_called TlMod m i p ( Vec i ) ds → b {
-    : i nl ( __nl m p )
     : ~ i lets 0
-    : ~ i l 0
-    ~ < l nl {
+    : ( Vec i ) ls ( __lines_any m p ds )
+    ~ l ls {
         : i nw ( __nw m p l )
         : s w0 ? > nw 0 ( __wd m p l 0 ) ``
         : b isl & ( __eq w0 `let` ) > nw 1
@@ -13791,7 +13963,6 @@ $ `marks.nu`
             ? & != q skip ( __in ds ( __root_id ( __wd m p l q ) ) ) { ^ F } {}
             = q + q 1
         }
-        = l + l 1
     }
     ^ == lets ( vec_len [i] ds )
 }
@@ -14010,7 +14181,7 @@ $ `marks.nu`
     : i nl ( __nl m p )
     : ~ i nb 0
     : ~ b ok F
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         ? & & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 1 ) ( string_data ks ) ) {
@@ -14029,7 +14200,7 @@ $ `marks.nu`
         } {}
         // (given another value: whose, the line does not say)
         ? & & > nw 1 ( __eq ( __wd m p l 0 ) `assign` ) ( __is_var ( __wd m p l 1 ) k ) { ^ F } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ & ok == nb 1
 }
@@ -14052,7 +14223,7 @@ $ `marks.nu`
     : ~ ( Vec i ) done ( vec_new [i] )
     : i nl ( __nl m p )
     : ~ i nr 0
-    : ~ i l 0
+    : ~ i l ( __next_line m p x 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         // (AGORA-2030: it lends nothing but what the function is lent itself)
@@ -14068,7 +14239,7 @@ $ `marks.nu`
             } {}
             = q + q 1
         }
-        = l + l 1
+        = l ( __next_line m p x + l 1 )
     }
     ^ > nr 0
 }
@@ -14076,14 +14247,14 @@ $ `marks.nu`
 // (AGORA-1625) Is `x` bound by a call whose answer is passed on so?
 @ __dc_pass_var TlMod m i p i x → b {
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p x 0 )
     ~ < l nl {
         ? & & > ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) & ( __is_id ( __wd m p l 1 ) x ) ( __eq ( __wd m p l 2 ) `call` ) {
             : s g ( __wd m p l 3 )
             : i gi ( __mget . m names g )
             ^ & & >= gi 0 ( __dyncell_fn m gi g ) ( __dc_passed m p x )
         } {}
-        = l + l 1
+        = l ( __next_line m p x + l 1 )
     }
     ^ F
 }
@@ -14096,7 +14267,7 @@ $ `marks.nu`
     : String xs ( __f1 `v%` ( string_data ( __ns x ) ) )
     : s xw ( string_data xs )
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p x 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         : ~ i q 0
@@ -14131,7 +14302,7 @@ $ `marks.nu`
             } {}
             = q + q 1
         }
-        = l + l 1
+        = l ( __next_line m p x + l 1 )
     }
     ^ F
 }
@@ -14144,8 +14315,11 @@ $ `marks.nu`
 // parameter, or a binding a `let … use` chain gives one's value: an answer
 // the function lends, not a fresh one for its owner cell?
 @ __dc_lent TlMod m i p i np i k → b {
+    : i known ? == np ( __np m p ) ( __told m p k ASK_LENT ) -1
+    ? >= known 0 { ^ == known 1 } {}
     : ~ ( Vec i ) done ( vec_new [i] )
-    ^ ( __dc_lent_d m p np k done )
+    : b yes ( __dc_lent_d m p np k done )
+    ^ ? == np ( __np m p ) ( __tell m p k ASK_LENT yes ) yes
 }
 
 // (`done`: the variables found so, `k` among them if it is one; each is asked
@@ -14164,16 +14338,12 @@ $ `marks.nu`
     ~ < hops nl {
         // (a binding given another value, `assign vX` - a split cursor's
         // fresh value - lends nothing of the parameter: not lent)
-        : String xv ( __f1 `v%` ( string_data ( __ns x ) ) )
-        : ~ i la 0
-        ~ < la nl {
-            ? & > ( __nw m p la ) 1 & ( __eq ( __wd m p la 0 ) `assign` ) ( __eq ( __wd m p la 1 ) ( string_data xv ) ) { ^ F } {}
-            = la + la 1
-        }
+        // (most are never assigned: the parameter a hundred views lead to is asked once)
+        ? & ( __ever_assigned m p x ) ( __reassigned m p x ) { ^ F } {}
         ? < x np { ^ T } {}
         : ~ i y -1
         : String xs ( __ns x )
-        : ~ i l 0
+        : ~ i l ( __next_line m p x 0 )
         ~ < l nl {
             ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) {
                 ? & ( __eq ( __wd m p l 1 ) ( string_data xs ) ) ( __vref ( __wd m p l 3 ) ) { = y ( __pint_from ( __wd m p l 3 ) 1 ) } {}
@@ -14190,7 +14360,7 @@ $ `marks.nu`
                 : s g ( __wd m p l 3 )
                 ^ & & & ( __shas m g `lkind` ) ! ( __shas m g `retost` ) | | ( __eq ( __sval m g `retdyn` `` ) `1` ) ( __eq ( __sval m g `ret_borrow` `` ) `1` ) ( __shas m g `retlend` ) ( __lk_args m p np l done )
             } {}
-            = l + l 1
+            = l ( __next_line m p x + l 1 )
         }
         ? < y 0 { ^ F } {}
         = x y
@@ -14808,7 +14978,7 @@ $ `marks.nu`
     ? == 3 ( __vkind m p k ) { ^ T } {}
     : i nl ( __nl m p )
     : ~ b r F
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ & ! r < l nl {
         : i nw ( __nw m p l )
         // (bound, or given a value later: a join's arms, a `=`)
@@ -14836,7 +15006,7 @@ $ `marks.nu`
         } {}
         // (an element a loop goes over)
         ? & & & ! r >= nw 3 ( __eq ( __wd m p l 0 ) `foreach` ) == ( __nid ( __wd m p l 1 ) ) k { = r ( __share_lent m t p ( __wd m p l 2 ) - d 1 ) } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ r
 }
@@ -14869,7 +15039,7 @@ $ `marks.nu`
     ? <= d 0 { ^ -1 } {}
     : i nl ( __nl m p )
     : ~ i code -1
-    : ~ i l 0
+    : ~ i l ( __next_line m p k 0 )
     ~ < l nl {
         ? & & >= ( __nw m p l ) 2 ( __eq ( __wd m p l 0 ) `assign` ) == ( __path_root ( __wd m p l 1 ) ) k { ^ -1 } {}
         ? & & & < code 0 >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k {
@@ -14878,7 +15048,7 @@ $ `marks.nu`
                 ? & & ( __eq ( __wd m p l 2 ) `use` ) >= y 0 ! ( __has ( __wd m p l 3 ) `/` ) { = code ( __clo_lit_of m p y - d 1 ) } {}
             }
         } {}
-        = l + l 1
+        = l ( __next_line m p k + l 1 )
     }
     ^ code
 }
@@ -15327,8 +15497,9 @@ $ `marks.nu`
 
 // Function `fn` with its statements left out: its header and variables.
 @ __fn_header CoreFn fn → CoreFn {
-    ^ @ CoreFn { ( string_clone . fn name ) ( string_clone . fn ret ) . fn np . fn line ( string_clone . fn file ) . fn flags ( string_clone . fn template )
-        ( vec_clone [CoreVar] . fn vars ) ( vec_clone [i] . fn vids ) ( vec_clone [i] . fn vrec ) ( vec_new [String] ) ( __vec1 0 ) ( vec_new [String] ) ( __vec1 0 ) }
+    : ~ CoreFn h @ CoreFn { ( string_clone . fn name ) ( string_clone . fn ret ) . fn np . fn line ( string_clone . fn file ) . fn flags ( string_clone . fn template )
+        ( vec_clone [CoreVar] . fn vars ) ( vec_clone [i] . fn vids ) ( vec_clone [i] . fn vrec ) ( vec_new [String] ) ( __vec1 0 ) ( vec_new [String] ) ( __vec1 0 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+    ^ h
 }
 
 @ __vec1 i x → ( Vec i ) {
@@ -15580,6 +15751,7 @@ $ `marks.nu`
     : !String String r ( __fn_stub m t p why stubs )
     : b _qb ( vec_set [CoreFn] . . m ir fns ( __cf m p ) qo )
     = . m slpd ( map_new [i i] )
+    = . m told ( map_new [i i] )
     ^ r
 }
 
@@ -15589,10 +15761,12 @@ $ `marks.nu`
 // probed, from this header alone, as before its body was kept.
 @ __lib_hdr inout TlMod m i p → CoreFn {
     : i cf ( __cf m p )
-    : CoreFn h ( __lib_calls ( vec_at [CoreFn] . . m ir fns cf ) . m names )
+    : ~ CoreFn h ( __lib_calls ( vec_at [CoreFn] . . m ir fns cf ) . m names )
+    ( core_index h )
     : ?CoreFn r ( vec_replace [CoreFn] . . m ir fns cf h )
-    // (what `__slice_param_d` keeps was read off the other body)
+    // (what `__slice_param_d` and `__told` keep was read off the other body)
     = . m slpd ( map_new [i i] )
+    = . m told ( map_new [i i] )
     ^ ?? r { T o → o F → ( __fn_header ( vec_at [CoreFn] . . m ir fns cf ) ) }
 }
 
@@ -15796,7 +15970,13 @@ $ `marks.nu`
     ^ & != 0 & ( vec_at [i] fl v ) 2 ( __int_ty ( string_data . ( vec_at [CoreVar] . fn vars ( core_var fn k ) ) ty ) )
 }
 
-@ __mod_base_x CoreIR ir ( HashMap String i ) excl b lib → TlMod {
+// Makes what `__lines` answers from, for the functions `which` of `ir`: they stand as they will
+// be read (all but one that `__lib_hdr` puts a header in the place of).
+@ __index_fns inout CoreIR ir ( Vec i ) which → v {
+    ~ k which { : b _x ( vec_update [CoreFn] . ir fns k \ inout CoreFn f → v { ( core_index f ) } ) }
+}
+
+@ __mod_base_x sink CoreIR ir ( HashMap String i ) excl b lib → TlMod {
     // (AGORA-1187) each function's top-level deferred blocks in place
     // (__defer_expand), but in the values mode
     // (AGORA-1315) …and a copy nurlc never makes a `use` of the answer it
@@ -15871,7 +16051,9 @@ $ `marks.nu`
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
     // (not in the values mode, whose term carries the numbers)
     : b nst & ! g_tl_vals ( __field_stored ir prog names flg )
-    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst ( map_new [String i] ) ( map_new [i i] ) F F ( map_new [String i] ) }
+    : ~ TlMod m @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst ( map_new [String i] ) ( map_new [i i] ) ( map_new [i i] ) F F ( map_new [String i] ) }
+    ( __index_fns . m ir . m prog )
+    ^ m
 }
 
 // The fields of module `mm` made from its program functions: the captures
@@ -16143,13 +16325,13 @@ $ `marks.nu`
 // Is variable `j` of function `p` given a value whole by an `assign`?
 @ __given_whole TlMod m i p i j → b {
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p j 0 )
     ~ < l nl {
         ? & > ( __nw m p l ) 1 ( __eq ( __wd m p l 0 ) `assign` ) {
             : s o ( __wd m p l 1 )
             ? & ( __vref o ) == ( __root_id o ) j { ^ T } {}
         } {}
-        = l + l 1
+        = l ( __next_line m p j + l 1 )
     }
     ^ F
 }
@@ -16158,7 +16340,7 @@ $ `marks.nu`
 // to a parameter in `kio`?
 @ __handed_on TlMod m i p i j ( HashMap String i ) kio b whole → b {
     : i nl ( __nl m p )
-    : ~ i l 0
+    : ~ i l ( __next_line m p j 0 )
     ~ < l nl {
         : i nw ( __nw m p l )
         : s w ? > nw 1 ( __wd m p l 0 ) ``
@@ -16173,7 +16355,7 @@ $ `marks.nu`
                 = k + k 1
             }
         } {}
-        = l + l 1
+        = l ( __next_line m p j + l 1 )
     }
     ^ F
 }
@@ -16297,7 +16479,7 @@ $ `marks.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) F F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) F F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.33] — 2026-12-31
+
+### Changed
+
+- **A long function is translated in time proportional to its length** (AGORA-2073); it was its square, and for raw text joined out of literals more than its cube. One function of 2,000 `String` bindings: `translate` 6.75 → 0.05 s. One of 2,000 structs: `fmodel` 52.5 → 0.26 s. Forty lines of ``: s x ? … `x` `y` ``: 15,575 → 20 million instructions. Each question about a variable read all lines of its function, and each binding's term held a copy of the term of all that follows it. Now the lines that name a variable are listed once, what is asked of it again and again is worked out once, and a long term is written once. Every term, model and refusal is the same to the byte over the repository's 2,816 programs. tests/scaling.sh holds it, by counts of bytes asked for and strings compared.
+
 ## [0.33.32] — 2027-01-01
 
 ### Changed
