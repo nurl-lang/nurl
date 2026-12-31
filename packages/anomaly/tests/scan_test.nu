@@ -246,6 +246,7 @@ $ `src/dynamic.nu`
 @ main → i {
     ( test_ties )
     : String root ( env_var_or `ANOMALY_TEST_DIR` `./anomaly_scan_test` )
+    : !v IoErr _junk ( dir_remove_all ( string_data root ) )  // (of a run before)
     : Store st ( store_open ( string_data root ) )
 
     // ── a model on a 1-D manifold: flow = 2·pres (+ noise), temp free ──

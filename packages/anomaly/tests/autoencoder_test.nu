@@ -105,6 +105,7 @@ $ `src/dynamic.nu`
 
 @ main → i {
     : String root ( env_var_or `ANOMALY_TEST_DIR` `./anomaly_ae_test` )
+    : !v IoErr _junk ( dir_remove_all ( string_data root ) )  // (of a run before)
     : Store st ( store_open ( string_data root ) )
 
     // ── training data: flow ≈ 2·pres (a 1-D manifold in 2-D), pres in

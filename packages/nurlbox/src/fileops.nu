@@ -937,6 +937,28 @@ $ `stdlib/core/slice.nu`
     }
 }
 
+// -d, -a: names that shared a file share one again. `dst` as a further name of the copy
+// that `st`, what is copied, has by now; none where this is its first.
+@ __cp_again s src s dst FileStat st i flags inout CpSeen seen → ?i {
+    ? | == 0 & flags CP_LINKS <= . st nlink 1 { ^ @ ?i {} } {}
+    ?? ( map_get [String String] . seen at ( __cp_id st ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+        T first → {
+            ?? ( __ln_one ( string_data first ) dst F T ) { T _ → {} F e → { ^ @ ?i { T ( __cp_fail dst ( bx_ioerr e ) ) } } }
+            ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
+            ^ @ ?i { T 0 }
+        }
+        F _ → { ^ @ ?i {} }
+    }
+}
+
+// …and `dst` noted as the first.
+@ __cp_first s dst FileStat st i flags inout CpSeen seen → v {
+    ? | == 0 & flags CP_LINKS <= . st nlink 1 { ^ } {}
+    : String id ( __cp_id st )
+    : ?String _of ( map_set [String String] . seen of ( __cp_place dst ) ( string_clone id ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+    : ?String _at ( map_set [String String] . seen at id ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+}
+
 // Whether this command has put another of its sources under `dst`: two with the
 // same last name, and only the second would be left. (Directories are joined.)
 // What `rc` says was made is noted.
@@ -986,36 +1008,33 @@ $ `stdlib/core/slice.nu`
         }
         F _ → {}
     }
-    ^ ? link ( __cp_link src dst flags ) ( __cp_file src dst st flags seen )
+    ^ ? link ( __cp_link src dst st flags seen ) ( __cp_file src dst st flags seen )
 }
 
 // Anything of this name, a link that leads nowhere too.
 @ __is_there s path → b { ^ ?? ( fs_lstat path ) { T _ → T F _ → F } }
 
 // A symlink as one, in the place of what is there.
-@ __cp_link s src s dst i flags → i {
+@ __cp_link s src s dst FileStat st i flags inout CpSeen seen → i {
     ? ( bx_same_name src dst ) { ^ ( __same_said src dst ) } {}
     ?? ( fs_lstat dst ) {
         T there → {
             ? ( stat_is_symlink there ) {
                 // (Another name of this very link: it is what it is to be. But
                 // another link that leads to the same file is not.)
-                ? ?? ( fs_lstat src ) { T st → ( stat_same st there ) F _ → F } { ^ 0 } {}
+                ? ( stat_same st there ) { ^ 0 } {}
             } { ? ( bx_same_file src dst ) { ^ ( __same_said src dst ) } {} }
         }
         F _ → {}
     }
+    ?? ( __cp_again src dst st flags seen ) { T rc → { ^ rc } F _ → {} }
     : String target ?? ( fs_readlink src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } }
     ?? ( __ln_one ( string_data target ) dst T T ) { T _ → {} F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
     ? != 0 & flags CP_PRESERVE {
-        ?? ( fs_lstat src ) {
-            T st → {
-                ( bx_give dst . st uid . st gid F )
-                ?? ( fs_set_times dst . st atime . st atime_ns . st mtime . st mtime_ns F ) { T _ → {} F _ → {} }
-            }
-            F _ → {}
-        }
+        ( bx_give dst . st uid . st gid F )
+        ?? ( fs_set_times dst . st atime . st atime_ns . st mtime . st mtime_ns F ) { T _ → {} F _ → {} }
     } {}
+    ( __cp_first dst st flags seen )
     ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
     ^ 0
 }
@@ -1070,19 +1089,7 @@ $ `stdlib/core/slice.nu`
             ? && nowhere ( __is_there dst ) { ^ ( __cp_fail dst `not written through a link that leads nowhere` ) } {}
         }
     }
-    // …and names that shared one share one again.
-    : ~ String id ( string_new )
-    ? & != 0 & flags CP_LINKS > . st nlink 1 {
-        = id ( __cp_id st )
-        ?? ( map_get [String String] . seen at id \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
-            T first → {
-                ?? ( __ln_one ( string_data first ) dst F T ) { T _ → {} F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
-                ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
-                ^ 0
-            }
-            F _ → {}
-        }
-    } {}
+    ?? ( __cp_again src dst st flags seen ) { T rc → { ^ rc } F _ → {} }
     // (A new file is at no time more open than in the end.)
     : i mask ( bx_making ? != 0 & flags CP_PRESERVE 384 ( stat_mode_bits st ) )
     : !b IoErr copied ( __cp_bytes src dst != 0 & flags CP_FORCE apart )
@@ -1090,10 +1097,7 @@ $ `stdlib/core/slice.nu`
     : b new ?? copied { T is_new → is_new F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
     // (Not where a link led to it: a further name of the link is no further name of the
     // copy, and what it leads to may lie outside of `dst`.)
-    ? & > ( string_len id ) 0 ?? ( fs_lstat dst ) { T it → ! ( stat_is_symlink it ) F _ → F } {
-        : ?String _of ( map_set [String String] . seen of ( __cp_place dst ) ( string_clone id ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
-        : ?String _at ( map_set [String String] . seen at id ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
-    } {}
+    ? ?? ( fs_lstat dst ) { T it → ! ( stat_is_symlink it ) F _ → F } { ( __cp_first dst st flags seen ) } {}
     // A new file gets the source's permission bits but for those of the umask, as
     // POSIX has it (setuid is not one), and one that was there keeps its own; -p sets
     // them all, the owner and the times.
