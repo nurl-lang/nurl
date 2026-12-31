@@ -86,6 +86,7 @@ $ `usd_files.nu`
 }
 
 @ _us_keep_text ( HashMap String i ) m String key i v → v {
+    // bounded: asked for with what it leads to
     : ?i _o ( map_set [String i] m ( string_clone key ) v \ String x → i { ^ ( hash_untrusted_bytes ( string_bytes x ) ) } \ String x String y → b { ^ ( string_eq x y ) } )
 }
 
@@ -121,15 +122,15 @@ $ `usd_files.nu`
 @ us_add_layer inout UsStage s UsNamed from → i {
     : ~ UsNamed origin from
     : ~ UsState e ( us_state 0 )
-    = . e room . . s state room
+    = . e ask . . s state ask
     : UsLayer l ( us_load . s open origin . s names e )
-    ( __spend s . e room )
+    ( __spend s . . e ask left )
     ? ( us_bad e ) {
         ? == 0 ( vec_len [UsLayer] . s layers ) { ( us_stage_fail s ( string_data . e why ) ) } {}
         ^ -1
     } {}
     // (what a file beside holds counts as what the first one does)
-    ? > ( vec_len [UsLayer] . s layers ) 0 { ( __spend s + . e room * 64 ( slice_len [u] ( us_bytes . . s open files . l file ) ) ) } {}
+    ? > ( vec_len [UsLayer] . s layers ) 0 { ( __spend s + . . e ask left * BUDGET_TIMES ( slice_len [u] ( us_bytes . . s open files . l file ) ) ) } {}
     ( vec_push [UsLayer] . s layers l )
     ( vec_push [UsNamed] . s origins origin )
     ( vec_push [i] . s stack_of -1 )
@@ -139,7 +140,7 @@ $ `usd_files.nu`
 @ __spend inout UsStage s i left → v {
     : ~ UsState e ( us_state 0 )
     ( string_append . e why . . s state why )
-    = . e room left
+    = . . e ask left left
     = . s state e
 }
 
@@ -230,6 +231,7 @@ $ `usd_files.nu`
     : ( Slice u ) b ( us_layer_bytes s layer )
     : ( Vec UsEdit ) ed ( us_edits b l . ( vec_at [UsSpec] . l specs 0 ) field US_SUB_LAYERS US_ROOT . s names . s state )
     ? == 0 ( vec_len [UsEdit] ed ) { ^ ( vec_new [UsRef] ) } {}
+    // bounded: one list, as the file writes it
     : ( Vec UsRef ) out ( vec_clone [UsRef] . ( vec_at [UsEdit] ed 0 ) items )
     : i ko ( us_spec_field l 0 US_SUB_LAYER_OFFSETS )
     ? & . l crate >= ko 0 {
@@ -313,7 +315,10 @@ $ `usd_files.nu`
     ~ r list { ( string_push_char key 32 ) ( string_push_int key . r asset ) ( string_push_char key 61 ) ( string_push_int key . r path ) }
     : i had ( _us_find_text . s by_key key )
     ? >= had 0 { ^ had } {}
+    // (the list, and its words by which it is found again)
+    ? ( us_stage_may s + 1 ( vec_len [UsRef] list ) 96 ) {} { ^ 0 }
     : i k ( vec_len [UsChoices] . s choices )
+    // bounded: asked for just now
     ( vec_push [UsChoices] . s choices @ UsChoices { above ( vec_clone [UsRef] list ) } )
     ( _us_keep_text . s by_key key k )
     ^ k
@@ -428,6 +433,7 @@ $ `usd_files.nu`
 
 @ __made inout UsStage s i stack i path i choices i deep → UsIndex {
     : ( Vec UsSite ) own ( vec_new [UsSite] )
+    // bounded: the layers of one stack, while one prim is made
     : ( Vec UsMember ) members ( vec_clone [UsMember] ( vec_at [( Vec UsMember )] . s stacks stack ) )
     ~ m members {
         : i spec ( us_spec_at ( vec_at [UsLayer] . s layers . m layer ) path )
@@ -436,6 +442,7 @@ $ `usd_files.nu`
     // the choices: those made outside, then the prim's own
     : UsChoices given ( vec_at [UsChoices] . s choices choices )
     : i above . given above
+    // bounded: one list of choices, while one prim is made
     : ( Vec UsRef ) picks ( vec_clone [UsRef] . given list )
     ~ x own {
         : UsLayer l ( vec_at [UsLayer] . s layers . x layer )
@@ -458,6 +465,7 @@ $ `usd_files.nu`
     ? & > up US_ROOT ! ( us_is_variant . s names path ) {
         : i px ( __index s stack up above + deep 1 )
         : i name ( us_last . s names path )
+        // bounded: the arcs of the prim above, while one prim is made
         : ( Vec UsArc ) pa ( vec_clone [UsArc] . ( vec_at [UsIndex] . s indexes px ) arcs )
         ~ a pa {
             : ~ UsArc y a
@@ -473,11 +481,13 @@ $ `usd_files.nu`
         ~ a arcs { ? == . a rank rank { ( vec_push [UsArc] sorted a ) } {} }
         = rank + rank 1
     }
+    // bounded: one for each layer that says something of the prim
     : ( Vec UsSite ) sites ( vec_clone [UsSite] own )
     : ( Vec UsSite ) late ( vec_new [UsSite] )
     : ( Vec UsArc ) good ( vec_new [UsArc] )
     ~ a sorted {
         : i ix ( __index s . a stack . a path . a choices + deep 1 )
+        // bounded: asked for just below, one at a time
         : ( Vec UsSite ) in ( vec_clone [UsSite] . ( vec_at [UsIndex] . s indexes ix ) sites )
         : i from . ( vec_at [UsIndex] . s indexes ix ) late
         // (an arc that comes back to the prim or to one above it would never end)
@@ -577,5 +587,15 @@ $ `usd_files.nu`
 }
 
 @ us_stage_may inout UsStage s i n i width → b { ^ ( us_may . s state n width ) }
+
+// What movements ask for: a budget of their own while they are made, for the file is read
+// meanwhile.
+@ us_stage_lend UsStage s → Budget { ^ @ Budget { . . . s state ask left F } }
+
+// …`had` was lent, `left` is what came back.
+@ us_stage_back inout UsStage s i had Budget room s over → v {
+    ? . room over { ( us_fail . s state over ) ^ } {}
+    ? ( us_may . s state - had . room left 1 ) {} {}
+}
 
 @ us_stage_fail inout UsStage s s why → v { ( us_fail . s state why ) }

@@ -133,8 +133,10 @@ $ `usd_layer.nu`
     : ( Vec i ) element ( __ints c m e )
     : ( Vec i ) jump ( __ints c m e )
     ? | ( us_bad e ) ! ( us_may e count 8 ) { ^ } {}
+    // bounded: asked for just now
     = . l paths ( vec_zeroed [i] count )
     ? == m 0 { ^ } {}
+    // bounded: as many as the numbers that `__ints` asked for
     : ( Vec b ) done ( vec_zeroed [b] m )
     : ( Vec UsStep ) todo ( vec_new [UsStep] )
     ( vec_push [UsStep] todo @ UsStep { 0 0 } )
@@ -224,6 +226,7 @@ $ `usd_layer.nu`
     }
     // the tree: first in the order that each prim tells, then what is left
     : i many ( vec_len [UsSpec] . l specs )
+    // bounded: one for each prim that the file writes
     : ( Vec b ) placed ( vec_zeroed [b] many )
     = k 0
     ~ < k many {

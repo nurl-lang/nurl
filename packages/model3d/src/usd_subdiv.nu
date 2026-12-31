@@ -75,7 +75,9 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
     : i nc # i ( slice_at [i32] st nf )
     : ( HashMap i i ) names ( map_with_cap [i i] nc \ i x → i { ^ ( hash_untrusted_int x ) } )
     : Weave w @ Weave {
+        // bounded: one a corner of a mesh whose finer one __refine has found room for
         np ( vec_new [i32] ) ( vec_new [i32] ) ( vec_zeroed [i32] nc ) ( vec_new [i32] ) ( vec_new [f] )
+        // bounded: one a point of such a mesh
         ( vec_zeroed [i32] np ) ( vec_zeroed [i32] np ) ( vec_zeroed [i32] np ) ( vec_zeroed [f] np ) ( vec_zeroed [b] np ) ( vec_with_cap [f] np )
         . sharp tight
     }
@@ -144,10 +146,15 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
     : i np . w points
     : i nf ( poly_faces m )
     : i ne ( vec_len [i32] . w ea )
+    // bounded: the finer mesh, which __refine has found room for
     : ( Vec f32 ) out ( vec_zeroed [f32] * 3 + + np ne nf )
+    // bounded: one an edge of such a mesh
     : ( Vec V3 ) mids ( vec_zeroed [V3] ne )  // the sum of its faces' middles
+    // bounded: one a point of such a mesh
     : ( Vec V3 ) around ( vec_zeroed [V3] np )  // …of a point's faces
+    // bounded: one a point of such a mesh
     : ( Vec V3 ) ends ( vec_zeroed [V3] np )  // the other ends of its edges
+    // bounded: one a point of such a mesh
     : ( Vec V3 ) along ( vec_zeroed [V3] np )  // …of its sharp ones
     : ~ i fc 0
     ~ < fc nf {
@@ -210,10 +217,12 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
 @ __woven_attr PolyAttr a i width Poly m Weave w → PolyAttr {
     : ( Vec f32 ) v ( poly_by_points a width . w points )
     : i n + . w points + ( vec_len [i32] . w ea ) ( poly_faces m )
+    // bounded: the finer mesh, which __refine has found room for
     : ( Vec f32 ) out ( vec_zeroed [f32] * n width )
     : ~ i from 0
     ~ < from width {
         : i some ? < - width from 3 - width from 3
+        // bounded: one a point of such a mesh
         : ( Vec f32 ) three ( vec_zeroed [f32] * 3 . w points )
         : ~ i j 0
         ~ < j some {
@@ -244,8 +253,11 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
     : i np . w points
     : i ne ( vec_len [i32] . w ea )
     // the finer faces: a corner, the edge after it, the middle, the edge before
+    // bounded: the finer mesh, which __refine has found room for
     : ( Vec i32 ) corner ( vec_with_cap [i32] * 4 nc )
+    // bounded: the finer mesh, which __refine has found room for
     : ( Vec i32 ) start ( vec_with_cap [i32] + 1 nc )
+    // bounded: the finer mesh, which __refine has found room for
     : ( Vec i32 ) parent ( vec_with_cap [i32] nc )
     ( vec_push [i32] start # i32 0 )
     : ~ i fc 0
@@ -271,6 +283,7 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
     = . fine place . m place
     = . fine flip . m flip
     ? > ( vec_len [i32] . m part ) 0 {
+        // bounded: the finer mesh, which __refine has found room for
         : ( Vec i32 ) part ( vec_with_cap [i32] ( vec_len [i32] parent ) )
         ~ x parent { ( vec_push [i32] part ( vec_at [i32] . m part # i x ) ) }
         = . fine part part
@@ -291,10 +304,13 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
     ?? . a by {
         ByPoint → { ^ ( __woven_attr a width m w ) }
         ByNone → { ^ ( poly_none ) }
+        // bounded: one value
         ByAll → { ^ ( poly_attr . a by ( vec_clone [f32] . a val ) ( vec_clone [i32] . a ix ) ) }
         ByFace → {
+            // bounded: the finer mesh, which __refine has found room for
             : ( Vec i32 ) ix ( vec_with_cap [i32] ( vec_len [i32] parent ) )
             ~ x parent { ( vec_push [i32] ix ? == 0 ( vec_len [i32] . a ix ) x ?? ( vec_get [i32] . a ix # i x ) { T y → y F → # i32 -1 } ) }
+            // bounded: one a face, as many as were read
             ^ ( poly_attr . a by ( vec_clone [f32] . a val ) ix )
         }
         _ → {}
@@ -303,7 +319,9 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
     : i nf ( poly_faces m )
     : ( Slice i32 ) co ( slice_from_vec [i32] . m corner )
     : ( Slice i32 ) st ( slice_from_vec [i32] . m start )
+    // bounded: the finer mesh, which __refine has found room for
     : ( Vec f32 ) out ( vec_with_cap [f32] * * 4 width ( vec_len [i32] parent ) )
+    // bounded: four at most
     : ( Vec f ) mid ( vec_zeroed [f] width )
     : ~ i fc 0
     ~ < fc nf {
@@ -368,6 +386,7 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
         }
         = fc + fc 1
     }
+    // bounded: one a point of the mesh
     : ( Vec b ) open ( vec_zeroed [b] / ( vec_len [f32] . m pos ) 3 )
     : ~ i e 0
     ~ key keys {
@@ -391,7 +410,9 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
 // The mesh after `steps` steps. It has to be one that poly_problem finds nothing
 // wrong with.
 @ poly_subdivided Poly m Sharp sharp0 i steps → Poly {
+    // bounded: the mesh, while it is made finer
     : ~ Poly x ( mem_dup m )
+    // bounded: what the file writes of its edges
     : ~ Sharp sharp ( mem_dup sharp0 )
     : ~ i k 0
     ~ < k steps { = x ( __step x sharp ) = k + k 1 }

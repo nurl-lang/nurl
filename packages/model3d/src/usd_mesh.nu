@@ -19,6 +19,7 @@ $ `usd_prim.nu`
     ? < . a layer 0 { ^ ( vec_new [f32] ) } {}
     ? ( us_between a t ) {
         : ( Vec f ) v ( us_nums_at s a t )
+        // bounded: half as many bytes as were asked for
         : ( Vec f32 ) out ( vec_with_cap [f32] ( vec_len [f] v ) )
         ~ x v { ( vec_push [f32] out # f32 x ) }
         ^ out
@@ -53,6 +54,7 @@ $ `usd_prim.nu`
 // The first `to` of every `from` numbers, 1 for those there are not.
 @ __cut ( Vec f32 ) v i from i to → ( Vec f32 ) {
     : i n / ( vec_len [f32] v ) from
+    // bounded: no more numbers than were read, or half as many again
     : ( Vec f32 ) out ( vec_with_cap [f32] * n to )
     : ~ i k 0
     ~ < k n {
@@ -170,6 +172,7 @@ $ `usd_prim.nu`
     = . m pos ( us_f32s_at s ( us_attr s p US_POINTS ) t )
     : ( Vec i32 ) counts ( us_i32s_at s p US_FACE_VERTEX_COUNTS t )
     = . m corner ( us_i32s_at s p US_FACE_VERTEX_INDICES t )
+    // bounded: as many as were read
     : ( Vec i32 ) start ( vec_with_cap [i32] + 1 ( vec_len [i32] counts ) )
     : ~ i at 0
     ( vec_push [i32] start # i32 0 )
@@ -199,6 +202,7 @@ $ `usd_prim.nu`
             ( vec_extend [i32] holes ( poly_border_faces m folds ) )
         } {}
         ? > ( vec_len [i32] holes ) 0 {
+            // bounded: one a face, fewer than its corners
             : ( Vec i32 ) part ( vec_zeroed [i32] ( poly_faces m ) )
             ~ h holes { : b _s ( vec_set [i32] part # i h # i32 -1 ) }
             = . m part part
@@ -214,6 +218,7 @@ $ `usd_prim.nu`
 
 // The faces listed go to part `number`.
 @ us_subset inout Poly m ( Vec i32 ) faces i number → v {
+    // bounded: one a face, fewer than its corners
     ? == 0 ( vec_len [i32] . m part ) { = . m part ( vec_zeroed [i32] ( poly_faces m ) ) } {}
     ~ x faces {
         ?? ( vec_get [i32] . m part # i x ) { T was → { ? >= # i was 0 { ( vec_put [i32] . m part # i x # i32 number ) } {} } F → {} }

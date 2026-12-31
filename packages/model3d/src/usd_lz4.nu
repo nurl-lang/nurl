@@ -73,6 +73,7 @@ $ `stdlib/core/slice.nu`
     : i n ( slice_len [u] s )
     ? < n 1 { ^ none } {}
     : i cap ? < most * LZ4_MOST n most * LZ4_MOST n
+    // bounded: one table at a time, and no more than 255 bytes for each that is packed
     : ( Vec u ) out ( vec_zeroed [u] + cap LZ4_SLOP )
     : ( Slice u ) o ( slice_from_vec [u] out )
     : i blocks ( slice_byte s 0 )
@@ -109,6 +110,7 @@ $ `stdlib/core/slice.nu`
     : i codes + width / + * 2 n 7 8
     ? < len codes { ^ none } {}
     : i common ? == width 4 >> << ( slice_u32_le b 0 ) 32 32 ( slice_u64_le b 0 )
+    // bounded: one table at a time, and no more than 1020 numbers for each packed byte
     : ( Vec i ) out ( vec_zeroed [i] n )
     : ( Slice i ) o ( slice_from_vec [i] out )
     : i small / width 4

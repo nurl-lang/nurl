@@ -178,10 +178,10 @@ once, and so is a library of materials; a picture that is asked for in so many w
 the file holds is refused (glTF) or left without pixels (OBJ, Collada, 3MF).
 
 What a file decides the size of is asked for in one place, `src/budget.nu`: 16 MB (64 MB for 3MF
-and 256 MB for FBX, which are packed), and 64 bytes for each byte of the file. Pixels are counted
+and 256 MB for FBX and USD, which are packed), and 64 bytes for each byte of the file. Pixels are counted
 by themselves. A line in a reader that makes a vector or a copy by itself says what bounds it, and
-`tests/bounded.sh` finds one that does not. USD asks there for its keys only, and counts the rest
-by itself.
+`tests/bounded.sh` finds one that does not. How fine USD's smooth surfaces get is bounded
+separately: they stay coarser where they would take more than 64 MB and 16 bytes for each byte.
 
 ## Command line
 

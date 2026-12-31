@@ -75,7 +75,6 @@ $ `usd_skel.nu`
     ( Vec UsBoth ) both
     ( Vec UsShaped ) shaped
     ( Vec UsCoarse ) coarse  // the surfaces that are still to be made
-    Budget keys
     i prims  // how many may still be visited
     i steps  // of subdivision, at most
 }
@@ -84,7 +83,9 @@ $ `usd_skel.nu`
 
 @ usd_read_steps ( Slice u ) bytes Around around i steps → !Scene String {
     : ~ Scene sc ( scene_new `` )
+    // bounded: where the model lies, once
     : UsStage st ( us_stage bytes ( mem_dup around ) )
+    // bounded: one reason
     : ~ String why ( string_clone . . st state why )
     ? > ( string_len why ) 0 {} { = why ( __read st steps sc ) }
     ? > ( string_len why ) 0 { ^ @ !Scene String { F ( model_error `USD` ( string_data why ) ) } } {}
@@ -100,7 +101,7 @@ $ `usd_skel.nu`
     : ~ UsBuild b @ UsBuild {
         st ( us_looks ) @ UsClock { start ( us_rate st 0 ) unit } axes != up US_T_Z
         ( vec_new [i] ) 0 ( map_new [String i] ) ( vec_new [UsMade] ) ( vec_new [UsBones] ) ( vec_new [UsBound] ) ( vec_new [Motion] )
-        ( vec_new [b] ) ( vec_new [UsBoth] ) ( vec_new [UsShaped] ) ( vec_new [UsCoarse] ) ( budget_from PACKED_LEAST ( slice_len [u] ( us_layer_bytes st 0 ) ) ) US_PRIMS_MOST steps
+        ( vec_new [b] ) ( vec_new [UsBoth] ) ( vec_new [UsShaped] ) ( vec_new [UsCoarse] ) US_PRIMS_MOST steps
     }
     = . . b s start start
     : UsPrim root ( us_prim_at . b s US_ROOT )
@@ -110,7 +111,9 @@ $ `usd_skel.nu`
     ? ( us_bad . . b s state ) {} { ( __refine b sc ) }
     ( __sides b sc )
     ( tex_tell_missing . . b looks pool sc )
+    // bounded: the motions once more, whose keys were asked for
     ? > ( vec_len [Motion] . b motions ) 0 { : i _a ( scene_anim sc @ Anim { ( string_from `animation` ) ( vec_clone [Motion] . b motions ) } ) } {}
+    // bounded: one reason
     ^ ( string_clone . . . b s state why )
 }
 
@@ -155,6 +158,8 @@ $ `usd_skel.nu`
     : b top | < . above node 0 . x reset
     : i node ( vec_len [SceneNode] . sc nodes )
     : String name ( us_text_name . . b s names ( us_last . . b s names . p path ) )
+    // (a prim that others are made of has its name each time)
+    ? ( us_stage_may . b s + 300 ( _tx_name_room ( string_len name ) ) 1 ) {} { ^ }
     : ~ SceneNode nd ( scene_node_new ( string_data name ) ? top -1 . above node ( nothing ) )
     ( node_place nd ( __stands b x top t0 ) )
     = . nd hidden == ( us_token_at . b s p US_VISIBILITY t0 ) US_INVISIBLE
@@ -163,6 +168,7 @@ $ `usd_skel.nu`
     // what it hands down
     : UsIndex ix ( vec_at [UsIndex] . . b s indexes . p index )
     : b instance & != 0.0 ( us_meta_number . b s p US_INSTANCEABLE 0.0 ) > ( vec_len [UsArc] . ix arcs ) 0
+    // bounded: what one prim hands down, while those under it are visited
     : ~ UsAbove here ( mem_dup above )
     = . here node node
     ? instance { = . here apart T } {}
@@ -220,21 +226,18 @@ $ `usd_skel.nu`
     : ( Vec f ) codes ( vec_new [f] )
     ( us_xform_times x codes )
     ? == 0 ( vec_len [f] codes ) { ^ } {}
+    // bounded: as many times as the prim's samples, which were asked for
     : ( Vec f ) when ( vec_with_cap [f] ( vec_len [f] codes ) )
     ~ c codes { ( vec_push [f] when ( us_seconds . b clock c ) ) }
     : SceneNode nd ( vec_at [SceneNode] . sc nodes node )
     : Trs rest @ Trs { . nd t . nd r . nd s }
     : UsClock c . b clock
-    : ~ Budget room @ Budget { . . b keys left F }
+    : ~ Budget room ( us_stage_lend . b s )
+    : i lent . room left
     : ( Vec Motion ) out ( vec_new [Motion] )
     ( keys_of_node node rest when room out \ f sec → Trs { ^ ( aff_split ( __stands b x top + . c start * sec . c rate ) ) } )
-    ( __keys_left b room )
+    ( us_stage_back . b s lent room KEYS_OVER )
     ( vec_extend [Motion] . b motions out )
-}
-
-@ __keys_left inout UsBuild b Budget room → v {
-    ? . room over { ( us_stage_fail . b s KEYS_OVER ) } {}
-    = . b keys @ Budget { . room left F }
 }
 
 // ── meshes ──
@@ -315,6 +318,8 @@ $ `usd_skel.nu`
     : s bad ( poly_problem . cage m )
     // (a mesh that is wrong is left out, as USD's own viewers do; the rest is good)
     ? | != 0 ( nurl_str_len bad ) ( us_bad . . b s state ) { ^ -1 } {}
+    // (what is worked out for its corners: places, normals, two sets of coordinates, colours, joints)
+    ? ( us_stage_may . b s ( vec_len [i32] . . cage m corner ) 112 ) {} { ^ -1 }
     : i np / ( vec_len [f32] . . cage m pos ) 3
     : ~ i k 0
     ~ < k ( vec_len [UsPrim] sets ) {
@@ -324,11 +329,13 @@ $ `usd_skel.nu`
     : b colored ( poly_has . . cage m col )
     // the mesh once more for each further pair of sets that its materials name
     : i ng ( vec_len [UsSets] sets_of )
+    // bounded: one for each pair of sets that the materials name
     : ( Vec Poly ) cages ( vec_with_cap [Poly] ng )
     : ~ i g 1
     ~ < g ng {
         ? ( us_stage_may . b s ( vec_len [i32] . . cage m corner ) 32 ) {} { ^ -1 }
         : UsSets z ( vec_at [UsSets] sets_of g )
+        // bounded: asked for just now
         : ~ Poly q ( mem_dup . cage m )
         = . q uv ( us_uv . b s p . z set0 0 t0 )
         = . q uv1 ? != . z set1 0 ( us_uv . b s p . z set1 0 t0 ) ( poly_none )
@@ -388,11 +395,13 @@ $ `usd_skel.nu`
     : ~ Mesh mesh ( mesh_new ( string_data ( us_text_name . . b s names ( us_last . . b s names . p path ) ) ) )
     ( vec_push [Part] . mesh parts q )
     : PolyFrom from ( poly_from )
+    // bounded: asked for just now, with the cloud
     : ( Vec i32 ) point ( vec_with_cap [i32] np )
     : ~ i k 0
     ~ < k np { ( vec_push [i32] point # i32 k ) = k + k 1 }
     ( vec_push [( Vec i32 )] . from points point )
     ( vec_push [i] . from of 0 )
+    // bounded: the materials of one cloud
     ( __dressed b @ UsDress { ( vec_clone [UsWorn] worn ) colored ( us_flag . b s p US_DOUBLE_SIDED F ) } F ( vec_len [Mesh] . sc meshes ) from mesh sc )
     ^ ( __made b p np from . m place mesh sc )
 }
@@ -542,6 +551,7 @@ $ `usd_skel.nu`
         : i mat . p material
         : ~ i to ( _us_find other mat )
         ? < to 0 {
+            // bounded: one for each material
             : ~ Material m ( mem_dup ( vec_at [Material] . sc materials mat ) )
             = . m two_sided T
             ? ? < mat ( vec_len [b] . b one_sided ) ( vec_at [b] . b one_sided mat ) F {
@@ -579,6 +589,7 @@ $ `usd_skel.nu`
     : ( Vec f32 ) base ( us_f32s_at . b s a . . b clock start )
     : i len ( vec_len [f32] base )
     ? ( us_stage_may . b s * n len 8 ) {} { ^ none }
+    // bounded: asked for just now
     : ( Vec f ) times ( vec_with_cap [f] n )
     // (many files say at every moment where points are that stay there)
     : ~ b still T
@@ -614,9 +625,11 @@ $ `usd_skel.nu`
 @ __points_move inout UsBuild b UsMade made i node → v {
     : i n ( vec_len [f] . made times )
     ? | < n 2 ! ( us_stage_may . b s * n n 8 ) { ^ } {}
+    // bounded: asked for just now
     : ( Vec f ) v ( vec_zeroed [f] * n n )
     : ~ i k 0
     ~ < k n { ( vec_put [f] v + * k n k 1.0 ) = k + k 1 }
+    // bounded: asked for just now
     ( vec_push [Motion] . b motions @ Motion { node @ Moves { Shape } @ Between { Linear } ( vec_clone [f] . made times ) v } )
 }
 
@@ -638,10 +651,11 @@ $ `usd_skel.nu`
         : ( Vec f ) when ( vec_new [f] )
         ~ c . w t { ( vec_push [f] when ( us_seconds . b clock c ) ) }
         : UsClock c . b clock
-        : ~ Budget room @ Budget { . . b keys left F }
+        : ~ Budget room ( us_stage_lend . b s )
+        : i lent . room left
         : ( Vec Motion ) out ( vec_new [Motion] )
         ( keys_of_weights node steps when room out \ f sec → ( Vec f ) { ^ ( us_blend_weights . made blends at ( us_nums_at . b s w + . c start * sec . c rate ) ) } )
-        ( __keys_left b room )
+        ( us_stage_back . b s lent room KEYS_OVER )
         ( vec_extend [Motion] . b motions out )
     } {}
 }
@@ -675,6 +689,7 @@ $ `usd_skel.nu`
 }
 
 @ __shape inout UsBuild b UsPrim p Part q UsAbove here i node inout Scene sc → v {
+    // bounded: one shape of a fixed number of corners
     : ~ Part o ( mem_dup q )
     ( part_scaled o . . b clock unit )
     : UsWorn w ( us_material . b s . b looks . here material sc )
@@ -719,10 +734,13 @@ $ `usd_skel.nu`
     : ~ i k 0
     // the instances of each prototype, one prototype after the other
     : i np ( vec_len [i] protos )
+    // bounded: one for each prototype that is named
     : ( Vec i ) upto ( vec_zeroed [i] + np 1 )
     ~ x which { ? & >= # i x 0 < # i x np { ( vec_put [i] upto + # i x 1 + 1 ( vec_at [i] upto + # i x 1 ) ) } {} }
     ~ < k np { ( vec_put [i] upto + k 1 + ( vec_at [i] upto k ) ( vec_at [i] upto + k 1 ) ) = k + k 1 }
+    // bounded: one for each prototype that is named
     : ( Vec i ) fill ( vec_clone [i] upto )
+    // bounded: one for each instance, whose number was read and asked for
     : ( Vec i ) mine ( vec_zeroed [i] ( vec_at [i] upto np ) )
     = k 0
     ~ < k n {
@@ -734,6 +752,7 @@ $ `usd_skel.nu`
     ~ < k np {
         : ( Vec UsPiece ) pieces ( __pieces b ( vec_at [i] protos k ) here sc )
         ~ q pieces {
+            ? ( us_stage_may . b s + 200 ( _tx_name_room ( string_len . ( vec_at [SceneNode] . sc nodes node ) name ) ) 1 ) {} { ^ }
             : ~ Scatter crowd ( scatter_new ( string_data . ( vec_at [SceneNode] . sc nodes node ) name ) . q mesh )
             = . crowd parent node
             : ~ i m ( vec_at [i] upto k )
@@ -777,7 +796,9 @@ $ `usd_skel.nu`
         ~ t . p morphs { = numbers + + numbers / ( _tx_name_room ( string_len . t name ) ) 4 + ( vec_len [f32] . t pos ) ( vec_len [f32] . t nrm ) }
     }
     ? ( us_stage_may . b s numbers 4 ) {} { ^ . nd mesh }
+    // bounded: asked for just now
     : ~ Mesh m ( mem_dup ( vec_at [Mesh] . sc meshes . nd mesh ) )
+    // bounded: asked for just now
     = . m weights ( vec_clone [f] . nd weights )
     : i to ( scene_mesh sc m )
     ( vec_push [UsShaped] . b shaped @ UsShaped { to . nd mesh } )
@@ -818,6 +839,7 @@ $ `usd_skel.nu`
     : i bound ( vec_len [UsBound] . b bound )
     : i skins ( vec_len [Skin] . sc skins )
     : b same . b same
+    // bounded: what one prim hands down, while those under it are visited
     : ~ UsAbove from ( mem_dup here )
     // (told from the instancer: the axes stay the file's)
     = . from node -1
@@ -829,7 +851,9 @@ $ `usd_skel.nu`
     : b worn > ( vec_len [Skin] . sc skins ) skins
     ? & worn ! ( us_stage_may . b s ( vec_len [SceneNode] . sc nodes ) 128 ) { ^ out } {}
     : Pose at ( pose_at ? worn sc ( scene_new `` ) -1 0.0 )
+    // bounded: one for each node, which has asked for more
     : ( Vec Aff ) world ( vec_with_cap [Aff] n )
+    // bounded: one for each node, which has asked for more
     : ( Vec b ) unseen ( vec_with_cap [b] n )  // it, or what it hangs under
     : ~ i k 0
     ~ < k n {
@@ -967,7 +991,9 @@ $ `usd_skel.nu`
             T im → {
                 : i n * . im width . im height
                 ? ( us_stage_may . b s n 24 ) {
+                    // bounded: asked for just now
                     : ( Vec f32 ) pic ( vec_with_cap [f32] * 3 n )
+                    // bounded: 256
                     : ( Vec f32 ) lin ( vec_with_cap [f32] 256 )
                     : ~ i k 0
                     ~ < k 256 { ( vec_push [f32] lin # f32 ( srgb_to_linear / # f k 255.0 ) ) = k + k 1 }
