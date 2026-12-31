@@ -25,6 +25,7 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/std/hashmap.nu`
 $ `util.nu`
 $ `llvm_ir.nu`
+$ `tv_core.nu`
 
 // What is read on the way from the block to the handle.
 : TnBlock {
