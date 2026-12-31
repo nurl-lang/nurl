@@ -430,6 +430,65 @@ class Prog:
             self.phex(name, to_u64_bits(wrap(v, ty), ty))
             self.env.append(Var(ty, name, wrap(v, ty)))
 
+    def stmt_mask_keep(self):
+        # A variable of 64 bits that a mask keeps below 2^32 on every way, or
+        # only seems to: the compiler makes it one of 32 (__mask_lower). What
+        # is given to it is a masked calculation, a shifted or joined value of
+        # another such one, a constant round 2^32, or on some way something
+        # large or negative; an `inout` parameter may set anything.
+        r = self.rng
+        ty = r.choice(["i64", "u64"])
+        full = (1 << 64) - 1
+
+        def of(v):  # what the program's value is, as its type has it
+            v &= full
+            return v - (1 << 64) if ty == "i64" and v >> 63 else v
+
+        def mask():
+            return r.choice([0xffffffff] * 4 + [0x7fffffff, 0x1ffff, 0x10000, 0xfffffffe, 0x1ffffffff, 0xffffffff0000])
+
+        near = [0, 1, 0xffff, 0x7fffffff, 0x80000000, 0xffffffff, r.randrange(1 << 32)]
+        beyond = [0x100000000, 0x1ffffffff, 0x7fffffffffffffff] + ([-1, -5] if ty == "i64" else [])
+        a, b, acc, k = (self.fresh(x) for x in ("a", "b", "acc", "k"))
+        av, bx, bm = r.choice(near if r.random() < 0.85 else beyond), r.randrange(1 << 62), mask()
+        n, mul, add, m1, m2, sh = r.randint(1, 40), r.randrange(1 << 32) | 1, r.randrange(1 << 32), mask(), mask(), r.randint(1, 33)
+        step = r.choice(["calc", "calc", "mixed"])
+        other = r.choice(["copy", "shift", "join", "xor", "calc"])
+        odd = r.choice([None, None, "near", "far"] + (["inout"] if ty == "i64" else []))
+        given = r.choice(near if odd == "near" else beyond)
+        if odd == "inout" and "mask_far" not in self.__dict__.setdefault("said", set()):
+            self.said.add("mask_far")
+            self.decls.append("@ mask_far inout i x → v { = x - x 4294967296 }")
+        t = norm_ty(ty)
+        self.emit(f"    : ~ {t} {a} {av}")
+        self.emit(f"    : ~ {t} {b} & {bx} {bm}")
+        self.emit(f"    : ~ {t} {acc} 0")
+        self.emit(f"    : ~ i {k} 0")
+        self.emit(f"    ~ < {k} {n} {{")
+        self.emit(f"        = {a} & " + (f"+ * {a} {mul} {add}" if step == "calc" else f"^^ * {b} {mul} {a}") + f" {m1}")
+        self.emit(f"        = {b} " + {"copy": a, "shift": f">> {a} {sh}", "join": f"| {a} {b}", "xor": f"^^ {a} >> {b} {sh}",
+                                      "calc": f"& - * {b} {mul} {a} {m2}"}[other])
+        if odd:
+            self.emit(f"        ? == {k} {n // 2} {{ " + (f"( mask_far {a} )" if odd == "inout" else f"= {a} {given}") + " } {}")
+        self.emit(f"        = {acc} + ^^ {acc} << {a} 9 / {b} 3")
+        self.emit(f"        ? > {a} {b} {{ = {acc} + {acc} 1 }} {{}}")
+        self.emit(f"        = {k} + {k} 1")
+        self.emit("    }")
+        av, bv, cv = of(av), of(bx & bm), 0
+        for it in range(n):
+            av = of((av * mul + add if step == "calc" else (bv * mul) ^ av) & m1)
+            bv = of({"copy": lambda: av, "shift": lambda: av >> sh, "join": lambda: av | bv, "xor": lambda: av ^ (bv >> sh),
+                     "calc": lambda: (bv * mul - av) & m2}[other]())
+            if odd and it == n // 2:
+                av = of(av - (1 << 32) if odd == "inout" else given)
+            third = abs(bv) // 3 * (-1 if bv < 0 else 1)
+            cv = of((cv ^ (av << 9)) + third)
+            if av > bv:
+                cv = of(cv + 1)
+        for name, v in ((a, av), (b, bv), (acc, cv)):
+            self.phex(name, to_u64_bits(v, ty))
+            self.env.append(Var(ty, name, v))
+
     def stmt_foreach(self):
         ety = self.rng.choice(INT_PAYLOADS)
         w, _ = TYPES[ety]
@@ -1044,7 +1103,7 @@ def to_i64(bits, ty):
 
 FEATURES = [
     ("int_let", 3), ("phex_expr", 2), ("struct", 2), ("enum_match", 3),
-    ("while", 2), ("mask_walk", 2), ("foreach", 2), ("closure", 2), ("defer", 2),
+    ("while", 2), ("mask_walk", 2), ("mask_keep", 2), ("foreach", 2), ("closure", 2), ("defer", 2),
     ("drop_scope", 2), ("drop_container", 2), ("string", 2), ("vec", 1), ("helper_call", 2),
     ("recursion", 1), ("ternary", 2),
     # The second wave: the surface the first wave never reached.

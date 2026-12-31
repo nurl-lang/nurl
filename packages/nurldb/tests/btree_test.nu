@@ -4,10 +4,11 @@
 //
 // Keys encode in value order (negative numbers, reals, text with zero
 // bytes and prefixes). 20 000 keys in random order come back sorted, a
-// range scan returns exactly its range, deletes take keys out. Then eight
-// threads insert 40 000 keys at once — splitting leaves, inner nodes and
-// the root under each other — while two threads scan: every scan is in
-// order, and afterwards every key is there once. Long text keys fill nodes
+// range scan returns exactly its range, deletes take keys out. A cursor gives
+// random ranges upwards and downwards, over leaves that deletes emptied too. Then
+// eight threads insert 40 000 keys at once — splitting leaves, inner nodes and
+// the root under each other — while two threads scan, one of them downwards:
+// every scan is in order, and afterwards every key is there once. Long text keys fill nodes
 // with few entries (more splits, and compaction after deletes).
 
 $ `stdlib/core/vec.nu`
@@ -87,6 +88,83 @@ $ `src/btree.nu`
     ^ @ Seen { n 0 sorted }
 }
 
+// The INTs of the keys from `lo` to `hi`, as a cursor gives them, up or down.
+@ walk Store st Index ix i lo i hi b down → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ( Vec u ) lk ( int_key_tid lo 0 )
+    : ( Vec u ) hk ( int_key_tid hi -1 )
+    : ~ BtCursor c ( bt_cursor )
+    : ~ ( Vec u ) key ( vec_new [u] )
+    ~ T {
+        : b more ? down ( bt_cursor_prev st ix c ( slice_from_vec [u] lk ) ( slice_from_vec [u] hk ) key )
+        ( bt_cursor_next st ix c ( slice_from_vec [u] lk ) ( slice_from_vec [u] hk ) key )
+        ? ! more { ^ out } {}
+        ( vec_push [i] out ( int_of_key ( slice_from_vec [u] key ) ) )
+    }
+    ^ out
+}
+
+// Is `got` the numbers of [lo, hi] for which `there` has a 1 (that of x at
+// x + 10000), in order, or the other way round?
+@ exactly ( Vec i ) got ( Vec i ) there i lo i hi b down → b {
+    : ~ i k ? down - ( vec_len [i] got ) 1 0
+    : ~ i x lo
+    ~ <= x hi {
+        ? & & >= x -10000 < x 10000 == 1 ( vec_at [i] there + x 10000 ) {
+            ? | < k 0 >= k ( vec_len [i] got ) { ^ F } {}
+            ? != ( vec_at [i] got k ) x { ^ F } {}
+            = k ? down - k 1 + k 1
+        } {}
+        = x + x 1
+    }
+    ^ == k ? down -1 ( vec_len [i] got )
+}
+
+@ ranges s what Store st Index ix ( Vec i ) there Rng g → v {
+    : ~ i wrong 0
+    : ~ i r 0
+    ~ < r 400 {
+        : i lo - ( rng_below g 20200 ) 10100
+        // (Some of one key, some of a leaf, some of many.)
+        : i hi + lo ? == 0 % r 3 ( rng_below g 3 ) ? == 1 % r 3 ( rng_below g 300 ) ( rng_below g 20000 )
+        ? ! ( exactly ( walk st ix lo hi F ) there lo hi F ) { = wrong + wrong 1 } {}
+        ? ! ( exactly ( walk st ix lo hi T ) there lo hi T ) { = wrong + wrong 1 } {}
+        = r + r 1
+    }
+    ( check what == wrong 0 )
+}
+
+// Every key of the tree downwards: did they come in order?
+@ falling Store st Index ix → Seen {
+    : ( Vec i ) all ( walk st ix -1000000 1000000 T )
+    : ~ b sorted T
+    : ~ i k 1
+    ~ < k ( vec_len [i] all ) {
+        ? >= ( vec_at [i] all k ) ( vec_at [i] all - k 1 ) { = sorted F } {}
+        = k + k 1
+    }
+    ^ @ Seen { ( vec_len [i] all ) 0 sorted }
+}
+
+// The same for keys of any kind.
+@ falling_keys Store st Index ix → Seen {
+    : ( Vec u ) lo ( vec_new [u] )
+    : ( Vec u ) hi ( vec_new [u] )
+    ( vec_push [u] hi # u 255 )
+    : ~ BtCursor c ( bt_cursor )
+    : ~ ( Vec u ) key ( vec_new [u] )
+    : ( Vec u ) prev ( vec_new [u] )
+    : ~ i n 0
+    : ~ b sorted T
+    ~ ( bt_cursor_prev st ix c ( slice_from_vec [u] lo ) ( slice_from_vec [u] hi ) key ) {
+        ? & > n 0 <= ( slice_bytes_cmp ( slice_from_vec [u] prev ) ( slice_from_vec [u] key ) ) 0 { = sorted F } {}
+        ( vec_clear [u] prev )
+        ( vec_extend_slice prev ( slice_from_vec [u] key ) )
+        = n + n 1
+    }
+    ^ @ Seen { n 0 sorted }
+}
+
 // Fisher-Yates.
 @ shuffle Rng g ( Vec i ) v → v {
     : ~ i k - ( vec_len [i] v ) 1
@@ -161,16 +239,29 @@ $ `src/btree.nu`
         ^ T
     } )
     ( check `a range scan returns exactly [-100, 99]` & == inrange 200 exact )
+    : ( Vec i ) there ( vec_new [i] )
+    ~ x order { ( vec_push [i] there 1 ) }
+    ( ranges `a cursor gives random ranges, up and down` st ix there g )
     : ~ i gone 0
     = k 0
     ~ < k 20000 {
         : ( Vec u ) key ( int_key - k 10000 )
-        ? ( bt_delete st ix ( slice_from_vec [u] key ) ) { = gone + gone 1 } {}
+        ? ( bt_delete st ix ( slice_from_vec [u] key ) ) { = gone + gone 1 ( vec_put [i] there k 0 ) } {}
         = k + k 3
     }
+    ( ranges `and with keys taken out` st ix there g )
     : Seen s2 ( scan_all st ix )
     ( check `deletes take their keys out` & == . s2 n - 20000 gone . s2 sorted )
     ( check `a key not there is not deleted` ! ( bt_delete st ix ( slice_from_vec [u] ( int_key 999999 ) ) ) )
+
+    // 3,000 keys on end: whole leaves without one.
+    = k 8000
+    ~ < k 11000 {
+        : ( Vec u ) key ( int_key - k 10000 )
+        ? ( bt_delete st ix ( slice_from_vec [u] key ) ) { ( vec_put [i] there k 0 ) } {}
+        = k + k 1
+    }
+    ( ranges `and over leaves that are empty` st ix there g )
 
     // ── eight writers, two readers ──
     : Index cx ( new_index st 2 )
@@ -184,7 +275,7 @@ $ `src/btree.nu`
         : !Thread ThreadErr r ( thread_spawn \ → v {
             ? >= me 8 {
                 ~ > ( atomic_load writers ) 0 {
-                    : Seen sn ( scan_all st cx )
+                    : Seen sn ? == me 8 ( scan_all st cx ) ( falling st cx )
                     ? ! . sn sorted { ( atomic_add unsorted 1 ) } {}
                     ( atomic_add scans 1 )
                 }
@@ -207,6 +298,8 @@ $ `src/btree.nu`
     ~ h ts { ( thread_join h ) }
     : Seen s3 ( scan_all st cx )
     ( check `40 000 keys from eight threads, each once, in order` & == . s3 n 40000 . s3 sorted )
+    : Seen s3d ( falling st cx )
+    ( check `and downwards` & == . s3d n 40000 . s3d sorted )
     ( check `no concurrent scan saw keys out of order` == ( atomic_load unsorted ) 0 )
     ( check `the readers scanned while the writers split` > ( atomic_load scans ) 0 )
     : ~ i missing 0
@@ -241,6 +334,30 @@ $ `src/btree.nu`
     }
     : Seen s4 ( scan_all st tx )
     ( check `600 text keys up to 950 bytes, sorted` & == . s4 n 600 . s4 sorted )
+
+    // A few long keys behind many short ones: a node is split by its bytes.
+    : ~ b all T
+    : ~ i round 0
+    ~ < round 6 {
+        : Index mx ( new_index st + 20 round )
+        : i many + 40 * round 25
+        = k 0
+        ~ < k + many 60 {
+            : b short ? < round 3 < k many != 0 % * k 7 5
+            : String text ( string_from ? short `a` `x` )
+            ? ! short { ( string_append text ( string_repeat ( string_from `x` ) + 800 % * k 37 210 ) ) } {}
+            ( string_push_int text + 1000 k )
+            : ( Vec Value ) row ( vec_new [Value] )
+            ( vec_push [Value] row @ Value { VText text } )
+            ( bt_insert st mx ( slice_from_vec [u] ( key_of_row row tcols ttypes k ) ) )
+            = k + k 1
+        }
+        : Seen up ( scan_all st mx )
+        : Seen down ( falling_keys st mx )
+        = all & & all & == . up n + many 60 . up sorted & == . down n + many 60 . down sorted
+        = round + round 1
+    }
+    ( check `long keys among short ones, up and down` all )
 
     ( pool_flush_all . st pool )
     ( wal_close w )

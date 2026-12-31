@@ -2,6 +2,16 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.57.2] — 2026-12-31
+
+Requires NURL 0.107.1. (0.57.1 said 0.106.0, with which it does not compile.)
+
+### Changed
+
+- **The history of the web chat is kept with nurldb 0.5** (AGORA-2175). The database
+  is brought to its new version when the server first opens it, and nurllama 0.57.1
+  and before cannot open it after that.
+
 ## [0.57.1] — 2026-12-30
 
 Requires NURL 0.106.0.

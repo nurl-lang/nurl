@@ -1,0 +1,11 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+nothing is there at first: yes
+the table has its length and its numbers: yes
+its control block begins a line: yes
+so do its data: yes
+and they are not on one: yes
+the first one stays: yes
+an empty one: yes

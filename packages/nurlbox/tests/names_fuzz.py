@@ -105,7 +105,7 @@ try:
             b = run([tool] + rest)[1] if len([n for n in rest if n[0] != "-"]) > 1 else before
         # A link put where it is already, or in the place of what it is to lead to:
         # refused, where GNU's sometimes does it.
-        if tool == "ln" and "are the same file" in a_said and (a == b or all(a.get(k) == v for k, v in before.items() if k != "shared")):
+        if tool == "ln" and a_bad and "are the same file" in a_said and (a == b or all(a.get(k) == v for k, v in before.items() if k != "shared")):
             continue
         # (The same source twice is a warning.)
         if "more than once" in b_said:

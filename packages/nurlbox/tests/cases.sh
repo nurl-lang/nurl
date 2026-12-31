@@ -834,6 +834,12 @@ mkdir -p "$T/n1" "$T/n2" "$T/n3" "$T/n4/n1/sub" "$T/n1/sub"; echo 1 > "$T/n1/f";
 mkdir -p "$T/j1/d" "$T/j2/d" "$T/j3" "$T/j4"; echo one > "$T/j1/d/x"; echo two > "$T/j2/d/x"; ln "$T/j1/d/x" "$T/j1/c"; ln "$T/j1/d/x" "$T/j1/e"
 "$NB" cp -a "$T/j1/d" "$T/j2/d" "$T/j1/c" "$T/j1/e" "$T/j3" && [ "$(cat "$T/j3/d/x" "$T/j3/c" "$T/j3/e" | tr '\n' ' ')" = "two one one " ] && [ "$T/j3/c" -ef "$T/j3/e" ] && ok || bad "cp -a of a file whose first copy is replaced: $(cat "$T/j3/d/x" "$T/j3/c" "$T/j3/e" | tr '\n' ' ')"
 "$NB" cp -a "$T/j1/d/." "$T/j2/d/." "$T/j1/c" "$T/j4" && [ "$(cat "$T/j4/x" "$T/j4/c" | tr '\n' ' ')" = "two one " ] && ok || bad "…by another spelling: $(cat "$T/j4/x" "$T/j4/c" | tr '\n' ' ')"
+# …and through a link that is there: what it leads to is written, and is not what the
+# further names are made links to, nor is the link itself.
+mkdir -p "$T/k1/d" "$T/k2/d" "$T/k3/d" "$T/k4/a" "$T/k5/a" "$T/k5/b/n"; echo one > "$T/k1/d/x"; ln "$T/k1/d/x" "$T/k1/c"; echo two > "$T/k2/d/y"; ln -s x "$T/k3/d/y"
+"$NB" cp -a "$T/k1/d" "$T/k2/d" "$T/k1/c" "$T/k3" && [ "$(cat "$T/k3/d/x" "$T/k3/c" | tr '\n' ' ')" = "two one " ] && ok || bad "cp -a through a link to an earlier copy: $(cat "$T/k3/d/x" "$T/k3/c" | tr '\n' ' ')"
+echo one > "$T/k5/a/x"; ln "$T/k5/a/x" "$T/k5/b/n/x"; echo out > "$T/outside"; ln -s ../../outside "$T/k4/a/x"
+"$NB" cp -a "$T/k5/a" "$T/k5/b" "$T/k4" && [ ! -L "$T/k4/b/n/x" ] && [ "$(cat "$T/k4/b/n/x")" = one ] && ok || bad "cp -a makes a further name of a link: $(ls -l "$T/k4/b/n/x")"
 # A FIFO in a tree is not waited for.
 mkdir "$T/pipes"; mkfifo "$T/pipes/p"; echo k > "$T/pipes/k"
 timeout 5 "$NB" cp -a "$T/pipes" "$T/pipes2" 2> /dev/null; [ $? = 1 ] && [ "$(cat "$T/pipes2/k")" = k ] && ok || bad "cp -a of a tree with a FIFO"

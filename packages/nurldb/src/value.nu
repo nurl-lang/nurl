@@ -54,12 +54,12 @@ $ `stdlib/std/float.nu`
     ^ ?? a {
         VInt x → ?? b {
             VInt y → ? < x y -1 ? > x y 1 0
-            VReal y → ( __cmp_f # f x y )
+            VReal y → ( __cmp_int_real x y )
             _ → -2
         }
         VReal x → ?? b {
             VReal y → ( __cmp_f x y )
-            VInt y → ( __cmp_f x # f y )
+            VInt y → - 0 ( __cmp_int_real y x )
             _ → -2
         }
         VText x → ?? b {
@@ -75,6 +75,18 @@ $ `stdlib/std/float.nu`
 }
 
 @ __cmp_f f x f y → i { ^ ? < x y -1 ? > x y 1 0 }
+
+// As the numbers they are: an INT beyond 2^53 made a REAL would be another one.
+@ __cmp_int_real i x f y → i {
+    ? >= y 9223372036854775808.0 { ^ -1 } {}
+    ? < y -9223372036854775808.0 { ^ 1 } {}
+    : f whole ( float_trunc y )
+    : i w # i whole
+    ^ ? != x w ? < x w -1 1 ( __cmp_f whole y )
+}
+
+// (REAL has two zeros, which are equal: every calculation gives this one.)
+@ real_value f x → Value { ^ @ Value { VReal + x 0.0 } }
 
 // The order a sort and an index use: NULL first, then by value; values of
 // types that do not compare order by their type tag.
@@ -111,7 +123,7 @@ $ `stdlib/std/float.nu`
 
 // A REAL holding a whole number hashes as that INT (they compare equal).
 @ __hash_real f x → i {
-    ? & & == x ( float_trunc x ) < ( float_abs x ) 9.0e18 ! ( float_is_nan x ) { ^ ( __mix # i x ) } {}
+    ? & & == x ( float_trunc x ) < x 9223372036854775808.0 >= x -9223372036854775808.0 { ^ ( __mix # i x ) } {}
     ^ ( __mix ( f64_to_bits x ) )
 }
 
@@ -211,40 +223,73 @@ $ `stdlib/std/float.nu`
     }
 }
 
-// Decode `ncols` columns of the types `types` from `src` at `off`. A TEXT
-// column kept out of line decodes as NULL, and its column, length and
-// first overflow page are appended to `outs` (three entries each): the
-// caller reads the value from its pages (ovf.nu's tuple_row_full).
-@ row_decode ( Slice u ) src i off ( Vec i ) types inout ( Vec i ) outs → ( Vec Value ) {
-    : i n ( vec_len [i] types )
-    : i nb / + n 7 8
+// The bytes the value of type `t` at `at` takes.
+@ __value_size ( Slice u ) src i at i t → i {
+    ? == t TY_BOOL { ^ 1 } {}
+    ? != t TY_TEXT { ^ 8 } {}
+    : i len ( slice_u32_le src at )
+    ^ ? != 0 & len TEXT_OUT TEXT_OUT_SIZE + 4 len
+}
+
+// A row of `n` NULLs.
+@ nulls i n → ( Vec Value ) {
     : ( Vec Value ) row ( vec_with_cap [Value] n )
-    : ~ i at + off nb
+    : ~ i k 0
+    ~ < k n { ( vec_push [Value] row @ Value { VNull } ) = k + k 1 }
+    ^ row
+}
+
+// Decode the row in `src` at `off` into `row`, which has a value for each of the
+// table's columns. `types` are the columns' types; one that nobody asks for has its
+// with a minus, or, behind the last one that somebody does, none at all: it is passed
+// over, and what `row` has for it stays. A TEXT kept out of line decodes as NULL, and
+// its column, length and first overflow page are appended to `outs` (three entries
+// each): the caller reads the value from its pages (ovf.nu's tuple_row_into).
+@ row_decode_into ( Slice u ) src i off ( Vec i ) types inout ( Vec i ) outs inout ( Vec Value ) row → v {
+    : i n ( vec_len [i] types )
+    : ~ i at + off / + ( vec_len [Value] row ) 7 8
     : ~ i k 0
     ~ < k n {
-        : b null != 0 & >> # i ( slice_at [u] src + off / k 8 ) % k 8 1
-        ? null { ( vec_push [Value] row @ Value { VNull } ) } {
-            : i t ( vec_at [i] types k )
-            ? == t TY_INT { ( vec_push [Value] row @ Value { VInt ( slice_u64_le src at ) } ) = at + at 8 } {}
-            ? == t TY_REAL { ( vec_push [Value] row @ Value { VReal ( bits_to_f64 ( slice_u64_le src at ) ) } ) = at + at 8 } {}
-            ? == t TY_BOOL { ( vec_push [Value] row @ Value { VBool != 0 # i ( slice_at [u] src at ) } ) = at + at 1 } {}
+        : i t ( vec_at [i] types k )
+        ? != 0 & >> # i ( slice_at [u] src + off / k 8 ) % k 8 1 { ? > t 0 { ( vec_put [Value] row k @ Value { VNull } ) } {} } {
+            ? == t TY_INT { ( vec_put [Value] row k @ Value { VInt ( slice_u64_le src at ) } ) } {}
+            ? == t TY_REAL { ( vec_put [Value] row k @ Value { VReal ( bits_to_f64 ( slice_u64_le src at ) ) } ) } {}
+            ? == t TY_BOOL { ( vec_put [Value] row k @ Value { VBool != 0 # i ( slice_at [u] src at ) } ) } {}
             ? == t TY_TEXT {
                 : i len ( slice_u32_le src at )
                 ? != 0 & len TEXT_OUT {
                     ( vec_push [i] outs k )
                     ( vec_push [i] outs & len - TEXT_OUT 1 )
                     ( vec_push [i] outs ( slice_u32_le src + at 4 ) )
-                    ( vec_push [Value] row @ Value { VNull } )
-                    = at + at TEXT_OUT_SIZE
+                    ( vec_put [Value] row k @ Value { VNull } )
                 } {
                     : String s ( string_new )
                     ( string_push_window s src + at 4 len )
-                    ( vec_push [Value] row @ Value { VText s } )
-                    = at + + at 4 len
+                    ( vec_put [Value] row k @ Value { VText s } )
                 }
             } {}
+            = at + at ( __value_size src at ? < t 0 - 0 t t )
         }
         = k + k 1
     }
-    ^ row
+}
+
+// How many pages of `cap` bytes the TEXTs kept out of line take that `types` (as
+// row_decode_into's) asks for, of the row of `width` columns in `src` at `off`.
+@ row_out_pages ( Slice u ) src i off i width ( Vec i ) types i cap → i {
+    : ~ i pages 0
+    : ~ i at + off / + width 7 8
+    : ~ i k 0
+    ~ < k ( vec_len [i] types ) {
+        : i t ( vec_at [i] types k )
+        ? == 0 & >> # i ( slice_at [u] src + off / k 8 ) % k 8 1 {
+            ? == t TY_TEXT {
+                : i len ( slice_u32_le src at )
+                ? != 0 & len TEXT_OUT { = pages + pages / - + & len - TEXT_OUT 1 cap 1 cap } {}
+            } {}
+            = at + at ( __value_size src at ? < t 0 - 0 t t )
+        } {}
+        = k + k 1
+    }
+    ^ pages
 }
