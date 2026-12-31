@@ -31,7 +31,7 @@ $ `script.nu`
     : ~ Alive alive ( script_alive p sc )
     ( alive_loose alive )
     : ~ Look l ( look_new )
-    : i _c ( script_at p alive sc l 0.0 )
+    ? < ( script_at p alive sc l 0.0 ) 0 { ^ @ !Viewer String { F ( string_from `the graphics card failed, or has too little memory` ) } } {}
     : i w . . p shot width
     : i h . . p shot height
     : ~ Render a \ ( render_new kit sc w h )
@@ -52,6 +52,7 @@ $ `script.nu`
     : f t ? > t0 0.0 ( f_min t0 . . v script seconds ) 0.0
     : ~ Look l ( look_new )
     : i cam ( script_at . v script . v alive . v scene l t )
+    ? < cam 0 { = . v at ( string_new ) ^ @ ?Image { F } } {}
     ? >= ( vec_len [f] n ) 7 {
         : V3 from ( v3 ( vec_at [f] n 1 ) ( vec_at [f] n 2 ) ( vec_at [f] n 3 ) )
         : V3 to ( v3 ( vec_at [f] n 4 ) ( vec_at [f] n 5 ) ( vec_at [f] n 6 ) )
@@ -62,9 +63,10 @@ $ `script.nu`
     : b auto . . . v script shot auto
     = . v shown + . v shown 1
     ? same {} {
+        // (both are empty before this is what they show)
+        = . v at ( string_new )
+        ? & ( render_begin . v still ) ( render_begin . v quick ) {} { ^ @ ?Image { F } }
         = . v at ( string_from q )
-        : b _a ( render_begin . v still )
-        : b _b ( render_begin . v quick )
         ? ( render_add . v quick . v scene ( pose_all . v scene t ) cam 4 ) {} { ^ @ ?Image { F } }
         ? auto { : f want ( film_exposure . v quick ) = . v level ? == . v shown 1 want + . v level * 0.3 - want . v level = . l exposure + . l exposure . v level } {}
         ^ @ ?Image { T ( finish_image . v smooth . v quick l . v shown ) }

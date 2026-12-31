@@ -237,7 +237,12 @@ $ `deps/audio/src/resample.nu`
         : i n ? < fits # f has # i fits has
         : ( Vec f ) one ( vec_with_cap [f] n )
         : ~ i k 0
-        ~ < k n { ( vec_push [f] one ( vec_at [f] . w samples + * k ch ? < side ch side 0 ) ) = k + k 1 }
+        ~ < k n {
+            // (a sample that is no number is silence, and spoils none beside it)
+            : f v ( vec_at [f] . w samples + * k ch ? < side ch side 0 )
+            ( vec_push [f] one ? == 0.0 * 0.0 v v 0.0 )
+            = k + k 1
+        }
         : ( Vec f ) x ? == . w rate SOUND_RATE one ( resample one . w rate SOUND_RATE )
         : ( Vec f ) to ? == side 0 . m l . m r
         : i a # i ( float_round * from # f SOUND_RATE )

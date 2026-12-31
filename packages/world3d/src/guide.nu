@@ -36,7 +36,7 @@ Angles are degrees. Colours are "#rrggbb" (as on a screen) or [r, g, b] in linea
 [camera]   from  to  fov = 40  lens = 0 (aperture radius in m; 0.02 blurs what is far from the focus)
            focus (m; without it what the camera looks at is sharp)  blades  moves = [{ t, from, to, fov, focus, lens }, …]
            on_land = true: heights are over the land below the camera, so 1.6 walks through a world
-[[fires]]  a camp fire with stones, logs, smoke and sparks: at (it stands on the land)  size = 1 (flames a metre high)  seed
+[[fires]]  a camp fire with stones, logs, smoke and sparks (eight at most): at (it stands on the land)  size = 1 (flames a metre high)  seed
 [[falling]] kind = "snow" | "rain" | "leaves"  count  box = [16, 8, 16] (round the camera, m)  wind = [1, 0, 0.3]
 [sound]    wind  leaves  stream  fire  birds: how loud, 0 … 1  file = "x.wav" laid under them  room = 0.15 (echo)  fade = [in, out]
            notes = [{ at, long = 3, hz, loud = 0.1, pan = -1 … 1, pad = true for strings }, …]

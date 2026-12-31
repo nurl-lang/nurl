@@ -10,6 +10,7 @@ $ `stdlib/ext/json.nu`
 $ `stdlib/ext/mcp.nu`
 $ `stdlib/ext/mcp_server.nu`
 $ `stdlib/std/encode.nu`
+$ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
 $ `script.nu`
 $ `guide.nu`
@@ -79,6 +80,8 @@ $ `guide.nu`
             : String dir ( path_dirname ( string_data out ) )
             : String under ? == ( string_len dir ) 0 ( string_from `.` ) dir
             ? & ( path_rel_ok ( string_data out ) ) ( path_within `.` ( string_data under ) ) {} { ^ ( mcp_tool_result_error `"out" is a name in the server's own directory, or in one that is there already below it` ) }
+            // (…and one that is there under the very name may lead to a directory for single pictures)
+            ? ?? ( fs_stat ( string_data out ) ) { T x → ( stat_is_dir x ) F _ → F } { ^ ( mcp_tool_result_error `"out" is a directory` ) } {}
             ?? ( script_film p ( string_data out ) ) {
                 F why → { ^ ( mcp_tool_result_error ( string_data why ) ) }
                 T n → {

@@ -52,6 +52,7 @@ $ `src/script.nu`
     ( __says t `[film\nfps = 3` `line 1, column 6` `a text that is no script` )
 
     // ── numbers and files that would do harm ──
+    ( __says t `{"fires": [{}, {}, {}, {}, {}, {}, {}, {}, {}]}` `at most eight` `more fires than there is room for` )
     ( __says t `{"things": [{"shape": "box", "size": 1e40}]}` `things[0].size: this number is too large` `a box as large as nothing is` )
     ( __says t `{"things": [{"shape": "box", "moves": [{"t": 0, "at": [0, 0, 0]}, {"t": 1e300, "at": [1, 0, 0]}]}]}` `this number is too large` `a move that takes for ever` )
     ( __says t `{"things": [{"shape": "box", "moves": [{"t": 0, "at": [0, 0, 0]}, {"t": 1e7, "at": [1, 0, 0]}]}]}` `nothing` `a move longer than the film costs no more than the film` )
@@ -93,7 +94,49 @@ $ `src/script.nu`
         {"name": "loose", "model": "check_table.glb", "at": [6, 2, 0], "falls": true, "bounce": 0}]}` )
     ( __ok t & saved ( __near . ( __at mp `ball` 3.0 ) y 1.25 0.03 ) `a ball comes to rest on a model` )
     ( __ok t ( __near . ( __at mp `loose` 3.0 ) y -0.8 0.03 ) `a model falls with all it shows` )
+    : Script dyed ( __script `{"materials": {"red": {"base": "#ff0000"}}, "things": [{"model": "check_table.glb", "material": "red"}, {"model": "check_table.glb"}]}` )
+    : i named . ( vec_at [Part] . ( vec_at [Mesh] . . dyed scene meshes 0 ) parts 0 ) material
+    : i own . ( vec_at [Part] . ( vec_at [Mesh] . . dyed scene meshes 1 ) parts 0 ) material
+    ( __ok t & >= named 0 != named own `a model takes the material that is named, and has its own without one` )
     : !v IoErr _gone ( file_delete `check_table.glb` )
+
+    // ── under parents of their own ──
+    : ~ Scene two ( scene_new `two` )
+    : i slab ( scene_put two `floor` ( mesh_at ( scene_mesh two ( mesh_of_part `floor` ( shape_box ( v3 4.0 1.0 4.0 ) ) -1 ) ) ) ( v3 10.0 -0.5 0.0 ) )
+    : ~ SceneNode hub ( scene_node_new `hub` -1 ( nothing ) )
+    = . hub t ( v3 10.0 0.0 0.0 )
+    = . hub r ( quat_axis ( v3 0.0 1.0 0.0 ) 1.5707963267948966 )
+    : i under ( scene_node two hub )
+    : ~ SceneNode bn ( scene_node_new `ball` under ( mesh_at ( scene_mesh two ( mesh_of_part `ball` ( shape_sphere 0.5 24 ) -1 ) ) ) )
+    = . bn t ( v3 0.0 2.0 1.0 )
+    : i ball ( scene_node two bn )
+    : ~ Falls fw ( falls_new )
+    : b put1 ?? ( falls_stand fw two slab 0.6 0.0 ) { T _ → T F _ → F }
+    : ~ Drop bd ( drop_new )
+    = . bd bounce 0.0
+    : b put2 ?? ( falls_drop fw two ball bd ) { T _ → T F _ → F }
+    ( falls_run fw two 2.0 )
+    : V3 rest . ( vec_at [Aff] . ( pose_all two 2.0 ) world ball ) t
+    ( __ok t & & put1 put2 < ( v3_dist rest ( v3 11.0 0.5 0.0 ) ) 0.03 `a floor in the world stops a ball under a parent` )
+    : ~ SceneNode deep ( scene_node_new `deep` under ( mesh_at 0 ) )
+    : i dn ( scene_node two deep )
+    : i deeper ( scene_node two ( scene_node_new `deeper` dn ( mesh_at 0 ) ) )
+    ( __ok t ?? ( falls_drop fw two deeper bd ) { T _ → F F _ → T } `a parent under a parent is refused` )
+    // four corners of a cube are no cube
+    : ~ Part tet ( part_new -1 )
+    ( push3 . tet pos ( v3 0.5 0.5 0.5 ) ) ( push3 . tet pos ( v3 0.5 -0.5 -0.5 ) ) ( push3 . tet pos ( v3 -0.5 0.5 -0.5 ) ) ( push3 . tet pos ( v3 -0.5 -0.5 0.5 ) )
+    ( part_tri tet 0 1 2 ) ( part_tri tet 0 3 1 ) ( part_tri tet 0 2 3 ) ( part_tri tet 1 3 2 )
+    : ~ Scene ts ( scene_new `tet` )
+    : i tf ( scene_put ts `floor` ( mesh_at ( scene_mesh ts ( mesh_of_part `floor` ( shape_box ( v3 9.0 1.0 9.0 ) ) -1 ) ) ) ( v3 0.0 -0.5 0.0 ) )
+    : i tn ( scene_put ts `tet` ( mesh_at ( scene_mesh ts ( mesh_of_part `tet` tet -1 ) ) ) ( v3 0.0 1.0 0.0 ) )
+    : ~ Falls tw ( falls_new )
+    : b put3 ?? ( falls_stand tw ts tf 0.6 0.0 ) { T _ → T F _ → F }
+    // (a little spin, or it stands on its edge)
+    = . bd spin ( v3 0.7 0.0 0.4 )
+    : b put4 ?? ( falls_drop tw ts tn bd ) { T _ → T F _ → F }
+    ( falls_run tw ts 3.0 )
+    // (it lies on a side: its middle is a quarter of its height up, 0.2887)
+    ( __ok t & & put3 put4 ( __near . . ( vec_at [Aff] . ( pose_all ts 3.0 ) world tn ) t y 0.2887 0.03 ) `a tetrahedron lies on its side, not on a box` )
 
     // ── falling ──
     : s text `{"film": {"seconds": 4}, "things": [
@@ -136,6 +179,18 @@ $ `src/script.nu`
         = k + k 1
     }
     ( __ok t & < before 0.01 ( __near / during 72000.0 0.125 0.005 ) `a recording at another rate, half as loud, half a second in` )
+
+    // one sample that is no number
+    : ( Vec f ) hurt ( vec_new [f] )
+    = k 0
+    ~ < k 800 { ( vec_push [f] hurt 0.5 ) = k + k 1 }
+    ( vec_put [f] hurt 400 / 0.0 0.0 )
+    : ~ Mix hm ( mix_new 0.1 )
+    ( mix_wav hm @ Wav { hurt 1 8000 32 } 0.0 1.0 )
+    : ~ i lost 0
+    : ( Vec f ) healed ( mix_out hm )
+    ~ x healed { ? == x x {} { = lost + lost 1 } }
+    ( __ok t == 0 lost `a sample that is no number spoils none beside it` )
 
     // a recording of one sample a second
     : ( Vec f ) slow ( vec_new [f] )

@@ -3,7 +3,7 @@
 //   : ~ Studio st ?? ( studio_open `out.mp4` ( shot_new ) ) { T v → v F why → { … ^ 1 } }
 //   : !v String a ( studio_shot st sc 6.0 \ inout Scene s inout Look l f t → i {
 //       = . . s sky sun ( … t … )          what is different at t seconds of the shot
-//       ^ cam                              the camera's node
+//       ^ cam                              the camera's node, or -1: it cannot be made
 //   } )
 //   : !i String n ( studio_close st )      pictures written
 //
@@ -65,11 +65,15 @@ $ `deps/video/src/film.nu`
 
 @ shot_pictures Shot t f seconds → i { ^ # i ( float_round / * seconds # f . t num # f . t den ) }
 
+@ __card_failed → String { ^ ( string_from `the graphics card failed` ) }
+
+@ __not_made → String { ^ ( string_from `what the picture shows could not be made: the graphics card failed, or has too little memory` ) }
+
 // One picture of the scene as `each` has it at `t`, its shutter opening then.
 @ __picture inout Render r inout Finish fin inout Studio st inout Scene sc ( @ i inout Scene inout Look f ) each f t i frame → !Image String {
     : Shot k . st shot
     : ~ Look look ( look_new )
-    : b _b ( render_begin r )
+    ? ( render_begin r ) {} { ^ @ !Image String { F ( __card_failed ) } }
     : i many ? | <= . k shutter 0.0 < . k moments 2 1 ? > . k moments . k paths . k paths . k moments
     : f open * . k shutter ( shot_seconds k 1 )
     : ~ Sky sky ( mem_dup . sc sky )
@@ -78,11 +82,12 @@ $ `deps/video/src/film.nu`
     ~ < j many {
         = look ( look_new )
         : i cam ( each sc look + t / * open + # f j 0.5 # f many )
+        ? < cam 0 { ^ @ !Image String { F ( __not_made ) } } {}
         // (the sky stands still while the shutter is open)
         ? == j 0 { = sky ( mem_dup . sc sky ) } { = . sc sky ( mem_dup sky ) }
         // (the paths that do not divide go to the first moments)
         : i spp - / * + j 1 . k paths many / * j . k paths many
-        ? ( render_add r sc ( pose_all sc + t / * open + # f j 0.5 # f many ) cam spp ) {} { ^ @ !Image String { F ( string_from `the graphics card failed` ) } }
+        ? ( render_add r sc ( pose_all sc + t / * open + # f j 0.5 # f many ) cam spp ) {} { ^ @ !Image String { F ( __card_failed ) } }
         = done + done spp
         = j + j 1
     }
@@ -94,7 +99,7 @@ $ `deps/video/src/film.nu`
         = . look exposure + . look exposure . st level
     } {}
     : Image im ( finish_image fin r look frame )
-    ? == ( image_width im ) 0 { ^ @ !Image String { F ( string_from `the graphics card failed` ) } } {}
+    ? == ( image_width im ) 0 { ^ @ !Image String { F ( __card_failed ) } } {}
     ^ @ !Image String { T im }
 }
 
@@ -113,9 +118,12 @@ $ `deps/video/src/film.nu`
         }
     } {
         : ~ String p ( string_clone . st stills )
-        : String n ( string_from ( nurl_str_int + 1000000 . st shown ) )
+        : String n ( string_from ( nurl_str_int . st shown ) )
         ( string_push_str p `/` )
-        ( string_push_window p ( slice_of_str ( string_data n ) ) 1 6 )
+        // (six digits, or as many more as it takes)
+        : ~ i k ( string_len n )
+        ~ < k 6 { ( string_push_str p `0` ) = k + k 1 }
+        ( string_append p n )
         ( string_push_str p `.png` )
         ?? ( write_file_bytes ( string_data p ) ( png_encode im ) ) { T _ → {} F _ → { ^ @ !v String { F ( string_from `a picture could not be written` ) } } }
     }
@@ -128,7 +136,7 @@ $ `deps/video/src/film.nu`
     : Shot k . st shot
     // (the scene as the shot begins, before anything is read from it)
     : ~ Look l0 ( look_new )
-    : i _c ( each sc l0 0.0 )
+    ? < ( each sc l0 0.0 ) 0 { ^ @ !v String { F ( __not_made ) } } {}
     : ~ Render r \ ( render_new . st kit sc . k width . k height )
     = . r max_depth . k depth
     : ~ Finish fin ( finish_new r )
@@ -159,7 +167,7 @@ $ `deps/video/src/film.nu`
     : GpuKit kit ( gk_open_best )
     ? ( gk_ok kit ) {} { ^ @ !Image String { F ( string_from `no graphics card, and no C++ compiler to do without one` ) } }
     : ~ Look l0 ( look_new )
-    : i _c ( each sc l0 t )
+    ? < ( each sc l0 t ) 0 { ^ @ !Image String { F ( __not_made ) } } {}
     : ~ Render r \ ( render_new kit sc . k width . k height )
     = . r max_depth . k depth
     : ~ Finish fin ( finish_new r )

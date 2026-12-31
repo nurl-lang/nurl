@@ -243,7 +243,7 @@ $ `src/sound.nu`
         ( north_look l )
         : V3 q ( v3_mad . v eye ahead * 5.5 t )
         : V3 from ( v3 . q x ( f_max + level 1.1 + 1.2 ( world_surface . pl world . q x . q z ) ) . q z )
-        : b _l ( shower_at leaves s from t )
+        ? ( shower_at leaves s from t ) {} { ^ -1 }
         = . . s sky wind_time t
         = . . . s sky clouds move ( v3 * 30.0 t 0.0 * 12.0 t )
         ( water_time s t 0.0045 2.6 )
@@ -271,7 +271,7 @@ $ `src/sound.nu`
     : ~ Hearth fire ( hearth_new kit sc at 1.15 3 )
     ^ ( film_or_still st o sc 6 \ inout Scene s inout Look l f t → i {
         ( north_look l )
-        : b _f ( hearth_at fire s t )
+        ? ( hearth_at fire s t ) {} { ^ -1 }
         = . . s sky wind_time t
         = . . s sky sun ( sun_at - -8.2 * 0.06 t + ( heading . v eye . v at ) 14.0 )
         ( water_time s t 0.003 2.4 )
@@ -315,7 +315,7 @@ $ `src/sound.nu`
         ( north_look l )
         : V3 q ( v3_mad ( v3_mad . v eye side 0.9 ) ahead * 0.45 t )
         : V3 from ( v3 . q x + 0.35 ( f_max . . v eye y + 1.3 ( world_height . pl world . q x . q z ) ) . q z )
-        : b _s ( shower_at snow s from t )
+        ? ( shower_at snow s from t ) {} { ^ -1 }
         = . . s sky wind_time t
         ( look_from s cam from ( v3_add from ( v3 . ahead x + 0.02 * 0.006 t . ahead z ) ) 54.0 0.01 7.0 )
         = . l exposure 0.45
@@ -365,7 +365,6 @@ $ `src/sound.nu`
     : V3 mid ( v3_mad ( v3 . . v eye x + level 0.12 . . v eye z ) ahead 15.0 )
     : V3 z ( v3_neg ahead )
     : i _w ( scene_put_as sc `NURL` ( mesh_at mesh ) @ Aff { side ( v3 0.0 1.0 0.0 ) z ( v3_mad mid side -5.5 ) } )
-    : ~ Hearth fire ( hearth_new kit sc ( v3 0.0 -500.0 0.0 ) 1.0 5 )
     = . sc sky ( sky_physical ( sun_at -17.0 20.0 ) 1.0 )
     // a warm light from the shore, so that the gold is gold
     : i lamp ( scene_light sc ( light_new `lamp` @ LightKind { Point } ( v3 1.0 0.62 0.3 ) 0.0022 ) )
@@ -393,7 +392,8 @@ $ `src/sound.nu`
         5 → ( shot_autumn kit st o )
         6 → ( shot_fire kit st o )
         7 → ( shot_snow kit st o )
-        _ → ( shot_end kit st o )
+        8 → ( shot_end kit st o )
+        _ → F
     }
 }
 
@@ -461,8 +461,10 @@ $ `src/sound.nu`
 
 @ main → i {
     ? < ( nurl_argv_count ) 3 { ( nurl_eprintln `north film OUT.mp4 | shot K OUT.mp4 | still K T OUT.png   [WIDTH HEIGHT PATHS [SECONDS]]` ) ^ 2 } {}
-    : GpuKit kit ( gk_open_best )
     : s what ( nurl_argv_get 1 )
+    : f which ? != 0 ( nurl_str_eq what `film` ) 1.0 ( number 2 0.0 )
+    ? & >= which 1.0 < which # f + SHOTS 1 {} { ( nurl_eprintln `north: a shot is 1 to 8` ) ^ 2 }
+    : GpuKit kit ( gk_open_best )
     ? != 0 ( nurl_str_eq what `still` ) {
         : ~ Studio st @ Studio { ( GpuKit_share kit ) ( sizes 5 ) ( vec_new [VidFilm] ) ( string_new ) 0 0.0 T }
         : Order o @ Order { T ( number 3 0.0 ) ( string_from ( nurl_argv_get 4 ) ) 0.0 }

@@ -5,7 +5,7 @@ an agent over MCP. Land, woods, water, weather, fire, things that fall, and the
 sound of it all come from numbers; models come from files. Light is followed path by
 path, and the film is written as H.264 with AAC sound in MP4.
 
-**Requires:** NURL 0.108.0 or later. An NVIDIA card draws; without one the CPU does,
+**Requires:** NURL 0.109.0 or later. An NVIDIA card draws; without one the CPU does,
 much slower, and needs a C++ compiler.
 
 ## From a script

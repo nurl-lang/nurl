@@ -470,9 +470,18 @@ $ `sound.nu`
         T m → {
             : i first ( vec_len [SceneNode] . sc nodes )
             : i a0 ( vec_len [Anim] . sc anims )
+            : i m0 ( vec_len [Mesh] . sc meshes )
             ( scene_merge sc m under )
+            // a material that the script names is that of all its parts
+            : ~ i k m0
+            ~ & >= mk 0 < k ( vec_len [Mesh] . sc meshes ) {
+                : ( Vec Part ) parts . ( vec_at [Mesh] . sc meshes k ) parts
+                : ~ i j 0
+                ~ < j ( vec_len [Part] parts ) { : ~ Part q ( mem_dup ( vec_at [Part] parts j ) ) = . q material mk ( vec_put [Part] parts j q ) = j + j 1 }
+                = k + k 1
+            }
             // what a model does it does over and over
-            : ~ i k a0
+            = k a0
             ~ < k ( vec_len [Anim] . sc anims ) { : ~ Anim an ( mem_dup ( vec_at [Anim] . sc anims k ) ) = . an loops T ( vec_put [Anim] . sc anims k an ) = k + k 1 }
         }
         F why → { ( __wrong r ( string_data ( __sub where `model` ) ) ( string_data why ) ) }
@@ -734,8 +743,13 @@ $ `sound.nu`
 
 @ __eye Script p f t → V3 { ^ ( v3 ( __value . p cam 0 t . . p from x ) ( __value . p cam 1 t . . p from y ) ( __value . p cam 2 t . . p from z ) ) }
 
+// Fires in one script.
+: i MOST_FIRES 8
+
 @ __fire inout _Reading r inout Script p Json j s where → v {
     ( __only r j where `at size seed` )
+    ? == ( vec_len [FireAsk] . p fires ) MOST_FIRES { ( __wrong r `fires` `at most eight: each takes a third of a gigabyte of the graphics card` ) } {}
+    ? >= ( vec_len [FireAsk] . p fires ) MOST_FIRES { ^ } {}
     : V3 at ( __vec3 r j where `at` ( v3_zero ) )
     // (a fire stands on the land)
     : ~ f y . at y
@@ -953,7 +967,8 @@ $ `sound.nu`
     ^ a
 }
 
-// The scene and the look at t seconds; the camera's node.
+// The scene and the look at t seconds; the camera's node, or -1: a fire or what falls could
+// not be followed there.
 @ script_at Script p inout Alive a inout Scene sc inout Look l f t → i {
     = l . p look
     : Moving c . p cam
@@ -982,7 +997,7 @@ $ `sound.nu`
         = . . sc sky wind_time t
     }
     ( scene_aim sc . p camera from to )
-    ( script_live a sc from t )
+    ? ( script_live a sc from t ) {} { ^ -1 }
     ? . p sun {
         : Moving k . p sky
         : f h ( __rad ( __value k 0 t . p height ) )
@@ -1000,24 +1015,26 @@ $ `sound.nu`
     ^ . p camera
 }
 
-// Fires and what falls, as they are at t.
-@ script_live inout Alive a inout Scene sc V3 eye f t → v {
+// Fires and what falls, as they are at t. F when the device failed.
+@ script_live inout Alive a inout Scene sc V3 eye f t → b {
+    : ~ b good T
     : ~ i k 0
     : i n ( vec_len [Hearth] . a fires )
     ~ < k n {
-        : ~ Hearth h ?? ( vec_pop [Hearth] . a fires ) { T v → v F → { ^ } }
-        : b _b ( hearth_at h sc t )
+        : ~ Hearth h ?? ( vec_pop [Hearth] . a fires ) { T v → v F → { ^ F } }
+        ? ( hearth_at h sc t ) {} { = good F }
         ( vec_insert [Hearth] . a fires 0 h )
         = k + k 1
     }
     = k 0
     : i m ( vec_len [Shower] . a showers )
     ~ < k m {
-        : ~ Shower w ?? ( vec_pop [Shower] . a showers ) { T v → v F → { ^ } }
-        : b _b ( shower_at w sc eye t )
+        : ~ Shower w ?? ( vec_pop [Shower] . a showers ) { T v → v F → { ^ F } }
+        ? ( shower_at w sc eye t ) {} { = good F }
         ( vec_insert [Shower] . a showers 0 w )
         = k + k 1
     }
+    ^ good
 }
 
 // The sound of a script's film: nothing where it asks for none.
