@@ -30,4 +30,9 @@ $ `stdlib/core/string.nu`
 
 @ string_made s x → s { ^ @ s { x } }
 
+// A generic one is made with its type arguments: '@ Box { 1 }' is refused too.
+: Box [T] { T held }
+
+@ generic → i { : ( Box i ) b ( Box 1 ) ^ . b held }
+
 @ main → i { ^ 0 }

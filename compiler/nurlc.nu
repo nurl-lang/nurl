@@ -43631,12 +43631,12 @@ unsafe @ core_flush i syms → v {
     = g_opens_new F
     : b __operand && == 1 g_ret_forbidden == 0 g_did_ret
     : s v ( __gen_expr_level lex syms cg )
-    // An operand (g_ret_forbidden) that leaves, a block `{ ( free t ) break }`
-    // or a select whose every arm does, hands back no register at all: whatever
-    // took it emitted an instruction with nothing in its place. Mostly an
-    // arity trap: `? == 3 { … break } {}`, an `==` one operand short.
+    // An operand (g_ret_forbidden) that is a block which leaves, `{ ( free t )
+    // break }`, or a select hands back no register at all: whatever took it
+    // emitted an instruction with nothing in its place. Mostly an arity
+    // trap: `? == 3 { … break } {}`, an `==` one operand short.
     ? && __operand == 0 ( nurl_str_len v )
-    { ( die_pos lex g_open_op_line + ( __open_op_col0 lex ) 1 `this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.` ) }
+    { ( die_pos lex g_open_op_line + ( __open_op_col0 lex ) 1 `this operand gives no value: a block that returns or leaves the loop has none to give, and a select is a statement. Where no operand was meant, the operator before it is one SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.` ) }
     {}
     = g_open_op_tt __oot = g_open_op_pos __oop = g_open_op_line __ool
     ? == 1 g_core_live {
@@ -59397,7 +59397,8 @@ unsafe @ bck_list_len i which → i {
     ? ( seq name `Vec` ) ? | none & <= tz 0 | ( __lx_is_digit ( __fr_c args 0 ) ) >= ( nurl_str_find args ` ` ) 0 `` ( nurl_str_cat3 `( vec_new [` ? > tz 0 targ args `] )` )
     ? != 0 ( nurl_sym_len2 syms name `__variants` ) ``
     ? > tz 0 ( nurl_str_cat ( nurl_str_cat4 `@ ( ` shown ` ` targ ) ( nurl_str_cat3 ` ) { ` rest ` }` ) )
-    ? none `` ( nurl_str_cat4 `@ ` shown ` { ` ( nurl_str_cat args ` }` ) )
+    // (A generic one is written with its type arguments: '@ W { … }' is no value.)
+    ? | none != 0 ( nurl_sym_len2 g_generic_struct_syms name `__stparams` ) `` ( nurl_str_cat4 `@ ` shown ` { ` ( nurl_str_cat args ` }` ) )
     : s what ? vari ( nurl_str_cat ( nurl_str_cat4 `'` shown `' is a variant of the enum '` en ) `', and a value of it is made with '@'.` )
     ? num ( nurl_str_cat3 `'` name `' is a type, and a conversion to it is written with '#'.` )
     ( nurl_str_cat3 `'` shown `' is a type, not a function.` )
@@ -59415,7 +59416,9 @@ unsafe @ bck_list_len i which → i {
     ? ( seq name `Vec` ) { ^ ( nurl_str_cat ` A Vec is made by '( vec_new [T] )', T the type of its elements, and filled with 'vec_push'.` `` ) } {}
     : s how ( __make_prose ( nurl_str_cat `%` name ) syms )
     ? != 0 ( nurl_str_len how ) { ^ how } {}
-    ^ ( nurl_str_cat3 ` A value of it is made with '@ ` shown ` { … }', its fields in their order.` )
+    : s tps ( nurl_sym_get2 g_generic_struct_syms name `__stparams` )
+    : s ty ? == 0 ( nurl_str_len tps ) shown ( nurl_str_cat ( nurl_str_cat4 `( ` shown ` ` tps ) ` )` )
+    ^ ( nurl_str_cat3 ` A value of it is made with '@ ` ty ` { … }', its fields in their order.` )
 }
 
 @ gen_call_body i lex i syms i cg → s {
@@ -67683,7 +67686,12 @@ unsafe @ __sym_snapshot i syms s name → s {
     = g_diag_ctx ( __keep ( nurl_str_cat ( nurl_str_cat4
     ` [in an arm of the select at ` __sel_file `:` ( nurl_str_int sel_line ) )
     ( nurl_str_cat3 `:` ( nurl_str_int sel_col ) ` — the text above is the lowering of that '??', not your source; fix it at the arm]` ) ) )
+    // (…and the statement the select stands in is what it was.)
+    : i __st_line g_stmt_line
+    : i __st_col g_stmt_col
     : s __sub_rv ( gen_stmt sub syms cg )
+    = g_stmt_line __st_line
+    = g_stmt_col __st_col
     = g_diag_ctx ( __keep __sel_saved_ctx )
     ( nurl_lex_free sub )
     ( nurl_set_last_type `void` )
@@ -130095,7 +130103,12 @@ unsafe @ __tb_tok i lex → v {
             = tpr ( str_skip_word tpr )
             = probe ( subst_source probe tp `i` )
         }
-        : i lexp ( nurl_lex_new probe `<gsig>` )
+        // (…at the template's place, as compute_generic_ret_ty reads: the first
+        // to read the signature, and an error in it is the file's.)
+        = g_inst_fields T
+        = g_layout_line ( nurl_str_to_int ( nurl_sym_get2 g_generic_syms fname `__sbline` ) )
+        = g_layout_col ( nurl_str_to_int ( nurl_sym_get2 g_generic_syms fname `__sbcol` ) )
+        : i lexp ( nurl_lex_new_at probe ( vis_current_src_file ) g_layout_line )
         : ~ s ia ``
         : ~ s sa ``
         // Parameter NAMES, in order — the key the body scan below
@@ -130149,6 +130162,7 @@ unsafe @ __tb_tok i lex → v {
         ( nurl_sym_def g_fn_inout fname ia )
         ( nurl_sym_def g_fn_sink fname sa )
         ( nurl_lex_free lexp )
+        = g_inst_fields F
         ? != 0 ( nurl_str_len sa ) { ( __generic_bare_sinks fname sig ) } {}
     }
     {}
@@ -130850,8 +130864,8 @@ unsafe @ __tb_tok i lex → v {
     ? == 0 ( nurl_sym_len2 g_generic_struct_syms sname `__stparams` ) { ^ } {}
     // (only a file's own text: a `<…>` text — a signature probe, an
     // instance's rescan or field list — is the pre-scan's, or names no
-    // instance to make)
-    ? != 0 ( nurl_str_starts ( nurl_lex_filename lex ) `<` ) { ^ } {}
+    // instance to make; so is one read at its template's place, g_inst_fields)
+    ? | g_inst_fields != 0 ( nurl_str_starts ( nurl_lex_filename lex ) `<` ) { ^ } {}
     // The application is read again where it stands, as the pre-scan reads
     // it, so a diagnostic about the instance names the program's own line.
     : i end ( nurl_lex_cur_start lex )
