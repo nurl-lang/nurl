@@ -1,0 +1,6 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_instance_type_behind_its_name.nu:5:10: error: a type stands before the name it is for. Write '( Vec i ) x' for 'x ( Vec i )'.
+@ turned [T] x T → T { ^ x }
+         ^
+compiler/tests/diag_instance_type_behind_its_name.nu:7:32: note: in 'turned [T = ( Vec i )]', instantiated here — the error may depend on these type arguments
