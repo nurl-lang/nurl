@@ -29,6 +29,129 @@ $ `llvm_ir.nu`
     ( HashMap String i ) field_ix
     ( Vec i ) field_slot
     ( Vec String ) field_no
+    // each block's lines as far as they matter here, read once
+    ( Vec ( Vec TsOp ) ) ops
+}
+
+// What a line does here.
+: TsOp {
+    // TS_GONE, a register's line; TS_WHOLE and TS_FIELD, a slot read; TS_MEMBER, a member taken out;
+    // TS_MADE, a value made of a pointer; TS_PICK, a `select`; TS_PUT, a slot stored in; TS_FREE, one
+    // released
+    i kind
+    String reg
+    String a
+    String b
+    String c
+    i slot
+    ( Vec String ) nos
+}
+
+: i TS_GONE 0
+: i TS_WHOLE 1
+: i TS_FIELD 2
+: i TS_MEMBER 3
+: i TS_MADE 4
+: i TS_PICK 5
+: i TS_PUT 6
+: i TS_FREE 7
+
+@ __ts_op i kind String reg String a String b String c i slot ( Vec String ) nos → TsOp { ^ @ TsOp { kind reg a b c slot nos } }
+
+@ __ts_plain i kind String reg String a i slot → TsOp { ^ ( __ts_op kind reg a ( string_new ) ( string_new ) slot ( vec_new [String] ) ) }
+
+// The lines of each block read so. A register's line that does nothing else is kept (TS_GONE) where a
+// text may name the register: it is put in a slot, or taken from.
+@ __ts_ops ( Vec LlBlock ) blocks ( HashMap String i ) slot_ix ( HashMap String i ) field_ix ( Vec i ) field_slot ( Vec String ) field_no → ( Vec ( Vec TsOp ) ) {
+    : ~ ( Vec ( Vec TsOp ) ) first ( vec_new [( Vec TsOp )] )
+    : ~ ( HashMap String i ) named ( map_new [String i] )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] blocks b ) lines
+        : ( Vec TsOp ) ops ( vec_new [TsOp] )
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ?? ( __ts_op_of l slot_ix field_ix field_slot field_no ) {
+                T o → {
+                    ? ( ll_is_reg ( string_data . o a ) ) { ( ll_map_set named ( string_data . o a ) 1 ) } {}
+                    ? ( ll_is_reg ( string_data . o b ) ) { ( ll_map_set named ( string_data . o b ) 1 ) } {}
+                    ? ( ll_is_reg ( string_data . o c ) ) { ( ll_map_set named ( string_data . o c ) 1 ) } {}
+                    ( vec_push [TsOp] ops o )
+                }
+                F → {}
+            }
+            = j + j 1
+        }
+        ( vec_push [( Vec TsOp )] first ops )
+        = b + b 1
+    }
+    : ~ ( Vec ( Vec TsOp ) ) out ( vec_new [( Vec TsOp )] )
+    = b 0
+    ~ < b ( vec_len [( Vec TsOp )] first ) {
+        : ( Vec TsOp ) all ( vec_at [( Vec TsOp )] first b )
+        : ( Vec TsOp ) ops ( vec_new [TsOp] )
+        : ~ i j 0
+        ~ < j ( vec_len [TsOp] all ) {
+            : TsOp o ( vec_at [TsOp] all j )
+            ? | != . o kind TS_GONE ( ll_map_has named ( string_data . o reg ) ) { ( vec_push [TsOp] ops ( __ts_op . o kind ( string_clone . o reg ) ( string_clone . o a ) ( string_clone . o b ) ( string_clone . o c ) . o slot ( vec_clone [String] . o nos ) ) ) } {}
+            = j + j 1
+        }
+        ( vec_push [( Vec TsOp )] out ops )
+        = b + b 1
+    }
+    ^ out
+}
+
+@ __ts_op_of String l ( HashMap String i ) slot_ix ( HashMap String i ) field_ix ( Vec i ) field_slot ( Vec String ) field_no → ?TsOp {
+    : s lp ( string_data l )
+    : ( Slice u ) t ( slice_of_str lp )
+    : i n ( slice_len [u] t )
+    ? && ( string_starts_with l `  %` ) >= ( nurl_str_find lp ` = ` ) 0 {
+        : i p + ( nurl_str_find lp ` = ` ) 3
+        : String reg ( ll_first_word lp )
+        ? ( ll_at t p `load ` ) {
+            : LlLoad ld ( ll_parse_load lp )
+            : i si ( ll_map_get slot_ix ( string_data . ld ptr ) )
+            ? && == . ld status 1 >= si 0 { ^ @ ?TsOp { T ( __ts_plain TS_WHOLE reg ( string_new ) si ) } } {}
+            : i fi ( ll_map_get field_ix ( string_data . ld ptr ) )
+            ? && == . ld status 1 >= fi 0 { ^ @ ?TsOp { T ( __ts_plain TS_FIELD reg ( string_clone ( vec_at [String] field_no fi ) ) ( vec_at [i] field_slot fi ) ) } } {}
+        } {}
+        ? ( ll_at t p `extractvalue ` ) {
+            : ( Vec String ) ps ( ll_split_top t + p 13 n )
+            : ( Vec String ) nos ( vec_new [String] )
+            : ~ i k 1
+            ~ < k ( vec_len [String] ps ) { ( vec_push [String] nos ( string_trim ( vec_at [String] ps k ) ) ) = k + k 1 }
+            ^ @ ?TsOp { T ( __ts_op TS_MEMBER reg ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 0 ) ) ) ) ( string_new ) ( string_new ) -1 nos ) }
+        } {}
+        ? && ( ll_at t p `insertvalue ` ) ( string_contains l ` zeroinitializer, i8* %` ) {
+            : ( Vec String ) ps ( ll_split_top t + p 12 n )
+            ? == 3 ( vec_len [String] ps ) {
+                ^ @ ?TsOp { T ( __ts_op TS_MADE reg ( ll_last_word ( string_data ( vec_at [String] ps 1 ) ) ) ( string_new ) ( string_trim ( vec_at [String] ps 2 ) ) -1 ( vec_new [String] ) ) }
+            } {}
+        } {}
+        ? ( ll_at t p `select i1 %` ) {
+            : ( Vec String ) ps ( ll_split_top t + p 7 n )
+            ? == 3 ( vec_len [String] ps ) {
+                ^ @ ?TsOp { T ( __ts_op TS_PICK reg ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) ) ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) ) ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 2 ) ) ) ) -1 ( vec_new [String] ) ) }
+            } {}
+        } {}
+        ^ @ ?TsOp { T ( __ts_plain TS_GONE reg ( string_new ) -1 ) }
+    } {}
+    ? ( string_starts_with l `  store` ) {
+        : LlStore s0 ( ll_parse_store lp )
+        : i si ( ll_map_get slot_ix ( string_data . s0 ptr ) )
+        ? && == . s0 status 1 >= si 0 { ^ @ ?TsOp { T ( __ts_plain TS_PUT ( string_new ) ? ( ll_is_reg ( string_data . s0 val ) ) ( string_clone . s0 val ) ( string_new ) si ) } } {}
+    } {}
+    // (a slot released holds nothing that is told)
+    ? ( string_starts_with l `  call void @__dropif_` ) {
+        : LlCall c ( ll_parse_call lp )
+        ? == 2 ( vec_len [String] . c raw_args ) {
+            : i si ( ll_map_get slot_ix ( string_data ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) ) )
+            ? >= si 0 { ^ @ ?TsOp { T ( __ts_plain TS_FREE ( string_new ) ( string_new ) si ) } } {}
+        } {}
+    } {}
+    ^ @ ?TsOp { F }
 }
 
 // The registers of `f` that hold an answer known so: `known` learns 0 or 1 for each. Did it learn any?
@@ -203,7 +326,8 @@ $ `llvm_ir.nu`
         } {}
         = k + k 1
     }
-    ^ @ TsFn { ( vec_clone [LlBlock] blocks ) ( vec_clone [( Vec i )] succs ) slot_ix field_ix field_slot field_no }
+    : ( Vec ( Vec TsOp ) ) ops ( __ts_ops blocks slot_ix field_ix field_slot field_no )
+    ^ @ TsFn { ( vec_clone [LlBlock] blocks ) ( vec_clone [( Vec i )] succs ) slot_ix field_ix field_slot field_no ops }
 }
 
 // %b where `l` is `  %r = getelementptr T, ptr %b, i32 0, i32 <n>`; empty for any other line.
@@ -252,7 +376,9 @@ $ `llvm_ir.nu`
 // The text of register or constant `w`.
 @ __ts_text String w ( HashMap String i ) at ( Vec String ) txt → String {
     : i i ( ll_map_get at ( string_data w ) )
-    ^ ? < i 0 ( string_clone w ) ( string_clone ( vec_at [String] txt i ) )
+    ? < i 0 { ^ ( string_clone w ) } {}
+    : String x ( vec_at [String] txt i )
+    ^ ? == 0 ( string_len x ) ( string_from `?` ) ( string_clone x )
 }
 
 @ __ts_member String of String no → String {
@@ -272,88 +398,60 @@ $ `llvm_ir.nu`
 // What the slots hold past block `b`, and the texts of its registers (`at`, `txt`: with what is told
 // of the ways to it before).
 @ __ts_through TsFn g i b inout ( Vec String ) st inout ( HashMap String i ) at inout ( Vec String ) txt → v {
-    : ( Vec String ) ls . ( vec_at [LlBlock] . g blocks b ) lines
+    : ( Vec TsOp ) ops ( vec_at [( Vec TsOp )] . g ops b )
     : ~ i j 0
-    ~ < j ( vec_len [String] ls ) {
-        : String l ( vec_at [String] ls j )
-        : s lp ( string_data l )
-        ? && ( string_starts_with l `  %` ) >= ( nurl_str_find lp ` = ` ) 0 {
-            : String r ( ll_first_word lp )
-            // (this register's line is come to again: what was told by its name before is gone)
-            : ~ i q 0
-            ~ < q ( vec_len [String] st ) {
-                ? ( ll_has_reg_tok ( string_data ( vec_at [String] st q ) ) ( string_data r ) ) { ( vec_set [String] st q ( string_new ) ) } {}
-                = q + q 1
-            }
-            = q 0
-            ~ < q ( vec_len [String] txt ) {
-                ? ( ll_has_reg_tok ( string_data ( vec_at [String] txt q ) ) ( string_data r ) ) { ( vec_set [String] txt q ( string_from `?` ) ) } {}
-                = q + q 1
-            }
-            : String made ( __ts_made g l st at txt )
-            ( ll_map_set at ( string_data r ) ( vec_len [String] txt ) )
-            ( vec_push [String] txt ? > ( string_len made ) 0 made r )
-        } {
-            : LlStore s0 ( ll_parse_store lp )
-            ? == . s0 status 1 {
-                : i si ( ll_map_get . g slot_ix ( string_data . s0 ptr ) )
-                ? >= si 0 { ( vec_set [String] st si ? ( ll_is_reg ( string_data . s0 val ) ) ( __ts_text . s0 val at txt ) ( string_new ) ) } {}
-            } {
-                // (a slot released holds nothing that is told)
-                ? ( string_starts_with l `  call void @__dropif_` ) {
-                    : LlCall c ( ll_parse_call lp )
-                    ? == 2 ( vec_len [String] . c raw_args ) {
-                        : i si ( ll_map_get . g slot_ix ( string_data ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) ) )
-                        ? >= si 0 { ( vec_set [String] st si ( string_new ) ) } {}
-                    } {}
+    ~ < j ( vec_len [TsOp] ops ) {
+        : TsOp o ( vec_at [TsOp] ops j )
+        ? == . o kind TS_PUT { ( vec_set [String] st . o slot ? > ( string_len . o a ) 0 ( __ts_text . o a at txt ) ( string_new ) ) } {
+            ? == . o kind TS_FREE { ( vec_set [String] st . o slot ( string_new ) ) } {
+                // (this register's line is come to again: what was told by its name before is gone)
+                ( __ts_forget st . o reg )
+                ( __ts_forget txt . o reg )
+                ? != . o kind TS_GONE {
+                    : String made ( __ts_made o st at txt )
+                    ( ll_map_set at ( string_data . o reg ) ( vec_len [String] txt ) )
+                    ( vec_push [String] txt ? > ( string_len made ) 0 made ( string_clone . o reg ) )
                 } {}
-            }
-        }
+            } }
         = j + j 1
     }
 }
 
-// The text of what line `l` makes; empty where only its register's name says it.
-@ __ts_made TsFn g String l ( Vec String ) st ( HashMap String i ) at ( Vec String ) txt → String {
-    : s lp ( string_data l )
-    : LlLoad ld ( ll_parse_load lp )
-    ? == . ld status 1 {
-        : i si ( ll_map_get . g slot_ix ( string_data . ld ptr ) )
-        ? >= si 0 { ^ ( string_clone ( vec_at [String] st si ) ) } {}
-        : i fi ( ll_map_get . g field_ix ( string_data . ld ptr ) )
-        ? < fi 0 { ^ ( string_new ) } {}
-        : String whole ( vec_at [String] st ( vec_at [i] . g field_slot fi ) )
-        ^ ? == 0 ( string_len whole ) ( string_new ) ( __ts_member ( string_clone whole ) ( string_clone ( vec_at [String] . g field_no fi ) ) )
+// Each text of `v` that names register `r` is not known any more.
+@ __ts_forget inout ( Vec String ) v String r → v {
+    : ~ i q 0
+    ~ < q ( vec_len [String] v ) {
+        : String x ( vec_at [String] v q )
+        ? && > ( string_len x ) ( string_len r ) ( ll_has_reg_tok ( string_data x ) ( string_data r ) ) { ( vec_set [String] v q ( string_new ) ) } {
+            ? ( string_eq x r ) { ( vec_set [String] v q ( string_new ) ) } {}
+        }
+        = q + q 1
+    }
+}
+
+// The text of what `o` makes; empty where only its register's name says it.
+@ __ts_made TsOp o ( Vec String ) st ( HashMap String i ) at ( Vec String ) txt → String {
+    ? == . o kind TS_WHOLE { ^ ( string_clone ( vec_at [String] st . o slot ) ) } {}
+    ? == . o kind TS_FIELD {
+        : String whole ( vec_at [String] st . o slot )
+        ^ ? == 0 ( string_len whole ) ( string_new ) ( __ts_member ( string_clone whole ) ( string_clone . o a ) )
     } {}
-    : ( Slice u ) t ( slice_of_str lp )
-    : i n ( slice_len [u] t )
-    : i eq ( nurl_str_find lp ` = ` )
-    : i p + eq 3
-    ? ( ll_at t p `extractvalue ` ) {
-        : ( Vec String ) ps ( ll_split_top t + p 13 n )
-        : ~ String o ( __ts_text ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 0 ) ) ) ) at txt )
-        : ~ i k 1
-        ~ < k ( vec_len [String] ps ) { = o ( __ts_member o ( string_trim ( vec_at [String] ps k ) ) ) = k + k 1 }
-        ^ o
+    ? == . o kind TS_MEMBER {
+        : ~ String x ( __ts_text . o a at txt )
+        : ~ i k 0
+        ~ < k ( vec_len [String] . o nos ) { = x ( __ts_member x ( string_clone ( vec_at [String] . o nos k ) ) ) = k + k 1 }
+        ^ x
     } {}
-    ? && ( ll_at t p `insertvalue ` ) ( string_contains l ` zeroinitializer, i8* %` ) {
-        : ( Vec String ) ps ( ll_split_top t + p 12 n )
-        ? != 3 ( vec_len [String] ps ) { ^ ( string_new ) } {}
-        : String o ( string_from `i` )
-        ( string_push_str o ( string_data ( string_trim ( vec_at [String] ps 2 ) ) ) )
-        ( string_push_str o `(` )
-        ( string_push_str o ( string_data ( __ts_text ( ll_last_word ( string_data ( vec_at [String] ps 1 ) ) ) at txt ) ) )
-        ( string_push_str o `)` )
-        ^ o
+    ? == . o kind TS_MADE {
+        : String x ( string_from `i` )
+        ( string_push_str x ( string_data . o c ) )
+        ( string_push_str x `(` )
+        ( string_push_str x ( string_data ( __ts_text . o a at txt ) ) )
+        ( string_push_str x `)` )
+        ^ x
     } {}
-    ? ( ll_at t p `select i1 %` ) {
-        : ( Vec String ) ps ( ll_split_top t + p 7 n )
-        ? != 3 ( vec_len [String] ps ) { ^ ( string_new ) } {}
-        : i v ( __ts_told ( __ts_text ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) ) at txt ) at )
-        ? < v 0 { ^ ( string_new ) } {}
-        ^ ( __ts_text ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps ? == v 1 1 2 ) ) ) ) at txt )
-    } {}
-    ^ ( string_new )
+    : i v ( __ts_told ( __ts_text . o a at txt ) at )
+    ^ ? < v 0 ( string_new ) ( __ts_text ? == v 1 . o b . o c at txt )
 }
 
 // Whether the `i1` of this text is told, by the way a run came here: 0 or 1, -1 where it is not.
