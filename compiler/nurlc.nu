@@ -11869,12 +11869,15 @@ unsafe @ encode_str s val → s {
             ? != 0 ( nurl_sym_len2 syms ( str_first_word __nck2 ) `__ret_borrow` ) { ( nurl_sym_def syms `__last_value_borrow__` `1` ) } {}
         } {}
     } {}
+    // A second name of a parameter handed back, `: H q h  ^ q`: that parameter
+    // (__pcur_note), as `^ h` below, and no part of it.
+    : s __rpc ? ( is_ident_tok ret_first_tt ) ( nurl_sym_get2 syms ( mem_udrop_ptr_of syms ret_first_val ) `__pcur` ) ``
     // `^ c` of a `??` payload matched out of a parameter this function does
     // not take (`?? e { Has c → { ^ c } }`), a value that cannot be copied:
     // the caller's own, lent back as part of that parameter — handed over
     // as this function's, both the caller's binding and the enum it came
     // out of dropped it (agora #462).
-    ? & & ( is_ident_tok ret_first_tt ) ! ret_bind_bit != 0 ( nurl_sym_len2 syms ret_first_val `__plroot` ) {
+    ? && & & ( is_ident_tok ret_first_tt ) ! ret_bind_bit != 0 ( nurl_sym_len2 syms ret_first_val `__plroot` ) == 0 ( nurl_str_len __rpc ) {
         : s __prr ( __payload_root_binding syms ret_first_val )
         : i __prk ( __param_index syms __prr )
         ? & & >= __prk 0 ( __nc_held_ty ( nurl_get_last_type ) ) ! ( str_contains_word ( nurl_sym_get g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) ) ( nurl_str_int __prk ) ) {
@@ -12404,7 +12407,7 @@ unsafe @ encode_str s val → s {
     // (…and a value block whose tail is one, `^ { : D e . h inner  e }`: the
     // block is no scope of its own, so the binding is still here.)
     : s __lvnm ? ( is_ident_tok ret_first_tt ) ret_first_val ? & == ret_first_tt TT_LBRACE ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) ( nurl_sym_get syms `__tail_first_val__` ) ``
-    : s __lvr ? & & & & != 0 ( nurl_str_len __lvnm ) ! ret_bind_bit ! ret_field_copy == 0 ( nurl_str_len ret_pl_taken ) == 0 g_bck_closure_depth ( __lent_view_root syms __lvnm F ) ``
+    : s __lvr ? && & & & & != 0 ( nurl_str_len __lvnm ) ! ret_bind_bit ! ret_field_copy == 0 ( nurl_str_len ret_pl_taken ) == 0 g_bck_closure_depth == 0 ( nurl_str_len __rpc ) ( __lent_view_root syms __lvnm F ) ``
     ? & != 0 ( nurl_str_len __lvr ) ! ( __is_closure_ty ( nurl_get_last_type ) ) {
         : s __lvt ( nurl_get_last_type )
         : b __lvp ( __borrowed_param_name syms __lvr )
@@ -12640,24 +12643,21 @@ unsafe @ encode_str s val → s {
         // the same rule, its flag - p's, moved to it - the answer. Taken for
         // a borrowed local, it answered "lent" on a run where the function
         // had taken p over, and nobody released it - agora #876.)
-        // (…and a second name of one its caller keeps, `: H q h`, is that
-        // parameter, asked by its flag alone.)
-        : s __rpn ( __ret_param_of syms ret_first_val )
+        : s __rpn ? == 0 ( nurl_str_len __rpc ) ( __pmove_param syms ret_first_val ) ( str_first_word __rpc )
         ? >= ( __param_index syms __rpn ) 0
         { ( __record_param_idx syms `__fn_retlend__` __rpn )
             ( nurl_sym_set_deep syms `__ret_path_lends__` `1` )
             // (A `sink` parameter is this function's own: its flag says
             // per run whether it is handed over — mem_store_hown.)
             ? ( __capture_sinkp ret_first_val syms ) { ( nurl_sym_set_deep syms `__ret_path_sink__` `1` ) } {}
-            : b __rpc && ! ( seq __rpn ret_first_val ) != 0 ( nurl_sym_len2 syms ( mem_udrop_ptr_of syms ret_first_val ) `__pcur` )
-            : s pup ( mem_udrop_ptr_of syms ? __rpc __rpn ret_first_val )
+            : s pup ? == 0 ( nurl_str_len __rpc ) ( mem_udrop_ptr_of syms ret_first_val ) ( str_skip_word __rpc )
             = hbit ? == 0 ( nurl_str_len pup ) ( nurl_str_cat `false` `` ) ( mem_udrop_flag_get syms cg pup )
             // (The parameter's own flag, where it is handed back: does this
             // function take it over?)
-            ? || __rpc >= ( __param_index syms ret_first_val ) 0 { = g_ret_const_bit ( __keep hbit ) } {}
+            ? || != 0 ( nurl_str_len __rpc ) >= ( __param_index syms ret_first_val ) 0 { = g_ret_const_bit ( __keep hbit ) } {}
             // (…the answer whatever the name was bound as, and it lends that
             // parameter whole, nothing beside it.)
-            ? __rpc {
+            ? != 0 ( nurl_str_len __rpc ) {
                 = ret_bind_bit T
                 = ret_rep_bit T
                 ( nurl_sym_def syms `__last_value_borrow__` `` )
@@ -79482,7 +79482,7 @@ unsafe @ __src_drop_comment_lines s text → s {
             ( __slot_lent_on_param syms ptr src )
             ( mem_udrop_flag_set syms cg ptr `0` )
             ( __sb syms ptr `` )
-            ( __pcur_note syms ptr src rhs_val ty )
+            ( __pcur_note syms ptr src rhs_val ty F )
             ^ v }
         {}
         // (What an `inout` parameter holds is its caller's: a second name of a
@@ -79542,7 +79542,7 @@ unsafe @ __src_drop_comment_lines s text → s {
             // (Not by a cursor over it, above: what that is stored in or handed
             // back with is lent, and the parameter its caller's.)
             ? && ! __opl != 0 ( nurl_str_len __pmv ) { ( nurl_sym_def syms ( nurl_str_cat ptr `__pmove` ) ( __desig syms __pmv ) ) = g_pmove_n + g_pmove_n 1 } {}
-            ? != 0 ( nurl_sym_len2 syms src `__pcur` ) { ( __pcur_note syms ptr src rhs_val ty ) } {}
+            ( __pcur_note syms ptr src rhs_val ty T )
             // The source's provenance slot (`@<slot>`) lives in its scope and
             // is written only where the source was bound: past a loop that
             // never ran it holds nothing. A binding with a slot of its own
@@ -126526,24 +126526,23 @@ unsafe @ str_word_index s list s word → i {
     ^ out
 }
 
-// `: H q h`, h a parameter its caller keeps or another such name of one:
-// neither ever changes, so q is h for as long as it is read. The name of the
-// parameter, on q's slot. (A closure hands back a copy of its own: gen_ret.)
-@ __pcur_note i syms s ptr s src s rhs s ty → v {
-    ? || || || ( __is_clo_param syms rhs ) ! || || ( __is_handle_ty ty ) ( __nc_held_ty ty ) ( __is_hown_ty ty ) != 0 ( nurl_sym_len syms `__assign_name__` ) != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) { ^ v } {}
+// `: H q h`, h a parameter not declared `sink` or another such name of one:
+// neither ever changes, so q is h for as long as it is read. On q's slot: the
+// parameter's name, and the slot whose drop flag says whether this function has
+// taken it over, which moved to q where h is not read again (`taken`). (A closure
+// hands back a copy of its own: gen_ret.)
+@ __pcur_note i syms s ptr s src s rhs s ty b taken → v {
+    ? || != 0 ( nurl_sym_len syms `__assign_name__` ) != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) { ^ v } {}
+    ? ! || || ( __is_handle_ty ty ) ( __nc_held_ty ty ) ( __is_hown_ty ty ) { ^ v } {}
     : s of ( nurl_sym_get2 syms src `__pcur` )
-    ? != 0 ( nurl_str_len of ) { ( nurl_sym_def syms ( nurl_str_cat ptr `__pcur` ) of ) ^ v } {}
-    ? && && >= ( __param_index syms rhs ) 0 ( seq ( nurl_sym_get2 syms src `__pname` ) rhs ) && ! ( __param_owned_slot syms src ) != 0 ( nurl_sym_len2 syms src `__live` ) {
-        ( nurl_sym_def syms ( nurl_str_cat ptr `__pcur` ) rhs )
+    ? != 0 ( nurl_str_len of ) {
+        : s at ( str_skip_word of )
+        ( nurl_sym_def syms ( nurl_str_cat ptr `__pcur` ) ( nurl_str_cat3 ( str_first_word of ) ` ` ? && taken ( seq at src ) ptr at ) )
+        ^ v
     } {}
-}
-
-// The parameter that handing `name` back hands back: `name` itself, the one
-// whose own value it took over, or the one it is a second name of.
-@ __ret_param_of i syms s name → s {
-    : s up ( mem_udrop_ptr_of syms name )
-    ? && != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__pcur` ) { ^ ( nurl_sym_get2 syms up `__pcur` ) } {}
-    ^ ( __pmove_param syms name )
+    ? || || < ( __param_index syms rhs ) 0 ! ( seq ( nurl_sym_get2 syms src `__pname` ) rhs ) ( __is_clo_param syms rhs ) { ^ v } {}
+    ? || || ( __param_owned_slot syms src ) ( seq ( nurl_sym_get2 syms rhs `__inout` ) `1` ) == 0 ( nurl_sym_len2 syms src `__live` ) { ^ v } {}
+    ( nurl_sym_def syms ( nurl_str_cat ptr `__pcur` ) ( nurl_str_cat3 rhs ` ` ? taken ptr src ) )
 }
 
 // The parameter whose own value binding `name` took over (`: R q p`,
