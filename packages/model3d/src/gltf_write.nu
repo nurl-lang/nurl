@@ -340,11 +340,12 @@ simd @ __finite ( Slice f32 ) v → b {
     ^ t
 }
 
-// The mesh's number in the file, -1 for one with nothing in it.
-@ __mesh_out inout Gw w Mesh m inout GwList meshes → i {
+// The mesh's number in the file, -1 for one with nothing in it. `which` of its
+// parts: 0 all, 1 those that joints hold, 2 those that none holds.
+@ __mesh_out inout Gw w Mesh m i which inout GwList meshes → i {
     : i targets ( _mesh_targets m )
     : ~ GwList prims ( __list )
-    ~ p . m parts { ? > ( part_vertices p ) 0 { ( __part_out w p targets prims ) } {} }
+    ~ p . m parts { ? & > ( part_vertices p ) 0 | == which 0 == ( __is_skinned p ) == which 1 { ( __part_out w p targets prims ) } {} }
     ? == . prims n 0 { ^ -1 } {}
     : ~ String o ( string_from `{` )
     ( __ks o `name` . m name )
@@ -759,10 +760,45 @@ simd @ __finite ( Slice f32 ) v → b {
     ^ F
 }
 
+// Which meshes does a node wear by joints, though these do not hold all parts?
+@ __halved Scene sc → ( Vec b ) {
+    : ( Vec b ) out ( vec_zeroed [b] ( vec_len [Mesh] . sc meshes ) )
+    ~ n . sc nodes {
+        ? & >= . n skin 0 & >= . n mesh 0 < . n mesh ( vec_len [b] out ) { ( vec_put [b] out . n mesh T ) } {}
+    }
+    : ~ i k 0
+    ~ m . sc meshes {
+        ? ( vec_at [b] out k ) {
+            : ~ b held F
+            : ~ b loose F
+            ~ p . m parts { ? > ( part_vertices p ) 0 { ? ( __is_skinned p ) { = held T } { = loose T } } {} }
+            ( vec_put [b] out k & held loose )
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+@ __weights_out String o SceneNode n i targets → v {
+    ? & > targets 0 == ( vec_len [f] . n weights ) targets {} { ^ }
+    ( __key o `weights` ) ( string_push_char o 91 )
+    : ~ i j 0
+    ~ < j targets { ? > j 0 { ( string_push_char o 44 ) } {} ( __put_f o ( vec_at [f] . n weights j ) ) = j + j 1 }
+    ( string_push_char o 93 )
+}
+
 @ __json Scene sc s bin_name inout Gw w → String {
     : ~ GwList meshes ( __list )
     : ~ ( Vec i ) mesh_no ( vec_new [i] )
-    ~ m . sc meshes { ( vec_push [i] mesh_no ( __mesh_out w m meshes ) ) }
+    // (a skin holds all of a mesh here: one that a node wears and that has parts
+    // without joints is two, the second on a node of its own)
+    : ( Vec b ) halved ( __halved sc )
+    : ~ ( Vec i ) rest_no ( vec_new [i] )
+    ~ m . sc meshes {
+        : b two ( vec_at [b] halved ( vec_len [i] mesh_no ) )
+        ( vec_push [i] mesh_no ( __mesh_out w m ? two 1 0 meshes ) )
+        ( vec_push [i] rest_no ? two ( __mesh_out w m 2 meshes ) -1 )
+    }
     : GwTex tex ( __textures w sc )
     : ~ GwList mats ( __list )
     : ( Vec f ) thick ( __thickness sc )
@@ -791,27 +827,33 @@ simd @ __finite ( Slice f32 ) v → b {
 
     // nodes: the scene's by their numbers, those made for them after
     : ~ ( Vec GwNode ) nodes ( vec_with_cap [GwNode] nn )
+    : ( Vec i ) twin ( vec_with_cap [i] nn )
     ~ n . sc nodes { ( vec_push [GwNode] nodes ( __gnode ( string_from `{` ) . n parent ) ) }
     = k 0
     ~ n . sc nodes {
         : ~ String o ( string_from `{` )
         ( __ks o `name` . n name )
         : ~ i above ? & >= . n parent 0 < . n parent nn . n parent -1
-        ? | . n trs ( vec_at [b] moved k ) { ( __trs_out o . n t . n r . n s ) } { = above ( __place_out nodes o . n m above ) }
+        ? . n trs { ( __trs_out o . n t . n r . n s ) } {
+            ? ( vec_at [b] moved k ) { : Trs at ( aff_split . n m ) ( __trs_out o . at t . at r . at s ) } { = above ( __place_out nodes o . n m above ) }
+        }
+        : ~ i second -1
         : i mesh ?? ( vec_get [i] mesh_no . n mesh ) { T x → x F → -1 }
         ? >= mesh 0 {
             ( __ki o `mesh` mesh )
             : Mesh m ( vec_at [Mesh] . sc meshes . n mesh )
             : i skin ?? ( vec_get [i] skin_no . n skin ) { T x → x F → -1 }
+            : i rest ( vec_at [i] rest_no . n mesh )
             : ~ b worn >= skin 0
-            ~ p . m parts { ? & > ( part_vertices p ) 0 ! ( __is_skinned p ) { = worn F } {} }
+            ? < rest 0 { ~ p . m parts { ? & > ( part_vertices p ) 0 ! ( __is_skinned p ) { = worn F } {} } } {}
             ? worn { ( __ki o `skin` skin ) } {}
-            : i targets ( _mesh_targets m )
-            ? & > targets 0 == ( vec_len [f] . n weights ) targets {
-                ( __key o `weights` ) ( string_push_char o 91 )
-                : ~ i j 0
-                ~ < j targets { ? > j 0 { ( string_push_char o 44 ) } {} ( __put_f o ( vec_at [f] . n weights j ) ) = j + j 1 }
-                ( string_push_char o 93 )
+            ( __weights_out o n ( _mesh_targets m ) )
+            ? >= rest 0 {
+                : ~ String o2 ( string_from `{` )
+                ( __ki o2 `mesh` rest )
+                ( __weights_out o2 n ( _mesh_targets m ) )
+                = second ( vec_len [GwNode] nodes )
+                ( vec_push [GwNode] nodes ( __gnode o2 k ) )
             } {}
         } {}
         ? & >= . n camera 0 < . n camera . cams n { ( __ki o `camera` . n camera ) } {}
@@ -821,11 +863,14 @@ simd @ __finite ( Slice f32 ) v → b {
         ? . n hidden { ( __use w `KHR_node_visibility` ) ( __key x `KHR_node_visibility` ) ( string_push_str x `{"visible":false}` ) } {}
         ? > ( string_len x ) 1 { ( __key o `extensions` ) ( string_append o x ) ( string_push_char o 125 ) } {}
         ( vec_put [GwNode] nodes k ( __gnode o above ) )
+        ( vec_push [i] twin second )
         = k + k 1
     }
     ~ s . sc scatters {
         : i mesh ?? ( vec_get [i] mesh_no . s mesh ) { T x → x F → -1 }
         ? >= mesh 0 { ( __crowd_out w s mesh nodes ) } {}
+        : i rest ?? ( vec_get [i] rest_no . s mesh ) { T x → x F → -1 }
+        ? >= rest 0 { ( __crowd_out w s rest nodes ) } {}
     }
     ? & ( __torn sc ) > nn 0 {
         // the joints of a skin hang from one node
@@ -840,7 +885,7 @@ simd @ __finite ( Slice f32 ) v → b {
     } {}
 
     : ~ GwList anims ( __list )
-    ~ a . sc anims { ( __anim_out w sc a mesh_no anims ) }
+    ~ a . sc anims { ( __anim_out w sc a mesh_no twin anims ) }
 
     : i total ( vec_len [GwNode] nodes )
     : ~ String roots ( string_new )
@@ -1021,7 +1066,8 @@ simd @ __finite ( Slice f32 ) v → b {
     ^ out
 }
 
-@ __anim_out inout Gw w Scene sc Anim a ( Vec i ) mesh_no inout GwList anims → v {
+// (`twin`: the node that has the other half of a node's mesh, -1 for none)
+@ __anim_out inout Gw w Scene sc Anim a ( Vec i ) mesh_no ( Vec i ) twin inout GwList anims → v {
     : i nn ( vec_len [SceneNode] . sc nodes )
     : ~ GwList samplers ( __list )
     : ~ GwList channels ( __list )
@@ -1074,6 +1120,13 @@ simd @ __finite ( Slice f32 ) v → b {
             ( string_push_str . channels text `{"sampler":` ) ( string_push_int . channels text sampler )
             ( string_push_str . channels text `,"target":{"node":` ) ( string_push_int . channels text . m node )
             ( string_push_str . channels text ? == what 0 `,"path":"translation"}}` ? == what 1 `,"path":"rotation"}}` ? == what 2 `,"path":"scale"}}` `,"path":"weights"}}` )
+            : i other ? == what 3 ( vec_at [i] twin . m node ) -1
+            ? >= other 0 {
+                : i _t ( __next channels )
+                ( string_push_str . channels text `{"sampler":` ) ( string_push_int . channels text sampler )
+                ( string_push_str . channels text `,"target":{"node":` ) ( string_push_int . channels text other )
+                ( string_push_str . channels text `,"path":"weights"}}` )
+            } {}
         } {}
         = k + k 1
     }

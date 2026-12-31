@@ -225,9 +225,9 @@ inline @ _xm_attr ( Slice u ) b XmTag x s name → ( Slice u ) { ^ ( _xm_attr_in
 
 : XmDoc { ( Slice u ) b ( Vec XmNode ) nodes ( Dict i ) ids ( Vec u ) made }
 
-// What stands around the values of attributes that _xm_table makes (a DEL, which
-// no name has in it).
-: i XM_MARK 127
+// What stands around the values of attributes that _xm_table makes: a byte that
+// UTF-8 has nowhere, so that no value has it in it.
+: i XM_MARK 255
 
 inline @ __has_entity ( Slice u ) b i from i to → b { ^ < ( _slice_index_byte b from to 38 ) to }
 
@@ -250,7 +250,7 @@ inline @ __has_entity ( Slice u ) b i from i to → b { ^ < ( _slice_index_byte 
         : i q1 ( _slice_index_byte b + q0 1 to q )
         ( bytes_extend_slice made ( slice_window [u] b k - + eq 1 k ) )
         ( vec_push [u] made # u XM_MARK )
-        ( __add made ( slice_window [u] b + q0 1 - - q1 q0 1 ) F )
+        ( bytes_extend_slice made ( string_bytes ( _tx_clean ( string_bytes ( _xm_text ( slice_window [u] b + q0 1 - - q1 q0 1 ) ) ) ) ) )
         ( vec_push [u] made # u XM_MARK )
         = k + q1 1
     }

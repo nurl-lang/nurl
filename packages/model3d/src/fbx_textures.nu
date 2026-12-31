@@ -168,12 +168,13 @@ $ `fbx_poly.nu`
 }
 
 // One channel of a source, 0 … 3 for r g b a, 4 for how light it is, then times
-// `scale` plus `bias`. A source of -1 is `bias` everywhere.
-: TexChannel { i source i channel f scale f bias }
+// `scale` plus `bias`. A source of -1 is `bias` everywhere. `light`: the numbers
+// are sRGB, and it is the light they stand for that is scaled.
+: TexChannel { i source i channel f scale f bias b light }
 
-@ tex_channel i source i channel → TexChannel { ^ @ TexChannel { source channel 1.0 0.0 } }
+@ tex_channel i source i channel → TexChannel { ^ @ TexChannel { source channel 1.0 0.0 F } }
 
-@ tex_channel_of f x → TexChannel { ^ @ TexChannel { -1 0 0.0 x } }
+@ tex_channel_of f x → TexChannel { ^ @ TexChannel { -1 0 0.0 x F } }
 
 // Where channel `c` of a pixel stands among its bytes; -1: it is 255 everywhere,
 // -2: it is how light the pixel is.
@@ -194,7 +195,11 @@ inline @ __raw ( Slice u ) d i lane i at → i {
     : ( Vec u ) out ( vec_with_cap [u] 256 )
     : b same & == . c scale 1.0 == . c bias 0.0
     : ~ i v 0
-    ~ < v 256 { ( vec_push [u] out # u ? same v ( whole_within + 0.5 + * # f v . c scale * 255.0 . c bias 0 255 ) ) = v + v 1 }
+    ~ < v 256 {
+        : f x ? . c light * 255.0 ( linear_to_srgb ( f_clamp + * ( srgb_to_linear / # f v 255.0 ) . c scale . c bias 0.0 1.0 ) ) + * # f v . c scale * 255.0 . c bias
+        ( vec_push [u] out # u ? same v ( whole_within + 0.5 x 0 255 ) )
+        = v + v 1
+    }
     ^ out
 }
 

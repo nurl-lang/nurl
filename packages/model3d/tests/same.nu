@@ -110,7 +110,7 @@ $ `deps/scene3d/src/scene3d.nu`
     ~ n . a nodes {
         : SceneNode o ( vec_at [SceneNode] . b nodes k )
         ? ! ( string_eq . n name . o name ) { ^ ( __say `node` k ` name` ) } {}
-        ? | != . n mesh . o mesh | != . n camera . o camera | != . n light . o light != . n hidden . o hidden { ^ ( __say `node` k ` what it shows` ) } {}
+        ? | != . n mesh . o mesh | != . n camera . o camera | != . n light . o light | != . n skin . o skin != . n hidden . o hidden { ^ ( __say `node` k ` what it shows` ) } {}
         : Aff x ( vec_at [Aff] wa k )
         : Aff y ( vec_at [Aff] wb k )
         ? ! & & & ( near_v . x x . y x eps ) ( near_v . x y . y y eps ) ( near_v . x z . y z eps ) ( near_v . x t . y t eps ) { ^ ( __say `node` k ` place` ) } {}

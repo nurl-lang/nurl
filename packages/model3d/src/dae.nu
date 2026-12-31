@@ -156,9 +156,10 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     : ( Vec String ) all ( __words ( _xd_text . x d list ) )
     : DaeWindow w ( __window x source ( vec_len [String] all ) )
     ? & & == . w offset 0 == . w stride 1 == . w count ( vec_len [String] all ) { ^ all } {}
+    // (a word is one column: the first that is shown)
     : ( Vec String ) out ( vec_with_cap [String] . w count )
     : ~ i k 0
-    ~ < k . w count { ( vec_push [String] out ( string_clone ( vec_at [String] all + . w offset * k . w stride ) ) ) = k + k 1 }
+    ~ < k . w count { ( vec_push [String] out ( string_clone ( vec_at [String] all + + . w offset * k . w stride ( vec_at [i] . w columns 0 ) ) ) ) = k + k 1 }
     ^ out
 }
 
@@ -333,6 +334,17 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     : ( Vec f ) all ( __floats x ( _xd_child . x d k `float_array` ) )
     : i n ( vec_len [f] all )
     : DaeWindow w ( __window x k n )
+    : i wide ( vec_len [i] . w columns )
+    // (columns are left out from anywhere in a row: what is shown is all there is)
+    ? != wide . w stride {
+        : ( Vec f32 ) few ( vec_with_cap [f32] * wide . w count )
+        : ~ i r 0
+        ~ < r . w count {
+            ~ c . w columns { ( vec_push [f32] few # f32 ( vec_at [f] all + + . w offset * r . w stride c ) ) }
+            = r + r 1
+        }
+        ^ @ DaeSource { few wide 0 . w count ( vec_new [i] ) }
+    } {}
     : ( Vec f32 ) v ( vec_with_cap [f32] n )
     ~ q all { ( vec_push [f32] v # f32 q ) }
     ^ @ DaeSource { v . w stride . w offset . w count ( vec_new [i] ) }
@@ -1224,15 +1236,15 @@ inline @ __pick DaeSource s i k i c f or → f {
     }
 }
 
-// The node called `name`: by its sid under one of the roots, by its sid or its
-// id anywhere.
-@ __joint Dae x DaeWorld w String name ( Vec i ) roots ( Dict i ) under → i {
+// The node called `name`: by its sid under one of the roots (where those are
+// `indexed`), or by its id anywhere.
+@ __joint Dae x DaeWorld w String name ( Vec i ) roots b indexed ( Dict i ) under → i {
     : XmDoc d . x d
-    ~ r roots {
-        : ~ String key ( string_new )
-        ( string_push_int key r ) ( string_push_char key 32 ) ( string_append key name )
-        ?? ( dict_get [i] under ( string_data key ) ) { T n → { ^ n } F → {} }
-    }
+    ? indexed { ~ r roots {
+            : ~ String key ( string_new )
+            ( string_push_int key r ) ( string_push_char key 32 ) ( string_append key name )
+            ?? ( dict_get [i] under ( string_data key ) ) { T n → { ^ n } F → {} }
+        } } {}
     : i id ( _xd_named d ( string_bytes name ) )
     ? >= id 0 { ? >= ( vec_at [i] . w node_of id ) 0 { ^ ( vec_at [i] . w node_of id ) } {} } {}
     ^ -1
@@ -1270,7 +1282,7 @@ inline @ __pick DaeSource s i k i c f or → f {
             }
         } {}
         ~ name . q names {
-            : ~ i n ? few ( __joint x w name . q roots under ) -1
+            : ~ i n ( __joint x w name . q roots few under )
             ? < n 0 { = n ?? ( dict_get [i] sids ( string_data name ) ) { T v → v F → -1 } } {}
             ? < n 0 { ( __wrong e `a skin names a joint that is not there` ) ^ } {}
             ( vec_push [i] . s0 joints n )
@@ -1290,7 +1302,22 @@ inline @ __pick DaeSource s i k i c f or → f {
 
 @ __input_floats Dae x i sampler s what → ( Vec f ) { ^ ( __shown_floats x ( __source_of x sampler what ) ) }
 
-@ __channel Dae x DaeWorld w i k → ?DaeChannel {
+// How many bytes the text of a source has.
+@ __said_in Dae x i source → i {
+    : ~ i n 0
+    : ~ i k + source 1
+    ? < source 0 { ^ 0 } {}
+    ~ < k ( _xd_end . x d source ) {
+        // (its list, not what the accessor has in it)
+        ? == . ( vec_at [XmNode] . . x d nodes k ) up source { = n + n ( slice_len [u] ( _xd_text . x d k ) ) } {}
+        = k + k 1
+    }
+    ^ n
+}
+
+// A sampler's lists are read anew for every channel that names it, so each time
+// they count.
+@ __channel Dae x DaeWorld w i k inout DaeTrouble e → ?DaeChannel {
     : XmDoc d . x d
     : ?DaeChannel none @ ?DaeChannel { F }
     : ( Slice u ) target ( _xd_attr d k `target` )
@@ -1306,6 +1333,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     : ( Slice u ) sid ( slice_window [u] target + s0 1 - - s1 s0 1 )
     : ~ i of -1
     : ( Vec i ) all ( _xd_children d of_node `` )
+    ? ( __take e * 8 ( vec_len [i] all ) ) {} { ^ none }
     ~ q all { ? & & < of 0 > ( __transform_kind d q ) 0 ( slice_bytes_eq ( _xd_attr d q `sid` ) sid ) { = of q } {} }
     ? < of 0 { ^ none } {}
     : i kind ( __transform_kind d of )
@@ -1326,6 +1354,10 @@ inline @ __pick DaeSource s i k i c f or → f {
         ? == part -2 { ^ none } {}
     } {}
     : i sampler ( _xd_named d ( _xd_attr d k `source` ) )
+    : ( Vec i ) inputs ( _xd_children d sampler `input` )
+    : ~ i said 0
+    ~ q inputs { = said + said + 2 ( __said_in x ( _xd_named d ( _xd_attr d q `source` ) ) ) }
+    ? ( __take e * 4 said ) {} { ^ none }
     : ( Vec f ) times ( __input_floats x sampler `INPUT` )
     : ( Vec f ) values ( __input_floats x sampler `OUTPUT` )
     : i nt ( vec_len [f] times )
@@ -1511,7 +1543,7 @@ inline @ __cubic f a f b f c f d f s → f {
     : ~ i k lib
     ~ < k ( _xd_end . x d lib ) {
         ? ( _xd_is . x d k `channel` ) {
-            ?? ( __channel x w k ) {
+            ?? ( __channel x w k e ) {
                 T q → {
                     : ~ String key ( string_new )
                     ( string_push_int key . q node )
@@ -1524,7 +1556,7 @@ inline @ __cubic f a f b f c f d f s → f {
                     ( vec_push [i] ( vec_at [( Vec i )] of_node at ) ( vec_len [DaeChannel] all ) )
                     ( vec_push [DaeChannel] all q )
                 }
-                F → {}
+                F → { ? ( __bad e ) { ^ } {} }
             }
         } {}
         = k + k 1

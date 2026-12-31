@@ -172,13 +172,22 @@ $ `usd_mesh.nu`
     : b all == ( us_prop_word s p US_PRIMVARS_SKEL_JOINT_INDICES US_INTERPOLATION ) US_CONSTANT
     : i per ? all n ( whole_within ( us_prop_number s p US_PRIMVARS_SKEL_JOINT_INDICES US_ELEMENT_SIZE 1.0 ) 1 100000 )
     : Bonds o ( bonds_new points )
+    // (what holds every point the same way is weighed once)
+    : Bonds one ( bonds_new 1 )
     : ~ i k 0
-    ~ < k ? all * points per n {
-        : i at ? all % k per k
-        : f j ( vec_at [f] ix at )
-        ? & >= j 0.0 < j 1000000.0 { ( bonds_add o / k per + 1 # i j ( vec_at [f] w at ) ) } {}
+    ~ < k n {
+        : f j ( vec_at [f] ix k )
+        ? & >= j 0.0 < j 1000000.0 { ( bonds_add ? all one o ? all 0 / k per + 1 # i j ( vec_at [f] w k ) ) } {}
         = k + k 1
     }
+    ? all {
+        = k 0
+        ~ < k * 4 points {
+            ( vec_put [i32] . o joint k ( vec_at [i32] . one joint & k 3 ) )
+            ( vec_put [f32] . o weight k ( vec_at [f32] . one weight & k 3 ) )
+            = k + k 1
+        }
+    } {}
     : ( Vec f ) g ( us_nums_at s ( us_attr s p US_PRIMVARS_SKEL_GEOM_BIND_TRANSFORM ) t )
     ^ @ UsTies { n o ( us_words_of s ( us_attr s p US_SKEL_JOINTS ) t ) ( us_aff_of g 0 ) }
 }

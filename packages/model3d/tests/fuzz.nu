@@ -6,8 +6,8 @@
 // Each file is read `rounds` times, each time with a few of its bytes, numbers
 // or lengths changed, cut short, or with a piece of it said twice. What is read
 // is also written as GLB and, if small, in every other format. A round that takes
-// more than two seconds is a failure. (A panic ends the program: the last line
-// names the file and the round.)
+// more than two seconds is a failure. (A panic ends the program: the last line on
+// standard error before it names the file and the round.)
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
@@ -144,6 +144,7 @@ $ `src/model3d.nu`
             T v → {
                 : ~ i k 0
                 ~ < k rounds {
+                    ( nurl_eprint path ) ( nurl_eprint ` round ` ) ( nurl_eprintln ( nurl_str_int k ) )
                     : ( Vec u ) w ? zipped ( damage_zip v d ) ( damage v d )
                     ? & glb != 0 ( roll d 4 ) { ( mend_glb w ) } {}
                     ? > ( string_len keep ) 0 { ?? ( write_file_bytes ( string_data keep ) w ) { T _ → {} F _ → {} } } {}

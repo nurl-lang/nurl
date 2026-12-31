@@ -3,7 +3,7 @@
 // with plain or valence-coded symbols), every way of coding attributes that
 // such a file may use, and every predictor.
 //
-//   ( _draco_unpack packed json attributes )  → Draco     `why` where it cannot
+//   ( _draco_unpack packed json attributes most )  → Draco     `why` where it cannot
 //   ( _draco_floats d `NORMAL` 3 kind norm )  → ? ( Vec f32 )
 //   ( _draco_ints d `JOINTS_0` 4 )            → ? ( Vec u32 )
 //   ( _draco_triangles d )                    → ? ( Vec u32 )
@@ -1286,7 +1286,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     ^ v
 }
 
-@ _draco_unpack ( Slice u ) b JsonDoc json JsonAt attributes → Draco {
+@ _draco_unpack ( Slice u ) b JsonDoc json JsonAt attributes i most → Draco {
     : ~ DrIn r @ DrIn { 11 `` F }
     ? < ( slice_len [u] b ) 11 { ^ ( __no `Draco: it is too short` ) } {}
     ? & & == ( slice_byte b 0 ) 68 == ( slice_byte b 1 ) 82 == ( slice_byte b 2 ) 65 {} { ^ ( __no `Draco: it does not begin with DRACO` ) }
@@ -1357,6 +1357,10 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     } {}
     ? == . sh count 0 { ? == how 1 { ~ v idx { ? >= # i v points { ^ ( __no `Draco: its triangles are damaged` ) } {} } } {} } {}
 
+    // all that comes out of it, before any of it is made
+    : ~ i left - most * 4 ( vec_len [u32] idx )
+    ~ a atts { = left - left * * 4 . a comps points }
+    ? < left 0 { ^ ( __no `Draco: it unfolds to far more than the file holds` ) } {}
     : ( Vec DracoAttr ) made ( vec_new [DracoAttr] )
     : DrSeen whole @ DrSeen { ( vec_clone [i32] . . sh m opp ) ( vec_clone [i32] . . sh m vert ) ( vec_clone [i32] . . sh m left ) }
     : ~ ( Vec i32 ) pentry ( vec_new [i32] )

@@ -229,9 +229,9 @@ $ `usd_skel.nu`
 // ── meshes ──
 
 // A mesh is what it is made of: every place that says something about it
-// besides where it stands, the materials it wears, and the shapes that move it.
-@ __mesh_key UsBuild b UsPrim p ( Vec UsWorn ) worn i anim → String {
-    : ~ String key ( string_new )
+// besides where it stands (and when, if it says something for times), the materials it wears, and the shapes that move it.
+@ __mesh_key UsBuild b UsPrim p b cloud ( Vec UsWorn ) worn i anim → String {
+    : ~ String key ( string_from ? cloud `cloud ` `` )
     : UsIndex ix ( vec_at [UsIndex] . . b s indexes . p index )
     : ~ i k . p from
     ~ < k ( vec_len [UsSite] . ix sites ) {
@@ -239,14 +239,16 @@ $ `usd_skel.nu`
         : UsLayer l ( vec_at [UsLayer] . . b s layers . a layer )
         : UsSpec sp ( vec_at [UsSpec] . l specs . a spec )
         : ~ b says >= . sp kid 0
+        : ~ b timed F
         : ~ i pr . sp prop
-        ~ & ! says >= pr 0 {
+        ~ >= pr 0 {
             : UsProp q ( vec_at [UsProp] . l props pr )
             : String t ( vec_at [String] . . . b s names text . q name )
-            ? | ( string_starts_with t `xformOp` ) | == . q name US_VISIBILITY ( string_starts_with t `material:` ) {} { = says T }
+            ? | ( string_starts_with t `xformOp` ) | == . q name US_VISIBILITY ( string_starts_with t `material:` ) {} { = says T ? >= ( us_prop_field l pr US_TIME_SAMPLES ) 0 { = timed T } {} }
             = pr . q next
         }
         ? says { ( string_push_int key . a layer ) ( string_push_char key 58 ) ( string_push_int key . a spec ) ( string_push_char key 32 ) } {}
+        ? & timed | != . a off 0.0 != . a scale 1.0 { ( string_push_char key 64 ) ( string_push_float key . a off ) ( string_push_char key 42 ) ( string_push_float key . a scale ) ( string_push_char key 32 ) } {}
         = k + k 1
     }
     ~ w worn { ( string_push_char key 109 ) ( string_push_int key . w number ) }
@@ -272,7 +274,7 @@ $ `usd_skel.nu`
             } {}
         } {}
     }
-    : String key ( __mesh_key b p worn . here anim )
+    : String key ( __mesh_key b p cloud worn . here anim )
     : i had ( _us_find_text . b meshes key )
     : i number ? >= had 0 had ? cloud ( __make_cloud b p worn sc ) ( __make_mesh b p here worn sets sc )
     ? | < number 0 ( us_bad . . b s state ) { ^ } {}
@@ -684,14 +686,29 @@ $ `usd_skel.nu`
     : b some > ( vec_len [i] unseen ) 0
     : ( Vec i ) ids ? some ( us_ints_at . b s ( us_attr . b s p US_IDS ) t0 ) ( vec_new [i] )
     : ~ i k 0
-    ~ < k ( vec_len [i] protos ) {
+    // the instances of each prototype, one prototype after the other
+    : i np ( vec_len [i] protos )
+    : ( Vec i ) upto ( vec_zeroed [i] + np 1 )
+    ~ x which { ? & >= # i x 0 < # i x np { ( vec_put [i] upto + # i x 1 + 1 ( vec_at [i] upto + # i x 1 ) ) } {} }
+    ~ < k np { ( vec_put [i] upto + k 1 + ( vec_at [i] upto k ) ( vec_at [i] upto + k 1 ) ) = k + k 1 }
+    : ( Vec i ) fill ( vec_clone [i] upto )
+    : ( Vec i ) mine ( vec_zeroed [i] ( vec_at [i] upto np ) )
+    = k 0
+    ~ < k n {
+        : i x # i ( vec_at [i32] which k )
+        ? & >= x 0 < x np { ( vec_put [i] mine ( vec_at [i] fill x ) k ) ( vec_put [i] fill x + ( vec_at [i] fill x ) 1 ) } {}
+        = k + k 1
+    }
+    = k 0
+    ~ < k np {
         : ( Vec UsPiece ) pieces ( __pieces b ( vec_at [i] protos k ) here sc )
         ~ q pieces {
             : ~ Scatter crowd ( scatter_new ( string_data . ( vec_at [SceneNode] . sc nodes node ) name ) . q mesh )
             = . crowd parent node
-            : ~ i j 0
-            ~ < j n {
-                ? == # i ( vec_at [i32] which j ) k {
+            : ~ i m ( vec_at [i] upto k )
+            ~ < m ( vec_at [i] upto + k 1 ) {
+                {
+                    : i j ( vec_at [i] mine m )
                     : i id ? == ( vec_len [i] ids ) n ( vec_at [i] ids j ) j
                     ? & some >= ( _fb_get gone id ) 0 {} {
                         ? ( us_stage_may . b s 1 48 ) {} { ^ }
@@ -700,8 +717,8 @@ $ `usd_skel.nu`
                         : V3 z ? >= ( vec_len [f] size ) * 3 + j 1 @ V3 { ( vec_at [f] size * 3 j ) ( vec_at [f] size + * 3 j 1 ) ( vec_at [f] size + * 3 j 2 ) } ( v3_all 1.0 )
                         ( scatter_push crowd ( aff_mul ( aff_trs at r z ) . q at ) )
                     }
-                } {}
-                = j + j 1
+                }
+                = m + m 1
             }
             ? > ( scatter_len crowd ) 0 { : i _s ( scene_scatter sc crowd ) } {}
         }

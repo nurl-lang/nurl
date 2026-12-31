@@ -7,6 +7,7 @@
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/sort.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `deps/scene3d/src/scene3d.nu`
 
@@ -228,6 +229,29 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
 // How many vertices of one point are looked through for one that is the same.
 : i SAME_POINT_MOST 128
 
+// The faces' slots by numbers of their own, `slot` for each number what it was,
+// where the slots go further than there are faces; else nothing.
+@ __few_parts ( Vec i32 ) part i nf ( Vec i ) slot → ( Vec i32 ) {
+    : ( Vec i32 ) out ( vec_new [i32] )
+    : ~ b far F
+    ~ x part { ? > # i x nf { = far T } {} }
+    ? far {} { ^ out }
+    : ( Vec i ) all ( vec_with_cap [i] ( vec_len [i32] part ) )
+    ~ x part { ? >= # i x 0 { ( vec_push [i] all # i x ) } {} }
+    ( sort_by [i] all \ i a i b0 → i { ^ - a b0 } )
+    ~ x all { ? & > ( vec_len [i] slot ) 0 == x ( vec_at [i] slot - ( vec_len [i] slot ) 1 ) {} { ( vec_push [i] slot x ) } }
+    ~ x part {
+        : ~ i lo 0
+        : ~ i hi ( vec_len [i] slot )
+        ~ < + lo 1 hi {
+            : i mid / + lo hi 2
+            ? <= ( vec_at [i] slot mid ) # i x { = lo mid } { = hi mid }
+        }
+        ( vec_push [i32] out ? < # i x 0 # i32 -1 # i32 lo )
+    }
+    ^ out
+}
+
 // The mesh's parts, added to `into`.
 @ poly_parts Poly m ( Vec Part ) into PolyFrom out → v {
     : i nf ( poly_faces m )
@@ -235,13 +259,14 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
     : ( Slice f32 ) pos ( slice_from_vec [f32] . m pos )
     : ( Slice i32 ) corner ( slice_from_vec [i32] . m corner )
     : ( Slice i32 ) start ( slice_from_vec [i32] . m start )
-    : ( Slice i32 ) of ( slice_from_vec [i32] . m part )
+    : ( Vec i ) slot ( vec_new [i] )
+    : ( Vec i32 ) told ( __few_parts . m part nf slot )
+    : ( Slice i32 ) of ( slice_from_vec [i32] ? > ( vec_len [i] slot ) 0 told . m part )
     : i no ( slice_len [i32] of )
     // the faces of each part, one part after the other
     : ~ i parts 1
     : ~ i k 0
     ~ < k no { : i x # i ( slice_at [i32] of k ) ? >= x parts { = parts + x 1 } {} = k + k 1 }
-    ? > parts + nf 1 { = parts + nf 1 } {}
     : ( Vec i ) upto ( vec_zeroed [i] + parts 1 )
     = k 0
     ~ < k nf {
@@ -347,7 +372,8 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
             ? > ( vec_len [u32] idx ) 0 {
                 : ( Slice i32 ) svc ( slice_from_vec [i32] vc )
                 : ( Slice i32 ) svf ( slice_from_vec [i32] vf )
-                : ~ Part p ( part_new x )
+                : i own ? > ( vec_len [i] slot ) 0 ( vec_at [i] slot x ) x
+                : ~ Part p ( part_new own )
                 = . p idx idx
                 = . p nrm ( __gather nrm 3 corner svc svf )
                 = . p tan ( __gather tan 4 corner svc svf )
@@ -369,7 +395,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
                 ( __turn_tangents . p tan . m place )
                 ( vec_push [Part] into p )
                 ( vec_push [( Vec i32 )] . out points point )
-                ( vec_push [i] . out of x )
+                ( vec_push [i] . out of own )
             } {
                 : ~ i j 0
                 ~ < j ( vec_len [i32] vc ) { ( slice_put [i32] hd # i ( slice_at [i32] corner # i ( vec_at [i32] vc j ) ) # i32 0 ) = j + j 1 }

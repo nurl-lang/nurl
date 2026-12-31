@@ -138,7 +138,10 @@ $ `model3d.nu`
             ~ m . sc meshes {
                 : ~ i flat 0
                 : ~ i wild 0
+                : ~ i odd 0
                 ~ p . m parts {
+                    = odd + + + odd ( __wild . p nrm ) ( __wild . p tan ) + + ( __wild . p uv ) ( __wild . p uv1 ) + ( __wild . p col ) ( __wild . p weights )
+                    ~ t . p morphs { = odd + + odd ( __wild . t pos ) ( __wild . t nrm ) }
                     : ~ i k 0
                     ~ < k ( part_vertices p ) { ? ( v3_is_finite ( at3 . p pos k ) ) {} { = wild + wild 1 } = k + k 1 }
                     = k 0
@@ -153,6 +156,7 @@ $ `model3d.nu`
                     }
                 }
                 ? > wild 0 { ( nurl_print `mesh '` ) ( nurl_print ( string_data . m name ) ) ( nurl_print `': vertices that are not finite: ` ) ( nurl_println ( nurl_str_int wild ) ) = bad 1 } {}
+                ? > odd 0 { ( nurl_print `mesh '` ) ( nurl_print ( string_data . m name ) ) ( nurl_print `': numbers of its vertices that are not finite: ` ) ( nurl_println ( nurl_str_int odd ) ) = bad 1 } {}
                 // (no fault of the file, but good to know)
                 ? > flat 0 { ( nurl_print `note: mesh '` ) ( nurl_print ( string_data . m name ) ) ( nurl_print `': triangles without a surface: ` ) ( nurl_println ( nurl_str_int flat ) ) } {}
             }

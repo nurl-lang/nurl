@@ -666,7 +666,7 @@ $ `tests/same.nu`
         ( ok `what is baked is read as its sources were` & & . ( vec_at [Texture] . both textures base ) nearest . ( vec_at [Texture] . both textures mr ) nearest ( is_clamped both mr ) )
     } { ( ok `what is baked is read as its sources were` F ) }
     // the second picture lies half a width further on, or twice over
-    : Scene moved ( gloss_of `"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":2,"extensions":{"KHR_texture_transform":{"offset":[0.5,0]}}}` all )
+    : Scene moved ( gloss_of `"diffuseTexture":{"index":2},"specularGlossinessTexture":{"index":2,"extensions":{"KHR_texture_transform":{"offset":[0.5,0]}}}` all )
     ( ok `one that lies elsewhere is taken from there` >= . . ( material0 moved 0 ) mr_tex tex 0 )
     : ( Vec SideFile ) wide ( vec_new [SideFile] )
     ( beside wide `d.png` ( painted 2 1 3 ( ints `255 255 255 255 255 255` ) ) )
@@ -744,6 +744,15 @@ $ `tests/same.nu`
     : ~ Scene other ( rich )
     ( vec_put [i32] . ( vec_at [Part] . ( vec_at [Mesh] . other meshes 2 ) parts 0 ) joints 1 # i32 0 )
     ( ok `another joint is a difference` > ( string_len ( scene_differs a other 1.0e-6 ) ) 0 )
+    : ~ Scene bare ( rich )
+    : ~ i bn 0
+    ~ < bn ( vec_len [SceneNode] . bare nodes ) {
+        : ~ SceneNode q ( mem_dup ( vec_at [SceneNode] . bare nodes bn ) )
+        = . q skin -1
+        ( vec_put [SceneNode] . bare nodes bn q )
+        = bn + bn 1
+    }
+    ( ok `a node without its skin is a difference` > ( string_len ( scene_differs a bare 1.0e-6 ) ) 0 )
     : ~ Scene slow ( rich )
     : ( Vec Motion ) mo . ( vec_at [Anim] . slow anims 0 ) motions
     : Motion st ( vec_at [Motion] mo 1 )
@@ -1339,6 +1348,157 @@ $ `tests/same.nu`
     ( ok `…however its nodes are turned` ( same_box ( _flat_box sc ( pose_at sc -1 0.0 ) ) ( world_box sc ) 1.0e-9 ) )
 }
 
+@ box_at Scene sc i anim f t → Box3 {
+    : Pose pose ( pose_at sc anim t )
+    : ( Vec FlatPart ) all ( _flat_parts sc pose )
+    : ~ Box3 b2 ( box3_none )
+    ~ f all { = b2 ( box3_join b2 ( part_box ( _flat_part sc pose f ) ) ) }
+    ^ b2
+}
+
+// A motion from `a` at 0 to `b2` at 1.
+@ moves_to i node Moves what ( Vec f ) a ( Vec f ) b2 → Anim {
+    : ( Vec f ) times ( vec_new [f] )
+    ( vec_push [f] times 0.0 ) ( vec_push [f] times 1.0 )
+    : ( Vec f ) values ( vec_clone [f] a )
+    ( vec_extend [f] values b2 )
+    : ( Vec Motion ) all ( vec_new [Motion] )
+    ( vec_push [Motion] all @ Motion { node what @ Between { Linear } times values } )
+    ^ @ Anim { ( string_from `a` ) all }
+}
+
+@ floats s text → ( Vec f ) { : ( Vec f ) o ( vec_new [f] ) : ( Vec i ) v ( ints text ) ~ x v { ( vec_push [f] o # f x ) } ^ o }
+
+// A mesh that is half on a joint and half on none; the joint is one up.
+@ half_worn → Scene {
+    : ~ Scene sc ( scene_new `half` )
+    : ~ Part held ( one_triangle )
+    : ~ i k 0
+    ~ < k 12 { ( vec_push [i32] . held joints # i32 0 ) ( vec_push [f32] . held weights # f32 ? == 0 % k 4 1.0 0.0 ) = k + k 1 }
+    : ~ Part loose ( one_triangle )
+    : Morph far @ Morph { ( string_from `far` ) ( vec_zeroed [f32] 9 ) ( vec_new [f32] ) }
+    ( vec_put [f32] . far pos 0 # f32 -5.0 )
+    ( vec_push [Morph] . loose morphs far )
+    : ~ Mesh m ( mesh_of_part `both` held -1 )
+    ( vec_push [Part] . m parts loose )
+    ( vec_push [f] . m weights 0.0 )
+    : i mesh ( scene_mesh sc m )
+    : i bone ( scene_put_as sc `bone` ( nothing ) ( aff_trs ( v3 0.0 9.0 0.0 ) ( quat_one ) ( v3_all 1.0 ) ) )
+    : ( Vec i ) joints ( vec_new [i] )
+    ( vec_push [i] joints bone )
+    : i skin ( scene_skin sc @ Skin { ( string_from `s` ) joints ( vec_new [f32] ) bone } )
+    : ~ SceneNode n ( scene_node_new `worn` -1 ( mesh_at mesh ) )
+    = . n skin skin
+    : i node ( scene_node sc n )
+    : i _a ( scene_anim sc ( moves_to node @ Moves { Shape } ( floats `0` ) ( floats `1` ) ) )
+    ^ sc
+}
+
+@ check_edges → v {
+    // a skin that holds half of a mesh
+    : Scene half ( half_worn )
+    : Scene back ( through half `glb` )
+    : Box3 a ( box_at half 0 1.0 )
+    ( ok `half of a mesh follows its joint, the other half stays` & ( near3 . a lo ( v3 -5.0 0.0 0.0 ) 1.0e-6 ) ( near3 . a hi ( v3 1.0 10.0 0.0 ) 1.0e-6 ) )
+    ( ok `…in a GLB, too, and it still bends` ( same_box a ( box_at back 0 1.0 ) 1.0e-6 ) )
+    ( ok `…also at rest` ( same_box ( world_box half ) ( world_box back ) 1.0e-6 ) )
+    // a node placed by a matrix, and turned
+    : ~ Scene put ( scene_new `put` )
+    : i pm ( scene_mesh put ( mesh_of_part `t` ( one_triangle ) -1 ) )
+    : i pn ( scene_put_as put `it` ( mesh_at pm ) ( aff_trs ( v3 5.0 6.0 7.0 ) ( quat_one ) ( v3 2.0 3.0 4.0 ) ) )
+    : i _p ( scene_anim put ( moves_to pn @ Moves { Turn } ( floats `0 0 0 1` ) ( floats `0 0 1 0` ) ) )
+    ( ok `what a motion leaves alone stays as the node's matrix has it` & ( same_box ( box_at put 0 1.0 ) ( box_at ( through put `glb` ) 0 1.0 ) 1.0e-5 ) ( same_box ( box_at put 0 1.0 ) ( box_at ( through put `usdz` ) 0 1.0 ) 1.0e-5 ) )
+    // a vertex named a million times, with 128 targets
+    : ~ String t ( string_from `"accessors":[{"componentType":5126,"count":1,"type":"VEC3"},{"componentType":5125,"count":1000000,"type":"SCALAR"}],"meshes":[{"primitives":[{"mode":0,"attributes":{"POSITION":0},"indices":1,"targets":[{"POSITION":0}` )
+    : ~ i k 1
+    ~ < k 128 { ( string_push_str t `,{"POSITION":0}` ) = k + k 1 }
+    ( string_push_str t `]}]}]` )
+    ( refused `one point a million times over, with all that it has` ( read_text ( string_data ( gltf_of ( string_data t ) ) ) `gltf` ) `unfolds` )
+    // a million points of ten attributes in a stream of 4 kB
+    : ( Vec u ) bin ( vec_new [u] )
+    : ( Vec i ) head ( ints `68 82 65 67 79 2 2 1 0 0 0 1 192 132 61 1 0 0 0 1 10` )
+    ~ c head { ( vec_push [u] bin # u c ) }
+    = k 0
+    ~ < k 10 { ( vec_push [u] bin # u 4 ) ( vec_push [u] bin # u 5 ) ( vec_push [u] bin # u 16 ) ( vec_push [u] bin # u 0 ) ( vec_push [u] bin # u k ) = k + k 1 }
+    = k 0
+    ~ < k 10 { ( vec_push [u] bin # u 1 ) = k + k 1 }
+    ~ < ( vec_len [u] bin ) 4096 { ( vec_push [u] bin # u 0 ) }
+    ( refused `Draco: attributes that unfold to far more than the file` ( read_text ( string_data ( with_buffer bin `"bufferViews":[{"buffer":0,"byteLength":4096}],"accessors":[{"componentType":5126,"count":1000000,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"extensions":{"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0}}}}]}]` ) ) `gltf` ) `unfolds` )
+    // one picture that repeats and one that is held at its edges
+    : s use `mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n`
+    ( ok `pictures that go on differently are not one` ( tells ( obj_with use `newmtl m\nmap_Kd c.png\nmap_d -clamp on b.png\n` ) `joined` ) )
+    : ( Vec SideFile ) all ( vec_new [SideFile] )
+    ( beside all `d.png` ( painted 2 1 3 ( ints `255 255 255 255 255 255` ) ) )
+    ( beside all `s.png` ( painted 2 1 4 ( ints `255 255 255 255 0 0 0 0` ) ) )
+    : Scene gloss ( got ( read_with ( string_data ( gltf_of `"images":[{"uri":"d.png"},{"uri":"s.png"}],"samplers":[{"wrapS":33071}],"textures":[{"source":0},{"source":1,"sampler":0}],"materials":[{"extensions":{"KHR_materials_pbrSpecularGlossiness":{"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":1}}}}]` ) ) `gltf` all ) )
+    ( ok `…nor for a gloss` & ( tells gloss `does not lie` ) < . . ( material0 gloss 0 ) mr_tex tex 0 )
+    : TexRef r . ( material0 ( obj_with use `newmtl m\nmap_Kd -s 2 c.png\n` ) 0 ) base_tex
+    ( ok `a scale of one number is for u alone` & & == 2.0 . r su == 1.0 . r sv == 0.0 . r ov )
+    // text that begins with the mark of UTF-8, and a face before its corners
+    : ~ String o ( string_new )
+    ( string_push_char o 239 ) ( string_push_char o 187 ) ( string_push_char o 191 )
+    ( string_push_str o `v 0 0 0\nf 1 2 3\nv 1 0 0\nv 0 1 0\n` )
+    ( ok `the first line is counted behind the mark of UTF-8` == 1 ( part_triangles ( part0 ( got ( read_text ( string_data o ) `obj` ) ) 0 0 ) ) )
+    ( refused `a corner by a number and a half` ( read_text `ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1.5 2\n` `ply` ) `whole` )
+}
+
+@ check_told → v {
+    // a normal map that is turned by tangents the coordinates do not give
+    : ~ Scene sc ( scene_new `told` )
+    : i tex ( scene_texture sc ( texture_new `bumps` ( checker 4 3 ) F ) )
+    : ~ Material m ( material_new `m` ( v3_all 0.5 ) 0.0 0.5 )
+    = . m nrm_tex ( tex_ref tex )
+    = . m nrm_scale 0.25
+    : i mat ( scene_material sc m )
+    : ~ Part p ( shape_box ( v3_all 1.0 ) )
+    = . p material mat
+    ( part_make_tangents p )
+    : i _n ( scene_put sc `it` ( mesh_at ( scene_mesh sc ( mesh_of_part `it` ( mem_dup p ) mat ) ) ) ( v3_zero ) )
+    ( ok `tangents that follow from the coordinates are not lost` & ! ( string_contains ( model_lost sc `obj` ) `tangents` ) ! ( string_contains ( model_lost sc `usda` ) `tangents` ) )
+    ( vec_put [f32] . p tan 3 # f32 - 0.0 # f ( vec_at [f32] . p tan 3 ) )
+    : i _o ( scene_put sc `other` ( mesh_at ( scene_mesh sc ( mesh_of_part `other` p mat ) ) ) ( v3_zero ) )
+    ( ok `…and others are, which is said` & & ( string_contains ( model_lost sc `obj` ) `1 parts with tangents` ) ( string_contains ( model_lost sc `usda` ) `1 parts with tangents` ) ! ( string_contains ( model_lost sc `glb` ) `tangents` ) )
+    ( ok `USD: how strong a normal map is` ( near . ( material0 ( through sc `usdz` ) 0 ) nrm_scale 0.25 1.0e-6 ) )
+    : ~ Scene smooth ( mem_dup sc )
+    : ~ Material none0 ( material0 sc 0 )
+    = . none0 nrm_scale 0.0
+    ( vec_put [Material] . smooth materials 0 none0 )
+    ( ok `…and one of no strength stays so` == 0.0 . ( material0 ( through smooth `usdz` ) 0 ) nrm_scale )
+    : Scene dots ( got ( read_text `ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float nx\nproperty float ny\nproperty float nz\nend_header\n0 0 0 0 0 1\n` `ply` ) )
+    ( ok `a cloud's normals have no place in an OBJ, and that is said` & ( string_contains ( model_lost dots `obj` ) `clouds of points with normals` ) ! ( string_contains ( model_lost ( rich ) `obj` ) `clouds of points with normals` ) )
+}
+
+@ check_dae_edges → v {
+    : Scene named ( dae_but `<Name_array count="1">bone</Name_array>` `<Name_array count="2">unused bone</Name_array><technique_common><accessor count="1" stride="2"><param type="name"/><param name="JOINT" type="name"/></accessor></technique_common>` )
+    ( ok `a joint's name is in the column that is shown` == 1 ( vec_len [Skin] . named skins ) )
+    : Scene wide ( dae_but `<float_array id="pa" count="12">0 0 0 200 0 0 200 100 0 0 100 0</float_array><technique_common><accessor source="#pa" count="4" stride="3"/>` `<float_array id="pa" count="16">99 0 0 0 99 200 0 0 99 200 100 0 99 0 100 0</float_array><technique_common><accessor source="#pa" count="4" stride="4"><param type="float"/><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor>` )
+    ( ok `…and so are a place's numbers` ( same_box ( world_box wide ) ( world_box ( got ( read_text ( string_data ( dae_text `Y_UP` ) ) `dae` ) ) ) 1.0e-9 ) )
+    // twenty thousand joints by their ids
+    : ~ String many ( string_from `<IDREF_array count="20000">` )
+    : ~ i k 0
+    ~ < k 20000 { ( string_push_str many `b ` ) = k + k 1 }
+    ( string_push_str many `</IDREF_array>` )
+    : ~ String t ( string_replace ( dae_text `Y_UP` ) `<Name_array count="1">bone</Name_array>` ( string_data many ) )
+    = t ( string_replace t `<node id="b" sid="bone"` `<node id="b"` )
+    : Scene ids ( got ( read_text ( string_data t ) `dae` ) )
+    ( ok `however many joints there are, an id finds its node` & == 1 ( vec_len [Skin] . ids skins ) != ( scene_find ids `bone` ) -1 )
+    // one long list of keys, named by many channels
+    : ~ String keys ( string_from `<float_array count="100000">` )
+    = k 0
+    ~ < k 100000 { ( string_push_str keys `0 ` ) = k + k 1 }
+    ( string_push_str keys `</float_array>` )
+    : ~ String channels ( string_new )
+    = k 0
+    ~ < k 400 { ( string_push_str channels `<channel source="#a" target="spin/rz.ANGLE"/>` ) = k + k 1 }
+    = t ( string_replace ( dae_text `Y_UP` ) `<float_array count="2">0 2</float_array>` ( string_data keys ) )
+    = t ( string_replace t `<channel source="#a" target="spin/rz.ANGLE"/>` ( string_data channels ) )
+    ( refused `one sampler for very many channels` ( read_text ( string_data t ) `dae` ) `unfolds` )
+    // a byte that marks nothing
+    : ~ String name ( string_from `left` )
+    ( string_push_char name 127 ) ( string_push_str name `right` )
+    ( ok `a name with a DEL in it is whole` >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#127;right">` ) ( string_data name ) ) 0 )
+}
+
 @ main → i {
     ( check_front )
     ( check_gltf )
@@ -1370,6 +1530,9 @@ $ `tests/same.nu`
     ( check_lost_more )
     ( check_bounds )
     ( check_visits )
+    ( check_edges )
+    ( check_told )
+    ( check_dae_edges )
     ? == g_fail 0 { ( nurl_println `all good` ) ^ 0 } {}
     ( nurl_println `something failed` )
     ^ 1
