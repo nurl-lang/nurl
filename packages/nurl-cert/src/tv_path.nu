@@ -148,3 +148,201 @@ $ `tv_copy.nu`
     }
     ^ T
 }
+
+// The environment of a closure is a block that one owner lets go, by its address:
+//
+//     %e = call i8* @nurl_malloc(…)
+//     store i64 ptrtoint (… @__cenv_vt.<closure> …), i64* %v        (its first word)
+//     %c = insertvalue { …, i8* } …, i8* %e, 1
+//     … %c called, or lent to a call …
+//     call void @nurl_closure_drop(i8* %e)
+//
+// The walk of owners follows none, but in the forms it knows (tv.nu, tv_put.nu). Of the others two things
+// are asked here (AGORA-2218): what is let go by a register is not named by it, or by what was made of
+// it, again; and one that `f` makes is let go, or goes somewhere, on each way.
+
+// What `f` does wrong with an environment; empty for nothing found.
+@ tl_env TvCtx ctx LlFn f → s {
+    // (the registers let go so, and those of a block that is given an environment's first word)
+    : ( HashMap String i ) let_go ( map_new [String i] )
+    : ~ b makes F
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? ( __tl_lets_env_go l ) { ( ll_map_set let_go ( string_data ( __tl_env_of l ) ) 1 ) } {}
+            ? && ! makes && ( string_starts_with l `  store i64 ptrtoint (` ) ( string_contains l ` @__cenv_vt.` ) { = makes T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ? && ! makes == 0 ( map_len [String i] let_go ) { ^ `` } {}
+    : ( HashMap String i ) copies ( tj_copies f )
+    : ( Vec ( Vec i ) ) succs ( __tl_succs f )
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? ( __tl_lets_env_go l ) {
+                : String e ( __tl_env_of l )
+                ? ( __tl_named_after f succs ( __tl_made_of f e ) e b j ) { ^ `a closure's environment let go twice, or used after` } {}
+            } {}
+            ? && makes ( string_contains l ` = call i8* @nurl_malloc(` ) {
+                : String e ( ll_first_word ( string_data l ) )
+                : ( HashMap String i ) of ( __tl_made_of f e )
+                ? && ( __tl_is_env f of ) ( __tl_env_lost ctx f succs copies of b j ) { ^ `a closure's environment let go on no way, or not on each` } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ ``
+}
+
+@ __tl_lets_env_go String l → b { ^ ( string_starts_with l `  call void @nurl_closure_drop(i8* %` ) }
+
+@ __tl_env_of String l → String {
+    : i a ( nurl_str_find ( string_data l ) `(i8* %` )
+    ^ ( string_substr l + a 5 - - ( string_len l ) + a 5 1 )
+}
+
+// The registers made of `e`: 1, itself or an address in its block; 2, a closure that has it.
+@ __tl_made_of LlFn f String e → ( HashMap String i ) {
+    : ( HashMap String i ) of ( map_new [String i] )
+    ( ll_map_set of ( string_data e ) 1 )
+    : ~ b more T
+    ~ more {
+        = more F
+        : ( Vec b ) marks ( ll_marks of )
+        : ~ i b 0
+        ~ < b ( vec_len [LlBlock] . f blocks ) {
+            : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+            : ~ i j 0
+            ~ < j ( vec_len [String] ls ) {
+                : s l ( string_data ( vec_at [String] ls j ) )
+                ? ( ll_names_marked l of marks ) {
+                    : i way ? | >= ( nurl_str_find l ` = bitcast ` ) 0 >= ( nurl_str_find l ` = getelementptr ` ) 0 1 ? >= ( nurl_str_find l ` = insertvalue ` ) 0 2 0
+                    : String r ( ll_first_word l )
+                    ? && > way 0 ! ( ll_map_has of ( string_data r ) ) { ( ll_map_set of ( string_data r ) way ) = more T } {}
+                } {}
+                = j + j 1
+            }
+            = b + b 1
+        }
+    }
+    ^ of
+}
+
+// Is the block an environment: is `@__cenv_vt.<closure>` stored in it?
+@ __tl_is_env LlFn f ( HashMap String i ) of → b {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && && ( string_starts_with l `  store i64 ptrtoint (` ) ( string_contains l ` @__cenv_vt.` ) ( ll_map_has of ( string_data ( ll_last_word ( string_data l ) ) ) ) { ^ T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// Past line `j0` of block `b0`, which lets `e` go, does a run come to a line that names it, or what was
+// made of it, before one that makes it anew?
+@ __tl_named_after LlFn f ( Vec ( Vec i ) ) succs ( HashMap String i ) of String e i b0 i j0 → b {
+    : ( Vec b ) marks ( ll_marks of )
+    : ( Vec b ) seen ( vec_zeroed [b] ( vec_len [LlBlock] . f blocks ) )
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work b0 )
+    : ~ b first T
+    ~ > ( vec_len [i] work ) 0 {
+        : i b ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first + j0 1 0
+        = first F
+        : ~ b on T
+        ~ && on < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? ( ll_names_marked ( string_data l ) of marks ) {
+                ? ( string_eq ( ll_first_word ( string_data l ) ) e ) { = on F } {
+                    // (the journal's own slot of it, taken out after)
+                    ? ! ( string_contains l `@nurl_journal_` ) { ^ T } {}
+                }
+            } {}
+            = j + j 1
+        }
+        ? on {
+            : ( Vec i ) to ( vec_at [( Vec i )] succs b )
+            : ~ i k 0
+            ~ < k ( vec_len [i] to ) {
+                : i x ( vec_at [i] to k )
+                ? < x 0 {} { ? ! ( vec_at [b] seen x ) { ( vec_set [b] seen x T ) ( vec_push [i] work x ) } {} }
+                = k + k 1
+            }
+        } {}
+    }
+    ^ F
+}
+
+// Is there a way from line `j0` of block `b0`, which makes the environment, to a `ret` or to that line
+// again on which it is neither let go nor goes anywhere?
+@ __tl_env_lost TvCtx ctx LlFn f ( Vec ( Vec i ) ) succs ( HashMap String i ) copies ( HashMap String i ) of i b0 i j0 → b {
+    : ( Vec b ) marks ( ll_marks of )
+    : ( Vec b ) seen ( vec_zeroed [b] ( vec_len [LlBlock] . f blocks ) )
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work b0 )
+    : ~ b first T
+    ~ > ( vec_len [i] work ) 0 {
+        : i b ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first + j0 1 0
+        = first F
+        : ~ b held T
+        ~ && held < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && == b b0 == j j0 { ^ T } {}
+            : b named ( ll_names_marked ( string_data l ) of marks )
+            ? ( string_starts_with l `  ret ` ) { ^ ! named } {}
+            ? named { = held ( __tl_env_stays ctx copies of l ) } {}
+            = j + j 1
+        }
+        ? held {
+            : ( Vec i ) to ( vec_at [( Vec i )] succs b )
+            : ~ i k 0
+            ~ < k ( vec_len [i] to ) {
+                : i x ( vec_at [i] to k )
+                ? < x 0 {} { ? ! ( vec_at [b] seen x ) { ( vec_set [b] seen x T ) ( vec_push [i] work x ) } {} }
+                = k + k 1
+            }
+        } {}
+    }
+    ^ F
+}
+
+// Does line `l`, which names the environment or what was made of it, leave it with `f`?
+@ __tl_env_stays TvCtx ctx ( HashMap String i ) copies ( HashMap String i ) of String l → b {
+    ? && ( string_starts_with l `  %` ) ( ll_map_has of ( string_data ( ll_first_word ( string_data l ) ) ) ) { ^ T } {}
+    : LlStore st ( ll_parse_store ( string_data l ) )
+    ? == . st status 1 {
+        // (put in it, or a copy for the journal; else it goes)
+        ^ ? ( ll_map_has of ( string_data . st val ) ) ( ll_map_has copies ( string_data . st ptr ) ) == 1 ( ll_map_get of ( string_data . st ptr ) )
+    } {}
+    ? | ( string_contains l ` @nurl_journal_` ) ( string_contains l ` @nurl_closure_adopt(` ) { ^ T } {}
+    // (a member of it read, or a load out of it)
+    ? | ( string_contains l ` = extractvalue ` ) ( string_contains l ` = load ` ) { ^ ( string_contains l ` = load ` ) } {}
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? ! && . c is_call . c has_callee { ^ F } {}
+    : ( Vec String ) ks ( map_keys [String i] of )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ks ) {
+        ? && ( ll_has_reg_tok ( string_data l ) ( string_data ( vec_at [String] ks k ) ) ) ! ( __tl_looks ctx copies l ( vec_at [String] ks k ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}

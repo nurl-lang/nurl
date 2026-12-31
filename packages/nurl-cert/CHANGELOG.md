@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.25] — 2026-12-31
+
+### Fixed
+
+- **A closure's environment let go twice, or used after** (AGORA-2218), where one register names it, could be `validated`; and so could one that a function makes for a call, and never lets go. Each way from the release, and from the making, is followed.
+
 ## [0.33.24] — 2026-12-31
 
 ### Fixed
