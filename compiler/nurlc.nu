@@ -151446,7 +151446,10 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ~ != 0 ( nurl_str_len rest ) {
         : s z ( str_first_word rest ) = rest ( str_skip_word rest )
         : s up ( mem_udrop_ptr_of syms z )
-        ? && && && ( str_contains_word g_nc_flag_caps z ) != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__alias` ) && ! ( __jsel_has syms z ) ( __nc_drop_ty ( nurl_sym_get2 syms up `__udty` ) ) {
+        // (One taken by pointer reaches z's own flag, `: ~ H z a  ? c { = z o } {}`: left as
+        // it was, that said on the runs of a's value that z had been given away already,
+        // and the closure stopped at its first run. AGORA-2071)
+        ? && && && || ( str_contains_word g_nc_flag_caps z ) ( __is_capture_byref z syms ) != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__alias` ) && ! ( __jsel_has syms z ) ( __nc_drop_ty ( nurl_sym_get2 syms up `__udty` ) ) {
             : s own0 ( nurl_str_cat ( mem_udrop_flag_get syms cg up ) `` )
             : ~ s own ( nurl_str_cat own0 `` )
             : s al ( nurl_str_cat ( nurl_sym_get2 syms up `__alias` ) `` )
