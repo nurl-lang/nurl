@@ -2375,6 +2375,7 @@ pnc1 a_buffer_beside_a_member_of_another_types_value "validated 0," "{s/^  %r19 
 RLD="$ROOT/tools/fuzz/holes/result_lost_when_a_defer_or_a_destructor_panics_on_the_way_out_runs_clean.nu"; RLF=__nurl_fn.t_try_l_h
 "$NURLC" "$RLD" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$RLD" > "$TMP/pnc.core"
 pnc1 paths_that_meet_to_return "$ONE" '' $RLF
+pnc1 paths_that_meet_to_return_beside_a_name_of_the_readers "validated 0," '{s/^entry:/&\n  %r52.zret1 = add i64 0, 0/}' $RLF
 pnc1 paths_that_meet_to_return_and_one_release_gone "validated 0," '{/^  call void @__dropif/d}' $RLF
 # (AGORA-2206) A counted handle made: the value goes in a new block of one owner, once, at its place, and
 # the block's address goes in the handle and nowhere else
@@ -2477,6 +2478,18 @@ CMD='^  call void @nurl_closure_drop(i8\* %r[0-9]*)$'
 pnc1 a_name_s_closure_let_go "$ONE" '' $CMF
 pnc1 a_name_s_closure_never_let_go "validated 0," "{/$CMD/d}" $CMF
 pnc1 a_name_s_closure_let_go_twice "validated 0," "{s/$CMD/&\n&/}" $CMF
+# …and an environment that is a copy the function made, that a container took a copy of, or that lies in a
+# part of a slot where another closure is put
+CLR="$ROOT/tools/fuzz/holes/closure_field_replaced_or_read_into_a_literal_runs_clean.nu"; CLV="$ROOT/compiler/tests/closure_elements_move.nu"
+while read -r cn cf cp; do
+  "$NURLC" "$cp" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$cp" > "$TMP/pnc.core"
+  pnc1 "${cn}_let_go" "$ONE" '' "__nurl_fn.$cf"
+  pnc1 "${cn}_never_let_go" "validated 0," '{/^  call void @nurl_closure_drop(i8\* %r[0-9]*)$/d}' "__nurl_fn.$cf"
+done <<CLN
+a_copied_environment g_2h $CLR
+an_environment_in_a_part_of_a_slot g_2a $CLR
+an_environment_that_a_vector_copied mk $CLV
+CLN
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

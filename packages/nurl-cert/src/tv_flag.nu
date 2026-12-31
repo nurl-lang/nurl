@@ -230,7 +230,7 @@ $ `tv_same.nu`
         }
         = b + b 1
     }
-    ? | < ways 2 > ways 200 { ^ @ ?LlFn { F } } {}
+    ? || < ways 2 || > ways 200 ( ll_fn_has f `.zret` ) { ^ @ ?LlFn { F } } {}
     : ~ ( Vec LlBlock ) out ( vec_new [LlBlock] )
     : ~ i n 0
     = b 0

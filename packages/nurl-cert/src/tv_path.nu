@@ -110,7 +110,7 @@ $ `tv_copy.nu`
             : String l ( vec_at [String] ls j )
             ? && == b b0 == j j0 { ^ T } {}
             ? ( string_starts_with l `  ret ` ) { ^ ! ( ll_has_reg_tok ( string_data l ) ( string_data r ) ) } {}
-            ? ( ll_has_reg_tok ( string_data l ) ( string_data r ) ) { = held ( __tl_looks ctx copies l r ) } {}
+            ? ( ll_has_reg_tok ( string_data l ) ( string_data r ) ) { = held ( __tl_looks ctx copies l r F ) } {}
             = j + j 1
         }
         ? held {
@@ -126,8 +126,10 @@ $ `tv_copy.nu`
     ^ F
 }
 
-// Does line `l`, which names `r`, leave its value where it is?
-@ __tl_looks TvCtx ctx ( HashMap String i ) copies String l String r → b {
+// Does line `l`, which names `r`, leave its value where it is? (`closure`: a parameter that keeps one, and is
+// no `sink`, keeps a copy of its environment: what it was given is the caller's yet. Not of one in a value
+// that is given: that goes with it.)
+@ __tl_looks TvCtx ctx ( HashMap String i ) copies String l String r b closure → b {
     : LlStore st ( ll_parse_store ( string_data l ) )
     ? == . st status 1 { ^ && ( string_eq . st val r ) ( ll_map_has copies ( string_data . st ptr ) ) } {}
     : LlCall c ( ll_parse_call ( string_data l ) )
@@ -143,7 +145,8 @@ $ `tv_copy.nu`
     ~ < k ( vec_len [i] ix ) {
         : i at ( vec_at [i] ix k )
         ? | < at 0 >= at ( vec_len [String] . c raw_args ) { ^ F } {}
-        ? ( ll_has_reg_tok ( string_data ( vec_at [String] . c raw_args at ) ) ( string_data r ) ) { ^ F } {}
+        : b kept && && closure ( string_contains ( vec_at [String] . c raw_args at ) `)*, i8* } %` ) ( tv_vec_has_i ( vec_at [( Vec i )] . ctx keep_idxs si ) at )
+        ? && ! kept ( ll_has_reg_tok ( string_data ( vec_at [String] . c raw_args at ) ) ( string_data r ) ) { ^ F } {}
         = k + k 1
     }
     ^ T
@@ -159,10 +162,12 @@ $ `tv_copy.nu`
 //
 // The walk of owners follows none, but in the forms it knows (tv.nu, tv_put.nu). Of the others two things
 // are asked here (AGORA-2218): what is let go by a register is not named by it, or by what was made of
-// it, again; and one that `f` makes is let go, or goes somewhere, on each way.
+// it, again; and one that `f` makes, copies, or is given by a call for its own (AGORA-2221), is let go, or
+// goes somewhere, on each way.
 
-// What `f` does wrong with an environment; empty for nothing found.
-@ tl_env TvCtx ctx LlFn f → s {
+// What `f` does wrong with an environment; empty for nothing found. (`mine`, of a call: is its result the
+// caller's on every one?)
+@ tl_env TvCtx ctx LlFn f ( @ b s ) mine → s {
     // (the registers let go so, and those of a block that is given an environment's first word)
     : ( HashMap String i ) let_go ( map_new [String i] )
     : ~ b makes F
@@ -174,6 +179,7 @@ $ `tv_copy.nu`
             : String l ( vec_at [String] ls j )
             ? ( __tl_lets_env_go l ) { ( ll_map_set let_go ( string_data ( __tl_env_of l ) ) 1 ) } {}
             ? && ! makes && ( string_starts_with l `  store i64 ptrtoint (` ) ( string_contains l ` @__cenv_vt.` ) { = makes T } {}
+            ? && ! makes ( __tl_gives_env l mine ) { = makes T } {}
             = j + j 1
         }
         = b + b 1
@@ -191,16 +197,28 @@ $ `tv_copy.nu`
                 : String e ( __tl_env_of l )
                 ? ( __tl_named_after f succs ( __tl_made_of f e ) e b j ) { ^ `a closure's environment let go twice, or used after` } {}
             } {}
-            ? && makes ( string_contains l ` = call i8* @nurl_malloc(` ) {
+            : b gives && makes ( __tl_gives_env l mine )
+            ? && makes | gives ( string_contains l ` = call i8* @nurl_malloc(` ) {
                 : String e ( ll_first_word ( string_data l ) )
                 : ( HashMap String i ) of ( __tl_made_of f e )
-                ? && ( __tl_is_env f of ) ( __tl_env_lost ctx f succs copies of b j ) { ^ `a closure's environment let go on no way, or not on each` } {}
+                ? && | gives ( __tl_is_env f of ) ( __tl_env_lost ctx f succs copies of b j ) { ^ `a closure's environment let go on no way, or not on each` } {}
             } {}
             = j + j 1
         }
         = b + b 1
     }
     ^ ``
+}
+
+// Is `l` a call that gives an environment, or a closure with one, that is the caller's?
+@ __tl_gives_env String l ( @ b s ) mine → b {
+    ? ! ( string_starts_with l `  %` ) { ^ F } {}
+    ? >= ( nurl_str_find ( string_data l ) ` = call i8* @` ) 0 {
+        ^ | ( string_contains l ` = call i8* @nurl_closure_own_copy(` ) | ( string_contains l ` = call i8* @nurl_closure_clone(` ) ( string_contains l ` = call i8* @__nurl_clo_cloneif(` )
+    } {}
+    : i at ( nurl_str_find ( string_data l ) ` = call { ` )
+    ? | < at 0 ! ( string_contains l `)*, i8* } @__nurl_fn.` ) { ^ F } {}
+    ^ ( mine ( string_data ( string_substr l + at 3 ( string_len l ) ) ) )
 }
 
 @ __tl_lets_env_go String l → b { ^ ( string_starts_with l `  call void @nurl_closure_drop(i8* %` ) }
@@ -225,7 +243,7 @@ $ `tv_copy.nu`
             ~ < j ( vec_len [String] ls ) {
                 : s l ( string_data ( vec_at [String] ls j ) )
                 ? ( ll_names_marked l of marks ) {
-                    : i way ? | >= ( nurl_str_find l ` = bitcast ` ) 0 >= ( nurl_str_find l ` = getelementptr ` ) 0 1 ? >= ( nurl_str_find l ` = insertvalue ` ) 0 2 0
+                    : i way ? | >= ( nurl_str_find l ` = bitcast ` ) 0 >= ( nurl_str_find l ` = getelementptr ` ) 0 1 ? | >= ( nurl_str_find l ` = insertvalue ` ) 0 >= ( nurl_str_find l ` = extractvalue ` ) 0 2 0
                     : String r ( ll_first_word l )
                     ? && > way 0 ! ( ll_map_has of ( string_data r ) ) { ( ll_map_set of ( string_data r ) way ) = more T } {}
                 } {}
@@ -338,10 +356,12 @@ $ `tv_copy.nu`
     ? | ( string_contains l ` = extractvalue ` ) ( string_contains l ` = load ` ) { ^ ( string_contains l ` = load ` ) } {}
     : LlCall c ( ll_parse_call ( string_data l ) )
     ? ! && . c is_call . c has_callee { ^ F } {}
+    // (called; or copied, which leaves it)
+    ? | ( string_starts_with . c callee `%` ) | ( string_contains l `@nurl_closure_clone(` ) ( string_contains l `@nurl_closure_own_copy(` ) { ^ T } {}
     : ( Vec String ) ks ( map_keys [String i] of )
     : ~ i k 0
     ~ < k ( vec_len [String] ks ) {
-        ? && ( ll_has_reg_tok ( string_data l ) ( string_data ( vec_at [String] ks k ) ) ) ! ( __tl_looks ctx copies l ( vec_at [String] ks k ) ) { ^ F } {}
+        ? && ( ll_has_reg_tok ( string_data l ) ( string_data ( vec_at [String] ks k ) ) ) ! ( __tl_looks ctx copies l ( vec_at [String] ks k ) T ) { ^ F } {}
         = k + k 1
     }
     ^ T
@@ -503,7 +523,7 @@ $ `tv_copy.nu`
     : ( Vec String ) ks ( map_keys [String i] of )
     : ~ i k 0
     ~ < k ( vec_len [String] ks ) {
-        ? && ( ll_has_reg_tok ( string_data l ) ( string_data ( vec_at [String] ks k ) ) ) ! ( __tl_looks ctx copies l ( vec_at [String] ks k ) ) { ^ F } {}
+        ? && ( ll_has_reg_tok ( string_data l ) ( string_data ( vec_at [String] ks k ) ) ) ! ( __tl_looks ctx copies l ( vec_at [String] ks k ) T ) { ^ F } {}
         = k + k 1
     }
     ^ T
