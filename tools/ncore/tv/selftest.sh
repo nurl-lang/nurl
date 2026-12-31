@@ -2394,6 +2394,20 @@ pnc1 a_counted_handle_lost "validated 0," '{s/^  ret %Arc__Note %r[0-9]*/  ret %
 "$NURLC" "$LHS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$LHS" > "$TMP/pnc.core"
 pnc1 a_counted_handle_made_by_shared_new "$ONE" '' __nurl_fn.shared_new__MutexImpl
 pnc1 a_counted_handle_made_by_shared_new_of_two_owners "validated 0," '{s/^  store i64 1, i64\* /  store i64 2, i64* /}' __nurl_fn.shared_new__MutexImpl
+# (AGORA-2208) A value taken out of memory, its place left empty: the function's own from there, where the
+# place is emptied, whole, and nothing is called or stored in memory on the way
+POS="$D/a_value_taken_out_of_memory.nu"; POF=__nurl_fn.vec_pop__String
+"$NURLC" "$POS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$POS" > "$TMP/pnc.core"
+POL='^  \(%r[0-9]*\) = load %String, %String\* \(%r[0-9]*\), !tbaa ![0-9]*$'; POZ='^  store %String zeroinitializer, ptr \(%r[0-9]*\)$'
+pnc1 a_value_taken_out_of_memory "$ONE" '' $POF
+pnc1 a_value_read_in_memory_and_left_there "validated 0," "{/$POZ/d}" $POF
+pnc1 a_value_taken_out_and_another_place_emptied "validated 0," "{s/$POZ/  %zz = getelementptr %String, %String* \1, i64 1\n  store %String zeroinitializer, ptr %zz/}" $POF
+pnc1 a_value_taken_out_after_a_call "validated 0," "{s/$POZ/  call void @__nurl_fn.zz()\n&/}" $POF
+pnc1 a_value_taken_out_after_another_store "validated 0," "{s/$POZ/  store i64 0, ptr \1\n&/}" $POF
+pnc1 a_value_taken_out_in_part "validated 0," "{s/$POZ/  store i64 0, ptr \1/}" $POF
+pnc1 a_value_taken_out_and_lost "validated 0," '{s/^  ret { i1, %String } %r[0-9]*$/  ret { i1, %String } zeroinitializer/}' $POF
+pnc1 a_value_taken_out_and_released_too "validated 0," "{s/$POL/&\n  call void @__nurl_fn.drop__String(%String \1)/}" $POF
+pnc1 a_value_taken_out_of_the_functions_own_slot "validated 0," "{s/$POL/  \1 = load %String, %String* %r1/; s/$POZ/  store %String zeroinitializer, ptr %r1/}" $POF
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

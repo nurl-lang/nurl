@@ -6160,25 +6160,34 @@ $ `tv_init.nu`
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
     : ~ TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
+    // (what has no answer is read again as what follows says, one after the other)
+    : ~ LlFn cur f00
+    // (AGORA-2208) a value taken out of memory, whose place is left empty
+    ? && == . r status 1 ! env_held {
+        ?? ( tp_takes m ctx cur has ) {
+            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            F → {}
+        }
+    } {}
     // (AGORA-2206) a value put in a new block that a counted handle is made of
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `an owned value stored into local or untraced memory` ) {
-        ?? ( tn_norm m f00 ) {
-            T g → { = r ( __tv_check_cases g m ctx journal ) }
+        ?? ( tn_norm m cur ) {
+            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
             F → {}
         }
     } {}
     // (AGORA-2177) a flag worked out where paths meet: by what it holds on each
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a drop flag given a computed value` ) {
         // (AGORA-992: a protection of the core IR's is found by how many calls or `if`s there are)
-        ?? ( tf_norm f00 ! ( __td_unprotected m ctx ( string_data . f000 name ) ) ) {
-            T g → { = r ( __tv_check_cases g m ctx journal ) }
+        ?? ( tf_norm cur ! ( __td_unprotected m ctx ( string_data . f000 name ) ) ) {
+            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
             F → {}
         }
     } {}
     // (AGORA-2199) …and paths that meet only to return, each to its own return
     ? && && == . r status 1 ! env_held | ( string_ends_with . r reason `incompatible drop states at control-flow join` ) ( string_ends_with . r reason `with drop states the model cannot join` ) {
-        ?? ( tf_returns f00 ) {
-            T g → { = r ( __tv_check_cases g m ctx journal ) }
+        ?? ( tf_returns cur ) {
+            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
             F → {}
         }
     } {}
