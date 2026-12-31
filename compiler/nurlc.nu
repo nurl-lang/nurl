@@ -149674,6 +149674,13 @@ u` ) ( nurl_print q ) ( nurl_print `:
         } {}
         ^ ( nurl_str_cat `` `` )
     }
+    // A value of a type that owns nothing is lent by nobody, however it is
+    // spelled: an option of numbers, of a raw string, of a slice or of a struct
+    // of those. (What it views is the engine's to follow.) Taken for a lend, one
+    // field of `^ @ Q { o t }` made the whole literal one, and what `t` owned was
+    // copied for the caller and released by nobody. (A type with a name has a copy
+    // only where it owns something: __clone_supported_calc.)
+    ? && == ( nurl_str_get ty 0 ) 123 ! ( __type_needs_drop ty syms ) { ^ ( nurl_str_cat `` `` ) } {}
     // (A block that ends in a literal hands over a value of its own - a slice's too:
     // taken for a lend, `: [i z { [i | 1 2] }` left it to no one. AGORA-1979.)
     ? && == tt TT_LBRACE ( __tt_makes ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) { ^ ( nurl_str_cat `` `` ) } {}
@@ -149685,11 +149692,6 @@ u` ) ( nurl_print q ) ( nurl_print `:
         // parameter): a store keeps it (g_fn_keeps), so its caller hands
         // the value over — it moves in rather than being copied.
         ? & == 0 ( nurl_str_len up ) >= ( __param_index syms val ) 0 { ^ ( nurl_str_cat `` `` ) } {}
-        // (An option or a result of numbers has no flag because there is
-        // nothing to own, not because another owns it: `^ @ !?i E { T n }`
-        // told its caller the whole result was lent, and an error the same
-        // function handed on beside it was released by nobody.)
-        ? && == 0 ( nurl_str_len up ) && ! ( __type_needs_drop ty syms ) ! ( __ty_holds_view_p ty ) { ^ ( nurl_str_cat `` `` ) } {}
         ? == 0 ( nurl_str_len up ) { ^ ( nurl_str_cat `1` `` ) } {}
         ? && ( __lent_by_flag syms val up ) == 0 ( nurl_str_len ( __cursor_givers syms up ) ) {
             : s own ? == 0 ( nurl_sym_len2 syms up `__alias` ) ( mem_udrop_flag_get syms cg up ) ( __own_by_identity syms cg up T -1 )
