@@ -68,6 +68,12 @@ $ `tv_glue.nu`
     ^ ok
 }
 
+// Does `f` take a share off the block of its one parameter, and not let go what it has to (AGORA-2219)?
+@ tb_keeps LlMod m TvCtx ctx LlFn f → b {
+    ? != 1 ( vec_len [String] . f ptypes ) { ^ F } {}
+    ^ && > ( __bx_count_of f ) BC_ONE ! ( tb_lets_go m ctx f )
+}
+
 // How is the block counted that `f` lets go: by the runtime's function it calls, or not at all, where
 // it frees one; -1 where it does neither.
 @ __bx_count_of LlFn f → i {

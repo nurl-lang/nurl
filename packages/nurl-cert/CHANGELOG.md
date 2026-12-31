@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.33.26] — 2026-12-31
+
+### Fixed
+
+- **A closure's environment let go twice, or used after** (AGORA-2218), where one register names it, could be `validated`; and so could one that a function makes for a call, and never lets go. Each way from the release, and from the making, is followed.
+- **The block of a counted value never freed** (AGORA-2219) could be `validated` in `rcbox_release`, which lets a share go by the block's address. It is asked now what a handle's destructor is: each way through it takes the share off once, and where that was the last, moves the value out and frees the block once.
+- **A name's closure whose environment is never let go** (AGORA-2221) could be `validated`: its owner mark was read by the release, and with none in sight nobody asked what it had said. Each way from where the mark is set comes to a release or a hand-over before the mark is cleared.
+
 ## [0.33.25] — 2026-12-31
 
 ### Fixed

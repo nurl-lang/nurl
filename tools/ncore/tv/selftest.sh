@@ -2448,6 +2448,35 @@ TMR="$ROOT/tools/fuzz/holes/argument_that_leaves_beside_a_view_of_a_temporary_ru
 pnc1 a_result_let_go_on_each_way "$ONE" '' $TMF
 pnc1 a_result_let_go_on_no_way_out "validated 0," '{/^then_10:/,/^  br /{/^  call void @__dropifv_/d}}' $TMF
 pnc1 a_result_let_go_on_no_way_round "validated 0," '{/^end_12:/,/^  br /{/^  call void @__dropifv_/d}}' $TMF
+# (AGORA-2218) A closure's environment is let go once by its register, not used after, and one that the
+# function makes is let go
+CLE="$ROOT/compiler/tests/argument_place_until_the_call.nu"; CLF=__nurl_fn.run
+"$NURLC" "$CLE" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CLE" > "$TMP/pnc.core"
+CLD='^  call void @nurl_closure_drop(i8\* \(%r[0-9]*\))$'
+pnc1 an_environment_let_go_once "$ONE" '' $CLF
+pnc1 an_environment_let_go_twice "validated 0," "{s/$CLD/&\n&/}" $CLF
+pnc1 an_environment_never_let_go "validated 0," "{/$CLD/d}" $CLF
+pnc1 an_environment_let_go_and_used_after "validated 0," "{s/$CLD/&\n  %zz = load i64, ptr \1/}" $CLF
+pnc1 an_environment_let_go_again_in_an_arm "validated 0," '{s/^arm_5:/&\n  call void @nurl_closure_drop(i8* %r10)/}' $CLF
+# (AGORA-2219) What takes a share off a counted block lets the block go, and what is in it, where it was the
+# last, once, and nothing where it was not
+RBS="$ROOT/compiler/tests/front_basic.nu"; RBF=__nurl_fn.rcbox_release__CondImpl
+"$NURLC" "$RBS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$RBS" > "$TMP/pnc.core"
+RBD='^  call void @nurl_free(i8\* %r[0-9]*)$'; RBL='^  \(%r[0-9]*\) = icmp ne i64 0, \(%r[0-9]*\)$'
+pnc1 a_share_let_go "$ONE" '' $RBF
+pnc1 a_share_let_go_and_the_block_kept "validated 0," "{/$RBD/d}" $RBF
+pnc1 a_share_let_go_and_the_block_twice "validated 0," "{s/$RBD/&\n&/}" $RBF
+pnc1 a_share_let_go_that_was_not_the_last "validated 0," "{s/$RBL/  \1 = icmp eq i64 0, \2/}" $RBF
+pnc1 a_share_let_go_and_the_block_whatever_it_was "validated 0," "{s/$RBL/  \1 = or i1 true, true/}" $RBF
+pnc1 a_share_let_go_twice "validated 0," '{s/^  %r[0-9]* = call i64 @nurl_rc_release(i8\* \(%r[0-9]*\))$/&\n  %zz = call i64 @nurl_rc_release(i8* \1)/}' $RBF
+pnc1 a_share_let_go_and_the_value_lost "validated 0," '{/^  call void @__dropif_CondImpl(/d}' $RBF
+# (AGORA-2221) A closure that a name holds: its owner mark is cleared where its environment is let go
+CMS="$ROOT/compiler/tests/async_http_server.nu"; CMF=__nurl_fn.http_asked_by
+"$NURLC" "$CMS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CMS" > "$TMP/pnc.core"
+CMD='^  call void @nurl_closure_drop(i8\* %r[0-9]*)$'
+pnc1 a_name_s_closure_let_go "$ONE" '' $CMF
+pnc1 a_name_s_closure_never_let_go "validated 0," "{/$CMD/d}" $CMF
+pnc1 a_name_s_closure_let_go_twice "validated 0," "{s/$CMD/&\n&/}" $CMF
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
