@@ -29,6 +29,8 @@ SHARE, HELD, HELDIN, CLO = 4, 5, 6, 8                           # LK_SHARE, LK_C
 def run(flag, path):
     r = subprocess.run([NURLC, flag, path], capture_output=True, timeout=300, cwd=ROOT,
                        env={**os.environ, "NURL_STDLIB": os.environ.get("NURL_STDLIB", ROOT)})
+    if r.returncode < 0:
+        raise OSError(f"nurlc {flag} ended by signal {-r.returncode}")
     return r.stdout.decode("utf8", "replace"), r.stderr.decode("utf8", "replace")
 
 
@@ -139,7 +141,7 @@ def compare(path):
         out, _ = run("--emit-core", path)
         _, err = run("--engine-trace", path)
     except (subprocess.TimeoutExpired, OSError) as e:
-        return path, 0, [f"no answer: {type(e).__name__}"]
+        return path, 0, [f"no answer: {type(e).__name__} {e}"]
     sums, params, ret, types = read_core(out)
     eng, bad, n = read_trace(err), [], 0
     for f, e in eng.items():
