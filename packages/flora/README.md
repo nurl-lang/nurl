@@ -44,8 +44,40 @@ for a renderer that cuts them out (`packages/world3d`, `src/fly_light.nu`).
 | `WYCH_ELM` | vuorijalava | Ulmus glabra | 15–25 |
 | `ASH` | saarni | Fraxinus excelsior | 15–25 |
 
-Spruces and pines are grown by `tree.nu`, limb by limb with their needles; the others by
-`grow.nu`.
+Spruces are grown by `tree.nu`, limb by limb with their needles, pines by `pine.nu`, the others
+by `grow.nu`.
+
+## The pine
+
+`pine.nu` grows a Scots pine year by year, shoot by shoot, as the model LIGNUM does:
+
+```
+$ `deps/flora/src/pine.nu`
+
+: PineTree p ( pine_grow ( pine_ways here 80.0 0.5 7 ) )   // 80 years, in a wood half closed, seed 7
+: Mesh m ( pine_mesh p ( pine_paint scene ) ( pine_look_near ) )
+```
+
+Needles photosynthesise by the light that reaches them, all that lives respires, and what is
+left becomes shoots, wood and roots. How many buds open, how long shoots grow and how thick
+every segment gets follows from that; no crown is drawn by hand. So a pine in a field keeps its
+limbs down to the ground and grows thick, one in a wood loses them and gets a bare trunk, an
+old one stops rising and its crown grows round. `browsed` is for how many winters elk eat its
+shoots; the highest that is left then leads.
+
+`pine_look_near` draws every needle, `pine_look_game` and `pine_look_far` brushes of them.
+On a lingonberry heath, seed 5:
+
+| years | in the open: height, girth at the breast | in a dense wood (0.85) |
+|---|---|---|
+| 10 | 2.5 m, 1 cm | 1.7 m, 1 cm |
+| 15 | 4.7 m, 5 cm | 3.1 m, 1 cm |
+| 45 | 15.9 m, 20 cm | 11.6 m, 7 cm |
+| 80 | 21.8 m, 27 cm | 17.3 m, 11 cm |
+| 130 | 24.5 m, 33 cm | 20.0 m, 14 cm |
+
+Girth is given as the diameter. The paper's model is for trees of some fifteen years; what older ones
+need besides is told at the head of `pine.nu`, and which of its numbers are set by hand.
 
 ## The forest floor
 
@@ -153,6 +185,9 @@ niittynätkelmä (*Lathyrus pratensis*), puna-apila (*Trifolium pratense*)
 
 ## Where the numbers come from
 
+- The pine's growth: Perttunen, Sievänen, Nikinmaa, Salminen, Saarenmaa, Väkevä 1996, *LIGNUM: a
+  tree model based on simple structural units*, Annals of Botany 77, 87–98; for older trees
+  Sievänen, Perttunen, Nikinmaa, Kaitaniemi 2008, Functional Plant Biology 35, 964–975.
 - Heights, ages and leaf sizes: UPM, *Metsiemme puita*; Suomen Metsäyhdistys, *Betulasta
   Pinukseen*.
 - Heights and leaves of the floor's plants: LuontoPortti; Wikipedia in Finnish, German and

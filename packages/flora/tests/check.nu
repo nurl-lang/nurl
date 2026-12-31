@@ -5,6 +5,7 @@ $ `stdlib/std/float.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `src/grow.nu`
 $ `src/floor.nu`
+$ `src/pine.nu`
 
 : Tally { i bad }
 
@@ -66,6 +67,75 @@ $ `src/floor.nu`
     : ~ i k 0
     ~ < k ( floor_kinds ) { : f s ( floor_suits ( floor_kind k ) h ) ? > s most { = most s = best k } {} = k + k 1 }
     ^ best
+}
+
+// The pine: against the figures of the paper it grows by, and against pines.
+@ girth PineTree p → f {
+    : ~ i k 0
+    ~ < k ( pine_segments p ) {
+        ? & & & == 1 ( vec_at [i] . p order k ) < ( vec_at [i] . p died k ) 0 <= . ( vec_at [V3] . p from k ) y 1.3 > . ( pine_end p k ) y 1.3 { ^ * 2.0 ( vec_at [f] . p r k ) } {}
+        = k + k 1
+    }
+    ^ 0.0
+}
+
+// Where the living crown begins, as a share of the height.
+@ crown_foot PineTree p → f {
+    : ~ f low 1.0e9
+    : ~ i k 0
+    ~ < k ( pine_segments p ) { ? & > ( vec_at [i] . p order k ) 1 > ( pine_needles p k ) 0.0 { = low ( f_min low . ( pine_end p k ) y ) } {} = k + k 1 }
+    ^ / low ( pine_height p )
+}
+
+@ between f x f lo f hi → b { ^ & >= x lo <= x hi }
+
+@ pine_checks inout Tally t → v {
+    ( say t & & == 0 ( pine_buds 0.4 ) == 4 ( pine_buds 4.0 ) == 7 ( pine_buds 10.0 ) `buds by the needles of their mother (Fig. 3)` )
+    ( say t & & == 1.0 ( pine_kept 0 ) == 0.5 ( pine_kept 3 ) == 0.0 ( pine_kept 5 ) `needles fall within five years (Fig. 6)` )
+    ( say t & == 1.0 ( pine_light 0.0 ) < ( float_abs - ( pine_light 1.0 ) / 1.0 6.43 ) 1.0e-9 `light under a kilogram of needles (5)` )
+    : ~ Habitat heath ( habitat_new )
+    = . heath rich 0.35
+    : PineTree ten ( pine_grow ( pine_ways heath 10.0 0.0 5 ) )
+    ( say t ( between ( pine_height ten ) 1.6 3.0 ) `ten years: about two metres (Fig. 9)` )
+    : PineTree teen ( pine_grow ( pine_ways heath 15.0 0.0 5 ) )
+    ( say t ( between ( girth teen ) 0.025 0.075 ) `fifteen years: some centimetres thick at the breast (Fig. 11)` )
+    : ~ b rises T
+    : ~ i k 1
+    ~ < k ( vec_len [f] . teen highs ) { ? < ( vec_at [f] . teen highs k ) ( vec_at [f] . teen highs - k 1 ) { = rises F } {} = k + k 1 }
+    ( say t rises `it rises every year` )
+    // the pipe model: no segment is thinner than what its daughters' sapwood needs, and none than one above it on its axis
+    : ~ b tapers T
+    : ~ b first T
+    = k 1
+    ~ < k ( pine_segments teen ) {
+        : i up ( vec_at [i] . teen parent k )
+        ? >= up k { = first F } {}
+        ? & & < ( vec_at [i] . teen died k ) 0 & == ( vec_at [i] . teen order k ) ( vec_at [i] . teen order up ) < ( vec_at [i] . teen born k ) - . teen year 1 > ( vec_at [f] . teen r k ) * 1.02 ( vec_at [f] . teen r up ) { = tapers F } {}
+        = k + k 1
+    }
+    ( say t first `a mother stands before her daughters` )
+    ( say t tapers `every axis tapers` )
+    : PineTree wood ( pine_grow ( pine_ways heath 80.0 0.5 7 ) )
+    : PineTree alone ( pine_grow ( pine_ways heath 80.0 0.0 7 ) )
+    ( say t & ( between ( pine_height wood ) 15.0 24.0 ) ( between ( pine_height alone ) 17.0 26.0 ) `eighty years: some twenty metres` )
+    ( say t & > ( crown_foot wood ) 0.35 < ( crown_foot alone ) 0.25 `a wood makes trunks bare, a field does not` )
+    ( say t & > ( girth alone ) 0.18 > ( girth alone ) ( girth wood ) `who has light is thick` )
+    : ~ f eaten 0.0
+    : ~ f spared 0.0
+    = k 0
+    ~ < k 4 {
+        : ~ PineWays bitten ( pine_ways heath 12.0 0.0 + 5 k )
+        = spared + spared ( pine_height ( pine_grow bitten ) )
+        = . bitten browsed 4
+        = eaten + eaten ( pine_height ( pine_grow bitten ) )
+        = k + k 1
+    }
+    ( say t < eaten * 0.9 spared `those that elk ate are lower` )
+    : ~ Scene sc ( scene_new `p` )
+    : PinePaint c ( pine_paint sc )
+    : Mesh m ( pine_mesh teen c ( pine_look_game ) )
+    ( say t ( all_finite m ) `its mesh is whole` )
+    ( say t ( same_mesh m ( pine_mesh ( pine_grow ( pine_ways heath 15.0 0.0 5 ) ) c ( pine_look_game ) ) ) `and the same again` )
 }
 
 @ floor_checks inout Tally t → v {
@@ -158,6 +228,7 @@ $ `src/floor.nu`
     ( say t aged `old crowns are wider than young ones` )
     ( say t again `the same tree again` )
     ( floor_checks t )
+    ( pine_checks t )
     ? > . t bad 0 { ( nurl_println `flora: FAILED` ) ^ 1 } {}
     ( nurl_println `flora: all passed` )
     ^ 0

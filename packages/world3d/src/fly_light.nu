@@ -166,8 +166,8 @@ vec3 leaf_light(vec3 c, vec3 n, float open, float through, float shade, vec3 dir
 // how much of a twig's blade is needles: they leave its middle at a slant and end in points.
 // along in metres, across -1 … 1; far away only their share of it is left
 float needles(float along, float across, bool brush) {
-    float y = abs(across); float u = (along - y * 0.024 + (across < 0.0 ? 0.0023 : 0.0)) / (brush ? 0.0080 : 0.0052); float w = fwidth(u); float id = fract(sin(floor(u) * 12.9898 + (across < 0.0 ? 4.1 : 0.0)) * 43758.5453); float t = abs(fract(u) - 0.35 - 0.3 * id) * 2.0; float thick = (brush ? 0.86 : 0.52) * (1.0 - y * (brush ? 0.4 : 0.6)) * step(y, 0.62 + 0.38 * id); float line = sat((thick - t) / max(2.0 * w, 0.02) + 0.5); float stem = 1.0 - smoothstep(0.05, 0.10 + fwidth(y), y);
-    return max(stem, mix(line, brush ? 0.92 - 0.30 * y : 0.62 - 0.30 * y, smoothstep(0.30, 0.80, w)));
+    float y = abs(across); float u = (along - y * (brush ? 0.085 : 0.024) + (across < 0.0 ? 0.0023 : 0.0)) / (brush ? 0.0062 : 0.0052); float w = fwidth(u); float id = fract(sin(floor(u) * 12.9898 + (across < 0.0 ? 4.1 : 0.0)) * 43758.5453); float t = abs(fract(u) - 0.35 - 0.3 * id) * 2.0; float thick = (brush ? 0.60 : 0.52) * (1.0 - y * (brush ? 0.3 : 0.6)) * step(y, 0.62 + 0.38 * id); float line = sat((thick - t) / max(2.0 * w, 0.02) + 0.5); float stem = 1.0 - smoothstep(0.05, 0.10 + fwidth(y), y);
+    return max(stem, mix(line, brush ? 0.74 - 0.28 * y : 0.62 - 0.30 * y, smoothstep(0.30, 0.80, w)));
 }
 // …and of leaves: they stand by turns on both sides of the twig; along is counted in leaves
 float leaves(float along, float across) {

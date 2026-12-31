@@ -275,23 +275,29 @@ const within = (x, [lo, hi]) => step(lo - 0.10, lo + 0.035, x) * (1 - step(hi - 
 // What stands on 8 × 8 m: place, size, turn, lightness and kind of each plant. Kinds keep together
 // in patches of some metres; where little suits, the ground stays bare.
 const floors = new Map(), PLOT = 8, EACH = LITE ? 14 : 20;
-function floor_of(i, j) {
-    const key = i * 65536 + j, had = floors.get(key); if (had) return had; const out = [], odds = [];
+// (made a few rows at a time; until, in ms, says when to stop for this picture; null: not all yet)
+function* floor_rows(i, j) {
+    const out = [], odds = [];
     for (let q = 0; q < 4; q++) { const x = (i + (q & 1) * 0.5 + 0.25) * PLOT, z = (j + (q >> 1) * 0.5 + 0.25) * PLOT, [rich, wet] = soil_at(x, z), wood = wood_at(x, z), lit = 1 - wood, up = 0.30 + 0.62 * step(W.tree_line - 190, W.tree_line, land_at(x, z)); odds.push(W.floor.map((f, k) => [k, f.deep, f.often * within(rich, f.rich) * within(f.deep > 0 ? Math.max(wet, 0.97) : wet, f.wet) * step(f.north[0] - 0.16, f.north[0] + 0.06, up) * (1 - step(f.north[1] - 0.06, f.north[1] + 0.16, up)) * (0.25 + 0.75 * f.shade + 0.75 * (1 - f.shade) * step(0.05, 0.45, lit)) * (1 - 0.75 * f.shade + 0.75 * f.shade * step(0.75, 0.35, lit))]).filter(o => o[2] > 0.01)); }
-    for (let b = 0; b < EACH; b++) for (let a = 0; a < EACH; a++) {
+    for (let b = 0; b < EACH; b++) { yield null; for (let a = 0; a < EACH; a++) {
         const h = mixed(i * EACH + a, j * EACH + b), g = mixed(h, 77), u = (h & 1023) / 1024, v = (h >>> 10 & 1023) / 1024, w = (h >>> 20 & 1023) / 1024, x = (i + (a + u) / EACH) * PLOT, z = (j + (b + v) / EACH) * PLOT; if (Math.abs(x) > HALF - 20 || Math.abs(z) > HALF - 20) continue;
         const y = land_at(x, z), over = y - reads(Q, x, z); const dip = over < 0.05; if (over < -3) continue; const at = 4 * (Math.round((z / SIZE + 0.5) * (N - 1)) * N + Math.round((x / SIZE + 0.5) * (N - 1))), soil = (K[at + 1] + K[at + 2]) / 255; if (soil < 0.35 && !dip) continue;
         const o = odds[(a * 2 >= EACH ? 1 : 0) + (b * 2 >= EACH ? 2 : 0)]; let sum = 0; const each = []; for (const [k, deep, much] of o) { if (dip ? -over <= deep : deep === 0 || over < 0.25) sum += much * (0.12 + 2.2 * step(0.42, 0.72, patchy(k, x / 3.4 + k * 7.7, z / 3.4))); each.push(sum); }
         const t = w * Math.max(1.15, sum) / (dip ? 1 : soil); if (t >= sum) continue; let i0 = 0; while (each[i0] <= t) i0++; const k = o[i0][0]; out.push(x, dip && W.floor[k].floats ? y - over + 0.01 : y - 0.015, z, 0.78 + 0.5 * (g & 255) / 255, (g >>> 8 & 255) / 40.58, 0.80 + 0.4 * (g >>> 16 & 255) / 255, k);
     }
-    if (floors.size > 900) floors.clear(); const made = new Float32Array(out); floors.set(key, made); return made;
+    } yield new Float32Array(out);
+}
+let begun = null;
+function floor_of(i, j, until) {
+    const key = i * 65536 + j, had = floors.get(key); if (had) return had; if (performance.now() >= until) return null;
+    if (!begun || begun.key !== key) begun = { key, rows: floor_rows(i, j) }; for (;;) { const made = begun.rows.next().value; if (made) { begun = null; if (floors.size > 900) floors.clear(); floors.set(key, made); return made; } if (performance.now() >= until) return null; }
 }
 // (a few new plots a picture, the nearest first)
 const floor_reach = () => Math.min(GRASS_R, LITE ? 20 : 34);
 function gather_floor(high, first) {
     const R = floor_reach(); if (high > R || R < 4) return; const due = []; for (let j = Math.floor((eye[2] - R) / PLOT); j <= (eye[2] + R) / PLOT; j++) for (let i = Math.floor((eye[0] - R) / PLOT); i <= (eye[0] + R) / PLOT; i++) { const y = land_at((i + 0.5) * PLOT, (j + 0.5) * PLOT), d = far_from(i * PLOT, y - 3, j * PLOT, PLOT, y + 3); if (d < R && seen(i * PLOT - 1, y - 6, j * PLOT - 1, (i + 1) * PLOT + 1, y + 7, (j + 1) * PLOT + 1)) due.push([d, i, j]); }
-    due.sort((a, b) => a[0] - b[0]); const F = W.floor.length, close = R * 0.24; let fresh = 0;
-    for (const [, i, j] of due) { if (!floors.has(i * 65536 + j) && ++fresh > 1) continue; const p = floor_of(i, j); for (let q = 0; q < p.length; q += 7) { const dx = p[q] - eye[0], dy = p[q + 1] - eye[1], dz = p[q + 2] - eye[2], dd = dx * dx + dy * dy + dz * dz; if (dd >= R * R) continue; const d = Math.sqrt(dd); put(mesh_near[first + p[q + 6] + (d < close ? 0 : F)], p[q], p[q + 1], p[q + 2], p[q + 3], p[q + 4], p[q + 5], clamp((R - d) / 7, 0, 1)); } }
+    due.sort((a, b) => a[0] - b[0]); const F = W.floor.length, close = R * 0.24, until = performance.now() + 1.2;
+    for (const [, i, j] of due) { const p = floor_of(i, j, until); if (!p) continue; for (let q = 0; q < p.length; q += 7) { const dx = p[q] - eye[0], dy = p[q + 1] - eye[1], dz = p[q + 2] - eye[2], dd = dx * dx + dy * dy + dz * dz; if (dd >= R * R) continue; const d = Math.sqrt(dd); put(mesh_near[first + p[q + 6] + (d < close ? 0 : F)], p[q], p[q + 1], p[q + 2], p[q + 3], p[q + 4], p[q + 5], clamp((R - d) / 7, 0, 1)); } }
 }
 // Trunks that fell, in woods, on ground that is level along them.
 const LOG = 24; function log_of(i, j) { const h = mixed(i * 5 + 3, j * 11 + 7), x = (i + (h & 1023) / 1024) * LOG, z = (j + (h >>> 10 & 1023) / 1024) * LOG, turn = (h >>> 20 & 255) / 40.58, k = (h >>> 28) % W.logs.length, half = 1.8 + 0.8 * k; if (Math.abs(x) > HALF - 20 || Math.abs(z) > HALF - 20 || (mixed(h, 3) & 1023) / 1024 > 0.75 * wood_at(x, z)) return null; const c = Math.cos(turn) * half, s = -Math.sin(turn) * half, y = land_at(x, z), a = land_at(x + c, z + s), b = land_at(x - c, z - s); return Math.abs(a - b) > 0.5 || Math.abs(a + b - 2 * y) > 0.4 || y - reads(Q, x, z) < 0.1 ? null : [x, Math.min(y, (a + b) / 2) + 0.09, z, 1, turn, 0.9, k]; }
