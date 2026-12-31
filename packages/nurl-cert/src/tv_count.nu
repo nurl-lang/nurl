@@ -356,6 +356,8 @@ $ `tv_core.nu`
     : ( Slice u ) w ( slice_of_str want )
     : i nw ( slice_len [u] w )
     ? | != + nw 1 ( vec_len [String] fs ) != . t val_at nw { ^ F } {}
+    // (nor a number put over the value)
+    ? ( __tn_given t nw ) { ^ F } {}
     ? ! ( string_eq . t val_ty ( string_trim ( vec_at [String] fs nw ) ) ) { ^ F } {}
     : ~ i k 0
     ~ < k nw {
