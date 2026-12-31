@@ -21,6 +21,7 @@ $ `tv_box.nu`
 $ `tv_view.nu`
 $ `tv_put.nu`
 $ `tv_flag.nu`
+$ `tv_count.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -6157,6 +6158,13 @@ $ `tv_init.nu`
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
     : ~ TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
+    // (AGORA-2206) a value put in a new block that a counted handle is made of
+    ? && == . r status 1 ! env_held {
+        ?? ( tn_norm m f00 ) {
+            T g → { = r ( __tv_check_cases g m ctx journal ) }
+            F → {}
+        }
+    } {}
     // (AGORA-2177) a flag worked out where paths meet: by what it holds on each
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a drop flag given a computed value` ) {
         // (AGORA-992: a protection of the core IR's is found by how many calls or `if`s there are)
