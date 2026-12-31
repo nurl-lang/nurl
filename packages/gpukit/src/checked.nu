@@ -2151,6 +2151,7 @@ unsafe @ __gkc_host_build inout GkCall c s kname s body i nthreads i block → (
 }
 
 @ __gkc_source_dev GkCall c s ent s body ( Vec String ) shn ( Vec i ) sht ( Vec i ) shz b coop b narrow ( Vec String ) lcn ( Vec i ) lct ( Vec i ) lcz i block ( Vec String ) wn ( Vec String ) wb ( Vec i ) wd → String {
+    : b wants4 >= ( nurl_str_find body `LDV4` ) 0
     : ~ String src ( string_from ( __gkc_header ) )
     ? ( __gkc_wants_vec body ) { ( string_push_str src ( __gkc_vec_header ) ) } {}
     ? coop {
@@ -2335,9 +2336,11 @@ static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0
                 ( string_push_str src `#undef __GK_LD4_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LD4_` ) ( string_push_str src nm )
                 ( string_push_str src ? narrow `(i, a0, a1, a2, a3) __GK_LD4N(__gk_p` `(i, a0, a1, a2, a3) __GK_LD4W(__gk_p` ) ( string_push_int src k )
                 ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i), a0, a1, a2, a3)\n` )
-                ( string_push_str src `#undef __GK_LDV4_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LDV4_` ) ( string_push_str src nm )
-                ( string_push_str src `(i) __gk_ldv4(__gk_p` ) ( string_push_int src k )
-                ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i))\n` )
+                ? wants4 {
+                    ( string_push_str src `#undef __GK_LDV4_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LDV4_` ) ( string_push_str src nm )
+                    ( string_push_str src `(i) __gk_ldv4(__gk_p` ) ( string_push_int src k )
+                    ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i))\n` )
+                } {}
             } {}
             ? == kd 9 {
                 ( string_push_str src `#undef __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `(i, v) ` )
@@ -2413,6 +2416,10 @@ static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0
         ? sh4 {
             ( string_push_str src `#undef __GK_LD4_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LD4_` ) ( string_push_str src nm )
             ( string_push_str src `(i, a0, a1, a2, a3) __GK_LD4N(__gk_sh_` ) ( string_push_str src nm ) ( string_push_str src `, ` ) ( string_push_int src z ) ( string_push_str src `, (long long)(i), a0, a1, a2, a3)\n` )
+            ? wants4 {
+                ( string_push_str src `#undef __GK_LDV4_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LDV4_` ) ( string_push_str src nm )
+                ( string_push_str src `(i) __gk_ldv4(__gk_sh_` ) ( string_push_str src nm ) ( string_push_str src `, ` ) ( string_push_int src z ) ( string_push_str src `, (long long)(i))\n` )
+            } {}
         } {}
         = k + k 1
     }

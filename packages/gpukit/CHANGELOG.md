@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.13.16] — 2026-12-31
+
+### Fixed
+
+- `LDV4` reads a `SHARED_F` array of a multiple of 4, as its rule says: the check let it through, and the kernel did not compile.
+
+### Changed
+
+- What `LDV4` stands for is written only into kernels that use it: the others are the same text as before there was one, and are found in a cache.
+
 ## [0.13.15] — 2026-12-31
 
 ### Fixed
