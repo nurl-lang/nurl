@@ -217,8 +217,12 @@ $ `tv_copy.nu`
         ^ | ( string_contains l ` = call i8* @nurl_closure_own_copy(` ) | ( string_contains l ` = call i8* @nurl_closure_clone(` ) ( string_contains l ` = call i8* @__nurl_clo_cloneif(` )
     } {}
     : i at ( nurl_str_find ( string_data l ) ` = call { ` )
-    ? | < at 0 ! ( string_contains l `)*, i8* } @__nurl_fn.` ) { ^ F } {}
-    ^ ( mine ( string_data ( string_substr l + at 3 ( string_len l ) ) ) )
+    ? < at 0 { ^ F } {}
+    // (one that a closure gives is the caller's: it has no summary to say another thing)
+    ? ( string_contains l `)*, i8* } %` ) { ^ < ( nurl_str_find ( string_data l ) ` @` ) 0 } {}
+    : i n ( nurl_str_find ( string_data l ) `)*, i8* } @__nurl_fn.` )
+    // (from the name on: the type has a parenthesis of its own)
+    ^ && >= n 0 ( mine ( string_data ( string_substr l + n 9 ( string_len l ) ) ) )
 }
 
 @ __tl_lets_env_go String l → b { ^ ( string_starts_with l `  call void @nurl_closure_drop(i8* %` ) }
@@ -389,13 +393,14 @@ $ `tv_copy.nu`
         : ~ i j 1
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
-            // (a register put in a mark, the line after a closure is put in a slot)
-            ? && ( string_starts_with l `  store i8* %` ) ( string_starts_with ( vec_at [String] ls - j 1 ) `  store { ` ) {
+            // (a register put in a mark: with the closure put in a slot by the line before, or read out of
+            // that slot, where the closure was taken out of memory)
+            ? ( string_starts_with l `  store i8* %` ) {
                 : LlStore st ( ll_parse_store ( string_data l ) )
-                : LlStore cs ( ll_parse_store ( string_data ( vec_at [String] ls - j 1 ) ) )
-                ? && && == . st status 1 == . cs status 1 && ( string_ends_with . cs ty `)*,i8*}` ) && ( __tl_alloca f . st ptr ) ( __tl_alloca f . cs ptr ) {
+                : String cs ? == . st status 1 ( __tl_slot_of_mark f ls j . st val ) ( string_new )
+                ? && > ( string_len cs ) 0 && ( __tl_alloca f . st ptr ) ( __tl_alloca f cs ) {
                     ? ! read { = read T = succs ( __tl_succs f ) } {}
-                    ? ( __tl_mark_loses ctx f succs copies . st ptr . cs ptr b j ) { ^ T } {}
+                    ? ( __tl_mark_loses ctx f succs copies . st ptr cs b j ) { ^ T } {}
                 } {}
             } {}
             = j + j 1
@@ -403,6 +408,28 @@ $ `tv_copy.nu`
         = b + b 1
     }
     ^ F
+}
+
+// The slot of the closure whose environment `x` line `j` puts in a mark; empty where it is not told.
+@ __tl_slot_of_mark LlFn f ( Vec String ) ls i j String x → String {
+    : LlStore cs ( ll_parse_store ( string_data ( vec_at [String] ls - j 1 ) ) )
+    ? && == . cs status 1 ( string_ends_with . cs ty `)*,i8*}` ) { ^ ( string_clone . cs ptr ) } {}
+    // (`%v = load C, ptr %slot`, `%x = extractvalue C %v, 1`)
+    : String m ( __tl_line_of ls j x )
+    ? ! && ( string_contains m ` = extractvalue { ` ) ( string_ends_with m `, 1` ) { ^ ( string_new ) } {}
+    : LlLoad ld ( ll_parse_load ( string_data ( __tl_line_of ls j ( ll_last_word ( string_data ( string_substr m 0 - ( string_len m ) 3 ) ) ) ) ) )
+    ^ ? && == . ld status 1 ( string_ends_with . ld ty `)*,i8*}` ) ( string_clone . ld ptr ) ( string_new )
+}
+
+// The line above `j` in `ls` that makes `r`; empty for none.
+@ __tl_line_of ( Vec String ) ls i j String r → String {
+    : ~ i k - j 1
+    ~ >= k 0 {
+        : String l ( vec_at [String] ls k )
+        ? && ( string_starts_with l `  %` ) ( string_eq ( ll_first_word ( string_data l ) ) r ) { ^ ( string_clone l ) } {}
+        = k - k 1
+    }
+    ^ ( string_new )
 }
 
 @ __tl_alloca LlFn f String p → b {
@@ -426,7 +453,7 @@ $ `tv_copy.nu`
     : LlStore env ( ll_parse_store ( string_data ( vec_at [String] . ( vec_at [LlBlock] . f blocks b0 ) lines j0 ) ) )
     : LlStore clo ( ll_parse_store ( string_data ( vec_at [String] . ( vec_at [LlBlock] . f blocks b0 ) lines - j0 1 ) ) )
     ( ll_map_set of ( string_data . env val ) 2 )
-    ? ( ll_is_reg ( string_data . clo val ) ) { ( ll_map_set of ( string_data . clo val ) 2 ) } {}
+    ? && && == . clo status 1 ( string_eq . clo ptr slot ) ( ll_is_reg ( string_data . clo val ) ) { ( ll_map_set of ( string_data . clo val ) 2 ) } {}
     : ~ b more T
     ~ more {
         = more F
@@ -527,4 +554,253 @@ $ `tv_copy.nu`
         = k + k 1
     }
     ^ T
+}
+
+// A slot that `@__dropif_T(i1 …, ptr %s)` has let go holds nothing that is the function's: what was in it is
+// released, or had gone before. The walk of owners follows each load of it; here it is asked that no call is
+// given its address either, on any way from there, before another value is put in it whole. A slot of
+// which that is not so; empty for none (AGORA-2221).
+@ tl_given_after LlFn f → String {
+    : ~ ( Vec ( Vec i ) ) succs ( vec_new [( Vec i )] )
+    : ~ b read F
+    // (the slots whose address a call other than a release is given: few functions have both)
+    : ( HashMap String i ) given ( map_new [String i] )
+    : ( Vec String ) gone ( vec_new [String] )
+    : ( Vec i ) gb ( vec_new [i] )
+    : ( Vec i ) gj ( vec_new [i] )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? ( string_starts_with l `  call void @__dropif_` ) {
+                ( vec_push [String] gone ( __tl_dropped l ) )
+                ( vec_push [i] gb b )
+                ( vec_push [i] gj j )
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    : ~ i k 0
+    ~ < k ( vec_len [String] gone ) { ( ll_map_set given ( string_data ( vec_at [String] gone k ) ) 0 ) = k + k 1 }
+    ? == 0 ( map_len [String i] given ) { ^ ( string_new ) } {}
+    : ( Vec b ) marks ( ll_marks given )
+    : ~ b any F
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( string_contains l `call ` ) && ! ( __tl_no_use l ) ( ll_names_marked ( string_data l ) given marks ) { = any T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ? ! any { ^ ( string_new ) } {}
+    = k 0
+    ~ < k ( vec_len [String] gone ) {
+        : String s ( vec_at [String] gone k )
+        ? ! read { = read T = succs ( __tl_succs f ) } {}
+        ? ( __tl_given_on f succs s ( vec_at [i] gb k ) ( vec_at [i] gj k ) ) { ^ ( string_clone s ) } {}
+        = k + k 1
+    }
+    ^ ( string_new )
+}
+
+// A call that leaves a slot as it is: the panic journal's, another release of it (which the walk reads),
+// or a word to LLVM.
+@ __tl_no_use String l → b {
+    ^ || || ( string_contains l `@nurl_journal_` ) | ( string_starts_with l `  call void @__dropif_` ) ( string_starts_with l `  call void @__glueif_` ) ( string_contains l ` @llvm.` )
+}
+
+// %s of `  call void @__dropif_T(i1 …, ptr %s)`.
+@ __tl_dropped String l → String {
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? != 2 ( vec_len [String] . c raw_args ) { ^ ( string_new ) } {}
+    ^ ( ll_last_word ( string_data ( vec_at [String] . c raw_args 1 ) ) )
+}
+
+// Past line `j0` of block `b0`, does a run come to a call that is given `s`, before a store in it?
+@ __tl_given_on LlFn f ( Vec ( Vec i ) ) succs String s i b0 i j0 → b {
+    : ( Vec b ) seen ( vec_zeroed [b] ( vec_len [LlBlock] . f blocks ) )
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work b0 )
+    : ~ b first T
+    ~ > ( vec_len [i] work ) 0 {
+        : i b ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first + j0 1 0
+        = first F
+        : ~ b on T
+        ~ && on < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? ( ll_has_reg_tok ( string_data l ) ( string_data s ) ) {
+                : LlStore st ( ll_parse_store ( string_data l ) )
+                ? && == . st status 1 ( string_eq . st ptr s ) { = on F } { ? && ( string_contains l `call ` ) ! ( __tl_no_use l ) { ^ T } {} }
+            } {}
+            = j + j 1
+        }
+        ? on {
+            : ( Vec i ) to ( vec_at [( Vec i )] succs b )
+            : ~ i k 0
+            ~ < k ( vec_len [i] to ) {
+                : i x ( vec_at [i] to k )
+                ? < x 0 {} { ? ! ( vec_at [b] seen x ) { ( vec_set [b] seen x T ) ( vec_push [i] work x ) } {} }
+                = k + k 1
+            }
+        } {}
+    }
+    ^ F
+}
+
+// …and what was read out of it before is not used after a release under no flag: neither the value nor one
+// that has it (`%r = load T, T* %s`, `%h = insertvalue H …, T %r, 3`). A number read out of it is no part.
+// (Under a flag the value may have gone elsewhere, and be used there; the walk follows that.)
+@ tl_used_after LlFn f → b {
+    : ~ ( Vec ( Vec i ) ) succs ( vec_new [( Vec i )] )
+    : ~ ( HashMap String i ) of ( map_new [String i] )
+    : ~ ( Vec String ) from ( vec_new [String] )
+    : ~ b read F
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( string_starts_with l `  call void @__dropif_` ) ( string_contains l `(i1 true, ptr %` ) {
+                ? ! read { = read T = succs ( __tl_succs f ) ( __tl_read_from f of from ) } {}
+                ? ( __tl_part_used f succs of from ( __tl_dropped l ) b j ) { ^ T } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// For each register of `f` that has what a slot has, or a part of it that is no number, or is an address
+// in it: its place in `from`, where the slots are named, each with a space on both sides; an address has
+// `&` before it.
+@ __tl_read_from LlFn f ( HashMap String i ) of inout ( Vec String ) from → v {
+    : ( HashMap String i ) slot ( map_new [String i] )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? ( string_starts_with l `  %` ) {
+                : String has ( __tl_has_of l slot of from )
+                ? > ( string_len has ) 0 {
+                    ( ll_map_set of ( string_data ( ll_first_word ( string_data l ) ) ) ( vec_len [String] from ) )
+                    ( vec_push [String] from has )
+                } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+}
+
+@ __tl_has_of String l ( HashMap String i ) slot ( HashMap String i ) of ( Vec String ) from → String {
+    : s lp ( string_data l )
+    : LlAlloca pa ( ll_parse_alloca lp )
+    ? == . pa status 1 { ( ll_map_set slot ( string_data . pa reg ) 1 ) ^ ( string_new ) } {}
+    : LlLoad ld ( ll_parse_load lp )
+    ? == . ld status 1 {
+        ? ( __tl_number . ld ty ) { ^ ( string_new ) } {}
+        : String at ( __tl_address . ld ptr slot of from )
+        ^ ? > ( string_len at ) 0 ( string_substr at 1 - ( string_len at ) 1 ) at
+    } {}
+    : i gp ( nurl_str_find lp ` = getelementptr ` )
+    ? >= gp 0 {
+        : ( Slice u ) t ( slice_of_str lp )
+        : ( Vec String ) ps ( ll_split_top t + gp 17 ( slice_len [u] t ) )
+        ? < ( vec_len [String] ps ) 2 { ^ ( string_new ) } {}
+        ^ ( __tl_address ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) ) slot of from )
+    } {}
+    ? < ( nurl_str_find lp ` = insertvalue ` ) 0 { ^ ( string_new ) } {}
+    // (all that any of its parts has)
+    : String out ( string_new )
+    : ( Vec String ) rs ( vec_new [String] )
+    ( ll_find_regs lp rs )
+    : ~ i k 1
+    ~ < k ( vec_len [String] rs ) {
+        : i at ( ll_map_get of ( string_data ( vec_at [String] rs k ) ) )
+        ? && >= at 0 ! ( string_starts_with ( vec_at [String] from ? < at 0 0 at ) `&` ) { ( string_push_str out ( string_data ( vec_at [String] from at ) ) ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// `& %s ` where `p` is slot %s, or an address in it; empty for any other.
+@ __tl_address String p ( HashMap String i ) slot ( HashMap String i ) of ( Vec String ) from → String {
+    ? ( ll_map_has slot ( string_data p ) ) {
+        : String o ( string_from `& ` )
+        ( string_push_str o ( string_data p ) )
+        ( string_push_str o ` ` )
+        ^ o
+    } {}
+    : i at ( ll_map_get of ( string_data p ) )
+    ? < at 0 { ^ ( string_new ) } {}
+    ^ ? ( string_starts_with ( vec_at [String] from at ) `&` ) ( string_clone ( vec_at [String] from at ) ) ( string_new )
+}
+
+// Does line `l` name a register that has something of `key`, ` %s `?
+@ __tl_names_part String l ( HashMap String i ) of ( Vec String ) from String key → b {
+    : ( Vec String ) rs ( vec_new [String] )
+    ( ll_find_regs ( string_data l ) rs )
+    : ~ i k 0
+    ~ < k ( vec_len [String] rs ) {
+        : i at ( ll_map_get of ( string_data ( vec_at [String] rs k ) ) )
+        ? >= at 0 {
+            : String has ( vec_at [String] from at )
+            ? && ! ( string_starts_with has `&` ) ( string_contains has ( string_data key ) ) { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+@ __tl_number String ty → b { ^ || ( string_eq ty ( string_from `double` ) ) || ( string_eq ty ( string_from `float` ) ) && ( string_starts_with ty `i` ) ! ( string_ends_with ty `*` ) }
+
+// Past line `j0` of block `b0`, does a run come to a call, a store or a `ret` that is given what slot `s`
+// had, before another value is put there?
+@ __tl_part_used LlFn f ( Vec ( Vec i ) ) succs ( HashMap String i ) of ( Vec String ) from String s i b0 i j0 → b {
+    : String key ( string_from ` ` )
+    ( string_push_str key ( string_data s ) )
+    ( string_push_str key ` ` )
+    : ( Vec b ) seen ( vec_zeroed [b] ( vec_len [LlBlock] . f blocks ) )
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work b0 )
+    : ~ b first T
+    ~ > ( vec_len [i] work ) 0 {
+        : i b ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first + j0 1 0
+        = first F
+        : ~ b on T
+        ~ && on < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            : LlStore st ( ll_parse_store ( string_data l ) )
+            ? && == . st status 1 ( string_eq . st ptr s ) { = on F } {
+                : b uses | == . st status 1 | ( string_contains l `call ` ) ( string_starts_with l `  ret ` )
+                ? && && uses ! ( __tl_no_use l ) ( __tl_names_part l of from key ) { ^ T } {}
+            }
+            = j + j 1
+        }
+        ? on {
+            : ( Vec i ) to ( vec_at [( Vec i )] succs b )
+            : ~ i k 0
+            ~ < k ( vec_len [i] to ) {
+                : i x ( vec_at [i] to k )
+                ? < x 0 {} { ? ! ( vec_at [b] seen x ) { ( vec_set [b] seen x T ) ( vec_push [i] work x ) } {} }
+                = k + k 1
+            }
+        } {}
+    }
+    ^ F
 }

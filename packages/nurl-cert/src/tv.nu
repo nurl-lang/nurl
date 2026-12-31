@@ -6222,6 +6222,10 @@ $ `tv_init.nu`
         ( string_push_str w ( string_data lost ) )
         ^ ( __tv_res_unsup ( string_data . f00 name ) ( string_data w ) )
     } {}
+    // (AGORA-2221) nor is a slot that was let go given to a call after
+    ? > ( string_len ( tl_given_after f000 ) ) 0 { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot given to a call after what was in it was let go` ) } {}
+    // (AGORA-2221) nor what was read out of it used
+    ? ( tl_used_after f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a value read out of a slot and used after what was in it was let go` ) } {}
     // (AGORA-2221) nor a name's own environment, whose mark is cleared with nothing let go
     ? ( tl_mark_lost ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a closure whose owner mark is cleared, and its environment not let go` ) } {}
     // (AGORA-2219) nor does what takes a share off a counted block leave the block, or what is in it
