@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.17.1] — 2026-12-31
+
+Requires NURL 0.106.0.
+
+### Fixed
+
+- **Built with NURL 0.108.0, a module compiled to machine code crashed** at its
+  first call back into the runtime (AGORA-2114). That compiler kept the address of
+  a local where the bridge needs the pointer in it. The bridge takes the pointer
+  as a value now.
+
 ## [3.17.0] — 2026-12-30
 
 Requires NURL 0.106.0.

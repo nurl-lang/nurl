@@ -307,6 +307,12 @@ if (tid == 0) { ST(o, bid, LD(t, 0)); }`
     : b _d2 ( gk_dbuf_download kit of g2 )
     ? & & ok2 == ( vec_at [f] g2 0 ) 32.0 == ( vec_at [f] g2 63 ) 0.5 { ( nurl_print `ok   f32 buffers and a float shared array\n` ) } { ( nurl_print `FAIL f32: ` ) ( nurl_print ( gk_checked_error c2 ) ) ( nurl_print `\n` ) = g_fail + g_fail 1 }
 
+    // LDV4 of a shared array: whole groups of four, and nothing else
+    : b quad ( gk_run_checked_dev kit c2 `quad` `SHARED_F(s, 8); if (tid < 8) { ST(s, tid, LD(x, tid)); } SYNC(); if (tid < 4) { vec4 v = LDV4(s, 4 * (tid & 1)); ST(o, tid, dot(v, vec4(1.0f, 0.0f, 0.0f, 1.0f))); }` 1 64 )
+    : b _d5 ( gk_dbuf_download kit of g2 )
+    ? & & quad == ( vec_at [f] g2 0 ) 5.0 == ( vec_at [f] g2 1 ) 13.0 { ( nurl_print `ok   LDV4 of a shared array\n` ) } { ( nurl_print `FAIL LDV4 of a shared array: ` ) ( nurl_print ( gk_checked_error c2 ) ) ( nurl_print `\n` ) = g_fail + g_fail 1 }
+    ? ( gk_run_checked_dev kit c2 `odd6` `SHARED_F(s, 6); ST(s, tid, 1.0f); SYNC(); vec4 v = LDV4(s, 0); ST(o, tid, dot(v, v));` 1 64 ) { ( nurl_print `FAIL LDV4 of a shared array of six was launched\n` ) = g_fail + g_fail 1 } { ( nurl_print `ok   rejects LDV4 of a shared array of six\n` ) }
+
     // one buffer bound as read-only and as written: refused
     : ~ GkCall c3 ( gk_call_new )
     ( gk_call_dev_in c3 `a` x )

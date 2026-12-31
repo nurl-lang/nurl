@@ -1090,6 +1090,27 @@ __GK_VF vec4 __gk_ldv4(const float* p, long long n, long long i) { vec4 v; __GK_
     ^ F
 }
 
+// `#define __GK_<what><nm>`, whatever it was before.
+@ __gkc_def inout String src s what s nm → v {
+    ( string_push_str src `#undef __GK_` ) ( string_push_str src what ) ( string_push_str src nm )
+    ( string_push_str src `\n#define __GK_` ) ( string_push_str src what ) ( string_push_str src nm )
+}
+
+// a, then b.
+@ __gkc_two inout String src s a s b2 → v { ( string_push_str src a ) ( string_push_str src b2 ) }
+
+// `<head><k>, __gk_n<k><tail>`: buffer k and its length.
+@ __gkc_at_buf inout String src s head i k s tail → v {
+    ( string_push_str src head ) ( string_push_int src k )
+    ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src tail )
+}
+
+// `<head><nm>, <z><tail>`: an array of the kernel's own and its length.
+@ __gkc_at_arr inout String src s head s nm i z s tail → v {
+    ( string_push_str src head ) ( string_push_str src nm )
+    ( string_push_str src `, ` ) ( string_push_int src z ) ( string_push_str src tail )
+}
+
 // The declaration, LD and ST of each per-thread array (`lcn` names, `lct`
 // types 0 double / 1 float / 2 long long, `lcz` sizes).
 @ __gkc_local_src inout String src ( Vec String ) lcn ( Vec i ) lct ( Vec i ) lcz → v {
@@ -1103,14 +1124,12 @@ __GK_VF vec4 __gk_ldv4(const float* p, long long n, long long i) { vec4 v; __GK_
         // splits a line — with the array's place left to the stack, a
         // thread whose frame put it 16 bytes off ran a tiled matmul 1.2–1.5x
         // slower)
-        ( string_push_str src `#undef __GK_LC_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LC_` ) ( string_push_str src nm )
-        ( string_push_char src 32 ) ( string_push_str src ( __gkc_dty dt ) ) ( string_push_str src ` __gk_lc_` ) ( string_push_str src nm )
+        ( __gkc_def src `LC_` nm )
+        ( string_push_char src 32 ) ( __gkc_two src ( __gkc_dty dt ) ` __gk_lc_` ) ( string_push_str src nm )
         ( string_push_char src 91 ) ( string_push_int src z ) ( string_push_char src 93 )
         ( string_push_str src ? >= * z ? == dt 1 4 8 32 ` __attribute__((aligned(64))) = {}\n` ` = {}\n` )
-        ( string_push_str src `#undef __GK_LD_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LD_` ) ( string_push_str src nm ) ( string_push_str src `(i) ` )
-        ( string_push_str src ( __gkc_dld dt T ) ) ( string_push_str src `(__gk_lc_` ) ( string_push_str src nm ) ( string_push_str src `, ` ) ( string_push_int src z ) ( string_push_str src `, (long long)(i))\n` )
-        ( string_push_str src `#undef __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `(i, v) ` )
-        ( string_push_str src ( __gkc_dst dt T ) ) ( string_push_str src `(__gk_lc_` ) ( string_push_str src nm ) ( string_push_str src `, ` ) ( string_push_int src z ) ( string_push_str src `, (long long)(i), (v))\n` )
+        ( __gkc_def src `LD_` nm ) ( __gkc_two src `(i) ` ( __gkc_dld dt T ) ) ( __gkc_at_arr src `(__gk_lc_` nm z `, (long long)(i))\n` )
+        ( __gkc_def src `ST_` nm ) ( __gkc_two src `(i, v) ` ( __gkc_dst dt T ) ) ( __gkc_at_arr src `(__gk_lc_` nm z `, (long long)(i), (v))\n` )
         = k + k 1
     }
 }
@@ -1160,13 +1179,13 @@ __GK_VF vec4 __gk_ldv4(const float* p, long long n, long long i) { vec4 v; __GK_
         : String ks ( string_from ( nurl_str_int k ) )
         : String gs ( string_from ( nurl_str_int ( vec_at [i] grp k ) ) )
         ? | < kd 4 > kd 5 {
-            ( string_push_str src `#undef __GK_LD_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LD_` ) ( string_push_str src nm )
+            ( __gkc_def src `LD_` nm )
             ( string_push_str src ? ( __gkc_isf kd ) `(i) __gk_ldd` `(i) __gk_ldl` )
             ( string_push_str src ? narrow `32(__gk_p` `(__gk_p` )
             ( string_push_str src ( string_data ks ) ) ( string_push_str src `, __gk_n` ) ( string_push_str src ( string_data gs ) )
             ( string_push_str src `, (long long)(i))\n` )
             ? | | == kd 1 == kd 3 | == kd 10 == kd 11 {
-                ( string_push_str src `#undef __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_ST_` ) ( string_push_str src nm )
+                ( __gkc_def src `ST_` nm )
                 ( string_push_str src ? ( __gkc_isf kd ) `(i, v) __gk_std(__gk_p` `(i, v) __gk_stl(__gk_p` )
                 ( string_push_str src ( string_data ks ) ) ( string_push_str src `, __gk_n` ) ( string_push_str src ( string_data gs ) )
                 ( string_push_str src `, (long long)(i), (v))\n` )
@@ -1176,7 +1195,7 @@ __GK_VF vec4 __gk_ldv4(const float* p, long long n, long long i) { vec4 v; __GK_
     }
     ( __gkc_local_src src lcn lct lcz )
     ( __gkc_window_src src c wn wb wd )
-    ( string_push_str src `extern "C" __global__ void ` ) ( string_push_str src kname ) ( string_push_char src 40 )
+    ( __gkc_two src `extern "C" __global__ void ` kname ) ( string_push_char src 40 )
     = k 0
     ~ < k nb {
         : s nm ( string_data ( vec_at [String] . c names k ) )
@@ -1192,14 +1211,13 @@ __GK_VF vec4 __gk_ldv4(const float* p, long long n, long long i) { vec4 v; __GK_
         ( string_push_str src `, ` )
         = k + k 1
     }
-    ( string_push_str src `long long __gk_nt) {
+    ( __gkc_two src `long long __gk_nt) {
 long long gid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
 if (gid >= __gk_nt) return;
 long long nthreads = __gk_nt;
 (void)nthreads;
 {
-` )
-    ( string_push_str src body )
+` body )
     ( string_push_str src `
 }
 }
@@ -2058,26 +2076,26 @@ unsafe @ __gkc_host_build inout GkCall c s kname s body i nthreads i block → (
         // A window that does not fit — an empty one included, whose
         // offset nothing else bounds — becomes the empty window at 0
         // (the buffer has an element 0: a launch refuses empty buffers).
-        ( string_push_str src `#undef __GK_WCHK_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_WCHK_` ) ( string_push_str src nm )
-        ( string_push_str src `(o, l, s) if ((o) < 0 || (l) <= 0 || (s) < 1 || (o) >= ` ) ( string_push_str src ln )
-        ( string_push_str src ` || __GK_PAST((l) - 1, (s), ` ) ( string_push_str src ln )
+        ( __gkc_def src `WCHK_` nm )
+        ( __gkc_two src `(o, l, s) if ((o) < 0 || (l) <= 0 || (s) < 1 || (o) >= ` ln )
+        ( __gkc_two src ` || __GK_PAST((l) - 1, (s), ` ln )
         ( string_push_str src ` - 1 - (o))) { (o) = 0; (l) = 0; }\n` )
     } {}
     ? used2 {
         // A 2-D window: rows of `nc` elements, `s` apart. The last
         // element, o + (nr - 1)·s + nc - 1, is inside the buffer.
-        ( string_push_str src `#undef __GK_WCHK2_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_WCHK2_` ) ( string_push_str src nm )
-        ( string_push_str src `(o, nr, s, nc) if ((o) < 0 || (nr) <= 0 || (nc) <= 0 || (s) < 1 || (o) >= ` ) ( string_push_str src ln )
-        ( string_push_str src ` || (nc) - 1 > ` ) ( string_push_str src ln ) ( string_push_str src ` - 1 - (o) || __GK_PAST((nr) - 1, (s), ` ) ( string_push_str src ln )
+        ( __gkc_def src `WCHK2_` nm )
+        ( __gkc_two src `(o, nr, s, nc) if ((o) < 0 || (nr) <= 0 || (nc) <= 0 || (s) < 1 || (o) >= ` ln )
+        ( __gkc_two src ` || (nc) - 1 > ` ln ) ( __gkc_two src ` - 1 - (o) || __GK_PAST((nr) - 1, (s), ` ln )
         ( string_push_str src ` - (o) - (nc))) { (o) = 0; (nr) = 0; (nc) = 0; }\n` )
     } {}
     ? used3 {
         // A 3-D window: `np` planes `ps` apart, each `nr` rows of `nc`
         // elements `s` apart. The last element, o + (np - 1)·ps +
         // (nr - 1)·s + nc - 1, is inside the buffer.
-        ( string_push_str src `#undef __GK_WCHK3_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_WCHK3_` ) ( string_push_str src nm )
-        ( string_push_str src `(o, np, ps, nr, s, nc) if ((o) < 0 || (np) <= 0 || (nr) <= 0 || (nc) <= 0 || (ps) < 1 || (s) < 1 || (o) >= ` ) ( string_push_str src ln )
-        ( string_push_str src ` || (nc) - 1 > ` ) ( string_push_str src ln ) ( string_push_str src ` - 1 - (o) || __GK_PAST2((np) - 1, (ps), (nr) - 1, (s), ` ) ( string_push_str src ln )
+        ( __gkc_def src `WCHK3_` nm )
+        ( __gkc_two src `(o, np, ps, nr, s, nc) if ((o) < 0 || (np) <= 0 || (nr) <= 0 || (nc) <= 0 || (ps) < 1 || (s) < 1 || (o) >= ` ln )
+        ( __gkc_two src ` || (nc) - 1 > ` ln ) ( __gkc_two src ` - 1 - (o) || __GK_PAST2((np) - 1, (ps), (nr) - 1, (s), ` ln )
         ( string_push_str src ` - (o) - (nc))) { (o) = 0; (np) = 0; (nr) = 0; (nc) = 0; }\n` )
     } {}
     = j 0
@@ -2085,29 +2103,29 @@ unsafe @ __gkc_host_build inout GkCall c s kname s body i nthreads i block → (
         ? ( __gkc_eq ( string_data ( vec_at [String] wb j ) ) nm ) {
             : s w ( string_data ( vec_at [String] wn j ) )
             ? == 3 ( vec_at [i] wd j ) {
-                ( string_push_str src `#undef __GK_LD3_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_LD3_` ) ( string_push_str src w )
-                ( string_push_str src ? bytes `(q, r, c) ((unsigned int)` `(q, r, c) (` ) ( string_push_str src cv ) ( string_push_str src p ) ( string_push_str src `[__gk_wo_` ) ( string_push_str src w )
-                ( string_push_str src ` + __GK_WI((q), __gk_wp_` ) ( string_push_str src w ) ( string_push_str src `) * __gk_wq_` ) ( string_push_str src w )
-                ( string_push_str src ` + __GK_WI((r), __gk_wr_` ) ( string_push_str src w ) ( string_push_str src `) * __gk_ws_` ) ( string_push_str src w )
-                ( string_push_str src ` + __GK_WI((c), __gk_wc_` ) ( string_push_str src w ) ( string_push_str src `)])` ) ( string_push_str src cl ) ( string_push_str src `\n` )
+                ( __gkc_def src `LD3_` w )
+                ( string_push_str src ? bytes `(q, r, c) ((unsigned int)` `(q, r, c) (` ) ( __gkc_two src cv p ) ( __gkc_two src `[__gk_wo_` w )
+                ( __gkc_two src ` + __GK_WI((q), __gk_wp_` w ) ( __gkc_two src `) * __gk_wq_` w )
+                ( __gkc_two src ` + __GK_WI((r), __gk_wr_` w ) ( __gkc_two src `) * __gk_ws_` w )
+                ( __gkc_two src ` + __GK_WI((c), __gk_wc_` w ) ( __gkc_two src `)])` cl ) ( string_push_str src `\n` )
                 ? wrt {
-                    ( string_push_str src `#undef __GK_ST3_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_ST3_` ) ( string_push_str src w )
-                    ( string_push_str src `(q, r, c, v) __GK_WST3(` ) ( string_push_str src p )
-                    ( string_push_str src `, __gk_wo_` ) ( string_push_str src w ) ( string_push_str src `, __gk_wp_` ) ( string_push_str src w )
-                    ( string_push_str src `, __gk_wq_` ) ( string_push_str src w ) ( string_push_str src `, __gk_wr_` ) ( string_push_str src w )
-                    ( string_push_str src `, __gk_ws_` ) ( string_push_str src w ) ( string_push_str src `, __gk_wc_` ) ( string_push_str src w )
+                    ( __gkc_def src `ST3_` w )
+                    ( __gkc_two src `(q, r, c, v) __GK_WST3(` p )
+                    ( __gkc_two src `, __gk_wo_` w ) ( __gkc_two src `, __gk_wp_` w )
+                    ( __gkc_two src `, __gk_wq_` w ) ( __gkc_two src `, __gk_wr_` w )
+                    ( __gkc_two src `, __gk_ws_` w ) ( __gkc_two src `, __gk_wc_` w )
                     ( string_push_str src ? st8 `, (q), (r), (c), (unsigned int)(v))\n` `, (q), (r), (c), (v))\n` )
                 } {}
             } ? == 2 ( vec_at [i] wd j ) {
-                ( string_push_str src `#undef __GK_LD2_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_LD2_` ) ( string_push_str src w )
-                ( string_push_str src ? bytes `(r, c) ((unsigned int)` `(r, c) (` ) ( string_push_str src cv ) ( string_push_str src p ) ( string_push_str src `[__gk_wo_` ) ( string_push_str src w )
-                ( string_push_str src ` + __GK_WI((r), __gk_wr_` ) ( string_push_str src w ) ( string_push_str src `) * __gk_ws_` ) ( string_push_str src w )
-                ( string_push_str src ` + __GK_WI((c), __gk_wc_` ) ( string_push_str src w ) ( string_push_str src `)])` ) ( string_push_str src cl ) ( string_push_str src `\n` )
+                ( __gkc_def src `LD2_` w )
+                ( string_push_str src ? bytes `(r, c) ((unsigned int)` `(r, c) (` ) ( __gkc_two src cv p ) ( __gkc_two src `[__gk_wo_` w )
+                ( __gkc_two src ` + __GK_WI((r), __gk_wr_` w ) ( __gkc_two src `) * __gk_ws_` w )
+                ( __gkc_two src ` + __GK_WI((c), __gk_wc_` w ) ( __gkc_two src `)])` cl ) ( string_push_str src `\n` )
                 ? wrt {
-                    ( string_push_str src `#undef __GK_ST2_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_ST2_` ) ( string_push_str src w )
-                    ( string_push_str src `(r, c, v) __GK_WST2(` ) ( string_push_str src p )
-                    ( string_push_str src `, __gk_wo_` ) ( string_push_str src w ) ( string_push_str src `, __gk_wr_` ) ( string_push_str src w )
-                    ( string_push_str src `, __gk_ws_` ) ( string_push_str src w ) ( string_push_str src `, __gk_wc_` ) ( string_push_str src w )
+                    ( __gkc_def src `ST2_` w )
+                    ( __gkc_two src `(r, c, v) __GK_WST2(` p )
+                    ( __gkc_two src `, __gk_wo_` w ) ( __gkc_two src `, __gk_wr_` w )
+                    ( __gkc_two src `, __gk_ws_` w ) ( __gkc_two src `, __gk_wc_` w )
                     ( string_push_str src ? st8 `, (r), (c), (unsigned int)(v))\n` `, (r), (c), (v))\n` )
                 } {}
             } {
@@ -2117,23 +2135,23 @@ unsafe @ __gkc_host_build inout GkCall c s kname s body i nthreads i block → (
                     // inside the window, else the window's first whole word;
                     // a window holding no whole word (or strided) reads its
                     // buffer's word, clamped as a buffer load is
-                    ( string_push_str src `#undef __GK_LD16_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_LD16_` ) ( string_push_str src w )
-                    ( string_push_str src `(i) __gk_wword(` ) ( string_push_str src p ) ( string_push_str src `, ` ) ( string_push_str src ln )
-                    ( string_push_str src `, __gk_wo_` ) ( string_push_str src w ) ( string_push_str src `, __gk_wl_` ) ( string_push_str src w ) ( string_push_str src `, __gk_ws_` ) ( string_push_str src w ) ( string_push_str src `, (long long)(i), 2)\n` )
-                    ( string_push_str src `#undef __GK_LD32_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_LD32_` ) ( string_push_str src w )
-                    ( string_push_str src `(i) __gk_wword(` ) ( string_push_str src p ) ( string_push_str src `, ` ) ( string_push_str src ln )
-                    ( string_push_str src `, __gk_wo_` ) ( string_push_str src w ) ( string_push_str src `, __gk_wl_` ) ( string_push_str src w ) ( string_push_str src `, __gk_ws_` ) ( string_push_str src w ) ( string_push_str src `, (long long)(i), 4)\n` )
+                    ( __gkc_def src `LD16_` w )
+                    ( __gkc_two src `(i) __gk_wword(` p ) ( __gkc_two src `, ` ln )
+                    ( __gkc_two src `, __gk_wo_` w ) ( __gkc_two src `, __gk_wl_` w ) ( __gkc_two src `, __gk_ws_` w ) ( string_push_str src `, (long long)(i), 2)\n` )
+                    ( __gkc_def src `LD32_` w )
+                    ( __gkc_two src `(i) __gk_wword(` p ) ( __gkc_two src `, ` ln )
+                    ( __gkc_two src `, __gk_wo_` w ) ( __gkc_two src `, __gk_wl_` w ) ( __gkc_two src `, __gk_ws_` w ) ( string_push_str src `, (long long)(i), 4)\n` )
                 } {}
                 // (a byte window's load is the byte, as a byte buffer's LD is)
-                ( string_push_str src `#undef __GK_LD_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_LD_` ) ( string_push_str src w )
-                ( string_push_str src ? bytes `(i) ((unsigned int)` `(i) (` ) ( string_push_str src cv ) ( string_push_str src p ) ( string_push_str src `[__gk_wo_` ) ( string_push_str src w )
-                ( string_push_str src ` + __GK_WI((i), __gk_wl_` ) ( string_push_str src w )
-                ( string_push_str src `) * __gk_ws_` ) ( string_push_str src w ) ( string_push_str src `])` ) ( string_push_str src cl ) ( string_push_str src `\n` )
+                ( __gkc_def src `LD_` w )
+                ( string_push_str src ? bytes `(i) ((unsigned int)` `(i) (` ) ( __gkc_two src cv p ) ( __gkc_two src `[__gk_wo_` w )
+                ( __gkc_two src ` + __GK_WI((i), __gk_wl_` w )
+                ( __gkc_two src `) * __gk_ws_` w ) ( __gkc_two src `])` cl ) ( string_push_str src `\n` )
                 ? wrt {
-                    ( string_push_str src `#undef __GK_ST_` ) ( string_push_str src w ) ( string_push_str src `\n#define __GK_ST_` ) ( string_push_str src w )
-                    ( string_push_str src `(i, v) __GK_WST(` ) ( string_push_str src p )
-                    ( string_push_str src `, __gk_wo_` ) ( string_push_str src w ) ( string_push_str src `, __gk_wl_` ) ( string_push_str src w )
-                    ( string_push_str src `, __gk_ws_` ) ( string_push_str src w ) ( string_push_str src ? st8 `, (i), (unsigned int)(v))\n` `, (i), (v))\n` )
+                    ( __gkc_def src `ST_` w )
+                    ( __gkc_two src `(i, v) __GK_WST(` p )
+                    ( __gkc_two src `, __gk_wo_` w ) ( __gkc_two src `, __gk_wl_` w )
+                    ( __gkc_two src `, __gk_ws_` w ) ( string_push_str src ? st8 `, (i), (unsigned int)(v))\n` `, (i), (v))\n` )
                 } {}
             }
         } {}
@@ -2151,6 +2169,7 @@ unsafe @ __gkc_host_build inout GkCall c s kname s body i nthreads i block → (
 }
 
 @ __gkc_source_dev GkCall c s ent s body ( Vec String ) shn ( Vec i ) sht ( Vec i ) shz b coop b narrow ( Vec String ) lcn ( Vec i ) lct ( Vec i ) lcz i block ( Vec String ) wn ( Vec String ) wb ( Vec i ) wd → String {
+    : b wants4 >= ( nurl_str_find body `LDV4` ) 0
     : ~ String src ( string_from ( __gkc_header ) )
     ? ( __gkc_wants_vec body ) { ( string_push_str src ( __gkc_vec_header ) ) } {}
     ? coop {
@@ -2328,49 +2347,39 @@ static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0
         ? | == kd 8 == kd 9 {
             : s nm ( string_data ( vec_at [String] . c names k ) )
             : i dt . ( __gkc_dbuf c k ) dtype
-            ( string_push_str src `#undef __GK_LD_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LD_` ) ( string_push_str src nm ) ( string_push_str src `(i) ` )
-            ( string_push_str src ( __gkc_dld dt narrow ) ) ( string_push_str src `(__gk_p` ) ( string_push_int src k )
-            ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i))\n` )
+            ( __gkc_def src `LD_` nm ) ( __gkc_two src `(i) ` ( __gkc_dld dt narrow ) ) ( __gkc_at_buf src `(__gk_p` k `, (long long)(i))\n` )
             ? ( __gkc_aligned4 c k ) {
-                ( string_push_str src `#undef __GK_LD4_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LD4_` ) ( string_push_str src nm )
-                ( string_push_str src ? narrow `(i, a0, a1, a2, a3) __GK_LD4N(__gk_p` `(i, a0, a1, a2, a3) __GK_LD4W(__gk_p` ) ( string_push_int src k )
-                ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i), a0, a1, a2, a3)\n` )
-                ( string_push_str src `#undef __GK_LDV4_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LDV4_` ) ( string_push_str src nm )
-                ( string_push_str src `(i) __gk_ldv4(__gk_p` ) ( string_push_int src k )
-                ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i))\n` )
+                ( __gkc_def src `LD4_` nm )
+                ( __gkc_at_buf src ? narrow `(i, a0, a1, a2, a3) __GK_LD4N(__gk_p` `(i, a0, a1, a2, a3) __GK_LD4W(__gk_p` k `, (long long)(i), a0, a1, a2, a3)\n` )
+                ? wants4 {
+                    ( __gkc_def src `LDV4_` nm )
+                    ( __gkc_at_buf src `(i) __gk_ldv4(__gk_p` k `, (long long)(i))\n` )
+                } {}
             } {}
             ? == kd 9 {
-                ( string_push_str src `#undef __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `(i, v) ` )
-                ( string_push_str src ( __gkc_dst dt narrow ) ) ( string_push_str src `(__gk_p` ) ( string_push_int src k )
-                ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i), (v))\n` )
+                ( __gkc_def src `ST_` nm ) ( __gkc_two src `(i, v) ` ( __gkc_dst dt narrow ) ) ( __gkc_at_buf src `(__gk_p` k `, (long long)(i), (v))\n` )
             } {}
         } {}
         ? == kd 12 {
             : s nm ( string_data ( vec_at [String] . c names k ) )
-            ( string_push_str src `#undef __GK_LD_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LD_` ) ( string_push_str src nm ) ( string_push_str src `(i) ` )
-            ( string_push_str src ? . ( __gkc_hbuf c k ) bf `__gk_ldb` `__gk_ldh` ) ( string_push_str src ? narrow `32(__gk_p` `(__gk_p` ) ( string_push_int src k )
-            ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i))\n` )
+            ( __gkc_def src `LD_` nm ) ( string_push_str src `(i) ` )
+            ( string_push_str src ? . ( __gkc_hbuf c k ) bf `__gk_ldb` `__gk_ldh` ) ( __gkc_at_buf src ? narrow `32(__gk_p` `(__gk_p` k `, (long long)(i))\n` )
         } {}
         ? | == kd 13 == kd 14 {
             : s nm ( string_data ( vec_at [String] . c names k ) )
             ? == kd 14 {
-                ( string_push_str src `#undef __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_ST_` ) ( string_push_str src nm )
-                ( string_push_str src ? narrow `(i, v) __gk_stu8_32(__gk_p` `(i, v) __gk_stu8(__gk_p` ) ( string_push_int src k )
-                ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i), (v))\n` )
+                ( __gkc_def src `ST_` nm )
+                ( __gkc_at_buf src ? narrow `(i, v) __gk_stu8_32(__gk_p` `(i, v) __gk_stu8(__gk_p` k `, (long long)(i), (v))\n` )
             } {}
             ? ( __gkc_alignedq c k ) {
-                ( string_push_str src `#undef __GK_LDQ_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LDQ_` ) ( string_push_str src nm )
-                ( string_push_str src ? narrow `(i, a0, a1, a2, a3) __GK_LDQN(__gk_p` `(i, a0, a1, a2, a3) __GK_LDQW(__gk_p` ) ( string_push_int src k )
-                ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i), a0, a1, a2, a3)\n` )
+                ( __gkc_def src `LDQ_` nm )
+                ( __gkc_at_buf src ? narrow `(i, a0, a1, a2, a3) __GK_LDQN(__gk_p` `(i, a0, a1, a2, a3) __GK_LDQW(__gk_p` k `, (long long)(i), a0, a1, a2, a3)\n` )
             } {}
             : ~ i w8 0
             ~ < w8 3 {
                 : s pre ? == w8 0 `LD_` ? == w8 1 `LD16_` `LD32_`
                 : s fn ? == w8 0 `__gk_ldu8` ? == w8 1 `__gk_ldu16` `__gk_ldu32`
-                ( string_push_str src `#undef __GK_` ) ( string_push_str src pre ) ( string_push_str src nm )
-                ( string_push_str src `\n#define __GK_` ) ( string_push_str src pre ) ( string_push_str src nm ) ( string_push_str src `(i) ` )
-                ( string_push_str src fn ) ( string_push_str src ? narrow `_32(__gk_p` `(__gk_p` ) ( string_push_int src k )
-                ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i))\n` )
+                ( __gkc_def src pre nm ) ( __gkc_two src `(i) ` fn ) ( __gkc_at_buf src ? narrow `_32(__gk_p` `(__gk_p` k `, (long long)(i))\n` )
                 = w8 + w8 1
             }
         } {}
@@ -2380,10 +2389,8 @@ static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0
             ~ < w8 3 {
                 : s pre ? == w8 0 `LD_` ? == w8 1 `LD16_` `LD32_`
                 : s fn ? == w8 0 `(i) __gk_ldp8(__gk_p` ? == w8 1 `(i) __gk_ldp16(__gk_p` `(i) __gk_ldp32(__gk_p`
-                ( string_push_str src `#undef __GK_` ) ( string_push_str src pre ) ( string_push_str src nm )
-                ( string_push_str src `\n#define __GK_` ) ( string_push_str src pre ) ( string_push_str src nm )
-                ( string_push_str src fn ) ( string_push_int src k )
-                ( string_push_str src `, __gk_n` ) ( string_push_int src k ) ( string_push_str src `, (long long)(i))\n` )
+                ( __gkc_def src pre nm )
+                ( __gkc_at_buf src fn k `, (long long)(i))\n` )
                 = w8 + w8 1
             }
         } {}
@@ -2401,23 +2408,27 @@ static inline void __gk_imma16816(unsigned a0, unsigned a1, unsigned b0, int* c0
         // (a float array of whole groups of four is 16-byte aligned, and
         // LD4 reads it a group at a time: one 16-byte shared load)
         : b sh4 & == ty 1 & >= z 4 == % z 4 0
-        ( string_push_str src `#undef __GK_SH_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_SH_` ) ( string_push_str src nm ) ( string_push_str src ? sh4 ` alignas(16) __shared__ ` ` __shared__ ` )
-        ( string_push_str src ( __gkc_dty dt ) ) ( string_push_str src ` __gk_sh_` ) ( string_push_str src nm )
+        ( __gkc_def src `SH_` nm ) ( string_push_str src ? sh4 ` alignas(16) __shared__ ` ` __shared__ ` )
+        ( __gkc_two src ( __gkc_dty dt ) ` __gk_sh_` ) ( string_push_str src nm )
         ( string_push_char src 91 ) ( string_push_int src z ) ( string_push_char src 93 )
         ( string_push_str src `; for (long long __gk_z = tid; __gk_z < ` ) ( string_push_int src z )
-        ( string_push_str src `; __gk_z += bdim) __gk_sh_` ) ( string_push_str src nm ) ( string_push_str src `[__gk_z] = 0; __syncthreads()\n` )
-        ( string_push_str src `#undef __GK_LD_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LD_` ) ( string_push_str src nm ) ( string_push_str src `(i) ` ) ( string_push_str src ( __gkc_dld dt narrow ) )
-        ( string_push_str src `(__gk_sh_` ) ( string_push_str src nm ) ( string_push_str src `, ` ) ( string_push_int src z ) ( string_push_str src `, (long long)(i))\n` )
-        ( string_push_str src `#undef __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_ST_` ) ( string_push_str src nm ) ( string_push_str src `(i, v) ` ) ( string_push_str src ( __gkc_dst dt narrow ) )
-        ( string_push_str src `(__gk_sh_` ) ( string_push_str src nm ) ( string_push_str src `, ` ) ( string_push_int src z ) ( string_push_str src `, (long long)(i), (v))\n` )
+        ( __gkc_two src `; __gk_z += bdim) __gk_sh_` nm ) ( string_push_str src `[__gk_z] = 0; __syncthreads()\n` )
+        ( __gkc_def src `LD_` nm ) ( __gkc_two src `(i) ` ( __gkc_dld dt narrow ) )
+        ( __gkc_at_arr src `(__gk_sh_` nm z `, (long long)(i))\n` )
+        ( __gkc_def src `ST_` nm ) ( __gkc_two src `(i, v) ` ( __gkc_dst dt narrow ) )
+        ( __gkc_at_arr src `(__gk_sh_` nm z `, (long long)(i), (v))\n` )
         ? sh4 {
-            ( string_push_str src `#undef __GK_LD4_` ) ( string_push_str src nm ) ( string_push_str src `\n#define __GK_LD4_` ) ( string_push_str src nm )
-            ( string_push_str src `(i, a0, a1, a2, a3) __GK_LD4N(__gk_sh_` ) ( string_push_str src nm ) ( string_push_str src `, ` ) ( string_push_int src z ) ( string_push_str src `, (long long)(i), a0, a1, a2, a3)\n` )
+            ( __gkc_def src `LD4_` nm )
+            ( __gkc_at_arr src `(i, a0, a1, a2, a3) __GK_LD4N(__gk_sh_` nm z `, (long long)(i), a0, a1, a2, a3)\n` )
+            ? wants4 {
+                ( __gkc_def src `LDV4_` nm )
+                ( __gkc_at_arr src `(i) __gk_ldv4(__gk_sh_` nm z `, (long long)(i))\n` )
+            } {}
         } {}
         = k + k 1
     }
     ( __gkc_shwindow_src src shn shz wn wb wd )
-    ( string_push_str src `extern "C" __global__ void ` ) ( string_push_str src ent ) ( string_push_char src 40 )
+    ( __gkc_two src `extern "C" __global__ void ` ent ) ( string_push_char src 40 )
     = k 0
     ~ < k nb {
         : i kd ( vec_at [i] . c kinds k )
@@ -2476,9 +2487,8 @@ long long gid = bid * bdim + tid; long long nthreads = nblocks * bdim;
             = k + k 1
         }
     } {}
-    ( string_push_str src `{
-` )
-    ( string_push_str src body )
+    ( __gkc_two src `{
+` body )
     ( string_push_str src `
 }
 }
