@@ -6706,9 +6706,10 @@ $ `tv_init.nu`
         ( string_push_str w ( string_data ? > ( string_len lax ) 0 lax . r reason ) )
         ^ ( __tv_res_unsup ( string_data . f name ) ( string_data w ) )
     } {}
-    // (AGORA-2211: …nor is one that the journal has, with a value of its own and no release)
-    ? && journal == . r status 2 {
-        : String own ( tj_unreleased f )
+    // (AGORA-2211: …nor is the result's, stored in once more after its registration: what the walk
+    // says of its leak is not of the binary)
+    ? && && journal == . r status 2 ( string_contains . r reason `leaks or remains journaled` ) {
+        : String own ( tj_result_slot f )
         ? > ( string_len own ) 0 {
             : String w ( string_from `an owning slot ` )
             ( string_push_str w ( string_data own ) )

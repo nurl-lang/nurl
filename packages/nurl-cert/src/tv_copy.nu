@@ -103,8 +103,9 @@ $ `llvm_ir.nu`
     }
 }
 
-// A slot of `f` in the journal that is no copy's, and that no `@__dropif_` names; empty for none.
-@ tj_unreleased LlFn f → String {
+// The slot of `f`'s result, which each `^` stores in and registers under a flag of its own (nurlc has one
+// where a `defer` or a destructor runs behind it), and that no `@__dropif_` names; empty for none.
+@ tj_result_slot LlFn f → String {
     : ( HashMap String i ) copies ( tj_copies f )
     : ( HashMap String i ) let_go ( map_new [String i] )
     : ( Vec String ) had ( vec_new [String] )
@@ -112,7 +113,10 @@ $ `llvm_ir.nu`
     : ~ i k 0
     ~ < k ( vec_len [String] had ) {
         : String sl ( vec_at [String] had k )
-        ? ! | ( ll_map_has copies ( string_data sl ) ) ( ll_map_has let_go ( string_data sl ) ) { ^ ( string_clone sl ) } {}
+        : ~ i times 0
+        : ~ i q 0
+        ~ < q ( vec_len [String] had ) { ? ( string_eq sl ( vec_at [String] had q ) ) { = times + times 1 } {} = q + q 1 }
+        ? && > times 1 ! | ( ll_map_has copies ( string_data sl ) ) ( ll_map_has let_go ( string_data sl ) ) { ^ ( string_clone sl ) } {}
         = k + k 1
     }
     ^ ( string_new )
