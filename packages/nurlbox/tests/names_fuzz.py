@@ -7,7 +7,7 @@ it, and afterwards the same tree and the same kind of status as with GNU's tool.
 
     tests/names_fuzz.py NURLBOX [COMMANDS] [SEED]
 """
-import os, random, shutil, stat, subprocess, sys, tempfile
+import os, random, re, shutil, stat, subprocess, sys, tempfile
 
 NB = os.path.abspath(sys.argv[1])
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
@@ -70,6 +70,20 @@ def look(root):
     return out
 
 
+def real(name):
+    """The name in the planted tree that `name` leads to."""
+    top = os.path.realpath(os.path.join(work, "before"))
+    return os.path.relpath(os.path.realpath(os.path.join(top, name)), top)
+
+
+def without(t, tops):
+    """The tree `t` but for what is under `tops`."""
+    kept = lambda p: not any(p == top or p.startswith(top + "/") for top in tops)
+    out = {k: v for k, v in t.items() if k != "shared" and kept(k)}
+    out["shared"] = [v for v in ([p for p in s if kept(p)] for s in t["shared"]) if len(v) > 1]
+    return out
+
+
 work = tempfile.mkdtemp(prefix="nurlbox-names.")
 fails = 0
 try:
@@ -87,15 +101,18 @@ try:
             subprocess.run(["rm", "-rf", where])
         (a_bad, a, a_said), (b_bad, b, b_said) = got
         # (What `-n` answers for a file it leaves is not the same in all versions.)
-        if "-n" in args:
+        if "-n" in args and a == b and all(os.path.lexists(os.path.join(work, "before", n)) for n in args if n[0] != "-"):
             a_bad = b_bad
         # (`-L` over a link to where the copy goes has no end with GNU's.)
         if "name too long" in b_said and a_bad:
             continue
         # GNU's copies a directory into itself as far as it was before, and says
-        # that it does not; here nothing is copied.
+        # that it does not; here that is not copied: nothing is changed, or all else
+        # is the same.
         if "into itself" in b_said and a_bad and tool == "cp":
-            continue
+            if all(a.get(k) == v for k, v in before.items() if k != "shared"):
+                continue
+            b = without(b, [real(n) for n in re.findall("into itself, '([^']+)'", b_said)])
         # A link put where it is already, or in the place of what it is to lead to:
         # refused, where GNU's sometimes does it.
         if tool == "ln" and "are the same file" in a_said and all(a.get(k) == v for k, v in before.items() if k != "shared"):

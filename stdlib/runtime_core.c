@@ -3578,6 +3578,9 @@ const char* nurl_read_source_stdin(const char *name) {
 #  include <sys/time.h>
 #  include <sys/utsname.h>
 #  include <sys/statvfs.h>
+#  if defined(__linux__)
+#    include <sys/xattr.h>
+#  endif
 #endif
 #ifdef _WIN32
 #  include <sys/utime.h>
@@ -3895,16 +3898,51 @@ long long nurl_utimes_set(const char *path, long long atime, long long ansec,
 #endif
 }
 
-/* Owner and group of an entry, a symlink's own; -1 leaves one as it is. 0, or -1
- * with errno (ENOSYS on Windows, whose files have no such numbers). */
-long long nurl_owner_set(const char *path, long long uid, long long gid) {
+/* Owner and group of an entry, with `follow` of what a symlink leads to, else the
+ * link's own; -1 leaves one as it is. 0, or -1 with errno (ENOSYS on Windows, whose
+ * files have no such numbers). */
+long long nurl_owner_set(const char *path, long long uid, long long gid, long long follow) {
 #if defined(_WIN32) || defined(__wasi__)
-    (void)path; (void)uid; (void)gid;
+    (void)path; (void)uid; (void)gid; (void)follow;
     errno = ENOSYS;
     return -1;
 #else
-    return path && lchown(path, (uid_t)uid, (gid_t)gid) == 0 ? 0 : -1;
+    if (!path) return -1;
+    return (follow ? chown : lchown)(path, (uid_t)uid, (gid_t)gid) == 0 ? 0 : -1;
 #endif
+}
+
+/* What `from` lets others do beyond its permission bits (Linux: a POSIX ACL; a
+ * directory's default one, too), for `to`. A `from` without any takes away what `to`
+ * has: a file that is made in a directory with a default ACL has got that one, and
+ * the next chmod gives it effect. 0, or -1 with errno: ENOTSUP where the file system
+ * of `to` knows no ACL and `from` has one. Elsewhere there is nothing to do. */
+long long nurl_acl_copy(const char *from, const char *to) {
+#if defined(__linux__)
+    static const char *const names[2] = { "system.posix_acl_access", "system.posix_acl_default" };
+    struct stat st;
+    if (!from || !to || stat(to, &st) != 0) return -1;
+    for (int k = 0; k < (S_ISDIR(st.st_mode) ? 2 : 1); k++) {
+        ssize_t n = getxattr(from, names[k], NULL, 0);
+        int rc;
+        if (n > 0) {
+            void *acl = malloc((size_t)n);
+            if (!acl) { errno = ENOMEM; return -1; }
+            n = getxattr(from, names[k], acl, (size_t)n);
+            rc = n > 0 ? setxattr(to, names[k], acl, (size_t)n, 0) : -1;
+            int why = errno;
+            free(acl);
+            errno = why;
+            if (rc != 0) return -1;
+            continue;
+        }
+        rc = n == 0 || errno == ENODATA || errno == ENOTSUP || errno == ENOSYS ? removexattr(to, names[k]) : -1;
+        if (rc != 0 && errno != ENODATA && errno != ENOTSUP && errno != ENOSYS) return -1;
+    }
+#else
+    (void)from; (void)to;
+#endif
+    return 0;
 }
 
 /* The permission bits that a new file or directory does not get, set to `mask`:

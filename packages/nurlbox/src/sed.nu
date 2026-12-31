@@ -698,8 +698,12 @@ $ `stdlib/core/slice.nu`
                     } { = have_space F }
                 } {}
             }
+            // (Half of the input is not all of it: with -i it must not take the place
+            // of the file.)
+            : b broken ( bufreader_error br )
             ( bufreader_close br )
-            ^ 0
+            ? broken { ( bx_err_at path ( bx_ioerr @ IoErr { ReadFailed } ) ) } {}
+            ^ ? broken 1 0
         }
     }
 }
@@ -719,7 +723,7 @@ $ `stdlib/core/slice.nu`
     ? & read ! & . to ok closed { ( bx_err_at p ( bx_ioerr @ IoErr { WriteFailed } ) ) } {}
     : ~ b whole & & read . to ok closed
     ? whole {
-        ?? ( set_permissions tmp ( bx_own tmp . st uid . st gid ( stat_mode_bits st ) ) ) { T _ → {} F _ → {} }
+        ( bx_as p tmp st )
         ?? ( fs_rename tmp p ) { T _ → {} F e → { ( bx_err_at p ( bx_ioerr e ) ) = whole F } }
     } {}
     ? ! whole { ?? ( file_delete tmp ) { T _ → {} F _ → {} } } {}

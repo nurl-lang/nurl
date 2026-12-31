@@ -776,6 +776,8 @@ yes line | head -n 20000 > "$T/f"; chmod 640 "$T/f"
 printf 'line one\0line two\nline three\n' > "$T/z"; "$NB" sed -i 's/line/LINE/' "$T/z"
 [ "$(tr '\0' '@' < "$T/z")" = "$(printf 'LINE one@line two\nLINE three')" ] && ok || bad "sed -i of a file with a NUL"
 "$NB" sed -i s/a/b/ "$T/none" 2> /dev/null && bad "sed -i of nothing" || { [ ! -e "$T/none" ] && ok || bad "sed -i makes a file"; }
+# …and one whose end cannot be read keeps it. (A read of /proc/self/mem at 0 is an error.)
+if [ -r /proc/self/mem ]; then "$NB" sed p /proc/self/mem > /dev/null 2>&1 && bad "sed of what cannot be read" || ok; else SKIP=$((SKIP+1)); fi
 "$NB" sed -i 's/one/two/;q' "$T/z"; [ "$(tr '\0' '@' < "$T/z")" = "LINE two@line two" ] && ok || bad "sed -i with q"
 [ -z "$(ls -A "$T" | grep '^\.')" ] && ok || bad "sed -i leaves its own files behind"
 # A write that fails is the command's failure, inside of the shell too.
@@ -790,6 +792,14 @@ for c in "cp -i a b" "mv -i a b" "rm -i b"; do
     (cd "$T" && "$NB" $c < /dev/null > /dev/null 2>&1); [ "$(cat "$T/a" "$T/b" | tr '\n' ' ')" = "a b " ] && ok || bad "$c without an answer"
 done
 (cd "$T" && echo y | "$NB" cp -i a b 2> /dev/null); [ "$(cat "$T/b")" = a ] && ok || bad "cp -i with y"
+# …a link in the place of a file is asked about, too, and of -f, -i and -n the last holds.
+ln -s a "$T/la"; echo b > "$T/b"; (cd "$T" && "$NB" cp -ai la b < /dev/null > /dev/null 2>&1); [ ! -L "$T/b" ] && [ "$(cat "$T/b")" = b ] && ok || bad "cp -ai of a link without an answer"
+for c in "rm -if b" "rm -fi b" "mv -if a b" "mv -fi a b" "mv -nf a b" "mv -fn a b" "mv -in a b" "cp -in a b" "cp -ni a b"; do
+    echo a > "$T/a"; echo b > "$T/b"; (cd "$T" && "$NB" $c < /dev/null > /dev/null 2>&1); r="$(cat "$T/a" "$T/b" 2> /dev/null | tr '\n' ' ')"
+    case "$c" in "rm -if b"|"mv -if a b"|"mv -nf a b") w="a ";; *) w="a b ";; esac
+    [ "$r" = "$w" ] && ok || bad "$c: $r"
+done
+echo a > "$T/a"
 # The archive that is there is not emptied for one that cannot be made.
 cp "$T/f" "$T/x.tar"; "$NB" tar -cf "$T/x.tar" 2> /dev/null && bad "tar -c of nothing" || { cmp -s "$T/f" "$T/x.tar" && ok || bad "tar -c of nothing empties the archive"; }
 "$NB" tar -cxf "$T/y.tar" "$T/a" 2> /dev/null && bad "tar -cx" || ok
@@ -808,6 +818,47 @@ ln -s d2 "$T/dl"; touch "$T/d2/1"; "$NB" mv "$T/dl/" "$T/gone" 2> /dev/null; [ -
 # A FIFO in a tree is not waited for.
 mkdir "$T/pipes"; mkfifo "$T/pipes/p"; echo k > "$T/pipes/k"
 timeout 5 "$NB" cp -a "$T/pipes" "$T/pipes2" 2> /dev/null; [ $? = 1 ] && [ "$(cat "$T/pipes2/k")" = k ] && ok || bad "cp -a of a tree with a FIFO"
+# -L goes into no directory that it is in already; two links to one are two copies.
+mkdir -p "$T/ring/in" "$T/twice"; ln -s . "$T/ring/a"; ln -s .. "$T/ring/in/b"; echo r > "$T/ring/f"; ln -s ../d1 "$T/twice/1"; ln -s ../d1 "$T/twice/2"; echo d > "$T/d1/f"
+timeout 5 "$NB" cp -rL "$T/ring" "$T/ring2" 2> /dev/null; [ $? = 1 ] && [ "$(find "$T/ring2" | wc -l)" = 3 ] && [ "$(cat "$T/ring2/f")" = r ] && ok || bad "cp -rL round in a circle"
+"$NB" cp -rL "$T/twice" "$T/twice2" && [ "$(cat "$T/twice2/1/f" "$T/twice2/2/f" | tr '\n' ' ')" = "d d " ] && ok || bad "cp -rL of two links to one directory"
+# -f: the copy takes the place of what cannot be written to, and is read once.
+if [ "$(id -u)" != 0 ]; then
+    echo old > "$T/shut"; chmod 400 "$T/shut"; mkfifo "$T/once"; { echo new > "$T/once"; } & timeout 5 "$NB" cp -f "$T/once" "$T/shut"; wait
+    [ "$(cat "$T/shut")" = new ] && ok || bad "cp -f of a FIFO: $(cat "$T/shut")"
+    chmod 755 "$T/open"; echo old > "$T/shut2"; chmod 400 "$T/shut2"; "$NB" cp -f "$T/open" "$T/shut2"; [ "$(stat -c %a "$T/shut2")" = 755 ] && ok || bad "cp -f: the mode of the new file, $(stat -c %a "$T/shut2")"
+else SKIP=$((SKIP+2)); fi
+# What the others may do is what they might with the original, however the directory
+# has it for new files (its default access control list).
+if command -v python3 > /dev/null && python3 - "$T" <<'PY'
+import os, struct, sys
+def acl(*entries): return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", t, p, i) for t, p, i in entries)
+NONE = 0xffffffff
+d = os.path.join(sys.argv[1], "acl"); os.mkdir(d)
+try: os.setxattr(d, "system.posix_acl_default", acl((1, 7, NONE), (2, 4, 4242), (4, 4, NONE), (16, 5, NONE), (32, 0, NONE)))
+except OSError: sys.exit(1)
+for n in ("plain", "listed"):
+    p = os.path.join(d, n); open(p, "w").write("line\n")
+    os.removexattr(p, "system.posix_acl_access"); os.chmod(p, 0o640)
+os.setxattr(os.path.join(d, "listed"), "system.posix_acl_access", acl((1, 6, NONE), (2, 4, 5151), (4, 0, NONE), (16, 4, NONE), (32, 0, NONE)))
+PY
+then
+    who() { python3 -c '
+import os, struct, sys
+for p in sys.argv[1:]:
+    try: a = os.getxattr(p, "system.posix_acl_access")[4:]
+    except OSError: a = b""
+    print(oct(os.stat(p).st_mode & 0o777)[2:], *[struct.unpack("<HHI", a[k:k+8])[2] for k in range(0, len(a), 8) if a[k] == 2], end=" ")' "$@"; }
+    D="$T/acl"
+    "$NB" sed -i s/line/LINE/ "$D/plain" "$D/listed"; [ "$(cat "$D/plain") $(who "$D/plain" "$D/listed")" = "LINE 640 640 5151 " ] && ok || bad "sed -i lets others in: $(who "$D/plain" "$D/listed")"
+    "$NB" cp -p "$D/plain" "$D/p1"; "$NB" cp -p "$D/listed" "$D/l1"; [ "$(who "$D/p1" "$D/l1")" = "640 640 5151 " ] && ok || bad "cp -p lets others in: $(who "$D/p1" "$D/l1")"
+    "$NB" gzip -k "$D/plain" "$D/listed"; [ "$(who "$D/plain.gz" "$D/listed.gz")" = "640 640 5151 " ] && ok || bad "gzip lets others in: $(who "$D/plain.gz" "$D/listed.gz")"
+    if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(stat -c %d /dev/shm)" != "$(stat -c %d "$T")" ]; then
+        echo p > /dev/shm/nurlbox-acl.$$; chmod 640 /dev/shm/nurlbox-acl.$$; echo there > "$D/there"
+        "$NB" mv /dev/shm/nurlbox-acl.$$ "$D/there"; [ "$(cat "$D/there") $(who "$D/there")" = "p 640 " ] && ok || bad "mv to another file system lets others in: $(who "$D/there")"
+        rm -f /dev/shm/nurlbox-acl.$$
+    else SKIP=$((SKIP+1)); fi
+else SKIP=$((SKIP+4)); fi
 # To another file system: what is there is replaced, never written into.
 if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(stat -c %d /dev/shm)" != "$(stat -c %d "$T")" ]; then
     M="$(mktemp -d /dev/shm/nurlbox-mv.XXXXXX)"; echo target > "$M/target"; ln -s target "$M/link"; ln -s nowhere "$M/lost"; mkfifo "$M/fifo"
@@ -824,9 +875,12 @@ if [ "$(id -u)" = 0 ]; then
     cp "$T/a" "$T/su"; chown 65534:65534 "$T/su"; chmod 6755 "$T/su"
     "$NB" cp -p "$T/su" "$T/su1"; "$NB" cp "$T/su" "$T/su2"
     [ "$(stat -c '%a %u:%g' "$T/su1" "$T/su2" | tr '\n' ' ')" = "6755 65534:65534 755 0:0 " ] && ok || bad "cp -p of a setuid file: $(stat -c '%a %u:%g' "$T/su1" "$T/su2" | tr '\n' ' ')"
+    # …through a link, too: the file it leads to gets the owner, and the link keeps its own.
+    echo root > "$T/target"; ln -s target "$T/through"; "$NB" cp -p "$T/su" "$T/through"
+    [ "$(stat -c '%a %u:%g' "$T/target" "$T/through" | tr '\n' ' ')" = "6755 65534:65534 777 0:0 " ] && [ -L "$T/through" ] && ok || bad "cp -p onto a link: $(stat -c '%a %u:%g' "$T/target" "$T/through" | tr '\n' ' ')"
     # -f does not take away what can be opened and not written to.
     mknod "$T/full" c 1 7 2> /dev/null && { "$NB" cp -f "$T/a" "$T/full" 2> /dev/null; [ -c "$T/full" ] && ok || bad "cp -f replaces a device"; } || SKIP=$((SKIP+1))
-else SKIP=$((SKIP+2)); fi
+else SKIP=$((SKIP+3)); fi
 # Numbers as C has them, and none that is not one.
 for a in "-l 0x10" "-s 0x10" "-s 010"; do command -v xxd > /dev/null || { SKIP=$((SKIP+1)); continue; }; [ "$("$NB" xxd $a "$T/key")" = "$(xxd $a "$T/key")" ] && ok || bad "xxd $a"; done
 dtg od -j 0x10 -N 0x24 binary.bin
@@ -834,8 +888,12 @@ dtg od -j 010 -N 4 binary.bin
 dtg od -N 1b -tu8 binary.bin
 dtg od -txS -N 40 binary.bin
 dtg od -tdL -N 40 binary.bin
-for c in "od -N x" "od -tx3" "od -tq" "od -tx1 -tc" "od -Aq" "xxd -l x" "cmp -n x $T/a" "head -c 99999999999999999999" "dd bs=1 count=18446744073709551617 if=$T/a of=/dev/null"; do
+for c in "od -N x" "od -tx3" "od -tq" "od -tx1 -tc" "od -Aq" "xxd -l x" "cmp -n x $T/a" "head -c 99999999999999999999"; do
     "$NB" $c "$T/a" > /dev/null 2>&1 && bad "$c is taken" || ok
+done
+# (…nor one that is too large in bytes, and the output is as it was.)
+for c in "bs=1 count=18446744073709551617" "ibs=4096 count=4503599627370496" "ibs=4096 skip=4503599627370496" "obs=4096 seek=4503599627370496"; do
+    echo kept > "$T/kept"; "$NB" dd $c if="$T/a" of="$T/kept" 2> /dev/null && bad "dd $c is taken" || { [ "$(cat "$T/kept")" = kept ] && ok || bad "dd $c empties its output"; }
 done
 printf 'a\0b\n' > "$T/c1"; printf 'a\0c\n' > "$T/c2"; [ "$("$NB" comm -3 "$T/c1" "$T/c2" | wc -l)" = 2 ] && ok || bad "comm compares up to a NUL"
 # Archives with what is not unpacked: the rest is.

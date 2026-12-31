@@ -27,6 +27,10 @@ both:
 50 pax-name mode 420 size 0 time 0 of 0/ to where it points
 50 gnu-name mode 420 size 0 time 0 of 0/ to where it points
 no end
+owners:
+48 owner mode 420 size 0 time 0 of 4611686018427387903/
+48 owner mode 420 size 0 time 0 of 9223372036854775807/
+no end
 for all:
 48 one mode 420 size 0 time 1600000000 of 0/all
 48 two mode 420 size 0 time 1500000000 of 0/all
@@ -54,6 +58,7 @@ no end
 gnu's has holes, 83
 pax's has holes, 48
 contiguous has none, 48
+all of them has holes, 48
 its map goes on
 too large:
 TarBadHeader

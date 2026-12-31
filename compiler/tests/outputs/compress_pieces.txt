@@ -10,6 +10,7 @@ ok   members, at once
 ok   as many bytes as allowed
 ok   one more than allowed
 ok   the second member has none left
+ok   three thousand small members
 ok   cut anywhere
 ok   a wrong sum or length
 ok   a byte behind the end

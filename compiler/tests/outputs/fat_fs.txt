@@ -59,6 +59,16 @@ a file to replace: YES
 rename over a file: YES
 replacement content: YES
 rename of a missing file: YES
+a file, open: YES
+rename while it is open: YES
+the handle goes with it: YES
+a new one of the old name: YES
+is another file: YES
+written on: YES
+into the one that is open: YES
+and not into the new one: YES
+unlink the moved one: YES
+unlink the new one: YES
 dir cannot replace a file: YES
 open of a missing file: YES
 O_EXCL on an existing file: YES
@@ -145,6 +155,16 @@ a file to replace: YES
 rename over a file: YES
 replacement content: YES
 rename of a missing file: YES
+a file, open: YES
+rename while it is open: YES
+the handle goes with it: YES
+a new one of the old name: YES
+is another file: YES
+written on: YES
+into the one that is open: YES
+and not into the new one: YES
+unlink the moved one: YES
+unlink the new one: YES
 dir cannot replace a file: YES
 open of a missing file: YES
 O_EXCL on an existing file: YES

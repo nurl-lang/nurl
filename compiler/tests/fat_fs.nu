@@ -222,6 +222,19 @@ unsafe @ run_layout s tag i sectors i want_type → v {
     ( ckn ( fatfs_rename `/greeting.txt` `/victim.txt` ) 0 `rename over a file` )
     ( ck ( text_is `/victim.txt` `hello` ) `replacement content` )
     ( ckn ( fatfs_rename `/nope.txt` `/x.txt` ) ( fe_noent ) `rename of a missing file` )
+    // One that is open keeps its handle, and another file takes the old entry's place.
+    : i oh ( fatfs_open `/open.txt` | | ( fo_rdwr ) ( fo_creat ) ( fo_trunc ) )
+    ( ckn ( fatfs_write_raw oh `one` 3 ) 3 `a file, open` )
+    ( ckn ( fatfs_rename `/open.txt` `/moved.txt` ) 0 `rename while it is open` )
+    ( ckn ( fatfs_handle_id oh ) ( fatfs_stat_id `/moved.txt` ) `the handle goes with it` )
+    ( ckn ( put `/open.txt` `another file` ) 0 `a new one of the old name` )
+    ( ck != ( fatfs_handle_id oh ) ( fatfs_stat_id `/open.txt` ) `is another file` )
+    ( ckn ( fatfs_write_raw oh ` and two` 8 ) 8 `written on` )
+    : i _oc ( fatfs_close oh )
+    ( ck ( text_is `/moved.txt` `one and two` ) `into the one that is open` )
+    ( ck ( text_is `/open.txt` `another file` ) `and not into the new one` )
+    ( ckn ( fatfs_unlink `/moved.txt` ) 0 `unlink the moved one` )
+    ( ckn ( fatfs_unlink `/open.txt` ) 0 `unlink the new one` )
     ( ckn ( fatfs_rename `/var` `/victim.txt` ) ( fe_notdir ) `dir cannot replace a file` )
 
     // ── errors ──

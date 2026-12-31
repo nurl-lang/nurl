@@ -187,8 +187,12 @@ CASES = {
 }
 
 
+DEADLINE = 60  # seconds: a command that has not ended by then hangs
+
+
 def run(cmd, inp, where):
-    """The command's output and status; `inp` through a pipe in random pieces."""
+    """The command's output and status; `inp` through a pipe in random pieces. One
+    that hangs is killed, which ends its output and the feeding, and has no status."""
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE if inp is not None else subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=where)
     if inp is not None:
@@ -210,11 +214,14 @@ def run(cmd, inp, where):
 
         t = threading.Thread(target=feed)
         t.start()
+    late = threading.Timer(DEADLINE, p.kill)
+    late.start()
     out = p.stdout.read()
     p.wait()
+    late.cancel()
     if inp is not None:
         t.join()
-    return out, p.returncode
+    return out, "killed after %d s" % DEADLINE if p.returncode == -9 else p.returncode
 
 
 def tidy(a, result):

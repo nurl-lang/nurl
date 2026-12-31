@@ -122,6 +122,7 @@ $ `stdlib/ext/env.nu`
     ( Vec String ) vals  // one slot per option letter, `` when unset
     ( Vec String ) allvals  // every value-bearing occurrence, in order
     ( Vec i ) allords  // the option ordinal each `allvals` entry belongs to
+    ( Vec i ) given  // the ordinal of every option, in order
     ( Vec String ) args  // the operands, in order
     b ok
 }
@@ -233,6 +234,7 @@ $ `stdlib/ext/env.nu`
     }
     : ( Vec String ) allvals ( vec_new [String] )
     : ( Vec i ) allords ( vec_new [i] )
+    : ( Vec i ) given ( vec_new [i] )
     : ( Vec String ) args ( vec_new [String] )
     : ~ i flags 0
     : ~ b ok T
@@ -272,6 +274,7 @@ $ `stdlib/ext/env.nu`
                     } {
                         : i ord ( __bx_ord spec lc )
                         = flags | flags << 1 ord
+                        ( vec_push [i] given ord )
                         ? ( __bx_takes_val spec ord ) {
                             ? < eq tl {
                                 : s v ( nurl_str_slice tok + eq 1 - tl + eq 1 )
@@ -308,6 +311,7 @@ $ `stdlib/ext/env.nu`
                             = i n
                         } {
                             = flags | flags << 1 ord
+                            ( vec_push [i] given ord )
                             ? ( __bx_takes_val spec ord ) {
                                 ? < + k 1 tl {
                                     : s v ( nurl_str_slice tok + k 1 - tl + k 1 )
@@ -337,13 +341,25 @@ $ `stdlib/ext/env.nu`
         }
         = i + i 1
     }
-    ^ @ BxOpts { spec flags vals allvals allords args ok }
+    ^ @ BxOpts { spec flags vals allvals allords given args ok }
 }
 
 @ bx_has BxOpts o s letter → b {
     : i ord ( __bx_ord . o spec ( nurl_str_get letter 0 ) )
     ? < ord 0 { ^ F } {}
     ^ != 0 & . o flags << 1 ord
+}
+
+// Whether `letter` is given and is the last one of `group`, the options that undo
+// each other: `rm -if` asks nothing, and `rm -fi` does.
+@ bx_last BxOpts o s letter s group → b {
+    : ~ i last -1
+    : ( Vec i ) given . o given
+    ~ ord given {
+        : ~ i k 0
+        ~ < k ( nurl_str_len group ) { ? == ord ( __bx_ord . o spec ( nurl_str_get group k ) ) { = last ord } {} = k + k 1 }
+    }
+    ^ && >= last 0 == last ( __bx_ord . o spec ( nurl_str_get letter 0 ) )
 }
 
 // The value given for an option, or `` when it was never supplied.
@@ -538,19 +554,37 @@ $ `stdlib/ext/env.nu`
 
 @ bx_made i mask → v { : i _narrow ( fs_umask mask ) }
 
-// `path` to the owner and the group `uid` and `gid`, as far as one may, and what is
-// left of `mode` then: setuid and setgid lend out what the owner may do, so they
-// stay only where the owner is that one.
-@ bx_own s path i uid i gid i mode → i {
-    ?? ( fs_set_owner path uid gid ) { T _ → {} F _ → { ?? ( fs_set_owner path -1 gid ) { T _ → {} F _ → {} } } }
-    ^ ( bx_mode_for path uid gid mode )
+// `path` to the owner and the group `uid` and `gid`, as far as one may; with `follow`
+// what a link leads to, else the link.
+@ bx_give s path i uid i gid b follow → v {
+    ?? ( fs_set_owner path uid gid follow ) { T _ → {} F _ → { ?? ( fs_set_owner path -1 gid follow ) { T _ → {} F _ → {} } } }
 }
 
-@ bx_mode_for s path i uid i gid i mode → i {
-    ^ ?? ( fs_lstat path ) {
-        T st → & mode ~ | ? == . st uid uid 0 2048 ? == . st gid gid 0 1024
-        F _ → & mode 1023
+// `mode` for `path`, a file of `uid` and `gid`: setuid and setgid lend out what the
+// owner may do, so they stay only where the owner is that one.
+@ bx_mode_for FileStat now i uid i gid i mode → i { ^ & mode ~ | ? == . now uid uid 0 2048 ? == . now gid gid 0 1024 }
+
+// `to` lets others do what `from` does: its access control list, and the permission
+// bits `mode`. The list first, for a new file has the one of its directory, and the
+// bits give that effect. Where the list cannot be had the group gets nothing: its
+// bits are the most that the list gives to anybody.
+@ bx_rights s from s to i mode → v {
+    : ~ i bits mode
+    ?? ( fs_copy_acl from to ) {
+        T _ → {}
+        F _ → {
+            ( bx_err_at to `its access control list is not kept` )
+            = bits & mode ~ 56
+        }
     }
+    ?? ( set_permissions to bits ) { T _ → {} F _ → {} }
+}
+
+// `to`, or what it leads to, belongs to whom `from` does, whose `st` is, as far as one
+// may, and lets others do the same.
+@ bx_as s from s to FileStat st → v {
+    ( bx_give to . st uid . st gid T )
+    ( bx_rights from to ?? ( fs_stat to ) { T now → ( bx_mode_for now . st uid . st gid ( stat_mode_bits st ) ) F _ → & ( stat_mode_bits st ) 1023 } )
 }
 
 // A question to whoever is there; T for an answer that begins with y.

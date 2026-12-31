@@ -240,7 +240,7 @@ $ `stdlib/std/zstd.nu`  // pure-NURL Zstandard (RFC 8878)
 // Parse one RFC 1952 member header and return its DEFLATE offset.
 @ __gzip_header ( Vec u ) src i start → !i CompressErr {
     : i n ( vec_len [u] src )
-    ? < - n start 18 { ^ @ !i CompressErr { F CompressData } } {}
+    ? < - n start 10 { ^ @ !i CompressErr { F CompressData } } {}
     : *u data ( vec_data [u] src )
     : i flags # i . data + start 3
     ? | != # i . data start 31 | != # i . data + start 1 139
@@ -274,7 +274,6 @@ $ `stdlib/std/zstd.nu`  // pure-NURL Zstandard (RFC 8878)
         ? != actual expected { ^ @ !i CompressErr { F CompressData } } {}
         = pos + pos 2
     } {}
-    ? < - n pos 10 { ^ @ !i CompressErr { F CompressData } } {}
     ^ @ !i CompressErr { T pos }
 }
 
@@ -333,6 +332,7 @@ $ `stdlib/std/zstd.nu`  // pure-NURL Zstandard (RFC 8878)
     Inflater body
     b inside  // a member's header is read, its trailer is not
     ( Vec u ) held  // …else the input that waits: a header or a trailer to be
+    i window  // how much of the input the part at hand gets next
     b trailer  // which of the two
     i crc
     i n
@@ -342,7 +342,7 @@ $ `stdlib/std/zstd.nu`  // pure-NURL Zstandard (RFC 8878)
 }
 
 // `max_out` bytes at the most are produced (0: any number).
-@ gunzip_init i max_out → Gunzip { ^ @ Gunzip { ( inflate_init max_out ) F ( vec_new [u] ) F 0 0 max_out 0 F } }
+@ gunzip_init i max_out → Gunzip { ^ @ Gunzip { ( inflate_init max_out ) F ( vec_new [u] ) GZIP_WINDOW F 0 0 max_out 0 F } }
 
 // The stream goes on with `data`; what is ready of the bytes it stands for goes
 // on the end of `out`. An error is found as soon as the input shows it: what is
@@ -357,62 +357,84 @@ $ `stdlib/std/zstd.nu`  // pure-NURL Zstandard (RFC 8878)
     ^ @ !v CompressErr { T 0 }
 }
 
+: i GZIP_WINDOW 1024
+
 // (A header names no more than 64 KB of extra bytes, a file and a comment.)
 : i GZIP_HEAD_MOST 1048576
 
+// `data` goes to the parts of a member a window at a time, each twice as long as the
+// one before it: one piece may hold thousands of small members, and whatever a part
+// was handed beyond its end is copied for nothing.
 @ __gunzip_run inout Gunzip z ( Vec u ) data b final ( Vec u ) out → !v CompressErr {
-    : ~ ( Vec u ) more data
+    : i n ( vec_len [u] data )
+    : ~ i at 0  // what is behind it is not taken yet
     ~ T {
+        : i left - n at
+        : i take ? < left . z window left . z window
         ? . z inside {
             : i from ( vec_len [u] out )
-            : ~ ! v DeflateErr r ( inflate_update . z body more out )
-            ? final { ?? r { T _ → { ? ! ( inflate_ended . z body ) { = r ( inflate_final . z body out ) } {} } F _ → {} } } {}
+            : ~ ! v DeflateErr r ( _inflate_more . z body ( slice_window [u] ( slice_from_vec [u] data ) at take ) out )
+            ? & final == take left { ?? r { T _ → { ? ! ( inflate_ended . z body ) { = r ( inflate_final . z body out ) } {} } F _ → {} } } {}
             : i made - ( vec_len [u] out ) from
             = . z crc ( crc32_update_slice . z crc ( slice_window [u] ( slice_from_vec [u] out ) from made ) )
             = . z n + . z n made
             = . z made + . z made made
             ?? r { T _ → {} F e → { ^ @ !v CompressErr { F ( __df_to_compress_err e ) } } }
-            ? ! ( inflate_ended . z body ) { ^ @ !v CompressErr { T 0 } } {}
-            = . z inside F
-            = . z trailer T
-            = more ( inflate_rest . z body )
-        } {}
-        ( bytes_extend_bytes . z held more )
-        = more ( vec_new [u] )
-        : i have ( vec_len [u] . z held )
-        ? . z trailer {
-            ? < have 8 { ^ @ !v CompressErr { T 0 } } {}
-            : *u p ( vec_data [u] . z held )
-            ? | != . z crc ( __df_read_le32 p 0 ) != & . z n 4294967295 ( __df_read_le32 p 4 ) { ^ @ !v CompressErr { F CompressData } } {}
-            ( bytes_drop_front . z held 8 )
-            = . z trailer F
-            = . z any T
-        } {
-            ? == have 0 { ^ @ !v CompressErr { T 0 } } {}
-            // (Zeros behind a whole member are none of it: they fill a block of a
-            // tape, or a file up to its size.)
-            ? & . z any == # i ( vec_at [u] . z held 0 ) 0 {
-                : ~ i zeros 1
-                ~ && < zeros have == # i ( vec_at [u] . z held zeros ) 0 { = zeros + zeros 1 }
-                ( bytes_drop_front . z held zeros )
+            = at + at take
+            ? ! ( inflate_ended . z body ) {
+                ? == at n { ^ @ !v CompressErr { T 0 } } {}
+                = . z window * . z window 2
                 continue
             } {}
-            ?? ( __gzip_header . z held 0 ) {
-                T body → {
-                    : ( Vec u ) rest ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] . z held ) body - have body ) )
-                    = . z body ( _inflate_new ? > . z max_out 0 - . z max_out . z made -1 )
-                    ( vec_clear [u] . z held )
-                    = more rest
-                    = . z inside T
-                    = . z crc 0
-                    = . z n 0
-                }
-                F e → {
-                    // Is there more of it to come?
-                    : b may && && ! final < have GZIP_HEAD_MOST || < have 3 ( __gzip_magic . z held )
-                    ? may { ^ @ !v CompressErr { T 0 } } {}
-                    ^ @ !v CompressErr { F e }
-                }
+            // (The stream's end is known with its last byte: what is left over is of
+            // this window.)
+            = at - at ( _inflate_rest_len . z body )
+            = . z inside F
+            = . z trailer T
+            continue
+        } {}
+        : i had ( vec_len [u] . z held )
+        ? . z trailer {
+            : i want ? < left - 8 had left - 8 had
+            ( bytes_extend_slice . z held ( slice_window [u] ( slice_from_vec [u] data ) at want ) )
+            = at + at want
+            ? < + had want 8 { ^ @ !v CompressErr { T 0 } } {}
+            : *u p ( vec_data [u] . z held )
+            ? | != . z crc ( __df_read_le32 p 0 ) != & . z n 4294967295 ( __df_read_le32 p 4 ) { ^ @ !v CompressErr { F CompressData } } {}
+            ( vec_clear [u] . z held )
+            = . z trailer F
+            = . z any T
+            = . z window GZIP_WINDOW
+            continue
+        } {}
+        ? & == had 0 == left 0 { ^ @ !v CompressErr { T 0 } } {}
+        // (Zeros behind a whole member are none of it: they fill a block of a tape, or
+        // a file up to its size.)
+        ? && . z any && == had 0 == # i ( vec_at [u] data at ) 0 {
+            ~ && < at n == # i ( vec_at [u] data at ) 0 { = at + at 1 }
+            continue
+        } {}
+        ( bytes_extend_slice . z held ( slice_window [u] ( slice_from_vec [u] data ) at take ) )
+        = at + at take
+        : i have + had take
+        ?? ( __gzip_header . z held 0 ) {
+            T body → {
+                // (…of this window, too: a header that was whole before it would have
+                // been read then.)
+                = at - at - have body
+                ( _inflate_restart . z body ? > . z max_out 0 - . z max_out . z made -1 )
+                ( vec_clear [u] . z held )
+                = . z window GZIP_WINDOW
+                = . z inside T
+                = . z crc 0
+                = . z n 0
+            }
+            F e → {
+                // Is there more of it to come?
+                : b may && && < have GZIP_HEAD_MOST | ! final < at n || < have 3 ( __gzip_magic . z held )
+                ? ! may { ^ @ !v CompressErr { F e } } {}
+                ? == at n { ^ @ !v CompressErr { T 0 } } {}
+                = . z window * . z window 2
             }
         }
     }

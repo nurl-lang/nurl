@@ -17,7 +17,8 @@ Requires NURL 0.108.1 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in
 
 - **`sed -i` cut a file off** (AGORA-2166): of more than 32 KB of output all but the last part went to standard output, a file with a NUL ended there, one that may not be read was emptied, and one that is not there was made. What the script makes of a file takes its place when it is whole.
 - **`mv` to another file system wrote through what was there**: through a symlink into its target, into a device, where the data was gone, or to a FIFO, for ever. The file is copied beside it and takes its place. It copies only where a rename cannot do it: `mv link/ x` emptied the directory that the link leads to. What it cannot copy, a FIFO in a tree, stays where it was.
-- **`cp`, `mv` and `rm` passed over `-i`** and overwrote or deleted without a question. No answer is a no.
+- **`cp`, `mv` and `rm` passed over `-i`** and overwrote or deleted without a question. No answer is a no. Of `-i`, `-f` and `-n` the last one holds.
+- **`cp -rL` of a tree with a link to a directory above it filled the disk.** It says so and leaves the link out.
 - **`ln -sfn NEW LINK` left `LINK` as it was**, where it leads to a directory, and made a link in there.
 - **`tar -cf x.tar` without a name emptied `x.tar`**, as `tar -cxf` wrote over it. `cp -f` replaced a device that it could not write to with a file.
 - **In `sh`, `cmd > file` was a success on a full disk**: `gzip -c x > y && rm x` lost `x`.
@@ -25,6 +26,7 @@ Requires NURL 0.108.1 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in
 ### Security
 
 - **`cp -p`, `cp -a`, and `mv` to another file system, run by root, made a user's setuid program one of root's** (AGORA-2166). They keep the owner and the group, and where that cannot be, drop setuid and setgid.
+- `cp -p`, `mv` to another file system, `sed -i` and `gzip` give the new file the access control list of the old one, or none where that had none. In a directory with a default list the new file would have let in whoever is on it.
 - `cp -r` made a copy of a private directory (0700) that all could read, a copy of a private file could be read while it was made, and no copy asked the umask.
 
 ### Memory

@@ -242,11 +242,32 @@ int utimensat(int dirfd, const char *path, const void *times, int flags) {
                                    (long)times, flags, 0, 0));
 }
 
-/* lchown(2) and umask(2): the syscalls on Linux; the guest answers -ENOSYS, so
- * lchown fails there, whose files have no owner to change, and umask keeps the mask
- * that a file system of it could ask for, 022 to begin with. */
-#define NL_SYS_lchown 94
-#define NL_SYS_umask  95
+/* chown(2), lchown(2), the extended attributes and umask(2): the syscalls on Linux;
+ * the guest answers -ENOSYS, so chown fails there, whose files have no owner to
+ * change and no attributes, and umask keeps the mask that a file system of it could
+ * ask for, 022 to begin with. */
+#define NL_SYS_chown       92
+#define NL_SYS_lchown      94
+#define NL_SYS_umask       95
+#define NL_SYS_setxattr    188
+#define NL_SYS_getxattr    191
+#define NL_SYS_removexattr 197
+
+int chown(const char *path, unsigned int uid, unsigned int gid) {
+    return (int)nl_ret(nl_syscall6(NL_SYS_chown, (long)path, (long)uid, (long)gid, 0, 0, 0));
+}
+
+long getxattr(const char *path, const char *name, void *value, unsigned long size) {
+    return nl_ret(nl_syscall6(NL_SYS_getxattr, (long)path, (long)name, (long)value, (long)size, 0, 0));
+}
+
+int setxattr(const char *path, const char *name, const void *value, unsigned long size, int flags) {
+    return (int)nl_ret(nl_syscall6(NL_SYS_setxattr, (long)path, (long)name, (long)value, (long)size, flags, 0));
+}
+
+int removexattr(const char *path, const char *name) {
+    return (int)nl_ret(nl_syscall6(NL_SYS_removexattr, (long)path, (long)name, 0, 0, 0, 0));
+}
 
 int lchown(const char *path, unsigned int uid, unsigned int gid) {
     return (int)nl_ret(nl_syscall6(NL_SYS_lchown, (long)path, (long)uid, (long)gid, 0, 0, 0));

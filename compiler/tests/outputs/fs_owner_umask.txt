@@ -9,5 +9,8 @@ and the one before it is set again: yes
 an owner that stays: yes
 one's own: yes
 a link's own: yes
+not what it leads to: yes
 none of what is not there: yes
+no access control list, to be copied: yes
+none from what is not there: yes
 what was printed is out: yes

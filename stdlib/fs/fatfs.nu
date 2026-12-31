@@ -2100,6 +2100,18 @@ $ `stdlib/core/slice.nu`
     : b same_entry && == . again lba . made lba == . again off . made off
     ? && . again found ! same_entry {
         ? ! ( fat_dir_remove v again ) { ^ ( fe_io ) } {}
+        // An open handle goes with its file: what it writes of the entry (the size,
+        // the first cluster) goes into the new one. Into the old one it would go
+        // into whatever file has that place by then.
+        : ~ i h 0
+        ~ < h ( fatfs_max_open ) {
+            : *FatFile f ( __slot h )
+            ? && . f used && == . f dlba . again lba == . f doff . again off {
+                = . f dlba . made lba
+                = . f doff . made off
+            } {}
+            = h + h 1
+        }
     } {}
 
     // A moved directory's ".." must follow it.

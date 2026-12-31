@@ -1020,6 +1020,12 @@ $ `bx.nu`
         ( bx_err_at ( string_data . a out ) `is the input: emptied, it has nothing to copy (conv=notrunc writes in place)` )
         ^ 1
     } {}
+    // (Counted in bytes they are numbers still: that is asked before the output is
+    // emptied. INT_MOST records of one byte are.)
+    ? | | && ! . a count_bytes > . a count / INT_MOST . a ibs && ! . a skip_bytes > . a skip / INT_MOST . a ibs && ! . a seek_bytes > . a seek / INT_MOST . a obs {
+        ( bx_err `more bytes than a number holds` )
+        ^ 1
+    } {}
     : i _s ( bx_skip src ? . a skip_bytes . a skip * . a skip . a ibs ok )
     ? ! ok { ^ 1 } {}
     : ~ i left ? | . a count_bytes < . a count 0 . a count * . a count . a ibs

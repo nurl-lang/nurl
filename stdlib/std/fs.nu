@@ -269,7 +269,9 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 
 & `c` @ nurl_utimes_set in s path i atime i ansec i mtime i mnsec i follow → i
 
-& `c` @ nurl_owner_set in s path i uid i gid → i
+& `c` @ nurl_owner_set in s path i uid i gid i follow → i
+
+& `c` @ nurl_acl_copy in s from in s to → i
 
 & `c` @ nurl_umask_set i mask → i
 
@@ -439,11 +441,23 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 
 // ── Whose a file is, and what others may do with a new one ──────────
 
-// The owner and the group of `path`, of the link itself where it is one; -1 leaves
-// one of the two as it is (lchown(2)). To give a file away takes root's rights; the
-// group may be any that the caller is in. On Windows an error, always.
-@ fs_set_owner s path i uid i gid → !v IoErr {
-    ? == ( nurl_owner_set path uid gid ) 0 { ^ @ !v IoErr { T 0 } } {}
+// The owner and the group of `path`, with `follow` of what a link leads to, else of
+// the link itself; -1 leaves one of the two as it is (chown(2), lchown(2)). To give a
+// file away takes root's rights; the group may be any that the caller is in. On
+// Windows an error, always.
+@ fs_set_owner s path i uid i gid b follow → !v IoErr {
+    ? == ( nurl_owner_set path uid gid ? follow 1 0 ) 0 { ^ @ !v IoErr { T 0 } } {}
+    ^ @ !v IoErr { F ( _io_err_of_kind ( errno_kind ) ) }
+}
+
+// What `from` lets others do beyond its permission bits, for `to`: its access control
+// list on Linux, a directory's default one too. Where `from` has none, `to` has none
+// after this, and that matters for a file that is to take the place of `from`: made
+// in a directory with a default list, it has got that one, and set_permissions gives
+// it effect. So this first, then the permission bits. An error where `from` has a
+// list and the file system of `to` knows none. Elsewhere it does nothing.
+@ fs_copy_acl s from s to → !v IoErr {
+    ? == ( nurl_acl_copy from to ) 0 { ^ @ !v IoErr { T 0 } } {}
     ^ @ !v IoErr { F ( _io_err_of_kind ( errno_kind ) ) }
 }
 

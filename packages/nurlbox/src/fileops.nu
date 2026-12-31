@@ -824,7 +824,7 @@ $ `stdlib/core/slice.nu`
     : ~ i rc 0
     ? ! ( bx_ok o ) { = rc 1 } {
         : i nops ( bx_operand_count o )
-        : b force ( bx_has o `f` )
+        : b force ( bx_last o `f` `fi` )
         ? == nops 0 {
             ? ! force {
                 ( bx_err `missing operand` )
@@ -834,7 +834,7 @@ $ `stdlib/core/slice.nu`
             : b recurse | ( bx_has o `r` ) ( bx_has o `R` )
             : ~ i i 0
             ~ < i nops {
-                : i one ( __rm_asked ( bx_operand o i ) recurse force ( bx_has o `v` ) ( bx_has o `i` ) )
+                : i one ( __rm_asked ( bx_operand o i ) recurse force ( bx_has o `v` ) ( bx_last o `i` `fi` ) )
                 ? != one 0 { = rc 1 } {}
                 = i + i 1
             }
@@ -862,8 +862,8 @@ $ `stdlib/core/slice.nu`
     ( nurl_print `'\n` )
 }
 
-@ __cp_preserve s dst FileStat st → v {
-    ?? ( set_permissions dst ( bx_own dst . st uid . st gid ( stat_mode_bits st ) ) ) { T _ → {} F _ → {} }
+@ __cp_preserve s src s dst FileStat st → v {
+    ( bx_as src dst st )
     ?? ( fs_set_times dst . st atime . st atime_ns . st mtime . st mtime_ns T ) { T _ → {} F _ → {} }
 }
 
@@ -872,26 +872,39 @@ $ `stdlib/core/slice.nu`
     ^ 1
 }
 
-// The bytes of `src` to `dst`. With `force`, a file that cannot be opened to write
-// to makes way; but not for a `src` that cannot be read.
-@ __cp_bytes s src s dst b force → !v IoErr {
-    ? && force ?? ( fs_lstat dst ) { T _ → T F _ → F } {
-        : b shut ?? ( fs_stat dst ) {
-            T st → && ( stat_is_file st ) ?? ( pfile_open dst PFILE_WRITE ) { T _ → F F _ → T }
-            F _ → T
-        }
-        ? && shut ?? ( file_open src ) { T _ → T F _ → F } { ?? ( file_delete dst ) { T _ → {} F e → { ^ @ !v IoErr { F e } } } } {}
+// The bytes of `src` to `dst`; T where it is a new file that has them. With `force`,
+// a file that cannot be opened to write to makes way, when the copy is whole: it is
+// made beside it. (So `src` is read once: a FIFO has nothing the second time.)
+@ __cp_bytes s src s dst b force → !b IoErr {
+    : b there ( __is_there dst )
+    : b shut && && force there ?? ( fs_stat dst ) {
+        T st → && ( stat_is_file st ) ?? ( pfile_open dst PFILE_WRITE ) { T _ → F F _ → T }
+        F _ → T
+    }
+    ? ! shut {
+        \ ( fs_copy_file src dst )
+        ^ @ !b IoErr { T ! there }
     } {}
-    ^ ( fs_copy_file src dst )
+    : String beside \ ( fs_tempfile ( string_data ( path_dirname dst ) ) `.cp-` )
+    : s tmp ( string_data beside )
+    : !v IoErr whole ?? ( fs_copy_file src tmp ) { T _ → ( fs_rename tmp dst ) F e → @ !v IoErr { F e } }
+    ?? whole {
+        T _ → { ^ @ !b IoErr { T T } }
+        F e → {
+            ?? ( file_delete tmp ) { T _ → {} F _ → {} }
+            ^ @ !b IoErr { F e }
+        }
+    }
 }
 
 // What one command has done so far.
 : CpSeen {
     ( HashMap String String ) at  // where the first name of a file with several went: `device:inode`, its copy
     ( HashMap String i ) made  // the names it has put something under
+    ( Vec FileStat ) above  // the directories it is in, the first one first
 }
 
-@ __cp_seen → CpSeen { ^ @ CpSeen { ( map_new [String String] ) ( map_new [String i] ) } }
+@ __cp_seen → CpSeen { ^ @ CpSeen { ( map_new [String String] ) ( map_new [String i] ) ( vec_new [FileStat] ) } }
 
 // Whether this command has put another of its sources under `dst`: two with the
 // same last name, and only the second would be left. (Directories are joined.)
@@ -914,15 +927,22 @@ $ `stdlib/core/slice.nu`
     : ~ FileStat st ?? ( fs_lstat src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } }
     // -n: an existing destination is left alone, silently.
     ? && != 0 & flags CP_NOCLOBBER ( __is_there dst ) { ^ 0 } {}
-    ? & ( stat_is_symlink st ) != 0 & flags CP_NODEREF { ^ ( __cp_link src dst flags ) } {}
+    : b link & ( stat_is_symlink st ) != 0 & flags CP_NODEREF
     // (Else it is what the link leads to that is copied, its mode too.)
-    ? ( stat_is_symlink st ) { = st ?? ( fs_stat src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } } } {}
+    ? & ! link ( stat_is_symlink st ) { = st ?? ( fs_stat src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } } } {}
     ? ( stat_is_dir st ) {
         ? == 0 & flags CP_RECURSE { ^ ( __cp_fail src `omitting directory` ) } {}
-        ^ ( __cp_dir src dst st flags seen )
+        // (A link to a directory above it: that has no end, and two of them in one
+        // directory twice as many copies at each step.)
+        : ( Vec FileStat ) above . seen above
+        ~ up above { ? ( stat_same up st ) { ^ ( __cp_fail src `leads back to a directory it is in; not copied` ) } {} }
+        ( vec_push [FileStat] . seen above st )
+        : i rc ( __cp_dir src dst st flags seen )
+        : ?FileStat _done ( vec_pop [FileStat] . seen above )
+        ^ rc
     } {}
     ? && != 0 & flags CP_ASK ( __is_there dst ) { ? ! ( bx_ask ( nurl_str_cat3 `overwrite '` dst `'? ` ) ) { ^ 1 } {} } {}
-    ^ ( __cp_file src dst st flags seen )
+    ^ ? link ( __cp_link src dst flags ) ( __cp_file src dst st flags seen )
 }
 
 // Anything of this name, a link that leads nowhere too.
@@ -946,7 +966,7 @@ $ `stdlib/core/slice.nu`
     ? != 0 & flags CP_PRESERVE {
         ?? ( fs_lstat src ) {
             T st → {
-                : i _mode ( bx_own dst . st uid . st gid 0 )
+                ( bx_give dst . st uid . st gid F )
                 ?? ( fs_set_times dst . st atime . st atime_ns . st mtime . st mtime_ns F ) { T _ → {} F _ → {} }
             }
             F _ → {}
@@ -977,7 +997,7 @@ $ `stdlib/core/slice.nu`
         ? != 0 ( __cp_one ( string_data from ) ( string_data to ) flags seen ) { = rc 1 } {}
         = k + k 1
     }
-    ? != 0 & flags CP_PRESERVE { ( __cp_preserve dst st ) } {
+    ? != 0 & flags CP_PRESERVE { ( __cp_preserve src dst st ) } {
         ? & new != & ( stat_mode_bits st ) 448 448 { ?? ( set_permissions dst & & ( stat_mode_bits st ) 511 ~ mask ) { T _ → {} F _ → {} } } {}
     }
     ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
@@ -989,14 +1009,12 @@ $ `stdlib/core/slice.nu`
     // (Of a tree, no FIFO is read, which would wait for a writer, and no device,
     // which may have no end.)
     ? & != 0 & flags CP_RECURSE ! ( stat_is_file st ) { ^ ( __cp_fail src `a device, a FIFO or a socket; not copied` ) } {}
-    : ~ b there F
     ?? ( fs_stat dst ) {
         T old → {
             ? ( stat_is_dir old ) { ^ ( __cp_fail dst `there is a directory of this name` ) } {}
-            = there T
             // -d, -a: the others that share the old file do not get the new bytes.
             ? & != 0 & flags CP_LINKS > . old nlink 1 {
-                ?? ( file_delete dst ) { T _ → { = there F } F _ → {} }
+                ?? ( file_delete dst ) { T _ → {} F _ → {} }
             } {}
         }
         F e → {
@@ -1022,15 +1040,15 @@ $ `stdlib/core/slice.nu`
     } {}
     // (A new file is at no time more open than in the end.)
     : i mask ( bx_making ? != 0 & flags CP_PRESERVE 384 ( stat_mode_bits st ) )
-    : !v IoErr copied ( __cp_bytes src dst != 0 & flags CP_FORCE )
+    : !b IoErr copied ( __cp_bytes src dst != 0 & flags CP_FORCE )
     ( bx_made mask )
-    ?? copied { T _ → {} F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
+    : b new ?? copied { T is_new → is_new F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
     ? > ( string_len id ) 0 { : ?String _before ( map_set [String String] . seen at id ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) } {}
     // A new file gets the source's permission bits but for those of the umask, as
     // POSIX has it (setuid is not one), and one that was there keeps its own; -p sets
     // them all, the owner and the times.
-    ? != 0 & flags CP_PRESERVE { ( __cp_preserve dst st ) } {
-        ? ! there { ?? ( set_permissions dst & & ( stat_mode_bits st ) 511 ~ mask ) { T _ → {} F _ → {} } } {}
+    ? != 0 & flags CP_PRESERVE { ( __cp_preserve src dst st ) } {
+        ? new { ?? ( set_permissions dst & & ( stat_mode_bits st ) 511 ~ mask ) { T _ → {} F _ → {} } } {}
     }
     ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
     ^ 0
@@ -1074,8 +1092,8 @@ $ `stdlib/core/slice.nu`
             ? ( bx_has o `L` ) { = flags & flags ~ CP_NODEREF } {}
             ? ( bx_has o `f` ) { = flags | flags CP_FORCE } {}
             ? ( bx_has o `v` ) { = flags | flags CP_VERBOSE } {}
-            ? ( bx_has o `n` ) { = flags | flags CP_NOCLOBBER } {}
-            ? ( bx_has o `i` ) { = flags | flags CP_ASK } {}
+            ? ( bx_last o `n` `ni` ) { = flags | flags CP_NOCLOBBER } {}
+            ? ( bx_last o `i` `ni` ) { = flags | flags CP_ASK } {}
             : s dst ( bx_operand o - nops 1 )
             : b into_dir & ( __is_dir dst ) ! ( bx_has o `T` )
             ? & > nops 2 ! into_dir {
@@ -1187,13 +1205,9 @@ $ `stdlib/core/slice.nu`
                 : s src ( bx_operand o i )
                 : String d ( __dest_for dst src into_dir )
                 : ~ b skip F
-                ? ( bx_has o `n` ) {
-                    ?? ( fs_lstat ( string_data d ) ) {
-                        T _ → { = skip T }
-                        F _ → {}
-                    }
-                } {}
-                ? && ! skip && ( bx_has o `i` ) && ( __is_there src ) ( __is_there ( string_data d ) ) { ? ! ( bx_ask ( nurl_str_cat3 `overwrite '` ( string_data d ) `'? ` ) ) { = skip T = rc 1 } {} } {}
+                // (What is not there cannot be moved, with -n either: that is said below.)
+                ? && ( bx_last o `n` `fni` ) && ( __is_there src ) ( __is_there ( string_data d ) ) { = skip T } {}
+                ? && ! skip && ( bx_last o `i` `fni` ) && ( __is_there src ) ( __is_there ( string_data d ) ) { ? ! ( bx_ask ( nurl_str_cat3 `overwrite '` ( string_data d ) `'? ` ) ) { = skip T = rc 1 } {} } {}
                 ? ! skip {
                     : i one ? && ( __is_there src ) ( __just_made seen ( string_data d ) ) 1 ( __now_made seen ( string_data d ) ( __mv_one src ( string_data d ) ( bx_has o `v` ) ) )
                     ? != one 0 { = rc 1 } {}

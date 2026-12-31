@@ -279,14 +279,17 @@ $ `stdlib/std/path.nu`
     = . p off # u | # i . p off 128
 }
 
+// The largest owner that its eight bytes hold: a larger one goes into a pax record.
+: i TAR_OWNER_MOST 4611686018427387903
+
 // The 512 bytes of a header, its names cut where they do not fit.
 @ __tar_block TarHead h → ( Vec u ) {
     : ( Vec u ) block ( vec_zeroed [u] 512 )
     : *u p ( vec_data [u] block )
     ( __tar_put_str p 0 ( string_data . h path ) 100 )
     ( __tar_put_number p 100 & . h mode 4095 8 )
-    ( __tar_put_number p 108 . h uid 8 )
-    ( __tar_put_number p 116 . h gid 8 )
+    ( __tar_put_number p 108 ? > . h uid TAR_OWNER_MOST 0 . h uid 8 )
+    ( __tar_put_number p 116 ? > . h gid TAR_OWNER_MOST 0 . h gid 8 )
     ( __tar_put_number p 124 . h size 12 )
     ( __tar_put_number p 136 . h mtime 12 )
     = . p 156 # u . h typeflag
@@ -310,7 +313,7 @@ $ `stdlib/std/path.nu`
 
 // The header of `h`: 512 bytes, and before them, for a name or a link's target
 // that does not fit in, a member that has it (GNU's `././@LongLink`); for an
-// owner's or a group's name that does not, one with pax records.
+// owner or a group, its name or its number, that does not, one with pax records.
 @ tar_head_bytes TarHead h → ( Vec u ) {
     : ( Vec u ) out ( vec_new [u] )
     ( __tar_long_owner out h )
@@ -335,6 +338,8 @@ $ `stdlib/std/path.nu`
     : String records ( string_new )
     ? > ( string_len . h user ) 31 { ( __tar_record records `uname` . h user ) } {}
     ? > ( string_len . h group ) 31 { ( __tar_record records `gname` . h group ) } {}
+    ? > . h uid TAR_OWNER_MOST { ( __tar_record records `uid` ( string_from ( nurl_str_int . h uid ) ) ) } {}
+    ? > . h gid TAR_OWNER_MOST { ( __tar_record records `gid` ( string_from ( nurl_str_int . h gid ) ) ) } {}
     : i n ( string_len records )
     ? == n 0 { ^ } {}
     : ~ TarHead x ( tar_head `././@PaxHeader` 120 )
@@ -495,7 +500,7 @@ $ `stdlib/std/path.nu`
         ?? ( __tar_read_number p 116 8 ) { T n → n F _ → 0 }
         ( __tar_read_cstr p 265 32 )
         ( __tar_read_cstr p 297 32 )
-        | == kind 83 . . t next sparse
+        | == kind 83 | . . t all sparse . . t next sparse
     }
     ?? ( __tar_read_number p 136 12 ) { T n → { = . h mtime n } F _ → { ^ @ !TarBlock TarErr { F # TarErr TarBadHeader } } }
     ( __tar_apply h . t all )

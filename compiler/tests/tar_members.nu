@@ -149,6 +149,17 @@ $ `stdlib/ext/tar.nu`
     ( add both l )
     ( walk `both` both )
 
+    // The largest owner that the header holds, and one more.
+    : ( Vec u ) owners ( vec_new [u] )
+    : ~ TarHead of ( tar_head `owner` 48 )
+    = . of uid TAR_OWNER_MOST
+    = . of gid + TAR_OWNER_MOST 1
+    ( add owners of )
+    = . of uid 9223372036854775807
+    = . of gid 0
+    ( add owners of )
+    ( walk `owners` owners )
+
     // What is said of all holds until it is said anew, or taken back; what is
     // said of one member goes before it.
     : ( Vec u ) all ( vec_new [u] )
@@ -201,6 +212,8 @@ $ `stdlib/ext/tar.nu`
     ( add_pax holes `22 GNU.sparse.major=1\n` )
     ( add holes ( tar_head `pax's` 48 ) )
     ( add holes ( tar_head `contiguous` 55 ) )
+    ( add_records holes 103 `22 GNU.sparse.major=1\n` )
+    ( add holes ( tar_head `all of them` 48 ) )
     : ~ TarScan scan ( tar_scan )
     : ~ i at 0
     ~ < at ( vec_len [u] holes ) {

@@ -98,6 +98,22 @@ $ `stdlib/ext/compress.nu`
     ( say `one more than allowed` ( refused ( unpacked members 10 9999 ) ) )
     ( say `the second member has none left` ( refused ( unpacked members 10 5000 ) ) )
 
+    // Many small ones in one piece, and in pieces of any size. (What one is handed
+    // beyond its end is copied for nothing: library_scaling.sh counts it.)
+    : ( Vec u ) many ( vec_new [u] )
+    : ( Vec u ) lines ( vec_new [u] )
+    : ~ i m 0
+    ~ < m 3000 {
+        : ( Vec u ) line ? == 0 % m 7 ( vec_new [u] ) ( text % m 3 % * m 37 200 )
+        ( vec_extend [u] many ( packed line 200 1 ) )
+        ( vec_extend [u] lines line )
+        = m + m 1
+    }
+    : ~ b all_ways ( gives ( unpacked many 100000000 0 ) lines )
+    : [i steps [i | 1 7 19 20 21 1023 1024 1025 4096 65536]
+    ~ st steps { = all_ways & all_ways ( gives ( unpacked many st 0 ) lines ) }
+    ( say `three thousand small members` all_ways )
+
     // Cut anywhere.
     : ( Vec u ) small ( packed ( text 0 900 ) 900 6 )
     : ~ b cut T

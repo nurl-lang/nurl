@@ -297,14 +297,29 @@ $ `stdlib/std/deflate_encode.nu`
     ^ @ Inflater { s ( _infl_work ) ( vec_new [u] ) F }
 }
 
+// `z`, whose stream has come to its end, for another one, in the memory it has:
+// that is 64 KB to clear, and a member of a gzip stream may be 20 bytes long.
+@ _inflate_restart inout Inflater z i limit → v {
+    = . . z s pos 0
+    = . . z s bits 0
+    = . . z s cnt 0
+    = . . z s at 0
+    = . . z s base 0
+    = . . z s limit limit
+    ( vec_clear [u] . z held )
+    = . z ended F
+}
+
 // Whether the stream has come to its end. What was handed over beyond it is
 // what inflate_rest gives.
 @ inflate_ended Inflater z → b { ^ . z ended }
 
 // The stream goes on with `data`; what is ready of the bytes it stands for goes
 // on the end of `out`.
-@ inflate_update inout Inflater z ( Vec u ) data ( Vec u ) out → !v DeflateErr {
-    ( bytes_extend_bytes . z held data )
+@ inflate_update inout Inflater z ( Vec u ) data ( Vec u ) out → !v DeflateErr { ^ ( _inflate_more z ( slice_from_vec [u] data ) out ) }
+
+@ _inflate_more inout Inflater z ( Slice u ) data ( Vec u ) out → !v DeflateErr {
+    ( bytes_extend_slice . z held data )
     ^ ( __inflate_blocks z F out )
 }
 
@@ -312,10 +327,13 @@ $ `stdlib/std/deflate_encode.nu`
 // stream has not come to its end.
 @ inflate_final inout Inflater z ( Vec u ) out → !v DeflateErr { ^ ( __inflate_blocks z T out ) }
 
+// How many bytes of the input lie behind the end of the stream.
+@ _inflate_rest_len Inflater z → i { ^ + - ( vec_len [u] . z held ) . . z s pos >> . . z s cnt 3 }
+
 // The input behind the end of the stream, which leaves `z`.
 @ inflate_rest inout Inflater z → ( Vec u ) {
-    : i used - . . z s pos >> . . z s cnt 3
-    : ( Vec u ) rest ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] . z held ) used - ( vec_len [u] . z held ) used ) )
+    : i left ( _inflate_rest_len z )
+    : ( Vec u ) rest ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] . z held ) - ( vec_len [u] . z held ) left left ) )
     ( vec_clear [u] . z held )
     = . . z s pos 0
     = . . z s bits 0

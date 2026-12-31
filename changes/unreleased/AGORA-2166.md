@@ -11,7 +11,9 @@
 - **`stat_same`** (std/fs): whether two `FileStat`s are of one file, whatever the
   names. **`PFILE_WRITE`** (std/pfile): a file one may write to but not read.
 
-- **`fs_set_owner`** and **`fs_umask`** (std/fs, AGORA-2166): `lchown` and `umask`.
+- **`fs_set_owner`**, **`fs_copy_acl`** and **`fs_umask`** (std/fs, AGORA-2166):
+  `chown` and `lchown`, a file's access control list for the one that takes its
+  place, and `umask`.
   **`flush_all`** (core/io) flushes standard output and says whether all that was
   printed has got out: for a program that goes on, as a shell does behind
   `cmd > file`.

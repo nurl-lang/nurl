@@ -30,14 +30,15 @@ $ `bx.nu`
     b packed
     Gzip gz
     String name
+    b nowhere  // for `gzip -t`: what comes is not kept
     b ok
 }
 
-@ __sink sink File file b packed i level s name → BxSink { ^ @ BxSink { file packed ( gzip_init level ) ( string_from name ) T } }
+@ __sink sink File file b packed i level s name → BxSink { ^ @ BxSink { file packed ( gzip_init level ) ( string_from name ) F T } }
 
 // What is ready goes out; a failure is reported once.
 @ __sink_raw inout BxSink k ( Vec u ) bytes → v {
-    ? ! . k ok { ^ } {}
+    ? | ! . k ok . k nowhere { ^ } {}
     ? ! ( file_is_open . k file ) { ( bx_write_bytes bytes ) ^ } {}
     ?? ( file_write_chunk . k file bytes ) {
         T _ → {}
@@ -53,6 +54,15 @@ $ `bx.nu`
     : ( Vec u ) out ( vec_new [u] )
     ( gzip_update . k gz bytes out )
     ( __sink_raw k out )
+}
+
+@ __sink_zeros inout BxSink k i n → v {
+    : ~ i left n
+    ~ & > left 0 . k ok {
+        : i some ? < left BX_PIECE left BX_PIECE
+        ( __sink_put k ( vec_zeroed [u] some ) )
+        = left - left some
+    }
 }
 
 @ __sink_end inout BxSink k → v {
@@ -149,23 +159,15 @@ $ `bx.nu`
     ~ < i ( vec_len [String] ins ) {
         : s p ( bx_at ins i )
         ? | | test to_stdout ( bx_is_stdin p ) {
-            // (A test writes nowhere.)
-            : ?File none ? test ( __gz_nowhere ) @ ?File { T ( file_none ) }
-            ?? none {
-                T f → {
-                    : ~ BxSink k ( __sink f ! decompress level `standard output` )
-                    : ~ BxSource src ( bx_source p )
-                    ? ! ( __gz_pump src decompress k p ) { = rc 1 } {}
-                }
-                F _ → { = rc 1 }
-            }
+            : ~ BxSink k ( __sink ( file_none ) ! decompress level `standard output` )
+            = . k nowhere test
+            : ~ BxSource src ( bx_source p )
+            ? ! ( __gz_pump src decompress k p ) { = rc 1 } {}
         } { ? ! ( __gz_file p decompress level ( bx_has o `k` ) ( bx_has o `f` ) ) { = rc 1 } {} }
         = i + i 1
     }
     ^ rc
 }
-
-@ __gz_nowhere → ?File { ^ ?? ( file_create `/dev/null` ) { T f → @ ?File { T f } F _ → @ ?File { F } } }
 
 // `p` in a file beside it, with its mode and time, and then `p` goes unless
 // `keep`: that is what makes `gzip x` leave only `x.gz`. Nothing that is there is
@@ -220,7 +222,7 @@ $ `bx.nu`
     }
     ? whole {
         // (Not setuid and its like: the new file is of who runs this.)
-        ?? ( set_permissions tmp & ( stat_mode_bits st ) 511 ) { T _ → {} F _ → {} }
+        ( bx_rights p tmp & ( stat_mode_bits st ) 511 )
         ?? ( fs_set_times tmp . st atime . st atime_ns . st mtime . st mtime_ns T ) { T _ → {} F _ → {} }
     } {}
     : b placed && whole ?? ( fs_rename tmp to ) { T _ → T F e → { ( bx_err_at to ( bx_ioerr e ) ) F } }
@@ -414,11 +416,8 @@ $ `bx.nu`
                     ( bx_err_at path `file shrank; filled up with zeros` )
                     = . w ok F
                     = whole F
-                    ~ > left 0 {
-                        : i n ? < left BX_PIECE left BX_PIECE
-                        ( __sink_put . w out ( vec_zeroed [u] n ) )
-                        = left - left n
-                    }
+                    ( __sink_zeros . w out left )
+                    = left 0
                 } {
                     ( __sink_put . w out piece )
                     = left - left ( vec_len [u] piece )
@@ -427,7 +426,7 @@ $ `bx.nu`
             F e → {
                 ( __tar_failed w path e )
                 = whole F
-                ( __sink_put . w out ( vec_zeroed [u] left ) )
+                ( __sink_zeros . w out left )
                 = left 0
             }
         }
@@ -775,7 +774,8 @@ $ `bx.nu`
 // unpacks it, so a setuid bit stays only where that is the owner that the archive
 // names, and a setgid bit where it is the group: they lend what the owner may do.
 @ __tar_finish inout TarTo w TarHead h String full → v {
-    ?? ( set_permissions ( string_data full ) ( bx_mode_for ( string_data full ) . h uid . h gid . h mode ) ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
+    : i mode ?? ( fs_lstat ( string_data full ) ) { T now → ( bx_mode_for now . h uid . h gid . h mode ) F _ → & . h mode 1023 }
+    ?? ( set_permissions ( string_data full ) mode ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
     ?? ( fs_set_times ( string_data full ) . h mtime 0 . h mtime 0 T ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
 }
 
