@@ -123,6 +123,21 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ^ + from n
 }
 
+// One form of tree, near by and further off, into the list that is open.
+@ __tree inout FlyPack out Scene sc Growth g TreeMats tm i s f high i seed i from0 → i {
+    : ~ i from from0
+    ? > from 0 { ( string_push_str . out head `,` ) } {}
+    ( string_push_str . out head `{"kind":` ) ( string_push_int . out head s )
+    ( string_push_str . out head `,"high":` ) ( string_push_float . out head high )
+    ( string_push_str . out head `,"size":` ) ( string_push_float . out head * 1.25 high )
+    ( string_push_str . out head `,"near":` )
+    = from ( __mesh out sc ( tree_mesh g tm 1 seed ) * 1.25 high high 11000 != s 2 seed from )
+    ( string_push_str . out head `,"far":` )
+    = from ( __mesh out sc ( tree_mesh g tm 2 seed ) * 1.25 high high 3200 != s 2 seed from )
+    ( string_push_str . out head `}` )
+    ^ from
+}
+
 // The heights each kind is made in.
 @ __heights i species → ( Vec f ) {
     : ( Vec f ) h ( vec_new [f] )
@@ -150,19 +165,24 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
                 : i seed + + * . p seed 100 * s 40 ( vec_len [f] highs )
                 : TreeMats tm ( tree_materials sc sp . p autumn twin )
                 : Growth g ( growth_new sp high seed )
-                ? > ( vec_len [f] highs ) 0 { ( string_push_str . out head `,` ) } {}
-                ( string_push_str . out head `{"kind":` ) ( string_push_int . out head s )
-                ( string_push_str . out head `,"high":` ) ( string_push_float . out head high )
-                ( string_push_str . out head `,"size":` ) ( string_push_float . out head * 1.25 high )
-                ( string_push_str . out head `,"near":` )
-                = from ( __mesh out sc ( tree_mesh g tm 1 seed ) * 1.25 high high 11000 != s 2 seed from )
-                ( string_push_str . out head `,"far":` )
-                = from ( __mesh out sc ( tree_mesh g tm 2 seed ) * 1.25 high high 3200 != s 2 seed from )
-                ( string_push_str . out head `}` )
+                = from ( __tree out sc g tm s high seed from )
                 ( vec_push [f] highs high )
                 = twin + twin 1
             }
         }
+        = s + s 1
+    }
+    // behind them the bent ones, one of each species
+    = s 0
+    ~ < s 3 {
+        : Species sp ? == s 0 @ Species { Spruce } ? == s 1 @ Species { Pine } @ Species { Birch }
+        : f high ? == s 0 16.0 ? == s 1 18.0 11.0
+        : ~ Scene sc ( scene_new `tree` )
+        : i seed + + * . p seed 100 * s 40 39
+        : TreeMats tm ( tree_materials sc sp . p autumn 1 )
+        : Growth g ( growth_bent sp high seed BENT_CROOK )
+        = from ( __tree out sc g tm s high seed from )
+        ( vec_push [f] highs high )
         = s + s 1
     }
     ( string_push_str . out head `]` )
@@ -259,7 +279,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         : f u2 ( hash_u01 ( hash_mix h ) )
         : f u3 ( hash_u01 ( hash_mix + h 1 ) )
         : f high * ( tree_height kind ( stand_num all t 3 ) ) + 0.9 * 0.2 u1
-        : i form ( __form_for highs kind high # i * u2 # f TWINS )
+        : i form ? < ( hash_u01 ( hash_mix + h 2 ) ) BENT_SHARE + - ( vec_len [f] highs ) 4 kind ( __form_for highs kind high # i * u2 # f TWINS )
         : f a / + x half wide
         : f b2 / + z half wide
         ( __u16 . out data * 65535.0 - a # f ( __square a ) )
