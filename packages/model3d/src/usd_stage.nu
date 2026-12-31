@@ -58,6 +58,27 @@ $ `usd_files.nu`
     ( HashMap i i ) index_of  // by a path and the number of its place
     ( HashMap i i ) place_of  // …a stack with choices
     UsState state
+    f start  // the time at which the scene stands
+}
+
+// What the properties of a spec say, US_SAYS and the like. (Gone through once,
+// however many prims refer to it.)
+@ us_told UsStage s i layer i spec → i {
+    : UsLayer l ( vec_at [UsLayer] . s layers layer )
+    : i had ( us_known l spec )
+    ? != 0 & had US_KNOWN { ^ had } {}
+    : ~ i o US_KNOWN
+    : ~ i k . ( vec_at [UsSpec] . l specs spec ) prop
+    ~ >= k 0 {
+        : UsProp q ( vec_at [UsProp] . l props k )
+        : b timed >= ( us_prop_field l k US_TIME_SAMPLES ) 0
+        : String t ( vec_at [String] . . s names text . q name )
+        ? timed { = o | o US_SAMPLED } {}
+        ? | ( string_starts_with t `xformOp` ) | == . q name US_VISIBILITY ( string_starts_with t `material:` ) {} { = o | o ? timed | US_SAYS US_TIMED US_SAYS }
+        = k . q next
+    }
+    ( us_know l spec o )
+    ^ ( us_known l spec )
 }
 
 @ _us_find_text ( HashMap String i ) m String key → i {
@@ -80,7 +101,7 @@ $ `usd_files.nu`
     : ~ UsStage s @ UsStage {
         ( us_names ) ( us_open bytes around ) ( vec_new [UsLayer] ) ( vec_new [UsNamed] ) ( vec_new [( Vec UsMember )] ) ( vec_new [i] )
         ( vec_new [UsChoices] ) ( vec_new [UsTurn] ) ( vec_new [UsLink] ) ( map_new [i i] ) ( map_new [String i] )
-        ( vec_new [UsIndex] ) ( map_new [i i] ) ( map_new [i i] ) ( us_state ( slice_len [u] bytes ) )
+        ( vec_new [UsIndex] ) ( map_new [i i] ) ( map_new [i i] ) ( us_state ( slice_len [u] bytes ) ) 0.0
     }
     ( vec_push [UsChoices] . s choices @ UsChoices { 0 ( vec_new [UsRef] ) } )
     ( vec_push [UsLink] . s links @ UsLink { 0 0 } )

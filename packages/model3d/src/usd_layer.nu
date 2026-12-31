@@ -55,12 +55,14 @@ $ `usd_names.nu`
     ( Vec i ) tokens  // of a crate file: the name of each token,
     ( Vec i ) strings  // the token of each string,
     ( Vec i ) paths  // the path of each path
+    ( Vec u ) known  // of each spec, once it was looked at: 1, and US_SAYS…
+    ( HashMap i i ) far  // properties by spec and name, of the specs that have many
 }
 
 @ us_layer i file b crate → UsLayer {
     : ~ UsLayer l @ UsLayer {
         file crate 0 ( vec_new [UsSpec] ) ( vec_new [UsProp] ) ( vec_new [UsField] ) ( map_new [i i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [u] ) ( map_new [i i] )
     }
     : i _r ( us_spec l US_ROOT )
     ^ l
@@ -119,14 +121,46 @@ $ `usd_names.nu`
     ( vec_put [UsProp] . l props prop p )
 }
 
+// What the properties of a spec are found to say. (Asked of a layer that is
+// read: nothing is added to it any more.)
+: i US_KNOWN 1  // it was looked at
+: i US_FAR 2  // its properties are in `far`
+: i US_SAYS 4  // something besides where the prim stands and what it wears
+: i US_TIMED 8  // …for times
+: i US_SAMPLED 16  // anything for times
+
+@ us_known UsLayer l i spec → i { ^ ?? ( vec_get [u] . l known spec ) { T x → # i x F → 0 } }
+
+@ us_know UsLayer l i spec i what → v {
+    ~ < ( vec_len [u] . l known ) ( vec_len [UsSpec] . l specs ) { ( vec_push [u] . l known # u 0 ) }
+    ( vec_put [u] . l known spec # u | ( us_known l spec ) what )
+}
+
 @ us_prop_of UsLayer l i spec i name → i {
     : ~ i k . ( vec_at [UsSpec] . l specs spec ) prop
-    ~ >= k 0 {
+    : ~ i steps 0
+    ~ & >= k 0 < steps 24 {
         : UsProp p ( vec_at [UsProp] . l props k )
         ? == . p name name { ^ k } {}
         = k . p next
+        = steps + steps 1
     }
-    ^ -1
+    ? < k 0 { ^ -1 } {}
+    // (each prim that refers to it asks for the same names)
+    ? == 0 & US_FAR ( us_known l spec ) {
+        ~ >= k 0 {
+            : UsProp p ( vec_at [UsProp] . l props k )
+            : i key | << spec 32 . p name
+            ? < ( __far l key ) 0 { : ?i _o ( map_set [i i] . l far key k \ i x → i { ^ ( hash_untrusted_int x ) } \ i x i y → b { ^ == x y } ) } {}
+            = k . p next
+        }
+        ( us_know l spec US_FAR )
+    } {}
+    ^ ( __far l | << spec 32 name )
+}
+
+@ __far UsLayer l i key → i {
+    ^ ?? ( map_get [i i] . l far key \ i x → i { ^ ( hash_untrusted_int x ) } \ i x i y → b { ^ == x y } ) { T v → v F → -1 }
 }
 
 // The first field of that name in a chain, -1 for none.

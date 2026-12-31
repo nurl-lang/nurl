@@ -679,6 +679,19 @@ $ `tests/same.nu`
     : i tm . . ( material0 twice 0 ) mr_tex tex
     ( ok `…twice over, it is there twice` & & == 255 ( pixel twice tm 0 2 ) == 0 ( pixel twice tm 1 2 ) & == 255 ( pixel twice tm 2 2 ) == 0 ( pixel twice tm 3 2 ) )
     : Scene askew ( got ( read_with ( string_data ( gltf_of ( string_data ( string_replace repeats `HOW` `"rotation":0.5` ) ) ) ) `gltf` wide ) )
+    // an eighth of a turn, and as much larger as the way across
+    ( vec_clear [SideFile] wide )
+    ( beside wide `d.png` ( painted 2 2 3 ( ints `255 255 255 255 255 255 255 255 255 255 255 255` ) ) )
+    ( beside wide `s.png` ( painted 2 2 4 ( ints `0 0 0 255 0 0 0 0 0 0 0 0 0 0 0 255` ) ) )
+    : Scene cross ( got ( read_with ( string_data ( gltf_of ( string_data ( string_replace repeats `HOW` `"scale":[1.4142135623730951,1.4142135623730951],"rotation":-0.7853981633974483` ) ) ) ) `gltf` wide ) )
+    : i xm . . ( material0 cross 0 ) mr_tex tex
+    : ~ i rough 0
+    : ~ i even 0
+    ? >= xm 0 {
+        : Image x . ( vec_at [Texture] . cross textures xm ) img
+        ~ < even * . x width . x height { = rough + rough ( pixel cross xm even 1 ) = even + even 1 }
+    } {}
+    ( ok `…across, a pattern is still there, half and half` & > even 4 == * 2 rough * 255 even )
     ( ok `…askew, no one picture says both, and that is said` & ( tells askew `does not lie` ) < . . ( material0 askew 0 ) mr_tex tex 0 )
 }
 
@@ -1311,6 +1324,14 @@ $ `tests/same.nu`
     : ~ SceneNode n2 ( scene_node_new `dots` -1 ( mesh_at dots ) )
     = . n2 hidden T
     : i _d ( scene_node sc n2 )
+    : ~ Scene dim ( scene_new `` )
+    : ~ Texture spots ( texture_new `s` ( checker 2 3 ) F )
+    = . spots nearest T
+    : ~ Material shaded ( material_new `m` ( v3_all 1.0 ) 0.0 1.0 )
+    = . shaded occ_tex ( tex_ref ( scene_texture dim spots ) )
+    : i dm ( scene_material dim shaded )
+    : i _s ( scene_put dim `t` ( mesh_at ( scene_mesh dim ( mesh_of_part `t` ( one_triangle ) dm ) ) ) ( v3_zero ) )
+    ( ok `a picture of shade is shown pixel by pixel, too` & ( says dim `usda` `pixel by pixel` ) ! ( string_contains ( model_lost dim `obj` ) `pixel by pixel` ) )
     ( ok `points beside a mesh, and what is hidden` & ( says sc `ply` `clouds of points` ) ( says sc `obj` `hidden` ) )
     // one that is plain loses nothing
     : Scene plain ( got ( read_text `v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n` `obj` ) )
@@ -1424,6 +1445,32 @@ $ `tests/same.nu`
     ~ < k 10 { ( vec_push [u] bin # u 1 ) = k + k 1 }
     ~ < ( vec_len [u] bin ) 4096 { ( vec_push [u] bin # u 0 ) }
     ( refused `Draco: attributes that unfold to far more than the file` ( read_text ( string_data ( with_buffer bin `"bufferViews":[{"buffer":0,"byteLength":4096}],"accessors":[{"componentType":5126,"count":1000000,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"extensions":{"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0}}}}]}]` ) ) `gltf` ) `unfolds` )
+    // a hundred thousand triangles that touch nothing, and 255 times where they
+    // are cut open
+    : ( Vec u ) cut ( vec_new [u] )
+    : ( Vec i ) front ( ints `68 82 65 67 79 2 2 1 1 0 0 0 224 167 18 160 141 6 255 160 141 6 0 0 252 164 2` )
+    ~ c front { ( vec_push [u] cut # u c ) }
+    = k 0
+    ~ < k 37500 { ( vec_push [u] cut # u 255 ) = k + k 1 }
+    = k 0
+    // (a hundred thousand times no, as rANS writes it: no triangle lies inside)
+    : ( Vec u ) no ( vec_new [u] )
+    : ~ i state 4096
+    ~ < k 100000 {
+        ? >= state 1044480 { ( vec_push [u] no # u & state 255 ) = state >> state 8 } {}
+        = state + + * 256 / state 255 % state 255 1
+        = k + k 1
+    }
+    = state | - state 4096 << 2 22
+    ( vec_push [u] cut # u 255 ) ( vec_push [u] cut # u | 128 & + 3 ( vec_len [u] no ) 127 ) ( vec_push [u] cut # u >> + 3 ( vec_len [u] no ) 7 )
+    ( vec_extend [u] cut no )
+    ( vec_push [u] cut # u & state 255 ) ( vec_push [u] cut # u & >> state 8 255 ) ( vec_push [u] cut # u >> state 16 )
+    = k 0
+    ~ < k 255 { ( vec_push [u] cut # u 255 ) ( vec_push [u] cut # u 0 ) = k + k 1 }
+    ~ < ( vec_len [u] cut ) 40000 { ( vec_push [u] cut # u 0 ) }
+    ( refused `Draco: seams that unfold to far more than the file` ( read_text ( string_data ( with_buffer cut `"bufferViews":[{"buffer":0,"byteLength":40000}],"accessors":[{"componentType":5126,"count":300000,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"extensions":{"KHR_draco_mesh_compression":{"bufferView":0,"attributes":{"POSITION":0}}}}]}]` ) ) `gltf` ) `unfolds` )
+    ( refused `a face that names vertex 0` ( read_text `v 0 0 0\nv 1 0 0\nv 0 1 0\nf 0 1 2\n` `obj` ) `counted from 1` )
+    ( refused `a point that names vertex 0` ( read_text `v 0 0 0\nv 1 0 0\nv 0 1 0\np 1 0 2\n` `obj` ) `counted from 1` )
     // one picture that repeats and one that is held at its edges
     : s use `mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n`
     ( ok `pictures that go on differently are not one` ( tells ( obj_with use `newmtl m\nmap_Kd c.png\nmap_d -clamp on b.png\n` ) `joined` ) )
@@ -1493,6 +1540,20 @@ $ `tests/same.nu`
     = t ( string_replace ( dae_text `Y_UP` ) `<float_array count="2">0 2</float_array>` ( string_data keys ) )
     = t ( string_replace t `<channel source="#a" target="spin/rz.ANGLE"/>` ( string_data channels ) )
     ( refused `one sampler for very many channels` ( read_text ( string_data t ) `dae` ) `unfolds` )
+    // …or one with very much in it that says nothing
+    : ~ String empty ( string_from `<source id="t">` )
+    = k 0
+    ~ < k 100000 { ( string_push_str empty `<e/>` ) = k + k 1 }
+    = t ( string_replace ( dae_text `Y_UP` ) `<source id="t">` ( string_data empty ) )
+    = t ( string_replace t `<channel source="#a" target="spin/rz.ANGLE"/>` ( string_data channels ) )
+    ( refused `one source of very many elements for very many channels` ( read_text ( string_data t ) `dae` ) `unfolds` )
+    // a thing with its bone, and the same once more, five further on
+    = t ( string_replace ( dae_text `Y_UP` ) `</node><node id="b"` `</node><node id="rig" name="rig"><node id="b"` )
+    = t ( string_replace t `</node></visual_scene>` `</node></node><node name="two"><translate>500 0 0</translate><instance_node url="#rig"/></node></visual_scene>` )
+    : Scene rigs ( got ( read_text ( string_data t ) `dae` ) )
+    : Box3 all ( world_box rigs )
+    ( ok `each skin goes with the bones it stands beside` & & == 2 ( vec_len [Skin] . rigs skins ) ( near . . all lo x 0.0 1.0e-6 ) ( near . . all hi x 7.0 1.0e-6 ) )
+    ( ok `a number of a letter may begin with zeros` & >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#0000000000110;">` ) `leftn` ) 0 >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#x000000000006E;">` ) `leftn` ) 0 )
     // a byte that marks nothing
     : ~ String name ( string_from `left` )
     ( string_push_char name 127 ) ( string_push_str name `right` )
