@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.27] — 2026-12-31
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2169) where a closure that changes what it is run on (`( locked_with a \ ( Vec T ) w → v { ( vec_push w x ) } )`) is written in a function that has no term. What a closure's code does to its parameters is collected by its type, at the literals of the program, and that literal was not among them: the code's parameter was taken for one it only reads, and its own push refused. It has the modes its own summary says now. `nproxy` is accepted (705 functions, none refused, 305 assumed).
+
 ## [0.33.26] — 2026-12-31
 
 ### Fixed
