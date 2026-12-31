@@ -205,7 +205,7 @@ esac
 # (the accepted ones among EXPECT_CERTIFY: a refused program gets no Elab.lean)
 have_elab=$(sed -n 's/^ok \(.*\) accepted (elab)$/\1/p' "$TMP/progs.txt" | sort | tr '\n' ' ')
 want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec \
-    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
+    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal borrow_or_a_value_of_its_own moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
@@ -7349,8 +7349,8 @@ if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/rcv.out" && grep -q "term: Cert.el
 else bad "a closure parameter handed to recover (certify rc $crc, after its Vec ended $brc)"; tail -n 3 "$UR/rcv.out" "$UR/rcm.out"; fi
 
 echo "== 3z14. a name that is a borrow on one path and an owner on another (AGORA-2102, AGORA-2104)"
-# One binding of A2's is one or the other, so the function has no term: it is
-# assumed, by name, and the rest of the program checked. (jo: json_obj_get's
+# One binding of A2's is one or the other, so the name has an owner beside it
+# (AGORA-2201), and the function is checked. (jo: json_obj_get's
 # answer is lent, or nothing; its payload, or a value made there. jb: two lent
 # payloads. cb: a cursor given an owner in a branch.)
 cat > "$UR/jo.nu" <<'NU'
@@ -7407,18 +7407,72 @@ $ `stdlib/core/string.nu`
     ^ - ( clean s ) 2
 }
 NU
+# (vg: an element of a Vec or a value made in its place, once and in a loop; an
+# element or a parameter.)
+cat > "$UR/vg.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+@ name_at ( Vec String ) v i n → i {
+    : String r ?? ( vec_get [String] v n ) { T x → x F → ( string_from `none` ) }
+    ^ + ( string_len r ) ( string_len r )
+}
+
+@ total ( Vec String ) v i n → i {
+    : ~ i s 0
+    : ~ i k 0
+    ~ < k n {
+        : String r ?? ( vec_get [String] v k ) { T x → x F → ( string_from `none` ) }
+        = s + s ( string_len r )
+        = k + k 1
+    }
+    ^ s
+}
+
+@ name_or ( Vec String ) v String d i n → i {
+    : String r ?? ( vec_get [String] v n ) { T x → x F → d }
+    ^ ( string_len r )
+}
+
+@ main → i {
+    : ( Vec String ) v ( vec_new [String] )
+    ( vec_push [String] v ( string_from `abc` ) )
+    : String d ( string_from `zz` )
+    ^ - + + ( name_at v 0 ) ( name_at v 5 ) + ( total v 3 ) + ( name_or v d 0 ) ( name_or v d 5 ) 30
+}
+NU
+# (ho: the name handed on, for which there is no term yet: the function assumed,
+# by name, and the rest of the program checked. lo: given a value of its own in
+# a loop, the same.)
+sed 's/→ i {$/→ String {/; s/^    ^ ( string_len body )/    ^ body/; s/^@ main → String/@ main → i/; s/( clean s ) 2/( string_len ( clean s ) ) 2/' "$UR/cb.nu" > "$UR/ho.nu"
+cat > "$UR/lo.nu" <<'NU'
+$ `stdlib/core/string.nu`
+
+@ clean String t → i {
+    : String trimmed ( string_trim t )
+    : ~ String body trimmed
+    : ~ i k 0
+    ~ < k 3 { = body ( string_from `abcd` ) = k + k 1 }
+    ^ ( string_len body )
+}
+
+@ main → i {
+    : String s ( string_from `abc` )
+    ^ - ( clean s ) 4
+}
+NU
 bo=""
-for x in "jo f" "jb named" "cb clean"; do
+for x in "jo f conditional" "jb named conditional" "cb clean proved" "vg name_at conditional" "vg total conditional" "vg name_or conditional" "ho clean unsupported" "lo clean unsupported"; do
     set -- $x
     "$C" certify "$UR/$1.nu" "${CA[@]}" > "$UR/$1.out" 2>&1 || bo="$bo $1:exit"
     grep -q "^accepted" "$UR/$1.out" || bo="$bo $1:verdict"
-    python3 - "$UR/$1.cert/manifest.json" "$2" <<'EOF2' || bo="$bo $1:status"
+    python3 - "$UR/$1.cert/manifest.json" "$2" "$3" <<'EOF2' || bo="$bo $1:status"
 import json, sys
 f = {f["name"]: f for f in json.load(open(sys.argv[1], encoding="utf-8"))["coverage"]["functions"]}
-sys.exit(0 if f[sys.argv[2]]["status"] == "unsupported" and f["main"]["status"] == "conditional" else 1)
+sys.exit(0 if f[sys.argv[2]]["status"] == sys.argv[3] and f["main"]["status"] == ("proved" if sys.argv[3] == "proved" else "conditional") else 1)
 EOF2
 done
-if [ -z "$bo" ]; then ok "a name that is a borrow on one path and an owner on another: its function assumed, by name, the program accepted (3 programs)"
+if [ -z "$bo" ]; then ok "a name that is a borrow on one path and an owner on another: checked where it is only read (4 programs), its function assumed, by name, where it is handed on or given in a loop (2)"
 else bad "a name that is a borrow on one path and an owner on another:$bo"; fi
 
 echo "== 3z15. text of its own or a literal, and a parameter's beside them (AGORA-2170)"

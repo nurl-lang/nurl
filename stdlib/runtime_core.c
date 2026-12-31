@@ -610,8 +610,8 @@ int unsetenv(const char *name) {
     return 0;
 }
 
-/* nurl_dirent_name — Windows dir-list uses `FindFirstFileA` /
- * `FindNextFileA`, not POSIX dirent. The stdlib only reaches this
+/* nurl_dirent_name — Windows dir-list uses `FindFirstFileW` /
+ * `FindNextFileW`, not POSIX dirent. The stdlib only reaches this
  * symbol from the POSIX path, so a NULL stub is sufficient to
  * satisfy the linker. */
 const char* nurl_dirent_name(const void *de) {
@@ -12267,7 +12267,7 @@ void *nurl_vec_clone(void *ctl, void (*elem_clone)(void*), long long elem_size) 
  *
  * NURL strings are UTF-8, and a Windows process speaks its ANSI code page
  * (cp1252 on most western machines) wherever a narrow API is used: argv,
- * getenv, fopen and _open, CreateFileA, MoveFileExA, FindFirstFileA. So
+ * getenv, fopen and _open, CreateFileA, MoveFileExA. So
  * `ncode -p "äiti"` handed the program byte 0xE4 for ä, a file name with
  * a non-ASCII character came in as ANSI bytes, and nurl_file_map, which
  * alone converts its path as UTF-8, disagreed with the rest of the file
@@ -12275,6 +12275,11 @@ void *nurl_vec_clone(void *ctl, void (*elem_clone)(void*), long long elem_size) 
  * process's ANSI code page 65001 (Windows 10 1903 and later), and every
  * one of those APIs then speaks UTF-8. The console's code page is the
  * console's own (AGORA-1134).
+ *
+ * longPathAware lifts the 260-character limit on a path (AGORA-2228) for
+ * every call above, the C library's included, where the system allows it:
+ * Windows 10 1607 and later with LongPathsEnabled set. A program that does
+ * not say so has the limit there as well.
  *
  * It lives here, in the runtime object, because every Windows image links
  * that object and nothing else is common to all of them: nurl.bat with
@@ -12317,6 +12322,7 @@ __asm__(
     "  .ascii \"</requestedPrivileges></security></trustInfo>\\n\"\n"
     "  .ascii \"<application xmlns=\\\"urn:schemas-microsoft-com:asm.v3\\\"><windowsSettings>\"\n"
     "  .ascii \"<activeCodePage xmlns=\\\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\\\">UTF-8</activeCodePage>\"\n"
+    "  .ascii \"<longPathAware xmlns=\\\"http://schemas.microsoft.com/SMI/2016/WindowsSettings\\\">true</longPathAware>\"\n"
     "  .ascii \"</windowsSettings></application>\\n</assembly>\\n\"\n"
     "nurl__rsrc_manifest_end:\n"
     ".text\n");
@@ -13421,28 +13427,31 @@ long long nurl_have_posix_dirent(void) { return 1; }
  * The "." and ".." entries are filtered so callers don't have to. */
 
 #ifdef _WIN32
+/* The wide calls, and each name converted here to what every narrow call of
+ * the process speaks (UTF-8, by the manifest above). The narrow ones give a
+ * name in 260 BYTES: one of 255 characters may take 765 in UTF-8, and the
+ * listing ended at it as if it were the last. */
 typedef struct {
-    HANDLE          h;
-    WIN32_FIND_DATAA fd;
+    HANDLE           h;
+    WIN32_FIND_DATAW fd;
     int             primed;     /* 1 = fd holds the next entry */
     int             closed;
 } NurlDirIter;
 
 long long nurl_dir_list_open(const char *path) {
     if (!path) { errno = EINVAL; return 0; }
-    /* FindFirstFileA needs a wildcard pattern. Append "\\*" if missing. */
-    size_t n = strlen(path);
-    char *pat = (char*)malloc(n + 3);
+    /* FindFirstFileW needs a wildcard pattern. Append "\\*" if missing. */
+    int n = MultiByteToWideChar(CP_ACP, 0, path, -1, NULL, 0);
+    if (n <= 0) { errno = ENOENT; return 0; }
+    wchar_t *pat = (wchar_t*)malloc(((size_t)n + 2) * sizeof(wchar_t));
     if (!pat) return 0;
-    memcpy(pat, path, n);
-    if (n == 0 || (path[n-1] != '\\' && path[n-1] != '/')) {
-        pat[n] = '\\'; pat[n+1] = '*'; pat[n+2] = '\0';
-    } else {
-        pat[n] = '*'; pat[n+1] = '\0';
-    }
+    MultiByteToWideChar(CP_ACP, 0, path, -1, pat, n);
+    n--;   /* (the end mark) */
+    if (n == 0 || (pat[n-1] != L'\\' && pat[n-1] != L'/')) pat[n++] = L'\\';
+    pat[n] = L'*'; pat[n+1] = 0;
     NurlDirIter *it = (NurlDirIter*)calloc(1, sizeof(NurlDirIter));
     if (!it) { free(pat); return 0; }
-    it->h = FindFirstFileA(pat, &it->fd);
+    it->h = FindFirstFileW(pat, &it->fd);
     free(pat);
     if (it->h == INVALID_HANDLE_VALUE) {
         /* Map "no files" to "open with no entries" rather than failure. */
@@ -13464,13 +13473,16 @@ const char* nurl_dir_list_next(long long handle) {
     if (!it || it->closed) return NULL;
     for (;;) {
         if (!it->primed) {
-            if (!FindNextFileA(it->h, &it->fd)) return NULL;
+            if (!FindNextFileW(it->h, &it->fd)) return NULL;
         }
         it->primed = 0;
-        const char *name = it->fd.cFileName;
-        if (name[0] == '.' && (name[1] == '\0' ||
-            (name[1] == '.' && name[2] == '\0'))) continue;
-        return strdup(name);
+        const wchar_t *name = it->fd.cFileName;
+        if (name[0] == L'.' && (name[1] == 0 ||
+            (name[1] == L'.' && name[2] == 0))) continue;
+        int n = WideCharToMultiByte(CP_ACP, 0, name, -1, NULL, 0, NULL, NULL);
+        char *out = n > 0 ? (char*)malloc((size_t)n) : NULL;
+        if (out) WideCharToMultiByte(CP_ACP, 0, name, -1, out, n, NULL, NULL);
+        return out;
     }
 }
 

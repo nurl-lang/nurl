@@ -1,0 +1,28 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+longer than 260 ok
+make ok
+write ok
+read ok
+exists ok
+size ok
+stat ok
+rename ok
+copy ok
+list ok
+within ok
+canonical ok
+temporary file ok
+glob ok
+enter ok
+where ok
+read there ok
+leave ok
+long name ok
+and one more ok
+both listed ok
+remove ok
+remove all ok
+gone ok

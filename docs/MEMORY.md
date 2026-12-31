@@ -1763,7 +1763,8 @@ The rules that carry it:
 - **A part of a temporary is a copy.** An element borrowed out of a call's
   fresh result (`( vec_get [String] ( mk ) 0 )`) is copied before the
   temporary is dropped; one that cannot be copied is an error naming the
-  fix — bind the container to a name.
+  fix — bind the container to a name. A temporary that another call hands
+  back whole (`( part ( id ( mk ) ) )`) is a temporary still.
 - **A view of a temporary stays in its statement.** A call's result that
   may view a temporary argument (`( string_data ( mk ) )`) is used inside
   a call that consumes the view; kept past it — bound, returned, assigned,
