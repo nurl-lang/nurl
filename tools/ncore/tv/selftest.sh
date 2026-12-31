@@ -2375,6 +2375,7 @@ pnc1 a_buffer_beside_a_member_of_another_types_value "validated 0," "{s/^  %r19 
 RLD="$ROOT/tools/fuzz/holes/result_lost_when_a_defer_or_a_destructor_panics_on_the_way_out_runs_clean.nu"; RLF=__nurl_fn.t_try_l_h
 "$NURLC" "$RLD" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$RLD" > "$TMP/pnc.core"
 pnc1 paths_that_meet_to_return "$ONE" '' $RLF
+pnc1 paths_that_meet_to_return_beside_a_name_of_the_readers "validated 0," '{s/^entry:/&\n  %r52.zret1 = add i64 0, 0/}' $RLF
 pnc1 paths_that_meet_to_return_and_one_release_gone "validated 0," '{/^  call void @__dropif/d}' $RLF
 # (AGORA-2206) A counted handle made: the value goes in a new block of one owner, once, at its place, and
 # the block's address goes in the handle and nowhere else
