@@ -3916,8 +3916,9 @@ long long nurl_owner_set(const char *path, long long uid, long long gid, long lo
  * directory's default one, too), for `to`. A `from` without any takes away what `to`
  * has: a file that is made in a directory with a default ACL has got that one, and
  * the next chmod gives it effect. 0, or -1 with errno: ENOTSUP where the file system
- * of `to` knows no ACL and `from` has one. Elsewhere it only sees that both are
- * there. */
+ * of `to` knows no ACL and `from` has one. On Windows it is further down; elsewhere
+ * it only sees that both are there. */
+#ifndef _WIN32
 long long nurl_acl_copy(const char *from, const char *to) {
     struct stat st;
     if (!from || !to || stat(from, &st) != 0 || stat(to, &st) != 0) return -1;
@@ -3943,6 +3944,7 @@ long long nurl_acl_copy(const char *from, const char *to) {
 #endif
     return 0;
 }
+#endif
 
 /* The permission bits that a new file or directory does not get, set to `mask`:
  * the ones from before. */
@@ -4725,6 +4727,33 @@ static int nurl__fs_windows_error(DWORD error) {
     default: errno = EIO; break;
     }
     return -1;
+}
+
+/* The access list of `from` for `to`, as it stands: entries that came from the
+ * directory of `from` keep that mark, and a list that takes nothing over from its
+ * directory goes on taking nothing. (SetNamedSecurityInfo would put the entries of
+ * the directory `to` is in now in their place, and a file that waits to be moved is
+ * in another one than it will be.) */
+long long nurl_acl_copy(const char *from, const char *to) {
+    SECURITY_DESCRIPTOR_CONTROL control;
+    PSECURITY_DESCRIPTOR list;
+    DWORD size = 0, revision, error = ERROR_SUCCESS;
+    if (!from || !to) { errno = EINVAL; return -1; }
+    GetFileSecurityA(from, DACL_SECURITY_INFORMATION, NULL, 0, &size);
+    if (size == 0) return nurl__fs_windows_error(GetLastError());
+    list = malloc(size);
+    if (!list) { errno = ENOMEM; return -1; }
+    if (!GetFileSecurityA(from, DACL_SECURITY_INFORMATION, list, size, &size) ||
+        !GetSecurityDescriptorControl(list, &control, &revision) ||
+        /* (a list whose entries are marked keeps the marks only if that is asked
+         * for; one that is not marked is read by comparing it with its directory) */
+        ((control & SE_DACL_AUTO_INHERITED) &&
+         !SetSecurityDescriptorControl(list, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ)) ||
+        !SetFileSecurityA(to, DACL_SECURITY_INFORMATION |
+            (control & SE_DACL_PROTECTED ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION), list))
+        error = GetLastError();
+    free(list);
+    return error == ERROR_SUCCESS ? 0 : nurl__fs_windows_error(error);
 }
 
 /* What mode 0700 is on Windows: a directory made with this descriptor, and
