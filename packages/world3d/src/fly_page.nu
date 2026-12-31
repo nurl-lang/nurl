@@ -72,12 +72,14 @@ let came = '';
 async function fetch_world() {
     const t0 = performance.now(), say = setInterval(() => { if (!got) $('note').textContent = 'Seed ' + seed + '. Mountains rise, rivers cut, a forest grows: ' + ((performance.now() - t0) / 1000).toFixed(0) + ' s'; }, 200); let got = 0;
     $('title').textContent = 'Making a world'; $('note').textContent = 'Seed ' + seed;
-    // (a network that changes breaks what is under way; the server has the world by then, or soon)
-    let parts = [], t1 = t0; for (let tries = 1; ; tries++) {
+    // asked for once a second until it is there: nothing on the way has to wait long, and what
+    // breaks off (a network that changes, a server that begins anew) is asked for again
+    let parts = [], t1 = t0; for (let failed = 0; ; ) {
         try {
-            got = 0; parts = []; const r = await fetch('/world?seed=' + seed); if (!r.ok) { const why = await r.text(); if (r.status < 500 || tries > 5) { clearInterval(say); stop(why || 'The server says ' + r.status + '.'); } throw 0; }
+            got = 0; parts = []; const r = await fetch('/world?seed=' + seed); if (r.status === 202) { failed = 0; if (await r.text() === 'none') fetch('/make?seed=' + seed).catch(() => {}); await new Promise(y => setTimeout(y, 1000)); continue; }
+            if (!r.ok) { const why = await r.text(); if (r.status < 500) { clearInterval(say); stop(why); } throw 0; }
             t1 = performance.now(); const all = +r.headers.get('content-length'), read = r.body.getReader(); for (;;) { const { done, value } = await read.read(); if (done) break; parts.push(value); got += value.length; $('note').textContent = 'It is on its way: ' + (got / 1048576).toFixed(0) + ' MB'; } if (all && got !== all) throw 0; break;
-        } catch (e) { if (e instanceof Error && e.message && $('title').textContent === 'No world') throw e; got = 0; if (tries > 5) { clearInterval(say); stop('The server does not answer.'); } await new Promise(y => setTimeout(y, 1000 * tries)); }
+        } catch (e) { if ($('title').textContent === 'No world') throw e; got = 0; if (++failed > 30) { clearInterval(say); stop('The server does not answer.'); } await new Promise(y => setTimeout(y, 1000)); }
     }
     clearInterval(say); const t2 = performance.now(); came = 'made in ' + ((t1 - t0) / 1000).toFixed(1) + ' s, ' + (got / 1048576).toFixed(0) + ' MB in ' + ((t2 - t1) / 1000).toFixed(1) + ' s (' + (got * 8e-3 / (t2 - t1)).toFixed(0) + ' Mbit/s)'; const b = new Uint8Array(got); let at = 0; for (const p of parts) { b.set(p, at); at += p.length; }
     const n = new DataView(b.buffer).getUint32(0, true); W = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n))); W.start = 4 + n; raw = b.buffer; $('note').textContent = 'Planting it'; await new Promise(y => setTimeout(y, 30));

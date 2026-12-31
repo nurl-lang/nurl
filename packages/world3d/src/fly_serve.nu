@@ -8,8 +8,18 @@ $ `asked.nu`
 $ `fly.nu`
 $ `fly_page.nu`
 
-// The last world that was made, and its seed; 0 before the first.
-: _Made { GpuKit card i seed ( Vec u ) bytes }
+// The worlds that were made last, the newest at the end, and the seeds of those that are
+// being made or wait for it.
+: _Shelf { ( Vec i ) seeds ( Vec ( Vec u ) ) worlds ( Vec i ) awaited }
+
+// So many worlds are kept, of some 80 MB each.
+: i KEPT 3
+
+@ __index_of ( Vec i ) all i x → i {
+    : ~ i k 0
+    ~ y all { ? == y x { ^ k } {} = k + k 1 }
+    ^ -1
+}
 
 @ __page i seed → String {
     : ~ String o ( string_from ( fly_head ) )
@@ -37,8 +47,9 @@ $ `fly_page.nu`
     ? ( gk_ok kit ) {} { ( nurl_eprintln `world3d: no graphics card, and no C++ compiler to do without one` ) ^ 1 }
     : String page ( __page seed )
     : String here ( asked_names host names )
-    : GpuKit mine ( GpuKit_share kit )
-    : ( Locked _Made ) held ( locked_new [_Made] @ _Made { kit 0 ( vec_new [u] ) } )
+    : ( Locked _Shelf ) shelf ( locked_new [_Shelf] @ _Shelf { ( vec_new [i] ) ( vec_new [( Vec u )] ) ( vec_new [i] ) } )
+    // (one world at a time is made)
+    : ( Locked GpuKit ) card ( locked_new [GpuKit] kit )
     : HttpApp a ( http_app_new )
     ( http_app_get a `/` \ HttpRequest rq Params _p → HttpResponse {
         ? ( from_us rq ( string_data here ) T ) {} { ^ ( response_text 403 `not from here` ) }
@@ -48,22 +59,48 @@ $ `fly_page.nu`
         ( response_set_body_str r ( string_data page ) )
         ^ r
     } )
+    // the world, where it is made. Else 202 at once, for no proxy waits as long as it takes: with
+    // `making`, or with `none` where nobody has asked for it to be
     ( http_app_get a `/world` \ HttpRequest rq Params _p → HttpResponse {
         ? ( from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
         : i want ( __seed_of rq )
         ? == want 0 { ^ ( response_text 400 `a world has a seed from 1 to 999999999` ) } {}
-        : b _b ( gk_bind_thread mine )
-        : HttpResponse r ( response_new 200 )
-        ( locked_update [_Made] held \ inout _Made m → v {
-            ? == . m seed want {} {
-                = . m bytes ( fly_pack . m card ( fly_plan want ) )
-                = . m seed want
-            }
-            ( response_set_body_bytes r . m bytes )
+        : ~ i status 202
+        : ~ ( Vec u ) world ( vec_new [u] )
+        : ~ b under_way F
+        ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
+            : i k ( __index_of . m seeds want )
+            ? >= k 0 { = status 200 = world ( mem_dup ( vec_at [( Vec u )] . m worlds k ) ) } { = under_way >= ( __index_of . m awaited want ) 0 }
         } )
-        ( response_set_header r `Content-Type` `application/octet-stream` )
+        : HttpResponse r ( response_new status )
+        ? == status 200 { ( response_set_body_bytes r world ) } { ( response_set_body_str r ? under_way `making` `none` ) }
+        ( response_set_header r `Content-Type` ? == status 200 `application/octet-stream` `text/plain` )
         ( response_set_header r `Cache-Control` `no-store` )
         ^ r
+    } )
+    // makes it, however long that takes; who asks need not wait for the answer
+    ( http_app_get a `/make` \ HttpRequest rq Params _p → HttpResponse {
+        ? ( from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
+        : i want ( __seed_of rq )
+        ? == want 0 { ^ ( response_text 400 `a world has a seed from 1 to 999999999` ) } {}
+        : ~ b mine F
+        ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
+            ? & < ( __index_of . m seeds want ) 0 < ( __index_of . m awaited want ) 0 { ( vec_push [i] . m awaited want ) = mine T } {}
+        } )
+        ? mine {} { ^ ( response_text 200 `known` ) }
+        : ~ ( Vec u ) made ( vec_new [u] )
+        ( locked_update [GpuKit] card \ inout GpuKit g → v {
+            : b _b ( gk_bind_thread g )
+            = made ( fly_pack g ( fly_plan want ) )
+        } )
+        ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
+            ( vec_push [i] . m seeds want )
+            ( vec_push [( Vec u )] . m worlds made )
+            ? > ( vec_len [i] . m seeds ) KEPT { : ?i _s ( vec_remove [i] . m seeds 0 ) : ?( Vec u ) _w ( vec_remove [( Vec u )] . m worlds 0 ) } {}
+            : i k ( __index_of . m awaited want )
+            ? >= k 0 { : ?i _a ( vec_remove [i] . m awaited k ) } {}
+        } )
+        ^ ( response_text 200 `made` )
     } )
     // (nothing but the way there and back, for the page to time)
     ( http_app_get a `/ping` \ HttpRequest rq Params _p → HttpResponse {

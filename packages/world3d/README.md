@@ -76,7 +76,8 @@ over a million trees, with more mountains beyond. The mouse looks, W A S D fly, 
 C go up and down, Shift is fast, the wheel sets the speed, `[` and `]` the time of day.
 One goes through trees but not through the ground. F shows and hides the numbers: how long
 a picture takes, how long the way to the server and back does, how the world came. The page needs WebGL 2 and draws all of it
-itself; the server makes the world once and sends it in one piece of some 80 MB.
+itself; the server makes the world once and sends it in one piece of some 80 MB. It keeps
+the last three.
 
 On a GeForce GTX 970 at 1920 × 1080 a flight low through the woods and up over them
 (`?seed=7&bench=1500` in the address runs it and shows its numbers) takes the card 9 ms a

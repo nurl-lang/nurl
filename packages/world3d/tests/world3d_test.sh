@@ -82,6 +82,8 @@ if command -v curl >/dev/null 2>&1; then
     grep -q 'const SEED = 7;' fly.html || no "the page that flies"
     [ "$(ask "http://127.0.0.1:$port/world?seed=0")" = 400 ] || no "a world of no seed"
     [ "$(ask -H 'Sec-Fetch-Site: cross-site' "http://127.0.0.1:$port/world?seed=7")" = 403 ] || no "a page of another site gets a world"
+    [ "$(curl -s -m 5 -w ' %{http_code}' "http://127.0.0.1:$port/world?seed=7")" = "none 202" ] || no "a world that nobody makes is said to be none"
+    [ "$(ask -H 'Sec-Fetch-Site: cross-site' "http://127.0.0.1:$port/make?seed=7")" = 403 ] || no "a page of another site has a world made"
     [ "$(ask "http://127.0.0.1:$port/ping")" = 200 ] || no "the way there and back"
     [ "$(ask -H 'Host: b.example' "http://127.0.0.1:$port/")" = 200 ] || no "a name that is told is not known"
     [ "$(ask -H 'Host: example' "http://127.0.0.1:$port/")" = 403 ] || no "a name that is not told is known"
