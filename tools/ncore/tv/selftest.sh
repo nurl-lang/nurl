@@ -2355,6 +2355,53 @@ case "$("$NURL_CERT" tv "$TMP/oai.ll" --protect "$TMP/oa.protect" --sums "$TMP/o
   "validated 0,"*) echo "ok: an_if_that_goes_one_way_where_ifs_are_counted" ;;
   *) echo "FAIL: an_if_that_goes_one_way_where_ifs_are_counted"; fail=1 ;;
 esac
+# (AGORA-2199) Two addresses that are one: a flag that is left to their comparison is known. Not where
+# another value was put in one of the two slots, nor where the answer is turned round
+JSU="$ROOT/compiler/tests/json_stringify_invalid_utf8.nu"; SFV=__nurl_fn.string_from_vec
+"$NURLC" "$JSU" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$JSU" > "$TMP/pnc.core"
+pnc1 a_buffer_handed_on_under_another_name "$ONE" '' $SFV
+pnc1 a_buffer_handed_on_and_the_answer_turned_round "validated 0," '{s/ = icmp ne i8\* / = icmp eq i8* /}' $SFV
+pnc1 a_buffer_handed_on_and_released "validated 0," '{s/^  %r52 = load i1, i1\* %r2/  %r52 = or i1 true, true/}' $SFV
+pnc1 a_buffer_beside_another_put_in_its_slot "validated 0," '{s/^  %r47 = load %Vec__u8, ptr %r7/  store %Vec__u8 zeroinitializer, ptr %r7\n&/}' $SFV
+pnc1 a_buffer_handed_on_and_its_flag_left "validated 0," '{/^  store i1 %r51, /d}' $SFV
+# (…nor of two constants that end alike, nor of a member told by the members of another type)
+CEA='{ i8*, i8* } { i8* inttoptr (i64 1 to i8*), i8* null }, 0'; CEB='{ i8*, i8* } { i8* inttoptr (i64 2 to i8*), i8* null }, 0'
+pnc1 a_buffer_beside_members_of_two_constants "validated 0," "{s/^  %r46 = .*/  %r46 = extractvalue $CEA/; s/^  %r48 = .*/  %r48 = extractvalue $CEB/}" $SFV
+pnc1 a_buffer_beside_one_of_two_constants "validated 0," '{s/^  %r46 = .*/  %r46 = select i1 %r50x, i8* inttoptr (i64 1 to i8*), i8* inttoptr (i64 1 to i8*)/; s/^  %r48 = .*/  %r48 = select i1 %r50x, i8* inttoptr (i64 2 to i8*), i8* inttoptr (i64 2 to i8*)/; s/^  %r45 = .*/&\n  %r50x = load i1, i1* %r2/}' $SFV
+TSA='  %ts = alloca { i8*, i8*, i8* }'; TSP='  %tv = insertvalue { i8*, i8*, i8* } zeroinitializer, i8* %r43, 1\n  store { i8*, i8*, i8* } %tv, ptr %ts'; TSU='{ [2 x i8*], i8* }'
+pnc1 a_buffer_beside_a_member_by_another_types_place "validated 0," "{s/^  %r19 = alloca i64/&\n$TSA/; s/^  %r46 = .*/$TSP\n  %fp = getelementptr $TSU, ptr %ts, i32 0, i32 1\n  %r46 = load i8*, ptr %fp/}" $SFV
+pnc1 a_buffer_beside_a_member_of_another_types_value "validated 0," "{s/^  %r19 = alloca i64/&\n$TSA/; s/^  %r46 = .*/$TSP\n  %tu = load $TSU, ptr %ts\n  %r46 = extractvalue $TSU %tu, 1/}" $SFV
+# …and paths that meet only to return the result need not hold the same in every slot
+RLD="$ROOT/tools/fuzz/holes/result_lost_when_a_defer_or_a_destructor_panics_on_the_way_out_runs_clean.nu"; RLF=__nurl_fn.t_try_l_h
+"$NURLC" "$RLD" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$RLD" > "$TMP/pnc.core"
+pnc1 paths_that_meet_to_return "$ONE" '' $RLF
+pnc1 paths_that_meet_to_return_and_one_release_gone "validated 0," '{/^  call void @__dropif/d}' $RLF
+# (AGORA-2206) A counted handle made: the value goes in a new block of one owner, once, at its place, and
+# the block's address goes in the handle and nowhere else
+CHM="$D/a_counted_handle_made.nu"
+"$NURLC" "$CHM" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CHM" > "$TMP/pnc.core"
+for fn in arc_new rc_new; do pnc1 "a_counted_handle_made_by_$fn" "$ONE" '' "__nurl_fn.${fn}__Note"; done
+CHA=__nurl_fn.arc_new__Note; CHR=__nurl_fn.rc_new__Note
+CHI='^  \(%r[0-9]*\) = insertvalue %Arc__Note zeroinitializer, i8\* \(%r[0-9]*\), 0'
+pnc1 a_counted_handle_of_two_owners "validated 0," '{s/^  store i64 1, i64\* /  store i64 2, i64* /}' $CHA
+pnc1 a_counted_handle_of_no_owner "validated 0," '{/^  store i64 1, i64\* /d}' $CHA
+pnc1 a_counted_handle_watched_by_nobody "validated 0," '{/, i32 0, i32 1$/{n;s/^  store i64 1,/  store i64 0,/}}' $CHA
+pnc1 a_counted_handle_of_another_colour "validated 0," '{s/^  store i64 0, i64\* /  store i64 1, i64* /}' $CHR
+pnc1 a_counted_handle_whose_value_is_kept "validated 0," '{s/^  store i1 false, i1\* %r2/  store i1 true, i1* %r2/}' $CHA
+pnc1 a_counted_handle_with_no_value "validated 0," '{/^  store %Note %r[0-9]*, %Note\* %r[0-9]*/d}' $CHA
+pnc1 a_counted_handle_whose_value_is_put_in_twice "validated 0," '{s/^  store %Note %r[0-9]*, %Note\* %r[0-9]*/&\n&/}' $CHA
+pnc1 a_counted_handle_whose_value_is_put_over_by_a_number "validated 0," '{s/^  store %Note %r[0-9]*, %Note\* \(%r[0-9]*\)$/&\n  store i64 0, ptr \1/}' $CHA
+pnc1 a_counted_handle_emptied_after "validated 0," "{/llvm.memset/{h;d}; /$CHI/{x;G}}" $CHA
+pnc1 a_counted_handle_of_a_smaller_block "validated 0," '{s/ = getelementptr %ArcImpl__Note, %ArcImpl__Note\* null, i64 1/ = getelementptr %ArcImpl__Note, %ArcImpl__Note* null, i32 0, i32 1/}' $CHA
+pnc1 a_counted_handle_of_a_block_that_is_not_new "validated 0," '{s/ = call i8\* @nurl_alloc(/ = call i8* @__nurl_fn.zz(/}' $CHA
+pnc1 a_counted_handle_and_a_call_on_the_way "validated 0," "{s/$CHI/  call void @__nurl_fn.zz()\n&/}" $CHA
+pnc1 a_counted_handle_whose_block_is_known_elsewhere "validated 0," "{s/$CHI/&\n  call void @__nurl_fn.zz(i8* \2)/}" $CHA
+pnc1 a_counted_handle_whose_block_is_freed "validated 0," "{s/$CHI/&\n  call void @nurl_free(i8* \2)/}" $CHA
+pnc1 a_counted_handle_of_another_kind "validated 0," '{s/%ArcImpl__Note/%RcImpl__Note/g}' $CHA
+pnc1 a_counted_handle_lost "validated 0," '{s/^  ret %Arc__Note %r[0-9]*/  ret %Arc__Note zeroinitializer/}' $CHA
+"$NURLC" "$LHS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$LHS" > "$TMP/pnc.core"
+pnc1 a_counted_handle_made_by_shared_new "$ONE" '' __nurl_fn.shared_new__MutexImpl
+pnc1 a_counted_handle_made_by_shared_new_of_two_owners "validated 0," '{s/^  store i64 1, i64\* /  store i64 2, i64* /}' __nurl_fn.shared_new__MutexImpl
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
