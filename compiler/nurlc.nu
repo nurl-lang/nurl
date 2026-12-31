@@ -41330,7 +41330,9 @@ inline @ st_nextv i st i v → i {
         ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
         : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
         : i whose ? < sm 0 0 ( eng_ret_whose f sm )
-        ? | == whose 2 & >= sm 0 ( eng_ret_views_arg f sm ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#rl#` number ) `1` ) } {}
+        // (…only where nothing was said: a result that is the caller's own and
+        // holds a view beside, `!( Slice u ) E`, is released.)
+        ? | == whose 2 && && == whose 0 >= sm 0 ( eng_ret_views_arg f sm ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#rl#` number ) `1` ) } {}
         // (`o`: the caller's own where codegen's tables say lent; `d`: nothing
         // for it to answer per call; `m`: it answers per call)
         ? == whose 1 { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#o` number ) `1` ) } {}
