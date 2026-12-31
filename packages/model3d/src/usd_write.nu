@@ -681,11 +681,14 @@ $ `fbx_keys.nu`
     : ( Vec i ) out ( __ends * 4 n )
     ?? ( vec_get [Anim] . sc anims 0 ) {
         T a → {
-            : ~ i k ( vec_len [Motion] . a motions )
-            ~ > k 0 {
-                = k - k 1
-                : Motion m ( vec_at [Motion] . a motions k )
-                ? & >= . m node 0 < . m node n { ( vec_put [i] out + * 4 . m node # i . m what k ) } {}
+            // (of two that change the same, the later one counts, as in a pose)
+            : ~ i k 0
+            ~ m . a motions {
+                ? & >= . m node 0 < . m node n {
+                    : i width ?? . m what { Turn → 4 Shape → ( node_targets sc ( vec_at [SceneNode] . sc nodes . m node ) ) _ → 3 }
+                    ? > ( vec_len [f] ( motion_at m 0.0 width ) ) 0 { ( vec_put [i] out + * 4 . m node # i . m what k ) } {}
+                } {}
+                = k + k 1
             }
         }
         F → {}

@@ -859,6 +859,86 @@ point3f[] positions = [(0, 0, 0)]
     ( ok `…and what hangs under something unseen is not shown` ( near . . ( scatter_at ( vec_at [Scatter] . sc scatters 0 ) 0 ) t x 1.0 1.0e-6 ) )
 }
 
+@ usd_reviewed → v {
+    // nine squares, three by three, of which nothing is made at the border
+    : s nine `def Mesh "nine" { uniform token subdivisionScheme = "catmullClark"
+int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4]
+int[] faceVertexIndices = [0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 4, 5, 9, 8, 5, 6, 10, 9, 6, 7, 11, 10, 8, 9, 13, 12, 9, 10, 14, 13, 10, 11, 15, 14]
+point3f[] points = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0), (3, 1, 0), (0, 2, 0), (1, 2, 0), (2, 2, 0), (3, 2, 0), (0, 3, 0), (1, 3, 0), (2, 3, 0), (3, 3, 0)]
+uniform token interpolateBoundary = "`
+    : ( Vec Beside ) files ( no_files )
+    : ~ i steps 0
+    ~ <= steps 2 {
+        : Box3 b0 . ( seen ( usd_of `open` ( string_data ( string_replace ( string_from `( metersPerUnit = 1 )\nWHATnone"\n}\n` ) `WHAT` nine ) ) files steps ) -1 0.0 ) box
+        ( ok `with no border made, the squares at the border are not shown` & ( near3 . b0 lo ( v3 1.0 1.0 0.0 ) 1.0e-6 ) ( near3 . b0 hi ( v3 2.0 2.0 0.0 ) 1.0e-6 ) )
+        : Box3 b1 . ( seen ( usd_of `held` ( string_data ( string_replace ( string_from `( metersPerUnit = 1 )\nWHATedgeAndCorner"\n}\n` ) `WHAT` nine ) ) files steps ) -1 0.0 ) box
+        ( ok `…and with corners held all are` & ( near3 . b1 lo ( v3_zero ) 1.0e-6 ) ( near3 . b1 hi ( v3 3.0 3.0 0.0 ) 1.0e-6 ) )
+        = steps + steps 1
+    }
+    // a shade that is a picture's number times 0 and 1 more
+    ( put_grey files `black.png` 1 1 \ i x i y → i { ^ 0 } )
+    : ~ String t ( string_from `( metersPerUnit = 1 )
+def Material "Shade" { token outputs:surface.connect = <S.outputs:surface>
+def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+float inputs:occlusion.connect = <../D.outputs:r>
+}
+def Shader "D" { uniform token info:id = "UsdUVTexture"
+asset inputs:file = @black.png@
+token inputs:sourceColorSpace = "raw"
+float4 inputs:scale = (0, 1, 1, 1)
+float4 inputs:bias = (1, 0, 0, 0)
+float2 inputs:st.connect = <../Read.outputs:result>
+}
+def Shader "Read" { uniform token info:id = "UsdPrimvarReader_float2"
+string inputs:varname = "st"
+}
+}
+def Mesh "m" { rel material:binding = </Shade>
+uniform token subdivisionScheme = "none"
+` )
+    ( string_push_str t QUADS ) ( string_push_str t `}\n` )
+    : Scene shade ( usd_of `shade` ( string_data t ) files 0 )
+    ( ok `what is added to a shade's numbers is seen` == 255 ( pixel shade . . ( material_of shade `m` 0 ) occ_tex tex 0 0 0 ) )
+    // one of a crowd that a blend shape bends
+    : ~ String bent ( string_from `( metersPerUnit = 1 )
+def PointInstancer "crowd" { rel prototypes = [</crowd/p>]
+int[] protoIndices = [0, 0]
+point3f[] positions = [(0, 0, 0), (9, 0, 0)]
+def SkelRoot "p" {
+def SkelAnimation "a" { uniform token[] blendShapes = ["up"]
+float[] blendShapeWeights = [1]
+}
+def Skeleton "sk" { uniform token[] joints = []
+rel skel:animationSource = </crowd/p/a>
+}
+def Mesh "m" { uniform token subdivisionScheme = "none"
+uniform token[] skel:blendShapes = ["up"]
+rel skel:blendShapeTargets = </crowd/p/m/up>
+rel skel:skeleton = </crowd/p/sk>
+` )
+    ( string_push_str bent QUADS )
+    ( string_push_str bent `def BlendShape "up" { uniform vector3f[] offsets = [(0, 0, 5)]\nuniform int[] pointIndices = [0]\n}\n}\n}\n}\n` )
+    : Scene crowd ( usd_of `bent` ( string_data bent ) files 0 )
+    : ~ f much 0.0
+    ~ c . crowd scatters { ~ x . ( vec_at [Mesh] . crowd meshes . c mesh ) weights { = much + much x } }
+    ( ok `one of a crowd is bent as its first is` & == 1 ( vec_len [Scatter] . crowd scatters ) ( near much 1.0 1.0e-6 ) )
+    // two motions of one node: the later one is what a pose shows
+    : ~ Scene two ( scene_new `two` )
+    : i it ( scene_put two `it` ( mesh_at ( scene_mesh two ( mesh_of_part `it` ( shape_box ( v3_all 1.0 ) ) -1 ) ) ) ( v3_zero ) )
+    : Anim an @ Anim { ( string_from `an` ) ( vec_new [Motion] ) }
+    : ~ i k 1
+    ~ < k 3 {
+        : Motion m @ Motion { it @ Moves { Place } @ Between { Linear } ( vec_new [f] ) ( vec_new [f] ) }
+        ( vec_push [f] . m times 0.0 ) ( vec_push [f] . m times 1.0 )
+        : ~ i j 0
+        ~ < j 2 { ( vec_push [f] . m values # f k ) ( vec_push [f] . m values 0.0 ) ( vec_push [f] . m values 0.0 ) = j + j 1 }
+        ( vec_push [Motion] . an motions m )
+        = k + k 1
+    }
+    : i _a ( scene_anim two an )
+    ( ok `of two motions the later one is written` & ( near . . . ( seen two 0 0.5 ) box hi x 2.5 1.0e-6 ) ( near . . . ( seen ( again two `two motions` ) 0 0.5 ) box hi x 2.5 1.0e-5 ) )
+}
+
 @ usd_looks → v {
     : ( Vec Beside ) files ( no_files )
     ( put_grey files `ramp.png` 4 1 \ i x i y → i { ^ * 10 + x 1 } )
@@ -1218,7 +1298,7 @@ float2 inputs:scale = (2, 1)
     ~ < k * 4 ( part_vertices p ) { ( vec_push [f32] . p col # f32 1.0 ) = k + k 1 }
     : i _n ( scene_put sc `it` ( mesh_at ( scene_mesh sc ( mesh_of_part `it` p mat ) ) ) ( v3_zero ) )
     ?? ( usda_write sc `textures/` ) {
-        T text → { ( ok `a mesh that says nothing of how much is there is all there` | ( all_ones text `displayOpacity = [` ) ( string_contains text `inputs:fallback = 1` ) ) }
+        T text → { ( ok `a mesh that says nothing of how much is there is all there` ? ( string_contains text `displayOpacity = [` ) ( all_ones text `displayOpacity = [` ) ( string_contains text `inputs:fallback = 1` ) ) }
         F why → { ( ok ( string_data why ) F ) }
     }
 }
@@ -1334,6 +1414,7 @@ def Mesh "sheet" ( inherits = </shape> ) {}
     ( usd_clouds )
     ( usd_instances )
     ( usd_looks )
+    ( usd_reviewed )
     ( made_pictures )
     ( written )
     ( fbx_edges )

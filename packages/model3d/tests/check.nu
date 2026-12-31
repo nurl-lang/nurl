@@ -246,8 +246,23 @@ $ `tests/same.nu`
     : i _n + ( vec_len [SceneNode] . c nodes ) ( vec_len [SceneNode] . b2 nodes )
 }
 
+// …its last node, which a crowd may hang under, taken away.
 @ without_last Scene a → Scene {
     : ~ Scene c ( mem_dup a )
+    : i last - ( vec_len [SceneNode] . c nodes ) 1
+    : SceneNode n ( vec_at [SceneNode] . a nodes last )
+    : ( Vec Scatter ) crowds ( vec_new [Scatter] )
+    ~ s0 . a scatters {
+        : ~ Scatter x ( mem_dup s0 )
+        ? == . x parent last {
+            = . x parent . n parent
+            = . x at ( vec_new [f32] )
+            : ~ i k 0
+            ~ < k ( scatter_len s0 ) { ( scatter_push x ( aff_mul ( node_local n ) ( scatter_at s0 k ) ) ) = k + k 1 }
+        } {}
+        ( vec_push [Scatter] crowds x )
+    }
+    = . c scatters crowds
     : ?SceneNode _p ( vec_pop [SceneNode] . c nodes )
     ^ c
 }
@@ -647,6 +662,12 @@ $ `tests/same.nu`
     ^ ( got ( read_with ( string_data ( gltf_of ( string_data t ) ) ) `gltf` all ) )
 }
 
+// Is there a texture without a picture whose name says that?
+@ names_lost Scene sc s part → b {
+    ~ t . sc textures { ? & == 0 . . t img width ( string_contains . t name part ) { ^ T } {} }
+    ^ F
+}
+
 @ check_gloss → v {
     : ( Vec SideFile ) all ( vec_new [SideFile] )
     // grey and its coverage: seen through on the left
@@ -665,6 +686,9 @@ $ `tests/same.nu`
     ? >= mr 0 {
         ( ok `what is baked is read as its sources were` & & . ( vec_at [Texture] . both textures base ) nearest . ( vec_at [Texture] . both textures mr ) nearest ( is_clamped both mr ) )
     } { ( ok `what is baked is read as its sources were` F ) }
+    : Scene mixed ( got ( read_with ( string_data ( gltf_of `"images":[{"uri":"d.png"},{"uri":"s.png"}],"samplers":[{"magFilter":9728},{"magFilter":9729}],"textures":[{"source":0,"sampler":0},{"source":1,"sampler":1}],"materials":[{"extensions":{"KHR_materials_pbrSpecularGlossiness":{"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":1}}}}]` ) ) `gltf` all ) )
+    : i mixed_base . . ( material0 mixed 0 ) base_tex tex
+    ( ok `of two that are read in two ways smoothly wins, and it is said` & & >= mixed_base 0 ! . ( vec_at [Texture] . mixed textures mixed_base ) nearest ( names_lost mixed `pixel by pixel` ) )
     // the second picture lies half a width further on, or twice over
     : Scene moved ( gloss_of `"diffuseTexture":{"index":2},"specularGlossinessTexture":{"index":2,"extensions":{"KHR_texture_transform":{"offset":[0.5,0]}}}` all )
     ( ok `one that lies elsewhere is taken from there` >= . . ( material0 moved 0 ) mr_tex tex 0 )
@@ -771,6 +795,38 @@ $ `tests/same.nu`
     : Motion st ( vec_at [Motion] mo 1 )
     ( vec_put [Motion] mo 1 @ Motion { . st node @ Moves { Turn } @ Between { Linear } ( vec_clone [f] . st times ) ( vec_clone [f] . st values ) } )
     ( ok `another way between keys is a difference` > ( string_len ( scene_differs a slow 1.0e-6 ) ) 0 )
+    : ~ i change 0
+    ~ < change 16 {
+        : ~ Scene x ( rich )
+        : i ink ? < change 2 2 0
+        : ~ Material p ( mem_dup ( vec_at [Material] . x materials ink ) )
+        : ~ Camera eye ( mem_dup ( vec_at [Camera] . x cameras 0 ) )
+        : ~ Light lamp ( mem_dup ( vec_at [Light] . x lights 0 ) )
+        : ( Vec f32 ) at . ( vec_at [Scatter] . x scatters 0 ) at
+        ? == change 0 { = . p mode @ AlphaMode { Opaque } } {}
+        ? == change 1 { = . p cutoff 0.5 } {}
+        ? == change 2 { = . p two_sided F } {}
+        ? == change 3 { = . p coat_rough 0.0 } {}
+        ? == change 4 { = . . p base_tex sv 1.0 } {}
+        ? == change 5 { = . . p base_tex ou 0.0 } {}
+        ? == change 6 { = . . p base_tex ov 0.0 } {}
+        ? == change 7 { = . eye aspect 0.0 } {}
+        ? == change 8 { = . eye far 0.0 } {}
+        ? == change 9 { = . eye focus 10.0 } {}
+        ? == change 10 { = . lamp color ( v3_all 1.0 ) } {}
+        ? == change 11 { = . lamp inner 0.0 } {}
+        // (a stretch of the first of the crowd, a turn of the second)
+        ? == change 12 { ( vec_put [f32] at 4 # f32 2.0 ) } {}
+        ? == change 13 { ( vec_put [f32] at 14 # f32 0.0 ) } {}
+        ? == change 14 { = . eye blades 0 } {}
+        ? == change 15 { = . lamp outer 0.7 } {}
+        ( vec_put [Material] . x materials ink p )
+        ( vec_put [Camera] . x cameras 0 eye )
+        ( vec_put [Light] . x lights 0 lamp )
+        ? == 0 ( string_len ( scene_differs a x 1.0e-6 ) ) { ( nurl_println ( nurl_str_int change ) ) ( ok `one thing that is changed is a difference` F ) } {}
+        = change + change 1
+    }
+    ( ok `the scene itself is none` ( none ( scene_differs a ( rich ) 1.0e-6 ) ) )
 }
 
 @ obj_with s obj s mtl → Scene {
@@ -1482,6 +1538,17 @@ $ `tests/same.nu`
     }
     ( refused `a face that names vertex 0` ( read_text `v 0 0 0\nv 1 0 0\nv 0 1 0\nf 0 1 2\n` `obj` ) `counted from 1` )
     ( refused `a point that names vertex 0` ( read_text `v 0 0 0\nv 1 0 0\nv 0 1 0\np 1 0 2\n` `obj` ) `counted from 1` )
+    // heights 0 128 255: at a held edge the slope is up, where the picture goes on it is down
+    : ~ i held 0
+    ~ < held 2 {
+        : ( Vec SideFile ) steps ( vec_new [SideFile] )
+        ( beside steps `m.mtl` ( slice_to_vec [u] ( slice_of_str ? == held 1 `newmtl m\nmap_Bump -clamp on h.png\n` `newmtl m\nmap_Bump h.png\n` ) ) )
+        ( beside steps `h.png` ( painted 3 1 1 ( ints `0 128 255` ) ) )
+        : Scene hills ( got ( read_with `mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n` `obj` steps ) )
+        : i left ( pixel hills . . ( material0 hills 0 ) nrm_tex tex 0 0 )
+        ( ok ? == held 1 `heights that are held at the edge rise from it` `…and that go on fall towards it` ? == held 1 < left 100 > left 150 )
+        = held + held 1
+    }
     // one picture that repeats and one that is held at its edges
     : s use `mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n`
     ( ok `pictures that go on differently are not one` ( tells ( obj_with use `newmtl m\nmap_Kd c.png\nmap_d -clamp on b.png\n` ) `joined` ) )
@@ -1576,6 +1643,8 @@ $ `tests/same.nu`
     = t ( string_replace ( dae_text `Y_UP` ) `<node id="b"` `<node id="one" name="one"><node id="b"` )
     = t ( string_replace t `<translate>0 50 0</translate></node>` `<translate>0 50 0</translate></node></node><node id="two" name="two"><translate>500 0 0</translate><instance_node url="#b"/></node>` )
     ( ok `a skin goes with the skeleton it names` ( near . . ( world_box ( got ( read_text ( string_data ( string_replace t `<skeleton>#b<` `<skeleton>#two<` ) ) `dae` ) ) ) hi x 7.0 1.0e-6 ) )
+    // (two skeletons are named, the nearer one last)
+    ( ok `…and with the nearer of two` ( near . . ( world_box ( got ( read_text ( string_data ( string_replace ( string_replace t `<node id="w"` `<node id="group"><node id="w"` ) `<skeleton>#b</skeleton></instance_controller></node>` `<skeleton>#one</skeleton><skeleton>#two</skeleton></instance_controller></node></node>` ) ) `dae` ) ) ) hi x 2.0 1.0e-6 ) )
     ( ok `…and with the other where it names that` ( near . . ( world_box ( got ( read_text ( string_data ( string_replace t `<skeleton>#b<` `<skeleton>#one<` ) ) `dae` ) ) ) hi x 2.0 1.0e-6 ) )
     ( ok `a number of a letter may begin with zeros` & >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#0000000000110;">` ) `leftn` ) 0 >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#x000000000006E;">` ) `leftn` ) 0 )
     // a byte that marks nothing

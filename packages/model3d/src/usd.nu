@@ -172,6 +172,11 @@ $ `usd_skel.nu`
     ? > ( vec_len [i] sk ) 0 { = . here skeleton ( vec_at [i] sk 0 ) } {}
     : ( Vec i ) an ( us_targets . b s p US_SKEL_ANIMATION_SOURCE )
     ? > ( vec_len [i] an ) 0 { = . here anim ( vec_at [i] an 0 ) } {}
+    // (what moves a skeleton moves the shapes of the meshes it wears, too)
+    ? > ( vec_len [i] sk ) 0 {
+        : ( Vec i ) own ( us_targets . b s ( us_prim_at . b s . here skeleton ) US_SKEL_ANIMATION_SOURCE )
+        ? > ( vec_len [i] own ) 0 { = . here anim ( vec_at [i] own 0 ) } {}
+    } {}
     // what it shows
     ? | == type US_T_MESH == type US_T_POINTS { ( __mesh b p == type US_T_POINTS here node sc ) } {
         ? == type US_T_POINT_INSTANCER { ( __instancer b p here node sc ) ^ } {
@@ -720,6 +725,19 @@ $ `usd_skel.nu`
     }
 }
 
+// The mesh of a node as its weights shape it: one of a crowd has no weights of its
+// own, so a mesh of the same parts gets them.
+@ __as_shaped SceneNode nd inout Scene sc → i {
+    ? == 0 ( vec_len [f] . nd weights ) { ^ . nd mesh } {}
+    : ~ Mesh m ( mem_dup ( vec_at [Mesh] . sc meshes . nd mesh ) )
+    : ~ b same == ( vec_len [f] . m weights ) ( vec_len [f] . nd weights )
+    : ~ i k 0
+    ~ & same < k ( vec_len [f] . nd weights ) { = same == ( vec_at [f] . m weights k ) ( vec_at [f] . nd weights k ) = k + k 1 }
+    ? same { ^ . nd mesh } {}
+    = . m weights ( vec_clone [f] . nd weights )
+    ^ ( scene_mesh sc m )
+}
+
 // The meshes of a prototype, told from its own root (whose place counts too).
 // It is read into the scene as any prim is, and its nodes taken away again.
 @ __pieces inout UsBuild b i path UsAbove here inout Scene sc → ( Vec UsPiece ) {
@@ -749,7 +767,7 @@ $ `usd_skel.nu`
         ( vec_push [Aff] world w )
         : b dark | . nd hidden ? & >= up 0 < up k ( vec_at [b] unseen up ) F
         ( vec_push [b] unseen dark )
-        ? & >= . nd mesh 0 ! dark { ( vec_push [UsPiece] out @ UsPiece { . nd mesh w } ) } {}
+        ? & >= . nd mesh 0 ! dark { ( vec_push [UsPiece] out @ UsPiece { ( __as_shaped nd sc ) w } ) } {}
         = k + k 1
     }
     = k crowds
