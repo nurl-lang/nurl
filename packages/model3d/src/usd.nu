@@ -3,7 +3,8 @@
 //   ( usd_read bytes around )                 → !Scene String
 //   ( usd_read_steps bytes around steps )     → !Scene String
 //       with at most that many steps of subdivision for the meshes that are told
-//       to be Catmull-Clark surfaces (usd_read: 2); 0 gives their cages
+//       to be Catmull-Clark surfaces (usd_read: 2); 0 gives their cages, which a
+//       mesh that says nothing of a scheme always is
 //
 // Lengths become metres and up becomes +Y. The scene stands as it does at the
 // stage's start; what moves is one animation that begins there. Every prim with
@@ -68,6 +69,7 @@ $ `usd_skel.nu`
     ( Vec Motion ) motions
     ( Vec b ) one_sided  // by material: something that shows one side wears it
     ( Vec UsBoth ) both
+    ( Vec UsCoarse ) coarse  // the surfaces that are still to be made
     KeyRoom keys
     i prims  // how many may still be visited
     i steps  // of subdivision, at most
@@ -93,12 +95,13 @@ $ `usd_skel.nu`
     : ~ UsBuild b @ UsBuild {
         st ( us_looks ) @ UsClock { start ( us_rate st 0 ) unit } axes != up US_T_Z
         ( vec_new [i] ) 0 ( map_new [String i] ) ( vec_new [UsMade] ) ( vec_new [UsBones] ) ( vec_new [UsBound] ) ( vec_new [Motion] )
-        ( vec_new [b] ) ( vec_new [UsBoth] ) ( key_room ( slice_len [u] ( us_layer_bytes st 0 ) ) ) US_PRIMS_MOST steps
+        ( vec_new [b] ) ( vec_new [UsBoth] ) ( vec_new [UsCoarse] ) ( key_room ( slice_len [u] ( us_layer_bytes st 0 ) ) ) US_PRIMS_MOST steps
     }
     : UsPrim root ( us_prim_at . b s US_ROOT )
     : UsAbove none @ UsAbove { -1 0 F F 0 0 ( vec_new [i] ) }
     ( __below b root none sc )
     ( __tie b sc )
+    ? ( us_bad . . b s state ) {} { ( __refine b sc ) }
     ( __sides b sc )
     ( tex_tell_missing . . b looks pool sc )
     ? > ( vec_len [Motion] . b motions ) 0 { : i _a ( scene_anim sc @ Anim { ( string_from `animation` ) ( vec_clone [Motion] . b motions ) } ) } {}
@@ -169,7 +172,7 @@ $ `usd_skel.nu`
     : ( Vec i ) an ( us_targets . b s p US_SKEL_ANIMATION_SOURCE )
     ? > ( vec_len [i] an ) 0 { = . here anim ( vec_at [i] an 0 ) } {}
     // what it shows
-    ? == type US_T_MESH { ( __mesh b p here node sc ) } {
+    ? | == type US_T_MESH == type US_T_POINTS { ( __mesh b p == type US_T_POINTS here node sc ) } {
         ? == type US_T_POINT_INSTANCER { ( __instancer b p here node sc ) ^ } {
             ? == type US_T_SKELETON {
                 ( vec_push [UsBones] . b bones ( us_skeleton . b s p . here anim node . b clock sc . b motions ) )
@@ -251,7 +254,7 @@ $ `usd_skel.nu`
     ^ key
 }
 
-@ __mesh inout UsBuild b UsPrim p UsAbove here i node inout Scene sc → v {
+@ __mesh inout UsBuild b UsPrim p b cloud UsAbove here i node inout Scene sc → v {
     : f t0 . . b clock start
     // its own material, then those of the sets of faces
     : ( Vec UsWorn ) worn ( vec_new [UsWorn] )
@@ -271,7 +274,7 @@ $ `usd_skel.nu`
     }
     : String key ( __mesh_key b p worn . here anim )
     : i had ( _us_find_text . b meshes key )
-    : i number ? >= had 0 had ( __make_mesh b p here worn sets sc )
+    : i number ? >= had 0 had ? cloud ( __make_cloud b p worn sc ) ( __make_mesh b p here worn sets sc )
     ? | < number 0 ( us_bad . . b s state ) { ^ } {}
     ? < had 0 { ( _us_keep_text . b meshes key number ) } {}
     : UsMade made ( vec_at [UsMade] . b made number )
@@ -312,71 +315,182 @@ $ `usd_skel.nu`
         = k + k 1
     }
     : b colored ( poly_has . . cage m col )
-    // a subdivision surface that nothing bends is made smooth, by its own rules for
-    // normals; a mesh that names no scheme is one
-    : b still & & ! ( us_animated ( us_attr . b s p US_POINTS ) ) ! ( us_has ( us_attr . b s p US_PRIMVARS_SKEL_JOINT_INDICES ) ) ! ( us_has ( us_attr . b s p US_SKEL_BLEND_SHAPES ) )
-    : i scheme ( us_token_at . b s p US_SUBDIVISION_SCHEME t0 )
-    : i steps ? & still | == scheme 0 == scheme US_CATMULL_CLARK ( us_steps ( poly_faces . cage m ) . b steps ) 0
-    // (without the room for it the surface stays as coarse as the file has it)
-    : i nc ( vec_len [i32] . . cage m corner )
-    : b round & & > steps 0 ( us_stage_has . b s nc * steps 1000 ) ( us_stage_may . b s nc * steps 1000 )
-    : Sharp sharp ? round ( us_sharp . b s p t0 ) ( sharp_none )
-    ? round { = . . cage m nrm ( poly_none ) = . cage smooth T } {}
-    : ~ Mesh mesh ( mesh_new ( string_data ( us_text . . b s names ( us_last . . b s names . p path ) ) ) )
-    : PolyFrom from ( poly_from )
+    // the mesh once more for each further pair of sets that its materials name
     : i ng ( vec_len [UsSets] sets_of )
-    ? == ng 1 {
-        ? round { = . cage m ( poly_subdivided . cage m sharp steps ) } {}
-        ( poly_parts . cage m . mesh parts from )
-    } {
-        // (materials that name other coordinates: the mesh once more for each set)
-        : ~ i g 0
-        ~ < g ng {
-            ? ( us_stage_may . b s ( vec_len [i32] . . cage m corner ) 32 ) {} { ^ -1 }
-            : UsSets z ( vec_at [UsSets] sets_of g )
-            : ~ Poly q ( mem_dup . cage m )
-            ? > g 0 {
-                = . q uv ( us_uv . b s p . z set0 0 t0 )
-                = . q uv1 ? != . z set1 0 ( us_uv . b s p . z set1 0 t0 ) ( poly_none )
-            } {}
-            = k 0
-            ~ < k ( vec_len [i32] . q part ) {
-                : i x # i ( vec_at [i32] . q part k )
-                ? & >= x 0 != g ( vec_at [i] groups ? >= x 0 x 0 ) { ( vec_put [i32] . q part k # i32 -1 ) } {}
-                = k + k 1
-            }
-            ( poly_parts ? round ( poly_subdivided q sharp steps ) q . mesh parts from )
-            = g + g 1
-        }
+    : ( Vec Poly ) cages ( vec_with_cap [Poly] ng )
+    : ~ i g 1
+    ~ < g ng {
+        ? ( us_stage_may . b s ( vec_len [i32] . . cage m corner ) 32 ) {} { ^ -1 }
+        : UsSets z ( vec_at [UsSets] sets_of g )
+        : ~ Poly q ( mem_dup . cage m )
+        = . q uv ( us_uv . b s p . z set0 0 t0 )
+        = . q uv1 ? != . z set1 0 ( us_uv . b s p . z set1 0 t0 ) ( poly_none )
+        ( __only q groups g )
+        ( vec_push [Poly] cages q )
+        = g + g 1
     }
-    : UsTies ties ( us_ties . b s p np t0 )
-    : ( Vec UsBlend ) blends ( us_blends . b s p np )
-    : b smooth . cage smooth
-    : b two ( us_flag . b s p US_DOUBLE_SIDED F )
-    = k 0
+    ? > ng 1 { ( __only . cage m groups 0 ) } {}
+    : b _f ( vec_insert [Poly] cages 0 . cage m )
+    : UsDress dress @ UsDress { worn colored ( us_flag . b s p US_DOUBLE_SIDED F ) }
+    : ~ Mesh mesh ( mesh_new ( string_data ( us_text . . b s names ( us_last . . b s names . p path ) ) ) )
+    // a surface that is told to be one, and that nothing bends, waits: how fine it
+    // gets is known when all of them are (a mesh that names no scheme is what its
+    // polygons are)
+    : b still & & ! ( us_animated ( us_attr . b s p US_POINTS ) ) ! ( us_has ( us_attr . b s p US_PRIMVARS_SKEL_JOINT_INDICES ) ) ! ( us_has ( us_attr . b s p US_SKEL_BLEND_SHAPES ) )
+    : i steps ? & still == ( us_token_at . b s p US_SUBDIVISION_SCHEME t0 ) US_CATMULL_CLARK ( us_steps ( poly_faces ( vec_at [Poly] cages 0 ) ) . b steps ) 0
+    ? > steps 0 {
+        : i number ( scene_mesh sc mesh )
+        ( vec_push [UsCoarse] . b coarse @ UsCoarse { number cages . cage smooth ( us_sharp . b s p t0 ) steps dress } )
+        ( vec_push [UsMade] . b made @ UsMade { number ( vec_new [UsBlend] ) ( us_ties_none ) ( vec_new [f] ) } )
+        ^ - ( vec_len [UsMade] . b made ) 1
+    } {}
+    : PolyFrom from ( poly_from )
+    ~ q cages { ( poly_parts q . mesh parts from ) }
+    ( __dressed b dress . cage smooth ( vec_len [Mesh] . sc meshes ) from mesh sc )
+    ^ ( __made b p np from . ( vec_at [Poly] cages 0 ) place mesh sc )
+}
+
+// A cloud of points: a part without triangles.
+@ __make_cloud inout UsBuild b UsPrim p ( Vec UsWorn ) worn inout Scene sc → i {
+    : f t0 . . b clock start
+    : f unit . . b clock unit
+    : ~ Poly m ( poly_new )
+    = . m pos ( us_f32s_at . b s ( us_attr . b s p US_POINTS ) t0 )
+    : i np / ( vec_len [f32] . m pos ) 3
+    ? | | == np 0 != ( vec_len [f32] . m pos ) * 3 np ! ( us_stage_may . b s np 64 ) { ^ -1 } {}
+    = . m place ( aff_trs ( v3_zero ) ( quat_one ) ( v3_all unit ) )
+    : UsWorn w ( vec_at [UsWorn] worn 0 )
+    : ~ Part q ( part_new -1 )
+    ( vec_extend [f32] . q pos . m pos )
+    ( part_scaled q unit )
+    : PolyAttr nrm ( us_primvar . b s p US_NORMALS US_VERTEX 3 3 t0 )
+    ? ( poly_has nrm ) { = . q nrm ( poly_by_points nrm 3 np ) } {}
+    ? | . w color < . w number 0 {
+        : PolyAttr c ( us_primvar . b s p US_PRIMVARS_DISPLAY_COLOR US_CONSTANT 3 4 t0 )
+        ? ( poly_has c ) {
+            = . q col ( poly_by_points c 4 np )
+            : PolyAttr o ( us_primvar . b s p US_PRIMVARS_DISPLAY_OPACITY US_CONSTANT 1 1 t0 )
+            ? ( poly_has o ) {
+                : ( Vec f32 ) a ( poly_by_points o 1 np )
+                : ~ i k 0
+                ~ < k np { ( vec_put [f32] . q col + * 4 k 3 ( vec_at [f32] a k ) ) = k + k 1 }
+            } {}
+        } {}
+    } {}
+    : b colored > ( vec_len [f32] . q col ) 0
+    : ~ Mesh mesh ( mesh_new ( string_data ( us_text . . b s names ( us_last . . b s names . p path ) ) ) )
+    ( vec_push [Part] . mesh parts q )
+    : PolyFrom from ( poly_from )
+    : ( Vec i32 ) point ( vec_with_cap [i32] np )
+    : ~ i k 0
+    ~ < k np { ( vec_push [i32] point # i32 k ) = k + k 1 }
+    ( vec_push [( Vec i32 )] . from points point )
+    ( vec_push [i] . from of 0 )
+    ( __dressed b @ UsDress { ( vec_clone [UsWorn] worn ) colored ( us_flag . b s p US_DOUBLE_SIDED F ) } F ( vec_len [Mesh] . sc meshes ) from mesh sc )
+    ^ ( __made b p np from . m place mesh sc )
+}
+
+// What a mesh wears: its own material and those of its sets of faces; whether it
+// has colours, and shows both sides.
+: UsDress { ( Vec UsWorn ) worn b colored b two }
+
+// Mesh `mesh` of the scene, which is empty until the surfaces are made.
+: UsCoarse { i mesh ( Vec Poly ) cages b smooth Sharp sharp i steps UsDress dress }
+
+// Only the faces that wear a material of group g stay.
+@ __only Poly q ( Vec i ) groups i g → v {
+    : ~ i k 0
+    ~ < k ( vec_len [i32] . q part ) {
+        : i x # i ( vec_at [i32] . q part k )
+        ? & >= x 0 != g ( vec_at [i] groups ? >= x 0 x 0 ) { ( vec_put [i32] . q part k # i32 -1 ) } {}
+        = k + k 1
+    }
+}
+
+// The parts' materials, and what goes with them; `smooth`: their normals are made.
+@ __dressed inout UsBuild b UsDress dress b smooth i number PolyFrom from inout Mesh mesh inout Scene sc → v {
+    : ~ i k 0
     ~ < k ( vec_len [Part] . mesh parts ) {
-        : UsWorn w ( vec_at [UsWorn] worn ( vec_at [i] . from of k ) )
-        : i mat ? >= . w number 0 . w number ? colored ( __bare b sc ) -1
-        ( __shows b two ( vec_len [Mesh] . sc meshes ) k mat )
+        : UsWorn w ( vec_at [UsWorn] . dress worn ( vec_at [i] . from of k ) )
+        : i mat ? >= . w number 0 . w number ? . dress colored ( __bare b sc ) -1
+        ( __shows b . dress two number k mat )
         // (a material that does not ask for the mesh's colours has its own)
         : b plain & >= . w number 0 ! . w color
-        : ( Vec i32 ) point ( vec_at [( Vec i32 )] . from points k )
         : b _u ( vec_update [Part] . mesh parts k \ inout Part q → v {
             = . q material mat
             ? smooth { ( part_make_normals q ) } {}
             ? plain { = . q col ( vec_new [f32] ) } {}
-            ? > . ties n 0 { ( bonds_into . ties bonds q point 0 ) } {}
         } )
         = k + k 1
     }
-    : Aff place . . cage m place
+}
+
+// The mesh in the scene, with what bends it.
+@ __made inout UsBuild b UsPrim p i np PolyFrom from Aff place sink Mesh mesh0 inout Scene sc → i {
+    : ~ Mesh mesh mesh0
+    : UsTies ties ( us_ties . b s p np . . b clock start )
+    : ( Vec UsBlend ) blends ( us_blends . b s p np )
+    ? > . ties n 0 {
+        : ~ i k 0
+        ~ < k ( vec_len [Part] . mesh parts ) {
+            : ( Vec i32 ) point ( vec_at [( Vec i32 )] . from points k )
+            : b _u ( vec_update [Part] . mesh parts k \ inout Part q → v { ( bonds_into . ties bonds q point 0 ) } )
+            = k + k 1
+        }
+    } {}
     ( us_blends_into . b s blends from place . mesh parts )
     : i targets ( us_blend_steps blends )
-    = k 0
+    : ~ i k 0
     ~ < k targets { ( vec_push [f] . mesh weights 0.0 ) = k + k 1 }
     : ( Vec f ) times ? & == targets 0 == . ties n 0 ( __points_into b p from place mesh ) ( vec_new [f] )
     ( vec_push [UsMade] . b made @ UsMade { ( scene_mesh sc mesh ) blends ties times } )
     ^ - ( vec_len [UsMade] . b made ) 1
+}
+
+// ── surfaces ──
+
+// How many bytes a corner of a refined face takes, about. All of them together
+// may take 64 MB, and 16 bytes for each byte of the layers.
+: i US_FINE 16
+: i US_FINE_ROOM 67108864
+: i US_FINE_MOST 16
+
+// The Catmull-Clark surfaces, each as fine as it wants to be, or all of them a
+// step coarser, or two, where they would take more than the files allow.
+@ __refine inout UsBuild b inout Scene sc → v {
+    : ~ i room US_FINE_ROOM
+    : ~ i k 0
+    ~ < k ( vec_len [UsLayer] . . b s layers ) { = room + room * US_FINE_MOST ( slice_len [u] ( us_layer_bytes . b s k ) ) = k + k 1 }
+    : ~ i most 2
+    ~ & > most 0 > ( __fine_corners b most ) / room US_FINE { = most - most 1 }
+    = k 0
+    ~ < k ( vec_len [UsCoarse] . b coarse ) {
+        : UsCoarse c ( vec_at [UsCoarse] . b coarse k )
+        : i steps ? < . c steps most . c steps most
+        : ~ Mesh mesh ( mesh_new ( string_data . ( vec_at [Mesh] . sc meshes . c mesh ) name ) )
+        : PolyFrom from ( poly_from )
+        ~ q . c cages {
+            ? == steps 0 { ( poly_parts q . mesh parts from ) } {
+                // (a surface has normals of its own, whatever the file says)
+                : ~ Poly m ( poly_subdivided q . c sharp steps )
+                = . m nrm ( poly_none )
+                ( poly_parts m . mesh parts from )
+            }
+        }
+        ( __dressed b . c dress | > steps 0 . c smooth . c mesh from mesh sc )
+        ( vec_put [Mesh] . sc meshes . c mesh mesh )
+        = k + k 1
+    }
+}
+
+// The corners that all surfaces have after up to `most` steps.
+@ __fine_corners UsBuild b i most → i {
+    : ~ i n 0
+    ~ c . b coarse {
+        : i steps ? < . c steps most . c steps most
+        ? > steps 0 { ~ q . c cages { = n + n << ( vec_len [i32] . q corner ) * 2 steps } } {}
+    }
+    ^ n
 }
 
 // The two sets of coordinates that some of a mesh's materials are read by.

@@ -3,7 +3,9 @@
 // FBX and USD give each property of a material a picture of its own, and say
 // which of its channels to read; scene3d keeps roughness and metalness in one
 // picture, colour and coverage in one. A `TexPool` holds what was opened, makes
-// what a material needs, and makes nothing twice.
+// what a material needs, and makes nothing twice: not by another name, nor where
+// two materials ask for the same pixels in other words. How much may be opened,
+// and how much made, is what the pictures' files hold unpacked.
 //
 // Pictures that lie differently on the surface become one where a grid of whole
 // tiles holds both; else the second is left out. What is left out or cannot be
@@ -24,13 +26,19 @@ $ `fbx_poly.nu`
 : TexPool {
     ( Vec TexSource ) sources
     ( HashMap String i ) names  // a source by its name
-    ( HashMap String i ) made  // a scene's texture by what it was made of
-    i room  // how many pixels may still be made
+    ( HashMap String i ) made  // a scene's texture by what it was made of, or by what it shows
     ( Vec i ) lost  // sources that could be read and are in no texture
-    i open  // how many pixels more the sources may hold
+    i open  // how many bytes of pixels more may be opened
+    i room  // …may be made and kept
+    i work  // …may be made at all
 }
 
-@ tex_pool → TexPool { ^ @ TexPool { ( vec_new [TexSource] ) ( map_new [String i] ) ( map_new [String i] ) 1000000000 ( vec_new [i] ) 268435456 } }
+// Pictures may have 64 MB of pixels whatever they hold, and for each byte of
+// their files as many as one of deflate can stand for.
+: i TEX_ROOM 67108864
+: i TEX_MOST 1032
+
+@ tex_pool → TexPool { ^ @ TexPool { ( vec_new [TexSource] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [i] ) TEX_ROOM TEX_ROOM * 4 TEX_ROOM } }
 
 // The material goes without that source.
 @ tex_lose TexPool p i source → v { ( vec_push [i] . p lost source ) }
@@ -62,17 +70,30 @@ $ `fbx_poly.nu`
 @ tex_known TexPool p String name → i { ^ ( __find . p names name ) }
 
 // A picture's bytes as a source. One that cannot be read is a source too, one
-// without a picture: it is not tried again. (All of them together may hold as
-// many pixels as one large picture, and 64 for each of their bytes: a picture of
-// nothing unfolds to a thousand times its size.)
-@ tex_add inout TexPool p String name ? ( Vec u ) bytes → i {
+// without a picture: it is not tried again. The same bytes by another name are
+// the same source.
+@ tex_add inout TexPool p String name ? ( Vec u ) bytes → i { ^ ( tex_add_of p name bytes 1152921504606846976 ) }
+
+// …of which `held` at most are counted as what the files hold: names in an
+// archive may share its bytes.
+@ tex_add_of inout TexPool p String name ? ( Vec u ) bytes i held → i {
     : i k ( vec_len [TexSource] . p sources )
+    : i n ?? bytes { T b → ( vec_len [u] b ) F → 0 }
+    : ~ String same ( string_from `=` )
+    ?? bytes { T b → { ( string_push_int same n ) ( string_push_char same 32 ) ( string_push_int same ( hash_untrusted_bytes ( slice_from_vec [u] b ) ) ) } F → {} }
+    : i had ? > n 0 ( __find . p names same ) -1
+    ? >= had 0 { ( __keep . p names name had ) ^ had } {}
     : ~ ? Image im @ ?Image { F }
     ?? bytes { T b → { ? ( __size_is_sane b ) { = im ( image_decode b ) } {} } F → {} }
     ?? im { T x → { ? | | <= . x width 0 <= . x height 0 < ( vec_len [u] . x data ) * * . x width . x height . x channels { = im @ ?Image { F } } {} } F → {} }
-    = . p open + . p open * 64 ?? bytes { T b → ( vec_len [u] b ) F → 0 }
-    : i pixels ?? im { T x → * . x width . x height F → 0 }
-    ? > pixels . p open { = im @ ?Image { F } } { = . p open - . p open pixels }
+    : i size ?? im { T x → ( __size_of x ) F → 0 }
+    ? > size 0 {
+        : i more * TEX_MOST ? < n held n held
+        = . p open + . p open more
+        = . p room + . p room more
+        = . p work + . p work * 4 more
+        ? > size . p open { = im @ ?Image { F } } { = . p open - . p open size ( __keep . p names same k ) }
+    } {}
     ( vec_push [TexSource] . p sources @ TexSource { ( string_clone name ) im } )
     ( __keep . p names name k )
     ^ k
@@ -119,10 +140,13 @@ $ `fbx_poly.nu`
     ^ k
 }
 
-// Room for a picture that is made.
-@ __room inout TexPool p i pixels → b {
-    ? > pixels . p room { ^ F } {}
-    = . p room - . p room pixels
+@ __size_of Image im → i { ^ * * . im width . im height . im channels }
+
+// Room for a picture of `n` bytes that is made.
+@ __room inout TexPool p i n → b {
+    ? | > n . p room > n . p work { ^ F } {}
+    = . p room - . p room n
+    = . p work - . p work n
     ^ T
 }
 
@@ -136,7 +160,7 @@ $ `fbx_poly.nu`
     ? >= had 0 { ^ had } {}
     ^ ?? . ( vec_at [TexSource] . p sources source ) img {
         T im → {
-            ? ( __room p * . im width . im height ) {} { ( tex_lose p source ) ^ -1 }
+            ? ( __room p ( __size_of im ) ) {} { ( tex_lose p source ) ^ -1 }
             ( __put_texture p sc key source ( image_clone im ) srgb w )
         }
         F → -1
@@ -151,26 +175,41 @@ $ `fbx_poly.nu`
 
 @ tex_channel_of f x → TexChannel { ^ @ TexChannel { -1 0 0.0 x } }
 
-// A channel's byte at the place that is (x, y) of w × h.
-@ __channel_at Image im TexChannel c i x i y i w i h → i {
-    : i px ? == w . im width x / * x . im width w
-    : i py ? == h . im height y / * y . im height h
+// Where channel `c` of a pixel stands among its bytes; -1: it is 255 everywhere,
+// -2: it is how light the pixel is.
+@ __lane Image im i c → i {
     : i ch . im channels
-    : i at * ch + * py . im width px
-    : ( Vec u ) d . im data
-    : ~ i v 255
-    ? == . c channel 4 {
-        = v ? < ch 3 # i ( vec_at [u] d at ) / + + * 54 # i ( vec_at [u] d at ) * 183 # i ( vec_at [u] d + at 1 ) * 19 # i ( vec_at [u] d + at 2 ) 256
-    } {
-        ? == . c channel 3 { ? | == ch 4 == ch 2 { = v # i ( vec_at [u] d + at - ch 1 ) } {} } { = v # i ( vec_at [u] d + at ? < ch 3 0 . c channel ) }
-    }
-    ? & == . c scale 1.0 == . c bias 0.0 { ^ v } {}
-    ^ ( whole_within + 0.5 + * # f v . c scale * 255.0 . c bias 0 255 )
+    ? == c 4 { ^ ? < ch 3 0 -2 } {}
+    ? == c 3 { ^ ? | == ch 4 == ch 2 - ch 1 -1 } {}
+    ^ ? < ch 3 0 c
 }
 
+inline @ __raw ( Slice u ) d i lane i at → i {
+    ? >= lane 0 { ^ ( slice_byte d + at lane ) } {}
+    ^ ? == lane -1 255 / + + * 54 ( slice_byte d at ) * 183 ( slice_byte d + at 1 ) * 19 ( slice_byte d + at 2 ) 256
+}
+
+// What becomes of each of the 256 numbers a channel can have.
+@ __numbers TexChannel c → ( Vec u ) {
+    : ( Vec u ) out ( vec_with_cap [u] 256 )
+    : b same & == . c scale 1.0 == . c bias 0.0
+    : ~ i v 0
+    ~ < v 256 { ( vec_push [u] out # u ? same v ( whole_within + 0.5 + * # f v . c scale * 255.0 . c bias 0 255 ) ) = v + v 1 }
+    ^ out
+}
+
+// The one number of a channel without a source.
+@ __level TexChannel c → i { ^ ( whole_within + 0.5 * 255.0 . c bias 0 255 ) }
+
+// (told by what comes out, not by the numbers that ask for it)
 @ __channel_key String k TexChannel c → v {
-    ( string_push_char k 124 ) ( string_push_int k . c source ) ( string_push_char k 46 ) ( string_push_int k . c channel )
-    ( string_push_char k 42 ) ( string_push_float k . c scale ) ( string_push_char k 43 ) ( string_push_float k . c bias )
+    ( string_push_char k 124 )
+    ? < . c source 0 { ( string_push_char k 61 ) ( string_push_int k ( __level c ) ) ^ } {}
+    ( string_push_int k . c source ) ( string_push_char k 46 ) ( string_push_int k . c channel )
+    ? & == . c scale 1.0 == . c bias 0.0 { ^ } {}
+    : ( Vec u ) all ( __numbers c )
+    ( string_push_char k 42 )
+    ( string_push_int k ( hash_untrusted_bytes ( slice_from_vec [u] all ) ) )
 }
 
 @ __image_of TexPool p i source → Image {
@@ -191,6 +230,8 @@ $ `fbx_poly.nu`
     : f n ( float_sin . r rot )
     ^ @ TexMap { * c . r su - 0.0 * n . r sv * n . r su * c . r sv . r ou . r ov }
 }
+
+@ __map_is_one TexMap m → b { ^ & & & == . m a 1.0 == . m b 0.0 & == . m c 0.0 == . m d 1.0 & == . m x 0.0 == . m y 0.0 }
 
 @ __map_after TexMap p TexMap q → TexMap {
     ^ @ TexMap {
@@ -302,53 +343,75 @@ $ `fbx_poly.nu`
     ? & < named 0 ( tex_there p . g source ) { = named . g source } {}
     ? & < named 0 ( tex_there p . b0 source ) { = named . b0 source } {}
     ? & < named 0 ( tex_there p . a source ) { = named . a source } {}
-    ? | < named 0 ! ( __room p * wd ht ) { ^ -1 } {}
-    : ( Vec u ) out ( vec_with_cap [u] * * wd ht n )
-    ? != second 0 {
-        : ~ i y 0
-        ~ < y ht {
+    : i size * * wd ht n
+    ? | < named 0 ! ( __room p size ) { ^ -1 } {}
+    : ( Vec u ) out ( vec_zeroed [u] size )
+    : ( Slice u ) o ( slice_from_vec [u] out )
+    ( __put_channel o 0 n ir r mr wd ht )
+    ( __put_channel o 1 n ig g mg wd ht )
+    ( __put_channel o 2 n ib b0 mb wd ht )
+    ? == n 4 { ( __put_channel o 3 n ia a ma wd ht ) } {}
+    // (the same pixels as another's: that one, and the room is free again)
+    : ~ String shows ( string_from ? srgb `=C` `=N` )
+    ( string_push_int shows n ) ( string_push_char shows 32 ) ( string_push_int shows wd ) ( string_push_char shows 32 ) ( string_push_int shows ht )
+    ( __way_key shows w )
+    ( string_push_int shows ( hash_untrusted_bytes o ) )
+    : i alike ( __find . p made shows )
+    ? >= alike 0 {
+        = . p room + . p room size
+        ( __keep . p made key alike )
+        ^ alike
+    } {}
+    : i k ( __put_texture p sc key named ( image_of wd ht n out ) srgb w )
+    ( __keep . p made shows k )
+    ^ k
+}
+
+// Channel j of the n that each pixel of `out`, w × h, has.
+@ __put_channel ( Slice u ) out i j i n Image im TexChannel c TexMap m i w i h → v {
+    : i total * w h
+    : ~ i to j
+    : ~ i k 0
+    ? < . c source 0 {
+        : u v # u ( __level c )
+        ~ < k total { ( slice_put [u] out to v ) = to + to n = k + k 1 }
+        ^
+    } {}
+    : ( Vec u ) numbers ( __numbers c )
+    : ( Slice u ) num ( slice_from_vec [u] numbers )
+    : ( Slice u ) d ( slice_from_vec [u] . im data )
+    : i ch . im channels
+    : i lane ( __lane im . c channel )
+    : ~ i y 0
+    ? ( __map_is_one m ) {
+        // where each column of the picture is taken from
+        : ( Vec i ) from ( vec_with_cap [i] w )
+        ~ < k w { ( vec_push [i] from * ch ? == w . im width k / * k . im width w ) = k + k 1 }
+        : ( Slice i ) col ( slice_from_vec [i] from )
+        ~ < y h {
+            : i row * * ch . im width ? == h . im height y / * y . im height h
             : ~ i x 0
-            ~ < x wd {
-                ( vec_push [u] out # u ( __moved ir r mr x y wd ht ) )
-                ( vec_push [u] out # u ( __moved ig g mg x y wd ht ) )
-                ( vec_push [u] out # u ( __moved ib b0 mb x y wd ht ) )
-                ? == n 4 { ( vec_push [u] out # u ( __moved ia a ma x y wd ht ) ) } {}
-                = x + x 1
-            }
+            ~ < x w { ( slice_put [u] out to ( slice_at [u] num ( __raw d lane + row ( slice_at [i] col x ) ) ) ) = to + to n = x + x 1 }
             = y + y 1
         }
-        ^ ( __put_texture p sc key named ( image_of wd ht n out ) srgb w )
+        ^
     } {}
-    : ~ i y 0
-    ~ < y ht {
+    // the middle of each pixel, in a picture that repeats
+    ~ < y h {
+        : f v / + 0.5 # f y # f h
         : ~ i x 0
-        ~ < x wd {
-            ( vec_push [u] out # u ( __mixed ir r x y wd ht ) )
-            ( vec_push [u] out # u ( __mixed ig g x y wd ht ) )
-            ( vec_push [u] out # u ( __mixed ib b0 x y wd ht ) )
-            ? == n 4 { ( vec_push [u] out # u ( __mixed ia a x y wd ht ) ) } {}
+        ~ < x w {
+            : f u / + 0.5 # f x # f w
+            : f s + + * . m a u * . m b v . m x
+            : f t + + * . m c u * . m d v . m y
+            : i px ( whole_within * - s ( float_floor s ) # f . im width 0 - . im width 1 )
+            : i py ( whole_within * - t ( float_floor t ) # f . im height 0 - . im height 1 )
+            ( slice_put [u] out to ( slice_at [u] num ( __raw d lane * ch + * py . im width px ) ) )
+            = to + to n
             = x + x 1
         }
         = y + y 1
     }
-    ^ ( __put_texture p sc key named ( image_of wd ht n out ) srgb w )
-}
-
-@ __mixed Image im TexChannel c i x i y i w i h → i {
-    ? < . c source 0 { ^ ( whole_within + 0.5 * 255.0 . c bias 0 255 ) } {}
-    ^ ( __channel_at im c x y w h )
-}
-
-// The channel at the middle of pixel (x, y) of w × h, in a picture that repeats.
-@ __moved Image im TexChannel c TexMap m i x i y i w i h → i {
-    ? < . c source 0 { ^ ( __mixed im c x y w h ) } {}
-    : f u / + 0.5 # f x # f w
-    : f v / + 0.5 # f y # f h
-    : f s + + * . m a u * . m b v . m x
-    : f t + + * . m c u * . m d v . m y
-    : i px ( whole_within * - s ( float_floor s ) # f . im width 0 - . im width 1 )
-    : i py ( whole_within * - t ( float_floor t ) # f . im height 0 - . im height 1 )
-    ^ ( __channel_at im c px py . im width . im height )
 }
 
 @ __most i a i b → i { ^ ? > a b a b }
@@ -359,27 +422,19 @@ $ `fbx_poly.nu`
 
 @ __look Image im TexChannel c i step → TexSeen {
     : i n * . im width . im height
-    : i wd . im width
-    : i ch . im channels
-    : ~ i k 0
+    : i lane ( __lane im . c channel )
+    : i by * step . im channels
+    : i end * n . im channels
+    : ( Vec u ) numbers ( __numbers c )
+    : ( Slice u ) num ( slice_from_vec [u] numbers )
+    : ( Slice u ) d ( slice_from_vec [u] . im data )
+    : ~ i at 0
     : ~ i some 0
     : ~ i between 0
-    ? & & == . c scale 1.0 == . c bias 0.0 | == . c channel 0 & >= ch 3 < . c channel ch {
-        : ( Slice u ) d ( slice_from_vec [u] . im data )
-        : i by * step ch
-        : i end * n ch
-        = k . c channel
-        ~ < k end {
-            : i v ( slice_byte d k )
-            ? < v 255 { = some + some 1 ? & > v 8 < v 247 { = between + between 1 } {} } {}
-            = k + k by
-        }
-    } {
-        ~ < k n {
-            : i v ( __channel_at im c % k wd / k wd wd . im height )
-            ? < v 255 { = some + some 1 ? & > v 8 < v 247 { = between + between 1 } {} } {}
-            = k + k step
-        }
+    ~ < at end {
+        : i v ( slice_byte num ( __raw d lane at ) )
+        ? < v 255 { = some + some 1 ? & > v 8 < v 247 { = between + between 1 } {} } {}
+        = at + at by
     }
     ^ @ TexSeen { / + n - step 1 step some between }
 }
