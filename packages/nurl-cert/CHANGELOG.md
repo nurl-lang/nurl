@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.30] — 2026-12-31
+
+### Fixed
+
+- **What a slot had, used after it was let go** (AGORA-2221), could be `validated` in two forms: the slot's address given to a call after its release, and a value that has what was read out of the slot (`insertvalue`) given to one. On each way from a release, neither comes before another value is put in the slot.
+- **Closures' environments that are never let go** (AGORA-2221): also one that a call or a closure gives, and one that a name takes out of memory.
+
 ## [0.33.28] — 2026-12-31
 
 ### Fixed

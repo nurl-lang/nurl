@@ -2492,6 +2492,16 @@ an_environment_that_a_vector_copied mk $CLV
 an_environment_that_a_call_gave g_2j $CLR
 an_environment_taken_out_of_memory vec_pop__fn0_3_i64 $CLV
 CLN
+# (AGORA-2221) What a slot had is not used after it was let go: its address given to a call, or a value that has
+# what was read out of it
+UAJ="$ROOT/compiler/tests/mcp_dual_era.nu"; UAH="$ROOT/compiler/tests/http2_client.nu"
+"$NURLC" "$UAJ" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$UAJ" > "$TMP/pnc.core"
+pnc1 a_slot_let_go_after_its_last_use "$ONE" '' __nurl_fn.json_parse_slice
+pnc1 a_slot_let_go_before_its_address_is_given "validated 0," '{s/^  \(%r[0-9]*\) = call { i1, %Json, %JsonError } @__nurl_fn\.__jp_parse_root[a-z0-9_]*(%JsonParser\* \(%r[0-9]*\))$/  call void @__dropif_JsonParser(i1 true, ptr \2)\n&/; /^  call void @__dropif_JsonParser(i1 true, ptr %r[0-9]*)$/d}' __nurl_fn.json_parse_slice
+"$NURLC" "$UAH" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$UAH" > "$TMP/pnc.core"
+UAF="$(sed -n 's/^define .*@\(__nurl_fn\.__h2c_settings_ack[a-z0-9_]*\)(.*/\1/p' "$TMP/pnc.ll" | head -1)"
+pnc1 a_part_used_before_its_slot_is_let_go "$ONE" '' "$UAF"
+pnc1 a_part_used_after_its_slot_is_let_go "validated 0," '{/^  call void @__dropif_Vec__u8(i1 true, ptr %r2)$/d; s/^  %r[0-9]* = call .* @__nurl_fn\.__h2c_write_frame/  call void @__dropif_Vec__u8(i1 true, ptr %r2)\n&/}' "$UAF"
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
