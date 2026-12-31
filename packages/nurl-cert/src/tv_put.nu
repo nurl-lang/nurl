@@ -470,6 +470,49 @@ $ `tv_glue.nu`
     ^ n
 }
 
+// Is a value that `@__nurl_rawdrop.<n>` let go where it lies let go there again, or read whole, in the same
+// block of code and before another is put there? (AGORA-2217: the put asks for one release above it, and
+// one more was not seen.)
+@ tp_gone_twice LlFn f → b {
+    : TpIn in ( __tp_in f )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String key ( __tp_let_go_at in ( vec_at [String] ls j ) )
+            ? && > ( string_len key ) 0 ( __tp_named_again in ls + j 1 key ) { ^ T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// What address `call void @__nurl_rawdrop.<n>(i1 …, ptr %p)` lets go at, written out; empty for any other
+// line.
+@ __tp_let_go_at TpIn in String l → String {
+    ? ! ( string_starts_with l `  call void @__nurl_rawdrop.` ) { ^ ( string_new ) } {}
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? | ! . c is_call != 2 ( vec_len [String] . c raw_args ) { ^ ( string_new ) } {}
+    ^ ( __tp_addr in ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) 0 )
+}
+
+// From line `j` on, is `key` let go, or loaded from, before it is stored in?
+@ __tp_named_again TpIn in ( Vec String ) ls i j0 String key → b {
+    : ~ i j j0
+    ~ < j ( vec_len [String] ls ) {
+        : String l ( vec_at [String] ls j )
+        ? ( string_eq key ( __tp_let_go_at in l ) ) { ^ T } {}
+        : LlStore st ( ll_parse_store ( string_data l ) )
+        ? && == . st status 1 ( string_eq key ( __tp_addr in . st ptr 0 ) ) { ^ F } {}
+        : LlLoad ld ( ll_parse_load ( string_data l ) )
+        ? && == . ld status 1 ( string_eq key ( __tp_addr in . ld ptr 0 ) ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
 // How many such puts does `f`, as the module has it, make?
 @ tp_loose_puts LlMod m TvCtx ctx LlFn f → i {
     : i has ( tp_marks m ctx f )
