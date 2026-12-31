@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.26] — 2026-12-31
+
+### Fixed
+
+- **The block of a counted value never freed** (AGORA-2219) could be `validated` in `rcbox_release`, which lets a share go by the block's address. It is asked now what a handle's destructor is: each way through it takes the share off once, and where that was the last, moves the value out and frees the block once.
+
 ## [0.33.25] — 2026-12-31
 
 ### Fixed
