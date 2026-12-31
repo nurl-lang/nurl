@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.7.2] — 2026-12-31
+
+### Performance
+
+- `sh`: a `[` that no `]` closes is no pattern, and no directory is read for it (AGORA-2224). The command `[` was one, so `while [ $i -lt 3000 ]` read the names of the directory 3,000 times: in one with 1,000 files the loop takes 114 M instructions, not 2,834 M, and what it does in an empty one.
+
 ## [0.7.1] — 2026-12-31
 
 ### Fixed

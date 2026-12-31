@@ -47,6 +47,59 @@ $ `stdlib/std/process.nu`
     ^ @ !b IoErr { T & == 2 ( string_count list `(` ) & == 1 ( string_count list ( string_data mine ) ) == 1 ( string_count list ( string_data systems ) ) }
 }
 
+// Windows: the access list of `path`, in that notation, but for the flag AI, which
+// tells only which way of making lists has made this one.
+@ access_of s path s scratch → !String IoErr {
+    : ( Vec s ) save ( vec_new [s] )
+    ( vec_push [s] save path ) ( vec_push [s] save `/save` ) ( vec_push [s] save scratch )
+    : String _said ( system_tool `icacls.exe` save )
+    : String list ( string_new )
+    : ( Vec u ) wide \ ( read_file_bytes scratch )
+    ~ c wide { ? != c 0 { ( string_push_char list # i c ) } {} }
+    : i at ( nurl_str_find ( string_data list ) `D:` )
+    ( ensure >= at 0 `icacls saves a list` )
+    : String all ( string_substr list at - ( string_len list ) at )
+    ^ @ !String IoErr { T ( string_replace ( string_replace all `D:AI` `D:` ) `D:PAI` `D:P` ) }
+}
+
+// …and without what tells whether an entry came from the directory: the system finds that
+// by comparing with the directory the file is in, and a file that waits is in another one.
+@ entries_of String list → String { ^ ( string_replace ( string_replace list `;ID;` `;;` ) `D:P` `D:` ) }
+
+// Windows: a file that waits in the private `directory` takes the list of one that it
+// is to replace, and in its place has it whole: one that came from the directory, one of
+// its own, and one that is marked as the directory's.
+@ lists_are_copied s directory s scratch → !v IoErr {
+    : String waits ( path_join directory `waits` )
+    : String place ( string_from `.nurl-fs-atomic-place` )
+    ; { ?? ( file_delete ( string_data place ) ) { T _ → {} F _ → {} } }
+    : ~ i way 0
+    ~ < way 3 {
+        \ ( write_file ( string_data place ) `old` )
+        ? > way 0 {
+            : ( Vec s ) ask ( vec_new [s] )
+            ( vec_push [s] ask ( string_data place ) )
+            ? == way 1 { ( vec_push [s] ask `/inheritance:d` ) ( vec_push [s] ask `/grant` ) ( vec_push [s] ask `*S-1-1-0:R` ) } { ( vec_push [s] ask `/reset` ) }
+            : String _said ( system_tool `icacls.exe` ask )
+        } {}
+        : String was \ ( access_of ( string_data place ) scratch )
+        ? == way 1 { ( ensure > ( string_count was `WD)` ) 0 `everyone is on the list` ) } {}
+        \ ( write_file ( string_data waits ) `new` )
+        ( ensure ! ( string_eq ( entries_of was ) ( entries_of \ ( access_of ( string_data waits ) scratch ) ) ) `what waits is private` )
+        \ ( fs_copy_acl ( string_data place ) ( string_data waits ) )
+        : String has \ ( access_of ( string_data waits ) scratch )
+        ? ( string_eq ( entries_of was ) ( entries_of has ) ) {} { ( nurl_eprintln ( string_data was ) ) ( nurl_eprintln ( string_data has ) ) }
+        ( ensure ( string_eq ( entries_of was ) ( entries_of has ) ) `the list is copied` )
+        \ ( fs_rename ( string_data waits ) ( string_data place ) )
+        : String now \ ( access_of ( string_data place ) scratch )
+        ? ( string_eq was now ) {} { ( nurl_eprintln ( string_data was ) ) ( nurl_eprintln ( string_data now ) ) }
+        ( ensure ( string_eq was now ) `in its place it is the same list` )
+        \ ( file_delete ( string_data place ) )
+        = way + way 1
+    }
+    ^ @ !v IoErr { T 0 }
+}
+
 @ exercise → !v IoErr {
     : String directory \ ( fs_tempdir `.` `.nurl-fs-atomic-` )
     ; { ( string_free directory ) }
@@ -63,6 +116,7 @@ $ `stdlib/std/process.nu`
     ? windows {
         // By entries of its own: an inherited one has ID among its flags.
         ( ensure \ ( is_private ( string_data directory ) `(A;OICI` ( string_data scratch ) ) `private directory access list` )
+        \ ( lists_are_copied ( string_data directory ) ( string_data scratch ) )
     } {
         ( ensure == ( stat_mode_bits info ) 448 `private directory permissions` )
     }

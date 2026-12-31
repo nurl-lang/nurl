@@ -1230,11 +1230,14 @@ $ `stdlib/std/process.nu`
     ^ F
 }
 
+// Is the word a pattern? (A `[` that no `]` closes is none: `[ $i -lt 3 ]` read the whole
+// directory for a file of that name, each time.)
 @ __sh_has_glob ShWord w → b {
     : i n ( __shw_len w )
+    : ~ i unclosed 0
     : ~ i i 0
     ~ < i n {
-        ? ( __shw_is_wild w i ) { ^ T } {}
+        ? ( __shw_is_wild w i ) { ? | != 91 ( __shw_at w i ) >= ( __sh_class_end w i unclosed ) 0 { ^ T } {} } {}
         = i + i 1
     }
     ^ F
