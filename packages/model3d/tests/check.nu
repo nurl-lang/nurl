@@ -744,6 +744,15 @@ $ `tests/same.nu`
     : ~ Scene other ( rich )
     ( vec_put [i32] . ( vec_at [Part] . ( vec_at [Mesh] . other meshes 2 ) parts 0 ) joints 1 # i32 0 )
     ( ok `another joint is a difference` > ( string_len ( scene_differs a other 1.0e-6 ) ) 0 )
+    : ~ Scene bare ( rich )
+    : ~ i bn 0
+    ~ < bn ( vec_len [SceneNode] . bare nodes ) {
+        : ~ SceneNode q ( mem_dup ( vec_at [SceneNode] . bare nodes bn ) )
+        = . q skin -1
+        ( vec_put [SceneNode] . bare nodes bn q )
+        = bn + bn 1
+    }
+    ( ok `a node without its skin is a difference` > ( string_len ( scene_differs a bare 1.0e-6 ) ) 0 )
     : ~ Scene slow ( rich )
     : ( Vec Motion ) mo . ( vec_at [Anim] . slow anims 0 ) motions
     : Motion st ( vec_at [Motion] mo 1 )
@@ -1433,6 +1442,32 @@ $ `tests/same.nu`
     ( refused `a corner by a number and a half` ( read_text `ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n3 0 1.5 2\n` `ply` ) `whole` )
 }
 
+@ check_told → v {
+    // a normal map that is turned by tangents the coordinates do not give
+    : ~ Scene sc ( scene_new `told` )
+    : i tex ( scene_texture sc ( texture_new `bumps` ( checker 4 3 ) F ) )
+    : ~ Material m ( material_new `m` ( v3_all 0.5 ) 0.0 0.5 )
+    = . m nrm_tex ( tex_ref tex )
+    = . m nrm_scale 0.25
+    : i mat ( scene_material sc m )
+    : ~ Part p ( shape_box ( v3_all 1.0 ) )
+    = . p material mat
+    ( part_make_tangents p )
+    : i _n ( scene_put sc `it` ( mesh_at ( scene_mesh sc ( mesh_of_part `it` ( mem_dup p ) mat ) ) ) ( v3_zero ) )
+    ( ok `tangents that follow from the coordinates are not lost` & ! ( string_contains ( model_lost sc `obj` ) `tangents` ) ! ( string_contains ( model_lost sc `usda` ) `tangents` ) )
+    ( vec_put [f32] . p tan 3 # f32 - 0.0 # f ( vec_at [f32] . p tan 3 ) )
+    : i _o ( scene_put sc `other` ( mesh_at ( scene_mesh sc ( mesh_of_part `other` p mat ) ) ) ( v3_zero ) )
+    ( ok `…and others are, which is said` & & ( string_contains ( model_lost sc `obj` ) `1 parts with tangents` ) ( string_contains ( model_lost sc `usda` ) `1 parts with tangents` ) ! ( string_contains ( model_lost sc `glb` ) `tangents` ) )
+    ( ok `USD: how strong a normal map is` ( near . ( material0 ( through sc `usdz` ) 0 ) nrm_scale 0.25 1.0e-6 ) )
+    : ~ Scene smooth ( mem_dup sc )
+    : ~ Material none0 ( material0 sc 0 )
+    = . none0 nrm_scale 0.0
+    ( vec_put [Material] . smooth materials 0 none0 )
+    ( ok `…and one of no strength stays so` == 0.0 . ( material0 ( through smooth `usdz` ) 0 ) nrm_scale )
+    : Scene dots ( got ( read_text `ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float nx\nproperty float ny\nproperty float nz\nend_header\n0 0 0 0 0 1\n` `ply` ) )
+    ( ok `a cloud's normals have no place in an OBJ, and that is said` & ( string_contains ( model_lost dots `obj` ) `clouds of points with normals` ) ! ( string_contains ( model_lost ( rich ) `obj` ) `clouds of points with normals` ) )
+}
+
 @ check_dae_edges → v {
     : Scene named ( dae_but `<Name_array count="1">bone</Name_array>` `<Name_array count="2">unused bone</Name_array><technique_common><accessor count="1" stride="2"><param type="name"/><param name="JOINT" type="name"/></accessor></technique_common>` )
     ( ok `a joint's name is in the column that is shown` == 1 ( vec_len [Skin] . named skins ) )
@@ -1496,6 +1531,7 @@ $ `tests/same.nu`
     ( check_bounds )
     ( check_visits )
     ( check_edges )
+    ( check_told )
     ( check_dae_edges )
     ? == g_fail 0 { ( nurl_println `all good` ) ^ 0 } {}
     ( nurl_println `something failed` )

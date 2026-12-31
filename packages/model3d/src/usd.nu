@@ -686,14 +686,29 @@ $ `usd_skel.nu`
     : b some > ( vec_len [i] unseen ) 0
     : ( Vec i ) ids ? some ( us_ints_at . b s ( us_attr . b s p US_IDS ) t0 ) ( vec_new [i] )
     : ~ i k 0
-    ~ < k ( vec_len [i] protos ) {
+    // the instances of each prototype, one prototype after the other
+    : i np ( vec_len [i] protos )
+    : ( Vec i ) upto ( vec_zeroed [i] + np 1 )
+    ~ x which { ? & >= # i x 0 < # i x np { ( vec_put [i] upto + # i x 1 + 1 ( vec_at [i] upto + # i x 1 ) ) } {} }
+    ~ < k np { ( vec_put [i] upto + k 1 + ( vec_at [i] upto k ) ( vec_at [i] upto + k 1 ) ) = k + k 1 }
+    : ( Vec i ) fill ( vec_clone [i] upto )
+    : ( Vec i ) mine ( vec_zeroed [i] ( vec_at [i] upto np ) )
+    = k 0
+    ~ < k n {
+        : i x # i ( vec_at [i32] which k )
+        ? & >= x 0 < x np { ( vec_put [i] mine ( vec_at [i] fill x ) k ) ( vec_put [i] fill x + ( vec_at [i] fill x ) 1 ) } {}
+        = k + k 1
+    }
+    = k 0
+    ~ < k np {
         : ( Vec UsPiece ) pieces ( __pieces b ( vec_at [i] protos k ) here sc )
         ~ q pieces {
             : ~ Scatter crowd ( scatter_new ( string_data . ( vec_at [SceneNode] . sc nodes node ) name ) . q mesh )
             = . crowd parent node
-            : ~ i j 0
-            ~ < j n {
-                ? == # i ( vec_at [i32] which j ) k {
+            : ~ i m ( vec_at [i] upto k )
+            ~ < m ( vec_at [i] upto + k 1 ) {
+                {
+                    : i j ( vec_at [i] mine m )
                     : i id ? == ( vec_len [i] ids ) n ( vec_at [i] ids j ) j
                     ? & some >= ( _fb_get gone id ) 0 {} {
                         ? ( us_stage_may . b s 1 48 ) {} { ^ }
@@ -702,8 +717,8 @@ $ `usd_skel.nu`
                         : V3 z ? >= ( vec_len [f] size ) * 3 + j 1 @ V3 { ( vec_at [f] size * 3 j ) ( vec_at [f] size + * 3 j 1 ) ( vec_at [f] size + * 3 j 2 ) } ( v3_all 1.0 )
                         ( scatter_push crowd ( aff_mul ( aff_trs at r z ) . q at ) )
                     }
-                } {}
-                = j + j 1
+                }
+                = m + m 1
             }
             ? > ( scatter_len crowd ) 0 { : i _s ( scene_scatter sc crowd ) } {}
         }

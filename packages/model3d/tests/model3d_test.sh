@@ -117,7 +117,7 @@ if [ "${MODEL3D_SAN:-1}" = 0 ]; then echo "     (without the sanitizers, as MODE
     SAN=1
 fi
 NURL_SAN=$SAN $NURL tests/fuzz.nu "$WORK/fuzz" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; echo "FAIL tests/fuzz.nu does not compile"; exit 1; }
-ASAN_OPTIONS=symbolize=0 "$WORK/fuzz" "${MODEL3D_ROUNDS:-300}" 1 "$WORK/out.glb" "$WORK/out.gltf" "$WORK/cube.obj" "$WORK/out.stl" "$WORK/out.ply" "$WORK/out.3mf" "$WORK/holed.dae" "$WORK/model/m.obj" || exit 1
+ASAN_OPTIONS=symbolize=0 "$WORK/fuzz" "${MODEL3D_ROUNDS:-300}" 1 "$WORK/out.glb" "$WORK/out.gltf" "$WORK/cube.obj" "$WORK/out.stl" "$WORK/out.ply" "$WORK/out.3mf" "$WORK/holed.dae" "$WORK/model/m.obj" 2>"$WORK/fuzz.err" || { tail -20 "$WORK/fuzz.err"; exit 1; }
 
 if [ -n "${MODEL3D_SAMPLES:-}" ]; then
     find "$MODEL3D_SAMPLES" -type f \( -iname '*.gltf' -o -iname '*.glb' -o -iname '*.obj' -o -iname '*.stl' -o -iname '*.ply' -o -iname '*.dae' -o -iname '*.3mf' \) >"$WORK/list" || { echo "FAIL not every model under $MODEL3D_SAMPLES can be found"; exit 1; }

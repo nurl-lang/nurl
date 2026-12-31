@@ -169,7 +169,7 @@ $ `src/usd_write.nu`
         F _ → { ( nurl_eprint `cannot read ` ) ( nurl_eprintln ( string_data path ) ) ^ 2 }
     }
     : ( Slice u ) b ( slice_from_vec [u] bytes )
-    : b fbx ( string_ends_with path `.fbx` )
+    : b fbx ( string_ends_with ( string_to_lower path ) `.fbx` )
     : ( Vec i ) places ? fbx ( fbx_places b ) ( usd_places b )
     : b text ( is_text b )
     : Around around ( around_dir ( string_data ( path_dirname ( string_data path ) ) ) )

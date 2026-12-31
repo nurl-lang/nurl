@@ -74,12 +74,16 @@ $ `src/usd.nu`
 @ show String o Part p Aff w s what i k b nrm → v {
     ( string_push_str o what ) ( int o k ) ( int o ( part_triangles p ) )
     ( line o )
-    ~ x . p idx {
-        : i v # i x
+    : b cloud == 0 ( vec_len [u32] . p idx )
+    : i n ? cloud ( part_vertices p ) ( vec_len [u32] . p idx )
+    : ~ i j 0
+    ~ < j n {
+        : i v ? cloud j # i ( vec_at [u32] . p idx j )
         ( num3 o ( aff_point w ( at3 . p pos v ) ) )
         ? & nrm > ( vec_len [f32] . p nrm ) 0 { ( num3 o ( aff_normal w ( at3 . p nrm v ) ) ) } {}
         ? & nrm > ( vec_len [f32] . p uv ) 0 { ( num o # f ( vec_at [f32] . p uv * 2 v ) ) ( num o # f ( vec_at [f32] . p uv + * 2 v 1 ) ) } {}
         ( line o )
+        = j + j 1
     }
 }
 

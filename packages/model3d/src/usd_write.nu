@@ -381,22 +381,24 @@ $ `fbx_keys.nu`
     ? bt { ( __texture w sc . m base_tex path `Color` . m base . m alpha `float3 outputs:rgb` `float outputs:a` F ) } {}
     ? et { ( __texture w sc . m emit_tex path `Glow` . m emit 1.0 `float3 outputs:rgb` `` F ) } {}
     ? mt { ( __texture w sc . m mr_tex path `Rough` @ V3 { 1.0 . m rough . m metallic } 1.0 `float outputs:g` `float outputs:b` F ) } {}
-    ? nt { ( __texture w sc . m nrm_tex path `Normal` ( v3_all 2.0 ) 1.0 `float3 outputs:rgb` `` T ) } {}
+    ? nt { ( __texture w sc . m nrm_tex path `Normal` @ V3 { * 2.0 . m nrm_scale * 2.0 . m nrm_scale 2.0 } 1.0 `float3 outputs:rgb` `` T ) } {}
     ? ot { ( __texture w sc . m occ_tex path `Shade` ( v3_all 1.0 ) 1.0 `float outputs:r` `` F ) } {}
     ? | | bt et | mt | nt ot {
-        ( __reader w `Coordinates` `float2` `st` )
-        ( __reader w `Coordinates1` `float2` `st1` )
+        ( __reader w `Coordinates` `float2` `st` `` )
+        ( __reader w `Coordinates1` `float2` `st1` `` )
     } {}
     ? tinted {
-        ( __reader w `Tint` `float3` `displayColor` )
-        ? solid {} { ( __reader w `Cover` `float` `displayOpacity` ) }
+        ( __reader w `Tint` `float3` `displayColor` `` )
+        ? solid {} { ( __reader w `Cover` `float` `displayOpacity` `float inputs:fallback = 1` ) }
     } {}
 }
 
-@ __reader inout UsOut w s name s type s from → v {
+// (`else`: what it says where the mesh has none; without it that is 0)
+@ __reader inout UsOut w s name s type s from s else → v {
     ( __def w `def Shader` ( string_from name ) ( string_new ) `` )
     ( __line w `uniform token info:id = "UsdPrimvarReader_` ) ( __put w type ) ( __put w `"` ) ( __end w )
     ( __line w `string inputs:varname = "` ) ( __put w from ) ( __put w `"` ) ( __end w )
+    ? != 0 ( nurl_str_len else ) { ( __ln w else ) } {}
     ( __line w type ) ( __put w ` outputs:result` ) ( __end w )
     ( __close w )
 }
@@ -414,7 +416,8 @@ $ `fbx_keys.nu`
     ( __line w `token inputs:wrapS = ` ) ( __put w ( __wrapped . t wrap_u ) ) ( __end w )
     ( __line w `token inputs:wrapT = ` ) ( __put w ( __wrapped . t wrap_v ) ) ( __end w )
     ? | normals | != . scale x 1.0 | != . scale y 1.0 | != . scale z 1.0 != a 1.0 { ( __line w `float4 inputs:scale = ` ) ( __row w scale a ) ( __end w ) } {}
-    ? normals { ( __ln w `float4 inputs:bias = (-1, -1, -1, 0)` ) } {}
+    // (from 0 … 1 to -1 … 1, times how strong it is)
+    ? normals { ( __line w `float4 inputs:bias = ` ) ( __row w ( v3_scale scale -0.5 ) 0.0 ) ( __end w ) } {}
     ? moved {
         : ~ String mv ( string_from `/` )
         ( string_push_str mv name )
@@ -854,7 +857,7 @@ $ `fbx_keys.nu`
     ~ < j nj {
         : ~ i x j
         : ~ i d 0
-        ~ & >= x 0 < d 256 { = x ( __joint_above sc places ( vec_at [i] . sk joints x ) ) = d + d 1 }
+        ~ & >= x 0 < d nj { = x ( __joint_above sc places ( vec_at [i] . sk joints x ) ) = d + d 1 }
         ( vec_push [i] deep d )
         ? > d most { = most d } {}
         = j + j 1
@@ -978,7 +981,7 @@ $ `fbx_keys.nu`
 @ __joint_path ( Vec String ) names ( Vec i ) up i j → String {
     : ( Vec i ) chain ( vec_new [i] )
     : ~ i x j
-    ~ & >= x 0 < ( vec_len [i] chain ) 256 { ( vec_push [i] chain x ) = x ( vec_at [i] up x ) }
+    ~ & >= x 0 < ( vec_len [i] chain ) ( vec_len [i] up ) { ( vec_push [i] chain x ) = x ( vec_at [i] up x ) }
     : ~ String o ( string_new )
     : ~ i k ( vec_len [i] chain )
     ~ > k 0 {

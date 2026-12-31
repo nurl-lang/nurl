@@ -227,6 +227,29 @@ $ `usd_write.nu`
     ( string_push_int o n ) ( string_push_char o 32 ) ( string_push_str o what )
 }
 
+// Does the part turn its normal map's hollows by tangents of its own, other than
+// those that follow from its texture coordinates?
+@ __own_tangents Scene sc Part p → b {
+    : i n ( part_vertices p )
+    ? | == n 0 != ( vec_len [f32] . p tan ) * 4 n { ^ F } {}
+    : b used ?? ( vec_get [Material] . sc materials . p material ) { T m → | >= . . m nrm_tex tex 0 != . m aniso 0.0 F → F }
+    ? used {} { ^ F }
+    : ~ Part q ( mem_dup p )
+    ( vec_clear [f32] . q tan )
+    ( part_make_tangents q )
+    ? != ( vec_len [f32] . q tan ) * 4 n { ^ T } {}
+    : ~ i k 0
+    ~ < k n {
+        : ~ f along 0.0
+        : ~ i c 0
+        ~ < c 3 { = along + along * # f ( vec_at [f32] . p tan + * 4 k c ) # f ( vec_at [f32] . q tan + * 4 k c ) = c + c 1 }
+        // (eight degrees: what two ways to work them out may differ by)
+        ? | < along 0.99 < * # f ( vec_at [f32] . p tan + * 4 k 3 ) # f ( vec_at [f32] . q tan + * 4 k 3 ) 0.0 { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 @ model_lost Scene sc s ext → String {
     : String e ( __ext ext )
     : ~ String o ( string_new )
@@ -245,6 +268,8 @@ $ `usd_write.nu`
     : ~ i shaded 0
     : ~ i mapped 0
     : ~ i twice 0
+    : ~ i leaning 0
+    : ~ i dressed 0
     : ~ i targets 0
     ~ m . sc meshes {
         = targets + targets ( _mesh_targets m )
@@ -255,6 +280,8 @@ $ `usd_write.nu`
                 ? ( __shines_through . p col ) { = sheer + sheer 1 } {}
                 ? >= . p material 0 { = dyed + dyed 1 } {}
             } {}
+            ? | obj usd { ? ( __own_tangents sc p ) { = leaning + leaning 1 } {} } {}
+            ? & == 0 ( vec_len [u32] . p idx ) > + ( vec_len [f32] . p nrm ) ( vec_len [f32] . p uv ) 0 { = dressed + dressed 1 } {}
             ? > ( vec_len [f32] . p nrm ) 0 { = shaded + shaded 1 } {}
             ? > ( vec_len [f32] . p uv ) 0 { = mapped + mapped 1 } {}
             ? > ( vec_len [f32] . p uv1 ) 0 { = twice + twice 1 } {}
@@ -268,7 +295,11 @@ $ `usd_write.nu`
     ? & ply > solid 0 { ( __lose o clouds `clouds of points (loose corners of the mesh)` ) } {}
     ? spl { ( __lose o fine `sets of splats' colours by direction` ) } {}
     ? ( __is e `stl` ) { ( __lose o coloured `parts with colours` ) } {}
-    ? obj { ( __lose o sheer `parts with colours that let light through` ) } {}
+    ? obj {
+        ( __lose o sheer `parts with colours that let light through` )
+        ( __lose o dressed `clouds of points with normals or texture coordinates` )
+    } {}
+    ? | obj usd { ( __lose o leaning `parts with tangents of their own` ) } {}
     ? | ( __is e `stl` ) mf {
         ( __lose o shaded `parts with normals` )
         ( __lose o mapped `parts with texture coordinates` )

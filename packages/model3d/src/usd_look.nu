@@ -337,6 +337,9 @@ $ `usd_prim.nu`
     : UsTex nt ( __tex s k q US_INPUTS_NORMAL )
     ? ( __usable k nt w ) {
         : f gy ( __nth . nt scale 1 2.0 )
+        // how strong: where the numbers are taken to both sides of 0 at all
+        : f gx ( __nth . nt scale 0 2.0 )
+        ? & >= gx 0.0 < ( float_abs + ( __nth . nt bias 0 0.0 ) * 0.5 gx ) 1.0e-3 { = . m nrm_scale * 0.5 gx } {}
         : i t ? >= gy 0.0 ( tex_plain . k pool sc . nt source F . nt way ) ( tex_mix . k pool sc ( tex_channel . nt source 0 )
         @ TexChannel { . nt source 1 -1.0 1.0 F } ( tex_channel . nt source 2 ) ( tex_channel_of 1.0 ) 3 F . nt way )
         = . m nrm_tex ( __placed nt t w )

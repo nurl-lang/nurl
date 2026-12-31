@@ -1134,6 +1134,77 @@ float2 inputs:scale = (2, 1)
     ( ok `a face keeps its material, though there are more of those than faces` & == 1 ( part_triangles ( part_of sc `it` 0 ) ) ( string_contains . ( material_of sc `it` 0 ) name `m5` ) )
 }
 
+@ usd_crowds → v {
+    // one million points held the same way by a hundred thousand joints
+    : ~ String t ( string_from `( metersPerUnit = 1 )\ndef Points "dust" ( prepend apiSchemas = ["SkelBindingAPI"] ) { point3f[] points = [(0, 0, 0)` )
+    : ~ i k 1
+    ~ < k 100000 { ( string_push_str t `, (0, 0, 0)` ) = k + k 1 }
+    ( string_push_str t `]\nint[] primvars:skel:jointIndices = [0` )
+    = k 1
+    ~ < k 100000 { ( string_push_str t `, 0` ) = k + k 1 }
+    ( string_push_str t `] ( interpolation = "constant" )\nfloat[] primvars:skel:jointWeights = [0` )
+    = k 1
+    ~ < k 100000 { ( string_push_str t `, 0` ) = k + k 1 }
+    ( string_push_str t `] ( interpolation = "constant" )\n}\ndef PointInstancer "many" { rel prototypes = [</p0>` )
+    = k 1
+    ~ < k 10000 { ( string_push_str t `, </p` ) ( string_push_int t k ) ( string_push_str t `>` ) = k + k 1 }
+    ( string_push_str t `]\nint[] protoIndices = [7, 9999, 7, 10000, -1` )
+    = k 5
+    ~ < k 100000 { ( string_push_str t `, 10000` ) = k + k 1 }
+    ( string_push_str t `]\npoint3f[] positions = [(0, 0, 0), (1, 0, 0), (2, 0, 0)` )
+    = k 3
+    ~ < k 100000 { ( string_push_str t `, (0, 0, 0)` ) = k + k 1 }
+    ( string_push_str t `]\n}\ndef Cube "p7" {}\ndef Cube "p9999" {}\n` )
+    : Scene sc ( usd_of `very many` ( string_data t ) ( no_files ) 0 )
+    ( ok `100,000 points by 100,000 joints that are all of them alike` == 100000 ( part_vertices ( part_of sc `dust` 0 ) ) )
+    : ~ i n 0
+    ~ s0 . sc scatters { = n + n ( scatter_len s0 ) }
+    ( ok `10,000 prototypes: each instance is of its own` & & == n 3 == 2 ( vec_len [Scatter] . sc scatters ) ( near . . ( scatter_at ( vec_at [Scatter] . sc scatters 0 ) 1 ) t x 2.0 1.0e-6 ) )
+}
+
+// A chain of n joints one above the other, and a mesh on the last of them.
+@ long_chain i n → Scene {
+    : ~ Scene sc ( scene_new `chain` )
+    : ( Vec i ) joints ( vec_new [i] )
+    : ( Vec f32 ) bind ( vec_new [f32] )
+    : ~ i k 0
+    ~ < k n {
+        : ~ SceneNode x ( scene_node_new ( string_data ( string_from_int k ) ) - k 1 ( nothing ) )
+        = . x t ( v3 0.0 ? == k 0 5.0 0.0 0.0 )
+        ( vec_push [i] joints ( scene_node sc x ) )
+        ( push3 bind ( v3 1.0 0.0 0.0 ) ) ( push3 bind ( v3 0.0 1.0 0.0 ) ) ( push3 bind ( v3 0.0 0.0 1.0 ) ) ( push3 bind ( v3_zero ) )
+        = k + k 1
+    }
+    : ~ Part p ( shape_box ( v3_all 1.0 ) )
+    = k 0
+    ~ < k * 4 ( part_vertices p ) { ( vec_push [i32] . p joints # i32 - n 1 ) ( vec_push [f32] . p weights # f32 ? == 0 % k 4 1.0 0.0 ) = k + k 1 }
+    : i skin ( scene_skin sc @ Skin { ( string_from `s` ) joints bind 0 } )
+    : ~ SceneNode w ( scene_node_new `worn` -1 ( mesh_at ( scene_mesh sc ( mesh_of_part `worn` p -1 ) ) ) )
+    = . w skin skin
+    : i _w ( scene_node sc w )
+    ^ sc
+}
+
+@ usd_told → v {
+    : Scene back ( again ( long_chain 290 ) `290 joints` )
+    : Box3 b0 . ( seen back -1 0.0 ) box
+    ( ok `a chain of 290 joints is whole` & ( near . . b0 lo y 4.5 1.0e-5 ) ( near . . b0 hi y 5.5 1.0e-5 ) )
+    // colours of a mesh whose material is partly there, and all of it is
+    : ~ Scene sc ( scene_new `tint` )
+    : ~ Material m ( material_new `m` ( v3_all 0.5 ) 0.0 0.5 )
+    = . m mode @ AlphaMode { Mask }
+    = . m cutoff 0.5
+    : i mat ( scene_material sc m )
+    : ~ Part p ( shape_box ( v3_all 1.0 ) )
+    : ~ i k 0
+    ~ < k * 4 ( part_vertices p ) { ( vec_push [f32] . p col # f32 1.0 ) = k + k 1 }
+    : i _n ( scene_put sc `it` ( mesh_at ( scene_mesh sc ( mesh_of_part `it` p mat ) ) ) ( v3_zero ) )
+    ?? ( usda_write sc `textures/` ) {
+        T text → { ( ok `a mesh that says nothing of how much is there is all there` | ( string_contains text `displayOpacity = [` ) ( string_contains text `inputs:fallback = 1` ) ) }
+        F why → { ( ok ( string_data why ) F ) }
+    }
+}
+
 @ usd_edges → v {
     // what is added to a colour
     : ( Vec Beside ) files ( no_files )
@@ -1228,5 +1299,7 @@ def Mesh "sheet" ( inherits = </shape> ) {}
     ( written )
     ( fbx_edges )
     ( usd_edges )
+    ( usd_crowds )
+    ( usd_told )
     ^ ? > g_fail 0 1 0
 }
