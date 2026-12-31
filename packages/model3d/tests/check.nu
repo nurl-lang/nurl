@@ -1048,6 +1048,29 @@ $ `tests/same.nu`
     }
     ( string_push_str bomb `</resources><build><item objectid="3"/></build></model>` )
     ( refused `components that unfold to millions` ( read_package ( string_data bomb ) ) `200000` )
+    // a long name on very many nodes, and a long path that every object is known by
+    : ~ String named ( string_from `<model><resources><object id="1" name="` )
+    : ~ i q 0
+    ~ < q 1000 { ( string_push_char named 110 ) = q + q 1 }
+    ( string_push_str named `">` )
+    ( string_push_str named ( string_data ( string_replace ( string_from mesh ) `X0` `0` ) ) )
+    ( string_push_str named `<object id="2"><components>` )
+    = q 0
+    ~ < q 400 { ( string_push_str named `<component objectid="1"/>` ) = q + q 1 }
+    ( string_push_str named `</components></object></resources><build>` )
+    = q 0
+    ~ < q 400 { ( string_push_str named `<item objectid="2"/>` ) = q + q 1 }
+    ( string_push_str named `</build></model>` )
+    ( refused `a name of a thousand letters on 160,000 nodes` ( read_package ( string_data named ) ) `far more` )
+    : ~ String path ( string_from `3D/` )
+    = q 0
+    ~ < q 60000 { ( string_push_char path 112 ) = q + q 1 }
+    : ~ String known ( string_from `<model><resources>` )
+    = q 0
+    ~ < q 5000 { ( string_push_str known `<object id="` ) ( string_push_int known q ) ( string_push_str known `"/>` ) = q + q 1 }
+    ( string_push_str known `</resources></model>` )
+    : ( Vec u ) deep ( package ( string_data known ) ( string_data path ) )
+    ( refused `a path of 60,000 letters for 5,000 objects` ( model_read ( slice_from_vec [u] deep ) `3mf` ( around_none ) ) `far more` )
     // a hundred colours at one vertex, and the first of them again
     : ~ String dots ( string_from `<model unit="meter"><resources><colorgroup id="9">` )
     : ~ i k 0

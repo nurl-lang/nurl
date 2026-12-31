@@ -26,27 +26,24 @@ $ `files.nu`
 $ `flat.nu`
 $ `pics.nu`
 $ `textscan.nu`
+$ `budget.nu`
 $ `xmlscan.nu`
 
 // `read` are the sources read so far, each once for every use it has; `read_at`
 // has, for element k used as a DAE_…, which of them it is, + 1, at 4 k + use.
 : Dae { XmDoc d TxTens t Around around ( Vec DaeSource ) read ( Vec i32 ) read_at }
 
-// `room` is how many bytes of vertices and keys may still be made: 64 times
-// what the file holds, and 16 MB.
-: DaeTrouble { String why i room }
+// What went wrong first, and what the file may still ask for.
+: DaeTrouble { String why Budget ask }
 
 @ __wrong inout DaeTrouble e s why → v { ? == 0 ( string_len . e why ) { ( string_push_str . e why why ) } {} }
 
 inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
 
 @ __take inout DaeTrouble e i n → b {
-    ? | < n 0 > n . e room {
-        ( __wrong e `the same data is used so often that it unfolds to far more than the file holds` )
-        ^ F
-    } {}
-    = . e room - . e room n
-    ^ T
+    ? ( budget_take . e ask n ) { ^ T } {}
+    ( __wrong e `the same data is used so often that it unfolds to far more than the file holds` )
+    ^ F
 }
 
 // ── numbers ──
@@ -57,6 +54,7 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     : i end ( __numbers x t out )
     ? != ( slice_byte t end ) 44 { ^ out } {}
     // a comma for the point, as a program writes it that heeds where it runs
+    // bounded: one element's numbers, once more
     : ( Vec u ) c ( slice_to_vec [u] t )
     : ~ i q 0
     ~ < q ( vec_len [u] c ) { ? == # i ( vec_at [u] c q ) 44 { ( vec_put [u] c q # u 46 ) } {} = q + q 1 }
@@ -139,6 +137,7 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     : ( Vec f ) all ( __floats x ( _xd_child . x d source `float_array` ) )
     : DaeWindow w ( __window x source ( vec_len [f] all ) )
     ? & & == . w offset 0 == . w stride ( vec_len [i] . w columns ) == * . w stride . w count ( vec_len [f] all ) { ^ all } {}
+    // bounded: as many numbers as the element has, which is read once for each use, or no more
     : ( Vec f ) out ( vec_with_cap [f] * . w count ( vec_len [i] . w columns ) )
     : ~ i k 0
     ~ < k . w count {
@@ -157,8 +156,10 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     : DaeWindow w ( __window x source ( vec_len [String] all ) )
     ? & & == . w offset 0 == . w stride 1 == . w count ( vec_len [String] all ) { ^ all } {}
     // (a word is one column: the first that is shown)
+    // bounded: as many as the element has words
     : ( Vec String ) out ( vec_with_cap [String] . w count )
     : ~ i k 0
+    // bounded: words of the file, whose window shows each once
     ~ < k . w count { ( vec_push [String] out ( string_clone ( vec_at [String] all + + . w offset * k . w stride ( vec_at [i] . w columns 0 ) ) ) ) = k + k 1 }
     ^ out
 }
@@ -251,6 +252,7 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
         : ( Slice u ) name ( _xd_attr . x d ( _xd_child . x d k `texture` ) `texcoord` )
         : ~ b new > ( slice_len [u] name ) 0
         ~ q out { ? ( slice_bytes_eq ( string_bytes q ) name ) { = new F } {} }
+        // bounded: three names at most
         ? new { ( vec_push [String] out ( _tx_string name ) ) } {}
     }
     ^ out
@@ -337,6 +339,7 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
     : i wide ( vec_len [i] . w columns )
     // (columns are left out from anywhere in a row: what is shown is all there is)
     ? != wide . w stride {
+        // bounded: as many numbers as were read at most: a source is read once for each use
         : ( Vec f32 ) few ( vec_with_cap [f32] * wide . w count )
         : ~ i r 0
         ~ < r . w count {
@@ -345,6 +348,7 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
         }
         ^ @ DaeSource { few wide 0 . w count ( vec_new [i] ) }
     } {}
+    // bounded: as many numbers as were read
     : ( Vec f32 ) v ( vec_with_cap [f32] n )
     ~ q all { ( vec_push [f32] v # f32 q ) }
     ^ @ DaeSource { v . w stride . w offset . w count ( vec_new [i] ) }
@@ -369,7 +373,9 @@ inline @ __bad DaeTrouble e → b { ^ > ( string_len . e why ) 0 }
 @ __merge DaeSource s i wide → v {
     : ~ i cap 64
     ~ < cap / * 3 . s count 2 { = cap * cap 2 }
+    // bounded: two slots or three for each element of a source
     : ( Vec i32 ) slot ( vec_zeroed [i32] cap )
+    // bounded: as many as the source has elements
     ( vec_reserve [i] . s same . s count )
     : ~ i k 0
     ~ < k . s count {
@@ -443,7 +449,9 @@ inline @ __pick DaeSource s i k i c f or → f {
 @ __numbered ( Vec DaeSaid ) all → ( Vec DaeSaid ) {
     : i n ( vec_len [DaeSaid] all )
     // (numbers past as many as there are inputs are in nobody's way)
+    // bounded: one for each input
     : ( Vec b ) taken ( vec_zeroed [b] + 1 n )
+    // bounded: one for each input
     : ( Vec DaeSaid ) out ( vec_with_cap [DaeSaid] n )
     : ( Vec i ) without ( vec_new [i] )
     ~ q all {
@@ -504,6 +512,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     : ( Vec DaeInput ) inputs ( vec_new [DaeInput] )
     : ~ i width 0
     ~ q all { ? >= . q offset width { = width + . q offset 1 } {} }
+    // bounded: 64 at most: more numbers in a corner are refused
     : ( Vec i ) role ( vec_with_cap [i] width )
     : ~ i c 0
     ~ < c width { ( vec_push [i] role -1 ) = c + c 1 }
@@ -523,6 +532,7 @@ inline @ __pick DaeSource s i k i c f or → f {
             ( vec_put [i] role . q offset ? == ( vec_at [i] role . q offset ) -1 me -2 )
         }
     }
+    // bounded: 64 at most
     ^ @ DaeMaker { inputs ( vec_at [i] at 0 ) ( vec_at [i] at 1 ) ( vec_at [i] at 2 ) ( vec_at [i] at 3 ) ( vec_at [i] at 4 ) ( dict_new [i] ) ( vec_zeroed [i] width ) role }
 }
 
@@ -607,6 +617,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     : i n ( vec_len [i] corners )
     ? < n 3 { ^ } {}
     ? == n 3 { ( __tri out ( vec_at [i] corners 0 ) ( vec_at [i] corners 1 ) ( vec_at [i] corners 2 ) ) ^ } {}
+    // bounded: the corners of one polygon
     : ( Vec V3 ) line ( vec_with_cap [V3] n )
     ~ v corners { ( vec_push [V3] line ( at3 . . out p pos v ) ) }
     ( vec_clear [i] cut )
@@ -629,6 +640,7 @@ inline @ __pick DaeSource s i k i c f or → f {
         ( vec_extend [i] all corners )
     }
     ( vec_push [i] from ( vec_len [i] all ) )
+    // bounded: the corners of one polygon
     : ( Vec V3 ) line ( vec_with_cap [V3] ( vec_len [i] all ) )
     ~ v all { ( vec_push [V3] line ( at3 . . out p pos v ) ) }
     : ( Vec i ) cut ( vec_new [i] )
@@ -640,11 +652,12 @@ inline @ __pick DaeSource s i k i c f or → f {
     : XmDoc d . x d
     : i kind ? ( _xd_is d k `triangles` ) 1 ? ( _xd_is d k `polylist` ) 2 ? ( _xd_is d k `polygons` ) 3 ? ( _xd_is d k `tristrips` ) 4 ? ( _xd_is d k `trifans` ) 5 0
     ? == kind 0 { ^ @ ?DaePart { F } } {}
-    ? ( __take e ( __said_weight x k ) ) {} { ^ @ ?DaePart { F } }
+    ? ( __take e + ( __said_weight x k ) ( slice_len [u] ( _xd_attr d k `material` ) ) ) {} { ^ @ ?DaePart { F } }
     : ( Vec DaeSaid ) said ( __said x k )
     ~ q said { ? >= . q offset 64 { ( __wrong e `a corner of too many numbers` ) ^ @ ?DaePart { F } } {} }
     ? < ( __input said DAE_POS -1 ) 0 { ^ @ ?DaePart { F } } {}
     : DaeMaker m ( __maker x said ( __sets said asked ) )
+    // bounded: asked for with the primitive's weight
     : ~ DaePart out @ DaePart { ( part_new -1 ) k ( _tx_string ( _xd_attr d k `material` ) ) ( vec_new [i32] ) }
     : ( Vec i ) corners ( vec_new [i] )
     : ( Vec i ) cut ( vec_new [i] )
@@ -710,6 +723,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     ~ q all {
         ? ( __bad e ) { ^ out } {}
         : i asked ( __asked x binds ( _xd_attr . x d q `material` ) w )
+        // bounded: the sets that one material asks for
         : ( Vec i ) sets ? < asked 0 ( vec_new [i] ) ( vec_clone [i] ( vec_at [( Vec i )] . w asks asked ) )
         ?? ( __primitive x q sets e ) { T p → { ( vec_push [DaePart] out p ) } F → {} }
     }
@@ -731,6 +745,7 @@ inline @ __pick DaeSource s i k i c f or → f {
         ( _tx_space t at )
         : ( Slice u ) w ( _tx_word t at )
         ? == 0 ( slice_len [u] w ) { ^ out } {}
+        // bounded: words of the file
         ( vec_push [String] out ( _tx_string w ) )
     }
     ^ out
@@ -860,6 +875,7 @@ inline @ __pick DaeSource s i k i c f or → f {
             : DaeSource p1 ( vec_at [DaeSource] . x read at1 )
             ~ p parts {
                 ? ( __take e + ( _tx_name_room ( string_len name ) ) * 12 ( vec_len [i32] . p places ) ) {} { ^ }
+                // bounded: asked for on the line above
                 : Morph m @ Morph { ( _tx_name ( string_bytes name ) ) ( vec_new [f32] ) ( vec_new [f32] ) }
                 ~ place . p places {
                     : i at # i place
@@ -996,6 +1012,7 @@ inline @ __pick DaeSource s i k i c f or → f {
         : DaeSets sets ( __sets ( __said x prim ) asks )
         : ~ i j 0
         ~ n asks {
+            // bounded: a name that the instance has to write out to ask for it
             ? & >= n 0 == n . sets second { ( vec_push [String] second ( string_clone ( vec_at [String] ( vec_at [( Vec String )] . w names - ( vec_at [i] . w names_at effect ) 1 ) j ) ) ) } {}
             = j + j 1
         }
@@ -1013,8 +1030,11 @@ inline @ __pick DaeSource s i k i c f or → f {
     : ~ String first ( string_from `effect ` )
     ( string_push_int first effect ) ( string_append first look )
     : i had ?? ( dict_get [i] . w looks ( string_data first ) ) { T v → v F → -1 }
+    // bounded: one for each material of the file and each way it is asked for, which an instance writes out
     : ~ Material m ? >= had 0 ( mem_dup ( vec_at [Material] . sc materials had ) ) ( __shading x effect second pics sc )
+    // bounded: one for each such material
     : ~ String name ( _tx_name ( _xd_attr . x d to `name` ) )
+    // bounded: one for each such material
     ? == 0 ( string_len name ) { = name ( _tx_name ( _xd_attr . x d to `id` ) ) } {}
     = . m name name
     : i k ( scene_material sc m )
@@ -1038,12 +1058,17 @@ inline @ __pick DaeSource s i k i c f or → f {
     : ~ String key ( string_new )
     ( string_push_int key first )
     ~ q binders {
+        // bounded: what one instance says, to look it up
         ( string_push_char key 10 ) ( string_append key ( _tx_string ( _xd_attr d q `symbol` ) ) )
+        // bounded: what one instance says, to look it up
         ( string_push_char key 10 ) ( string_append key ( _tx_string ( _xd_attr d q `target` ) ) )
         : ( Vec i ) inputs ( _xd_children d q `bind_vertex_input` )
         ~ z inputs {
+            // bounded: what one instance says, to look it up
             ( string_push_char key 9 ) ( string_append key ( _tx_string ( _xd_attr d z `semantic` ) ) )
+            // bounded: what one instance says, to look it up
             ( string_push_char key 9 ) ( string_append key ( _tx_string ( _xd_attr d z `input_semantic` ) ) )
+            // bounded: what one instance says, to look it up
             ( string_push_char key 9 ) ( string_append key ( _tx_string ( _xd_attr d z `input_set` ) ) )
         }
     }
@@ -1059,7 +1084,9 @@ inline @ __pick DaeSource s i k i c f or → f {
         // the same once more, on a skeleton of its own
         ?? ( dict_get [i] . w worn ( string_data key ) ) {
             T k → {
+                // bounded: its roots are written in the instance, its names are shared
                 : DaeSkin was ( mem_dup ( vec_at [DaeSkin] . w skins k ) )
+                // bounded: asked for just below, one at a time
                 : Skin again ( mem_dup ( vec_at [Skin] . sc skins . was skin ) )
                 ? ( __take e + * 4 ( vec_len [f32] . again bind ) 64 ) {} { ^ none }
                 : i sk ( scene_skin sc again )
@@ -1087,12 +1114,15 @@ inline @ __pick DaeSource s i k i c f or → f {
     : ( Dict i ) binds ( __bindings x use )
     : ( Vec DaePart ) parts ( __geometry x binds at w e )
     ? ( __bad e ) { ^ none } {}
+    // bounded: one for each way a geometry is shown, which an instance writes out
     : ~ String name ( _tx_name ( _xd_attr d at `name` ) )
+    // bounded: one for each way a geometry is shown, which an instance writes out
     ? == 0 ( string_len name ) { = name ( _tx_name ( _xd_attr d at `id` ) ) } {}
     : ~ Mesh m ( mesh_new ( string_data name ) )
     ? >= morph 0 { ( __morphs x morph at parts . m weights e ) ? ( __bad e ) { ^ none } {} } {}
     : ~ i sk -1
     ? >= skin 0 {
+        // bounded: one name for each skin, which has asked for more
         : ~ Skin made @ Skin { ( string_clone name ) ( vec_new [i] ) ( vec_new [f32] ) -1 }
         : ~ b still F
         // (skins that name one list of joints share it)
@@ -1113,6 +1143,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     } {}
     ? < mesh 0 {
         ~ p parts {
+            // bounded: one at a time, of a part that was asked for
             : ~ Part q ( mem_dup . p p )
             = . q material ( __bound x binds . p prim ( string_bytes . p symbol ) w pics sc )
             ( vec_push [Part] . m parts q )
@@ -1126,7 +1157,9 @@ inline @ __pick DaeSource s i k i c f or → f {
 @ __camera Dae x i k inout Scene sc → i {
     : XmDoc d . x d
     : i tc ( _xd_child d ( _xd_child d k `optics` ) `technique_common` )
+    // bounded: one for each camera of the file
     : ~ String name ( _tx_name ( _xd_attr d k `name` ) )
+    // bounded: one for each camera of the file
     ? == 0 ( string_len name ) { = name ( _tx_name ( _xd_attr d k `id` ) ) } {}
     : f deg / 3.141592653589793 180.0
     : i o ( _xd_child d tc `orthographic` )
@@ -1159,7 +1192,9 @@ inline @ __pick DaeSource s i k i c f or → f {
     : i spot ( _xd_child d tc `spot` )
     ? & & < sun 0 < point 0 < spot 0 { ^ -1 } {}
     : i of ? >= sun 0 sun ? >= point 0 point spot
+    // bounded: one for each light of the file
     : ~ String name ( _tx_name ( _xd_attr d k `name` ) )
+    // bounded: one for each light of the file
     ? == 0 ( string_len name ) { = name ( _tx_name ( _xd_attr d k `id` ) ) } {}
     : ( Vec f ) c ( __floats x ( _xd_child d of `color` ) )
     : V3 rgb @ V3 { ( f_max 0.0 ( __nth c 0 1.0 ) ) ( f_max 0.0 ( __nth c 1 1.0 ) ) ( f_max 0.0 ( __nth c 2 1.0 ) ) }
@@ -1181,11 +1216,13 @@ inline @ __pick DaeSource s i k i c f or → f {
     ? > depth 200 { ( __wrong e `nodes more than 200 deep, or that stand for themselves` ) ^ } {}
     ? > ( vec_len [SceneNode] . sc nodes ) DAE_MOST { ( __wrong e DAE_TOO_MANY ) ^ } {}
     : XmDoc d . x d
+    // bounded: asked for just below
     : ~ String name ( _tx_name ( _xd_attr d k `name` ) )
+    // bounded: asked for just below
     ? == 0 ( string_len name ) { = name ( _tx_name ( _xd_attr d k `id` ) ) } {}
     : ( Vec i ) all ( _xd_children d k `` )
-    // (a node that others stand for is gone through each time)
-    ? ( __take e * 64 ( vec_len [i] all ) ) {} { ^ }
+    // (a node that others stand for is gone through each time; it, and each mesh it shows, has its name)
+    ? ( __take e * + 64 ( _tx_name_room ( string_len name ) ) + 1 ( vec_len [i] all ) ) {} { ^ }
     // where it is
     : ~ Aff m ( aff_one )
     : ~ i steps 0
@@ -1348,6 +1385,7 @@ inline @ __pick DaeSource s i k i c f or → f {
         ? & >= ( vec_at [i] . w node_of k ) 0 > ( slice_len [u] sid ) 0 {
             ? ( __take e + 48 ( slice_len [u] sid ) ) {} { ^ F }
             : ~ String key ( string_new )
+            // bounded: asked for just now
             ( string_push_int key r ) ( string_push_char key 32 ) ( string_append key ( _tx_string sid ) )
             ? ( dict_has [i] under ( string_data key ) ) {} { : b _s ( dict_set [i] under ( string_data key ) k ) }
         } {}
@@ -1387,6 +1425,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     // (where the shapes stay as they were bound: in the file's own frame)
     : ~ i still -1
     : ( Dict i ) under ( dict_new [i] )
+    // bounded: one for each element of the file
     : ( Vec b ) indexed ( vec_zeroed [b] ( vec_len [i] . w node_of ) )
     ~ q . w skins {
         : Skin s0 ( vec_at [Skin] . sc skins . q skin )
@@ -1496,6 +1535,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     : ~ i t 1
     ~ < t nt { ? < ( vec_at [f] times t ) ( vec_at [f] times - t 1 ) { ^ none } {} = t + t 1 }
     : ( Vec String ) kinds ( __shown_words x ( __source_of x sampler `INTERPOLATION` ) )
+    // bounded: as many as the sampler has times, whose weight was asked for
     : ( Vec i ) how ( vec_with_cap [i] nt )
     : ( Vec f ) inwards ( __input_floats x sampler `IN_TANGENT` )
     : ( Vec f ) outwards ( __input_floats x sampler `OUT_TANGENT` )
@@ -1571,6 +1611,7 @@ inline @ __cubic f a f b f c f d f s → f {
 @ __local_at ( Vec DaeStep ) steps ( Vec DaeChannel ) all ( Vec i ) mine f t → Aff {
     : ~ Aff m ( aff_one )
     ~ s0 steps {
+        // bounded: sixteen numbers, a temporary
         : ( Vec f ) v ( vec_clone [f] . s0 v )
         ~ j mine {
             : DaeChannel q ( vec_at [DaeChannel] all j )
@@ -1726,8 +1767,11 @@ inline @ __cubic f a f b f c f d f s → f {
         : ~ i at node
         ~ >= at 0 {
             ? ( __take e * * 8 ( vec_len [f] times ) + 5 + ? goes 4 0 ? grows 4 0 ) {} { ^ }
+            // bounded: asked for just now
             ? goes { ( vec_push [Motion] . an motions @ Motion { at @ Moves { Place } how ( vec_clone [f] times ) ( vec_clone [f] place ) } ) } {}
+            // bounded: asked for just now
             ( vec_push [Motion] . an motions @ Motion { at @ Moves { Turn } how ( vec_clone [f] times ) ( vec_clone [f] turn ) } )
+            // bounded: asked for just now
             ? grows { ( vec_push [Motion] . an motions @ Motion { at @ Moves { Size } how ( vec_clone [f] times ) ( vec_clone [f] size ) } ) } {}
             = at ( vec_at [i] . w twin at )
         }
@@ -1745,14 +1789,17 @@ inline @ __cubic f a f b f c f d f s → f {
         F → { ^ ( __fail `it is not XML that can be read` ) }
         T d0 → {
             : i held ( vec_len [XmNode] . d0 nodes )
+            // bounded: four numbers for each element of the file
             : Dae x @ Dae { d0 ( _tx_tens ) ( mem_dup around ) ( vec_new [DaeSource] ) ( vec_zeroed [i32] * 4 held ) }
             : XmDoc d . x d
             ? ( _xd_is d 0 `COLLADA` ) {} { ^ ( __fail `its first element is not COLLADA` ) }
-            : ~ DaeTrouble e @ DaeTrouble { ( string_new ) + 16777216 * 64 ( slice_len [u] b ) }
+            : ~ DaeTrouble e @ DaeTrouble { ( string_new ) ( budget_new ( slice_len [u] b ) ) }
             : ~ Scene sc ( scene_new `` )
             : i n ( vec_len [XmNode] . d nodes )
+            // bounded: one for each element of the file
             : ( Vec i ) none ( vec_with_cap [i] n )
             : ~ i k 0
+            // bounded: one for each element of the file
             : ( Vec i ) unlooked ( vec_with_cap [i] n )
             ~ < k n { ( vec_push [i] none -1 ) ( vec_push [i] unlooked -2 ) = k + k 1 }
             : ~ Pics pics ( _pics_new )
@@ -1768,11 +1815,13 @@ inline @ __cubic f a f b f c f d f s → f {
             @ Aff { @ V3 { u 0.0 0.0 } @ V3 { 0.0 u 0.0 } @ V3 { 0.0 0.0 u } ( v3_zero ) }
             : b plain & == u 1.0 ! | ( _tx_eq up `Z_UP` ) ( _tx_eq up `X_UP` )
             : i root ? plain -1 ( scene_put_as sc `Collada` ( nothing ) turn )
+            // bounded: one for each element of the file, some ten times
             : ~ DaeWorld w @ DaeWorld { ( vec_clone [i] none ) ( vec_new [i] ) ( vec_clone [i] none ) none ( dict_new [i] ) unlooked ( vec_zeroed [i] n ) ( vec_new [( Vec String )] ) ( vec_zeroed [i] n ) ( vec_new [( Vec i )] ) ( dict_new [i] ) ( dict_new [i] ) ( vec_new [DaeSkin] ) ( vec_new [( Vec String )] ) ( dict_new [i] ) ( vec_clone [i] none ) root }
             : i use ( _xd_child d ( _xd_child d 0 `scene` ) `instance_visual_scene` )
             : ~ i shown ( _xd_named d ( _xd_attr d use `url` ) )
             ? < shown 0 { = shown ( _xd_child d ( _xd_child d 0 `library_visual_scenes` ) `visual_scene` ) } {}
             ? >= shown 0 {
+                // bounded: one name
                 = . sc name ( _tx_name ( _xd_attr d shown `name` ) )
                 : ( Vec i ) tops ( _xd_children d shown `node` )
                 ~ q tops { ( __put_node x q root 0 w pics sc e ) }

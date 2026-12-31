@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.3] — 2027-01-01
+
+Requires NURL 0.109.0.
+
+- Collada and 3MF ask `src/budget.nu`, too. Refused now are 3MF packages that name one packed
+  part many times, that give a long name to very many nodes, or whose objects lie in a part of a
+  very long name (252 KB took 2.9 GB); and Collada files with a long name on very many nodes.
+
 ## [0.1.2] — 2027-01-01
 
 Requires NURL 0.109.0.
