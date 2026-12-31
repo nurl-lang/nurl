@@ -982,6 +982,8 @@ unsafe @ lx_give i h → v {
 : i LK_HELD 5  // what a parameter holds, the caller's to say
 : i LK_HELDIN 6  // what a closure parameter's captures hold
 : i LK_STALE 7  // a by-pointer capture's part, read before the body gave it a value
+: i TEXT_MARK 2147483000  // a marker of this kind that is no closure's: the value views a text (text_marker)
+: ~ i g_texts_n 0  // the markers of a text made so far in the module: none, nothing asked
 : i LK_CLO 8  // no loan: the body of a closure the value may run (the place word is the function's number)
 : i LK_PSELF 64  // (64 + k) what the value of `sink` parameter k may view of its own parts, which only its caller knows: a stand-in that goes where the value goes and ends where a view of the whole value would. It is never a finding and never in a summary as a loan; where it reaches the result alive, the summary's SM_RMOVES says so (AGORA-869)
 : i OW_NONE 0  // no value recorded for the variable
@@ -1197,6 +1199,7 @@ unsafe @ lx_give i h → v {
 : i EG_RETLEND 22  // a lend of a parameter taken over on another path handed back
 : i EG_COPYHOOK 23  // a copy hook hands its argument back
 : i EG_FROZEN 24  // what a `% Frozen` handle lends changed in place
+: i EG_TEXT 26  // a text ('s') written through a view of it
 : i EG_DROPORDER 25  // a part's destructor reads a view of a part of the same value released before it
 : i EG_ADVISED 256  // (added to a group: the message carries its advice, naming the binding - eng_err_named)
 : ~ i g_fc_callee 0  // the callee of the call being applied (interned)
@@ -3532,13 +3535,7 @@ unsafe @ __strip_spaces s t → s {
 // once every body has been read (resolve_sealed_handoffs).
 : ~ s g_sealed_arg ``
 : ~ s g_call_sealed ``
-// The same marks follow a Slice of a text: `"|callee:index` is what a library
-// function made of the raw string it was given there (slice_of_str), and
-// `~callee` what a function of the program hands back, a text's Slice if one of
-// its `^` says so (`txtr##callee` in g_sh_pend). An `s` is read-only to checked
-// code, a literal among them, and so is every Slice of one (AGORA-2111).
 : ~ s g_join_sealed ``  // the mark of the `?` / `??` just compiled: that of an arm that has one
-: ~ i g_text_arg -1  // the first argument of the call being compiled that is a raw string
 : ~ i g_clo_lend_set 0  // 1 while `__last_call_clo_lend_idents__` holds the last call's answer (else it is empty)
 : ~ i g_retcloeff_n 0  // functions with a `retcloeff##` summary so far (gen_call skips the lookup while 0)
 // The fresh Rc handles of this compile (__rc_share_note): a handle bound by
@@ -10334,8 +10331,7 @@ unsafe @ encode_str s val → s {
     // A view of a sealed field handed back: whoever has it writes through it.
     ? && ( __raw_asked ) != 0 ( nurl_str_starts lt0 `%Slice__` ) {
         : s sv ( __sealed_of syms first_tt first_val )
-        ? && != 0 ( nurl_str_len sv ) ( __mark_of_text sv ) { ( __text_returned syms sv ) } {}
-        ? && != 0 ( nurl_str_len sv ) ! ( __mark_of_text sv ) { ( __sealed_pend lex sv `handing back a view of a field of it, which the caller may write through, is a write to a field of` `` `` T ) } {}
+        ? != 0 ( nurl_str_len sv ) { ( __sealed_pend lex sv `handing back a view of a field of it, which the caller may write through, is a write to a field of` `` `` T ) } {}
     } {}
     ( __global_handed_over lex syms first_tt first_val lt0 g_ret_at )
     // No usable value (last_type = void, e.g. a `? cond then else` whose
@@ -22097,6 +22093,12 @@ inline @ st_nextv i st i v → i {
         } {}
         ? & == eix 0 ( __eff_made place vid ) { ^ } {}
     } {}
+    ? && != g_texts_n 0 && != eff EF_END ( held_text_at ( av_held av ) path ) {
+        : b called && == g_ek_ctx EC_CALL && != g_ek_fn 0 != g_ek_arg 0
+        ( eng_text_err line ? called ( nurl_str_cat4 ( eng_pname g_ek_arg ) ` is, or holds, a view of a text ('s'), and ` ( eng_fname g_ek_fn ) ` changes what it views` )
+        ( nurl_str_cat3 `this writes ` ( eng_pname place ) `, which is in a text ('s')` ) )
+        ^
+    } {}
     ? & | == vid g_fc_ret_watch ( sq_has g_fc_ret_ws vid ) != eff EF_END { = g_fc_ret_changed 1 } {}
     // (…but, where the engine reads raw bodies, a binding of a type that
     // owns nothing - a struct of numbers and views, a raw pointer - given
@@ -22856,8 +22858,18 @@ inline @ st_nextv i st i v → i {
 // A view-typed value read out of where it is held: its loans are the
 // loans held there, and it views their places.
 @ view_value i held_here → i {
-    : i loans ( held_loans_real held_here )
+    : ~ i loans ( held_loans_real held_here )
     ? == loans 0 { ^ g_av_none } {}
+    // (…but a text it views: no loan, it stays with the value, AGORA-2155)
+    : ~ i texts 0
+    ? != g_texts_n 0 {
+        : i mark ( text_marker )
+        ? ( sq_has loans mark ) {
+            = texts ( sq_add 0 ( he_make 0 mark ) )
+            = loans ( sq_del loans mark )
+            ? == loans 0 { ^ ( av_make OW_N 0 0 texts F ) } {}
+        } {}
+    } {}
     : i tmp ( wv_new )
     : ~ i k 0
     ~ < k ( sq_len loans ) {
@@ -22868,7 +22880,7 @@ inline @ st_nextv i st i v → i {
     }
     : i alias ( sq_set_of_wv tmp )
     ( wv_drop tmp )
-    ^ ( av_make OW_L loans alias 0 F )
+    ^ ( av_make OW_L loans alias texts F )
 }
 
 // `held`, what a literal `dest` of a sealed representation `ty` holds
@@ -23513,7 +23525,7 @@ inline @ st_nextv i st i v → i {
             : i v ( view_value sub )
             ( check_live st ( av_loans v ) 0 WK_PLACE op line )
             : i through ( sq_union ( av_alias v ) ( caller_views sub ty ( av_alias av ) path ) )
-            ^ ( av_make OW_L ( sq_union ( av_loans v ) ( av_loans av ) ) through 0 F )
+            ^ ( av_make OW_L ( sq_union ( av_loans v ) ( av_loans av ) ) through ( av_held v ) F )
         } {}
         : i al ( av_alias av )
         : ~ i alias 0
@@ -23597,10 +23609,170 @@ inline @ st_nextv i st i v → i {
 // How many of function `f`'s parameters are a closure body's captures.
 @ ef_ncap i f → i { ^ ( ef_at f EF_NCAP ) }
 
+// `held`, and a text wherever a call's result of type `rty` views one of its arguments
+// that is one: `( slice_of_str … )`, or a struct a callee builds of a raw string. So it
+// does wherever it views a part of an argument that holds one, `( slice_window … )`.
+@ __texts_of_result i held i sb i ops i avs i n i rty → i {
+    : ~ i out held
+    : ~ i k 0
+    ~ < k n {
+        : b is ( __op_text ( wv_at ops k ) ( wv_at avs k ) )
+        : i ah ? && ! is ( held_has_text ( av_held ( wv_at avs k ) ) ) ( av_held ( wv_at avs k ) ) 0
+        ? || is != ah 0 {
+            : ~ i e 0
+            ~ < e ( smw_n ( smb sb SM_LENDS ) ) {
+                : i t ( smw_at ( smb sb SM_LENDS ) e )
+                // (LK_HELD: some view that the argument holds, which one is not said)
+                : b some && ! is == ( tp_at t 3 2 ) LK_HELD
+                ? == ( tp_at t 3 0 ) k { = out ? some ? && ( __ty_views_text rty ) ( held_has_text ( held_sub ah ( tp_at t 3 1 ) ) ) ( sq_add out ( he_make 0 ( text_marker ) ) ) out ( __texts_at out is ah ( tp_at t 3 1 ) 0 rty ) } {}
+                = e + e 1
+            }
+            = e 0
+            ~ < e ( smw_n ( smb sb SM_RHOLDS ) ) {
+                : i t ( smw_at ( smb sb SM_RHOLDS ) e )
+                : i kd ( tp_at t 4 3 )
+                ? && == ( tp_at t 4 1 ) k || == kd LK_VIEW == kd LK_HANDLE { = out ( __texts_at out is ah ( tp_at t 4 2 ) ( tp_at t 4 0 ) ( eng_ty_at rty ( tp_at t 4 0 ) ) ) } {}
+                = e + e 1
+            }
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// …at `dpath` of it, of type `ty`: the argument is a text (`is`), or holds `ah`, and what is
+// viewed lies at `path` of it.
+@ __texts_at i held b is i ah i path i dpath i ty → i {
+    ? ! ( __ty_views_text ty ) { ^ held } {}
+    ? is { ^ ( sq_add held ( he_make dpath ( text_marker ) ) ) } {}
+    : ~ i out held
+    : i sub ( held_sub ah path )
+    : ~ i k 0
+    ~ < k ( sq_len sub ) {
+        : i he ( sq_at sub k )
+        ? ( el_is_text ( he_loan he ) ) { = out ( sq_add out ( he_make ( ep_take ( ep_cat dpath ( he_path he ) ) HELD_MAX ) ( he_loan he ) ) ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+@ held_has_text i held → b {
+    ? == g_texts_n 0 { ^ F } {}
+    : ~ i k 0
+    ~ < k ( sq_len held ) { ? ( el_is_text ( he_loan ( sq_at held k ) ) ) { ^ T } {} = k + k 1 }
+    ^ F
+}
+
 // The marker a value holds for a closure body it may run.
 @ clo_marker i f → i {
+    ? == f TEXT_MARK { = g_texts_n + g_texts_n 1 } {}
     ( el_key2 TG_CLO f )
     ^ ( __el_keyed f LK_CLO )
+}
+
+// …and the marker of a value made of a raw string: a view of a text, which is
+// read-only, whoever holds it and wherever it is kept (AGORA-2155). It is no loan,
+// as a text outlives every frame that views it, and goes where the value goes: into a
+// field, a container, a closure, a callee's result (SM_RCLOS) and an argument it
+// leaves it in (SM_SCLOS). A write that reaches one is refused (eng_effect).
+@ text_marker → i {
+    ^ ( clo_marker TEXT_MARK )
+}
+
+@ el_is_text i l → b { ^ && == ( el_kind l ) LK_CLO == ( el_place l ) TEXT_MARK }
+
+// Is what lies at `path` of a value that holds `held` in a text?
+@ held_text_at i held i path → b {
+    ? || == g_texts_n 0 ! ( ep_has_star path ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        : i hp ( he_path he )
+        ? && ( el_is_text ( he_loan he ) ) && ( ep_prefix hp path ) ( ep_has_star ( ep_drop path ( ep_len hp ) ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Does a call that views its argument `op` (its value `av`) view a text: a raw string,
+// or a literal (nobody views a number)?
+@ __op_text i op i av → b {
+    ? ! ( op_is_place op ) { ^ == ( av_own av ) OW_N } {}
+    : i ty ( eng_ty_of op )
+    ^ && != ty ET_NONE == ( et_kind ty ) EK_S
+}
+
+// Has a value of type `ty` room for a view that is no raw string itself?
+@ __ty_views_text i ty → b { ^ && != ty ET_NONE != ( et_kind ty ) EK_S }
+
+// A closure that the values `cl` say (closures_in), or that the parameters `roots` are,
+// is run on an argument `i` that holds a text at `hp`: its body may not write there. One
+// this function was handed is its callers' to ask (SM_CLOARGS, the parameter handed TEXT_MARK).
+@ __text_handed i cl i roots i i i hp i line → v {
+    : ~ i c 0
+    ~ < c ( wv_len cl ) {
+        : i f ( wv_at cl + c 1 )
+        : ~ i e 0
+        ~ < e ? ( sm_have f ) ( sm_n f SM_EFFECTS ) 0 {
+            : i t ( sm_at f SM_EFFECTS e )
+            : i path ( tp_at t 3 1 )
+            ? && && == - ( tp_at t 3 0 ) ( ef_ncap f ) i ( ep_prefix hp path ) ( ep_has_star ( ep_drop path ( ep_len hp ) ) ) {
+                ( eng_text_err line `a closure run here writes what it is handed, and it is handed a view of a text ('s')` )
+                ^
+            } {}
+            = e + e 1
+        }
+        = c + c 2
+    }
+    ? != 0 ( wv_len cl ) { ^ } {}
+    : ~ i r 0
+    ~ < r ( sq_len roots ) { = g_s_cloargs ( sq_add g_s_cloargs ( tp4 ( sq_at roots r ) i TEXT_MARK ( ep_take hp 3 ) ) ) = r + r 1 }
+}
+
+// …the closure `op` (its value `av`), as the row `t` of a callee's SM_CLOARGS says.
+@ __callee_hands_text i op i av i t i line → v {
+    : i cl ( wv_new )
+    ( closures_in ( av_held av ) cl )
+    ( __text_handed cl ( __eng_param_roots op av ) ( tp_at t 4 1 ) ( tp_at t 4 3 ) line )
+    ( wv_drop cl )
+}
+
+// …on an argument `i` that is what lies at `at` of a value that holds `held`.
+@ __texts_handed i cl i roots i i i held i at i line → v {
+    ? == g_texts_n 0 { ^ } {}
+    : i sub ( held_sub held at )
+    : ~ i k 0
+    ~ < k ( sq_len sub ) {
+        : i he ( sq_at sub k )
+        ? ( el_is_text ( he_loan he ) ) { ( __text_handed cl roots i ( he_path he ) line ) } {}
+        = k + k 1
+    }
+}
+
+// Does the body of closure `f` write its capture `i`, which holds `held`, where that is
+// in a text?
+@ __clo_writes_text i f i i i held i line → v {
+    : ~ i e 0
+    ~ < e ( sm_n f SM_EFFECTS ) {
+        : i t ( sm_at f SM_EFFECTS e )
+        ? && == ( tp_at t 3 0 ) i ( held_text_at held ( tp_at t 3 1 ) ) {
+            ( eng_text_err line ( nurl_str_cat3 `this closure writes '` ( efp_name f i ) `', which is, or holds, a view of a text ('s')` ) )
+            ^
+        } {}
+        = e + e 1
+    }
+}
+
+// …the closure being one of those that `chd`, what a closure value holds, says.
+@ __texts_run_on i chd i roots i i i held i at i line → v {
+    : i cl ( wv_new )
+    ( closures_in chd cl )
+    ( __texts_handed cl roots i held at line )
+    ( wv_drop cl )
+}
+
+@ eng_text_err i line s head → v {
+    ( eng_err line + EG_TEXT EG_ADVISED ( nurl_str_cat head `. A text is read-only. Change a copy ('( slice_to_vec [u] … )'), or build the text in a String.` ) )
 }
 
 // Is the held entry `he` the body of a closure (`…/^f` → a marker)?
@@ -28364,6 +28536,11 @@ inline @ st_nextv i st i v → i {
                 ~ < e2 nca {
                     : i t ( sm_at f SM_CLOARGS e2 )
                     : i src ( tp_at t 4 2 )
+                    ? && == ( tp_at t 4 0 ) ik == src TEXT_MARK {
+                        ( wv_trunc cl 0 )
+                        ( closures_in h2 cl )
+                        ( __text_handed cl roots ( tp_at t 4 1 ) ( tp_at t 4 3 ) line )
+                    } {}
                     ? & == ( tp_at t 4 0 ) ik < src ncap {
                         : i pi ( tp_at t 4 1 )
                         : ~ i k2 0
@@ -29837,7 +30014,7 @@ inline @ st_nextv i st i v → i {
                     : i l ( he_loan he )
                     ? ! ( sq_has dead l ) {
                         ? == ( el_kind l ) LK_CLO {
-                            = g_s_unw_sclos ( sq_add g_s_unw_sclos ( tp3 p ( clo_path ( he_path he ) ) ( el_place l ) ) )
+                            = g_s_unw_sclos ( sq_add g_s_unw_sclos ( tp3 p ( mark_path he ) ( el_place l ) ) )
                         } { = g_s_unw_stores ( __eng_store_of g_s_unw_stores p he F ) }
                     } {}
                     = k + k 1
@@ -31758,6 +31935,12 @@ inline @ st_nextv i st i v → i {
     }
     // …and what the callee hands that closure of its other arguments
     : i nca ( smw_n ( smb sb SM_CLOARGS ) )
+    = e 0
+    ~ < e nca {
+        : i t ( smw_at ( smb sb SM_CLOARGS ) e )
+        ? && == ( tp_at t 4 2 ) TEXT_MARK < ( tp_at t 4 0 ) n { ( __callee_hands_text ( wv_at ops ( tp_at t 4 0 ) ) ( wv_at avs ( tp_at t 4 0 ) ) t line ) } {}
+        = e + e 1
+    }
     ? != nca 0 {
         : i pl ( wv_new )
         : i cl ( wv_new )
@@ -31864,6 +32047,12 @@ inline @ st_nextv i st i v → i {
         : i dpath ( tp_at t 5 1 )
         : i sk ( tp_at t 5 2 )
         : i spath ( tp_at t 5 3 )
+        ? && && < j n < sk n && || == ( tp_at t 5 4 ) LK_VIEW == ( tp_at t 5 4 ) LK_HANDLE ( __op_text ( wv_at ops sk ) ( wv_at avs sk ) ) {
+            : i oj ( wv_at ops j )
+            ? && ( op_is_place oj ) ( __ty_views_text ( eng_ty_of ( pl_make ( pl_var oj ) ( ep_cat ( pl_path oj ) dpath ) ) ) ) {
+                ( store_into st oj ( sq_add 0 ( he_make dpath ( text_marker ) ) ) 0 F 0 )
+            } {}
+        } {}
         : i kind ( tp_at t 5 4 )
         ? & & < j n < sk n ( op_is_place ( wv_at ops j ) ) {
             : i oj ( wv_at ops j )
@@ -32134,6 +32323,7 @@ inline @ st_nextv i st i v → i {
         = held ( sq_add held ( he_make ( tp_at t 2 0 ) ( clo_marker ( tp_at t 2 1 ) ) ) )
         = e + e 1
     }
+    ? have_dest { = held ( __texts_of_result held sb ops avs n ( fv_ty dest ) ) } {}
     : ~ i vcopy 0
     : ~ b vcopy_own F
     : i nrh ( smw_n ( smb sb SM_RHOLDS ) )
@@ -32349,7 +32539,8 @@ inline @ st_nextv i st i v → i {
                 ? == lkind LK_HELD {
                     // what the argument holds, handed back as the value itself
                     : i back ( held_sub ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) lpath )
-                    = loans ( sq_union loans ( held_loans back ) )
+                    // (A text among it is no loan: the result holds it, __texts_of_result.)
+                    = loans ( sq_union loans ? ( held_has_text back ) ( sq_del ( held_loans back ) ( text_marker ) ) ( held_loans back ) )
                     // (…a slice: what is done through it is done where the
                     // argument's own view of it points)
                     ? && have_dest && != ( fv_ty dest ) ET_NONE == ( et_kind ( fv_ty dest ) ) EK_SLICE {
@@ -32534,7 +32725,8 @@ inline @ st_nextv i st i v → i {
         ^ ( av_make OW_L loans alias held T )
     } {}
     ( wv_drop avs )
-    ^ g_av_none
+    // (…which lends nothing and owns nothing, but may be a view of a text)
+    ^ ? ( held_has_text held ) ( av_make OW_N 0 0 held F ) g_av_none
 }
 
 // ── Ownership engine: closures ───────────────────────────────────────
@@ -32757,6 +32949,12 @@ inline @ st_nextv i st i v → i {
                 ( el_key2 TG_ARG + * site 256 i )
                 = held ( sq_add held ( he_make fp ( eng_loan st op LK_SHARE ) ) )
                 = held ( sq_union held ( held_root ( av_held moved ) fp ) )
+            } {}
+            ? && == ( av_own av ) OW_N ( held_has_text ( av_held av ) ) {
+                // (a view of a text, which no loan says: the body may not write it,
+                // wherever it is run)
+                = held ( sq_union held ( held_root ( av_held av ) fp ) )
+                ? have { ( __clo_writes_text f i ( av_held av ) line ) } {}
             } {}
             ? != ( av_own av ) OW_N {
                 // the body leaves another capture holding what this capture
@@ -33516,6 +33714,7 @@ inline @ st_nextv i st i v → i {
         : i p ( wv_at pl i )
         ? >= p 0 {
             : i cur ( st_av st ( pl_var p ) )
+            ? && != g_texts_n 0 != cur 0 { ( __texts_run_on ( av_held cav ) roots i ( av_held cur ) ( pl_path p ) line ) } {}
             : ~ i ps ( sq_add 0 p )
             ? & != cur 0 == ( pl_path p ) 0 { = ps ( sq_union ps ( av_alias cur ) ) } {}
             = a 0
@@ -34015,6 +34214,7 @@ inline @ st_nextv i st i v → i {
             ~ < e ( sm_n f SM_CLOARGS ) {
                 : i t ( sm_at f SM_CLOARGS e )
                 : i ai - ( tp_at t 4 0 ) ncap
+                ? && == ( tp_at t 4 2 ) TEXT_MARK && >= ai 0 < ai n { ( __callee_hands_text ( wv_at ops + ai 1 ) ( wv_at avs ai ) t line ) } {}
                 : i pi ( tp_at t 4 1 )
                 : i src - ( tp_at t 4 2 ) ncap
                 ? & & & & >= ai 0 < ai n >= src 0 < src n ( op_is_place ( wv_at ops + src 1 ) ) {
@@ -34036,6 +34236,10 @@ inline @ st_nextv i st i v → i {
         = c + c 2
     }
     : b any != 0 ( wv_len known )
+    ? != g_texts_n 0 {
+        = i 0
+        ~ < i n { ( __texts_handed known ( __eng_param_roots cop cav ) i ( av_held ( wv_at avs i ) ) 0 line ) = i + i 1 }
+    } {}
     : ~ i out 0
     : ~ i vloans 0
     : ~ i valias 0
@@ -35702,14 +35906,13 @@ inline @ st_nextv i st i v → i {
                     : i vp ( pl_make ( pl_var op ) ( ep_take ( ep_child ( pl_path op ) tag ) PATH_MAX ) )
                     ( el_key2 TG_PL at )
                     : i vl ( sq_add 0 ( eng_loan st ( pl_make ( pl_var op ) ( ep_child ( pl_path op ) tag ) ) LK_VIEW ) )
-                    ^ ( av_make OW_L ? == ( av_own v ) OW_L ( sq_union vl ( av_loans v ) ) vl ( sq_add 0 vp ) 0 F )
+                    ^ ( av_make OW_L ? == ( av_own v ) OW_L ( sq_union vl ( av_loans v ) ) vl ( sq_add 0 vp ) ( av_held v ) F )
                 } {}
             } {}
             // (a copy of the view the matched value holds there: it needs
             // what it views, not the value it was copied out of - a field
             // path matched in place is read as a handle of that field)
-            ? == ( av_own v ) OW_L { ^ ( view_through v sub pty ( av_alias av ) ( ep_child 0 tag ) ) } {}
-            ^ g_av_none
+            ^ ( view_through v sub pty ( av_alias av ) ( ep_child 0 tag ) )
         } {}
         : ~ i loans ( av_loans av )
         : ~ i alias 0
@@ -37958,7 +38161,7 @@ inline @ st_nextv i st i v → i {
             : i v ( view_value sub )
             // (a view element is a copy of what it points into: it needs
             // that, not the container it was copied out of - agora #471)
-            ( st_put cur vid ? == ( av_own v ) OW_L ( view_through v sub ety elem_alias 0 ) g_av_none )
+            ( st_put cur vid ( view_through v sub ety elem_alias 0 ) )
         } { ( st_put cur vid ( av_make OW_L loans elem_alias sub F ) ) }
     }
     ( wv_push g_fe_walking vid )
@@ -39437,6 +39640,8 @@ inline @ st_nextv i st i v → i {
 
 // A held path as a summary keeps it: at most six elements, the body
 // marker kept at the end of a longer one.
+@ mark_path i he → i { ^ ? ( el_is_text ( he_loan he ) ) ( ep_take ( he_path he ) 6 ) ( clo_path ( he_path he ) ) }
+
 @ clo_path i hp → i {
     ? <= ( ep_len hp ) 6 { ^ hp } {}
     ^ ( ep_child ( ep_take hp 5 ) ( ee_str `^f` ) )
@@ -39981,7 +40186,7 @@ inline @ st_nextv i st i v → i {
         ~ < k ( sq_len held ) {
             : i he ( sq_at held k )
             // the closure bodies the result may run
-            ? == ( el_kind ( he_loan he ) ) LK_CLO { = rclos ( sq_add rclos ( tp2 ( clo_path ( he_path he ) ) ( el_place ( he_loan he ) ) ) ) } {}
+            ? == ( el_kind ( he_loan he ) ) LK_CLO { = rclos ( sq_add rclos ( tp2 ( mark_path he ) ( el_place ( he_loan he ) ) ) ) } {}
             = k + k 1
         }
         ? | == own OW_O == own OW_P { ? | == res RES_NONE == res RES_OWN { = res RES_OWN } {} } {
@@ -40108,7 +40313,7 @@ inline @ st_nextv i st i v → i {
                 ~ < k ( sq_len held ) {
                     : i he ( sq_at held k )
                     ? & == ( el_kind ( he_loan he ) ) LK_HELD == ( pl_var ( el_place ( he_loan he ) ) ) - -1 ( fp_vid j ) { = keeps ( sq_add keeps j ) } {}
-                    ? == ( el_kind ( he_loan he ) ) LK_CLO { = sclos ( sq_add sclos ( tp3 j ( clo_path ( he_path he ) ) ( el_place ( he_loan he ) ) ) ) } {
+                    ? == ( el_kind ( he_loan he ) ) LK_CLO { = sclos ( sq_add sclos ( tp3 j ( mark_path he ) ( el_place ( he_loan he ) ) ) ) } {
                         = stores ( __eng_store_of stores j he selfown )
                     }
                     = k + k 1
@@ -41570,6 +41775,7 @@ inline @ st_nextv i st i v → i {
     ? == g EG_RETLEND { ^ `on another path the function takes the parameter over and releases it, so a lend of it handed back would view what is gone` } {}
     ? == g EG_COPYHOOK { ^ `a handle's copy hook ('_clone', '_share') must make a value of its own: one that hands its argument back leaves two owners of one value` } {}
     ? == g EG_DROPORDER { ^ `a value is released part by part: its own destructor ('% Drop') first, then those of its fields in the order they are declared, a container's elements one after the other. A destructor reads what its part holds, and a view of a part released before it would be read after it is gone` } {}
+    ? == g EG_TEXT { ^ `a raw string may be a literal, which lies in memory that cannot be written, and whoever else holds it reads it as it is: every view of it is read-only, wherever it is kept` } {}
     ? == g EG_FROZEN { ^ `what a handle marked '% Frozen' lends (a read guard does) is read by other threads at the same time without a lock: nothing changes it in place, unless the change is made inside a value that orders every change itself` } {}
     ^ `the ownership rules are broken here`
 }
@@ -41600,6 +41806,7 @@ inline @ st_nextv i st i v → i {
     ? == g EG_RETLEND { ^ `hand back a copy that owns its data (string_from, vec_clone, slice_to_vec)` } {}
     ? == g EG_COPYHOOK { ^ `build the copy from the argument's parts (string_from, vec_clone, the fields' own copies)` } {}
     ? == g EG_DROPORDER { ^ `declare the field that is viewed after the one that views it, or hold a copy that owns its data (string_from, slice_to_vec) in place of the view` } {}
+    ? == g EG_TEXT { ^ `change a copy ('( slice_to_vec [u] … )'), or build the text in a String` } {}
     ? == g EG_FROZEN { ^ `change it through a handle that holds it exclusively (a write guard: rw_write in stdlib/std/rwlock.nu, or locked_update on a Locked), or copy what you need with mem_dup and change the copy` } {}
     ^ `see docs/MEMORY.md §2 for the rule and its fixes`
 }
@@ -41610,6 +41817,7 @@ inline @ st_nextv i st i v → i {
     ? == g EG_ENDED { ^ `2.10` } {}
     ? | == g EG_MOVED == g EG_TAKEN { ^ `2.1` } {}
     ? == g EG_RELEASED { ^ `2.1` } {}
+    ? == g EG_TEXT { ^ `2.13` } {}
     ? | == g EG_DROPREAD == g EG_DROPORDER { ^ `2.14` } {}
     ? == g EG_FRESHSTR { ^ `2.13` } {}
     ? | | | | == g EG_NOCOPY == g EG_TAKESBORROW == g EG_COPYSTORE == g EG_LENDBACK | == g EG_RETLEND == g EG_COPYHOOK { ^ `7.6` } {}
@@ -58936,7 +59144,7 @@ unsafe @ bck_list_len i which → i {
             = i + i 1
             continue
         } {}
-        ? && muts ( __mark_holds ( nurl_sym_get g_sh_pend ( nurl_str_cat `v` k ) ) `` ) {
+        ? && muts ( __sealed_lent ( nurl_sym_get g_sh_pend ( nurl_str_cat `v` k ) ) ) {
             ? ( __unsafe_needed ( nurl_sym_get g_sh_pend ( nurl_str_cat `w` k ) ) ) { = i + i 1 continue } {}
             ( nurl_eprintln ( nurl_sym_get g_sh_pend ( nurl_str_cat `m` k ) ) )
             ( __diag_abort )
@@ -59292,11 +59500,7 @@ unsafe @ bck_list_len i which → i {
     = g_call_retms_mine 0
     : s __sla0 ? == 0 ( nurl_str_len g_sealed_arg ) `` ( nurl_str_cat g_sealed_arg `` )
     ? != 0 ( nurl_str_len g_sealed_arg ) { = g_sealed_arg `` } {}
-    : i __txa0 g_text_arg
-    = g_text_arg -1
     : s __gcr ( gen_call_body lex syms cg )
-    ? && && == 0 ( nurl_str_len g_sealed_arg ) != 0 ( nurl_str_starts ( nurl_get_last_type ) `%Slice__` ) ( __raw_asked ) { ( __text_mark syms ) } {}
-    = g_text_arg __txa0
     ? | != 0 ( nurl_str_len g_sealed_arg ) != 0 ( nurl_str_len g_call_sealed ) {
         = g_call_sealed ? && != 0 ( nurl_str_len g_sealed_arg ) ( __sealed_holds ( nurl_get_last_type ) ) ( __keep g_sealed_arg ) ``
     } {}
@@ -60791,7 +60995,6 @@ unsafe @ bck_list_len i which → i {
                 = __rva ? == 2 g_rpg_on ( __rpg_demark ( __rpg_val_from syms bck_arg_tt bck_arg_val ( nurl_get_last_type ) ( __rpg_sub_reads __rd0 __rs0 ) `` ) ) ( __rpg_arg_extra syms bck_arg_tt )
                 = __rvo ( __rpg_demark ( __rpg_oval_from syms bck_arg_tt bck_arg_val ( nurl_get_last_type ) ) )
             } {}
-            ? && < g_text_arg 0 ( seq ( nurl_get_last_type ) `i8*` ) { = g_text_arg arg_idx } {}
             // A handle that is a sealed representation's field (`. key d`,
             // or a binding that views one) handed to a callee that may
             // change it in place: a write to that field, as `= . key d …`
@@ -60802,7 +61005,7 @@ unsafe @ bck_list_len i which → i {
                     : s __six arg_ix
                     : s __swhat ( nurl_str_cat3 `handing a field of it to '` ( bck_generic_base call_name ) `', which may change that field in place, is a write to a field of` )
                     : b __smut | | | & == arg_idx 0 ( bck_is_container_mutator ( bck_generic_base call_name ) ) ( nurl_sym_has_word g_fn_mutates call_name __six ) ( nurl_sym_has_word g_fn_reallocs call_name __six ) ( nurl_sym_has_word g_fn_sink call_name __six )
-                    ? && && __smut < ( nurl_str_find __sv `|` ) 0 ! ( __mark_of_text __sv ) {
+                    ? && __smut < ( nurl_str_find __sv `|` ) 0 {
                         ? ! ( bck_raw_ok ) { ( __sealed_die lex __sv __swhat ) } {}
                     } {
                         // A function of the program (not the library, whose
@@ -85839,47 +86042,6 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
     ^ T
 }
 
-@ __mark_of_text s mark → b { ^ | == 34 ( nurl_str_get mark 0 ) == 126 ( nurl_str_get mark 0 ) }
-
-// Is what `mark` stands for a sealed field, or a text, once every body is read?
-// `seen`: the functions asked on the way.
-@ __mark_holds s mark s seen → b {
-    ? ! ( __sealed_lent mark ) { ^ F } {}
-    ? != 126 ( nurl_str_get mark 0 ) { ^ T } {}
-    : s fn ( __sealed_ty mark )
-    ? ( str_contains_word seen fn ) { ^ F } {}
-    : s on ( nurl_str_cat3 seen ` ` fn )
-    : ~ s rest ( nurl_str_cat ( nurl_sym_get g_sh_pend ( nurl_str_cat `txtr##` ( nurl_str_slice fn 1 - ( nurl_str_len fn ) 1 ) ) ) `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        ? ( __mark_holds ( str_first_word rest ) on ) { ^ T } {}
-        = rest ( str_skip_word rest )
-    }
-    ^ F
-}
-
-// The mark of the Slice that the call just compiled hands back.
-@ __text_mark i syms → v {
-    : s cal ( nurl_sym_get syms `__last_call_name__` )
-    ? == 0 ( nurl_str_len cal ) { ^ } {}
-    : s file ( nurl_sym_get2 g_vis_syms cal `__src_file` )
-    : b lib ( bck_trusted_file ? != 0 ( nurl_str_len file ) file ( nurl_sym_get2 g_vis_syms ( bck_generic_base cal ) `__src_file` ) )
-    ? lib { ? >= g_text_arg 0 { = g_sealed_arg ( __keep ( nurl_str_cat4 `"|` cal `:` ( nurl_str_int g_text_arg ) ) ) } {} } {
-        ? != 0 ( nurl_str_len file ) { = g_sealed_arg ( __keep ( nurl_str_cat `~` cal ) ) } {}
-    }
-}
-
-// The function being compiled hands back what `mark` marks.
-@ __text_returned i syms s mark → v {
-    ? != 0 g_bck_closure_depth { ^ } {}
-    ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
-    : s key ( nurl_str_cat `txtr##` ( nurl_sym_get syms `__fn_self_name__` ) )
-    ? ! ( nurl_sym_has_word g_sh_pend key mark ) { ( nurl_sym_append_word g_sh_pend key mark ) } {}
-}
-
-@ __text_msg s cal → s {
-    ^ ( nurl_str_cat3 `this is a view of a text ('s'), and '` ( bck_fn_show ( bck_generic_base cal ) ) `' changes what it is handed. A text is read-only: it may be a literal, which lies in memory that cannot be written, and whoever else holds it reads it as it is. Change a copy ('( slice_to_vec [u] … )'), or build the text in a String.` )
-}
-
 // `name`, a payload or an element of what `mark` marks (__sealed_of), of type `ty`.
 @ __sealed_part i syms s name s mark s ty → v {
     ? && != 0 ( nurl_str_len mark ) ( __sealed_holds ty ) {
@@ -85894,15 +86056,8 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 // where callee `cal` changes its argument `ix` (`known`: it does) and every call
 // the mark came through lends. Settled at the end of the module.
 @ __sealed_pend i lex s mark s what s cal s ix b known → v {
-    // (A text is read all over: one question a callee and mark.)
-    ? ( __mark_of_text mark ) {
-        : s once ( nurl_str_cat4 `once##` mark ( nurl_str_cat4 `##` cal `:` ix ) `` )
-        ? == g_sh_pend 0 { = g_sh_pend ( nurl_sym_new ) } {}
-        ? != 0 ( nurl_sym_len g_sh_pend once ) { ^ } {}
-        ( nurl_sym_def g_sh_pend once `1` )
-    } {}
     : s k ( nurl_str_int g_sh_pend_n )
-    ( __handed_pend lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) ? ( __mark_of_text mark ) ( __text_msg cal ) ( __sealed_msg ( __sealed_ty mark ) what ) cal ix )
+    ( __handed_pend lex ( nurl_lex_line lex ) ( nurl_lex_col lex ) ( __sealed_msg ( __sealed_ty mark ) what ) cal ix )
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `v` k ) mark )
     ? known { ( nurl_sym_def g_sh_pend ( nurl_str_cat `y` k ) `1` ) } {}
     ( nurl_sym_def g_sh_pend ( nurl_str_cat `w` k ) ( __unsafe_asker ) )

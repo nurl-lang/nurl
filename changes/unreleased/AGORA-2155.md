@@ -1,0 +1,3 @@
+### Fixed
+
+- **A text is read-only wherever a view of it is kept** (AGORA-2155). `: Held h @ Held { ( slice_of_str `abc` ) }  ( slice_put [u] . h text 0 # u 65 )` compiled, and wrote into the literal: a signal, or a write that is gone. The same through a `Vec` or an option of slices, an enum's payload, a struct that a function builds or fills, a closure that captured the slice and one it is handed to. Refused now, by the ownership engine, which follows what a value holds; AGORA-2111 followed names and calls. A struct that reads a text through its field stays as it was. Migration: write to a copy, `( slice_to_vec [u] … )`.
