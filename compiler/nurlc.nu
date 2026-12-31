@@ -59154,11 +59154,13 @@ unsafe @ bck_list_len i which → i {
 
 // Word `k` of a space-separated list (`-` past its end).
 @ __lm_word s list i k → s {
-    : ~ s rest ( nurl_str_cat list `` )
+    : ( Slice u ) v ( slice_of_str list )
+    : i n . v len
+    : ~ i at 0
     : ~ i i 0
-    ~ & < i k != 0 ( nurl_str_len rest ) { = rest ( str_skip_word rest ) = i + i 1 }
-    ? == 0 ( nurl_str_len rest ) { ^ ( nurl_str_cat `-` `` ) } {}
-    ^ ( str_first_word rest )
+    ~ & < i k < at n { = at + ( __word_end v at ) 1 = i + i 1 }
+    ? >= at n { ^ ( nurl_str_cat `-` `` ) } {}
+    ^ ( __span_dup v at ( __word_end v at ) )
 }
 
 // `list` without the word `w`.
@@ -59310,8 +59312,12 @@ unsafe @ bck_list_len i which → i {
     : i rn ( nurl_str_len reads )
     : i pn ( nurl_str_len pm )
     : ~ i n 0
-    : ~ s cnt ( nurl_str_cat tab `` )
-    ~ != 0 ( nurl_str_len cnt ) { = cnt ( str_skip_word ( str_skip_word cnt ) ) = n + n 1 }
+    : ( Slice u ) tab_v ( slice_of_str tab )
+    : ~ i tp 0
+    ~ < tp . tab_v len {
+        = tp + ( __word_end tab_v + ( __word_end tab_v tp ) 1 ) 1
+        = n + n 1
+    }
     : ~ i j 0
     ~ < j n {
         : s mvb ( __lm_word moved j )
@@ -59323,7 +59329,8 @@ unsafe @ bck_list_len i which → i {
         // Every name field j moves in: bare, or through a nested literal.
         : ~ s mset ( __lm_inner_of itab j n )
         ? ! ( seq mvb `-` ) { = mset ( nurl_str_cat3 mvb ` ` mset ) } {}
-        : ~ i k 0
+        // (One that gives nothing away is no other field's concern.)
+        : ~ i k ? | != 0 ( nurl_str_len mset ) != 0 ( nurl_str_len relj ) 0 n
         ~ < k n {
             ? != k j {
                 : i rk0 ( nurl_str_to_int ( __lm_word tab * k 2 ) )
@@ -84581,25 +84588,22 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ i lp 0
     ~ < lp ln {
         : i we ( __word_end list_v lp )
-        : s w ( __span_dup list_v lp we )
+        : i at lp
         = lp + we 1
-        : s f ( bck_swap_char w 124 32 )
-        : i wn ( nurl_str_to_int ( str_first_word f ) )
-        : s f2 ( str_skip_word f )
-        : i wd ( nurl_str_to_int ( str_first_word f2 ) )
-        : s f3 ( str_skip_word f2 )
-        : s wc ( str_first_word f3 )
-        : s f4 ( str_skip_word f3 )
-        : s nm ( str_first_word f4 )
-        : s f5 ( str_skip_word f4 )
-        : s cal ( str_first_word f5 )
-        : s f6 ( str_skip_word f5 )
-        : i aix ( nurl_str_to_int ( str_first_word f6 ) )
-        : i gen ( nurl_str_to_int ( str_first_word ( str_skip_word f6 ) ) )
-        ? < wn nest { ( nurl_sym_append_word g_loop_args `largs_k` w ) } {
+        // (…and an entry is read item by item: most are another loop's.)
+        : ( Slice u ) e ( slice_window [u] list_v at - we at )
+        : ~ i ep 0
+        : i wn ( nurl_str_to_int ( __next_item e 124 ep ) )
+        ? < wn nest { ( nurl_sym_append_word g_loop_args `largs_k` ( __span_dup list_v at we ) ) } {
+            : i wd ( nurl_str_to_int ( __next_item e 124 ep ) )
+            : s wc ( __next_item e 124 ep )
             ? & & == wd g_bck_closure_depth ( seq wc cc ) != 0 ( nurl_str_len sd ) {
+                : s nm ( __next_item e 124 ep )
                 : i d ( nurl_sym_depth_of syms ( __path_root_name nm ) )
                 ? & >= d 0 < d ( nurl_str_to_int sd ) {
+                    : s cal ( __next_item e 124 ep )
+                    : i aix ( nurl_str_to_int ( __next_item e 124 ep ) )
+                    : i gen ( nurl_str_to_int ( __next_item e 124 ep ) )
                     ? != gen g_deriv_gen {
                         ( __clo_effect_note nm cal aix )
                         ( __clo_eff_fn_note syms nm cal aix F )

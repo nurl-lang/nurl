@@ -6,3 +6,4 @@
 ### Performance
 
 - **`^ q` of a second name of a parameter compares nothing at run time** (AGORA-2213). It compared the two values field by field to tell whose they are, and copied by the answer.
+- **The compiler copies less text** (AGORA-2213): the check of what an aggregate literal's fields give away ends at once where they give nothing, and the calls kept for the end of a loop are read in place.
