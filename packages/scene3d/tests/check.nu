@@ -337,6 +337,30 @@ $ `src/scene3d.nu`
     = q 0
     ~ < q 100000 { : i _d ( scene_node deep ( scene_node_new `d` - q 1 ( nothing ) ) ) = q + q 1 }
     ( ok `a chain of a hundred thousand` & == 100000 ( vec_len [b] . ( pose_at deep -1 0.0 ) hidden ) == 0 ( string_len ( scene_problem deep ) ) )
+    // one mesh of many points, worn by many nodes
+    : ~ Scene crowd ( scene_new `crowd` )
+    : ~ Part big ( part_new -1 )
+    = q 0
+    ~ < q 100000 {
+        ( push3 . big pos ( v3_zero ) )
+        : ~ i c 0
+        ~ < c 4 { ( vec_push [i32] . big joints # i32 % q 3 ) ( vec_push [f32] . big weights # f32 0.25 ) = c + c 1 }
+        = q + q 1
+    }
+    : i worn ( scene_mesh crowd ( mesh_of_part `big` big -1 ) )
+    : ( Vec i ) three ( vec_new [i] )
+    ( vec_push [i] three 0 ) ( vec_push [i] three 1 ) ( vec_push [i] three 2 )
+    : ( Vec i ) two ( vec_new [i] )
+    ( vec_push [i] two 0 ) ( vec_push [i] two 1 )
+    : i sk3 ( scene_skin crowd @ Skin { ( string_from `three` ) three ( vec_new [f32] ) -1 } )
+    : i sk2 ( scene_skin crowd @ Skin { ( string_from `two` ) two ( vec_new [f32] ) -1 } )
+    = q 0
+    ~ < q 20000 { : ~ SceneNode w ( scene_node_new `w` -1 ( mesh_at worn ) ) = . w skin sk3 : i _w ( scene_node crowd w ) = q + q 1 }
+    ( ok `a mesh of 100,000 points worn 20,000 times` == 0 ( string_len ( scene_problem crowd ) ) )
+    : ~ SceneNode less ( scene_node_new `less` -1 ( mesh_at worn ) )
+    = . less skin sk2
+    : i _l ( scene_node crowd less )
+    ( ok `…and one of them by a skin that has too few joints` ( string_contains ( scene_problem crowd ) `less` ) )
     // normals stay as long as one
     : ~ Scene mm ( scene_new `morph` )
     : ~ Part f1 ( mem_dup bare )

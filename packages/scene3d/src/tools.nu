@@ -404,10 +404,15 @@ $ `polygon.nu`
     : i nm ( vec_len [Mesh] . sc meshes )
     : i nmat ( vec_len [Material] . sc materials )
     : i nn ( vec_len [SceneNode] . sc nodes )
+    // how many joints a mesh asks for, however many nodes wear it; -1: one that
+    // no skin has
+    : ( Vec i ) asks ( vec_with_cap [i] nm )
     : ~ i k 0
     ~ < k nm {
         : Mesh m ( vec_at [Mesh] . sc meshes k )
+        : ~ i most 0
         ~ p . m parts {
+            ~ j . p joints { ? | < # i j 0 < most 0 { = most -1 } { ? >= # i j most { = most + # i j 1 } {} } }
             : i n ( part_vertices p )
             : s w ? != ( vec_len [f32] . p pos ) * 3 n `positions are three numbers each`
             ? & != 0 ( vec_len [f32] . p nrm ) != ( vec_len [f32] . p nrm ) * 3 n `not a normal for every vertex`
@@ -426,6 +431,7 @@ $ `polygon.nu`
                 } {}
             }
         }
+        ( vec_push [i] asks most )
         = k + k 1
     }
     = k 0
@@ -438,10 +444,8 @@ $ `polygon.nu`
         ?? ( vec_get [Skin] . sc skins . n skin ) {
             T sk → {
                 ? >= . n mesh 0 {
-                    : i nj ( vec_len [i] . sk joints )
-                    ~ p . ( vec_at [Mesh] . sc meshes . n mesh ) parts {
-                        ~ j . p joints { ? | < # i j 0 >= # i j nj { ^ ( __problem `node` ( string_data . n name ) `its mesh names a joint its skin has not` ) } {} }
-                    }
+                    : i need ( vec_at [i] asks . n mesh )
+                    ? | < need 0 > need ( vec_len [i] . sk joints ) { ^ ( __problem `node` ( string_data . n name ) `its mesh names a joint its skin has not` ) } {}
                 } {}
             }
             F → {}
