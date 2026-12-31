@@ -435,10 +435,6 @@ $ `polygon.nu`
         >= . n light ( vec_len [Light] . sc lights ) | >= . n splats ( vec_len [Splats] . sc splats ) >= . n volume ( vec_len [Volume] . sc volumes ) {
             ^ ( __problem `node` ( string_data . n name ) `it names something that is not there` )
         } {}
-        : ~ i up . n parent
-        : ~ i steps 0
-        ~ & >= up 0 < steps nn { = up ? < up nn . ( vec_at [SceneNode] . sc nodes up ) parent -1 = steps + steps 1 }
-        ? >= up 0 { ^ ( __problem `node` ( string_data . n name ) `its parents lead back to it` ) } {}
         ?? ( vec_get [Skin] . sc skins . n skin ) {
             T sk → {
                 ? >= . n mesh 0 {
@@ -452,6 +448,8 @@ $ `polygon.nu`
         }
         = k + k 1
     }
+    : i ring ( __ring_of . sc nodes )
+    ? >= ring 0 { ^ ( __problem `node` ( string_data . ( vec_at [SceneNode] . sc nodes ring ) name ) `its parents lead back to it` ) } {}
     : i ntex ( vec_len [Texture] . sc textures )
     ~ m . sc materials {
         ? | | | | | >= . . m base_tex tex ntex >= . . m mr_tex tex ntex >= . . m nrm_tex tex ntex >= . . m occ_tex tex ntex >= . . m emit_tex tex ntex >= . . m transmit_tex tex ntex {
@@ -501,6 +499,24 @@ $ `polygon.nu`
         ~ l . g layers { ? >= l nmat { ^ ( __problem `ground` ( string_data . g name ) `a material that is not there` ) } {} }
     }
     ^ ( string_new )
+}
+
+// A node whose parents lead back to it, -1 for none. (`seen` has the walk that met a
+// node: one met again by its own walk closes a ring.)
+@ __ring_of ( Vec SceneNode ) nodes → i {
+    : i n ( vec_len [SceneNode] nodes )
+    : ( Vec i ) seen ( vec_zeroed [i] n )
+    : ~ i k 0
+    ~ < k n {
+        : ~ i at k
+        ~ & & >= at 0 < at n == 0 ( vec_at [i] seen at ) {
+            ( vec_put [i] seen at + k 1 )
+            = at . ( vec_at [SceneNode] nodes at ) parent
+        }
+        ? & & >= at 0 < at n == ( vec_at [i] seen at ) + k 1 { ^ at } {}
+        = k + k 1
+    }
+    ^ -1
 }
 
 @ __problem s what s name s why → String {

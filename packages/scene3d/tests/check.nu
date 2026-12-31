@@ -324,6 +324,19 @@ $ `src/scene3d.nu`
     }
     : Pose rp ( pose_at ring -1 0.0 )
     ( ok `nodes of a ring stand on their own, what hangs on one goes with it` & & ( near . . ( vec_at [Aff] . rp world 0 ) t x 1.0 1.0e-12 ) ( near . . ( vec_at [Aff] . rp world 1 ) t x 1.0 1.0e-12 ) ( near . . ( vec_at [Aff] . rp world 2 ) t x 2.0 1.0e-12 ) )
+    // a child before its hidden parent, and one below it; a long chain
+    : ~ Scene hs ( scene_new `hidden` )
+    : [i ups [i | 2 0 -1 -1]
+    ~ u ups { : i _h ( scene_node hs ( scene_node_new `h` u ( nothing ) ) ) }
+    : ~ SceneNode top ( mem_dup ( vec_at [SceneNode] . hs nodes 2 ) )
+    = . top hidden T
+    ( vec_put [SceneNode] . hs nodes 2 top )
+    : Pose hp ( pose_at hs -1 0.0 )
+    ( ok `what hangs on a hidden node is hidden` & & & ( vec_at [b] . hp hidden 0 ) ( vec_at [b] . hp hidden 1 ) ( vec_at [b] . hp hidden 2 ) ! ( vec_at [b] . hp hidden 3 ) )
+    : ~ Scene deep ( scene_new `deep` )
+    = q 0
+    ~ < q 100000 { : i _d ( scene_node deep ( scene_node_new `d` - q 1 ( nothing ) ) ) = q + q 1 }
+    ( ok `a chain of a hundred thousand` & == 100000 ( vec_len [b] . ( pose_at deep -1 0.0 ) hidden ) == 0 ( string_len ( scene_problem deep ) ) )
     // normals stay as long as one
     : ~ Scene mm ( scene_new `morph` )
     : ~ Part f1 ( mem_dup bare )
