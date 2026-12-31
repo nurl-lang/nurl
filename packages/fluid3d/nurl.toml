@@ -1,0 +1,13 @@
+[package]
+name = "fluid3d"
+version = "0.1.0"
+nurl-version = "0.107.0"
+license = "MIT OR Apache-2.0"
+description = "Smoke, fire, liquid, foam and weather for 3-D films, in pure NURL: a smoke and fire solver with a multigrid pressure solve, obstacles, wind and a box that follows the plume; liquid as millions of particles (FLIP with APIC) with a closed, smooth surface mesh, spray, foam and bubbles; rain, snow, dust, leaves, pollen and embers on the wind; frames kept in compressed files. Hands volumes, meshes and instances to scene3d. Runs on an NVIDIA graphics card or, for small scenes, on the CPU. Same seed, same frames, bit for bit."
+
+[dependencies]
+scene3d = { path = "../scene3d", version = "^0.1" }
+vmath = { path = "../vmath", version = "^0.1" }
+image = { path = "../image", version = "^0.8" }
+gpukit = { path = "../gpukit", version = "^0.13.14" }
+gpu = { path = "../gpu", version = "^0.19.11" }

@@ -161,6 +161,13 @@ $ `polygon.nu`
     : b nrm == ( vec_len [f32] . p nrm ) * 3 n
     : b uv == ( vec_len [f32] . p uv ) * 2 n
     : b col == ( vec_len [f32] . p col ) * 4 n
+    ? == ( vec_len [f32] . p uv1 ) * 2 n { ( vec_extend [f32] . q uv1 . p uv1 ) } {}
+    ? == ( vec_len [f32] . p tan ) * 4 n { ( vec_extend [f32] . q tan . p tan ) } {}
+    ? & == ( vec_len [i32] . p joints ) * 4 n == ( vec_len [f32] . p weights ) * 4 n {
+        ( vec_extend [i32] . q joints . p joints )
+        ( vec_extend [f32] . q weights . p weights )
+    } {}
+    = . q morphs ( mem_dup . p morphs )
     ? nrm { ( vec_extend [f32] . q nrm . p nrm ) } {}
     ? uv { ( vec_extend [f32] . q uv . p uv ) } {}
     ? col { ( vec_extend [f32] . q col . p col ) } {}
@@ -187,8 +194,57 @@ $ `polygon.nu`
     ? nrm { ( push3 . q nrm ( v3_unit ( v3_add ( at3 . q nrm a ) ( at3 . q nrm b ) ) ) ) } {}
     ? uv { ( __avg . q uv 2 a b ) } {}
     ? col { ( __avg . q col 4 a b ) } {}
+    // (what a list has for every vertex so far it gets for this one, too)
+    ? & > v 0 == ( vec_len [f32] . q uv1 ) * 2 v { ( __avg . q uv1 2 a b ) } {}
+    ? & > v 0 == ( vec_len [f32] . q tan ) * 4 v {
+        : V3 ta @ V3 { # f ( vec_at [f32] . q tan * 4 a ) # f ( vec_at [f32] . q tan + * 4 a 1 ) # f ( vec_at [f32] . q tan + * 4 a 2 ) }
+        : V3 tb @ V3 { # f ( vec_at [f32] . q tan * 4 b ) # f ( vec_at [f32] . q tan + * 4 b 1 ) # f ( vec_at [f32] . q tan + * 4 b 2 ) }
+        ( push3 . q tan ( v3_unit_or ( v3_add ta tb ) ta ) )
+        ( vec_push [f32] . q tan ( vec_at [f32] . q tan + * 4 a 3 ) )
+    } {}
+    ? & > v 0 == ( vec_len [i32] . q joints ) * 4 v { ( __mid_joints q a b ) } {}
+    ~ m . q morphs {
+        ? == ( vec_len [f32] . m pos ) * 3 v { ( __avg . m pos 3 a b ) } {}
+        ? == ( vec_len [f32] . m nrm ) * 3 v { ( __avg . m nrm 3 a b ) } {}
+    }
     : ?i _o ( map_set [i i] mids key v \ i x → i { ^ ( hash_mix x ) } \ i x i y → b { ^ == x y } )
     ^ v
+}
+
+// The joints of a vertex between two: half the weights of each, the four heaviest.
+@ __mid_joints inout Part q i a i b → v {
+    : [i js [i | 0 0 0 0 0 0 0 0]
+    : [f ws [f | 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0]
+    : ~ i n 0
+    : ~ f all 0.0
+    : ~ i k 0
+    ~ < k 8 {
+        : i at + * 4 ? < k 4 a b % k 4
+        : i j # i ( vec_at [i32] . q joints at )
+        : f w * 0.5 # f ( vec_at [f32] . q weights at )
+        : ~ i seen 0
+        ~ & < seen n != . js seen j { = seen + seen 1 }
+        ? & == seen n != w 0.0 { = . js n j = n + n 1 } {}
+        ? < seen n { = . ws seen + . ws seen w = all + all w } {}
+        = k + k 1
+    }
+    : ~ f kept 0.0
+    : i first ( vec_len [f32] . q weights )
+    = k 0
+    ~ < k 4 {
+        : ~ i top 0
+        : ~ i j 1
+        ~ < j 8 { ? > . ws j . ws top { = top j } {} = j + j 1 }
+        ( vec_push [i32] . q joints # i32 . js top )
+        ( vec_push [f32] . q weights # f32 . ws top )
+        = kept + kept . ws top
+        = . ws top 0.0
+        = k + k 1
+    }
+    ? & > kept 0.0 < kept all {
+        = k 0
+        ~ < k 4 { ( vec_put [f32] . q weights + first k # f32 / * all # f ( vec_at [f32] . q weights + first k ) kept ) = k + k 1 }
+    } {}
 }
 
 @ __avg ( Vec f32 ) v i w i a i b → v {
@@ -196,16 +252,52 @@ $ `polygon.nu`
     ~ < c w { ( vec_push [f32] v # f32 * 0.5 + # f ( vec_at [f32] v + * w a c ) # f ( vec_at [f32] v + * w b c ) ) = c + c 1 }
 }
 
-// b's triangles added to a's, moved by m.
-@ part_join inout Part a Part b Aff m → v {
+// Makes `v` w numbers for each of n vertices: `fill` where it has none yet.
+@ __filled ( Vec f32 ) v i w i n f fill → v { ~ < ( vec_len [f32] v ) * w n { ( vec_push [f32] v # f32 fill ) } }
+
+// b's triangles added to a's, moved by m. What only one of the two has the other gets:
+// normals of its own shape, white, texture coordinates 0, no joints. Tangents stay where
+// both have them; b's morph targets are not taken.
+@ part_join inout Part a Part b0 Aff m → v {
     : i base ( part_vertices a )
-    : i n ( part_vertices b )
+    : i n ( part_vertices b0 )
+    ? == n 0 { ^ } {}
+    : ~ Part b ( mem_dup b0 )
     : b flip < ( aff_det m ) 0.0
+    : b nrm | & > base 0 == ( vec_len [f32] . a nrm ) * 3 base == ( vec_len [f32] . b nrm ) * 3 n
+    ? nrm {
+        ? != ( vec_len [f32] . b nrm ) * 3 n { ( part_make_normals b ) } {}
+        ? & > base 0 != ( vec_len [f32] . a nrm ) * 3 base { ( part_make_normals a ) } {}
+    } {}
+    : b tan & | == base 0 == ( vec_len [f32] . a tan ) * 4 base == ( vec_len [f32] . b tan ) * 4 n
+    ? tan {} { ( vec_clear [f32] . a tan ) }
+    : i all + base n
     : ~ i k 0
     ~ < k n { ( push3 . a pos ( aff_point m ( at3 . b pos k ) ) ) = k + k 1 }
-    ? == ( vec_len [f32] . b nrm ) * 3 n { = k 0 ~ < k n { ( push3 . a nrm ( aff_normal m ( at3 . b nrm k ) ) ) = k + k 1 } } {}
-    ? == ( vec_len [f32] . b uv ) * 2 n { ( vec_extend [f32] . a uv . b uv ) } {}
-    ? == ( vec_len [f32] . b col ) * 4 n { ( vec_extend [f32] . a col . b col ) } {}
+    ? nrm { = k 0 ~ < k n { ( push3 . a nrm ( aff_normal m ( at3 . b nrm k ) ) ) = k + k 1 } } {}
+    ? tan {
+        = k 0
+        ~ < k n {
+            : V3 t0 @ V3 { # f ( vec_at [f32] . b tan * 4 k ) # f ( vec_at [f32] . b tan + * 4 k 1 ) # f ( vec_at [f32] . b tan + * 4 k 2 ) }
+            ( push3 . a tan ( v3_unit_or ( aff_dir m t0 ) t0 ) )
+            : f side # f ( vec_at [f32] . b tan + * 4 k 3 )
+            ( vec_push [f32] . a tan # f32 ? flip - 0.0 side side )
+            = k + k 1
+        }
+    } {}
+    ( __join_list . a uv . b uv 2 base n 0.0 )
+    ( __join_list . a uv1 . b uv1 2 base n 0.0 )
+    ( __join_list . a col . b col 4 base n 1.0 )
+    ? | > ( vec_len [i32] . a joints ) 0 > ( vec_len [i32] . b joints ) 0 {
+        ( __join_list . a weights . b weights 4 base n 0.0 )
+        ~ < ( vec_len [i32] . a joints ) * 4 base { ( vec_push [i32] . a joints # i32 0 ) }
+        ? == ( vec_len [i32] . b joints ) * 4 n { ( vec_extend [i32] . a joints . b joints ) } {}
+        ~ < ( vec_len [i32] . a joints ) * 4 all { ( vec_push [i32] . a joints # i32 0 ) }
+    } {}
+    ~ mo . a morphs {
+        ( __filled . mo pos 3 all 0.0 )
+        ? > ( vec_len [f32] . mo nrm ) 0 { ( __filled . mo nrm 3 all 0.0 ) } {}
+    }
     = k 0
     ~ < k ( part_triangles b ) {
         : i x + base ( __ix . b idx * 3 k )
@@ -214,6 +306,14 @@ $ `polygon.nu`
         ? flip { ( part_tri a x z y ) } { ( part_tri a x y z ) }
         = k + k 1
     }
+}
+
+@ __join_list ( Vec f32 ) a ( Vec f32 ) b i w i base i n f fill → v {
+    : b more == ( vec_len [f32] b ) * w n
+    ? | more > ( vec_len [f32] a ) 0 {} { ^ }
+    ( __filled a w base fill )
+    ? more { ( vec_extend [f32] a b ) } {}
+    ( __filled a w + base n fill )
 }
 
 // Everything in `m` into `sc`, its nodes that have no parent under `under` (-1: they
@@ -316,9 +416,15 @@ $ `polygon.nu`
             ? & != 0 ( vec_len [f32] . p uv1 ) != ( vec_len [f32] . p uv1 ) * 2 n `not a second texture coordinate for every vertex`
             ? & != 0 ( vec_len [f32] . p col ) != ( vec_len [f32] . p col ) * 4 n `not a colour for every vertex`
             ? != 0 % ( vec_len [u32] . p idx ) 3 `three vertices make a triangle`
+            ? | != ( vec_len [i32] . p joints ) ( vec_len [f32] . p weights ) & != 0 ( vec_len [i32] . p joints ) != ( vec_len [i32] . p joints ) * 4 n `not four joints and weights for every vertex`
             ? >= . p material nmat `a material that is not there` ``
             ? != 0 ( nurl_str_len w ) { ^ ( __problem `mesh` ( string_data . m name ) w ) } {}
             ~ x . p idx { ? >= # i x n { ^ ( __problem `mesh` ( string_data . m name ) `a triangle names a vertex that is not there` ) } {} }
+            ~ mo . p morphs {
+                ? | != ( vec_len [f32] . mo pos ) * 3 n & != 0 ( vec_len [f32] . mo nrm ) != ( vec_len [f32] . mo nrm ) * 3 n {
+                    ^ ( __problem `mesh` ( string_data . m name ) `a morph target has not every vertex` )
+                } {}
+            }
         }
         = k + k 1
     }
@@ -329,8 +435,61 @@ $ `polygon.nu`
         >= . n light ( vec_len [Light] . sc lights ) | >= . n splats ( vec_len [Splats] . sc splats ) >= . n volume ( vec_len [Volume] . sc volumes ) {
             ^ ( __problem `node` ( string_data . n name ) `it names something that is not there` )
         } {}
+        : ~ i up . n parent
+        : ~ i steps 0
+        ~ & >= up 0 < steps nn { = up ? < up nn . ( vec_at [SceneNode] . sc nodes up ) parent -1 = steps + steps 1 }
+        ? >= up 0 { ^ ( __problem `node` ( string_data . n name ) `its parents lead back to it` ) } {}
+        ?? ( vec_get [Skin] . sc skins . n skin ) {
+            T sk → {
+                ? >= . n mesh 0 {
+                    : i nj ( vec_len [i] . sk joints )
+                    ~ p . ( vec_at [Mesh] . sc meshes . n mesh ) parts {
+                        ~ j . p joints { ? | < # i j 0 >= # i j nj { ^ ( __problem `node` ( string_data . n name ) `its mesh names a joint its skin has not` ) } {} }
+                    }
+                } {}
+            }
+            F → {}
+        }
         = k + k 1
     }
+    : i ntex ( vec_len [Texture] . sc textures )
+    ~ m . sc materials {
+        ? | | | | | >= . . m base_tex tex ntex >= . . m mr_tex tex ntex >= . . m nrm_tex tex ntex >= . . m occ_tex tex ntex >= . . m emit_tex tex ntex >= . . m transmit_tex tex ntex {
+            ^ ( __problem `material` ( string_data . m name ) `a texture that is not there` )
+        } {}
+    }
+    ~ x . sc scatters {
+        : i n ( scatter_len x )
+        : s w ? | < . x mesh 0 >= . x mesh nm `a mesh that is not there`
+        ? >= . x parent nn `a parent that is not there`
+        ? != ( vec_len [f32] . x at ) * 12 n `a place is twelve numbers`
+        ? & != 0 ( vec_len [f32] . x root ) != ( vec_len [f32] . x root ) n `not a root for every place` ``
+        ? != 0 ( nurl_str_len w ) { ^ ( __problem `scatter` ( string_data . x name ) w ) } {}
+    }
+    ~ x . sc skins {
+        : ~ b good < . x root nn
+        ~ j . x joints { ? | < j 0 >= j nn { = good F } {} }
+        ? good {} { ^ ( __problem `skin` ( string_data . x name ) `a joint that is no node` ) }
+        ? & != 0 ( vec_len [f32] . x bind ) != ( vec_len [f32] . x bind ) * 12 ( vec_len [i] . x joints ) { ^ ( __problem `skin` ( string_data . x name ) `not twelve numbers for every joint` ) } {}
+    }
+    ~ x . sc anims {
+        ~ m . x motions { ? | < . m node 0 >= . m node nn { ^ ( __problem `animation` ( string_data . x name ) `it moves a node that is not there` ) } {} }
+    }
+    ~ x . sc splats {
+        : i n ( splats_count x )
+        : i coefs * * 3 + . x degree 1 + . x degree 1
+        ? | | | | | != ( vec_len [f32] . x pos ) * 3 n != ( vec_len [f32] . x size ) * 3 n != ( vec_len [f32] . x rot ) * 4 n != ( vec_len [f32] . x alpha ) n < . x degree 0 != ( vec_len [f32] . x sh ) * coefs n {
+            ^ ( __problem `splats` ( string_data . x name ) `not every number for every one of them` )
+        } {}
+    }
+    ~ x . sc volumes {
+        : i n * * . x nx . x ny . x nz
+        ? | | | | < . x nx 1 < . x ny 1 < . x nz 1 != ( vec_len [f32] . x density ) n & != 0 ( vec_len [f32] . x heat ) != ( vec_len [f32] . x heat ) n {
+            ^ ( __problem `volume` ( string_data . x name ) `not a number for every cell` )
+        } {}
+    }
+    : Sky sk . sc sky
+    ? & != 0 ( vec_len [f32] . sk picture ) != ( vec_len [f32] . sk picture ) * * 3 . sk w . sk h { ^ ( __problem `sky` `` `its picture has not three numbers a pixel` ) } {}
     ~ g . sc grounds {
         : i n * . g nx . g nz
         : s w ? | | < . g nx 2 < . g nz 2 ! > . g cell 0.0 `a grid of at least 2 × 2 places, some metres apart`

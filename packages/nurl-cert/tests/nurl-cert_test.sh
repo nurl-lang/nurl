@@ -7249,6 +7249,52 @@ if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/fel.out" && grep -q "term: Cert.el
     && grep -q "Seg last" "$UR/fe2.nu" && [ "$brc" = 3 ] && [ "$(grep -cF 'lends := [(0, .inner)]' "$UR/fe2.cert/Program.lean")" = 1 ]; then
     ok "an element of a Vec in a field, handed back: lent from inside the elements; beside a field of its type: as before"
 else bad "an element of a Vec in a field, handed back (certify rc $crc, beside its type $brc)"; tail -n 3 "$UR/fel.out" "$UR/fe2.out"; fi
+
+echo "== 3z13. a closure parameter handed to recover (AGORA-2171)"
+# recover runs its closure at once and keeps nothing of it, nurlc's declared
+# summary says: no closure that a thread could take is asked for, so one that
+# views the caller's Vec will do. One whose Vec has ended stays refused.
+cat > "$UR/rcv.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/panic.nu`
+
+@ guard i n ( @ v ) work → i {
+    ?? ( recover work ) { T u → { ^ n } F e → { ^ 0 } }
+}
+
+@ main → i {
+    : ( Vec i ) a ( vec_new [i] )
+    ( vec_push [i] a 3 )
+    : i r ( guard 1 \ → v { : i z ( vec_len [i] a ) } )
+    ?? ( recover \ → v { : i z ( vec_len [i] a ) } ) { T u → {} F e → {} }
+    ^ - + r ( vec_len [i] a ) 2
+}
+NU
+cat > "$UR/rcm.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/panic.nu`
+
+@ taken sink ( Vec i ) v → i { ^ ( vec_len [i] v ) }
+
+@ guard i n ( @ v ) work → i {
+    ?? ( recover work ) { T u → { ^ n } F e → { ^ 0 } }
+}
+
+@ main → i {
+    : ( Vec i ) a ( vec_new [i] )
+    ( vec_push [i] a 3 )
+    : ( @ v ) f \ → v { : i z ( vec_len [i] a ) }
+    : i t ( taken a )
+    ^ - + t ( guard 1 f ) 2
+}
+NU
+"$C" certify "$UR/rcv.nu" "${CA[@]}" > "$UR/rcv.out" 2>&1; crc=$?
+"$C" certify "$UR/rcm.nu" "${CA[@]}" > "$UR/rcm.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/rcv.out" && grep -q "term: Cert.elab" "$UR/rcv.out" && [ "$brc" = 3 ] && grep -q "^refused" "$UR/rcm.out"; then
+    ok "a closure parameter handed to recover, one over the caller's Vec: accepted; run after its Vec ended: refused"
+else bad "a closure parameter handed to recover (certify rc $crc, after its Vec ended $brc)"; tail -n 3 "$UR/rcv.out" "$UR/rcm.out"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"

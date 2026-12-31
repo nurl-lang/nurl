@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.15] — 2026-12-31
+
+### Fixed
+
+- A program that uses checked kernels compiles with NURL 0.106 and 0.107 again: it needed a function that only 0.108 has.
+
 ## [0.13.14] — 2026-12-30
 
 ### Added

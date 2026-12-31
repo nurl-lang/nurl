@@ -26,7 +26,10 @@ fi
 if [ "${NURL_TV_REQUIRE_LEAN:-0}" = 1 ] && [ -z "$LEAN_BIN" ]; then
   echo "FAIL: NURL_TV_REQUIRE_LEAN=1, but no lean or no built formal/.lake/build/lib/lean"; exit 1
 fi
-lean_checks=0
+# The kernel's part is by far the longest and its files share nothing: each is
+# kept in KERNEL_DIR with the name of what it proves, and they are checked
+# side by side at the end.
+KERNEL_DIR="$TMP/kernel"; mkdir -p "$KERNEL_DIR"
 # AGORA-1056: a refusal is the kernel's too. Every `tv` run below goes
 # through a wrapper that also writes, for each refused function, the graph
 # read and a failing run of it (`--refute-lean`); at the end the kernel
@@ -70,7 +73,7 @@ read -r VS VF WS WF AC <<< "$(regs_a "$TMP/a.ll")"
 [ -n "$AC" ] || { echo "FAIL: f's slots and branch are not found in the LLVM"; fail=1; }
 # vok <fn> <.ll> [args]: a positive control: no mismatch in the module,
 # <fn> itself validated (not merely left unsupported), and Lean `Drops.lean`
-# passes `decide +kernel` when Lean is available.
+# passes `decide +kernel` when Lean is available (kept here, checked at the end).
 vok() {
   local fn="$1" out; shift
   out="$("$NURL_CERT" tv "$@" --emit-lean "$TMP/vok_drops.lean" -v)"
@@ -79,8 +82,9 @@ vok() {
   case "$(echo "$out" | tail -1)" in *"mismatch 0"*) ;; *) return 1 ;; esac
   ! echo "$out" | grep -q "$fn[: ]" || return 1
   if [ -n "$LEAN_BIN" ]; then
-    "$LEAN_BIN" --threads=2 "$TMP/vok_drops.lean" >/dev/null 2>&1 || return 1
-    lean_checks=$((lean_checks + 1))
+    local kept; kept="$(mktemp "$KERNEL_DIR/control.XXXXXX")" || return 1
+    cp "$TMP/vok_drops.lean" "$kept.lean" || return 1
+    printf '%s of %s\n' "$fn" "$(basename "$1")" > "$kept.what"
   fi
 }
 vok __nurl_fn.f "$TMP/a.ll" || { echo "FAIL: the unedited program does not validate"; fail=1; }
@@ -2184,6 +2188,161 @@ bxc a_handle_whose_block_goes_twice "validated 0," '{s/^  call void @__nurl_fn\.
 bxc a_handle_whose_block_goes_as_another_type "validated 0," '{s/rcbox_release__MutexImpl/rcbox_release__CondImpl/}' $BXS $BXS
 bxc a_box_never_freed "validated 0," '{/@nurl_free(/d}' $BXB $BXB
 bxc a_box_freed_with_its_value_in_it "validated 0," '{/zeroinitializer, ptr/d}' $BXB $BXB
+# (AGORA-2164) A value read in place out of memory: its slot, with no flag, is a view, while the value
+# stays where it lies and is only read
+VRP="$D/a_value_read_in_place.nu"
+"$NURLC" "$VRP" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$VRP" > "$TMP/pnc.core"
+VRF=__nurl_fn.found.ctl; VRS='^  \(store %Row \(%r[0-9]*\), %Row\* \(%r[0-9]*\)\)$'; VRG='s/^  \(%r[0-9]*\) = getelementptr %Row, %Row\* \(.*\)$/&\n  %zg = getelementptr %Row, %Row* \2/'
+VRH='s/^  \(%r[0-9]*\) = getelementptr %Row, %Row\* \(%r[0-9]*\), .*$/  %zh = getelementptr %Row, %Row* \2, i64 0\n&/'
+pnc1 a_value_read_in_place "$ONE" '' $VRF
+pnc1 a_value_read_in_place_released_by_its_slot "validated 0," "{s/$VRS/&\n  call void @__dropif_Row(i1 true, ptr \3)/}" $VRF
+pnc1 a_value_read_in_place_released_by_its_register "validated 0," "{s/$VRS/&\n  call void @__dropifv_Row(i1 true, %Row \2)/}" $VRF
+pnc1 a_value_read_in_place_given_to_one_that_takes_it "validated 0," "{s/$VRS/&\n  call void @__nurl_fn.drop__Row(%Row \2)/}" $VRF
+pnc1 a_value_read_in_place_put_elsewhere "validated 0," "{s/$VRS/&\n  store %Row \2, ptr %zq/}" $VRF
+pnc1 a_value_read_in_place_and_the_place_emptied "validated 0," "{$VRG; s/$VRS/&\n  store %Row zeroinitializer, ptr %zg/}" $VRF
+pnc1 a_value_read_in_place_and_memory_freed "validated 0," "{s/$VRS/&\n  %zi = inttoptr i64 64 to i8*\n  call void @nurl_free(i8* %zi)/}" $VRF
+pnc1 a_value_read_in_place_and_a_part_of_it_emptied "validated 0," "{$VRG; s/$VRS/&\n  %zb = bitcast %Row* %zg to i8**\n  store i8* null, i8** %zb/}" $VRF
+pnc1 a_value_read_in_place_and_its_address_given_on "validated 0," "{$VRH; s/$VRS/&\n  call void @__nurl_fn.zz(ptr %zh)/}" $VRF
+pnc1 a_value_read_in_place_and_a_number_put_over_it "validated 0," "{$VRH; s/$VRS/&\n  %zn = getelementptr i64, ptr %zh, i64 0\n  store i64 0, i64* %zn/}" $VRF
+pnc1 a_value_read_in_place_and_changed_by_the_runtime "validated 0," "{s/$VRS/&\n  %zp = extractvalue %Row \2, 0, 0\n  call void @nurl_vec_slot_clear_if(i1 zeroext true, i8* %zp, i64 0, i64 8, i64 0, i64 8)/}" $VRF
+# (AGORA-2172) A value put into memory where another was taken out goes with the place; the old one is
+# owed as any value is
+VPA="$D/a_value_put_where_another_was.nu"
+"$NURLC" "$VPA" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$VPA" > "$TMP/pnc.core"
+VPF=__nurl_fn.rename; VPO='call void @__dropifv_String(i1 true, %String %r6)'
+pnc1 a_value_put_where_another_was "$ONE" '' $VPF
+pnc1 a_value_put_where_another_was_never_released "validated 0," "{/$VPO/d}" $VPF
+pnc1 a_value_put_where_another_was_released_twice "validated 0," "{s/^  $VPO/&\n&/}" $VPF
+pnc1 a_value_put_where_another_was_and_released "validated 0," '{s/^  store %String \(%r[0-9]*\), .*/&\n  call void @__dropifv_String(i1 true, %String \1)/}' $VPF
+pnc1 a_value_put_where_another_was_twice "validated 0," '{s/^  store %String .*/&\n&/}' $VPF
+pnc1 a_value_put_where_another_place_was_emptied "validated 0," '{s/^  %r6 = load %String, %String\* %r5/  %zg = getelementptr %Named, %Named* %.x, i32 0, i32 1\n  %r6 = load %String, %String* %zg/}' $VPF
+# (…and where it is a slot of the function's that nothing was put in, there is none to take out)
+cp "$TMP/pnc.ll" "$TMP/pnc_was.ll"
+cat >> "$TMP/pnc.ll" <<'EOF'
+define void @__nurl_fn.probe(%String %new) {
+entry:
+  %saved = alloca %String
+  %local = alloca [1 x %String]
+  %p = getelementptr [1 x %String], ptr %local, i32 0, i32 0
+  %old = load %String, ptr %p
+  store %String %old, ptr %saved
+  store %String zeroinitializer, ptr %p
+  store %String %new, ptr %p
+  call void @__dropif_String(i1 true, ptr %saved)
+  ret void
+}
+EOF
+pnc1 a_value_taken_out_of_a_slot_with_none "validated 0," '' __nurl_fn.probe
+cp "$TMP/pnc_was.ll" "$TMP/pnc.ll"
+"$NURLC" "$MVR" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$MVR" > "$TMP/pnc.core"
+VDG="$(grep -o '@__nurl_fn\.__dq_grow__fp[0-9]*(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
+# …and one put over another that nobody took out leaves that one to nobody (AGORA-2173)
+pnc1 a_value_put_over_one_in_a_slot "$ONE" '' "$VDG"
+pnc1 a_value_put_over_one_in_a_slot_never_released "validated 0," '{/@__nurl_rawdrop\./d}' "$VDG"
+pnc1 a_value_put_over_one_in_a_slot_released_twice "validated 0," '{s/^  call void @__nurl_rawdrop\..*/&\n&/}' "$VDG"
+pnc1 a_value_put_over_one_in_a_slot_after_a_call "validated 0," '{s/^  store %RawBlock %r6, /  call void @__nurl_fn.zz()\n&/}' "$VDG"
+# …and `unsafe` code that fills memory answers for its being empty: the verdict names it, but not where
+# the old value is released in its place first
+ovr() {  # ovr <name> <function> <1: it is named, 0: it is not> [<sed program for the function>]
+  sed "/@${2//./\\.}(/,/^}/${4:-s/^//}" "$TMP/pnc.ll" > "$TMP/pnc_e.ll"
+  if [ -n "${4:-}" ] && cmp -s "$TMP/pnc.ll" "$TMP/pnc_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  local out; out="$("$NURL_CERT" tv "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --fn "$2" --emit-lean "$TMP/ovr_drops.lean" -v)"
+  if [ -n "$LEAN_BIN" ]; then
+    # (the kernel's check, with those of vok)
+    local kept; kept="$(mktemp "$KERNEL_DIR/control.XXXXXX")" && cp "$TMP/ovr_drops.lean" "$kept.lean" || { echo "FAIL: $1: its graph is not kept"; fail=1; return; }
+    printf '%s of %s\n' "$2" "$1" > "$kept.what"
+  fi
+  case "$3$out" in
+    1*"assumed: $2 (unsafe) puts a value into memory"*"$ONE"*) echo "ok: $1" ;;
+    0*assumed:*) echo "FAIL: $1"; fail=1 ;;
+    0*"$ONE"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+SPE="$ROOT/compiler/tests/trace_span.nu"
+"$NURLC" "$SPE" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$SPE" > "$TMP/pnc.core"
+SPF="$(grep -o '@__nurl_fn\.__span_set_error[_a-z0-9]*(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
+ovr a_value_put_where_the_old_one_was_released "$SPF" 0
+ovr a_value_put_where_the_old_one_was_not_released "$SPF" 1 '{/@__nurl_rawdrop\./d}'
+# (a release of another type is none of all that lay there)
+ovr a_value_put_where_a_part_was_released "$SPF" 1 '{s/@__nurl_rawdrop\.[1-9][0-9]*(/@__nurl_rawdrop.0(/}'
+PRE="$ROOT/compiler/tests/prometheus.nu"
+"$NURLC" "$PRE" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$PRE" > "$TMP/pnc.core"
+ovr a_value_put_into_memory_said_to_be_empty __nurl_fn.metric_expo_init 1
+# (an address that a call hands out is no new memory: a Vec's own block)
+VPS="$(grep -o '@__nurl_fn\.vec_push__String(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
+ovr a_value_put_past_the_end_of_a_vec "$VPS" 1
+# A closure put over another: the one that was there is let go once, and none put in between is lost
+CPI="$ROOT/compiler/tests/closure_place_inout.nu"
+"$NURLC" "$CPI" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPI" > "$TMP/pnc.core"
+pnc1 a_closure_put_over_another "$ONE" '' __nurl_fn.copy_in
+pnc1 a_closure_put_over_another_and_one_between "validated 0," '{s/^  call void @nurl_closure_drop(.*/  store { i64 (i8*, i64)*, i8* } %.src, { i64 (i8*, i64)*, i8* }* %.g\n&/}' __nurl_fn.copy_in
+pnc1 a_closure_put_over_another_and_a_call_before_that_is_let_go "validated 0," '{s/^  call void @nurl_closure_drop(.*/  call void @__nurl_fn.zz()\n&/}' __nurl_fn.copy_in
+pnc1 a_closure_put_over_another_that_is_let_go_nowhere "validated 0," '{s/^  call void @nurl_closure_drop(i8\* \(%r[0-9]*\))/  %zd = select i1 false, i8* \1, i8* null\n  call void @nurl_closure_drop(i8* %zd)/}' __nurl_fn.copy_in
+# (AGORA-2177) A flag kept as it is, `xor i1 %f, false`, is that flag: turned round, or another's, it is not
+FKA="$D/a_flag_kept_as_it_is.nu"
+"$NURLC" "$FKA" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$FKA" > "$TMP/pnc.core"
+pnc1 a_flag_kept_as_it_is "$ONE" '' __nurl_fn.told
+pnc1 a_flag_turned_round "validated 0," '{s/ = xor i1 \(%r[0-9]*\), false/ = xor i1 \1, true/}' __nurl_fn.told
+pnc1 a_flag_named_as_a_type_is "validated 0," '{s/%r23\b/%Note/g}' __nurl_fn.told
+pnc1 a_flag_set_beside_one_kept "validated 0," '{s/^  store i1 \(%r[0-9]*\), i1\* .*/  store i1 true, i1* %r1/}' __nurl_fn.told
+# …and a function that answers at run time who owns its result, each time that its caller does, is one
+# whose result is the caller's: where one return answers else, or the question is another call's, not
+MEA="$ROOT/compiler/tests/http_measure.nu"
+"$NURLC" "$MEA" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$MEA" > "$TMP/pnc.core"
+PWF="$(grep -o '@__nurl_fn\.__per_word[_a-z0-9]*(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
+WOF="$(grep -o '@__nurl_fn\.__word_of[_a-z0-9]*(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
+pnc1 an_answer_that_is_always_yes "$ONE" '' "$PWF"
+pnc1 an_answer_not_passed_on "validated 0," '{s/^  store i1 %r[0-9]*, ptr %r0/  store i1 false, ptr %r0/}' "$PWF"
+pnc1 an_answer_to_another_call "validated 0," '{s/^  %r[0-9]* = call i1 @__nurl_ret_own(/  call void @__nurl_fn.zz()\n&/}' "$PWF"
+cp "$TMP/pnc.ll" "$TMP/pnc_was.ll"
+# (what the one asked tells is in no slot of its own)
+sed "/@${WOF//./\\.}(/,/^}/{/^  %r0 = alloca i1/d}" "$TMP/pnc_was.ll" > "$TMP/pnc.ll"
+cmp -s "$TMP/pnc.ll" "$TMP/pnc_was.ll" && { echo "FAIL: an_answer_from_a_slot_not_its_own: the edit did not apply"; fail=1; }
+pnc1 an_answer_from_a_slot_not_its_own "validated 0," '' "$PWF"
+# (the module says that no answer is told at run time, by a key its reader does not know)
+awk -v k="$(sed -n "/^define.*@${PWF//./\\.}(/,/^}/s/.*@__nurl_ret_own(ptr \(@[.]__nurl_retdyn[.][0-9]*\),.*/\1/p" "$TMP/pnc_was.ll")" 'index($0, k " = ") == 1 { sub(/ = .*/, " = internal constant i1 false") } { print }' "$TMP/pnc_was.ll" > "$TMP/pnc.ll"
+cmp -s "$TMP/pnc.ll" "$TMP/pnc_was.ll" && { echo "FAIL: an_answer_that_is_not_told: the edit did not apply"; fail=1; }
+pnc1 an_answer_that_is_not_told "validated 0," '' "$PWF"
+# (the last return of the one asked says that its result is lent)
+awk -v f="@$WOF(" 'index($0, f) && /^define/ { m = 1 } m && /^  store i1 true, ptr %r0/ { n++; if (n == 3) sub(/true/, "false") } { print } /^}/ { m = 0 }' "$TMP/pnc_was.ll" > "$TMP/pnc.ll"
+cmp -s "$TMP/pnc.ll" "$TMP/pnc_was.ll" && { echo "FAIL: an_answer_that_is_once_no: the edit did not apply"; fail=1; }
+pnc1 an_answer_that_is_once_no "validated 0," '' "$PWF"
+# (AGORA-2177) A flag joined with its value, true whichever way a run comes: what the flag holds is
+# followed, and what no tag takes is gone. A way on which it is false, or the value is not the
+# function's, is a leak or a second release
+OAO="$D/a_value_of_one_arm_or_the_other.nu"; OAF=__nurl_fn.picked
+"$NURLC" "$OAO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$OAO" > "$TMP/pnc.core"
+pnc1 a_value_of_one_arm_or_the_other "$ONE" '' $OAF
+pnc1 a_value_of_the_other_arm_leaked "validated 0," '{s/\[ true, %arm_6 \]/[ false, %arm_6 ]/}' $OAF
+pnc1 a_value_of_the_one_arm_leaked "validated 0," '{s/^  store i1 true, i1\* %r6/  store i1 false, i1* %r6/}' $OAF
+pnc1 a_value_of_either_arm_leaked "validated 0," '{/@__dropif_String(i1 %r30, /d}' $OAF
+pnc1 a_value_of_either_arm_released_twice "validated 0," '{s/^  call void @__dropif_String(i1 %r30, .*/&\n&/}' $OAF
+pnc1 a_value_of_the_one_arm_released_there_too "validated 0," '{s/^  store i1 0, i1\* %r6/  store i1 1, i1* %r6/}' $OAF
+pnc1 a_value_of_neither_arm_where_one_may_be "validated 0," '{s/^  %r11 = icmp eq i1 %r10, 0/  %r11 = icmp eq i1 %r10, 1/}' $OAF
+pnc1 a_value_of_neither_arm_by_another_tag "validated 0," '{s/^  %r10 = extractvalue .*/  %r10 = icmp eq i8* %.x, null/}' $OAF
+pnc1 a_value_of_one_arm_or_the_other_further_in "$ONE" '{s/^  \(store\|load\|%r\)/     \1/}' $OAF
+pnc1 a_value_of_the_one_arm_leaked_further_in "validated 0," '{s/^  store i1 true, i1\* %r6/     store i1 false, i1* %r6/}' $OAF
+pnc1 a_value_of_one_arm_beside_a_slot_of_its_name "validated 0," '{s/^  %r5 = alloca .*/&\n  %zjoin.0 = alloca %String/}' $OAF
+pnc1 a_value_of_the_one_arm_for_the_other "validated 0," '{s/\[ %r14, %arm_6 \]/[ undef, %arm_6 ]/}' $OAF
+# …nor does the reading again lose what the core IR protects (D0d): a temporary it never moves, found by
+# how many calls its maker has, handed on beside a call that no run comes to (github#4327 review)
+OAT="$D/a_value_of_one_arm_beside_a_temporary.nu"
+"$NURLC" "$OAT" > "$TMP/oa.ll" && "$NURLC" --emit-core "$OAT" > "$TMP/oa.core" && "$NURLC" --g "$OAT" > "$TMP/oa.g.ll"
+"$NURL_CERT" tvir "$TMP/oa.core" "$TMP/oa.g.ll" > "$TMP/oa.protect"
+grep -q "^__nurl_fn.picked call:mk:1:1 " "$TMP/oa.protect" || { echo "FAIL: D0d found no never-moved temporary in picked"; fail=1; }
+if vok __nurl_fn.picked "$TMP/oa.ll" --protect "$TMP/oa.protect" --sums "$TMP/oa.core" --core "$TMP/oa.core" --fn __nurl_fn.picked; then echo "ok: a_value_of_one_arm_beside_a_temporary"; else echo "FAIL: a_value_of_one_arm_beside_a_temporary"; fail=1; fi
+awk '/define i64 @__nurl_fn.picked\(/ { m = 1 } m && /^}/ { m = 0 }
+  { if (m && /@__nurl_fn.look\(/) sub(/@__nurl_fn.look\(/, "@__nurl_fn.eat(")
+    if (m && /call void @__dropifv_Vec__i64/) next
+    print
+    if (m && /^next_7:/) print "  %ddt = call %Vec__i64 @__nurl_fn.mk(i64 %.n)" }' "$TMP/oa.ll" > "$TMP/oad.ll"
+sed 's/^\(__nurl_fn\.picked call:mk:1:\)1 /\12 /' "$TMP/oa.protect" > "$TMP/oad.protect"
+grep -q '^  %ddt = ' "$TMP/oad.ll" && grep -q '@__nurl_fn.eat(%Vec__i64 %r26)' "$TMP/oad.ll" || { echo "FAIL: the hand-on beside a value of one arm was not put in"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/oad.ll" --protect "$TMP/oad.protect" --sums "$TMP/oa.core" --core "$TMP/oa.core" --fn __nurl_fn.picked | tail -1)" in
+  "validated 0,"*) echo "ok: a_temporary_handed_on_beside_a_value_of_one_arm" ;;
+  *) echo "FAIL: a_temporary_handed_on_beside_a_value_of_one_arm"; fail=1 ;;
+esac
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
@@ -2951,13 +3110,12 @@ fo a_moved_parameter_put_in_a_literal_and_released pass 'if ($0 ~ /= alloca %Str
 # member is kept, so the second hand-on fails on it
 fo a_handed_on_literal_nested_and_handed_on_again d9 'print; if ($0 ~ /= call i64 @__nurl_fn.take\(%Pair %r[0-9]+\)/ && !c++) { a = $0; sub(/.*take\(%Pair /, "", a); sub(/\).*/, "", a); print "  %nn = insertvalue %Nest zeroinitializer, %Pair " a ", 0"; print "  %tn = call i64 @__nurl_fn.takenest(%Nest %nn)" }'
 # 8. a value stored into an `inout` parameter's field twice: put given a drop
-# flag (its first store hands the value on; the field's old value is not
-# released, which the model does not follow), validated; the second store
-# hands on what the frame no longer holds
+# flag (its first store hands the value on, over the field's old value, which is
+# released first: AGORA-2172), validated; the second store hands on what the
+# frame no longer holds
 awk 'index($0, "define") && index($0, "@__nurl_fn.put(") { m = 1 }
   { if (m && $0 ~ /= alloca %String$/) { print; print "  %rf = alloca i1"; next }
     if (m && $0 ~ /^  store %String %\.s, %String\* %r[0-9]+$/) { print; print "  store i1 true, i1* %rf"; slot = $NF; next }
-    if (m && $0 ~ /call void @__dropifv_String\(i1 true, %String %r[0-9]+\)/) next
     if (m && $0 ~ /^  store %String %r[0-9]+, %String\* %r[0-9]+$/) { print "  store i1 0, i1* %rf"; print; next }
     if (m && $0 ~ /^  ret void/) { print "  %rl = load i1, i1* %rf"; print "  call void @__dropif_String(i1 %rl, ptr " slot ")" }
     print }
@@ -3497,9 +3655,26 @@ for rf in "$REF_DIR"/*.lean; do
     echo "FAIL: a refusal with no run for the kernel: ${u#-- unrefuted: }"; fail=1
   done < <(grep "^-- unrefuted: " "$rf")
   if [ -n "$LEAN_BIN" ] && grep -q "^theorem " "$rf"; then
-    "$LEAN_BIN" --threads=2 "$rf" > "$rf.out" 2>&1 || { echo "FAIL: the kernel does not check the refutations in $(basename "$rf")"; sed 's/^/    /' "$rf.out" | head -20; fail=1; }
+    cp "$rf" "$KERNEL_DIR/refuted.$(basename "$rf")" || fail=1
+    echo "the refutations in $(basename "$rf")" > "$KERNEL_DIR/refuted.$(basename "$rf" .lean).what"
   fi
 done
+# Every kept file through the kernel, a core each. A file is checked when its
+# own `.ok` is there: one that was not run at all has none.
+lean_checks=0
+if [ -n "$LEAN_BIN" ]; then
+  export LEAN_BIN
+  find "$KERNEL_DIR" -name '*.lean' -print0 | xargs -0 -r -n 1 -P "${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}" \
+    bash -c '"$LEAN_BIN" --threads=1 "$1" > "${1%.lean}.out" 2>&1 && : > "${1%.lean}.ok"' _
+  for kf in "$KERNEL_DIR"/*.lean; do
+    [ -e "$kf" ] || continue
+    if [ -e "${kf%.lean}.ok" ]; then
+      case "$(basename "$kf")" in control.*) lean_checks=$((lean_checks + 1)) ;; esac
+    else
+      echo "FAIL: the kernel does not check $(cat "${kf%.lean}.what")"; sed 's/^/    /' "${kf%.lean}.out" | head -20; fail=1
+    fi
+  done
+fi
 [ $((refuted + prot)) = "$expected" ] || { echo "FAIL: $expected refusals, $((refuted + prot)) refutations"; fail=1; }
 [ "$expected" -gt 0 ] || { echo "FAIL: no refusal was refuted"; fail=1; }
 if [ -n "$LEAN_BIN" ]; then

@@ -377,7 +377,11 @@ $ `llvm_ir.nu`
     : i nb ( vec_len [LlBlock] . f blocks )
     ? == nb 0 { ^ `` } {}
     : s unset `a slot read with nothing stored in it on some path`
-    : TiRegs rs @ TiRegs { ( vec_new [i] ) ( map_new [String i] ) }
+    // (a register's number is, as nurlc counts, under the number of lines: made at once, not grown)
+    : ~ i lines 0
+    : ~ i q0 0
+    ~ < q0 nb { = lines + lines ( vec_len [String] . ( vec_at [LlBlock] . f blocks q0 ) lines ) = q0 + q0 1 }
+    : TiRegs rs @ TiRegs { ( vec_zeroed [i] lines ) ( map_new [String i] ) }
     : TiTypes ty @ TiTypes { ( vec_new [String] ) ( map_new [String i] ) ( vec_new [String] ) }
     // of each slot, the last block seen to store it; -1 for none
     : ( Vec i ) last ( vec_new [i] )

@@ -18,6 +18,9 @@ $ `tv_env.nu`
 $ `tv_end.nu`
 $ `tv_raw.nu`
 $ `tv_box.nu`
+$ `tv_view.nu`
+$ `tv_put.nu`
+$ `tv_flag.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -6141,12 +6144,27 @@ $ `tv_init.nu`
     }
     : LlFn f02 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
     : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f02 ) { T g → g F → f02 }
+    : LlFn f05 ?? ( tow_same_flag m f03 ) { T g → g F → f03 }
     // (AGORA-2156) a handle's destructor that lets its block go takes the handle over
-    : LlFn f00 ?? ( tb_norm f03 m ctx ) { T g → g F → f03 }
+    : LlFn f04 ?? ( tb_norm f05 m ctx ) { T g → g F → f05 }
+    // (AGORA-2172) a value put into memory where another was taken out goes with the place
+    : i has ( tp_marks m ctx f04 )
+    // (what a slot read with nothing in it is, is asked before: a load that takes a value out is read as
+    // the making of one)
+    : s unset ? == 1 % has 2 ( ti_unset f04 m ) ``
+    : LlFn f00 ?? ( tp_norm m ctx f04 has ) { T g → g F → f04 }
     // (AGORA-2055: first what a copy that stops leaves, then the copy itself)
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
-    : TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
+    : ~ TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
+    // (AGORA-2177) a flag worked out where paths meet: by what it holds on each
+    ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a drop flag given a computed value` ) {
+        // (AGORA-992: a protection of the core IR's is found by how many calls or `if`s there are)
+        ?? ( tf_norm f00 ! ( __td_unprotected m ctx ( string_data . f000 name ) ) ) {
+            T g → { = r ( __tv_check_cases g m ctx journal ) }
+            F → {}
+        }
+    } {}
     // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
     ? != . r status 0 { ^ ? && by_form == . r status 1 ( __tv_res_one ( string_data . f000 name ) ) r } {}
     // (AGORA-2130) …nor what the journal has of a slot that is no owner there: it names none of a
@@ -6157,9 +6175,13 @@ $ `tv_init.nu`
     ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) > ( tr_loose f000 ) 0 {
         ^ ( __tv_res_unsup ( string_data . f00 name ) `a release of an address made of a number or read out of memory, in checked code` )
     } {}
+    // (AGORA-2173) nor is a value put over one that was not taken out
+    ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) && == 1 % has 2 > ( tp_puts_over m ctx f00 ) 0 {
+        ^ ( __tv_res_unsup ( string_data . f00 name ) `a value put into memory where none was taken out, in checked code` )
+    } {}
     ? && journal ( __tv_glue_astray m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot in the panic journal whose destructor a panic leaves out` ) } {}
     ? && journal ( __tv_journal_left f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot of its own left in the panic journal at a return` ) } {}
-    : s why ( ti_unset f00 m )
+    : s why ? != 0 ( nurl_str_len unset ) unset ( ti_unset f00 m )
     ^ ? == 0 ( nurl_str_len why ) r ( __tv_res_unsup ( string_data . f00 name ) why )
 }
 
@@ -6169,7 +6191,7 @@ $ `tv_init.nu`
 // Only what it finds wrong is asked, where the parted function is found wrong or cannot
 // be made.
 @ __tv_check_cases LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
-    ? ! ( tow_must f00 ctx ) { ^ ( __tv_check_whole f00 m ctx journal ) } {}
+    ? ! ( tow_must m f00 ctx ) { ^ ( __tv_check_whole f00 m ctx journal ) } {}
     ? ! ( ll_map_has . ctx asked `@__nurl_ret_own` ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a question of who owns a call's result, by a helper that is not nurlc's` ) } {}
     // (what is not read with each such result the caller's is not with two paths)
     ?? ( tow_owned f00 m ctx ) {
@@ -8081,11 +8103,13 @@ $ `tv_init.nu`
             : String l ( vec_at [String] . blk lines li )
             : s ls ( string_data l )
             ( vec_push [String] all_lines ( string_clone l ) )
-            ? && && ! takes_env == 0 ( map_len [String i] env_caps ) ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
+            // (a line that names no symbol is asked for none)
+            : b sym >= ( nurl_str_find ls `@` ) 0
+            ? && && && sym ! takes_env == 0 ( map_len [String i] env_caps ) ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
             ? && journal ( __tv_has_jraw l ) {
                 ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
             } {}
-            ? && && journal ( string_contains l `@nurl_journal_push_drop2` ) == . ( ll_jpush2 ls ) status -1 {
+            ? && && && sym journal ( string_contains l `@nurl_journal_push_drop2` ) == . ( ll_jpush2 ls ) status -1 {
                 ^ ( __tv_res_unsup fname `a journal registration not read` )
             } {}
             // (a clear whose key is a constant is decided; asked of the few lines that name one)
@@ -8148,7 +8172,7 @@ $ `tv_init.nu`
                     ( vec_push [String] st_val . ps val )
                 } {}
             } {}
-            ? && ! rel_read || && ( string_contains l `@__dropif` ) || ( string_contains l `@__dropif_` ) ( string_contains l `@__dropifv_` )
+            ? && && sym ! rel_read || && ( string_contains l `@__dropif` ) || ( string_contains l `@__dropif_` ) ( string_contains l `@__dropifv_` )
             && ( string_contains l `@__nurl_cloneif` ) || ( string_contains l `@__nurl_cloneif_` ) ( string_contains l `@__nurl_cloneifk_` ) {
                 ^ ( __tv_res_unsup fname `a release or clone not read` )
             } {}
@@ -8255,11 +8279,12 @@ $ `tv_init.nu`
         } {}
         = li + li 1
     }
+    : ( Vec b ) i1_marks ( ll_marks i1_alloca )
     = li 0
     ~ & < li nall > ( map_len [String i] i1_alloca ) 0 {
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
         // a line naming no i1 alloca is not read further
-        ? ( ll_names_one ls i1_alloca ) {
+        ? ( ll_names_marked ls i1_alloca i1_marks ) {
             : ( Slice u ) lt ( slice_of_str ls )
             : ~ i rhs_st 0
             : String lhs_e ?? ( ll_lhs_reg lt rhs_st ) { T r → r F → ( string_new ) }
@@ -8642,7 +8667,9 @@ $ `tv_init.nu`
                                             ? & g_tv_flagless | != -1 ( __tv_member_owner sv . pinfo def_idx . pinfo def_rhs load_src_idx load_src_ptr . pinfo local slot_idx borrowed ) & >= lsi 0 ( __tv_keeps_whole pinfo slot_idx flag_names slot_uncond ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) {
                                                 ( ll_map_set fl_view sl 1 )
                                             } {
-                                                = all_bor F
+                                                // (AGORA-2164: or what memory holds, read in its place and
+                                                // left there: a view of that)
+                                                ? ! && && g_tv_flagless >= lsi 0 ( tv_place_view m ctx f . pinfo def_idx . pinfo def_rhs sl sv ( string_data ( vec_at [String] load_src_ptr lsi ) ) ) { = all_bor F } {}
                                             }
                                         } {}
                                     } {}
@@ -14574,6 +14601,9 @@ $ `tv_init.nu`
     ( ll_map_set . ctx known_fn `__tv.slice_literal` 1 )
     // (a handle whose block goes, tv_box.nu: a sink of its one argument)
     ( ll_map_set . ctx known_fn `__tv.let_go` 1 )
+    // (…and a value taken out of memory, its place given another: the function's own, tv_put.nu)
+    ( ll_map_set . ctx ret_fresh `__tv.take_out` 2 )
+    ( ll_map_set . ctx known_fn `__tv.take_out` 1 )
     ( ll_map_set . ctx sink_of `__tv.let_go` ( vec_len [i] . ctx sink_arity ) )
     ( vec_push [i] . ctx sink_arity 1 )
     : ( Vec i ) first ( vec_new [i] )
@@ -14587,6 +14617,7 @@ $ `tv_init.nu`
     ( tws_asked m ctx )
     // (the helpers' own names there, where both are nurlc's)
     ? ( __tv_hown_canonical m ) { ( ll_map_set . ctx asked `@__nurl_hown_pub` 1 ) ( ll_map_set . ctx asked `@__nurl_ret_own` 1 ) } {}
+    ( tow_tellers m ctx )
     ( __tv_lent_always m ctx )
     : ( Vec TvFnRes ) out ( vec_new [TvFnRes] )
     : b journal & want_journal . m has_recover
