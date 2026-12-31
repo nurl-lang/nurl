@@ -168,7 +168,7 @@ $ `src/exec.nu`
     ( check `200 000 rows from four threads` == ( scalar s `SELECT COUNT(*) FROM big` ) 200000 )
     : s q `SELECT grp, COUNT(*), SUM(v), MIN(v), MAX(id) FROM big WHERE v >= 10 GROUP BY grp ORDER BY grp`
     : String plan ( text_of s ( nurl_str_cat `EXPLAIN ` q ) )
-    ( check `the plan deals the pages out to four threads` >= ( nurl_str_find ( string_data plan ) `Parallel Aggregate, workers: 4` ) 0 )
+    ( check `the plan deals the pages out to four threads` >= ( nurl_str_find ( string_data plan ) `Parallel Aggregate, workers: up to 4` ) 0 )
     : i t0 ( now_ms )
     : String par ( text_of s q )
     : i t1 ( now_ms )

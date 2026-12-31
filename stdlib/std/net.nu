@@ -211,6 +211,7 @@ raw : TcpListenerImpl { i raw i nt ? ( Locked ? ( Arc TlsCreds ) ) creds }
 
 // A listener's credentials, as its state holds them.
 @ __tls_creds ( Arc TlsSites ) sites s alpn_protocols → ?( Locked ? ( Arc TlsCreds ) ) {
+    ( _tls_acceptor_ensure )
     : ( Arc TlsCreds ) c ( arc_new [TlsCreds] @ TlsCreds { ( arc_clone [TlsSites] sites ) ( tls_alpn_pack alpn_protocols ) } )
     ^ @ ?( Locked ? ( Arc TlsCreds ) ) { T ( locked_new [? ( Arc TlsCreds )] @ ?( Arc TlsCreds ) { T c } ) }
 }
@@ -1302,8 +1303,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 @ __tls_accept_with TcpListener l * TlsCreds c i craw → !TcpConn NetErr {
     // The handshake chooses the certificates per ClientHello: by its
     // name, then by its signature_algorithms (tls_accept_sites).
-    : !TlsConn TlsErr r ( tls_accept_sites craw . c sites . c alpn )
-    ?? r {
+    ?? ( ta_accept ( _tls_acceptor ) craw . c sites . c alpn ) {
         F _ → ^ @ !TcpConn NetErr { F # NetErr NetTlsHandshake }
         T tc → ^ @ !TcpConn NetErr { T ( __tcp_conn_make 0 2 ( _tls_word tc ) T ) }
     }
@@ -1354,8 +1354,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
             : *TlsCreds cr ( arc_ptr [TlsCreds] a )
             : i w ( __tc_take_nt c )
             ? == w 0 { ^ @ !TcpConn NetErr { F # NetErr NetClosed } } {}
-            : !TlsConn TlsErr r ( tls_accept_over_sites ( dyn TlsTransport @ NtTlsStream { w } ) . cr sites . cr alpn )
-            ?? r {
+            ?? ( ta_accept_over ( _tls_acceptor ) ( dyn TlsTransport @ NtTlsStream { w } ) . cr sites . cr alpn ) {
                 F _ → ^ @ !TcpConn NetErr { F # NetErr NetTlsHandshake }
                 T tc → ^ @ !TcpConn NetErr { T ( __tcp_conn_make 0 2 ( _tls_word tc ) T ) }
             }
@@ -1385,10 +1384,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
         ^ v
     } {}
     ? != tlsh 0 {
-        // kind 2 = pure-NURL TLS server conn: its close_notify must be
-        // encrypted under the server write keys (tls_server_close);
-        // tls_close's alert uses the client direction.
-        ? == kind 2 { ( tls_server_close # TlsConn tlsh ) } { ( tls_close # TlsConn tlsh ) }
+        ( ts_close ( _tls_side # TlsConn tlsh ) # TlsConn tlsh )
         // …and the conn's owner of it goes back: the last one frees it.
         ( _tls_word_release tlsh )
     } { ( nurl_tcp_close raw ) }
@@ -1816,13 +1812,13 @@ raw : TcpShutterImpl { i raw i nt i tls }
         ^ @ !( Vec u ) NetErr { T v0 }
     } {}
     : TlsConn tc # TlsConn ( __conn_tlsptr c )
-    : !( Vec u ) TlsErr r ? == . ( __tci c ) kind 2 ( tls_server_read tc max ) ( tls_read tc max )
-    ?? r {
+    : ( Vec u ) v ( vec_new [u] )
+    ?? ( ts_read_into ( _tls_side tc ) tc v max ) {
         F e → {
             ^ @ !( Vec u ) NetErr { F ( __tls_read_err c e ) }
         }
-        T v → {
-            ? == ( vec_len [u] v ) 0 {
+        T n → {
+            ? == n 0 {
                 ^ @ !( Vec u ) NetErr { F # NetErr NetClosed }
             } {}
             ^ @ !( Vec u ) NetErr { T v }
@@ -1832,17 +1828,15 @@ raw : TcpShutterImpl { i raw i nt i tls }
 
 @ __tls_write_net TcpConn c ( Vec u ) bytes → !v NetErr {
     : TlsConn tc # TlsConn ( __conn_tlsptr c )
-    : !v TlsErr r ? == . ( __tci c ) kind 2 ( tls_server_write tc bytes ) ( tls_write tc bytes )
-    ?? r { T _ → ^ @ !v NetErr { T 0 } F _ → ^ @ !v NetErr { F ? == ( nurl_tcp_err_kind ( __conn_fd c ) ) 7 # NetErr NetTimeout # NetErr NetWrite } }
+    ?? ( ts_write ( _tls_side tc ) tc bytes ) { T _ → ^ @ !v NetErr { T 0 } F _ → ^ @ !v NetErr { F ? == ( nurl_tcp_err_kind ( __conn_fd c ) ) 7 # NetErr NetTimeout # NetErr NetWrite } }
 }
 
 // Two-buffer TLS write: the record layer seals `head`‖`body` into
-// records straight from the two buffers (see tls_server_write2), so the
+// records straight from the two buffers (tls_server_write2), so the
 // plaintext is never joined into one buffer first.
 @ __tls_write_net2 TcpConn c ( Vec u ) head ( Vec u ) body → !v NetErr {
     : TlsConn tc # TlsConn ( __conn_tlsptr c )
-    : !v TlsErr r ? == . ( __tci c ) kind 2 ( tls_server_write2 tc head body ) ( tls_write2 tc head body )
-    ?? r { T _ → ^ @ !v NetErr { T 0 } F _ → ^ @ !v NetErr { F ? == ( nurl_tcp_err_kind ( __conn_fd c ) ) 7 # NetErr NetTimeout # NetErr NetWrite } }
+    ?? ( ts_write2 ( _tls_side tc ) tc head body ) { T _ → ^ @ !v NetErr { T 0 } F _ → ^ @ !v NetErr { F ? == ( nurl_tcp_err_kind ( __conn_fd c ) ) 7 # NetErr NetTimeout # NetErr NetWrite } }
 }
 
 // with a clean peer shutdown. Caller frees the Vec on the Ok path.
@@ -1895,8 +1889,7 @@ raw : TcpShutterImpl { i raw i nt i tls }
         // TLS: records are opened in place in the connection's record
         // buffer and the plaintext copied once, straight into `buf`.
         : TlsConn tc # TlsConn ( __conn_tlsptr c )
-        : !i TlsErr r ? == . ( __tci c ) kind 2 ( tls_server_read_into tc buf max ) ( tls_read_into tc buf max )
-        ?? r {
+        ?? ( ts_read_into ( _tls_side tc ) tc buf max ) {
             T n → {
                 ? == n 0 { ^ @ !i NetErr { F # NetErr NetClosed } } {}
                 ^ @ !i NetErr { T n }
@@ -1974,9 +1967,7 @@ raw : TcpShutterImpl { i raw i nt i tls }
     : i tls ( __conn_tlsptr c )
     ? == tls 0 { ^ @ !( Vec u ) NetErr { T ( bytes_slice bytes 0 ( vec_len [u] bytes ) ) } } {}
     : TlsConn state # TlsConn tls
-    : !( Vec u ) TlsErr result ? == . ( __tci c ) kind 2
-    ( tls_server_prepare_write state bytes ) ( tls_prepare_write state bytes )
-    ?? result {
+    ?? ( ts_prepare_write ( _tls_side state ) state bytes ) {
         T wire → ^ @ !( Vec u ) NetErr { T wire }
         F _ → ^ @ !( Vec u ) NetErr { F NetClosed }
     }
@@ -1993,9 +1984,7 @@ raw : TcpShutterImpl { i raw i nt i tls }
         ^ @ !v NetErr { T 0 }
     } {}
     : TlsConn state # TlsConn tls
-    : !v TlsErr result ? == . ( __tci c ) kind 2
-    ( tls_server_prepare_write2_to state out head body ) ( tls_prepare_write2_to state out head body )
-    ?? result {
+    ?? ( ts_prepare_write2_to ( _tls_side state ) state out head body ) {
         T _ → ^ @ !v NetErr { T 0 }
         F _ → ^ @ !v NetErr { F NetClosed }
     }
@@ -2007,11 +1996,11 @@ raw : TcpShutterImpl { i raw i nt i tls }
 @ tcp_prepare_control_to TcpConn c ( Vec u ) out → i {
     : i tls ( __conn_tlsptr c )
     ? == tls 0 { ^ 0 } {}
-    : ~ * TlsConnImpl state ( _tls_ptr # TlsConn tls )
+    : *TlsConnImpl state ( _tls_ptr # TlsConn tls )
     ? != . state closed 0 { ^ 0 } {}
     ? & == . state update_pending 0 == . state fatal_alert 0 { ^ 0 } {}
     : i before ( vec_len [u] out )
-    ( _tls_control_to . state 0 out ? == . ( __tci c ) kind 2 0 1 )
+    ( ts_control_to ( _tls_side # TlsConn tls ) # TlsConn tls out )
     ^ - ( vec_len [u] out ) before
 }
 
@@ -2058,8 +2047,7 @@ raw : TcpShutterImpl { i raw i nt i tls }
     : i raw ( __conn_fd c )
     : i tls ( __conn_tlsptr c )
     ? != tls 0 {
-        : ~ * TlsConnImpl state ( _tls_ptr # TlsConn tls )
-        ?? ( _tls_try_read_into_in . state 0 ? == . ( __tci c ) kind 2 1 0 bytes max ) {
+        ?? ( ts_try_read_into ( _tls_side # TlsConn tls ) # TlsConn tls bytes max ) {
             T count → { ^ @ !i NetErr { T count } }
             F error → {
                 ^ @ !i NetErr { F ?? error {
@@ -2234,7 +2222,7 @@ unsafe & `c` @ nurl_tcp_sendfile i conn i fd i off i n → i
     : i tls ( __conn_tlsptr c )
     // Another transport has no kernel to copy from the page cache: it
     // takes the read-and-write path below.
-    : b kernel ? ( __tc_is_nt c ) F ? == tls 0 T ( tls_ktls_tx_ready # TlsConn tls )
+    : b kernel ? ( __tc_is_nt c ) F ? == tls 0 T ( ts_ktls_tx_ready ( _tls_side # TlsConn tls ) # TlsConn tls )
     : ~ i sent 0
     ? kernel {
         // The socket's runtime handle: a TLS connection's own (__conn_fd),

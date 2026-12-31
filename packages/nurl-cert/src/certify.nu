@@ -89,6 +89,9 @@ $ `stdlib/std/pfile.nu`
     ( Vec String ) cut
     // is `why` that the core IR can not be read?
     b unread
+    // the program's functions in the term's order, `def fn<k>`'s the k-th; what
+    // the translator makes of closures and spawns is behind them (AGORA-2135)
+    ( Vec String ) names
 }
 
 // (AGORA-1187) The names of the library functions the translation `tr`
@@ -215,7 +218,7 @@ open A2 C
     // no more than another: asked of the whole core IR, which verify reads,
     // before anything is left out of it)
     : String mst ( cert_make_starts_thread ( string_data text ) )
-    ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) F } } {}
+    ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) F ( vec_new [String] ) } } {}
     : ( Vec TlMiss ) gone ( vec_new [TlMiss] )
     : ( Vec String ) cut ( vec_new [String] )
     : ~ String core ( string_clone text )
@@ -227,7 +230,7 @@ open A2 C
         // no function of it left out to hide it)
         : String iw ( __ct_internal tr )
         ? > ( string_len iw ) 0 {
-            ^ @ Translated { F ( string_new ) iw ( __ct_internal_first . tr miss ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) T }
+            ^ @ Translated { F ( string_new ) iw ( __ct_internal_first . tr miss ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) T ( vec_new [String] ) }
         } {}
         : ( Vec String ) left ( vec_new [String] )
         : ~ i k 0
@@ -270,7 +273,7 @@ open A2 C
         }
     } {}
     ( vec_append [TlMiss] . tr miss gone )
-    ^ @ Translated { T ( string_clone . tr lean ) ( string_new ) . tr miss . tr stubs . tr libs core cut F }
+    ^ @ Translated { T ( string_clone . tr lean ) ( string_new ) . tr miss . tr stubs . tr libs core cut F . tr names }
 }
 
 // Where the translation `tr` met a core IR it cannot read (`internal: …`), or
@@ -345,16 +348,17 @@ open A2 C
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
     : ( Vec String ) libs ( vec_new [String] )
-    : !String String r ? all ( tolean_translate_fns ( string_data text ) miss stubs libs bodies ) ( tolean_translate ( string_data text ) )
+    : ( Vec String ) names ( vec_new [String] )
+    : !String String r ? all ( tolean_translate_fns ( string_data text ) miss stubs libs names bodies ) ( tolean_translate ( string_data text ) )
     ^ ?? r {
         T lean → {
             // (AGORA-1639: a global made by what may start a thread is no
             // global of the model's, `A3.Made`: the program has no term)
             : String mst ( cert_make_starts_thread ( string_data text ) )
-            ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) F } } {}
-            ^ @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs libs ( string_clone text ) ( vec_new [String] ) F }
+            ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) ( string_clone text ) ( vec_new [String] ) F ( vec_new [String] ) } } {}
+            ^ @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs libs ( string_clone text ) ( vec_new [String] ) F names }
         }
-        F why → @ Translated { F ( string_new ) why miss stubs libs ( string_clone text ) ( vec_new [String] ) ( tolean_unread ) }
+        F why → @ Translated { F ( string_new ) why miss stubs libs ( string_clone text ) ( vec_new [String] ) ( tolean_unread ) names }
     }
 }
 
@@ -690,6 +694,66 @@ open A2 C
         = k + k 1
     }
     ^ ( __ct_first_line s )
+}
+
+// Is the function `name` one of those the checker refuses?
+@ __ct_is_refused RefusedFns r ( Vec String ) names String name → b {
+    : ~ i k 0
+    ~ < k ( vec_len [i] . r at ) {
+        : i f ( vec_at [i] . r at k )
+        ? & < f ( vec_len [String] names ) ( string_eq name ( vec_at [String] names f ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The function `fn<f>` of the term, by its name and place in the source, into `o`.
+@ __ct_refused_name inout String o i f ( Vec String ) names ( Vec FnRow ) fns → v {
+    ? >= f ( vec_len [String] names ) {
+        ( string_push_str o `what the translator makes of a closure (fn` )
+        ( string_push_int o f )
+        ( string_push_str o ` of Program.lean)` )
+        ^
+    } {}
+    : String name ( string_clone ( vec_at [String] names f ) )
+    // (a file's private `__f` is `__f__fp12` in the core IR)
+    : i mark ( nurl_str_find ( string_data name ) `__fp` )
+    ( string_push_str o ? > mark 0 ( nurl_str_slice ( string_data name ) 0 mark ) ( string_data name ) )
+    // (one that is not the program's own is the library's)
+    : ~ i j 0
+    ~ & < j ( vec_len [FnRow] fns ) ! ( string_eq name . ( vec_at [FnRow] fns j ) name ) { = j + j 1 }
+    ? < j ( vec_len [FnRow] fns ) {
+        ( string_push_str o ` at ` )
+        ( string_push_str o ( string_data . ( vec_at [FnRow] fns j ) file ) )
+        ( string_push_char o 58 )
+        ( string_push_str o ( string_data . ( vec_at [FnRow] fns j ) line ) )
+    } { ( string_push_str o ` of the library` ) }
+}
+
+// Why the program is refused: the functions the checker refuses, the first
+// three by name and place, or the program where none is alone (its entry, a
+// condition on the whole of it) or Lean did not say; and the checker, by the
+// name of its verdict. `proved`: the kernel proved it in a run of its own.
+@ __ct_refused_why RefusedFns r ( Vec String ) names ( Vec FnRow ) fns b threads b cond b globs b proved → String {
+    : ~ String o ( string_from `the verified checker refuses ` )
+    : i n ( vec_len [i] . r at )
+    ? == n 0 { ( string_push_str o `the program` ) } {}
+    : ~ i k 0
+    ~ & < k n < k 3 {
+        ? > k 0 { ( string_push_str o ? & == k 1 == n 2 ` and ` `, ` ) } {}
+        ( __ct_refused_name o ( vec_at [i] . r at k ) names fns )
+        = k + k 1
+    }
+    ? > n 3 {
+        ( string_push_str o ` and ` )
+        ( string_push_int o - n 3 )
+        ( string_push_str o ` more` )
+    } {}
+    ( string_push_str o ` (C.` )
+    ( string_push_str o ? globs `certOKGB` ? threads `certOK3B` `certOK2B` )
+    ? cond { ( string_push_str o `A` ) } {}
+    ( string_push_str o ? proved ` is false, proved by the kernel)` ` is false)` )
+    ^ o
 }
 
 // The status of a program's own functions that the translation covered:
@@ -1870,6 +1934,8 @@ open A2 C
     : ~ String verdict ( string_from `accepted` )
     // (`error`, and it was a signal that stopped Lean: exit 4, not 1)
     : ~ b undecided F
+    // (`refused`: the functions the checker refuses, AGORA-2135)
+    : ~ RefusedFns refused @ RefusedFns { F ( vec_new [i] ) }
     : ~ String reason ( string_new )
     : ~ Translated tr ( cert_translate . rc core T T )
     // (AGORA-1305) a term that reads library bodies has nothing assumed; if
@@ -2084,45 +2150,36 @@ open A2 C
             = pb_waited T
         } {}
         : LeanRun lr ( cert_lean_check4 ( string_data . o lean ) ( string_data formal ) out ( string_data work ) try_elab try_caps try_drops prebuilt )
-        ? ( cert_lean_refused . lr log ) {
+        : b said ( cert_lean_refused . lr log )
+        : b failed | ! . lr ran ( cert_lean_has_error . lr log )
+        // (not after a run that a signal stopped: it says of no part that it failed)
+        ? | said & failed == 0 . lr signal {
+            = refused ( cert_lean_refused_fns ( string_data . o lean ) ( string_data formal ) out ( string_data work ) cond . lr log )
+        } {}
+        // (Lean's explanation of the failure may itself fail on a deep
+        // term: the refusal is then proved in a run of its own)
+        : Refutation rf ? & & ! said failed == 0 . lr signal ( cert_lean_refutes ( string_data . o lean ) ( string_data formal ) out ( string_data work ) threads cond globs . lr log refused ) @ Refutation { F 0 0 . lr signal }
+        ? | said . rf proved {
             = verdict ( string_from `refused` )
-            = reason ( string_from ? globs ? cond `the verified checker refuses the program (C.certOKGBA is false)` `the verified checker refuses the program (C.certOKGB is false)`
-            ? & threads cond `the verified checker refuses the program (C.certOK3BA is false)`
-            ? threads `the verified checker refuses the program (C.certOK3B is false)`
-            ? cond `the verified checker refuses the program (C.certOK2BA is false)`
-            `the verified checker refuses the program (C.certOK2B is false)` )
+            = reason ( __ct_refused_why refused . tr names fns threads cond globs ! said )
         } {
-            // (Lean's explanation of the failure may itself fail on a deep
-            // term: the refusal is then proved in a run of its own)
-            : b failed | ! . lr ran ( cert_lean_has_error . lr log )
-            // (not after a run that a signal stopped: it says of no part that it failed)
-            : Refutation rf ? & failed == 0 . lr signal ( cert_lean_refutes ( string_data . o lean ) ( string_data formal ) out ( string_data work ) threads cond globs . lr log ) @ Refutation { F 0 0 . lr signal }
-            ? . rf proved {
-                = verdict ( string_from `refused` )
-                = reason ( string_from ? globs ? cond `the verified checker refuses the program (C.certOKGBA is false, proved by the kernel)` `the verified checker refuses the program (C.certOKGB is false, proved by the kernel)`
-                ? & threads cond `the verified checker refuses the program (C.certOK3BA is false, proved by the kernel)`
-                ? threads `the verified checker refuses the program (C.certOK3B is false, proved by the kernel)`
-                ? cond `the verified checker refuses the program (C.certOK2BA is false, proved by the kernel)`
-                `the verified checker refuses the program (C.certOK2B is false, proved by the kernel)` )
-            } {
-                ? failed {
-                    // (Lean could not decide: the environment failed, not the
-                    // program; cert_certify keeps the bundle there was)
-                    = env_failed T
-                    = verdict ( string_from `error` )
-                    ? != 0 . rf signal {
-                        = undecided T
-                        = reason ( string_from `undecided: signal ` )
-                        ( string_push_int reason . rf signal )
-                        ( string_push_str reason ` stopped Lean before it had checked the program` )
-                        ? == 9 . rf signal { ( string_push_str reason ` (as a machine does that has no memory left)` ) } {}
-                    } {
-                        = reason ( string_from `Lean did not check the claims: ` )
-                        ( string_push_str reason ( string_data ( __ct_first_line . lr log ) ) )
-                    }
-                    ( nurl_eprint ( string_data . lr log ) )
-                } {}
-            }
+            ? failed {
+                // (Lean could not decide: the environment failed, not the
+                // program; cert_certify keeps the bundle there was)
+                = env_failed T
+                = verdict ( string_from `error` )
+                ? != 0 . rf signal {
+                    = undecided T
+                    = reason ( string_from `undecided: signal ` )
+                    ( string_push_int reason . rf signal )
+                    ( string_push_str reason ` stopped Lean before it had checked the program` )
+                    ? == 9 . rf signal { ( string_push_str reason ` (as a machine does that has no memory left)` ) } {}
+                } {
+                    = reason ( string_from `Lean did not check the claims: ` )
+                    ( string_push_str reason ( string_data ( __ct_first_line . lr log ) ) )
+                }
+                ( nurl_eprint ( string_data . lr log ) )
+            } {}
         }
         // The bundle keeps Elab.lean only for a program the checker accepts
         // and a run that proved Cert.elab on the standard axioms; otherwise
@@ -2449,6 +2506,11 @@ open A2 C
                                     = st ( string_from `open` )
                                     = why ( string_from `translated; the program is not: ` )
                                     ( string_push_str why ( string_data reason ) )
+                                } {}
+                                // (one the checker has nothing against, where
+                                // it is known which it refuses)
+                                ? & & ( nc_is verdict `refused` ) . refused known ! ( __ct_is_refused refused . tr names . f name ) {
+                                    = st ( string_from `open` )
                                 } {}
                             }
                         }

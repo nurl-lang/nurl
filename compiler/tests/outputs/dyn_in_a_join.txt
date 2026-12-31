@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+bound: 1 ~1bound: 2 ~2
+of literals: 3 ~3of literals: 4 ~4
+of a local: 5 ~5of a local: 6 ~6 ~5
+one made elsewhere: 7 ~7one made elsewhere: 8 ~8
+ ~9assigned: 10 ~10 ~9assigned: 11 ~11
+nested, and of a block: 12 ~12nested, and of a block: 13 ~13nested, and of a block: 14 ~14
+of a match: 15 ~15of a match: 16 ~16of a match: 17 ~17
+ ~18borrowed by a call: 18
+ ~20taken by a call: 20
+thrown away: ~22

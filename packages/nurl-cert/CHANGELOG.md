@@ -1,12 +1,28 @@
 # Changelog
 
-## [0.33.20] — 2026-12-31
+## [0.33.22] — 2026-12-31
 
 ### Changed
 
+- **A counted handle's making** (AGORA-2206). `tv` had no answer for `shared_new`, `arc_new` and `rc_new`, which put a value in a new block and hand its address back. It now reads that the block is new and of its type's size, has one owner, takes the value once and in the place its destructor takes it from, that nothing is called on the way, and that the address goes nowhere but into the handle.
 - **Two addresses that are one** (AGORA-2199). Where a part of a value is handed on under another name, nurlc leaves the value's drop flag to a comparison of the two addresses, and the function had no answer ("a drop flag given a computed value"). What each slot holds is followed over all paths, and where both addresses are read out of what one value was, the comparison is known, and with it the flag, and whether a copy is made (`@__nurl_cloneif_T`).
 - **Paths that meet only to return** (AGORA-2199) need not hold the same in every slot: where that stops the walk, each is read with a return of its own.
-- Of 323 programs, 144 more functions are `validated`, and none fewer.
+- Of 323 programs, 1,387 more functions are `validated`, and none fewer; `tv` takes 2 % fewer instructions on the two largest.
+
+## [0.33.21] — 2026-12-31
+
+### Changed
+
+- **A refusal says which function is refused** (AGORA-2135): `the verified checker refuses __host_say at src/board_cli.nu:172 (C.certOK2BA is false, proved by the kernel)`, where it was "the program", for one function of 718. Up to three are named, and counted from there. Lean's compiled code finds them, in the parts of a large program that failed; the kernel then proves the refusal of the first. In the manifest these functions are `refused` and the others `open`: every function of a refused program was `refused`. Where every function is accepted and the entry or a condition on the whole program is not, it is still "the program".
+- Lean reads a large program's term in three quarters of the time (AGORA-2135): under the `kernel` profile no code is made of it. packages/RISC-V-emulator, 718 functions: 36 → 27 s in each run of Lean, and the check of its claims 342 → 314 s and 4.0 → 3.7 GB.
+
+Requires NURL 0.107.1. (The versions from 0.33.17 on said 0.106.0, with which it does not compile.)
+
+## [0.33.20] — 2026-12-31
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2170) where a function that returns `s` hands back text of its own on some paths, joined there or a copy of text in an element, and a literal on the others. The term had the literal as a number and the copy as the view it is made of. nurlc says now of a function that each of its answers is its own or a literal (`ret_text=1` in the core IR), and the term has a fresh text for both. `grpc_header_value`, one of the functions `nproxy` is refused for, is accepted.
 
 ## [0.33.19] — 2026-12-31
 
