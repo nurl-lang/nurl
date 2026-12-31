@@ -5837,6 +5837,28 @@ raw @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller_rb
     ^ F
 }
 
+// How many records the driver runs until it looks around; -1 in a metered run,
+// whose fuel is all there is.
+// Fuel is a plain countdown there, never the sentinel: `-1` (unlimited)
+// becomes a budget nothing can outlive, so the per-instruction cost is
+// `dec` + `js` instead of a load, a zero-test, a conditional decrement
+// and a store. Decrement-then-test still executes exactly `fuel`
+// instructions before trapping, and the sentinel is restored on the
+// way out so the field keeps its public meaning.
+@ __look_every inout InterpImpl it → i {
+    ? >= . it fuel 0 { ^ -1 } {}
+    // (A program with threads looks whether one of them has ended it.)
+    ? . it shared_mem { ^ 1048576 } {}
+    ^ ? & ( __jit_on it ) != 0 g_ripe ( __tier_step ) 4611686018427387904
+}
+
+// The driver's budget after a call that spent it: `left` anew, or what it was
+// (`fuel`) where the next loop's head is to look at what is running. Where the
+// run is over, halted; the frames have their positions from the call.
+@ __renew inout InterpImpl it i fuel i left → i {
+    ^ ? & ! ( __run_over it ) . it shared_mem left fuel
+}
+
 // SAFETY: the driver reads and writes a frame's slots and the function's
 // records through their addresses. A function gets here only through
 // __pfunc_for, that is validated: the operand stack has the height the
@@ -5917,18 +5939,8 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
     : ~ * i rbase # *i 0
     : ~ i pc 0
     : ~ i pend 0
-    // Fuel is a plain countdown here, never the sentinel: `-1` (unlimited)
-    // becomes a budget nothing can outlive, so the per-instruction cost is
-    // `dec` + `js` instead of a load, a zero-test, a conditional decrement
-    // and a store. Decrement-then-test still executes exactly `fuel`
-    // instructions before trapping, and the sentinel is restored on the
-    // way out so the field keeps its public meaning.
-    : i fuel0 . it fuel
-    : b looks & & ( __jit_on it ) != 0 g_ripe == 0 . it shared_mem
-    // (A program with threads looks whether one of them has ended it.)
-    : i step ? . it shared_mem 1048576 ( __tier_step )
-    : ~ i fuel ? < fuel0 0 ? | looks . it shared_mem step 4611686018427387904 fuel0
-    : i left ? < fuel0 0 step -1  // the budget once this one is spent
+    : i left ( __look_every it )  // the budget once this one is spent
+    : ~ i fuel ? < left 0 . it fuel left
     // 1 once a call has moved the frame stack: the inner loop then ended at
     // a call, not at the end of the body, so there is nothing to return.
     : ~ i tail 0
@@ -6027,8 +6039,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                             } {}  // import: nothing moved, continue with the next record
                                                                                                                                                                                                                         }
                                                                                                                                                                                                                         ? != 0 . it halt { ( __fr_setpos tp r0 ) = tail 1 = pc pend } {
-                                                                                                                                                                                                                            // (after the call, so that a budget that lasts costs one test)
-                                                                                                                                                                                                                            ? < fuel 0 { ? ( __run_over it ) { ( __fr_setpos tp pc ) = tail 1 = pc pend } { ? . it shared_mem { = fuel left } {} } } {}
+                                                                                                                                                                                                                            ? < fuel 0 { = fuel ( __renew it fuel left ) ? != 0 . it halt { = tail 1 = pc pend } {} } {}
                                                                                                                                                                                                                         }
                                                                                                                                                                                                                     } {
                                                                                                                                                                                                                         ? == op 51 { = . rbase ra rb } {  // __R_CONST
@@ -6236,8 +6247,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             } {}  // import: nothing moved, continue with the next record
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? != 0 . it halt { ( __fr_setpos tp r0 ) = tail 1 = pc pend } {
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            // (after the call, so that a budget that lasts costs one test)
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? < fuel 0 { ? ( __run_over it ) { ( __fr_setpos tp pc ) = tail 1 = pc pend } { ? . it shared_mem { = fuel left } {} } } {}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? < fuel 0 { = fuel ( __renew it fuel left ) ? != 0 . it halt { = tail 1 = pc pend } {} } {}
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 }
@@ -6394,7 +6404,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
         ( __frame_recycle cw )
         = cw nx
     }
-    = . it fuel ? < fuel0 0 -1 ? < fuel 0 0 fuel
+    = . it fuel ? >= left 0 -1 ? < fuel 0 0 fuel
 }
 
 @ exec_func Interp h i fidx → v {
