@@ -10,6 +10,259 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.109.0] — 2026-12-31
+
+### Added
+
+- **MD5, SHA-1, SHA-384 and SHA-512 of a message in pieces** (AGORA-2166):
+  `md5_init`, `md5_update` and `md5_final`, and the same for `sha1` and `sha512`,
+  as `std/hash_sha256.nu` has them; SHA-384 is `sha384_init`, and then
+  `sha512_update` and `sha512_final`. What is larger than memory can be hashed.
+- **`bufreader_read_line_lf`** (std/bufio): a line without its `\n`, and with the
+  `\r` before it, which `bufreader_read_line` and `_into` take away as well; it
+  says whether there was a `\n`.
+
+- **`stat_same`** (std/fs): whether two `FileStat`s are of one file, whatever the
+  names. **`PFILE_WRITE`** (std/pfile): a file one may write to but not read.
+
+- **`fs_set_owner`**, **`fs_copy_acl`** and **`fs_umask`** (std/fs, AGORA-2166):
+  `chown` and `lchown`, a file's access control list for the one that takes its
+  place (on Linux; elsewhere none is copied, and that is no error), and `umask`.
+  **`flush_all`** (core/io) flushes standard output and says whether all that was
+  printed has got out: for a program that goes on, as a shell does behind
+  `cmd > file`.
+
+- **DEFLATE and gzip in pieces** (AGORA-2174): `deflate_init`, `deflate_update`,
+  `deflate_final` and the same for `inflate` (std/deflate), `gzip` and `gunzip`
+  (ext/compress). Between two calls a codec holds three to five MB at the most,
+  whatever goes through and however long a block of it is. To that come the piece
+  that is handed over and what it stands for, which goes on the end of `out`: hand
+  over some ten or a hundred KB at a time, and empty `out` each time. Packing takes
+  2 % more instructions than of a whole buffer, and the result is some tenths of a
+  percent larger. Many small gzip members in one piece take time in proportion to
+  their number.
+- **A tar archive a member at a time** (ext/tar, AGORA-2174): `tar_head_bytes`
+  writes a header, `tar_scan_block` and `tar_scan_more` read one, GNU's long
+  names and pax records too (of one member and of all that follow), and
+  `tar_name_ok` says whether a name stays under the directory. `tar_create` and `tar_parse` are as they were.
+
+- **`Atomics` in `std/atomic.nu`** (AGORA-2187): many words that threads share, side
+  by side in one block of 8 bytes each (`atomics_new`, `_len`, `_load`, `_store`,
+  `_add`). An `Atomic` takes a block of its own, some 40 bytes.
+
+### Changed
+
+- **Breaking: a closure may not hand back a closure that changes part of what it captured** (AGORA-1989). `g \ → ( @ v ) { ^ ( mk . c f ) }`, where what `mk` makes pushes into its argument, changed `c.f`, or read freed memory once `c.f` was given another value. It would change a copy now, so it is refused. Migration: hand the value to the outer closure as an argument, `g \ ( Vec i ) p → ( @ v ) { ^ ( mk p ) }`, `( g . c f )`, which works as before.
+- **Breaking: a closure may not hand back a closure over the raw text of a `: ~` binding it captured** (AGORA-1989). `\ → ( @ i ) { : s t ( string_data . c a )  ^ \ → i { ^ ( nurl_str_len t ) } }` read freed memory once `c` was given another value; of a binding that is not `: ~` it was refused already. Migration: give the inner closure a copy with a name, `: String q ( mem_dup . c a )  ^ \ → i { ^ ( string_len q ) }`.
+
+- **zstd's levels 13 to 19 (std/zstd) write other bytes than before**, and fewer
+  of them as a rule (AGORA-2196): up to 4.5 % less for JSON, source, prose and a
+  program. Any decoder reads them, as before.
+
+### Performance
+
+- **A program without TLS holds no TLS** (AGORA-1441). `std/net.nu` reads and
+  writes connections of which some may be TLS ones, so every program with a TCP
+  connection in it was compiled with the ciphers, the handshake's half and their
+  variants for each processor. A TLS connection brings them with it now
+  (`TlsSide` in `std/tls.nu`), and a listener with certificates the server's
+  handshake. An HTTP server without certificates takes 3,130 M instructions to
+  compile where it took 6,747 M, and its binary is 302 KB where it was 942 KB; a
+  TCP client, 551 M for 1,592 M and 37 KB for 160.
+- **An impl of the library is compiled where its type is used** (AGORA-1441), as
+  a type's drop and copy have been, and a trait where its name is. Importing
+  `std/net.nu` and using nothing of it takes 470 M instructions, not 1,527 M.
+
+- **A program's private name reaches no other file's** (AGORA-1441). A function
+  `__fail` of the program had the library's functions of that name, and all that
+  they call, compiled beside it. nurldb takes 5,837 M instructions to compile,
+  not 9,522 M: it was the ciphers again, through a name.
+
+- **A 64-bit variable that a mask keeps below 2^32 is computed in 32 bits**
+  (AGORA-1701): `= state & + * state a c 0xffffffff`, as in a random number
+  generator or a hash. LLVM did not find out that the upper half is empty, and ran
+  the steps of an unrolled loop one after another. `prefix_scan` takes 10.6 ms
+  instead of 24.4, `packet_classifier` 51.9 instead of 61.1; nothing changes in
+  the source, and a compile costs the same.
+
+- **`nurl_addc_lo` and `nurl_addc_hi` share one sum** (AGORA-1725), as the halves
+  of a product do. X25519 takes 1.7 % fewer instructions on x86-64; on
+  WebAssembly in nwasm it takes 4 % fewer and Poly1305 4.5 %. RSA, P-256 and
+  P-384 take what they did.
+
+- `md5_pure` takes 15 % fewer instructions, `sha1_pure` 8 %, and neither depends
+  on what the compiler finds worth inlining (AGORA-2166).
+
+- **The compiler that `./build.sh` keeps is linked whole again** (AGORA-2189).
+  Its code was generated in four parts, which cost 0.45 % more processor time
+  and 1 MB more memory over `nurlc.nu`. The full build takes 184 s where it
+  took 229 s before 0.108.0.
+
+- **SHA-256 on several threads** (AGORA-2193). The tables that the library builds
+  once and all threads read (SHA-2's and Keccak's constants, CRC, base64, P-256,
+  X25519, ML-KEM, inflate) lay in the heap of the thread that came first, on cache
+  lines with whatever else it has there. Where that thread writes its neighbour all
+  the time, each write takes the line from all who read the table: on four threads
+  a SHA-256 took 1.7 times as long for each as on one, a SHA3-256 1.4 times. Each
+  table has lines of its own now, and it takes the same.
+
+- **`zstd_encode_at` at the levels 13 to 19 is 1.5 to 6 times as fast**
+  (AGORA-2196): 27 MB of JSON at level 19 take 42 seconds, not 241, and 111 MB of
+  memory; the C library takes 26 seconds for a result that is 1.7 % larger. The
+  matches come from a search tree in place of a chain, a block starts with the
+  prices that the one before it has come to, the parses after the first look at the
+  matches that it found and not at the text again, and they stop when they no longer
+  take anything off.
+
+- The check that a text is ASCII, asked for each attribute of a span, a log
+  record and a measurement, is inlined in a program built in parts, too: a log
+  record takes 5 % fewer instructions there, a recorded span 1.5 % (AGORA-2205).
+
+- **A large program built in parts is nearly as fast as one built whole again**
+  (AGORA-2207). Since 0.108.0 a program of 400 KB of IR and more is compiled in parts,
+  and one of many small calls took up to a fifth more instructions for it. What a part
+  calls of another is in it now up to 2,400 bytes of IR, not 1,600, and up to 32,000
+  where a single function names it, and it is `internal` there. Instructions more than
+  the same program built whole, before and now: `nurlbox sort` 17.5 and 2.7 %, a recorded
+  span 10.8 and none, a log record 6.2 and none, a time with attributes 10.9 and 6.9 %.
+  A build after an edit of the program's own file takes up to 0.8 s longer.
+
+### Fixed
+
+- **A `( dyn Trait v )` after a call that lends its result** (AGORA-1441) is a
+  value of its own again: `( take ( lent b ) ( dyn Shape v ) )`, with a `sink`
+  parameter, was refused with "a borrowed '%Shape' would have to be copied here".
+- **A `TcpConn` made of a server's `TlsConn`** (`tcp_conn_from_tls`) writes under
+  the server's keys. It wrote under the client's, which its peer could not read.
+
+- **A closure that a closure hands back owns what it reads** (AGORA-1989). `: ( @ ( @ i ) ) g \ → ( @ i ) { ^ ( lens ( vec_at [String] c 0 ) ) }`: what `( g )` gave still read the element after `c` was given another, or after the function that owned `c` returned. Use after free in safe code. Where what is handed back views something the body captured, it has its own copy of it now, as a closure stored in a struct does. One over an argument of the call alone stays a closure over the caller's value, as before.
+
+- **nurl-cert 0.33.18 certifies programs with a name that is a borrow on one
+  path and an owner on another** (AGORA-2102, AGORA-2104), `mermaid-server`,
+  `f5tts` and `anomaly` among them. The function with the name is assumed, and
+  the certificate says so.
+
+- "type 'Rec' has no field" stays on one line where a text with a line break
+  stands for the field's name.
+
+- **The payload of an option that an enum keeps stays with the enum** (AGORA-2149). `: | OE { Has ?X No }`, X a type that cannot be copied: `?? o { Has q → ?? q { T a → { : ~ X b a  ( vec_push [X] v b ) } F → {} } No → {} }` was accepted, and X's destructor ran twice, once for the Vec and once for the enum. So did a result's payload, one that an `=` gave to a name, and an enum of the function's own. Refused now, as a payload that sits in the enum itself always was. Read it where it is, or let the enum hold a handle that has a copy (an `Rc`).
+
+- **A text is read-only wherever a view of it is kept** (AGORA-2155). `: Held h @ Held { ( slice_of_str `abc` ) }  ( slice_put [u] . h text 0 # u 65 )` compiled, and wrote into the literal: a signal, or a write that is gone. The same through a `Vec` or an option of slices, an enum's payload, a struct that a function builds or fills, a closure that captured the slice and one it is handed to. Refused now, by the ownership engine, which follows what a value holds; AGORA-2111 followed names and calls. A struct that reads a text through its field stays as it was. Migration: write to a copy, `( slice_to_vec [u] … )`.
+
+- **`cmp_string` compared two Strings up to the first NUL** (AGORA-2166), so that
+  `a\0b` and `a\0c` were one key to a sort or an ordered map, though not to
+  `string_eq`. It compares all bytes. (And sorting 200,000 Strings takes 49 ms, not
+  59.)
+- **`fs_copy_file` emptied the file** when `src` and `dst` were the same one (by a
+  hard link or a symlink, too), and `dst` when `src` was a directory
+  (AGORA-2166). Both are errors now, `AlreadyExists` the first, and nothing is
+  written.
+- **On a unikernel's FAT volume every file had inode 1** (AGORA-2166), so that any
+  two were one file for whoever compares: each has a number of its own now, by its
+  name and by its handle (`fatfs_stat_id`, `fatfs_handle_id`). The files of the
+  image's archive have none (0).
+
+- **nurl-cert 0.33.14 proves a function that ends in `~ T { … }` and returns
+  from inside it** (AGORA-2168).
+
+- **nurl-cert 0.33.20 proves functions that hand back text of their own on
+  some paths and a literal on others** (AGORA-2170), `^ ( nurl_str_cat a b )`
+  beside `` ^ `` ``. `nurlc --emit-core` says it of a function: `ret_text=1`.
+
+- **nurl-cert 0.33.16 proves programs that hand a closure parameter to
+  `recover`** (AGORA-2171). `nurlc --emit-core` says of `recover` that it only
+  runs its closure.
+
+- `time_format` and its relatives write a year past 9999 (`10000-01-01`, not
+  `:000-01-01`) and one before year 0 (AGORA-2174).
+
+- Two TLS handshakes that hand their connections to the kernel at once no longer
+  race for the flag that says SIGPIPE is ignored (AGORA-2176).
+
+- An error in an instance of a generic struct points at the word of the template
+  that is wrong; it stood some columns to the left, and where the line began
+  inside a string it was replaced by "unterminated string". Three messages show
+  an instance's type as the program writes it (AGORA-2184).
+
+- `@ foo → foo { … }`, where no type `foo` is declared, is refused as every
+  unknown type is; nurlc wrote a module that LLVM refused. A wrong return type
+  of a generic function is reported in the program's file, not in
+  `<generic_ret>` (AGORA-2185).
+
+- A block or a select that ends in `break` or `continue` is refused wherever its value
+  is read, as a condition, an argument, a cast's operand, a field or an element;
+  nurlc wrote a module that LLVM refused. So is a global of an unknown type
+  inside an option or a closure's type, `: ~ ?Nowhere g 0` (AGORA-2190).
+
+- A function whose result lends a slice on its good side and owns its error,
+  `→ !( Slice u ) Err`, leaked every error: the caller was told that the call
+  lends. In v0.107.0 to v0.108.0 this reached results that view a struct of
+  slices, as psql's `pg_get_view`; in older versions, those that view what a
+  struct owns (AGORA-2192).
+
+- `= z ? c { ^ 1 } { break }`, an assignment whose value leaves in every arm,
+  compiles as the last statement of a block, to a variable, a field and an
+  element; LLVM refused the module (AGORA-2194).
+- `( f ? c { break } { continue } )` is refused, as with arms that return: such
+  a `?` gives no value (AGORA-2194).
+
+- An error in the parameters of a generic function stands in the file. It was
+  placed in a text named `<gsig>`, or nurlc ended with "cannot open '<gsig>'"
+  (AGORA-2197).
+- A binding whose value is a select is refused where it stands, and not at a
+  line of the text the select is compiled to (AGORA-2197).
+- `( Box 1 )` for a generic `Box`: the message no longer proposes
+  `@ Box { 1 }`, which is refused as well (AGORA-2195).
+
+- **A String that a method lends out of a trait object was read after the object had
+  gone** (AGORA-2198), where the object was made in the argument of the call or
+  handed back by a call there: `: String v ( nm ( dyn Show ( mk ) ) )`. It is copied
+  first now, as with any other temporary. An object that a function hands back as it
+  got it, `( see ( same ( dyn Show v ) ) )`, is released: it was no one's.
+- `^ ( nm o )`, `o` a trait object, hands on whose the result is where one type's
+  method lends it and another's makes it (AGORA-2198). It said that it was lent, and
+  what had been made leaked.
+- **A result that cannot be copied, lent out of an object that goes with the call, is
+  refused** (AGORA-2198): `: Conn c ( conn ( dyn Pool ( mk ) ) )`, where one type's
+  method hands back a field. It is what a plain function's temporary gets. Give the
+  object a name first.
+- A function that puts a number of its parameter away (`( vec_push v . p n )`) no
+  longer counts as one that keeps the parameter: a temporary handed to it leaked.
+
+- **A closure read a pointer from a dead stack slot** where it hands `. p 0` or
+  `. p f`, what a raw pointer `p` points at, to an `inout` parameter and outlives
+  the scope that made it (AGORA-2114). It took `p` by reference; the call changes
+  the memory, not `p`. Only `unsafe` code can hold such a pointer. In v0.108.0
+  this ended every module nwasm compiled to machine code that called back.
+
+- **`--no-dce`: a module that takes a trait object compiles in a program that makes
+  none** (AGORA-2133): `@ f %Shape d → i` in an imported file was written before the type
+  `%dyn.Shape`, and clang refused it. Nothing changes where functions are compiled on
+  demand.
+
+- **`toml_error` tells the right place** (AGORA-2133): a key given twice is told where
+  it stands and not where its value ends, columns count characters and not bytes, and
+  of a long line the part round the place is shown. A text that is TOML, but of a kind
+  the parser does not read, is no longer called none: `this cannot be read here`.
+
+### Known issues
+
+- **No soundness hole is known open.** Closed in this release: AGORA-1989,
+  AGORA-2149, AGORA-2155, AGORA-2198.
+- **`nurl-cert` accepts a program that writes into a string literal through a
+  slice** (AGORA-2212), with `slice_put` as an assumption. `nurlc` refuses every
+  such program that is known since 0.109.0, so this concerns certificates of
+  programs that an older `nurlc` compiled.
+- **A right program is refused** (AGORA-1894): in an arm of a match on a
+  temporary, a payload counts as used up after an inner scope in which a
+  `: ~` name of a join only borrowed it (`: ~ H z ? c a ( mk )`). Until the
+  fix ships, give the temporary a name before the match
+  (`: E e ( mk )  ?? e { … }`).
+- **A valid program can stop with a false panic** (AGORA-2071), and one that
+  should be refused gets the same panic when it runs. No memory is touched wrongly.
+- **A large program of many small calls runs a few per cent slower built in parts**
+  than built whole (AGORA-2115, AGORA-1765); `NURL_SPLIT=0` builds it whole.
+
 ## [0.108.0] — 2026-12-30
 
 ### Added
