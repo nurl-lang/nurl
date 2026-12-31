@@ -20,14 +20,15 @@ $ `stdlib/std/hash_keyed.nu`
 $ `stdlib/std/encode.nu`
 $ `stdlib/std/floatbits.nu`
 $ `stdlib/ext/json_doc.nu`
+$ `budget.nu`
 $ `files.nu`
 $ `pics.nu`
 $ `textscan.nu`
 $ `gltf_meshopt.nu`
 
-: GlTrouble { String why i room i pixels ( Dict i ) seen }
+: GlTrouble { String why Budget budget i pixels ( Dict i ) seen }
 
-@ _gl_trouble → GlTrouble { ^ @ GlTrouble { ( string_new ) 16777216 PICS_ROOM ( dict_new [i] ) } }
+@ _gl_trouble → GlTrouble { ^ @ GlTrouble { ( string_new ) ( budget_new 0 ) PICS_ROOM ( dict_new [i] ) } }
 
 inline @ _gl_bad GlTrouble e → b { ^ != 0 ( string_len . e why ) }
 
@@ -44,13 +45,25 @@ inline @ _gl_bad GlTrouble e → b { ^ != 0 ( string_len . e why ) }
 }
 
 // Room for `n` bytes more; F when the file has asked for too much.
-@ _gl_take inout GlTrouble e i n → b {
-    ? | < n 0 > n . e room {
-        ( _gl_fail e `the same data is used so often that it unfolds to far more than the file holds` )
-        ^ F
-    } {}
-    = . e room - . e room n
-    ^ T
+@ _gl_take inout GlTrouble e i n → b { ^ ( _gl_had e ( budget_take . e budget n ) ) }
+
+// What came of asking the budget, as a reason.
+@ _gl_had inout GlTrouble e b had → b {
+    ? had {} { ( _gl_fail e `the same data is used so often that it unfolds to far more than the file holds` ) }
+    ^ had
+}
+
+// n zeroes that the budget has room for; none where it has not, which is a reason.
+@ _gl_f32s inout GlTrouble e i n → ( Vec f32 ) {
+    : ( Vec f32 ) v ( budget_vec [f32] . e budget n 4 )
+    : b _h ( _gl_had e ! . . e budget over )
+    ^ v
+}
+
+@ _gl_u32s inout GlTrouble e i n → ( Vec u32 ) {
+    : ( Vec u32 ) v ( budget_vec [u32] . e budget n 4 )
+    : b _h ( _gl_had e ! . . e budget over )
+    ^ v
 }
 
 // A value of the JSON that others name is looked through once more: its members
@@ -69,7 +82,7 @@ inline @ _gl_bad GlTrouble e → b { ^ != 0 ( string_len . e why ) }
 
 // The file holds `bytes` more.
 @ _gl_give inout GlTrouble e i bytes → v {
-    = . e room + . e room * 64 bytes
+    ( budget_give . e budget bytes )
     = . e pixels + . e pixels * PICS_MOST bytes
 }
 
@@ -122,8 +135,10 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
     ^ ?? ( json_doc_get d v key ) { T x → ( _gl_i d x or ) F → or }
 }
 
+// bounded: NAME_MOST bytes for each value it is asked of; what is kept for many is budget_name's
 @ _gl_name JsonDoc d JsonAt v → String { ^ ( _tx_name ( json_doc_str d ( _gl_at d v `name` ) ) ) }
 
+// bounded: a text of the file, asked for once
 @ _gl_text JsonDoc d JsonAt v s key → String { ^ ( _tx_string ( json_doc_str d ( _gl_at d v key ) ) ) }
 
 @ _gl_flag JsonDoc d JsonAt v s key b or → b {
@@ -132,6 +147,7 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
 
 // The numbers of an array, `n` of them; `or` for those that are not there.
 @ _gl_nums JsonDoc d JsonAt v s key i n f or → ( Vec f ) {
+    // bounded: n is the reader's own, 16 at most
     : ( Vec f ) out ( vec_with_cap [f] n )
     : JsonAt a ( _gl_at d v key )
     : i have ( json_at_len a )
@@ -148,6 +164,7 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
 @ _gl_list JsonDoc d JsonAt v s key → ( Vec JsonAt ) {
     : JsonAt a ( _gl_at d v key )
     : i n ( json_at_len a )
+    // bounded: as many as the array has elements, two bytes each in the file
     : ( Vec JsonAt ) out ( vec_with_cap [JsonAt] n )
     : ~ JsonAt m ( json_doc_first d a )
     : ~ i k 0
@@ -170,6 +187,7 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
         ~ & < c n != ( slice_byte uri c ) 44 { = c + c 1 }
         ? >= c n { ^ @ ?( Vec u ) { F } } {}
         : String text ( string_from_slice uri + c 1 - - n c 1 )
+        // bounded: the text of one address in the file
         ? & >= c 11 ( _tx_is uri - c 6 `base64` ) {} { ^ @ ?( Vec u ) { T ( slice_to_vec [u] ( string_bytes text ) ) } }
         ^ ?? ( b64_decode_vec ( string_data text ) ) { T v → @ ?( Vec u ) { T v } F _ → @ ?( Vec u ) { F } }
     } {}
@@ -230,6 +248,7 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
             ? ( _tx_is version 0 `2.` ) {} { ( _gl_fail e `not glTF 2 (asset.version)` ) ^ @ ?Gltf { F } }
             : ( Vec JsonAt ) all_extensionsrequired ( _gl_list d root `extensionsRequired` )
             ~ x all_extensionsrequired {
+                // bounded: the names of the extensions the file needs
                 : String name ( _tx_string ( json_doc_str d x ) )
                 ? ( __known ( string_data name ) ) {} {
                     : ~ String w ( string_from `it needs the extension ` )
@@ -246,6 +265,7 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
             : ~ ( Vec GlView ) views ( vec_new [GlView] )
             ( __views d root . p bin own bufs views e )
             ? ( _gl_bad e ) { ^ @ ?Gltf { F } } {}
+            // bounded: the reader's own
             ^ @ ?Gltf { T @ Gltf { d . p bin own views ( _gl_list d root `accessors` ) ( mem_dup around ) } }
         }
     }
@@ -467,8 +487,9 @@ inline @ __rows ( Slice u ) b GlAcc a ( Slice f32 ) out i kind b norm → v {
 // The numbers of an accessor as floats, normalised where it says so.
 @ _gl_floats Gltf g GlAcc a inout GlTrouble e → ( Vec f32 ) {
     : i n * . a count . a comps
-    ? | ( _gl_bad e ) ! ( _gl_take e * 4 n ) { ^ ( vec_new [f32] ) } {}
-    : ( Vec f32 ) out ( vec_zeroed [f32] n )
+    ? ( _gl_bad e ) { ^ ( vec_new [f32] ) } {}
+    : ( Vec f32 ) out ( _gl_f32s e n )
+    ? ( _gl_bad e ) { ^ out } {}
     : ( Slice f32 ) o ( slice_from_vec [f32] out )
     ? & >= . a view 0 > n 0 {
         : ( Slice u ) b ( _gl_view_bytes g . a view e )
@@ -498,9 +519,10 @@ inline @ __rows ( Slice u ) b GlAcc a ( Slice f32 ) out i kind b norm → v {
 // …as whole numbers.
 @ _gl_ints Gltf g GlAcc a inout GlTrouble e → ( Vec u32 ) {
     : i n * . a count . a comps
-    ? | ( _gl_bad e ) ! ( _gl_take e * 4 n ) { ^ ( vec_new [u32] ) } {}
+    ? ( _gl_bad e ) { ^ ( vec_new [u32] ) } {}
     ? == . a kind 5126 { ( _gl_fail_at e `accessor` . a num `floats where whole numbers belong` ) ^ ( vec_new [u32] ) } {}
-    : ( Vec u32 ) out ( vec_zeroed [u32] n )
+    : ( Vec u32 ) out ( _gl_u32s e n )
+    ? ( _gl_bad e ) { ^ out } {}
     : ( Slice u32 ) o ( slice_from_vec [u32] out )
     ? & >= . a view 0 > n 0 {
         : ( Slice u ) b ( _gl_view_bytes g . a view e )

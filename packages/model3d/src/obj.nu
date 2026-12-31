@@ -20,6 +20,7 @@ $ `stdlib/std/hashmap.nu`
 $ `stdlib/std/hash_keyed.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `deps/scene3d/src/scene3d.nu`
+$ `budget.nu`
 $ `files.nu`
 $ `flat.nu`
 $ `textscan.nu`
@@ -119,16 +120,19 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
     ^ @ !Scene String { T sc }
 }
 
+@ __too_much → String { ^ ( model_error `OBJ` `its names are used so often that they unfold to far more than the file holds` ) }
+
 // A mesh's name in the file: object and group.
 @ __key String object String group → String {
+    // bounded: one at a time; `__part_for` asks for those that are kept
     : ~ String k ( string_clone object )
     ( string_push_char k 10 ) ( string_append k group )
     ^ k
 }
 
 // Where faces and points go: the object and group, the mesh of them (-1: to be
-// asked for), the material.
-: ObjPlace { String object String group i mesh i material }
+// asked for), the material; and what names may still take.
+: ObjPlace { String object String group i mesh i material Budget ask }
 
 // The part of the object and material at hand, for faces or for points.
 @ __part_for ObjIn o inout ObjPlace at ( Dict i ) meshes inout ( HashMap i i ) parts b points → i {
@@ -136,7 +140,10 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
         : String key ( __key . at object . at group )
         ?? ( dict_get [i] meshes ( string_data key ) ) { T v → { = . at mesh v } F → {} }
         ? < . at mesh 0 {
+            // (a line of three letters can name a group under an object of a long name)
+            ? ( budget_take . at ask * 3 + ( _tx_name_room ( string_len . at object ) ) ( _tx_name_room ( string_len . at group ) ) ) {} { ^ -1 }
             = . at mesh ( vec_len [String] . o meshes )
+            // bounded: asked for just now, with its key
             ( vec_push [String] . o meshes ( string_clone ? > ( string_len . at group ) 0 . at group . at object ) )
             : b _s ( dict_set [i] meshes ( string_data key ) . at mesh )
         } {}
@@ -157,7 +164,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
     : ~ Pics pics ( _pics_new )
     : ~ ( Dict i ) meshes ( dict_new [i] )
     : ~ ( HashMap i i ) parts ( map_new [i i] )
-    : ~ ObjPlace here @ ObjPlace { ( string_new ) ( string_new ) -1 -1 }
+    : ~ ObjPlace here @ ObjPlace { ( string_new ) ( string_new ) -1 -1 ( budget_new n ) }
     // the parts of there for faces and for points, -1: to be asked for
     : ~ i part -1
     : ~ i dots -1
@@ -194,7 +201,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
             ( vec_push [f32] . o nrm # f32 ? == x x x 0.0 ) ( vec_push [f32] . o nrm # f32 ? == y y y 0.0 ) ( vec_push [f32] . o nrm # f32 ? == z z z 0.0 )
         } ? & == c 102 | == d 32 == d 9 {
             = at + at 2
-            ? < part 0 { = part ( __part_for o here meshes parts F ) } {}
+            ? < part 0 { = part ( __part_for o here meshes parts F ) ? < part 0 { ^ ( __too_much ) } {} } {}
             : ObjPart p ( vec_at [ObjPart] . o parts part )
             : i none ? > smooth 0 - -2 smooth -1
             : ~ i nv / ( vec_len [f32] . o pos ) 3
@@ -258,6 +265,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
                 : ~ b ahead F
                 ? >= . all v 0 { ~ k corners { ? >= * 3 # i ( vec_at [i32] . p named * 3 k ) ( vec_len [f32] . o pos ) { = ahead T } {} } } {}
                 ? ahead {
+                    // bounded: a face's corners, as many as its line has
                     ( vec_push [ObjLate] . o late @ ObjLate { part ( vec_len [u32] . p idx ) ( vec_clone [i] corners ) } )
                     : i _r ( vec_len [i] corners )
                     : ~ i k 0
@@ -266,6 +274,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
             } {}
         } ? & == c 117 ( _tx_is b at `usemtl` ) {
             = at + at 6
+            // bounded: one line of the file
             : String name ( _tx_string ( _tx_rest b at ) )
             : i known ?? ( dict_get [i] mats ( string_data name ) ) { T v → v F → -1 }
             = . here material ? < known -1 - -2 known known
@@ -284,6 +293,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
             continue
         } ? & | == c 111 == c 103 <= d 32 {
             = at + at 1
+            // bounded: one line of the file
             : String name ( _tx_name ( _tx_rest b at ) )
             ? == c 111 { = . here object name = . here group ( string_new ) } { = . here group name }
             = . here mesh -1
@@ -297,7 +307,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
             ? | < smooth 0 > smooth 1073741824 { = smooth 1073741824 } {}
         } ? & == c 112 | == d 32 == d 9 {
             = at + at 2
-            ? < dots 0 { = dots ( __part_for o here meshes parts T ) } {}
+            ? < dots 0 { = dots ( __part_for o here meshes parts T ) ? < dots 0 { ^ ( __too_much ) } {} } {}
             : ObjPart p ( vec_at [ObjPart] . o parts dots )
             ~ T {
                 : i from at
@@ -367,6 +377,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
         }
         ^
     } {}
+    // bounded: a face's corners, as many as its line has
     : ( Vec V3 ) line ( vec_with_cap [V3] n )
     ~ k corners { ( vec_push [V3] line ( __place pos # i ( vec_at [i32] named * 3 k ) ) ) }
     ( vec_clear [i] cut )
@@ -396,12 +407,14 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
 
 // Libraries of materials: one name, which may have blanks in it, or several.
 @ __libraries ( Slice u ) names Around around inout Scene sc inout Pics pics inout ( Dict i ) mats → v {
+    // bounded: one line of the file
     : String whole ( _tx_string names )
     ? ( __library ( string_data whole ) around sc pics mats ) { ^ } {}
     : ~ i at 0
     ~ < at ( slice_len [u] names ) {
         : ( Slice u ) w ( _tx_word names at )
         ? == ( slice_len [u] w ) 0 { break } {}
+        // bounded: one word of it
         : String one ( _tx_string w )
         : b _l ( __library ( string_data one ) around sc pics mats )
     }
@@ -411,6 +424,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
 
 @ __gathered ( Vec f32 ) from ( Vec i32 ) named i which i wide f32 or → ( Vec f32 ) {
     : i n / ( vec_len [i32] named ) 3
+    // bounded: as many as the file's corners name, each with bytes of its own
     : ( Vec f32 ) out ( vec_zeroed [f32] * wide n )
     : ( Slice f32 ) to ( slice_from_vec [f32] out )
     : ( Slice f32 ) a ( slice_from_vec [f32] from )
@@ -465,6 +479,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
             = . q pos ( __gathered . o pos . p named 0 3 # f32 0.0 )
             ? uv { = . q uv ( __gathered . o uv . p named 1 2 # f32 0.0 ) } {}
             ? > ( vec_len [f32] . o col ) 0 { = . q col ( __gathered . o col . p named 0 4 # f32 1.0 ) } {}
+            // bounded: the triangles once more
             : ( Vec u32 ) ix ( vec_clone [u32] . p idx )
             = . q idx ix
             ? ( vec_at [b] shaded j ) {
@@ -478,6 +493,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
     ~ m made {
         : i n ( vec_len [Part] . m parts )
         ? > n 0 {
+            // bounded: the meshes once more, for as long as this takes
             : i k ( scene_mesh sc ( mem_dup m ) )
             : i _n ( scene_node sc ( scene_node_new ( string_data . m name ) -1 ( mesh_at k ) ) )
         } {}
@@ -485,7 +501,9 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
     // a file of nothing but vertices is a cloud of them
     ? & & == ( vec_len [ObjPart] . o parts ) 0 == ( vec_len [b] . o lines ) 0 > ( vec_len [f32] . o pos ) 0 {
         : ~ Part q ( part_new -1 )
+        // bounded: the vertices once more
         = . q pos ( vec_clone [f32] . o pos )
+        // bounded: the vertices once more
         = . q col ( vec_clone [f32] . o col )
         ~ & > ( vec_len [f32] . q col ) 0 < * 3 ( vec_len [f32] . q col ) * 4 ( vec_len [f32] . q pos ) { ( vec_push [f32] . q col # f32 1.0 ) }
         : i k ( scene_mesh sc ( mesh_of_part `points` q -1 ) )
@@ -496,6 +514,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
 @ __split_flat ObjPart p → v {
     : i n ( vec_len [u32] . p idx )
     // (the first triangle keeps the vertex that is there)
+    // bounded: as many as the part has vertices
     : ( Vec b ) taken ( vec_zeroed [b] / ( vec_len [i32] . p named ) 3 )
     : ~ i k 0
     ~ < k n {
@@ -524,6 +543,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
     : ~ ObjRound r @ ObjRound { ( vec_new [i] ) ( vec_new [i32] ) ( vec_new [V3] ) }
     ? == only 0 { ^ r } {}
     // the sum of each place, + 1, or, of several groups, of a place and a group
+    // bounded: as many as the file has vertices
     : ( Vec i32 ) by_place ( vec_zeroed [i32] ? several 0 / ( vec_len [f32] . o pos ) 3 )
     : ~ ( HashMap i i ) by_both ( map_new [i i] )
     : ~ i sums 0
@@ -561,6 +581,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
         = j + j 1
     }
     ? == sums 0 { ^ r } {}
+    // bounded: as many as places and groups that the file's corners name
     : ( Vec V3 ) sum ( vec_zeroed [V3] sums )
     = j 0
     ~ p . o parts {

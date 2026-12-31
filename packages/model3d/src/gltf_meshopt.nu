@@ -14,6 +14,7 @@ $ `stdlib/std/floatbits.nu`
 
 @ _meshopt_unpack ( Slice u ) packed i count i stride s mode s filter → ( Vec u ) {
     : ( Vec u ) none ( vec_new [u] )
+    // bounded: its caller has asked for count times stride
     : ( Vec u ) out ( vec_zeroed [u] * count stride )
     : ( Slice u ) o ( slice_from_vec [u] out )
     ? != 0 ( nurl_str_eq mode `ATTRIBUTES` ) {
@@ -71,9 +72,11 @@ inline @ __group ( Slice u ) src inout i at ( Slice u ) to i bits → v {
     : i padded ? v1 ? > tail 24 tail 24 ? > tail 32 tail 32
     ? < n + 1 padded { ^ == count 0 } {}
     : i end - n padded
+    // bounded: one row, 256 bytes
     : ( Vec u ) last__v ( slice_to_vec [u] ( slice_window [u] src - n tail stride ) )
     : ( Slice u ) last ( slice_from_vec [u] last__v )
     : ( Slice u ) modes ( slice_window [u] src + - n tail stride - tail stride )
+    // bounded: a block, 70 kB
     : ( Vec u ) deltas__v ( vec_zeroed [u] * + most 16 stride )
     : ( Slice u ) deltas ( slice_from_vec [u] deltas__v )
     : ~ i at 1
@@ -216,7 +219,9 @@ inline @ __remember ( Slice i ) q inout i at i v i mask → v { ( slice_put [i] 
     : ( Slice u ) codes ( slice_window [u] src 1 tris )
     : ( Slice u ) aux ( slice_window [u] src - n 16 16 )
     : ~ i at + 1 tris
+    // bounded: 32
     : ( Vec i ) edges__v ( vec_zeroed [i] 32 )
+    // bounded: 16
     : ( Vec i ) verts__v ( vec_zeroed [i] 16 )
     : ( Slice i ) edges ( slice_from_vec [i] edges__v )
     : ( Slice i ) verts ( slice_from_vec [i] verts__v )

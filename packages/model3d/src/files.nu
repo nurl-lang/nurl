@@ -65,6 +65,7 @@ $ `stdlib/std/path.nu`
     : String base ( string_from dir )
     ^ @ Around { \ s name → ?( Vec u ) {
             ? ( _name_stays_inside name ) {} { ^ @ ?( Vec u ) { F } }
+            // bounded: one path
             : ~ String p ( string_clone base )
             ? > ( string_len p ) 0 { ( string_push_char p 47 ) } {}
             : ( Slice u ) n ( slice_of_str name )

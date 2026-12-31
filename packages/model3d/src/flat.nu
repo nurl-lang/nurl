@@ -23,8 +23,10 @@ $ `deps/scene3d/src/scene3d.nu`
 @ _flat_name Scene sc FlatPart f → String {
     ? >= . f node 0 {
         : SceneNode n ( vec_at [SceneNode] . sc nodes . f node )
+        // bounded: one name, of a scene
         ? > ( string_len . n name ) 0 { ^ ( string_clone . n name ) } {}
     } {}
+    // bounded: one name, of a scene
     ^ ( string_clone . ( vec_at [Mesh] . sc meshes . f mesh ) name )
 }
 
@@ -151,6 +153,7 @@ $ `deps/scene3d/src/scene3d.nu`
 @ _flat_part Scene sc Pose pose FlatPart f → Part {
     : Part src ( vec_at [Part] . ( vec_at [Mesh] . sc meshes . f mesh ) parts . f part )
     : b bends | > ( vec_len [Morph] . src morphs ) 0 > ( vec_len [i32] . src joints ) 0
+    // bounded: a part of a scene, to write it: one at a time
     : ~ Part p ? & bends >= . f node 0 ( pose_part sc pose . f node . f part ) ( mem_dup src )
     // (one of a crowd has the shape that the mesh itself says)
     ? & bends < . f node 0 { ( __shape p . ( vec_at [Mesh] . sc meshes . f mesh ) weights ) } {}
@@ -161,6 +164,7 @@ $ `deps/scene3d/src/scene3d.nu`
 
 // p with its morph targets put in, as much of each as `weights` says.
 @ __shape inout Part p ( Vec f ) weights → v {
+    // bounded: a part of a scene, to write it: one at a time
     : ( Vec Morph ) all ( vec_clone [Morph] . p morphs )
     : ~ i k 0
     ~ m all {
@@ -240,10 +244,14 @@ inline @ __turn V2 a V2 b V2 c → f { ^ - * - . b x . a x - . c y . a y * - . b
     : V3 u ( v3_unit nr )
     : V3 ax ( v3_basis_x u )
     : V3 ay ( v3_basis_y u )
+    // bounded: as many as the polygon has corners
     : ( Vec V2 ) p ( vec_with_cap [V2] n )
     ~ x line { : V3 d ( v3_sub x o ) ( vec_push [V2] p @ V2 { ( v3_dot d ax ) ( v3_dot d ay ) } ) }
+    // bounded: as many as the polygon has corners
     : ( Vec i ) next ( vec_with_cap [i] n )
+    // bounded: as many as the polygon has corners
     : ( Vec i ) prev ( vec_with_cap [i] n )
+    // bounded: as many as the polygon has corners
     : ( Vec b ) inward ( vec_with_cap [b] n )
     = k 0
     : ~ b any F
@@ -387,6 +395,7 @@ inline @ __ring_at FlatRing g i k → V2 { ^ ( vec_at [V2] . g p ( vec_at [i] . 
     : V3 u ( v3_unit nr )
     : V3 ax ( v3_basis_x u )
     : V3 ay ( v3_cross u ax )
+    // bounded: as many as the polygon has corners
     : FlatRing g @ FlatRing { ( vec_with_cap [V2] n ) ( vec_iota 0 n ) ( vec_zeroed [i] n ) ( vec_zeroed [i] n ) }
     ~ x line { : V3 d ( v3_sub x o ) ( vec_push [V2] . g p @ V2 { ( v3_dot d ax ) ( v3_dot d ay ) } ) }
     // the outline runs to the left, the holes to the right

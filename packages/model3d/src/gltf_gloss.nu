@@ -39,6 +39,7 @@ $ `gltf_doc.nu`
 
 @ __pic Scene sc TexRef how TexRef r → ?GlossPic {
     ^ ?? ( vec_get [Texture] . sc textures . r tex ) {
+        // bounded: two of these at a time, of pictures the scene has
         T t → @ ?GlossPic { T @ GlossPic { ( mem_dup t ) ( _pic_lay how r ) ( _pic_cover . t img ) } }
         F → @ ?GlossPic { F }
     }
@@ -76,6 +77,7 @@ inline @ __pixel ? GlossPic q i x i y i w i h → i {
     = . m base_tex dt
     = . m metallic 0.0
     = . m rough - 1.0 * gloss / sum * 255.0 # f ? > n 0 n 1
+    // bounded: one name, NAME_MOST bytes
     : ~ String what ( string_clone . m name )
     ( string_push_str what ` (its specular colour does not lie as its diffuse one does)` )
     : i _t ( _pics_lost sc ( string_data what ) )
@@ -116,9 +118,11 @@ inline @ __pixel ? GlossPic q i x i y i w i h → i {
         F → {}
     }
     ? ( _gl_take_pixels e * 7 * w h ) {} { ^ }
+    // bounded: 256
     : ( Vec f ) lin ( vec_with_cap [f] 256 )
     : ~ i k 0
     ~ < k 256 { ( vec_push [f] lin ( srgb_to_linear / # f k 255.0 ) ) = k + k 1 }
+    // bounded: 4097
     : ( Vec i ) back ( vec_with_cap [i] 4097 )
     = k 0
     ~ <= k 4096 { ( vec_push [i] back ( __byte ( linear_to_srgb / # f k 4096.0 ) ) ) = k + k 1 }
@@ -148,12 +152,14 @@ inline @ __pixel ? GlossPic q i x i y i w i h → i {
             = y + y 1
         }
     }
+    // bounded: one at a time, of a picture the scene has
     : ~ Texture like ( mem_dup ( vec_at [Texture] . sc textures . how tex ) )
     ? both {
         // (one picture has one way to be read: smoothly, where one of the two is)
         : b sharp . ( vec_at [Texture] . sc textures . dt tex ) nearest
         ? == sharp . ( vec_at [Texture] . sc textures . st tex ) nearest {} {
             = . like nearest F
+            // bounded: one name, NAME_MOST bytes
             : ~ String what ( string_clone . m name )
             ( string_push_str what ` (one of its two pictures is read pixel by pixel, the other smoothly)` )
             : i _t ( _pics_lost sc ( string_data what ) )

@@ -63,6 +63,7 @@ $ `weld.nu`
 }
 
 @ __add_part inout Scene sc Part p String name → v {
+    // bounded: the triangles once more
     : i m ( scene_mesh sc ( mesh_of_part ( string_data name ) ( mem_dup p ) -1 ) )
     : i _n ( scene_node sc ( scene_node_new ( string_data name ) -1 ( mesh_at m ) ) )
 }
@@ -81,6 +82,7 @@ $ `weld.nu`
 @ __binary ( Slice u ) b i t → !Scene String {
     : ~ i how ( __colours b t )
     : ~ Weld w ( _weld_new * 3 t > how 0 )
+    // bounded: t is what the file's length allows, 50 bytes each
     : ( Vec u32 ) idx ( vec_zeroed [u32] * 3 t )
     : ~ i marks 0
     ? ! ( __facets b t how w ( slice_from_vec [u32] idx ) marks ) { ^ ( __fail `a corner is not a finite number` ) } {}
@@ -152,7 +154,7 @@ simd @ __facets ( Slice u ) b i t i how inout Weld w ( Slice u32 ) idx inout i m
     : ~ Scene sc ( scene_new `` )
     : ~ String name ( string_new )
     // (a corner takes 14 bytes and more)
-    : ~ Weld w ( _weld_new / n 80 F )
+    : ~ Weld w ( _weld_new 0 F )
     : ~ ( Vec u32 ) idx ( vec_new [u32] )
     : ~ i corners 0
     : ~ i first 0
@@ -176,6 +178,7 @@ simd @ __facets ( Slice u ) b i t i how inout Weld w ( Slice u32 ) idx inout i m
                 ( string_push_str why `: a vertex is three finite numbers` )
                 ^ ( __fail ( string_data why ) )
             }
+            ( _weld_room w )
             : i v ( _weld_at w ( f32_to_bits sx ) ( f32_to_bits sy ) ( f32_to_bits sz ) 0 )
             ? == corners 0 { = first v } {}
             ? >= corners 2 { ( vec_push [u32] idx # u32 first ) ( vec_push [u32] idx # u32 last ) ( vec_push [u32] idx # u32 v ) } {}
@@ -183,10 +186,11 @@ simd @ __facets ( Slice u ) b i t i how inout Weld w ( Slice u32 ) idx inout i m
             = corners + corners 1
         } ? & == c 111 ( _tx_is b at `outer` ) { = corners 0 } ? & == c 101 ( _tx_is b at `endsolid` ) {
             ( __solid sc w idx name )
-            = w ( _weld_new / - n at 80 F )
+            = w ( _weld_new 0 F )
             = idx ( vec_new [u32] )
         } ? & == c 102 ( _tx_is b at `facet` ) { = corners 0 } ? & == c 115 ( _tx_is b at `solid` ) {
             = at + at 5
+            // bounded: one line of the file
             = name ( _tx_string ( _tx_rest b at ) )
             continue
         } {}
@@ -200,7 +204,9 @@ simd @ __facets ( Slice u ) b i t i how inout Weld w ( Slice u32 ) idx inout i m
 @ __solid inout Scene sc Weld w ( Vec u32 ) idx String name → v {
     ? == 0 ( vec_len [u32] idx ) { ^ } {}
     : ~ Part p ( part_new -1 )
+    // bounded: the triangles once more
     = . p pos ( vec_clone [f32] . w pos )
+    // bounded: the triangles once more
     = . p idx ( vec_clone [u32] idx )
     ( __add_part sc p name )
 }
@@ -223,6 +229,7 @@ simd @ __facets ( Slice u ) b i t i how inout Weld w ( Slice u32 ) idx inout i m
     : ~ i t 0
     ~ f all { = t + t ( part_triangles ( vec_at [Part] . ( vec_at [Mesh] . sc meshes . f mesh ) parts . f part ) ) }
     ? > t 4294967295 { ^ @ !( Vec u ) String { F ( model_error `STL` `more triangles than the format counts` ) } } {}
+    // bounded: what is written
     : ( Vec u ) out ( vec_zeroed [u] + 84 * 50 t )
     : ( Slice u ) o ( slice_from_vec [u] out )
     : i _c ( slice_copy [u] ( slice_window [u] o 0 80 ) ( slice_of_str `binary STL, NURL model3d` ) )
@@ -287,5 +294,6 @@ simd @ __facets ( Slice u ) b i t i how inout Weld w ( Slice u32 ) idx inout i m
         }
         ( string_push_str o `endsolid ` ) ( string_append o ( _flat_name sc f ) ) ( string_push_char o 10 )
     }
+    // bounded: what is written
     ^ @ !( Vec u ) String { T ( slice_to_vec [u] ( string_bytes o ) ) }
 }
