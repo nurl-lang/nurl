@@ -45,6 +45,10 @@ $ `deps/model3d/src/model3d.nu`
 | STL, binary and text | yes | yes (`stl_write_text` for text) |
 | PLY, text and both byte orders | yes | yes (`ply3_write_text` for text) |
 | Gaussian splats: PLY, packed PLY, `.splat` | yes | PLY, `.splat` |
+| 3MF | yes | yes |
+| Collada 1.4, 1.5 | yes | no |
+| FBX 7.0–7.7, binary and text | yes | no |
+| USD: usda, usdc, usdz | yes | usda, usdz |
 
 ### glTF
 
@@ -96,6 +100,55 @@ JPEG. glTF 1.0 is not read.
 * **Splats**: a trained scene has its y down, so the node that shows it is turned
   half round about x; the numbers stay the file's. A node's turn is put into the
   coefficients, up to the fourth degree, when splats are written.
+* **3MF**: components, base materials with metal and roughness, groups of colours
+  and texture coordinates, mixtures (the part that shows most), parts in files of
+  their own. The unit and the z axis that points up become a node above all others.
+  An empty `build` shows nothing, a file without one all of its meshes. A part
+  with colours is written with its material's colour put into them; its metal and
+  roughness are lost.
+* **Collada**: polygons with holes, every kind of node transform, nodes that stand
+  for others, skins, morph targets, cameras, lights; animations of transforms,
+  worked out as keys of place, turn and size. A part has two sets of texture
+  coordinates: the two that its material's textures are bound to, else those of the lowest
+  numbers.
+
+* **FBX**: geometry with every mapping, materials by face, the full chain of
+  transforms with pivots, rotation orders and inherit types, skins, blend shapes
+  with in-betweens, every animation stack with its layers and curve tangents,
+  cameras, lights, embedded and external textures. Lambert, Phong,
+  Stingray/ShaderFX, Arnold and Autodesk standard surface, OpenPBR and 3ds Max's
+  physical, PBR and glTF materials are read. Lengths become metres and up becomes
+  +Y; a take starts at 0. Skins blend linearly with the four strongest joints of a
+  point. Not read: files older than 7.0, big-endian files, NURBS and lines,
+  constraints, geometry caches; animated visibility, materials and cameras. Muted
+  layers are left out; where a layer is soloed, only soloed ones count. The first
+  two sets of texture coordinates are read.
+* **USD**: crate files of versions 0.4 to 0.13. Sublayers, references, payloads,
+  inherits, specializes, variants, instances and `PointInstancer` (as `Scatter`)
+  are composed; other files are taken only from the model's own folder or archive.
+  Meshes with all primvar interpolations, subsets, holes and creases, basic shapes,
+  cameras, UsdLux lights, `UsdPreviewSurface`, UsdSkel with blend shapes, and
+  points that move over time. The scene stands as at the start time; what moves is
+  one animation. A mesh written as a Catmull-Clark surface is refined up to
+  twice, whatever normals it has, unless something bends it (`usd_read_steps` sets
+  how often); where all of them would grow too large for the file, each gets a step
+  less. One that names no scheme is read as its polygons, not by the schema's
+  fallback: exporters that leave it out mean the polygons, and viewers show them.
+  Points whose number changes over time stand as
+  at the start. Not read: `reorder` edits, MaterialX and other shader networks,
+  the widths of points, curves and NURBS, relocates, value clips, tiles of a UDIM beyond the
+  first; animated instancers, cameras and lights. Written: meshes, materials,
+  textures, skins, blend shapes, the first animation, cameras, lights, crowds and
+  clouds of points;
+  glass becomes partial opacity, and a mesh's colours are lost where its material
+  has a colour picture. A scene deeper than 300 nodes is refused. Pictures of a
+  `usda` stand in a folder `<name>_textures` beside it.
+
+Pictures of an FBX or USD file that would unfold to far more than their files hold
+are left out, and `check` names them.
+
+STL, OBJ and PLY do not say what their lengths are in: the numbers stay as they
+are.
 
 ## How a scene holds it
 
@@ -122,11 +175,12 @@ a reason. An `around_dir` gives a model only files under its own directory, by
 name and after links are followed; a directory that others may change while it is
 read is not one to trust with that. The same picture under several names is read
 once, and so is a library of materials; a picture that is asked for in so many ways that it would unfold to far more than
-the file holds is refused (glTF) or left without pixels (OBJ).
+the file holds is refused (glTF) or left without pixels (OBJ, Collada, 3MF).
 
-Whatever a file decides the size of is asked for in one place, `src/budget.nu`: 16 MB, and 64
-bytes for each byte of the file. A line in a reader that makes a vector or a copy by itself says
-what bounds it, and `tests/bounded.sh` finds one that does not.
+What a glTF, OBJ, STL, PLY or splat file decides the size of is asked for in one place,
+`src/budget.nu`: 16 MB, and 64 bytes for each byte of the file. A line in those readers that
+makes a vector or a copy by itself says what bounds it, and `tests/bounded.sh` finds one that
+does not. The readers of the other formats count what they make by themselves.
 
 ## Command line
 

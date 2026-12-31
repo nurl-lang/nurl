@@ -121,7 +121,7 @@ it does, which NURL it needs and how to use it.
 | [`worldgen`](worldgen/README.md) | L | land, rivers, lakes, woods and plants from a number |
 | [`tiles3d`](tiles3d/README.md) | L | writes OGC 3D Tiles tilesets |
 | [`pctiles`](pctiles/README.md) | P | a point cloud as an OGC 3D Tiles tileset |
-| [`model3d`](model3d/README.md) | P | reads and writes 3-D model files: glTF, OBJ, STL, PLY, Gaussian splats |
+| [`model3d`](model3d/README.md) | P | reads and writes 3-D model files: glTF, OBJ, STL, PLY, FBX, USD, 3MF, Collada, splats |
 
 Most programs also have modules that other packages import (`$ `deps/<name>/src/<module>.nu``);
 their READMEs name them.

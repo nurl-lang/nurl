@@ -451,12 +451,13 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 }
 
 // What `from` lets others do beyond its permission bits, for `to`: its access control
-// list, a directory's default one too. On Linux only: elsewhere nothing is copied, and
-// a list that `from` has is not said. Where `from` has none, `to` has none
-// after this, and that matters for a file that is to take the place of `from`: made
-// in a directory with a default list, it has got that one, and set_permissions gives
-// it effect. So this first, then the permission bits. An error where `from` has a
-// list and the file system of `to` knows none, or where one of the two is not there.
+// list, a directory's default one too. On Linux and on Windows, where that list is all
+// there is; elsewhere nothing is copied, and a list that `from` has is not said.
+// On Linux, where `from` has none, `to` has none after this, and that matters for a
+// file that is to take the place of `from`: made in a directory with a default list,
+// it has got that one, and set_permissions gives it effect. So this first, then the
+// permission bits. An error where `from` has a list and the file system of `to` knows
+// none, or where one of the two is not there.
 @ fs_copy_acl s from s to → !v IoErr {
     ? == ( nurl_acl_copy from to ) 0 { ^ @ !v IoErr { T 0 } } {}
     ^ @ !v IoErr { F ( _io_err_of_kind ( errno_kind ) ) }
@@ -497,7 +498,7 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 & `c` @ nurl_hard_link in s target in s linkpath → i32
 
 // A hard link: `linkpath` names the same file `target` does (link(2);
-// CreateHardLinkA on Windows).
+// CreateHardLinkA on Windows). Of a symlink it is another name of the symlink.
 @ fs_link s target s linkpath → !v IoErr {
     : i32 rc ( nurl_hard_link target linkpath )
     ? == rc 0 {
