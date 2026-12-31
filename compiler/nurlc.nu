@@ -130212,6 +130212,8 @@ unsafe @ __tb_tok i lex → v {
         }
     }
     ( expect lex TT_RBRACK )
+    ( nurl_sym_def g_generic_syms ( nurl_str_cat fname `__sbline` ) ( nurl_str_int ( nurl_lex_line lex ) ) )
+    ( nurl_sym_def g_generic_syms ( nurl_str_cat fname `__sbcol` ) ( nurl_str_int ( nurl_lex_col lex ) ) )
     // Collect params/return/body tokens until EOF. Line-preserving, the
     // same protocol as collect_fn_body: the signature may wrap over
     // several lines and a diagnostic inside an instantiation must keep
@@ -130294,7 +130296,17 @@ unsafe @ __tb_tok i lex → v {
     }
     // subst_src is now: "params → ret_ty { body }"
     // Lex it, skip to →, parse return type.
-    : i lex2 ( nurl_lex_new subst_src `<generic_ret>` )
+    // (…at the template's place: an error in it is the template's. The type
+    // arguments were judged where they were written.)
+    : s __saved_vta ( nurl_str_cat g_vis_inst_targs `` )
+    = g_vis_inst_targs ( __keep type_args )
+    : i __ll0 g_layout_line
+    : i __lc0 g_layout_col
+    : b __if0 g_inst_fields
+    = g_inst_fields T
+    = g_layout_line ( nurl_str_to_int ( nurl_sym_get2 g_generic_syms fname `__sbline` ) )
+    = g_layout_col ( nurl_str_to_int ( nurl_sym_get2 g_generic_syms fname `__sbcol` ) )
+    : i lex2 ( nurl_lex_new_at subst_src ( nurl_str_cat ( nurl_sym_get2 g_generic_syms fname `__src_file` ) `` ) ? > g_layout_line 0 g_layout_line 1 )
     ~ & != ( nurl_lex_type lex2 ) TT_ARROW != ( nurl_lex_type lex2 ) TT_EOF {
         ( nurl_lex_advance lex2 )
     }
@@ -130306,6 +130318,10 @@ unsafe @ __tb_tok i lex → v {
     }
     {}
     ( nurl_lex_free lex2 )
+    = g_inst_fields __if0
+    = g_layout_line __ll0
+    = g_layout_col __lc0
+    = g_vis_inst_targs ( __keep __saved_vta )
     ret_ty
 }
 
@@ -130709,7 +130725,8 @@ unsafe @ __tb_tok i lex → v {
                                 ( nurl_str_cat4 `generic struct '` name `' used without type arguments in ` ctx )
                                 ( nurl_str_cat3 ` — a generic names a family of types, not a type. Instantiate it in parentheses with concrete type argument(s): '( ` name ` i )' — the parenthesised form, one argument per type parameter.` ) ) ) }
                             {}
-                            ? || != 0 ( nurl_sym_len2 syms name `__is_type` ) ( seq ( nurl_sym_get syms name ) ( nurl_str_cat `%` name ) )
+                            // (`@ foo → foo`: a function's entry is what it returns)
+                            ? || != 0 ( nurl_sym_len2 syms name `__is_type` ) && ( seq ( nurl_sym_get syms name ) ( nurl_str_cat `%` name ) ) == 0 + + ( nurl_sym_len2 syms name `__arity` ) ( nurl_sym_len2 syms name `__garity` ) ( nurl_sym_len2 syms name `__ffi_scanned` )
                             {}
                             { ( __pair_swapped_check lex syms name ctx tline tcol )
                                 : s __hint ( __import_hint name T )
