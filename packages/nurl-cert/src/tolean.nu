@@ -2942,14 +2942,20 @@ $ `marks.nu`
     ^ ( string_new )
 }
 
+// (AGORA-2170) Does the function hand back raw text that is its own on some
+// paths and a literal on all the others (its summary's `ret_text=1`), as an
+// owned result? (C.Elab's retTextB.)
+@ __ret_text TlMod m TlSt t → b { ^ & . t res_own ( __eq ( __sval m ( __name m . t p ) `ret_text` `` ) `1` ) }
+
 // (AGORA-1669) Is variable `k`, handed back, copied by nurlc there: raw text
 // the term has as a view, where the function's answer is the caller's own on
-// every call (its summary's `ret_owned=str`)? A buffer handed over that
+// every call (its summary's `ret_owned=str`), or on all but those that hand
+// back a literal (`ret_text=1`, AGORA-2170)? A buffer handed over that
 // someone else owns would be released twice. (C.Elab's retCopyB.)
 @ __ret_copied TlMod m inout TlSt t i k → b {
     ? > ( string_len ( __nums_copied m t k ) ) 0 { ^ T } {}
     ? | ! . t res_own ! ( __eq ( __vtyd m . t p k `` ) `i8*` ) { ^ F } {}
-    ? ! ( __eq ( __sval m ( __name m . t p ) `ret_owned` `` ) `str` ) { ^ F } {}
+    ? ! | ( __eq ( __sval m ( __name m . t p ) `ret_owned` `` ) `str` ) ( __ret_text m t ) { ^ F } {}
     ^ ?? ( __vlean m t k ) {
         T ty → ( __eq ( string_data ty ) `(.slice .int)` )
         F _ → F
@@ -9972,6 +9978,15 @@ $ `marks.nu`
                 = asg ( __f2 `(.assign % (.slit %))` ( string_data rs ) ? == 0 ( string_len lb ) `[]` ( string_data lb ) )
             } {
                 : ~ b cp F
+                ? & ( __eq h1 `c` ) ( __ret_text m t ) {
+                    // (AGORA-2170) a literal, where the other answers are the
+                    // function's own: text that no one releases, a fresh buffer
+                    // to the caller, who would release it
+                    ? g_tl_vals { ^ @ !b String { F ( __u m p `a text copied where it is handed back (values)` ) } } {}
+                    : i x ( __fresh t )
+                    = asg ( __new_s m t x `.new .int` ( string_data ( __f2 `(.assign % (.var %))` ( string_data rs ) ( string_data ( __ns x ) ) ) ) )
+                    = cp T
+                } {}
                 ? & ( __vref h1 ) ( __ret_copied m t ( __pint_from h1 1 ) ) {
                     // (AGORA-1669) a view of text, where the function hands
                     // back text of its own: nurlc's copy, a fresh buffer
@@ -16204,7 +16219,7 @@ $ `marks.nu`
 // gets a stub (`__fn_stub`, `stubs`, `def assumed`), so the rest of the
 // program can be certified conditionally (AGORA-1033). `reached` gets an
 // entry once the functions are translated at all.
-@ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached ( Vec String ) libs → !String String {
+@ __emit s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) cur b all ( Vec i ) reached ( Vec String ) libs ( Vec String ) names → !String String {
     // Strictly: an `fn` line's flags are relied on (bit 0 marks an `unsafe`
     // function, which is never translated as a proved body), so one that is
     // not an integer refuses the IR rather than reading as 0 (AGORA-1068).
@@ -16379,6 +16394,7 @@ $ `marks.nu`
     = p 0
     ~ < p ( vec_len [i] . mm prog ) {
         ? ( __sw ( __file mm p ) `stdlib/` ) { ( vec_push [String] libs ( string_from ( __name mm p ) ) ) } {}
+        ( vec_push [String] names ( string_from ( __name mm p ) ) )
         = p + p 1
     }
     // (AGORA-1305: reading library bodies, a term that misses one is not
@@ -16723,7 +16739,7 @@ $ `marks.nu`
     = g_tl_pair T
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    : !String String r ( __translate text miss stubs F ( vec_new [String] ) F )
+    : !String String r ( __translate text miss stubs F ( vec_new [String] ) ( vec_new [String] ) F )
     = g_tl_vals F
     = g_tl_pair F
     ^ r
@@ -16740,7 +16756,7 @@ $ `marks.nu`
 @ tolean_translate s text → !String String {
     : ( Vec TlMiss ) miss ( vec_new [TlMiss] )
     : ( Vec TlStub ) stubs ( vec_new [TlStub] )
-    ^ ( __translate text miss stubs F ( vec_new [String] ) F )
+    ^ ( __translate text miss stubs F ( vec_new [String] ) ( vec_new [String] ) F )
 }
 
 // tolean_translate, and each of the program's own functions it does not
@@ -16752,29 +16768,31 @@ $ `marks.nu`
 // (AGORA-1305) `bodies`: the library functions taken in whose bodies the
 // IR holds whole are translated as the program's own, where that makes a
 // term with nothing assumed; else (and unset) each is a stub. `libs` gets
-// the library functions taken in.
-@ tolean_translate_fns s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) libs b bodies → !String String { ^ ( __translate text miss stubs T libs bodies ) }
+// the library functions taken in, and `names` every function of the term, in
+// its order: `def fn<k>` is the k-th.
+@ tolean_translate_fns s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs ( Vec String ) libs ( Vec String ) names b bodies → !String String { ^ ( __translate text miss stubs T libs names bodies ) }
 
 // (AGORA-1305) Reading library bodies (`bodies`) buys a term with nothing
 // assumed, or nothing: a term with a stub anyway, or none at all, is made
 // again with every library function taken in a stub, as it was before
 // library bodies were read (C.Elab reads them only for a term with nothing
 // assumed: `bw`).
-@ __translate s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all ( Vec String ) libs b bodies → !String String {
+@ __translate s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all ( Vec String ) libs ( Vec String ) names b bodies → !String String {
     = g_tl_bodies bodies
-    : !String String r ( __translate1 text miss stubs all libs )
+    : !String String r ( __translate1 text miss stubs all libs names )
     ? & g_tl_bodies g_tl_partial {
         ( vec_clear [TlMiss] miss )
         ( vec_clear [TlStub] stubs )
         ( vec_clear [String] libs )
+        ( vec_clear [String] names )
         = g_tl_bodies F
-        ^ ( __translate1 text miss stubs all libs )
+        ^ ( __translate1 text miss stubs all libs names )
     } {}
     = g_tl_bodies F
     ^ r
 }
 
-@ __translate1 s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all ( Vec String ) libs → !String String {
+@ __translate1 s text ( Vec TlMiss ) miss ( Vec TlStub ) stubs b all ( Vec String ) libs ( Vec String ) names → !String String {
     : ~ String res ( string_new )
     : ~ String why ( string_new )
     : ~ b ok F
@@ -16782,7 +16800,7 @@ $ `marks.nu`
     : ( Vec String ) cur ( vec_new [String] )
     : ( Vec i ) reached ( vec_new [i] )
     : !v PanicInfo r ( recover \ → v {
-        ?? ( __emit ( string_data tx ) miss stubs cur all reached libs ) {
+        ?? ( __emit ( string_data tx ) miss stubs cur all reached libs names ) {
             T o → {
                 = res o
                 = ok T

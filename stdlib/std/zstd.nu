@@ -204,9 +204,16 @@ $ `stdlib/std/code_lengths.nu`
     ^ & >> # u64 * v 2654435761 - 32 hlog - << 1 hlog 1
 }
 
-@ __zs_matchlen * u p i a i b i limit → i {
+// How many bytes from `a` on are the same as from `b` on, a word at a time.
+inline @ __zs_matchlen * u p i a i b i limit → i {
     : ~ i k 0
-    ~ & < + b k limit == # i . p + a k # i . p + b k { = k + k 1 }
+    : i words - limit + b 8
+    ~ <= k words {
+        : u64 x ^^ ( nurl_v128_get64 ( nurl_v128_ldn # *u + # i p + a k 8 ) 0 ) ( nurl_v128_get64 ( nurl_v128_ldn # *u + # i p + b k 8 ) 0 )
+        ? != x # u64 0 { ^ + k >> # i ( nurl_ctz x ) 3 } {}
+        = k + k 8
+    }
+    ~ && < + b k limit == # i . p + a k # i . p + b k { = k + k 1 }
     ^ k
 }
 
@@ -242,8 +249,13 @@ $ `stdlib/std/code_lengths.nu`
 // one decision, not half a billion relaxations.
 
 : i ZS_OPT_SUFF 1024
+: i ZS_OPT_FARTHEST 4096  // two texts that agree so far are taken for the same in the trees
+: i ZS_OPT_CANDS 32  // so many of a place's matches are kept for the replays
+: i ZS_OPT_RUNS 1024
+: i ZS_OPT_MLBITS 20  // a match's length, in a candidate's second word
 : i ZS_REACH 134217728  // the window of the largest frame: no match is from further back
 : i ZS_OPT_INF 0x0FFFFFFFFFFFFFFF
+: i32 ZS_OPT_FAR 0x3FFFFFFF  // the price of a place not reached: a block's costs a tenth of it
 : i ZS_H3_MASK 65535
 
 // log2 in 1/16ths of a bit: floor-log2 plus a parabolic correction for
@@ -301,101 +313,133 @@ $ `stdlib/std/code_lengths.nu`
     * u p
     i bstart
     i blen
-    * i hp  // hash4 chain heads
-    * i cp  // chain links
+    i total  // the length of the input
+    * u32 hp  // by the hash of four bytes, the last place that has it (+ 1): a tree's root
+    * u32 tp  // the trees: for a place, the next one whose text is smaller, and larger
     * i h3p  // hash3 last-position table
     i hlog
-    i chainmask
+    i treemask
     i attempts
-    i insert  // 1 = build the chain while parsing (pass 1 only)
     i suff
     i skipu  // skip-until, set by an immediate take
-    * i cost  // DP: best arrival price, 1/16 bits
-    * i bln  // DP: arriving match length; 0 = literal
-    * i bof  // DP: arriving match offset (raw distance)
-    * i bll  // DP: the match's literal-run length
-    * i blit  // DP: literal run at this arrival
-    * i br0  // DP: rep state at this arrival
-    * i br1
-    * i br2
+    * i32 cost  // DP: best arrival price, 1/16 bits
+    * i32 bln  // DP: arriving match length; 0 = literal
+    * i32 bof  // DP: arriving match offset (raw distance)
+    * i32 blit  // DP: literal run at this arrival, once it is visited (__zs_opt_arrive)
+    * i32 br0  // DP: rep state at this arrival, once it is visited
+    * i32 br1
+    * i32 br2
+    * i32 mlen  // a match's price by its length, below ZS_OPT_SUFF
     * i litp  // price tables (extras folded in)
     * i llp
     * i mlp
     * i ofp
     * i llbp  // code base tables
     * i mlbp
-    * i cco  // candidate cache: offsets, 8 slots per position
-    * i ccm  // candidate cache: match lengths
-    * i ccn  // candidate cache: how many slots are filled
+    * i32 litw  // a literal's price, and what the run's code costs more for it, by the
+    * i32 runw  // run before it (below ZS_OPT_RUNS), for the replay
+    * i32 cat  // where the candidates of a position begin in `cand`; those of the next end them
+    ( Vec i32 ) cand  // …two words each: the offset, and the length with the offset's code
+    i cands  // how many the position being searched has
     i rep0  // rep state at block start
     i rep1
     i rep2
 }
 
-// Relax one candidate over a run of lengths. The ML code is stepped
-// incrementally — its base table is sorted, so a length walk crosses
-// each code boundary once instead of looking every length up.
-@ __zs_opt_relax inout ZsOpt o i k i cbase i off i ofprice i lmin i lmax
-i nr0 i nr1 i nr2 → v {
-    ? > lmin lmax { ^ v } {}
-    : *i costp . o cost
-    : *i blnp . o bln
-    : *i bofp . o bof
-    : *i bllp . o bll
-    : *i blitp . o blit
-    : *i br0p . o br0
-    : *i br1p . o br1
-    : *i br2p . o br2
-    : *i mlpp . o mlp
-    : *i mlbp2 . o mlbp
-    : i lr # i . blitp k
-    : i c0 + cbase ofprice
-    : ~ i mlc ( __zs_ml_code_p mlbp2 lmin )
-    : ~ i nextb ? < mlc 52 # i . mlbp2 + mlc 1 ZS_OPT_INF
+// Relax one candidate over a run of lengths, all below ZS_OPT_SUFF. What the match
+// leaves behind (the literals before it, the offsets that can be repeated) follows
+// from where it starts, and is worked out for the arrivals that are visited, once
+// each: __zs_opt_arrive. Written here, at every length of every candidate, it was
+// eight words for each better price.
+inline @ __zs_opt_relax inout ZsOpt o i k i c0 i off i lmin i lmax → v {
+    : *i32 costp # *i32 + # i . o cost * k 4
+    : *i32 blnp # *i32 + # i . o bln * k 4
+    : *i32 bofp # *i32 + # i . o bof * k 4
+    : *i32 mlenp . o mlen
+    : i32 base # i32 c0
     : ~ i L lmin
     ~ <= L lmax {
-        ~ >= L nextb {
-            = mlc + mlc 1
-            = nextb ? < mlc 52 # i . mlbp2 + mlc 1 ZS_OPT_INF
-        }
-        : i tot + c0 # i . mlpp mlc
-        : i j + k L
-        ? < tot # i . costp j {
-            = . costp j tot
-            = . blnp j L
-            = . bofp j off
-            = . bllp j lr
-            = . blitp j 0
-            = . br0p j nr0
-            = . br1p j nr1
-            = . br2p j nr2
+        : i32 tot + base . mlenp L
+        ? < tot . costp L {
+            = . costp L tot
+            = . blnp L # i32 L
+            = . bofp L # i32 off
         } {}
         = L + L 1
     }
 }
 
+// The one length of a match that is taken whole.
+@ __zs_opt_take inout ZsOpt o i k i c0 i off i ml → v {
+    : *i mlpp . o mlp
+    : *i32 costp . o cost
+    : *i32 blnp . o bln
+    : *i32 bofp . o bof
+    : i tot + c0 # i . mlpp ( __zs_ml_code_p . o mlbp ml )
+    ? < tot # i . costp + k ml {
+        = . costp + k ml # i32 tot
+        = . blnp + k ml # i32 ml
+        = . bofp + k ml # i32 off
+    } {}
+}
+
+// Position `k` is visited, so its best arrival is final: how many literals run there,
+// and the offsets that can be repeated from there.
+@ __zs_opt_arrive inout ZsOpt o i k → v {
+    ? == k 0 { ^ } {}
+    : *i32 blitp . o blit
+    : *i32 br0p . o br0
+    : *i32 br1p . o br1
+    : *i32 br2p . o br2
+    : *i32 blnp . o bln
+    : *i32 bofp . o bof
+    : i ml # i . blnp k
+    ? == ml 0 {
+        = . blitp k # i32 + # i . blitp - k 1 1
+        = . br0p k . br0p - k 1
+        = . br1p k . br1p - k 1
+        = . br2p k . br2p - k 1
+        ^
+    } {}
+    : i from - k ml
+    : i32 off . bofp k
+    : i32 r0 . br0p from
+    : i32 r1 . br1p from
+    = . blitp k # i32 0
+    = . br0p k off
+    // (An offset that is one of the first two leaves the rest as it was.)
+    = . br1p k ? == off r0 r1 r0
+    = . br2p k ? || == off r0 == off r1 . br2p from r1
+}
+
+// A candidate of the position being searched, for the replays.
+@ __zs_opt_keep inout ZsOpt o i off i ml → v {
+    ( vec_push [i32] . o cand # i32 off )
+    ( vec_push [i32] . o cand # i32 | ml << ( __zs_hbit + off 3 ) ZS_OPT_MLBITS )
+    = . o cands + . o cands 1
+}
+
 // All match edges out of position k: the three rep offsets (length 3
 // up — an ML code starts at 3, and a rep is the cheapest offset there
 // is), one hash3 candidate (the length-3 matches the 4-byte hash can
-// never see), and the hash4 chain. Chain candidates are kept only when
-// strictly longer than everything cheaper: the chain yields offsets in
-// increasing order, so for any target length the first candidate that
-// covers it is the cheapest, and each candidate relaxes only the
-// lengths the previous one could not reach.
-@ __zs_opt_matches inout ZsOpt o i k → v {
+// never see), and those of the tree of the places with the same four bytes.
+// A candidate is kept only when strictly longer than everything cheaper: on
+// the way down the tree the offsets grow, so for any target length the first
+// candidate that covers it is the cheapest, and each candidate relaxes only
+// the lengths the previous one could not reach.
+inline @ __zs_opt_matches inout ZsOpt o i k → v {
     : *u p . o p
     : i bstart . o bstart
     : i n . o blen
     : i absk + bstart k
     : i bend + bstart n
-    : *i costp . o cost
-    : *i blitp . o blit
-    : *i br0p . o br0
-    : *i br1p . o br1
-    : *i br2p . o br2
+    : *i32 costp . o cost
+    : *i32 blitp . o blit
+    : *i32 br0p . o br0
+    : *i32 br1p . o br1
+    : *i32 br2p . o br2
     : *i llpp . o llp
     : *i ofpp . o ofp
-    : *i llbp2 . o llbp
     : i ck # i . costp k
     : i lr # i . blitp k
     : i r0 # i . br0p k
@@ -424,12 +468,6 @@ i nr0 i nr1 i nr2 → v {
                 : i ml ( __zs_matchlen p src0 absk bend )
                 ? >= ml 3 {
                     : i ofprice # i . ofpp ( __zs_hbit ob )
-                    : ~ i nr0 rv
-                    : ~ i nr1 r0
-                    : ~ i nr2 r1
-                    ? == rv r0 { = nr1 r1 = nr2 r2 } {
-                        ? == rv r1 { = nr2 r2 } {}
-                    }
                     ? >= ml suff {
                         ? > ml bestlen {
                             = bestlen ml
@@ -437,7 +475,7 @@ i nr0 i nr1 i nr2 → v {
                             = bestofp ofprice
                         } {}
                     } {
-                        ( __zs_opt_relax o k cbase rv ofprice 3 ml nr0 nr1 nr2 )
+                        ( __zs_opt_relax o k + cbase ofprice rv 3 ml )
                         ? > ml bestlen {
                             = bestlen ml
                             = bestoff rv
@@ -449,156 +487,107 @@ i nr0 i nr1 i nr2 → v {
         } {}
         = ri + ri 1
     }
-    : *i ccop . o cco
-    : *i ccmp . o ccm
-    : *i ccnp . o ccn
-    : i cslot << k 3
-    ? == . o insert 1 {
-        = . ccnp k 0
-        ? < bestlen suff {
-            // hash3: one candidate, the most recent position with these
-            // three bytes. Worth having because a length-3 match at a
-            // small offset beats three literals, and the 4-byte hash is
-            // blind to it.
-            : *i h3pp . o h3p
-            : i v3 | | # i . p absk << # i . p + absk 1 8 << # i . p + absk 2 16
-            : i h3i2 * 2 & >> * v3 2654435761 16 ZS_H3_MASK
-            : ~ i h3q 0
-            ~ & < h3q 2 < bestlen suff {
-                : i cand3 # i . h3pp + h3i2 h3q
-                = h3q + h3q 1
-                ? > cand3 0 {
-                    : i cpos - cand3 1
-                    : i off - absk cpos
-                    ? & & > off 0 <= off ZS_REACH == # i . p cpos # i . p absk {
-                        : i ml ( __zs_matchlen p cpos absk bend )
-                        ? & >= ml 3 > ml bestlen {
-                            : i ofprice # i . ofpp ( __zs_hbit + off 3 )
-                            : ~ i nr0 off
-                            : ~ i nr1 r0
-                            : ~ i nr2 r1
-                            ? == off r0 { = nr1 r1 = nr2 r2 } {
-                                ? == off r1 { = nr2 r2 } {}
-                            }
-                            = . ccop + cslot # i . ccnp k off
-                            = . ccmp + cslot # i . ccnp k ml
-                            = . ccnp k + # i . ccnp k 1
-                            ? >= ml suff {
-                                = bestlen ml
-                                = bestoff off
-                                = bestofp ofprice
-                            } {
-                                : i lmin ? > + bestlen 1 3 + bestlen 1 3
-                                ( __zs_opt_relax o k cbase off ofprice lmin ml nr0 nr1 nr2 )
-                                = bestlen ml
-                                = bestoff off
-                                = bestofp ofprice
-                            }
-                        } {}
+    = . o cands 0
+    ? < bestlen suff {
+        // hash3: one candidate, the most recent position with these
+        // three bytes. Worth having because a length-3 match at a
+        // small offset beats three literals, and the 4-byte hash is
+        // blind to it.
+        : *i h3pp . o h3p
+        : i v3 | | # i . p absk << # i . p + absk 1 8 << # i . p + absk 2 16
+        : i h3i2 * 2 & >> * v3 2654435761 16 ZS_H3_MASK
+        : ~ i h3q 0
+        ~ & < h3q 2 < bestlen suff {
+            : i cand3 # i . h3pp + h3i2 h3q
+            = h3q + h3q 1
+            ? > cand3 0 {
+                : i cpos - cand3 1
+                : i off - absk cpos
+                ? & & > off 0 <= off ZS_REACH == # i . p cpos # i . p absk {
+                    : i ml ( __zs_matchlen p cpos absk bend )
+                    ? & >= ml 3 > ml bestlen {
+                        : i ofprice # i . ofpp ( __zs_hbit + off 3 )
+                        ( __zs_opt_keep o off ml )
+                        ? >= ml suff {
+                            = bestlen ml
+                            = bestoff off
+                            = bestofp ofprice
+                        } {
+                            : i lmin ? > + bestlen 1 3 + bestlen 1 3
+                            ( __zs_opt_relax o k + cbase ofprice off lmin ml )
+                            = bestlen ml
+                            = bestoff off
+                            = bestofp ofprice
+                        }
                     } {}
                 } {}
-            }
-        } {}
-        ? & < bestlen suff <= + k 4 n {
-            : *i hpp . o hp
-            : *i cp2 . o cp
-            : i chainmask . o chainmask
-            : i h4 ( __zs_hash4 p absk . o hlog )
-            : ~ i cand # i . hpp h4
-            : ~ i tries . o attempts
-            : ~ i walked * . o attempts 8
-            : ~ b stop F
-            ~ & & > cand 0 > tries 0 & > walked 0 ! stop {
-                : i cpos - cand 1
-                : i off - absk cpos
-                = walked - walked 1
-                ? > off ZS_REACH { = stop T } { ? > off 0 {
-                        = tries - tries 1
-                        ? >= + absk bestlen bend { = stop T } {
-                            // One byte decides whether this candidate can
-                            // even beat the best so far; most cannot.
-                            ? == # i . p + cpos bestlen # i . p + absk bestlen {
-                                : i ml ( __zs_matchlen p cpos absk bend )
-                                ? & >= ml 4 > ml bestlen {
-                                    : i ofprice # i . ofpp ( __zs_hbit + off 3 )
-                                    : ~ i nr0 off
-                                    : ~ i nr1 r0
-                                    : ~ i nr2 r1
-                                    ? == off r0 { = nr1 r1 = nr2 r2 } {
-                                        ? == off r1 { = nr2 r2 } {}
-                                    }
-                                    ? < # i . ccnp k 8 {
-                                        = . ccop + cslot # i . ccnp k off
-                                        = . ccmp + cslot # i . ccnp k ml
-                                        = . ccnp k + # i . ccnp k 1
-                                    } {}
-                                    ? >= ml suff {
-                                        = bestlen ml
-                                        = bestoff off
-                                        = bestofp ofprice
-                                        = stop T
-                                    } {
-                                        : i lmin ? > + bestlen 1 4 + bestlen 1 4
-                                        ( __zs_opt_relax o k cbase off ofprice lmin ml nr0 nr1 nr2 )
-                                        = bestlen ml
-                                        = bestoff off
-                                        = bestofp ofprice
-                                    }
-                                } {}
-                            } {}
-                        }
-                    } {} }
-                = cand # i . cp2 & cpos chainmask
-            }
-        } {}
-    } {
-        // Pass 2: the chain now holds positions AHEAD of this one as
-        // well as behind it, so walking it from the head would spend
-        // the whole budget on the future. The candidates pass 1 found
-        // are cached per position instead — reps are re-evaluated
-        // (their offsets depend on the path, which repricing changes),
-        // the ladder is replayed.
-        : i cn # i . ccnp k
-        : ~ i ci 0
-        ~ < ci cn {
-            : i off # i . ccop + cslot ci
-            : i ml0 # i . ccmp + cslot ci
-            : i ml ? > ml0 - n k - n k ml0
-            : i minl ? >= ml0 4 4 3
-            ? > ml bestlen {
-                : i ofprice # i . ofpp ( __zs_hbit + off 3 )
-                : ~ i nr0 off
-                : ~ i nr1 r0
-                : ~ i nr2 r1
-                ? == off r0 { = nr1 r1 = nr2 r2 } {
-                    ? == off r1 { = nr2 r2 } {}
-                }
-                ? >= ml suff {
-                    = bestlen ml
-                    = bestoff off
-                    = bestofp ofprice
-                    = ci cn
-                } {
-                    : i lmin ? > + bestlen 1 minl + bestlen 1 minl
-                    ( __zs_opt_relax o k cbase off ofprice lmin ml nr0 nr1 nr2 )
-                    = bestlen ml
-                    = bestoff off
-                    = bestofp ofprice
-                }
             } {}
-            = ci + ci 1
         }
-    }
+    } {}
+    ? && < bestlen suff <= + absk 8 . o total {
+        // The places with these four bytes, in a tree ordered by the text that
+        // begins at them, the latest one at the root: on the way down to where
+        // this one belongs every step meets the longest match that is left, and
+        // a text is compared only from where it can differ. This place becomes
+        // the root, and what it passes goes to its left or its right.
+        : *u32 hpp . o hp
+        : *u32 tpp . o tp
+        : i mask . o treemask
+        : i far . o total
+        : i h4 ( __zs_hash4 p absk . o hlog )
+        : i oldest ? > absk mask - absk mask 0
+        : ~ i cand # i . hpp h4
+        = . hpp h4 # u32 + absk 1
+        : ~ i left << & absk mask 1  // where the next smaller one goes
+        : ~ i right + left 1
+        : ~ i cl 0  // how far the last smaller one agrees, and the last larger one
+        : ~ i cr 0
+        : ~ i tries . o attempts
+        ~ && > cand oldest > tries 0 {
+            : i cpos - cand 1
+            : i node << & cpos mask 1
+            = tries - tries 1
+            : i known ? < cl cr cl cr
+            : i to ? < far + absk ZS_OPT_FARTHEST far + absk ZS_OPT_FARTHEST
+            : i ml0 + known ( __zs_matchlen p + cpos known + absk known to )
+            : i ml ? > ml0 - n k - n k ml0
+            ? && >= ml 4 > ml bestlen {
+                : i off - absk cpos
+                : i ofprice # i . ofpp ( __zs_hbit + off 3 )
+                ? < . o cands ZS_OPT_CANDS { ( __zs_opt_keep o off ml ) } {}
+                ? < ml suff { ( __zs_opt_relax o k + cbase ofprice off ? > + bestlen 1 4 + bestlen 1 4 ml ) } {}
+                = bestlen ml
+                = bestoff off
+                = bestofp ofprice
+            } {}
+            // (As far as anybody looks they are the same: it takes the other's place.)
+            ? >= + absk ml0 to {
+                = . tpp left . tpp node
+                = . tpp right . tpp + node 1
+                = left -1
+                break
+            } {}
+            ? < . p + cpos ml0 . p + absk ml0 {
+                = . tpp left # u32 cand
+                = left + node 1
+                = cl ml0
+                = cand # i . tpp left
+            } {
+                = . tpp right # u32 cand
+                = right node
+                = cr ml0
+                = cand # i . tpp right
+            }
+        }
+        ? >= left 0 {
+            = . tpp left # u32 0
+            = . tpp right # u32 0
+        } {}
+    } {}
     // A match past `suff` ends deliberation: relax its endpoint alone
     // and jump the cursor past it.
     ? >= bestlen suff {
-        : ~ i nr0 bestoff
-        : ~ i nr1 r0
-        : ~ i nr2 r1
-        ? == bestoff r0 { = nr1 r1 = nr2 r2 } {
-            ? == bestoff r1 { = nr2 r2 } {}
-        }
-        ( __zs_opt_relax o k cbase bestoff bestofp bestlen bestlen nr0 nr1 nr2 )
+        ( __zs_opt_take o k + cbase bestofp bestoff bestlen )
         = . o skipu + k bestlen
     } {}
 }
@@ -608,43 +597,38 @@ i nr0 i nr1 i nr2 → v {
     : i bstart . o bstart
     : i n . o blen
     : i bend + bstart n
-    : *i costp . o cost
-    : *i blnp . o bln
-    : *i blitp . o blit
-    : *i br0p . o br0
-    : *i br1p . o br1
-    : *i br2p . o br2
+    : *i32 costp . o cost
+    : *i32 blnp . o bln
+    : *i32 blitp . o blit
+    : *i32 br0p . o br0
+    : *i32 br1p . o br1
+    : *i32 br2p . o br2
     : *i litpp . o litp
     : *i llpp . o llp
+    : *i mlpp . o mlp
+    : *i32 mlenp . o mlen
     : *i llbp3 . o llbp
-    : *i hpp . o hp
-    : *i cp2 . o cp
     : *i h3pp . o h3p
-    : i hlog . o hlog
-    : i chainmask . o chainmask
-    : i do_insert . o insert
-    = . costp 0 0
-    = . blnp 0 0
-    = . blitp 0 0
-    = . br0p 0 . o rep0
-    = . br1p 0 . o rep1
-    = . br2p 0 . o rep2
+    = . costp 0 # i32 0
+    = . blnp 0 # i32 0
+    = . blitp 0 # i32 0
+    = . br0p 0 # i32 . o rep0
+    = . br1p 0 # i32 . o rep1
+    = . br2p 0 # i32 . o rep2
     : ~ i k 1
-    ~ <= k n { = . costp k ZS_OPT_INF = k + k 1 }
-    // (The candidates of the block before: a place that this first parse jumps
-    // over would keep them, and a later one that comes by there would take them
-    // for this block's.)
-    ? == do_insert 1 {
-        : *i ccnp . o ccn
-        = k 0
-        ~ < k n { = . ccnp k 0 = k + k 1 }
-    } {}
+    ~ <= k n { = . costp k ZS_OPT_FAR = k + k 1 }
+    = k 3
+    ~ < k ZS_OPT_SUFF { = . mlenp k # i32 # i . mlpp ( __zs_ml_code_p . o mlbp k ) = k + k 1 }
+    : *i32 catp . o cat
+    ( vec_clear [i32] . o cand )
     = . o skipu 0
     = k 0
     ~ < k n {
+        = . catp k # i32 ( vec_len [i32] . o cand )
         ? >= k . o skipu {
             : i absk + bstart k
             : i ck # i . costp k
+            ( __zs_opt_arrive o k )
             // The literal edge. Its price carries the MARGINAL growth
             // of the literals-length code: a run that will cost a
             // bigger LL code when the next match lands must look more
@@ -658,29 +642,158 @@ i nr0 i nr1 i nr2 → v {
             # i . llpp ( __zs_ll_code_p llbp3 run0 )
             : i lc + + ck # i . litpp # i . p absk dll
             ? < lc # i . costp + k 1 {
-                = . costp + k 1 lc
-                = . blnp + k 1 0
-                = . blitp + k 1 + # i . blitp k 1
-                = . br0p + k 1 # i . br0p k
-                = . br1p + k 1 # i . br1p k
-                = . br2p + k 1 # i . br2p k
+                = . costp + k 1 # i32 lc
+                = . blnp + k 1 # i32 0
             } {}
             ? <= + k 3 n { ( __zs_opt_matches o k ) } {}
-            ? == do_insert 1 {
-                ? <= + absk 4 bend {
-                    : i h4 ( __zs_hash4 p absk hlog )
-                    = . cp2 & absk chainmask # i . hpp h4
-                    = . hpp h4 + absk 1
-                } {}
-                ? <= + absk 3 bend {
-                    : i v3 | | # i . p absk << # i . p + absk 1 8 << # i . p + absk 2 16
-                    : i h3w * 2 & >> * v3 2654435761 16 ZS_H3_MASK
-                    = . h3pp + h3w 1 # i . h3pp h3w
-                    = . h3pp h3w + absk 1
-                } {}
+            ? <= + absk 3 bend {
+                : i v3 | | # i . p absk << # i . p + absk 1 8 << # i . p + absk 2 16
+                : i h3w * 2 & >> * v3 2654435761 16 ZS_H3_MASK
+                = . h3pp + h3w 1 # i . h3pp h3w
+                = . h3pp h3w + absk 1
             } {}
         } {}
         = k + k 1
+    }
+    = . catp n # i32 ( vec_len [i32] . o cand )
+}
+
+// Whether three bytes at `a` and at `b` are the same (each has one more behind it).
+inline @ __zs_same3 * u p i a i b → b {
+    : u32 x ^^ ( nurl_v128_get32 ( nurl_v128_ldn # *u + # i p a 4 ) 0 ) ( nurl_v128_get32 ( nurl_v128_ldn # *u + # i p b 4 ) 0 )
+    ^ == & # i x 16777215 0
+}
+
+// __zs_opt_parse again with other prices: over the candidates that it found, for the
+// offsets that can be repeated depend on the path, and so on the prices. Level 19 does
+// this 31 times a block, so nothing is asked twice here: the state of the arrival is at
+// hand where the last position visited is the one before, the offsets' codes stand with
+// the candidates, and every price is one word of a table.
+@ __zs_opt_replay inout ZsOpt o → v {
+    : *u p . o p
+    : i bstart . o bstart
+    : i n . o blen
+    : i bend + bstart n
+    : *i32 costp . o cost
+    : *i32 blnp . o bln
+    : *i32 bofp . o bof
+    : *i32 blitp . o blit
+    : *i32 br0p . o br0
+    : *i32 br1p . o br1
+    : *i32 br2p . o br2
+    : *i32 litw . o litw
+    : *i32 runw . o runw
+    : *i32 mlenp . o mlen
+    : *i32 catp . o cat
+    : *i32 candp ( vec_data [i32] . o cand )
+    : *i ofpp . o ofp
+    : *i llpp . o llp
+    : *i llbp3 . o llbp
+    : ~ i k 1
+    ~ <= k n { = . costp k ZS_OPT_FAR = k + k 1 }
+    = k 3
+    ~ < k ZS_OPT_SUFF { = . mlenp k # i32 # i . . o mlp ( __zs_ml_code_p . o mlbp k ) = k + k 1 }
+    = k 0
+    ~ < k 256 { = . litw k # i32 # i . . o litp k = k + k 1 }
+    = k 0
+    ~ < k ZS_OPT_RUNS { = . runw k # i32 - # i . llpp ( __zs_ll_code_p llbp3 + k 1 ) # i . llpp ( __zs_ll_code_p llbp3 k ) = k + k 1 }
+    = . costp 0 # i32 0
+    = . blnp 0 # i32 0
+    // The arrival at `k`: the literals that run there, the offsets to be repeated.
+    : ~ i lr 0
+    : ~ i r0 . o rep0
+    : ~ i r1 . o rep1
+    : ~ i r2 . o rep2
+    : i llp0 # i . llpp 0
+    : i of1 # i . ofpp 0
+    : i of23 # i . ofpp 1
+    : ~ i skipu 0
+    = k 0
+    ~ < k n {
+        : i ck # i . costp k
+        ? > k 0 {
+            : i ml # i . blnp k
+            ? == ml 0 { = lr + lr 1 } {
+                : i from - k ml
+                : i off # i . bofp k
+                : i a # i . br0p from
+                : i b # i . br1p from
+                = r2 ? || == off a == off b # i . br2p from b
+                = r1 ? == off a b a
+                = r0 off
+                = lr 0
+            }
+        } {}
+        = . blitp k # i32 lr
+        = . br0p k # i32 r0
+        = . br1p k # i32 r1
+        = . br2p k # i32 r2
+        : i absk + bstart k
+        : i more ? < lr ZS_OPT_RUNS # i . runw lr - # i . llpp ( __zs_ll_code_p llbp3 + lr 1 ) # i . llpp ( __zs_ll_code_p llbp3 lr )
+        : i32 lc # i32 + + ck # i . litw # i . p absk more
+        ? < lc . costp + k 1 {
+            = . costp + k 1 lc
+            = . blnp + k 1 # i32 0
+        } {}
+        = skipu + k 1
+        ? <= + k 3 n {
+            : i cbase + ck llp0
+            : ~ i bestlen 2
+            : ~ i bestoff 0
+            : ~ i bestofp 0
+            : ~ i ri 0
+            ~ < ri 3 {
+                : i rv ? > lr 0 ? == ri 0 r0 ? == ri 1 r1 r2 ? == ri 0 r1 ? == ri 1 r2 - r0 1
+                ? && && > rv 0 <= rv absk ? <= + k 4 n ( __zs_same3 p absk - absk rv ) >= ( __zs_matchlen p - absk rv absk bend ) 3 {
+                    : i ml ( __zs_matchlen p - absk rv absk bend )
+                    : i ofprice ? == ri 0 of1 of23
+                    ? < ml ZS_OPT_SUFF { ( __zs_relax_at costp blnp bofp mlenp k + cbase ofprice rv 3 ml ) } {}
+                    ? > ml bestlen {
+                        = bestlen ml
+                        = bestoff rv
+                        = bestofp ofprice
+                    } {}
+                } {}
+                = ri + ri 1
+            }
+            : ~ i ci # i . catp k
+            : i cn # i . catp + k 1
+            ~ < ci cn {
+                : i lw # i . candp + ci 1
+                : i ml0 & lw - << 1 ZS_OPT_MLBITS 1
+                ? > ml0 bestlen {
+                    : i off # i . candp ci
+                    : i ofprice # i . ofpp >> lw ZS_OPT_MLBITS
+                    ? >= ml0 ZS_OPT_SUFF { = ci cn } {
+                        : i minl ? >= ml0 4 4 3
+                        ( __zs_relax_at costp blnp bofp mlenp k + cbase ofprice off ? > + bestlen 1 minl + bestlen 1 minl ml0 )
+                    }
+                    = bestlen ml0
+                    = bestoff off
+                    = bestofp ofprice
+                } {}
+                = ci + ci 2
+            }
+            ? >= bestlen ZS_OPT_SUFF {
+                ( __zs_opt_take o k + cbase bestofp bestoff bestlen )
+                = skipu + k bestlen
+            } {}
+        } {}
+        = k skipu
+    }
+}
+
+inline @ __zs_relax_at * i32 costp * i32 blnp * i32 bofp * i32 mlenp i k i c0 i off i lmin i lmax → v {
+    : i32 base # i32 c0
+    : ~ i L lmin
+    ~ <= L lmax {
+        : i32 tot + base . mlenp L
+        ? < tot . costp + k L {
+            = . costp + k L tot
+            = . blnp + k L # i32 L
+            = . bofp + k L # i32 off
+        } {}
+        = L + L 1
     }
 }
 
@@ -692,9 +805,9 @@ i nr0 i nr1 i nr2 → v {
 ( Vec i ) sll ( Vec i ) sml ( Vec i ) soff * i reps → v {
     : i n . o blen
     : i bstart . o bstart
-    : *i blnp . o bln
-    : *i bofp . o bof
-    : *i bllp . o bll
+    : *i32 blnp . o bln
+    : *i32 bofp . o bof
+    : *i32 blitp . o blit
     : ( Vec i ) tll ( vec_new [i] )
     : ( Vec i ) tml ( vec_new [i] )
     : ( Vec i ) tof ( vec_new [i] )
@@ -702,7 +815,7 @@ i nr0 i nr1 i nr2 → v {
     ~ > j 0 {
         : i L # i . blnp j
         ? == L 0 { = j - j 1 } {
-            : i ll # i . bllp j
+            : i ll # i . blitp - j L
             ( vec_push [i] tll ll )
             ( vec_push [i] tml L )
             ( vec_push [i] tof # i . bofp j )
@@ -921,28 +1034,14 @@ i nr0 i nr1 i nr2 → v {
         = . llpp q + # i . llpp q << # i . llxp q 4
         = q + q 1
     }
-    // Two seed families, both fed to the same keep-the-cheapest
-    // selector: predefined match-length prices settle into one
-    // equilibrium, optimistic ones into another, and which wins is a
-    // property of the data — dictionary text prefers the optimist,
-    // word salad the predefined. Guessing is not required when both
-    // fixed points can simply be visited.
-    ? == variant 1 {
-        = q 0
-        ~ < q 53 {
-            = . mlpp q + << # i . mlxp q 4 48
-            = q + q 1
-        }
-    } {
-        : i mln ( __zs_ml_default scratch )
-        = q 0
-        ~ < q 53 { ? < # i . cnt q 1 { = . cnt q 1 } {} = q + q 1 }
-        ( __zs_prices_16 cnt 53 mlpp )
-        = q 0
-        ~ < q 53 {
-            = . mlpp q + # i . mlpp q << # i . mlxp q 4
-            = q + q 1
-        }
+    : i mln ( __zs_ml_default scratch )
+    = q 0
+    ~ < q 53 { ? < # i . cnt q 1 { = . cnt q 1 } {} = q + q 1 }
+    ( __zs_prices_16 cnt 53 mlpp )
+    = q 0
+    ~ < q 53 {
+        = . mlpp q + # i . mlpp q << # i . mlxp q 4
+        = q + q 1
     }
     // Offset codes are priced OPTIMISTICALLY in pass 1: the code cost
     // is set near its floor and only the unavoidable extra bits stay
@@ -951,9 +1050,14 @@ i nr0 i nr1 i nr2 → v {
     // high, so it is never taken; the marginal length-3 match at a
     // kilobyte's distance sits exactly on that edge, and the iteration
     // must be allowed to DISCOVER it before the numbers judge it.
+    //
+    // The prices settle where they are led to, and there is more than one such
+    // place, so the hardest levels start twice, the second time with offsets at
+    // twice their bits: then the near ones are taken wherever they will do, and
+    // text of records often settles lower there. The cheaper of the two goes out.
     = q 0
     ~ < q 32 {
-        = . ofpp q + << q 4 32
+        = . ofpp q + << q ? == variant 1 5 4 32
         = q + q 1
     }
 }
@@ -963,47 +1067,48 @@ i nr0 i nr1 i nr2 → v {
     : *u p ( vec_data [u] src )
     : ~ i hlog 12
     ~ & < hlog 20 < << 1 hlog n { = hlog + hlog 1 }
-    : ( Vec i ) htab ( __zs_zeros << 1 hlog )
-    : i chainbits ? > hlog 18 18 hlog
-    : i chainmask - << 1 + chainbits 2 1
-    : ( Vec i ) chain ( __zs_zeros + chainmask 1 )
+    : ( Vec u32 ) htab ( vec_zeroed [u32] << 1 hlog )
+    // (A tree reaches as far back as it has room.)
+    : ~ i treebits 12
+    ~ & < treebits ? >= level 19 23 21 < << 1 treebits n { = treebits + treebits 1 }
+    : i treemask - << 1 treebits 1
+    : ( Vec u32 ) tree ( vec_zeroed [u32] << 2 treebits )
     : ( Vec i ) h3tab ( __zs_zeros * 2 + ZS_H3_MASK 1 )
     : ( Vec i ) llx ( __zs_ll_extra )
     : ( Vec i ) mlx ( __zs_ml_extra )
     : ( Vec i ) llb ( __zs_ll_base llx )
     : ( Vec i ) mlb ( __zs_ml_base mlx )
     : i cap + ZS_BLOCK_MAX 1
-    : ( Vec i ) vcost ( __zs_zeros cap )
-    : ( Vec i ) vbln ( __zs_zeros cap )
-    : ( Vec i ) vbof ( __zs_zeros cap )
-    : ( Vec i ) vbll ( __zs_zeros cap )
-    : ( Vec i ) vblit ( __zs_zeros cap )
-    : ( Vec i ) vbr0 ( __zs_zeros cap )
-    : ( Vec i ) vbr1 ( __zs_zeros cap )
-    : ( Vec i ) vbr2 ( __zs_zeros cap )
+    : ( Vec i32 ) vcost ( vec_zeroed [i32] cap )
+    : ( Vec i32 ) vbln ( vec_zeroed [i32] cap )
+    : ( Vec i32 ) vbof ( vec_zeroed [i32] cap )
+    : ( Vec i32 ) vmlen ( vec_zeroed [i32] ZS_OPT_SUFF )
+    : ( Vec i32 ) vblit ( vec_zeroed [i32] cap )
+    : ( Vec i32 ) vbr0 ( vec_zeroed [i32] cap )
+    : ( Vec i32 ) vbr1 ( vec_zeroed [i32] cap )
+    : ( Vec i32 ) vbr2 ( vec_zeroed [i32] cap )
     : ( Vec i ) vlitp ( __zs_zeros 256 )
     : ( Vec i ) vllp ( __zs_zeros 36 )
     : ( Vec i ) vmlp ( __zs_zeros 53 )
     : ( Vec i ) vofp ( __zs_zeros 32 )
     : ( Vec i ) scratch ( __zs_zeros 256 )
     : ( Vec i ) reps3 ( __zs_zeros 3 )
-    : ( Vec i ) vcco ( __zs_zeros << cap 3 )
-    : ( Vec i ) vccm ( __zs_zeros << cap 3 )
-    : ( Vec i ) vccn ( __zs_zeros cap )
+    : ( Vec i32 ) vlitw ( vec_zeroed [i32] 256 )
+    : ( Vec i32 ) vrunw ( vec_zeroed [i32] ZS_OPT_RUNS )
+    : ( Vec i32 ) vcat ( vec_zeroed [i32] + cap 1 )
     : *i reps3p ( vec_data [i] reps3 )
     // The parse state points into the arrays above (which outlive it);
     // a local the parser advances in place (`inout`).
     : i attempts ? >= level 19 256 ? >= level 16 64 32
     : ~ ZsOpt o @ ZsOpt {
         p 0 0
-        ( vec_data [i] htab ) ( vec_data [i] chain ) ( vec_data [i] h3tab )
-        hlog chainmask attempts 0 ZS_OPT_SUFF 0
-        ( vec_data [i] vcost ) ( vec_data [i] vbln ) ( vec_data [i] vbof )
-        ( vec_data [i] vbll ) ( vec_data [i] vblit )
-        ( vec_data [i] vbr0 ) ( vec_data [i] vbr1 ) ( vec_data [i] vbr2 )
+        n ( vec_data [u32] htab ) ( vec_data [u32] tree ) ( vec_data [i] h3tab )
+        hlog treemask attempts ZS_OPT_SUFF 0
+        ( vec_data [i32] vcost ) ( vec_data [i32] vbln ) ( vec_data [i32] vbof ) ( vec_data [i32] vblit )
+        ( vec_data [i32] vbr0 ) ( vec_data [i32] vbr1 ) ( vec_data [i32] vbr2 ) ( vec_data [i32] vmlen )
         ( vec_data [i] vlitp ) ( vec_data [i] vllp ) ( vec_data [i] vmlp ) ( vec_data [i] vofp )
         ( vec_data [i] llb ) ( vec_data [i] mlb )
-        ( vec_data [i] vcco ) ( vec_data [i] vccm ) ( vec_data [i] vccn )
+        ( vec_data [i32] vlitw ) ( vec_data [i32] vrunw ) ( vec_data [i32] vcat ) ( vec_new [i32] ) 0
         0 0 0
     }
     : ( Vec u ) lits ( vec_with_cap [u] ZS_BLOCK_MAX )
@@ -1039,13 +1144,13 @@ i nr0 i nr1 i nr2 → v {
         : i start . e at
         : ~ i seed 0
         ~ < seed nseeds {
-            ( __zs_opt_price_static o pos blen scratch llx mlx seed )
-            // The chain and the candidate cache are built by the very
+            // (The prices that the block before has come to are a better start than
+            // any that know nothing of the input.)
+            ? | == pos 0 > seed 0 { ( __zs_opt_price_static o pos blen scratch llx mlx seed ) } {}
+            // The trees grow and the candidates are found in the very
             // first parse of the block; every later parse — later
-            // rounds and the other seed alike — replays the cache.
-            = . o insert ? == seed 0 1 0
-            ( __zs_opt_parse o )
-            = . o insert 0
+            // rounds and the other start alike — replays them.
+            ? == seed 0 { ( __zs_opt_parse o ) } { ( __zs_opt_replay o ) }
             ( vec_clear [u] lits )
             ( vec_clear [i] sll )
             ( vec_clear [i] sml )
@@ -1055,10 +1160,14 @@ i nr0 i nr1 i nr2 → v {
             = . reps3p 2 rep2
             ( __zs_opt_extract o src lits sll sml soff reps3p )
             : ~ i round 0
-            ~ <= round extra {
+            // (The prices come to rest: after two rounds that took less than a
+            // 4,096th off the best so far, of both starts, the ones that are left
+            // take off next to nothing.)
+            : ~ i idle 0
+            ~ && <= round extra < idle 2 {
                 ? > round 0 {
                     ( __zs_opt_reprice o lits sll sml soff scratch llx mlx )
-                    ( __zs_opt_parse o )
+                    ( __zs_opt_replay o )
                     ( vec_clear [u] lits )
                     ( vec_clear [i] sll )
                     ( vec_clear [i] sml )
@@ -1076,6 +1185,7 @@ i nr0 i nr1 i nr2 → v {
                 ( _zse_take e lits sll sml soff )
                 : b less ( _zse_block e ( slice_from_vec [u] src ) pos + pos blen last )
                 : i size - . e at start
+                = idle ? < size - bestsz >> bestsz 12 0 + idle 1
                 ? < size bestsz {
                     = bestsz size
                     ( vec_clear [u] bestbody )
@@ -1106,7 +1216,7 @@ i nr0 i nr1 i nr2 → v {
     : i n ( slice_len [u] all )
     : ~ ZsEnc e ( _zse_new n level )
     ( _zse_header e n )
-    ? | < level 13 == n 0 { ( _zse_run e all level ) } { ( __zs_encode_opt e src level ) }
+    ? | | < level 13 == n 0 >= n 4294967295 { ( _zse_run e all ? > level 12 12 level ) } { ( __zs_encode_opt e src level ) }
     ( _zse_put e & ( xxh64_slice all 0 ) 0xFFFFFFFF 4 )
     ^ ( _zse_bytes e )
 }

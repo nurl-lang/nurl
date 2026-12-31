@@ -123,7 +123,7 @@ $ `src/exec.nu`
                 ~ < s ( hp_nslots p ) {
                     : ( Slice u ) tup ( hp_tuple p s )
                     ? > ( slice_len [u] tup ) 0 {
-                        ? ! ( tuple_dead tm horizon tup ) { ( vec_push [( Vec u )] want ( index_key . idef ix ( tuple_row_full st tup . m types ) ( tid_of pid s ) ) ) } {}
+                        ? ! ( tuple_dead ( txn_clog tm ) horizon tup ) { ( vec_push [( Vec u )] want ( index_key . idef ix ( tuple_row_full st tup . m types ) ( tid_of pid s ) ) ) } {}
                     } {}
                     = s + s 1
                 }

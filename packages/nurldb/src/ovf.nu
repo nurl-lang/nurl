@@ -118,11 +118,34 @@ $ `heap.nu`
 // The row a tuple holds, its out-of-line values read from their pages.
 @ tuple_row_full Store st ( Slice u ) t ( Vec i ) types → ( Vec Value ) {
     : ~ ( Vec i ) outs ( vec_new [i] )
-    : ( Vec Value ) row ( tuple_row t types outs )
+    : ~ ( Vec Value ) row ( nulls ( vec_len [i] types ) )
+    ( tuple_row_into st t types outs row )
+    ^ row
+}
+
+// …into a row that is there (value.nu's row_decode_into); `outs` is scratch.
+@ tuple_row_into Store st ( Slice u ) t ( Vec i ) types inout ( Vec i ) outs inout ( Vec Value ) row → v {
+    ( vec_clear [i] outs )
+    ( tuple_decode t types outs row )
     : ~ i k 0
     ~ < k ( vec_len [i] outs ) {
         ( vec_put [Value] row ( vec_at [i] outs k ) @ Value { VText ( ovf_read st ( vec_at [i] outs + k 2 ) ( vec_at [i] outs + k 1 ) ) } )
         = k + k 3
     }
-    ^ row
+}
+
+// How many overflow pages the values that `types` asks for take, for the rows on
+// the heap page `pid` of a table of `width` columns.
+@ ovf_behind Store st i pid i width ( Vec i ) types → i {
+    : PageRead pr ( pool_read . st pool pid )
+    : ( Slice u ) p ( page_bytes pr )
+    : i slots ( hp_nslots p )
+    : ~ i pages 0
+    : ~ i k 0
+    ~ < k slots {
+        : ( Slice u ) tup ( hp_tuple p k )
+        ? > ( slice_len [u] tup ) 0 { = pages + pages ( row_out_pages tup TH_SIZE width types OVF_CAP ) } {}
+        = k + k 1
+    }
+    ^ pages
 }
