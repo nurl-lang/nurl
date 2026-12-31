@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.31] — 2026-12-31
+
+### Added
+
+- **A name that is a borrow on one path and a value of its own on another is checked** (AGORA-2201), where the function was assumed: `: String r ?? ( vec_get [String] v n ) { T x → x F → ( string_from `none` ) }`, the element or a value in its place, in a loop too; the element or a parameter; a JSON member or a default; and a `: ~` name given a value of its own in a block. The name has an owner beside it in the term, made fresh, and is a borrow always. It must be only read: one that is handed on, changed, or given an owner in a loop is assumed as before.
+
 ## [0.33.30] — 2026-12-31
 
 ### Fixed
