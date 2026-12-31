@@ -43631,15 +43631,13 @@ unsafe @ core_flush i syms → v {
     = g_opens_new F
     : b __operand && == 1 g_ret_forbidden == 0 g_did_ret
     : s v ( __gen_expr_level lex syms cg )
-    // An operand (g_ret_forbidden) that is a block which leaves, `{ ( free t )
-    // break }`, or one ending in `^` / `continue`, hands back no register at
-    // all: whatever took it emitted an instruction with nothing in its place.
-    // Mostly an arity trap: `? == 3 { … break } {}`, an `==` one operand short.
-    ? == tt TT_LBRACE {
-        ? && __operand == 0 ( nurl_str_len v )
-        { ( die_stmt lex `this block does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken the block for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.` ) }
-        {}
-    } {}
+    // An operand (g_ret_forbidden) that leaves, a block `{ ( free t ) break }`
+    // or a select whose every arm does, hands back no register at all: whatever
+    // took it emitted an instruction with nothing in its place. Mostly an
+    // arity trap: `? == 3 { … break } {}`, an `==` one operand short.
+    ? && __operand == 0 ( nurl_str_len v )
+    { ( die_pos lex g_open_op_line + ( __open_op_col0 lex ) 1 `this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.` ) }
+    {}
     = g_open_op_tt __oot = g_open_op_pos __oop = g_open_op_line __ool
     ? == 1 g_core_live {
         ( core_expr_exit __ch0 tt __ca0 v )

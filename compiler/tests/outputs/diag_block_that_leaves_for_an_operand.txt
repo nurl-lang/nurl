@@ -1,31 +1,34 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_block_that_leaves_for_an_operand.nu:6:31: error: this block does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken the block for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:8:29: error: this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
 @ condition → i { ~ T { ? { break } {} {} } ^ 0 }
-                            ^
-compiler/tests/diag_block_that_leaves_for_an_operand.nu:8:26: error: this block does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken the block for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
+                          ^
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:10:24: error: this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
 @ loop → i { ~ T { ~ { continue } {} } ^ 0 }
-                       ^
-compiler/tests/diag_block_that_leaves_for_an_operand.nu:10:34: error: this block does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken the block for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
+                     ^
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:12:32: error: this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
 @ turned → i { ~ T { : b y ! { break } } ^ 0 }
-                               ^
-compiler/tests/diag_block_that_leaves_for_an_operand.nu:12:35: error: this block does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken the block for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
+                             ^
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:14:33: error: this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
 @ flipped → i { ~ T { : i y ~ { break } } ^ 0 }
-                                ^
-compiler/tests/diag_block_that_leaves_for_an_operand.nu:14:30: error: this block does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken the block for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
+                              ^
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:16:28: error: this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
 @ both → i { ~ T { ? & T { break } {} {} } ^ 0 }
-                           ^
-compiler/tests/diag_block_that_leaves_for_an_operand.nu:16:47: error: this block does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken the block for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
+                         ^
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:18:45: error: this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
 @ argument → i { ~ T { ( nurl_println_int { break } ) } ^ 0 }
-                                            ^
-compiler/tests/diag_block_that_leaves_for_an_operand.nu:18:34: error: this block does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken the block for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
+                                          ^
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:20:32: error: this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
 @ cast → i { ~ T { : u y # u { break } } ^ 0 }
-                               ^
-compiler/tests/diag_block_that_leaves_for_an_operand.nu:20:47: error: this block does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken the block for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
+                             ^
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:22:45: error: this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
 @ field → i { ~ T { : Point p @ Point { 1 { break } } } ^ 0 }
-                                            ^
-compiler/tests/diag_block_that_leaves_for_an_operand.nu:22:41: error: this block does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken the block for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
+                                          ^
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:24:39: error: this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
 @ element → i { ~ T { : [i a [i | 1 { break }] } ^ 0 }
-                                      ^
-error: aborting due to 9 previous errors
+                                    ^
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:27:50: error: this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.
+@ select ( Channel i ) a → i { ~ T { : i y + 1 ?? { [i] a → x { break } } } ^ 0 }
+                                               ^
+error: aborting due to 10 previous errors
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
