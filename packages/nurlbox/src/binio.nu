@@ -115,6 +115,12 @@ $ `bx.nu`
     ( bx_push_octal out off 7 )
 }
 
+// An unsigned number of 8 bytes from 2^63 on, which is no `i`.
+@ __od_huge String out i w i width → v {
+    : u64 all # u64 w
+    ( bx_push_right out ( nurl_str_cat ( nurl_str_int # i / all # u64 10 ) ( nurl_str_int # i % all # u64 10 ) ) width )
+}
+
 // The row `p`, which begins at `off` of the input.
 @ __od_line String out ( Slice u ) p i off i kind i size i addr_kind → v {
     ( __od_addr out addr_kind off )
@@ -136,11 +142,7 @@ $ `bx.nu`
                 ? == kind 111 {
                     ( bx_push_octal out w width )
                 } {
-                    // (An unsigned one of 8 bytes is no `i` from 2^63 on.)
-                    ? & == kind 117 < w 0 {
-                        : u64 all # u64 w
-                        ( bx_push_right out ( nurl_str_cat ( nurl_str_int # i / all # u64 10 ) ( nurl_str_int # i % all # u64 10 ) ) width )
-                    } { ( bx_push_right out ( nurl_str_int ? == kind 100 ( __od_signed w size ) w ) width ) }
+                    ? & == kind 117 < w 0 { ( __od_huge out w width ) } { ( bx_push_right out ( nurl_str_int ? == kind 100 ( __od_signed w size ) w ) width ) }
                 }
             }
             = k + k size
