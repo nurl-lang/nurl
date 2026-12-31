@@ -6,7 +6,8 @@
 #  in instructions: no clock, and the same on every run. Linear is 4 times as
 #  much; the limit is 4.6, and 5.2 for what sorts. A list walked for every
 #  variable, a text measured again for every number in it or a pattern tried
-#  on every prefix takes 16.
+#  on every prefix takes 16. And what a command costs may not depend on what
+#  lies around it: the files in the directory it runs in.
 #
 #    tests/scaling.sh [BINARY]
 #
@@ -83,5 +84,11 @@ for spec in cut_prefix:1000 cut_suffix:1000 case_stars:1000 brackets:1000 variab
     if [ "$ratio" -gt "$limit" ]; then echo "FAIL $kind: $n to $((4 * n)): $a → $b instructions, x$ratio/100"; fails=$((fails + 1))
     else echo "ok   $kind: $n to $((4 * n)): $a → $b, x$ratio/100"; fi
 done
+# A command that names no file reads no directory (`[` alone is no pattern).
+mkdir "$WORK/none" "$WORK/many"; (cd "$WORK/many" && rep 1000 ': > f%d' ';' > ../make && sh ../make)
+printf '%s\0' sh -c 'i=0; while [ $i -lt 100 ]; do i=$((i+1)); x="[$i"; : a[b $x "*"; done' > "$WORK/args"; : > "$WORK/in"
+a=$(cd "$WORK/none" && count) || a=0; b=$(cd "$WORK/many" && count) || b=0
+if [ "${a:-0}" -gt 100000 ] && [ "$b" -gt 0 ] && [ $((b * 100 / a)) -lt 110 ]; then echo "ok   surroundings: in an empty directory and among 1000 files: $a, $b"
+else echo "FAIL surroundings: in an empty directory and among 1000 files: $a, $b instructions"; fails=$((fails + 1)); fi
 [ "$fails" = 0 ] || { echo "scaling: $fails failure(s)"; exit 1; }
 echo "scaling: 18 shapes linear"
