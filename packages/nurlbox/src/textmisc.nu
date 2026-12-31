@@ -39,7 +39,7 @@ $ `stdlib/core/slice.nu`
     ( string_clear . c before )
     ( string_append . c before . c line )
     = . c have ( bx_line . c br . c line )
-    ? & & & . c have ! first ! . c warned < ( nurl_str_cmp ( string_data . c line ) ( string_data . c before ) ) 0 {
+    ? & & & . c have ! first ! . c warned < ( cmp_string . c line . c before ) 0 {
         ( bx_err ( nurl_str_cat . c name ` is not in sorted order` ) )
         = . c warned T
     } {}
@@ -65,7 +65,7 @@ $ `stdlib/core/slice.nu`
     // Both inputs are assumed sorted; the merge is the whole algorithm, and it
     // is why comm is O(n) where `sort | uniq` over the pair is not.
     ~ | . x have . y have {
-        : i cmp ? ! . x have 1 ? ! . y have -1 ( nurl_str_cmp ( string_data . x line ) ( string_data . y line ) )
+        : i cmp ? ! . x have 1 ? ! . y have -1 ( cmp_string . x line . y line )
         ? < cmp 0 {
             ? ! hide1 {
                 ( string_append out . x line )

@@ -51,6 +51,10 @@ more: TarBadHeader
 more: TarBadHeader
 48 after them mode 420 size 0 time 0 of 0/
 no end
+gnu's has holes, 83
+pax's has holes, 48
+contiguous has none, 48
+its map goes on
 too large:
 TarBadHeader
 no records:

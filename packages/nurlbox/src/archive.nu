@@ -259,7 +259,28 @@ $ `bx.nu`
     = . w ok F
 }
 
-// The name `path` has in an archive: a relative one.
+// The name `path` has in an archive: a relative one, that goes on from the last `..`
+// in it.
+@ __tar_named s path inout b said → String {
+    : i n ( nurl_str_len path )
+    : ~ i from 0
+    : ~ i start 0
+    : ~ i k 0
+    ~ <= k n {
+        ? | == k n == 47 ( nurl_str_get path k ) {
+            ? && == - k start 2 && == 46 ( nurl_str_get path start ) == 46 ( nurl_str_get path + start 1 ) { = from ? < k n + k 1 k } {}
+            = start + k 1
+        } {}
+        = k + k 1
+    }
+    ? > from 0 {
+        ? ! said { ( bx_err `removing leading '../' from member names` ) = said T } {}
+        ^ ( __tar_inside ( nurl_str_slice path from - n from ) said )
+    } {}
+    ^ ( __tar_inside path said )
+}
+
+// `path` without what makes it start at the root.
 @ __tar_inside s path inout b said → String {
     : i n ( nurl_str_len path )
     : ~ i from 0
@@ -277,7 +298,7 @@ $ `bx.nu`
         F e → { ( __tar_failed w path e ) }
         T st → {
             : ~ b said . w slash_said
-            : ~ TarHead h ( tar_head ( string_data ( __tar_inside path said ) ) 48 )
+            : ~ TarHead h ( tar_head ( string_data ( __tar_named path said ) ) 48 )
             = . w slash_said said
             = . h mode ( stat_mode_bits st )
             = . h mtime . st mtime
@@ -317,8 +338,8 @@ $ `bx.nu`
                 ^
             } {}
             // A second name of a file that is in the archive is a link to the first.
+            : String id ( string_new )
             ? > . st nlink 1 {
-                : String id ( string_new )
                 ( string_push_int id . st dev )
                 ( string_push_char id 58 )
                 ( string_push_int id . st ino )
@@ -331,14 +352,15 @@ $ `bx.nu`
                     }
                     F _ → {}
                 }
-                : ?String _before ( map_set [String String] . w first id ( string_clone . h path ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
             } {}
+            : String name ( string_clone . h path )
             ? ( stat_is_symlink st ) {
                 ?? ( fs_readlink path ) {
                     T target → {
                         = . h typeflag 50
                         = . h link target
                         ( __tar_member w h )
+                        ( __tar_first w id name )
                     }
                     F e → { ( __tar_failed w path e ) }
                 }
@@ -346,13 +368,14 @@ $ `bx.nu`
             } {}
             ? ( stat_is_file st ) {
                 = . h size . st size
-                ( __tar_file w h path )
+                ? ( __tar_file w h path ) { ( __tar_first w id name ) } {}
                 ^
             } {}
             // (A device's numbers are not kept: only a FIFO is whole without.)
             ? == ( stat_kind st ) FS_KIND_FIFO {
                 = . h typeflag 54
                 ( __tar_member w h )
+                ( __tar_first w id name )
                 ^
             } {}
             ( bx_err_at path `neither a file, a directory, a link nor a FIFO; left out` )
@@ -361,28 +384,36 @@ $ `bx.nu`
     }
 }
 
+// The file `id`, one with more names, is in the archive as `name`.
+@ __tar_first inout TarOut w String id String name → v {
+    ? == ( string_len id ) 0 { ^ } {}
+    : ?String _before ( map_set [String String] . w first ( string_clone id ) ( string_clone name ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+}
+
 @ __tar_member inout TarOut w TarHead h → v {
     ( __tar_say w ( string_data . h path ) )
     ( __sink_put . w out ( tar_head_bytes h ) )
 }
 
-@ __tar_file inout TarOut w TarHead h s path → v {
+@ __tar_file inout TarOut w TarHead h s path → b {
     // Opened before its header is written: a file that cannot be read is no
     // member.
     : File f ?? ( file_open path ) {
         T x → x
-        F e → { ( __tar_failed w path e ) ^ }
+        F e → { ( __tar_failed w path e ) ^ F }
     }
     ( __tar_member w h )
     // The header has said how many bytes come: a file that grows is cut there,
     // one that shrinks is filled up.
     : ~ i left . h size
+    : ~ b whole T
     ~ & > left 0 . . w out ok {
         ?? ( file_read_chunk f ? < left BX_PIECE left BX_PIECE ) {
             T piece → {
                 ? == ( vec_len [u] piece ) 0 {
                     ( bx_err_at path `file shrank; filled up with zeros` )
                     = . w ok F
+                    = whole F
                     ~ > left 0 {
                         : i n ? < left BX_PIECE left BX_PIECE
                         ( __sink_put . w out ( vec_zeroed [u] n ) )
@@ -395,12 +426,14 @@ $ `bx.nu`
             }
             F e → {
                 ( __tar_failed w path e )
+                = whole F
                 ( __sink_put . w out ( vec_zeroed [u] left ) )
                 = left 0
             }
         }
     }
     ( __sink_put . w out ( vec_zeroed [u] ( tar_padding . h size ) ) )
+    ^ whole
 }
 
 // ── tar: reading ──────────────────────────────────────────────────
@@ -530,7 +563,16 @@ $ `bx.nu`
             T kind → {
                 ?? kind {
                     TarEnd → { ^ @ ?TarHead { F } }
-                    TarMember h → { ^ @ ?TarHead { T h } }
+                    TarMember h → {
+                        : ~ b map && == . h sparse T == # i ( vec_at [u] block 156 ) 83
+                        = map && map ( tar_sparse_more ( slice_from_vec [u] block ) T )
+                        ~ map {
+                            : b there ( __tar_ready a 512 )
+                            = map && there ( tar_sparse_more ( slice_from_vec [u] ( __tar_take a 512 ) ) F )
+                            ? ! there { ( __tar_bad a `short read` ) } {}
+                        }
+                        ^ @ ?TarHead { T h }
+                    }
                     TarMore n → {
                         ? ( __tar_ready a + n ( tar_padding n ) ) {
                             : ( Vec u ) data ( __tar_take a + n ( tar_padding n ) )
@@ -705,10 +747,13 @@ $ `bx.nu`
     : ~ b write F
     ? . w to_stdout {} {
         ? ( __tar_room w . h path full ) {
+            // (Nobody else's to read before it has the mode that it is to have.)
+            : i mask ( bx_making 384 )
             ?? ( file_create ( string_data full ) ) {
                 T x → { = f x = write T }
                 F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) }
             }
+            ( bx_made mask )
         } {}
     }
     : ~ i left . h size
@@ -730,15 +775,7 @@ $ `bx.nu`
 // unpacks it, so a setuid bit stays only where that is the owner that the archive
 // names, and a setgid bit where it is the group: they lend what the owner may do.
 @ __tar_finish inout TarTo w TarHead h String full → v {
-    : ~ i mode . h mode
-    ?? ( fs_lstat ( string_data full ) ) {
-        T st → {
-            ? != . st uid . h uid { = mode & mode ~ 2048 } {}
-            ? != . st gid . h gid { = mode & mode ~ 1024 } {}
-        }
-        F _ → { = mode & mode 1023 }
-    }
-    ?? ( set_permissions ( string_data full ) mode ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
+    ?? ( set_permissions ( string_data full ) ( bx_mode_for ( string_data full ) . h uid . h gid . h mode ) ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
     ?? ( fs_set_times ( string_data full ) . h mtime 0 . h mtime 0 T ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
 }
 
@@ -748,8 +785,13 @@ $ `bx.nu`
         ( __tar_leave a h )
         ^
     } {}
+    ? . h sparse {
+        ( __tar_oops w . h path `a file with holes; left out` )
+        ( __tar_leave a h )
+        ^
+    } {}
     ? == . h typeflag 48 { ( __tar_unfile a w h ) ^ } {}
-    ? . w to_stdout { ^ } {}
+    ? . w to_stdout { ( __tar_leave a h ) ^ } {}
     ? == . h typeflag 53 { ( __tar_undir w h ) ^ } {}
     ? == . h typeflag 49 { ( __tar_hard_link w h ) ^ } {}
     ? == . h typeflag 50 { ( __tar_symlink w h ) ^ } {}
@@ -893,6 +935,10 @@ $ `bx.nu`
     : BxOpts o ( bx_getopt av 1 `cxtvf:C:zOkp` `create=c,extract=x,list=t,verbose=v,file=f,directory=C,gzip=z,to-stdout=O,keep-old-files=k` )
     ? ! ( bx_ok o ) { ^ 1 } {}
     : b list ( bx_has o `t` )
+    ? > + + ? list 1 0 ? ( bx_has o `c` ) 1 0 ? ( bx_has o `x` ) 1 0 1 {
+        ( bx_err `only one of -c, -x and -t` )
+        ^ 1
+    } {}
     : s file ? ( bx_has o `f` ) ( bx_val o `f` ) `-`
     ? ( bx_has o `c` ) { ^ ( __tar_create o file ) } {}
     ? | list ( bx_has o `x` ) { ^ ( __tar_read o file list ) } {}
@@ -901,6 +947,12 @@ $ `bx.nu`
 }
 
 @ __tar_create BxOpts o s file → i {
+    // (Before the archive's file is made, or one that is there emptied.)
+    : i n ( bx_operand_count o )
+    ? == n 0 {
+        ( bx_err `empty archive` )
+        ^ 1
+    } {}
     : ~ File f ( file_none )
     : ~ i dev -1
     : ~ i ino -1
@@ -924,11 +976,6 @@ $ `bx.nu`
         }
     } {}
     : ~ TarOut w @ TarOut { ( __sink f ( bx_has o `z` ) 6 file ) ( bx_has o `v` ) ( bx_is_stdin file ) dev ino ( map_new [String String] ) -1 -1 ( string_new ) ( string_new ) F T }
-    : i n ( bx_operand_count o )
-    ? == n 0 {
-        ( bx_err `empty archive` )
-        ^ 1
-    } {}
     : ~ i i 0
     ~ & < i n . . w out ok {
         ( __tar_add w ( bx_operand o i ) )
@@ -941,6 +988,10 @@ $ `bx.nu`
 
 @ __tar_read BxOpts o s file b list → i {
     : b verbose ( bx_has o `v` )
+    ? && & ! list ! ( bx_has o `O` ) && ( bx_has o `C` ) ! ?? ( fs_stat ( bx_val o `C` ) ) { T st → ( stat_is_dir st ) F _ → F } {
+        ( bx_err_at ( bx_val o `C` ) `no such directory` )
+        ^ 1
+    } {}
     : ~ TarIn a ( __tar_open file ( bx_has o `z` ) )
     : ~ TarTo w ( __tar_to o )
     : ( Vec i ) used ( vec_zeroed [i] ( bx_operand_count o ) )

@@ -766,3 +766,87 @@ sys.stdout.buffer.write(h + bytes(1024))' > "$WORK/huge.tar"
     "$NB" tar -tf "$WORK/huge.tar" > /dev/null 2>&1 && bad "tar -t of a member of 2^63 bytes" || ok
     "$NB" tar -xf "$WORK/huge.tar" -C "$WORK/here" > /dev/null 2>&1 && bad "tar -x of a member of 2^63 bytes" || ok
 else SKIP=$((SKIP+2)); fi
+
+echo "[what goes wrong on the way]"
+T="$WORK/way"; mkdir "$T"
+# sed -i: all of a file larger than its buffer, a NUL, a file that is not there or
+# that may not be read, one that has other names, its mode.
+yes line | head -n 20000 > "$T/f"; chmod 640 "$T/f"
+[ -z "$("$NB" sed -i 's/line/LINE/' "$T/f")" ] && [ "$(sort -u "$T/f") $(wc -c < "$T/f") $(stat -c %a "$T/f")" = "LINE 100000 640" ] && ok || bad "sed -i of 100 KB"
+printf 'line one\0line two\nline three\n' > "$T/z"; "$NB" sed -i 's/line/LINE/' "$T/z"
+[ "$(tr '\0' '@' < "$T/z")" = "$(printf 'LINE one@line two\nLINE three')" ] && ok || bad "sed -i of a file with a NUL"
+"$NB" sed -i s/a/b/ "$T/none" 2> /dev/null && bad "sed -i of nothing" || { [ ! -e "$T/none" ] && ok || bad "sed -i makes a file"; }
+"$NB" sed -i 's/one/two/;q' "$T/z"; [ "$(tr '\0' '@' < "$T/z")" = "LINE two@line two" ] && ok || bad "sed -i with q"
+[ -z "$(ls -A "$T" | grep '^\.')" ] && ok || bad "sed -i leaves its own files behind"
+# A write that fails is the command's failure, inside of the shell too.
+for c in "gzip -c $T/f" "cat $T/f" "echo x"; do
+    [ "$("$NB" sh -c "$c > /dev/full; echo \$?; echo on" 2> /dev/null | tr '\n' ' ')" = "1 on " ] && ok || bad "sh: $c on a full disk"
+done
+# -n: a link to a directory is a link. -i asks, and no answer is no.
+mkdir "$T/d1" "$T/d2"; ln -s d1 "$T/cur"; (cd "$T" && "$NB" ln -sfn d2 cur)
+[ "$(readlink "$T/cur")" = d2 ] && [ -z "$(ls "$T/d1")" ] && ok || bad "ln -sfn of a link to a directory"
+echo a > "$T/a"; echo b > "$T/b"
+for c in "cp -i a b" "mv -i a b" "rm -i b"; do
+    (cd "$T" && "$NB" $c < /dev/null > /dev/null 2>&1); [ "$(cat "$T/a" "$T/b" | tr '\n' ' ')" = "a b " ] && ok || bad "$c without an answer"
+done
+(cd "$T" && echo y | "$NB" cp -i a b 2> /dev/null); [ "$(cat "$T/b")" = a ] && ok || bad "cp -i with y"
+# The archive that is there is not emptied for one that cannot be made.
+cp "$T/f" "$T/x.tar"; "$NB" tar -cf "$T/x.tar" 2> /dev/null && bad "tar -c of nothing" || { cmp -s "$T/f" "$T/x.tar" && ok || bad "tar -c of nothing empties the archive"; }
+"$NB" tar -cxf "$T/y.tar" "$T/a" 2> /dev/null && bad "tar -cx" || ok
+"$NB" tar -xf "$T/x.tar" -C "$T/nodir" 2> /dev/null; [ ! -e "$T/nodir" ] && ok || bad "tar -C makes the directory"
+# No more rights than the source has, nor than the umask leaves, at the end and on
+# the way.
+mkdir -m 700 "$T/priv"; mkdir -m 555 "$T/r5"; touch "$T/open"; chmod 777 "$T/open"
+"$NB" cp -r "$T/priv" "$T/p1"; "$NB" cp -r "$T/r5" "$T/p2"; (umask 027; "$NB" cp "$T/open" "$T/p3"; "$NB" cp -r "$T/d1" "$T/p4")
+[ "$(stat -c %a "$T/p1" "$T/p2" "$T/p3" "$T/p4" | tr '\n' ' ')" = "700 $(umask 022; printf 555) 750 750 " ] && ok || bad "modes of copies: $(stat -c %a "$T/p1" "$T/p2" "$T/p3" "$T/p4" | tr '\n' ' ')"
+head -c 3000 "$FX/binary.bin" > "$T/key"; chmod 600 "$T/key"; mkfifo "$T/slow"; chmod 600 "$T/slow"
+(umask 022; timeout 5 "$NB" cp "$T/slow" "$T/half" & p=$!; { cat "$T/key"; sleep 0.5; } > "$T/slow" & sleep 0.3; stat -c %a "$T/half" > "$T/said"; wait $p)
+[ "$(cat "$T/said")" = 600 ] && cmp -s "$T/key" "$T/half" && ok || bad "a private file is open while it is copied: $(cat "$T/said")"
+# A directory's own way in is no name in the target.
+mkdir -p "$T/s/x" "$T/into"; echo 1 > "$T/s/t"; "$NB" cp -r "$T/s/x/.." "$T/into"; [ -e "$T/into/t" ] && [ ! -e "$T/t" ] && ok || bad "cp -r d/.. leaves the target"
+ln -s d2 "$T/dl"; touch "$T/d2/1"; "$NB" mv "$T/dl/" "$T/gone" 2> /dev/null; [ -e "$T/d2/1" ] && [ ! -e "$T/gone" ] && ok || bad "mv link/ empties the directory"
+# A FIFO in a tree is not waited for.
+mkdir "$T/pipes"; mkfifo "$T/pipes/p"; echo k > "$T/pipes/k"
+timeout 5 "$NB" cp -a "$T/pipes" "$T/pipes2" 2> /dev/null; [ $? = 1 ] && [ "$(cat "$T/pipes2/k")" = k ] && ok || bad "cp -a of a tree with a FIFO"
+# To another file system: what is there is replaced, never written into.
+if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(stat -c %d /dev/shm)" != "$(stat -c %d "$T")" ]; then
+    M="$(mktemp -d /dev/shm/nurlbox-mv.XXXXXX)"; echo target > "$M/target"; ln -s target "$M/link"; ln -s nowhere "$M/lost"; mkfifo "$M/fifo"
+    for t in link lost fifo new; do
+        echo src > "$T/src"; timeout 5 "$NB" mv "$T/src" "$M/$t"
+        [ -f "$M/$t" ] && [ ! -L "$M/$t" ] && [ "$(cat "$M/$t")" = src ] && [ ! -e "$T/src" ] && ok || bad "mv onto a $t of another file system"
+    done
+    [ "$(cat "$M/target")" = target ] && [ -z "$(ls -A "$M" | grep '^\.')" ] && ok || bad "mv writes through a link"
+    timeout 5 "$NB" mv "$T/pipes" "$M/pipes" 2> /dev/null; [ -e "$T/pipes/k" ] && [ -p "$T/pipes/p" ] && ok || bad "mv of what it cannot copy loses it"
+    rm -rf "$M"
+else SKIP=$((SKIP+6)); fi
+if [ "$(id -u)" = 0 ]; then
+    # Whose a file was it stays, and only so is it a setuid program still.
+    cp "$T/a" "$T/su"; chown 65534:65534 "$T/su"; chmod 6755 "$T/su"
+    "$NB" cp -p "$T/su" "$T/su1"; "$NB" cp "$T/su" "$T/su2"
+    [ "$(stat -c '%a %u:%g' "$T/su1" "$T/su2" | tr '\n' ' ')" = "6755 65534:65534 755 0:0 " ] && ok || bad "cp -p of a setuid file: $(stat -c '%a %u:%g' "$T/su1" "$T/su2" | tr '\n' ' ')"
+    # -f does not take away what can be opened and not written to.
+    mknod "$T/full" c 1 7 2> /dev/null && { "$NB" cp -f "$T/a" "$T/full" 2> /dev/null; [ -c "$T/full" ] && ok || bad "cp -f replaces a device"; } || SKIP=$((SKIP+1))
+else SKIP=$((SKIP+2)); fi
+# Numbers as C has them, and none that is not one.
+for a in "-l 0x10" "-s 0x10" "-s 010"; do command -v xxd > /dev/null || { SKIP=$((SKIP+1)); continue; }; [ "$("$NB" xxd $a "$T/key")" = "$(xxd $a "$T/key")" ] && ok || bad "xxd $a"; done
+dtg od -j 0x10 -N 0x24 binary.bin
+dtg od -j 010 -N 4 binary.bin
+dtg od -N 1b -tu8 binary.bin
+dtg od -txS -N 40 binary.bin
+dtg od -tdL -N 40 binary.bin
+for c in "od -N x" "od -tx3" "od -tq" "od -tx1 -tc" "od -Aq" "xxd -l x" "cmp -n x $T/a" "head -c 99999999999999999999" "dd bs=1 count=18446744073709551617 if=$T/a of=/dev/null"; do
+    "$NB" $c "$T/a" > /dev/null 2>&1 && bad "$c is taken" || ok
+done
+printf 'a\0b\n' > "$T/c1"; printf 'a\0c\n' > "$T/c2"; [ "$("$NB" comm -3 "$T/c1" "$T/c2" | wc -l)" = 2 ] && ok || bad "comm compares up to a NUL"
+# Archives with what is not unpacked: the rest is.
+if tar --version 2> /dev/null | grep -q GNU; then
+    for k in 0 1 2 3 4 5 6 7 8 9; do printf 'xxxx' | dd of="$T/holes" bs=1 seek=$((k*200000)) conv=notrunc status=none; done; printf after > "$T/after"
+    for f in gnu pax; do
+        (cd "$T" && tar -cSf "$f.tar" --format=$f holes after); rm -rf "$T/o"; mkdir "$T/o"
+        [ "$("$NB" tar -tf "$T/$f.tar" | tail -n 1)" = after ] && ok || bad "tar -t of a $f archive with a sparse file"
+        "$NB" tar -xf "$T/$f.tar" -C "$T/o" 2> /dev/null; [ $? = 1 ] && [ "$(cat "$T/o/after")" = after ] && [ "$(ls "$T/o")" = after ] && ok || bad "tar -x of a $f archive with a sparse file"
+    done
+else SKIP=$((SKIP+4)); fi
+(cd "$T/s" && "$NB" tar -cf ../up.tar ../a ../../way/b 2> /dev/null); [ "$("$NB" tar -tf "$T/up.tar" | tr '\n' ' ')" = "a way/b " ] && ok || bad "tar -c of ../a"
+{ gzip -c "$T/a"; head -c 700 /dev/zero; } > "$T/zeros.gz"; [ "$("$NB" gunzip -c "$T/zeros.gz")" = a ] && ok || bad "gunzip with zeros behind"
+{ gzip -c "$T/a"; printf '\0\0x'; } > "$T/zeros.gz"; "$NB" gunzip -c "$T/zeros.gz" > /dev/null 2>&1 && bad "gunzip with other bytes behind" || ok

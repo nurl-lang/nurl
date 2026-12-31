@@ -269,6 +269,10 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 
 & `c` @ nurl_utimes_set in s path i atime i ansec i mtime i mnsec i follow → i
 
+& `c` @ nurl_owner_set in s path i uid i gid → i
+
+& `c` @ nurl_umask_set i mask → i
+
 & `c` @ nurl_user_name i uid → sink s
 
 & `c` @ nurl_group_name i gid → sink s
@@ -432,6 +436,21 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
     : IoErr e ( _io_err_of_kind ( errno_kind ) )
     ^ @ !v IoErr { F e }
 }
+
+// ── Whose a file is, and what others may do with a new one ──────────
+
+// The owner and the group of `path`, of the link itself where it is one; -1 leaves
+// one of the two as it is (lchown(2)). To give a file away takes root's rights; the
+// group may be any that the caller is in. On Windows an error, always.
+@ fs_set_owner s path i uid i gid → !v IoErr {
+    ? == ( nurl_owner_set path uid gid ) 0 { ^ @ !v IoErr { T 0 } } {}
+    ^ @ !v IoErr { F ( _io_err_of_kind ( errno_kind ) ) }
+}
+
+// The permission bits that a file or a directory made from here on does not get,
+// whatever it is made with; the ones from before come back (umask(2)). It is the
+// process's, all threads have the same. On Windows nothing changes, and it is 0.
+@ fs_umask i mask → i { ^ ( nurl_umask_set mask ) }
 
 // ── The user database ───────────────────────────────────────────────
 //

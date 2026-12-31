@@ -249,10 +249,11 @@ $ `stdlib/std/path.nu`
     i gid
     String user
     String group
+    b sparse  // its bytes are those of a file with holes, a map of them before the rest
 }
 
 @ tar_head s path i typeflag → TarHead {
-    ^ @ TarHead { ( string_from path ) typeflag ( string_new ) ? == typeflag 53 493 420 0 0 0 0 ( string_new ) ( string_new ) }
+    ^ @ TarHead { ( string_from path ) typeflag ( string_new ) ? == typeflag 53 493 420 0 0 0 0 ( string_new ) ( string_new ) F }
 }
 
 // The zeros that end an archive.
@@ -359,7 +360,7 @@ $ `stdlib/std/path.nu`
 // The header block of `e`.
 @ __tar_build_header TarEntry e → ( Vec u ) {
     : b dir == . e typeflag 53
-    : TarHead h @ TarHead { ( string_clone . e path ) ? dir 53 48 ( string_new ) ? > . e mode 0 . e mode ? dir 493 420 ? dir 0 ( vec_len [u] . e data ) . e mtime 0 0 ( string_new ) ( string_new ) }
+    : TarHead h @ TarHead { ( string_clone . e path ) ? dir 53 48 ( string_new ) ? > . e mode 0 . e mode ? dir 493 420 ? dir 0 ( vec_len [u] . e data ) . e mtime 0 0 ( string_new ) ( string_new ) F }
     ^ ( __tar_block h )
 }
 
@@ -439,9 +440,10 @@ $ `stdlib/std/path.nu`
     ? i gid
     ? String user
     ? String group
+    b sparse
 }
 
-@ __tar_said → TarSaid { ^ @ TarSaid { @ ?String { F } @ ?String { F } @ ?i { F } @ ?i { F } @ ?i { F } @ ?i { F } @ ?String { F } @ ?String { F } } }
+@ __tar_said → TarSaid { ^ @ TarSaid { @ ?String { F } @ ?String { F } @ ?i { F } @ ?i { F } @ ?i { F } @ ?i { F } @ ?String { F } @ ?String { F } F } }
 
 // What the members before said of the next one ('L', 'K' and 'x') and of all of
 // them ('g'): one for a whole archive.
@@ -484,7 +486,7 @@ $ `stdlib/std/path.nu`
     } {}
     : ~ TarHead h @ TarHead {
         ? > ( string_len . t path ) 0 ( string_clone . t path ) ? == # i . p 263 48 ( __tar_read_path p 0 ) ( __tar_read_cstr p 0 100 )
-        ? == kind 0 48 kind
+        ? | == kind 0 == kind 55 48 kind
         ? > ( string_len . t link ) 0 ( string_clone . t link ) ( __tar_read_cstr p 157 100 )
         & ?? ( __tar_read_number p 100 8 ) { T n → n F _ → 0 } 4095
         size
@@ -493,6 +495,7 @@ $ `stdlib/std/path.nu`
         ?? ( __tar_read_number p 116 8 ) { T n → n F _ → 0 }
         ( __tar_read_cstr p 265 32 )
         ( __tar_read_cstr p 297 32 )
+        | == kind 83 . . t next sparse
     }
     ?? ( __tar_read_number p 136 12 ) { T n → { = . h mtime n } F _ → { ^ @ !TarBlock TarErr { F # TarErr TarBadHeader } } }
     ( __tar_apply h . t all )
@@ -517,6 +520,11 @@ $ `stdlib/std/path.nu`
     ?? . said user { T x → { = . h user ( string_clone x ) } F _ → {} }
     ?? . said group { T x → { = . h group ( string_clone x ) } F _ → {} }
 }
+
+// Whether another block with a part of the map follows `block`: the header of a
+// member of type 'S' (`head`), or such a block. They come before the member's bytes,
+// and its size does not count them.
+@ tar_sparse_more ( Slice u ) block b head → b { ^ != # i ( slice_at [u] block ? head 482 504 ) 0 }
 
 // The bytes of the TarMore before.
 @ tar_scan_more inout TarScan t ( Vec u ) data → !v TarErr {
@@ -563,6 +571,7 @@ $ `stdlib/std/path.nu`
     ? ( slice_bytes_eq key ( slice_of_str `linkpath` ) ) { = . said link ( __tar_text value ) ^ T } {}
     ? ( slice_bytes_eq key ( slice_of_str `uname` ) ) { = . said user ( __tar_text value ) ^ T } {}
     ? ( slice_bytes_eq key ( slice_of_str `gname` ) ) { = . said group ( __tar_text value ) ^ T } {}
+    ? && >= ( slice_len [u] key ) 11 ( slice_bytes_eq ( slice_window [u] key 0 11 ) ( slice_of_str `GNU.sparse.` ) ) { = . said sparse T ^ T } {}
     : b size ( slice_bytes_eq key ( slice_of_str `size` ) )
     : b mtime ( slice_bytes_eq key ( slice_of_str `mtime` ) )
     : b uid ( slice_bytes_eq key ( slice_of_str `uid` ) )

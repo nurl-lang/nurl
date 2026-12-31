@@ -54,6 +54,14 @@ $ `bx.nu`
     ^ 3
 }
 
+// How many bytes a number of the type `kind` has where `text` stands for its size:
+// digits, C's letters for its types, or nothing. -1: there is no such type here.
+@ __od_size i kind s text → i {
+    ? == ( nurl_str_len text ) 0 { ^ ? == kind 99 1 ? | | == kind 100 == kind 111 | == kind 117 == kind 120 4 -1 } {}
+    ? | > ( nurl_str_len text ) 1 ! | | == kind 100 == kind 111 | == kind 117 == kind 120 { ^ -1 } {}
+    ^ ?? ( nurl_str_get text 0 ) { 49 → 1 50 → 2 52 → 4 56 → 8 67 → 1 83 → 2 73 → 4 76 → 8 _ → -1 }
+}
+
 // `size` bytes of the row `p` at `off`, little-endian, as an unsigned value;
 // what the row does not have is 0.
 @ __od_word ( Slice u ) p i off i size → i {
@@ -128,14 +136,26 @@ $ `bx.nu`
                 ? == kind 111 {
                     ( bx_push_octal out w width )
                 } {
-                    : i v ? == kind 100 ( __od_signed w size ) w
-                    ( bx_push_right out ( nurl_str_int v ) width )
+                    // (An unsigned one of 8 bytes is no `i` from 2^63 on.)
+                    ? & == kind 117 < w 0 {
+                        : u64 all # u64 w
+                        ( bx_push_right out ( nurl_str_cat ( nurl_str_int # i / all # u64 10 ) ( nurl_str_int # i % all # u64 10 ) ) width )
+                    } { ( bx_push_right out ( nurl_str_int ? == kind 100 ( __od_signed w size ) w ) width ) }
                 }
             }
             = k + k size
         }
     }
     ( string_push_char out 10 )
+}
+
+// The number that option `name` has, `none` where it was not given; one that is
+// none makes `known` F, and is said.
+@ __offset_of BxOpts o s name i none inout b known → i {
+    ? ! ( bx_has o name ) { ^ none } {}
+    : i v ( bx_offset ( bx_val o name ) )
+    ? < v 0 { ( bx_err_at ( bx_val o name ) `invalid number` ) = known F } {}
+    ^ v
 }
 
 @ ap_od ( Vec String ) argv → i {
@@ -145,7 +165,13 @@ $ `bx.nu`
         : ~ i kind 111
         : ~ i size 2
         : ~ i addr_kind 111
-        ? ( bx_has o `A` ) { = addr_kind ( nurl_str_get ( bx_val o `A` ) 0 ) } {}
+        ? ( bx_has o `A` ) {
+            = addr_kind ( nurl_str_get ( bx_val o `A` ) 0 )
+            ? | != ( nurl_str_len ( bx_val o `A` ) ) 1 ! | | == addr_kind 100 == addr_kind 111 | == addr_kind 120 == addr_kind 110 {
+                ( bx_err_at ( bx_val o `A` ) `invalid radix of the addresses: it is one of d, o, x and n` )
+                ^ 1
+            } {}
+        } {}
         // The single-letter shorthands, in the order coreutils lists.
         ? ( bx_has o `b` ) { = kind 111 = size 1 } {}
         ? ( bx_has o `c` ) { = kind 99 = size 1 } {}
@@ -156,13 +182,19 @@ $ `bx.nu`
         ? ( bx_has o `h` ) { = kind 120 = size 2 } {}
         ? ( bx_has o `t` ) {
             : s spec ( bx_val o `t` )
+            : ( Vec String ) all ( vec_new [String] )
+            ( bx_vals o `t` all )
             = kind ( nurl_str_get spec 0 )
-            = size ? > ( nurl_str_len spec ) 1 ( nurl_str_to_int ( nurl_str_slice spec 1 - ( nurl_str_len spec ) 1 ) ) ? == kind 99 1 ? == kind 120 4 4
-            ? <= size 0 { = size 1 } {}
-            ? == kind 99 { = size 1 } {}
+            = size ( __od_size kind ( nurl_str_slice spec 1 - ( nurl_str_len spec ) 1 ) )
+            ? | < size 0 > ( vec_len [String] all ) 1 {
+                ( bx_err_at spec ? < size 0 `no type that is known here: one of c, d, o, u and x, and 1, 2, 4 or 8 bytes` `one type at a time` )
+                ^ 1
+            } {}
         } {}
-        : i skip ? ( bx_has o `j` ) ( bx_count ( bx_val o `j` ) ) 0
-        : i limit ? ( bx_has o `N` ) ( bx_count ( bx_val o `N` ) ) -1
+        : ~ b known T
+        : i skip ( __offset_of o `j` 0 known )
+        : i limit ( __offset_of o `N` -1 known )
+        ? ! known { ^ 1 } {}
         : b verbose ( bx_has o `v` )
         : ( Vec String ) ins ( vec_new [String] )
         ( bx_inputs o ins )
@@ -243,8 +275,10 @@ $ `bx.nu`
     : ~ i rc 0
     ? ! ( bx_ok o ) { = rc 1 } {
         : b canonical ( bx_has o `C` )
-        : i skip ? ( bx_has o `s` ) ( bx_count ( bx_val o `s` ) ) 0
-        : i limit ? ( bx_has o `n` ) ( bx_count ( bx_val o `n` ) ) -1
+        : ~ b known T
+        : i skip ( __offset_of o `s` 0 known )
+        : i limit ( __offset_of o `n` -1 known )
+        ? ! known { ^ 1 } {}
         : b verbose ( bx_has o `v` )
         : ( Vec String ) ins ( vec_new [String] )
         ( bx_inputs o ins )
@@ -336,8 +370,10 @@ $ `bx.nu`
     ? <= cols 0 { = cols ? plain 30 16 } {}
     : ~ i group ? ( bx_has o `g` ) ( nurl_str_to_int ( bx_val o `g` ) ) 2
     ? <= group 0 { = group cols } {}
-    : i skip ? ( bx_has o `s` ) ( bx_count ( bx_val o `s` ) ) 0
-    : i limit ? ( bx_has o `l` ) ( bx_count ( bx_val o `l` ) ) -1
+    : ~ b known T
+    : i skip ( __offset_of o `s` 0 known )
+    : i limit ( __offset_of o `l` -1 known )
+    ? ! known { ^ 1 } {}
     : s p ? > ( bx_operand_count o ) 0 ( bx_operand o 0 ) `-`
     ? ( bx_has o `r` ) { ^ ? plain ( __xxd_back_plain p ) ( __xxd_back p ) } {}
     : ~ BxSource src ( bx_source p )
@@ -531,7 +567,9 @@ $ `bx.nu`
     : ~ ( Vec u ) b ( vec_new [u] )
     : ~ i ia 0
     : ~ i ib 0
-    : ~ i left ? ( bx_has o `n` ) ( bx_count ( bx_val o `n` ) ) -1
+    : ~ b known T
+    : ~ i left ( __offset_of o `n` -1 known )
+    ? ! known { ^ 2 } {}
     : ~ i pos 0
     : ~ i line 1
     : ~ b differ F

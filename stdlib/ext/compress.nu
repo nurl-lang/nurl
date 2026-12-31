@@ -389,6 +389,14 @@ $ `stdlib/std/zstd.nu`  // pure-NURL Zstandard (RFC 8878)
             = . z any T
         } {
             ? == have 0 { ^ @ !v CompressErr { T 0 } } {}
+            // (Zeros behind a whole member are none of it: they fill a block of a
+            // tape, or a file up to its size.)
+            ? & . z any == # i ( vec_at [u] . z held 0 ) 0 {
+                : ~ i zeros 1
+                ~ && < zeros have == # i ( vec_at [u] . z held zeros ) 0 { = zeros + zeros 1 }
+                ( bytes_drop_front . z held zeros )
+                continue
+            } {}
             ?? ( __gzip_header . z held 0 ) {
                 T body → {
                     : ( Vec u ) rest ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] . z held ) body - have body ) )

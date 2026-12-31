@@ -17,3 +17,6 @@ ok   no gzip stream
 ok   nothing
 ok   raw, cut anywhere
 ok   raw, and what follows
+ok   raw, its end
+ok   gzip, zeros behind it
+ok   gzip, something else behind it

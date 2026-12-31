@@ -481,7 +481,22 @@ $ `stdlib/core/slice.nu`
 : ~ b g_sed_quit F
 : ~ i g_sed_rc 0
 
-@ __sed_stream ( Vec SedCmd ) cmds ( Vec i ) ranges s path b quiet String out → i {
+// Where the text goes: standard output, or for -i the file that is to take the
+// place of the one that is read.
+: SedTo {
+    File f
+    b in_file
+    b ok
+}
+
+@ __sed_put inout SedTo to String out → v {
+    ? ! . to in_file { ( bx_write out ) } {
+        ? & . to ok > ( string_len out ) 0 { ?? ( file_write_chunk . to f ( slice_to_vec [u] ( string_bytes out ) ) ) { T _ → {} F _ → { = . to ok F } } } {}
+    }
+    ( string_clear out )
+}
+
+@ __sed_stream ( Vec SedCmd ) cmds ( Vec i ) ranges s path b quiet String out inout SedTo to → i {
     ?? ( bx_reader path ) {
         F _ → { ^ 1 }
         T br → {
@@ -673,7 +688,7 @@ $ `stdlib/core/slice.nu`
                     ( string_append out append )
                     ( string_clear append )
                 } {}
-                ? > ( string_len out ) 32768 { ( bx_write out ) ( string_clear out ) } {}
+                ? > ( string_len out ) 32768 { ( __sed_put to out ) } {}
                 ? & have_space ! g_sed_quit {
                     ? have_ahead {
                         ( string_clear space )
@@ -687,6 +702,28 @@ $ `stdlib/core/slice.nu`
             ^ 0
         }
     }
+}
+
+// -i: what the script makes of `p` takes its place when it is whole; until then, and
+// if anything fails, `p` is as it was.
+@ __sed_in_place ( Vec SedCmd ) cmds ( Vec i ) ranges s p b quiet → i {
+    : FileStat st ?? ( fs_stat p ) { T x → x F e → { ( bx_err_at p ( bx_ioerr e ) ) ^ 1 } }
+    ? ! ( stat_is_file st ) { ( bx_err_at p `not a file; not edited` ) ^ 1 } {}
+    : String beside ?? ( fs_tempfile ( string_data ( path_dirname p ) ) `.sed-` ) { T name → name F e → { ( bx_err_at p ( bx_ioerr e ) ) ^ 1 } }
+    : s tmp ( string_data beside )
+    : ~ SedTo to @ SedTo { ?? ( file_create tmp ) { T f → f F _ → ( file_none ) } T T }
+    : String out ( string_new )
+    : b read == 0 ( __sed_stream cmds ranges p quiet out to )
+    ( __sed_put to out )
+    : b closed ?? ( file_close . to f ) { T _ → T F _ → F }
+    ? & read ! & . to ok closed { ( bx_err_at p ( bx_ioerr @ IoErr { WriteFailed } ) ) } {}
+    : ~ b whole & & read . to ok closed
+    ? whole {
+        ?? ( set_permissions tmp ( bx_own tmp . st uid . st gid ( stat_mode_bits st ) ) ) { T _ → {} F _ → {} }
+        ?? ( fs_rename tmp p ) { T _ → {} F e → { ( bx_err_at p ( bx_ioerr e ) ) = whole F } }
+    } {}
+    ? ! whole { ?? ( file_delete tmp ) { T _ → {} F _ → {} } } {}
+    ^ ? whole 0 1
 }
 
 @ ap_sed ( Vec String ) argv → i {
@@ -744,29 +781,19 @@ $ `stdlib/core/slice.nu`
                 : i nfiles - nops first_file
                 : String out ( string_new )
                 ? == nfiles 0 {
-                    : i one ( __sed_stream cmds ranges `-` quiet out )
+                    : ~ SedTo to @ SedTo { ( file_none ) F T }
+                    : i one ( __sed_stream cmds ranges `-` quiet out to )
                     ? != one 0 { = rc 1 } {}
-                    ( bx_write out )
+                    ( __sed_put to out )
                 } {
                     : ~ i i first_file
                     ~ & < i nops ! g_sed_quit {
                         : s p ( bx_operand o i )
-                        ( string_clear out )
-                        : i one ( __sed_stream cmds ranges p quiet out )
-                        ? != one 0 { = rc 1 } {}
-                        ? ( bx_has o `i` ) {
-                            // -i replaces the file with what the script
-                            // produced. The write is a whole-file
-                            // replacement, so a script that fails part
-                            // way leaves the original untouched.
-                            ?? ( write_file p ( string_data out ) ) {
-                                T _ → {}
-                                F e → {
-                                    ( bx_err_at p ( bx_ioerr e ) )
-                                    = rc 1
-                                }
-                            }
-                        } { ( bx_write out ) }
+                        ? ( bx_has o `i` ) { ? != 0 ( __sed_in_place cmds ranges p quiet ) { = rc 1 } {} } {
+                            : ~ SedTo to @ SedTo { ( file_none ) F T }
+                            ? != 0 ( __sed_stream cmds ranges p quiet out to ) { = rc 1 } {}
+                            ( __sed_put to out )
+                        }
                         = i + i 1
                     }
                 }

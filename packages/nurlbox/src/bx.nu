@@ -526,6 +526,49 @@ $ `stdlib/ext/env.nu`
     }
 }
 
+// ── Whose a new file is ───────────────────────────────────────────
+
+// What is made from here on gets no more rights than `mode`, nor than the umask
+// leaves: what comes back is that umask, for bx_made.
+@ bx_making i mode → i {
+    : i mask ( fs_umask 511 )
+    : i _all ( fs_umask | mask & 511 ~ mode )
+    ^ mask
+}
+
+@ bx_made i mask → v { : i _narrow ( fs_umask mask ) }
+
+// `path` to the owner and the group `uid` and `gid`, as far as one may, and what is
+// left of `mode` then: setuid and setgid lend out what the owner may do, so they
+// stay only where the owner is that one.
+@ bx_own s path i uid i gid i mode → i {
+    ?? ( fs_set_owner path uid gid ) { T _ → {} F _ → { ?? ( fs_set_owner path -1 gid ) { T _ → {} F _ → {} } } }
+    ^ ( bx_mode_for path uid gid mode )
+}
+
+@ bx_mode_for s path i uid i gid i mode → i {
+    ^ ?? ( fs_lstat path ) {
+        T st → & mode ~ | ? == . st uid uid 0 2048 ? == . st gid gid 0 1024
+        F _ → & mode 1023
+    }
+}
+
+// A question to whoever is there; T for an answer that begins with y.
+@ bx_ask s question → b {
+    ( flush )
+    ( nurl_eprint question )
+    ( eflush )
+    : ( Vec u ) one ( vec_new [u] )
+    : ~ i first -1
+    ~ T {
+        ( vec_clear [u] one )
+        ? < ( posix_read_append 0 one 1 ) 1 { ^ | == first 121 == first 89 } {}
+        : i c # i ( vec_at [u] one 0 )
+        ? == c 10 { ^ | == first 121 == first 89 } {}
+        ? < first 0 { = first c } {}
+    }
+}
+
 // Whether both are the same entry of the same directory.
 @ bx_same_name s a s b → b {
     ? ! ( string_eq ( path_basename a ) ( path_basename b ) ) { ^ F } {}
@@ -667,29 +710,49 @@ $ `stdlib/ext/env.nu`
 //
 // A count with the size suffixes every utility accepts: `b` (512),
 // `k`/`K` (1024), `M`, `G`, and the decimal `kB`/`MB`/`GB`. Returns -1
-// when the text is not a count at all, so a caller can diagnose it.
-@ bx_count s text → i {
+// when the text is not a count at all, or none that an `i` holds, so a caller
+// can diagnose it.
+@ bx_count s text → i { ^ ( __bx_counted text F ) }
+
+// The same for what is said in C's way: 0x10 is 16, and 010 is 8.
+@ bx_offset s text → i { ^ ( __bx_counted text T ) }
+
+@ __bx_counted s text b c_way → i {
     : ( Slice u ) text_v ( slice_of_str text )
     : i n ( nurl_str_len text )
     ? == n 0 { ^ -1 } {}
-    : ~ i i 0
+    : b hex && && c_way > n 2 && == ( slice_byte text_v 0 ) 48 == | ( slice_byte text_v 1 ) 32 120
+    : i base ? hex 16 ? & & c_way > n 1 == ( slice_byte text_v 0 ) 48 8 10
+    : ~ i i ? hex 2 0
     : ~ i val 0
     : ~ b any F
-    ~ & < i n ( bx_is_digit ( slice_byte text_v i ) ) {
-        = val + * val 10 - ( slice_byte text_v i ) 48
+    ~ & < i n ? hex ( bx_is_hex ( slice_byte text_v i ) ) & ( bx_is_digit ( slice_byte text_v i ) ) < - ( slice_byte text_v i ) 48 base {
+        : i digit ( bx_hex_val ( slice_byte text_v i ) )
+        ? > val / - INT_MOST digit base { ^ -1 } {}
+        = val + * val base digit
         = any T
         = i + i 1
     }
     ? ! any { ^ -1 } {}
-    ? == i n { ^ val } {}
+    : i unit ( __bx_unit text_v i )
+    ^ ? | < unit 0 > val / INT_MOST unit -1 * val unit
+}
+
+: i INT_MOST 9223372036854775807
+
+// What the size suffix from `i` on stands for: 1 where there is none, -1 for what
+// is not one.
+@ __bx_unit ( Slice u ) text_v i i → i {
+    : i n ( slice_len [u] text_v )
+    ? == i n { ^ 1 } {}
     : i c ( slice_byte text_v i )
     : b kb & < + i 1 n == ( slice_byte text_v + i 1 ) 66
     : i rest ? kb - n + i 2 - n + i 1
     ? != rest 0 { ^ -1 } {}
-    ? == c 98 { ^ * val 512 } {}
-    ? | == c 107 == c 75 { ^ * val ? kb 1000 1024 } {}
-    ? == c 77 { ^ * val ? kb 1000000 1048576 } {}
-    ? == c 71 { ^ * val ? kb 1000000000 1073741824 } {}
+    ? & == c 98 ! kb { ^ 512 } {}
+    ? | == c 107 == c 75 { ^ ? kb 1000 1024 } {}
+    ? == c 77 { ^ ? kb 1000000 1048576 } {}
+    ? == c 71 { ^ ? kb 1000000000 1073741824 } {}
     ^ -1
 }
 

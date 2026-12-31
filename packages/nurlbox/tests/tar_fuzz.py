@@ -59,6 +59,16 @@ def grow(root):
         os.utime(os.path.join(root, d), (1000000000, 1600000000 + len(d)))
 
 
+def clear(path):
+    """Take a tree away, one whose directories may not be written to, too."""
+    subprocess.run(["chmod", "-R", "u+rwx", path], stderr=subprocess.DEVNULL)
+    shutil.rmtree(path)
+
+
+UMASK = os.umask(0o022)
+os.umask(UMASK)
+
+
 def tree(root, dir_times=True):
     """What there is under `root`: kind, mode, time, bytes, and who shares an inode."""
     out, inodes = {}, {}
@@ -122,10 +132,14 @@ try:
                 status = 1 if run([GNU, "-xpf", arch, "-C", ref], work).returncode else 0
                 want2 = tree(ref)
                 shutil.rmtree(ref)
+            if unpacker == "busybox" and os.geteuid() != 0:
+                # (Run by anyone but root, busybox's sets what the umask leaves.)
+                mine = {m: oct(int(m, 8) & 0o777 & ~UMASK) for k, v in list(got.items()) + list(want2.items()) if v and v[0] in ("file", "dir") for m in [v[1]]}
+                got, want2 = ({k: (v[0], mine[v[1]], *v[2:]) if v and v[0] in ("file", "dir") else v for k, v in side.items()} for side in (got, want2))
             if p.returncode != status or got != want2:
                 d = [k for k in set(got) | set(want2) if got.get(k) != want2.get(k)][:3]
                 fail(f"round {r}: {packer} → {unpacker}{' z' if z else ''}: status {p.returncode} {p.stderr[-160:]} " + "; ".join(f"{k[-40:]}: {got.get(k)} for {want2.get(k)}" for k in d))
-            shutil.rmtree(dst)
+            clear(dst)
         # The list, and one member of it.
         a = run([NB, "tar", "-tf", arch], work)
         b = run([GNU, "--quoting-style=literal", "-tf", arch], work)
@@ -174,7 +188,7 @@ try:
         if p.returncode not in (0, 1):
             fail(f"round {r}: a damaged archive: status {p.returncode} {p.stderr[-200:]}")
         subprocess.run(["chmod", "-R", "u+rwx", dst, src], stderr=subprocess.DEVNULL)
-        shutil.rmtree(dst)
+        clear(dst)
         shutil.rmtree(src)
 
     REG, SYM, LNK, DIR = tarfile.REGTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.DIRTYPE
@@ -205,7 +219,7 @@ try:
             os.mkdir(dst)
             p = run(cmd + ["-xpf", "-", "-C", dst], work, arch)
             got.append((tree(dst), p.returncode != 0))
-            shutil.rmtree(dst)
+            clear(dst)
         (a, a_bad), (b, b_bad) = got
         for k, v in b.items():  # (GNU's sets no time where the directory was there before its member.)
             if v and v[0] == "dir" and v[2] > 1500000000 and a.get(k) and a[k][:2] == v[:2]:
@@ -231,7 +245,7 @@ try:
             if p.returncode or (oct(st.st_mode & 0o777), st.st_mtime) != ("0o750", 1234567890) or os.lstat(dst + "/a").st_mode & 0o777:
                 fail(f"a directory that is closed before the one in it: status {p.returncode} {p.stderr[-200:]}")
         finally:
-            shutil.rmtree(dst)
+            clear(dst)
 
     # Ways out.
     def evil(*members):
@@ -272,7 +286,7 @@ try:
             intact = f.read() == "was there"
         if os.listdir(outside) != ["there"] or not intact or p.returncode not in (0, 1):
             fail(f"{what}: outside holds {os.listdir(outside)}, {'the file is intact' if intact else 'the file is changed'}, status {p.returncode}")
-        shutil.rmtree(dst)
+        clear(dst)
         shutil.rmtree(outside)
 
     # Whoever unpacks a file is its owner, so setuid and setgid stay only where the
@@ -293,7 +307,7 @@ try:
             m = os.lstat(os.path.join(dst, name)).st_mode & 0o7777
             if p.returncode or m != want:
                 fail(f"{name}, owner {'mine' if mine_u else 'another'}, group {'mine' if mine_g else 'another'}: mode {oct(m)} for {oct(want)}")
-        shutil.rmtree(dst)
+        clear(dst)
 
     # …and random ones: nothing outside changes, not its mode, time or links.
     def snap():
@@ -319,7 +333,7 @@ try:
         if snap() != before or p.returncode not in (0, 1):
             fail(f"a way out: {said}: {sorted(k for k, v in snap().items() if before.get(k) != v)}, status {p.returncode}")
         subprocess.run(["chmod", "-R", "u+rwx", dst], stderr=subprocess.DEVNULL)
-        shutil.rmtree(dst)
+        clear(dst)
         shutil.rmtree(outside)
 
     # gzip's own rules.

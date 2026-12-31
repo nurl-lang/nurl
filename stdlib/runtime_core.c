@@ -3316,6 +3316,16 @@ long long nurl_stdout_ok(void) {
     return ok;
 }
 
+/* The same, and what failed is forgotten: the next answer is about what is
+ * printed after this one. */
+long long nurl_stdout_take(void) {
+    NURL_IO_LOCK();
+    int ok = fflush(stdout) == 0 && !ferror(stdout);
+    if (!ok) clearerr(stdout);
+    NURL_IO_UNLOCK();
+    return ok;
+}
+
 /* The end of every program that ends by itself: one whose output is not all
  * there says so and does not end with 0. Not when standard output is closed,
  * or a pipe or a socket: there the reader has left, as `prog | head` does. */
@@ -3882,6 +3892,29 @@ long long nurl_utimes_set(const char *path, long long atime, long long ansec,
     (void)atime; (void)ansec; (void)mtime; (void)mnsec; (void)follow;
     errno = ENOSYS;
     return -1;
+#endif
+}
+
+/* Owner and group of an entry, a symlink's own; -1 leaves one as it is. 0, or -1
+ * with errno (ENOSYS on Windows, whose files have no such numbers). */
+long long nurl_owner_set(const char *path, long long uid, long long gid) {
+#if defined(_WIN32) || defined(__wasi__)
+    (void)path; (void)uid; (void)gid;
+    errno = ENOSYS;
+    return -1;
+#else
+    return path && lchown(path, (uid_t)uid, (gid_t)gid) == 0 ? 0 : -1;
+#endif
+}
+
+/* The permission bits that a new file or directory does not get, set to `mask`:
+ * the ones from before. */
+long long nurl_umask_set(long long mask) {
+#if defined(_WIN32) || defined(__wasi__)
+    (void)mask;
+    return 0;
+#else
+    return (long long)umask((mode_t)(mask & 0777));
 #endif
 }
 

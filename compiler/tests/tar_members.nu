@@ -194,6 +194,38 @@ $ `stdlib/ext/tar.nu`
     ( add_pax ends `28 size=9223372036854775297\n` )
     ( add ends ( tar_head `after them` 48 ) )
     ( walk `ends` ends )
+
+    // A file with holes, GNU's way and pax's; a "contiguous" file is a file.
+    : ( Vec u ) holes ( vec_new [u] )
+    ( add holes ( tar_head `gnu's` 83 ) )
+    ( add_pax holes `22 GNU.sparse.major=1\n` )
+    ( add holes ( tar_head `pax's` 48 ) )
+    ( add holes ( tar_head `contiguous` 55 ) )
+    : ~ TarScan scan ( tar_scan )
+    : ~ i at 0
+    ~ < at ( vec_len [u] holes ) {
+        ?? ( tar_scan_block scan ( slice_window [u] ( slice_from_vec [u] holes ) at 512 ) ) {
+            F _ → { ( nurl_println `no header` ) }
+            T kind → {
+                ?? kind {
+                    TarEnd → {}
+                    TarMember h → {
+                        ( nurl_print ( string_data . h path ) )
+                        ( nurl_print ? . h sparse ` has holes, ` ` has none, ` )
+                        ( nurl_println ( nurl_str_int . h typeflag ) )
+                    }
+                    TarMore size → {
+                        ?? ( tar_scan_more scan ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] holes ) + at 512 size ) ) ) { T _ → {} F _ → { ( nurl_println `no records` ) } }
+                        = at + + at size ( tar_padding size )
+                    }
+                }
+            }
+        }
+        = at + at 512
+    }
+    : ( Vec u ) block ( vec_zeroed [u] 512 )
+    ( vec_put [u] block 482 # u 1 )
+    ( nurl_println ? & ( tar_sparse_more ( slice_from_vec [u] block ) T ) ! ( tar_sparse_more ( slice_from_vec [u] block ) F ) `its map goes on` `no more of its map` )
     : ~ TarHead over ( tar_head `too large` 48 )
     = . over size 9223372036854775297
     ( walk `too large` ( tar_head_bytes over ) )

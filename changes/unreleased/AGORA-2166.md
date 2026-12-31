@@ -11,8 +11,17 @@
 - **`stat_same`** (std/fs): whether two `FileStat`s are of one file, whatever the
   names. **`PFILE_WRITE`** (std/pfile): a file one may write to but not read.
 
+- **`fs_set_owner`** and **`fs_umask`** (std/fs, AGORA-2166): `lchown` and `umask`.
+  **`flush_all`** (core/io) flushes standard output and says whether all that was
+  printed has got out: for a program that goes on, as a shell does behind
+  `cmd > file`.
+
 ### Fixed
 
+- **`cmp_string` compared two Strings up to the first NUL** (AGORA-2166), so that
+  `a\0b` and `a\0c` were one key to a sort or an ordered map, though not to
+  `string_eq`. It compares all bytes. (And sorting 200,000 Strings takes 49 ms, not
+  59.)
 - **`fs_copy_file` emptied the file** when `src` and `dst` were the same one (by a
   hard link or a symlink, too), and `dst` when `src` was a directory
   (AGORA-2166). Both are errors now, `AlreadyExists` the first, and nothing is

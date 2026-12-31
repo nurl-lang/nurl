@@ -813,7 +813,6 @@ simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) 
             ( __infl_room s + INFL_CHUNK INFL_SLOP )
             ? ( __infl_wide s src code dist ( slice_from_vec [u] . x table ) ) { = . o kind INFL_CLOSED ^ } {}
         } {
-            ? & . s more < + . s cnt << - ( slice_len [u] src ) . s pos 3 INFL_SYMBOL_BITS { ^ } {}
             ? ! . o plain {
                 ( __infl_table ( slice_window [i] codes 0 INFL_CODE_SIZE ) INFL_FOR_LIT INFL_LIT_BITS lit )
                 = . o plain T
@@ -821,9 +820,24 @@ simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) 
             ( __infl_room s INFL_SLOP )
             ? ( __infl_fast s src lit dist ? & long < . s at INFL_KEEP INFL_KEEP ( vec_len [u] . s out ) ) { = . o kind INFL_CLOSED ^ } {}
             ? != . s err 0 { ^ } {}
-            ? & . s more < + . s cnt << - ( slice_len [u] src ) . s pos 3 INFL_SYMBOL_BITS { ^ } {}
             ( __infl_room s INFL_SLOP )
-            ? ( __infl_step s src lit dist ) { = . o kind INFL_CLOSED ^ } {}
+            // The last bits there are may be a symbol, the end of the stream among
+            // them, or the first ones of one: then they stay for the next call.
+            : b few & . s more < + . s cnt << - ( slice_len [u] src ) . s pos 3 INFL_SYMBOL_BITS
+            : i pos . s pos
+            : u64 bits . s bits
+            : i cnt . s cnt
+            : i at . s at
+            : b end ( __infl_step s src lit dist )
+            ? & few & != . s err 0 != . s err INFL_LIMIT {
+                = . s pos pos
+                = . s bits bits
+                = . s cnt cnt
+                = . s at at
+                = . s err 0
+                ^
+            } {}
+            ? end { = . o kind INFL_CLOSED ^ } {}
         }
     }
 }

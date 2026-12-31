@@ -242,6 +242,24 @@ int utimensat(int dirfd, const char *path, const void *times, int flags) {
                                    (long)times, flags, 0, 0));
 }
 
+/* lchown(2) and umask(2): the syscalls on Linux; the guest answers -ENOSYS, so
+ * lchown fails there, whose files have no owner to change, and umask keeps the mask
+ * that a file system of it could ask for, 022 to begin with. */
+#define NL_SYS_lchown 94
+#define NL_SYS_umask  95
+
+int lchown(const char *path, unsigned int uid, unsigned int gid) {
+    return (int)nl_ret(nl_syscall6(NL_SYS_lchown, (long)path, (long)uid, (long)gid, 0, 0, 0));
+}
+
+unsigned int umask(unsigned int mask) {
+    static unsigned int kept = 022;
+    unsigned int before = kept;
+    long r = nl_syscall6(NL_SYS_umask, (long)mask, 0, 0, 0, 0, 0);
+    kept = mask & 0777;
+    return r < 0 ? before : (unsigned int)r;
+}
+
 /* syscall(2), for the calls that not every libc has a function for: the
  * runtime asks for memfd_create this way. The guest answers -ENOSYS here
  * too, and the runtime does without. */

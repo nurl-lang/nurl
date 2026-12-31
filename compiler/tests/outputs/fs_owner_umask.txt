@@ -1,0 +1,13 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a new file is its owner's alone: yes
+and a new directory: yes
+the umask that was set comes back: yes
+and the one before it is set again: yes
+an owner that stays: yes
+one's own: yes
+a link's own: yes
+none of what is not there: yes
+what was printed is out: yes

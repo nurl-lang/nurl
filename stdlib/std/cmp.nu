@@ -9,7 +9,8 @@
 //   ( cmp_int a b )            → i  for i
 //   ( cmp_float a b )          → i  for f (NaN treated as greatest, see below)
 //   ( cmp_str a b )            → i  for raw `s` (i8*) — bytewise via strcmp
-//   ( cmp_string a b )         → i  for owned String handles
+//   ( cmp_string a b )         → i  for owned String handles: all of their bytes,
+//                                    a NUL among them too, as string_eq
 //
 // Generic helpers (parameterised over a comparator closure):
 //   ( min_by [A] a b cmp )     → A  the smaller of two values
@@ -23,6 +24,7 @@
 // Pair these with stdlib/std/sort.nu's sort_by / binary_search.
 
 $ `stdlib/core/string.nu`
+$ `stdlib/core/slice.nu`
 
 // ── Stock comparators ──────────────────────────────────────────────
 
@@ -47,7 +49,7 @@ $ `stdlib/core/string.nu`
 }
 
 @ cmp_string String a String b → i {
-    ^ ( nurl_str_cmp ( string_data a ) ( string_data b ) )
+    ^ ( slice_bytes_cmp ( string_bytes a ) ( string_bytes b ) )
 }
 
 // ── Generic min/max/clamp via comparator ───────────────────────────

@@ -119,7 +119,7 @@ $ `stdlib/ext/compress.nu`
     }
     ( say `a wrong sum or length` sums )
     : ( Vec u ) longer ( vec_clone [u] small )
-    ( vec_push [u] longer # u 0 )
+    ( vec_push [u] longer # u 7 )
     ( say `a byte behind the end` ( refused ( unpacked longer 64 0 ) ) )
     ( say `no gzip stream` ( refused ( unpacked ( text 0 100 ) 1 0 ) ) )
     ( say `nothing` ( refused ( unpacked ( vec_new [u] ) 1 0 ) ) )
@@ -156,5 +156,51 @@ $ `stdlib/ext/compress.nu`
     }
     ?? ( inflate_final r out ) { T _ → {} F _ → { = fine F } }
     ( say `raw, and what follows` & & fine ( inflate_ended r ) & ( bytes_eq out one ) ( bytes_eq ( inflate_rest r ) ( bytes_from_str `behind` ) ) )
+
+    // That a raw stream has ended is known with its last byte and not before it, with
+    // nothing behind it to look at, whether it comes whole or byte by byte.
+    : ~ b known T
+    : ( Vec ( Vec u ) ) streams ( vec_new [( Vec u )] )
+    ( vec_push [( Vec u )] streams ( deflate one ) )
+    ( vec_push [( Vec u )] streams ( deflate ( vec_new [u] ) ) )
+    ( vec_push [( Vec u )] streams ( deflate ( bytes_from_str `a` ) ) )
+    ( vec_push [( Vec u )] streams ( deflate ( bytes_from_str `the quick brown fox jumps over the lazy dog` ) ) )
+    ~ whole streams {
+        : i last - ( vec_len [u] whole ) 1
+        : ~ Inflater a ( inflate_init 0 )
+        : ( Vec u ) all ( vec_new [u] )
+        ?? ( inflate_update a whole all ) { T _ → {} F _ → { = known F } }
+        = known & known ( inflate_ended a )
+        : ~ Inflater b ( inflate_init 0 )
+        : ( Vec u ) bits ( vec_new [u] )
+        = n 0
+        ~ <= n last {
+            = known & known ! ( inflate_ended b )
+            ?? ( inflate_update b ( part whole n 1 ) bits ) { T _ → {} F _ → { = known F } }
+            = n + n 1
+        }
+        = known & known & ( inflate_ended b ) ( bytes_eq all bits )
+    }
+    ( say `raw, its end` known )
+
+    // Zeros behind a gzip member are none of it, anything else is an error.
+    : ( Vec u ) padded ( packed one 1000 6 )
+    ( bytes_extend_bytes padded ( vec_zeroed [u] 700 ) )
+    : ~ Gunzip g ( gunzip_init 0 )
+    : ( Vec u ) back ( vec_new [u] )
+    = fine T
+    = n 0
+    ~ < n ( vec_len [u] padded ) {
+        : i step ? < - ( vec_len [u] padded ) n 97 - ( vec_len [u] padded ) n 97
+        ?? ( gunzip_update g ( part padded n step ) back ) { T _ → {} F _ → { = fine F } }
+        = n + n step
+    }
+    ?? ( gunzip_final g back ) { T _ → {} F _ → { = fine F } }
+    ( say `gzip, zeros behind it` & fine ( bytes_eq back one ) )
+    ( bytes_extend_str padded `x` )
+    : ~ Gunzip w ( gunzip_init 0 )
+    : ( Vec u ) more ( vec_new [u] )
+    : b taken ?? ( gunzip_update w padded more ) { T _ → ?? ( gunzip_final w more ) { T _ → T F _ → F } F _ → F }
+    ( say `gzip, something else behind it` ! taken )
     ^ 0
 }
