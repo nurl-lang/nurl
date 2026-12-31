@@ -2227,8 +2227,9 @@ ovr() {  # ovr <name> <function> <1: it is named, 0: it is not> [<sed program fo
   if [ -n "${4:-}" ] && cmp -s "$TMP/pnc.ll" "$TMP/pnc_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
   local out; out="$("$NURL_CERT" tv "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --fn "$2" --emit-lean "$TMP/ovr_drops.lean" -v)"
   if [ -n "$LEAN_BIN" ]; then
-    "$LEAN_BIN" --threads=2 "$TMP/ovr_drops.lean" >/dev/null 2>&1 || { echo "FAIL: $1: its graph is not proved"; fail=1; return; }
-    lean_checks=$((lean_checks + 1))
+    # (the kernel's check, with those of vok)
+    local kept; kept="$(mktemp "$KERNEL_DIR/control.XXXXXX")" && cp "$TMP/ovr_drops.lean" "$kept.lean" || { echo "FAIL: $1: its graph is not kept"; fail=1; return; }
+    printf '%s of %s\n' "$2" "$1" > "$kept.what"
   fi
   case "$3$out" in
     1*"assumed: $2 (unsafe) puts a value into memory"*"$ONE"*) echo "ok: $1" ;;
