@@ -636,13 +636,13 @@ $ `stdlib/std/hashmap.nu`
 // does has `call` or `opaque` in it, is an `assign`, or a `let` with `closure` or `use`.
 @ __cr_no_call ( Slice u ) t i sa i sz → b {
     ? ( __cr_at t sa `assign` ) { ^ F } {}
-    : b is_let ( __cr_at t sa `let ` )
+    : b is_let ( __cr_at t sa `let` )
     : ~ i k sa
     ~ < + k 3 sz {
         : i c ( slice_byte t k )
         ? && == c 99 | ( __cr_at t k `call` ) && is_let ( __cr_at t k `clos` ) { ^ F } {}
         ? && == c 111 ( __cr_at t k `opaq` ) { ^ F } {}
-        ? && && is_let == c 117 ( __cr_at t k `use ` ) { ^ F } {}
+        ? && && is_let == c 117 ( __cr_at t k `use` ) { ^ F } {}
         = k + k 1
     }
     ^ T

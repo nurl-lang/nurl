@@ -2221,7 +2221,11 @@ pnc1 a_value_put_over_one_in_a_slot_after_a_call "validated 0," '{s/^  store %Ra
 ovr() {  # ovr <name> <function> <1: it is named, 0: it is not> [<sed program for the function>]
   sed "/@${2//./\\.}(/,/^}/${4:-s/^//}" "$TMP/pnc.ll" > "$TMP/pnc_e.ll"
   if [ -n "${4:-}" ] && cmp -s "$TMP/pnc.ll" "$TMP/pnc_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
-  local out; out="$("$NURL_CERT" tv "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --fn "$2" -v)"
+  local out; out="$("$NURL_CERT" tv "$TMP/pnc_e.ll" --sums "$TMP/pnc.core" --core "$TMP/pnc.core" --fn "$2" --emit-lean "$TMP/ovr_drops.lean" -v)"
+  if [ -n "$LEAN_BIN" ]; then
+    "$LEAN_BIN" --threads=2 "$TMP/ovr_drops.lean" >/dev/null 2>&1 || { echo "FAIL: $1: its graph is not proved"; fail=1; return; }
+    lean_checks=$((lean_checks + 1))
+  fi
   case "$3$out" in
     1*"assumed: $2 (unsafe) puts a value into memory"*"$ONE"*) echo "ok: $1" ;;
     0*assumed:*) echo "FAIL: $1"; fail=1 ;;
@@ -2237,11 +2241,21 @@ ovr a_value_put_where_the_old_one_was_not_released "$SPF" 1 '{/@__nurl_rawdrop\.
 PRE="$ROOT/compiler/tests/prometheus.nu"
 "$NURLC" "$PRE" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$PRE" > "$TMP/pnc.core"
 ovr a_value_put_into_memory_said_to_be_empty __nurl_fn.metric_expo_init 1
+# (an address that a call hands out is no new memory: a Vec's own block)
+VPS="$(grep -o '@__nurl_fn\.vec_push__String(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
+ovr a_value_put_past_the_end_of_a_vec "$VPS" 1
+# A closure put over another: the one that was there is let go once, and none put in between is lost
+CPI="$ROOT/compiler/tests/closure_place_inout.nu"
+"$NURLC" "$CPI" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPI" > "$TMP/pnc.core"
+pnc1 a_closure_put_over_another "$ONE" '' __nurl_fn.copy_in
+pnc1 a_closure_put_over_another_and_one_between "validated 0," '{s/^  call void @nurl_closure_drop(.*/  store { i64 (i8*, i64)*, i8* } %.src, { i64 (i8*, i64)*, i8* }* %.g\n&/}' __nurl_fn.copy_in
+pnc1 a_closure_put_over_another_that_is_let_go_nowhere "validated 0," '{s/^  call void @nurl_closure_drop(i8\* \(%r[0-9]*\))/  %zd = select i1 false, i8* \1, i8* null\n  call void @nurl_closure_drop(i8* %zd)/}' __nurl_fn.copy_in
 # (AGORA-2177) A flag kept as it is, `xor i1 %f, false`, is that flag: turned round, or another's, it is not
 FKA="$D/a_flag_kept_as_it_is.nu"
 "$NURLC" "$FKA" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$FKA" > "$TMP/pnc.core"
 pnc1 a_flag_kept_as_it_is "$ONE" '' __nurl_fn.told
 pnc1 a_flag_turned_round "validated 0," '{s/ = xor i1 \(%r[0-9]*\), false/ = xor i1 \1, true/}' __nurl_fn.told
+pnc1 a_flag_named_as_a_type_is "validated 0," '{s/%r23\b/%Note/g}' __nurl_fn.told
 pnc1 a_flag_set_beside_one_kept "validated 0," '{s/^  store i1 \(%r[0-9]*\), i1\* .*/  store i1 true, i1* %r1/}' __nurl_fn.told
 # …and a function that answers at run time who owns its result, each time that its caller does, is one
 # whose result is the caller's: where one return answers else, or the question is another call's, not
@@ -2253,6 +2267,10 @@ pnc1 an_answer_that_is_always_yes "$ONE" '' "$PWF"
 pnc1 an_answer_not_passed_on "validated 0," '{s/^  store i1 %r[0-9]*, ptr %r0/  store i1 false, ptr %r0/}' "$PWF"
 pnc1 an_answer_to_another_call "validated 0," '{s/^  %r[0-9]* = call i1 @__nurl_ret_own(/  call void @__nurl_fn.zz()\n&/}' "$PWF"
 cp "$TMP/pnc.ll" "$TMP/pnc_was.ll"
+# (what the one asked tells is in no slot of its own)
+sed "/@${WOF//./\\.}(/,/^}/{/^  %r0 = alloca i1/d}" "$TMP/pnc_was.ll" > "$TMP/pnc.ll"
+cmp -s "$TMP/pnc.ll" "$TMP/pnc_was.ll" && { echo "FAIL: an_answer_from_a_slot_not_its_own: the edit did not apply"; fail=1; }
+pnc1 an_answer_from_a_slot_not_its_own "validated 0," '' "$PWF"
 # (the last return of the one asked says that its result is lent)
 awk -v f="@$WOF(" 'index($0, f) && /^define/ { m = 1 } m && /^  store i1 true, ptr %r0/ { n++; if (n == 3) sub(/true/, "false") } { print } /^}/ { m = 0 }' "$TMP/pnc_was.ll" > "$TMP/pnc.ll"
 cmp -s "$TMP/pnc.ll" "$TMP/pnc_was.ll" && { echo "FAIL: an_answer_that_is_once_no: the edit did not apply"; fail=1; }
@@ -2270,7 +2288,28 @@ pnc1 a_value_of_either_arm_released_twice "validated 0," '{s/^  call void @__dro
 pnc1 a_value_of_the_one_arm_released_there_too "validated 0," '{s/^  store i1 0, i1\* %r6/  store i1 1, i1* %r6/}' $OAF
 pnc1 a_value_of_neither_arm_where_one_may_be "validated 0," '{s/^  %r11 = icmp eq i1 %r10, 0/  %r11 = icmp eq i1 %r10, 1/}' $OAF
 pnc1 a_value_of_neither_arm_by_another_tag "validated 0," '{s/^  %r10 = extractvalue .*/  %r10 = icmp eq i8* %.x, null/}' $OAF
+pnc1 a_value_of_one_arm_or_the_other_further_in "$ONE" '{s/^  \(store\|load\|%r\)/     \1/}' $OAF
+pnc1 a_value_of_the_one_arm_leaked_further_in "validated 0," '{s/^  store i1 true, i1\* %r6/     store i1 false, i1* %r6/}' $OAF
+pnc1 a_value_of_one_arm_beside_a_slot_of_its_name "validated 0," '{s/^  %r5 = alloca .*/&\n  %zjoin.0 = alloca %String/}' $OAF
 pnc1 a_value_of_the_one_arm_for_the_other "validated 0," '{s/\[ %r14, %arm_6 \]/[ undef, %arm_6 ]/}' $OAF
+# …nor does the reading again lose what the core IR protects (D0d): a temporary it never moves, found by
+# how many calls its maker has, handed on beside a call that no run comes to (github#4327 review)
+OAT="$D/a_value_of_one_arm_beside_a_temporary.nu"
+"$NURLC" "$OAT" > "$TMP/oa.ll" && "$NURLC" --emit-core "$OAT" > "$TMP/oa.core" && "$NURLC" --g "$OAT" > "$TMP/oa.g.ll"
+"$NURL_CERT" tvir "$TMP/oa.core" "$TMP/oa.g.ll" > "$TMP/oa.protect"
+grep -q "^__nurl_fn.picked call:mk:1:1 " "$TMP/oa.protect" || { echo "FAIL: D0d found no never-moved temporary in picked"; fail=1; }
+if vok __nurl_fn.picked "$TMP/oa.ll" --protect "$TMP/oa.protect" --sums "$TMP/oa.core" --core "$TMP/oa.core" --fn __nurl_fn.picked; then echo "ok: a_value_of_one_arm_beside_a_temporary"; else echo "FAIL: a_value_of_one_arm_beside_a_temporary"; fail=1; fi
+awk '/define i64 @__nurl_fn.picked\(/ { m = 1 } m && /^}/ { m = 0 }
+  { if (m && /@__nurl_fn.look\(/) sub(/@__nurl_fn.look\(/, "@__nurl_fn.eat(")
+    if (m && /call void @__dropifv_Vec__i64/) next
+    print
+    if (m && /^next_7:/) print "  %ddt = call %Vec__i64 @__nurl_fn.mk(i64 %.n)" }' "$TMP/oa.ll" > "$TMP/oad.ll"
+sed 's/^\(__nurl_fn\.picked call:mk:1:\)1 /\12 /' "$TMP/oa.protect" > "$TMP/oad.protect"
+grep -q '^  %ddt = ' "$TMP/oad.ll" && grep -q '@__nurl_fn.eat(%Vec__i64 %r26)' "$TMP/oad.ll" || { echo "FAIL: the hand-on beside a value of one arm was not put in"; fail=1; }
+case "$("$NURL_CERT" tv "$TMP/oad.ll" --protect "$TMP/oad.protect" --sums "$TMP/oa.core" --core "$TMP/oa.core" --fn __nurl_fn.picked | tail -1)" in
+  "validated 0,"*) echo "ok: a_temporary_handed_on_beside_a_value_of_one_arm" ;;
+  *) echo "FAIL: a_temporary_handed_on_beside_a_value_of_one_arm"; fail=1 ;;
+esac
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

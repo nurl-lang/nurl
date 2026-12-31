@@ -1302,6 +1302,15 @@ $ `util.nu`
     ^ o
 }
 
+// Does `line` begin with two spaces and then a letter; or is it a label, or blank?
+@ __ll_two_in String line → b {
+    : ( Slice u ) t ( slice_of_str ( string_data line ) )
+    : i n ( slice_len [u] t )
+    ? < n 3 { ^ T } {}
+    ? && && == 32 ( slice_byte t 0 ) == 32 ( slice_byte t 1 ) ! ( ll_is_ws ( slice_byte t 2 ) ) { ^ T } {}
+    ^ == 58 ( slice_byte t - n 1 )
+}
+
 // Scan `text` for `@__dropifv?_([\w.]+)\(` and record each name in `owning_names`.
 @ __ll_scan_dropif_names s line ( HashMap String i ) owning_names → v {
     : ( Slice u ) t ( slice_of_str line )
@@ -1906,6 +1915,13 @@ $ `util.nu`
                 // (review) a tab stands where nurlc writes a space: read as one, so that
                 // no reader of a line passes an instruction for something else over it
                 ? >= ( nurl_str_find ( string_data line ) `\t` ) 0 { = line ( string_replace line `\t` ` ` ) } {}
+                // (and every instruction stands two spaces in, as nurlc writes it: a reader that
+                // goes by a line's first letters passes none over that stands elsewhere)
+                ? ! ( __ll_two_in line ) {
+                    : String at_two ( string_from `  ` )
+                    ( string_push_str at_two ( string_data ( string_trim line ) ) )
+                    = line at_two
+                } {}
                 ? ! ( __ll_blank ( string_data line ) ) {
                     ?? ( __ll_label ( string_data line ) ) {
                         T lab → {

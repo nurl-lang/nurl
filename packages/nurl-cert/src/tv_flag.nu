@@ -48,8 +48,10 @@ $ `tv_own.nu`
     ( HashMap String i ) known
 }
 
-// `f` read so; none where nothing in it is of this form.
-@ tf_norm LlFn f → ?LlFn {
+// `f` read so; none where nothing in it is of this form. `counted`: how many calls and `if`s it has is
+// told by others (the core IR's protections are found by it), so nothing is left out but the block
+// behind a match's last question, which only goes on.
+@ tf_norm LlFn f b counted → ?LlFn {
     ? | ! ( __tf_asks f ) > ( vec_len [LlBlock] . f blocks ) TF_BLOCKS { ^ @ ?LlFn { F } } {}
     : TfFn g ?? ( __tf_read f ) { T x → x F → { ^ @ ?LlFn { F } } }
     ? | == 0 ( map_len [String i] . g flag_ix ) > ( map_len [String i] . g flag_ix ) TF_FLAGS { ^ @ ?LlFn { F } } {}
@@ -62,6 +64,12 @@ $ `tv_own.nu`
         = live ( __tf_round g )
         = more != was ( map_len [String i] . g known )
         = round + round 1
+    }
+    : ~ i b 0
+    ~ && counted < b ( vec_len [b] live ) {
+        : LlBlock blk ( vec_at [LlBlock] . g blocks b )
+        ? && ! ( vec_at [b] live b ) | != 1 ( vec_len [String] . blk lines ) ! ( string_starts_with . blk label `next_` ) { ^ @ ?LlFn { F } } {}
+        = b + b 1
     }
     ^ ( __tf_write f g live )
 }
@@ -108,6 +116,12 @@ $ `tv_own.nu`
         }
         = b + b 1
     }
+    // (the names the joins' slots get are nobody's)
+    : ( Vec String ) ks ( map_keys [String i] def_ix )
+    = b 0
+    ~ < b ( vec_len [String] ks ) { ? ( string_starts_with ( vec_at [String] ks b ) `%zjoin.` ) { ^ @ ?TfFn { F } } {} = b + b 1 }
+    = b 0
+    ~ < b ( vec_len [String] . f params ) { ? ( string_contains ( vec_at [String] . f params b ) `zjoin.` ) { ^ @ ?TfFn { F } } {} = b + b 1 }
     : ( HashMap String i ) kept ( __tf_only_flags f flag_ix )
     : TfFn g @ TfFn { ( vec_clone [LlBlock] . f blocks ) ( vec_new [( Vec i )] ) def_ix defs kept ( map_new [String i] ) }
     // (where each block goes, and from where it is come to: -1 for more than one way)
@@ -302,8 +316,8 @@ $ `tv_own.nu`
     : ~ i j 0
     ~ < j ( vec_len [String] ls ) {
         : s l ( string_data ( vec_at [String] ls j ) )
-        ? != 0 ( nurl_str_starts l `  store i1 ` ) {
-            : LlStore s0 ( ll_parse_store l )
+        : LlStore s0 ( ll_parse_store l )
+        ? == . s0 status 1 {
             : i fi ( ll_map_get . g flag_ix ( string_data . s0 ptr ) )
             ? >= fi 0 { ( vec_set [i] st fi ( __tf_val g . s0 val ) ) } {}
         } {}

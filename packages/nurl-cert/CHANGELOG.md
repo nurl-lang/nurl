@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **A value put into memory over one that nobody took out** (AGORA-2173) left that one to nobody, and the function was `validated`. In checked code, where nurlc takes the old one out first, it has no answer now, but into memory the function made. In `unsafe` code, which may fill memory it was handed empty, the verdict names the function under `assumed:`: 30 functions of 323 programs.
+- **A value put into memory over one that nobody took out** (AGORA-2173) left that one to nobody, and the function was `validated`. In checked code, where nurlc takes the old one out first, it has no answer now, but into memory the function made. In `unsafe` code, which may fill memory it was handed empty, the verdict names the function under `assumed:`: 268 functions of 323 programs, most of them the library's, that write past the end of a `Vec` or fill a new block.
 
 ### Changed
 
@@ -13,7 +13,7 @@
 - **`tv` takes a third less memory** on the largest programs (136 to 93 MB for one of 298,000 lines of core IR), and no more time than 0.33.13: what asks which functions may stop reads the calls of the core IR, and no longer keeps the rest.
 - **An answer that is always yes** (AGORA-2177): a function that tells its caller at run time who owns its result (`@__nurl_hown_pub`), and tells it `true` before each of its returns, is one whose result is the caller's, where the caller asks right after the call. Its flag had "a computed value", and the caller no answer. And `xor i1 %f, false`, which nurlc writes where a flag stays as it is, is the flag %f.
 - **A flag joined with its value** (AGORA-2177): `: T v ?? x { T a → a  F _ → ( fresh ) }` binds one arm's value or the other's, and nurlc joins its drop flag with it. The flag had "a computed value" and the function no answer. What it holds is followed over all paths now, the way that no tag takes is left out, and where the flag is true whichever way a run comes, the value is the function's own.
-- Together, of 323 programs, 2,588 more functions are `validated`, and none fewer, in no more time.
+- Together, of 323 programs, 2,582 more functions are `validated`, and none fewer, in no more time.
 
 ## [0.33.16] — 2026-12-30
 

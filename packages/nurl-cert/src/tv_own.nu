@@ -88,7 +88,9 @@ $ `tv_core.nu`
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
         : i n ( vec_len [String] ls )
-        ? && > n 0 ( string_starts_with ( vec_at [String] ls - n 1 ) `  ret ` ) {
+        // (an end that is no branch is a return, or is not read)
+        ? | == n 0 && ! ( string_starts_with ( vec_at [String] ls ? > n 0 - n 1 0 ) `  ret ` ) ! | ( ll_is_br ( string_data ( vec_at [String] ls ? > n 0 - n 1 0 ) ) ) ( string_starts_with ( vec_at [String] ls ? > n 0 - n 1 0 ) `  unreachable` ) { ^ ( string_new ) } {}
+        ? ( string_starts_with ( vec_at [String] ls - n 1 ) `  ret ` ) {
             ? < n 2 { ^ ( string_new ) } {}
             : String l ( vec_at [String] ls - n 2 )
             ? ! ( string_starts_with l `  call void @__nurl_hown_pub(ptr @.__nurl_retdyn.` ) { ^ ( string_new ) } {}
@@ -102,6 +104,7 @@ $ `tv_core.nu`
     : String slot ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) )
     ? ! ( ll_is_reg ( string_data slot ) ) { ^ ( string_new ) } {}
     : ~ b given F
+    : ~ b own F
     = b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
@@ -116,13 +119,14 @@ $ `tv_core.nu`
                 } {
                     : LlAlloca pa ( ll_parse_alloca ( string_data l ) )
                     ? ! && == . pa status 1 ( string_eq . pa reg slot ) { ^ ( string_new ) } {}
+                    = own T
                 }
             } {}
             = j + j 1
         }
         = b + b 1
     }
-    ? ! given { ^ ( string_new ) } {}
+    ? ! && given own { ^ ( string_new ) } {}
     : String d ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 0 ) ) ) )
     : String key ( string_substr d 16 - ( string_len d ) 16 )
     ( string_push_str key `|` )
@@ -674,7 +678,7 @@ $ `tv_core.nu`
             : s l ( string_data ( vec_at [String] . b lines k ) )
             // (a call by name; most lines are none)
             : i at ( nurl_str_find l `@` )
-            ? && >= at 0 != 0 ( nurl_str_starts l `  %` ) {
+            ? && >= at 0 >= ( nurl_str_find l ` = ` ) 0 {
                 ? ( __tow_dyn_call ctx l ) { ^ T } {}
                 // (…or a question that one answer is known to: AGORA-2177)
                 ? && > k 0 ( ll_at ( slice_of_str l ) at `@__nurl_ret_own(` ) {
@@ -812,7 +816,7 @@ $ `tv_core.nu`
 
 // (AGORA-2177) `%r = xor i1 %f, false` is %f: `f` with each such line gone and %f read for %r, so a flag
 // kept as it is, is a flag's copy to the walk. None where the function has no such line.
-@ tow_same_flag LlFn f → ?LlFn {
+@ tow_same_flag LlMod m LlFn f → ?LlFn {
     : ( HashMap String i ) ix ( map_new [String i] )
     : ( Vec String ) to ( vec_new [String] )
     : ~ i b 0
@@ -821,6 +825,8 @@ $ `tv_core.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             ? ( __tow_keeps_flag ( vec_at [String] ls j ) ) {
+                // (a register that has the name of a type would be read for the type too)
+                ? ( ll_map_has . m type_idx ( string_data ( ll_first_word ( string_data ( vec_at [String] ls j ) ) ) ) ) { ^ @ ?LlFn { F } } {}
                 ( ll_map_set ix ( string_data ( ll_first_word ( string_data ( vec_at [String] ls j ) ) ) ) ( vec_len [String] to ) )
                 ( vec_push [String] to ( __tow_kept_flag ( vec_at [String] ls j ) ) )
             } {}

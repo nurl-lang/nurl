@@ -25,6 +25,9 @@ $ `llvm_ir.nu`
 $ `tv_core.nu`
 $ `tv_glue.nu`
 
+// The runtime's functions that give the address of a new block.
+: s TP_ALLOCATES `nurl_malloc nurl_alloc nurl_zalloc`
+
 // What a function's registers are made as, its slots, and what each slot given one value is given.
 : TpIn { ( HashMap String i ) at ( Vec String ) defs ( HashMap String i ) slot ( Vec String ) slot_ty ( HashMap String i ) puts ( Vec String ) given }
 
@@ -79,7 +82,7 @@ $ `tv_glue.nu`
                 ? ( ll_at t 13 `__dropifv_` ) { = has ( __tp_or has 4 ) } {}
             } {}
             // (a number's store is told by its first letters)
-            ? && && == c 115 ( ll_at t 2 `store ` ) ! ( __tp_number t ) {
+            ? && && == c 115 ( ll_at t 2 `store` ) ! ( __tp_number t ) {
                 : LlStore st ( ll_parse_store l )
                 ? == . st status 1 {
                     ? ( nc_is . st val `zeroinitializer` ) { = has ( __tp_or has 4 ) } {}
@@ -335,7 +338,7 @@ $ `tv_glue.nu`
         ~ < j ( vec_len [String] ls ) {
             : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
             ? && && == . st status 1 ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has . in slot ( string_data . st ptr ) ) {
-                ? && | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ! || ( __tp_made in . st ptr ) || ( __tp_let_go_there in ls j . st ptr ) ( __tp_closure_over in ls j st ) { = n + n 1 } {}
+                ? && | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ! || ( __tp_made m in . st ptr ) || ( __tp_let_go_there in ls j . st ptr ) ( __tp_closure_over in ls j st ) { = n + n 1 } {}
             } {}
             = j + j 1
         }
@@ -387,7 +390,10 @@ $ `tv_glue.nu`
     ~ >= k 0 {
         : s l ( string_data ( vec_at [String] ls k ) )
         : LlStore s0 ( ll_parse_store l )
-        ? && && == . s0 status 1 ( string_eq . s0 val . st val ) ( string_eq key ( __tp_addr in . s0 ptr 0 ) ) { ^ T } {}
+        ? == . s0 status -1 { ^ F } {}
+        ? && == . s0 status 1 ! ( ll_map_has . in slot ( string_data . s0 ptr ) ) { ^ && ( string_eq . s0 val . st val ) ( string_eq key ( __tp_addr in . s0 ptr 0 ) ) } {}
+        // (no call between but the release of an environment)
+        ? && >= ( nurl_str_find l `call ` ) 0 == 0 ( nurl_str_starts l `  call void @nurl_closure_drop(` ) { ^ F } {}
         : LlLoad pl ( ll_parse_load l )
         ? && && == . pl status 1 ( string_eq . pl ty . st ty ) ( string_eq key ( __tp_addr in . pl ptr 0 ) ) { ^ ( __tp_env_gone in ls . pl reg ) } {}
         = k - k 1
@@ -406,7 +412,8 @@ $ `tv_glue.nu`
         ? ( string_starts_with l `  call void @nurl_closure_drop(i8* %` ) {
             : LlCall c ( ll_parse_call ( string_data l ) )
             : ~ String d ( __tp_made_as in ( ll_last_word ( string_data ( vec_at [String] . c raw_args 0 ) ) ) )
-            ? ( string_starts_with d `select i1 ` ) {
+            // (…under a mark that is true: under another it may be null)
+            ? ( string_starts_with d `select i1 true, ` ) {
                 : ( Slice u ) t ( slice_of_str ( string_data d ) )
                 : ( Vec String ) ps ( ll_split_top t 7 ( slice_len [u] t ) )
                 ? > ( vec_len [String] ps ) 1 { = d ( __tp_made_as in ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) ) ) } {}
@@ -424,7 +431,7 @@ $ `tv_glue.nu`
 }
 
 // Is the address `p` in a slot of the function, or in memory a call gave it?
-@ __tp_made TpIn in String p0 → b {
+@ __tp_made LlMod m TpIn in String p0 → b {
     : ~ String p ( string_clone p0 )
     : ~ i hops 0
     ~ < hops 24 {
@@ -432,7 +439,7 @@ $ `tv_glue.nu`
         : i di ( ll_map_get . in at ( string_data p ) )
         ? < di 0 { ^ F } {}
         : String d ( vec_at [String] . in defs di )
-        ? ( string_contains d `call ` ) { ^ T } {}
+        ? ( string_contains d `call ` ) { ^ ( __tp_allocates m d ) } {}
         ? ( string_starts_with d `load ` ) {
             : String from ( ll_last_word ( string_data d ) )
             : i gi ( ll_map_get . in puts ( string_data from ) )
@@ -453,4 +460,15 @@ $ `tv_glue.nu`
         = hops + hops 1
     }
     ^ F
+}
+
+// Is `d` a call of the runtime's that makes a new block (and not a function of the module's by its
+// name)?
+@ __tp_allocates LlMod m String d → b {
+    : String l ( string_from `  %r = ` )
+    ( string_push_str l ( string_data d ) )
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? ! && && . c is_call . c has_callee ( string_starts_with . c callee `@` ) { ^ F } {}
+    : String nm ( string_substr . c callee 1 - ( string_len . c callee ) 1 )
+    ^ && && ( _tv_is_word TP_ALLOCATES ( string_data nm ) ) ( ll_map_has . m decl_fns ( string_data nm ) ) ! ( ll_map_has . m def_fns ( string_data nm ) )
 }
