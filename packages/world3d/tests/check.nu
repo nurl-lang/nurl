@@ -4,6 +4,7 @@ $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `src/script.nu`
+$ `src/fly.nu`
 
 : Tally { i bad }
 
@@ -35,6 +36,45 @@ $ `src/script.nu`
 @ __near f a f b f within → b { ^ <= ( float_abs - a b ) within }
 
 @ __warmth Volume v → f { : ~ f o 0.0 ~ x . v heat { = o + o # f x } ^ o }
+
+@ __num Json j s key → i { ^ ?? ( json_obj_get j key ) { T v → ?? ( json_num_as_f v ) { T x → # i x F → -1 } F → -1 } }
+
+// Two bytes, the lower one first.
+@ __two ( Vec u ) b i at → i { ^ + # i ( vec_at [u] b at ) * 256 # i ( vec_at [u] b + at 1 ) }
+
+// A small world as it goes out to the page that flies.
+@ __flown inout Tally t GpuKit kit → v {
+    : ~ Plan p ( fly_plan 7 )
+    = . p n 512
+    = . p size 2048.0
+    : ( Vec u ) b ( fly_pack kit p )
+    : i head + ( __two b 0 ) * 65536 ( __two b 2 )
+    ?? ( json_parse_slice ( slice_window [u] ( slice_from_vec [u] b ) 4 head ) ) {
+        T j → {
+            : i from + 4 head
+            : i trees ( __num j `trees` )
+            : i squares ( __num j `squares` )
+            : i at + from ( __num j `tree_at` )
+            ( __ok t & == 7 ( __num j `seed` ) == 0 % from 16 `a packed world says what it is` )
+            ( __ok t & > trees 1000 == ( vec_len [u] b ) + at * 8 trees `and ends with its last tree` )
+            : i last + + from ( __num j `tree_from` ) * 4 * squares squares
+            ( __ok t == trees + ( __two b last ) * 65536 ( __two b + last 2 ) `each tree has its square` )
+            : ( Vec Json ) forms ?? ( json_obj_get j `forms` ) { T v → { : ( Vec Json ) all ( vec_new [Json] ) : ~ i k 0 ~ < k ( json_arr_len v ) { ?? ( json_arr_get v k ) { T x → { ( vec_push [Json] all ( mem_dup x ) ) } F → {} } = k + k 1 } all } F → ( vec_new [Json] ) }
+            : ~ b known == 20 ( vec_len [Json] forms )
+            : ~ i k 0
+            ~ < k trees { ? >= # i ( vec_at [u] b + + at * 8 k 4 ) ( vec_len [Json] forms ) { = known F break } {} = k + k 1 }
+            ( __ok t known `and a form that is there` )
+            // heights lie between the lowest and the highest that are said
+            : ~ i lo 65535
+            : ~ i hi 0
+            = k 0
+            ~ < k * 512 512 { : i y ( __two b + + from ( __num j `height` ) * 2 k ) ? < y lo { = lo y } {} ? > y hi { = hi y } {} = k + k 1 }
+            ( __ok t & & > lo 0 < hi 65535 > hi 60000 `the land fills its two bytes` )
+            ( __ok t ( slice_bytes_eq ( slice_from_vec [u] b ) ( slice_from_vec [u] ( fly_pack kit p ) ) ) `the same world again` )
+        }
+        F _ → { ( __ok t F `a packed world begins with JSON` ) }
+    }
+}
 
 @ main → i {
     : ~ Tally t @ Tally { 0 }
@@ -166,7 +206,8 @@ $ `src/script.nu`
         = k 0
         ~ < k ( scatter_len c ) { ? > ( float_abs - . . ( scatter_at c k ) t x 100.0 ) 4.01 { = inside F } {} = k + k 1 }
         ( __ok t & s1 inside `snow goes along with the eye` )
-    } { ( nurl_println `skip fires: no device` ) }
+        ( __flown t kit )
+    } { ( nurl_println `skip fires and packed worlds: no device` ) }
     ( nurl_println ? == . t bad 0 `world3d: all passed` `world3d: FAILURES` )
     ^ ? == . t bad 0 0 1
 }

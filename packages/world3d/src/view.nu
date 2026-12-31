@@ -11,6 +11,7 @@ $ `stdlib/std/float.nu`
 $ `deps/http/src/http.nu`
 $ `deps/image/src/image.nu`
 $ `script.nu`
+$ `asked.nu`
 
 : Viewer {
     Script script
@@ -120,40 +121,6 @@ const r8=()=>parseInt(N.textContent)||0;go();
     ^ o
 }
 
-// Does the browser ask for a page of ours? One of another site may name this machine in a
-// picture's address, or have a name of its own lead here: then the browser says so.
-// A link that somebody follows to the page itself (`page`) is no harm.
-@ __from_us HttpRequest rq s host b page → b {
-    : b opened & page ?? ( header_get . rq headers `Sec-Fetch-Dest` ) { T w → != 0 ( nurl_str_eq ( string_data w ) `document` ) F → F }
-    ? opened {} { ?? ( header_get . rq headers `Sec-Fetch-Site` ) {
-            T w → { ? | != 0 ( nurl_str_eq ( string_data w ) `same-origin` ) != 0 ( nurl_str_eq ( string_data w ) `none` ) {} { ^ F } }
-            F → {}
-        } }
-    ^ ?? ( header_get . rq headers `Host` ) {
-        T h → {
-            : ( Slice u ) b ( string_bytes h )
-            : i n ( slice_len [u] b )
-            // without its port
-            : ~ i end n
-            ~ & > end 0 & >= ( slice_byte b - end 1 ) 48 <= ( slice_byte b - end 1 ) 57 { = end - end 1 }
-            = end ? & > end 0 == ( slice_byte b ? > end 0 - end 1 0 ) 58 - end 1 n
-            : ( Slice u ) name ( slice_window [u] b 0 end )
-            | | ( slice_bytes_eq name ( slice_of_str `localhost` ) ) ( slice_bytes_eq name ( slice_of_str host ) ) ( __is_address name )
-        }
-        F → F
-    }
-}
-
-// An address in numbers, which no name server gives out: 192.168.0.7 or [::1].
-@ __is_address ( Slice u ) t → b {
-    : i n ( slice_len [u] t )
-    ? == n 0 { ^ F } {}
-    ? == ( slice_byte t 0 ) 91 { ^ T } {}
-    : ~ i k 0
-    ~ < k n { : i c ( slice_byte t k ) ? | == c 46 & >= c 48 <= c 57 {} { ^ F } = k + k 1 }
-    ^ T
-}
-
 // Serve the script's world on `host` and `port` until interrupted.
 @ view_serve Script p s host i port → i {
     : Viewer v0 ?? ( __viewer p ) { T v → v F why → { ( nurl_eprintln ( string_data why ) ) ^ 1 } }
@@ -171,7 +138,7 @@ const r8=()=>parseInt(N.textContent)||0;go();
     : ( Locked Viewer ) held ( locked_new [Viewer] v0 )
     : HttpApp a ( http_app_new )
     ( http_app_get a `/` \ HttpRequest rq Params _p → HttpResponse {
-        ? ( __from_us rq ( string_data here ) T ) {} { ^ ( response_text 403 `not from here` ) }
+        ? ( from_us rq ( string_data here ) T ) {} { ^ ( response_text 403 `not from here` ) }
         : HttpResponse r ( response_new 200 )
         ( response_set_header r `Content-Type` `text/html; charset=utf-8` )
         ( response_set_header r `Cache-Control` `no-store` )
@@ -179,7 +146,7 @@ const r8=()=>parseInt(N.textContent)||0;go();
         ^ r
     } )
     ( http_app_get a `/picture` \ HttpRequest rq Params _p → HttpResponse {
-        ? ( __from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
+        ? ( from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
         : String q ?? ( query_value ( slice_of_str ( string_data . rq query ) ) `q` ) { T x → ( string_from_slice x 0 ( slice_len [u] x ) ) F → ( string_from `0` ) }
         : b _b ( gk_bind_thread kit )
         : ~ i paths 0

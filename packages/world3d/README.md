@@ -45,6 +45,7 @@ world3d still  film.toml look.png --at 2 --quick    one picture, small and fast
 world3d view   film.toml                            go through it in the browser
 world3d check  film.toml                            what is wrong with it, and where
 world3d render film.toml film.mp4                   the film (a directory: one PNG a picture)
+world3d fly    --seed 7                             fly through a made world, in real time
 world3d guide                                       everything a script may say
 world3d convert in.fbx out.glb                      one model format into another
 world3d mcp                                         serve agents over stdin and stdout
@@ -66,6 +67,23 @@ at = [0.0, 0.0, -1.2]
 
 `examples/` has more: [lamps.toml](examples/lamps.toml),
 [skittles.toml](examples/skittles.toml), [camp.toml](examples/camp.toml).
+
+## In real time
+
+`world3d fly` makes a world of its own from a seed (any, without one) and opens it in the
+browser as a game would: eight kilometres by eight of mountains, rivers, lakes and well
+over a million trees, with more mountains beyond. The mouse looks, W A S D fly, Space and
+C go up and down, Shift is fast, the wheel sets the speed, `[` and `]` the time of day.
+One goes through trees but not through the ground. The page needs WebGL 2 and draws all of it
+itself; the server makes the world once and sends it in one piece of some 80 MB.
+
+On a GeForce GTX 970 at 1920 × 1080 a flight low through the woods and up over them
+(`?seed=7&bench=1500` in the address runs it and shows its numbers) takes the card 9 ms a
+picture, 15 ms at the 95th percentile. Where the card is slower the page draws fewer
+pixels. A world takes some 17 s to make on an RTX 4090.
+
+`fly_pack` in `src/fly.nu` gives the same world as bytes to a game with a page of its own;
+in the page `land_at(x, z)` and `surface_at(x, z)` are the heights to stand on.
 
 ## From NURL
 
@@ -103,6 +121,7 @@ $ `deps/world3d/src/studio.nu`
 | `src/falls.nu` | things of a scene that fall, roll and knock each other over |
 | `src/sound.nu` | wind, leaves, streams, fire, birds, notes, a room's echo |
 | `src/script.nu` | scripts |
+| `src/fly.nu` | a made world as lists of numbers for a graphics card |
 
 The packages under it stand on their own: `scene3d` (the scene), `pathtrace` (light),
 `model3d` (files), `worldgen` (land and plants), `physics3d`, `fluid3d`, `video`,
@@ -136,6 +155,8 @@ the same film to the eye, not to the bit.
 - The view is for one page at a time: two that look at different places or moments take
   the picture from each other before it is fine.
 - The view begins a fire anew where time jumps: its flames there are not the film's.
+- `fly` has no weather, fire, or things of a script; without a graphics card a world
+  takes much longer to make.
 - Every place, size and time is at most 10,000,000.
 
 ## Tests

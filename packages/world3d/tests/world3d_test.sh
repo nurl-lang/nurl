@@ -75,4 +75,17 @@ if command -v curl >/dev/null 2>&1; then
     [ "$(ask -H 'Host: other.example' "http://127.0.0.1:$port/picture?q=0")" = 403 ] || no "another name that leads here gets a picture"
     kill $viewer; wait $viewer 2>/dev/null
     echo "ok   the viewer, and who may look"
+    # the page that flies (a world for it takes long without a graphics card: tests/check.nu packs a small one)
+    ./world3d fly --port "$port" --seed 7 >fly.out 2>&1 &
+    viewer=$!
+    for _ in $(seq 100); do curl -s -o fly.html "http://127.0.0.1:$port/" && break; sleep 0.2; done
+    grep -q 'const SEED = 7;' fly.html || no "the page that flies"
+    [ "$(ask "http://127.0.0.1:$port/world?seed=0")" = 400 ] || no "a world of no seed"
+    [ "$(ask -H 'Sec-Fetch-Site: cross-site' "http://127.0.0.1:$port/world?seed=7")" = 403 ] || no "a page of another site gets a world"
+    if command -v node >/dev/null 2>&1; then
+        sed -n '/^<script>$/,/^<\/script>/p' fly.html | sed '1d;s/^<\/script>.*//' >fly.js
+        node --check fly.js || no "the page's script does not parse"
+    fi
+    kill $viewer; wait $viewer 2>/dev/null
+    echo "ok   the page that flies"
 fi
