@@ -97,6 +97,12 @@ rm "kept/$long"; ln -s "$WORK/elsewhere" kept/new.glb.part; (umask 027; ./model3
 [ "$(ls -l kept/new.glb | cut -c1-10)" = "-rw-r-----" ] || { ls -l kept; echo "FAIL a new file is as the umask says"; exit 1; }
 [ ! -e "$WORK/elsewhere" ] && [ ! -L kept/new.glb ] || { echo "FAIL a link that lay in wait is followed"; exit 1; }
 [ "$(ls -A kept | wc -l)" -eq 5 ] || { ls -A kept; echo "FAIL something is left behind"; exit 1; }
+# (the way of Windows, where a file is made beside its place: nothing is left there either)
+(umask 027; OS=Windows_NT ./model3d convert cube.obj kept/beside.glb 2>/dev/null) && ./model3d check kept/beside.glb >/dev/null || { echo "FAIL a file made beside its place"; exit 1; }
+[ "$(ls -A kept | wc -l)" -eq 6 ] || { ls -A kept; echo "FAIL something is left behind beside it"; exit 1; }
+if command -v setfacl >/dev/null && setfacl -m u:65534:r kept/a.gltf 2>/dev/null; then
+    ./model3d convert cube.obj kept/a.gltf 2>/dev/null; getfacl -cn kept/a.gltf 2>/dev/null | grep -q '^user:65534:r' || { getfacl kept/a.gltf; echo "FAIL a file keeps its access list"; exit 1; }
+fi
 echo "ok   a model is written whole or not at all"
 
 splat() { printf 'ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\nproperty float opacity\nproperty float scale_0\nproperty float scale_1\nproperty float scale_2\nproperty float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\nend_header\n%s 2 3 0 0 0 0 %s 0 0 1 0 0 0\n' "$1" "$2"; }
