@@ -610,6 +610,11 @@ $ `marks.nu`
     // program writes numbers through a slice, which its term does not show
     // (__num_writes).
     ( Vec i ) anyx
+    // (AGORA-2201) the names that hold a borrow on some paths and a value of
+    // their own on others (__own_names): each with the A2 variable of the
+    // owner beside it, which the name is a borrow of there
+    ( Vec i ) ow_k
+    ( Vec i ) ow_v
 }
 
 // (temporaries bound before a statement: A2 variable, right-hand side)
@@ -4489,7 +4494,10 @@ $ `marks.nu`
         // `__payload_taken`). Lent (`.getr`), its move was a copy of a
         // borrowed owner, which A2 refuses. (C.Elab's payloadTakenB.)
         ? & & ( __vref w1 ) >= ( __pint_from w1 1 ) ( __np m p ) & != dest ( __nil ) ( __payload_taken m p dest ) {
-            ? ( __enum_lent m p ( __pint_from w1 1 ) 8 ) { ^ @ !String String { F ( __u m p `a payload of an option a call lent, handed on as the function's own` ) } } {}
+            ? ( __enum_lent m p ( __pint_from w1 1 ) 8 ) {
+                ? ( __own_lent m t dest ) { ^ @ !String String { T ( __f1 `.getr %` ( string_data ( __ns x ) ) ) } } {}
+                ^ @ !String String { F ( __u m p `a payload of an option a call lent, handed on as the function's own` ) }
+            } {}
             ^ @ !String String { T ( __f1 `.taker %` ( string_data ( __ns x ) ) ) }
         } {}
         ^ @ !String String { T ( __f1 `.getr %` ( string_data ( __ns x ) ) ) }
@@ -4500,7 +4508,10 @@ $ `marks.nu`
         ? & ( __vref w1 ) ( __is_result ( __vtyd m p ( __pint_from w1 1 ) `` ) ) {
             : i x \ ( __pvar m t w1 )
             ? & & >= ( __pint_from w1 1 ) ( __np m p ) != dest ( __nil ) ( __payload_taken m p dest ) {
-                ? ( __enum_lent m p ( __pint_from w1 1 ) 8 ) { ^ @ !String String { F ( __u m p `a payload of an option a call lent, handed on as the function's own` ) } } {}
+                ? ( __enum_lent m p ( __pint_from w1 1 ) 8 ) {
+                    ? ( __own_lent m t dest ) { ^ @ !String String { T ( __f1 `.getl %` ( string_data ( __ns x ) ) ) } } {}
+                    ^ @ !String String { F ( __u m p `a payload of an option a call lent, handed on as the function's own` ) }
+                } {}
                 ^ @ !String String { T ( __f1 `.takel %` ( string_data ( __ns x ) ) ) }
             } {}
             ^ @ !String String { T ( __f1 `.getl %` ( string_data ( __ns x ) ) ) }
@@ -4602,6 +4613,11 @@ $ `marks.nu`
         : i x \ ( __field_temp m t ( string_data place ) pre )
         ? isvec { ^ @ !String String { T ( __f1 `.expr (.len %)` ( string_data ( __ns x ) ) ) } } {}
         ^ @ !String String { T ( __f1 `.expr (.var %)` ( string_data ( __ns x ) ) ) }
+    } {}
+    // (AGORA-2201) a name with an owner beside it, read into a binding: a
+    // borrow of it
+    ? & & ! assign ( __eq k `use` ) & ( __vref w1 ) >= ( __own_var t ( __pint_from w1 1 ) ) 0 {
+        ^ @ !String String { T ( __f1 `.borrow %` ( string_data ( __ns ( __var t ( __pint_from w1 1 ) ) ) ) ) }
     } {}
     ? ( __eq k `use` ) {
         : s op w1
@@ -5195,6 +5211,200 @@ $ `marks.nu`
         = l + l 1
     }
     ^ F
+}
+
+// (AGORA-2201) The A2 variable of the owner beside name `k`, -1 where it has
+// none (__own_names).
+@ __own_var TlSt t i k → i {
+    : ~ i j 0
+    ~ < j ( vec_len [i] . t ow_k ) {
+        ? == ( vec_at [i] . t ow_k j ) k { ^ ( vec_at [i] . t ow_v j ) } {}
+        = j + j 1
+    }
+    ^ -1
+}
+
+// The line of variable `k`'s first `let` in function `p`, -1 without one.
+@ __let_line TlMod m i p i k → i {
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & > ( __nw m p l ) 2 ( __eq ( __wd m p l 0 ) `let` ) ( __is_id ( __wd m p l 1 ) k ) { ^ l } {}
+        = l + l 1
+    }
+    ^ -1
+}
+
+// (AGORA-2201) What `assign vX use vZ` gives a name that holds a borrow on
+// some paths and a value of its own on others: 0 a borrow (a parameter only
+// read, or a payload a match lends: of a parameter, of an option or a result
+// a call lent, or read in place), 1 a value of the function's own (a
+// temporary or a binding with a drop flag, 4096, made by a literal or by a
+// call that lends nothing; a payload taken out of an enum of its own), -1
+// neither is known. (C.Elab's ownGiven.)
+@ __own_given TlMod m i p i z → i {
+    : i kz ( __vkind m p z )
+    ? == kz 0 { ^ ? == 0 & ( __vflags m p z ) 6 0 -1 } {}
+    ? ! | == kz 1 == kz 2 { ^ -1 } {}
+    : i l ( __let_line m p z )
+    ? < l 0 { ^ -1 } {}
+    : s h ( __wd m p l 2 )
+    ? ( __eq h `payload` ) {
+        ? | != ( __nw m p l ) 6 ! ( __vref ( __wd m p l 3 ) ) { ^ -1 } {}
+        : i o ( __pint_from ( __wd m p l 3 ) 1 )
+        : s vn ( __wd m p l 4 )
+        ? ! & ( __eq ( __wd m p l 5 ) `0` ) | ( __eq vn `T` ) & ( __eq vn `F` ) ( __is_result ( __vtyd m p o `` ) ) { ^ -1 } {}
+        ? | < o ( __np m p ) ! ( __payload_taken m p z ) { ^ 0 } {}
+        ^ ? ( __enum_lent m p o 8 ) 0 1
+    } {}
+    ? ! | == kz 2 != 0 & ( __vflags_raw m p z ) 4096 { ^ -1 } {}
+    ? ( __eq h `agg` ) { ^ 1 } {}
+    ? & ( __eq h `call` ) > ( __nw m p l ) 3 {
+        : s f ( __wd m p l 3 )
+        ^ ? | ( __call_lends m f ) ( __eq ( __sval m f `retdyn` `` ) `1` ) -1 1
+    } {}
+    // (a binding of a temporary such a call made)
+    ? & & & == kz 1 ( __eq h `use` ) ( __vref ( __wd m p l 3 ) ) == ( __vkind m p ( __pint_from ( __wd m p l 3 ) 1 ) ) 2 {
+        ^ ? == ( __own_given m p ( __pint_from ( __wd m p l 3 ) 1 ) ) 1 1 -1
+    } {}
+    ^ -1
+}
+
+// (AGORA-2201) Is `z` a borrow given to a name with an owner beside it?
+// (C.Elab's ownLent.)
+@ __own_lent TlMod m TlSt t i z → b {
+    ? == ( vec_len [i] . t ow_k ) 0 { ^ F } {}
+    : i p . t p
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_var ( __wd m p l 3 ) z ) {
+            ? & ( __vref ( __wd m p l 1 ) ) >= ( __own_var t ( __pint_from ( __wd m p l 1 ) 1 ) ) 0 { ^ == ( __own_given m p z ) 0 } {}
+        } {}
+        = l + l 1
+    }
+    ^ F
+}
+
+// (AGORA-2201) Is every line of function `p` that names `x` one that only
+// reads it whole: its `drop`, a call that lends it (__args_of), its own
+// `let`, a join of no value (`void`), where `top` a value given to it, and a
+// binding of it (`let k use vX`, `: `) that is only read so in its turn? (C.Elab's ownReads.)
+@ __own_reads TlMod m i p i x b top → b {
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : s w0 ? > nw 0 ( __wd m p l 0 ) ``
+        : b own & > nw 1 | & ( __eq w0 `let` ) ( __is_id ( __wd m p l 1 ) x ) | & ( __eq w0 `drop` ) == ( __nid ( __wd m p l 1 ) ) x & & top ( __eq w0 `assign` ) ( __is_var ( __wd m p l 1 ) x )
+        // (a join of no value takes nothing)
+        : b nothing & & == nw 4 ( __eq w0 `assign` ) & ( __vref ( __wd m p l 1 ) ) ( __eq ( __vtyd m p ( __pint_from ( __wd m p l 1 ) 1 ) `` ) `void` )
+        : ~ b hit F
+        : ~ i j ? own 2 1
+        ~ < j nw {
+            ? == ( __root_id ( __wd m p l j ) ) x { = hit T } {}
+            = j + j 1
+        }
+        ? & & hit ! nothing ! & ! own >= ( __args_of m p x 0 l ) 1 {
+            ? ! & & & top == nw 4 ( __eq w0 `let` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_var ( __wd m p l 3 ) x ) { ^ F } {}
+            : i k ( __nid ( __wd m p l 1 ) )
+            ? ! & & == ( __vkind m p k ) 1 == 0 & ( __vflags m p k ) 1 ( __own_reads m p k F ) { ^ F } {}
+        } {}
+        = l + l 1
+    }
+    ^ T
+}
+
+// (AGORA-2201) Is every value given to `x`, bound at line `ll`, a variable of
+// its type that is a borrow or a value of the function's own (__own_given),
+// given in no loop that its binding is not in; and is one of the borrows and
+// one of its own, or a payload a call lent (`cur`: a cursor, a borrow from its
+// binding on, given one of its own)? (C.Elab's ownAsgOk.)
+@ __own_asg_ok TlMod m inout TlSt t i x i ll b cur → b {
+    : i p . t p
+    : i nl ( __nl m p )
+    : s ty ( __vtyd m p x `` )
+    : ( Vec b ) open ( vec_new [b] )
+    : ~ i loops 0
+    : ~ b why F
+    : ~ i l + ll 1
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : s w ? > nw 0 ( __wd m p l 0 ) ``
+        ? ( __opener w ) {
+            : b lp | ( __eq w `loop` ) ( __eq w `foreach` )
+            ( vec_push [b] open lp )
+            ? lp { = loops + loops 1 } {}
+        } {}
+        ? ( __eq w `end` ) {
+            // (the block of the binding itself ends: nothing gives after it)
+            ? == ( vec_len [b] open ) 0 { ^ why } {}
+            ? ( vec_at [b] open - ( vec_len [b] open ) 1 ) { = loops - loops 1 } {}
+            : b _e ( vec_truncate [b] open - ( vec_len [b] open ) 1 )
+        } {}
+        ? & & > nw 1 ( __eq w `assign` ) == ( __root_id ( __wd m p l 1 ) ) x {
+            ? ! & & & == nw 4 ( __is_var ( __wd m p l 1 ) x ) ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ F } {}
+            ? | > loops 0 >= ( __split_ok m t l ) 0 { ^ F } {}
+            : i z ( __pint_from ( __wd m p l 3 ) 1 )
+            : i g ( __own_given m p z )
+            ? | < g 0 ! ( __eq ( __vtyd m p z `` ) ty ) { ^ F } {}
+            ? cur { ? == g 1 { = why T } {} } {
+                : i lz ( __let_line m p z )
+                ? & & == g 0 >= lz 0 & ( __eq ( __wd m p lz 2 ) `payload` ) ( __payload_taken m p z ) { = why T } {}
+            }
+        } {}
+        = l + l 1
+    }
+    ^ why
+}
+
+// (AGORA-2201) The names of the function that hold a borrow on some paths and
+// a value of their own on others, or lent payloads alone: a join (`: String r
+// ?? ( get k ) { T x → x F → ( string_new ) }`), and a `: ~` cursor given a
+// value of its own in a block (__borrow_given_owner). A binding of A2's is one
+// or the other, so each has an owner beside it, bound fresh around it: a value
+// of the function's own goes to the owner, and the name is a borrow always.
+// Only a name that is read whole and no more (__own_reads): one handed on, or
+// changed, has no term, as before. The owners take the numbers before the
+// function's first temporary (__made_let wants its own one after another).
+// Not in a closure's code, where the function answers through an owner cell,
+// or in the values mode. (C.Elab's ownNames.)
+@ __own_names TlMod m inout TlSt t → v {
+    ? | | . t closure . t dcell g_tl_vals { ^ } {}
+    : i p . t p
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? & & >= nw 3 ( __eq ( __wd m p l 0 ) `let` ) | & == nw 3 ( __eq ( __wd m p l 2 ) `none` ) & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) {
+            : i x ( __nid ( __wd m p l 1 ) )
+            : b cur == nw 4
+            : b cand & >= x 0 ? cur & == ( __vkind m p x ) 1 != 0 & ( __vflags m p x ) 1 == ( __vkind m p x ) 2
+            // (raw text has joins of its own, __lit_join, __view_join)
+            ? & & cand ! | ( __int_ty ( __vtyd m p x `` ) ) ( __eq ( __vtyd m p x `` ) `i8*` ) == ( __let_line m p x ) l {
+                : ~ b ok ! cur
+                ? cur {
+                    : ~ i a + l 1
+                    ~ & ! ok < a nl {
+                        ? & & == ( __nw m p a ) 4 ( __eq ( __wd m p a 0 ) `assign` ) ( __is_var ( __wd m p a 1 ) x ) {
+                            ? ( __borrow_given_owner m t a x ) { = ok T } {}
+                        } {}
+                        = a + a 1
+                    }
+                } {}
+                ? & & ok ( __own_asg_ok m t x l cur ) ( __own_reads m p x T ) {
+                    : String ty ( __lean_ty_try m t ( __vtyd m p x `` ) )
+                    : i n ? | == ( string_len ty ) 0 | ( __eq ( string_data ty ) `.int` ) ( __nums_views ( string_data ty ) ) -1 ( __made_n ( string_data ty ) )
+                    ? >= n 0 {
+                        ( vec_push [i] . t ow_k x )
+                        ( vec_push [i] . t ow_v . t next )
+                        = . t next + + . t next n 1
+                    } {}
+                } {}
+            } {}
+        } {}
+        = l + l 1
+    }
 }
 
 // The variable a `: ~` cursor `y` is bound from: `y`'s only `let`, `let y
@@ -10186,6 +10396,22 @@ $ `marks.nu`
             // a destructor binding is given no other value (A2's `letd`)
             ^ @ !b String { F ( __u m p `a destructor binding assigned` ) }
         } {}
+        : i ow ( __own_var t y )
+        ? >= ow 0 {
+            // (AGORA-2201) a name with an owner beside it: a borrow of what
+            // it is given, which is the owner's first where it is a value of
+            // the function's own (__own_names)
+            : i z ( __pint_from ( __lw m p r0 3 ) 1 )
+            : String zs ( __ns ( __var t z ) )
+            : String ys ( __ns ( __var t y ) )
+            : String os ( __ns ow )
+            ( vec_push [String] . r sv ? ( __own_lent m t z )
+            ( __f2 `(.assign % (.borrow %))` ( string_data ys ) ( string_data zs ) )
+            ( __f4 `(.seq (.assign % (.var %)) (.assign % (.borrow %)))` ( string_data os ) ( string_data zs ) ( string_data ys ) ( string_data os ) ) )
+            ( vec_push [i] . r fr 2 )
+            ( __rcall r li + a 1 b ti )
+            ^ @ !b String { T T }
+        } {}
         : i sp ( __split_ok m t r0 )
         ? >= sp 0 {
             // a cursor given a value of its own: the rest of the list
@@ -10660,6 +10886,16 @@ $ `marks.nu`
             : String _u \ ( __dtor_of m t ( __vty m p y ) )
             : i f ( __dtor_f m ( __vty m p y ) )
             ( __rval r ( __wrap pre ( string_data ( __f4 `(.letd % % (%) %)` ( string_data ( __ns x ) ) ( string_data ( __ns f ) ) ( string_data rv ) ( string_data rest ) ) ) ) )
+            ^ @ !b String { T T }
+        } {}
+        : i ow ( __own_var t y )
+        ? >= ow 0 {
+            // (AGORA-2201) the owner beside the name, fresh, bound around it;
+            // the name of a join borrows it from the start
+            : String oty \ ( __lean_ty m t ( __vtyd m p y `` ) )
+            : String ob ? == ( __nw m p r0 ) 3 ( __f1 `.borrow %` ( string_data ( __ns ow ) ) ) rv
+            : String nl_ ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data ob ) ( string_data rest ) )
+            ( __rval r ( __made_let ow ( string_data nl_ ) ( string_data oty ) ) )
             ^ @ !b String { T T }
         } {}
         : ~ String lv ( __wrap pre ( string_data ( __guarded ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data rv ) ( string_data rest ) ) ) ) ) )
@@ -11215,6 +11451,8 @@ $ `marks.nu`
     = . t cps ( vec_new [String] )
     = . t elems ( vec_new [i] )
     = . t anyx ( vec_new [i] )
+    = . t ow_k ( vec_new [i] )
+    = . t ow_v ( vec_new [i] )
     = . t views ( vec_new [i] )
     = . t lh ( __lent_holds m p )
     = . t lends ( vec_new [String] )
@@ -11720,6 +11958,7 @@ $ `marks.nu`
 @ __fn_init TlMod m inout TlSt t i p → !v String {
     \ ( __fn_sig_init m t p T )
     ( __clo_meet_vals m t p )
+    ( __own_names m t )
     ^ ( __payload_fresh m p )
 }
 
@@ -16058,14 +16297,16 @@ $ `marks.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) F F ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) F F ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean
 // numbers them, for Drops.lean's slot maps (tv_core.nu's `tv_slot_maps`):
 // what `__var` makes of each core variable once `__fn_sig_init` has set the
 // function up as its translation does (a parameter keeps its id, the result
-// is variable np, any other variable is its id + 1; a closure's code is
+// is variable np, any other variable is its id + 1, but a name with an owner
+// beside it (__own_names) is that owner, which is what its slot holds and its
+// drop flag speaks of; a closure's code is
 // numbered afresh, `vmap`). Made from the module alone, without the term,
 // so verify makes it without translating again. `nvars` is the term's own
 // (its `def fn<p>`'s `nvars :=`); a `stub` (an assumed function) has no
@@ -16100,6 +16341,17 @@ $ `marks.nu`
         = . t dcell ( __dyncell_fn m p ( __name m p ) )
         = . t ren_k ( vec_new [i] )
         = . t ren_v ( vec_new [i] )
+        // (AGORA-2201: the names with an owner beside them, their numbers
+        // from the first after the core variables on, as the translation
+        // takes them)
+        = . t ow_k ( vec_new [i] )
+        = . t ow_v ( vec_new [i] )
+        : ( Vec i ) sids ( __ids_sorted m p )
+        : i ns ( vec_len [i] sids )
+        : ~ i top - . t np 1
+        ? > ns 0 { ? > ( vec_at [i] sids - ns 1 ) top { = top ( vec_at [i] sids - ns 1 ) } {} } {}
+        = . t next + top 2
+        ( __own_names m t )
     }
     : i nl ( __nl m p )
     : ~ i l 0
@@ -16114,7 +16366,10 @@ $ `marks.nu`
     : i n ( vec_len [i] ids )
     : ~ i j 0
     ~ < j n {
-        ( vec_push [i] a2 ( __var t ( vec_at [i] ids j ) ) )
+        // (AGORA-2201: the slot of a name with an owner beside it, and the
+        // drop flag of it, are the owner's: the name itself owns nothing)
+        : i ow ( __own_var t ( vec_at [i] ids j ) )
+        ( vec_push [i] a2 ? >= ow 0 ow ( __var t ( vec_at [i] ids j ) ) )
         = j + j 1
     }
     ^ @ A2Num { nm nvars F ids a2 ? ( __sw ( __name m p ) `__closure_` ) ( vec_clone [i] . t caps ) ( vec_new [i] ) }
