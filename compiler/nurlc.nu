@@ -166375,7 +166375,8 @@ unsafe @ __dce_print_range i from i to → v {
 //   call void @__nurl_clear_if(ptr @.F, …)  → a store, or nothing
 //
 // and then the drop flags those answers feed. A binding's drop flag is an
-// `alloca i1`; when every store that can reach a load of it stores the
+// `alloca i1` (or `alloca i1, align 1`, one that is cleared at entry); when
+// every store that can reach a load of it stores the
 // same constant (a store overwritten in the same block before anything
 // reads the flag does not count) and nothing else takes its address, the
 // flag is that constant (a store of what was loaded from the flag itself
@@ -168194,15 +168195,23 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     }
 }
 
+// Is what follows a register's name at `e` the slot of a flag: ` = alloca i1`, or one
+// that is cleared at entry, ` = alloca i1, align 1` (__emit_hoisted_body)?
+@ __fold_flag_slot i e i le → b {
+    ? ! ( __fold_at e ` = alloca i1` 12 ) { ^ F } {}
+    : i rest - le + e 12
+    ^ || == rest 0 && == rest 9 ( __fold_at + e 12 `, align 1` 9 )
+}
+
 // Flag bookkeeping for one line in pass 1's first round. True when the
 // line was a flag access (it needs no other folding).
 @ __fold_flag_line i ls i le → b {
     ? == 0 g_fold_nf {
-        // No flag yet: only an `alloca i1` can start one.
+        // No flag yet: only a flag's slot can start one.
         ? ( __fold_at ls `  %r` 4 ) {
             : i r0 ( __fold_reg + ls 2 le )
             ? >= r0 0 {
-                ? & ( __fold_at g_fold_end ` = alloca i1` 12 ) == le + g_fold_end 12 { ( __fold_add_flag r0 ) ^ T } {}
+                ? ( __fold_flag_slot g_fold_end le ) { ( __fold_add_flag r0 ) ^ T } {}
             } {}
         } {}
         ^ F
@@ -168264,7 +168273,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
             : i e g_fold_end
             = dr r
             = de e
-            ? & ( __fold_at e ` = alloca i1` 12 ) == le + e 12 { ( __fold_add_flag r ) ^ T } {}
+            ? ( __fold_flag_slot e le ) { ( __fold_add_flag r ) ^ T } {}
             ? ( __fold_at e ` = load i1, ` 12 ) {
                 : i f ( __fold_ptr_reg + e 12 le )
                 ? & >= f 0 != 0 ( __fold_get f 3 ) {
