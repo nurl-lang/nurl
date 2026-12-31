@@ -80,7 +80,9 @@ $ `stdlib/std/process.nu`
         \ ( write_file ( string_data waits ) `new` )
         ( ensure ! ( string_eq was \ ( access_of ( string_data waits ) scratch ) ) `what waits is private` )
         \ ( fs_copy_acl ( string_data place ) ( string_data waits ) )
-        ( ensure ( string_eq was \ ( access_of ( string_data waits ) scratch ) ) `the list is copied` )
+        : String has \ ( access_of ( string_data waits ) scratch )
+        ? ( string_eq was has ) {} { ( nurl_eprintln ( string_data was ) ) ( nurl_eprintln ( string_data has ) ) }
+        ( ensure ( string_eq was has ) `the list is copied` )
         \ ( fs_rename ( string_data waits ) ( string_data place ) )
         ( ensure ( string_eq was \ ( access_of ( string_data place ) scratch ) ) `the list moves with the file` )
         = way + way 1
