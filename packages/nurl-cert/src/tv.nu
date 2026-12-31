@@ -23,6 +23,7 @@ $ `tv_put.nu`
 $ `tv_flag.nu`
 $ `tv_count.nu`
 $ `tv_copy.nu`
+$ `tv_path.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -6214,6 +6215,15 @@ $ `tv_init.nu`
     ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) > ( tr_loose f000 ) 0 {
         ^ ( __tv_res_unsup ( string_data . f00 name ) `a release of an address made of a number or read out of memory, in checked code` )
     } {}
+    // (AGORA-2217) …nor does a way to its end lose what it lets go on another
+    : String lost ( tl_lost ctx f000 \ s c → b { ^ && && ( __tv_call_ret_aggr c ) ( __tv_ret_strict ctx c ) ( tv_owns ctx m ( string_data ( __tv_call_ty c ) ) ) } )
+    ? > ( string_len lost ) 0 {
+        : String w ( string_from `a call's result that is let go on one way and on another is not: ` )
+        ( string_push_str w ( string_data lost ) )
+        ^ ( __tv_res_unsup ( string_data . f00 name ) ( string_data w ) )
+    } {}
+    // (AGORA-2217) nor is what was let go in its place let go once more
+    ? && == 1 % / has 2 2 ( tp_gone_twice f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a value let go in its place twice, or read there after` ) } {}
     // (AGORA-2173) nor is a value put over one that was not taken out
     ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) && == 1 % has 2 > ( tp_puts_over m ctx f00 ) 0 {
         ^ ( __tv_res_unsup ( string_data . f00 name ) `a value put into memory where none was taken out, in checked code` )

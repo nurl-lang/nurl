@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.24] — 2026-12-31
+
+### Fixed
+
+- **A value let go in its place in memory twice** (AGORA-2217). Before another value is put over one in memory, `tv` asked for the release of the old one, and not that there is only one: a second `@__nurl_rawdrop` of the place could be `validated`. What was let go there is neither let go nor read again before the next is put in.
+- **A call's result that is let go on one way and not on another** (AGORA-2217) could be `validated`, for on the second no line named it. Each way from the call to the function's end, or round to the call again, is followed.
+
 ## [0.33.23] — 2026-12-31
 
 ### Fixed

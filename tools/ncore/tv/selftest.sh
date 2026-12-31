@@ -2436,6 +2436,18 @@ tools/fuzz/holes/value_put_where_the_old_ones_destructor_panics_runs_clean.nu __
 compiler/tests/http_measure.nu __nurl_fn.fiber_local_once__HttpRoute FiberLocalMaking
 tools/fuzz/holes/map_clone_with_clone_panics_under_recover_runs_clean.nu __nurl_fn.__map_release__fp[0-9]*__String__Res String
 JRN
+# (AGORA-2217) What lies in memory is let go there once before the next is put in; and a call's result that
+# is let go on one way to the end is on each
+RCS="$ROOT/tools/fuzz/holes/rc_set_panicking_before_it_stores_under_recover_runs_clean.nu"; RCF=__nurl_fn.rc_set__M
+"$NURLC" "$RCS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$RCS" > "$TMP/pnc.core"
+pnc1 a_value_let_go_in_its_place "$ONE" '' $RCF
+pnc1 a_value_let_go_in_its_place_twice "validated 0," '{s/^  call void @__nurl_rawdrop\.[0-9]*(.*/&\n&/}' $RCF
+pnc1 a_value_let_go_in_its_place_and_read "validated 0," '{s/^  call void @__nurl_rawdrop\.[0-9]*(i1 true, ptr \(%r[0-9]*\))/&\n  %zz = load %M, ptr \1/}' $RCF
+TMR="$ROOT/tools/fuzz/holes/argument_that_leaves_beside_a_view_of_a_temporary_runs_clean.nu"; TMF=__nurl_fn.brk
+"$NURLC" "$TMR" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TMR" > "$TMP/pnc.core"
+pnc1 a_result_let_go_on_each_way "$ONE" '' $TMF
+pnc1 a_result_let_go_on_no_way_out "validated 0," '{/^then_10:/,/^  br /{/^  call void @__dropifv_/d}}' $TMF
+pnc1 a_result_let_go_on_no_way_round "validated 0," '{/^end_12:/,/^  br /{/^  call void @__dropifv_/d}}' $TMF
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
