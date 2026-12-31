@@ -3931,18 +3931,17 @@ unsafe @ __strip_spaces s t → s {
 // so its drop flag is one the hoister clears at entry (agora #432).
 : ~ i g_defer_body_depth 0
 
-// An argument that is `( dyn Trait v )`: the box is a temporary of the
-// call (mem_arg_temps); gen_dyn_construct saves and restores it around
-// its operand's own calls.
-: ~ i g_arg_dyn_box 0
 // The register number (`%r<N>`) of the `( dyn Trait v )` box that the
-// right-hand side being bound made, or -1. The box is fresh and owned,
-// always; a binding given that register owns it (mem_udrop_bind_flag,
-// __rhs_borrow_of). Keyed by the register (SSA: no other value of the
-// function has it, and a binding resets it before its right-hand side), so
-// it is never stale, and none of the last-call channels the borrow walk
-// reads need clearing for it.
+// right-hand side being bound, or the argument being read, made, or -1. The box is
+// fresh and owned, always; a binding given that register owns it
+// (mem_udrop_bind_flag, __rhs_borrow_of), and a call it is an argument of releases
+// it (mem_arg_temps), whatever it stands in there: `{ … ( dyn Show v ) }`. Keyed by
+// the register (SSA: no other value of the function has it, and a binding or an
+// argument resets it first) and the code generator of the function that made it (a
+// closure numbers its own), so it is never stale, and none of the last-call channels
+// the borrow walk reads need clearing for it.
 : ~ i g_dyn_box_reg -1
+: ~ i g_dyn_box_cg -1
 // The names of the `inout` parameters of the function being compiled (and
 // of a closure body in it): gen_call's hand-over step for them (agora
 // #778) asks this short list, not the symbol table, per argument.
@@ -39323,18 +39322,25 @@ inline @ st_nextv i st i v → i {
         } {}
         = field + field 1
     }
+    // (One that lends what it hands back beside one that makes it: whose it is
+    // differs by the object, so by the call. Without it `^ ( nm o )` told its
+    // callers that it always lends, and what had been made was no one's.
+    // AGORA-2198.)
     : ~ i mixed 0
+    : ~ b owns F
     : ~ i twice 0
     = k 0
     ~ < k ( wv_len impls ) {
         : i f ( ef_find ( wv_at impls k ) )
         ? & & >= f 0 ( ef_walked f ) ( sm_have f ) {
             ? > ( sm_word f SM_RES ) res { = res ( sm_word f SM_RES ) } {}
+            ? == ( sm_word f SM_RES ) RES_OWN { = owns T } {}
             ? != 0 ( sm_word f SM_MIXED ) { = mixed 1 } {}
             ? != 0 ( sm_word f SM_TWICE ) { = twice 1 } {}
         } {}
         = k + k 1
     }
+    ? & owns == res RES_LENT { = mixed 1 } {}
     : ~ i kset 0
     = k 0
     ~ < k ( wv_len impls ) {
@@ -41415,11 +41421,14 @@ inline @ st_nextv i st i v → i {
         : i e3 ( __word_end list_v lp ) : s index ( __span_dup list_v lp e3 ) = lp + e3 1
         // (the entry's fifth word, read by no one)
         = lp + ( __word_end list_v lp ) 1
-        : ~ i f ( ef_find ( eng_intern callee ) )
-        ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
-        : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+        : i cn ( eng_intern callee )
+        : ~ i f ( ef_find cn )
+        // (A `dyn` method's virtual callee has no body: what its impls say.)
+        : i vs ? < f 0 ( eng_virt cn ) -1
+        ? && && < f 0 < vs 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+        : i sm ? >= vs 0 vs ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
         ? >= sm 0 {
-            : i k + ( nurl_str_to_int index ) ( ef_ncap f )
+            : i k + ( nurl_str_to_int index ) ? >= vs 0 0 ( ef_ncap f )
             : ~ b v F
             : ~ i e 0
             ~ < e ( sm_n sm SM_LENDS ) { ? == ( tp_at ( sm_at sm SM_LENDS e ) 3 0 ) k { = v T } {} = e + e 1 }
@@ -48880,6 +48889,17 @@ unsafe @ core_flush i syms → v {
             = reg ( nurl_str_cat `` `` )
         } {}
         ? ( nurl_str_starts reg `z|` ) { ( __temp_place_empties reg ) = reg ( nurl_str_cat `` `` ) } {}
+        // `b|bit|box`: the bare box of a trait object whose content is the result,
+        // where `bit` holds and the call's answer is not that the result is its own.
+        ? ( nurl_str_starts reg `b|` ) {
+            : s bw ( nurl_str_slice reg 2 - ( nurl_str_len reg ) 2 )
+            : i b1 ( nurl_str_find bw `|` )
+            : s own0 ( nurl_sym_get syms `__call_own0__` )
+            : s when ? == 0 ( nurl_str_len own0 ) ( nurl_str_slice bw 0 b1 ) ( __and_not cg ( nurl_str_slice bw 0 b1 ) own0 )
+            : s box ( nurl_cg_reg cg )
+            ( emit_sink_owner_select when `i8*` ( nurl_str_slice bw + b1 1 - - ( nurl_str_len bw ) b1 1 ) `null` box )
+            = reg ( nurl_str_cat box `` )
+        } {}
         ? == 0 ( nurl_str_len reg ) {} {
             // `j|slot`: a temporary's journal registration ends.
             ? ( nurl_str_starts reg `j|` ) {
@@ -58118,6 +58138,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
             ( nurl_sym_def syms `__agg_blk_sink__` ( __cat_int `@.__nurl_sink.` ( sink_flag fname fname slot ) ) )
             ( nurl_sym_def syms `__agg_blk_call__` ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) )
         } {}
+        = g_dyn_box_reg -1
         : ~ s av ( gen_operand lex syms cg )
         // (What the argument is judged by for what it leaves to drop, as a positional
         // one is: the call or the slice's literal its block ends in, and whose a
@@ -60909,7 +60930,7 @@ unsafe @ bck_list_len i which → i {
             ( nurl_sym_def syms `__deferred_temps__` `` )
             ( nurl_sym_def syms `__deferred_ids__` `` )
             // `( f ( dyn Trait v ) )`: the box dyn allocates is a temporary.
-            = g_arg_dyn_box ? & == bck_arg_tt TT_LPAREN ( seq ( nurl_lex_peek_val lex ) `dyn` ) 1 0
+            = g_dyn_box_reg -1
             ( nurl_sym_def syms `__agg_arg_sink__` ? == bck_arg_tt TT_AT
             ( __cat_int `@.__nurl_sink.` ( sink_flag call_name fname arg_idx ) ) `` )
             : s __aac_saved ( nurl_sym_get syms `__agg_arg_call__` )
@@ -62031,7 +62052,7 @@ unsafe @ bck_list_len i which → i {
             // the struct the caller passed. Nothing else about the
             // situation differs from the bare-parameter spelling. A
             // slice's length is a number: what keeps it keeps no pointer.
-            ? & & == bck_arg_tt TT_DOT != 0 ( nurl_str_len bck_arg_root ) ! g_member_len
+            ? & & & == bck_arg_tt TT_DOT != 0 ( nurl_str_len bck_arg_root ) ! g_member_len ! ( __ty_no_address at 0 )
             { ( bck_record_inferred_escape syms bck_arg_root ) }
             {}
             ? ( is_ident_tok bck_arg_tt )
@@ -77844,21 +77865,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     // for a consumer that never came, the Vec leaked.)
     // (Asked where needed, __ret_holds_no_address: most arguments are no
     // temporary at all.)
-    // A trait object boxed right in the argument: its box is freed after
-    // the call unless the callee keeps the argument (argdrop).
-    ? & & != 0 g_auto_drop_strings
-    != 0 g_arg_dyn_box != 0 ( nurl_str_starts at `%dyn.` ) {
-        // A trait-object parameter is dropped by a callee that sinks it
-        // and kept by one that stores it; otherwise it is only read, and
-        // the whole object is dropped here: the boxed value through the
-        // vtable's destructor, then the box (drop__dyn.<T>). Freeing the
-        // bare box leaked everything the boxed value owned.
-        : s __dnk ( mem_arg_not_kept cg call_name fname arg_idx shadowed )
-        ( __dropifv_request at )
-        : s __dw ( nurl_str_cat4 `h|` __dnk ( nurl_str_cat3 `|` at `|` ) av )
-        = owned ? == 0 ( nurl_str_len owned ) __dw ( nurl_str_cat3 owned ` ` __dw )
-    } {}
-    = g_arg_dyn_box 0
+    // A trait object boxed right in the argument, `( fmt ( dyn Show v ) )`: a
+    // temporary as a call's result is one, and always the caller's own.
+    : b __tdy && && != 0 g_auto_drop_strings == g_dyn_box_cg cg ( __is_fresh_box av )
     // The fields a literal argument made or copied (gen_agg_lit): dropped
     // after the call unless the callee consumes or keeps the argument.
     : ~ s __lo ? != 0 g_arg_litown_set ( nurl_sym_get syms `__argtmp_litown__` ) ``
@@ -78066,8 +78075,10 @@ unsafe @ __src_drop_comment_lines s text → s {
         } {}
     } {}
     // (…and one that cannot be copied, a `% Drop` value or a struct
-    // holding one: it leaked, h234. Not a trait object: its box has a
-    // rule of its own, above.)
+    // holding one: it leaked, h234. A trait object is one too, made in the
+    // argument or handed back by a call: with a rule of its own nobody asked
+    // whether the method lends a part of it back, `( nm ( dyn Show ( mk ) ) )`,
+    // and what it lent was read when the object was gone. AGORA-2198.)
     // (…or a field taken out of a call's result, `( len . ( mk ) name )`:
     // a value of its own, h266.)
     // (…an option's payload that cannot be copied too, __mb_opt_tmp_read.)
@@ -78107,11 +78118,11 @@ unsafe @ __src_drop_comment_lines s text → s {
     // no call's temporary.)
     // (…or a slice literal, `( len2 k [i | 1 2] )`: always a value of its own.)
     : b __tsl && && != 0 g_auto_drop_strings == arg_tt TT_LBRACK ( __is_handle_ty at )
-    ? || || || __tfo __tjo __tsl && && && != 0 g_auto_drop_strings == arg_tt TT_LPAREN || || ( __is_handle_ty at ) __topt && ( __nc_drop_ty at ) == 0 ( nurl_str_starts at `%dyn.` )
+    ? || || || || __tfo __tjo __tsl __tdy && && && != 0 g_auto_drop_strings == arg_tt TT_LPAREN || || ( __is_handle_ty at ) __topt ( __nc_drop_ty at )
     || || & == 0 ( nurl_sym_len syms `__last_value_borrow__` ) == 0 ( nurl_sym_len syms `__last_call_ret_view__` ) ( __call_answers syms arg_tt )
     ( seq ( nurl_sym_get syms `__last_call_lendback__` ) `1` ) {
         : b __scalar_ret ( __ret_holds_no_address __crt )
-        : ~ s __tro ? __tfo ( nurl_sym_get syms `__last_tmp_field_own__` ) ? __tjo ( nurl_str_cat __jown `` ) ? __tsl ( nurl_str_cat `true` `` ) ( mem_call_retown syms cg )
+        : ~ s __tro ? __tfo ( nurl_sym_get syms `__last_tmp_field_own__` ) ? __tjo ( nurl_str_cat __jown `` ) ? | __tsl __tdy ( nurl_str_cat `true` `` ) ( mem_call_retown syms cg )
         // a `( mem_dup x )` copy: owned, with no call to ask (gen_mem_dup)
         ? & == 0 ( nurl_str_len __tro ) ( seq ( nurl_sym_get syms `__last_fresh_reg__` ) av ) { = __tro `true` } {}
         ? != 0 ( nurl_str_len __tro ) {
@@ -78223,6 +78234,15 @@ unsafe @ __src_drop_comment_lines s text → s {
             // g made a new one, agora #760.)
             ? & != 0 ( nurl_str_len __tlb_one ) | | ( __is_handle_ty at ) __tfopt ( __nc_drop_ty at ) {
                 = owned ( __words_join owned ( mem_temp_not_handed_back syms cg __tlb_one at av call_name fname arg_idx shadowed ( __ty_holds_view_p __crt ) ) )
+                // A trait's method that hands back `self` hands back what is in the
+                // object, and the box it was in stays here. (Where one type's method
+                // hands back a part of it the result is a copy, and the object goes
+                // whole, below.)
+                ? && && == arg_idx 0 != 0 ( nurl_str_starts at `%dyn.` ) >= ( nurl_str_find call_name `__dyn__` ) 0 {
+                    : s __bx ( nurl_cg_reg cg )
+                    ( nurl_print `  ` ) ( nurl_print __bx ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty at ) ) ( nurl_print ` ` ) ( nurl_print av ) ( nurl_print `, 0\n` )
+                    = owned ( __words_join owned ( nurl_str_cat4 `b|` ? == 0 ( nurl_str_len __tlp ) __tlb_one ( __and_not cg __tlb_one __tlp ) `|` __bx ) )
+                } {}
             } {}
             // The part the result was copied from goes now.
             ? != 0 ( nurl_str_len __tlp ) {
@@ -127536,6 +127556,7 @@ unsafe @ str_word_index s list s word → i {
         : ~ i fns_p 0
         : ~ b first T
         : ~ s inter ``
+        : ~ s scin ``
         // (The union first: `|` does not ask its right operand once the
         // left is true. With `changed` first a round took one change and
         // skipped the rest — a round per method.)
@@ -127571,8 +127592,11 @@ unsafe @ str_word_index s list s word → i {
             // a `?` join: the join's fresh string was nobody's — LSan.)
             : s io ( nurl_sym_get g_fn_invoke_only fn )
             ? first { = inter ( nurl_str_cat io `` ) } { = inter ( __words_common inter io ) }
+            : s sp ( nurl_sym_get2 g_pending_impl `scalarp##` fn )
+            ? first { = scin ( nurl_str_cat sp `` ) } { = scin ( __words_common scin sp ) }
             = first F
         }
+        ? != 0 ( nurl_str_len scin ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `scalarp##` vn ) scin ) } {}
         ? ! ( seq inter ( nurl_sym_get g_fn_invoke_only vn ) ) { ( nurl_sym_def g_fn_invoke_only vn inter ) = changed T } {}
         ( nurl_sym_def g_root_syms ( nurl_str_cat vn `__body_done` ) `1` )
     }
@@ -160294,11 +160318,6 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // its flag.
     : ~ s vlent ``
     ? & vident ! vparam { ( __jpb_settle_store syms cg ( mem_udrop_ptr_of syms vname ) ) = vlent ( mem_lent_cond syms cg vlty vtt vname ) } {}
-    // Whether this object is itself a call's argument (mem_arg_temps drops
-    // it after the call): the calls inside the operand reset the marker
-    // for their own arguments, so it is restored once the operand is done.
-    : i vdynarg g_arg_dyn_box
-    = g_arg_dyn_box 0
     ( nurl_sym_def syms `__in_call_arg__` `1` )
     : i __dsxn0 g_sx_n
     : i __dmp0 g_member_path_on
@@ -160306,7 +160325,6 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     : ~ s val ( gen_operand lex syms cg )
     = g_member_path_on __dmp0
     ( nurl_sym_def syms `__in_call_arg__` `` )
-    = g_arg_dyn_box vdynarg
     : s ct ( nurl_get_last_type )
     // (The closures the boxed value holds - `( dyn Runner @ C { \ → … } )`,
     // a struct with a closure field: the box holds them, and a call handed
@@ -160379,6 +160397,7 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     ( nurl_print `  ` ) ( nurl_print f1 ) ( nurl_print ` = insertvalue ` ) ( nurl_print dynty ) ( nurl_print ` ` ) ( nurl_print f0 ) ( nurl_print `, i8* ` ) ( nurl_print vti8 ) ( nurl_print `, 1\n` )
     ( __sx_publish __me __dsx )
     = g_dyn_box_reg ( nurl_str_to_int ( nurl_str_slice f1 2 - ( nurl_str_len f1 ) 2 ) )
+    = g_dyn_box_cg cg
     ? & != 0 ( nurl_str_len __dyn_hms ) ! ( seq __dyn_hms `*` ) {
         ( nurl_sym_set syms `__last_call_hold_ms__` __dyn_hms )
         = g_call_hold_set 1
