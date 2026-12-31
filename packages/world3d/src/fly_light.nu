@@ -207,7 +207,7 @@ void main() {
         float lichen = dry * smoothstep(0.30, 0.06, s.r) * smoothstep(0.30, 0.52, p + 0.25 * (q - 0.5) + 0.25 * (0.15 - s.r));
         float moss = smoothstep(0.10, 0.34, s.r) * (1.0 - 0.72 * smoothstep(0.62, 0.84, s.r)) * smoothstep(0.26, 0.50, p + 0.30 * (q - 0.5) + 0.12) * (1.0 - bog);
         vec3 moss_c = mix(vec3(0.062, 0.082, 0.016), vec3(0.105, 0.112, 0.022), smoothstep(0.40, 0.62, fine.b)); vec3 peat = mix(vec3(0.120, 0.140, 0.028), vec3(0.150, 0.060, 0.030), smoothstep(0.52, 0.66, texture(t_detail, v_at.zx / 11.0).b));
-        base = mix(base, base * vec3(0.72, 0.62, 0.50), smoothstep(0.78, 0.95, s.r)); base = mix(base, moss_c * grainy, moss * 0.88); base = mix(base, vec3(0.165, 0.172, 0.135) * grainy, lichen * 0.85); base = mix(base, peat * grainy, bog * 0.9);
+        base = mix(base, base * vec3(0.72, 0.62, 0.50), smoothstep(0.78, 0.95, s.r)); base = mix(base, moss_c * grainy, moss * 0.88); base = mix(base, vec3(0.118, 0.124, 0.098) * grainy, lichen * 0.80); base = mix(base, peat * grainy, bog * 0.9);
         c += (k.y + k.z) * base;
     }
     c += k.w * u_layer[3].rgb;

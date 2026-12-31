@@ -14,7 +14,7 @@ $ `src/floor.nu`
     : i soil ( scene_material sc ( material_new `soil` ( v3 0.055 0.050 0.030 ) 0.0 0.95 ) )
     : i _p ( scene_put sc `plane` ( mesh_at ( scene_mesh sc ( mesh_of_part `plane` ( shape_plane 60.0 60.0 1 ) soil ) ) ) ( v3_zero ) )
     : i first ( num 3 0 )
-    : i many ( num 4 FLOOR_KINDS )
+    : i many ( num 4 ( floor_kinds ) )
     : ~ i k 0
     ~ < k many {
         : FloorKind t ( floor_kind + first k )

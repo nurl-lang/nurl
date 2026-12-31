@@ -104,7 +104,7 @@ $ `src/fly_wire.nu`
             : i last + + from ( __num j `tree_from` ) * 4 * squares squares
             ( __ok t == trees + ( __two b last ) * 65536 ( __two b + last 2 ) `each tree has its square` )
             : ( Vec Json ) forms ?? ( json_obj_get j `forms` ) { T v → { : ( Vec Json ) all ( vec_new [Json] ) : ~ i k 0 ~ < k ( json_arr_len v ) { ?? ( json_arr_get v k ) { T x → { ( vec_push [Json] all ( mem_dup x ) ) } F → {} } = k + k 1 } all } F → ( vec_new [Json] ) }
-            : ~ b known == 33 ( vec_len [Json] forms )
+            : ~ b known == 35 ( vec_len [Json] forms )
             : ~ i k 0
             ~ < k trees { ? >= # i ( vec_at [u] b + + at * 8 k 4 ) ( vec_len [Json] forms ) { = known F break } {} = k + k 1 }
             ( __ok t known `and a form that is there` )

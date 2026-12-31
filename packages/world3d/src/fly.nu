@@ -160,6 +160,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ( vec_push [TreeForm] v @ TreeForm { BIRD_CHERRY 3.0 F } ) ( vec_push [TreeForm] v @ TreeForm { BIRD_CHERRY 7.5 F } )
     ( vec_push [TreeForm] v @ TreeForm { JUNIPER_TREE 1.2 F } ) ( vec_push [TreeForm] v @ TreeForm { JUNIPER_TREE 3.2 F } )
     ( vec_push [TreeForm] v @ TreeForm { LINDEN 14.0 F } ) ( vec_push [TreeForm] v @ TreeForm { MAPLE 11.0 F } ) ( vec_push [TreeForm] v @ TreeForm { OAK 12.0 F } )
+    ( vec_push [TreeForm] v @ TreeForm { WYCH_ELM 15.0 F } ) ( vec_push [TreeForm] v @ TreeForm { ASH 15.0 F } )
     ( vec_push [TreeForm] v @ TreeForm { PINE 14.0 T } ) ( vec_push [TreeForm] v @ TreeForm { SILVER_BIRCH 11.0 T } )
     ^ v
 }
@@ -250,12 +251,12 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ( __key out `floor` )
     ( string_push_str . out head `[` )
     : ~ i k 0
-    ~ < k FLOOR_KINDS {
+    ~ < k ( floor_kinds ) {
         : FloorKind t ( floor_kind k )
         : ~ Scene sc ( scene_new `floor` )
         : FloorPaint c ( floor_paint sc t )
         : Mesh m ( floor_mesh t c . p autumn + + * . p seed 100 300 k )
-        : f size 1.8
+        : f size ( f_max 1.8 * 1.5 . t high )
         : Clad clad ?? . t build { Frond → @ Clad { Leafage ( f_max 0.007 * 0.030 . t leaf ) } _ → @ Clad { Whole } }
         ? > k 0 { ( string_push_str . out head `,` ) } {}
         ( string_push_str . out head `{"name":"` ) ( string_append . out head . t name )
@@ -265,13 +266,16 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         ( string_push_str . out head `,"often":` ) ( string_push_float . out head . t often )
         ( __pair_of out `rich` . t rich0 . t rich1 )
         ( __pair_of out `wet` . t wet0 . t wet1 )
+        ( __pair_of out `north` . t north0 . t north1 )
+        ( string_push_str . out head `,"deep":` ) ( string_push_float . out head . t deep )
+        ( string_push_str . out head ?? . t build { Pad → `,"floats":true` _ → `` } )
         ( string_push_str . out head `,"near":` )
         = from ( __mesh out sc m size . t high 100000 clad k from )
         // (of what stands further off no stem is seen)
         : ~ Mesh few ( mesh_new `few` )
         ~ r . m parts { ? == . r material . c leaf { ( vec_push [Part] . few parts r ) } {} }
         ( string_push_str . out head `,"far":` )
-        = from ( __mesh out sc few size . t high 84 clad k from )
+        = from ( __mesh out sc few size . t high ?? . t build { Tuft → 150 Reedy → 150 _ → 84 } clad k from )
         ( string_push_str . out head `}` )
         = k + k 1
     }
@@ -485,6 +489,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ~ < k TREES { ( vec_push [TreeKind] all ( tree_species k ) ) = k + k 1 }
     : WoodMap wood ( __wood_map w all )
     ( __number out `sites` # f . wood n )
+    ( __number out `tree_line` . p trees )
     ( __list out `site` )
     = k 0
     ~ < k * . wood n . wood n {

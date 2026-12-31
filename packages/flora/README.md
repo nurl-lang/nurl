@@ -41,6 +41,8 @@ for a renderer that cuts them out (`packages/world3d`, `src/fly_light.nu`).
 | `LINDEN` | metsälehmus | Tilia cordata | 15–30 |
 | `MAPLE` | metsävaahtera | Acer platanoides | 10–20 |
 | `OAK` | metsätammi | Quercus robur | 10–25 |
+| `WYCH_ELM` | vuorijalava | Ulmus glabra | 15–25 |
+| `ASH` | saarni | Fraxinus excelsior | 15–25 |
 
 Spruces and pines are grown by `tree.nu`, limb by limb with their needles; the others by
 `grow.nu`.
@@ -49,7 +51,7 @@ Spruces and pines are grown by `tree.nu`, limb by limb with their needles; the o
 
 `floor.nu` has what grows under the trees. `floor_suits` says how much of the ground a kind
 takes at a place, `floor_mesh` makes a patch of it: some stems of a dwarf shrub, one fern, one
-tussock, in 100–800 triangles.
+tussock, in 50–2000 triangles.
 
 | constant | in Finnish | Latin | high, cm |
 |---|---|---|---|
@@ -76,12 +78,87 @@ tussock, in 100–800 triangles.
 | `OAK_FERN` | metsäimarre | Gymnocarpium dryopteris | 20 |
 | `WOOD_HORSETAIL` | metsäkorte | Equisetum sylvaticum | 36 |
 
+`herbs.nu` has 165 more, by number (`floor_kind`, from `FLOOR_OWN` on): shrubs, herbs, grasses,
+ferns, mosses and lichens of woods, mires, shores, water, meadows and fells.
+
+<details><summary>All of them</summary>
+
+kiiltopaju (*Salix phylicifolia*), pohjanpaju (*Salix lapponum*), tunturipaju (*Salix glauca*),
+virpapaju (*Salix aurita*), tuhkapaju (*Salix cinerea*), mustuvapaju (*Salix myrsinifolia*),
+halava (*Salix pentandra*), siropaju (*Salix repens*), vaivaiskoivu (*Betula nana*), vadelma
+(*Rubus idaeus*), metsäruusu (*Rosa majalis*), pohjanpunaherukka (*Ribes spicatum*),
+taikinamarja (*Ribes alpinum*), mustaherukka (*Ribes nigrum*), lehtokuusama (*Lonicera
+xylosteum*), korpipaatsama (*Frangula alnus*), koiranheisi (*Viburnum opulus*), pähkinäpensas
+(*Corylus avellana*), näsiä (*Daphne mezereum*), tyrni (*Hippophae rhamnoides*), suomyrtti
+(*Myrica gale*), järviruoko (*Phragmites australis*), leveäosmankäämi (*Typha latifolia*),
+järvikaisla (*Schoenoplectus lacustris*), ulpukka (*Nuphar lutea*), pohjanlumme (*Nymphaea
+candida*), uistinvita (*Potamogeton natans*), keltakurjenmiekka (*Iris pseudacorus*), rantakukka
+(*Lythrum salicaria*), ranta-alpi (*Lysimachia vulgaris*), terttualpi (*Lysimachia
+thyrsiflora*), ratamosarpio (*Alisma plantago-aquatica*), sarjarimpi (*Butomus umbellatus*),
+rantapalpakko (*Sparganium emersum*), ruokohelpi (*Phalaris arundinacea*), rantavehnä (*Leymus
+arenarius*), lehtovirmajuuri (*Valeriana sambucifolia*), merisaunio (*Tripleurospermum
+maritimum*), suola-arho (*Honckenya peploides*), metsätähti (*Trientalis europaea*),
+kangasmaitikka (*Melampyrum pratense*), metsämaitikka (*Melampyrum sylvaticum*), kultapiisku
+(*Solidago virgaurea*), yövilkka (*Goodyera repens*), isotalvikki (*Pyrola rotundifolia*),
+pikkutalvikki (*Pyrola minor*), nuokkutalvikki (*Orthilia secunda*), tähtitalvikki (*Moneses
+uniflora*), mäntykukka (*Monotropa hypopitys*), maitohorsma (*Chamaenerion angustifolium*),
+ahomansikka (*Fragaria vesca*), lillukka (*Rubus saxatilis*), mesimarja (*Rubus arcticus*),
+metsäkurjenpolvi (*Geranium sylvaticum*), metsäorvokki (*Viola riviniana*), suo-orvokki (*Viola
+palustris*), sinivuokko (*Hepatica nobilis*), sudenmarja (*Paris quadrifolia*), mustakonnanmarja
+(*Actaea spicata*), kevätlinnunherne (*Lathyrus vernus*), tesma (*Milium effusum*),
+nuokkuhelmikkä (*Melica nutans*), kevätpiippo (*Luzula pilosa*), lehtotähtimö (*Stellaria
+nemorum*), metsätähtimö (*Stellaria longifolia*), jänönsalaatti (*Mycelis muralis*),
+pohjansinivalvatti (*Cicerbita alpina*), lehtoukonhattu (*Aconitum lycoctonum*), mesiangervo
+(*Filipendula ulmaria*), karhunputki (*Angelica sylvestris*), suokeltto (*Crepis paludosa*),
+huopaohdake (*Cirsium heterophyllum*), suo-ohdake (*Cirsium palustre*), lehtopalsami (*Impatiens
+noli-tangere*), velholehti (*Circaea alpina*), kevätlinnunsilmä (*Chrysosplenium
+alternifolium*), mukulaleinikki (*Ficaria verna*), keltavuokko (*Anemone ranunculoides*),
+pystykiurunkannus (*Corydalis solida*), imikkä (*Pulmonaria obscura*), kalliokielo (*Polygonatum
+odoratum*), sianpuolukka (*Arctostaphylos uva-ursi*), ahokissankäpälä (*Antennaria dioica*),
+riidenlieko (*Lycopodium annotinum*), katinlieko (*Lycopodium clavatum*), keltalieko
+(*Diphasiastrum complanatum*), ketunlieko (*Huperzia selago*), kivikkoalvejuuri (*Dryopteris
+filix-mas*), isoalvejuuri (*Dryopteris expansa*), korpi-imarre (*Phegopteris connectilis*),
+kallioimarre (*Polypodium vulgare*), järvikorte (*Equisetum fluviatile*), lehtokorte (*Equisetum
+pratense*), kangaskorte (*Equisetum hyemale*), viitakastikka (*Calamagrostis canescens*),
+hietakastikka (*Calamagrostis epigejos*), korpikastikka (*Calamagrostis purpurea*), siniheinä
+(*Molinia caerulea*), lampaannata (*Festuca ovina*), nurmirölli (*Agrostis capillaris*),
+nurmilauha (*Deschampsia cespitosa*), jäkki (*Nardus stricta*), pallosara (*Carex globularis*),
+jokapaikansara (*Carex nigra*), jouhisara (*Carex lasiocarpa*), mutasara (*Carex limosa*),
+viiltosara (*Carex acuta*), sormisara (*Carex digitata*), jouhivihvilä (*Juncus filiformis*),
+röyhyvihvilä (*Juncus effusus*), tupasluikka (*Trichophorum cespitosum*), luhtavilla
+(*Eriophorum angustifolium*), seinäsammal (*Pleurozium schreberi*), metsäkerrossammal
+(*Hylocomium splendens*), sulkasammal (*Ptilium crista-castrensis*), kangaskynsisammal
+(*Dicranum polysetum*), korpikarhunsammal (*Polytrichum commune*), korpirahkasammal (*Sphagnum
+girgensohnii*), ruskorahkasammal (*Sphagnum fuscum*), lehtoruusukesammal (*Rhodobryum roseum*),
+palleroporonjäkälä (*Cladonia stellaris*), harmaaporonjäkälä (*Cladonia rangiferina*),
+valkoporonjäkälä (*Cladonia arbuscula*), isohirvenjäkälä (*Cetraria islandica*), suokukka
+(*Andromeda polifolia*), isokarpalo (*Vaccinium oxycoccos*), vaivero (*Chamaedaphne
+calyculata*), pyöreälehtikihokki (*Drosera rotundifolia*), pitkälehtikihokki (*Drosera
+anglica*), raate (*Menyanthes trifoliata*), kurjenjalka (*Comarum palustre*), rentukka (*Caltha
+palustris*), vehka (*Calla palustris*), leväkkö (*Scheuchzeria palustris*), valkopiirtoheinä
+(*Rhynchospora alba*), siniyökönlehti (*Pinguicula vulgaris*), luhtakuusio (*Pedicularis
+palustris*), täpläkämmekkä (*Dactylorhiza maculata*), vilukko (*Parnassia palustris*), rätvänä
+(*Potentilla erecta*), lapinvuokko (*Dryas octopetala*), uuvana (*Diapensia lapponica*),
+tunturikohokki (*Silene acaulis*), sammalvarpio (*Harrimanella hypnoides*), kurjenkanerva
+(*Phyllodoce caerulea*), sielikkö (*Kalmia procumbens*), vaivaispaju (*Salix herbacea*),
+verkkolehtipaju (*Salix reticulata*), riekonmarja (*Arctous alpina*), jääleinikki (*Ranunculus
+glacialis*), hapro (*Oxyria digyna*), ruusujuuri (*Rhodiola rosea*), lääte (*Saussurea alpina*),
+tunturivihvilä (*Juncus trifidus*), nurmitatar (*Bistorta vivipara*), kullero (*Trollius
+europaeus*), päivänkakkara (*Leucanthemum vulgare*), niittyleinikki (*Ranunculus acris*),
+kissankello (*Campanula rotundifolia*), siankärsämö (*Achillea millefolium*), koiranputki
+(*Anthriscus sylvestris*), särmäkuisma (*Hypericum maculatum*), ruusuruoho (*Knautia arvensis*),
+niittynätkelmä (*Lathyrus pratensis*), puna-apila (*Trifolium pratense*)
+
+</details>
+
 ## Where the numbers come from
 
 - Heights, ages and leaf sizes: UPM, *Metsiemme puita*; Suomen Metsäyhdistys, *Betulasta
   Pinukseen*.
 - Heights and leaves of the floor's plants: LuontoPortti; Wikipedia in Finnish, German and
   English; Go Botany (plants of New England) and Biota of New Zealand where those give none.
+  Where no source gives a size (about half of the 165 lack one number or more, mostly how wide
+  a leaf is), it is that of plants built alike.
 - What grows on which soil: Luonnontieteellinen keskusmuseo, *Metsätyyppien määrittäminen*.
 
 How often a species is met where it can grow, and where on the scales of soil and water its

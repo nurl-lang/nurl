@@ -64,7 +64,7 @@ $ `src/floor.nu`
     : ~ i best -1
     : ~ f most 0.0
     : ~ i k 0
-    ~ < k FLOOR_KINDS { : f s ( floor_suits ( floor_kind k ) h ) ? > s most { = most s = best k } {} = k + k 1 }
+    ~ < k ( floor_kinds ) { : f s ( floor_suits ( floor_kind k ) h ) ? > s most { = most s = best k } {} = k + k 1 }
     ^ best
 }
 
@@ -80,7 +80,7 @@ $ `src/floor.nu`
     : ~ b low T
     : ~ b again T
     : ~ i k 0
-    ~ < k FLOOR_KINDS {
+    ~ < k ( floor_kinds ) {
         : FloorKind fk ( floor_kind k )
         : ~ Scene sc ( scene_new `f` )
         : FloorPaint c ( floor_paint sc fk )

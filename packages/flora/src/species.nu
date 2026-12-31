@@ -57,7 +57,7 @@ $ `deps/vmath/src/vmath.nu`
 
 @ __leaf f long f wide f broad i leaflets f each V3 green V3 autumn f through → Leaf { ^ @ Leaf { long wide broad leaflets each green autumn through } }
 
-: i TREES 14
+: i TREES 16
 
 : i PINE 0
 
@@ -86,6 +86,10 @@ $ `deps/vmath/src/vmath.nu`
 : i MAPLE 12
 
 : i OAK 13
+
+: i WYCH_ELM 14
+
+: i ASH 15
 
 @ tree_species i k → TreeKind {
     : V3 yellow ( v3 0.50 0.33 0.025 )
@@ -154,6 +158,16 @@ $ `deps/vmath/src/vmath.nu`
             ( string_from `metsätammi` ) ( string_from `Quercus robur` ) @ Habit { Leafy } 10.0 25.0 110.0 400.0 0.0150 1 0.34 0.22 14.0 58.0 0.0
             ( __leaf 0.120 0.58 0.60 1 20.0 ( v3 0.058 0.105 0.026 ) ( v3 0.30 0.17 0.045 ) 0.34 ) @ Bark { Furrows } ( v3 0.19 0.175 0.15 ) ( v3 0.105 0.096 0.084 )
             0.92 1.0 0.25 0.55 0.25 0.05 0.10
+        }
+        14 → @ TreeKind {
+            ( string_from `vuorijalava` ) ( string_from `Ulmus glabra` ) @ Habit { Leafy } 15.0 25.0 70.0 200.0 0.0125 2 0.32 0.30 28.0 62.0 0.15
+            ( __leaf 0.140 0.65 0.58 1 20.0 ( v3 0.052 0.098 0.026 ) ( v3 0.50 0.38 0.045 ) 0.34 ) @ Bark { Furrows } ( v3 0.20 0.18 0.155 ) ( v3 0.115 0.102 0.088 )
+            0.88 1.0 0.40 0.80 0.75 0.05 0.24
+        }
+        15 → @ TreeKind {
+            ( string_from `saarni` ) ( string_from `Fraxinus excelsior` ) @ Habit { Leafy } 15.0 25.0 70.0 200.0 0.0115 1 0.26 0.36 34.0 64.0 0.10
+            ( __leaf 0.225 0.55 0.50 11 9.0 ( v3 0.060 0.108 0.028 ) ( v3 0.30 0.27 0.040 ) 0.36 ) @ Bark { Furrows } ( v3 0.24 0.24 0.20 ) ( v3 0.14 0.132 0.115 )
+            0.88 1.0 0.50 0.90 0.50 0.05 0.24
         }
         _ → @ TreeKind {
             ( string_from `mänty` ) ( string_from `Pinus sylvestris` ) @ Habit { Pines } 15.0 30.0 80.0 250.0 0.0110 1 0.18 0.58 4.0 52.0 0.0
