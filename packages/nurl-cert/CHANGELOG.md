@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.33.22] — 2026-12-31
+
+### Changed
+
+- **A counted handle's making** (AGORA-2206). `tv` had no answer for `shared_new`, `arc_new` and `rc_new`, which put a value in a new block and hand its address back. It now reads that the block is new and of its type's size, has one owner, takes the value once and in the place its destructor takes it from, that nothing is called on the way, and that the address goes nowhere but into the handle.
+- **Two addresses that are one** (AGORA-2199). Where a part of a value is handed on under another name, nurlc leaves the value's drop flag to a comparison of the two addresses, and the function had no answer ("a drop flag given a computed value"). What each slot holds is followed over all paths, and where both addresses are read out of what one value was, the comparison is known, and with it the flag, and whether a copy is made (`@__nurl_cloneif_T`).
+- **Paths that meet only to return** (AGORA-2199) need not hold the same in every slot: where that stops the walk, each is read with a return of its own.
+- Of 323 programs, 1,387 more functions are `validated`, and none fewer; `tv` takes 2 % fewer instructions on the two largest.
+
 ## [0.33.21] — 2026-12-31
 
 ### Changed

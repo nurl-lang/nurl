@@ -944,6 +944,58 @@ uniform token subdivisionScheme = "none"
         ( ok `…that shows both its sides, as told` . ( vec_at [Material] . crowd materials mat ) two_sided )
         ( ok `…while what wears the same paint shows one` ! . ( material_of crowd `single` 0 ) two_sided )
     } {}
+    // a chequered cover that lies askew over a plain colour
+    ( put_grey files `plain.png` 2 2 \ i x i y → i { ^ 200 } )
+    ( put_grey files `chess.png` 2 2 \ i x i y → i { ^ * 255 & + x y 1 } )
+    : ~ String askew ( string_from `( metersPerUnit = 1 )
+def Material "Net" { token outputs:surface.connect = <S.outputs:surface>
+def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+color3f inputs:diffuseColor.connect = <../C.outputs:rgb>
+float inputs:opacity.connect = <../O.outputs:r>
+}
+def Shader "C" { uniform token info:id = "UsdUVTexture"
+asset inputs:file = @plain.png@
+token inputs:sourceColorSpace = "raw"
+token inputs:wrapS = "repeat"
+token inputs:wrapT = "repeat"
+float2 inputs:st.connect = <../Read.outputs:result>
+}
+def Shader "O" { uniform token info:id = "UsdUVTexture"
+asset inputs:file = @chess.png@
+token inputs:sourceColorSpace = "raw"
+token inputs:wrapS = "repeat"
+token inputs:wrapT = "repeat"
+float2 inputs:st.connect = <../Turn.outputs:result>
+}
+def Shader "Turn" { uniform token info:id = "UsdTransform2d"
+float2 inputs:in.connect = <../Read.outputs:result>
+float inputs:rotation = 45
+float2 inputs:scale = (1.4142135623730951, 1.4142135623730951)
+float2 inputs:translation = (0.125, 0.125)
+}
+def Shader "Read" { uniform token info:id = "UsdPrimvarReader_float2"
+string inputs:varname = "st"
+}
+}
+def Mesh "m" { rel material:binding = </Net>
+uniform token subdivisionScheme = "none"
+` )
+    ( string_push_str askew QUADS ) ( string_push_str askew `}\n` )
+    : Scene net ( usd_of `net` ( string_data askew ) files 0 )
+    : i nt . . ( material_of net `m` 0 ) base_tex tex
+    ? >= nt 0 {
+        : Image im . ( vec_at [Texture] . net textures nt ) img
+        : ~ i clear 0
+        : ~ i full 0
+        : ~ i q 0
+        ~ < q * . im width . im height {
+            : i a ( pixel net nt % q . im width / q . im width 3 )
+            ? == a 0 { = clear + clear 1 } {}
+            ? == a 255 { = full + full 1 } {}
+            = q + q 1
+        }
+        ( ok `a cover that lies askew keeps its holes` & > clear 0 > full 0 )
+    } { ( ok `a cover that lies askew keeps its holes` F ) }
     // two motions of one node: the later one is what a pose shows
     : ~ Scene two ( scene_new `two` )
     : i it ( scene_put two `it` ( mesh_at ( scene_mesh two ( mesh_of_part `it` ( shape_box ( v3_all 1.0 ) ) -1 ) ) ) ( v3_zero ) )

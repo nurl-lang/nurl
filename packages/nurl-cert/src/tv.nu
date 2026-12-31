@@ -21,6 +21,7 @@ $ `tv_box.nu`
 $ `tv_view.nu`
 $ `tv_put.nu`
 $ `tv_flag.nu`
+$ `tv_count.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -3975,8 +3976,10 @@ $ `tv_init.nu`
         : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
         : ~ i li 0
         ~ < li ( vec_len [String] . blk lines ) {
-            : String ln ( string_trim ( vec_at [String] . blk lines li ) )
-            ? ( string_starts_with ln ( string_data pre ) ) {
+            // (nothing is copied of a line that is another's)
+            : ( Slice u ) lt ( slice_of_str ( string_data ( vec_at [String] . blk lines li ) ) )
+            ? ( ll_at lt ( ll_skip_ws lt 0 ( slice_len [u] lt ) ) ( string_data pre ) ) {
+                : String ln ( string_trim ( vec_at [String] . blk lines li ) )
                 ?? ( string_index_of ln `@__nurl_fn.` ) {
                     T at → {
                         : String rest ( string_substr ln + at 11 - ( string_len ln ) + at 11 )
@@ -6157,10 +6160,24 @@ $ `tv_init.nu`
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
     : ~ TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
+    // (AGORA-2206) a value put in a new block that a counted handle is made of
+    ? && && == . r status 1 ! env_held ( string_ends_with . r reason `an owned value stored into local or untraced memory` ) {
+        ?? ( tn_norm m f00 ) {
+            T g → { = r ( __tv_check_cases g m ctx journal ) }
+            F → {}
+        }
+    } {}
     // (AGORA-2177) a flag worked out where paths meet: by what it holds on each
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a drop flag given a computed value` ) {
         // (AGORA-992: a protection of the core IR's is found by how many calls or `if`s there are)
         ?? ( tf_norm f00 ! ( __td_unprotected m ctx ( string_data . f000 name ) ) ) {
+            T g → { = r ( __tv_check_cases g m ctx journal ) }
+            F → {}
+        }
+    } {}
+    // (AGORA-2199) …and paths that meet only to return, each to its own return
+    ? && && == . r status 1 ! env_held | ( string_ends_with . r reason `incompatible drop states at control-flow join` ) ( string_ends_with . r reason `with drop states the model cannot join` ) {
+        ?? ( tf_returns f00 ) {
             T g → { = r ( __tv_check_cases g m ctx journal ) }
             F → {}
         }
@@ -9228,7 +9245,9 @@ $ `tv_init.nu`
     : ( Vec b ) visited ( vec_new [b] )
     : ( Vec i ) visit_cnt ( vec_new [i] )
     : ( Vec TvAbs ) invs ( vec_new [TvAbs] )
+    // (one for each block a walk comes to, made then: `meta_at` says which is a block's, -1 for none)
     : ( Vec TvMeta ) metas ( vec_with_cap [TvMeta] nb )
+    : ( Vec i ) meta_at ( vec_new [i] )
     : ( Vec ( Vec TvOp ) ) blk_ops ( vec_new [( Vec TvOp )] )
     : ( Vec ( Vec i ) ) blk_succs ( vec_new [( Vec i )] )
     : ( Vec b ) blk_is_ret ( vec_new [b] )
@@ -9241,7 +9260,8 @@ $ `tv_init.nu`
         ( vec_push [b] visited F )
         ( vec_push [i] visit_cnt 0 )
         ( vec_push [TvAbs] invs ( tv_abs_init total_slots ) )
-        ( vec_push [TvMeta] metas ( __tv_meta_init n_alloca has_raw_slots ) )
+        ( vec_push [i] meta_at ? == bi 0 0 -1 )
+        ? == bi 0 { ( vec_push [TvMeta] metas ( __tv_meta_init n_alloca has_raw_slots ) ) } {}
         ( vec_push [( Vec TvOp )] blk_ops ( vec_new [TvOp] ) )
         ( vec_push [( Vec i )] blk_succs ( vec_new [i] ) )
         ( vec_push [b] blk_is_ret F )
@@ -9499,10 +9519,10 @@ $ `tv_init.nu`
         // carried in `TvMeta` across edges and joined at CFG joins; only
         // block-local load/lent/pending hand-over tables reset here.
         : ~ i rlz 0
-        ~ < rlz ( vec_len [String] raw_ld ) { ( vec_set [String] raw_ld rlz ( string_new ) ) = rlz + rlz 1 }
-        = raw_lent ( map_new [String i] )
-        = raw_pend ( map_new [String i] )
-        = raw_pend_v ( vec_new [String] )
+        ~ < rlz ( vec_len [String] raw_ld ) { ? > ( string_len ( vec_at [String] raw_ld rlz ) ) 0 { ( vec_set [String] raw_ld rlz ( string_new ) ) } {} = rlz + rlz 1 }
+        ? > ( map_len [String i] raw_lent ) 0 { = raw_lent ( map_new [String i] ) } {}
+        ? > ( map_len [String i] raw_pend ) 0 { = raw_pend ( map_new [String i] ) } {}
+        ? > ( vec_len [String] raw_pend_v ) 0 { = raw_pend_v ( vec_new [String] ) } {}
         ? has_ret_own_get {
             ? > ( string_len last_raw_call ) 0 { = last_raw_call ( string_new ) } {}
             ? > ( string_len last_raw_ind ) 0 { = last_raw_ind ( string_new ) } {}
@@ -9512,7 +9532,7 @@ $ `tv_init.nu`
             ? > ( map_len [String i] ret_own_cond_v ) 0 { = ret_own_cond_v ( map_new [String i] ) } {}
             ? > ( map_len [String i] ret_own_cond_pol ) 0 { = ret_own_cond_pol ( map_new [String i] ) } {}
         } {}
-        : TvMeta meta ( __tv_meta_clone ( vec_at [TvMeta] metas cur ) )
+        : TvMeta meta ( __tv_meta_clone ( vec_at [TvMeta] metas ( vec_at [i] meta_at cur ) ) )
         // (AGORA-1126) a register that may be a view of several blocks
         // (mv_n, for the function) is read through every one: a direct
         // slot a successor kept from a visit before it became one names
@@ -9939,28 +9959,28 @@ $ `tv_init.nu`
             } {}
 
             // 2. Flag load (`%r = load i1, %f`); the line parsed once for 2 and 3
-            : LlLoad pl23 ? == lk 1 ( ll_parse_load ls ) @ LlLoad { 0 ( string_new ) ( string_new ) ( string_new ) }
-            ? & ! handled == lk 1 {
-                ? ( __tv_is_flag_load pl23 ) {
-                    : s r ( string_data . pl23 reg )
-                    : s fp ( string_data . pl23 ptr )
-                    : i fi_s ( ll_map_get flag_idx fp )
-                    ? >= fi_s 0 {
-                        ( ll_map_set . meta reg_fsrc r fi_s )
-                        : i fv ( vec_at [i] . meta flag_v fi_s )
-                        ? == fv TV_FLAG_UNSET { ^ ( __tv_res_unsup fname `a drop flag read before anything sets it` ) } {}
-                        ? >= fv 0 { ( ll_map_set . meta reg_bool r fv ) } { ( ll_map_del . meta reg_bool r ) }
-                    } {
-                        : i nfv ( ll_map_get . meta nflag_v fp )
-                        ? >= nfv 0 { ( ll_map_set . meta reg_bool r nfv ) } { ( ll_map_del . meta reg_bool r ) }
-                    }
-                    = handled T
-                } {}
-            } {}
+            : ?LlLoad pl23o ? == lk 1 @ ?LlLoad { T ( ll_parse_load ls ) } @ ?LlLoad { F }
+            ? & ! handled == lk 1 { ?? pl23o { F → {} T pl23 → {
+                        ? ( __tv_is_flag_load pl23 ) {
+                            : s r ( string_data . pl23 reg )
+                            : s fp ( string_data . pl23 ptr )
+                            : i fi_s ( ll_map_get flag_idx fp )
+                            ? >= fi_s 0 {
+                                ( ll_map_set . meta reg_fsrc r fi_s )
+                                : i fv ( vec_at [i] . meta flag_v fi_s )
+                                ? == fv TV_FLAG_UNSET { ^ ( __tv_res_unsup fname `a drop flag read before anything sets it` ) } {}
+                                ? >= fv 0 { ( ll_map_set . meta reg_bool r fv ) } { ( ll_map_del . meta reg_bool r ) }
+                            } {
+                                : i nfv ( ll_map_get . meta nflag_v fp )
+                                ? >= nfv 0 { ( ll_map_set . meta reg_bool r nfv ) } { ( ll_map_del . meta reg_bool r ) }
+                            }
+                            = handled T
+                        } {}
+                    } } } {}
 
             // 3. Value load from tracked or borrowed slot (`%r = load T, %s`)
             ? & ! handled == lk 1 {
-                : LlLoad pl pl23
+                : LlLoad pl ?? pl23o { T x → x F → ( ll_parse_load ls ) }
                 ? == . pl status 1 {
                     : s r ( string_data . pl reg )
                     : s ptr ( string_data . pl ptr )
@@ -13316,7 +13336,8 @@ $ `tv_init.nu`
             ? ! ( vec_at [b] visited tgt ) {
                 ( vec_set [b] visited tgt T )
                 ( vec_set [TvAbs] invs tgt ( tv_abs_clone abs ) )
-                ( vec_set [TvMeta] metas tgt ( __tv_meta_clone meta ) )
+                ( vec_set [i] meta_at tgt ( vec_len [TvMeta] metas ) )
+                ( vec_push [TvMeta] metas ( __tv_meta_clone meta ) )
                 ( vec_push [i] work tgt )
             } {
                 : TvAbs old_inv ( vec_at [TvAbs] invs tgt )
@@ -13324,8 +13345,8 @@ $ `tv_init.nu`
                 : TvAbs post_c ( tv_abs_clone abs )
                 ( tv_abs_pad post_c total_slots )
                 : b sub ( tv_sub_abs post_c old_inv )
-                : b bsame ( __tv_bor_same ( vec_at [TvMeta] metas tgt ) meta )
-                : b mchg ( __tv_meta_join ( vec_at [TvMeta] metas tgt ) meta )
+                : b bsame ( __tv_bor_same ( vec_at [TvMeta] metas ( vec_at [i] meta_at tgt ) ) meta )
+                : b mchg ( __tv_meta_join ( vec_at [TvMeta] metas ( vec_at [i] meta_at tgt ) ) meta )
                 ? ! sub {
                     ?? ( tv_join_abs old_inv post_c ) {
                         T joined → {
@@ -13352,7 +13373,8 @@ $ `tv_init.nu`
         ? takes {
             ( vec_set [b] visited last T )
             ( vec_set [TvAbs] invs last abs )
-            ( vec_set [TvMeta] metas last meta )
+            ( vec_set [i] meta_at last ( vec_len [TvMeta] metas ) )
+            ( vec_push [TvMeta] metas meta )
             ( vec_push [i] work last )
         } {}
         ( vec_set [( Vec i )] blk_succs cur out_succs )

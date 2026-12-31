@@ -61,7 +61,12 @@ $ `usd_mesh.nu`
         : i whole len
         ~ & > len 0 < up 0 {
             = len - len 1
-            ? == 47 ( string_get t len ) { = up ( _fb_get places ( us_name . s names ( slice_window [u] ( string_bytes t ) 0 len ) ) ) } {}
+            ? == 47 ( string_get t len ) {
+                // (each start of a long name is read through)
+                ? ( us_stage_may s len 1 ) {} { ^ @ UsBones { . p path node first ( vec_new [i] ) ( vec_new [f] ) } }
+                : i known ( us_name_said . s names ( slice_window [u] ( string_bytes t ) 0 len ) )
+                ? > known 0 { = up ( _fb_get places known ) } {}
+            } {}
         }
         : ~ i cut whole
         ~ & > cut 0 != 47 ( string_get t - cut 1 ) { = cut - cut 1 }
