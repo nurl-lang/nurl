@@ -7,7 +7,6 @@
 - **Two addresses that are one** (AGORA-2199). Where a part of a value is handed on under another name, nurlc leaves the value's drop flag to a comparison of the two addresses, and the function had no answer ("a drop flag given a computed value"). What each slot holds is followed over all paths, and where both addresses are read out of what one value was, the comparison is known, and with it the flag, and whether a copy is made (`@__nurl_cloneif_T`).
 - **Paths that meet only to return** (AGORA-2199) need not hold the same in every slot: where that stops the walk, each is read with a return of its own.
 - Of 323 programs, 144 more functions are `validated`, and none fewer.
-- **`tv` is 7 to 15 % faster** on the two largest of them: a block's state is made when a walk comes to it.
 
 ## [0.33.19] — 2026-12-31
 

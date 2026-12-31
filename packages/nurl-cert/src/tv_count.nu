@@ -47,9 +47,22 @@ $ `llvm_ir.nu`
 
 // `f` with each such handle read as said; none where it makes none.
 @ tn_norm LlMod m LlFn f → ?LlFn {
+    // (few functions have one: nothing is copied for the others)
+    : ~ b maybe F
+    : ~ i b 0
+    ~ && ! maybe < b ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks b )
+        : ~ i j 0
+        ~ && ! maybe < j ( vec_len [String] . blk lines ) {
+            ? ( __tn_makes_block m ( vec_at [String] . blk lines j ) ) { = maybe T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ? ! maybe { ^ @ ?LlFn { F } } {}
     : ~ ( Vec LlBlock ) out ( vec_new [LlBlock] )
     : ~ b any F
-    : ~ i b 0
+    = b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : LlBlock blk ( vec_at [LlBlock] . f blocks b )
         : ~ ( Vec String ) ls ( vec_clone [String] . blk lines )
@@ -72,7 +85,8 @@ $ `llvm_ir.nu`
 
 // Is it `  %b = call i8* @nurl_alloc(i64 %n)`, or nurl_zalloc's, the runtime's?
 @ __tn_makes_block LlMod m String l → b {
-    ? ! ( string_starts_with l `  %` ) { ^ F } {}
+    : i at ( nurl_str_find ( string_data l ) ` = call i8* @nurl_` )
+    ? < at 3 { ^ F } {}
     : b z ( string_contains l ` = call i8* @nurl_zalloc(i64 %` )
     ? ! | z ( string_contains l ` = call i8* @nurl_alloc(i64 %` ) { ^ F } {}
     : s nm ? z `nurl_zalloc` `nurl_alloc`

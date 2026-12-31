@@ -3976,8 +3976,10 @@ $ `tv_init.nu`
         : LlBlock blk ( vec_at [LlBlock] . f blocks bi )
         : ~ i li 0
         ~ < li ( vec_len [String] . blk lines ) {
-            : String ln ( string_trim ( vec_at [String] . blk lines li ) )
-            ? ( string_starts_with ln ( string_data pre ) ) {
+            // (nothing is copied of a line that is another's)
+            : ( Slice u ) lt ( slice_of_str ( string_data ( vec_at [String] . blk lines li ) ) )
+            ? ( ll_at lt ( ll_skip_ws lt 0 ( slice_len [u] lt ) ) ( string_data pre ) ) {
+                : String ln ( string_trim ( vec_at [String] . blk lines li ) )
                 ?? ( string_index_of ln `@__nurl_fn.` ) {
                     T at → {
                         : String rest ( string_substr ln + at 11 - ( string_len ln ) + at 11 )
@@ -6159,7 +6161,7 @@ $ `tv_init.nu`
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
     : ~ TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
     // (AGORA-2206) a value put in a new block that a counted handle is made of
-    ? && == . r status 1 ! env_held {
+    ? && && == . r status 1 ! env_held ( string_ends_with . r reason `an owned value stored into local or untraced memory` ) {
         ?? ( tn_norm m f00 ) {
             T g → { = r ( __tv_check_cases g m ctx journal ) }
             F → {}
