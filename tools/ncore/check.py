@@ -2789,6 +2789,14 @@ class FnCheck:
         return (any(lent(a) for a in av.alias)
                 or any(l in self.loans and self.loans[l][1] == "handle" and lent(self.loans[l][0]) for l in av.loans))
 
+    def call_lent_whole(self, st, vid):
+        """Does `vid`, of a type with no copy, hold on some runs what a call
+        lent of a parameter?  (nurlc's __eng_call_lent_whole, AGORA-2071)"""
+        av, ty = st.vals.get(vid), self.fn.vars[vid].ty
+        return (av is not None and av.own == "O" and ty is not None and not self.T.copyable(ty)
+                and any(l in self.loans and self.loans[l][1] == "handle" and isinstance(l[0], tuple)
+                        and len(l[0]) == 3 and l[0][1] == "l" and self.loans[l][0][0] in self.pidx for l in av.loans))
+
     def temp_lent(self, st, vid):
         """Does the temporary `vid`, a call's result or a join's value of a
         type with no copy, hold on some runs what a binding still owns? (A
@@ -6517,7 +6525,7 @@ class FnCheck:
                 self.err(line, "a closure takes over a borrowed value that cannot be copied")
             elif (taken and op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "local" and av.own == "O"
                   and op[1] not in self.join_direct
-                  and self.maybe_lent(st, op[1], always=True)):
+                  and (self.maybe_lent(st, op[1], always=True) or self.call_lent_whole(st, op[1]))):
                 # (…nor a second name that on some runs is another's value,
                 # given by `=`: the env would own it by the name's flag alone)
                 self.err(line, "a closure takes over a borrowed value that cannot be copied")
@@ -6543,7 +6551,7 @@ class FnCheck:
                              # on the others)
                              or av.own == "O" and self.fn.vars[op[1]].kind == "local"
                              and op[1] not in self.join_direct
-                             and self.maybe_lent(st, op[1], always=True))):
+                             and (self.maybe_lent(st, op[1], always=True) or self.call_lent_whole(st, op[1])))):
                     self.err(line, "a closure takes over a borrowed value that cannot be copied")
             # (…and a handle the body gives away: codegen moves it into the env
             # where the closure is made, whatever the closure's use, and a
@@ -6946,7 +6954,7 @@ class FnCheck:
             # (…and where the body gives that value away, one with no copy is
             # not a borrow's to give; a closure body that runs it gives it
             # away too)
-            if self.maybe_lent(st, place[0], always=True):
+            if self.maybe_lent(st, place[0], always=True) or self.call_lent_whole(st, place[0]):
                 self.err(line, f"the closure gives away {self.vname(place[0])}, a borrowed value that cannot be copied")
                 return
             if place[0] in self.stale_caps:
