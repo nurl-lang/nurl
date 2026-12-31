@@ -130296,7 +130296,10 @@ unsafe @ __tb_tok i lex → v {
     }
     // subst_src is now: "params → ret_ty { body }"
     // Lex it, skip to →, parse return type.
-    // (…at the template's place: an error in it is the template's.)
+    // (…at the template's place: an error in it is the template's. The type
+    // arguments were judged where they were written.)
+    : s __saved_vta ( nurl_str_cat g_vis_inst_targs `` )
+    = g_vis_inst_targs ( __keep type_args )
     : i __ll0 g_layout_line
     : i __lc0 g_layout_col
     : b __if0 g_inst_fields
@@ -130318,6 +130321,7 @@ unsafe @ __tb_tok i lex → v {
     = g_inst_fields __if0
     = g_layout_line __ll0
     = g_layout_col __lc0
+    = g_vis_inst_targs ( __keep __saved_vta )
     ret_ty
 }
 
