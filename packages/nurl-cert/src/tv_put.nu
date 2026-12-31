@@ -431,13 +431,13 @@ $ `tv_glue.nu`
     ^ F
 }
 
-// Is there no call between lines `a` and `z` but a closure's release? (One that stopped there would
-// leave the old environment to nobody, or the place with one that is gone.)
+// Is there no call between lines `a` and `z`? (One that stopped there, another environment's release
+// too, would leave the old environment to nobody, or the place with one that is gone.)
 @ __tp_quiet ( Vec String ) ls i a i z → b {
     : ~ i k + a 1
     ~ < k z {
         : s l ( string_data ( vec_at [String] ls k ) )
-        ? && >= ( nurl_str_find l `call ` ) 0 == 0 ( nurl_str_starts l `  call void @nurl_closure_drop(` ) { ^ F } {}
+        ? >= ( nurl_str_find l `call ` ) 0 { ^ F } {}
         = k + k 1
     }
     ^ T

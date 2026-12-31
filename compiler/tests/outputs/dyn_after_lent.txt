@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+drop one
+12
+drop two
+19
+drop three
+28
+drop four
+39

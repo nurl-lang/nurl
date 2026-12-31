@@ -20,9 +20,10 @@
 // wait that would close a cycle of waiting transactions is a deadlock,
 // and ends the same way.
 //
-// A scan never calls out while it holds a latch: it decodes a page's
-// visible rows, lets the page go, and then hands them to `f` — which may
-// itself read and change the table (an UPDATE scans what it changes).
+// A scan never calls out while it holds a latch: it copies a page, lets it
+// go, and then hands the rows on it to `f` — which may itself read and
+// change the table — one after the other in the same place: `f` copies what
+// it keeps of one.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -165,37 +166,85 @@ $ `value.nu`
 // Run `f` while no other thread takes versions out of the table.
 @ tbl_pruning Table tb ( @ v ) f → v { ( mutex_with . ( arc_get [TableImpl] . tb a ) pruning f ) }
 
-// The versions of page `pid` of `t` that `snap` sees, appended to `rows`
-// (their TIDs to `tids`): the page's latch is let go before this returns.
-// The next page of the chain comes back (NO_PAGE at its end).
-@ tbl_page_rows Store st TxnMgr tm Snapshot snap Table tb i pid inout ( Vec ( Vec Value ) ) rows inout ( Vec i ) tids → i {
-    : ~ ( Vec i ) dead ( vec_new [i] )
-    ^ ( __page_rows st tm snap tb pid rows tids ( __no_horizon ) dead )
-}
-
-// (Dead versions are not looked for.)
-@ __no_horizon → Horizon { ^ @ Horizon { 0 0 0 } }
-
-// The same, and with a `horizon` that looks the TIDs of the versions no
-// snapshot sees, appended to `dead`.
-@ __page_rows Store st TxnMgr tm Snapshot snap Table tb i pid inout ( Vec ( Vec Value ) ) rows inout ( Vec i ) tids Horizon horizon inout ( Vec i ) dead → i {
-    : TableImpl t ( arc_get [TableImpl] . tb a )
+// The page `pid` of a table into `copy`, and the page after it (NO_PAGE at the end
+// of the chain): what is on it can then be looked at with no latch held. (The
+// overflow pages that its tuples name are never changed.)
+@ tbl_page_copy Store st i pid ( Vec u ) copy → i {
     : PageRead pr ( pool_read . st pool pid )
     : ( Slice u ) p ( page_bytes pr )
-    : i ns ( hp_nslots p )
-    : ~ i k 0
-    ~ < k ns {
-        : ( Slice u ) tup ( hp_tuple p k )
-        ? > ( slice_len [u] tup ) 0 {
-            ? ( tuple_visible tm snap tup ) {
-                ( vec_push [i] tids ( tid_of pid k ) )
-                ( vec_push [( Vec Value )] rows ( tuple_row_full st tup . t types ) )
-            } { ? & != . horizon below 0 ( tuple_dead tm horizon tup ) { ( vec_push [i] dead ( tid_of pid k ) ) } {} }
-        } {}
-        = k + k 1
-    }
+    ( vec_resize_zeroed [u] copy PAGE_SIZE )
+    ( slice_copy [u] ( slice_from_vec [u] copy ) p )
     ^ ( pg_next p )
 }
+
+// A page of a table and the versions on it that a snapshot sees, one after the
+// other. A row is read into `row`, the same one each time: one that nobody keeps
+// costs no memory.
+: PageRows {
+    Store st
+    Clog clog
+    Snapshot snap
+    Horizon horizon  // below 0: the versions no snapshot sees are not looked for…
+    ( Vec i ) dead  // …else their TIDs go here
+    ( Vec u ) page
+    i pid
+    i at  // the slot of the version
+    i slots
+    ( Vec i ) outs
+    ( Vec Value ) row
+}
+
+// (`width` is how many columns the table has.)
+@ page_rows_new Store st TxnMgr tm Snapshot snap Horizon horizon i width → PageRows {
+    ^ @ PageRows { ( Store_share st ) ( txn_clog tm ) snap horizon ( vec_new [i] ) ( vec_new [u] ) NO_PAGE 0 0 ( vec_new [i] ) ( nulls width ) }
+}
+
+// (A scan that does not look for the versions no snapshot sees.)
+@ no_horizon → Horizon { ^ @ Horizon { 0 0 0 } }
+
+// Go to the page `pid`; the one after it comes back.
+@ rows_go inout PageRows r i pid → i {
+    : i nx ( tbl_page_copy . r st pid . r page )
+    = . r pid pid
+    = . r at -1
+    = . r slots ( hp_nslots ( slice_from_vec [u] . r page ) )
+    ^ nx
+}
+
+// To the next version; F at the end of the page.
+@ rows_step inout PageRows r → b {
+    ~ T {
+        = . r at + . r at 1
+        ? >= . r at . r slots { ^ F } {}
+        : ( Slice u ) tup ( hp_tuple ( slice_from_vec [u] . r page ) . r at )
+        ? > ( slice_len [u] tup ) 0 {
+            ? ( tuple_visible . r clog . r snap tup ) { ^ T } {}
+            ? && != . . r horizon below 0 ( tuple_dead . r clog . r horizon tup ) { ( vec_push [i] . r dead ( rows_tid r ) ) } {}
+        } {}
+    }
+}
+
+@ rows_tid PageRows r → i { ^ ( tid_of . r pid . r at ) }
+
+// Read the version's columns into `r.row`: those whose type in `types` has no minus
+// (value.nu's row_decode_into).
+@ rows_read inout PageRows r ( Vec i ) types → v {
+    ( tuple_row_into . r st ( hp_tuple ( slice_from_vec [u] . r page ) . r at ) types . r outs . r row )
+}
+
+// Read the version at `tid`, on any page of the table, the same way; F when the
+// snapshot does not see it.
+@ rows_fetch inout PageRows r i tid ( Vec i ) types → b {
+    : PageRead pr ( pool_read . . r st pool ( tid_pid tid ) )
+    : ( Slice u ) tup ( hp_tuple ( page_bytes pr ) ( tid_slot tid ) )
+    ? == ( slice_len [u] tup ) 0 { ^ F } {}
+    ? ( tuple_visible . r clog . r snap tup ) { ( tuple_row_into . r st tup types . r outs . r row ) ^ T } {}
+    ? && != . . r horizon below 0 ( tuple_dead . r clog . r horizon tup ) { ( vec_push [i] . r dead tid ) } {}
+    ^ F
+}
+
+// The row `r.row`, for who keeps it.
+@ rows_take inout PageRows r → ( Vec Value ) { ^ ( mem_replace [( Vec Value )] . r row ( nulls ( vec_len [Value] . r row ) ) ) }
 
 // What page `pid` holds for db.nu's db_prune.
 : PageLook {
@@ -207,6 +256,7 @@ $ `value.nu`
 @ tbl_look Store st TxnMgr tm i pid Horizon horizon → PageLook {
     : ( Vec i ) dead ( vec_new [i] )
     : ~ b dying F
+    : Clog clog ( txn_clog tm )
     : PageRead pr ( pool_read . st pool pid )
     : ( Slice u ) p ( page_bytes pr )
     : i ns ( hp_nslots p )
@@ -214,8 +264,8 @@ $ `value.nu`
     ~ < k ns {
         : ( Slice u ) tup ( hp_tuple p k )
         ? > ( slice_len [u] tup ) 0 {
-            ? ( tuple_dead tm horizon tup ) { ( vec_push [i] dead ( tid_of pid k ) ) } {
-                ? != ( th_xmax tup ) 0 { ? != ( clog_get tm ( th_xmax tup ) ) XS_ABORTED { = dying T } {} } {}
+            ? ( tuple_dead clog horizon tup ) { ( vec_push [i] dead ( tid_of pid k ) ) } {
+                ? != ( th_xmax tup ) 0 { ? != ( clog_at clog ( th_xmax tup ) ) XS_ABORTED { = dying T } {} } {}
             }
         } {}
         = k + k 1
@@ -267,56 +317,39 @@ $ `value.nu`
 
 // Call `f` with each version of `t` that `snap` sees, page by page.
 @ tbl_scan Store st TxnMgr tm Snapshot snap Table tb ( @ b i ( Vec Value ) ) f → v {
-    : ~ ( Vec i ) dead ( vec_new [i] )
-    ( tbl_scan_dead st tm snap tb ( __no_horizon ) dead f )
-}
-
-// The same, with the TIDs of the versions no snapshot sees (`horizon`, below 0: do
-// not look) appended to `dead`.
-@ tbl_scan_dead Store st TxnMgr tm Snapshot snap Table tb Horizon horizon inout ( Vec i ) dead ( @ b i ( Vec Value ) ) f → v {
-    : ~ i pid ( table_root tb )
-    ~ != pid NO_PAGE {
-        : ~ ( Vec i ) tids ( vec_new [i] )
-        : ~ ( Vec ( Vec Value ) ) rows ( vec_new [( Vec Value )] )
-        = pid ( __page_rows st tm snap tb pid rows tids horizon dead )
-        : i n ( vec_len [i] tids )
-        : ~ i k 0
-        ~ < k n {
-            ? ! ( f ( vec_at [i] tids k ) ( vec_at [( Vec Value )] rows k ) ) { ^ } {}
-            = k + k 1
+    : ( Vec i ) types ( table_types tb )
+    : ~ PageRows r ( page_rows_new st tm ( snap_copy snap ) ( no_horizon ) ( vec_len [i] types ) )
+    : ~ i next ( table_root tb )
+    ~ != next NO_PAGE {
+        = next ( rows_go r next )
+        ~ ( rows_step r ) {
+            ( rows_read r types )
+            ? ! ( f ( rows_tid r ) . r row ) { ^ } {}
         }
     }
 }
 
 // Call `f` with every version in `t` whose maker did not abort, seen or
 // not by any snapshot: what an index built now must hold (a transaction
-// still running may commit its versions).
-@ tbl_scan_all Store st TxnMgr tm Table tb ( @ b i ( Vec Value ) ) f → v {
-    : TableImpl t ( arc_get [TableImpl] . tb a )
-    : ~ i pid . t root
-    ~ != pid NO_PAGE {
-        : ( Vec i ) tids ( vec_new [i] )
-        : ( Vec ( Vec Value ) ) rows ( vec_new [( Vec Value )] )
-        {
-            : PageRead pr ( pool_read . st pool pid )
-            : ( Slice u ) p ( page_bytes pr )
-            : i ns ( hp_nslots p )
-            : ~ i k 0
-            ~ < k ns {
-                : ( Slice u ) tup ( hp_tuple p k )
-                ? > ( slice_len [u] tup ) 0 {
-                    ? != ( clog_get tm ( th_xmin tup ) ) XS_ABORTED {
-                        ( vec_push [i] tids ( tid_of pid k ) )
-                        ( vec_push [( Vec Value )] rows ( tuple_row_full st tup . t types ) )
-                    } {}
-                } {}
-                = k + k 1
-            }
-            = pid ( pg_next p )
-        }
+// still running may commit its versions). `types` as rows_read's.
+@ tbl_scan_all Store st TxnMgr tm Table tb ( Vec i ) types ( @ b i ( Vec Value ) ) f → v {
+    : Clog clog ( txn_clog tm )
+    : ~ ( Vec u ) page ( vec_new [u] )
+    : ~ ( Vec i ) outs ( vec_new [i] )
+    : ~ ( Vec Value ) row ( nulls ( vec_len [i] . ( arc_get [TableImpl] . tb a ) types ) )
+    : ~ i next ( table_root tb )
+    ~ != next NO_PAGE {
+        : i pid next
+        = next ( tbl_page_copy st pid page )
+        : ( Slice u ) p ( slice_from_vec [u] page )
+        : i ns ( hp_nslots p )
         : ~ i k 0
-        ~ < k ( vec_len [i] tids ) {
-            ? ! ( f ( vec_at [i] tids k ) ( vec_at [( Vec Value )] rows k ) ) { ^ } {}
+        ~ < k ns {
+            : ( Slice u ) tup ( hp_tuple p k )
+            ? && > ( slice_len [u] tup ) 0 != ( clog_at clog ( th_xmin tup ) ) XS_ABORTED {
+                ( tuple_row_into st tup types outs row )
+                ? ! ( f ( tid_of pid k ) row ) { ^ } {}
+            } {}
             = k + k 1
         }
     }
@@ -324,19 +357,9 @@ $ `value.nu`
 
 // The row at `tid` if `snap` sees that version.
 @ tbl_fetch Store st TxnMgr tm Snapshot snap Table tb i tid → ?( Vec Value ) {
-    : ~ ( Vec i ) dead ( vec_new [i] )
-    ^ ( tbl_fetch_dead st tm snap tb tid ( __no_horizon ) dead )
-}
-
-// The same; `tid` goes on `dead` when no snapshot sees the version (`horizon`,
-// 0: do not look).
-@ tbl_fetch_dead Store st TxnMgr tm Snapshot snap Table tb i tid Horizon horizon inout ( Vec i ) dead → ?( Vec Value ) {
-    : TableImpl t ( arc_get [TableImpl] . tb a )
-    : PageRead pr ( pool_read . st pool ( tid_pid tid ) )
-    : ( Slice u ) tup ( hp_tuple ( page_bytes pr ) ( tid_slot tid ) )
-    ? == ( slice_len [u] tup ) 0 { ^ @ ?( Vec Value ) { F } } {}
-    ? ( tuple_visible tm snap tup ) { ^ @ ?( Vec Value ) { T ( tuple_row_full st tup . t types ) } } {}
-    ? & != . horizon below 0 ( tuple_dead tm horizon tup ) { ( vec_push [i] dead tid ) } {}
+    : ( Vec i ) types ( table_types tb )
+    : ~ PageRows r ( page_rows_new st tm ( snap_copy snap ) ( no_horizon ) ( vec_len [i] types ) )
+    ? ( rows_fetch r tid types ) { ^ @ ?( Vec Value ) { T ( rows_take r ) } } {}
     ^ @ ?( Vec Value ) { F }
 }
 
@@ -370,7 +393,7 @@ $ `value.nu`
             } {}
             ? == st0 XS_COMMITTED {
                 // Gone before this snapshot: not there for it at all.
-                ? ( snap_committed tm snap xmax ) { ^ CLAIM_GONE } {}
+                ? ( snap_committed ( txn_clog tm ) snap xmax ) { ^ CLAIM_GONE } {}
                 ( abort_serialization )
             } {}
             = holder xmax

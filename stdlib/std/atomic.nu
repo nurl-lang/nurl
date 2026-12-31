@@ -20,6 +20,14 @@
 //   ( atomic_max a x )               → i        raise to at least x; the
 //                                               value BEFORE
 //
+// Many of them, side by side in one block of 8 bytes each (an `Atomic` takes a
+// block of its own), and just as `Sync`:
+//   ( atomics_new n )                → Atomics  n words, each 0
+//   ( atomics_len a )                → i
+//   ( atomics_load a k )             → i        word k; one that `a` has not
+//   ( atomics_store a k x )          → v        panics, in all three
+//   ( atomics_add a k d )            → i        the value BEFORE
+//
 // Every operation is sequentially consistent: what one thread wrote before
 // an operation is visible to a thread that sees its result. The word lives
 // in a counted block (stdlib/core/rcbox.nu), so capture the handle in the
@@ -27,6 +35,7 @@
 // send it through a channel: every copy reaches the same word.
 
 $ `stdlib/core/rcbox.nu`
+$ `stdlib/core/vec.nu`
 
 & `c` @ nurl_atomic_i64_load in *u p → i
 
@@ -77,3 +86,39 @@ $ `stdlib/core/rcbox.nu`
 }
 
 @ atomic_max Atomic a i x → i { ^ ( nurl_atomic_i64_fetch_max ( __atomic_word a ) x ) }
+
+// ── many words ─────────────────────────────────────────────────────────
+
+// (The Vec keeps its length, so its words stay where they are.)
+: AtomicWords { ( Vec i ) words }
+
+: Atomics { ( Shared AtomicWords ) ctl }
+
+// SAFETY: the Vec is made in atomics_new and neither handed out nor resized;
+// its words are read and changed with atomic instructions only. Not derived:
+// they lie behind an address.
+% Sync Atomics {}
+
+@ Atomics_share Atomics a → Atomics { ^ @ Atomics { ( shared_clone [AtomicWords] . a ctl ) } }
+
+@ Atomics_drop sink Atomics a → v {}
+
+@ atomics_new i n → Atomics {
+    : ( Vec i ) words ( vec_new [i] )
+    : b _r ( vec_resize_zeroed [i] words n )
+    ^ @ Atomics { ( shared_new [AtomicWords] @ AtomicWords { words } ) }
+}
+
+@ atomics_len Atomics a → i { ^ ( vec_len [i] . ( shared_ptr [AtomicWords] . a ctl ) words ) }
+
+inline @ __atomics_word Atomics a i k → *u {
+    : ( Vec i ) words . ( shared_ptr [AtomicWords] . a ctl ) words
+    ? || < k 0 >= k ( vec_len [i] words ) { ( nurl_panic `atomics: no such word` ) } {}
+    ^ # *u + # i ( vec_data [i] words ) * k 8
+}
+
+@ atomics_load Atomics a i k → i { ^ ( nurl_atomic_i64_load ( __atomics_word a k ) ) }
+
+@ atomics_store Atomics a i k i x → v { ( nurl_atomic_i64_store ( __atomics_word a k ) x ) }
+
+@ atomics_add Atomics a i k i d → i { ^ ( nurl_atomic_i64_fetch_add ( __atomics_word a k ) d ) }

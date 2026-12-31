@@ -14,6 +14,8 @@
 // (tcp_try_write_wire, tcp_try_read_into, tcp_wait_io and _wake): two megabytes
 // to a server that echoes piece by piece, and so reads on only while its echo is
 // taken. The write deadline and the shutdown reach the transport as well.
+// And a server that goes on with its connection as a TcpConn (tcp_conn_from_tls):
+// what it writes, prepares and says at its end goes under its own keys.
 $ `stdlib/core/io.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/thread.nu`
@@ -68,6 +70,39 @@ $ `stdlib/std/waker.nu`
             }
         }
     }
+}
+
+// The server's side as a TcpConn: an answer by each way to write, then the end.
+@ serve_as_tcp TcpListener l ( Arc TlsIdent ) id → v {
+    ?? ( tcp_accept l ) {
+        F _ → {}
+        T c → ?? ( tls_accept_conn_ident c id ( vec_new [u] ) ) {
+            F _ → {}
+            T tc → {
+                : TcpConn s ( tcp_conn_from_tls tc )
+                : ( Vec u ) said ?? ( tcp_read_chunk s 1024 ) { T b → b F _ → ( vec_new [u] ) }
+                : !v NetErr _a ( tcp_write_all s said )
+                : !v NetErr _b ( tcp_write_all2 s said said )
+                ?? ( tcp_prepare_write s said ) { T wire → { : !i NetErr _n ( tcp_try_write_wire s wire 0 ) } F _ → {} }
+                ( tcp_close_conn s )
+            }
+        }
+    }
+}
+
+@ from_the_server NetSim net ( Arc TlsIdent ) id → v {
+    : TcpListener l ?? ( netsim_listen net 0 10443 ) { T x → x F _ → { ( check `listen` F ) ^ } }
+    : !Thread ThreadErr srv ( thread_spawn \ → v { ( serve_as_tcp l id ) } )
+    : TcpConn c ?? ( netsim_connect net 1 `10.0.0.1` 10443 5000 ) { T x → x F _ → { ( check `connect` F ) ^ } }
+    ( check `a server that goes on as a TcpConn` ?? ( tcp_starttls c `localhost` F ) { T _ → T F _ → F } )
+    : !v NetErr _w ( tcp_write_str c `ab` )
+    : ( Vec u ) got ( vec_new [u] )
+    : ~ NetErr end NetOther
+    : ~ b more T
+    ~ more { ?? ( tcp_read_into c got 1024 ) { T _ → {} F e → { = end e = more F } } }
+    ( check `…is read, whichever way it wrote` ( slice_bytes_eq ( slice_from_vec [u] got ) ( slice_of_str `abababab` ) ) )
+    ( check `…to its end` ?? end { NetClosed → T _ → F } )
+    ?? srv { T h → { : i _j ( thread_join h ) } F _ → {} }
 }
 
 // All of `data` there and back over `c`, neither side waiting for the other.
@@ -230,5 +265,6 @@ $ `stdlib/std/waker.nu`
     }
     ( check `the server: the cut handshake ended, the second completed` == ( atomic_load shook2 ) 1 )
     ( by_turns net id )
+    ( from_the_server net id )
     ^ 0
 }

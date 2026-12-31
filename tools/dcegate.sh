@@ -33,6 +33,9 @@
 #       anyway, so the functions emitted cannot tell; the string constants
 #       it made stay in the module and can: an empty `main` beside an
 #       import has none that an empty `main` alone does not.
+#    5. Programs that open plain connections hold no cipher: std/net.nu
+#       reaches the TLS record layer through an object that a TLS connection
+#       makes. A direct call of it there is back in every TCP client.
 #
 #  Usage:  tools/dcegate.sh [source.nu]
 #  Exit:   0 = pass · 1 = gate failure · 2 = precondition unmet
@@ -97,24 +100,48 @@ fi
 printf '@ main → i { ^ 0 }\n' > "$tmp/alone.nu"
 "$NURLC" "$tmp/alone.nu" > "$tmp/alone.ll" || { echo "dcegate: nurlc failed" >&2; exit 1; }
 n_alone=$(grep -c '^@.*private' "$tmp/alone.ll" || true)
-# (`simd` functions are compiled where something reaches them, too: the four
-#    modules at the end of the list hold some.)
-for lib in core/vec core/string std/hashmap std/set ext/regex std/encode std/hash_sha512 std/chacha20poly1305 std/mlkem; do
+# (`simd` functions and `%` blocks are compiled where something reaches them, too:
+#    std/hash_sha512 to std/mlkem hold some of the first, std/thread to
+#    ext/http_server of the second.)
+for lib in core/vec core/string std/hashmap std/set ext/regex std/encode std/hash_sha512 std/chacha20poly1305 std/mlkem std/thread std/channel std/tls std/net ext/http_server; do
     printf '$ `stdlib/%s.nu`\n@ main → i { ^ 0 }\n' "$lib" > "$tmp/beside.nu"
     "$NURLC" "$tmp/beside.nu" > "$tmp/beside.ll" || { echo "dcegate: nurlc failed beside $lib" >&2; exit 1; }
     n_beside=$(grep -c '^@.*private' "$tmp/beside.ll" || true)
     [ "$n_beside" -eq "$n_alone" ] || note "an empty main beside stdlib/$lib.nu compiled library functions it does not reach ($((n_beside - n_alone)) constants of theirs in the module)"
 done
-#    (std/thread's `% Drop` impls are compiled wherever it is imported; a
-#    channel, its marker impls and the `select` functions add nothing.)
-for lib in std/thread std/channel; do
-    printf '$ `stdlib/%s.nu`\n@ main → i { ^ 0 }\n' "$lib" > "$tmp/beside.nu"
-    "$NURLC" "$tmp/beside.nu" > "$tmp/beside.ll" || { echo "dcegate: nurlc failed beside $lib" >&2; exit 1; }
-    n_beside=$(grep -c '^@.*private' "$tmp/beside.ll" || true)
-    [ "$lib" = std/channel ] || n_thread=$n_beside
+
+#    (A private name is its own file's where that file defines it: `__fail` here is
+#    not the one of std/tls.nu, which reaches the record layer.)
+printf '@ __fail → i { ^ 0 }\n@ main → i { ^ ( __fail ) }\n' > "$tmp/own.nu"
+{ printf '$ `stdlib/std/tls.nu`\n'; cat "$tmp/own.nu"; } > "$tmp/own_beside.nu"
+for prog in own own_beside; do
+    "$NURLC" "$tmp/$prog.nu" > "$tmp/$prog.ll" || { echo "dcegate: nurlc failed on $prog.nu" >&2; exit 1; }
 done
-[ "$n_beside" -eq "$n_thread" ] || note "an empty main beside stdlib/std/channel.nu compiled channel functions it does not reach ($((n_beside - n_thread)) constants of theirs in the module)"
-[ "$n_thread" -lt $((n_alone + 10)) ] || note "an empty main beside stdlib/std/thread.nu compiled more than its impls' destructors ($((n_thread - n_alone)) constants in the module)"
+n_own=$(grep -c '^@.*private' "$tmp/own.ll" || true)
+n_beside=$(grep -c '^@.*private' "$tmp/own_beside.ll" || true)
+[ "$n_beside" -eq "$n_own" ] || note "a program's own private '__fail' reached the one in stdlib/std/tls.nu ($((n_beside - n_own)) constants of theirs in the module)"
+
+# 5. A plain connection brings no TLS.
+cat > "$tmp/plain_client.nu" <<'NU'
+$ `stdlib/std/net.nu`
+$ `stdlib/std/bytes.nu`
+@ talk TcpConn c → !i NetErr {
+    ( tcp_set_timeout c 100 )
+    : i _w \ ( tcp_write_all c ( bytes_from_str `hello` ) )
+    : ( Vec u ) got \ ( tcp_read_chunk c 100 )
+    : ( Vec u ) buf ( vec_new [u] )
+    : i n \ ( tcp_read_into c buf 100 )
+    ( tcp_close_conn c )
+    ^ @ !i NetErr { T + n ( vec_len [u] got ) }
+}
+@ main → i { ^ ?? ( tcp_connect `127.0.0.1` 1 ) { T c → ?? ( talk c ) { T n → n F _ → 1 } F _ → 1 } }
+NU
+cp "$ROOT/examples/async_http_server.nu" "$tmp/plain_server.nu"
+for prog in plain_client plain_server; do
+    "$NURLC" "$tmp/$prog.nu" > "$tmp/$prog.ll" || { note "$prog.nu did not compile"; continue; }
+    held=$(grep '^define' "$tmp/$prog.ll" | grep -oE '@__nurl_fn\.[A-Za-z_0-9]*(aes|gcm|chacha|poly1305|x25519|p256|mlkem|mldsa|record1[23]|srv_hs)[A-Za-z_0-9]*' | sort -u)
+    [ -z "$held" ] || note "$prog, which has no TLS, holds $(echo "$held" | wc -l) functions of it: $(echo "$held" | head -3 | tr '\n' ' ')"
+done
 
 if [ "$fail" -ne 0 ]; then exit 1; fi
 echo "dcegate: OK — $n_full functions emitted, $n_dce reachable from main; both builds behave identically"

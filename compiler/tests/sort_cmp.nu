@@ -144,6 +144,19 @@ $ `stdlib/std/sort.nu`
     ( vec_free [i] v1 )
     ( vec_free [i] v2 )
 
+    // ── Strings are compared to their ends, not to a NUL ──
+    : String short ( string_from `a` )
+    : String one ( string_from `a` )
+    ( string_push_char one 0 )
+    : String two ( string_clone one )
+    ( string_push_char one 98 )
+    ( string_push_char two 99 )
+    ( nurl_print `with a NUL: ` )
+    ( nurl_print_int ( cmp_string one two ) ) ( nurl_print ` ` )
+    ( nurl_print_int ( cmp_string two one ) ) ( nurl_print ` ` )
+    ( nurl_print_int ( cmp_string short one ) ) ( nurl_print ` ` )
+    ( nurl_print_int ( cmp_string one ( string_clone one ) ) ) ( nurl_print `\n` )
+
     ( nurl_print `done\n` )
     ^ 0
 }

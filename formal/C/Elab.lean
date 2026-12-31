@@ -206,6 +206,8 @@ def kThreads : W := 0x173646165726874
 def kSink : List Nat := [115, 105, 110, 107]
 def kKeeps : List Nat := [107, 101, 101, 112, 115]
 def kRetOwned : List Nat := [114, 101, 116, 95, 111, 119, 110, 101, 100]
+/-- `ret_text` (AGORA-2170). -/
+def kRetText : List Nat := [114, 101, 116, 95, 116, 101, 120, 116]
 def kRetUnowned : List Nat := [114, 101, 116, 95, 117, 110, 111, 119, 110, 101, 100]
 def kRviews : List Nat := [114, 118, 105, 101, 119, 115]
 def kDrops : List Nat := [100, 114, 111, 112, 115]
@@ -5083,9 +5085,11 @@ def enumLentB (tops : List (List W)) (body : List (List W)) : Nat → Nat → Bo
     | some (_ :: _ :: h :: w :: _) =>
       if h == kCall then
         let sm : Summary := headNF (sumOf tops w)
-        -- (AGORA-2030: or on some calls, an answer in an owner cell)
+        -- (AGORA-2030: or on some calls, an answer in an owner cell;
+        -- AGORA-2104: or an answer that holds nothing on the others,
+        -- json_obj_get's `None`: a lend, as the call's own result is)
         (callLendsB sm && (sm.val kRetost).isNone) ||
-          (sm.val kRetdyn == some [49] && (sm.val kRetost).isSome && (sm.val kLkind).isSome)
+          (sm.val kRetdyn == some [49] && (sm.val kLkind).isSome)
       else h == kUse && (match vref w with
         | some z => enumLentB tops body n z
         | none => false)
@@ -8677,16 +8681,27 @@ def numsCopyTy (c : Ctx) (h : W) : Option Ty :=
     | none => none
   | none => none
 
+/-- (AGORA-2170, the translator's `__ret_text`) Does the function hand back raw
+    text that is its own on some paths and a literal on all the others
+    (`ret_text=1`), as an owned result? -/
+def retTextB (c : Ctx) : Bool := !c.resLent && c.sum.val kRetText == some [49]
+
+example : kRetText = bytesOf "ret_text" := by decide +kernel
+
 /-- (AGORA-1669, the translator's `__ret_copied`) Is `h`, handed back, copied
     by nurlc there: raw text the term has as a view, where the function's
-    answer is the caller's own on every call (`ret_owned=str`)? A buffer
-    handed over that someone else owns would be released twice. -/
+    answer is the caller's own on every call (`ret_owned=str`), or on all but
+    those that hand back a literal (`retTextB`)? A buffer handed over that
+    someone else owns would be released twice. -/
 def retCopyB (c : Ctx) (h : W) : Bool :=
   (numsCopyTy c h).isSome ||
   match vref h with
-  | some k => !c.resLent && tyD c.rvars k kEmpty == kI8p && c.sum.val kRetOwned == some [115, 116, 114] &&
-      c.vl k == some (.slice .int)
-  | none => false
+  | some k => !c.resLent && tyD c.rvars k kEmpty == kI8p &&
+      (c.sum.val kRetOwned == some [115, 116, 114] || retTextB c) && c.vl k == some (.slice .int)
+  -- (AGORA-2170) a literal, where the other answers are the function's own:
+  -- text that no one releases, a fresh buffer to the caller, who would
+  -- release it
+  | none => h == kC && retTextB c
 
 example : [115, 116, 114] = bytesOf "str" := by decide +kernel
 
@@ -8697,6 +8712,9 @@ def retCopyS (c : Ctx) (h : W) : M Stmt :=
     let r ← M.fresh
     let (pre, x) ← anyNumsS t
     pure (wrapPre ((r, .fst (c.var k)) :: pre) (.assign c.rslot (.var x)))
+  | _, none => do
+  let x ← M.fresh
+  pure (newS c x .int (.assign c.rslot (.var x)))
   | _, _ => do
   let x ← M.fresh
   let (pre, st) ← readWrap c h (newS c x .int (.assign c.rslot (.var x)))
@@ -8975,6 +8993,33 @@ def goSliceStore (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (
     pure (seqS (.seq ev (.letv x at_ .skip)) r)
   | [] => M.fail
 
+/-- (AGORA-2102, the translator's `__borrow_given_owner`) Is `assign vY more` an
+    owner given to a borrow: a temporary, or a binding with a drop flag of its
+    own (4096), given to a `: ~` cursor that `rhsS` binds to a borrow (of a
+    parameter or a binding, no view, not handed over for good, `movedOnB`), of
+    a type that is no number and no struct of numbers and views alone? One
+    binding of A2's is no borrow on some runs and an owner on others. -/
+def borrowGivenOwnerB (c : Ctx) (y : Nat) (more : List W) : Bool :=
+  match more with
+  | [w2, w3] =>
+    w2 == kUse && (match lastVar c.rvars y, (vref w3).bind (lastVar c.rvars) with
+      | some (_, 1, fy, _), some (_, kt, ft, _) =>
+        bitB fy 0 && (kt == 2 || kt == 1 && bitB ft 12) &&
+          (match c.body.findK? (fun l => match l with
+              | [w0, w1, _, _] => w0 == kLet && w1 == idW y
+              | _ => false) with
+           | some [_, _, h, w] => h == kUse && (match vref w with
+              | some z => (match c.kind z with | some 0 | some 1 => true | _ => false) &&
+                  !c.views.containsK z && !movedOnB c y z &&
+                  (match c.vl z with
+                   | some .int => false
+                   | some t => !numsViewsB t
+                   | none => false)
+              | none => false)
+           | _ => false)
+      | _, _ => false)
+  | _ => false
+
 /-- `assign h1 more…`. -/
 def goAssign (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more : List W) : M Stmt := do
   -- (AGORA-1323) a number stored into a struct's field: the right-hand
@@ -9008,6 +9053,8 @@ def goAssign (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more
     else if (c.cl.dtorF (tyD c.rvars y kEmpty)).isSome then M.fail
     -- (AGORA-1116) nor is an owner a value a binding holds without owning it
     else if ownerGivenUnowned c y more then M.fail
+    -- (AGORA-2102) nor a borrow an owner, in a block of its own
+    else if (splitS c y more).isNone && borrowGivenOwnerB c y more then M.fail
     else do
       let (pre, rv, cps, x2) ← asgPre c y more
       let r ← g c false rest tail

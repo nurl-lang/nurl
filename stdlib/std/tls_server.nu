@@ -103,8 +103,8 @@ $ `stdlib/std/arc.nu`
 // cuts a live ticket short. A process restart draws a new master and
 // invalidates outstanding tickets — a full handshake, not a failure.
 
-// Runtime publish-once slots (stdlib/runtime_core.c nurl_once_slot,
-// offered through vec_publish_once in stdlib/core/vec.nu): the first
+// Runtime publish-once slots (stdlib/runtime_core.c nurl_once_slot and
+// nurl_once_vec, offered through vec_publish_once in stdlib/core/vec.nu): the first
 // non-zero value published into a slot wins; every caller gets the winner
 // back, and once_published reads it on every later use. Slot ids in use across the stdlib:
 //   1  TLS server ticket master (this module)
@@ -126,6 +126,8 @@ $ `stdlib/std/arc.nu`
 //   18  SHA-512 round constants (std/hash_sha512.nu)
 //   19  DEFLATE's fixed codes as decode tables (std/inflate.nu)
 //   20  the hooks of the program's HTTP servers (ext/http_server.nu)
+//   21, 22  the client's and the server's side of a TLS connection (std/tls.nu)
+//   23  who takes the connections of a TLS listener (this module)
 
 @ _tls_ticket_key_ensure → i {
     : i made ( once_published 1 )
@@ -1332,6 +1334,30 @@ raw : SrvHsImpl {
     ^ ( __tls_accept_hs ( _tls_conn_new raw ) ( _srv_hs_new_sites sites alpn_prefs ) )
 }
 
+// …and by an object, for std/net.nu's listeners (as std/tls.nu's TlsSide): it is
+// there once one with certificates is made, and with it the server's handshake.
+% TlsAcceptor [T] : Send Sync {
+    @ ta_accept T self i raw ( Arc TlsSites ) sites ( Vec u ) alpn_prefs → !TlsConn TlsErr
+    @ ta_accept_over T self sink % TlsTransport t ( Arc TlsSites ) sites ( Vec u ) alpn_prefs → !TlsConn TlsErr
+}
+
+: TlsAcceptorBox { % TlsAcceptor who }
+
+: TlsSitesAcceptor { b any }
+
+% TlsAcceptor TlsSitesAcceptor {
+    @ ta_accept TlsSitesAcceptor self i raw ( Arc TlsSites ) sites ( Vec u ) alpn_prefs → !TlsConn TlsErr { ^ ( tls_accept_sites raw sites alpn_prefs ) }
+    @ ta_accept_over TlsSitesAcceptor self sink % TlsTransport t ( Arc TlsSites ) sites ( Vec u ) alpn_prefs → !TlsConn TlsErr { ^ ( tls_accept_over_sites t sites alpn_prefs ) }
+}
+
+@ _tls_acceptor_ensure → v {
+    ? != 0 ( once_published 23 ) { ^ } {}
+    : *TlsAcceptorBox _there ( shared_publish_once [TlsAcceptorBox] 23 ( shared_new [TlsAcceptorBox] @ TlsAcceptorBox { ( dyn TlsAcceptor @ TlsSitesAcceptor { T } ) } ) )
+}
+
+// (_tls_acceptor_ensure has run.)
+@ _tls_acceptor → %TlsAcceptor { ^ . ( shared_published [TlsAcceptorBox] 23 ) who }
+
 // The same over another transport (std/tls.nu TlsTransport).
 @ tls_accept_over_sites sink %TlsTransport t ( Arc TlsSites ) sites ( Vec u ) alpn_prefs → !TlsConn TlsErr {
     ^ ( __tls_accept_hs ( _tls_conn_over t ) ( _srv_hs_new_sites sites alpn_prefs ) )
@@ -1339,6 +1365,7 @@ raw : SrvHsImpl {
 
 // The server handshake `hs__h` runs on a connection.
 @ __tls_accept_hs sink TlsConn c__h sink SrvHs hs__h → !TlsConn TlsErr {
+    ? == 0 ( once_published TLS_SERVER_SIDE ) { ( _tls_side_publish TLS_SERVER_SIDE ( dyn TlsSide @ TlsServerSide { T } ) ) } {}
     : ~ * TlsConnImpl c ( _tls_ptr c__h )
     // The machine goes with this scope, on every path out of it.
     : ~ * SrvHsImpl hs ( __SrvHs_ptr hs__h )
@@ -1598,6 +1625,26 @@ raw : SrvHsImpl {
 }
 
 // ── post-handshake server I/O (server keys for write, client for read) ──
+
+: TlsServerSide { b any }
+
+% TlsSide TlsServerSide {
+    @ ts_read_into TlsServerSide self TlsConn c ( Vec u ) dst i max → !i TlsErr { ^ ( tls_server_read_into c dst max ) }
+    @ ts_try_read_into TlsServerSide self TlsConn c ( Vec u ) dst i max → !i TlsErr {
+        : ~ * TlsConnImpl st ( _tls_ptr c )
+        ^ ( _tls_try_read_into_in . st 0 1 dst max )
+    }
+    @ ts_write TlsServerSide self TlsConn c ( Vec u ) data → !v TlsErr { ^ ( tls_server_write c data ) }
+    @ ts_write2 TlsServerSide self TlsConn c ( Vec u ) head ( Vec u ) body → !v TlsErr { ^ ( tls_server_write2 c head body ) }
+    @ ts_prepare_write TlsServerSide self TlsConn c ( Vec u ) data → !( Vec u ) TlsErr { ^ ( tls_server_prepare_write c data ) }
+    @ ts_prepare_write2_to TlsServerSide self TlsConn c ( Vec u ) out ( Vec u ) head ( Vec u ) body → !v TlsErr { ^ ( tls_server_prepare_write2_to c out head body ) }
+    @ ts_control_to TlsServerSide self TlsConn c ( Vec u ) out → v {
+        : ~ * TlsConnImpl st ( _tls_ptr c )
+        ( _tls_control_to . st 0 out 0 )
+    }
+    @ ts_ktls_tx_ready TlsServerSide self TlsConn c → b { ^ ( tls_ktls_tx_ready c ) }
+    @ ts_close TlsServerSide self TlsConn c → v { ( tls_server_close c ) }
+}
 
 // Application data is split into ≤16384-byte records — the RFC 8446
 // §5.1 plaintext cap; peers reject larger records, and past 65535 the

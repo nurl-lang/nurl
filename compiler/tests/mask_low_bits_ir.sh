@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # ============================================================
 #  compiler/tests/mask_low_bits_ir.sh — a constant mask leaves out the low bits
-#  that what it masks never has (__mask_lower, AGORA-2060).
+#  that what it masks never has (__mask_lower, AGORA-2060), and a variable that a
+#  mask keeps below 2^32 is one of 32 bits (AGORA-1701).
 #
 #  `= g & + g 16 63` with g a multiple of 16 is emitted with 48: LLVM does not
 #  find out what g is, and keeps an addition and a mask for every `& + g lane 63`
@@ -15,7 +16,12 @@
 #  on. That narrowed masks change no result is for tools/fuzz/genprog.py
 #  (`mask_walk`), and tests/mask_low_bits.nu runs these.
 #
-#  Exit 0 iff every mask is the one expected.
+#  In mask_high_bits.nu the line above a function says how many of its variables
+#  of 64 bits become narrow: none where one way gives it more, or a value that is
+#  not known, or its address goes somewhere (prefix_scan ran 2.3 times as long
+#  for want of it).
+#
+#  Exit 0 iff every mask and every variable is the one expected.
 # ============================================================
 set -u
 
@@ -40,6 +46,16 @@ while read -r fn want; do
     if [ "$got" = "$want" ]; then note "$fn" "ok ($got)"
     else note "$fn" "FAIL — masks $got, expected $want"; fails=$((fails + 1)); fi
 done < <(awk '/^\/\/ masks: /{sub(/^\/\/ masks: /, ""); m = $0} /^@ /{if (m != "") print $2, m; m = ""}' "$ROOT/compiler/tests/mask_low_bits.nu")
+
+(cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" compiler/tests/mask_high_bits.nu) > "$WORK/h.ll" 2> "$WORK/err" || {
+    echo "mask_low_bits_ir: mask_high_bits.nu does not compile"; head -5 "$WORK/err"; exit 1
+}
+while read -r fn want; do
+    got="$(awk -v f="@__nurl_fn.$fn(" '/^define /{on = index($0, f)} on && / = alloca i32$/{n++} END{print n + 0}' "$WORK/h.ll")"
+    if [ "$got" = "$want" ]; then note "$fn" "ok ($got narrow)"
+    else note "$fn" "FAIL — $got narrow, expected $want"; fails=$((fails + 1)); fi
+done < <(awk '/^\/\/ narrow: /{sub(/^\/\/ narrow: /, ""); m = $0} /^@ /{if (m != "") print $2, m; m = ""}' "$ROOT/compiler/tests/mask_high_bits.nu")
+grep -q ';mask' "$WORK/m.ll" "$WORK/h.ll" && { note "a mark" "FAIL — left in the IR"; fails=$((fails + 1)); }
 
 [ "$fails" = 0 ] || { echo "mask_low_bits_ir: $fails failure(s)"; exit 1; }
 echo "mask_low_bits_ir: ok"

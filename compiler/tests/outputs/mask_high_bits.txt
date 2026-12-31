@@ -1,0 +1,21 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+lcg 569967225
+lcg from above 1719978532
+lcg_i 2379357699
+from_outside, no step -3
+from_outside, no step, large 9223372036854775807
+from_outside 4294918088
+now_and_then 6525487284
+below_zero 111596000038
+the_edge 4294967296
+the_edge again 1
+round_about 9548344206
+round_about, large 421865204622
+halves -7994118044374000344
+changed_elsewhere 4296653376
+captured 3468993359
+used -90418332673
+other_masks 4496490706
