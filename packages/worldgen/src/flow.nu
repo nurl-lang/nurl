@@ -17,42 +17,49 @@ $ `deps/vmath/src/vmath.nu`
 
 : i _STEPS 262144
 
+// What is known of a place while the land is flooded, side by side: its neighbours are
+// looked at together. `down` is _NEW until the water comes there; `next` is the place that
+// waits behind it in its row, + 1, 0 for none, and _DONE once its own turn is over.
+: _Place { f32 land f32 fill i32 down i32 next }
+
+: i _NEW -2
+
+: i _DONE -1
+
 // `loose`: how far from the steepest a way down may be, 0 … 1, by `seed`; it breaks the
 // eight directions of the grid. A flat then rises a little towards its far end, by a way
 // that winds; with 0 a filled hollow is level.
 @ flow_of ( Vec f32 ) land i n f cell i seed f loose → Flow {
     : i all * n n
-    : ( Vec f32 ) fillv ( vec_clone [f32] land )
-    : ( Vec i32 ) downv ( vec_zeroed [i32] all )
     : ( Vec i32 ) orderv ( vec_zeroed [i32] all )
-    : ( Vec f32 ) areav ( vec_zeroed [f32] all )
-    : ( Vec i32 ) nextv ( vec_zeroed [i32] all )
-    : ( Vec u ) statev ( vec_zeroed [u] all )
+    : ( Vec _Place ) placev ( vec_with_cap [_Place] all )
     : ( Vec i32 ) headv ( vec_zeroed [i32] _STEPS )
     : ( Vec i32 ) tailv ( vec_zeroed [i32] _STEPS )
     : ( Slice f32 ) h ( slice_from_vec [f32] land )
-    : ( Slice f32 ) fill ( slice_from_vec [f32] fillv )
-    : ( Slice i32 ) down ( slice_from_vec [i32] downv )
     : ( Slice i32 ) order ( slice_from_vec [i32] orderv )
-    : ( Slice f32 ) area ( slice_from_vec [f32] areav )
-    // places are numbered from 1 in the rows: 0 is the end of one
-    : ( Slice i32 ) next ( slice_from_vec [i32] nextv )
     : ( Slice i32 ) head ( slice_from_vec [i32] headv )
     : ( Slice i32 ) tail ( slice_from_vec [i32] tailv )
-    : ( Slice u ) state ( slice_from_vec [u] statev )
     : ~ f lo 1.0e30
     : ~ f hi -1.0e30
     : ~ i k 0
-    ~ < k all { : f x # f ( slice_at [f32] h k ) ? < x lo { = lo x } {} ? > x hi { = hi x } {} = k + k 1 }
+    ~ < k all {
+        : f32 y ( slice_at [f32] h k )
+        ( vec_push [_Place] placev @ _Place { y y # i32 _NEW # i32 0 } )
+        : f x # f y
+        ? < x lo { = lo x } {}
+        ? > x hi { = hi x } {}
+        = k + k 1
+    }
+    : ( Slice _Place ) at ( slice_from_vec [_Place] placev )
     : f to / # f - _STEPS 2 ( f_max 1.0e-6 - hi lo )
     = k 0
     ~ < k all {
         : i x % k n
         : i z / k n
         ? | | == x 0 == z 0 | == x - n 1 == z - n 1 {
-            ( slice_put [i32] down k # i32 -1 )
-            ( slice_put [u] state k # u 1 )
-            ( __wait head tail next # i * to - # f ( slice_at [f32] h k ) lo k )
+            : f32 y ( slice_at [f32] h k )
+            ( slice_put [_Place] at k @ _Place { y y # i32 -1 # i32 0 } )
+            ( __wait head tail at # i * to - # f y lo k )
         } {}
         = k + k 1
     }
@@ -63,19 +70,19 @@ $ `deps/vmath/src/vmath.nu`
     ~ < step _STEPS {
         : i c - # i ( slice_at [i32] head step ) 1
         ? < c 0 { = step + step 1 continue } {}
-        : i nx # i ( slice_at [i32] next c )
+        : _Place me ( slice_at [_Place] at c )
+        : i nx # i . me next
         ( slice_put [i32] head step # i32 nx )
         ? == nx 0 { ( slice_put [i32] tail step # i32 0 ) } {}
-        ( slice_put [u] state c # u 2 )
         ( slice_put [i32] order done # i32 c )
         = done + done 1
         : i x % c n
         : i z / c n
-        : f fc # f ( slice_at [f32] fill c )
-        : b dry <= fc # f ( slice_at [f32] h c )
-        : b inside >= # i ( slice_at [i32] down c ) 0
+        : f fc # f . me fill
+        : b dry <= fc # f . me land
+        : b inside >= # i . me down 0
         : ~ f best 0.0
-        : ~ i to_ -1
+        : ~ i to_ # i . me down
         : ~ i j 0
         ~ < j 9 {
             : i dx - % j 3 1
@@ -84,18 +91,16 @@ $ `deps/vmath/src/vmath.nu`
             : i b + z dz
             ? & & & & != j 4 >= a 0 >= b 0 < a n < b n {
                 : i q + * b n a
-                : i st # i ( slice_at [u] state q )
-                ? == st 0 {
-                    ( slice_put [u] state q # u 1 )
-                    ( slice_put [i32] down q # i32 c )
-                    : f hq # f ( slice_at [f32] h q )
+                : _Place o ( slice_at [_Place] at q )
+                ? == # i . o down _NEW {
+                    : f hq # f . o land
                     : f lift ? > loose 0.0 + fc * tiny ( hash_u01 ( hash3 seed q 77 0 ) ) fc
                     : f fq ? > hq lift hq lift
-                    ( slice_put [f32] fill q # f32 fq )
-                    ( __wait head tail next # i * to - fq lo q )
+                    ( slice_put [_Place] at q @ _Place { . o land # f32 fq # i32 c # i32 0 } )
+                    ( __wait head tail at # i * to - fq lo q )
                 } {
-                    ? & & == st 2 dry inside {
-                        : ~ f fall - fc # f ( slice_at [f32] fill q )
+                    ? & & == # i . o next _DONE dry inside {
+                        : ~ f fall - fc # f . o fill
                         ? == & j 1 0 { = fall * fall diag } {}
                         ? > loose 0.0 { = fall * fall - 1.0 * loose ( hash_u01 ( hash3 seed c j 0 ) ) } {}
                         ? > fall best { = best fall = to_ q } {}
@@ -104,8 +109,14 @@ $ `deps/vmath/src/vmath.nu`
             } {}
             = j + j 1
         }
-        ? >= to_ 0 { ( slice_put [i32] down c # i32 to_ ) } {}
+        ( slice_put [_Place] at c @ _Place { . me land . me fill # i32 to_ # i32 _DONE } )
     }
+    : ( Vec f32 ) fillv ( vec_with_cap [f32] all )
+    : ( Vec i32 ) downv ( vec_with_cap [i32] all )
+    ~ q placev { ( vec_push [f32] fillv . q fill ) ( vec_push [i32] downv . q down ) }
+    : ( Vec f32 ) areav ( vec_zeroed [f32] all )
+    : ( Slice f32 ) area ( slice_from_vec [f32] areav )
+    : ( Slice i32 ) down ( slice_from_vec [i32] downv )
     : f32 one # f32 * cell cell
     = k - all 1
     ~ >= k 0 {
@@ -119,11 +130,14 @@ $ `deps/vmath/src/vmath.nu`
     ^ @ Flow { fillv downv orderv areav }
 }
 
-inline @ __wait ( Slice i32 ) head ( Slice i32 ) tail ( Slice i32 ) next i step0 i k → v {
+inline @ __wait ( Slice i32 ) head ( Slice i32 ) tail ( Slice _Place ) at i step0 i k → v {
     // (a lake's way out is lifted a little each step, and may end above the highest land)
     : i step ? < step0 _STEPS step0 - _STEPS 1
     : i32 me # i32 + k 1
     : i last # i ( slice_at [i32] tail step )
-    ? == last 0 { ( slice_put [i32] head step me ) } { ( slice_put [i32] next - last 1 me ) }
+    ? == last 0 { ( slice_put [i32] head step me ) } {
+        : _Place p ( slice_at [_Place] at - last 1 )
+        ( slice_put [_Place] at - last 1 @ _Place { . p land . p fill . p down me } )
+    }
     ( slice_put [i32] tail step me )
 }

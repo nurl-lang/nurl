@@ -1,6 +1,6 @@
 [package]
 name = "worldgen"
-version = "0.1.0"
+version = "0.1.1"
 nurl-version = "0.107.0"
 license = "MIT OR Apache-2.0"
 description = "Makes a northern landscape from a seed, in pure NURL: land shaped by rivers, ice and frost, lakes and rivers with their water, ground cover, spruce, pine and birch, bushes, grass and flowers as real geometry, rocks, and where each of them stands. The result is a scene3d scene that a renderer draws."
