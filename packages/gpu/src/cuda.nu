@@ -371,8 +371,8 @@ raw @ __cuda_running_add i d → v { : i _p ( nurl_atomic_i64_fetch_add # *u ( m
 // stream are over, where it has made that stream. 0 = ok.
 // SAFETY: a row's own stream, waited for.
 unsafe @ __cuda_beside_over i which → i {
-    : ~ i cur 0
-    ? | != # i ( cuCtxGetCurrent cur ) 0 == cur 0 { ^ 0 } {}
+    : i cur ( __cuda_ctx_now )
+    ? == cur 0 { ^ 0 } {}
     : i st ( locked_apply [CudaGs i] g_cuda_gs \ inout CudaGs t → i {
         : i at ( __cuda_row t cur )
         ^ ? == which 1 ( vec_at [i] . t up at ) ( vec_at [i] . t dn at )
@@ -897,13 +897,15 @@ raw @ __cuda_mark_running i st → v {
     } )
 }
 
+// The current context, 0 when there is none.
+// SAFETY: asks the driver, which writes to a local.
+unsafe @ __cuda_ctx_now → i { : ~ i cur 0 ^ ? == # i ( cuCtxGetCurrent cur ) 0 cur 0 }
+
 // The current context's graphs started so far are over. 0 = ok.
-// SAFETY: waits, for the current context if there is one.
-unsafe @ cuda_settle → i {
+@ cuda_settle → i {
     ? == ( __cuda_running ) 0 { ^ 0 } {}
-    : ~ i cur 0
-    ? | != # i ( cuCtxGetCurrent cur ) 0 == cur 0 { ^ 0 } {}
-    ^ ( __cuda_settle_ctx cur )
+    : i cur ( __cuda_ctx_now )
+    ^ ? == cur 0 0 ( __cuda_settle_ctx cur )
 }
 
 // (The mark goes once the stream has been waited for, not before: another
