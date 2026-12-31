@@ -76,7 +76,7 @@ over a million trees, with more mountains beyond. The mouse looks, W A S D fly, 
 C go up and down, Shift is fast, the wheel sets the speed, `[` and `]` the time of day.
 One goes through trees but not through the ground. F shows and hides the numbers: how long
 a picture takes, how long the way to the server and back does, how the world came. The page needs WebGL 2 and draws all of it
-itself; the server makes the world once and sends it in one piece of some 80 MB. It keeps
+itself; the server makes the world once and sends it in one piece of some 18 MB (79 when it is laid out). It keeps
 the last three.
 
 On a GeForce GTX 970 at 1920 × 1080 a flight low through the woods and up over them
@@ -84,7 +84,8 @@ On a GeForce GTX 970 at 1920 × 1080 a flight low through the woods and up over 
 picture, 15 ms at the 95th percentile. Where the card is slower the page draws fewer
 pixels. A world takes some 17 s to make on an RTX 4090.
 
-`fly_pack` in `src/fly.nu` gives the same world as bytes to a game with a page of its own;
+`fly_pack` in `src/fly.nu` gives the same world as bytes to a game with a page of its own,
+and `fly_wire` what this page is sent;
 in the page `land_at(x, z)` and `surface_at(x, z)` are the heights to stand on.
 
 ## From NURL
@@ -124,6 +125,7 @@ $ `deps/world3d/src/studio.nu`
 | `src/sound.nu` | wind, leaves, streams, fire, birds, notes, a room's echo |
 | `src/script.nu` | scripts |
 | `src/fly.nu` | a made world as lists of numbers for a graphics card |
+| `src/fly_wire.nu` | the same, made small for a network |
 
 The packages under it stand on their own: `scene3d` (the scene), `pathtrace` (light),
 `model3d` (files), `worldgen` (land and plants), `physics3d`, `fluid3d`, `video`,

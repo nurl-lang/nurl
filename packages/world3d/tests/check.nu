@@ -4,7 +4,7 @@ $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `src/script.nu`
-$ `src/fly.nu`
+$ `src/fly_wire.nu`
 
 : Tally { i bad }
 
@@ -42,12 +42,56 @@ $ `src/fly.nu`
 // Two bytes, the lower one first.
 @ __two ( Vec u ) b i at → i { ^ + # i ( vec_at [u] b at ) * 256 # i ( vec_at [u] b + at 1 ) }
 
+// The same world made small: heights come back to the last bit, and trees are as many.
+@ __wired inout Tally t FlyPack w → v {
+    : ( Vec u ) b ( fly_wire w )
+    : i head + ( __two b 0 ) * 65536 ( __two b 2 )
+    ( __ok t < * 3 ( vec_len [u] b ) ( vec_len [u] . w data ) `on the way it is less than a third` )
+    ?? ( json_parse_slice ( slice_window [u] ( slice_from_vec [u] b ) 4 head ) ) {
+        T j → {
+            : ( Vec i ) long ( vec_new [i] )
+            ?? ( json_obj_get j `wire` ) { T v → { : ~ i k 0 ~ < k ( json_arr_len v ) { ?? ( json_arr_get v k ) { T x → { ( vec_push [i] long ( json_as_int x ) ) } F → {} } = k + k 1 } } F → {} }
+            : ~ i sum + 4 head
+            ~ x long { = sum + sum x }
+            ( __ok t & == 11 ( vec_len [i] long ) == sum ( vec_len [u] b ) `its lists fill it` )
+            ( __ok t == ( __num j `whole` ) ( vec_len [u] . w data ) `it says how long it was` )
+            : i n . w n
+            ?? ( zlib_decompress ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] b ) + 4 head ( vec_at [i] long 0 ) ) ) ) {
+                T s0 → {
+                    : ( Vec i ) up ( vec_zeroed [i] n )
+                    : ( Vec i ) corners ( vec_zeroed [i] 1 )
+                    : ~ b same == ( vec_len [u] s0 ) * 2 * n n
+                    : ~ i k 0
+                    ~ & same < k * n n {
+                        : i x % k n
+                        : i z + # i ( vec_at [u] s0 k ) * 256 # i ( vec_at [u] s0 + * n n k )
+                        : i d ? == & z 1 1 - 0 / + z 1 2 / z 2
+                        : i left ? > x 0 ( vec_at [i] up - x 1 ) 0
+                        // (`up` has this row's numbers to the left of x, so the corner is kept aside)
+                        : i corner ? > x 0 ( vec_at [i] corners 0 ) 0
+                        : i over ( vec_at [i] up x )
+                        : i v & + - + left over corner d 65535
+                        ( vec_put [i] corners 0 over )
+                        ( vec_put [i] up x v )
+                        ? != v ( __two . w data * 2 k ) { = same F } {}
+                        = k + k 1
+                    }
+                    ( __ok t same `and its heights come back as they were` )
+                }
+                F _ → { ( __ok t F `its heights open` ) }
+            }
+        }
+        F _ → { ( __ok t F `it begins with JSON` ) }
+    }
+}
+
 // A small world as it goes out to the page that flies.
 @ __flown inout Tally t GpuKit kit → v {
     : ~ Plan p ( fly_plan 7 )
     = . p n 512
     = . p size 2048.0
     : ( Vec u ) b ( fly_pack kit p )
+    ( __wired t ( fly_world kit p ) )
     : i head + ( __two b 0 ) * 65536 ( __two b 2 )
     ?? ( json_parse_slice ( slice_window [u] ( slice_from_vec [u] b ) 4 head ) ) {
         T j → {

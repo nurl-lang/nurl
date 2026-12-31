@@ -30,20 +30,23 @@ $ `deps/worldgen/src/worldgen.nu`
     ^ p
 }
 
-// `head` is JSON without its last brace.
-: _Pack { String head ( Vec u ) data }
+// `head` is JSON without its last brace; `starts`: where each list begins, in this order:
+// heights, water, kinds, three skins, the land beyond and its triangles, corners, the
+// squares' first trees, trees. `n`: heights a side.
+: FlyPack { i n String head ( Vec u ) data ( Vec i ) starts }
 
 // The list `name` begins here.
-@ __list inout _Pack p s name → v {
+@ __list inout FlyPack p s name → v {
     ~ != 0 & ( vec_len [u] . p data ) 15 { ( vec_push [u] . p data # u 0 ) }
+    ( vec_push [i] . p starts ( vec_len [u] . p data ) )
     ( __number p name # f ( vec_len [u] . p data ) )
 }
 
-@ __key inout _Pack p s name → v { ( string_push_str . p head `,"` ) ( string_push_str . p head name ) ( string_push_str . p head `":` ) }
+@ __key inout FlyPack p s name → v { ( string_push_str . p head `,"` ) ( string_push_str . p head name ) ( string_push_str . p head `":` ) }
 
-@ __number inout _Pack p s name f x → v { ( __key p name ) ( string_push_float . p head x ) }
+@ __number inout FlyPack p s name f x → v { ( __key p name ) ( string_push_float . p head x ) }
 
-@ __color inout _Pack p s name V3 c → v {
+@ __color inout FlyPack p s name V3 c → v {
     ( __key p name )
     ( string_push_str . p head `[` ) ( string_push_float . p head . c x )
     ( string_push_str . p head `,` ) ( string_push_float . p head . c y )
@@ -66,7 +69,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 // `size`), how open it lies to the sky, normal, how far across its blade, colour, and
 // how far along it: 0 for wood and stone, 255 for a whole leaf, else 1 and up, five
 // millimetres each, for a twig that is to be drawn with needles. Of leaves no more than `most` triangles: a share of them, each so much larger.
-@ __corners inout _Pack out Scene sc Part p f size f high i most b needles i seed → i {
+@ __corners inout FlyPack out Scene sc Part p f size f high i most b needles i seed → i {
     : Material m ( vec_at [Material] . sc materials . p material )
     : b leaf > . m through 0.0
     : i nt ( part_triangles p )
@@ -113,7 +116,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 }
 
 // A mesh into the list that is open; [first corner, corners] goes into the JSON.
-@ __mesh inout _Pack out Scene sc Mesh m f size f high i most b needles i seed i from → i {
+@ __mesh inout FlyPack out Scene sc Mesh m f size f high i most b needles i seed i from → i {
     : ~ i n 0
     ~ p . m parts { = n + n ( __corners out sc p size high most needles + seed n ) }
     ( string_push_str . out head `[` ) ( string_push_int . out head from ) ( string_push_str . out head `,` ) ( string_push_int . out head n ) ( string_push_str . out head `]` )
@@ -130,7 +133,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 : i TWINS 2
 
 // Every form of tree near by and further off, and stones. The heights come back, by form.
-@ __forms inout _Pack out Plan p → ( Vec f ) {
+@ __forms inout FlyPack out Plan p → ( Vec f ) {
     : ( Vec f ) highs ( vec_new [f] )
     ( __list out `corners` )
     ( __key out `forms` )
@@ -199,7 +202,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 }
 
 // Eight bytes a tree: where it stands in its square, its form, how large, how turned, how light.
-@ __trees inout _Pack out GpuKit kit World w ( Vec f ) highs → v {
+@ __trees inout FlyPack out GpuKit kit World w ( Vec f ) highs → v {
     : Plan p . w plan
     : Stands all ( stand_trees kit w ( soil_new kit w ( vec_new [V3] ) ) )
     : i n ( stands_len all )
@@ -272,13 +275,13 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 
 // ── all of it ──
 
-// The world of a plan, ready to go out.
-@ fly_pack GpuKit kit Plan p → ( Vec u ) {
+// The world of a plan as lists.
+@ fly_world GpuKit kit Plan p → FlyPack {
     : World w ( world_new kit p )
     : ~ Scene sc ( scene_new `land` )
     ( world_ground_into sc kit w )
     : Ground g ( vec_at [Ground] . sc grounds 0 )
-    : ~ _Pack out @ _Pack { ( string_from `{"seed":` ) ( vec_with_cap [u] * 24 * . p n . p n ) }
+    : ~ FlyPack out @ FlyPack { . p n ( string_from `{"seed":` ) ( vec_with_cap [u] * 24 * . p n . p n ) ( vec_new [i] ) }
     ( string_push_int . out head . p seed )
     ( __number out `n` # f . p n )
     ( __number out `size` . p size )
@@ -309,13 +312,14 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     : ~ i k 0
     ~ < k 4 {
         : Material m ( vec_at [Material] . sc materials ( vec_at [i] . g layers k ) )
-        : ~ _Pack one @ _Pack { ( string_from `,{"rough":` ) ( vec_new [u] ) }
+        : ~ FlyPack one @ FlyPack { 0 ( string_from `,{"rough":` ) ( vec_new [u] ) ( vec_new [i] ) }
         ( string_push_float . one head . m rough )
         ( __color one `base` . m base )
         : i tex . . m base_tex tex
         ? >= tex 0 {
             : Image im . ( vec_at [Texture] . sc textures tex ) img
             ~ != 0 & ( vec_len [u] . out data ) 15 { ( vec_push [u] . out data # u 0 ) }
+            ( vec_push [i] . out starts ( vec_len [u] . out data ) )
             ( __number one `skin` # f ( vec_len [u] . out data ) )
             ( __number one `wide` # f ( image_width im ) )
             ( __number one `across` / 1.0 . . m base_tex su )
@@ -352,11 +356,23 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     : ( Vec f ) highs ( __forms out p )
     ( __trees out kit w highs )
 
-    ( string_push_str . out head `}` )
-    ~ != 0 & + 4 ( string_len . out head ) 15 { ( string_push_char . out head 32 ) }
-    : ( Vec u ) whole ( vec_with_cap [u] + + 4 ( string_len . out head ) ( vec_len [u] . out data ) )
-    ( bytes_push_u32_le whole # u32 ( string_len . out head ) )
-    ( bytes_extend_slice whole ( string_bytes . out head ) )
-    ( vec_extend [u] whole . out data )
+    ^ out
+}
+
+// The head with its length before it, and what follows it, at a place that 16 divides.
+@ _fly_whole String head0 ( Vec u ) data → ( Vec u ) {
+    : ~ String head ( string_clone head0 )
+    ( string_push_str head `}` )
+    ~ != 0 & + 4 ( string_len head ) 15 { ( string_push_char head 32 ) }
+    : ( Vec u ) whole ( vec_with_cap [u] + + 4 ( string_len head ) ( vec_len [u] data ) )
+    ( bytes_push_u32_le whole # u32 ( string_len head ) )
+    ( bytes_extend_slice whole ( string_bytes head ) )
+    ( vec_extend [u] whole data )
     ^ whole
+}
+
+// The world of a plan in one piece.
+@ fly_pack GpuKit kit Plan p → ( Vec u ) {
+    : FlyPack w ( fly_world kit p )
+    ^ ( _fly_whole . w head . w data )
 }

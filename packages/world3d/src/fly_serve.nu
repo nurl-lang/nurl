@@ -6,7 +6,7 @@ $ `stdlib/std/thread.nu`
 $ `stdlib/std/time.nu`
 $ `deps/http/src/http.nu`
 $ `asked.nu`
-$ `fly.nu`
+$ `fly_wire.nu`
 $ `fly_page.nu`
 
 // The worlds that were made last, the newest at the end, and the seeds of those that are
@@ -14,7 +14,7 @@ $ `fly_page.nu`
 // `took`: how long the last one took, ms (0: none was made yet).
 : _Shelf { ( Vec i ) seeds ( Vec ( Vec u ) ) worlds ( Vec i ) awaited i now i begun i took }
 
-// So many worlds are kept, of some 80 MB each.
+// So many worlds are kept, of some 20 MB each.
 : i KEPT 3
 
 @ __index_of ( Vec i ) all i x → i {
@@ -100,7 +100,7 @@ $ `fly_page.nu`
         ( locked_update [GpuKit] card \ inout GpuKit g → v {
             : b _b ( gk_bind_thread g )
             ( locked_update [_Shelf] shelf \ inout _Shelf m → v { = . m now want = . m begun ( monotonic_ns ) } )
-            = made ( fly_pack g ( fly_plan want ) )
+            = made ( fly_wire ( fly_world g ( fly_plan want ) ) )
         } )
         ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
             = . m took / - ( monotonic_ns ) . m begun 1000000

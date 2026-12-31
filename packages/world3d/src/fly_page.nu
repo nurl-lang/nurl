@@ -87,7 +87,24 @@ async function fetch_world() {
         } catch (e) { if ($('title').textContent === 'No world') throw e; got = 0; if (++failed > 30) { clearInterval(say); stop('The server does not answer.'); } await new Promise(y => setTimeout(y, 1000)); }
     }
     clearInterval(say); const t2 = performance.now(); came = 'made in ' + ((t1 - t0) / 1000).toFixed(1) + ' s, ' + (got / 1048576).toFixed(0) + ' MB in ' + ((t2 - t1) / 1000).toFixed(1) + ' s (' + (got * 8e-3 / (t2 - t1)).toFixed(0) + ' Mbit/s)'; const b = new Uint8Array(got); let at = 0; for (const p of parts) { b.set(p, at); at += p.length; }
-    const n = new DataView(b.buffer).getUint32(0, true); W = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n))); W.start = 4 + n; raw = b.buffer; far(1, 'Planting it'); await new Promise(y => setTimeout(y, 30));
+    far(1, 'Planting it'); await new Promise(y => setTimeout(y, 30)); await laid_back(b);
+}
+// what fly_wire made small, laid back as fly_pack has it
+async function laid_back(b) {
+    const n = new DataView(b.buffer).getUint32(0, true); W = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n))); W.start = 0; const all = new Uint8Array(W.whole), N = W.n; let at = 4 + n; raw = all.buffer;
+    const pieces = W.wire.map(l => b.subarray(at, at += l)), open = async p => new Uint8Array(await new Response(new Blob([p]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+    const planes = async (p, to, wide) => { const s = await open(p), n = s.length / wide; for (let c = 0, k = 0; c < wide; c++) for (let i = 0, q = to + c; i < n; i++, q += wide) all[q] = s[k++]; };
+    const slopes = async (p, to) => { const s = await open(p), o = new Uint16Array(raw, to, N * N), M = N * N, up = new Uint16Array(N); for (let y = 0, k = 0; y < N; y++) { let left = 0, corner = 0; for (let x = 0; x < N; x++, k++) { const z = s[k] | s[M + k] << 8, over = up[x], v = (left + over - corner + (z & 1 ? -(z + 1 >> 1) : z >> 1)) & 65535; o[k] = v; corner = over; left = v; up[x] = v; } } };
+    const covers = async (p, to) => { const s = await open(p), M = N * N; for (let k = 0; k < M; k++) { const a = s[k] * 4.048, c = s[M + k] * 4.048, d = s[2 * M + k] * 4.048; all[to + 4 * k] = a; all[to + 4 * k + 1] = Math.max(0, 255 - a - c - d); all[to + 4 * k + 2] = c; all[to + 4 * k + 3] = d; } };
+    const skin = async (p, to) => { const m = await createImageBitmap(new Blob([p], { type: 'image/jpeg' }), { colorSpaceConversion: 'none' }), c = document.createElement('canvas'); c.width = m.width; c.height = m.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(m, 0, 0); const d = g.getImageData(0, 0, m.width, m.height).data; for (let k = 0, q = to; k < d.length; k += 4) { all[q++] = d[k]; all[q++] = d[k + 1]; all[q++] = d[k + 2]; } };
+    const P = pieces, skins = W.layers.slice(1, 4); await Promise.all([slopes(P[0], W.height), slopes(P[1], W.water), covers(P[2], W.kinds), ...skins.map((l, k) => skin(P[3 + k], l.skin)), planes(P[6], W.beyond, 20), planes(P[7], W.beyond_idx, 4), planes(P[8], W.corners, 16), planes(P[9], W.tree_from, 4)]);
+    // the trees: sorted in each square; shuffled here, so that the first tenth is a thinner wood of the same kind
+    const s = await open(P[10]), T = W.trees, from = new Uint32Array(raw, W.tree_from, W.squares * W.squares + 1), o16 = new Uint16Array(raw, W.tree_at, 4 * T), o8 = new Uint8Array(raw, W.tree_at, 8 * T); luck = W.seed;
+    for (let q = 0; q < W.squares * W.squares; q++) { const a = from[q], n = from[q + 1] - a, order = new Uint32Array(n); for (let i = 0; i < n; i++) { const j = Math.floor(rnd() * (i + 1)); order[i] = order[j]; order[j] = i; } let z = 0; for (let i = 0; i < n; i++) { const k = a + i, t = a + order[i]; z += s[k] | s[T + k] << 8; o16[4 * t] = s[2 * T + k] << 8 | s[3 * T + k] << 4 | 8; o16[4 * t + 1] = z << 2 | 2; o8[8 * t + 4] = s[4 * T + k]; o8[8 * t + 5] = s[5 * T + k]; o8[8 * t + 6] = rnd() * 255; o8[8 * t + 7] = rnd() * 255; } }
+    // water goes on under the shore, so that a coarse surface meets the land where a fine one does
+    const h = new Uint16Array(raw, W.height, N * N), w = new Uint16Array(raw, W.water, N * N), under = Math.ceil(0.5 / (W.high - W.low) * 65535), told = new Uint8Array(N * N); for (let k = 0; k < N * N; k++) told[k] = w[k] > 0 ? 1 : 0;
+    const sweep = (k, by, n) => { let level = 0, far = 99; for (let i = 0; i < n; i++, k += by) { if (told[k]) { level = w[k]; far = 0; } else if (++far <= 48) w[k] = Math.max(w[k], Math.min(level, Math.max(0, h[k] - under))); } };
+    for (let i = 0; i < N; i++) { sweep(i * N, 1, N); sweep(i * N + N - 1, -1, N); } for (let i = 0; i < N; i++) { sweep(i, N, N); sweep(N * (N - 1) + i, -N, N); }
 }
 const list = (Kind, at, n) => new Kind(raw, W.start + at, n);
 
