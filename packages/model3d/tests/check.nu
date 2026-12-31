@@ -1557,6 +1557,7 @@ $ `tests/same.nu`
     ~ < k 100000 { ( string_push_str empty `<e/>` ) = k + k 1 }
     = t ( string_replace ( dae_text `Y_UP` ) `<source id="t">` ( string_data empty ) )
     = t ( string_replace t `<channel source="#a" target="spin/rz.ANGLE"/>` ( string_data channels ) )
+    ( refused `one source of very many elements for very many channels` ( read_text ( string_data t ) `dae` ) `unfolds` )
     // two thousand times a corner of two thousand places
     : ~ String corners ( string_new )
     : ~ String places ( string_new )
@@ -1565,7 +1566,6 @@ $ `tests/same.nu`
     = t ( string_replace ( dae_text `Y_UP` ) `<input semantic="VERTEX" source="#v" offset="0"/>` ( string_data corners ) )
     = t ( string_replace t `<input semantic="POSITION" source="#p"/>` ( string_data places ) )
     ( refused `corners of very many places` ( read_text ( string_data t ) `dae` ) `unfolds` )
-    ( refused `one source of very many elements for very many channels` ( read_text ( string_data t ) `dae` ) `unfolds` )
     // a thing with its bone, and the same once more, five further on
     = t ( string_replace ( dae_text `Y_UP` ) `</node><node id="b"` `</node><node id="rig" name="rig"><node id="b"` )
     = t ( string_replace t `</node></visual_scene>` `</node></node><node name="two"><translate>500 0 0</translate><instance_node url="#rig"/></node></visual_scene>` )
