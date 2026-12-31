@@ -24,7 +24,7 @@ Angles are degrees. Colours are "#rrggbb" (as on a screen) or [r, g, b] in linea
            glass = colour at a metre's depth, ior = 1.5, thin = true for a pane;  emit = [r, g, b] shines (1 … 100)
            coat = 1 lacquer (coat_rough = 0.03)  sheen = cloth  aniso = brushed metal  leaf = 0.4 lets light through  two_sided  spec = 1
 [[things]] name  shape = "box" | "sphere" | "plane" | "cylinder" | "cone" | "torus"  size (one number or three; across)
-           or model = "file" (glb, gltf, obj, stl, ply, splat), its animations run by themselves
+           or model = "file" (glb, gltf, obj, fbx, usd, stl, ply, 3mf, dae, splat), its animations run by themselves
            material = NAME  at  turn = [x, y, z]  scale  detail = 64  of = NAME (moves along with that thing)  hidden
            moves = [{ t = 0, at = […], turn = […], scale = […] }, …]     smooth between the moments
            falls = true: a shape or a model that falls, rolls and knocks others over, for the length of the film;
