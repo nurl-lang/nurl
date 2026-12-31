@@ -12655,7 +12655,14 @@ unsafe @ encode_str s val → s {
             // (The parameter's own flag, where it is handed back: does this
             // function take it over?)
             ? || __rpc >= ( __param_index syms ret_first_val ) 0 { = g_ret_const_bit ( __keep hbit ) } {}
-            ? __rpc { = ret_bind_bit T = ret_rep_bit T } {}
+            // (…the answer whatever the name was bound as, and it lends that
+            // parameter whole, nothing beside it.)
+            ? __rpc {
+                = ret_bind_bit T
+                = ret_rep_bit T
+                ( nurl_sym_def syms `__last_value_borrow__` `` )
+                ( __record_param_idx syms `__fn_retwhole__` __rpn )
+            } {}
             = __rost_reg ( nurl_str_cat hbit `` )
             = __rost ( __ost_of_ident syms ret_first_val ) } {}
     } {}
