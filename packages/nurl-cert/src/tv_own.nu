@@ -845,7 +845,7 @@ $ `tv_core.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] . blk lines ) {
             : String l ( vec_at [String] . blk lines j )
-            ? ! ( __tow_keeps_flag l ) { ( vec_push [String] ls ( __tow_renamed l ix to ) ) } {}
+            ? ! ( __tow_keeps_flag l ) { ( vec_push [String] ls ( tow_renamed l ix to ) ) } {}
             = j + j 1
         }
         ( vec_push [LlBlock] out ( _tow_block ( string_data . blk label ) ls ) )
@@ -875,7 +875,7 @@ $ `tv_core.nu`
 }
 
 // Line `l` with each register of `ix` read as what `to` has for it, that one's own followed.
-@ __tow_renamed String l ( HashMap String i ) ix ( Vec String ) to → String {
+@ tow_renamed String l ( HashMap String i ) ix ( Vec String ) to → String {
     : ( Slice u ) t ( slice_of_str ( string_data l ) )
     : i n ( slice_len [u] t )
     : String o ( string_with_cap + n 8 )

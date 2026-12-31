@@ -26,6 +26,7 @@ $ `util.nu`
 $ `llvm_ir.nu`
 $ `tv_core.nu`
 $ `tv_own.nu`
+$ `tv_same.nu`
 
 // at most so many flags followed, and blocks
 : i TF_FLAGS 200
@@ -52,9 +53,12 @@ $ `tv_own.nu`
 // told by others (the core IR's protections are found by it), so nothing is left out but the block
 // behind a match's last question, which only goes on.
 @ tf_norm LlFn f b counted → ?LlFn {
-    ? | ! ( __tf_asks f ) > ( vec_len [LlBlock] . f blocks ) TF_BLOCKS { ^ @ ?LlFn { F } } {}
-    : TfFn g ?? ( __tf_read f ) { T x → x F → { ^ @ ?LlFn { F } } }
+    ? > ( vec_len [LlBlock] . f blocks ) TF_BLOCKS { ^ @ ?LlFn { F } } {}
+    : ~ TfFn g ?? ( __tf_read f ) { T x → x F → { ^ @ ?LlFn { F } } }
     ? | == 0 ( map_len [String i] . g flag_ix ) > ( map_len [String i] . g flag_ix ) TF_FLAGS { ^ @ ?LlFn { F } } {}
+    // (AGORA-2199: a comparison of two addresses that are one)
+    : b same ( ts_same . g blocks . g succs . g known )
+    ? ! | same ( __tf_asks f ) { ^ @ ?LlFn { F } } {}
     // (what is known of a register makes a flag known, and that another register: a few rounds)
     : ~ ( Vec b ) live ( vec_new [b] )
     : ~ i round 0
@@ -74,7 +78,202 @@ $ `tv_own.nu`
         ? && && . bc ok == 1 ( vec_len [i] ( vec_at [( Vec i )] . g succs b ) ) | ( string_starts_with . bc t_lab `then_` ) ( string_starts_with . bc e_lab `else_` ) { ^ @ ?LlFn { F } } {}
         = b + b 1
     }
-    ^ ( __tf_write f g live )
+    ?? ( __tf_write f g live ) {
+        T w → {
+            : LlFn w2 ? same ( __tf_no_dead ( __tf_no_clone w g ) ) w
+            ^ @ ?LlFn { T ?? ( tf_returns w2 ) { T z → z F → w2 } }
+        }
+        F → { ^ @ ?LlFn { F } }
+    }
+}
+
+// `f` with the blocks `blocks`.
+@ __tf_with LlFn f ( Vec LlBlock ) blocks → LlFn {
+    ^ @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread blocks ( vec_clone [String] . f slots ) }
+}
+
+// `%r = call T @__nurl_cloneif_T(i1 %c, T %v)` where %c is known to be false makes no copy: %r is %v.
+@ __tf_no_clone LlFn f TfFn g → LlFn {
+    : ( HashMap String i ) ix ( map_new [String i] )
+    : ( Vec String ) to ( vec_new [String] )
+    : ~ ( Vec LlBlock ) out ( vec_new [LlBlock] )
+    : ~ i pass 0
+    ~ < pass 2 {
+        : ~ i b 0
+        ~ < b ( vec_len [LlBlock] . f blocks ) {
+            : LlBlock blk ( vec_at [LlBlock] . f blocks b )
+            : ( Vec String ) ls ( vec_new [String] )
+            : ~ i j 0
+            ~ < j ( vec_len [String] . blk lines ) {
+                : String l ( vec_at [String] . blk lines j )
+                : String v ( __tf_not_cloned g l )
+                ? == pass 0 {
+                    ? > ( string_len v ) 0 {
+                        ( ll_map_set ix ( string_data ( ll_first_word ( string_data l ) ) ) ( vec_len [String] to ) )
+                        ( vec_push [String] to v )
+                    } {}
+                } { ? == 0 ( string_len v ) { ( vec_push [String] ls ( tow_renamed l ix to ) ) } {} }
+                = j + j 1
+            }
+            ? == pass 1 { ( vec_push [LlBlock] out @ LlBlock { ( string_clone . blk label ) ls } ) } {}
+            = b + b 1
+        }
+        = pass + pass 1
+    }
+    ^ ( __tf_with f out )
+}
+
+@ __tf_not_cloned TfFn g String l → String {
+    ? ! ( string_contains l ` @__nurl_cloneif_` ) { ^ ( string_new ) } {}
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? | ! . c is_call != 2 ( vec_len [String] . c raw_args ) { ^ ( string_new ) } {}
+    : String a ( string_trim ( vec_at [String] . c raw_args 0 ) )
+    ? ! ( string_starts_with a `i1 ` ) { ^ ( string_new ) } {}
+    ? != 0 ( __tf_val g ( ll_last_word ( string_data a ) ) ) { ^ ( string_new ) } {}
+    : String v ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) )
+    ^ ? ( ll_is_reg ( string_data v ) ) v ( string_new )
+}
+
+// `f` without the lines that only work out a register nobody reads.
+@ __tf_no_dead LlFn f0 → LlFn {
+    : ~ LlFn f f0
+    : ~ b more T
+    ~ more {
+        = more F
+        : ( HashMap String i ) uses ( map_new [String i] )
+        : ~ i b 0
+        ~ < b ( vec_len [LlBlock] . f blocks ) {
+            : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+            : ~ i j 0
+            ~ < j ( vec_len [String] ls ) {
+                : ( Slice u ) t ( slice_of_str ( string_data ( vec_at [String] ls j ) ) )
+                : ~ i k 0
+                ~ < k ( slice_len [u] t ) {
+                    ? != 37 ( slice_byte t k ) { = k + k 1 } {
+                        : ~ i z + k 1
+                        ~ && < z ( slice_len [u] t ) ( ll_is_id_ch ( slice_byte t z ) ) { = z + z 1 }
+                        : String r ( ll_cut t k - z k )
+                        : i n ( ll_map_get uses ( string_data r ) )
+                        ( ll_map_set uses ( string_data r ) ? < n 0 1 + n 1 )
+                        = k z
+                    }
+                }
+                = j + j 1
+            }
+            = b + b 1
+        }
+        : ~ ( Vec LlBlock ) out ( vec_new [LlBlock] )
+        = b 0
+        ~ < b ( vec_len [LlBlock] . f blocks ) {
+            : LlBlock blk ( vec_at [LlBlock] . f blocks b )
+            : ( Vec String ) ls ( vec_new [String] )
+            : ~ i j 0
+            ~ < j ( vec_len [String] . blk lines ) {
+                : String l ( vec_at [String] . blk lines j )
+                ? && ( __tf_pure l ) == 1 ( ll_map_get uses ( string_data ( ll_first_word ( string_data l ) ) ) ) { = more T } { ( vec_push [String] ls ( string_clone l ) ) }
+                = j + j 1
+            }
+            ( vec_push [LlBlock] out @ LlBlock { ( string_clone . blk label ) ls } )
+            = b + b 1
+        }
+        : LlFn g ( __tf_with f out )
+        = f g
+    }
+    ^ f
+}
+
+@ __tf_pure String l → b {
+    ? ! ( string_starts_with l `  %` ) { ^ F } {}
+    : i eq ( nurl_str_find ( string_data l ) ` = ` )
+    ? < eq 0 { ^ F } {}
+    : ( Slice u ) t ( slice_of_str ( string_data l ) )
+    : i p + eq 3
+    ? ( ll_at t p `load ` ) { ^ ! | ( string_contains l ` volatile ` ) ( string_contains l ` atomic ` ) } {}
+    ^ | | | ( ll_at t p `extractvalue ` ) ( ll_at t p `select ` ) | ( ll_at t p `icmp ` ) ( ll_at t p `insertvalue ` ) | | ( ll_at t p `and i1 ` ) ( ll_at t p `or i1 ` ) | ( ll_at t p `xor i1 ` ) ( ll_at t p `getelementptr ` )
+}
+
+// `f` with its one return, a block that only reads the result out of its slot, at the end of each way
+// to it: no paths meet there, whose slots need hold the same. None where it has no such block.
+@ tf_returns LlFn f → ?LlFn {
+    : ~ i at -1
+    : ~ i b 1
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        ? ( __tf_only_returns . ( vec_at [LlBlock] . f blocks b ) lines ) {
+            ? >= at 0 { ^ @ ?LlFn { F } } {}
+            = at b
+        } {}
+        = b + b 1
+    }
+    ? < at 0 { ^ @ ?LlFn { F } } {}
+    : LlBlock last ( vec_at [LlBlock] . f blocks at )
+    : String go ( string_from `  br label %` )
+    ( string_push_str go ( string_data . last label ) )
+    : String name ( string_from `%` )
+    ( string_push_str name ( string_data . last label ) )
+    // (each way to it a plain one)
+    : ~ i ways 0
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? ( string_eq l go ) { = ways + ways 1 } { ? ( ll_has_reg_tok ( string_data l ) ( string_data name ) ) { ^ @ ?LlFn { F } } {} }
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ? | < ways 2 > ways 200 { ^ @ ?LlFn { F } } {}
+    : ~ ( Vec LlBlock ) out ( vec_new [LlBlock] )
+    : ~ i n 0
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks b )
+        ? != b at {
+            : ( Vec String ) ls ( vec_new [String] )
+            : ~ i j 0
+            ~ < j ( vec_len [String] . blk lines ) {
+                : String l ( vec_at [String] . blk lines j )
+                ? ! ( string_eq l go ) { ( vec_push [String] ls ( string_clone l ) ) } {
+                    = n + n 1
+                    : ( HashMap String i ) ix ( map_new [String i] )
+                    : ( Vec String ) to ( vec_new [String] )
+                    : ~ i k 0
+                    ~ < k ( vec_len [String] . last lines ) {
+                        : String m ( vec_at [String] . last lines k )
+                        ? ( string_starts_with m `  %` ) {
+                            : String r ( ll_first_word ( string_data m ) )
+                            : String r2 ( string_clone r )
+                            ( string_push_str r2 `.zret` )
+                            ( string_push_int r2 n )
+                            ( ll_map_set ix ( string_data r ) ( vec_len [String] to ) )
+                            ( vec_push [String] to r2 )
+                        } {}
+                        ( vec_push [String] ls ( tow_renamed m ix to ) )
+                        = k + k 1
+                    }
+                }
+                = j + j 1
+            }
+            ( vec_push [LlBlock] out @ LlBlock { ( string_clone . blk label ) ls } )
+        } {}
+        = b + b 1
+    }
+    ^ @ ?LlFn { T ( __tf_with f out ) }
+}
+
+// Loads, and a return?
+@ __tf_only_returns ( Vec String ) ls → b {
+    : i n ( vec_len [String] ls )
+    ? | < n 2 > n 8 { ^ F } {}
+    ? ! ( string_starts_with ( vec_at [String] ls - n 1 ) `  ret ` ) { ^ F } {}
+    : ~ i j 0
+    ~ < j - n 1 {
+        : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls j ) ) )
+        ? != . ld status 1 { ^ F } {}
+        = j + j 1
+    }
+    ^ T
 }
 
 // Is there a value's join with an `i1` one right behind?

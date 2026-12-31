@@ -6165,6 +6165,13 @@ $ `tv_init.nu`
             F → {}
         }
     } {}
+    // (AGORA-2199) …and paths that meet only to return, each to its own return
+    ? && && == . r status 1 ! env_held | ( string_ends_with . r reason `incompatible drop states at control-flow join` ) ( string_ends_with . r reason `with drop states the model cannot join` ) {
+        ?? ( tf_returns f00 ) {
+            T g → { = r ( __tv_check_cases g m ctx journal ) }
+            F → {}
+        }
+    } {}
     // (AGORA-1974) what no walk of owners asks: a slot read with nothing in it
     ? != . r status 0 { ^ ? && by_form == . r status 1 ( __tv_res_one ( string_data . f000 name ) ) r } {}
     // (AGORA-2130) …nor what the journal has of a slot that is no owner there: it names none of a
