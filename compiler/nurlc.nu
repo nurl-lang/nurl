@@ -26794,6 +26794,18 @@ inline @ st_nextv i st i v → i {
     ^ ( __take_payload st av line direct T )
 }
 
+// Is `path` of `vid`, which ends in a payload, one of a value of the program's own enum,
+// or of an option or a result such an enum keeps, at any depth?
+@ __ep_in_enum i vid i path → b {
+    : ~ i q path
+    ~ && != q 0 ( ee_is_pay ( ep_last q ) ) {
+        = q ( ep_parent q )
+        : i t ( eng_ty_of ( pl_make vid q ) )
+        ? && != t ET_NONE == ( et_kind t ) EK_NAMED { ^ T } {}
+    }
+    ^ F
+}
+
 // (`gives`: what an owner taken is itself a second name of goes with it. A
 // `:` binding of a block or a join goes on borrowing that, and gives it away
 // where it is given away.)
@@ -26815,14 +26827,14 @@ inline @ st_nextv i st i v → i {
         // elements for the next run, as eng_slot_take says. AGORA-1915)
         ? && && star && >= ( fv_pidx vid ) 0 < ( fv_pidx vid ) g_f_ncap && != ( eng_ty_of a ) ET_NONE ! ( et_copyable ( eng_ty_of a ) ) { ^ F } {}
         ? & != path 0 ( ee_is_pay ( ep_last path ) ) {
-            : i parent ( eng_ty_of ( pl_make vid ( ep_parent path ) ) )
             : i pty ( eng_ty_of a )
-            ? & & & & != parent ET_NONE == ( et_kind parent ) EK_NAMED != pty ET_NONE ( et_owning pty ) ! ( et_copyable pty ) {
+            ? && && != pty ET_NONE ( et_owning pty ) && ! ( et_copyable pty ) ( __ep_in_enum vid path ) {
                 // the payload of an enum of the program's is taken out of
                 // its slot, which is left empty: one that cannot be copied
                 // has no empty state, so the enum keeps it and the arm is
                 // lent it. An option's or a result's payload is handed
-                // over, and its option with it.
+                // over, and its option with it; one that an enum keeps goes
+                // nowhere either, nor what is in it (AGORA-2149).
                 ^ F
             } {}
         } {}

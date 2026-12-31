@@ -129,6 +129,36 @@ $ `scene.nu`
     ^ world
 }
 
+// Which nodes are not shown: those that are hidden, and what hangs on them. Each is asked
+// once: on the way up from one the answer of a node already known holds for all below it.
+@ __hidden_of ( Vec SceneNode ) nodes → ( Vec b ) {
+    : i n ( vec_len [SceneNode] nodes )
+    : ( Vec b ) hidden ( vec_zeroed [b] n )
+    : ( Vec b ) known ( vec_zeroed [b] n )
+    : ( Vec i ) chain ( vec_new [i] )
+    : ~ i k 0
+    ~ < k n {
+        : ~ i at k
+        ~ & & >= at 0 < at n ! ( vec_at [b] known at ) {
+            ( vec_put [b] known at T )
+            ( vec_push [i] chain at )
+            = at . ( vec_at [SceneNode] nodes at ) parent
+        }
+        // (in a ring the node it closes at is not answered yet, and says no)
+        : ~ b h & & >= at 0 < at n ( vec_at [b] hidden at )
+        : ~ i j - ( vec_len [i] chain ) 1
+        ~ >= j 0 {
+            : i c ( vec_at [i] chain j )
+            = h | h . ( vec_at [SceneNode] nodes c ) hidden
+            ( vec_put [b] hidden c h )
+            = j - j 1
+        }
+        ( vec_clear [i] chain )
+        = k + k 1
+    }
+    ^ hidden
+}
+
 @ pose_at Scene sc i anim f t → Pose {
     : ( Vec i ) which ( vec_new [i] )
     ( vec_push [i] which anim )
@@ -187,21 +217,7 @@ $ `scene.nu`
         ( vec_push [Aff] local ? ( vec_at [b] moved k ) ( aff_trs . r t . r r . r s ) . ( vec_at [SceneNode] . sc nodes k ) m )
         = k + k 1
     }
-    : ~ ( Vec b ) hidden ( vec_with_cap [b] n )
-    = k 0
-    ~ < k n {
-        : ~ b h F
-        : ~ i p k
-        : ~ i steps 0
-        ~ & & >= p 0 < p n & ! h <= steps n {
-            = h . ( vec_at [SceneNode] . sc nodes p ) hidden
-            = p . ( vec_at [SceneNode] . sc nodes p ) parent
-            = steps + steps 1
-        }
-        ( vec_push [b] hidden h )
-        = k + k 1
-    }
-    ^ @ Pose { ( __worlds . sc nodes local ) weights hidden }
+    ^ @ Pose { ( __worlds . sc nodes local ) weights ( __hidden_of . sc nodes ) }
 }
 
 @ __aff12 ( Vec f32 ) v i k → Aff {

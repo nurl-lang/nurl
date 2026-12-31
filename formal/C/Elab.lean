@@ -5083,9 +5083,11 @@ def enumLentB (tops : List (List W)) (body : List (List W)) : Nat → Nat → Bo
     | some (_ :: _ :: h :: w :: _) =>
       if h == kCall then
         let sm : Summary := headNF (sumOf tops w)
-        -- (AGORA-2030: or on some calls, an answer in an owner cell)
+        -- (AGORA-2030: or on some calls, an answer in an owner cell;
+        -- AGORA-2104: or an answer that holds nothing on the others,
+        -- json_obj_get's `None`: a lend, as the call's own result is)
         (callLendsB sm && (sm.val kRetost).isNone) ||
-          (sm.val kRetdyn == some [49] && (sm.val kRetost).isSome && (sm.val kLkind).isSome)
+          (sm.val kRetdyn == some [49] && (sm.val kLkind).isSome)
       else h == kUse && (match vref w with
         | some z => enumLentB tops body n z
         | none => false)
@@ -8975,6 +8977,33 @@ def goSliceStore (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (
     pure (seqS (.seq ev (.letv x at_ .skip)) r)
   | [] => M.fail
 
+/-- (AGORA-2102, the translator's `__borrow_given_owner`) Is `assign vY more` an
+    owner given to a borrow: a temporary, or a binding with a drop flag of its
+    own (4096), given to a `: ~` cursor that `rhsS` binds to a borrow (of a
+    parameter or a binding, no view, not handed over for good, `movedOnB`), of
+    a type that is no number and no struct of numbers and views alone? One
+    binding of A2's is no borrow on some runs and an owner on others. -/
+def borrowGivenOwnerB (c : Ctx) (y : Nat) (more : List W) : Bool :=
+  match more with
+  | [w2, w3] =>
+    w2 == kUse && (match lastVar c.rvars y, (vref w3).bind (lastVar c.rvars) with
+      | some (_, 1, fy, _), some (_, kt, ft, _) =>
+        bitB fy 0 && (kt == 2 || kt == 1 && bitB ft 12) &&
+          (match c.body.findK? (fun l => match l with
+              | [w0, w1, _, _] => w0 == kLet && w1 == idW y
+              | _ => false) with
+           | some [_, _, h, w] => h == kUse && (match vref w with
+              | some z => (match c.kind z with | some 0 | some 1 => true | _ => false) &&
+                  !c.views.containsK z && !movedOnB c y z &&
+                  (match c.vl z with
+                   | some .int => false
+                   | some t => !numsViewsB t
+                   | none => false)
+              | none => false)
+           | _ => false)
+      | _, _ => false)
+  | _ => false
+
 /-- `assign h1 more…`. -/
 def goAssign (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more : List W) : M Stmt := do
   -- (AGORA-1323) a number stored into a struct's field: the right-hand
@@ -9008,6 +9037,8 @@ def goAssign (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more
     else if (c.cl.dtorF (tyD c.rvars y kEmpty)).isSome then M.fail
     -- (AGORA-1116) nor is an owner a value a binding holds without owning it
     else if ownerGivenUnowned c y more then M.fail
+    -- (AGORA-2102) nor a borrow an owner, in a block of its own
+    else if (splitS c y more).isNone && borrowGivenOwnerB c y more then M.fail
     else do
       let (pre, rv, cps, x2) ← asgPre c y more
       let r ← g c false rest tail

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.33.19] — 2026-12-31
+
+### Fixed
+
+- **Three edits that `tv` let through** (AGORA-2200), each of LLVM that nurlc does not write. An `if` that is made to go one way only no longer switches off the protection of a binding that is found by counting `if`s: the function keeps the answer it had. Between a closure's store over another and the release of the old one's environment nothing is called, another environment's release included, as a destructor may stop there. And the address of a value read in place is known by whatever name: out of a slot, out of memory, worked out again. None of 241,000 functions of 323 programs loses its answer.
+
+## [0.33.18] — 2026-12-31
+
+### Fixed
+
+- **One function cost a program its certificate** (AGORA-2102, AGORA-2104) where a name in it is a borrow on some paths and an owner on others: `: ~ String body trimmed … = body inner` in a branch, or `?? ( json_obj_get p k ) { T v → v F _ → @ Json { JNull } }`. The checker's bindings are one or the other. The function has no term now and is assumed, by name in the certificate, and the rest of the program is checked. The payload of an option that a call lends on some calls, and that holds nothing on the others, was taken for the function's own. `mermaid-server`, `f5tts` and `anomaly` were refused for it.
+
 ## [0.33.17] — 2026-12-30
 
 ### Fixed
