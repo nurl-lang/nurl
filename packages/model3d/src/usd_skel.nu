@@ -47,6 +47,8 @@ $ `usd_mesh.nu`
     : ( Vec f ) rest ( us_nums_at s ( us_attr s p US_REST_TRANSFORMS ) 0.0 )
     : ( Vec f ) bind ( us_nums_at s ( us_attr s p US_BIND_TRANSFORMS ) 0.0 )
     : i first ( vec_len [SceneNode] . sc nodes )
+    // (each joint is a node and a place, once more for every skeleton that is the same)
+    ? ( us_stage_may s n 700 ) {} { ^ @ UsBones { . p path node first ( vec_new [i] ) ( vec_new [f] ) } }
     : ( HashMap i i ) places ( map_new [i i] )
     : ~ i k 0
     ~ < k n { ( _fb_put places ( vec_at [i] joints k ) k ) = k + k 1 }
@@ -63,7 +65,7 @@ $ `usd_mesh.nu`
         }
         : ~ i cut whole
         ~ & > cut 0 != 47 ( string_get t - cut 1 ) { = cut - cut 1 }
-        : ~ SceneNode nd ( scene_node_new ( string_data ( string_substr t cut - whole cut ) ) ? >= up 0 + first up node ( nothing ) )
+        : ~ SceneNode nd ( scene_node_new ( string_data ( _tx_name ( slice_window [u] ( string_bytes t ) cut - whole cut ) ) ) ? >= up 0 + first up node ( nothing ) )
         : ~ Aff m ? >= ( vec_len [f] rest ) * 16 + k 1 ( us_aff_of rest * 16 k ) ( __from_bind bind k up )
         = . m t ( v3_scale . m t . clock unit )
         ( node_place nd m )
@@ -305,7 +307,7 @@ $ `usd_mesh.nu`
                 ? ( us_may . s state ( vec_len [i32] point ) 24 ) {} { ^ }
                 : ( Vec f32 ) dn ( vec_at [( Vec f32 )] . b nrm k )
                 : Morph m @ Morph {
-                    ( us_text . s names . b name ) ( poly_deltas ( vec_at [( Vec f32 )] . b pos k ) point place )
+                    ( us_text_name . s names . b name ) ( poly_deltas ( vec_at [( Vec f32 )] . b pos k ) point place )
                     ? == ( vec_len [f32] dn ) 0 ( vec_new [f32] ) ( poly_deltas dn point ( aff_one ) )
                 }
                 ( vec_push [Morph] . ( vec_at [Part] parts j ) morphs m )

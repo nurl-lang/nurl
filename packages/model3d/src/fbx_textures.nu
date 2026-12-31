@@ -52,7 +52,7 @@ $ `fbx_poly.nu`
     : ~ i k 0
     ~ < k n {
         ? | ( vec_at [b] missing k ) ! ( tex_there p k ) {
-            : i _t ( scene_texture sc ( texture_new ( string_data . ( vec_at [TexSource] . p sources k ) name ) ( image_new 0 0 4 ) T ) )
+            : i _t ( scene_texture sc ( texture_new ( string_data ( _tx_name ( string_bytes . ( vec_at [TexSource] . p sources k ) name ) ) ) ( image_new 0 0 4 ) T ) )
         } {}
         = k + k 1
     }
@@ -131,7 +131,7 @@ $ `fbx_poly.nu`
 }
 
 @ __put_texture inout TexPool p inout Scene sc String key i source Image im b srgb TexWay w → i {
-    : ~ Texture t ( texture_new ( string_data . ( vec_at [TexSource] . p sources source ) name ) im srgb )
+    : ~ Texture t ( texture_new ( string_data ( _tx_name ( string_bytes . ( vec_at [TexSource] . p sources source ) name ) ) ) im srgb )
     = . t wrap_u . w u
     = . t wrap_v . w v
     = . t nearest . w nearest

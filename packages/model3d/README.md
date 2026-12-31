@@ -169,7 +169,8 @@ are.
 ## Damaged files
 
 A file is not trusted. Every count, offset and index is checked before it is used,
-what a file may unfold to is bounded by what it holds, and an answer is a scene or
+what a file may unfold to is bounded by what it holds, names of more than 1,000 bytes are
+cut there, and an answer is a scene or
 a reason. An `around_dir` gives a model only files under its own directory, by
 name and after links are followed; a directory that others may change while it is
 read is not one to trust with that. The same picture under several names is read

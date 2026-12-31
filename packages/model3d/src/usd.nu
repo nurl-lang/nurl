@@ -153,7 +153,7 @@ $ `usd_skel.nu`
     : UsXform x ? | == type 0 == type US_T_SCOPE @ UsXform { ( vec_new [UsOp] ) F } ( us_xform . b s p )
     : b top | < . above node 0 . x reset
     : i node ( vec_len [SceneNode] . sc nodes )
-    : String name ( us_text . . b s names ( us_last . . b s names . p path ) )
+    : String name ( us_text_name . . b s names ( us_last . . b s names . p path ) )
     : ~ SceneNode nd ( scene_node_new ( string_data name ) ? top -1 . above node ( nothing ) )
     ( node_place nd ( __stands b x top t0 ) )
     = . nd hidden == ( us_token_at . b s p US_VISIBILITY t0 ) US_INVISIBLE
@@ -337,7 +337,7 @@ $ `usd_skel.nu`
     ? > ng 1 { ( __only . cage m groups 0 ) } {}
     : b _f ( vec_insert [Poly] cages 0 . cage m )
     : UsDress dress @ UsDress { worn colored ( us_flag . b s p US_DOUBLE_SIDED F ) }
-    : ~ Mesh mesh ( mesh_new ( string_data ( us_text . . b s names ( us_last . . b s names . p path ) ) ) )
+    : ~ Mesh mesh ( mesh_new ( string_data ( us_text_name . . b s names ( us_last . . b s names . p path ) ) ) )
     // a surface that is told to be one, and that nothing bends, waits: how fine it
     // gets is known when all of them are (a mesh that names no scheme is what its
     // polygons are)
@@ -383,7 +383,7 @@ $ `usd_skel.nu`
         } {}
     } {}
     : b colored > ( vec_len [f32] . q col ) 0
-    : ~ Mesh mesh ( mesh_new ( string_data ( us_text . . b s names ( us_last . . b s names . p path ) ) ) )
+    : ~ Mesh mesh ( mesh_new ( string_data ( us_text_name . . b s names ( us_last . . b s names . p path ) ) ) )
     ( vec_push [Part] . mesh parts q )
     : PolyFrom from ( poly_from )
     : ( Vec i32 ) point ( vec_with_cap [i32] np )
@@ -555,12 +555,11 @@ $ `usd_skel.nu`
     // (what has another's parts wears what that one does)
     ~ x . b shaped {
         : ( Vec Part ) from . ( vec_at [Mesh] . sc meshes . x from ) parts
-        : ( Vec Part ) to . ( vec_at [Mesh] . sc meshes . x mesh ) parts
+        : ~ ( Vec Part ) to . ( vec_at [Mesh] . sc meshes . x mesh ) parts
         : ~ i k 0
         ~ < k ( vec_len [Part] to ) {
-            : ~ Part p ( mem_dup ( vec_at [Part] to k ) )
-            = . p material . ( vec_at [Part] from k ) material
-            ( vec_put [Part] to k p )
+            : i wears . ( vec_at [Part] from k ) material
+            : b _u ( vec_update [Part] to k \ inout Part q → v { = . q material wears } )
             = k + k 1
         }
     }
