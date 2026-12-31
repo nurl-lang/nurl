@@ -115,25 +115,31 @@ $ `llvm_ir.nu`
             : i si ( ll_map_get slot_ix ( string_data . ld ptr ) )
             ? && == . ld status 1 >= si 0 { ^ @ ?TsOp { T ( __ts_plain TS_WHOLE reg ( string_new ) si ) } } {}
             : i fi ( ll_map_get field_ix ( string_data . ld ptr ) )
-            ? && == . ld status 1 >= fi 0 { ^ @ ?TsOp { T ( __ts_plain TS_FIELD reg ( string_clone ( vec_at [String] field_no fi ) ) ( vec_at [i] field_slot fi ) ) } } {}
+            // (a pointer or a mark: a part of its own is told by its own type's members, not by these)
+            ? && && == . ld status 1 >= fi 0 | | ( nc_is . ld ty `i8*` ) ( nc_is . ld ty `ptr` ) ( nc_is . ld ty `i1` ) { ^ @ ?TsOp { T ( __ts_plain TS_FIELD reg ( string_clone ( vec_at [String] field_no fi ) ) ( vec_at [i] field_slot fi ) ) } } {}
         } {}
         ? ( ll_at t p `extractvalue ` ) {
             : ( Vec String ) ps ( ll_split_top t + p 13 n )
+            : String of ( __ts_operand ( vec_at [String] ps 0 ) )
+            // (a constant's members are not told)
+            ? ! ( ll_is_reg ( string_data of ) ) { ^ @ ?TsOp { T ( __ts_plain TS_GONE reg ( string_new ) -1 ) } } {}
             : ( Vec String ) nos ( vec_new [String] )
             : ~ i k 1
             ~ < k ( vec_len [String] ps ) { ( vec_push [String] nos ( string_trim ( vec_at [String] ps k ) ) ) = k + k 1 }
-            ^ @ ?TsOp { T ( __ts_op TS_MEMBER reg ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 0 ) ) ) ) ( string_new ) ( string_new ) -1 nos ) }
+            ^ @ ?TsOp { T ( __ts_op TS_MEMBER reg of ( string_new ) ( string_new ) -1 nos ) }
         } {}
         ? && ( ll_at t p `insertvalue ` ) ( string_contains l ` zeroinitializer, i8* %` ) {
             : ( Vec String ) ps ( ll_split_top t + p 12 n )
-            ? == 3 ( vec_len [String] ps ) {
-                ^ @ ?TsOp { T ( __ts_op TS_MADE reg ( ll_last_word ( string_data ( vec_at [String] ps 1 ) ) ) ( string_new ) ( string_trim ( vec_at [String] ps 2 ) ) -1 ( vec_new [String] ) ) }
+            ? && == 3 ( vec_len [String] ps ) ( string_ends_with ( vec_at [String] ps 0 ) ` zeroinitializer` ) {
+                ^ @ ?TsOp { T ( __ts_op TS_MADE reg ( __ts_operand ( vec_at [String] ps 1 ) ) ( string_new ) ( string_trim ( vec_at [String] ps 2 ) ) -1 ( vec_new [String] ) ) }
             } {}
         } {}
         ? ( ll_at t p `select i1 %` ) {
             : ( Vec String ) ps ( ll_split_top t + p 7 n )
-            ? == 3 ( vec_len [String] ps ) {
-                ^ @ ?TsOp { T ( __ts_op TS_PICK reg ( ll_last_word ( string_data ( vec_at [String] ps 0 ) ) ) ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) ) ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 2 ) ) ) ) -1 ( vec_new [String] ) ) }
+            : String yes ? == 3 ( vec_len [String] ps ) ( __ts_operand ( vec_at [String] ps 1 ) ) ( string_new )
+            : String no ? == 3 ( vec_len [String] ps ) ( __ts_operand ( vec_at [String] ps 2 ) ) ( string_new )
+            ? && > ( string_len yes ) 0 > ( string_len no ) 0 {
+                ^ @ ?TsOp { T ( __ts_op TS_PICK reg ( __ts_operand ( vec_at [String] ps 0 ) ) yes no -1 ( vec_new [String] ) ) }
             } {}
         } {}
         ^ @ ?TsOp { T ( __ts_plain TS_GONE reg ( string_new ) -1 ) }
@@ -152,6 +158,13 @@ $ `llvm_ir.nu`
         } {}
     } {}
     ^ @ ?TsOp { F }
+}
+
+// The operand `<type> %r`, or `<type> null`; empty for any other constant, whose last word may be that of
+// another one.
+@ __ts_operand String a → String {
+    : String w ( ll_last_word ( string_data ( string_trim a ) ) )
+    ^ ? | ( ll_is_reg ( string_data w ) ) ( nc_is w `null` ) w ( string_new )
 }
 
 // The registers of `f` that hold an answer known so: `known` learns 0 or 1 for each. Did it learn any?
@@ -271,7 +284,9 @@ $ `llvm_ir.nu`
 // The slots of the frame that are stored whole, read whole or by a field, and released, and named in no
 // other way; and the addresses of their fields.
 @ __ts_read ( Vec LlBlock ) blocks ( Vec ( Vec i ) ) succs → TsFn {
+    // (each with its type, of `tys`)
     : ~ ( HashMap String i ) all ( map_new [String i] )
+    : ( Vec String ) tys ( vec_new [String] )
     : ~ ( HashMap String i ) fld ( map_new [String i] )
     : ~ ( Vec String ) fof ( vec_new [String] )
     : ~ ( Vec String ) fno ( vec_new [String] )
@@ -286,17 +301,22 @@ $ `llvm_ir.nu`
                 : s l ( string_data ( vec_at [String] ls j ) )
                 ? == pass 0 {
                     : LlAlloca pa ( ll_parse_alloca l )
-                    ? && == . pa status 1 ! ( nc_is . pa ty `i1` ) { ( ll_map_set all ( string_data . pa reg ) 1 ) } {}
+                    ? && == . pa status 1 ! ( nc_is . pa ty `i1` ) {
+                        ( ll_map_set all ( string_data . pa reg ) ( vec_len [String] tys ) )
+                        ( vec_push [String] tys ( string_clone . pa ty ) )
+                    } {}
                 } {}
                 ? && == pass 1 >= ( nurl_str_find l ` = getelementptr ` ) 0 {
                     : String base ( __ts_field l )
                     ? && > ( string_len base ) 0 ( ll_map_has all ( string_data base ) ) {
+                        // (by the members of another type, they are others)
+                        ? ! ( string_eq ( __ts_field_ty l ) ( vec_at [String] tys ( ll_map_get all ( string_data base ) ) ) ) { ( ll_map_set bad ( string_data base ) 1 ) } {}
                         ( ll_map_set fld ( string_data ( ll_first_word l ) ) ( vec_len [String] fof ) )
                         ( vec_push [String] fof base )
                         ( vec_push [String] fno ( ll_last_word l ) )
                     } {}
                 } {}
-                ? == pass 2 { ( __ts_named l all fld fof bad ) } {}
+                ? == pass 2 { ( __ts_named l all tys fld fof bad ) } {}
                 = j + j 1
             }
             = b + b 1
@@ -343,8 +363,15 @@ $ `llvm_ir.nu`
     ^ ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) )
 }
 
+// T of such a line.
+@ __ts_field_ty s l → String {
+    : i at ( nurl_str_find l ` = getelementptr ` )
+    : ( Slice u ) t ( slice_of_str l )
+    ^ ( string_trim ( vec_at [String] ( ll_split_top t + at 17 ( slice_len [u] t ) ) 0 ) )
+}
+
 // Line `l`: each slot that it names in another way than those is `bad`.
-@ __ts_named s l ( HashMap String i ) all ( HashMap String i ) fld ( Vec String ) fof inout ( HashMap String i ) bad → v {
+@ __ts_named s l ( HashMap String i ) all ( Vec String ) tys ( HashMap String i ) fld ( Vec String ) fof inout ( HashMap String i ) bad → v {
     : ( Slice u ) t ( slice_of_str l )
     : i n ( slice_len [u] t )
     : LlStore st ( ll_parse_store l )
@@ -363,7 +390,9 @@ $ `llvm_ir.nu`
             ? | ( ll_map_has all rs ) >= fi 0 {
                 = seen + seen 1
                 : b whole < fi 0
-                : b fine | | && == . ld status 1 ( nc_is . ld ptr rs ) && && whole == . st status 1 && ( nc_is . st ptr rs ) ! ( nc_is . st val rs ) | makes && released whole
+                // (what is read or stored whole is of the slot's own type)
+                : String ty ? whole ( string_clone ( vec_at [String] tys ( ll_map_get all rs ) ) ) ( string_new )
+                : b fine | | && == . ld status 1 && ( nc_is . ld ptr rs ) | ! whole ( string_eq . ld ty ty ) && && whole == . st status 1 && && ( string_eq . st ty ty ) ( nc_is . st ptr rs ) ! ( nc_is . st val rs ) | makes && released whole
                 ? ! fine { ( ll_map_set bad ( string_data ? whole r ( vec_at [String] fof ? < fi 0 0 fi ) ) 1 ) } {}
             } {}
             = k z
