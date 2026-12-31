@@ -2942,14 +2942,20 @@ $ `marks.nu`
     ^ ( string_new )
 }
 
+// (AGORA-2170) Does the function hand back raw text that is its own on some
+// paths and a literal on all the others (its summary's `ret_text=1`), as an
+// owned result? (C.Elab's retTextB.)
+@ __ret_text TlMod m TlSt t → b { ^ & . t res_own ( __eq ( __sval m ( __name m . t p ) `ret_text` `` ) `1` ) }
+
 // (AGORA-1669) Is variable `k`, handed back, copied by nurlc there: raw text
 // the term has as a view, where the function's answer is the caller's own on
-// every call (its summary's `ret_owned=str`)? A buffer handed over that
+// every call (its summary's `ret_owned=str`), or on all but those that hand
+// back a literal (`ret_text=1`, AGORA-2170)? A buffer handed over that
 // someone else owns would be released twice. (C.Elab's retCopyB.)
 @ __ret_copied TlMod m inout TlSt t i k → b {
     ? > ( string_len ( __nums_copied m t k ) ) 0 { ^ T } {}
     ? | ! . t res_own ! ( __eq ( __vtyd m . t p k `` ) `i8*` ) { ^ F } {}
-    ? ! ( __eq ( __sval m ( __name m . t p ) `ret_owned` `` ) `str` ) { ^ F } {}
+    ? ! | ( __eq ( __sval m ( __name m . t p ) `ret_owned` `` ) `str` ) ( __ret_text m t ) { ^ F } {}
     ^ ?? ( __vlean m t k ) {
         T ty → ( __eq ( string_data ty ) `(.slice .int)` )
         F _ → F
@@ -9972,6 +9978,15 @@ $ `marks.nu`
                 = asg ( __f2 `(.assign % (.slit %))` ( string_data rs ) ? == 0 ( string_len lb ) `[]` ( string_data lb ) )
             } {
                 : ~ b cp F
+                ? & ( __eq h1 `c` ) ( __ret_text m t ) {
+                    // (AGORA-2170) a literal, where the other answers are the
+                    // function's own: text that no one releases, a fresh buffer
+                    // to the caller, who would release it
+                    ? g_tl_vals { ^ @ !b String { F ( __u m p `a text copied where it is handed back (values)` ) } } {}
+                    : i x ( __fresh t )
+                    = asg ( __new_s m t x `.new .int` ( string_data ( __f2 `(.assign % (.var %))` ( string_data rs ) ( string_data ( __ns x ) ) ) ) )
+                    = cp T
+                } {}
                 ? & ( __vref h1 ) ( __ret_copied m t ( __pint_from h1 1 ) ) {
                     // (AGORA-1669) a view of text, where the function hands
                     // back text of its own: nurlc's copy, a fresh buffer

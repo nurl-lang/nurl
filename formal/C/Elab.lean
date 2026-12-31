@@ -206,6 +206,8 @@ def kThreads : W := 0x173646165726874
 def kSink : List Nat := [115, 105, 110, 107]
 def kKeeps : List Nat := [107, 101, 101, 112, 115]
 def kRetOwned : List Nat := [114, 101, 116, 95, 111, 119, 110, 101, 100]
+/-- `ret_text` (AGORA-2170). -/
+def kRetText : List Nat := [114, 101, 116, 95, 116, 101, 120, 116]
 def kRetUnowned : List Nat := [114, 101, 116, 95, 117, 110, 111, 119, 110, 101, 100]
 def kRviews : List Nat := [114, 118, 105, 101, 119, 115]
 def kDrops : List Nat := [100, 114, 111, 112, 115]
@@ -8679,16 +8681,27 @@ def numsCopyTy (c : Ctx) (h : W) : Option Ty :=
     | none => none
   | none => none
 
+/-- (AGORA-2170, the translator's `__ret_text`) Does the function hand back raw
+    text that is its own on some paths and a literal on all the others
+    (`ret_text=1`), as an owned result? -/
+def retTextB (c : Ctx) : Bool := !c.resLent && c.sum.val kRetText == some [49]
+
+example : kRetText = bytesOf "ret_text" := by decide +kernel
+
 /-- (AGORA-1669, the translator's `__ret_copied`) Is `h`, handed back, copied
     by nurlc there: raw text the term has as a view, where the function's
-    answer is the caller's own on every call (`ret_owned=str`)? A buffer
-    handed over that someone else owns would be released twice. -/
+    answer is the caller's own on every call (`ret_owned=str`), or on all but
+    those that hand back a literal (`retTextB`)? A buffer handed over that
+    someone else owns would be released twice. -/
 def retCopyB (c : Ctx) (h : W) : Bool :=
   (numsCopyTy c h).isSome ||
   match vref h with
-  | some k => !c.resLent && tyD c.rvars k kEmpty == kI8p && c.sum.val kRetOwned == some [115, 116, 114] &&
-      c.vl k == some (.slice .int)
-  | none => false
+  | some k => !c.resLent && tyD c.rvars k kEmpty == kI8p &&
+      (c.sum.val kRetOwned == some [115, 116, 114] || retTextB c) && c.vl k == some (.slice .int)
+  -- (AGORA-2170) a literal, where the other answers are the function's own:
+  -- text that no one releases, a fresh buffer to the caller, who would
+  -- release it
+  | none => h == kC && retTextB c
 
 example : [115, 116, 114] = bytesOf "str" := by decide +kernel
 
@@ -8699,6 +8712,9 @@ def retCopyS (c : Ctx) (h : W) : M Stmt :=
     let r ← M.fresh
     let (pre, x) ← anyNumsS t
     pure (wrapPre ((r, .fst (c.var k)) :: pre) (.assign c.rslot (.var x)))
+  | _, none => do
+  let x ← M.fresh
+  pure (newS c x .int (.assign c.rslot (.var x)))
   | _, _ => do
   let x ← M.fresh
   let (pre, st) ← readWrap c h (newS c x .int (.assign c.rslot (.var x)))

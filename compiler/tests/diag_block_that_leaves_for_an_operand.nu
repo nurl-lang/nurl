@@ -29,4 +29,7 @@ $ `stdlib/std/channel.nu`
 // (…nor for a binding: the error stands there, not in the select's own text.)
 @ bound ( Channel i ) a → i { ~ T { : i y ?? { [i] a → x { break } } } ^ 0 }
 
+// A '?' with two such arms gives none either (AGORA-2194).
+@ joined → i { ~ T { ( nurl_println_int ? T { break } { continue } ) } ^ 0 }
+
 @ main → i { ^ 0 }

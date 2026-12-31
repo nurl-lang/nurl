@@ -205,7 +205,7 @@ esac
 # (the accepted ones among EXPECT_CERTIFY: a refused program gets no Elab.lean)
 have_elab=$(sed -n 's/^ok \(.*\) accepted (elab)$/\1/p' "$TMP/progs.txt" | sort | tr '\n' ' ')
 want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec \
-    loop_with_continue_and_break loop_left_by_a_return_alone moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
+    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
@@ -7420,6 +7420,29 @@ EOF2
 done
 if [ -z "$bo" ]; then ok "a name that is a borrow on one path and an owner on another: its function assumed, by name, the program accepted (3 programs)"
 else bad "a name that is a borrow on one path and an owner on another:$bo"; fi
+
+echo "== 3z15. text of its own or a literal, and a parameter's beside them (AGORA-2170)"
+# nurlc says ret_text=1 of a function whose every answer is its own or a
+# literal (certify text_of_its_own_or_a_literal). One path that hands back a
+# parameter's text, and it does not: the answer is somebody else's there.
+cat > "$UR/rtx.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+
+@ h s x b f i k → s {
+    ? f { ^ ( nurl_str_cat x `b` ) } {}
+    ? > k 0 { ^ x } {}
+    ^ ``
+}
+
+@ main → i { ^ - ( nurl_str_len ( h `a` F 1 ) ) 1 }
+NU
+"$NURLC" --emit-core tools/ncore/certify/text_of_its_own_or_a_literal.nu 2> /dev/null | grep -P "^sum\t" > "$UR/rta.sum"
+"$NURLC" --emit-core "$UR/rtx.nu" 2> /dev/null | grep -P "^sum\t" > "$UR/rtx.sum"
+"$C" certify "$UR/rtx.nu" "${CA[@]}" > "$UR/rtx.out" 2>&1; crc=$?
+if [ "$(grep -c "ret_text=1" "$UR/rta.sum")" = 2 ] && grep -qP "^sum\th\t" "$UR/rtx.sum" && ! grep -q "ret_text" "$UR/rtx.sum" && [ "$crc" != 0 ] && ! grep -q "^accepted" "$UR/rtx.out"; then
+    ok "text of its own or a literal is said (ret_text), and not where a parameter's text is handed back beside them: that one gets no certificate"
+else bad "text of its own or a literal (ret_text), a parameter's beside them (certify rc $crc)"; cut -c1-200 "$UR/rta.sum" "$UR/rtx.sum"; tail -n 3 "$UR/rtx.out"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
