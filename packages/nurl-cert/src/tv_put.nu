@@ -1,0 +1,492 @@
+// tv_put.nu — a value put into memory where another was taken out, for the drop validator (tv.nu)
+//
+// A place in memory that no slot of the function is holds one owner. `= . p f v` and mem_replace
+// take the old one out and put the new one in:
+//
+//     %o = load T, T* %p                      the old value, into a slot …
+//     store T zeroinitializer, ptr %p         … its place emptied, or
+//     store T %v, T* %p                       … the new one over it, and then
+//     call void @__nurl_rawdrop.<n>(i1 true, ptr %s)     the old one released out of the slot
+//
+// or, where its destructor cannot stop half way, the old one is released first, by its register.
+//
+// The walk takes what is loaded so for a new value of the function's, and had no answer for the one
+// put in: whose it is after is written nowhere. It goes with the place, which held no owner at that
+// moment: its value was taken out whole above, in the same block, and between the two there is no
+// call but that release, and nothing is stored in memory. So it is read as handed to a sink (`@__tv.let_go`), and
+// `@__nurl_rawdrop.<n>`, whose body is asked for on its own (tv_help.nu), as the release it is, of
+// the type in the slot (AGORA-2172). A put with nothing taken out above stays, and has no answer.
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/hashmap.nu`
+$ `util.nu`
+$ `llvm_ir.nu`
+$ `tv_core.nu`
+$ `tv_glue.nu`
+
+// The runtime's functions that give the address of a new block.
+: s TP_ALLOCATES `nurl_malloc nurl_alloc nurl_zalloc`
+
+// What a function's registers are made as, its slots, and what each slot given one value is given.
+: TpIn { ( HashMap String i ) at ( Vec String ) defs ( HashMap String i ) slot ( Vec String ) slot_ty ( HashMap String i ) puts ( Vec String ) given }
+
+// `f` with each such put, and each release of an old value, read as said; none where it has none.
+@ tp_norm LlMod m TvCtx ctx LlFn f i has → ?LlFn {
+    // (a slot's release, or a value put in where one was taken out)
+    ? && ( __tp_or_not has 2 ) | ( __tp_or_not has 1 ) ( __tp_or_not has 4 ) { ^ @ ?LlFn { F } } {}
+    : TpIn in ( __tp_in f )
+    : ~ ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+    : ~ b any F
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks b )
+        : ~ ( Vec String ) out ( vec_clone [String] . blk lines )
+        : ~ i j 0
+        ~ < j ( vec_len [String] . blk lines ) {
+            : String l ( vec_at [String] . blk lines j )
+            ? ( string_starts_with l `  call void @__nurl_rawdrop.` ) {
+                : String to ( __tp_release m ctx in l )
+                ? > ( string_len to ) 0 { = any T ( vec_set [String] out j to ) } {}
+            } {}
+            ? ( string_starts_with l `  store ` ) { ? ( __tp_put m ctx in . blk lines j out ) { = any T } {} } {}
+            = j + j 1
+        }
+        ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . blk label ) out } )
+        = b + b 1
+    }
+    ? ! any { ^ @ ?LlFn { F } } {}
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
+}
+
+// What `f` has of these, in one look (few functions have any): 1, it puts a value that owns, held by a
+// register, into memory; 2, it releases a value out of a slot by `@__nurl_rawdrop.<n>`; 4, it empties
+// a place, or releases a value by its register.
+@ tp_marks LlMod m TvCtx ctx LlFn f → i {
+    : ( HashMap String i ) slot ( map_new [String i] )
+    : ~ i has 0
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : s l ( string_data ( vec_at [String] ls j ) )
+            : ( Slice u ) t ( slice_of_str l )
+            : i c ? > ( slice_len [u] t ) 9 ( slice_byte t 2 ) 0
+            ? && == c 37 == b 0 {
+                : i e ( nurl_str_find l ` = alloca ` )
+                ? > e 0 { ( ll_map_set slot ( string_data ( ll_cut t 2 - e 2 ) ) 1 ) } {}
+            } {}
+            ? && == c 99 ( ll_at t 7 `void @__` ) {
+                ? ( ll_at t 13 `__nurl_rawdrop.` ) { = has ( __tp_or has 2 ) } {}
+                ? ( ll_at t 13 `__dropifv_` ) { = has ( __tp_or has 4 ) } {}
+            } {}
+            // (a number's store is told by its first letters)
+            ? && && == c 115 ( ll_at t 2 `store` ) ! ( __tp_number t ) {
+                : LlStore st ( ll_parse_store l )
+                ? == . st status 1 {
+                    ? ( nc_is . st val `zeroinitializer` ) { = has ( __tp_or has 4 ) } {}
+                    ? && && ( __tp_or_not has 1 ) ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has slot ( string_data . st ptr ) ) {
+                        ? | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) { = has ( __tp_or has 1 ) } {}
+                    } {}
+                } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ has
+}
+
+@ __tp_or_not i has i bit → b { ^ == 0 % / has bit 2 }
+
+@ __tp_or i has i bit → i { ^ ? ( __tp_or_not has bit ) + has bit has }
+
+// Is the store on the line `t` one of an integer (`  store i64 …`)?
+@ __tp_number ( Slice u ) t → b {
+    : i n ( slice_len [u] t )
+    ? || >= 8 n != ( slice_byte t 8 ) 105 { ^ F } {}
+    : ~ i p 9
+    ~ && < p n && >= ( slice_byte t p ) 48 <= ( slice_byte t p ) 57 { = p + p 1 }
+    ^ && && > p 9 < p n == ( slice_byte t p ) 32
+}
+
+@ __tp_in LlFn f → TpIn {
+    : ( HashMap String i ) at ( map_new [String i] )
+    : ( Vec String ) defs ( vec_new [String] )
+    : ( HashMap String i ) slot ( map_new [String i] )
+    : ( Vec String ) slot_ty ( vec_new [String] )
+    : ( HashMap String i ) puts ( map_new [String i] )
+    : ( Vec String ) given ( vec_new [String] )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : s l ( string_data ( vec_at [String] ls j ) )
+            : ( Slice u ) t ( slice_of_str l )
+            : ~ i e 0
+            ?? ( ll_lhs_reg t e ) {
+                T r → {
+                    ( ll_map_set at ( string_data r ) ( vec_len [String] defs ) )
+                    ( vec_push [String] defs ( ll_cut t e - ( slice_len [u] t ) e ) )
+                    : LlAlloca pa ( ll_parse_alloca l )
+                    ? == . pa status 1 {
+                        ( ll_map_set slot ( string_data r ) ( vec_len [String] slot_ty ) )
+                        ( vec_push [String] slot_ty ( string_clone . pa ty ) )
+                    } {}
+                }
+                F → {
+                    : LlStore st ( ll_parse_store l )
+                    ? == . st status 1 {
+                        // (-1: more than one)
+                        ? ( ll_map_has puts ( string_data . st ptr ) ) { ( ll_map_set puts ( string_data . st ptr ) -1 ) } {
+                            ( ll_map_set puts ( string_data . st ptr ) ( vec_len [String] given ) )
+                            ( vec_push [String] given ( string_clone . st val ) )
+                        }
+                    } {}
+                }
+            }
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ @ TpIn { at defs slot slot_ty puts given }
+}
+
+// Does line `j` put a value into memory where another was taken out? Then, in `out`: the old value's
+// load is the making of a new one, `@__tv.take_out`; what emptied the place is nothing; and the put is
+// a hand-over.
+@ __tp_put LlMod m TvCtx ctx TpIn in ( Vec String ) ls i j inout ( Vec String ) out → b {
+    : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+    ? | != . st status 1 | ! ( ll_is_reg ( string_data . st val ) ) ( ll_map_has . in slot ( string_data . st ptr ) ) { ^ F } {}
+    ? ! | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) { ^ F } {}
+    : i k ( __tp_taken m ctx in ls j . st ptr . st ty )
+    ? < k 0 { ^ F } {}
+    : LlLoad old ( ll_parse_load ( string_data ( vec_at [String] ls k ) ) )
+    : String take ( string_from `  ` )
+    ( string_push_str take ( string_data . old reg ) )
+    ( string_push_str take ` = call ` )
+    ( string_push_str take ( string_data . old ty ) )
+    ( string_push_str take ` @__tv.take_out()` )
+    ( vec_set [String] out k take )
+    : ~ i q + k 1
+    ~ < q j {
+        : LlStore z ( ll_parse_store ( string_data ( vec_at [String] ls q ) ) )
+        ? && == . z status 1 ! ( ll_map_has . in slot ( string_data . z ptr ) ) { ( vec_set [String] out q ( string_from `  ;` ) ) } {}
+        = q + q 1
+    }
+    : String go ( string_from `  call void @__tv.let_go(` )
+    ( string_push_str go ( string_data . st ty ) )
+    ( string_push_str go ` ` )
+    ( string_push_str go ( string_data . st val ) )
+    ( string_push_str go `)` )
+    ( vec_set [String] out j go )
+    ^ T
+}
+
+// Was the `ty` at `p` taken out whole above line `j`, with no call and no store into memory since but
+// the one that emptied it? The line of its load, or -1.
+@ __tp_taken LlMod m TvCtx ctx TpIn in ( Vec String ) ls i j String p String ty → i {
+    : String key ( __tp_addr in p 0 )
+    ? == 0 ( string_len key ) { ^ -1 } {}
+    // (the old value, where it is released by its register before the new one is put in)
+    : ~ String gone ( string_new )
+    : ~ i k - j 1
+    ~ >= k 0 {
+        : s l ( string_data ( vec_at [String] ls k ) )
+        ? >= ( nurl_str_find l `call ` ) 0 {
+            ? > ( string_len gone ) 0 { ^ -1 } {}
+            = gone ( __tp_released m ctx l )
+            ? == 0 ( string_len gone ) { ^ -1 } {}
+        } {}
+        : LlStore st ( ll_parse_store l )
+        ? == . st status -1 { ^ -1 } {}
+        ? && == . st status 1 ! ( ll_map_has . in slot ( string_data . st ptr ) ) {
+            ? ! && ( nc_is . st val `zeroinitializer` ) ( string_eq key ( __tp_addr in . st ptr 0 ) ) { ^ -1 } {}
+        } {}
+        : LlLoad pl ( ll_parse_load l )
+        ? && && == . pl status 1 ( string_eq . pl ty ty ) ! ( ll_map_has . in slot ( string_data . pl ptr ) ) {
+            // (…into a slot, where the walk meets it)
+            ? ( string_eq key ( __tp_addr in . pl ptr 0 ) ) { ^ ? ? > ( string_len gone ) 0 ( string_eq gone . pl reg ) ( __tp_kept in ls k j . pl reg ) k -1 } {}
+        } {}
+        = k - k 1
+    }
+    ^ -1
+}
+
+// The register `%o` that `call void @__dropifv_T(i1 true, T %o)` releases, where that destructor
+// cannot stop half way (the place would hold what is gone); empty for any other call.
+@ __tp_released LlMod m TvCtx ctx s l → String {
+    : LlCall c ( ll_parse_call l )
+    ? | ! && . c is_call ( string_starts_with . c callee `@__dropifv_` ) != 2 ( vec_len [String] . c raw_args ) { ^ ( string_new ) } {}
+    : String nm ( string_substr . c callee 1 - ( string_len . c callee ) 1 )
+    // (with no `recover` in the program a panic is its end)
+    ? && . m has_recover | | ! . ctx has_may_panic ( ll_map_has . ctx may_panic ( string_data nm ) ) ! ( ll_map_has . ctx known_fn ( string_data nm ) ) { ^ ( string_new ) } {}
+    ? ! ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 true` ) { ^ ( string_new ) } {}
+    ^ ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) )
+}
+
+// Is `r`, loaded on line `k`, put in a slot before line `j`?
+@ __tp_kept TpIn in ( Vec String ) ls i k i j String r → b {
+    : ~ i q + k 1
+    ~ < q j {
+        : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls q ) ) )
+        ? && && == . st status 1 ( string_eq . st val r ) ( ll_map_has . in slot ( string_data . st ptr ) ) { ^ T } {}
+        = q + q 1
+    }
+    ^ F
+}
+
+// What address `p` is, written out: the steps to it from a register that is no step, a slot given one
+// value read as that. Two that are written the same are the same. Empty where too many.
+@ __tp_addr TpIn in String p i depth → String {
+    ? > depth 16 { ^ ( string_new ) } {}
+    : i di ( ll_map_get . in at ( string_data p ) )
+    ? < di 0 { ^ ( string_clone p ) } {}
+    : String d ( vec_at [String] . in defs di )
+    ? ( string_starts_with d `load ` ) {
+        : String from ( ll_last_word ( string_data d ) )
+        : i gi ( ll_map_get . in puts ( string_data from ) )
+        ? | ! ( ll_map_has . in slot ( string_data from ) ) < gi 0 { ^ ( string_clone p ) } {}
+        : String v ( vec_at [String] . in given gi )
+        ^ ? ( ll_is_reg ( string_data v ) ) ( __tp_addr in v + depth 1 ) ( string_clone p )
+    } {}
+    ? ( string_starts_with d `bitcast ` ) {
+        : i to ( nurl_str_find ( string_data d ) ` to ` )
+        ^ ? < to 0 ( string_clone p ) ( __tp_addr in ( ll_last_word ( string_data ( string_substr d 0 to ) ) ) + depth 1 )
+    } {}
+    ? ! ( string_starts_with d `getelementptr ` ) { ^ ( string_clone p ) } {}
+    : ( Slice u ) t ( slice_of_str ( string_data d ) )
+    : ( Vec String ) ps ( ll_split_top t 14 ( slice_len [u] t ) )
+    ? < ( vec_len [String] ps ) 3 { ^ ( string_clone p ) } {}
+    : String base ( __tp_addr in ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) ) + depth 1 )
+    ? == 0 ( string_len base ) { ^ base } {}
+    // (`T, T* %p, i32 0` is %p)
+    ? && == 3 ( vec_len [String] ps ) ( nc_is ( string_trim ( vec_at [String] ps 2 ) ) `i32 0` ) { ^ base } {}
+    : String out ( string_from `(` )
+    ( string_push_str out ( string_data ( string_trim ( vec_at [String] ps 0 ) ) ) )
+    ( string_push_str out ` ` )
+    ( string_push_str out ( string_data base ) )
+    : ~ i k 2
+    ~ < k ( vec_len [String] ps ) {
+        : String ix ( string_trim ( vec_at [String] ps k ) )
+        : String w ( ll_last_word ( string_data ix ) )
+        ( string_push_str out `,` )
+        : String wa ? ( ll_is_reg ( string_data w ) ) ( __tp_addr in w + depth 1 ) ( string_clone w )
+        ? == 0 ( string_len wa ) { ^ wa } {}
+        ( string_push_str out ( string_data wa ) )
+        = k + k 1
+    }
+    ( string_push_str out `)` )
+    ^ out
+}
+
+// `call void @__nurl_rawdrop.<n>(i1 true, ptr %s)`, of the type in slot `%s`, as `@__dropif_<T>`.
+@ __tp_release LlMod m TvCtx ctx TpIn in String l → String {
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? | ! . c is_call != 2 ( vec_len [String] . c raw_args ) { ^ ( string_new ) } {}
+    ? ! ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 true` ) { ^ ( string_new ) } {}
+    : String sl ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) )
+    : i si ( ll_map_get . in slot ( string_data sl ) )
+    : String nm ( string_substr . c callee 1 - ( string_len . c callee ) 1 )
+    : i fi ( ll_map_get . ctx fn_ix ( string_data nm ) )
+    ? | < si 0 < fi 0 { ^ ( string_new ) } {}
+    : String ty ( tg_layout m ( string_clone ( vec_at [String] . in slot_ty si ) ) )
+    ? ! ( string_eq ty ( tg_layout m ( __tp_drops m ctx ( vec_at [LlFn] . m fns fi ) ) ) ) { ^ ( string_new ) } {}
+    // (a name of its own, which may stop where the helper may)
+    : String as ( string_from `__dropif_` )
+    ( string_push_str as ( string_data nm ) )
+    ( ll_map_set . ctx known_fn ( string_data as ) 1 )
+    ? ( ll_map_has . ctx may_panic ( string_data nm ) ) { ( ll_map_set . ctx may_panic ( string_data as ) 1 ) } {}
+    : String out ( string_from `  call void @` )
+    ( string_push_str out ( string_data as ) )
+    ( string_push_str out `(i1 true, ptr ` )
+    ( string_push_str out ( string_data sl ) )
+    ( string_push_str out `)` )
+    ^ out
+}
+
+// The type whose value `@__nurl_rawdrop.<n>` loads and hands, whole, to that type's own destructor;
+// empty where it does not.
+@ __tp_drops LlMod m TvCtx ctx LlFn f → String {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        ? > ( vec_len [String] ls ) 1 {
+            : LlLoad pl ( ll_parse_load ( string_data ( vec_at [String] ls 0 ) ) )
+            : LlCall c ( ll_parse_call ( string_data ( vec_at [String] ls 1 ) ) )
+            ? && && && == . pl status 1 . c is_call == 1 ( vec_len [String] . c raw_args ) ( nc_is ( ll_last_word ( string_data ( vec_at [String] . c raw_args 0 ) ) ) ( string_data . pl reg ) ) {
+                : String callee ( string_substr . c callee 1 - ( string_len . c callee ) 1 )
+                ? ( _tg_is_dtor ctx m ( string_data callee ) ( string_data ( tg_layout m ( string_clone . pl ty ) ) ) ) { ^ ( string_clone . pl ty ) } {}
+            } {}
+        } {}
+        = b + b 1
+    }
+    ^ ( string_new )
+}
+
+// (AGORA-2173) How often does `f`, as tp_norm leaves it, put a value that owns into memory where nothing
+// was taken out above? What was there, if anything, is nobody's after. Not into memory the function made
+// (a call gave it the address), nor where a value is moved from place to place (it was read out of
+// memory too: a sort's exchange).
+@ tp_puts_over LlMod m TvCtx ctx LlFn f → i {
+    : ~ i n 0
+    : TpIn in ( __tp_in f )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+            ? && && == . st status 1 ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has . in slot ( string_data . st ptr ) ) {
+                ? && | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ! || ( __tp_made m in . st ptr ) || ( __tp_let_go_there m ctx in ls j . st ptr . st ty ) ( __tp_closure_over in ls j st ) { = n + n 1 } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ n
+}
+
+// How many such puts does `f`, as the module has it, make?
+@ tp_loose_puts LlMod m TvCtx ctx LlFn f → i {
+    : i has ( tp_marks m ctx f )
+    ? != 1 % has 2 { ^ 0 } {}
+    ^ ( tp_puts_over m ctx ?? ( tp_norm m ctx f has ) { T g → g F → f } )
+}
+
+// Is what lay at `p` released there above line `j`, by `call void @__nurl_rawdrop.<n>(i1 true, ptr %q)`
+// with %q the same address, and nothing called or stored in memory since?
+@ __tp_let_go_there LlMod m TvCtx ctx TpIn in ( Vec String ) ls i j String p String ty → b {
+    : String key ( __tp_addr in p 0 )
+    ? == 0 ( string_len key ) { ^ F } {}
+    : ~ i k - j 1
+    ~ >= k 0 {
+        : String l ( vec_at [String] ls k )
+        ? >= ( nurl_str_find ( string_data l ) `call ` ) 0 {
+            ? ! ( string_starts_with l `  call void @__nurl_rawdrop.` ) { ^ F } {}
+            : LlCall c ( ll_parse_call ( string_data l ) )
+            ? | ! . c is_call != 2 ( vec_len [String] . c raw_args ) { ^ F } {}
+            ? ! ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 true` ) { ^ F } {}
+            // (…all of it: the helper's release is of the type that is put in)
+            : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr . c callee 1 - ( string_len . c callee ) 1 ) ) )
+            ? | < fi 0 ! ( string_eq ( tg_layout m ( string_clone ty ) ) ( tg_layout m ( __tp_drops m ctx ( vec_at [LlFn] . m fns fi ) ) ) ) { ^ F } {}
+            ^ ( string_eq key ( __tp_addr in ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) 0 ) )
+        } {}
+        : LlStore st ( ll_parse_store ( string_data l ) )
+        ? | == . st status -1 && == . st status 1 ! ( ll_map_has . in slot ( string_data . st ptr ) ) { ^ F } {}
+        = k - k 1
+    }
+    ^ F
+}
+
+// Is the store on line `j` that of a closure over another whose environment is let go in the block,
+//     %o = load C, C* %p
+//     %e = extractvalue C %o, 1                       (or a `select` of it under its mark)
+//     store C %v, C* %p
+//     call void @nurl_closure_drop(i8* %e)
+// or the same one stored there again?
+@ __tp_closure_over TpIn in ( Vec String ) ls i j LlStore st → b {
+    ? ! ( _tg_is_closure ( string_data . st ty ) ) { ^ F } {}
+    : String key ( __tp_addr in . st ptr 0 )
+    ? == 0 ( string_len key ) { ^ F } {}
+    : ~ i k - j 1
+    ~ >= k 0 {
+        : s l ( string_data ( vec_at [String] ls k ) )
+        : LlStore s0 ( ll_parse_store l )
+        ? == . s0 status -1 { ^ F } {}
+        ? && == . s0 status 1 ! ( ll_map_has . in slot ( string_data . s0 ptr ) ) { ^ && ( string_eq . s0 val . st val ) ( string_eq key ( __tp_addr in . s0 ptr 0 ) ) } {}
+        // (no call between but the release of an environment)
+        ? && >= ( nurl_str_find l `call ` ) 0 == 0 ( nurl_str_starts l `  call void @nurl_closure_drop(` ) { ^ F } {}
+        : LlLoad pl ( ll_parse_load l )
+        ? && && == . pl status 1 ( string_eq . pl ty . st ty ) ( string_eq key ( __tp_addr in . pl ptr 0 ) ) { ^ ( __tp_env_gone in ls j . pl reg ) } {}
+        = k - k 1
+    }
+    ^ F
+}
+
+// Does the block let go of the environment of the closure `%o`, with nothing else called between that
+// and line `j`?
+@ __tp_env_gone TpIn in ( Vec String ) ls i j String o → b {
+    : String part ( string_from ` ` )
+    ( string_push_str part ( string_data o ) )
+    ( string_push_str part `, 1` )
+    : ~ i q 0
+    ~ < q ( vec_len [String] ls ) {
+        : String l ( vec_at [String] ls q )
+        ? ( string_starts_with l `  call void @nurl_closure_drop(i8* %` ) {
+            : LlCall c ( ll_parse_call ( string_data l ) )
+            : ~ String d ( __tp_made_as in ( ll_last_word ( string_data ( vec_at [String] . c raw_args 0 ) ) ) )
+            // (…under a mark that is true: under another it may be null)
+            ? ( string_starts_with d `select i1 true, ` ) {
+                : ( Slice u ) t ( slice_of_str ( string_data d ) )
+                : ( Vec String ) ps ( ll_split_top t 7 ( slice_len [u] t ) )
+                ? > ( vec_len [String] ps ) 1 { = d ( __tp_made_as in ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) ) ) } {}
+            } {}
+            ? && ( string_starts_with d `extractvalue ` ) ( string_ends_with d ( string_data part ) ) { ^ ( __tp_quiet ls ? < q j q j ? < q j j q ) } {}
+        } {}
+        = q + q 1
+    }
+    ^ F
+}
+
+// Is there no call between lines `a` and `z` but a closure's release? (One that stopped there would
+// leave the old environment to nobody, or the place with one that is gone.)
+@ __tp_quiet ( Vec String ) ls i a i z → b {
+    : ~ i k + a 1
+    ~ < k z {
+        : s l ( string_data ( vec_at [String] ls k ) )
+        ? && >= ( nurl_str_find l `call ` ) 0 == 0 ( nurl_str_starts l `  call void @nurl_closure_drop(` ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+@ __tp_made_as TpIn in String r → String {
+    : i di ( ll_map_get . in at ( string_data r ) )
+    ^ ? < di 0 ( string_new ) ( string_trim ( vec_at [String] . in defs di ) )
+}
+
+// Is the address `p` in a slot of the function, or in memory a call gave it?
+@ __tp_made LlMod m TpIn in String p0 → b {
+    : ~ String p ( string_clone p0 )
+    : ~ i hops 0
+    ~ < hops 24 {
+        ? ( ll_map_has . in slot ( string_data p ) ) { ^ T } {}
+        : i di ( ll_map_get . in at ( string_data p ) )
+        ? < di 0 { ^ F } {}
+        : String d ( vec_at [String] . in defs di )
+        ? ( string_contains d `call ` ) { ^ ( __tp_allocates m d ) } {}
+        ? ( string_starts_with d `load ` ) {
+            : String from ( ll_last_word ( string_data d ) )
+            : i gi ( ll_map_get . in puts ( string_data from ) )
+            ? | ! ( ll_map_has . in slot ( string_data from ) ) < gi 0 { ^ F } {}
+            = p ( string_clone ( vec_at [String] . in given gi ) )
+        } {
+            : ( Slice u ) t ( slice_of_str ( string_data d ) )
+            ? ( string_starts_with d `getelementptr ` ) {
+                : ( Vec String ) ps ( ll_split_top t 14 ( slice_len [u] t ) )
+                ? < ( vec_len [String] ps ) 2 { ^ F } {}
+                = p ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) )
+            } {
+                : i to ( nurl_str_find ( string_data d ) ` to ` )
+                ? < to 0 { ^ F } {}
+                = p ( ll_last_word ( string_data ( string_substr d 0 to ) ) )
+            }
+        }
+        = hops + hops 1
+    }
+    ^ F
+}
+
+// Is `d` a call of the runtime's that makes a new block (and not a function of the module's by its
+// name)?
+@ __tp_allocates LlMod m String d → b {
+    : String l ( string_from `  %r = ` )
+    ( string_push_str l ( string_data d ) )
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? ! && && . c is_call . c has_callee ( string_starts_with . c callee `@` ) { ^ F } {}
+    : String nm ( string_substr . c callee 1 - ( string_len . c callee ) 1 )
+    ^ && && ( _tv_is_word TP_ALLOCATES ( string_data nm ) ) ( ll_map_has . m decl_fns ( string_data nm ) ) ! ( ll_map_has . m def_fns ( string_data nm ) )
+}

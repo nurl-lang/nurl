@@ -534,7 +534,7 @@ $ `stdlib/std/hashmap.nu`
 }
 
 // Statement line t[sa, sz) of function `fn`: its words.
-@ __cr_stmt inout CoreFn fn ( Slice u ) t i sa i sz → v {
+@ __cr_stmt inout CoreFn fn ( Slice u ) t i sa i sz b values → v {
     ( vec_push [i] . fn wstart ( vec_len [String] . fn words ) )
     ( vec_push [i] . fn vstart ( vec_len [String] . fn vwords ) )
     // (a line's values follow ` :: `: --emit-core=values)
@@ -545,7 +545,7 @@ $ `stdlib/std/hashmap.nu`
         = k + k 1
     }
     ( core_split_words t sa cut . fn words )
-    ? < cut sz { ( core_split_words t + cut 4 sz . fn vwords ) } {}
+    ? && values < cut sz { ( core_split_words t + cut 4 sz . fn vwords ) } {}
 }
 
 // Where the line of `t` (n bytes long) that starts at `a` ends, and where the
@@ -612,8 +612,61 @@ $ `stdlib/std/hashmap.nu`
     ^ 0
 }
 
+// Is the line [a, z) a `v` line that __cr_var takes and finds nothing wrong with? (Its numbers
+// plain ones: any other is left to __cr_var.)
+@ __cr_var_plain ( Slice u ) t i a i z → b {
+    : ~ i k + a 2
+    : ~ i col 1
+    ~ < col 7 {
+        : i k0 k
+        ? && < k z && == ( slice_byte t k ) 45 | == col 3 >= col 5 { = k + k 1 } {}
+        : i d0 k
+        ~ && < k z && >= ( slice_byte t k ) 48 <= ( slice_byte t k ) 57 { = k + k 1 }
+        ? | | == k d0 > - k d0 18 | >= k z != ( slice_byte t k ) 9 { ^ F } {}
+        ? && == col 2 | > - k k0 1 > ( slice_byte t k0 ) 51 { ^ F } {}
+        = k + k 1
+        = col + col 1
+    }
+    // (its name, and then its type)
+    ~ && < k z != ( slice_byte t k ) 9 { = k + k 1 }
+    ^ < k z
+}
+
+// Does the statement [sa, sz) say nothing of a call, nor of what a variable is as a closure? One that
+// does has `call` or `opaque` in it, is an `assign`, or a `let` with `closure` or `use`.
+@ __cr_no_call ( Slice u ) t i sa i sz → b {
+    ? ( __cr_at t sa `assign` ) { ^ F } {}
+    : b is_let ( __cr_at t sa `let` )
+    : ~ i k sa
+    ~ < + k 3 sz {
+        : i c ( slice_byte t k )
+        ? && == c 99 | ( __cr_at t k `call` ) && is_let ( __cr_at t k `clos` ) { ^ F } {}
+        ? && == c 111 ( __cr_at t k `opaq` ) { ^ F } {}
+        ? && && is_let == c 117 ( __cr_at t k `use` ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+@ __cr_at ( Slice u ) t i a s w → b {
+    : ( Slice u ) x ( slice_of_str w )
+    : i n ( slice_len [u] x )
+    ? > + a n ( slice_len [u] t ) { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        ? != ( slice_byte t + a k ) ( slice_byte x k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // The core IR in `text`, or (`internal: …`) the line that is not one.
-@ core_read s text → !CoreIR String {
+@ core_read s text → !CoreIR String { ^ ( core_read_as text F ) }
+
+// …or (`calls`) for a reader that asks what each function calls: refused where core_read refuses, but
+// no variable is kept, no statement's values, and no statement that says nothing of a call or a
+// closure (__cr_no_call), more than half of a module's.
+@ core_read_as s text b calls → !CoreIR String {
     : ( Vec CoreFn ) fns ( vec_new [CoreFn] )
     : ( Vec CoreTy ) tys ( vec_new [CoreTy] )
     : ( Vec CoreSum ) sums ( vec_new [CoreSum] )
@@ -640,7 +693,8 @@ $ `stdlib/std/hashmap.nu`
         // (the line's kind from its first column, read in place: a
         // statement line, most of them, is split into its words only)
         : i hd ? < sa sz ( __cr_head t a z ) 0
-        ? & < sa sz | ! in_fn != hd 0 {
+        : b passed && && calls in_fn ? == hd 3 ( __cr_var_plain t a z ) && == hd 0 ( __cr_no_call t sa sz )
+        ? && ! passed & < sa sz | ! in_fn != hd 0 {
             : ( Vec String ) f ? == hd 0 ( vec_new [String] ) ( __cr_split_tabs t a z )
             : s f0 ? == hd 0 `` ( __cr_col f 0 )
             ? != 0 ( nurl_str_eq f0 `endfn` ) {
@@ -685,7 +739,7 @@ $ `stdlib/std/hashmap.nu`
                                         ? < ( vec_len [String] f ) 4 { ^ @ !CoreIR String { F ( __cr_bad lno `an init line without its columns` ) } } {}
                                         ( vec_push [CoreInit] inits @ CoreInit { ( string_from ( __cr_col f 1 ) ) ( string_from ( __cr_col f 2 ) ) ( string_from ( __cr_col f 3 ) ) } )
                                     } {
-                                        ? in_fn { ( __cr_stmt cur t sa sz ) } {}
+                                        ? in_fn { ( __cr_stmt cur t sa sz ! calls ) } {}
                                     }
                                 }
                             }
@@ -694,7 +748,7 @@ $ `stdlib/std/hashmap.nu`
                 }
             }
         } {
-            ? & < sa sz in_fn { ( __cr_stmt cur t sa sz ) } {}
+            ? && ! passed & < sa sz in_fn { ( __cr_stmt cur t sa sz ! calls ) } {}
         }
         = a nxt
     }
