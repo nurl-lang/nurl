@@ -149834,11 +149834,14 @@ u` ) ( nurl_print q ) ( nurl_print `:
         // parameter): a store keeps it (g_fn_keeps), so its caller hands
         // the value over — it moves in rather than being copied.
         ? & == 0 ( nurl_str_len up ) >= ( __param_index syms val ) 0 { ^ ( nurl_str_cat `` `` ) } {}
-        // (An option or a result of numbers has no flag because there is
-        // nothing to own, not because another owns it: `^ @ !?i E { T n }`
+        // (An option or a result of numbers, or of a view, has no flag because
+        // there is nothing to own, not because another owns it: `^ @ !?i E { T n }`
         // told its caller the whole result was lent, and an error the same
-        // function handed on beside it was released by nobody.)
-        ? && == 0 ( nurl_str_len up ) && ! ( __type_needs_drop ty syms ) ! ( __ty_holds_view_p ty ) { ^ ( nurl_str_cat `` `` ) } {}
+        // function handed on beside it was released by nobody. A returned struct
+        // with such a field, `: ?s o …  ^ @ Q { o t }`, was copied for the caller:
+        // the text t moved into it was released by nobody, and the copy's o
+        // viewed it on. AGORA-2231)
+        ? && == 0 ( nurl_str_len up ) ! ( __type_needs_drop ty syms ) { ^ ( nurl_str_cat `` `` ) } {}
         ? == 0 ( nurl_str_len up ) { ^ ( nurl_str_cat `1` `` ) } {}
         ? && ( __lent_by_flag syms val up ) == 0 ( nurl_str_len ( __cursor_givers syms up ) ) {
             : s own ? == 0 ( nurl_sym_len2 syms up `__alias` ) ( mem_udrop_flag_get syms cg up ) ( __own_by_identity syms cg up T -1 )
