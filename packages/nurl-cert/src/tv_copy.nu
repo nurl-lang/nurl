@@ -55,17 +55,10 @@ $ `llvm_ir.nu`
         }
         = pass + pass 1
     }
-    // (named by its own line, and by another that holds it on; a parameter has no line of its own)
+    // (another line holds it on: not one that makes it, of which there are two where a block stands twice)
     : ~ i k 0
-    ~ < k ( vec_len [String] . f params ) {
-        : s q ( string_data ( vec_at [String] . f params k ) )
-        : i n ( ll_map_get named q )
-        ? >= n 0 { ( ll_map_set named q + n 1 ) } {}
-        = k + k 1
-    }
-    = k 0
     ~ < k ( vec_len [String] of ) {
-        ? < ( ll_map_get named ( string_data ( vec_at [String] val k ) ) ) 2 { ( ll_map_set is ( string_data ( vec_at [String] of k ) ) 0 ) } {}
+        ? < ( ll_map_get named ( string_data ( vec_at [String] val k ) ) ) 1 { ( ll_map_set is ( string_data ( vec_at [String] of k ) ) 0 ) } {}
         = k + k 1
     }
     : ( HashMap String i ) out ( map_new [String i] )
@@ -131,6 +124,8 @@ $ `llvm_ir.nu`
         // (put in another such slot, it is not held on; in a variable's, it is)
         : LlStore st ( ll_parse_store ( string_data l ) )
         ? && == . st status 1 == 1 ( ll_map_get is ( string_data . st ptr ) ) { ^ } {}
+        : i e ( ll_rhs_pos ( slice_of_str ( string_data l ) ) )
+        = k ? && >= e 0 > ( vec_len [String] rs ) 0 1 0
         ~ < k ( vec_len [String] rs ) {
             : i n ( ll_map_get named ( string_data ( vec_at [String] rs k ) ) )
             ? >= n 0 { ( ll_map_set named ( string_data ( vec_at [String] rs k ) ) + n 1 ) } {}

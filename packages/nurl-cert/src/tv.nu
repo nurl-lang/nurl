@@ -6707,8 +6707,8 @@ $ `tv_init.nu`
         ^ ( __tv_res_unsup ( string_data . f name ) ( string_data w ) )
     } {}
     // (AGORA-2211: …nor is the result's, stored in once more after its registration: what the walk
-    // says of its leak is not of the binary)
-    ? && && journal == . r status 2 ( string_contains . r reason `leaks or remains journaled` ) {
+    // says of that store, or of its leak, is not of the binary)
+    ? && && journal == . r status 2 | ( string_contains . r reason `leaks or remains journaled` ) ( string_contains . r reason `slot overwritten while it owns` ) {
         : String own ( tj_result_slot f )
         ? > ( string_len own ) 0 {
             : String w ( string_from `an owning slot ` )
@@ -9929,7 +9929,7 @@ $ `tv_init.nu`
                             ^ ( __tv_res_mis_at fname `slot journaled twice` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                         } {}
                         // (its own flag, or another that is always true where this one is)
-                        : b own_f || != 0 ( nurl_str_eq got_f exp_f ) && ( vec_at [b] slot_jonly si ) == ( ll_map_get flag_idx got_f ) si
+                        : b own_f || != 0 ( nurl_str_eq got_f exp_f ) == ( ll_map_get flag_idx got_f ) si
                         ( vec_set [String] . meta jr_flag si ( string_from ? own_f exp_f got_f ) )
                         // Emit jpush (with a wrong flag index if it is not, so D.checkCFG also fails)
                         : i farg ? own_f si + total_slots 1
