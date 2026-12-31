@@ -175,6 +175,13 @@ $ `src/pathtrace.nu`
     : i c ( eye a ( v3_zero ) ( v3 0.0 0.0 -1.0 ) 0.02 )
     : f x ( middle kit a c * 2 spp 4 )
     ( ok `a metre of glass, seen from inside` ( near x 0.1 0.004 ) x )
+    // the same glass where a picture lets nothing through at its side: the way there dims
+    : ~ Material shut ( material_glass `s` ( v3_all 0.1 ) 1.0 )
+    = . shut ior 1.0
+    = . shut transmit_tex ( tex_ref ( scene_texture a ( texture_new `shut` ( image_new 2 2 3 ) F ) ) )
+    ( vec_put [Material] . a materials mg shut )
+    : f y ( middle kit a c * 2 spp 2 )
+    ( ok `glass that a picture shuts, seen from inside` < y 0.11 y )
     // from the middle of a long bar, by a mirror of its own side: half is left a metre
     : ~ Scene bar ( scene_new `bar` )
     : i mb ( scene_material bar ( material_glass `b` ( v3_all 0.5 ) 0.0 ) )
