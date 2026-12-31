@@ -563,6 +563,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_use_ownstr_if 0  // …or through __nurl_ownstr_if, its copy decided at module end (gen_ret, AGORA-867)
 : ~ i g_late_prims 0  // the vector primitives called that are defined at module end, only then: a bit each (__late_prim)
 : ~ s g_bck_own_params ``  // the parameters the function being walked owns (a safe `sink s`)
+: ~ b g_ncl_thru F  // was a record of __park_nocopy_lend's told to a call's result (__ncl_through)?
 : ~ i g_call_cp 0  // `res` / `own`: the call just emitted copied its result `res`, owned by bit `own` (mem_own_lendback); `bind`: a let binds that copy (__mem_udrop_bind_flag) — agora #477
 : ~ i g_bck_end_views 0  // 1 while bck_root_end ends a field path's borrows: only its views (agora #309)
 : ~ s g_bck_rows_ix ``  // a parked function whose rows its walk reads in place, in g_deferred_bck (__bck_rows); `` = g_bck's own `stmts` (AGORA-974)
@@ -7312,13 +7313,40 @@ unsafe @ encode_str s val → s {
 // `crt`, cannot be copied: may the result be a part of it (resolve_nocopy_lends)?
 // `retk`: the constant that says whether the temporary is owned; `-` where it is,
 // and `=` where it is and the result, where it is lent, can only be all of it.
-@ __park_nocopy_lend i lex i syms s cn s gn i idx s retk s crt → v {
+// A constant is followed by the records of that call's own arguments, `+3,4`: the
+// temporary may be one of them, handed through (`( part ( idh ( mkh 7 ) ) )`).
+// `whole`: the bit that says that the result is this argument (mem_own_lendback).
+@ __park_nocopy_lend i lex i syms s cn s gn i idx s retk s crt s whole → v {
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `nocopylend_n` ) )
+    ? != 0 ( nurl_str_len whole ) { ( nurl_sym_def g_call_cp ( nurl_str_cat `thru#` whole ) ( nurl_str_int n ) ) = g_ncl_thru T } {}
     ( nurl_sym_def g_pending_impl `nocopylend_n` ( nurl_str_int + n 1 ) )
     ( nurl_sym_def g_pending_impl ( __cat_int `nocopylend#` n )
     ( nurl_str_cat4 ( nurl_str_cat4 cn ` ` gn ` ` )
     ( nurl_str_cat4 ( nurl_str_int idx ) ` ` retk ` ` )
     ( nurl_str_cat3 ( nurl_str_int ( nurl_lex_line lex ) ) ` ` ( __rec_file ( nurl_lex_filename lex ) ) ) ( nurl_str_cat ` ` ( llvm_to_nurl crt ) ) ) )
+}
+
+// The records (__park_nocopy_lend) of the arguments that the call just emitted may
+// hand back whole, by their bits `one`: `3,4`, for the call it is an argument of.
+@ __ncl_through s one → v {
+    ? ! g_ncl_thru { ^ } {}
+    : ~ s js ``
+    : ~ s rest ( nurl_str_cat one `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s key ( nurl_str_cat `thru#` ( str_first_word rest ) ) = rest ( str_skip_word rest )
+        : s j ( nurl_sym_get g_call_cp key )
+        ? != 0 ( nurl_str_len j ) {
+            = js ? == 0 ( nurl_str_len js ) ( nurl_str_cat j `` ) ( nurl_str_cat3 js `,` j )
+            ( nurl_sym_def g_call_cp key `` )
+        } {}
+    }
+    ( nurl_sym_def g_call_cp `thru` js )
+}
+
+// The constant `retk` of the call just emitted, with what __ncl_through left.
+@ __ncl_retk s retk → s {
+    : s js ? g_ncl_thru ( nurl_sym_get g_call_cp `thru` ) ``
+    ^ ? == 0 ( nurl_str_len js ) ( nurl_str_cat retk `` ) ( nurl_str_cat3 retk `+` js )
 }
 
 // The call behind a `@.__nurl_retown.N` constant, as `callee generic`.
@@ -77988,7 +78016,7 @@ unsafe @ __src_drop_comment_lines s text → s {
             // release: refused at module end, as a call's temporary is there.
             // AGORA-1921.)
             ? & ! ( __clone_supported __crt syms ) | | | ( seq __crt at ) != 0 ( nurl_str_starts __crt ( nurl_str_cat `{ i1, ` at ) ) ( __has_user_drop at ) | ( __nc_enum at ) >= ( nurl_str_find __lo `;` ) 0 {
-                ( __park_nocopy_lend lex syms call_name fname arg_idx ? | ( __ty_reaches_self at syms ) ! | ( seq __crt at ) != 0 ( nurl_str_starts __crt ( nurl_str_cat `{ i1, ` at ) ) `-` `=` __crt )
+                ( __park_nocopy_lend lex syms call_name fname arg_idx ? | ( __ty_reaches_self at syms ) ! | ( seq __crt at ) != 0 ( nurl_str_starts __crt ( nurl_str_cat `{ i1, ` at ) ) `-` `=` __crt `` )
             } {}
             ? & ! __lw_moved ! ( __clone_supported __crt syms ) {
                 : s __llz ( nurl_cg_reg cg )
@@ -78254,7 +78282,7 @@ unsafe @ __src_drop_comment_lines s text → s {
                     // temporary: nothing could drop the temporary once the
                     // result is used. Whether the callee lends part of it
                     // is a module-end fact (resolve_nocopy_lends).
-                    ( __park_nocopy_lend lex syms call_name fname arg_idx ( nurl_sym_get syms `__last_retown_const__` ) __crt )
+                    ( __park_nocopy_lend lex syms call_name fname arg_idx ( __ncl_retk ( nurl_sym_get syms `__last_retown_const__` ) ) __crt __tlb )
                 }
                 : s __tln ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print __tln ) ( nurl_print ` = xor i1 ` ) ( nurl_print __tlany ) ( nurl_print `, 1\n` )
@@ -78807,6 +78835,7 @@ unsafe @ __src_drop_comment_lines s text → s {
     // (Whether this call's result may be a temporary the caller made for
     // it, handed back: then it is the caller's own — h230 asks.)
     ( nurl_sym_def syms `__last_call_lendback__` ? | != 0 ( nurl_str_len one ) != 0 ( nurl_str_len part ) `1` `` )
+    ( __ncl_through one )
     ? | & == 0 ( nurl_str_len one ) == 0 ( nurl_str_len part ) == 0 ( nurl_sym_len syms `__last_call_own__` ) {
         // (…a call whose every lent parameter was handed a literal that
         // holds nothing a drop releases — `( okr @ Val { VI 3 } k )`: a lend
@@ -145404,6 +145433,33 @@ unsafe @ __lazy_scan → v {
     }
 }
 
+// May the temporary of record `rec` be owned: may its call's result be its caller's
+// own, or an owned temporary that the call hands back whole?
+@ __ncl_owned i syms s rec → b {
+    : s retk ( str_first_word ( str_skip_word ( str_skip_word ( str_skip_word rec ) ) ) )
+    : i plus ( nurl_str_find retk `+` )
+    : s pair ( __retown_pair ? < plus 0 ( nurl_str_cat retk `` ) ( nurl_str_slice retk 0 plus ) )
+    ? || == 0 ( nurl_str_len pair ) ( __result_may_be_own syms ( str_first_word pair ) ( str_first_word ( str_skip_word pair ) ) ) { ^ T } {}
+    ? < plus 0 { ^ F } {}
+    : ( Slice u ) js ( slice_of_str retk )
+    : ~ i p + plus 1
+    ~ < p . js len {
+        : ~ i j 0
+        ~ && < p . js len != 44 ( slice_byte js p ) { = j + * j 10 - ( slice_byte js p ) 48 = p + p 1 }
+        = p + p 1
+        : s arg ( nurl_sym_get g_pending_impl ( __cat_int `nocopylend#` j ) )
+        ? && == 1 ( mem_fn_lend_kind syms ( __ncl_who syms arg ) ( nurl_str_to_int ( str_first_word ( str_skip_word ( str_skip_word arg ) ) ) ) ) ( __ncl_owned syms arg ) { ^ T } {}
+    }
+    ^ F
+}
+
+// The function whose summary answers for the callee of record `rec`.
+@ __ncl_who i syms s rec → s {
+    : s callee ( str_first_word rec )
+    ? != 0 ( nurl_sym_len2 syms callee `__body_done` ) { ^ callee } {}
+    ^ ( str_first_word ( str_skip_word rec ) )
+}
+
 @ resolve_nocopy_lends i syms → v {
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `nocopylend_n` ) )
     : ~ i j 0
@@ -145416,16 +145472,13 @@ unsafe @ __lazy_scan → v {
         : s retk ( str_first_word r ) = r ( str_skip_word r )
         : s line ( str_first_word r ) = r ( str_skip_word r )
         : s file ( str_first_word r ) = r ( str_skip_word r )
-        : s who ? != 0 ( nurl_sym_len2 syms callee `__body_done` ) callee generic
+        : s who ( __ncl_who syms rec )
         // (`@ named D m → D { : D q m ^ q }`: of the only parameter lent, by a
         // name of it, the result is the whole.)
         ? && == ( mem_fn_lend_kind syms who ( nurl_str_to_int index ) ) 2 ! && ( seq retk `=` ) ( seq ( mem_fn_lent_params syms who ) index ) {
             // …and only a temporary that may be owned: one a call lent is
             // its owner's to drop.
-            : s pair ( __retown_pair retk )
-            : s ic ( str_first_word pair )
-            : s ig ( str_first_word ( str_skip_word pair ) )
-            ? | == 0 ( nurl_str_len ic ) ( __result_may_be_own syms ic ig ) {
+            ? ( __ncl_owned syms rec ) {
                 ( bck_emit_error file ( nurl_str_to_int line ) ( nurl_str_cat4
                 ( nurl_str_cat3 `the result of '` ( bck_fn_show callee ) `' borrows part of its argument ` )
                 ( nurl_str_int + ( nurl_str_to_int index ) 1 )
