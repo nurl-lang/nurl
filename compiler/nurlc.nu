@@ -67465,7 +67465,7 @@ unsafe @ __sym_snapshot i syms s name → s {
         }
         { ( nurl_set_last_type `void` ) }
     }
-    {}
+    { ( nurl_set_last_type `void` ) }
     // The join's phis are all printed: an aggregate's value is read from
     // its slot (__ll_is_agg).
     ? != 0 ( nurl_str_len c_jload ) { ( __agg_slot_get c_jload c_jslot ( nurl_llty phi_ty ) ) = c_jload `` } {}
@@ -108000,7 +108000,11 @@ unsafe @ bck_hash_all s v → i {
     = g_dkeep_bind 0
     ? & != 0 g_dloop == tt TT_COLON { ? ( __dloop_defer_ahead lex ) { = g_dkeep_bind 1 } {} } {}
     : s gs_rv ? == tt TT_COLON ( gen_let_or_struct lex syms cg )
-    ? == tt TT_EQ { ( gen_assign lex syms cg ) = g_clo_brf_asn -1 ( nurl_str_cat `` `` ) }
+    ? == tt TT_EQ { ( gen_assign lex syms cg ) = g_clo_brf_asn -1
+        // (The value left, `= z ? c { ^ 1 } { break }`: the store stands behind
+        // the join's end, in a block of its own that ends here.)
+        ? != 0 g_did_ret { ( emit_call_term `unreachable` ) } {}
+        ( nurl_str_cat `` `` ) }
     ? == tt TT_TILDE ( gen_loop lex syms cg )
     ? == tt TT_BREAK ( gen_loop_jump lex syms cg T )
     ? == tt TT_CONTINUE ( gen_loop_jump lex syms cg F )

@@ -33,5 +33,8 @@ compiler/tests/diag_block_that_leaves_for_an_operand.nu:27:50: error: this opera
 compiler/tests/diag_block_that_leaves_for_an_operand.nu:30:39: error: the expression produces no value to bind or assign, but a 'i' was required. A call returning 'v', an assignment, or a block that is empty or whose last statement yields nothing, all produce no value — bind the result of an expression that produces one.
 @ bound ( Channel i ) a → i { ~ T { : i y ?? { [i] a → x { break } } } ^ 0 }
                                     ^
-error: aborting due to 11 previous errors
+compiler/tests/diag_block_that_leaves_for_an_operand.nu:33:70: error: argument 1 to 'nurl_println_int' has no value — the expression produces nothing (a call returning 'v', or a '?' conditional whose arms have different types, which degrades to no value). Pass an expression of the parameter's type. If this argument LOOKS like a value, a prefix operator just before it may have one operand too many — the surplus spills into the next argument slot (fixed arity, no closing bracket).
+@ joined → i { ~ T { ( nurl_println_int ? T { break } { continue } ) } ^ 0 }
+                                                                   ^
+error: aborting due to 12 previous errors
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
