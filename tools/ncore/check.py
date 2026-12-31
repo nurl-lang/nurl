@@ -6003,6 +6003,18 @@ class FnCheck:
             out |= self.arm_runs(st, vid)
         return frozenset(out)
 
+    def in_enum(self, a):
+        """Is place `a`, which ends in a payload, one of a value of the
+        program's own enum, or of an option or a result such an enum keeps, at
+        any depth (nurlc's __ep_in_enum)?"""
+        path = a[1]
+        while path and path[-1].startswith("#"):
+            path = path[:-1]
+            ty = self.ty_of_place((a[0], tuple(path)))
+            if ty is not None and ty[0] == "named":
+                return True
+        return False
+
     def take_payload(self, st, av, line, direct=True, named=False, gives=True):
         """A value read in place out of what owns it - a binding a cursor or
         a join names, a field, an element, a payload - is taken out of its
@@ -6022,16 +6034,16 @@ class FnCheck:
             if root is None or root.own not in ("O", "P"):
                 return False
             if path and path[-1].startswith("#"):
-                parent = self.ty_of_place((vid, path[:-1]))
                 pty = self.ty_of_place((vid, path))
-                if (parent is not None and parent[0] == "named" and pty is not None
-                        and self.T.owning(pty) and not self.T.copyable(pty)):
+                if (pty is not None and self.T.owning(pty) and not self.T.copyable(pty)
+                        and self.in_enum((vid, path))):
                     # the payload of an enum of the program's is taken out
                     # of its slot, which is left empty (agora #175): one
                     # that cannot be copied has no empty state, so the enum
                     # keeps it and the arm is lent it (agora #641). An
                     # option's or a result's payload is handed over, and
-                    # its option with it.
+                    # its option with it; one that an enum keeps goes
+                    # nowhere either, nor what is in it (AGORA-2149).
                     return False
             if "*" in path and self.slot_no_empty(self.ty_of_place((vid, path))):
                 # an element taken out leaves its slot all zeros, and a
