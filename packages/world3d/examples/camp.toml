@@ -1,0 +1,42 @@
+# An evening by a lake, all of it made from a number: the land, the wood, the fire.
+# With [world], [0, 0, 0] is the ground at the view that was found and -Z looks along it.
+
+[film]
+size = [1280, 720]
+seconds = 8
+paths = 96
+
+[look]
+exposure = -1.4
+
+[sky]
+sun = [-7.0, 30.0]      # below the horizon, a little to the right of the view
+haze = 2.2
+clouds = { cover = 0.3 }
+
+[world]
+seed = 7
+view = "lake"
+autumn = 0.8
+wave = 0.003
+
+[[fires]]
+at = [0.0, 0.0, -1.2]
+size = 1.1
+seed = 3
+
+[[falling]]
+kind = "leaves"
+count = 40
+
+[camera]
+from = [0.6, 1.0, 3.6]
+to = [0.0, 0.8, -1.2]
+fov = 46
+moves = [{ t = 0.0, from = [0.8, 1.0, 3.8] }, { t = 8.0, from = [-0.6, 0.9, 3.2] }]
+
+[sound]
+fire = 0.6
+wind = 0.15
+fade = [1.0, 2.0]
+notes = [{ at = 0.5, long = 7.0, hz = 146.83, loud = 0.12, pad = true }, { at = 2.0, long = 4.0, hz = 440.0, loud = 0.08 }]

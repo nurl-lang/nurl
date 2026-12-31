@@ -1,0 +1,21 @@
+[package]
+name = "world3d"
+version = "0.1.0"
+nurl-version = "0.109.0"
+license = "MIT OR Apache-2.0"
+description = "Worlds and films of them in pure NURL: from a script, a program or an agent over MCP. Generated land, woods and water, models in every common format, physics, fire, weather and sound, drawn by path tracing on the GPU or the CPU and written as H.264 with AAC in MP4. Ships a command-line tool with a live view in the browser."
+
+[dependencies]
+vmath = { path = "../vmath", version = "^0.1" }
+scene3d = { path = "../scene3d", version = "^0.1.1" }
+pathtrace = { path = "../pathtrace", version = "^0.1" }
+gpukit = { path = "../gpukit", version = "^0.13.14" }
+image = { path = "../image", version = "^0.8.9" }
+http = { path = "../http", version = "^0.7" }
+model3d = { path = "../model3d", version = "^0.1" }
+cli = { path = "../cli", version = "^0.4" }
+video = { path = "../video", version = "^0.8.3" }
+worldgen = { path = "../worldgen", version = "^0.1" }
+fluid3d = { path = "../fluid3d", version = "^0.1" }
+physics3d = { path = "../physics3d", version = "^0.1" }
+audio = { path = "../audio", version = "^0.9.3" }
