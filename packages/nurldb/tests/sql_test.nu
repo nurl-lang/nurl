@@ -112,6 +112,98 @@ $ `src/exec.nu`
 
 @ rows_of inout Session s String sql → String { ^ ( rows s ( string_data sql ) ) }
 
+// ORDER BY and LIMIT: from an index where one has the order, else from a sort that
+// keeps no more rows than it gives; the pages of a query, whichever way each is
+// found, hold every row once, also where many are alike.
+@ test_order inout Session s → v {
+    ( check `a table to page through` ( is ( tag s `CREATE TABLE pages (id INT PRIMARY KEY, a INT, b INT)` ) `CREATE TABLE` ) )
+    : ~ i k 0
+    ~ < k 2500 {
+        : String q ( string_from `INSERT INTO pages VALUES ` )
+        : ~ i j 0
+        ~ < j 100 {
+            ? > j 0 { ( string_push_str q `, ` ) } {}
+            : i id % * 1009 + k j 2500
+            ( string_push_str q `(` )
+            ( string_push_int q id )
+            ( string_push_str q `, ` )
+            ( string_push_int q % id 3 )
+            ( string_push_str q `, ` )
+            ( string_push_int q % id 7 )
+            ( string_push_str q `)` )
+            = j + j 1
+        }
+        : String _r ( tag s ( string_data q ) )
+        = k + k 100
+    }
+    ( check `an index on a` ( is ( tag s `CREATE INDEX by_a ON pages (a)` ) `CREATE INDEX` ) )
+    ( check `an index on b and id` ( is ( tag s `CREATE INDEX by_b_id ON pages (b, id)` ) `CREATE INDEX` ) )
+    ( check `the first by key` ( is ( rows s `EXPLAIN SELECT id FROM pages ORDER BY id LIMIT 3` ) `Limit;  -> Index Scan using pages_pkey on pages` ) )
+    ( check `(they are)` ( is ( rows s `SELECT id FROM pages ORDER BY id LIMIT 3` ) `0;1;2` ) )
+    ( check `the last by key` ( is ( rows s `EXPLAIN SELECT id FROM pages ORDER BY id DESC LIMIT 3` ) `Limit;  -> Index Scan Backward using pages_pkey on pages` ) )
+    ( check `(they are)` ( is ( rows s `SELECT id FROM pages ORDER BY id DESC LIMIT 3` ) `2499;2498;2497` ) )
+    ( check `the next page by key` ( is ( rows s `EXPLAIN SELECT id FROM pages WHERE id > 1000 ORDER BY id LIMIT 3` ) `Limit;  -> Filter;       -> Index Scan using pages_pkey on pages` ) )
+    ( check `one value, by the index's next column` ( is ( rows s `SELECT id FROM pages WHERE b = 6 ORDER BY id DESC LIMIT 3` ) `2498;2491;2484` ) )
+    ( check `(from the index)` ( is ( rows s `EXPLAIN SELECT id FROM pages WHERE b = 6 ORDER BY id DESC LIMIT 3` ) `Limit;  -> Filter;       -> Index Scan Backward using by_b_id on pages` ) )
+    ( check `no index has the order` ( is ( rows s `EXPLAIN SELECT id FROM pages ORDER BY a, id DESC LIMIT 3` ) `Limit;  -> Sort, the first 3;       -> Seq Scan on pages` ) )
+    ( check `(it is right)` ( is ( rows s `SELECT id FROM pages ORDER BY a, id DESC LIMIT 3` ) `2499;2496;2493` ) )
+    ( check `every row is asked for` ( is ( rows s `EXPLAIN SELECT id FROM pages ORDER BY a` ) `Sort;  -> Seq Scan on pages` ) )
+    ( check `a LIMIT after DISTINCT` ( is ( rows s `SELECT DISTINCT a FROM pages ORDER BY a DESC LIMIT 2` ) `2;1` ) )
+    ( check `LIMIT 0` ( is ( rows s `SELECT id FROM pages ORDER BY id LIMIT 0` ) `` ) )
+    // 834 rows are alike. Up to row 1,000 a page comes from the index, then from a
+    // sort: together they are the whole.
+    ( pages_whole s `SELECT id FROM pages ORDER BY a` 300 `pages through equal keys, up` )
+    ( pages_whole s `SELECT id FROM pages ORDER BY a DESC` 300 `…and down` )
+    ( pages_whole s `SELECT id FROM pages ORDER BY b + 0` 700 `…and by an expression` )
+}
+
+// Do the pages of `q`, `size` rows each, put together give what `q` gives, and
+// that every one of 2,500 rows once?
+@ pages_whole inout Session s s q i size s what → v {
+    : String all ( rows s q )
+    : String got ( string_new )
+    : ~ i at 0
+    ~ < at 2500 {
+        : String p ( string_from q )
+        ( string_push_str p ` LIMIT ` )
+        ( string_push_int p size )
+        ( string_push_str p ` OFFSET ` )
+        ( string_push_int p at )
+        : String part ( rows s ( string_data p ) )
+        ? > ( string_len got ) 0 { ( string_push_char got 59 ) } {}
+        ( string_append got part )
+        = at + at size
+    }
+    : ( Vec String ) ids ( string_split got `;` )
+    : ( Vec i ) seen ( vec_zeroed [i] 2500 )
+    ~ id ids {
+        : i x ( nurl_str_to_int ( string_data id ) )
+        ( vec_put [i] seen x + ( vec_at [i] seen x ) 1 )
+    }
+    : ~ b once == ( vec_len [String] ids ) 2500
+    ~ n seen { = once & once == n 1 }
+    ( check what & once ( string_eq got all ) )
+}
+
+// What a number in a statement is, and one that is too large.
+@ test_numbers inout Session s → v {
+    ( check `a REAL is the nearest one` ( is ( rows s `SELECT 1.75, 0.7, 2.675, 0.1 + 0.2, 123456.789` ) `1.75,0.7,2.675,0.30000000000000004,123456.789` ) )
+    ( check `with an exponent` ( is ( rows s `SELECT 1e3, 2.5E-3, 1e+2 + 1` ) `1000,0.0025,101` ) )
+    ( check `the largest INT` ( is ( rows s `SELECT 9223372036854775807, 0 - 9223372036854775807 - 1` ) `9223372036854775807,-9223372036854775808` ) )
+    ( check `one more is none` ( is ( tag s `SELECT 9223372036854775808` ) `ERROR: nurldb: a number out of range` ) )
+    ( check `nor is 1e400` ( is ( tag s `SELECT 1e400` ) `ERROR: nurldb: a number out of range` ) )
+    ( check `a sum that does not fit` ( is ( tag s `SELECT 9223372036854775807 + 1` ) `ERROR: nurldb: integer out of range` ) )
+    ( check `a difference` ( is ( tag s `SELECT 0 - 9223372036854775807 - 2` ) `ERROR: nurldb: integer out of range` ) )
+    ( check `a product` ( is ( tag s `SELECT 3037000500 * 3037000500` ) `ERROR: nurldb: integer out of range` ) )
+    ( check `a product that fits` ( is ( rows s `SELECT 3037000499 * -3037000499` ) `-9223372030926249001` ) )
+    ( check `the negation of the least` ( is ( tag s `SELECT -(0 - 9223372036854775807 - 1)` ) `ERROR: nurldb: integer out of range` ) )
+    ( check `a table of large ones` ( is ( tag s `CREATE TABLE large (n INT)` ) `CREATE TABLE` ) )
+    ( check `(filled)` ( is ( tag s `INSERT INTO large VALUES (9223372036854775807), (9223372036854775807)` ) `INSERT 0 2` ) )
+    ( check `SUM of them` ( is ( tag s `SELECT SUM(n) FROM large` ) `ERROR: nurldb: integer out of range` ) )
+    ( check `AVG of them` ( is ( rows s `SELECT AVG(n) FROM large` ) `9.223372036854776e+18` ) )
+    ( check `an UPDATE past the end changes nothing` ( is ( tag s `UPDATE large SET n = n + 1` ) `ERROR: nurldb: integer out of range` ) )
+}
+
 @ test_long inout Session s → v {
     : i n 100000
     ( check `a sum of 100,001 terms` ( is ( rows_of s ( long `SELECT 1` `+1` n `` ) ) `100001` ) )
@@ -164,6 +256,73 @@ $ `src/exec.nu`
     ( check `makes no table` ( is ( tag s `CREATE TABLE pk (a INT, PRIMARY KEY (a))` ) `CREATE TABLE` ) )
 }
 
+// Numbers that are nearly another one, and what a list of results is made of.
+@ test_edges inout Session s → v {
+    : s out `ERROR: nurldb: integer out of range`
+    // A sum's way may lead over the end: only the sum has to fit.
+    ( q s `CREATE TABLE big (id INT PRIMARY KEY, a INT)` )
+    ( q s `INSERT INTO big VALUES (1, 9223372036854775807), (2, 1), (3, -1)` )
+    ( check `SUM: over the end and back` ( is ( rows s `SELECT SUM(a) FROM big` ) `9223372036854775807` ) )
+    ( check `SUM: that does not fit` ( is ( tag s `SELECT SUM(a) FROM big WHERE id < 3` ) out ) )
+    ( check `AVG: of such a sum` ( is ( rows s `SELECT AVG(a) FROM big WHERE id < 3` ) `4.611686018427388e+18` ) )
+    // The least INT can be written, as it is printed.
+    ( check `the least INT` ( is ( tag s `INSERT INTO big VALUES (4, -9223372036854775808)` ) `INSERT 0 1` ) )
+    ( check `and found` ( is ( rows s `SELECT id, a FROM big WHERE a = -9223372036854775808` ) `4,-9223372036854775808` ) )
+    ( check `without its sign it is none` ( is ( tag s `SELECT 9223372036854775808` ) `ERROR: nurldb: a number out of range` ) )
+    ( check `signs` ( is ( rows s `SELECT 5 - -3, 5 - 3, -2 * -3, - - 4, -(2 + 3)` ) `8,2,6,4,-5` ) )
+    // The two zeros of REAL are equal, with an index and without.
+    ( q s `CREATE TABLE zero (id INT PRIMARY KEY, c REAL)` )
+    ( q s `INSERT INTO zero VALUES (1, 0.0), (2, 0.0 * -1), (3, 0.0), (4, -0.0), (5, 1.5), (6, NULL), (7, -1.5)` )
+    ( q s `CREATE INDEX by_c ON zero (c, id)` )
+    ( check `zeros: equal` ( is ( rows s `SELECT id FROM zero WHERE c = 0 ORDER BY id` ) `1;2;3;4` ) )
+    ( check `zeros: not less` ( is ( rows s `SELECT COUNT(*) FROM zero WHERE c >= 0` ) `5` ) )
+    ( check `zeros: less` ( is ( rows s `SELECT id FROM zero WHERE c < 0` ) `7` ) )
+    ( check `zeros: in one order` ( is ( rows s `SELECT id FROM zero WHERE c < 5 ORDER BY c DESC, id DESC LIMIT 4` ) `5;4;3;2` ) )
+    ( check `zeros: joined` ( is ( rows s `SELECT x.id, y.id FROM zero x JOIN zero y ON x.id = y.id WHERE x.c = 0 ORDER BY 1` ) `1,1;2,2;3,3;4,4` ) )
+    // An INT is compared with a REAL as the number it is.
+    ( q s `CREATE TABLE wide (id INT PRIMARY KEY, c REAL)` )
+    ( q s `INSERT INTO wide VALUES (1, 9007199254740992.0), (2, 9.2e18)` )
+    ( q s `INSERT INTO big VALUES (5, 9007199254740993), (6, 9007199254740992), (7, 9200000000000000000)` )
+    ( check `INT = REAL, by a hash table` ( is ( rows s `SELECT b.id, w.id FROM big b JOIN wide w ON b.a = w.c ORDER BY 1` ) `6,1;7,2` ) )
+    ( check `INT = REAL, one by one` ( is ( rows s `SELECT b.id, w.id FROM big b JOIN wide w ON b.a + 0 = w.c WHERE b.id > 4 ORDER BY 1` ) `6,1;7,2` ) )
+    ( q s `CREATE INDEX wide_c ON wide (c)` )
+    ( check `INT < REAL, by an index` ( is ( rows s `SELECT id FROM wide WHERE c < 9007199254740993` ) `1` ) )
+    // The remainder is exact; what is no number is an error.
+    ( check `% of REALs` ( is ( rows s `SELECT 1e20 % 3.0, 1e17 % 3.0, 1.0 % 0.1, -7.5 % 2.0` ) `1,1,0.09999999999999995,-1.5` ) )
+    ( check `infinity` ( is ( rows s `SELECT 1e308 * 10 > 1e308` ) `true` ) )
+    ( check `infinity less itself` ( is ( tag s `SELECT 1e308 * 10 - 1e308 * 10` ) `ERROR: nurldb: the result is not a number` ) )
+    ( check `the nearest REAL to a very small number` ( is ( rows s `SELECT 1e-400, 0.0000001e-400, 3e-324` ) `0,0,5e-324` ) )
+    ( check `and none to a very large one` ( is ( tag s `SELECT 1e400` ) `ERROR: nurldb: a number out of range` ) )
+    // Positions, a `*` among them, and HAVING.
+    ( check `ORDER BY a position of *` ( is ( rows s `SELECT * FROM zero WHERE id > 4 ORDER BY 2 DESC` ) `5,1.5;7,-1.5;6,NULL` ) )
+    ( check `behind it` ( is ( rows s `SELECT *, id * 2 FROM zero WHERE id < 3 ORDER BY 3 DESC` ) `2,0,4;1,0,2` ) )
+    ( check `that is not there` ( is ( tag s `SELECT * FROM zero ORDER BY 3` ) `ERROR: nurldb: ORDER BY 3: the select list has no such position` ) )
+    ( check `HAVING without groups` ( is ( tag s `SELECT id FROM zero HAVING id > 2` ) `ERROR: nurldb: HAVING without GROUP BY or an aggregate` ) )
+    ( check `a condition with a minus is looked up` ( is ( rows s `EXPLAIN SELECT id FROM zero WHERE c = -1.5` ) `Filter;  -> Index Scan using by_c on zero` ) )
+    // Groups that threads found come in one order each time.
+    ( q s `CREATE TABLE groups (id INT PRIMARY KEY, a INT)` )
+    : String ins ( string_from `INSERT INTO groups VALUES (0, 0)` )
+    : ~ i k 1
+    ~ < k 6000 {
+        ( string_push_str ins `, (` )
+        ( string_push_int ins k )
+        ( string_push_str ins `, ` )
+        ( string_push_int ins % * k 7919 300 )
+        ( string_push_char ins 41 )
+        = k + k 1
+    }
+    ( q s ( string_data ins ) )
+    : String first ( rows s `SELECT a, COUNT(*) FROM groups GROUP BY a ORDER BY 2 LIMIT 40` )
+    : ~ b same T
+    = k 0
+    ~ < k 25 { = same & same ( string_eq first ( rows s `SELECT a, COUNT(*) FROM groups GROUP BY a ORDER BY 2 LIMIT 40` ) ) = k + k 1 }
+    ( check `equal groups keep their order` same )
+    // A side's own condition, where its index would find many partners for each row.
+    ( q s `CREATE INDEX groups_a ON groups (a)` )
+    ( check `few on the right are read as they are` ( is ( rows s `EXPLAIN SELECT x.id FROM groups x JOIN groups y ON x.a = y.a WHERE x.id < 100 AND y.id = 77` ) `Filter;  -> Hash Join;       -> Index Scan using groups_pkey on groups;       -> Index Scan using groups_pkey on groups` ) )
+    ( check `and joined right` ( is ( rows s `SELECT x.id FROM groups x JOIN groups y ON x.a = y.a WHERE x.id < 1000 AND y.id = 77` ) `77;377;677;977` ) )
+}
+
 @ main → i {
     : s dir `/tmp/nurldb_sql_test`
     ?? ( file_delete ( nurl_str_cat dir `/data` ) ) { T _ → {} F _ → {} }
@@ -205,7 +364,10 @@ $ `src/exec.nu`
     ( check `a type mismatch is refused` ( is ( tag s `INSERT INTO emp VALUES ('x', 'y', 'z', 1)` ) `ERROR: nurldb: a TEXT value for the column id of type INT` ) )
     ( check `a second table` ( is ( tag s `CREATE TABLE dept (code TEXT PRIMARY KEY, title TEXT)` ) `CREATE TABLE` ) )
     ( check `rows in it` ( is ( tag s `INSERT INTO dept VALUES ('eng', 'Engineering'), ('ops', 'Operations'), ('hr', 'People')` ) `INSERT 0 3` ) )
-    ( check `an equality join is a hash join` ( is ( rows s `EXPLAIN SELECT e.name, d.title FROM emp e JOIN dept d ON e.dept = d.code` ) `Hash Join;  -> Seq Scan on emp;  -> Seq Scan on dept` ) )
+    ( check `an equality join looks a few rows up in an index` ( is ( rows s `EXPLAIN SELECT e.name, d.title FROM emp e JOIN dept d ON e.dept = d.code` ) `Index Join;  -> Seq Scan on emp;  -> Index Scan using dept_pkey on dept` ) )
+    ( check `without one it is a hash join` ( is ( rows s `EXPLAIN SELECT e.name, d.title FROM dept d JOIN emp e ON e.dept = d.code` ) `Hash Join;  -> Seq Scan on dept;  -> Seq Scan on emp` ) )
+    ( check `a condition picks the scan of its side` ( is ( rows s `EXPLAIN SELECT e.name FROM dept d JOIN emp e ON e.dept = d.code WHERE e.id = 2 AND d.code = 'eng'` ) `Filter;  -> Hash Join;       -> Index Scan using dept_pkey on dept;       -> Index Scan using emp_pkey on emp` ) )
+    ( check `and the rows are right` ( is ( rows s `SELECT e.name, d.title FROM dept d JOIN emp e ON e.dept = d.code WHERE e.id = 2 AND d.code = 'eng'` ) `Bob,Engineering` ) )
     ( check `the join` ( is ( rows s `SELECT e.name, d.title FROM emp e JOIN dept d ON e.dept = d.code ORDER BY e.name` ) `Ada,Engineering;Bob,Engineering;Cy,Operations` ) )
     ( check `a join on an inequality` ( is ( rows s `SELECT COUNT(*) FROM emp e JOIN dept d ON e.dept < d.code` ) `4` ) )
     ( check `an aggregate over a join` ( is ( rows s `SELECT d.title, COUNT(*) FROM emp e JOIN dept d ON e.dept = d.code GROUP BY d.title ORDER BY 2 DESC, 1` ) `Engineering,2;Operations,1` ) )
@@ -222,9 +384,12 @@ $ `src/exec.nu`
     ( check `(nothing of it stays)` ( is ( rows s `SELECT COUNT(*) FROM emp WHERE id = 11` ) `0` ) )
     ( check `a syntax error says where` ( is ( tag s `SELECT FROM WHERE` ) `ERROR: nurldb: syntax error: expected an expression near 'from'` ) )
     ( check `an unknown column is named` ( is ( tag s `SELECT nope FROM emp` ) `ERROR: nurldb: no such column: nope` ) )
+    ( test_order s )
+    ( test_numbers s )
     ( test_long s )
     ( test_deep s )
     ( test_errors s )
+    ( test_edges s )
     ( many_tables s )
     ( session_close s )
     ( db_close d )

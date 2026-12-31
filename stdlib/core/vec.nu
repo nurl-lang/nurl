@@ -1403,6 +1403,8 @@ inline @ vec_at_loc [A] ( Vec A ) v i idx s at → A {
 
 & `c` @ nurl_once_get i id → i
 
+& `c` @ nurl_once_vec i id s ctl i bytes → i
+
 // The word published in slot `slot`, 0 while nothing is: ask it first, on
 // every use, and keep no copy of it in a global (a global is read and
 // written relaxed, so a thread that found the word there need not see the
@@ -1412,12 +1414,11 @@ inline @ vec_at_loc [A] ( Vec A ) v i idx s at → A {
 // A table the whole program shares, built lazily by whichever thread gets
 // there first: `v` is offered for the runtime's publish-once slot `slot`
 // (stdlib/runtime_core.c; the slot registry is in stdlib/std/tls_server.nu).
-// The first Vec published there stays for the program's life; a later one
+// The first Vec published there stays for the program's life, on cache lines of
+// its own, so that reading it costs four threads what it costs one; a later one
 // is dropped here. The published Vec comes back as its word, to lend out as
 // `# ( Vec A ) w`; once_published reads it again.
 @ vec_publish_once [A] i slot sink ( Vec A ) v → i {
-    : i mine # i . v ctl
-    : i won ( nurl_once_slot slot mine )
-    ? == won mine { ( mem_forget v ) } {}
-    ^ won
+    // (The first one's elements move there, and `v` goes without them.)
+    ^ ( nurl_once_vec slot . v ctl * ( vec_len [A] v ) Z A )
 }

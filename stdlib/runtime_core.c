@@ -13088,7 +13088,7 @@ long long nurl_arc_weak_release(void *p) {
  * its globals for a compare-and-swap, which is why the slots live here.
  * SEQ_CST CAS; `id` is a small stable constant chosen by the module
  * (see stdlib/std/tls_server.nu for the registry of ids in use). */
-NURL__SHARED long long nurl__once_slots[NURL_ONCE_SLOTS];
+NURL__SHARED __attribute__((aligned(128))) long long nurl__once_slots[NURL_ONCE_SLOTS];
 long long nurl_once_slot(long long id, long long candidate) {
     if (id < 0 || id >= NURL_ONCE_SLOTS) return 0;
     long long *p = &nurl__once_slots[id];
@@ -13101,6 +13101,33 @@ long long nurl_once_slot(long long id, long long candidate) {
                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return candidate;
     return expect;   /* the value already published */
 #endif
+}
+
+/* …of a Vec (its control block, `bytes` bytes of elements), which all threads read
+ * for as long as the program runs: a copy of the block and of the elements, each on
+ * cache lines that hold nothing else. (In the heap of the thread that made it, it
+ * lies between blocks that thread writes all the time, and with each write its line
+ * leaves the caches of all who read the table: on four threads a SHA-256, whose
+ * round constants are such a table, took 1.7 times what it does on one.) Two lines
+ * at a time are fetched, so 128. The Vec that is published gives its elements up;
+ * one that comes later keeps them. */
+#define NURL_ONCE_LINE 128
+long long nurl_once_vec(long long id, void *ctl, long long bytes) {
+    static void *blocks[NURL_ONCE_SLOTS];      /* where each begins, for leak checkers */
+    long long there = nurl_once_get(id);
+    if (there || id < 0 || id >= NURL_ONCE_SLOTS) return there;
+    size_t n = bytes > 0 ? (size_t)bytes : 0;
+    void *raw = nurl_alloc((long long)(n + 3 * NURL_ONCE_LINE));
+    char *home = (char *)(((uintptr_t)raw + NURL_ONCE_LINE - 1) & ~(uintptr_t)(NURL_ONCE_LINE - 1));
+    long long *c = (long long *)home;
+    memcpy(c, ctl, 3 * sizeof *c);
+    if (n) memcpy(home + NURL_ONCE_LINE, (void *)(uintptr_t)c[0], n);
+    c[0] = (long long)(uintptr_t)(home + NURL_ONCE_LINE);
+    there = nurl_once_slot(id, (long long)(uintptr_t)home);
+    if (there != (long long)(uintptr_t)home) { nurl_free(raw); return there; }
+    blocks[id] = raw;
+    ((long long *)ctl)[1] = 0;
+    return there;
 }
 
 /* A small number for the running thread, 0 for the first that asks, 1 for the

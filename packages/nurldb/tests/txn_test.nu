@@ -38,7 +38,7 @@ $ `src/txn.nu`
     ^ t
 }
 
-@ sees TxnMgr m Snapshot s ( Vec u ) t → b { ^ ( tuple_visible m s ( slice_from_vec [u] t ) ) }
+@ sees TxnMgr m Snapshot s ( Vec u ) t → b { ^ ( tuple_visible ( txn_clog m ) s ( slice_from_vec [u] t ) ) }
 
 @ main → i {
     : s lpath `/tmp/nurldb_txn_test.log`

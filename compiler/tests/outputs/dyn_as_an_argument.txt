@@ -1,0 +1,19 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+ ~1 bound: a name that is long enough for the heap
+ ~2 of a call's object: a name that is long enough for the heap
+ ~3 assigned: a name that is long enough for the heap
+ ~4 handed on: a name that is long enough for the heap
+ ~5 asked at once: 39
+ ~6 put away: a name that is long enough for the heap
+ ~7 handed back: 7
+ ~8 and one of a call: 8
+ lent through a function: a name that is long enough for the heap
+ made through a function: made for the one who asked
+ lengths: 65
+ made, through an object: made for the one who asked
+ ~12 lent, through one that goes: a name that is long enough for the heap
+ made, through one that goes: made for the one who asked
+at the end: ~9

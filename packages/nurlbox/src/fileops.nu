@@ -978,7 +978,14 @@ $ `stdlib/core/slice.nu`
         ^ rc
     } {}
     ? && != 0 & flags CP_ASK ( __is_there dst ) { ? ! ( bx_ask ( nurl_str_cat3 `overwrite '` dst `'? ` ) ) { ^ 1 } {} } {}
-    ? ( __is_there dst ) { ( __cp_over seen dst ) } {}
+    ?? ( fs_lstat dst ) {
+        T old → {
+            ( __cp_over seen dst )
+            // (…and through a link it is what that leads to.)
+            ? ( stat_is_symlink old ) { ?? ( path_canonical ( path_new dst ) ) { T p → { ( __cp_over seen ( path_str p ) ) } F _ → {} } } {}
+        }
+        F _ → {}
+    }
     ^ ? link ( __cp_link src dst flags ) ( __cp_file src dst st flags seen )
 }
 
@@ -1081,7 +1088,9 @@ $ `stdlib/core/slice.nu`
     : !b IoErr copied ( __cp_bytes src dst != 0 & flags CP_FORCE apart )
     ( bx_made mask )
     : b new ?? copied { T is_new → is_new F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
-    ? > ( string_len id ) 0 {
+    // (Not where a link led to it: a further name of the link is no further name of the
+    // copy, and what it leads to may lie outside of `dst`.)
+    ? & > ( string_len id ) 0 ?? ( fs_lstat dst ) { T it → ! ( stat_is_symlink it ) F _ → F } {
         : ?String _of ( map_set [String String] . seen of ( __cp_place dst ) ( string_clone id ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
         : ?String _at ( map_set [String String] . seen at id ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
     } {}

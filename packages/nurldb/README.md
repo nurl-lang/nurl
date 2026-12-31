@@ -68,7 +68,24 @@ comparisons, `AND OR NOT`, `IS [NOT] NULL`, `[NOT] LIKE`, `[NOT] BETWEEN`,
 `[NOT] IN (…)`, `COUNT(*) COUNT SUM AVG MIN MAX`. NULL follows SQL:
 arithmetic and comparisons with NULL are NULL, `AND`/`OR` are
 three-valued, `WHERE` keeps a row only when its condition is TRUE. `ORDER
-BY` takes a select-list alias or position.
+BY` takes a select-list alias or position. A REAL is written `1.5`, `2e10` or
+`2.5E-3` and is the nearest one there is; an INT result that does not fit in 64
+bits, a `SUM` too, is an error (an `AVG` is a REAL then).
+
+Rows that `ORDER BY` calls equal keep one order, so that `LIMIT 20 OFFSET 40`
+goes on where `LIMIT 20 OFFSET 20` ended.
+
+What an index is used for (`EXPLAIN` says so):
+
+- conditions `col = constant` on its first columns, and a range on the next one,
+  on either side of a `JOIN` too;
+- a `JOIN` on an equality with its first column, when the left side has no more
+  than 256 rows and they find few partners. Else the right side, what its own
+  conditions leave of it, goes into a hash table;
+- `ORDER BY`, up or down, when the scan that the `WHERE` picked goes by those
+  columns, or, without a `WHERE`, for a `LIMIT` (and `OFFSET`) of 1 000 rows on
+  exactly its columns (no REAL). A sort under a `LIMIT` holds only the rows it is
+  to give, and some more.
 
 ## How it is built
 
@@ -80,10 +97,11 @@ BY` takes a select-list alias or position.
 | heap | `heap.nu` | slotted pages of tuple versions (xmin, xmax, cmin, cmax); every change logged first, the same code redoing it; a freed slot is given to the next tuple |
 | overflow | `ovf.nu` | a row whose tuple would pass 2 KiB keeps its longest TEXT values on chains of overflow pages, written before the tuple and never changed after; a value may be up to 2^31 - 1 bytes |
 | transactions | `txn.nu` | ids, the commit log, snapshots, visibility; a lock manager with shared/exclusive locks, FIFO waiting in a queue per resource and a waits-for graph checked at every wait (**deadlock detection**); the horizon below which no snapshot sees a deleted version |
-| tables | `table.nu` | MVCC insert/update/delete/scan; a writer meeting a version another running transaction claimed waits for it, one claimed by a transaction that committed after its snapshot gets a **serialization failure**; pages that dead versions left with room take the next inserts |
-| keys, B+tree | `keys.nu`, `btree.nu` | memcmp-ordered keys; **latch crabbing** — readers hand over hand under read latches, inserts optimistic under the leaf's write latch, pessimistic top-down with ancestors let go above every node with room; root splits through an anchor page |
+| tables | `table.nu` | MVCC insert/update/delete/scan; a scan copies a page and reads its rows one after another into the same place, of each the columns that are asked for; a writer meeting a version another running transaction claimed waits for it, one claimed by a transaction that committed after its snapshot gets a **serialization failure**; pages that dead versions left with room take the next inserts |
+| commit log | `clog.nu` | what became of each transaction, two bits each, in parts that never move and grow by doubling: read without a lock, for a scan asks for each row |
+| keys, B+tree | `keys.nu`, `btree.nu` | memcmp-ordered keys; a cursor up or down over a range, which holds what one leaf has of it; **latch crabbing** — readers hand over hand under read latches, inserts optimistic under the leaf's write latch, pessimistic top-down with ancestors let go above every node with room; root splits through an anchor page |
 | database | `db.nu` | the catalog as tables of its own; unique keys under key locks; open with **recovery** (torn tail cut, redo from the checkpoint, unfinished transactions aborted); sharp checkpoints; **full-page images** after each checkpoint; **dead versions taken out**, entries first, by the statements that meet them and in rounds as the table grows |
-| SQL | `sql.nu`, `exec.nu` | a parser into an expression arena; Volcano operators (`% Op`, `next inout self`): seq/index scans, filter, hash and nested-loop joins, hash aggregation, sort, distinct, limit; an aggregate over a table scan runs on **four threads**, each over a share of the pages |
+| SQL | `sql.nu`, `exec.nu` | a parser into an expression arena; Volcano operators (`% Op`, `next inout self`): seq/index scans, filter, index, hash and nested-loop joins, hash aggregation, sort, distinct, limit; an aggregate over the scan of a table that is large enough (some hundred pages) runs on up to **four threads**, each over a share of the pages |
 | server | `server.nu`, `main.nu` | TCP, a thread per connection, a line protocol; the CLI |
 
 Rollback needs no undo: a transaction's versions are invisible once the
@@ -99,6 +117,10 @@ cd packages/nurldb
 for t in tests/*_test.nu; do
     NURL_STDLIB=../.. ../../nurl.sh $t /tmp/t && /tmp/t || echo "FAILED: $t"
 done
+tests/plan_fuzz.py NURLDB        # random tables, indexes and queries, against SQLite
+tests/state_fuzz.py NURLDB       # …and tables that change, in transactions, closed and killed
+tests/agg_fuzz.py NURLDB         # aggregates, against Python's own numbers
+tests/plan_cost.sh NURLDB        # what a statement costs in 4n rows against n
 ```
 
 | Test | What it shows |
@@ -107,9 +129,10 @@ done
 | `bufpool_test` | 200 pages through 32 frames; 6 writers and 2 readers on random pages, no torn page seen; a damaged page refused |
 | `txn_test` | visibility by snapshot; 300 rounds of two threads locking in opposite orders, one refused each time |
 | `table_test` | 8 threads insert 16 000 rows; deletes and snapshots; a bank of 64 accounts under 6 writers and 2 readers: conflicts retried, every total right |
-| `btree_test` | key order; 20 000 keys sorted; 8 writers and 2 readers splitting leaves, inner nodes and the root under each other |
-| `db_test` | catalog, unique keys, a waiter for a key a running transaction holds, 10 racing threads, CREATE INDEX on a populated table, reopen |
-| `sql_test` | the SQL above, statement by statement |
+| `btree_test` | key order; 20 000 keys sorted; a cursor over 400 random ranges, up and down, over leaves without a key too; long keys among short ones; 8 writers and 2 readers splitting leaves, inner nodes and the root under each other |
+| `clog_test` | the commit log: 70 000 transactions, each as it was marked, at the ends of its parts too; four threads read while one marks |
+| `db_test` | catalog, a database of an earlier version, unique keys, a waiter for a key a running transaction holds, 10 racing threads, CREATE INDEX on a populated table, reopen |
+| `sql_test` | the SQL above, statement by statement; the plans of `ORDER BY`, `LIMIT` and `JOIN`, that the pages of a query are the whole of it, and numbers at the ends of INT and REAL |
 | `conc_test` | 8 SQL sessions moving money while 2 total it; a 200 000-row GROUP BY on 4 threads and on 1 |
 | `ovf_test` | TEXT of every size edge up to 300 KB, by key, by scan and LIKE, through UPDATEs, a rollback, four threads, a clean close and a crash; the directory lock against this process and another |
 | `dead_test` | the size of a table through 5 000 updates of a row, as many in one transaction, a queue, rollbacks and with an old snapshot open; 8 threads moving rows between unique keys while TIDs are given out again; the log of such a run cut off at 60 places: heap and indexes name each other exactly |
@@ -122,7 +145,7 @@ Every test runs clean under AddressSanitizer and LeakSanitizer
 On a laptop (`nurldb bench`, `fdatasync` at every commit): 810 transfers
 per second from one session, 3 600 from eight — eight sessions share a log
 write about four commits at a time. A GROUP BY over 200 000 rows takes
-64 ms with its pages dealt out to four threads, 480 ms through the
+18 to 35 ms on the four processors of a virtual machine, and 60 ms through the
 one-thread plan (scan, filter, hash aggregate).
 
 ## Limits

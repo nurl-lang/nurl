@@ -2797,7 +2797,9 @@ A `% Drop` type is dropped by its impl wherever it lives: a local, a
 a compiler-written drop of its fields. A struct with an enum or
 trait-object field is move-only in the same way. A `( dyn Trait v )` box
 owns `v`: boxing an owned local moves it in, boxing a borrowed value
-copies it.
+copies it. A box made in a call's argument, or handed back by a call there,
+is a temporary like a `String` made there: what the callee lends out of it is
+copied before it is dropped, and refused where it cannot be copied.
 
 **Handles.** `String`, `Vec T`, owning structs, owning enums (`Json`,
 `TomlValue`), Options and results that own memory, and library handles

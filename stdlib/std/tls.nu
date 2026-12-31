@@ -363,6 +363,60 @@ raw @ _tls_word TlsConn h → i { ^ ( shared_into_word [TlsConnImpl] ( shared_cl
 // SAFETY: takes the count _tls_word gave.
 raw @ _tls_word_release i w → v { : ( Shared TlsConnImpl ) _back ( shared_from_word [TlsConnImpl] w ) }
 
+// ── the record layer for whoever is handed a connection ───────────
+//
+// std/net.nu reads, writes and closes connections of which some may be TLS
+// ones, and most programs that use it never make one. So it asks an object, the
+// connection's side (_tls_side), which is there from the first connection made
+// on: the client's from _tls_conn_new, the server's from its handshake
+// (std/tls_server.nu). What a program does not make it does not hold: without
+// that a plain TCP client was four fifths ciphers.
+% TlsSide [T] : Send Sync {
+    // tls_read_into, tls_try_read_into, …: this side's.
+    @ ts_read_into T self TlsConn c ( Vec u ) dst i max → !i TlsErr
+    @ ts_try_read_into T self TlsConn c ( Vec u ) dst i max → !i TlsErr
+    @ ts_write T self TlsConn c ( Vec u ) data → !v TlsErr
+    @ ts_write2 T self TlsConn c ( Vec u ) head ( Vec u ) body → !v TlsErr
+    @ ts_prepare_write T self TlsConn c ( Vec u ) data → !( Vec u ) TlsErr
+    @ ts_prepare_write2_to T self TlsConn c ( Vec u ) out ( Vec u ) head ( Vec u ) body → !v TlsErr
+    // Records the connection owes its peer (a key update, an alert), onto `out`.
+    @ ts_control_to T self TlsConn c ( Vec u ) out → v
+    @ ts_ktls_tx_ready T self TlsConn c → b
+    @ ts_close T self TlsConn c → v
+}
+
+: TlsSideBox { % TlsSide side }
+
+: i TLS_CLIENT_SIDE 21  // the publish-once slots (std/tls_server.nu lists them)
+: i TLS_SERVER_SIDE 22
+
+// The one object of a side, for all connections.
+@ _tls_side_publish i slot sink %TlsSide side → v {
+    : *TlsSideBox _there ( shared_publish_once [TlsSideBox] slot ( shared_new [TlsSideBox] @ TlsSideBox { side } ) )
+}
+
+// The side that made `h`, lent.
+@ _tls_side TlsConn h → %TlsSide {
+    ^ . ( shared_published [TlsSideBox] ? != . ( __TlsConn_ptr h ) server 0 TLS_SERVER_SIDE TLS_CLIENT_SIDE ) side
+}
+
+: TlsClientSide { b any }
+
+% TlsSide TlsClientSide {
+    @ ts_read_into TlsClientSide self TlsConn c ( Vec u ) dst i max → !i TlsErr { ^ ( tls_read_into c dst max ) }
+    @ ts_try_read_into TlsClientSide self TlsConn c ( Vec u ) dst i max → !i TlsErr { ^ ( tls_try_read_into c dst max ) }
+    @ ts_write TlsClientSide self TlsConn c ( Vec u ) data → !v TlsErr { ^ ( tls_write c data ) }
+    @ ts_write2 TlsClientSide self TlsConn c ( Vec u ) head ( Vec u ) body → !v TlsErr { ^ ( tls_write2 c head body ) }
+    @ ts_prepare_write TlsClientSide self TlsConn c ( Vec u ) data → !( Vec u ) TlsErr { ^ ( tls_prepare_write c data ) }
+    @ ts_prepare_write2_to TlsClientSide self TlsConn c ( Vec u ) out ( Vec u ) head ( Vec u ) body → !v TlsErr { ^ ( tls_prepare_write2_to c out head body ) }
+    @ ts_control_to TlsClientSide self TlsConn c ( Vec u ) out → v {
+        : ~ * TlsConnImpl st ( __TlsConn_ptr c )
+        ( _tls_control_to . st 0 out 1 )
+    }
+    @ ts_ktls_tx_ready TlsClientSide self TlsConn c → b { ^ ( tls_ktls_tx_ready c ) }
+    @ ts_close TlsClientSide self TlsConn c → v { ( tls_close c ) }
+}
+
 // A connection over socket `raw`. The connection owns the socket from
 // here: tls_close closes it, or else the last owner does. A `raw` of 0 is
 // no socket (a connection state built for a test).
@@ -371,6 +425,7 @@ raw @ _tls_word_release i w → v { : ( Shared TlsConnImpl ) _back ( shared_from
 // empty and valid, and each Vec is stored over such an empty one. The socket
 // is owned from here, which is why nothing else may close it.
 raw @ _tls_conn_new i raw → TlsConn {
+    ? == 0 ( once_published TLS_CLIENT_SIDE ) { ( _tls_side_publish TLS_CLIENT_SIDE ( dyn TlsSide @ TlsClientSide { T } ) ) } {}
     : ( Shared TlsConnImpl ) c__box ( shared_zero [TlsConnImpl] )
     : *TlsConnImpl c ( shared_ptr [TlsConnImpl] c__box )
     = . c fd raw

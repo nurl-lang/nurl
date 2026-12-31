@@ -197,9 +197,9 @@ $ `value.nu`
     ^ t
 }
 
-// The row a tuple holds, its out-of-line TEXT columns NULL and named in
-// `outs` (value.nu's row_decode): ovf.nu's tuple_row_full reads them.
-@ tuple_row ( Slice u ) t ( Vec i ) types inout ( Vec i ) outs → ( Vec Value ) { ^ ( row_decode t TH_SIZE types outs ) }
+// Read a tuple into `row`, its out-of-line TEXT columns NULL and named in `outs`
+// (value.nu's row_decode_into): ovf.nu's tuple_row_into reads them.
+@ tuple_decode ( Slice u ) t ( Vec i ) types inout ( Vec i ) outs inout ( Vec Value ) row → v { ( row_decode_into t TH_SIZE types outs row ) }
 
 // ── logged changes ─────────────────────────────────────────────────────
 

@@ -36,6 +36,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/mem.nu`
+$ `stdlib/std/float.nu`
 $ `stdlib/std/panic.nu`
 $ `value.nu`
 
@@ -64,6 +65,33 @@ $ `value.nu`
 @ __w s a s b → b { ^ != 0 ( nurl_str_eq a b ) }
 
 @ __tok i kind sink String text → SqlTok { ^ @ SqlTok { kind text 0 0.0 } }
+
+// Is `digits`, a number that no REAL is near to, too small for one, and not too
+// large? Where its first digit that is not 0 stands says so.
+@ __too_small ( Slice u ) digits → b {
+    : i n ( slice_len [u] digits )
+    : ~ i at 0  // of that digit: 3 for 123.0, 0 for 0.1, -2 for 0.001
+    : ~ b seen F
+    : ~ b point F
+    : ~ i k 0
+    ~ & < k n | ( __is_digit ( slice_byte digits k ) ) == ( slice_byte digits k ) 46 {
+        : i c ( slice_byte digits k )
+        ? == c 46 { = point T } {
+            ? != c 48 { = seen T } {}
+            ? & seen ! point { = at + at 1 } {}
+            ? & ! seen point { = at - at 1 } {}
+        }
+        = k + k 1
+    }
+    : ~ i e 0
+    : b down & < + k 1 n == ( slice_byte digits + k 1 ) 45
+    = k + k 1
+    ~ < k n {
+        ? & ( __is_digit ( slice_byte digits k ) ) < e 1000000000 { = e + * e 10 - ( slice_byte digits k ) 48 } {}
+        = k + k 1
+    }
+    ^ < ? down - at e + at e 0
+}
 
 // The tokens of `src`; a stray character is an error.
 @ sql_lex String src → !( Vec SqlTok ) String {
@@ -98,19 +126,41 @@ $ `value.nu`
             continue
         } {}
         ? ( __is_digit c ) {
-            : ~ i iv 0
-            ~ & < k n ( __is_digit ( slice_byte b k ) ) { = iv + * iv 10 - ( slice_byte b k ) 48 = k + k 1 }
+            // digits, and for a REAL `.digits`, `e±digits` or both
+            : i from k
+            ~ & < k n ( __is_digit ( slice_byte b k ) ) { = k + k 1 }
+            : ~ b real F
             ? & == ( slice_byte b k ) 46 ( __is_digit ( slice_byte b + k 1 ) ) {
-                : ~ f fv # f iv
-                : ~ f scale 0.1
+                = real T
                 = k + k 1
-                ~ & < k n ( __is_digit ( slice_byte b k ) ) {
-                    = fv + fv * scale # f - ( slice_byte b k ) 48
-                    = scale / scale 10.0
-                    = k + k 1
+                ~ & < k n ( __is_digit ( slice_byte b k ) ) { = k + k 1 }
+            } {}
+            : i sign ? | == ( slice_byte b + k 1 ) 43 == ( slice_byte b + k 1 ) 45 1 0
+            ? & == ( __lower ( slice_byte b k ) ) 101 ( __is_digit ( slice_byte b + + k 1 sign ) ) {
+                = real T
+                = k + + k 1 sign
+                ~ & < k n ( __is_digit ( slice_byte b k ) ) { = k + k 1 }
+            } {}
+            : ( Slice u ) digits ( slice_window [u] b from - k from )
+            ? real {
+                ?? ( float_parse_slice digits ) {
+                    T fv → { ( vec_push [SqlTok] out @ SqlTok { TK_REAL ( string_new ) 0 fv } ) }
+                    // (The nearest REAL to a number that is too small is 0.)
+                    F _ → {
+                        ? ! ( __too_small digits ) { ^ @ !( Vec SqlTok ) String { F ( string_from `nurldb: a number out of range` ) } } {}
+                        ( vec_push [SqlTok] out @ SqlTok { TK_REAL ( string_new ) 0 0.0 } )
+                    }
                 }
-                ( vec_push [SqlTok] out @ SqlTok { TK_REAL ( string_new ) 0 fv } )
             } {
+                : ~ i iv 0
+                : ~ i j 0
+                ~ < j ( slice_len [u] digits ) {
+                    : i d - ( slice_byte digits j ) 48
+                    // (2^63 is one with a minus before it: `__primary` takes it for no other.)
+                    ? && > iv / - 9223372036854775807 d 10 || != iv 922337203685477580 || != d 8 != + j 1 ( slice_len [u] digits ) { ^ @ !( Vec SqlTok ) String { F ( string_from `nurldb: a number out of range` ) } } {}
+                    = iv + * iv 10 d
+                    = j + j 1
+                }
                 ( vec_push [SqlTok] out @ SqlTok { TK_INT ( string_new ) iv 0.0 } )
             }
             continue
@@ -368,6 +418,13 @@ $ `value.nu`
     ^ - ( vec_len [Ex] . p ex ) 1
 }
 
+// The column `name` of the table `qual`, for one that the parser did not see
+// (`SELECT * … ORDER BY 2`).
+@ col_node inout ( Vec Ex ) ex String qual String name → i {
+    ( vec_push [Ex] ex @ Ex { EX_COL 0 -1 -1 -1 F @ Value { VNull } ( string_clone name ) ( string_clone qual ) ( vec_new [i] ) -1 0 } )
+    ^ - ( vec_len [Ex] ex ) 1
+}
+
 // A node with every part given (a list, a third operand, NOT).
 @ __node_full inout P p i kind i op i a i b i c b neg sink ( Vec i ) list → i {
     ( vec_push [Ex] . p ex @ Ex { kind op a b c neg @ Value { VNull } ( string_new ) ( string_new ) list -1 0 } )
@@ -485,6 +542,11 @@ $ `value.nu`
 
 @ __unary inout P p → i {
     ? ( __accept_op p `-` ) {
+        // A number with its sign is one: an index is searched for it, and the
+        // least INT can be written.
+        : SqlTok t ( vec_at [SqlTok] . p toks . p pos )
+        ? == . t kind TK_INT { = . p pos + . p pos 1 ^ ( __lit p @ Value { VInt - 0 . t ival } ) } {}
+        ? == . t kind TK_REAL { = . p pos + . p pos 1 ^ ( __lit p ( real_value - 0.0 . t fval ) ) } {}
         ( __down p )
         : i e ( __unary p )
         ( __up p )
@@ -507,7 +569,11 @@ $ `value.nu`
 
 @ __primary inout P p → i {
     : SqlTok t ( vec_at [SqlTok] . p toks . p pos )
-    ? == . t kind TK_INT { = . p pos + . p pos 1 ^ ( __lit p @ Value { VInt . t ival } ) } {}
+    ? == . t kind TK_INT {
+        ? < . t ival 0 { ( panic_with ( string_from `nurldb: a number out of range` ) ) } {}
+        = . p pos + . p pos 1
+        ^ ( __lit p @ Value { VInt . t ival } )
+    } {}
     ? == . t kind TK_REAL { = . p pos + . p pos 1 ^ ( __lit p @ Value { VReal . t fval } ) } {}
     ? == . t kind TK_STR { = . p pos + . p pos 1 ^ ( __lit p @ Value { VText ( string_clone . t text ) } ) } {}
     ? ( __accept_op p `(` ) {

@@ -3848,6 +3848,7 @@ class FnCheck:
         if impls:
             out = None
             pb = None
+            owns = False
             for m in impls:
                 sm = self.summ.get(m)
                 if sm is None:
@@ -3855,12 +3856,17 @@ class FnCheck:
                     pb = set()
                     continue
                 out = sm if out is None else merge_summary(out, sm)
+                owns = owns or sm["res"] == "own"
                 # (a write-back is a guarantee: every implementation's, or
                 # none - agora #870)
                 pb = set(sm.get("putback", ())) if pb is None else pb & set(sm.get("putback", ()))
             if out is not None:
                 out = dict(out)
                 out["putback"] = sorted(pb or ())
+                # (one lends what it hands back and another makes it: whose it is
+                # differs by the object. AGORA-2198)
+                if owns and out["res"] == "lent" and not out.get("mixed"):
+                    out["mixed"] = [1]
                 return out
         # a generic's instance answers as its template does
         tmpl = getattr(self.prog, "fn_tmpl", {}).get(name)

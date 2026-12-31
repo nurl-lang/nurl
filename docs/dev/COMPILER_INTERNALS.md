@@ -301,8 +301,19 @@ one step back, and `= g & + g 16 63` takes two: that `g` stays a multiple of 16
 is lost, and with it the fold of each `& + g lane 63` to an `or`. nurlc works
 out the low bits that an integer variable never has set, over all it is given,
 and emits 48. A function is looked at only when it masks what an even step
-gives (`__mask_note` puts `;mask` behind such a mask, and the pass takes it
-out), and a variable only when its address goes nowhere.
+gives, or has one that leaves 17 to 32 bits (`__mask_note` puts `;mask` behind
+such a mask, and the pass takes it out), and a variable only when its address
+goes nowhere.
+
+The same pass works out the other end. `= s & + * s a c 0xffffffff` keeps `s`
+below 2^32, and LLVM does not find that out either: its phi has 64 bits, and
+x86 can split a chain of such steps, unrolled, into products of the first one
+only where the constants fit in 32. So a variable of 64 bits whose every value is
+below 2^32 (a masked one, another such variable, one widened from 32 bits or
+fewer, a small constant, and what `&`, `|`, `^^` and `>>` make of these), and at
+least one of them left by a constant mask, becomes an `alloca i32`: a store cuts
+the value, a load widens it. Whatever is assumed of the variables together is
+taken back until all of it holds.
 
 ### Ownership modes
 

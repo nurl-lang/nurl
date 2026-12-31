@@ -183,9 +183,48 @@ $ `src/db.nu`
     : String dup2 ( insert_one d2 `accounts` 7000 `third` 3 )
     ( check `reopened: the key is still unique` ( string_starts dup2 `nurldb: duplicate key` ) )
     ( db_close d2 )
+
+    // ── a database of an earlier version, whose indexes may be damaged ──
+    ( check `(made)` ( make_old dir d2 ) )
+    : ~ i again 0
+    ~ < again 2 {
+        : Db d3 ?? ( db_open dir ( db_default_opts ) ) { T x → x F e → { ( nurl_println ( string_data e ) ) ^ 1 } }
+        : s when ? == again 0 `an old one` `and again`
+        ( check ( nurl_str_cat when `: every key is in the first index` ) == ( index_hits d3 `accounts` 0 7000 ) 1 )
+        ( check ( nurl_str_cat when `: and every row in the second` ) == ( index_hits d3 `accounts` 1 100 ) 1000 )
+        ( check ( nurl_str_cat when `: a key is unique` ) ( string_starts ( insert_one d3 `accounts` 7000 `third` 3 ) `nurldb: duplicate key` ) )
+        ( check ( nurl_str_cat when `: a new one goes in` ) == 0 ( string_len ( insert_one d3 `accounts` + 90000 again `new` 3 ) ) )
+        ( db_close d3 )
+        = again + again 1
+    }
     ( rm_rf dir )
     ( nurl_print `db_test: ` ) ( nurl_print_int g_pass ) ( nurl_print ` passed, ` ) ( nurl_print_int g_fail ) ( nurl_println ` failed` )
     ^ ? == g_fail 0 0 1
+}
+
+// Make of the closed database in `dir` one of an earlier version whose indexes are
+// damaged: entries gone from the root of one, nonsense in that of the other.
+@ make_old s dir Db was → b {
+    : TableInfo ti ( table_of was `accounts` )
+    : TableMeta m ( ti_meta ti )
+    : i first ( index_root . ( vec_at [IndexDef] . m indexes 0 ) ix )
+    : i second ( index_root . ( vec_at [IndexDef] . m indexes 1 ) ix )
+    : PFile df ?? ( pfile_open ( nurl_str_cat dir `/data` ) PFILE_RW ) { T h → h F _ → { ^ F } }
+    : Wal w ?? ( wal_open ( nurl_str_cat dir `/log` ) T ) { T x → x F _ → { ^ F } }
+    : Store st @ Store { ( pool_new ( mem_dup df ) ( mem_dup w ) 64 ) ( mem_dup w ) }
+    {
+        : PageWrite meta ( pool_write . st pool 0 )
+        ( slice_put_u32_le ( page_bytes_mut meta ) M_VERSION 3 )
+        : PageWrite a ( pool_write . st pool first )
+        ( bt_init ( page_bytes_mut a ) 0 T )
+        : PageWrite b ( pool_write . st pool second )
+        : ( Slice u ) p ( page_bytes_mut b )
+        : ~ i k BT_SLOTS
+        ~ < k PAGE_SIZE { ( slice_put [u] p k # u % * k 31 251 ) = k + k 1 }
+    }
+    ( pool_flush_all . st pool )
+    ( wal_close w )
+    ^ T
 }
 
 @ string_starts String s s prefix → b {
