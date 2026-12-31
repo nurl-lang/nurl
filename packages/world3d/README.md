@@ -72,8 +72,8 @@ at = [0.0, 0.0, -1.2]
 
 `world3d fly` makes a world of its own from a seed (any, without one) and opens it in the
 browser as a game would: eight kilometres by eight of mountains, rivers, lakes and well
-over a million trees, with more mountains beyond. The mouse looks, W A S D fly, Space and
-C go up and down, Shift is fast, the wheel sets the speed, `[` and `]` the time of day.
+over a million trees, with more mountains beyond. The mouse looks, W A S D or the arrows
+fly, Space and C or Page Up and Page Down go up and down, Shift is fast, the wheel sets the speed, `[` and `]` the time of day.
 One goes through trees but not through the ground. F shows and hides the numbers: how long
 a picture takes, how long the way to the server and back does, how the world came. The page needs WebGL 2 and draws all of it
 itself; the server makes the world once and sends it in one piece of some 18 MB (79 when it is laid out). It keeps

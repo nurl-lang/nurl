@@ -123,6 +123,6 @@ $ `fly_page.nu`
     ( http_app_quiet a )
     ( http_app_workers a 4 )
     ( nurl_print `http://` ) ( nurl_print host ) ( nurl_print `:` ) ( nurl_println ( nurl_str_int port ) )
-    ( nurl_println `click to fly: mouse to look, W A S D to go, Space and C up and down, Shift fast` )
+    ( nurl_println `click to fly: mouse to look, W A S D or arrows to go, Space and C or Page Up and Page Down up and down, Shift fast` )
     ^ ( http_app_listen a host port )
 }
