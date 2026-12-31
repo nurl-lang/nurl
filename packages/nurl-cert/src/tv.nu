@@ -6227,7 +6227,7 @@ $ `tv_init.nu`
     // (AGORA-2219) nor does what takes a share off a counted block leave the block, or what is in it
     ? ( tb_keeps m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a share of a counted block let go in a form that is not read` ) } {}
     // (AGORA-2218) nor a closure's environment let go twice, or lost
-    : s env_why ( tl_env ctx f000 )
+    : s env_why ( tl_env ctx f000 \ s c → b { ^ ( __tv_ret_strict ctx c ) } )
     ? != 0 ( nurl_str_len env_why ) { ^ ( __tv_res_unsup ( string_data . f00 name ) env_why ) } {}
     // (AGORA-2217) nor is what was let go in its place let go once more
     ? && == 1 % / has 2 2 ( tp_gone_twice f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a value let go in its place twice, or read there after` ) } {}

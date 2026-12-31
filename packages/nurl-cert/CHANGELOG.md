@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.27] — 2026-12-31
+
+### Fixed
+
+- **More closures' environments that are never let go** (AGORA-2221) could be `validated`: a copy that the function makes (`nurl_closure_own_copy`, `nurl_closure_clone`), one that a container took a copy of, one that a call gives, and one in a part of a slot where another closure is put.
+- **A name of the reader's own** (AGORA-2221). Where paths meet only to return, and where a counted handle is kept in a slot, `tv` reads the function with registers of its own; one whose function has such a name already is left as it is.
+
 ## [0.33.26] — 2026-12-31
 
 ### Fixed

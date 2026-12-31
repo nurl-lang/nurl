@@ -461,7 +461,7 @@ $ `tv_glue.nu`
         ~ < j ( vec_len [String] ls ) {
             : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
             ? && && == . st status 1 ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has . in slot ( string_data . st ptr ) ) {
-                ? && | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ! || ( __tp_made m in . st ptr ) || ( __tp_let_go_there m ctx in ls j . st ptr . st ty ) ( __tp_closure_over in ls j st ) { = n + n 1 } {}
+                ? && | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ! || && ( __tp_made m in . st ptr ) ! ( __tp_closure_part in st ) || ( __tp_let_go_there m ctx in ls j . st ptr . st ty ) ( __tp_closure_over in ls j st ) { = n + n 1 } {}
             } {}
             = j + j 1
         }
@@ -512,6 +512,10 @@ $ `tv_glue.nu`
     }
     ^ F
 }
+
+// Is `st` the store of a closure in a part of a slot? What the slot has there is the slot's own, and goes
+// where another is put over it (AGORA-2221).
+@ __tp_closure_part TpIn in LlStore st → b { ^ && ( _tg_is_closure ( string_data . st ty ) ) ( ll_names_one ( string_data ( __tp_addr in . st ptr 0 ) ) . in slot ) }
 
 // How many such puts does `f`, as the module has it, make?
 @ tp_loose_puts LlMod m TvCtx ctx LlFn f → i {
@@ -564,7 +568,7 @@ $ `tv_glue.nu`
         // (no call between but the release of an environment)
         ? && >= ( nurl_str_find l `call ` ) 0 == 0 ( nurl_str_starts l `  call void @nurl_closure_drop(` ) { ^ F } {}
         : LlLoad pl ( ll_parse_load l )
-        ? && && == . pl status 1 ( string_eq . pl ty . st ty ) ( string_eq key ( __tp_addr in . pl ptr 0 ) ) { ^ ( __tp_env_gone in ls j . pl reg ) } {}
+        ? && && == . pl status 1 ( string_eq . pl ty . st ty ) ( string_eq key ( __tp_addr in . pl ptr 0 ) ) { ^ ( __tp_env_gone in ls j . pl reg ( ll_names_one ( string_data key ) . in slot ) ) } {}
         = k - k 1
     }
     ^ F
@@ -572,7 +576,7 @@ $ `tv_glue.nu`
 
 // Does the block let go of the environment of the closure `%o`, with nothing else called between that
 // and line `j`?
-@ __tp_env_gone TpIn in ( Vec String ) ls i j String o → b {
+@ __tp_env_gone TpIn in ( Vec String ) ls i j String o b own → b {
     : String part ( string_from ` ` )
     ( string_push_str part ( string_data o ) )
     ( string_push_str part `, 1` )
@@ -582,8 +586,9 @@ $ `tv_glue.nu`
         ? ( string_starts_with l `  call void @nurl_closure_drop(i8* %` ) {
             : LlCall c ( ll_parse_call ( string_data l ) )
             : ~ String d ( __tp_made_as in ( ll_last_word ( string_data ( vec_at [String] . c raw_args 0 ) ) ) )
-            // (…under a mark that is true: under another it may be null)
-            ? ( string_starts_with d `select i1 true, ` ) {
+            // (…under a mark that is true: under another it may be null. In a part of a slot, under the
+            // slot's own flag)
+            ? | ( string_starts_with d `select i1 true, ` ) && own ( string_starts_with d `select i1 %` ) {
                 : ( Slice u ) t ( slice_of_str ( string_data d ) )
                 : ( Vec String ) ps ( ll_split_top t 7 ( slice_len [u] t ) )
                 ? > ( vec_len [String] ps ) 1 { = d ( __tp_made_as in ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) ) ) } {}
