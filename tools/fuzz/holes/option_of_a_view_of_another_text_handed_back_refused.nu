@@ -5,7 +5,7 @@ $ `stdlib/core/string.nu`
 
 @ mks i n → String { : ~ String s ( string_new ) ( string_push_int s n ) ( string_push_str s ` a text of its own, long enough` ) ^ s }
 
-: Q { ?s o String text }
+: Q { ? s o String text }
 
 @ other i n → Q { : String u ( mks n ) : String t ( mks n ) : ?s o @ ?s { T ( string_data u ) } ^ @ Q { o t } }
 

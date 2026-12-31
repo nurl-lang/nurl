@@ -1,3 +1,7 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
 its text
 0 a text of its own, long enough
 its text

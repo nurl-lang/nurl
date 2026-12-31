@@ -10,9 +10,9 @@ $ `stdlib/std/bytes.nu`
 
 : V { ( Slice u ) b i k }
 
-: OV { ?V v String text }
+: OV { ? V v String text }
 
-: ST { ?s s String text }
+: ST { ? s s String text }
 
 : | En { A OV B }
 
@@ -29,7 +29,7 @@ $ `stdlib/std/bytes.nu`
 @ in_enum i n → En { : String t ( mks n ) : ?V o @ ?V { T @ V { ( string_bytes t ) n } } ^ @ En { A @ OV { o t } } }
 
 // Given on one path only.
-@ on_a_path i n → OV { : String t ( mks n ) : ~ ?V o @ ?V { F } ? > n 1 { = o @ ?V { T @ V { ( string_bytes t ) n } } } {} ^ @ OV { o t } }
+@ on_a_path i n → OV { : String t ( mks n ) : ~ ? V o @ ?V { F } ? > n 1 { = o @ ?V { T @ V { ( string_bytes t ) n } } } {} ^ @ OV { o t } }
 
 // From a call.
 @ find ( Slice u ) b i n → ?V { ? > n 2 { ^ @ ?V { F } } {} ^ @ ?V { T @ V { b n } } }
