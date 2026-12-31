@@ -22,6 +22,7 @@ $ `tv_view.nu`
 $ `tv_put.nu`
 $ `tv_flag.nu`
 $ `tv_count.nu`
+$ `tv_copy.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -5829,6 +5830,7 @@ $ `tv_init.nu`
         = b + b 1
     }
     ? == 0 ( map_len [String i] is ) { ^ @ ?LlFn { F } } {}
+    : ( HashMap String i ) copies ( tj_copies f )
     // (one that is no alloca of `f`'s own is the caller's place, or another's: what is stored there
     // is handed on)
     : ( HashMap String i ) local ( map_new [String i] )
@@ -5847,7 +5849,8 @@ $ `tv_init.nu`
     : ~ i q 0
     ~ < q ( vec_len [String] named ) {
         : s w ( string_data ( vec_at [String] named q ) )
-        ? ! ( ll_map_has local w ) { ( ll_map_set is w 0 ) } {}
+        // (nor is one that has a value which no other line holds: it owns that, AGORA-2211)
+        ? | ! ( ll_map_has local w ) && == 1 ( ll_map_get is w ) ! ( ll_map_has copies w ) { ( ll_map_set is w 0 ) } {}
         = q + q 1
     }
     // (each other line that names one: a flag is a slot's own, so one that is read keeps its slot)
@@ -6160,25 +6163,44 @@ $ `tv_init.nu`
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
     : ~ TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
+    // (what has no answer is read again as what follows says, one after the other)
+    : ~ LlFn cur f00
+    // (AGORA-2208) a value taken out of memory, whose place is left empty
+    ? && == . r status 1 ! env_held {
+        ?? ( tp_takes m ctx cur has ) {
+            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            F → {}
+        }
+    } {}
+    // (AGORA-2211: and one that has an answer, for the walk follows no value it met in memory)
+    ? && == . r status 0 ! env_held {
+        ?? ( tp_takes m ctx f00 has ) {
+            T g → {
+                : TvFnRes q ( __tv_check_cases g m ctx journal )
+                ? != . q status 0 { = r ( __tv_res_unsup ( string_data . f00 name ) ( string_data . q reason ) ) } {}
+            }
+            F → {}
+        }
+    } {}
     // (AGORA-2206) a value put in a new block that a counted handle is made of
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `an owned value stored into local or untraced memory` ) {
-        ?? ( tn_norm m f00 ) {
-            T g → { = r ( __tv_check_cases g m ctx journal ) }
+        ?? ( tn_norm m cur ) {
+            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
             F → {}
         }
     } {}
     // (AGORA-2177) a flag worked out where paths meet: by what it holds on each
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a drop flag given a computed value` ) {
         // (AGORA-992: a protection of the core IR's is found by how many calls or `if`s there are)
-        ?? ( tf_norm f00 ! ( __td_unprotected m ctx ( string_data . f000 name ) ) ) {
-            T g → { = r ( __tv_check_cases g m ctx journal ) }
+        ?? ( tf_norm cur ! ( __td_unprotected m ctx ( string_data . f000 name ) ) ) {
+            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
             F → {}
         }
     } {}
     // (AGORA-2199) …and paths that meet only to return, each to its own return
     ? && && == . r status 1 ! env_held | ( string_ends_with . r reason `incompatible drop states at control-flow join` ) ( string_ends_with . r reason `with drop states the model cannot join` ) {
-        ?? ( tf_returns f00 ) {
-            T g → { = r ( __tv_check_cases g m ctx journal ) }
+        ?? ( tf_returns cur ) {
+            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
             F → {}
         }
     } {}
@@ -6683,6 +6705,18 @@ $ `tv_init.nu`
         ( string_push_str w ` with no drop flag: ` )
         ( string_push_str w ( string_data ? > ( string_len lax ) 0 lax . r reason ) )
         ^ ( __tv_res_unsup ( string_data . f name ) ( string_data w ) )
+    } {}
+    // (AGORA-2211: …nor is the result's, stored in once more after its registration: what the walk
+    // says of that store, or of its leak, is not of the binary)
+    ? && && journal == . r status 2 | ( string_contains . r reason `leaks or remains journaled` ) ( string_contains . r reason `slot overwritten while it owns` ) {
+        : String own ( tj_result_slot f )
+        ? > ( string_len own ) 0 {
+            : String w ( string_from `an owning slot ` )
+            ( string_push_str w ( string_data own ) )
+            ( string_push_str w ` with no drop flag: ` )
+            ( string_push_str w ( string_data . r reason ) )
+            ^ ( __tv_res_unsup ( string_data . f name ) ( string_data w ) )
+        } {}
     } {}
     // (AGORA-1106) refused: the same paths with each guarded join's region
     // copied per predecessor (__tv_tail_dup) are walked again, and that
@@ -8504,6 +8538,9 @@ $ `tv_init.nu`
 
     // Journal-only slots (when journal is on)
     ? journal {
+        : ( HashMap String i ) copies ( tj_copies f )
+        // (the slots whose flag their registration alone names)
+        : ( HashMap String i ) by_journal ( map_new [String i] )
         = li 0
         ~ < li nall {
             // (a record is made only of a line that is one)
@@ -8517,7 +8554,7 @@ $ `tv_init.nu`
                 // own: where every one of them is always true at its registration
                 // they say one thing, and are one flag of the model)
                 : i ex_j ( ll_map_get slot_idx sl )
-                ? && && && >= ex_j 0 ( ll_map_has . pinfo local fp ) ! ( ll_map_has flag_idx fp ) ( vec_at [b] slot_jonly ex_j ) {
+                ? && && && >= ex_j 0 ( ll_map_has . pinfo local fp ) ! ( ll_map_has flag_idx fp ) ( ll_map_has by_journal sl ) {
                     ? && ( __tv_flag_always f sl fp ) ( __tv_flag_always f sl ( string_data ( vec_at [String] flag_names ex_j ) ) ) {
                         ( ll_map_set flag_idx fp ex_j )
                     } {}
@@ -8535,7 +8572,9 @@ $ `tv_init.nu`
                         ( vec_push [String] slot_names ( string_from sl ) )
                         ( vec_push [String] flag_names ( string_from fp ) )
                         ( vec_push [b] slot_uncond F )
-                        ( vec_push [b] slot_jonly T )
+                        // (AGORA-2211: …where it holds a copy, and no value of its own)
+                        ( vec_push [b] slot_jonly ( ll_map_has copies sl ) )
+                        ( ll_map_set by_journal sl 1 )
                     }
                 } {}
             } {}
@@ -9890,7 +9929,7 @@ $ `tv_init.nu`
                             ^ ( __tv_res_mis_at fname `slot journaled twice` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                         } {}
                         // (its own flag, or another that is always true where this one is)
-                        : b own_f || != 0 ( nurl_str_eq got_f exp_f ) && ( vec_at [b] slot_jonly si ) == ( ll_map_get flag_idx got_f ) si
+                        : b own_f || != 0 ( nurl_str_eq got_f exp_f ) == ( ll_map_get flag_idx got_f ) si
                         ( vec_set [String] . meta jr_flag si ( string_from ? own_f exp_f got_f ) )
                         // Emit jpush (with a wrong flag index if it is not, so D.checkCFG also fails)
                         : i farg ? own_f si + total_slots 1
@@ -13074,8 +13113,8 @@ $ `tv_init.nu`
             // 13. Catch-all: an owed value used in an unhandled instruction -> unsupported
             ? ! handled {
                 : ( Slice u ) lt ( slice_of_str ls )
-                : ~ i rhs_st 0
-                : b _lhs ?? ( ll_lhs_reg lt rhs_st ) { T _r → T F → F }
+                : i rp0 ( ll_rhs_pos lt )
+                : i rhs_st ? < rp0 0 0 rp0
                 : b joins ( ll_at lt ( ll_skip_ws lt rhs_st ( slice_len [u] lt ) ) `phi ` )
                 : ( Vec String ) rgs ( vec_new [String] )
                 ( ll_find_regs_from lt rhs_st rgs )

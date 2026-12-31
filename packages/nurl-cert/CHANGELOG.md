@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.33.23] — 2026-12-31
+
+### Fixed
+
+- **A value that is lost where the panic journal has its slot** (AGORA-2211). With the only release of such a slot taken out of nurlc's LLVM, `tv` could still say `validated`: it took the slot for one of the copies that nurlc keeps for the journal, which own nothing. A slot is a copy's only where no line reads it and another line holds each value that is put in it.
+- **An option's slot, a result's** (AGORA-2208) was no owner's, for its type was compared with its spaces. A second release of what was in one could be `validated`. Of 323 programs, eight functions lose an answer that they were given without this.
+
+### Changed
+
+- **A value taken out of memory whose place is left empty** (AGORA-2208), as `vec_pop` and `mem_take` do: the function's own from there, where the place is emptied, whole, with nothing called or stored in memory on the way. It is asked for in functions that have an answer, too; two that hand such a value on in a form `tv` does not follow have none now.
+- Of 323 programs, 516 more functions are `validated`, and 10 fewer; `tv` takes 7 % fewer instructions on the two largest.
+
 ## [0.33.22] — 2026-12-31
 
 ### Changed

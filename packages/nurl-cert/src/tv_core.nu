@@ -650,6 +650,8 @@ $ `shape.nu`
                 } {}
                 ? ( string_starts_with ( vec_at [String] cols 3 ) `1` ) {
                     ( ll_map_set . ctx own_ty ( string_data ( vec_at [String] cols 1 ) ) 1 )
+                    // (AGORA-2208: and as an `alloca`'s is read, with no spaces: an option's, a result's)
+                    ( ll_map_set . ctx own_ty ( string_data ( tg_norm ( string_data ( vec_at [String] cols 1 ) ) ) ) 1 )
                     ( __tv_load_parts ctx cols )
                 } {}
                 // (the class, `A`, the count of type arguments, then each)
