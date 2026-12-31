@@ -217,8 +217,12 @@ $ `tv_copy.nu`
         ^ | ( string_contains l ` = call i8* @nurl_closure_own_copy(` ) | ( string_contains l ` = call i8* @nurl_closure_clone(` ) ( string_contains l ` = call i8* @__nurl_clo_cloneif(` )
     } {}
     : i at ( nurl_str_find ( string_data l ) ` = call { ` )
-    ? | < at 0 ! ( string_contains l `)*, i8* } @__nurl_fn.` ) { ^ F } {}
-    ^ ( mine ( string_data ( string_substr l + at 3 ( string_len l ) ) ) )
+    ? < at 0 { ^ F } {}
+    // (one that a closure gives is the caller's: it has no summary to say another thing)
+    ? ( string_contains l `)*, i8* } %` ) { ^ < ( nurl_str_find ( string_data l ) ` @` ) 0 } {}
+    : i n ( nurl_str_find ( string_data l ) `)*, i8* } @__nurl_fn.` )
+    // (from the name on: the type has a parenthesis of its own)
+    ^ && >= n 0 ( mine ( string_data ( string_substr l + n 9 ( string_len l ) ) ) )
 }
 
 @ __tl_lets_env_go String l → b { ^ ( string_starts_with l `  call void @nurl_closure_drop(i8* %` ) }
@@ -389,13 +393,14 @@ $ `tv_copy.nu`
         : ~ i j 1
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
-            // (a register put in a mark, the line after a closure is put in a slot)
-            ? && ( string_starts_with l `  store i8* %` ) ( string_starts_with ( vec_at [String] ls - j 1 ) `  store { ` ) {
+            // (a register put in a mark: with the closure put in a slot by the line before, or read out of
+            // that slot, where the closure was taken out of memory)
+            ? ( string_starts_with l `  store i8* %` ) {
                 : LlStore st ( ll_parse_store ( string_data l ) )
-                : LlStore cs ( ll_parse_store ( string_data ( vec_at [String] ls - j 1 ) ) )
-                ? && && == . st status 1 == . cs status 1 && ( string_ends_with . cs ty `)*,i8*}` ) && ( __tl_alloca f . st ptr ) ( __tl_alloca f . cs ptr ) {
+                : String cs ? == . st status 1 ( __tl_slot_of_mark f ls j . st val ) ( string_new )
+                ? && > ( string_len cs ) 0 && ( __tl_alloca f . st ptr ) ( __tl_alloca f cs ) {
                     ? ! read { = read T = succs ( __tl_succs f ) } {}
-                    ? ( __tl_mark_loses ctx f succs copies . st ptr . cs ptr b j ) { ^ T } {}
+                    ? ( __tl_mark_loses ctx f succs copies . st ptr cs b j ) { ^ T } {}
                 } {}
             } {}
             = j + j 1
@@ -403,6 +408,28 @@ $ `tv_copy.nu`
         = b + b 1
     }
     ^ F
+}
+
+// The slot of the closure whose environment `x` line `j` puts in a mark; empty where it is not told.
+@ __tl_slot_of_mark LlFn f ( Vec String ) ls i j String x → String {
+    : LlStore cs ( ll_parse_store ( string_data ( vec_at [String] ls - j 1 ) ) )
+    ? && == . cs status 1 ( string_ends_with . cs ty `)*,i8*}` ) { ^ ( string_clone . cs ptr ) } {}
+    // (`%v = load C, ptr %slot`, `%x = extractvalue C %v, 1`)
+    : String m ( __tl_line_of ls j x )
+    ? ! && ( string_contains m ` = extractvalue { ` ) ( string_ends_with m `, 1` ) { ^ ( string_new ) } {}
+    : LlLoad ld ( ll_parse_load ( string_data ( __tl_line_of ls j ( ll_last_word ( string_data ( string_substr m 0 - ( string_len m ) 3 ) ) ) ) ) )
+    ^ ? && == . ld status 1 ( string_ends_with . ld ty `)*,i8*}` ) ( string_clone . ld ptr ) ( string_new )
+}
+
+// The line above `j` in `ls` that makes `r`; empty for none.
+@ __tl_line_of ( Vec String ) ls i j String r → String {
+    : ~ i k - j 1
+    ~ >= k 0 {
+        : String l ( vec_at [String] ls k )
+        ? && ( string_starts_with l `  %` ) ( string_eq ( ll_first_word ( string_data l ) ) r ) { ^ ( string_clone l ) } {}
+        = k - k 1
+    }
+    ^ ( string_new )
 }
 
 @ __tl_alloca LlFn f String p → b {
@@ -426,7 +453,7 @@ $ `tv_copy.nu`
     : LlStore env ( ll_parse_store ( string_data ( vec_at [String] . ( vec_at [LlBlock] . f blocks b0 ) lines j0 ) ) )
     : LlStore clo ( ll_parse_store ( string_data ( vec_at [String] . ( vec_at [LlBlock] . f blocks b0 ) lines - j0 1 ) ) )
     ( ll_map_set of ( string_data . env val ) 2 )
-    ? ( ll_is_reg ( string_data . clo val ) ) { ( ll_map_set of ( string_data . clo val ) 2 ) } {}
+    ? && && == . clo status 1 ( string_eq . clo ptr slot ) ( ll_is_reg ( string_data . clo val ) ) { ( ll_map_set of ( string_data . clo val ) 2 ) } {}
     : ~ b more T
     ~ more {
         = more F

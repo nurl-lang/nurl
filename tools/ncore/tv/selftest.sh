@@ -2489,6 +2489,8 @@ done <<CLN
 a_copied_environment g_2h $CLR
 an_environment_in_a_part_of_a_slot g_2a $CLR
 an_environment_that_a_vector_copied mk $CLV
+an_environment_that_a_call_gave g_2j $CLR
+an_environment_taken_out_of_memory vec_pop__fn0_3_i64 $CLV
 CLN
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
