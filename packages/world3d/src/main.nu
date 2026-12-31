@@ -65,12 +65,13 @@ $ `fly_serve.nu`
     } )
     ( cli_flag_int c `port` 0 `N` `where view and fly serve` 8700 `` )
     ( cli_flag_str c `host` 0 `ADDRESS` `which of the machine's addresses they serve on` `127.0.0.1` `` )
+    ( cli_flag_str c `name` 0 `NAMES` `other names they are asked for by, as behind a proxy (a.example,b.example)` `` `` )
     ( cli_cmd c `view` `SCRIPT: go through its world in the browser` \ CliCtx x → i {
-        ^ ?? ( __script_of x T ) { T p → ( view_serve p ( string_data ( ctx_str x `host` ) ) ( ctx_int x `port` ) ) F why → ( __fail ( string_data why ) ) }
+        ^ ?? ( __script_of x T ) { T p → ( view_serve p ( string_data ( ctx_str x `host` ) ) ( ctx_int x `port` ) ( string_data ( ctx_str x `name` ) ) ) F why → ( __fail ( string_data why ) ) }
     } )
     ( cli_flag_int c `seed` 0 `N` `the world fly begins in (0: any)` 0 `` )
     ( cli_cmd c `fly` `fly through a made world in the browser, with mouse and keys` \ CliCtx x → i {
-        ^ ( fly_serve ( ctx_int x `seed` ) ( string_data ( ctx_str x `host` ) ) ( ctx_int x `port` ) )
+        ^ ( fly_serve ( ctx_int x `seed` ) ( string_data ( ctx_str x `host` ) ) ( ctx_int x `port` ) ( string_data ( ctx_str x `name` ) ) )
     } )
     ( cli_cmd c `guide` `everything a script may say` \ CliCtx _x → i { ( nurl_print ( script_guide ) ) ^ 0 } )
     ( cli_cmd c `mcp` `serve agents over stdin and stdout (MCP)` \ CliCtx _x → i {

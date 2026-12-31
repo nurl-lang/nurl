@@ -74,7 +74,8 @@ at = [0.0, 0.0, -1.2]
 browser as a game would: eight kilometres by eight of mountains, rivers, lakes and well
 over a million trees, with more mountains beyond. The mouse looks, W A S D fly, Space and
 C go up and down, Shift is fast, the wheel sets the speed, `[` and `]` the time of day.
-One goes through trees but not through the ground. The page needs WebGL 2 and draws all of it
+One goes through trees but not through the ground. F shows and hides the numbers: how long
+a picture takes, how long the way to the server and back does, how the world came. The page needs WebGL 2 and draws all of it
 itself; the server makes the world once and sends it in one piece of some 80 MB.
 
 On a GeForce GTX 970 at 1920 × 1080 a flight low through the woods and up over them
@@ -139,7 +140,8 @@ below it.
 
 `world3d view` answers pages of its own alone: a page of another site gets no picture.
 It serves this machine unless `--host` says otherwise, and asks nobody for a password;
-from another machine it is opened by its address in numbers.
+from another machine it is opened by its address in numbers, or by a name that
+`--name` tells it (as behind a proxy).
 
 ## The same again
 

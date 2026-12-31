@@ -68,13 +68,14 @@ const none = gl.createVertexArray(), full = p => { gl.useProgram(p.p); gl.bindVe
 // ── the world as it comes ──
 const wild = () => 1 + Math.floor(Math.random() * 999999);
 let seed = parseInt(ask.get('seed')) || SEED || wild(), W = null, raw = null;
+let came = '';
 async function fetch_world() {
     const t0 = performance.now(), say = setInterval(() => { if (!got) $('note').textContent = 'Seed ' + seed + '. Mountains rise, rivers cut, a forest grows: ' + ((performance.now() - t0) / 1000).toFixed(0) + ' s'; }, 200); let got = 0;
     $('title').textContent = 'Making a world'; $('note').textContent = 'Seed ' + seed;
     let r; try { r = await fetch('/world?seed=' + seed); } catch (e) { clearInterval(say); stop('The server does not answer.'); }
-    if (!r.ok) { clearInterval(say); stop(await r.text()); }
+    if (!r.ok) { clearInterval(say); stop(await r.text()); } const t1 = performance.now();
     const all = +r.headers.get('content-length'), parts = [], read = r.body.getReader(); for (;;) { const { done, value } = await read.read(); if (done) break; parts.push(value); got += value.length; $('note').textContent = 'It is on its way: ' + (got / 1048576).toFixed(0) + ' MB'; }
-    clearInterval(say); const b = new Uint8Array(got); let at = 0; for (const p of parts) { b.set(p, at); at += p.length; }
+    clearInterval(say); const t2 = performance.now(); came = 'made in ' + ((t1 - t0) / 1000).toFixed(1) + ' s, ' + (got / 1048576).toFixed(0) + ' MB in ' + ((t2 - t1) / 1000).toFixed(1) + ' s (' + (got * 8e-3 / (t2 - t1)).toFixed(0) + ' Mbit/s)'; const b = new Uint8Array(got); let at = 0; for (const p of parts) { b.set(p, at); at += p.length; }
     const n = new DataView(b.buffer).getUint32(0, true); W = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n))); W.start = 4 + n; raw = b.buffer; $('note').textContent = 'Planting it'; await new Promise(y => setTimeout(y, 30));
 }
 const list = (Kind, at, n) => new Kind(raw, W.start + at, n);
@@ -237,6 +238,9 @@ function draw(dt) {
 let fade = 0; function attr_grass(k) { gl.bindBuffer(gl.ARRAY_BUFFER, grass_buf); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 16 * k); }
 
 // ── how fast it goes ──
+// the way to the server and back, once a second: the last, the middle and the longest of a minute
+const trips = []; let trip = 0, lost = 0; async function ping() { const t0 = performance.now(); try { const r = await fetch('/ping', { cache: 'no-store', signal: AbortSignal.timeout(5000) }); await r.text(); if (!r.ok) throw 0; trip = performance.now() - t0; trips.push(trip); if (trips.length > 60) trips.shift(); } catch (e) { lost++; } setTimeout(ping, 1000); }
+const network = () => { if (!trips.length) return 'network: no answer yet'; const s = trips.slice().sort((a, b) => a - b); return 'network ' + trip.toFixed(1) + ' ms there and back   middle ' + s[s.length >> 1].toFixed(1) + '   longest ' + s[s.length - 1].toFixed(1) + (lost ? '   lost ' + lost : ''); };
 const asked = [], idle = []; let gpu = 0, cpu = 0, fps = 60, wait_ms = 16.7, stats = ask.get('stats') !== '0', tuned = -100; const fixed_scale = parseFloat(ask.get('scale')) || 0;
 function clock_read() { while (asked.length && gl.getQueryParameter(asked[0], gl.QUERY_RESULT_AVAILABLE)) { const q = asked.shift(); if (!gl.getParameter(clock.GPU_DISJOINT_EXT)) { const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6; gpu += (ms - gpu) * (gpu ? 0.08 : 1); if (bench) bench.gpu.push(ms); } idle.push(q); } }
 // fewer pixels when the card cannot keep up, more when it can
@@ -245,7 +249,7 @@ let bench = null, last = 0, alive = false;
 function loop(now) {
     if (!alive) return; requestAnimationFrame(loop); const gap = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; const dt = bench ? 1 / 60 : gap; wait_ms += (gap * 1000 - wait_ms) * 0.05; fps = 1000 / wait_ms; time += dt; const t0 = performance.now(); if (bench) bench_step(gap); else fly(dt);
     let q = null; if (clock) { clock_read(); if (asked.length < 4) { q = idle.pop() || gl.createQuery(); gl.beginQuery(clock.TIME_ELAPSED_EXT, q); } } draw(dt); if (q) { gl.endQuery(clock.TIME_ELAPSED_EXT); asked.push(q); } tune(); const c = performance.now() - t0; cpu += (c - cpu) * 0.05; if (bench) bench.cpu.push(c);
-    if (stats && (sky_turn & 15) === 0) $('stats').textContent = [fps.toFixed(0) + ' pictures/s', (gpu ? 'graphics ' + gpu.toFixed(1) + ' ms   ' : '') + 'script ' + cpu.toFixed(1) + ' ms', wide + ' × ' + tall + '   ' + (triangles / 1e6).toFixed(2) + ' M triangles   ' + calls + ' draws', 'seed ' + W.seed + '   ' + speed.toFixed(0) + ' m/s   ' + (eye[1] - surface_at(eye[0], eye[2])).toFixed(0) + ' m up'].join(String.fromCharCode(10)); else if (!stats) $('stats').textContent = '';
+    if (stats && (sky_turn & 15) === 0) $('stats').textContent = [fps.toFixed(0) + ' pictures/s', (gpu ? 'graphics ' + gpu.toFixed(1) + ' ms   ' : '') + 'script ' + cpu.toFixed(1) + ' ms', wide + ' × ' + tall + '   ' + (triangles / 1e6).toFixed(2) + ' M triangles   ' + calls + ' draws', 'seed ' + W.seed + '   ' + speed.toFixed(0) + ' m/s   ' + (eye[1] - surface_at(eye[0], eye[2])).toFixed(0) + ' m up', network(), came].join(String.fromCharCode(10)); else if (!stats) $('stats').textContent = '';
 }
 // a flight that is the same every time: low over the land, then high above it
 function bench_step(gap) { const b = bench, u = b.k / b.n, turn = u * 6.2832; if (b.k > 20) b.gap.push(gap * 1000); eye[0] = b.at[0] + Math.sin(turn) * 1100; eye[2] = b.at[2] + (1 - Math.cos(turn)) * 1100; eye[1] = surface_at(eye[0], eye[2]) + (u < 0.45 ? 3 : u < 0.8 ? 25 : 25 + (u - 0.8) * 2500); yaw = Math.PI / 2 + turn; pitch = u < 0.8 ? -0.03 : -0.25; if (++b.k > b.n) { const say = v => { const s = v.slice().sort((a, b) => a - b), p = q => +(s[Math.min(s.length - 1, Math.floor(q * s.length))] || 0).toFixed(2); return { middle: p(0.5), p95: p(0.95), p99: p(0.99), worst: p(1) }; }; const w = gl.getExtension('WEBGL_debug_renderer_info'), o = { card: w ? gl.getParameter(w.UNMASKED_RENDERER_WEBGL) : '', size: wide + 'x' + tall, pictures: b.n, picture_ms: say(b.gap), graphics_ms: say(b.gpu), script_ms: say(b.cpu) }; bench = null; window.result = o; stats = false; $('stats').textContent = JSON.stringify(o, null, 1); } }
@@ -259,6 +263,6 @@ document.addEventListener('mousemove', e => { if (document.pointerLockElement !=
 addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; keys[e.code] = 1; if (e.code === 'KeyF' && !e.repeat) stats = !stats; if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault(); }); addEventListener('keyup', e => { delete keys[e.code]; }); addEventListener('blur', () => { keys = {}; });
 addEventListener('wheel', e => { if (document.pointerLockElement === canvas) speed = clamp(speed * Math.exp(-e.deltaY * 0.0012), 1.5, 600); }, { passive: true });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); alive = false; stop('The graphics card was reset. Load the page again.'); });
-(async () => { await fetch_world(); for (const p of programs) p.done(); fixed(); plant(); place(); raw = tree_at.buffer; alive = true; if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else if (ask.get('at')) $('sheet').hidden = true; else sheet(); requestAnimationFrame(loop); })();
+(async () => { await fetch_world(); for (const p of programs) p.done(); fixed(); plant(); place(); raw = tree_at.buffer; alive = true; if (!ask.get('bench')) ping(); if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else if (ask.get('at')) $('sheet').hidden = true; else sheet(); requestAnimationFrame(loop); })();
 </script></body></html>`
 }

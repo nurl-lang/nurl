@@ -30,12 +30,13 @@ $ `fly_page.nu`
 }
 
 // Serve worlds on `host` and `port` until interrupted; the page begins with the world
-// of `seed`, or with any where that is 0.
-@ fly_serve i seed s host i port → i {
+// of `seed`, or with any where that is 0. `names`: other names it is asked for by, with
+// commas between them.
+@ fly_serve i seed s host i port s names → i {
     : GpuKit kit ( gk_open_best )
     ? ( gk_ok kit ) {} { ( nurl_eprintln `world3d: no graphics card, and no C++ compiler to do without one` ) ^ 1 }
     : String page ( __page seed )
-    : String here ( string_from host )
+    : String here ( asked_names host names )
     : GpuKit mine ( GpuKit_share kit )
     : ( Locked _Made ) held ( locked_new [_Made] @ _Made { kit 0 ( vec_new [u] ) } )
     : HttpApp a ( http_app_new )
@@ -61,6 +62,13 @@ $ `fly_page.nu`
             ( response_set_body_bytes r . m bytes )
         } )
         ( response_set_header r `Content-Type` `application/octet-stream` )
+        ( response_set_header r `Cache-Control` `no-store` )
+        ^ r
+    } )
+    // (nothing but the way there and back, for the page to time)
+    ( http_app_get a `/ping` \ HttpRequest rq Params _p → HttpResponse {
+        ? ( from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
+        : HttpResponse r ( response_text 200 `.` )
         ( response_set_header r `Cache-Control` `no-store` )
         ^ r
     } )

@@ -121,8 +121,9 @@ const r8=()=>parseInt(N.textContent)||0;go();
     ^ o
 }
 
-// Serve the script's world on `host` and `port` until interrupted.
-@ view_serve Script p s host i port → i {
+// Serve the script's world on `host` and `port` until interrupted; `names`: other names it
+// is asked for by, with commas between them.
+@ view_serve Script p s host i port s names → i {
     : Viewer v0 ?? ( __viewer p ) { T v → v F why → { ( nurl_eprintln ( string_data why ) ) ^ 1 } }
     : ~ String setup ( string_from `{"seconds":` )
     ( string_push_float setup . p seconds )
@@ -134,7 +135,7 @@ const r8=()=>parseInt(N.textContent)||0;go();
     ( string_push_str html ( string_data setup ) )
     ( string_push_window html page + at 5 - ( slice_len [u] page ) + at 5 )
     : GpuKit kit ( GpuKit_share . . v0 still kit )
-    : String here ( string_from host )
+    : String here ( asked_names host names )
     : ( Locked Viewer ) held ( locked_new [Viewer] v0 )
     : HttpApp a ( http_app_new )
     ( http_app_get a `/` \ HttpRequest rq Params _p → HttpResponse {
