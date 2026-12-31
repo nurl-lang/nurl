@@ -16,6 +16,7 @@ $ `stdlib/std/hash_keyed.nu`
 $ `deps/image/src/image.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `files.nu`
+$ `textscan.nu`
 
 // How many bytes pictures may unfold to whatever they hold, and for each byte of
 // a picture's file: no packed picture says more with one (a byte of deflate
