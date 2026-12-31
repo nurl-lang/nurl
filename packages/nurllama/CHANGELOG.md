@@ -4,7 +4,7 @@ All notable changes to the `nurllama` package.
 
 ## [0.57.2] — 2026-12-31
 
-Requires NURL 0.107.1. (0.57.1 said 0.106.0, with which it does not compile.)
+Requires NURL 0.109.0, as nurldb 0.5 does. (0.57.1 said 0.106.0, with which it does not compile.)
 
 ### Changed
 
