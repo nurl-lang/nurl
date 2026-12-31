@@ -295,14 +295,15 @@ a core, and lowers them at once. The whole module still reaches stdout as
 In [one pass](#one-pass) each part becomes machine code by itself, and a plain
 link joins them:
 
+- A function that is reached only through another one is in that one's part.
 - What a part calls of another it has a copy of, where that is small or
-  marked `inline`, so it is inlined there as in one module. The link keeps one of
-  the copies that are left.
+  marked `inline`, so it is inlined there as in one module.
 - What a part has to itself is `internal` in it.
 - `nurlc` cuts the module near where the parts would be of one size, at the place
   that has the fewest calls across it.
-- The program's own file, with the instances of generics that it asks for, is one
-  more part, if it is no larger than the others.
+- The program's own file, with the instances of generics that it asks for and the
+  functions of up to 8000 bytes of IR that it alone calls, is one more part, if it is no
+  larger than the others.
 - A part says what its own code names and nothing else, so an edit changes the
   part it is in, and the objects of all others come out of [the
   cache](#the-caches). On four cores `examples/http_basic.nu` is built in 7 s, and
@@ -338,10 +339,18 @@ with `--g`, because DWARF is a per-module metadata graph that a function's
 How the module is divided:
 
 - A function goes to one part. The other parts that call it declare it.
-- In one pass, a small function (up to 2400 bytes of IR) is also in each part that
-  calls it, with its own small callees. One of up to 32000 bytes that a single
-  function names is where that one is, too. Such a copy is `internal`, so `clang` inlines what has one
-  caller there and drops what is left over.
+- In one pass, the call graph's dominator tree says what goes together: a function
+  that all ways lead to through another one belongs to that one. A subtree of more
+  than half a part gives its largest branches away. What the program's own file calls
+  does not count for this, so an edit there that calls the same functions of the
+  library as before, in whatever order, moves none of them.
+- In one pass, a small function (up to 2800 bytes of IR) is also in each part that
+  calls it, with its own small callees, as far as the copies on the way to them have
+  2800 bytes together. (The program's own part has all of them.) Where one function
+  there names the copy it is `internal`, and `clang` inlines it whatever its size; where
+  more do, and it has more than 1600 bytes, it is `available_externally`: `clang` may
+  inline it, and makes no code of it, but of the body of one that takes a `Vec` and has
+  a loop, which is a function by itself.
 - With ThinLTO, a small function (up to 1600 bytes of IR) is copied as `linkonce_odr`
   into each part that calls it, with its own small callees. ThinLTO's import
   cannot stand in for the copy: it maps an imported function's struct types
@@ -362,7 +371,8 @@ undefined symbol, never a silently wrong binary.
 `compiler/tests/split_equivalence.sh` rebuilds a varied corpus both ways in
 every `./build.sh` that runs the tests, and compares the programs;
 `compiler/tests/split_edits_ir.sh` edits a program and counts the parts that
-differ.
+differ; `compiler/tests/split_units_ir.sh` works the dominator tree out again and
+looks where each function is.
 
 Windows (`nurl.bat`) links a single module.
 

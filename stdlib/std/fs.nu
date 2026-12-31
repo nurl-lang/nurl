@@ -497,7 +497,7 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 & `c` @ nurl_hard_link in s target in s linkpath → i32
 
 // A hard link: `linkpath` names the same file `target` does (link(2);
-// CreateHardLinkA on Windows).
+// CreateHardLinkA on Windows). Of a symlink it is another name of the symlink.
 @ fs_link s target s linkpath → !v IoErr {
     : i32 rc ( nurl_hard_link target linkpath )
     ? == rc 0 {
