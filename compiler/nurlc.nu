@@ -1389,6 +1389,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_fc_dirty -1  // per function: 1 it is to be checked (again)
 : ~ i g_fe -1  // per function: its findings (a vector of line, message pairs), -1 none
 : ~ i g_fe_cur -1  // the findings of the function being checked
+: ~ i g_text_fe -1  // --emit-core: the findings (g_fe_cur) of each function that writes a text, or hands one to what writes it (eng_text_err)
 : ~ i g_ef_count 0  // how many functions are kept (ef_n)
 : ~ i g_ec_next -1  // per word of the function being read: for a statement's first word, where the next statement begins (eng_link)
 : ~ i g_sm_rd_head -1  // per function: the first of the edges that read its summary + 1, 0 none (g_sm_readers: reader, next)
@@ -23773,6 +23774,12 @@ inline @ st_nextv i st i v → i {
 }
 
 @ eng_text_err i line s head → v {
+    // (…said of the function in the core IR, too, whatever else is found on
+    // the line: `textw=1`. AGORA-2212)
+    ? & & != 0 g_eng_quiet != 0 g_fc_final >= g_fe_cur 0 {
+        ? < g_text_fe 0 { = g_text_fe ( wv_new ) } {}
+        ( wv_push g_text_fe g_fe_cur )
+    } {}
     ( eng_err line + EG_TEXT EG_ADVISED ( nurl_str_cat head `. A text is read-only. Change a copy ('( slice_to_vec [u] … )'), or build the text in a String.` ) )
 }
 
@@ -43628,6 +43635,22 @@ unsafe @ __core_o s x → v {
     ^ out
 }
 
+// Does the engine refuse `f` a write into a text (eng_text_err)? A raw string
+// may be a literal, in memory that cannot be written, and no summary of the
+// function that writes says whose text it is. (AGORA-2212)
+@ __core_text_written s f → b {
+    ? < g_text_fe 0 { ^ F } {}
+    : i fi ( ef_find ( eng_intern f ) )
+    ? < fi 0 { ^ F } {}
+    : i errs ( wv_at g_fe fi )
+    : ~ i k 0
+    ~ < k ( wv_len g_text_fe ) {
+        ? == ( wv_at g_text_fe k ) errs { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 @ core_print_sum i syms s f i np → v {
     ( __core_o `sum\t` ) ( __core_o f ) ( __core_o `\t` ) ( __core_oi np )
     ( __core_sum_kv `sink` ( __core_eng_words f CEW_SINK ( __core_tab g_fn_sink f ) ( __core_tab g_fn_keeps f ) ) )
@@ -43721,6 +43744,7 @@ unsafe @ __core_o s x → v {
     } {}
     ( __core_sum_kv `ret_borrow` ? __own `` __cbor )
     ( __core_sum_kv `ret_unowned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_unowned` ) `` ) )
+    ( __core_sum_kv `textw` ? ( __core_text_written f ) ( nurl_str_cat `1` `` ) ( nurl_str_cat `` `` ) )
     ( __core_sum_kv `ret_text` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_text` ) `` ) )
     ( __core_sum_kv `body_done` ( nurl_str_cat ( nurl_sym_get2 syms f `__body_done` ) `` ) )
     // (`ffi`: a foreign function nurlc holds no body of. A NURL function
@@ -43833,7 +43857,7 @@ unsafe @ core_flush i syms → v {
         // 3 the `c<n>` operand (AGORA-1120) and the eighth `ty` flag `l` (AGORA-1101);
         // 5 the engine's answers in a `sum` line's `sink`, `drops`,
         // `reallocs`, `ireallocs`, `replaces`, `thru`, `capmut` and `rlend` (AGORA-1830)
-        ( __core_o `version\t5\n` )
+        ( __core_o `version\t6\n` )
     } {}
     ? != 0 g_eng_on {
         ? == 0 g_eng_quiet { ( eng_main syms ) } {}
