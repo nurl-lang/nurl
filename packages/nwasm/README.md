@@ -134,7 +134,7 @@ guest's heap.
   unit is one predecoded record, charged where time actually accumulates: each
   backward branch pays its loop body's record count and each call pays one, so
   straight-line code between them runs uncharged (it is bounded by the module
-  itself). The trap lands on the back edge rather than mid-body.
+  itself). The trap lands on the back edge or the call rather than mid-body.
 
 - **128-bit vectors** — all of `simd128`. A `v128` takes two slots of the
   frame, the low half first; `src/simd.nu` says what each instruction computes,
@@ -244,14 +244,22 @@ code in `stdlib/runtime_ffi.c`.
   again before it traps.
 - **The host-side tables are shared**: file descriptors, socket handles and
   captured output are the program's, so a file opened by one thread is the same
-  fd in another. The first instance waits for every thread, those included that
-  threads start, before it goes.
+  fd in another.
 - **`poll_oneoff`** is implemented (clock subscriptions sleep, fd subscriptions
   on files and stdio are ready immediately), which is what libc's
   `sleep`/`nanosleep` and every timeout go through.
-- A thread that traps says so on stderr and ends that thread only — the guest's
-  `join` on it simply never completes, exactly as a native runtime would leave a
-  crashed thread.
+- **One end for all threads**, as the proposal has it: the first trap or
+  `proc_exit` on any thread, or a return from `_start`, ends the program. `nwasm run`
+  then exits with 1, the guest's code or 0. A library host is not ended: its
+  `exec_func` returns, and `interp_trapped`, `interp_trapmsg` and
+  `interp_exit_code` tell what the thread ended the program with. A thread that
+  sleeps, waits on an atomic or is in a call on a socket is woken for that; one
+  that computes looks after about a million steps. A host whose process is the
+  guest's, as the command line's is, says so with `interp_own_process`: an end
+  on a thread then ends the process at once.
+- **Any other export** may return and leave threads at work. They go on; the
+  first instance waits for every one, those included that threads start, before
+  it goes.
 
 The guest side is worth knowing about: wasm32's libc allocator is
 single-threaded by design and cannot be locked from outside, so a threads build
@@ -599,9 +607,8 @@ It runs from any directory of a NURL checkout after `./build.sh`; all but
   native compiler's.
 - **Host imports**: `tests/net_test.sh` runs one socket program native and as
   wasm and compares the output.
-
-`tests/threads_test.sh`, which `run.sh` leaves out, does the same for four
-threads over one shared heap.
+- **Threads**: `tests/threads_test.sh` does the same for four threads over one shared heap,
+  and for a program that a thread ends.
 
 ## License
 

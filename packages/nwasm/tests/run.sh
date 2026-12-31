@@ -19,7 +19,8 @@
 #   4. the NURL compiler as a guest: nurlc.wasm compiles programs of its own
 #      test corpus on every engine, and itself once with the JIT as shipped;
 #      the IR must be the native compiler's
-#   5. the socket imports (net_test.sh)
+#   5. the socket imports (net_test.sh) and a program with threads
+#      (threads_test.sh), native and as wasm
 #   6. what a module costs by its size (scaling.py, with valgrind)
 #
 # Needs the NURL toolchain (./build.sh). 2 to 4 need wasm-tools, wasmtime
@@ -142,6 +143,7 @@ if [ "${1:-}" != quick ]; then
             || fail "nurlc.wasm compiling itself: not the native compiler's IR: $(head -c 300 "$OUT/got.err")"
     fi
     WASMBUILDER="$OUT/wasmbuilder" tests/net_test.sh > "$OUT/net.out" 2>&1 && pass "sockets" || { fail "sockets"; tail -20 "$OUT/net.out"; }
+    NWASM="$NW" WASMBUILDER="$OUT/wasmbuilder" tests/threads_test.sh > "$OUT/threads.out" 2>&1 && pass "threads" || { fail "threads"; tail -20 "$OUT/threads.out"; }
     if command -v valgrind > /dev/null 2>&1; then
         python3 tests/scaling.py "$NW" && pass "cost by size" || fail "cost by size"
     else

@@ -1,5 +1,34 @@
 # Changelog
 
+## [3.18.0] — 2027-01-01
+
+Requires NURL 0.106.0. `wasmbuilder --threads` builds no guest with NURL 0.109.0;
+the release after it does.
+
+### Changed
+
+- **A trap or a `proc_exit` on any thread ends the program** (AGORA-1977), as
+  wasi-threads has it, and so does a return from `_start`. It ended that thread
+  only: a join on it never came back, the program hung, and the exit code was
+  lost. `nwasm run` exits with 1 for the trap, or with the guest's code. For a
+  library host, `exec_func` returns and `interp_trapped`, `interp_trapmsg` and
+  `interp_exit_code` tell of the thread's end; `interp_reset` makes the instance
+  ready for another call. A thread that waits is woken, one that computes looks
+  each million steps or so. An export other than `_start` still leaves its
+  threads at work when it returns.
+
+### Added
+
+- **`interp_own_process`**, for a host whose process is the guest's: a trap or a
+  `proc_exit` on a thread ends the process at once, whatever other threads are in.
+
+### Fixed
+
+- **`--fuel` held no recursion** without a loop in it: the budget was only looked
+  at where a loop goes back. It is at every call now.
+- **A thread in a UDP receive** is woken when its socket is closed, with the
+  runtime of the release after 0.109.0 (AGORA-2117).
+
 ## [3.17.1] — 2026-12-31
 
 Requires NURL 0.106.0.
