@@ -74,6 +74,8 @@ at = [0.0, 0.0, -1.2]
 browser as a game would: eight kilometres by eight of mountains, rivers, lakes and well
 over a million trees, with more mountains beyond. The mouse looks, W A S D or the arrows
 fly, Space and C or Page Up and Page Down go up and down, Shift is fast, the wheel sets the speed, `[` and `]` the time of day.
+P saves what is seen as a PNG, as sharp as the screen, with nothing over it; the file's name has
+the seed and the place (`?seed=…&at=…` in the address goes back there).
 One goes through trees but not through the ground. A phone has two sticks on the glass that
 go as a drone's do (mode 2): the left one up, down and round, the right one forward, back
 and sideways; a finger on the picture turns the camera. A game pad's sticks do the same,

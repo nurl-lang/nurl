@@ -306,7 +306,7 @@ in vec3 v_n; in vec4 v_c; in float v_open; in vec3 v_twig; layout(location = 0) 
 <script type="x-shader" id="card_v">
 layout(location = 0) in vec2 a_edge; layout(location = 1) in vec2 a_at; layout(location = 2) in uvec4 a_tree; // place in its square; form, size, turn, lightness
 uniform mat4 u_clip; uniform vec4 u_square; uniform vec4 u_near; uniform vec4 u_form[48]; uniform highp uvec4 u_hull[96]; uniform vec3 u_look; // corner, side, count; where cards begin, share, shadow
-out vec3 v_at; out vec2 v_uv; flat out vec4 v_cell; flat out vec3 v_turn; flat out float v_layer; out float v_light; flat out float v_there; flat out float v_through; flat out vec4 v_sky; flat out vec3 v_thru; flat out vec3 v_air;
+out vec3 v_at; out vec2 v_uv; flat out vec4 v_cell; flat out vec3 v_turn; flat out float v_layer; out float v_light; flat out float v_there; flat out float v_through; flat out float v_far; flat out vec4 v_sky; flat out vec3 v_thru; flat out vec3 v_air;
 // a card is cut to its tree: from the foot up to a height it is one trapezoid, above it another
 // (4 and 5: the foot and the top of the whole card, for trees too far off to be worth it)
 vec2 hull(uint form, float row) {
@@ -315,7 +315,7 @@ vec2 hull(uint form, float row) {
     return vec2(a_edge.x * float(k == 3 ? h.y & 255u : (h.x >> uint(8 * (k + 1))) & 255u) / 255.0, y * 2.0 - 1.0);
 }
 void main() {
-    vec2 xz = u_square.xy + a_at * u_square.z; float y = grid(t_height, xz) - 0.08; vec4 f = u_form[a_tree.x]; v_through = f.z; float k = float(a_tree.y) / 100.0; vec3 at = vec3(xz.x, y, xz.y); float d = distance(at, eye.xyz);
+    vec2 xz = u_square.xy + a_at * u_square.z; float y = grid(t_height, xz) - 0.08; vec4 f = u_form[a_tree.x]; v_through = f.z; v_far = f.x * float(a_tree.y) / 100.0; float k = float(a_tree.y) / 100.0; vec3 at = vec3(xz.x, y, xz.y); float d = distance(at, eye.xyz);
     float last = u_near.y * u_square.w; float id = float(gl_InstanceID); k *= smoothstep(last, last * 0.82, id); float few = 1.0 / sqrt(max(u_near.y, 0.05)); float wide = mix(1.0, few, 0.8);
     v_there = u_near.z > 0.0 ? 1.0 : sat((d - u_near.x) / 10.0 + 1.0); if (v_there <= 0.0 || k <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     vec3 mid = at + vec3(0.0, 0.5 * f.y * k, 0.0); vec3 to = u_near.z > 0.0 ? sun.xyz : normalize(eye.xyz - mid); float e = clamp(asin(clamp(to.y, 0.0, 1.0)), 0.0, 1.5707); float a = atan(to.x, to.z); vec3 x = vec3(cos(a), 0.0, -sin(a)); vec3 up = cross(to, x);
@@ -328,18 +328,22 @@ void main() {
 }
 </script>
 <script type="x-shader" id="card_f">
-in vec3 v_at; in vec2 v_uv; flat in vec4 v_cell; flat in vec3 v_turn; flat in float v_layer; in float v_light; flat in float v_through; flat in float v_there; flat in vec4 v_sky; flat in vec3 v_thru; flat in vec3 v_air; out vec4 o; uniform sampler2DArray t_cards, t_cards_n;
+in vec3 v_at; in vec2 v_uv; flat in vec4 v_cell; flat in vec3 v_turn; flat in float v_layer; in float v_light; flat in float v_through; flat in float v_far; flat in float v_there; flat in vec4 v_sky; flat in vec3 v_thru; flat in vec3 v_air; out vec4 o; uniform sampler2DArray t_cards, t_cards_n;
 vec4 tap(float c, float r, float l) { return textureLod(t_cards, vec3((v_uv.x + c) / 8.0, (v_uv.y + r) / 4.0, v_layer), l); }
 void main() {
     vec2 px = fwidth(v_uv) * vec2(textureSize(t_cards, 0).xy) / vec2(8.0, 4.0); float l = clamp(log2(max(max(px.x, px.y), 1.0)), 0.0, 5.0); vec4 c;
-    if (v_turn.x + v_turn.y > 0.0) { c = mix(mix(tap(v_cell.x, v_cell.z, l), tap(v_cell.y, v_cell.z, l), v_turn.x), mix(tap(v_cell.x, v_cell.w, l), tap(v_cell.y, v_cell.w, l), v_turn.x), v_turn.y); } else { c = tap(v_cell.x, v_cell.z, l); }
+    float whole; bool next = v_turn.x > 0.5; if (v_turn.x + v_turn.y > 0.0) { vec4 c0 = tap(v_cell.x, v_cell.z, l); vec4 c1 = tap(v_cell.y, v_cell.z, l); vec4 c2 = tap(v_cell.x, v_cell.w, l); vec4 c3 = tap(v_cell.y, v_cell.w, l); c = mix(mix(c0, c1, v_turn.x), mix(c2, c3, v_turn.x), v_turn.y); whole = next ? mix(c1.a, c3.a, v_turn.y) : mix(c0.a, c2.a, v_turn.y); } else { c = tap(v_cell.x, v_cell.z, l); whole = c.a; }
     float a = c.a * (1.0 + 0.28 * l); a = sat((a - 0.42) / max(fwidth(a) * 0.7, 0.08) + 0.5); if (v_there < 1.0 && grain(gl_FragCoord.xy) < 1.0 - v_there) { discard; } if (a < 0.03) { discard; }
 #ifdef SHADOW
     if (a < 0.5) { discard; }
 #else
-    vec4 m = textureLod(t_cards_n, vec3((v_uv.x + (v_turn.x > 0.5 ? v_cell.y : v_cell.x)) / 8.0, (v_uv.y + (v_turn.y > 0.5 ? v_cell.w : v_cell.z)) / 4.0, v_layer), l); vec3 b = c.rgb / max(c.a, 0.02); float w = max(c.a, 0.02); vec3 n = m.xyz / w * 2.0 - 1.0; float s = sin(v_turn.z); float q = cos(v_turn.z); n = normalize(mat3(q, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, q) * n + 1e-4);
-    float open = m.a / w; vec3 dir = normalize(v_at - eye.xyz); // (leaves shade each other, the broad ones most: near by the shadow map does it)
-    float shade = v_sky.a * map_shade(v_at, sun.xyz * 4.0) * (1.0 - 0.5 * v_through); open *= mix(0.55, 1.0, smoothstep(0.05, 0.6, v_uv.y));
+    // (which way it faces comes from the pictures of the nearer side, from both heights; where the
+    // crown is in neither, it is the rim: open, and facing up)
+    float side = next ? v_cell.y : v_cell.x; vec4 m = textureLod(t_cards_n, vec3((v_uv.x + side) / 8.0, (v_uv.y + v_cell.z) / 4.0, v_layer), l); if (v_turn.y > 0.0) { m = mix(m, textureLod(t_cards_n, vec3((v_uv.x + side) / 8.0, (v_uv.y + v_cell.w) / 4.0, v_layer), l), v_turn.y); } float sure = smoothstep(0.04, 0.22, whole);
+    vec3 b = c.rgb / max(c.a, 0.02); float w = max(whole, 0.02); vec3 n = mix(vec3(0.0, 1.0, 0.0), m.xyz / w * 2.0 - 1.0, sure); float s = sin(v_turn.z); float q = cos(v_turn.z); n = normalize(mat3(q, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, q) * n + 1e-4);
+    float open = mix(0.75, m.a / w, sure); vec3 dir = normalize(v_at - eye.xyz); // (leaves shade each other, the broad ones most: near by the shadow map does it;
+    // a crown on its card does not shade itself, so one looks as far to the sun as it is wide)
+    float shade = v_sky.a * map_shade(v_at, sun.xyz * (2.0 + 4.0 * v_far)) * (1.0 - 0.5 * v_through); open *= mix(0.55, 1.0, smoothstep(0.05, 0.6, v_uv.y));
     o = vec4(leaf_light(b * b * v_light, n, open, v_through, shade, dir, v_sky.rgb * (0.75 + 0.35 * n.y)) * v_thru + v_air, a);
 #endif
 }

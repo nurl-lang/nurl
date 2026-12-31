@@ -87,6 +87,23 @@ $ `src/pine.nu`
     ^ / low ( pine_height p )
 }
 
+@ pine_two PineTree a PineTree c → ( Vec PineTree ) { : ( Vec PineTree ) v ( vec_new [PineTree] ) ( vec_push [PineTree] v ( mem_dup a ) ) ( vec_push [PineTree] v ( mem_dup c ) ) ^ v }
+
+// How large all its triangles are, m².
+@ leaf_area Part p → f {
+    : ~ f sum 0.0
+    : ~ i k 0
+    ~ < k ( part_triangles p ) {
+        : V3 a ( at3 . p pos # i ( vec_at [u32] . p idx * 3 k ) )
+        : V3 u ( v3_sub ( at3 . p pos # i ( vec_at [u32] . p idx + * 3 k 1 ) ) a )
+        : V3 w ( v3_sub ( at3 . p pos # i ( vec_at [u32] . p idx + * 3 k 2 ) ) a )
+        : V3 n ( v3_cross u w )
+        = sum + sum * 0.5 ( float_sqrt ( v3_dot n n ) )
+        = k + k 1
+    }
+    ^ sum
+}
+
 @ between f x f lo f hi → b { ^ & >= x lo <= x hi }
 
 @ pine_checks inout Tally t → v {
@@ -135,6 +152,19 @@ $ `src/pine.nu`
     : PinePaint c ( pine_paint sc )
     : Mesh m ( pine_mesh teen c ( pine_look_game ) )
     ( say t ( all_finite m ) `its mesh is whole` )
+    // (what stands in the middle distance is the far one: without needles it would be a pole)
+    : ~ b green T
+    : ( Vec PineTree ) two ( pine_two teen wood )
+    ~ x two {
+        : ~ f near 0.0
+        : ~ f far 0.0
+        : Mesh game ( pine_mesh x c ( pine_look_game ) )
+        : Mesh afar ( pine_mesh x c ( pine_look_far ) )
+        ~ q . game parts { ? == . q material . c green { = near ( leaf_area q ) } {} }
+        ~ q . afar parts { ? == . q material . c green { = far ( leaf_area q ) } {} }
+        ? & > far * 0.5 near < far * 2.0 near {} { = green F }
+    }
+    ( say t green `from afar it is as green as near by` )
     ( say t ( same_mesh m ( pine_mesh ( pine_grow ( pine_ways heath 15.0 0.0 5 ) ) c ( pine_look_game ) ) ) `and the same again` )
 }
 

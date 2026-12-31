@@ -577,7 +577,7 @@ $ `species.nu`
 
 @ pine_look_game → PineLook { ^ @ PineLook { 10 4.0 F 0.0032 F 18000 } }
 
-@ pine_look_far → PineLook { ^ @ PineLook { 5 1.0 F 0.011 F 3600 } }
+@ pine_look_far → PineLook { ^ @ PineLook { 5 1.0 F 0.008 F 4400 } }
 
 @ pine_mesh PineTree p PinePaint c PineLook w → Mesh {
     : i seed . . p ways seed
@@ -615,9 +615,9 @@ $ `species.nu`
                 // young shoots are straw-coloured, limbs orange, dead ones grey
                 ( paint_from wood v ? dead ( v3 0.155 0.140 0.125 ) ( v3_scale ( v3_lerp ( v3 0.22 0.155 0.085 ) ( v3 0.27 0.135 0.065 ) ( f_smoothstep 2.0 14.0 # f age ) ) ( luck l 0.8 1.15 ) ) )
             } {}
-            // (no needles without the limb that carries them)
+            // (near by, no needles without the limb that carries them; from afar limbs are not missed)
             : i rig ( vec_at [i] . p limb k )
-            ? & > ( pine_needles p k ) 0.0 | < rig 0 >= ( vec_at [f] . p r rig ) thin {
+            ? & > ( pine_needles p k ) 0.0 | < rig 0 | >= . w least 0.005 >= ( vec_at [f] . p r rig ) * 0.6 thin {
                 : i v ( part_vertices green )
                 : V3 d ( v3_unit_or ( v3_sub e a ) ( v3 0.0 1.0 0.0 ) )
                 : f len ( v3_dist a e )
