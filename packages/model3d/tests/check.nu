@@ -877,8 +877,8 @@ $ `tests/same.nu`
     : ~ Scene sc ( scene_new `` )
     : i k ( scene_splats sc @ Splats { ( string_new ) 0 ( vec_clone [f32] . s pos ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) } )
     : i _n ( scene_put sc `s` ( splats_at k ) ( v3 1.0 0.0 0.0 ) )
-    ?? ( splat_write sc ) { T _ → { ( ok `splats without their numbers are not written` F ) } F e → { ( ok `splats without their numbers are not written` ( string_contains e `all of their numbers` ) ) } }
-    ?? ( splat_write_ply sc ) { T _ → { ( ok `…nor as PLY` F ) } F e → { ( ok `…nor as PLY` ( string_contains e `all of their numbers` ) ) } }
+    ?? ( splat_write sc ) { T _ → { ( ok `splats without their numbers are not written` F ) } F e → { ( ok `splats without their numbers are not written` ( string_contains e `not every number for every one of them` ) ) } }
+    ?? ( splat_write_ply sc ) { T _ → { ( ok `…nor as PLY` F ) } F e → { ( ok `…nor as PLY` ( string_contains e `not every number for every one of them` ) ) } }
     : Scene fine ( _splat_scene s )
     ( ok `colours by direction are told of where they are lost` & ( string_contains ( model_lost fine `splat` ) `direction` ) == 0 ( string_len ( model_lost fine `ply` ) ) )
 }
