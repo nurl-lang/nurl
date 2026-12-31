@@ -12,7 +12,7 @@
 // flag. What each slot holds is followed over all paths as the text of how it was made: a register's
 // name, `x(…,1)` for a member of it, `i(…)` for a value made of a pointer alone. Two texts that are the
 // same stand for the same value, as a text that names a register is forgotten where a run comes to that
-// register's line again, and a register's own text is known in its block only (AGORA-2199).
+// register's line again (AGORA-2199).
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -43,51 +43,56 @@ $ `llvm_ir.nu`
     : ( Vec b ) met ( vec_new [b] )
     : ~ i b 0
     ~ < b nb { ( vec_push [( Vec String )] held ( __ts_nothing ns ) ) ( vec_push [b] met == b 0 ) = b + b 1 }
-    : ( Vec i ) work ( vec_new [i] )
-    ( vec_push [i] work 0 )
-    : ~ i steps 0
-    ~ > ( vec_len [i] work ) 0 {
-        = steps + steps 1
-        ? > steps 20000 { ^ F } {}
-        : i w ?? ( vec_pop [i] work ) { T y → y F → 0 }
-        : ~ ( Vec String ) st ( vec_clone [String] ( vec_at [( Vec String )] held w ) )
-        : ~ ( HashMap String i ) at ( map_new [String i] )
-        : ~ ( Vec String ) txt ( vec_new [String] )
-        ( __ts_through g w st at txt )
-        : ( Vec i ) ss ( vec_at [( Vec i )] succs w )
-        : ~ i k 0
-        ~ < k ( vec_len [i] ss ) {
-            : i x ( vec_at [i] ss k )
-            ? ! ( vec_at [b] met x ) {
-                ( vec_set [b] met x T )
-                ( vec_set [( Vec String )] held x ( vec_clone [String] st ) )
-                ( vec_push [i] work x )
-            } {
-                : ~ b changed F
-                : ~ ( Vec String ) hx ( vec_clone [String] ( vec_at [( Vec String )] held x ) )
-                : ~ i q 0
-                ~ < q ns {
-                    ? && > ( string_len ( vec_at [String] hx q ) ) 0 ! ( string_eq ( vec_at [String] hx q ) ( vec_at [String] st q ) ) {
-                        ( vec_set [String] hx q ( string_new ) )
-                        = changed T
-                    } {}
-                    = q + q 1
+    // (every block is gone through until nothing changes: what is read last is then so for all paths)
+    : ( Vec i ) from ( __ts_from succs nb )
+    : ~ b more T
+    : ~ i round 0
+    ~ more {
+        = more F
+        = round + round 1
+        ? > round 60 { ^ F } {}
+        = b 0
+        ~ < b nb {
+            ? ( vec_at [b] met b ) {
+                : ~ ( HashMap String i ) at ( map_new [String i] )
+                : ~ ( Vec String ) txt ( vec_new [String] )
+                : ~ ( Vec String ) st ( __ts_seed g held from b at txt )
+                ( __ts_through g b st at txt )
+                : ( Vec i ) ss ( vec_at [( Vec i )] succs b )
+                : ~ i k 0
+                ~ < k ( vec_len [i] ss ) {
+                    : i x ( vec_at [i] ss k )
+                    ? ! ( vec_at [b] met x ) {
+                        ( vec_set [b] met x T )
+                        ( vec_set [( Vec String )] held x ( vec_clone [String] st ) )
+                        = more T
+                    } {
+                        : ~ b changed F
+                        : ~ ( Vec String ) hx ( vec_clone [String] ( vec_at [( Vec String )] held x ) )
+                        : ~ i q 0
+                        ~ < q ns {
+                            ? && > ( string_len ( vec_at [String] hx q ) ) 0 ! ( string_eq ( vec_at [String] hx q ) ( vec_at [String] st q ) ) {
+                                ( vec_set [String] hx q ( string_new ) )
+                                = changed T
+                            } {}
+                            = q + q 1
+                        }
+                        ? changed { ( vec_set [( Vec String )] held x hx ) = more T } {}
+                    }
+                    = k + k 1
                 }
-                ? changed { ( vec_set [( Vec String )] held x hx ) ( vec_push [i] work x ) } {}
-            }
-            = k + k 1
+            } {}
+            = b + b 1
         }
     }
-    // (…and then the comparisons, by what each block's question before it told)
-    : ( Vec i ) from ( __ts_from succs nb )
+    // (…and then the comparisons)
     : ~ b any F
     = b 0
     ~ < b nb {
         ? && ( vec_at [b] met b ) ( __ts_compares . ( vec_at [LlBlock] blocks b ) lines ) {
-            : ~ ( Vec String ) st ( vec_clone [String] ( vec_at [( Vec String )] held b ) )
             : ~ ( HashMap String i ) at ( map_new [String i] )
             : ~ ( Vec String ) txt ( vec_new [String] )
-            ( __ts_facts g held from b at txt )
+            : ~ ( Vec String ) st ( __ts_seed g held from b at txt )
             ( __ts_through g b st at txt )
             : ( Vec String ) ls . ( vec_at [LlBlock] blocks b ) lines
             : ~ i j 0
@@ -361,44 +366,54 @@ $ `llvm_ir.nu`
     ^ ? ( ll_map_has at ( string_data z ) ) 0 -1
 }
 
-// What the questions on the one way to block `b` told: `=1 <text>` or `=0 <text>` in `at`, for a
-// member of a value that is asked whether it is 1 or 0. Not where a register that the text names has
-// its line between.
-@ __ts_facts TsFn g ( Vec ( Vec String ) ) held ( Vec i ) from i b inout ( HashMap String i ) at inout ( Vec String ) txt → v {
-    : ~ ( Vec i ) way ( vec_new [i] )
-    ( vec_push [i] way b )
+// What the slots hold where block `b` begins, and in `at` and `txt` what the one way there told, from
+// at most twelve blocks above on: the texts of the registers made on it, and `=1 <text>` or `=0 <text>`
+// for a question whether a member of a value is 1 or 0. (Such a way comes to each block once, so no
+// register on it has two values; and what a text names of before is forgotten at its line.)
+@ __ts_seed TsFn g ( Vec ( Vec String ) ) held ( Vec i ) from i b inout ( HashMap String i ) at inout ( Vec String ) txt → ( Vec String ) {
+    : ( Vec i ) way ( vec_new [i] )
     : ~ i x b
-    : ~ i hops 0
-    ~ < hops 12 {
-        : i u ( vec_at [i] from x )
-        ? < u 0 { ^ } {}
+    ~ && < ( vec_len [i] way ) 12 >= ( vec_at [i] from x ) 0 {
+        = x ( vec_at [i] from x )
+        // (come round to where it began: a loop no run enters)
+        ? | == x b ( __ts_has way x ) { ^ ( __ts_nothing ( map_len [String i] . g slot_ix ) ) } {}
+        ( vec_push [i] way x )
+    }
+    : i n ( vec_len [i] way )
+    ? == n 0 { ^ ( vec_clone [String] ( vec_at [( Vec String )] held b ) ) } {}
+    ( vec_push [String] txt ( string_from `?` ) )
+    : ~ ( Vec String ) st ( vec_clone [String] ( vec_at [( Vec String )] held ( vec_at [i] way - n 1 ) ) )
+    : ~ i k - n 1
+    ~ >= k 0 {
+        : i u ( vec_at [i] way k )
+        ( __ts_through g u st at txt )
+        : i to ? == k 0 b ( vec_at [i] way ? > k 0 - k 1 0 )
         : ( Vec i ) ss ( vec_at [( Vec i )] . g succs u )
         : ( Vec String ) ls . ( vec_at [LlBlock] . g blocks u ) lines
         : LlBrCond bc ( ll_br_cond ( string_data ( vec_at [String] ls - ( vec_len [String] ls ) 1 ) ) )
         ? && . bc ok == 2 ( vec_len [i] ss ) {
-            : ~ ( Vec String ) st ( vec_clone [String] ( vec_at [( Vec String )] held u ) )
-            : ~ ( HashMap String i ) a2 ( map_new [String i] )
-            : ~ ( Vec String ) t2 ( vec_new [String] )
-            ( __ts_through g u st a2 t2 )
             : String q ( __ts_line_of ls . bc cond )
             : i eq ( nurl_str_find ( string_data q ) ` = icmp eq i1 %` )
             : b one ( string_ends_with q `, 1` )
             ? && >= eq 0 | one ( string_ends_with q `, 0` ) {
-                : String w ( string_substr q + eq 13 - - ( string_len q ) + eq 13 3 )
-                : String tx ( __ts_text w a2 t2 )
-                : b yes == ( vec_at [i] ss 0 ) x
-                ? && ! ( nc_is tx `?` ) ! ( __ts_made_in g way tx ) {
-                    : String k ( string_from ? == one yes `=1 ` `=0 ` )
-                    ( string_push_str k ( string_data tx ) )
-                    ( ll_map_set at ( string_data k ) 0 )
+                : String tx ( __ts_text ( string_substr q + eq 14 - - ( string_len q ) + eq 14 3 ) at txt )
+                : b yes == ( vec_at [i] ss 0 ) to
+                ? && ! ( string_contains tx `?` ) ! ( __ts_made_below g way k b tx ) {
+                    : String key ( string_from ? == one yes `=1 ` `=0 ` )
+                    ( string_push_str key ( string_data tx ) )
+                    ( ll_map_set at ( string_data key ) 0 )
                 } {}
             } {}
         } {}
-        ? == 0 ( vec_len [String] txt ) { ( vec_push [String] txt ( string_from `?` ) ) } {}
-        ( vec_push [i] way u )
-        = x u
-        = hops + hops 1
+        = k - k 1
     }
+    ^ st
+}
+
+@ __ts_has ( Vec i ) v i x → b {
+    : ~ i k 0
+    ~ < k ( vec_len [i] v ) { ? == x ( vec_at [i] v k ) { ^ T } {} = k + k 1 }
+    ^ F
 }
 
 @ __ts_line_of ( Vec String ) ls String r → String {
@@ -411,11 +426,11 @@ $ `llvm_ir.nu`
     ^ ( string_new )
 }
 
-// Has a block of `way` the line of a register that `x` names?
-@ __ts_made_in TsFn g ( Vec i ) way String x → b {
-    : ~ i w 0
-    ~ < w ( vec_len [i] way ) {
-        : ( Vec String ) ls . ( vec_at [LlBlock] . g blocks ( vec_at [i] way w ) ) lines
+// Has a block of `way` past its `k`-th, or `b`, the line of a register that `x` names?
+@ __ts_made_below TsFn g ( Vec i ) way i k i b String x → b {
+    : ~ i w -1
+    ~ < w k {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . g blocks ? < w 0 b ( vec_at [i] way ? < w 0 0 w ) ) lines
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )

@@ -78,7 +78,7 @@ $ `tv_same.nu`
         ? && && . bc ok == 1 ( vec_len [i] ( vec_at [( Vec i )] . g succs b ) ) | ( string_starts_with . bc t_lab `then_` ) ( string_starts_with . bc e_lab `else_` ) { ^ @ ?LlFn { F } } {}
         = b + b 1
     }
-    ?? ( __tf_write f g live ) {
+    ?? ( __tf_write f g live same ) {
         T w → {
             : LlFn w2 ? same ( __tf_no_dead ( __tf_no_clone w g ) ) w
             ^ @ ?LlFn { T ?? ( tf_returns w2 ) { T z → z F → w2 } }
@@ -620,15 +620,15 @@ $ `tv_same.nu`
     }
 }
 
-// `f` as said, by what is known.
-@ __tf_write LlFn f TfFn g ( Vec b ) live → ?LlFn {
+// `f` as said, by what is known (`same`: an address is, too).
+@ __tf_write LlFn f TfFn g ( Vec b ) live b same → ?LlFn {
     : i nb ( vec_len [LlBlock] . g blocks )
     // the slots the joined values are read out of, and what each block stores in them at its end
     : ( Vec String ) slots ( vec_new [String] )
     : ( HashMap String i ) ends ( map_new [String i] )
     : ~ ( Vec String ) stores ( vec_new [String] )
     : ~ ( Vec LlBlock ) out ( vec_new [LlBlock] )
-    : ~ b any F
+    : ~ b any same
     : ~ i b 0
     ~ < b nb {
         : LlBlock blk ( vec_at [LlBlock] . g blocks b )
