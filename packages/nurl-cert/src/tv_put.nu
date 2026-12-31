@@ -85,7 +85,10 @@ $ `tv_glue.nu`
             ? && && == c 115 ( ll_at t 2 `store` ) ! ( __tp_number t ) {
                 : LlStore st ( ll_parse_store l )
                 ? == . st status 1 {
-                    ? ( nc_is . st val `zeroinitializer` ) { = has ( __tp_or has 4 ) } {}
+                    ? ( nc_is . st val `zeroinitializer` ) {
+                        = has ( __tp_or has 4 )
+                        ? ! ( ll_map_has slot ( string_data . st ptr ) ) { = has ( __tp_or has 8 ) } {}
+                    } {}
                     ? && && ( __tp_or_not has 1 ) ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has slot ( string_data . st ptr ) ) {
                         ? | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) { = has ( __tp_or has 1 ) } {}
                     } {}
@@ -163,13 +166,7 @@ $ `tv_glue.nu`
     ? ! | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) { ^ F } {}
     : i k ( __tp_taken m ctx in ls j . st ptr . st ty )
     ? < k 0 { ^ F } {}
-    : LlLoad old ( ll_parse_load ( string_data ( vec_at [String] ls k ) ) )
-    : String take ( string_from `  ` )
-    ( string_push_str take ( string_data . old reg ) )
-    ( string_push_str take ` = call ` )
-    ( string_push_str take ( string_data . old ty ) )
-    ( string_push_str take ` @__tv.take_out()` )
-    ( vec_set [String] out k take )
+    ( vec_set [String] out k ( __tp_take_out ( ll_parse_load ( string_data ( vec_at [String] ls k ) ) ) ) )
     : ~ i q + k 1
     ~ < q j {
         : LlStore z ( ll_parse_store ( string_data ( vec_at [String] ls q ) ) )
@@ -236,6 +233,130 @@ $ `tv_glue.nu`
         = q + q 1
     }
     ^ F
+}
+
+// `f` with each value that is taken out of memory, and its place left empty, read as the making of one:
+//
+//     %o = load T, T* %p
+//     store T %o, T* %s                       into a slot of the function's
+//     store T zeroinitializer, ptr %p         and the place holds no owner after
+//
+// (vec_pop, vec_remove, mem_take). None where it has none (AGORA-2208).
+@ tp_takes LlMod m TvCtx ctx LlFn f i has → ?LlFn {
+    ? ( __tp_or_not has 8 ) { ^ @ ?LlFn { F } } {}
+    : TpIn in ( __tp_in f )
+    : ~ ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+    : ~ b any F
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks b )
+        : ( Vec String ) out ( vec_clone [String] . blk lines )
+        : ~ i j 0
+        ~ < j ( vec_len [String] out ) {
+            : LlStore st ( ll_parse_store ( string_data ( vec_at [String] out j ) ) )
+            ? && && == . st status 1 ( nc_is . st val `zeroinitializer` ) ( __tp_elsewhere in . st ptr ) {
+                : i k ? | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ( __tp_emptied in out j . st ptr . st ty ) -1
+                ? >= k 0 {
+                    ( vec_set [String] out k ( __tp_take_out ( ll_parse_load ( string_data ( vec_at [String] out k ) ) ) ) )
+                    ( vec_set [String] out j ( string_from `  ;` ) )
+                    ( __tp_flag_again out k j )
+                    = any T
+                } {}
+            } {}
+            = j + j 1
+        }
+        ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . blk label ) out } )
+        = b + b 1
+    }
+    ? ! any { ^ @ ?LlFn { F } } {}
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
+}
+
+// A flag is set to false between line `k`, the load, and line `j`, which empties the place, and to true
+// next: the first of the two is read by no line, and is taken out of `ls`.
+@ __tp_flag_again ( Vec String ) ls i k i j → v {
+    ? >= + j 1 ( vec_len [String] ls ) { ^ } {}
+    : LlFlagStore up ( ll_store_flag ( string_data ( vec_at [String] ls + j 1 ) ) )
+    ? ! && == . up kind 1 . up val_bool { ^ } {}
+    : ~ i q - j 1
+    ~ > q k {
+        : s l ( string_data ( vec_at [String] ls q ) )
+        ? ( ll_has_reg_tok l ( string_data . up ptr ) ) {
+            : LlFlagStore down ( ll_store_flag l )
+            ? && && == . down kind 1 ! . down val_bool ( string_eq . down ptr . up ptr ) { ( vec_set [String] ls q ( string_from `  ;` ) ) } {}
+            ^
+        } {}
+        = q - q 1
+    }
+}
+
+// `  %o = call T @__tv.take_out()`, for the load `old`.
+@ __tp_take_out LlLoad old → String {
+    : String take ( string_from `  ` )
+    ( string_push_str take ( string_data . old reg ) )
+    ( string_push_str take ` = call ` )
+    ( string_push_str take ( string_data . old ty ) )
+    ( string_push_str take ` @__tv.take_out()` )
+    ^ take
+}
+
+// The line that loads, whole and into a slot, the `ty` at `p` that line `j` empties, with nothing called
+// and nothing stored in memory between the two; -1 for none.
+@ __tp_emptied TpIn in ( Vec String ) ls i j String p String ty → i {
+    : String key ( __tp_addr in p 0 )
+    ? == 0 ( string_len key ) { ^ -1 } {}
+    : ~ i k - j 1
+    ~ >= k 0 {
+        : s l ( string_data ( vec_at [String] ls k ) )
+        ? >= ( nurl_str_find l `call ` ) 0 { ^ -1 } {}
+        : LlStore st ( ll_parse_store l )
+        ? | == . st status -1 && == . st status 1 ! ( ll_map_has . in slot ( string_data . st ptr ) ) { ^ -1 } {}
+        : LlLoad pl ( ll_parse_load l )
+        ? && && == . pl status 1 ( string_eq . pl ty ty ) ( string_eq key ( __tp_addr in . pl ptr 0 ) ) { ^ ? ( __tp_kept in ls k j . pl reg ) k -1 } {}
+        = k - k 1
+    }
+    ^ -1
+}
+
+// Is the address `p` known to be in no slot of the function: does it come, step by step, from a
+// parameter, from memory, or from a call that is given no slot's address?
+@ __tp_elsewhere TpIn in String p0 → b {
+    : ~ String p ( string_clone p0 )
+    : ~ i hops 0
+    ~ < hops 24 {
+        ? ( ll_map_has . in slot ( string_data p ) ) { ^ F } {}
+        : i di ( ll_map_get . in at ( string_data p ) )
+        ? < di 0 { ^ ( ll_is_reg ( string_data p ) ) } {}
+        : String d ( vec_at [String] . in defs di )
+        ? ( string_contains d `call ` ) { ^ ! ( ll_names_one ( string_data d ) . in slot ) } {}
+        ? ( string_starts_with d `load ` ) {
+            : LlLoad ld ( ll_parse_load ( string_data ( __tp_as_line d ) ) )
+            ? != . ld status 1 { ^ F } {}
+            ? ! ( ll_map_has . in slot ( string_data . ld ptr ) ) { ^ T } {}
+            : i gi ( ll_map_get . in puts ( string_data . ld ptr ) )
+            ? < gi 0 { ^ F } {}
+            = p ( string_clone ( vec_at [String] . in given gi ) )
+        } {
+            : ( Slice u ) t ( slice_of_str ( string_data d ) )
+            ? ( string_starts_with d `getelementptr ` ) {
+                : ( Vec String ) ps ( ll_split_top t 14 ( slice_len [u] t ) )
+                ? < ( vec_len [String] ps ) 2 { ^ F } {}
+                = p ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) )
+            } {
+                : i to ( nurl_str_find ( string_data d ) ` to ` )
+                ? | < to 0 ! ( string_starts_with d `bitcast ` ) { ^ F } {}
+                = p ( ll_last_word ( string_data ( string_substr d 0 to ) ) )
+            }
+        }
+        = hops + hops 1
+    }
+    ^ F
+}
+
+@ __tp_as_line String d → String {
+    : String l ( string_from `  %r = ` )
+    ( string_push_str l ( string_data d ) )
+    ^ l
 }
 
 // What address `p` is, written out: the steps to it from a register that is no step, a slot given one
@@ -347,6 +468,49 @@ $ `tv_glue.nu`
         = b + b 1
     }
     ^ n
+}
+
+// Is a value that `@__nurl_rawdrop.<n>` let go where it lies let go there again, or read whole, in the same
+// block of code and before another is put there? (AGORA-2217: the put asks for one release above it, and
+// one more was not seen.)
+@ tp_gone_twice LlFn f → b {
+    : TpIn in ( __tp_in f )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String key ( __tp_let_go_at in ( vec_at [String] ls j ) )
+            ? && > ( string_len key ) 0 ( __tp_named_again in ls + j 1 key ) { ^ T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// What address `call void @__nurl_rawdrop.<n>(i1 …, ptr %p)` lets go at, written out; empty for any other
+// line.
+@ __tp_let_go_at TpIn in String l → String {
+    ? ! ( string_starts_with l `  call void @__nurl_rawdrop.` ) { ^ ( string_new ) } {}
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? | ! . c is_call != 2 ( vec_len [String] . c raw_args ) { ^ ( string_new ) } {}
+    ^ ( __tp_addr in ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) 0 )
+}
+
+// From line `j` on, is `key` let go, or loaded from, before it is stored in?
+@ __tp_named_again TpIn in ( Vec String ) ls i j0 String key → b {
+    : ~ i j j0
+    ~ < j ( vec_len [String] ls ) {
+        : String l ( vec_at [String] ls j )
+        ? ( string_eq key ( __tp_let_go_at in l ) ) { ^ T } {}
+        : LlStore st ( ll_parse_store ( string_data l ) )
+        ? && == . st status 1 ( string_eq key ( __tp_addr in . st ptr 0 ) ) { ^ F } {}
+        : LlLoad ld ( ll_parse_load ( string_data l ) )
+        ? && == . ld status 1 ( string_eq key ( __tp_addr in . ld ptr 0 ) ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
 }
 
 // How many such puts does `f`, as the module has it, make?

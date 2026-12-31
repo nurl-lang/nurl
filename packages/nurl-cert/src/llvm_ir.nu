@@ -135,11 +135,9 @@ $ `util.nu`
     ^ k
 }
 
-// The `n` bytes of `t` from `a` on, in a buffer of their own size.
+// The `n` bytes of `t` from `a` on, in a text of their own size.
 @ ll_cut ( Slice u ) t i a i n → String {
-    : String o ( string_with_cap n )
-    ( string_push_window o t a n )
-    ^ o
+    ^ ( string_from_slice t a n )
 }
 
 @ ll_trim_window ( Slice u ) t i a i z → String {
@@ -1073,7 +1071,8 @@ $ `util.nu`
             : ~ i e + k 1
             ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
             ? > e + k 1 {
-                ( vec_push [String] out ( ll_cut t k - e k ) )
+                // (a name with `*` or another name behind it is a type's: `%T* %r`, `%T %r`)
+                ? ! && < e n | == ( slice_byte t e ) 42 && && == ( slice_byte t e ) 32 < + e 1 n == ( slice_byte t + e 1 ) 37 { ( vec_push [String] out ( ll_cut t k - e k ) ) } {}
                 = k e
             } {
                 = k + k 1

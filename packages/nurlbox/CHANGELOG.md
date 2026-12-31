@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1] — 2026-12-31
+
+### Fixed
+
+- `cp -a` and `cp -d` of a symlink with two names make one symlink with two names, as they do of a file; it was two symlinks (AGORA-2216).
+- `tar -x`: a directory that an archive replaces by something else, and makes anew by a file under that name, does not get the mode and the time of the first one. The file system may give the new one the number of the old, and by that they were told apart (AGORA-2216).
+
 ## [0.7.0] — 2026-12-31
 
 Requires NURL 0.109.0 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in pieces; `tar_scan`; `stat_same`, `PFILE_WRITE`).

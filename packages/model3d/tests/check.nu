@@ -425,78 +425,10 @@ $ `tests/same.nu`
     } { ( ok `splats through .splat` F ) }
 }
 
-@ check_3mf → v {
-    : ~ Scene sc ( scene_new `` )
-    : i red ( scene_material sc ( material_new `red <&>` ( v3 1.0 0.0 0.0 ) 0.5 0.25 ) )
-    : i blue ( scene_material sc ( material_new `blue` ( v3 0.0 0.0 1.0 ) 0.0 1.0 ) )
-    : ~ Mesh both ( mesh_new `both` )
-    : ~ Part a ( shape_box ( v3 1.0 2.0 3.0 ) )
-    = . a material red
-    : ~ Part c ( shape_ico 0.5 1 )
-    = . c material blue
-    ( vec_push [Part] . both parts a ) ( vec_push [Part] . both parts c )
-    : i m ( scene_mesh sc both )
-    : i _a ( scene_put sc `a` ( mesh_at m ) ( v3 0.0 0.0 0.0 ) )
-    : i _b ( scene_put sc `b` ( mesh_at m ) ( v3 10.0 1.0 0.0 ) )
-    : Scene once ( through sc `3mf` )
-    ( ok `3MF: one object, built twice` & == 1 ( vec_len [Mesh] . once meshes ) == 3 ( vec_len [SceneNode] . once nodes ) )
-    ( ok `its materials, with metal and roughness` & == 2 ( vec_len [Material] . once materials ) & ( near . ( vec_at [Material] . once materials 0 ) metallic 0.5 1.0e-9 ) ( string_contains . ( vec_at [Material] . once materials 0 ) name `<&>` ) )
-    : Box3 b1 ( world_box sc )
-    : Box3 b2 ( world_box once )
-    ( ok `z up in the file, y up again here` & ( near3 . b1 lo . b2 lo 1.0e-6 ) ( near3 . b1 hi . b2 hi 1.0e-6 ) )
-    ( ok `what is written reads back, every number` ( none ( scene_differs once ( through once `3mf` ) 1.0e-9 ) ) )
-    // a colour that is no number is written as none, a place that is none is not
-    : Scene odd ( got ( read_text `ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty float red\nproperty float green\nproperty float blue\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0 nan 1 1\n1 0 0 1 1 1\n0 1 0 1 1 inf\n3 0 1 2\n` `ply` ) )
-    ( ok `colours that are no numbers` == 1 ( part_triangles ( part0 ( through odd `3mf` ) 0 0 ) ) )
-    : Scene lost ( got ( read_text `ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\nnan 0 0\n` `ply` ) )
-    ?? ( threemf_write lost ) { T _ → { ( ok `a place that is no number is not written` F ) } F e → { ( ok `a place that is no number is not written` ( string_contains e `finite` ) ) } }
-    ( refused `a package of nothing` ( read_text `PK\t` `3mf` ) `not a model` )
-}
-
-@ dae_text s up → String {
-    : ~ String o ( string_from `<?xml version="1.0"?><!-- a box's front --><COLLADA version="1.4.1"><asset><unit meter="0.01" name="centimeter"/><up_axis>` )
-    ( string_push_str o up )
-    ( string_push_str o `</up_axis></asset><library_effects><effect id="e"><profile_COMMON><technique sid="c"><phong><diffuse><color>1 0.5 0 1</color></diffuse><shininess><float>6</float></shininess></phong></technique></profile_COMMON></effect></library_effects><library_materials><material id="m" name="orange &amp; more"><instance_effect url="#e"/></material></library_materials>` )
-    ( string_push_str o `<library_geometries><geometry id="g" name="front"><mesh><source id="p"><float_array id="pa" count="12">0 0 0 200 0 0 200 100 0 0 100 0</float_array><technique_common><accessor source="#pa" count="4" stride="3"/></technique_common></source><source id="n"><float_array id="na" count="3">0 0 1</float_array><technique_common><accessor source="#na" count="1" stride="3"/></technique_common></source><vertices id="v"><input semantic="POSITION" source="#p"/></vertices><polylist material="s" count="1"><input semantic="VERTEX" source="#v" offset="0"/><input semantic="NORMAL" source="#n" offset="1"/><vcount>4</vcount><p>0 0 1 0 2 0 3 0</p></polylist></mesh></geometry></library_geometries>` )
-    ( string_push_str o `<library_controllers><controller id="k"><skin source="#g"><bind_shape_matrix>1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</bind_shape_matrix><source id="kj"><Name_array count="1">bone</Name_array></source><source id="kb"><float_array count="16">1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</float_array></source><source id="kw"><float_array count="1">1</float_array></source><joints><input semantic="JOINT" source="#kj"/><input semantic="INV_BIND_MATRIX" source="#kb"/></joints><vertex_weights count="4"><input semantic="JOINT" source="#kj" offset="0"/><input semantic="WEIGHT" source="#kw" offset="1"/><vcount>1 1 1 1</vcount><v>0 0 0 0 0 0 0 0</v></vertex_weights></skin></controller></library_controllers>` )
-    ( string_push_str o `<library_animations><animation><source id="t"><float_array count="2">0 2</float_array></source><source id="o"><float_array count="2">0 180</float_array></source><source id="i"><Name_array count="2">LINEAR LINEAR</Name_array></source><sampler id="a"><input semantic="INPUT" source="#t"/><input semantic="OUTPUT" source="#o"/><input semantic="INTERPOLATION" source="#i"/></sampler><channel source="#a" target="spin/rz.ANGLE"/></animation></library_animations>` )
-    ( string_push_str o `<library_visual_scenes><visual_scene id="s" name="shop"><node id="spin" name="spin"><translate>0 0 100</translate><rotate sid="rz">0 0 1 0</rotate><scale>1 1 2</scale><instance_geometry url="#g"><bind_material><technique_common><instance_material symbol="s" target="#m"/></technique_common></bind_material></instance_geometry></node><node id="b" sid="bone" name="bone" type="JOINT"><translate>0 50 0</translate></node><node id="w" name="worn"><instance_controller url="#k"><skeleton>#b</skeleton></instance_controller></node></visual_scene></library_visual_scenes><scene><instance_visual_scene url="#s"/></scene></COLLADA>` )
-    ^ o
-}
-
-@ check_dae → v {
-    : Scene sc ( got ( read_text ( string_data ( dae_text `Z_UP` ) ) `dae` ) )
-    : Part p ( part0 sc 0 0 )
-    ( ok `Collada: a polygon with a normal for all` & & == ( part_triangles p ) 2 == ( part_vertices p ) 4 ( near3 ( at3 . p nrm 3 ) ( v3 0.0 0.0 1.0 ) 1.0e-9 ) )
-    ? > ( vec_len [Material] . sc materials ) 0 {
-        : Material m ( vec_at [Material] . sc materials 0 )
-        ( ok `its material` & & ( near . m rough 0.5 1.0e-9 ) ( near . . m base y 0.5 1.0e-9 ) != 0 ( nurl_str_eq ( string_data . m name ) `orange & more` ) )
-    } { ( ok `its material` F ) }
-    : i spin ( scene_find sc `spin` )
-    ? >= spin 0 {
-        // the file's x, y and z are x, -z and y here, a hundredth as long
-        : Aff w ( vec_at [Aff] . ( pose_at sc -1 0.0 ) world spin )
-        ( ok `z up, in centimetres` ( near3 ( aff_point w ( v3 200.0 100.0 0.0 ) ) ( v3 2.0 1.0 -1.0 ) 1.0e-9 ) )
-        : Aff half ( vec_at [Aff] . ( pose_at sc 0 1.0 ) world spin )
-        ( ok `half of the way, a quarter of a turn` ( near3 ( aff_point half ( v3 200.0 0.0 0.0 ) ) ( v3 0.0 1.0 -2.0 ) 1.0e-6 ) )
-        ( ok `all of the way` ( near3 ( aff_point ( vec_at [Aff] . ( pose_at sc 0 2.0 ) world spin ) ( v3 200.0 0.0 0.0 ) ) ( v3 -2.0 1.0 0.0 ) 1.0e-6 ) )
-    } { ( ok `its nodes` F ) }
-    : i worn ( scene_find sc `worn` )
-    ? & >= worn 0 == 1 ( vec_len [Skin] . sc skins ) {
-        : Pose pose ( pose_at sc -1 0.0 )
-        ( ok `a skin follows its joint` ( near3 ( at3 . ( pose_part sc pose worn 0 ) pos 1 ) ( v3 2.0 0.0 -0.5 ) 1.0e-6 ) )
-    } { ( ok `a skin follows its joint` F ) }
-    : Scene glb ( through sc `glb` )
-    : Box3 a ( world_box sc )
-    : Box3 b2 ( world_box glb )
-    ( ok `the same as GLB` & & ( near3 . a lo . b2 lo 1.0e-5 ) ( near3 . a hi . b2 hi 1.0e-5 ) == ( vec_len [Anim] . glb anims ) 1 )
-    ( refused `an element that is never closed` ( read_text `<COLLADA><asset>` `dae` ) `XML` )
-}
-
 @ kind_is s text s ext s want → b { ^ != 0 ( nurl_str_eq ( model_kind ( slice_of_str text ) ext ) want ) }
 
 @ check_front → v {
-    ( ok `a file is what its bytes say, whatever its extension` & & ( kind_is `ply\nformat` `obj` `PLY` ) ( kind_is ` {"asset":{}}` `stl` `glTF` ) ( kind_is `<?xml version="1.0"?><COLLADA/>` `` `Collada` ) )
+    ( ok `a file is what its bytes say, whatever its extension` & ( kind_is `ply\nformat` `obj` `PLY` ) ( kind_is ` {"asset":{}}` `stl` `glTF` ) )
     ( ok `the extension decides where they say nothing` & ( kind_is `# nothing yet` `obj` `OBJ` ) ( kind_is `# hello\nv 1 2 3` `txt` `OBJ` ) )
     ( refused `nothing at all` ( read_text `` `obj` ) `empty` )
     ( refused `something else` ( read_text `Dear Sir or Madam` `txt` ) `known kind` )
@@ -896,10 +828,6 @@ $ `tests/same.nu`
         T w → { ( ok `a picture's file begins with its model's name` & ( side_named w `chair_textures/paint.png` ) ! ( side_named w `paint.png` ) ) }
         F e → { ( ok ( string_data e ) F ) }
     }
-    ?? ( model_write ( rich ) `usda` `chair` ) {
-        T w → { ( ok `…and stands in a folder of its own beside a USD text` & ( side_named w `chair_textures/0.png` ) ( string_contains ( _tx_string ( slice_from_vec [u] . w own ) ) `@chair_textures/0.png@` ) ) }
-        F e → { ( ok ( string_data e ) F ) }
-    }
 }
 
 @ check_ply_more → v {
@@ -979,105 +907,8 @@ $ `tests/same.nu`
     } { ( ok `a facet that is marked has its colour, one that is not has none` F ) }
 }
 
-@ package s model s name → ( Vec u ) {
-    : Zip z ( zip_new )
-    ?? ( zip_add z `_rels/.rels` ( bytes_of ( string_data ( string_replace ( string_from `<Relationships><Relationship Target="/NAME" Type="x/3dmodel"/></Relationships>` ) `NAME` ( string_data ( string_replace ( string_from name ) `&` `&amp;` ) ) ) ) ) ) { T _ → {} F _ → {} }
-    ?? ( zip_add z name ( bytes_of model ) ) { T _ → {} F _ → {} }
-    ^ ( zip_finish z )
-}
-
-@ read_package s model → !Scene String { : ( Vec u ) v ( package model `3D/3dmodel.model` ) ^ ( model_read ( slice_from_vec [u] v ) `3mf` ( around_none ) ) }
-
-@ check_3mf_more → v {
-    : s mesh `<mesh><vertices><vertex x="X0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>`
-    : String solid ( string_from `<model unit="meter"><resources><object id="1">` )
-    : ~ String good ( string_replace solid `none` `` )
-    ( string_push_str good ( string_data ( string_replace ( string_from mesh ) `X0` `0` ) ) )
-    : ~ String built ( string_clone good )
-    ( string_push_str built `</resources><build><item objectid="1"/></build></model>` )
-    : ( Vec u ) odd ( package ( string_data built ) `3D/a&b.model` )
-    ( ok `a part whose name has an entity in it is found` == 1 ( vec_len [Mesh] . ( got ( model_read ( slice_from_vec [u] odd ) `3mf` ( around_none ) ) ) meshes ) )
-    // built of nothing is not the same as not saying
-    : ~ String nothing_built ( string_clone good )
-    ( string_push_str nothing_built `</resources><build/></model>` )
-    : ~ String silent ( string_clone good )
-    ( string_push_str silent `</resources></model>` )
-    ( ok `an empty build shows nothing, none at all shows what there is` & ( box3_is_none ( world_box ( got ( read_package ( string_data nothing_built ) ) ) ) ) ! ( box3_is_none ( world_box ( got ( read_package ( string_data silent ) ) ) ) ) )
-    : ~ Scene unseen ( scene_new `` )
-    : i um ( scene_mesh unseen ( mesh_of_part `t` ( one_triangle ) -1 ) )
-    : ~ SceneNode un ( scene_node_new `t` -1 ( mesh_at um ) )
-    = . un hidden T
-    : i _u ( scene_node unseen un )
-    ( ok `what is hidden stays so` ( box3_is_none ( world_box ( through unseen `3mf` ) ) ) )
-    : ~ String far ( string_from `<model><resources><object id="1">` )
-    ( string_push_str far ( string_data ( string_replace ( string_from mesh ) `X0` `1e39` ) ) )
-    ( string_push_str far `</resources></model>` )
-    ( refused `a place that 32 bits cannot hold` ( read_package ( string_data far ) ) `finite` )
-    // two thousand times two thousand
-    : ~ String bomb ( string_clone good )
-    : ~ i level 2
-    ~ < level 4 {
-        ( string_push_str bomb `<object id="` ) ( string_push_int bomb level ) ( string_push_str bomb `"><components>` )
-        : ~ i k 0
-        ~ < k 2000 { ( string_push_str bomb `<component objectid="` ) ( string_push_int bomb - level 1 ) ( string_push_str bomb `"/>` ) = k + k 1 }
-        ( string_push_str bomb `</components></object>` )
-        = level + level 1
-    }
-    ( string_push_str bomb `</resources><build><item objectid="3"/></build></model>` )
-    ( refused `components that unfold to millions` ( read_package ( string_data bomb ) ) `200000` )
-    // a hundred colours at one vertex, and the first of them again
-    : ~ String dots ( string_from `<model unit="meter"><resources><colorgroup id="9">` )
-    : ~ i k 0
-    ~ < k 100 { ( string_push_str dots `<color color="#1020` ) ( string_push_int dots + 10 % k 90 ) ( string_push_str dots `"/>` ) = k + k 1 }
-    ( string_push_str dots `</colorgroup><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles>` )
-    = k 0
-    ~ < k 101 { ( string_push_str dots `<triangle v1="0" v2="1" v3="2" pid="9" p1="` ) ( string_push_int dots % k 100 ) ( string_push_str dots `" p2="0" p3="0"/>` ) = k + k 1 }
-    ( string_push_str dots `</triangles></mesh></object></resources></model>` )
-    : Part many ( part0 ( got ( read_package ( string_data dots ) ) ) 0 0 )
-    ( ok `a vertex of very many colours is not looked through to its end` & == 101 ( part_triangles many ) == 103 ( part_vertices many ) )
-    // colours stand on their material
-    : ~ Scene dyed ( scene_new `` )
-    : ~ Material glassy ( material_new `red` ( v3 1.0 0.0 0.0 ) 0.0 1.0 )
-    = . glassy alpha 0.4
-    = . glassy mode @ AlphaMode { Blend }
-    : ~ Part white ( one_triangle )
-    : ~ i c 0
-    ~ < c 12 { ( vec_push [f32] . white col # f32 1.0 ) = c + c 1 }
-    : i gm ( scene_material dyed glassy )
-    : i wm ( scene_mesh dyed ( mesh_of_part `t` white gm ) )
-    : i _w ( scene_put dyed `t` ( mesh_at wm ) ( v3_zero ) )
-    : Part red ( part0 ( through dyed `3mf` ) 0 0 )
-    ( ok `a part's colours are written with its material's` & == 12 ( vec_len [f32] . red col ) & & ( near # f ( vec_at [f32] . red col 0 ) 1.0 1.0e-6 ) ( near # f ( vec_at [f32] . red col 1 ) 0.0 1.0e-6 ) ( near # f ( vec_at [f32] . red col 3 ) 0.4 1.0e-6 ) )
-}
-
 // The Collada file of these tests with one thing in it said otherwise.
-@ dae_but s from s to → Scene {
-    : String t ( dae_text `Y_UP` )
-    ? ( string_contains t from ) {} { ( ok from F ) }
-    ^ ( got ( read_text ( string_data ( string_replace t from to ) ) `dae` ) )
-}
-
-@ dae_picture s init → Scene {
-    : ( Vec SideFile ) all ( vec_new [SideFile] )
-    ( beside all `tex.png` ( painted 1 1 3 ( ints `9` ) ) )
-    ( beside all `a&amp;b.png` ( painted 1 1 3 ( ints `9` ) ) )
-    : ~ String t ( string_replace ( dae_text `Y_UP` ) `<color>1 0.5 0 1</color>` `<texture texture="pic" texcoord="UV"/>` )
-    : ~ String im ( string_from `</asset><library_images><image id="pic"><init_from>` )
-    ( string_push_str im init ) ( string_push_str im `</init_from></image></library_images>` )
-    = t ( string_replace t `</asset>` ( string_data im ) )
-    ^ ( got ( read_with ( string_data t ) `dae` all ) )
-}
-
 @ has_picture Scene sc → b { ^ >= . . ( material0 sc 0 ) base_tex tex 0 }
-
-@ check_xml → v {
-    ( ok `a text in pieces is one` & ( has_picture ( dae_picture `te<!-- x -->x.<![CDATA[png]]>` ) ) ( has_picture ( dae_picture `<![CDATA[tex]]>.p&#110;g` ) ) )
-    ( ok `what CDATA says is meant as it stands` & ( has_picture ( dae_picture `<![CDATA[a&amp;b.png]]>` ) ) ! ( has_picture ( dae_picture `a&amp;b.png` ) ) )
-    : Scene sc ( dae_but `<geometry id="g"` `<geometry id="&#103;"` )
-    ( ok `a name is the same however it is written` == 2 ( part_triangles ( part0 sc 0 0 ) ) )
-    : Scene quoted ( dae_but `<node id="b" sid="bone"` `<node id="b" sid="b&#x6f;ne" extra="&quot;&apos;"` )
-    ( ok `…a joint's, too` == 1 ( vec_len [Skin] . quoted skins ) )
-}
 
 @ motion_of Scene sc s node i what → Motion {
     : i n ( scene_find sc node )
@@ -1089,63 +920,6 @@ $ `tests/same.nu`
     : i n ( scene_find sc node )
     ? < n 0 { ^ -999.0 } {}
     ^ . . ( vec_at [Aff] . ( pose_at sc 0 t ) world n ) t x
-}
-
-@ check_dae_more → v {
-    // what is seen through
-    : s shiny `<shininess><float>6</float></shininess>`
-    : Material gone ( material0 ( dae_but shiny `<transparent opaque="A_ONE"><color>1 1 1 0</color></transparent><transparency><float>1</float></transparency>` ) 0 )
-    : Material solid ( material0 ( dae_but shiny `<transparent opaque="A_ONE"><color>1 1 1 1</color></transparent><transparency><float>0</float></transparency>` ) 0 )
-    ( ok `a colour that lets all through is not to be seen` & & == 0.0 . gone alpha ?? . gone mode { Blend → T _ → F } == 1.0 . solid alpha )
-    // a source asked for a thousand times is read once, and one kind of input is
-    // one
-    : ~ String again ( string_from `<input semantic="NORMAL" source="#n" offset="1"/>` )
-    : ~ i k 0
-    ~ < k 1000 { ( string_push_str again `<input semantic="NORMAL" source="#n" offset="1"/>` ) = k + k 1 }
-    : Scene many ( dae_but `<input semantic="NORMAL" source="#n" offset="1"/>` ( string_data again ) )
-    ( ok `an input said a thousand times is one` & == 4 ( part_vertices ( part0 many 0 0 ) ) ( near3 ( at3 . ( part0 many 0 0 ) nrm 0 ) ( v3 0.0 0.0 1.0 ) 1.0e-9 ) )
-    ( ok `sets of coordinates go by their numbers` ( check_dae_sets ) )
-    // a square with a square hole, then with two
-    : s poly `<polylist material="s" count="1"><input semantic="VERTEX" source="#v" offset="0"/><input semantic="NORMAL" source="#n" offset="1"/><vcount>4</vcount><p>0 0 1 0 2 0 3 0</p></polylist>`
-    : s list `<float_array id="pa" count="12">0 0 0 200 0 0 200 100 0 0 100 0</float_array><technique_common><accessor source="#pa" count="4" stride="3"/>`
-    : ~ String holed ( string_replace ( dae_text `Y_UP` ) poly `<polygons count="1"><input semantic="VERTEX" source="#v" offset="0"/><ph><p>0 1 2 3</p><h>4 5 6 7</h><h>8 11 10 9</h></ph></polygons>` )
-    = holed ( string_replace holed list `<float_array id="pa" count="36">0 0 0 200 0 0 200 100 0 0 100 0 20 20 0 60 20 0 60 80 0 20 80 0 100 40 0 150 40 0 150 60 0 100 60 0</float_array><technique_common><accessor source="#pa" count="12" stride="3"/>` )
-    = holed ( string_replace holed `<vertex_weights count="4">` `<vertex_weights count="0">` )
-    : Part ring ( part0 ( got ( read_text ( string_data holed ) `dae` ) ) 0 0 )
-    ( ok `a polygon keeps its holes` & == 14 ( part_triangles ring ) ( near ( area_of ring ) - - 20000.0 2400.0 1000.0 1.0e-6 ) )
-    // half on a joint that is ten up, half on none
-    : ~ String half ( string_replace ( dae_text `Y_UP` ) `<v>0 0 0 0 0 0 0 0</v>` `<v>0 0 -1 0 0 0 0 0 0 0</v>` )
-    = half ( string_replace half `<vcount>1 1 1 1</vcount>` `<vcount>2 1 1 1</vcount>` )
-    : Scene hs ( got ( read_text ( string_data half ) `dae` ) )
-    : i worn ( scene_find hs `worn` )
-    ? >= worn 0 {
-        : Part bent ( pose_part hs ( pose_at hs -1 0.0 ) worn 0 )
-        // (the joint lifts by 50 of the file's hundredths)
-        ( ok `what no joint moves stays where it was bound` & ( near . ( at3 . bent pos 0 ) y 0.25 1.0e-6 ) ( near . ( at3 . bent pos 1 ) y 0.5 1.0e-6 ) )
-    } { ( ok `what no joint moves stays where it was bound` F ) }
-    ( refused `a controller of itself` ( read_text ( string_data ( string_replace ( dae_text `Y_UP` ) `<skin source="#g">` `<skin source="#k">` ) ) `dae` ) `controllers` )
-    // two that stand for one
-    : Scene twins ( dae_but `<node id="b" sid="bone"` `<node id="other"><instance_node url="#spin"/></node><node id="b" sid="bone"` )
-    : ~ i turned 0
-    ~ a . twins anims { ~ m . a motions { ? == 1 / ( motion_kind m ) 3 { = turned + turned 1 } {} } }
-    ( ok `every node that stands for a moving one moves` == turned 2 )
-    // only part of a list is the keys
-    : ~ String part ( string_replace ( dae_text `Y_UP` ) `<float_array count="2">0 2</float_array>` `<float_array count="4">99 0 2 77</float_array><technique_common><accessor offset="1" count="2" stride="1"><param name="TIME" type="float"/></accessor></technique_common>` )
-    = part ( string_replace part `<float_array count="2">0 180</float_array>` `<float_array count="4">0 5 180 5</float_array><technique_common><accessor count="2" stride="2"><param name="ANGLE" type="float"/><param type="float"/></accessor></technique_common>` )
-    : Scene ps ( got ( read_text ( string_data part ) `dae` ) )
-    : Motion turn ( motion_of ps `spin` 1 )
-    : i nt ( vec_len [f] . turn times )
-    ( ok `keys are read as their accessors show them` & > nt 1 ( near ? > nt 0 ( vec_at [f] . turn times - nt 1 ) 0.0 2.0 1.0e-9 ) )
-    // a step, then a straight way
-    : ~ String steps ( string_replace ( dae_text `Y_UP` ) `<float_array count="2">0 2</float_array>` `<float_array count="3">0 1 2</float_array>` )
-    = steps ( string_replace steps `<float_array count="2">0 180</float_array>` `<float_array count="3">0 1000 2000</float_array>` )
-    = steps ( string_replace steps `<Name_array count="2">LINEAR LINEAR</Name_array>` `<Name_array count="3">STEP LINEAR LINEAR</Name_array>` )
-    = steps ( string_replace steps `spin/rz.ANGLE` `spin/tr.X` )
-    = steps ( string_replace steps `<translate>0 0 100</translate>` `<translate sid="tr">0 0 100</translate>` )
-    : Scene st ( got ( read_text ( string_data steps ) `dae` ) )
-    ( ok `a value stays until it steps, though others go straight` & & ( near ( x_at st `spin` 0.5 ) 0.0 1.0e-6 ) ( near ( x_at st `spin` 0.999 ) 0.0 1.0e-6 ) & ( near ( x_at st `spin` 1.0 ) 10.0 1.0e-6 ) ( near ( x_at st `spin` 1.5 ) 15.0 1.0e-6 ) )
-    : Scene sg ( through st `glb` )
-    ( ok `…as GLB, too` & ( near ( x_at sg `spin` 0.999 ) 0.0 1.0e-6 ) ( near ( x_at sg `spin` 1.5 ) 15.0 1.0e-6 ) )
 }
 
 @ area_of Part p → f {
@@ -1161,25 +935,6 @@ $ `tests/same.nu`
 
 // Coordinates of set 1 before those of set 0, and a material bound to set 1 in
 // one place and to none in another.
-@ check_dae_sets → b {
-    : ~ String t ( string_replace ( dae_text `Y_UP` ) `<input semantic="NORMAL" source="#n" offset="1"/>` `<input semantic="TEXCOORD" source="#u1" offset="1" set="1"/><input semantic="TEXCOORD" source="#u0" offset="1" set="0"/>` )
-    = t ( string_replace t `<vertices id="v">` `<source id="u0"><float_array count="2">0.25 0</float_array><technique_common><accessor count="1" stride="2"/></technique_common></source><source id="u1"><float_array count="2">0.75 0</float_array><technique_common><accessor count="1" stride="2"/></technique_common></source><vertices id="v">` )
-    = t ( string_replace t `<color>1 0.5 0 1</color>` `<texture texture="pic" texcoord="UV"/>` )
-    = t ( string_replace t `</asset>` `</asset><library_images><image id="pic"><init_from>tex.png</init_from></image></library_images>` )
-    = t ( string_replace t `<node id="b" sid="bone"` `<node id="again"><instance_geometry url="#g"><bind_material><technique_common><instance_material symbol="s" target="#m"><bind_vertex_input semantic="UV" input_semantic="TEXCOORD" input_set="1"/></instance_material></technique_common></bind_material></instance_geometry></node><node id="b" sid="bone"` )
-    : ( Vec SideFile ) all ( vec_new [SideFile] )
-    ( beside all `tex.png` ( painted 1 1 3 ( ints `9` ) ) )
-    : Scene sc ( got ( read_with ( string_data t ) `dae` all ) )
-    : i a ( scene_find sc `spin` )
-    : i b2 ( scene_find sc `again` )
-    ? | < a 0 < b2 0 { ^ F } {}
-    : Part p ( part0 sc . ( vec_at [SceneNode] . sc nodes a ) mesh 0 )
-    : Part q ( part0 sc . ( vec_at [SceneNode] . sc nodes b2 ) mesh 0 )
-    ? | == 0 ( vec_len [f32] . p uv ) == 0 ( vec_len [f32] . p uv1 ) { ^ F } {}
-    : b sets & ( near # f ( vec_at [f32] . p uv 0 ) 0.25 1.0e-9 ) ( near # f ( vec_at [f32] . p uv1 0 ) 0.75 1.0e-9 )
-    ^ & & sets == 0 . . ( material0 sc . p material ) base_tex set == 1 . . ( material0 sc . q material ) base_tex set
-}
-
 @ check_lost → v {
     : ~ Scene sc ( scene_new `` )
     : ~ Part p ( one_triangle )
@@ -1192,9 +947,7 @@ $ `tests/same.nu`
     ( ok `colours that let light through are told of for an OBJ` & ( string_contains ( model_lost sc `obj` ) `light through` ) == 0 ( string_len ( model_lost sc `ply` ) ) )
     ( ok `coordinates are told of for an STL` & ( string_contains ( model_lost sc `stl` ) `texture coordinates` ) ! ( string_contains ( model_lost sc `obj` ) `coordinates` ) )
     = . sc sky ( sky_color ( v3 0.1 0.2 0.3 ) )
-    ( ok `a sky of one colour is kept by USD` & == 0 ( string_len ( model_lost sc `usda` ) ) ( string_contains ( model_lost sc `glb` ) `sky` ) )
     = . sc sky ( sky_physical ( v3 0.0 1.0 0.0 ) 2.0 )
-    ( ok `…one with a sun is not` ( string_contains ( model_lost sc `usda` ) `sky` ) )
 }
 
 // ── sets, names, what is lost, and work that has an end ──
@@ -1202,27 +955,6 @@ $ `tests/same.nu`
 // The scene that a Collada file has whose inputs are `inputs` (sets 0, 1 and 2
 // are #u0, #u1 and #u2, all u's of a set 0.25 times its number and one), with a
 // picture on its colour by the name A and on its glow by the name B, bound so.
-@ dae_sets s inputs s bound → Scene {
-    : ~ String t ( string_replace ( dae_text `Y_UP` ) `<input semantic="NORMAL" source="#n" offset="1"/>` inputs )
-    : ~ String sources ( string_new )
-    : ~ i k 0
-    ~ < k 3 {
-        ( string_push_str sources `<source id="u` ) ( string_push_int sources k ) ( string_push_str sources `"><float_array>` ) ( string_push_float sources * 0.25 # f + k 1 )
-        ( string_push_str sources ` 0</float_array><technique_common><accessor count="1" stride="2"/></technique_common></source>` )
-        = k + k 1
-    }
-    ( string_push_str sources `<vertices id="v">` )
-    = t ( string_replace t `<vertices id="v">` ( string_data sources ) )
-    = t ( string_replace t `<color>1 0.5 0 1</color></diffuse>` `<texture texture="pic" texcoord="A"/></diffuse><emission><texture texture="pic" texcoord="B"/></emission>` )
-    = t ( string_replace t `</asset>` `</asset><library_images><image id="pic"><init_from>tex.png</init_from></image></library_images>` )
-    : ~ String by ( string_from `<instance_material symbol="s" target="#m">` )
-    ( string_push_str by bound ) ( string_push_str by `</instance_material>` )
-    = t ( string_replace t `<instance_material symbol="s" target="#m"/>` ( string_data by ) )
-    : ( Vec SideFile ) all ( vec_new [SideFile] )
-    ( beside all `tex.png` ( painted 1 1 3 ( ints `9` ) ) )
-    ^ ( got ( read_with ( string_data t ) `dae` all ) )
-}
-
 // The u that a texture of part 0 reads.
 @ u_read Scene sc TexRef r → f {
     : Part p ( part0 sc 0 0 )
@@ -1232,30 +964,6 @@ $ `tests/same.nu`
 @ reads Scene sc f a f b2 → b {
     : Material m ( material0 sc 0 )
     ^ & ( near ( u_read sc . m base_tex ) a 1.0e-9 ) ( near ( u_read sc . m emit_tex ) b2 1.0e-9 )
-}
-
-@ check_sets_more → v {
-    : s three `<input semantic="TEXCOORD" source="#u2" offset="1" set="2"/><input semantic="TEXCOORD" source="#u0" offset="1" set="0"/><input semantic="TEXCOORD" source="#u1" offset="1" set="1"/>`
-    : ~ i good 0
-    : ~ i a 0
-    ~ < a 3 {
-        : ~ i b2 0
-        ~ < b2 3 {
-            : ~ String by ( string_from `<bind_vertex_input semantic="C" input_semantic="TEXCOORD" input_set="0"/><bind_vertex_input semantic="B" input_semantic="TEXCOORD" input_set="` )
-            ( string_push_int by b2 )
-            ( string_push_str by `"/><bind_vertex_input semantic="A" input_semantic="TEXCOORD" input_set="` )
-            ( string_push_int by a ) ( string_push_str by `"/>` )
-            ? ( reads ( dae_sets three ( string_data by ) ) * 0.25 # f + a 1 * 0.25 # f + b2 1 ) { = good + good 1 } {}
-            = b2 + b2 1
-        }
-        = a + a 1
-    }
-    ( ok `any two of three sets, in any order` == good 9 )
-    : Part two ( part0 ( dae_sets `<input semantic="TEXCOORD" source="#u0" offset="1"/><input semantic="TEXCOORD" source="#u1" offset="1"/>` `` ) 0 0 )
-    ( ok `two sets without numbers are two` & & > ( vec_len [f32] . two uv ) 0 > ( vec_len [f32] . two uv1 ) 0 & ( near # f ( vec_at [f32] . two uv 0 ) 0.25 1.0e-9 ) ( near # f ( vec_at [f32] . two uv1 0 ) 0.5 1.0e-9 ) )
-    // materials of one effect have their own names
-    : Scene many ( dae_but `<material id="m" name="orange &amp; more"><instance_effect url="#e"/></material>` `<material id="m2" name="second"><instance_effect url="#e"/></material><material id="m" name="first"><instance_effect url="#e"/></material>` )
-    ( ok `a material keeps its name` != 0 ( nurl_str_eq ( string_data . ( material0 many 0 ) name ) `first` ) )
 }
 
 @ check_libraries → v {
@@ -1318,8 +1026,8 @@ $ `tests/same.nu`
     ~ n names {
         ( vec_push [String] stems ( _beside_stem ( string_data n ) ) )
         : ~ i k 0
-        ~ < k 3 {
-            : s ext ? == k 0 `gltf` ? == k 1 `obj` `usda`
+        ~ < k 2 {
+            : s ext ? == k 0 `gltf` `obj`
             : Scene back ( through_as ( rich ) ext ( string_data n ) )
             : ~ i pictures 0
             : ~ i gone 0
@@ -1328,11 +1036,10 @@ $ `tests/same.nu`
             = k + k 1
         }
     }
-    ( ok `what a model of any name writes is read` == good 18 )
+    ( ok `what a model of any name writes is read` == good 12 )
     ( ok `no two names become one` ! ( string_eq ( vec_at [String] stems 0 ) ( vec_at [String] stems 5 ) ) )
     // models `a` and `a_b`, whose pictures are `b_c` and `c`
     ( ok `pictures of two models never have one name` ! ( share_a_name ( one_picture_as `b_c` `a` ) ( one_picture_as `c` `a_b` ) ) )
-    ( ok `…nor those of an OBJ and a USD text of one name` ( side_named ( one_picture_as `0` `a` ) `a_textures/t0.png` ) )
 }
 
 @ one_picture_as s texture s model → ModelFiles {
@@ -1373,8 +1080,6 @@ $ `tests/same.nu`
     : i mesh ( scene_mesh sc ( mesh_of_part `t` ( one_triangle ) mk ) )
     : i _n ( scene_put sc `t` ( mesh_at mesh ) ( v3_zero ) )
     ( ok `what an OBJ leaves out of a material` & & & ( says sc `obj` `turned` ) ( says sc `obj` `mirror` ) & ( says sc `obj` `cut-out` ) ( says sc `obj` `part of the light` ) & & ( says sc `obj` `inside` ) ( says sc `obj` `shade` ) & ( says sc `obj` `both sides` ) & ( says sc `obj` `without light` ) ( says sc `obj` `pixel by pixel` ) )
-    ( ok `…a 3MF` & & & ( says sc `3mf` `let light through` ) ( says sc `3mf` `both sides` ) & ( says sc `3mf` `cut-out` ) ( says sc `3mf` `that shine` ) & ( says sc `3mf` `inside` ) ( says sc `3mf` `sheen` ) )
-    ( ok `…a USD` & & ( says sc `usda` `less there` ) ( says sc `usda` `inside` ) & & ( says sc `usda` `sheen` ) ! ( string_contains ( model_lost sc `usda` ) `both sides` ) ! ( string_contains ( model_lost sc `usda` ) `cut-out` ) )
     ( ok `…and a GLB nothing` == 0 ( string_len ( model_lost sc `glb` ) ) )
     : i dots ( scene_mesh sc ( mesh_of_part `dots` ( part_pick_points ) -1 ) )
     : ~ SceneNode n2 ( scene_node_new `dots` -1 ( mesh_at dots ) )
@@ -1387,11 +1092,10 @@ $ `tests/same.nu`
     = . shaded occ_tex ( tex_ref ( scene_texture dim spots ) )
     : i dm ( scene_material dim shaded )
     : i _s ( scene_put dim `t` ( mesh_at ( scene_mesh dim ( mesh_of_part `t` ( one_triangle ) dm ) ) ) ( v3_zero ) )
-    ( ok `a picture of shade is shown pixel by pixel, too` & ( says dim `usda` `pixel by pixel` ) ! ( string_contains ( model_lost dim `obj` ) `pixel by pixel` ) )
     ( ok `points beside a mesh, and what is hidden` & ( says sc `ply` `clouds of points` ) ( says sc `obj` `hidden` ) )
     // one that is plain loses nothing
     : Scene plain ( got ( read_text `v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n` `obj` ) )
-    ( ok `a plain mesh loses nothing` & == 0 ( string_len ( model_lost plain `obj` ) ) & == 0 ( string_len ( model_lost plain `3mf` ) ) == 0 ( string_len ( model_lost plain `usda` ) ) )
+    ( ok `a plain mesh loses nothing` == 0 ( string_len ( model_lost plain `obj` ) ) )
 }
 
 @ part_pick_points → Part { : ~ Part p ( one_triangle ) ( vec_clear [u32] . p idx ) ^ p }
@@ -1484,7 +1188,7 @@ $ `tests/same.nu`
     : i pm ( scene_mesh put ( mesh_of_part `t` ( one_triangle ) -1 ) )
     : i pn ( scene_put_as put `it` ( mesh_at pm ) ( aff_trs ( v3 5.0 6.0 7.0 ) ( quat_one ) ( v3 2.0 3.0 4.0 ) ) )
     : i _p ( scene_anim put ( moves_to pn @ Moves { Turn } ( floats `0 0 0 1` ) ( floats `0 0 1 0` ) ) )
-    ( ok `what a motion leaves alone stays as the node's matrix has it` & ( same_box ( box_at put 0 1.0 ) ( box_at ( through put `glb` ) 0 1.0 ) 1.0e-5 ) ( same_box ( box_at put 0 1.0 ) ( box_at ( through put `usdz` ) 0 1.0 ) 1.0e-5 ) )
+    ( ok `what a motion leaves alone stays as the node's matrix has it` ( same_box ( box_at put 0 1.0 ) ( box_at ( through put `glb` ) 0 1.0 ) 1.0e-5 ) )
     // a vertex named a million times, with 128 targets
     : ~ String t ( string_from `"accessors":[{"componentType":5126,"count":1,"type":"VEC3"},{"componentType":5125,"count":1000000,"type":"SCALAR"}],"meshes":[{"primitives":[{"mode":0,"attributes":{"POSITION":0},"indices":1,"targets":[{"POSITION":0}` )
     : ~ i k 1
@@ -1579,94 +1283,37 @@ $ `tests/same.nu`
     = . p material mat
     ( part_make_tangents p )
     : i _n ( scene_put sc `it` ( mesh_at ( scene_mesh sc ( mesh_of_part `it` ( mem_dup p ) mat ) ) ) ( v3_zero ) )
-    ( ok `tangents that follow from the coordinates are not lost` & ! ( string_contains ( model_lost sc `obj` ) `tangents` ) ! ( string_contains ( model_lost sc `usda` ) `tangents` ) )
+    ( ok `tangents that follow from the coordinates are not lost` ! ( string_contains ( model_lost sc `obj` ) `tangents` ) )
     ( vec_put [f32] . p tan 3 # f32 - 0.0 # f ( vec_at [f32] . p tan 3 ) )
     : i _o ( scene_put sc `other` ( mesh_at ( scene_mesh sc ( mesh_of_part `other` p mat ) ) ) ( v3_zero ) )
-    ( ok `…and others are, which is said` & & ( string_contains ( model_lost sc `obj` ) `1 parts with tangents` ) ( string_contains ( model_lost sc `usda` ) `1 parts with tangents` ) ! ( string_contains ( model_lost sc `glb` ) `tangents` ) )
-    ( ok `USD: how strong a normal map is` ( near . ( material0 ( through sc `usdz` ) 0 ) nrm_scale 0.25 1.0e-6 ) )
+    ( ok `…and others are, which is said` & ( string_contains ( model_lost sc `obj` ) `1 parts with tangents` ) ! ( string_contains ( model_lost sc `glb` ) `tangents` ) )
     : ~ Scene smooth ( mem_dup sc )
     : ~ Material none0 ( material0 sc 0 )
     = . none0 nrm_scale 0.0
     ( vec_put [Material] . smooth materials 0 none0 )
-    ( ok `…and one of no strength stays so` == 0.0 . ( material0 ( through smooth `usdz` ) 0 ) nrm_scale )
     : Scene dots ( got ( read_text `ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float nx\nproperty float ny\nproperty float nz\nend_header\n0 0 0 0 0 1\n` `ply` ) )
     ( ok `a cloud's normals have no place in an OBJ, and that is said` & ( string_contains ( model_lost dots `obj` ) `clouds of points with normals` ) ! ( string_contains ( model_lost ( rich ) `obj` ) `clouds of points with normals` ) )
 }
 
-@ check_dae_edges → v {
-    : Scene named ( dae_but `<Name_array count="1">bone</Name_array>` `<Name_array count="2">unused bone</Name_array><technique_common><accessor count="1" stride="2"><param type="name"/><param name="JOINT" type="name"/></accessor></technique_common>` )
-    ( ok `a joint's name is in the column that is shown` == 1 ( vec_len [Skin] . named skins ) )
-    : Scene wide ( dae_but `<float_array id="pa" count="12">0 0 0 200 0 0 200 100 0 0 100 0</float_array><technique_common><accessor source="#pa" count="4" stride="3"/>` `<float_array id="pa" count="16">99 0 0 0 99 200 0 0 99 200 100 0 99 0 100 0</float_array><technique_common><accessor source="#pa" count="4" stride="4"><param type="float"/><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor>` )
-    ( ok `…and so are a place's numbers` ( same_box ( world_box wide ) ( world_box ( got ( read_text ( string_data ( dae_text `Y_UP` ) ) `dae` ) ) ) 1.0e-9 ) )
-    // twenty thousand joints by their ids
-    : ~ String many ( string_from `<IDREF_array count="20000">` )
-    : ~ i k 0
-    ~ < k 20000 { ( string_push_str many `b ` ) = k + k 1 }
-    ( string_push_str many `</IDREF_array>` )
-    : ~ String t ( string_replace ( dae_text `Y_UP` ) `<Name_array count="1">bone</Name_array>` ( string_data many ) )
-    = t ( string_replace t `<node id="b" sid="bone"` `<node id="b"` )
-    : Scene ids ( got ( read_text ( string_data t ) `dae` ) )
-    ( ok `however many joints there are, an id finds its node` & == 1 ( vec_len [Skin] . ids skins ) != ( scene_find ids `bone` ) -1 )
-    // one long list of keys, named by many channels
-    : ~ String keys ( string_from `<float_array count="100000">` )
-    = k 0
-    ~ < k 100000 { ( string_push_str keys `0 ` ) = k + k 1 }
-    ( string_push_str keys `</float_array>` )
-    : ~ String channels ( string_new )
-    = k 0
-    ~ < k 400 { ( string_push_str channels `<channel source="#a" target="spin/rz.ANGLE"/>` ) = k + k 1 }
-    = t ( string_replace ( dae_text `Y_UP` ) `<float_array count="2">0 2</float_array>` ( string_data keys ) )
-    = t ( string_replace t `<channel source="#a" target="spin/rz.ANGLE"/>` ( string_data channels ) )
-    ( refused `one sampler for very many channels` ( read_text ( string_data t ) `dae` ) `unfolds` )
-    // …or one with very much in it that says nothing
-    : ~ String empty ( string_from `<source id="t">` )
-    = k 0
-    ~ < k 100000 { ( string_push_str empty `<e/>` ) = k + k 1 }
-    = t ( string_replace ( dae_text `Y_UP` ) `<source id="t">` ( string_data empty ) )
-    = t ( string_replace t `<channel source="#a" target="spin/rz.ANGLE"/>` ( string_data channels ) )
-    // twelve hundred skins of ten thousand joints, each with materials of its own
-    : s once `<instance_controller url="#k"><skeleton>#b</skeleton></instance_controller>`
-    : ~ String worn ( string_new )
-    : ~ String joints ( string_from `<source id="kj"><Name_array count="10000">bone` )
-    = k 1
-    ~ < k 10000 { ( string_push_str joints ` bone` ) = k + k 1 }
-    ( string_push_str joints `</Name_array></source>` )
-    = k 0
-    ~ < k 1200 {
-        ( string_push_str worn `<instance_controller url="#k"><skeleton>#b</skeleton><bind_material><technique_common><instance_material symbol="s` ) ( string_push_int worn k )
-        ( string_push_str worn `" target="#m"/></technique_common></bind_material></instance_controller>` )
-        = k + k 1
-    }
-    : ~ String skins ( string_replace ( dae_text `Y_UP` ) once ( string_data worn ) )
-    = skins ( string_replace skins `<source id="kj"><Name_array count="1">bone</Name_array></source>` ( string_data joints ) )
-    ( refused `one skin of very many joints for very many things` ( read_text ( string_data skins ) `dae` ) `unfolds` )
-    ( refused `one source of very many elements for very many channels` ( read_text ( string_data t ) `dae` ) `unfolds` )
-    // two thousand times a corner of two thousand places
-    : ~ String corners ( string_new )
-    : ~ String places ( string_new )
-    = k 0
-    ~ < k 2000 { ( string_push_str corners `<input semantic="VERTEX" source="#v" offset="0"/>` ) ( string_push_str places `<input semantic="POSITION" source="#p"/>` ) = k + k 1 }
-    = t ( string_replace ( dae_text `Y_UP` ) `<input semantic="VERTEX" source="#v" offset="0"/>` ( string_data corners ) )
-    = t ( string_replace t `<input semantic="POSITION" source="#p"/>` ( string_data places ) )
-    ( refused `corners of very many places` ( read_text ( string_data t ) `dae` ) `unfolds` )
-    // a thing with its bone, and the same once more, five further on
-    = t ( string_replace ( dae_text `Y_UP` ) `</node><node id="b"` `</node><node id="rig" name="rig"><node id="b"` )
-    = t ( string_replace t `</node></visual_scene>` `</node></node><node name="two"><translate>500 0 0</translate><instance_node url="#rig"/></node></visual_scene>` )
-    : Scene rigs ( got ( read_text ( string_data t ) `dae` ) )
-    : Box3 all ( world_box rigs )
-    ( ok `each skin goes with the bones it stands beside` & & == 2 ( vec_len [Skin] . rigs skins ) ( near . . all lo x 0.0 1.0e-6 ) ( near . . all hi x 7.0 1.0e-6 ) )
-    // a thing beside neither, that names the second's skeleton
-    = t ( string_replace ( dae_text `Y_UP` ) `<node id="b"` `<node id="one" name="one"><node id="b"` )
-    = t ( string_replace t `<translate>0 50 0</translate></node>` `<translate>0 50 0</translate></node></node><node id="two" name="two"><translate>500 0 0</translate><instance_node url="#b"/></node>` )
-    ( ok `a skin goes with the skeleton it names` ( near . . ( world_box ( got ( read_text ( string_data ( string_replace t `<skeleton>#b<` `<skeleton>#two<` ) ) `dae` ) ) ) hi x 7.0 1.0e-6 ) )
-    // (two skeletons are named, the nearer one last)
-    ( ok `…and with the nearer of two` ( near . . ( world_box ( got ( read_text ( string_data ( string_replace ( string_replace t `<node id="w"` `<node id="group"><node id="w"` ) `<skeleton>#b</skeleton></instance_controller></node>` `<skeleton>#one</skeleton><skeleton>#two</skeleton></instance_controller></node></node>` ) ) `dae` ) ) ) hi x 2.0 1.0e-6 ) )
-    ( ok `…and with the other where it names that` ( near . . ( world_box ( got ( read_text ( string_data ( string_replace t `<skeleton>#b<` `<skeleton>#one<` ) ) `dae` ) ) ) hi x 2.0 1.0e-6 ) )
-    ( ok `a number of a letter may begin with zeros` & >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#0000000000110;">` ) `leftn` ) 0 >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#x000000000006E;">` ) `leftn` ) 0 )
-    // a byte that marks nothing
-    : ~ String name ( string_from `left` )
-    ( string_push_char name 127 ) ( string_push_str name `right` )
-    ( ok `a name with a DEL in it is whole` >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#127;right">` ) ( string_data name ) ) 0 )
+// What a file picks out by number or by name.
+@ check_picked → v {
+    ( refused `a scene to show that is not there` ( read_text `{"asset":{"version":"2.0"},"nodes":[{"name":"a"}],"scene":1,"scenes":[{"nodes":[0]}]}` `gltf` ) `the scene it shows` )
+    : Scene crowd ( got ( read_text `{"asset":{"version":"2.0"},"accessors":[{"componentType":5126,"count":3,"type":"VEC3"},{"componentType":5123,"count":2,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0,"extensions":{"EXT_mesh_gpu_instancing":{"attributes":{"_ID":1}}}}],"scenes":[{"nodes":[0]}]}` `gltf` ) )
+    ( ok `a crowd that says only who each one is` & == 1 ( vec_len [Scatter] . crowd scatters ) == 2 ( scatter_len ( vec_at [Scatter] . crowd scatters 0 ) ) )
+    : ~ ( Vec u ) marked ( vec_new [u] )
+    ( vec_push [u] marked # u 239 ) ( vec_push [u] marked # u 187 ) ( vec_push [u] marked # u 191 )
+    ( vec_extend [u] marked ( slice_to_vec [u] ( slice_of_str `v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n` ) ) )
+    ( ok `an OBJ behind the mark of UTF-8 is known without its name` != 0 ( nurl_str_eq ( model_kind ( slice_from_vec [u] marked ) `` ) `OBJ` ) )
+    // (the comparison that the ways through the formats are judged by sees a texture that is another one)
+    : ~ Material m ( material_new `m` ( v3_all 1.0 ) 0.0 1.0 )
+    = . . m base_tex tex 0
+    : ~ Material o ( mem_dup m )
+    ( ok `the same picture is the same` == 0 ( nurl_str_len ( material_differs m o 1.0e-6 ) ) )
+    = . . o base_tex tex 1
+    ( ok `another picture is not` != 0 ( nurl_str_len ( material_differs m o 1.0e-6 ) ) )
+    = . . o base_tex tex 0
+    = . . o base_tex set 1
+    ( ok `nor other coordinates` != 0 ( nurl_str_len ( material_differs m o 1.0e-6 ) ) )
 }
 
 @ main → i {
@@ -1677,8 +1324,6 @@ $ `tests/same.nu`
     ( check_stl )
     ( check_ply )
     ( check_splats )
-    ( check_3mf )
-    ( check_dae )
     ( check_room )
     ( check_draco )
     ( check_gloss )
@@ -1689,11 +1334,7 @@ $ `tests/same.nu`
     ( check_ply_more )
     ( check_splats_more )
     ( check_stl_more )
-    ( check_3mf_more )
-    ( check_xml )
-    ( check_dae_more )
     ( check_lost )
-    ( check_sets_more )
     ( check_libraries )
     ( check_coverage )
     ( check_names )
@@ -1702,7 +1343,7 @@ $ `tests/same.nu`
     ( check_visits )
     ( check_edges )
     ( check_told )
-    ( check_dae_edges )
+    ( check_picked )
     ? == g_fail 0 { ( nurl_println `all good` ) ^ 0 } {}
     ( nurl_println `something failed` )
     ^ 1

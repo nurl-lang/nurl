@@ -1389,6 +1389,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_fc_dirty -1  // per function: 1 it is to be checked (again)
 : ~ i g_fe -1  // per function: its findings (a vector of line, message pairs), -1 none
 : ~ i g_fe_cur -1  // the findings of the function being checked
+: ~ i g_text_fe -1  // --emit-core: the findings (g_fe_cur) of each function that writes a text, or hands one to what writes it (eng_text_err)
 : ~ i g_ef_count 0  // how many functions are kept (ef_n)
 : ~ i g_ec_next -1  // per word of the function being read: for a statement's first word, where the next statement begins (eng_link)
 : ~ i g_sm_rd_head -1  // per function: the first of the edges that read its summary + 1, 0 none (g_sm_readers: reader, next)
@@ -23773,6 +23774,12 @@ inline @ st_nextv i st i v → i {
 }
 
 @ eng_text_err i line s head → v {
+    // (…said of the function in the core IR, too, whatever else is found on
+    // the line: `textw=1`. AGORA-2212)
+    ? & & != 0 g_eng_quiet != 0 g_fc_final >= g_fe_cur 0 {
+        ? < g_text_fe 0 { = g_text_fe ( wv_new ) } {}
+        ( wv_push g_text_fe g_fe_cur )
+    } {}
     ( eng_err line + EG_TEXT EG_ADVISED ( nurl_str_cat head `. A text is read-only. Change a copy ('( slice_to_vec [u] … )'), or build the text in a String.` ) )
 }
 
@@ -24671,6 +24678,25 @@ inline @ st_nextv i st i v → i {
     ~ < k ( sq_len ls ) {
         : i l ( sq_at ls k )
         ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE || && != ( pl_path ( el_place l ) ) 0 | all ! ( __eng_arm_payload st vid ( el_place l ) ) && all ( __eng_whole_kept own al ( pl_var ( el_place l ) ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Does `vid`, of a type with no copy, hold on some runs what a call lent of a `sink`
+// parameter, `: ~ H b ( id a )  ? c { = b o } {}`? A name of that parameter has its value
+// from it when a closure that gives it away is made; what a call lent stays with the
+// parameter, and `( eat b )` is refused too. (AGORA-2071)
+@ __eng_call_lent_whole i st i vid → b {
+    : i av ( st_av st vid )
+    ? || == av 0 != ( av_own av ) OW_O { ^ F } {}
+    : i ty ( fv_ty vid )
+    ? || == ty ET_NONE ( et_copyable ty ) { ^ F } {}
+    : i ls ( av_loans av )
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE && == ( el_tag l ) TG_L >= ( fv_pidx ( pl_var ( el_place l ) ) ) 0 { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -28373,7 +28399,7 @@ inline @ st_nextv i st i v → i {
     // (where the body gives that value away, one with no copy is not a
     // borrow's to give; and a closure body that runs it gives it away too)
     ? && && runs == ( pl_path place ) 0 ( sm_has f SM_GIVES ( tp2 i 0 ) ) {
-        ? ( __eng_lent_part st vid T ) { ( eng_clo_lent_err st line vid ) ^ } {}
+        ? || ( __eng_lent_part st vid T ) ( __eng_call_lent_whole st vid ) { ( eng_clo_lent_err st line vid ) ^ } {}
         ? ( fv_byref vid ) { ( __eng_param_given st vid ) } {}
     } {}
     // (a closure this closure body makes, over a capture of its own held by
@@ -32909,7 +32935,7 @@ inline @ st_nextv i st i v → i {
             } {
                 // (…nor a second name that on some runs is another's value,
                 // given by `=`: the env would own it by the name's flag alone.)
-                ? && && taken == okind VK_LOCAL && && == ( av_own av ) OW_O != ( wv_at g_fx_tail ( pl_var op ) ) -1 ( __eng_lent_part st ( pl_var op ) T ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
+                ? && && taken == okind VK_LOCAL && && == ( av_own av ) OW_O != ( wv_at g_fx_tail ( pl_var op ) ) -1 || ( __eng_lent_part st ( pl_var op ) T ) ( __eng_call_lent_whole st ( pl_var op ) ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
             }
             // (…nor what the body hands on where the env does not take the
             // capture: a part a holder keeps, or an option or a result with no
@@ -32928,7 +32954,7 @@ inline @ st_nextv i st i v → i {
                         // second name of a `: ~` one an `=` gave its own on the
                         // others: the flag the closure reaches is the name's. One
                         // bound to a join has its own rule, eng_join_lends.)
-                        ? && && == okind VK_LOCAL && == ( av_own av ) OW_O != ( wv_at g_fx_tail ( pl_var op ) ) -1 ( __eng_lent_part st ( pl_var op ) T ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
+                        ? && && == okind VK_LOCAL && == ( av_own av ) OW_O != ( wv_at g_fx_tail ( pl_var op ) ) -1 || ( __eng_lent_part st ( pl_var op ) T ) ( __eng_call_lent_whole st ( pl_var op ) ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
                     }
                 } {}
             } {}
@@ -43609,6 +43635,22 @@ unsafe @ __core_o s x → v {
     ^ out
 }
 
+// Does the engine refuse `f` a write into a text (eng_text_err)? A raw string
+// may be a literal, in memory that cannot be written, and no summary of the
+// function that writes says whose text it is. (AGORA-2212)
+@ __core_text_written s f → b {
+    ? < g_text_fe 0 { ^ F } {}
+    : i fi ( ef_find ( eng_intern f ) )
+    ? < fi 0 { ^ F } {}
+    : i errs ( wv_at g_fe fi )
+    : ~ i k 0
+    ~ < k ( wv_len g_text_fe ) {
+        ? == ( wv_at g_text_fe k ) errs { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 @ core_print_sum i syms s f i np → v {
     ( __core_o `sum\t` ) ( __core_o f ) ( __core_o `\t` ) ( __core_oi np )
     ( __core_sum_kv `sink` ( __core_eng_words f CEW_SINK ( __core_tab g_fn_sink f ) ( __core_tab g_fn_keeps f ) ) )
@@ -43702,6 +43744,7 @@ unsafe @ __core_o s x → v {
     } {}
     ( __core_sum_kv `ret_borrow` ? __own `` __cbor )
     ( __core_sum_kv `ret_unowned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_unowned` ) `` ) )
+    ( __core_sum_kv `textw` ? ( __core_text_written f ) ( nurl_str_cat `1` `` ) ( nurl_str_cat `` `` ) )
     ( __core_sum_kv `ret_text` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_text` ) `` ) )
     ( __core_sum_kv `body_done` ( nurl_str_cat ( nurl_sym_get2 syms f `__body_done` ) `` ) )
     // (`ffi`: a foreign function nurlc holds no body of. A NURL function
@@ -43814,7 +43857,7 @@ unsafe @ core_flush i syms → v {
         // 3 the `c<n>` operand (AGORA-1120) and the eighth `ty` flag `l` (AGORA-1101);
         // 5 the engine's answers in a `sum` line's `sink`, `drops`,
         // `reallocs`, `ireallocs`, `replaces`, `thru`, `capmut` and `rlend` (AGORA-1830)
-        ( __core_o `version\t5\n` )
+        ( __core_o `version\t6\n` )
     } {}
     ? != 0 g_eng_on {
         ? == 0 g_eng_quiet { ( eng_main syms ) } {}
@@ -151832,7 +151875,10 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ~ != 0 ( nurl_str_len rest ) {
         : s z ( str_first_word rest ) = rest ( str_skip_word rest )
         : s up ( mem_udrop_ptr_of syms z )
-        ? && && && ( str_contains_word g_nc_flag_caps z ) != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__alias` ) && ! ( __jsel_has syms z ) ( __nc_drop_ty ( nurl_sym_get2 syms up `__udty` ) ) {
+        // (One taken by pointer reaches z's own flag, `: ~ H z a  ? c { = z o } {}`: left as
+        // it was, that said on the runs of a's value that z had been given away already,
+        // and the closure stopped at its first run. AGORA-2071)
+        ? && && && || ( str_contains_word g_nc_flag_caps z ) ( __is_capture_byref z syms ) != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__alias` ) && ! ( __jsel_has syms z ) ( __nc_drop_ty ( nurl_sym_get2 syms up `__udty` ) ) {
             : s own0 ( nurl_str_cat ( mem_udrop_flag_get syms cg up ) `` )
             : ~ s own ( nurl_str_cat own0 `` )
             : s al ( nurl_str_cat ( nurl_sym_get2 syms up `__alias` ) `` )

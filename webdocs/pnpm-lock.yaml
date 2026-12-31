@@ -6,6 +6,7 @@ settings:
 
 overrides:
   undici@>=7.0.0 <7.30.1: ^7.30.1
+  ws@>=8.0.0 <8.23.2: ^8.23.2
   brace-expansion@<1.1.21: ^1.1.21
   brace-expansion@>=4.0.0 <5.0.12: ^5.0.12
   sharp@<0.35.5: ^0.35.5
@@ -2382,8 +2383,8 @@ packages:
     engines: {node: '>=22.12.0'}
     hasBin: true
 
-  ws@8.23.1:
-    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -4481,7 +4482,7 @@ snapshots:
       sharp: 0.35.5(@types/node@26.5.1)
       undici: 7.30.2
       workerd: 1.20261207.1
-      ws: 8.23.1
+      ws: 8.23.4
       youch: 4.1.0-beta.10
       zod: 4.6.6
     transitivePeerDependencies:
@@ -4990,7 +4991,7 @@ snapshots:
       - utf-8-validate
       - vitest
 
-  ws@8.23.1: {}
+  ws@8.23.4: {}
 
   yaml@2.9.0: {}
 

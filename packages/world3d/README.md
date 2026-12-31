@@ -46,7 +46,7 @@ world3d view   film.toml                            go through it in the browser
 world3d check  film.toml                            what is wrong with it, and where
 world3d render film.toml film.mp4                   the film (a directory: one PNG a picture)
 world3d guide                                       everything a script may say
-world3d convert in.fbx out.glb                      one model format into another
+world3d convert in.obj out.glb                      one model format into another
 world3d mcp                                         serve agents over stdin and stdout
 ```
 

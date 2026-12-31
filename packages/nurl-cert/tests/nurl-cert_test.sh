@@ -3195,12 +3195,12 @@ EOF3
 sed 's|    // later|    ( nurl_println_int ( vec_len [i] t ) )|' "$NC/took.nu" > "$NC/tookx.nu"
 "$C" certify "$NC/took.nu" "${CA[@]}" > "$NC/took.out" 2>&1; tkrc=$?
 "$C" certify "$NC/tookx.nu" "${CA[@]}" > "$NC/tookx.out" 2>&1; tkx=$?
-sed 's/^version	5$/version	4/' "$NC/took.cert/Program.core" > "$NC/took4.core"
-"$C" translate "$NC/took4.core" > "$NC/took4.out" 2>&1; tk4=$?
+sed 's/^version	6$/version	5/' "$NC/took.cert/Program.core" > "$NC/took5.core"
+"$C" translate "$NC/took5.core" > "$NC/took5.out" 2>&1; tk4=$?
 if [ "$tkrc" = 0 ] && [ "$tkx" != 0 ] && grep -q "^refused: the verified checker" "$NC/tookx.out" \
-    && grep -q "^sum	serve	1	sink=0" "$NC/took.cert/Program.core" && [ "$tk4" = 1 ] && grep -q "format older than 5" "$NC/took4.out"; then
+    && grep -q "^sum	serve	1	sink=0" "$NC/took.cert/Program.core" && [ "$tk4" = 1 ] && grep -q "format older than 6" "$NC/took5.out"; then
     ok "a parameter handed to a thread in a closure is taken over: a read of it after the call refused (AGORA-1830)"
-else bad "a parameter handed to a thread in a closure (AGORA-1830, rc $tkrc, $tkx, $tk4)"; head -2 "$NC/took.out" "$NC/tookx.out" "$NC/took4.out"; fi
+else bad "a parameter handed to a thread in a closure (AGORA-1830, rc $tkrc, $tkx, $tk4)"; head -2 "$NC/took.out" "$NC/tookx.out" "$NC/took5.out"; fi
 # (AGORA-1830) A closure handed back over the payload of an option its function
 # was lent: the core IR names the parameter its result views (`rlend`), which no
 # stub's signature says, so the function is not assumed
@@ -5409,13 +5409,13 @@ if grep -q "^fn${T}peek${T}" "$RB/peek_flags.core" && [ "$pfrc" = 1 ] \
 else bad "a non-integer fn flags column is refused (rc=$pfrc)"; head -3 "$RB/peek_flags.out"; fi
 
 # ... and translate, as certify and verify, refuses a core IR of a format
-# older than 5: without its init records a start-up initialiser would be
+# older than 6: without its init records a start-up initialiser would be
 # left out of the term unsaid, and its summaries leave out what a function
 # takes over
 grep -v "^version${T}" "$RB/peek.cert/Program.core" > "$RB/peek_v1.core"
 "$C" translate "$RB/peek_v1.core" > "$RB/peek_v1.out" 2>&1; pvrc1=$?
-if [ "$pvrc1" = 1 ] && grep -q "format older than 5" "$RB/peek_v1.out"; then
-    ok "translate refuses a core IR of a format older than 5"
+if [ "$pvrc1" = 1 ] && grep -q "format older than 6" "$RB/peek_v1.out"; then
+    ok "translate refuses a core IR of a format older than 6"
 else bad "translate refuses a pre-format-5 core IR (rc=$pvrc1)"; head -3 "$RB/peek_v1.out"; fi
 
 # ... and the premise cannot be taken off the claim
@@ -5599,7 +5599,7 @@ exec "$REAL_NURLC" "$@"
 EOF3
 chmod +x "$RB/oldernurlc.sh"
 v1out="$(REAL_NURLC="$NURLC" "$C" certify "$RB/init.nu" --nurlc "$RB/oldernurlc.sh" --formal "$ROOT/formal" --out "$RB/init_old.cert" 2>&1)"; v1rc=$?
-if [ "$v1rc" != 0 ] && printf '%s\n' "$v1out" | grep -q "core IR is of a format older than 5"; then
+if [ "$v1rc" != 0 ] && printf '%s\n' "$v1out" | grep -q "core IR is of a format older than 6"; then
     ok "a nurlc whose core IR has no format version (no init records) is refused, not read as no initialiser"
 else bad "a nurlc of an older core IR format is refused (rc=$v1rc)"; printf '%s\n' "$v1out" | tail -3; fi
 
@@ -7443,6 +7443,38 @@ NU
 if [ "$(grep -c "ret_text=1" "$UR/rta.sum")" = 2 ] && grep -qP "^sum\th\t" "$UR/rtx.sum" && ! grep -q "ret_text" "$UR/rtx.sum" && [ "$crc" != 0 ] && ! grep -q "^accepted" "$UR/rtx.out"; then
     ok "text of its own or a literal is said (ret_text), and not where a parameter's text is handed back beside them: that one gets no certificate"
 else bad "text of its own or a literal (ret_text), a parameter's beside them (certify rc $crc)"; cut -c1-200 "$UR/rta.sum" "$UR/rtx.sum"; tail -n 3 "$UR/rtx.out"; fi
+
+echo "== 3z17. a text written through a slice of it (AGORA-2212)"
+# slice_put's stub says that a number written over a number harms nothing: so
+# of a buffer's, and not of a literal's text, which may not be written. nurlc
+# refuses the write (textw=1 of the function that hands the text on), so there
+# is no term and no stub of that function; the same writer over a Vec's
+# numbers is checked.
+cat > "$UR/txw.nu" <<'NU'
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+
+@ put ( Slice u ) x → v { ( slice_put [u] x 0 # u 65 ) }
+
+@ main → i {
+    : ( Vec ( Slice u ) ) w ( vec_new [( Slice u )] )
+    ( vec_push [( Slice u )] w ( slice_of_str `abc` ) )
+    ( put ( vec_at [( Slice u )] w 0 ) )
+    ^ 0
+}
+NU
+sed 's/( slice_of_str `abc` )/( slice_from_vec [u] b )/; s/^    : ( Vec ( Slice u ) ) w /    : ( Vec u ) b ( vec_new [u] ) ( vec_push [u] b # u 1 )\n&/' "$UR/txw.nu" > "$UR/txb.nu"
+bt=""
+for x in tools/fuzz/holes/slice_of_a_text_*_refused.nu "$UR/txw.nu"; do
+    "$NURLC" --emit-core "$x" 2> /dev/null | grep -qP "^sum\tmain\t.*\ttextw=1(\t|$)" || bt="$bt $(basename "$x" .nu):textw"
+done
+"$C" certify "$UR/txw.nu" "${CA[@]}" > "$UR/txw.out" 2>&1; crc=$?
+"$C" certify "$UR/txb.nu" "${CA[@]}" > "$UR/txb.out" 2>&1; brc=$?
+if [ -z "$bt" ] && [ "$crc" = 2 ] && grep -q "a write into a text" "$UR/txw.out" && [ "$brc" = 0 ] && grep -q "^accepted" "$UR/txb.out" && grep -q 'slice_from_vec \[u\] b' "$UR/txb.nu" \
+    && ! "$NURLC" --emit-core "$UR/txb.nu" 2> /dev/null | grep -q "textw"; then
+    ok "a text written through a slice of it: said (textw), no certificate; the same writer over a Vec's numbers: accepted"
+else bad "a text written through a slice of it:$bt (certify rc $crc, over a Vec's numbers $brc)"; tail -n 3 "$UR/txw.out" "$UR/txb.out"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"

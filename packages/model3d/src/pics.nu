@@ -96,6 +96,7 @@ $ `textscan.nu`
                 : ~ b again F
                 ?? ( __knows p same ) {
                     T t → {
+                        // bounded: one name, for a name the model says
                         : i is ? & >= t 0 ( _pics_take p n ) t ( _pics_lost sc ( string_data ( _tx_name ( string_bytes ( _base_name name ) ) ) ) )
                         ( __learn p key is )
                         ^ is
@@ -115,9 +116,11 @@ $ `textscan.nu`
     } {}
     ? >= had 0 {
         : Image o . ( vec_at [Texture] . sc textures had ) img
+        // bounded: _pics_take has just asked for it
         ? ( _pics_take p ( _image_bytes o ) ) { = pic ( image_clone o ) } {}
     } {}
     : b there > . pic width 0
+    // bounded: one name, for a name the model says
     : i n ( scene_texture sc ( texture_new ( string_data ( _tx_name ( string_bytes ( _base_name name ) ) ) ) pic srgb ) )
     : i is ? there n -1
     ( __learn p key is )
@@ -139,9 +142,11 @@ $ `textscan.nu`
 @ _pics_clamped inout Pics p inout Scene sc i tex → i {
     : String key ( __key2 `edge ` tex 0 )
     ?? ( __knows p key ) { T v → { ^ v } F → {} }
+    // bounded: one at a time, of a picture the scene has
     : Texture t ( mem_dup ( vec_at [Texture] . sc textures tex ) )
     : ~ i is -1
     ? ( _pics_take p ( _image_bytes . t img ) ) {
+        // bounded: _pics_take has just asked for it
         : ~ Texture x ( _pics_like t ( string_data . t name ) ( image_clone . t img ) . t srgb )
         = . x wrap_u @ Wrap { Clamp }
         = . x wrap_v @ Wrap { Clamp }
@@ -158,6 +163,7 @@ $ `textscan.nu`
     ?? ( __knows p key ) { T v → { ^ v } F → {} }
     : ~ i is tex
     ? ( _pics_is_grey p sc tex ) {
+        // bounded: one at a time, of a picture the scene has
         : Texture t ( mem_dup ( vec_at [Texture] . sc textures tex ) )
         = is ? ( _pics_take p * 3 * . . t img width . . t img height )
         ( scene_texture sc ( _pics_like t ( string_data . t name ) ( _pic_normals t 2.0 ) F ) )
@@ -450,6 +456,7 @@ inline @ _pic_under Texture t PicLay l i x i y i w i h → i {
             = c + c 1
         }
     }
+    // bounded: one at a time, of a picture the scene has
     : Texture like ( mem_dup ( vec_at [Texture] . sc textures . out tex ) )
     : i is ( scene_texture sc ( _pics_like like name pic srgb ) )
     ( __learn p key is )

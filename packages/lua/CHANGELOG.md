@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.5] — 2026-12-31
+
+### Fixed
+
+- `tests/differential.py`: the random programs no longer ask for `(-0.0) - (0)` (AGORA-2222), which failed about one nightly run in three. The reference is wrong there: it answers 0.0 for a constant 0, and -0.0 for a variable that holds 0. This interpreter answers -0.0 both ways, which is right, and is unchanged.
+
 ## [0.1.4] — 2026-12-30
 
 ### Fixed

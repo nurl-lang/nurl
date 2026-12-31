@@ -32,7 +32,9 @@ def any_(r):
 def call(r):
     k = r.randrange(24)
     # (Without "a\\0b": the reference cuts it in its messages, a C string.)
-    if k < 5: return "(%s) %s (%s)" % tuple(x.replace(r'\0', '') for x in (any_(r), r.choice(OPS), any_(r)))
+    # (And -0.0 less a constant 0 is asked with 0.0. The reference adds the integer
+    # -0 there and says 0.0; with the 0 in a variable it says -0.0, which is right.)
+    if k < 5: return ("(%s) %s (%s)" % tuple(x.replace(r'\0', '') for x in (any_(r), r.choice(OPS), any_(r)))).replace("(-0.0) - (0)", "(-0.0) - (0.0)")
     if k == 5: return "%s(%s)" % (r.choice(["-", "~", "#", "not "]), any_(r).replace(r"\0", ""))
     if k in (6, 7, 8): return 'string.format("%%%s", %s)' % (r.choice(FMTS), num(r) if r.random() < .75 else any_(r))
     if k == 9: return "tostring(%s)" % (num(r))

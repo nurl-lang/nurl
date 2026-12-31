@@ -478,12 +478,14 @@ open A2 C
     ^ out
 }
 
-// Does the core IR say it is of format 5 or later (`version <n>`)? Format
+// Does the core IR say it is of format 6 or later (`version <n>`)? Format
 // 2 has the `init` and `unsafe` records and seven flags on a `ty` line
 // (AGORA-1068): without the version line, an IR without them cannot be
 // told from one whose program has none. Format 5 has the ownership engine's
 // answers in its `sum` lines (AGORA-1830): in an older one a function that
-// takes a parameter over may read as one that only reads it.
+// takes a parameter over may read as one that only reads it. Format 6 says
+// which function writes a text (`textw`, AGORA-2212): an older one is silent,
+// and its silence would be read as no such write.
 @ cert_core_version_ok s core → b {
     : ( Vec String ) ls ( nc_lines core )
     : i n ( vec_len [String] ls )
@@ -493,7 +495,7 @@ open A2 C
             T l → {
                 ? ( string_starts_with l `version	` ) {
                     ?? ( string_to_int ( string_substr l 8 - ( string_len l ) 8 ) ) {
-                        T v → { ^ >= v 5 }
+                        T v → { ^ >= v 6 }
                         F _ → { ^ F }
                     }
                 } {}
@@ -1860,11 +1862,11 @@ open A2 C
     } {}
     : String core_path ( nc_join out `Program.core` )
     ? ! ( nc_write ( string_data core_path ) ( string_data . r1 out ) ) { ^ ( __ct_fail `cannot write Program.core` ) } {}
-    // (the core IR's format: 5 says that its summaries name every parameter
+    // (the core IR's format: 6 says which function writes a text, and 5 that its summaries name every parameter
     // a function takes over or changes; a nurlc from before, given by
     // --nurlc, leaves some out, and the function would read as a reader)
     ? ! ( cert_core_version_ok ( string_data . r1 out ) ) {
-        ^ ( __ct_fail `nurlc's core IR is of a format older than 5 (it leaves out parameters a function takes over, AGORA-1830): use the nurlc this nurl-cert is built with; nothing is certified` )
+        ^ ( __ct_fail `nurlc's core IR is of a format older than 6 (it does not say which function writes into a text, AGORA-2212): use the nurlc this nurl-cert is built with; nothing is certified` )
     } {}
     // The hashes are of the bytes the core IR was made from: nurlc prints
     // each snapshot it compiled, and certify hashes those bytes. Each file

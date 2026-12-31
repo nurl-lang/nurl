@@ -246,6 +246,11 @@ $ `src/dynamic.nu`
 @ main → i {
     ( test_ties )
     : String root ( env_var_or `ANOMALY_TEST_DIR` `./anomaly_scan_test` )
+    // What a run before has left. (NotFound: there was none.)
+    ?? ( dir_remove_all ( string_data root ) ) {
+        T _ → {}
+        F e → { ?? e { NotFound → {} _ → { ( nurl_eprintln `the directory of an earlier run cannot be removed` ) ^ 1 } } }
+    }
     : Store st ( store_open ( string_data root ) )
 
     // ── a model on a 1-D manifold: flow = 2·pres (+ noise), temp free ──

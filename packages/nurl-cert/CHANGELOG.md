@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.33.26] — 2026-12-31
+
+### Fixed
+
+- **A closure's environment let go twice, or used after** (AGORA-2218), where one register names it, could be `validated`; and so could one that a function makes for a call, and never lets go. Each way from the release, and from the making, is followed.
+- **The block of a counted value never freed** (AGORA-2219) could be `validated` in `rcbox_release`, which lets a share go by the block's address. It is asked now what a handle's destructor is: each way through it takes the share off once, and where that was the last, moves the value out and frees the block once.
+- **A name's closure whose environment is never let go** (AGORA-2221) could be `validated`: its owner mark was read by the release, and with none in sight nobody asked what it had said. Each way from where the mark is set comes to a release or a hand-over before the mark is cleared.
+
+## [0.33.25] — 2026-12-31
+
+### Fixed
+
+- **Soundness: a write into a string literal** (AGORA-2212). Since 0.33.13 (AGORA-2136) the stub of `slice_put` says that it changes nothing through a borrow, for a number written over a number ends nothing. A program that wrote so into the text of a literal, which lies in memory that may not be written, was accepted with `slice_put` alone assumed. nurlc refuses such a program (AGORA-2111, AGORA-2155), and says of the function in the core IR what it refuses (`textw=1`): that function has neither a term nor a stub now, and the program no certificate. A write through a slice of a buffer is as it was. Found by the guard over the hole sweep.
+- certify, translate and verify refuse a core IR below format 6, which does not say `textw`: this version needs the nurlc of a NURL after 0.109.0, and a bundle made before is made again.
+
+## [0.33.24] — 2026-12-31
+
+### Fixed
+
+- **A value let go in its place in memory twice** (AGORA-2217). Before another value is put over one in memory, `tv` asked for the release of the old one, and not that there is only one: a second `@__nurl_rawdrop` of the place could be `validated`. What was let go there is neither let go nor read again before the next is put in.
+- **A call's result that is let go on one way and not on another** (AGORA-2217) could be `validated`, for on the second no line named it. Each way from the call to the function's end, or round to the call again, is followed.
+
+## [0.33.23] — 2026-12-31
+
+### Fixed
+
+- **A value that is lost where the panic journal has its slot** (AGORA-2211). With the only release of such a slot taken out of nurlc's LLVM, `tv` could still say `validated`: it took the slot for one of the copies that nurlc keeps for the journal, which own nothing. A slot is a copy's only where no line reads it and another line holds each value that is put in it.
+- **An option's slot, a result's** (AGORA-2208) was no owner's, for its type was compared with its spaces. A second release of what was in one could be `validated`. Of 323 programs, eight functions lose an answer that they were given without this.
+
+### Changed
+
+- **A value taken out of memory whose place is left empty** (AGORA-2208), as `vec_pop` and `mem_take` do: the function's own from there, where the place is emptied, whole, with nothing called or stored in memory on the way. It is asked for in functions that have an answer, too; two that hand such a value on in a form `tv` does not follow have none now.
+- Of 323 programs, 516 more functions are `validated`, and 10 fewer; `tv` takes 7 % fewer instructions on the two largest.
+
 ## [0.33.22] — 2026-12-31
 
 ### Changed

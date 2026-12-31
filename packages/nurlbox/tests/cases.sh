@@ -814,6 +814,20 @@ echo a > "$T/a"
 cp "$T/f" "$T/x.tar"; "$NB" tar -cf "$T/x.tar" 2> /dev/null && bad "tar -c of nothing" || { cmp -s "$T/f" "$T/x.tar" && ok || bad "tar -c of nothing empties the archive"; }
 "$NB" tar -cxf "$T/y.tar" "$T/a" 2> /dev/null && bad "tar -cx" || ok
 "$NB" tar -xf "$T/x.tar" -C "$T/nodir" 2> /dev/null; [ ! -e "$T/nodir" ] && ok || bad "tar -C makes the directory"
+# A directory that has made room for a link that cannot be, and one made anew under its
+# name (and with its number, on many file systems): that has not the first one's mode.
+if command -v python3 > /dev/null; then
+    python3 - "$T/anew.tar" <<'PY'
+import sys, tarfile
+t = tarfile.open(sys.argv[1], "w")
+for name, kind, link, mode in (("a", "0", "", 0o600), ("e", "5", "", 0o744), ("d/b", "0", "", 0o600), ("e", "1", "d", 0o755), ("e/f/g", "1", "a", 0o755)):
+    m = tarfile.TarInfo(name)
+    m.type, m.linkname, m.mode, m.mtime = kind.encode(), link, mode, 1000000001
+    t.addfile(m)
+t.close()
+PY
+    mkdir "$T/anew"; (umask 022; "$NB" tar -xf "$T/anew.tar" -C "$T/anew" 2> /dev/null); [ $? = 1 ] && [ "$(stat -c %a "$T/anew/e")" = 755 ] && [ "$(stat -c %Y "$T/anew/e")" != 1000000001 ] && [ "$(stat -c %h "$T/anew/a")" = 2 ] && ok || bad "tar -x of a directory made anew: $(stat -c '%a %Y' "$T/anew/e")"
+else SKIP=$((SKIP+1)); fi
 # No more rights than the source has, nor than the umask leaves, at the end and on
 # the way.
 mkdir -m 700 "$T/priv"; mkdir -m 555 "$T/r5"; touch "$T/open"; chmod 777 "$T/open"
@@ -840,6 +854,11 @@ mkdir -p "$T/k1/d" "$T/k2/d" "$T/k3/d" "$T/k4/a" "$T/k5/a" "$T/k5/b/n"; echo one
 "$NB" cp -a "$T/k1/d" "$T/k2/d" "$T/k1/c" "$T/k3" && [ "$(cat "$T/k3/d/x" "$T/k3/c" | tr '\n' ' ')" = "two one " ] && ok || bad "cp -a through a link to an earlier copy: $(cat "$T/k3/d/x" "$T/k3/c" | tr '\n' ' ')"
 echo one > "$T/k5/a/x"; ln "$T/k5/a/x" "$T/k5/b/n/x"; echo out > "$T/outside"; ln -s ../../outside "$T/k4/a/x"
 "$NB" cp -a "$T/k5/a" "$T/k5/b" "$T/k4" && [ ! -L "$T/k4/b/n/x" ] && [ "$(cat "$T/k4/b/n/x")" = one ] && ok || bad "cp -a makes a further name of a link: $(ls -l "$T/k4/b/n/x")"
+# Two names of one symlink are two names of one again.
+mkdir "$T/k6"; ln -s x "$T/k5/a/l"; ln -P "$T/k5/a/l" "$T/k5/m" 2> /dev/null || true
+if [ -L "$T/k5/m" ] && [ "$(stat -c %h "$T/k5/m")" = 2 ]; then
+    "$NB" cp -a "$T/k5/a/l" "$T/k5/m" "$T/k6" && [ "$(readlink "$T/k6/m")" = x ] && [ "$(stat -c %i "$T/k6/l")" = "$(stat -c %i "$T/k6/m")" ] && ok || bad "cp -a of a symlink with two names"
+else SKIP=$((SKIP+1)); fi
 # A FIFO in a tree is not waited for.
 mkdir "$T/pipes"; mkfifo "$T/pipes/p"; echo k > "$T/pipes/k"
 timeout 5 "$NB" cp -a "$T/pipes" "$T/pipes2" 2> /dev/null; [ $? = 1 ] && [ "$(cat "$T/pipes2/k")" = k ] && ok || bad "cp -a of a tree with a FIFO"
