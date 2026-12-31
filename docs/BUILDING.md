@@ -306,11 +306,12 @@ link joins them:
 - A part says what its own code names and nothing else, so an edit changes the
   part it is in, and the objects of all others come out of [the
   cache](#the-caches). On four cores `examples/http_basic.nu` is built in 7 s, and
-  in 1.5 with another text in `main`; `packages/nurl-cert` in 42 s and 9.
+  in 2 with another text in `main`; `packages/nurl-cert` in 42 s and 9.
 
-A program in parts runs as fast as one compiled whole (the rows of
-`bench/additional`: 1 % apart, less than their own spread) and is up to a tenth
-larger. `examples/find.nu` builds in half of the time on four cores.
+A program in parts runs nearly as fast as one compiled whole and is up to a tenth
+larger. The rows of `bench/additional` are 1 % apart, less than their own spread; a
+program of many small calls can take a few per cent more instructions (`nurlbox
+sort` 3 %, a measurement in `packages/otel` 7 %). `NURL_SPLIT=0` gives those back. `examples/find.nu` builds in half of the time on four cores.
 
 Elsewhere, and with `NURL_LTO=thin`, the parts are linked with ThinLTO, which
 inlines across modules through its bitcode summaries and runs its own backend in
@@ -337,7 +338,11 @@ with `--g`, because DWARF is a per-module metadata graph that a function's
 How the module is divided:
 
 - A function goes to one part. The other parts that call it declare it.
-- A small function (up to 1600 bytes of IR) is also copied as `linkonce_odr`
+- In one pass, a small function (up to 2400 bytes of IR) is also in each part that
+  calls it, with its own small callees. One of up to 32000 bytes that a single
+  function names is where that one is, too. Such a copy is `internal`, so `clang` inlines what has one
+  caller there and drops what is left over.
+- With ThinLTO, a small function (up to 1600 bytes of IR) is copied as `linkonce_odr`
   into each part that calls it, with its own small callees. ThinLTO's import
   cannot stand in for the copy: it maps an imported function's struct types
   onto structurally equal ones of the importing module (every `Vec` is
