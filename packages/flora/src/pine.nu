@@ -608,7 +608,8 @@ $ `species.nu`
             : f r ( vec_at [f] . p r k )
             : i age - . p year ( vec_at [i] . p born k )
             : b dead >= ( vec_at [i] . p died k ) 0
-            ? & > order 1 >= r thin {
+            // (near by a limb is drawn to its end, thin as that is)
+            ? & > order 1 | >= r thin & & < . w least 0.01 == order 2 >= r * 0.3 thin {
                 : i v ( part_vertices wood )
                 ( stick wood a e r * ? dead 0.7 0.86 r ? > r 0.03 6 ? > r 0.008 4 3 )
                 // young shoots are straw-coloured, limbs orange, dead ones grey
