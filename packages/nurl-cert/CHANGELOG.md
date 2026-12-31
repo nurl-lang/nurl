@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.19] — 2026-12-31
+
+### Fixed
+
+- **Three edits that `tv` let through** (AGORA-2200), each of LLVM that nurlc does not write. An `if` that is made to go one way only no longer switches off the protection of a binding that is found by counting `if`s: the function keeps the answer it had. Between a closure's store over another and the release of the old one's environment nothing is called, another environment's release included, as a destructor may stop there. And the address of a value read in place is known by whatever name: out of a slot, out of memory, worked out again. None of 241,000 functions of 323 programs loses its answer.
+
 ## [0.33.18] — 2026-12-31
 
 ### Fixed

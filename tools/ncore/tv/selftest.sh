@@ -2203,6 +2203,8 @@ pnc1 a_value_read_in_place_and_the_place_emptied "validated 0," "{$VRG; s/$VRS/&
 pnc1 a_value_read_in_place_and_memory_freed "validated 0," "{s/$VRS/&\n  %zi = inttoptr i64 64 to i8*\n  call void @nurl_free(i8* %zi)/}" $VRF
 pnc1 a_value_read_in_place_and_a_part_of_it_emptied "validated 0," "{$VRG; s/$VRS/&\n  %zb = bitcast %Row* %zg to i8**\n  store i8* null, i8** %zb/}" $VRF
 pnc1 a_value_read_in_place_and_its_address_given_on "validated 0," "{$VRH; s/$VRS/&\n  call void @__nurl_fn.zz(ptr %zh)/}" $VRF
+pnc1 a_value_read_in_place_and_its_address_given_on_by_a_slot "validated 0," "{s/^entry:$/&\n  %zsl = alloca ptr/; $VRH; s/$VRS/&\n  store ptr %zh, ptr %zsl\n  %zal = load ptr, ptr %zsl\n  call void @__nurl_fn.zz(ptr %zal)/}" $VRF
+pnc1 a_value_read_in_place_and_its_address_kept_in_memory "validated 0," "{s/^entry:$/&\n  %zm = call i8* @nurl_alloc(i64 8)/; $VRH; s/$VRS/&\n  store ptr %zh, ptr %zm/}" $VRF
 pnc1 a_value_read_in_place_and_a_number_put_over_it "validated 0," "{$VRH; s/$VRS/&\n  %zn = getelementptr i64, ptr %zh, i64 0\n  store i64 0, i64* %zn/}" $VRF
 pnc1 a_value_read_in_place_and_changed_by_the_runtime "validated 0," "{s/$VRS/&\n  %zp = extractvalue %Row \2, 0, 0\n  call void @nurl_vec_slot_clear_if(i1 zeroext true, i8* %zp, i64 0, i64 8, i64 0, i64 8)/}" $VRF
 # (AGORA-2172) A value put into memory where another was taken out goes with the place; the old one is
@@ -2278,6 +2280,7 @@ CPI="$ROOT/compiler/tests/closure_place_inout.nu"
 pnc1 a_closure_put_over_another "$ONE" '' __nurl_fn.copy_in
 pnc1 a_closure_put_over_another_and_one_between "validated 0," '{s/^  call void @nurl_closure_drop(.*/  store { i64 (i8*, i64)*, i8* } %.src, { i64 (i8*, i64)*, i8* }* %.g\n&/}' __nurl_fn.copy_in
 pnc1 a_closure_put_over_another_and_a_call_before_that_is_let_go "validated 0," '{s/^  call void @nurl_closure_drop(.*/  call void @__nurl_fn.zz()\n&/}' __nurl_fn.copy_in
+pnc1 a_closure_put_over_another_and_one_let_go_before_that_is "validated 0," '{s/^  call void @nurl_closure_drop(.*/  call void @nurl_closure_drop(i8* null)\n&/}' __nurl_fn.copy_in
 pnc1 a_closure_put_over_another_that_is_let_go_nowhere "validated 0," '{s/^  call void @nurl_closure_drop(i8\* \(%r[0-9]*\))/  %zd = select i1 false, i8* \1, i8* null\n  call void @nurl_closure_drop(i8* %zd)/}' __nurl_fn.copy_in
 # (AGORA-2177) A flag kept as it is, `xor i1 %f, false`, is that flag: turned round, or another's, it is not
 FKA="$D/a_flag_kept_as_it_is.nu"
@@ -2342,6 +2345,15 @@ grep -q '^  %ddt = ' "$TMP/oad.ll" && grep -q '@__nurl_fn.eat(%Vec__i64 %r26)' "
 case "$("$NURL_CERT" tv "$TMP/oad.ll" --protect "$TMP/oad.protect" --sums "$TMP/oa.core" --core "$TMP/oa.core" --fn __nurl_fn.picked | tail -1)" in
   "validated 0,"*) echo "ok: a_temporary_handed_on_beside_a_value_of_one_arm" ;;
   *) echo "FAIL: a_temporary_handed_on_beside_a_value_of_one_arm"; fail=1 ;;
+esac
+# …nor the count of its `if`s, by which a binding protected on one arm is found (AGORA-2200): the
+# match's last question made an `if`, whose `else` another path comes to as well, goes one way only
+sed '/^define i64 @__nurl_fn\.picked(/,/^}/{s/arm_6\b/then_6/g;s/next_7\b/else_7/g;/^arm_exit_5:/,/^  br /s/^  br label %match_end_2/  br label %else_7/;s/\[ \(%r[0-9]*\), %arm_exit_5 \], \(\[ [^]]* \]\), \[ [a-z]*, %else_7 \]/[ \1, %else_7 ], \2/}' "$TMP/oa.ll" > "$TMP/oai.ll"
+grep -q 'label %then_6, label %else_7' "$TMP/oai.ll" && grep -q 'phi i1 \[ %r[0-9]*, %else_7 \], \[ true, %then_6 \]' "$TMP/oai.ll" || { echo "FAIL: the question was not made an if"; fail=1; }
+if vok __nurl_fn.picked "$TMP/oai.ll" --sums "$TMP/oa.core" --core "$TMP/oa.core" --fn __nurl_fn.picked; then echo "ok: an_if_that_goes_one_way"; else echo "FAIL: an_if_that_goes_one_way"; fail=1; fi
+case "$("$NURL_CERT" tv "$TMP/oai.ll" --protect "$TMP/oa.protect" --sums "$TMP/oa.core" --core "$TMP/oa.core" --fn __nurl_fn.picked | tail -1)" in
+  "validated 0,"*) echo "ok: an_if_that_goes_one_way_where_ifs_are_counted" ;;
+  *) echo "FAIL: an_if_that_goes_one_way_where_ifs_are_counted"; fail=1 ;;
 esac
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
