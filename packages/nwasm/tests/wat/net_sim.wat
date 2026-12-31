@@ -1,6 +1,6 @@
 ;; A thread that is in a call on a socket (tests/net_sim.nu): what others can do
 ;; meanwhile, and what ends the call. Word 0: 1 once the thread is about to make
-;; its call, 2 when the call is over.
+;; its call, 2 when the call is over; word 12: what a UDP receive gave.
 (module
  (import "wasi" "thread-spawn" (func $spawn (param i32) (result i32)))
  (import "wasi_snapshot_preview1" "clock_time_get" (func $clock (param i32 i64 i32) (result i32)))
@@ -12,9 +12,10 @@
  (import "nurl_net" "tcp_wait_io" (func $wait_io (param i32 i64 i64) (result i64)))
  (import "nurl_net" "udp_bind" (func $bind (param i32 i64) (result i32)))
  (import "nurl_net" "udp_connect" (func $udp_connect (param i32 i32 i64) (result i64)))
+ (import "nurl_net" "udp_recv" (func $udp_recv (param i32 i32 i64) (result i64)))
  (import "nurl_net" "udp_err_kind" (func $udp_err (param i32) (result i64)))
  (memory (export "memory") 1 1 shared)
- (data (i32.const 16) "127.0.0.1\00slow.test\00")
+ (data (i32.const 16) "127.0.0.1\00slow.test\00late.test\00")
  (global $sp (export "__stack_pointer") (mut i32) (i32.const 1000))
  ;; word 4: which call, word 8: the handle
  (func (export "wasi_thread_start") (param i32 i32) (local $k i32) (local $h i32)
@@ -25,6 +26,10 @@
    (if (i32.eq (local.get $k) (i32.const 2)) (then (drop (call $wait_io (local.get $h) (i64.const 1) (i64.const -1)))))
    (if (i32.eq (local.get $k) (i32.const 3)) (then (drop (call $read (local.get $h) (i32.const 4096) (i64.const 1)))))
    (if (i32.eq (local.get $k) (i32.const 4)) (then (drop (call $udp_connect (local.get $h) (i32.const 26) (i64.const 9)))))
+   (if (i32.eq (local.get $k) (i32.const 5)) (then
+     (i32.store (i32.const 12) (i32.wrap_i64 (call $udp_recv (local.get $h) (i32.const 4096) (i64.const 1))))))
+   (if (i32.eq (local.get $k) (i32.const 6)) (then
+     (drop (call $udp_recv (call $bind (i32.const 36) (i64.const 0)) (i32.const 4096) (i64.const 1)))))
    (i32.atomic.store (i32.const 0) (i32.const 2)))
  (func $nap (param $ns i64) (drop (memory.atomic.wait32 (i32.const 2048) (i32.const 0) (local.get $ns))))
  (func $begin (param $k i32) (param $h i32) (result i32)
@@ -44,6 +49,10 @@
  (func (export "accept") (result i32) (call $begin (i32.const 1) (call $server)))
  (func (export "wait_io") (result i32) (call $begin (i32.const 2) (call $server)))
  (func (export "read") (result i32) (call $begin (i32.const 3) (call $connect (i32.const 16) (call $port (call $server)))))
+ (func (export "udp_recv") (result i32) (call $begin (i32.const 5) (call $bind (i32.const 16) (i64.const 0))))
+ ;; the program ends while the thread opens a socket, which it then waits on
+ (func (export "opened_late") (result i32) (drop (call $begin (i32.const 6) (i32.const 0))) (unreachable))
+ (func (export "got") (result i64) (i64.load32_s (i32.const 12)))
  ;; 2 when the thread's call has ended, waited for `turns` times 10 ms at most
  (func (export "over") (result i32) (local $turns i32)
    (loop $l
