@@ -56,6 +56,8 @@ Buffers in the binary chunk, in the text or beside it; every type of accessor,
 interleaved, normalised and sparse; strips and fans as triangles; two sets of
 texture coordinates; colours; skins (of eight joints a vertex the four that weigh
 most); morph targets; animations in steps, straight or cubic; cameras.
+A skin holds a whole mesh here: one of which joints hold only some parts is
+written as two, the rest on a node of its own.
 
 Extensions read: `KHR_lights_punctual`, `KHR_materials_transmission`, `_ior`,
 `_volume`, `_clearcoat`, `_sheen`, `_specular`, `_anisotropy`,

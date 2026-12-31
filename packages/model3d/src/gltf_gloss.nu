@@ -98,8 +98,8 @@ inline @ __pixel ? GlossPic q i x i y i w i h → i {
     } {}
     // the baked pictures lie as one of the two does, the other over it
     : b both & >= . dt tex 0 >= . st tex 0
-    : b on_dt . ( _pic_lay dt st ) fits
-    ? & & both ! on_dt ! . ( _pic_lay st dt ) fits { ( __apart m sc d gloss dt st ) ^ } {}
+    : b on_dt ( _pics_fit sc dt st )
+    ? & & both ! on_dt ! ( _pics_fit sc st dt ) { ( __apart m sc d gloss dt st ) ^ } {}
     : TexRef how ? | < . dt tex 0 & both ! on_dt st dt
     : ?GlossPic a ( __pic sc how dt )
     : ?GlossPic c ( __pic sc how st )

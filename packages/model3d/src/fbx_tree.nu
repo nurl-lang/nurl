@@ -32,12 +32,21 @@ $ `textscan.nu`
     TxTens tens
 }
 
-// What went wrong first, and how many bytes arrays may still unfold to.
-: FbState { String why i room }
+// What went wrong first, how many bytes arrays may still unfold to, and how many
+// links from what moves to what is moved may still be followed: a file that
+// shares nothing has written each of them out, in more than 16 bytes.
+: FbState { String why i room i links }
 
-@ fb_state ( Slice u ) src → FbState { ^ @ FbState { ( string_new ) + 268435456 * 64 ( slice_len [u] src ) } }
+@ fb_state ( Slice u ) src → FbState { ^ @ FbState { ( string_new ) + 268435456 * 64 ( slice_len [u] src ) + 100000 / ( slice_len [u] src ) 16 } }
 
 @ fb_bad FbState e → b { ^ > ( string_len . e why ) 0 }
+
+// One link more; F when the file shares its curves far too often.
+@ fb_link inout FbState e → b {
+    ? < . e links 1 { ( fb_fail e `its curves are shared so often that they unfold to far more than the file holds` ) ^ F } {}
+    = . e links - . e links 1
+    ^ T
+}
 
 @ fb_fail inout FbState e s why → v { ? ( fb_bad e ) {} { ( string_push_str . e why why ) } }
 

@@ -341,6 +341,27 @@ inline @ _pic_under Texture t PicLay l i x i y i w i h → i {
     ^ ? > a b2 a b2
 }
 
+// Can one picture that lies as `a` does say what the one of `b2` says, outside of
+// its first tile, too?
+@ _pics_fit Scene sc TexRef a TexRef b2 → b {
+    : PicLay l ( _pic_lay a b2 )
+    ? . l fits {} { ^ F }
+    ?? ( vec_get [Texture] . sc textures . a tex ) {
+        T p → {
+            ?? ( vec_get [Texture] . sc textures . b2 tex ) {
+                T q → {
+                    : b alike & == # i . p wrap_u # i . q wrap_u == # i . p wrap_v # i . q wrap_v
+                    : b goes_on & == # i . p wrap_u # i @ Wrap { Repeat } == # i . p wrap_v # i @ Wrap { Repeat }
+                    ^ & alike | . l plain goes_on
+                }
+                F → {}
+            }
+        }
+        F → {}
+    }
+    ^ T
+}
+
 // One picture of up to four textures' channels: `from` has a texture (none:
 // the number `or`) and a channel for each. It lies as one of them does, which is
 // what comes back; none where they do not lie over one another, or where it
@@ -365,7 +386,7 @@ inline @ _pic_under Texture t PicLay l i x i y i w i h → i {
         : TexRef a ( vec_at [TexRef] from k )
         ? >= . a tex 0 {
             = base k
-            ~ r from { ? & >= . r tex 0 ! . ( _pic_lay a r ) fits { = base -1 } {} }
+            ~ r from { ? & >= . r tex 0 ! ( _pics_fit sc a r ) { = base -1 } {} }
         } {}
         = k + k 1
     }

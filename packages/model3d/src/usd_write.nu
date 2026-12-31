@@ -764,9 +764,11 @@ $ `fbx_keys.nu`
         ( __ln w `uniform token[] xformOpOrder = ["xformOp:transform"]` )
         ^
     } {}
-    ( __op w sc k `double3 xformOp:translate` @ Moves { Place } . n t ( quat_one ) )
-    ( __op w sc k `quatd xformOp:orient` @ Moves { Turn } zero ( quat_unit . n r ) )
-    ( __op w sc k `double3 xformOp:scale` @ Moves { Size } . n s ( quat_one ) )
+    // (what is not moved stays as the matrix has it)
+    : Trs at ? . n trs @ Trs { . n t . n r . n s } ( aff_split . n m )
+    ( __op w sc k `double3 xformOp:translate` @ Moves { Place } . at t ( quat_one ) )
+    ( __op w sc k `quatd xformOp:orient` @ Moves { Turn } zero ( quat_unit . at r ) )
+    ( __op w sc k `double3 xformOp:scale` @ Moves { Size } . at s ( quat_one ) )
     ( __ln w `uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient", "xformOp:scale"]` )
 }
 

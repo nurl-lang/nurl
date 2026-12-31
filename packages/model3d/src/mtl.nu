@@ -133,7 +133,7 @@ $ `textscan.nu`
     : f x ( _tx_num b t at )
     ? == x x {} { ^ ( v3_all or ) }
     : f y ( _tx_num b t at )
-    ? == y y {} { ^ @ V3 { x ? == or 1.0 x or or } }
+    ? == y y {} { ^ @ V3 { x or or } }
     : f z ( _tx_num b t at )
     ^ @ V3 { x y ? == z z z or }
 }

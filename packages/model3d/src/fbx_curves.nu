@@ -367,6 +367,8 @@ $ `fbx_keys.nu`
     : ( Vec FbTrack ) tracks ( vec_new [FbTrack] )
     : ( Vec i ) next ( vec_new [i] )
     : ~ ( HashMap i i ) first ( map_new [i i] )
+    // of each first track the last one of its property
+    : ( Vec i ) tail ( vec_new [i] )
     : FbLayers ly @ FbLayers { ( vec_new [f] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) }
     : ( Vec i ) layers ( __heard w ( fb_all_in w stack @ FbKind { FbLayer } ) )
     : ~ i l 0
@@ -389,7 +391,7 @@ $ `fbx_keys.nu`
                 } {}
                 : i outs ( fb_outs w cn )
                 : ~ i j 0
-                ~ < j outs {
+                ~ & < j outs ( fb_link e ) {
                     : FbConn to ( fb_out w cn j )
                     : ( Slice u ) pname ( fb_conn_prop w to )
                     : ~ i pn ? < . to prop 0 -1 ( __prop_number pname )
@@ -409,16 +411,14 @@ $ `fbx_keys.nu`
                         : i at ( vec_len [FbTrack] tracks )
                         ( vec_push [FbTrack] tracks @ FbTrack { l cx cy cz @ V3 { dx ( fb_f w co `d|Y` 0.0 ) ( fb_f w co `d|Z` 0.0 ) } } )
                         ( vec_push [i] next -1 )
+                        ( vec_push [i] tail at )
                         : i key + * 4096 . to dst pn
-                        : ~ i was ( _fb_get first key )
-                        ? < was 0 { ( _fb_put first key at ) } {
-                            // (one track of a property in a layer; the layers in order)
-                            : ~ b twice == . ( vec_at [FbTrack] tracks was ) layer l
-                            ~ >= ( vec_at [i] next was ) 0 {
-                                = was ( vec_at [i] next was )
-                                ? == . ( vec_at [FbTrack] tracks was ) layer l { = twice T } {}
-                            }
-                            ? twice {} { ( vec_put [i] next was at ) }
+                        : i head ( _fb_get first key )
+                        ? < head 0 { ( _fb_put first key at ) } {
+                            // (one track of a property in a layer; the layers come in
+                            // order, so that one of this layer is the last)
+                            : i was ( vec_at [i] tail head )
+                            ? == . ( vec_at [FbTrack] tracks was ) layer l {} { ( vec_put [i] next was at ) ( vec_put [i] tail head at ) }
                         }
                     } {}
                     = j + j 1
@@ -560,7 +560,9 @@ $ `fbx_keys.nu`
         : i mode ( vec_at [i] . . a layers mode . r layer )
         ? | == . r layer 0 == mode 1 { = v x = made F } {
             : f w ( __weight a . r layer t )
-            ? & ! made ( vec_at [b] . . a layers turn_by_channel . r layer ) {
+            ? ( vec_at [b] . . a layers turn_by_channel . r layer ) {
+                // (angles are added to angles, whatever the layers below did)
+                ? made { = v ( quat_degrees q order ) = made F } {}
                 = v ( v3_mad ( v3_scale v ? == mode 0 1.0 - 1.0 w ) x w )
             } {
                 ? made {} { = q ( quat_euler v order ) = made T }
@@ -572,6 +574,31 @@ $ `fbx_keys.nu`
     }
     ^ ? made q ( quat_euler v order )
 }
+
+// The angles that quat_euler makes q of. (Where the second turns the first axis
+// onto the third, the third is 0.)
+@ quat_degrees Quat q i order → V3 {
+    // which axis is first, second and third, and do they go round as x y z do?
+    : i a ?? order { 2 → 1 3 → 1 4 → 2 5 → 2 _ → 0 }
+    : i b0 ?? order { 1 → 2 2 → 2 3 → 0 4 → 0 _ → 1 }
+    : i c - - 3 a b0
+    : f s0 ? == b0 % + a 1 3 1.0 -1.0
+    : V3 va ( quat_rotate q ( __axis a ) )
+    : V3 vb ( quat_rotate q ( __axis b0 ) )
+    : V3 vc ( quat_rotate q ( __axis c ) )
+    : f up - 0.0 * s0 ( __along va c )
+    : f flat ( float_sqrt + * ( __along va a ) ( __along va a ) * ( __along va b0 ) ( __along va b0 ) )
+    : b free > flat 1.0e-7
+    : f h 57.29577951308232
+    : f ta * h ? free ( float_atan2 * s0 ( __along vb c ) ( __along vc c ) ) ( float_atan2 - 0.0 * s0 ( __along vc b0 ) ( __along vb b0 ) )
+    : f tb * h ( float_atan2 up flat )
+    : f tc ? free * h ( float_atan2 * s0 ( __along va b0 ) ( __along va a ) ) 0.0
+    ^ @ V3 { ? == a 0 ta ? == b0 0 tb tc ? == a 1 ta ? == b0 1 tb tc ? == a 2 ta ? == b0 2 tb tc }
+}
+
+@ __axis i k → V3 { ^ @ V3 { ? == k 0 1.0 0.0 ? == k 1 1.0 0.0 ? == k 2 1.0 0.0 } }
+
+@ __along V3 v i k → f { ^ ? == k 0 . v x ? == k 1 . v y . v z }
 
 // Degrees about the axes, one after the other: order 0 is x, then y, then z;
 // 1 xzy, 2 yzx, 3 yxz, 4 zxy, 5 zyx.

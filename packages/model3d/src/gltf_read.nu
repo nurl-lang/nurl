@@ -315,6 +315,9 @@ $ `gltf_gloss.nu`
 @ __meshes Gltf g JsonAt root inout Scene sc inout GlTrouble e → v {
     : JsonDoc d . g d
     : ( Vec JsonAt ) mats ( _gl_list d root `materials` )
+    // (each looked through once, however many primitives wear it)
+    : ( Vec i ) seconds ( vec_with_cap [i] ( vec_len [JsonAt] mats ) )
+    ~ x mats { ( vec_push [i] seconds ( __second_set g x ) ) }
     // how many primitives use an accessor's vertices
     : ( Vec i ) uses ( vec_zeroed [i] ( vec_len [JsonAt] . g accs ) )
     : ( Vec JsonAt ) all ( _gl_list d root `meshes` )
@@ -341,8 +344,7 @@ $ `gltf_gloss.nu`
             ? | == mode 0 >= mode 4 {
                 : i mat ( _gl_int d pr `material` -1 )
                 ? >= mat ( vec_len [JsonAt] mats ) { ( _gl_fail_at e `mesh` k `its material is not there` ) ^ } {}
-                ? >= mat 0 { ( _gl_visit e ( vec_at [JsonAt] mats mat ) ) ? ( _gl_bad e ) { ^ } {} } {}
-                : ~ Part p ( __part g pr mode ? >= mat 0 ( __second_set g ( vec_at [JsonAt] mats mat ) ) 1 uses names e )
+                : ~ Part p ( __part g pr mode ? >= mat 0 ( vec_at [i] seconds mat ) 1 uses names e )
                 ? ( _gl_bad e ) { ( string_push_str . e why ` (in mesh ` ) ( string_push_int . e why k ) ( string_push_str . e why `)` ) ^ } {}
                 = . p material mat
                 ? > ( part_vertices p ) 0 { ( vec_push [Part] . m parts p ) } {}
@@ -405,7 +407,7 @@ $ `gltf_gloss.nu`
         T x → {
             : ( Slice u ) packed ( _gl_view_bytes g ( _gl_int d x `bufferView` -1 ) e )
             ? ( _gl_bad e ) { ^ p } {}
-            = dr ( _draco_unpack packed d ( _gl_at d x `attributes` ) )
+            = dr ( _draco_unpack packed d ( _gl_at d x `attributes` ) * 4 . e room )
             ? != 0 ( nurl_str_len . dr why ) { ( _gl_fail e . dr why ) ^ p } {}
             // (Draco packs better than others: what it unfolds to counts a quarter)
             ? ( _gl_take e / ( _draco_bytes dr ) 4 ) {} { ^ p }
@@ -444,7 +446,10 @@ $ `gltf_gloss.nu`
     ( __targets g pr n names p e )
     ? ( _gl_bad e ) { ^ p } {}
     ? == mode 0 {
-        ? listed { ^ ( _part_pick p ix ) } {}
+        ? listed {
+            ? ( _gl_take e * ( __vertex_bytes p ) ( vec_len [u32] ix ) ) {} { ^ p }
+            ^ ( _part_pick p ix )
+        } {}
         ^ p
     } {}
     ? ! listed {
@@ -599,6 +604,16 @@ simd @ __most ( Slice u32 ) v → i {
         = k + k 1
     }
     ^ out
+}
+
+// How many bytes a vertex of p has.
+@ __vertex_bytes Part p → i {
+    : i n ( part_vertices p )
+    ? == n 0 { ^ 0 } {}
+    : ~ i all + + + ( vec_len [f32] . p pos ) ( vec_len [f32] . p nrm ) ( vec_len [f32] . p tan ) ( vec_len [f32] . p uv )
+    = all + + + + all ( vec_len [f32] . p uv1 ) ( vec_len [f32] . p col ) ( vec_len [i32] . p joints ) ( vec_len [f32] . p weights )
+    ~ m . p morphs { = all + + all ( vec_len [f32] . m pos ) ( vec_len [f32] . m nrm ) }
+    ^ / * 4 all n
 }
 
 // The vertices `which` of p, in that order, and no triangles.

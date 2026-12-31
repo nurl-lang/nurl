@@ -450,6 +450,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
                 ? corners {
                     ? & strips == x -1.0 { ( vec_push [i] . out corners -1 ) } {
                         ? & >= x 0.0 < x # f nv {} { ^ @ PlyWalk { at ( string_from `a face names a vertex that is not there` ) } }
+                        ? == x ( float_floor x ) {} { ^ @ PlyWalk { at ( string_from `a face names a vertex by a number that is not whole` ) } }
                         ( vec_push [i] . out corners # i x )
                     }
                 } {}

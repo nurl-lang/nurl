@@ -1076,6 +1076,128 @@ float2 inputs:scale = (2, 1)
     ( ok `a joint carried round keeps to its arc` < worst 1.0e-3 )
 }
 
+// ── what is rare ──
+
+@ layered s what s below s above → Quat {
+    : ~ String o ( string_from `Model: 100, "Model::it", "Null" {\n}\nAnimationStack: 500, "AnimStack::take", "" {\nProperties70:  {\nP: "LocalStop", "KTime", "", "A", 46186158000\n}\n}\nAnimationLayer: 501, "AnimLayer::base", "" {\n}\nAnimationLayer: 502, "AnimLayer::a", "" {\nProperties70:  {\n` )
+    ( string_push_str o below )
+    ( string_push_str o `}\n}\nAnimationLayer: 503, "AnimLayer::b", "" {\nProperties70:  {\n` )
+    ( string_push_str o above )
+    ( string_push_str o `}\n}\nAnimationCurveNode: 510, "AnimCurveNode::R", "" {\n}\nAnimationCurveNode: 511, "AnimCurveNode::R", "" {\nProperties70:  {\nP: "d|X", "Number", "", "A", 90\n}\n}\nAnimationCurveNode: 512, "AnimCurveNode::R", "" {\nProperties70:  {\nP: "d|Y", "Number", "", "A", 90\n}\n}\n` )
+    : Scene sc ( fbx_of what ( string_data o ) `C: "OO", 100, 0\nC: "OO", 501, 500\nC: "OO", 502, 500\nC: "OO", 503, 500\nC: "OO", 510, 501\nC: "OO", 511, 502\nC: "OO", 512, 503\nC: "OP", 510, 100, "Lcl Rotation"\nC: "OP", 511, 100, "Lcl Rotation"\nC: "OP", 512, 100, "Lcl Rotation"\n` ( no_files ) )
+    ^ . ( aff_split ( world sc `it` 0 0.5 ) ) r
+}
+
+@ fbx_edges → v {
+    : V3 up ( v3 0.0 1.0 0.0 )
+    : s by_channel `P: "RotationAccumulationMode", "enum", "", "", 1\n`
+    ( ok `angles that a layer adds are added to angles, whatever is below` ( near3 ( quat_rotate ( layered `a layer of angles over one of turns` `` by_channel ) up ) ( v3 1.0 0.0 0.0 ) 1.0e-6 ) )
+    ( ok `…and turns are put after turns` ( near3 ( quat_rotate ( layered `two layers of turns` `` `` ) up ) ( v3 0.0 0.0 1.0 ) 1.0e-6 ) )
+    // the angles of a turn, in every order, those that hide an axis among them
+    : ~ b same T
+    : ~ i order 0
+    ~ < order 6 {
+        : ~ i k 0
+        ~ < k 125 {
+            : V3 deg ( v3 * 90.0 # f - % k 5 2 + * 45.0 # f - % / k 5 5 2 ? == 0 % k 2 0.0 3.0 * 71.0 # f - / k 25 2 )
+            : Quat q ( quat_euler deg order )
+            : Quat r ( quat_euler ( quat_degrees q order ) order )
+            ? > ( float_abs ( quat_dot q r ) ) 0.99999999 {} { = same F }
+            = k + k 1
+        }
+        = order + order 1
+    }
+    ( ok `a turn is told in angles, and they make it again` same )
+    // one curve that moves 600 models in 600 layers
+    : ~ String o ( string_from `AnimationStack: 500, "AnimStack::take", "" {\n}\nAnimationCurveNode: 510, "AnimCurveNode::T", "" {\n}\n` )
+    : ~ String c ( string_new )
+    : ~ i k 0
+    ~ < k 600 {
+        ( string_push_str o `Model: ` ) ( string_push_int o + 1000 k ) ( string_push_str o `, "Model::m", "Null" {\n}\nAnimationLayer: ` ) ( string_push_int o + 2000 k ) ( string_push_str o `, "AnimLayer::l", "" {\n}\n` )
+        ( string_push_str c `C: "OO", ` ) ( string_push_int c + 1000 k ) ( string_push_str c `, 0\nC: "OO", ` ) ( string_push_int c + 2000 k ) ( string_push_str c `, 500\nC: "OO", 510, ` ) ( string_push_int c + 2000 k )
+        ( string_push_str c `\nC: "OP", 510, ` ) ( string_push_int c + 1000 k ) ( string_push_str c `, "Lcl Translation"\n` )
+        = k + k 1
+    }
+    : String t ( fbx_text ( string_data o ) ( string_data c ) )
+    ( ok `FBX: one curve for all models in all layers` ?? ( fbx_read ( string_bytes t ) ( around_none ) ) { T _ → F F why → ( string_contains why `shared` ) } )
+    // one triangle that wears the last of six materials
+    = o ( string_from TRIANGLE )
+    ( string_push_str o `LayerElementMaterial: 0 {\nMappingInformationType: "AllSame"\nReferenceInformationType: "IndexToDirect"\nMaterials: *1 {\na: 5\n}\n}\n}\nModel: 100, "Model::it", "Mesh" {\n}\n` )
+    = c ( string_from `C: "OO", 100, 0\nC: "OO", 10, 100\n` )
+    = k 0
+    ~ < k 6 {
+        ( string_push_str o `Material: ` ) ( string_push_int o + 30 k ) ( string_push_str o `, "Material::m` ) ( string_push_int o k ) ( string_push_str o `", "" {\n}\n` )
+        ( string_push_str c `C: "OO", ` ) ( string_push_int c + 30 k ) ( string_push_str c `, 100\n` )
+        = k + k 1
+    }
+    : Scene sc ( fbx_of `more materials than faces` ( string_data o ) ( string_data c ) ( no_files ) )
+    ( ok `a face keeps its material, though there are more of those than faces` & == 1 ( part_triangles ( part_of sc `it` 0 ) ) ( string_contains . ( material_of sc `it` 0 ) name `m5` ) )
+}
+
+@ usd_edges → v {
+    // what is added to a colour
+    : ( Vec Beside ) files ( no_files )
+    ( put_grey files `black.png` 1 1 \ i x i y → i { ^ 0 } )
+    ( put_grey files `half.png` 1 1 \ i x i y → i { ^ 128 } )
+    : s light `def Material "Light" { token outputs:surface.connect = <S.outputs:surface>
+def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+color3f inputs:diffuseColor.connect = <../D.outputs:rgb>
+color3f inputs:emissiveColor.connect = <../E.outputs:rgb>
+}
+def Shader "D" { uniform token info:id = "UsdUVTexture"
+asset inputs:file = @black.png@
+token inputs:sourceColorSpace = "raw"
+float4 inputs:bias = (0.5, 0, 0, 0)
+float2 inputs:st.connect = <../Read.outputs:result>
+}
+def Shader "E" { uniform token info:id = "UsdUVTexture"
+asset inputs:file = @half.png@
+token inputs:sourceColorSpace = "sRGB"
+float4 inputs:scale = (4, 1, 1, 1)
+float4 inputs:bias = (0, 0.25, 0, 0)
+float2 inputs:st.connect = <../Read.outputs:result>
+}
+def Shader "Read" { uniform token info:id = "UsdPrimvarReader_float2"
+string inputs:varname = "st"
+}
+}
+`
+    : ~ String t ( string_from `( metersPerUnit = 1 )\n` )
+    ( string_push_str t light )
+    ( string_push_str t `def Mesh "m" { rel material:binding = </Light>\nuniform token subdivisionScheme = "none"\n` )
+    ( string_push_str t QUADS ) ( string_push_str t `}\n` )
+    : Scene sc ( usd_of `bias` ( string_data t ) files 0 )
+    : Material m ( material_of sc `m` 0 )
+    ( ok `what is added to a picture's numbers is seen` & & == 128 ( pixel sc . . m base_tex tex 0 0 0 ) == 0 ( pixel sc . . m base_tex tex 0 0 1 ) ( near3 . m base ( v3_all 1.0 ) 1.0e-9 ) )
+    // (128 is a light of 0.2159: 4 times it, and it and a quarter)
+    : f r * . . m emit x ( srgb_to_linear / # f ( pixel sc . . m emit_tex tex 0 0 0 ) 255.0 )
+    : f g * . . m emit y ( srgb_to_linear / # f ( pixel sc . . m emit_tex tex 0 0 1 ) 255.0 )
+    ( ok `…as light, and once` & ( near r 0.8634 0.01 ) ( near g 0.4659 0.004 ) )
+    // one class, at two times and as two things
+    : Scene twice ( usd_of `one mesh, two times` `( metersPerUnit = 1
+startTimeCode = 5
+endTimeCode = 20
+timeCodesPerSecond = 1 )
+def Mesh "moving" { int[] faceVertexCounts = [3]
+int[] faceVertexIndices = [0, 1, 2]
+point3f[] points.timeSamples = {0: [(0, 0, 0), (1, 0, 0), (0, 1, 0)], 10: [(0, 0, 4), (1, 0, 4), (0, 1, 4)]}
+uniform token subdivisionScheme = "none"
+}
+def "now" ( references = </moving> ) {}
+def "late" ( references = </moving> (offset = 10) ) {}
+class "shape" { int[] faceVertexCounts = [3]
+int[] faceVertexIndices = [0, 1, 2]
+point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+uniform token subdivisionScheme = "none"
+}
+def Points "dots" ( inherits = </shape> ) {}
+def Mesh "sheet" ( inherits = </shape> ) {}
+` ( no_files ) 0 )
+    ( ok `one mesh at two times is two` & ( near . . ( part_box ( part_of twice `now` 0 ) ) hi z 2.0 1.0e-6 ) ( near . . ( part_box ( part_of twice `late` 0 ) ) hi z 0.0 1.0e-6 ) )
+    ( ok `…and at one time it is one` == . ( node_of twice `now` ) mesh . ( node_of twice `moving` ) mesh )
+    ( ok `points and a mesh of one class are two things` & == 0 ( part_triangles ( part_of twice `dots` 0 ) ) == 1 ( part_triangles ( part_of twice `sheet` 0 ) ) )
+}
+
 @ main → i {
     ( fbx_nodes `tests/fixtures/nodes_7400.fbx` )
     ( fbx_nodes `tests/fixtures/nodes_7700.fbx` )
@@ -1104,5 +1226,7 @@ float2 inputs:scale = (2, 1)
     ( usd_looks )
     ( made_pictures )
     ( written )
+    ( fbx_edges )
+    ( usd_edges )
     ^ ? > g_fail 0 1 0
 }

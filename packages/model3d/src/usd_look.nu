@@ -169,6 +169,39 @@ $ `usd_prim.nu`
     ^ c
 }
 
+// What a texture of colours is multiplied by. `shines`: it may be more than
+// white.
+@ __factor UsTex x b shines → V3 {
+    ^ ( v3_max ( v3_zero ) ( v3 ( __factor_of x 0 shines ) ( __factor_of x 1 shines ) ( __factor_of x 2 shines ) ) )
+}
+
+@ __is_biased UsTex x → b { ^ | | != 0.0 ( __nth . x bias 0 0.0 ) != 0.0 ( __nth . x bias 1 0.0 ) != 0.0 ( __nth . x bias 2 0.0 ) }
+
+// (what is added has no number in a material: it is put into the picture, and
+// what would be more than white there stays outside)
+@ __factor_of UsTex x i c b shines → f {
+    : f scale ( __nth . x scale c 1.0 )
+    ? ( __is_biased x ) {} { ^ scale }
+    : f bias ( __nth . x bias c 0.0 )
+    ^ ? shines ( f_max 1.0 ( f_max bias + bias scale ) ) 1.0
+}
+
+// Channel c of a texture of colours, less that factor.
+@ __colour_of UsTex x i c b shines → TexChannel {
+    : ~ TexChannel o ( tex_channel . x source c )
+    ? ( __is_biased x ) {} { ^ o }
+    : f top ( __factor_of x c shines )
+    = . o scale / ( __nth . x scale c 1.0 ) top
+    = . o bias / ( __nth . x bias c 0.0 ) top
+    = . o light . x srgb
+    ^ o
+}
+
+@ __colours inout UsLooks k inout Scene sc UsTex x b shines → i {
+    ? ( __is_biased x ) {} { ^ ( tex_plain . k pool sc . x source . x srgb . x way ) }
+    ^ ( tex_mix . k pool sc ( __colour_of x 0 shines ) ( __colour_of x 1 shines ) ( __colour_of x 2 shines ) ( tex_channel_of 1.0 ) 3 . x srgb . x way )
+}
+
 // Its place in a material whose sets of coordinates are `w`'s.
 @ __placed UsTex x i tex inout UsWorn w → TexRef {
     ? < tex 0 { ^ ( tex_none ) } {}
@@ -236,7 +269,7 @@ $ `usd_prim.nu`
     : AlphaMode partly ? > limit 0.0 @ AlphaMode { Mask } @ AlphaMode { Blend }
     ? < . m alpha 1.0 { = . m mode partly } {}
     : b dh ( __usable k dt w )
-    ? dh { = . m base ( v3_max ( v3_zero ) ( v3 ( __nth . dt scale 0 1.0 ) ( __nth . dt scale 1 1.0 ) ( __nth . dt scale 2 1.0 ) ) ) } {
+    ? dh { = . m base ( __factor dt F ) } {
         ? . dt there { = . m base ( __fallback s q US_INPUTS_DIFFUSE_COLOR . m base ) } {
             ? ( __reads_color s q ) {
                 = . w color T
@@ -256,9 +289,9 @@ $ `usd_prim.nu`
         : TexLay one ( __lay ? dh dt ot w )
         : TexLay two ( __lay ot w )
         : TexRef t ( tex_join . k pool sc
-        ? dh ( tex_channel . dt source 0 ) ( tex_channel_of 1.0 )
-        ? dh ( tex_channel . dt source 1 ) ( tex_channel_of 1.0 )
-        ? dh ( tex_channel . dt source 2 ) ( tex_channel_of 1.0 )
+        ? dh ( __colour_of dt 0 F ) ( tex_channel_of 1.0 )
+        ? dh ( __colour_of dt 1 F ) ( tex_channel_of 1.0 )
+        ? dh ( __colour_of dt 2 F ) ( tex_channel_of 1.0 )
         cover 4 ? dh . dt srgb T one two 8 )
         ? >= . t tex 0 {
             = covered T
@@ -267,13 +300,13 @@ $ `usd_prim.nu`
             = . m mode partly
         } { ( tex_lose . k pool . ot source ) }
     } {}
-    ? & dh ! covered { = . m base_tex ( __placed dt ( tex_plain . k pool sc . dt source . dt srgb . dt way ) w ) } {}
+    ? & dh ! covered { = . m base_tex ( __placed dt ( __colours k sc dt F ) w ) } {}
     // light from it
     : UsTex et ( __tex s k q US_INPUTS_EMISSIVE_COLOR )
     = . m emit ( _us_color ( __value s q US_INPUTS_EMISSIVE_COLOR ) ( v3_zero ) )
     ? ( __usable k et w ) {
-        = . m emit ( v3_max ( v3_zero ) ( v3 ( __nth . et scale 0 1.0 ) ( __nth . et scale 1 1.0 ) ( __nth . et scale 2 1.0 ) ) )
-        = . m emit_tex ( __placed et ( tex_plain . k pool sc . et source . et srgb . et way ) w )
+        = . m emit ( __factor et T )
+        = . m emit_tex ( __placed et ( __colours k sc et T ) w )
     } {}
     // roughness and metalness
     : UsTex rt ( __tex s k q US_INPUTS_ROUGHNESS )
@@ -305,7 +338,7 @@ $ `usd_prim.nu`
     ? ( __usable k nt w ) {
         : f gy ( __nth . nt scale 1 2.0 )
         : i t ? >= gy 0.0 ( tex_plain . k pool sc . nt source F . nt way ) ( tex_mix . k pool sc ( tex_channel . nt source 0 )
-        @ TexChannel { . nt source 1 -1.0 1.0 } ( tex_channel . nt source 2 ) ( tex_channel_of 1.0 ) 3 F . nt way )
+        @ TexChannel { . nt source 1 -1.0 1.0 F } ( tex_channel . nt source 2 ) ( tex_channel_of 1.0 ) 3 F . nt way )
         = . m nrm_tex ( __placed nt t w )
     } {}
     : UsTex at ( __tex s k q US_INPUTS_OCCLUSION )

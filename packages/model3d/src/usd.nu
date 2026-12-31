@@ -229,9 +229,9 @@ $ `usd_skel.nu`
 // ── meshes ──
 
 // A mesh is what it is made of: every place that says something about it
-// besides where it stands, the materials it wears, and the shapes that move it.
-@ __mesh_key UsBuild b UsPrim p ( Vec UsWorn ) worn i anim → String {
-    : ~ String key ( string_new )
+// besides where it stands (and when, if it says something for times), the materials it wears, and the shapes that move it.
+@ __mesh_key UsBuild b UsPrim p b cloud ( Vec UsWorn ) worn i anim → String {
+    : ~ String key ( string_from ? cloud `cloud ` `` )
     : UsIndex ix ( vec_at [UsIndex] . . b s indexes . p index )
     : ~ i k . p from
     ~ < k ( vec_len [UsSite] . ix sites ) {
@@ -239,14 +239,16 @@ $ `usd_skel.nu`
         : UsLayer l ( vec_at [UsLayer] . . b s layers . a layer )
         : UsSpec sp ( vec_at [UsSpec] . l specs . a spec )
         : ~ b says >= . sp kid 0
+        : ~ b timed F
         : ~ i pr . sp prop
-        ~ & ! says >= pr 0 {
+        ~ >= pr 0 {
             : UsProp q ( vec_at [UsProp] . l props pr )
             : String t ( vec_at [String] . . . b s names text . q name )
-            ? | ( string_starts_with t `xformOp` ) | == . q name US_VISIBILITY ( string_starts_with t `material:` ) {} { = says T }
+            ? | ( string_starts_with t `xformOp` ) | == . q name US_VISIBILITY ( string_starts_with t `material:` ) {} { = says T ? >= ( us_prop_field l pr US_TIME_SAMPLES ) 0 { = timed T } {} }
             = pr . q next
         }
         ? says { ( string_push_int key . a layer ) ( string_push_char key 58 ) ( string_push_int key . a spec ) ( string_push_char key 32 ) } {}
+        ? & timed | != . a off 0.0 != . a scale 1.0 { ( string_push_char key 64 ) ( string_push_float key . a off ) ( string_push_char key 42 ) ( string_push_float key . a scale ) ( string_push_char key 32 ) } {}
         = k + k 1
     }
     ~ w worn { ( string_push_char key 109 ) ( string_push_int key . w number ) }
@@ -272,7 +274,7 @@ $ `usd_skel.nu`
             } {}
         } {}
     }
-    : String key ( __mesh_key b p worn . here anim )
+    : String key ( __mesh_key b p cloud worn . here anim )
     : i had ( _us_find_text . b meshes key )
     : i number ? >= had 0 had ? cloud ( __make_cloud b p worn sc ) ( __make_mesh b p here worn sets sc )
     ? | < number 0 ( us_bad . . b s state ) { ^ } {}

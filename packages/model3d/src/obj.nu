@@ -53,13 +53,16 @@ $ `mtl.nu`
     ( Vec b ) lines  // one, where there are any
 }
 
+// Where the text begins: past the mark that says it is UTF-8.
+@ __begins ( Slice u ) b → i { ^ ? & & == ( slice_byte b 0 ) 239 == ( slice_byte b 1 ) 187 == ( slice_byte b 2 ) 191 3 0 }
+
 // How many lines begin with `v`, `vt` and `vn`.
 : ObjCounts { i v i vt i vn }
 
 @ __count ( Slice u ) b → ObjCounts {
     : ~ ObjCounts c @ ObjCounts { 0 0 0 }
     : i n ( slice_len [u] b )
-    : ~ i at 0
+    : ~ i at ( __begins b )
     ~ < at n {
         ( _tx_blank b at )
         ? == ( slice_byte b at ) 118 {
@@ -154,7 +157,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
     : ~ i smooth 0
     : ~ ( Vec i ) corners ( vec_new [i] )
     : ~ ( Vec i ) cut ( vec_new [i] )
-    : ~ i at ? & & == ( slice_byte b 0 ) 239 == ( slice_byte b 1 ) 187 == ( slice_byte b 2 ) 191 3 0
+    : ~ i at ( __begins b )
     ~ < at n {
         ( _tx_blank b at )
         : i c ( slice_byte b at )
