@@ -47,6 +47,13 @@ strings are: the runtime object carries an application manifest whose
 file name it opens or lists are UTF-8 on all three Windows toolchains. That
 takes **Windows 10 version 1903** or later; an older Windows ignores the setting and the process keeps its ANSI code page.
 
+The same manifest says that a program takes **paths of more than 260
+characters** (`longPathAware`), nurlc and the other tools included. Windows
+gives them to such a program where the machine allows it: Windows 10 version
+1607 or later with `LongPathsEnabled` set to 1 under
+`HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`. Without that setting such a
+path is not found, as in any other program.
+
 The third Windows toolchain is the distro `mingw-w64`
 (`x86_64-w64-mingw32-gcc`), which the hosted playground's `/build_windows`
 cross-compiles with. It targets the older `msvcrt.dll`, not UCRT, and mingw
