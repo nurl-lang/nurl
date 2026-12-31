@@ -2,6 +2,8 @@
 
 ## [0.5.0] — 2026-12-31
 
+Requires NURL 0.109.0 (`Atomics`).
+
 A database is marked version 4 when it is opened, and nurldb 0.4 cannot open it after that. Its indexes are made again then, once, from its tables: that takes about as long as `CREATE INDEX` for each. If the process ends meanwhile, the next one begins it anew. Where an earlier version has let a key into a unique index twice, that is said on standard error, with the number of such rows; they all stay, and both are found by their key.
 
 ### Data loss

@@ -160581,6 +160581,10 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     ( emit_jdrop_thunk dynty mangle )
 }
 
+// Is the k-th name of g_dyn_needed a trait's? A signature may name what is none
+// (scan_skip_type notes it before all traits are known); that is said where it is compiled.
+@ __dyn_is_trait i k → b { ^ != 0 ( nurl_sym_len2 g_trait_syms ( word_at g_dyn_needed k ) `__istrait` ) }
+
 // ensure_dyn_types_emitted: at module scope, before parse_program, emit every
 // needed `%dyn.<T>` type definition (sized-type allocas need the def first),
 // then their synthesized Drop functions.
@@ -160590,12 +160594,12 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     : i n ( wv_len g_dyn_needed )
     : ~ i k 0
     ~ < k n {
-        ( nurl_print `%dyn.` ) ( nurl_print ( word_at g_dyn_needed k ) ) ( nurl_print ` = type { i8*, i8* }\n` )
+        ? ( __dyn_is_trait k ) { ( nurl_print `%dyn.` ) ( nurl_print ( word_at g_dyn_needed k ) ) ( nurl_print ` = type { i8*, i8* }\n` ) } {}
         = k + k 1
     }
     // Pass 2: synthesized drop functions (reference the type defs above).
     = k 0
-    ~ < k n { ( emit_dyn_drop_fn ( word_at g_dyn_needed k ) ) = k + k 1 }
+    ~ < k n { ? ( __dyn_is_trait k ) { ( emit_dyn_drop_fn ( word_at g_dyn_needed k ) ) } {} = k + k 1 }
 }
 
 // scan_dyn_types: a body-aware pre-pass collecting every trait genuinely used
@@ -161288,9 +161292,12 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // struct passed where the trait object is declared reached clang as
     // invalid IR, or ran with its second field taken for the vtable
     // (agora #275).
+    // Noted here, too: scan_dyn_types reads the program's own file, and a
+    // module may take an object that nothing in the program makes.
     ? == tt TT_PERCENT {
         ( nurl_lex_advance lex )
         ? ! ( is_ident_tok ( nurl_lex_type lex ) ) { ^ 0 } {}
+        ( dyn_note_needed ( nurl_lex_val lex ) )
         ( nurl_lex_advance lex )
         ^ 1
     } {}
@@ -162803,7 +162810,7 @@ unsafe @ __print_unwind → v { ( nurl_print_buf_unwind ) }
 // caller lets it (--split=), a clang to a processor: each is machine code by itself
 // too, and a plain link joins them. What a part has to itself is `internal` in
 // it, and what it calls of another it has a copy of, where that is small
-// (SPLIT_REP_MAX) or marked `inline`. examples/find.nu, 0.8 MB, on four processors:
+// (SPLIT_REP_WHOLE), marked `inline`, or named by one function. examples/find.nu, 0.8 MB, on four processors:
 // half of the time, the same size and speed.
 : i WHOLE_MAX 409600
 : i WHOLE_PART 163840  // …no part smaller than this
@@ -162843,6 +162850,12 @@ unsafe @ __print_unwind → v { ( nurl_print_buf_unwind ) }
 // it calls and those copies' own small callees, no others: copying every
 // small function everywhere cost a large program's build a quarter more.
 : i SPLIT_REP_MAX 1600
+: i SPLIT_REP_WHOLE 2400  // …where the parts are machine code by themselves (g_whole)
+// In a program that is written in parts of machine code, a function that one other
+// alone names is copied up to this size: LLVM inlines such a one whatever its size,
+// if it sees the caller, and drops the one that is left behind (AGORA-2207).
+: i SPLIT_ONE_MAX 32000
+: ~ i g_split_callers 0  // i64[n]: how many other functions name it (__sp_find_callers); 0 no such count
 
 : ~ i g_split_fh 0  // FILE* of the part being written, as an integer
 // The module text, as an integer cast of a BORROWED `s`. Deliberately
@@ -170629,10 +170642,20 @@ unsafe @ __sp_close → v {
 // that every x86-64 has is marked so for its callers' sake: they hand it over in
 // other places, once they are compiled for a CPU that has them.)
 @ __sp_copied i fi → b {
-    ? <= ( nt_get g_split_size fi ) SPLIT_REP_MAX { ^ T } {}
+    : i sz ( nt_get g_split_size fi )
+    ? <= sz ? g_whole SPLIT_REP_WHOLE SPLIT_REP_MAX { ^ T } {}
+    ? & != 0 g_split_callers <= sz SPLIT_ONE_MAX { ? == 1 ( nt_get g_split_callers fi ) { ^ T } {} } {}
     : i st ( nt_get g_dce_start fi )
     : i en ( nt_get g_dce_end fi )
     ^ >= ( ir_find st - ( __sp_line_end st en ) st `alwaysinline` ) 0
+}
+
+// Is it copied for no other reason than that one function names it?
+@ __sp_only_named i fi → b {
+    ? <= ( nt_get g_split_size fi ) ? g_whole SPLIT_REP_WHOLE SPLIT_REP_MAX { ^ F } {}
+    : i st ( nt_get g_dce_start fi )
+    : i en ( nt_get g_dce_end fi )
+    ^ < ( ir_find st - ( __sp_line_end st en ) st `alwaysinline` ) 0
 }
 
 // Is the function in module bytes [st, en) a marked one's: a clone, or the
@@ -170640,6 +170663,22 @@ unsafe @ __sp_close → v {
 @ __sp_marked i st i en → b {
     : i n - en st
     ^ | | >= ( ir_find st n `.x86v3(` ) 0 >= ( ir_find st n `.base(` ) 0 >= ( ir_find st n `"target-features"` ) 0
+}
+
+// How many functions name each, in g_split_callers: two for one that module scope
+// names, which is in every part or none.
+@ __sp_find_callers PartRefs r i n → v {
+    = g_split_callers ( nt_new n )
+    : ~ i fi 0
+    ~ <= fi n {
+        : ~ i e ( vec_at [i] . r first fi )
+        ~ < e ( vec_at [i] . r first + fi 1 ) {
+            : i to ( vec_at [i] . r to e )
+            ? != to fi { ( nt_set g_split_callers to + ( nt_get g_split_callers to ) ? == fi n 2 1 ) } {}
+            = e + e 1
+        }
+        = fi + fi 1
+    }
 }
 
 // Which parts each copyable function goes to: those whose own functions
@@ -170654,14 +170693,14 @@ unsafe @ __sp_close → v {
             ( nt_set g_split_repmask fi | ( nt_get g_split_repmask fi ) << 1 - g_split_n 1 )
             ( vec_push [i] queue fi )
         } {}
-        ? != 0 ( nt_get g_dce_live fi ) { ( __sp_rep_give r fi ( __sp_parts_of fi ) queue ) } {}
+        ? != 0 ( nt_get g_dce_live fi ) { ( __sp_rep_give r fi ( __sp_parts_of fi ) F queue ) } {}
         = fi + fi 1
     }
     // (A function is in the queue again for each part it is given later.)
     : ~ i qh 0
     ~ < qh ( vec_len [i] queue ) {
         = fi ( vec_at [i] queue qh )
-        ( __sp_rep_give r fi ( nt_get g_split_repmask fi ) queue )
+        ( __sp_rep_give r fi ( nt_get g_split_repmask fi ) T queue )
         = qh + qh 1
     }
 }
@@ -170674,11 +170713,15 @@ unsafe @ __sp_close → v {
 }
 
 // The parts `parts` have function `fi`: they get a copy of each copyable one it names.
-@ __sp_rep_give PartRefs r i fi i parts ( Vec i ) queue → v {
+// (`copy`: what they have is a copy. A large one that `fi` alone names goes where the
+// original of `fi` is, or its one copy, if `fi` is such a one itself, and no further: a
+// small function that all parts call would take everything behind it into each.)
+@ __sp_rep_give PartRefs r i fi i parts b copy ( Vec i ) queue → v {
+    : b many && copy ! ( __sp_only_named fi )
     : ~ i e ( vec_at [i] . r first fi )
     ~ < e ( vec_at [i] . r first + fi 1 ) {
         : i idx ( vec_at [i] . r to e )
-        ? != 0 ( nt_get g_split_rep idx ) {
+        ? && != 0 ( nt_get g_split_rep idx ) ! & many ( __sp_only_named idx ) {
             : i has ( nt_get g_split_repmask idx )
             : i want | has & parts ^^ -1 ( __sp_parts_of idx )
             ? != has want { ( nt_set g_split_repmask idx want ) ( vec_push [i] queue idx ) } {}
@@ -170769,7 +170812,7 @@ unsafe @ __sp_close → v {
 
 // Which functions a part has to itself: g_split_ext is 1 for those that the module
 // scope names, or another part - its own functions or its copies - with no copy
-// there, or that have one.
+// there. (A copy is its part's own as well.)
 @ __sp_find_ext PartRefs r i n → v {
     = g_split_ext ( nt_new + n 1 )
     : ~ i fi 0
@@ -170777,7 +170820,6 @@ unsafe @ __sp_close → v {
         // (Behind the functions: module scope, which may be in any part.)
         : i copies ? < fi n ( nt_get g_split_repmask fi ) 0
         : i parts ? == fi n -1 ? == g_split_n ( nt_get g_split_part fi ) 0 | copies ( __sp_parts_of fi )
-        ? != 0 copies { ( nt_set g_split_ext fi 1 ) } {}
         : ~ i e ( vec_at [i] . r first fi )
         ~ < e ( vec_at [i] . r first + fi 1 ) {
             : i idx ( vec_at [i] . r to e )
@@ -170980,7 +171022,7 @@ unsafe @ __sp_close → v {
     // does: a 1 MB function (gen_call) no longer rides on a part that was
     // nearly full.
     // (A whole program's: at the best place near there, __sp_cut.)
-    ? g_whole { ( __sp_find_cuts refs n ) } {}
+    ? g_whole { ( __sp_find_cuts refs n ) ( __sp_find_callers refs n ) } {}
     : ~ i cut 0  // …the first function of the next part
     : ~ i cur 0  // part being filled
     : ~ i acc 0  // bytes in it so far
@@ -171026,7 +171068,7 @@ unsafe @ __sp_close → v {
                     } } } }
         = fi + fi 1
     }
-    ? g_whole { ( nt_free g_split_cost ) = g_split_cost 0 } {}
+    ? g_whole { ( nt_free g_split_cost ) = g_split_cost 0 ( nt_free g_split_callers ) = g_split_callers 0 } {}
     ( __sp_pin_free )
     ( __sp_compact n cur simd_part pinned own_part )
     ( __sp_rep_masks refs n )
@@ -171068,9 +171110,15 @@ unsafe @ __sp_close → v {
                 = g_wp_apart F
                 ? == + g_split_n 1 ( nt_get g_split_part fi ) { ( __ir_write_function st en 1 ) } {
                     ? == 0 & ( nt_get g_split_repmask fi ) << 1 k { ( __sp_declare_fn st en fi ) } {
-                        // A copy: `define <ret> @f(…)` → `define linkonce_odr <ret> @f(…)`
-                        ( nurl_print `define linkonce_odr ` )
+                        // A copy: `define <ret> @f(…)` → `define linkonce_odr <ret> @f(…)`,
+                        // or, of a part that is machine code by itself, `internal`: LLVM
+                        // inlines a function whose one caller it sees only where no other
+                        // file may call it (AGORA-2207).
+                        ? g_whole { = g_wp_apart != 0 ( nt_get g_wp_big fi ) } {}
+                        ( nurl_print ? g_whole `define internal ` `define linkonce_odr ` )
+                        = g_ir_local g_whole
                         ( __ir_write_function + st 7 en 1 )
+                        = g_ir_local F
                     }
                 }
             }
