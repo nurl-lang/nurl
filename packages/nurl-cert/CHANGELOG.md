@@ -1,11 +1,17 @@
 # Changelog
 
-## [0.33.27] — 2026-12-31
+## [0.33.28] — 2026-12-31
 
 ### Fixed
 
 - **More closures' environments that are never let go** (AGORA-2221) could be `validated`: a copy that the function makes (`nurl_closure_own_copy`, `nurl_closure_clone`), one that a container took a copy of, one that a call gives, and one in a part of a slot where another closure is put.
 - **A name of the reader's own** (AGORA-2221). Where paths meet only to return, and where a counted handle is kept in a slot, `tv` reads the function with registers of its own; one whose function has such a name already is left as it is.
+
+## [0.33.27] — 2026-12-31
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2169) where a closure that changes what it is run on (`( locked_with a \ ( Vec T ) w → v { ( vec_push w x ) } )`) is written in a function that has no term. What a closure's code does to its parameters is collected by its type, at the literals of the program, and that literal was not among them: the code's parameter was taken for one it only reads, and its own push refused. It has the modes its own summary says now. `nproxy` is accepted (705 functions, none refused, 305 assumed).
 
 ## [0.33.26] — 2026-12-31
 

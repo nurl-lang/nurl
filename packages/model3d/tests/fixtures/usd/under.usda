@@ -1,0 +1,16 @@
+#usda 1.0
+
+over "World"
+{
+    def Sphere "Ball"
+    {
+        double radius = 2
+        color3f[] primvars:displayColor = [(1, 0, 0)]
+    }
+
+    over "Solid"
+    {
+        # weaker than what the main file says
+        token visibility = "invisible"
+    }
+}
