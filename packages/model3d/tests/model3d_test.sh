@@ -108,6 +108,29 @@ splat nan 0 >s.ply
 splat 1 1000 >s.ply
 ./model3d check s.ply >/dev/null && { echo "FAIL a splat without end is whole"; exit 1; }
 echo "ok   splats have bounds and are looked at"
+# small files that ask for much: one long name, or one long list, used three thousand
+# times. What a file says once may not cost as often as it is pointed at: each is read
+# or refused within two gigabytes
+mkdir hungry
+awk -v dir=hungry 'BEGIN {
+    name = "n"; while (length(name) < 1000000) name = name name; name = substr(name, 1, 1000000); times = 3000
+    head = "#usda 1.0\n( metersPerUnit = 1 )\n"; one = "((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1))"
+    tri = "uniform token subdivisionScheme = \"none\"\nint[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n"
+    f = dir "/prim.usda"; printf "%sdef \"p\" { def Mesh \"%s\" { %s } }\n", head, name, tri > f; for (i = 0; i < times; i++) printf "def \"x%d\" ( references = </p> ) {}\n", i > f; close(f)
+    f = dir "/shape.usda"; printf "%sdef BlendShape \"b\" { uniform vector3f[] offsets = [(0, 0, 1)]\nuniform int[] pointIndices = [0] }\ndef \"p\" { def Mesh \"m\" { %suniform token[] skel:blendShapes = [\"%s\"]\nrel skel:blendShapeTargets = </b> } }\n", head, tri, name > f; for (i = 0; i < times; i++) printf "def \"x%d\" ( references = </p> ) { over \"m\" { double said = %d } }\n", i, i > f; close(f)
+    f = dir "/joints.usda"; printf "%sdef SkelRoot \"r\" { def Skeleton \"s\" { uniform token[] joints = [", head > f; for (i = 0; i < 2000; i++) printf "%s\"j%d\"", (i ? ", " : ""), i > f; printf "]\nuniform matrix4d[] restTransforms = [" > f; for (i = 0; i < 2000; i++) printf "%s%s", (i ? ", " : ""), one > f; print "] } }" > f; for (i = 0; i < times; i++) printf "def \"x%d\" ( references = </r> ) {}\n", i > f; close(f)
+    f = dir "/targets.gltf"; printf "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":36,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}],\"meshes\":[{\"extras\":{\"targetNames\":[\"%s\"]},\"primitives\":[", name > f; for (i = 0; i < times; i++) printf "%s{\"attributes\":{\"POSITION\":0},\"targets\":[{}]}", (i ? "," : "") > f; print "]}]}" > f; close(f)
+    f = dir "/nodes.dae"; printf "<COLLADA version=\"1.4.1\"><library_nodes><node id=\"l\" name=\"%s\"/></library_nodes><library_visual_scenes><visual_scene id=\"s\">", name > f; for (i = 0; i < times; i++) printf "<node><instance_node url=\"#l\"/></node>" > f; print "</visual_scene></library_visual_scenes><scene><instance_visual_scene url=\"#s\"/></scene></COLLADA>" > f; close(f)
+    f = dir "/skins.dae"; printf "<COLLADA version=\"1.4.1\"><library_geometries><geometry id=\"g\"><mesh><source id=\"p\"><float_array count=\"9\">0 0 0 1 0 0 0 1 0</float_array><technique_common><accessor count=\"3\" stride=\"3\"/></technique_common></source><vertices id=\"v\"><input semantic=\"POSITION\" source=\"#p\"/></vertices><triangles material=\"s\" count=\"1\"><input semantic=\"VERTEX\" source=\"#v\" offset=\"0\"/><p>0 1 2</p></triangles></mesh></geometry></library_geometries><library_controllers><controller id=\"k\"><skin source=\"#g\"><source id=\"kj\"><Name_array count=\"1\">%s</Name_array></source><source id=\"kw\"><float_array count=\"1\">1</float_array></source><joints><input semantic=\"JOINT\" source=\"#kj\"/></joints><vertex_weights count=\"3\"><input semantic=\"JOINT\" source=\"#kj\" offset=\"0\"/><input semantic=\"WEIGHT\" source=\"#kw\" offset=\"1\"/><vcount>1 1 1</vcount><v>0 0 0 0 0 0</v></vertex_weights></skin></controller></library_controllers><library_visual_scenes><visual_scene id=\"s\"><node id=\"j\" sid=\"%s\"/>", name, name > f; for (i = 0; i < times; i++) printf "<node><instance_controller url=\"#k\"><bind_material><technique_common><instance_material symbol=\"s%d\" target=\"#m\"/></technique_common></bind_material></instance_controller></node>", i > f; print "</visual_scene></library_visual_scenes><scene><instance_visual_scene url=\"#s\"/></scene></COLLADA>" > f; close(f)
+}'
+if (ulimit -v 2000000) 2>/dev/null; then
+    for f in hungry/*; do
+        (ulimit -v 2000000; ./model3d info "$f") >hungry.out 2>&1; rc=$?
+        [ $rc -eq 0 ] || { [ $rc -eq 1 ] && grep -q 'unfolds' hungry.out; } || { cut -c1-200 hungry.out | tail -3; echo "FAIL $f (exit code $rc): a small file takes two gigabytes"; exit 1; }
+    done
+    echo "ok   small files that ask for much"
+else echo "     (no limit on memory here: small files that ask for much are not tried)"; fi
+
 # a Collada file for the damage: a polygon with a hole, two sets of
 # coordinates, a skin with a corner on no joint, steps between straight ways, a
 # node that stands for another

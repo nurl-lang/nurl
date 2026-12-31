@@ -186,7 +186,7 @@ $ `fbx_tree.nu`
 // An object's class, its third property: "Mesh", "LimbNode", "Skin", ….
 @ fb_class_is FbFile w i o s class → b { ^ ( fb_is . w d . ( fb_obj w o ) rec 2 class ) }
 
-@ fb_name FbFile w i o → String { ^ ( fb_object_name . w d . ( fb_obj w o ) rec ) }
+@ fb_name FbFile w i o → String { ^ ( _tx_name ( string_bytes ( fb_object_name . w d . ( fb_obj w o ) rec ) ) ) }
 
 // ── properties ──
 

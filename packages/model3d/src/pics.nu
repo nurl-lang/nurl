@@ -95,7 +95,7 @@ $ `files.nu`
                 : ~ b again F
                 ?? ( __knows p same ) {
                     T t → {
-                        : i is ? & >= t 0 ( _pics_take p n ) t ( _pics_lost sc ( string_data ( _base_name name ) ) )
+                        : i is ? & >= t 0 ( _pics_take p n ) t ( _pics_lost sc ( string_data ( _tx_name ( string_bytes ( _base_name name ) ) ) ) )
                         ( __learn p key is )
                         ^ is
                     }
@@ -117,7 +117,7 @@ $ `files.nu`
         ? ( _pics_take p ( _image_bytes o ) ) { = pic ( image_clone o ) } {}
     } {}
     : b there > . pic width 0
-    : i n ( scene_texture sc ( texture_new ( string_data ( _base_name name ) ) pic srgb ) )
+    : i n ( scene_texture sc ( texture_new ( string_data ( _tx_name ( string_bytes ( _base_name name ) ) ) ) pic srgb ) )
     : i is ? there n -1
     ( __learn p key is )
     ? > ( string_len same ) 0 { ( __learn p same is ) } {}

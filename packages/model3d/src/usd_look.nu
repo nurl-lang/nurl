@@ -258,7 +258,7 @@ $ `usd_prim.nu`
 @ __make inout UsStage s inout UsLooks k UsPrim p inout Scene sc → UsWorn {
     : ~ UsWorn w @ UsWorn { -1 0 0 F }
     : UsEnd e ( __source s p US_OUTPUTS_SURFACE )
-    : String name ( us_text . s names ( us_last . s names . p path ) )
+    : String name ( us_text_name . s names ( us_last . s names . p path ) )
     ? & . e shader == ( __id s . e p ) US_T_USD_PREVIEW_SURFACE {} { ^ w }
     : UsPrim q . e p
     : UsTex dt ( __tex s k q US_INPUTS_DIFFUSE_COLOR )
