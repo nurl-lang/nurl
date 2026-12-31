@@ -41330,7 +41330,9 @@ inline @ st_nextv i st i v → i {
         ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
         : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
         : i whose ? < sm 0 0 ( eng_ret_whose f sm )
-        ? | == whose 2 & >= sm 0 ( eng_ret_views_arg f sm ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#rl#` number ) `1` ) } {}
+        // (…only where nothing was said: a result that is the caller's own and
+        // holds a view beside, `!( Slice u ) E`, is released.)
+        ? | == whose 2 && && == whose 0 >= sm 0 ( eng_ret_views_arg f sm ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#rl#` number ) `1` ) } {}
         // (`o`: the caller's own where codegen's tables say lent; `d`: nothing
         // for it to answer per call; `m`: it answers per call)
         ? == whose 1 { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#o` number ) `1` ) } {}
@@ -43627,7 +43629,15 @@ unsafe @ core_flush i syms → v {
     | | == tt TT_TILDE | == tt TT_OROR == tt TT_ANDAND | | == tt TT_LPAREN == tt TT_LBRACE | | == tt TT_AT == tt TT_LBRACK == tt TT_QUESTQUEST
     ? __opens { = g_open_op_tt tt = g_open_op_pos ( nurl_lex_cur_start lex ) = g_open_op_line ( nurl_lex_line lex ) } {}
     = g_opens_new F
+    : b __operand && == 1 g_ret_forbidden == 0 g_did_ret
     : s v ( __gen_expr_level lex syms cg )
+    // An operand (g_ret_forbidden) that leaves, a block `{ ( free t ) break }`
+    // or a select whose every arm does, hands back no register at all: whatever
+    // took it emitted an instruction with nothing in its place. Mostly an
+    // arity trap: `? == 3 { … break } {}`, an `==` one operand short.
+    ? && __operand == 0 ( nurl_str_len v )
+    { ( die_pos lex g_open_op_line + ( __open_op_col0 lex ) 1 `this operand does not come to its end: it returns or leaves the loop, so what reads it gets no value. Where none was meant, the operator before it is one operand SHORT and has taken what follows for one: every NURL operator has fixed arity and no closing bracket, so count the operands before it.` ) }
+    {}
     = g_open_op_tt __oot = g_open_op_pos __oop = g_open_op_line __ool
     ? == 1 g_core_live {
         ( core_expr_exit __ch0 tt __ca0 v )
@@ -43772,7 +43782,7 @@ unsafe @ core_flush i syms → v {
     : i __at ( nurl_lex_cur_start lex )
     : i source_tt ( __value_tt lex syms )
     : s source_val ( nurl_lex_val lex )
-    : s v ( gen_expr lex syms cg )
+    : s v ( gen_operand lex syms cg )
     ( bck_save_expr_carriers syms `__last_arith_params__` source_tt source_val )
     : s lt ( nurl_get_last_type )
     ( die_if_void lex v `complement '~'` )
@@ -46897,21 +46907,6 @@ unsafe @ core_flush i syms → v {
     // (dead_store_both_arms_ret), so die_if_void itself stays value-only.
     ? | & ( seq lv `undef` ) ( seq lt `void` ) & ( seq rv `undef` ) ( seq rt `void` )
     { ( die_stmt lex `an operand of this binary operator is a call that returns 'v', so it has no value to combine. Usually the operator is one operand SHORT and has swallowed the following statement: every NURL operator has fixed arity and no closing bracket, so count the operands before this one. If the call was meant to run for its effect, put it on its own line.` ) }
-    {}
-    // The THIRD spelling of "no value", and the one neither check above
-    // sees: the EMPTY string. A block that terminates — `{ ( free t )
-    // break }`, or one ending in `^` / `continue` — hands back no
-    // register at all rather than `undef`, so `? == 3 { … break } {}`
-    // (an `==` one operand short, swallowing the then-block) emitted
-    //
-    //     %r8 = icmp eq i64 3,
-    //
-    // with nothing after the comma, and clang answered `expected value
-    // token` on the NEXT line. Found by deleting one token from
-    // loop_break_continue.nu with the clang oracle on. Same arity trap,
-    // same cure, third spelling.
-    ? & | == 0 ( nurl_str_len lv ) == 0 ( nurl_str_len rv ) == __bin_dr0 0
-    { ( die_stmt lex `an operand of this binary operator produces no value — a block that BREAKS, CONTINUES or RETURNS hands back no register at all. Usually the operator is one operand SHORT and has swallowed the block that follows it: every NURL operator has fixed arity and no closing bracket, so count the operands before this one.` ) }
     {}
     // The same cause, the other outcome. A block operand ending in `^`
     // does hand back a register — the one the `^` returned — and the
@@ -71129,7 +71124,7 @@ unsafe @ __sym_snapshot i syms s name → s {
     : s old_cond_sdepth ( __loop_cond_sdepth_enter syms )
     : i __cl_t g_core_tmp_n
     : i __cl_at ? == 1 g_core_live ( core_loop_begin ) -1
-    : ~ s cv ( gen_expr lex syms cg )
+    : ~ s cv ( gen_operand lex syms cg )
     ( nurl_sym_def syms `__loop_sdepth__` old_cond_sdepth )
     = g_cond_depth - g_cond_depth 1
     // (A call in the condition that leaves an argument viewing itself: the
@@ -109588,7 +109583,8 @@ unsafe @ bck_hash_all s v → i {
         : s __ajpb0 ? __aj ( nurl_str_cat g_jpb_list `` ) ``
         ? __aj { = g_jpb_list `` = g_jpb_open 0 } {}
         = g_join_cur ? && __aj != 0 ( nurl_sym_len2 syms ptr `__depth` ) + ( __reg_num ptr ) 1 0
-        : ~ s val ( gen_operand lex syms cg )
+        // (a block that gives none: __value_left_check, by the name)
+        : ~ s val ? == bck_rhs_tt TT_LBRACE ( gen_expr lex syms cg ) ( gen_operand lex syms cg )
         = g_join_cur 0
         : s __ajpb ? __aj ( nurl_str_cat g_jpb_list `` ) ``
         ? __aj { = g_jpb_list ( __keep __ajpb0 ) } {}
@@ -114676,7 +114672,7 @@ inline @ __gen_member_any i lex i syms i cg → s {
         ? | ( seq k `e` ) ( seq k `E` ) { = cure ` An enum has variants, not fields: match it with '?? x { … }'.` } {}
         ? ( seq k `d` ) { = cure ( nurl_str_cat3 ` A trait object's methods are called: '( ` fname ` x )'.` ) } {}
     }
-    ( die_pos lex line col ( nurl_str_cat3 `type '` ( llvm_to_nurl ot ) ( nurl_str_cat4 `' has no field '` fname `'.` cure ) ) )
+    ( die_pos lex line col ( nurl_str_cat3 `type '` ( llvm_to_nurl ot ) ( nurl_str_cat4 `' has no field '` ( __one_line fname ) `'.` cure ) ) )
 }
 
 // The field of struct `nm` whose name is one edit from `want`, else "".
@@ -116341,7 +116337,7 @@ inline @ gen_agg_lit i lex i syms i cg → s {
         ? && != 0 ( nurl_str_len __argk ) != fld_first_tt TT_AT { ( nurl_sym_def syms `__agg_arg_sink__` `` ) } {}
         ? & == fld_first_tt TT_AT != 0 ( nurl_str_len __argk ) { = g_arg_boxed ? | __arg_box & & != enum_paycount -1 ! agg_is_wrap > idx 0 1 0 } {}
         : i __core_cp g_core_code_n
-        : ~ s fval ( gen_expr lex syms cg )
+        : ~ s fval ( gen_operand lex syms cg )
         // (A raw string is loaded where it stands, before the fields behind it run.
         // AGORA-1926)
         ? == 1 g_core_live { ( core_arg_read __core_cp ( core_fld_how syms ( nurl_get_last_type ) ) ( nurl_get_last_type ) ) } {}
@@ -118325,7 +118321,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ( nurl_sym_def syms `__last_call_ret_owned__` `` )
         : i __esxn0 g_sx_n
         : i __core_cp g_core_code_n
-        : ~ s v ( gen_expr lex syms cg )
+        : ~ s v ( gen_operand lex syms cg )
         ? == 1 g_core_live { ( core_arg_read __core_cp ( core_fld_how syms ( nurl_get_last_type ) ) ( nurl_get_last_type ) ) } {}
         : ~ s vt ( nurl_get_last_type )
         // (What the element views: only an element that can hold a view
@@ -138156,6 +138152,7 @@ unsafe @ __lazy_scan → v {
     ? ( is_ident_tok ( nurl_lex_type lex ) )
     { : s cname ( nurl_lex_val lex )
         ( __void_held_check lex lt `a global declaration's type` __ct_line __ct_col )
+        ? __ct_parsed { ( check_type_known lex syms lt `a global declaration's type` __ct_line __ct_col ) } {}
         // Unknown declared type. `: PI_FIXED i 314` used to emit
         // `@i = global %PI_FIXED zeroinitializer` — an undefined named
         // type only the LLVM verifier rejected, far from the source.

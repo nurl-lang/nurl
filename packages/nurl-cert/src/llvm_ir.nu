@@ -219,40 +219,46 @@ $ `util.nu`
     ^ F
 }
 
-// Read one LLVM type starting at t[i0] (spaces skipped).
-// Returns normalized type (or none) and sets `end_idx` to the index after the type.
-@ ll_take_type ( Slice u ) t i i0 inout i end_idx → ?String {
+// The first byte from `i0` on that is no space.
+@ ll_skip_sp ( Slice u ) t i i0 → i {
+    : ~ i i i0
+    ~ & < i ( slice_len [u] t ) == ( slice_byte t i ) 32 { = i + i 1 }
+    ^ i
+}
+
+// Where the type at `i0` (past spaces) ends; -1 where there is none.
+@ __ll_type_end ( Slice u ) t i i0 → i {
     : i n ( slice_len [u] t )
     : ~ i i i0
     ~ & < i n == ( slice_byte t i ) 32 { = i + i 1 }
     : i st i
-    ? >= i n { ^ @ ?String { F } } {}
+    ? >= i n { ^ -1 } {}
     : ~ i j i
     : i c0 ( slice_byte t i )
     ? ( ll_is_open c0 ) {
         = j ( ll_balanced t i )
-        ? < j 0 { ^ @ ?String { F } } {}
+        ? < j 0 { ^ -1 } {}
     } {
         ? == c0 37 {
             // `%"..."` or `%[\w.$-]+`
             ? & < + i 1 n == ( slice_byte t + i 1 ) 34 {
                 = j + i 2
                 ~ & < j n != ( slice_byte t j ) 34 { = j + j 1 }
-                ? >= j n { ^ @ ?String { F } } {}
+                ? >= j n { ^ -1 } {}
                 = j + j 1
             } {
                 = j + i 1
                 ~ & < j n ( ll_is_id_ch ( slice_byte t j ) ) { = j + j 1 }
-                ? == j + i 1 { ^ @ ?String { F } } {}
+                ? == j + i 1 { ^ -1 } {}
             }
         } {
             // `[a-z][\w]*`
-            ? ! & >= c0 97 <= c0 122 { ^ @ ?String { F } } {}
+            ? ! & >= c0 97 <= c0 122 { ^ -1 } {}
             = j + i 1
             ~ & < j n | | ( ll_is_alpha ( slice_byte t j ) ) ( ll_is_digit ( slice_byte t j ) ) == ( slice_byte t j ) 95 {
                 = j + j 1
             }
-            ? ( __ll_is_not_type t st j ) { ^ @ ?String { F } } {}
+            ? ( __ll_is_not_type t st j ) { ^ -1 } {}
         }
     }
     : ~ b cont T
@@ -274,8 +280,16 @@ $ `util.nu`
             }
         }
     }
+    ^ j
+}
+
+// Read one LLVM type starting at t[i0] (spaces skipped).
+// Returns normalized type (or none) and sets `end_idx` to the index after the type.
+@ ll_take_type ( Slice u ) t i i0 inout i end_idx → ?String {
+    : i j ( __ll_type_end t i0 )
+    ? < j 0 { ^ @ ?String { F } } {}
     = end_idx j
-    ^ @ ?String { T ( ll_norm_type t st j ) }
+    ^ @ ?String { T ( ll_norm_type t ( ll_skip_sp t i0 ) j ) }
 }
 
 // Split t[a..z) at commas outside `({[<` brackets.
@@ -324,6 +338,18 @@ $ `util.nu`
 @ ll_operand s a b ptr_only → LlOp {
     : ( Slice u ) t ( slice_of_str a )
     ^ ( __ll_operand_in t 0 ( slice_len [u] t ) ptr_only )
+}
+
+// The pointer that the operand `T* %p` in [a, z) names, its type passed over; empty where it is none.
+@ __ll_ptr_in ( Slice u ) t i a i z → String {
+    : ( Slice u ) w ( slice_window [u] t 0 z )
+    : i e ( __ll_type_end w a )
+    ? < e 0 { ^ ( string_new ) } {}
+    : i p ( ll_skip_ws w e z )
+    : ~ i q p
+    ~ & < q z ! ( ll_is_ws ( slice_byte w q ) ) { = q + q 1 }
+    : String fw ( ll_cut w p - q p )
+    ^ ? ( ll_is_ptr_val ( string_data fw ) ) fw ( string_new )
 }
 
 // …the operand `t` holds from `a` up to `z`.
@@ -471,9 +497,9 @@ $ `util.nu`
     : i cm ( ll_skip_ws t e0 n )
     ? | >= cm n != ( slice_byte t cm ) 44 { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
     : i z ( __ll_top_comma t + cm 1 n )
-    : LlOp po ( __ll_operand_in t ( ll_skip_ws t + cm 1 z ) z T )
-    ? ! . po ok { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
-    ^ @ LlLoad { 1 reg ty . po val }
+    : String po ( __ll_ptr_in t ( ll_skip_ws t + cm 1 z ) z )
+    ? == 0 ( string_len po ) { ^ @ LlLoad { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    ^ @ LlLoad { 1 reg ty po }
 }
 
 : LlStore {
@@ -497,9 +523,9 @@ $ `util.nu`
     ? >= c0 n { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
     : LlOp vo ( __ll_operand_in t ( ll_skip_ws t p c0 ) c0 F )
     : i c1 ( __ll_top_comma t + c0 1 n )
-    : LlOp po ( __ll_operand_in t ( ll_skip_ws t + c0 1 c1 ) c1 T )
-    ? | ! . vo ok ! . po ok { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
-    ^ @ LlStore { 1 . vo val . po val . vo ty }
+    : String po ( __ll_ptr_in t ( ll_skip_ws t + c0 1 c1 ) c1 )
+    ? | ! . vo ok == 0 ( string_len po ) { ^ @ LlStore { -1 ( string_new ) ( string_new ) ( string_new ) } } {}
+    ^ @ LlStore { 1 . vo val po . vo ty }
 }
 
 // Does `line` start with optional `%r = ` + optional `tail|musttail|notail ` + `call` word boundary?
@@ -1048,6 +1074,41 @@ $ `util.nu`
     ^ F
 }
 
+// A mark at each place that a register of `m` may have by its last two letters and its length: one
+// whose place has none is not in `m`, and is not looked for (ll_names_marked).
+@ ll_marks ( HashMap String i ) m → ( Vec b ) {
+    : ( Vec b ) out ( vec_zeroed [b] 512 )
+    : ( Vec String ) ks ( map_keys [String i] m )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ks ) {
+        : ( Slice u ) t ( slice_of_str ( string_data ( vec_at [String] ks k ) ) )
+        ( vec_set [b] out ( __ll_mark t 0 ( slice_len [u] t ) ) T )
+        = k + k 1
+    }
+    ^ out
+}
+
+@ __ll_mark ( Slice u ) t i a i z → i {
+    ? < - z a 2 { ^ 0 } {}
+    ^ % + + * 10 ( slice_byte t - z 2 ) ( slice_byte t - z 1 ) * 128 - z a 512
+}
+
+// ll_names_one, by the marks of `m`.
+@ ll_names_marked s text ( HashMap String i ) m ( Vec b ) marks → b {
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ < k n {
+        ? != ( slice_byte t k ) 37 { = k + k 1 } {
+            : ~ i e + k 1
+            ~ & < e n ( ll_is_reg_ch ( slice_byte t e ) ) { = e + e 1 }
+            ? && && > e + k 1 ( vec_at [b] marks ( __ll_mark t k e ) ) ( ll_map_has m ( string_data ( ll_cut t k - e k ) ) ) { ^ T } {}
+            = k e
+        }
+    }
+    ^ F
+}
+
 // Does `text` contain register `reg` as a complete token (`reg(?![\w.])`)?
 @ ll_has_reg_tok s text s reg → b {
     // (most lines do not hold it at all)
@@ -1239,6 +1300,15 @@ $ `util.nu`
     : String o ( string_with_cap z )
     ( string_push_window o t 0 z )
     ^ o
+}
+
+// Does `line` begin with two spaces and then a letter; or is it a label, or blank?
+@ __ll_two_in String line → b {
+    : ( Slice u ) t ( slice_of_str ( string_data line ) )
+    : i n ( slice_len [u] t )
+    ? < n 3 { ^ T } {}
+    ? && && == 32 ( slice_byte t 0 ) == 32 ( slice_byte t 1 ) ! ( ll_is_ws ( slice_byte t 2 ) ) { ^ T } {}
+    ^ == 58 ( slice_byte t - n 1 )
 }
 
 // Scan `text` for `@__dropifv?_([\w.]+)\(` and record each name in `owning_names`.
@@ -1845,6 +1915,13 @@ $ `util.nu`
                 // (review) a tab stands where nurlc writes a space: read as one, so that
                 // no reader of a line passes an instruction for something else over it
                 ? >= ( nurl_str_find ( string_data line ) `\t` ) 0 { = line ( string_replace line `\t` ` ` ) } {}
+                // (and every instruction stands two spaces in, as nurlc writes it: a reader that
+                // goes by a line's first letters passes none over that stands elsewhere)
+                ? ! ( __ll_two_in line ) {
+                    : String at_two ( string_from `  ` )
+                    ( string_push_str at_two ( string_data ( string_trim line ) ) )
+                    = line at_two
+                } {}
                 ? ! ( __ll_blank ( string_data line ) ) {
                     ?? ( __ll_label ( string_data line ) ) {
                         T lab → {

@@ -78,6 +78,7 @@ picture. Meshes, materials, textures and land are read by `render_new`.
 - Light that glass or water bends onto something is found by chance only: sharp
   caustics need many paths. Water lets the sun's light through unbent.
 - A volume's fire lights what is around it as up to 96 lamps, one for each part of it.
+- A camera inside glass: what else is inside with it is seen as through clear glass.
 - Splats shine by themselves and take no light from the scene.
 
 ## Tests
