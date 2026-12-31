@@ -13359,7 +13359,9 @@ unsafe @ encode_str s val → s {
         ! ( mem_static_return_slot syms skip_str_ptr )
         ! & | ret_is_direct_call ret_is_det_join
         ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` )
-        { ( nurl_sym_set_deep syms `__fn_ret_str_mixed__` `1` ) }
+        { ( nurl_sym_set_deep syms `__fn_ret_str_mixed__` `1` )
+            // (…a literal alone, or something else: `ret_text`, below)
+            ? != ret_first_tt TT_STR { ( nurl_sym_set_deep syms `__fn_ret_text_other__` `1` ) } {} }
         {}
         // An aggregate literal is never the binding its last identifier
         // named: a field that IS a bare binding moved in already (its flag
@@ -43691,6 +43693,7 @@ unsafe @ __core_o s x → v {
     } {}
     ( __core_sum_kv `ret_borrow` ? __own `` __cbor )
     ( __core_sum_kv `ret_unowned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_unowned` ) `` ) )
+    ( __core_sum_kv `ret_text` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_text` ) `` ) )
     ( __core_sum_kv `body_done` ( nurl_str_cat ( nurl_sym_get2 syms f `__body_done` ) `` ) )
     // (`ffi`: a foreign function nurlc holds no body of. A NURL function
     // that takes a foreign declaration's name, with its signature
@@ -122836,6 +122839,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     ( nurl_sym_def body_syms `__ret_hown_slot__` `` )
     ( nurl_sym_def body_syms `__fn_ret_str_owned__` `` )
     ( nurl_sym_def body_syms `__fn_ret_str_mixed__` `` )
+    ( nurl_sym_def body_syms `__fn_ret_text_other__` `` )
     // (…and its slice returns answer for it, not for the enclosing function.)
     ( nurl_sym_def body_syms `__fn_ret_proof_live__` `` )
     ( nurl_sym_def body_syms `__ctext_makers__` `-` )
@@ -135657,6 +135661,7 @@ unsafe @ __lazy_scan → v {
         ( nurl_sym_def syms `__user_drops__` `` )
         ( nurl_sym_def syms `__fn_ret_str_owned__` `` )
         ( nurl_sym_def syms `__fn_ret_str_mixed__` `` )
+        ( nurl_sym_def syms `__fn_ret_text_other__` `` )
         ( nurl_sym_def syms `__fn_ret_proof_live__` `` )
         ( nurl_sym_def syms `__fn_ret_struct_owned__` `` )
     }
@@ -136450,7 +136455,8 @@ unsafe @ __lazy_scan → v {
         ? & __has_fall ! ( mem_static_return_slot syms skip_str_ptr )
         { ? ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` )
             { ( nurl_sym_set_deep syms `__fn_ret_str_owned__` `1` ) }
-            { ( nurl_sym_set_deep syms `__fn_ret_str_mixed__` `1` ) }
+            { ( nurl_sym_set_deep syms `__fn_ret_str_mixed__` `1` )
+                ? != tail_tt TT_STR { ( nurl_sym_set_deep syms `__fn_ret_text_other__` `1` ) } {} }
         }
         {}
         // A void fall-off returns nothing — no binding can escape
@@ -136584,6 +136590,12 @@ unsafe @ __lazy_scan → v {
     ? & != 0 ( nurl_sym_len syms `__fn_ret_str_owned__` )
     == 0 ( nurl_sym_len syms `__fn_ret_str_mixed__` ) 1 0
     0
+    // …text of its own on some paths and a literal on all the others: nobody
+    // else's text on any. Its callers still ask per call; the core IR says it
+    // (`ret_text=1`: certify's term copies nothing that is not copied here).
+    // (AGORA-2170)
+    : b fn_ret_text & & & != 0 g_auto_drop_strings != 0 ( nurl_sym_len syms `__fn_ret_str_owned__` )
+    != 0 ( nurl_sym_len syms `__fn_ret_str_mixed__` ) == 0 ( nurl_sym_len syms `__fn_ret_text_other__` )
     // A borrow explained only by parameters this function turns out to
     // keep (`reshape`: freed on one path, returned inside `@ ?T { T @ S {
     // … p } }` on another) is no borrow: the caller hands the value over,
@@ -136621,6 +136633,7 @@ unsafe @ __lazy_scan → v {
     ? != 0 fn_ret_str_owned_flag
     { ( nurl_sym_def syms ( nurl_str_cat fname `__ret_owned` ) `str` ) }
     {}
+    ? fn_ret_text { ( nurl_sym_def syms ( nurl_str_cat fname `__ret_text` ) `1` ) } {}
     // Body-known marker: gen_call's arg-temp collect gate may trust this
     // function's sink / inferred-escape summaries only once its body has
     // actually been compiled — an entry ABSENT from g_fn_escapes is

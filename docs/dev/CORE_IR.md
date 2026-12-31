@@ -259,7 +259,9 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   extern: `ret_owned`, `ffi`, `ffi_writes`). `ret_borrow=1` is a result
   that is a borrow on every call, and a word `%k` of `rviews` (a copy of
   the views argument k holds) is left out where that argument's type can
-  hold no view (`__core_rviews`). `retclomut=0` names the
+  hold no view (`__core_rviews`). `ret_text=1` is raw text that
+  is the function's own on some paths and a literal on all the others.
+  `retclomut=0` names the
   parameters whose storage a run of the closure the function hands back may
   change (`__core_retclo_mut`). The list answers for a function
   whose body crosses the raw boundary while its summary is not declared
