@@ -12,6 +12,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
+$ `stdlib/std/process.nu`
 $ `stdlib/std/sort.nu`
 $ `stdlib/std/cmp.nu`
 $ `stdlib/std/hash.nu`
@@ -670,10 +671,16 @@ $ `bx.nu`
     ( Vec i ) over  // of each: 1, its file is gone
     ( HashMap String i ) standing  // the files that stand in for one, by their id
     ( Vec TarDir ) dirs
+    i bits  // of a member's mode, those that it gets
 }
 
+// With -p, and for root, a member gets the mode that the archive has for it, else
+// the permission bits that the umask leaves.
 @ __tar_to BxOpts o → TarTo {
-    ^ @ TarTo { ? ( bx_has o `C` ) ( bx_val o `C` ) `.` ( bx_has o `k` ) ( bx_has o `O` ) F T ( vec_new [TarWait] ) ( vec_new [i] ) ( map_new [String i] ) ( vec_new [TarDir] ) }
+    : i mask ( bx_making 511 )
+    ( bx_made mask )
+    : i bits ? | ( bx_has o `p` ) == ( proc_self_euid ) 0 4095 & 511 ~ mask
+    ^ @ TarTo { ? ( bx_has o `C` ) ( bx_val o `C` ) `.` ( bx_has o `k` ) ( bx_has o `O` ) F T ( vec_new [TarWait] ) ( vec_new [i] ) ( map_new [String i] ) ( vec_new [TarDir] ) bits }
 }
 
 @ __tar_id FileStat st → String {
@@ -775,7 +782,7 @@ $ `bx.nu`
 // names, and a setgid bit where it is the group: they lend what the owner may do.
 @ __tar_finish inout TarTo w TarHead h String full → v {
     : i mode ?? ( fs_lstat ( string_data full ) ) { T now → ( bx_mode_for now . h uid . h gid . h mode ) F _ → & . h mode 1023 }
-    ?? ( set_permissions ( string_data full ) mode ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
+    ?? ( set_permissions ( string_data full ) & mode . w bits ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
     ?? ( fs_set_times ( string_data full ) . h mtime 0 . h mtime 0 T ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
 }
 
@@ -932,7 +939,7 @@ $ `bx.nu`
         ( vec_push [String] av ( string_from ( bx_at argv ai ) ) )
         = ai + ai 1
     }
-    : BxOpts o ( bx_getopt av 1 `cxtvf:C:zOkp` `create=c,extract=x,list=t,verbose=v,file=f,directory=C,gzip=z,to-stdout=O,keep-old-files=k` )
+    : BxOpts o ( bx_getopt av 1 `cxtvf:C:zOkp` `create=c,extract=x,list=t,verbose=v,file=f,directory=C,gzip=z,to-stdout=O,keep-old-files=k,preserve-permissions=p,same-permissions=p` )
     ? ! ( bx_ok o ) { ^ 1 } {}
     : b list ( bx_has o `t` )
     ? > + + ? list 1 0 ? ( bx_has o `c` ) 1 0 ? ( bx_has o `x` ) 1 0 1 {

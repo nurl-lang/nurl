@@ -189,6 +189,11 @@ unsafe @ run_layout s tag i sectors i want_type → v {
     ( ckn ( fatfs_stat_id `/BIG.bin` ) big_id `one file by two names is one` )
     ( ckn ( fatfs_stat_id `/` ) 1 `the root` )
     ( ck != ( fatfs_stat_id `/var` ) ( fatfs_stat_id `/var/log` ) `directories, too` )
+    // (By its entry in itself and in the ones below, too, and by a handle.)
+    : i var_id ( fatfs_stat_id `/var` )
+    : i vh ( fatfs_open `/var/log/..` 0 )
+    : b one && && == ( fatfs_stat_id `/var/.` ) var_id == ( fatfs_stat_id `/var/log/..` ) var_id == ( fatfs_handle_id vh ) var_id
+    ( ck && && one == ( fatfs_stat_id `/var/..` ) 1 == ( fatfs_close vh ) 0 `a directory by any of its entries is one` )
     ( ckn ( fatfs_stat_id `/nope` ) 0 `none for what is not there` )
     : i nh ( fatfs_open `/big.bin` 0 )
     ( ckn ( fatfs_handle_id nh ) big_id `the handle's number is the file's` )

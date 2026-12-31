@@ -118,11 +118,13 @@ try:
         for cmd, unpacker in unpackers:
             dst = os.path.join(work, "dst")
             os.mkdir(dst)
+            # (With -p, and always for root, the modes are the archive's.)
+            keep = "p" if unpacker != "nurlbox" or R.random() < 0.5 else ""
             if R.random() < 0.3:
                 with open(arch, "rb") as f:
-                    p = run(cmd + ["-x" + flags + ("p" if unpacker != "nurlbox" else ""), "-f", "-", "-C", dst], work, f.read())
+                    p = run(cmd + ["-x" + flags + keep, "-f", "-", "-C", dst], work, f.read())
             else:
-                p = run(cmd + ["-x" + flags + ("p" if unpacker != "nurlbox" else ""), "-f", arch, "-C", dst], work)
+                p = run(cmd + ["-x" + flags + keep, "-f", arch, "-C", dst], work)
             # (busybox leaves a directory the time of its last member.)
             got = tree(dst, unpacker != "busybox")
             want2, status = want if unpacker != "busybox" else tree(src, False), 0
@@ -132,13 +134,14 @@ try:
                 status = 1 if run([GNU, "-xpf", arch, "-C", ref], work).returncode else 0
                 want2 = tree(ref)
                 shutil.rmtree(ref)
-            if unpacker == "busybox" and os.geteuid() != 0:
-                # (Run by anyone but root, busybox's sets what the umask leaves.)
-                mine = {m: oct(int(m, 8) & 0o777 & ~UMASK) for k, v in list(got.items()) + list(want2.items()) if v and v[0] in ("file", "dir") for m in [v[1]]}
-                got, want2 = ({k: (v[0], mine[v[1]], *v[2:]) if v and v[0] in ("file", "dir") else v for k, v in side.items()} for side in (got, want2))
+            if (unpacker == "busybox" or not keep) and os.geteuid() != 0:
+                # What the umask leaves. (With busybox's, -p says nothing of setuid.)
+                left = lambda side: {k: (v[0], oct(int(v[1], 8) & 0o777 & ~UMASK), *v[2:]) if v and v[0] in ("file", "dir") else v for k, v in side.items()}
+                want2 = left(want2)
+                got = left(got) if unpacker == "busybox" else got
             if p.returncode != status or got != want2:
                 d = [k for k in set(got) | set(want2) if got.get(k) != want2.get(k)][:3]
-                fail(f"round {r}: {packer} → {unpacker}{' z' if z else ''}: status {p.returncode} {p.stderr[-160:]} " + "; ".join(f"{k[-40:]}: {got.get(k)} for {want2.get(k)}" for k in d))
+                fail(f"round {r}: {packer} → {unpacker} -x{flags}{keep}: status {p.returncode} {p.stderr[-160:]} " + "; ".join(f"{k[-40:]}: {got.get(k)} for {want2.get(k)}" for k in d))
             clear(dst)
         # The list, and one member of it.
         a = run([NB, "tar", "-tf", arch], work)
@@ -240,7 +243,7 @@ try:
         try:
             os.chmod(dst, 0o777)
             tool = shutil.copy(NB, os.path.join(dst, "nurlbox"))
-            p = subprocess.run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", tool, "tar", "-xf", "-"], cwd=dst, input=out.getvalue(), capture_output=True)
+            p = subprocess.run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", tool, "tar", "-xpf", "-"], cwd=dst, input=out.getvalue(), capture_output=True)
             st = os.lstat(dst + "/a/b")
             if p.returncode or (oct(st.st_mode & 0o777), st.st_mtime) != ("0o750", 1234567890) or os.lstat(dst + "/a").st_mode & 0o777:
                 fail(f"a directory that is closed before the one in it: status {p.returncode} {p.stderr[-200:]}")

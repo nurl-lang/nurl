@@ -17,8 +17,9 @@ Requires NURL 0.108.1 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in
 
 - **`sed -i` cut a file off** (AGORA-2166): of more than 32 KB of output all but the last part went to standard output, a file with a NUL ended there, one that may not be read was emptied, and one that is not there was made. What the script makes of a file takes its place when it is whole.
 - **`mv` to another file system wrote through what was there**: through a symlink into its target, into a device, where the data was gone, or to a FIFO, for ever. The file is copied beside it and takes its place. It copies only where a rename cannot do it: `mv link/ x` emptied the directory that the link leads to. What it cannot copy, a FIFO in a tree, stays where it was.
-- **`cp`, `mv` and `rm` passed over `-i`** and overwrote or deleted without a question. No answer is a no. Of `-i`, `-f` and `-n` the last one holds.
-- **`cp -rL` of a tree with a link to a directory above it filled the disk.** It says so and leaves the link out.
+- **`cp`, `mv` and `rm` passed over `-i`** and overwrote or deleted without a question. No answer is a no. The last one holds: of `-i`, `-f` and `-n` for `mv`, of `-i` and `-n` for `cp`, of `-i` and `-f` for `rm`.
+- **`cp -rL` of a tree with a link to a directory above it, or to where the copy goes, filled the disk.** It says so and leaves the link out.
+- **`cp -rn DIR D` copied nothing where `D/DIR` was there**, and answered 0. The directory gets the files that it has not.
 - **`ln -sfn NEW LINK` left `LINK` as it was**, where it leads to a directory, and made a link in there.
 - **`tar -cf x.tar` without a name emptied `x.tar`**, as `tar -cxf` wrote over it. `cp -f` replaced a device that it could not write to with a file.
 - **In `sh`, `cmd > file` was a success on a full disk**: `gzip -c x > y && rm x` lost `x`.
@@ -38,8 +39,8 @@ Requires NURL 0.108.1 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in
 
 ### Changed
 
-- **`tar` is a tar for real archives** (AGORA-2174). It reads GNU's, pax's and ustar's, and writes GNU's: symlinks and hard links, which were stored as copies and could not be unpacked, names of more than 100 bytes, which were refused, files of more than 8 GB. Unpacked files have their modes and times: a script was no longer executable. `-O`, `-k` and the names of single members work, which were passed over, and `-tv` prints owner and time as busybox does.
-- Members that are there twice, that go through links of the archive or take the place of one, end as with GNU's tar (`tests/tar_fuzz.py`: random archives, unpacked by both). No member is unpacked outside of the directory, whatever the archive's links say. (A link out of it that was there before is followed, as one that you have made yourself.) A setuid or setgid bit is set only where the file's owner or group is the one in the archive: who unpacks a file is its owner.
+- **`tar` is a tar for real archives** (AGORA-2174). It reads GNU's, pax's and ustar's, and writes GNU's: symlinks and hard links, which were stored as copies and could not be unpacked, names of more than 100 bytes, which were refused, files of more than 8 GB. Unpacked files have their times, and their modes: those of the archive for root and with `-p`, else the permission bits that the umask leaves. A script was no longer executable. `-O`, `-k` and the names of single members work, which were passed over, and `-tv` prints owner and time as busybox does.
+- Members that are there twice, that go through links of the archive or take the place of one, end as with GNU's tar (`tests/tar_fuzz.py`: random archives, unpacked by both). No member is unpacked outside of the directory, whatever the archive's links say. (A link out of it that was there before is followed, as one that you have made yourself.) With `-p` or for root, a setuid or setgid bit is set only where the file's owner or group is the one in the archive: who unpacks a file is its owner.
 - A packed archive that is cut short or damaged behind its last member is an error.
 - `tar` leaves out a file with holes, GNU's way or pax's, and says so: with GNU's, all that came after it in the archive was passed over as well, and with pax's it was unpacked under another name with a table in front. `../a` is put into an archive as `a`, as GNU's does.
 - `gunzip` and `tar` take a gzip file with zeros behind it.

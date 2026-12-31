@@ -41,7 +41,7 @@ $ `stdlib/std/path.nu`
 
     // (What a list does is asked in packages/nurlbox/tests/cases.sh, which can make one.)
     ( say `no access control list, to be copied` ?? ( fs_copy_acl ( string_data file ) ( string_data sub ) ) { T _ → T F _ → F } )
-    ( say `none from what is not there` ?? ( fs_copy_acl `/nonexistent/file` ( string_data file ) ) { T _ → windows F e → ?? e { NotFound → T _ → F } } )
+    ( say `none from what is not there` ?? ( fs_copy_acl `/nonexistent/file` ( string_data file ) ) { T _ → F F e → ?? e { NotFound → T _ → F } } )
 
     ( say `what was printed is out` ( flush_all ) )
     ?? ( dir_remove_all ( string_data dir ) ) { T _ → {} F _ → {} }

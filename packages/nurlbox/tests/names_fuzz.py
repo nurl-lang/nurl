@@ -70,18 +70,14 @@ def look(root):
     return out
 
 
-def real(name):
-    """The name in the planted tree that `name` leads to."""
-    top = os.path.realpath(os.path.join(work, "before"))
-    return os.path.relpath(os.path.realpath(os.path.join(top, name)), top)
-
-
-def without(t, tops):
-    """The tree `t` but for what is under `tops`."""
-    kept = lambda p: not any(p == top or p.startswith(top + "/") for top in tops)
-    out = {k: v for k, v in t.items() if k != "shared" and kept(k)}
-    out["shared"] = [v for v in ([p for p in s if kept(p)] for s in t["shared"]) if len(v) > 1]
-    return out
+def run(cmd):
+    """In the planted tree: whether it failed, the tree after it, what it said."""
+    where = os.path.join(work, "w")
+    plant(where)
+    p = subprocess.run(cmd, cwd=where, capture_output=True, timeout=20)
+    said = (p.returncode != 0, tree(where), (p.stdout + p.stderr).decode())
+    subprocess.run(["rm", "-rf", where])
+    return said
 
 
 work = tempfile.mkdtemp(prefix="nurlbox-names.")
@@ -92,14 +88,8 @@ try:
     for r in range(N):
         tool = R.choice(["cp", "cp", "mv", "ln"])
         args = [o for o in OPTIONS[tool] if R.random() < 0.22] + [R.choice(NAMES) for _ in range(R.choice([2, 2, 2, 3]))]
-        got = []
-        for cmd in ([NB, tool], [tool]):
-            where = os.path.join(work, "w")
-            plant(where)
-            p = subprocess.run(cmd + args, cwd=where, capture_output=True, timeout=20)
-            got.append((p.returncode != 0, tree(where), (p.stdout + p.stderr).decode()))
-            subprocess.run(["rm", "-rf", where])
-        (a_bad, a, a_said), (b_bad, b, b_said) = got
+        a_bad, a, a_said = run([NB, tool] + args)
+        b_bad, b, b_said = run([tool] + args)
         # (What `-n` answers for a file it leaves is not the same in all versions.)
         if "-n" in args and a == b and all(os.path.lexists(os.path.join(work, "before", n)) for n in args if n[0] != "-"):
             a_bad = b_bad
@@ -107,12 +97,12 @@ try:
         if "name too long" in b_said and a_bad:
             continue
         # GNU's copies a directory into itself as far as it was before, and says
-        # that it does not; here that is not copied: nothing is changed, or all else
-        # is the same.
+        # that it does not; here nothing of that one is copied: what is left has to be
+        # as if it had not been named.
         if "into itself" in b_said and a_bad and tool == "cp":
-            if all(a.get(k) == v for k, v in before.items() if k != "shared"):
-                continue
-            b = without(b, [real(n) for n in re.findall("into itself, '([^']+)'", b_said)])
+            into = [n.rstrip("/") for n in re.findall("cannot copy a directory, '([^']+)', into itself", b_said)]
+            rest = [n for n in args[:-1] if n[0] == "-" or n.rstrip("/") not in into] + args[-1:]
+            b = run([tool] + rest)[1] if len([n for n in rest if n[0] != "-"]) > 1 else before
         # A link put where it is already, or in the place of what it is to lead to:
         # refused, where GNU's sometimes does it.
         if tool == "ln" and "are the same file" in a_said and all(a.get(k) == v for k, v in before.items() if k != "shared"):

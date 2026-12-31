@@ -144,9 +144,10 @@ a symlink whose target could lie outside, one from the root or with a `..`, is m
 after the last file, so that no member goes through it. (Other links are made where
 they come.) A symlink to another directory that was there *before* is followed, as
 with any tar: unpack what you do not trust in a new directory.
-Owners are written and listed, but not restored; a setuid or setgid bit is set only
-where the file's owner or group is the one in the archive. Neither devices nor
-FIFOs are made.
+Owners are written and listed, but not restored. A member gets the mode that the
+archive has for it with `-p` or when root unpacks, a setuid or setgid bit only
+where the file's owner or group is the one in the archive; else it gets the
+permission bits that the umask leaves. Neither devices nor FIFOs are made.
 
 `gzip` and `gunzip` write over nothing (without `-f`) and take the original away
 only when the new file is whole.

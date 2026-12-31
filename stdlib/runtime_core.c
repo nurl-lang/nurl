@@ -3916,12 +3916,13 @@ long long nurl_owner_set(const char *path, long long uid, long long gid, long lo
  * directory's default one, too), for `to`. A `from` without any takes away what `to`
  * has: a file that is made in a directory with a default ACL has got that one, and
  * the next chmod gives it effect. 0, or -1 with errno: ENOTSUP where the file system
- * of `to` knows no ACL and `from` has one. Elsewhere there is nothing to do. */
+ * of `to` knows no ACL and `from` has one. Elsewhere it only sees that both are
+ * there. */
 long long nurl_acl_copy(const char *from, const char *to) {
+    struct stat st;
+    if (!from || !to || stat(from, &st) != 0 || stat(to, &st) != 0) return -1;
 #if defined(__linux__)
     static const char *const names[2] = { "system.posix_acl_access", "system.posix_acl_default" };
-    struct stat st;
-    if (!from || !to || stat(to, &st) != 0) return -1;
     for (int k = 0; k < (S_ISDIR(st.st_mode) ? 2 : 1); k++) {
         ssize_t n = getxattr(from, names[k], NULL, 0);
         int rc;
@@ -3939,8 +3940,6 @@ long long nurl_acl_copy(const char *from, const char *to) {
         rc = n == 0 || errno == ENODATA || errno == ENOTSUP || errno == ENOSYS ? removexattr(to, names[k]) : -1;
         if (rc != 0 && errno != ENODATA && errno != ENOTSUP && errno != ENOSYS) return -1;
     }
-#else
-    (void)from; (void)to;
 #endif
     return 0;
 }

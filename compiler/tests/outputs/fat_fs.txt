@@ -36,6 +36,7 @@ two files are two: YES
 one file by two names is one: YES
 the root: YES
 directories, too: YES
+a directory by any of its entries is one: YES
 none for what is not there: YES
 the handle's number is the file's: YES
 truncate down: YES
@@ -132,6 +133,7 @@ two files are two: YES
 one file by two names is one: YES
 the root: YES
 directories, too: YES
+a directory by any of its entries is one: YES
 none for what is not there: YES
 the handle's number is the file's: YES
 truncate down: YES

@@ -1887,24 +1887,30 @@ $ `stdlib/core/slice.nu`
 }
 
 // A number for the file or directory that no other one on the volume has while it
-// is there: FAT has no inodes, so it is the place of its entry, and 1 for the root,
-// which has none. (A rename moves the entry, and the number with it.) 0: not found.
+// is there: FAT has no inodes, so it is the place of a file's entry (a rename moves
+// that, and the number with it), and a directory's first cluster, for it has an entry
+// in the one above it, one in itself (`.`) and one in each below (`..`). 1 for the
+// root. 0: not found.
 @ fatfs_stat_id s path → i {
     ? ! ( fat_mounted ) { ^ 0 } {}
     ? ( __path_is_root path ) { ^ 1 } {}
     : FatEnt e ( fat_lookup ( fat_vol ) path )
-    ^ ? . e found ( __ent_id . e lba . e off ) 0
+    ? ! . e found { ^ 0 } {}
+    ^ ? != 0 & . e attr ( fat_attr_dir ) ( __dir_id . e first_clus ) ( __ent_id . e lba . e off )
 }
 
 // The same of an open handle.
 @ fatfs_handle_id i h → i {
     : *FatFile f ( __file h )
     ? == # i f 0 { ^ 0 } {}
-    ^ ? == . f dlba 0 1 ( __ent_id . f dlba . f doff )
+    ^ ? . f isdir ( __dir_id . f first ) ( __ent_id . f dlba . f doff )
 }
 
-// (An entry has 32 bytes, a sector at most 4,096.)
-@ __ent_id i lba i off → i { ^ + 2 + * lba 128 / off 32 }
+// (An entry has 32 bytes, a sector at most 4,096. Files have the even numbers.)
+@ __ent_id i lba i off → i { ^ + 2 * 2 + * lba 128 / off 32 }
+
+// (`..` has cluster 0 for the root.)
+@ __dir_id i clus → i { ^ ? | == clus 0 == clus ( fat_root_cluster ) 1 + 1 * 2 clus }
 
 // The modification stamp, as it is stored: (date << 16) | time. A
 // caller wanting epoch seconds converts; this returns the truth on the

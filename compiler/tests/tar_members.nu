@@ -28,6 +28,8 @@ $ `stdlib/ext/tar.nu`
     ( nurl_print ( nurl_str_int . h mtime ) )
     ( nurl_print ` of ` )
     ( nurl_print ( nurl_str_int . h uid ) )
+    ( nurl_print `:` )
+    ( nurl_print ( nurl_str_int . h gid ) )
     ( nurl_print `/` )
     ( nurl_print ( string_data . h user ) )
     ? > ( string_len . h link ) 0 {

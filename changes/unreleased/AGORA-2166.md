@@ -13,7 +13,7 @@
 
 - **`fs_set_owner`**, **`fs_copy_acl`** and **`fs_umask`** (std/fs, AGORA-2166):
   `chown` and `lchown`, a file's access control list for the one that takes its
-  place, and `umask`.
+  place (on Linux; elsewhere none is copied, and that is no error), and `umask`.
   **`flush_all`** (core/io) flushes standard output and says whether all that was
   printed has got out: for a program that goes on, as a shell does behind
   `cmd > file`.

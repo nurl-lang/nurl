@@ -872,12 +872,13 @@ $ `stdlib/core/slice.nu`
     ^ 1
 }
 
-// The bytes of `src` to `dst`; T where it is a new file that has them. With `force`,
-// a file that cannot be opened to write to makes way, when the copy is whole: it is
-// made beside it. (So `src` is read once: a FIFO has nothing the second time.)
-@ __cp_bytes s src s dst b force → !b IoErr {
+// The bytes of `src` to `dst`; T where it is a new file that has them. What makes way
+// for it does so when the copy is whole: it is made beside it. That is, with `force`,
+// a file that cannot be opened to write to, and with `apart` any. (So `src` is read
+// once: a FIFO has nothing the second time.)
+@ __cp_bytes s src s dst b force b apart → !b IoErr {
     : b there ( __is_there dst )
-    : b shut && && force there ?? ( fs_stat dst ) {
+    : b shut && there || apart && force ?? ( fs_stat dst ) {
         T st → && ( stat_is_file st ) ?? ( pfile_open dst PFILE_WRITE ) { T _ → F F _ → T }
         F _ → T
     }
@@ -902,9 +903,18 @@ $ `stdlib/core/slice.nu`
     ( HashMap String String ) at  // where the first name of a file with several went: `device:inode`, its copy
     ( HashMap String i ) made  // the names it has put something under
     ( Vec FileStat ) above  // the directories it is in, the first one first
+    ( HashMap String i ) ours  // `device:inode` of the directories that the copy of this source has made
 }
 
-@ __cp_seen → CpSeen { ^ @ CpSeen { ( map_new [String String] ) ( map_new [String i] ) ( vec_new [FileStat] ) } }
+@ __cp_seen → CpSeen { ^ @ CpSeen { ( map_new [String String] ) ( map_new [String i] ) ( vec_new [FileStat] ) ( map_new [String i] ) } }
+
+@ __cp_id FileStat st → String {
+    : String id ( string_new )
+    ( string_push_int id . st dev )
+    ( string_push_char id 58 )
+    ( string_push_int id . st ino )
+    ^ id
+}
 
 // Whether this command has put another of its sources under `dst`: two with the
 // same last name, and only the second would be left. (Directories are joined.)
@@ -925,17 +935,22 @@ $ `stdlib/core/slice.nu`
 
 @ __cp_one s src s dst i flags inout CpSeen seen → i {
     : ~ FileStat st ?? ( fs_lstat src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } }
-    // -n: an existing destination is left alone, silently.
-    ? && != 0 & flags CP_NOCLOBBER ( __is_there dst ) { ^ 0 } {}
     : b link & ( stat_is_symlink st ) != 0 & flags CP_NODEREF
     // (Else it is what the link leads to that is copied, its mode too.)
     ? & ! link ( stat_is_symlink st ) { = st ?? ( fs_stat src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } } } {}
+    // -n: what is there is left alone, silently. (A directory gets what it has not.)
+    ? && && != 0 & flags CP_NOCLOBBER ( __is_there dst ) ! && ( stat_is_dir st ) ( __is_dir dst ) { ^ 0 } {}
     ? ( stat_is_dir st ) {
         ? == 0 & flags CP_RECURSE { ^ ( __cp_fail src `omitting directory` ) } {}
         // (A link to a directory above it: that has no end, and two of them in one
         // directory twice as many copies at each step.)
         : ( Vec FileStat ) above . seen above
         ~ up above { ? ( stat_same up st ) { ^ ( __cp_fail src `leads back to a directory it is in; not copied` ) } {} }
+        // (Nor into what this copy has made: a link to where it goes has no end
+        // either.)
+        ? == 0 ( vec_len [FileStat] above ) { = . seen ours ( map_new [String i] ) } {
+            ? ( map_contains [String i] . seen ours ( __cp_id st ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) { ^ ( __cp_fail src `leads to the copy that is being made; not copied` ) } {}
+        }
         ( vec_push [FileStat] . seen above st )
         : i rc ( __cp_dir src dst st flags seen )
         : ?FileStat _done ( vec_pop [FileStat] . seen above )
@@ -988,6 +1003,10 @@ $ `stdlib/core/slice.nu`
         // (One that is there will do, but not what a link leads to.)
         F _ → { ? ! ?? ( fs_lstat dst ) { T old → ( stat_is_dir old ) F _ → F } { ^ ( __cp_fail dst `cannot create directory` ) } {} }
     }
+    // (Only by a link can the source lead there.)
+    ? & new == 0 & flags CP_NODEREF {
+        ?? ( fs_lstat dst ) { T one → { : ?i _before ( map_set [String i] . seen ours ( __cp_id one ) 1 \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) } F _ → {} }
+    } {}
     : ( Vec String ) names ?? ( dir_list src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } }
     : ~ i rc 0
     : ~ i k 0
@@ -1009,13 +1028,12 @@ $ `stdlib/core/slice.nu`
     // (Of a tree, no FIFO is read, which would wait for a writer, and no device,
     // which may have no end.)
     ? & != 0 & flags CP_RECURSE ! ( stat_is_file st ) { ^ ( __cp_fail src `a device, a FIFO or a socket; not copied` ) } {}
+    : ~ b apart F
     ?? ( fs_stat dst ) {
         T old → {
             ? ( stat_is_dir old ) { ^ ( __cp_fail dst `there is a directory of this name` ) } {}
             // -d, -a: the others that share the old file do not get the new bytes.
-            ? & != 0 & flags CP_LINKS > . old nlink 1 {
-                ?? ( file_delete dst ) { T _ → {} F _ → {} }
-            } {}
+            = apart & != 0 & flags CP_LINKS > . old nlink 1
         }
         F e → {
             // (A link round in a circle is no file: -f takes its place.)
@@ -1024,11 +1042,9 @@ $ `stdlib/core/slice.nu`
         }
     }
     // …and names that shared one share one again.
-    : String id ( string_new )
+    : ~ String id ( string_new )
     ? & != 0 & flags CP_LINKS > . st nlink 1 {
-        ( string_push_int id . st dev )
-        ( string_push_char id 58 )
-        ( string_push_int id . st ino )
+        = id ( __cp_id st )
         ?? ( map_get [String String] . seen at id \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
             T first → {
                 ?? ( __ln_one ( string_data first ) dst F T ) { T _ → {} F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
@@ -1040,7 +1056,7 @@ $ `stdlib/core/slice.nu`
     } {}
     // (A new file is at no time more open than in the end.)
     : i mask ( bx_making ? != 0 & flags CP_PRESERVE 384 ( stat_mode_bits st ) )
-    : !b IoErr copied ( __cp_bytes src dst != 0 & flags CP_FORCE )
+    : !b IoErr copied ( __cp_bytes src dst != 0 & flags CP_FORCE apart )
     ( bx_made mask )
     : b new ?? copied { T is_new → is_new F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
     ? > ( string_len id ) 0 { : ?String _before ( map_set [String String] . seen at id ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) } {}
@@ -1110,7 +1126,10 @@ $ `stdlib/core/slice.nu`
                     : i one ? && & ! link != 0 & flags CP_RECURSE && ( __is_dir src ) ( bx_inside ( string_data d ) src ) {
                         ( bx_err_at src ( nurl_str_cat3 `cannot copy a directory into itself, '` ( string_data d ) `'` ) )
                         1
-                    } { ? && ( __is_there src ) ( __just_made seen ( string_data d ) ) 1 ( __now_made seen ( string_data d ) ( __cp_one src ( string_data d ) flags seen ) ) }
+                    } {
+                        // (With -n the second of a name is left alone as the first is.)
+                        ? && & == 0 & flags CP_NOCLOBBER ( __is_there src ) ( __just_made seen ( string_data d ) ) 1 ( __now_made seen ( string_data d ) ( __cp_one src ( string_data d ) flags seen ) )
+                    }
                     ? != one 0 { = rc 1 } {}
                     = i + i 1
                 }

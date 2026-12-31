@@ -750,7 +750,17 @@ as=; [ "$(id -u)" = 0 ] && { as="setpriv --reuid=65534 --regid=65534 --clear-gro
 if [ -z "$as" ] || command -v setpriv > /dev/null; then
     $as "$D/nurlbox" cp -a "$D/s1" "$D/s2" "$D/out" 2> /dev/null && bad "cp of files that cannot be read" || ok
     [ ! -e "$D/out/s2" ] && [ "$(cat "$D/out/s1")" = other ] && ok || bad "cp -a makes a link to a file that it did not copy"
-else SKIP=$((SKIP+2)); fi
+    # …and what is there stays, one of several names of a file too; what can be read
+    # takes the place of that one name.
+    ln "$D/out/s1" "$D/out/alias"; printf fine > "$D/s3"; chmod 644 "$D/s3"
+    $as "$D/nurlbox" cp -a "$D/s1" "$D/out" 2> /dev/null; [ "$(cat "$D/out/s1" 2> /dev/null)" = other ] && ok || bad "cp -a of a file that cannot be read takes away the one that is there"
+    $as "$D/nurlbox" cp -a "$D/s3" "$D/out/s1"; [ "$(cat "$D/out/s1") $(cat "$D/out/alias")" = "fine other" ] && [ "$(ls -A "$D/out" | wc -l)" = 2 ] && ok || bad "cp -a writes through a hard link: $(cat "$D/out/alias")"
+    # tar: a member gets what the umask leaves, its own mode with -p.
+    mkdir "$D/m" "$D/m/d"; echo f > "$D/m/f"; chmod 666 "$D/m/f"; echo s > "$D/m/s"; chmod 4777 "$D/m/s"; chmod 1777 "$D/m/d"
+    [ -z "$as" ] || chown -R 65534:65534 "$D/m"; chmod 4777 "$D/m/s"; "$NB" tar -cf "$D/m.tar" -C "$D" m; chmod 644 "$D/m.tar"
+    (umask 077; $as "$D/nurlbox" tar -xf "$D/m.tar" -C "$D/out"); [ "$(stat -c %a "$D/out/m/f" "$D/out/m/s" "$D/out/m/d" | tr '\n' ' ')" = "600 700 700 " ] && ok || bad "tar -x and the umask: $(stat -c %a "$D/out/m/f" "$D/out/m/s" "$D/out/m/d" | tr '\n' ' ')"
+    rm -rf "$D/out/m"; (umask 077; $as "$D/nurlbox" tar -xpf "$D/m.tar" -C "$D/out"); [ "$(stat -c %a "$D/out/m/f" "$D/out/m/s" "$D/out/m/d" | tr '\n' ' ')" = "666 4777 1777 " ] && ok || bad "tar -xp: $(stat -c %a "$D/out/m/f" "$D/out/m/s" "$D/out/m/d" | tr '\n' ' ')"
+else SKIP=$((SKIP+6)); fi
 rm -rf "$D"
 # One link more to a file is not the file.
 (cd "$WORK" && printf data > plain && ln -s plain one && ln -s ./plain two && "$NB" cp -af one two) && [ "$(readlink "$WORK/two")" = plain ] && [ "$(cat "$WORK/plain")" = data ] && ok || bad "cp -af of a link over another one to the same file"
@@ -815,16 +825,23 @@ head -c 3000 "$FX/binary.bin" > "$T/key"; chmod 600 "$T/key"; mkfifo "$T/slow"; 
 # A directory's own way in is no name in the target.
 mkdir -p "$T/s/x" "$T/into"; echo 1 > "$T/s/t"; "$NB" cp -r "$T/s/x/.." "$T/into"; [ -e "$T/into/t" ] && [ ! -e "$T/t" ] && ok || bad "cp -r d/.. leaves the target"
 ln -s d2 "$T/dl"; touch "$T/d2/1"; "$NB" mv "$T/dl/" "$T/gone" 2> /dev/null; [ -e "$T/d2/1" ] && [ ! -e "$T/gone" ] && ok || bad "mv link/ empties the directory"
+# -n leaves what is there, of its own making too, and a directory gets what it has not.
+mkdir -p "$T/n1" "$T/n2" "$T/n3" "$T/n4/n1/sub" "$T/n1/sub"; echo 1 > "$T/n1/f"; echo 2 > "$T/n2/f"; echo 3 > "$T/n4/n1/f"; echo s > "$T/n1/sub/s"
+"$NB" cp -n "$T/n1/f" "$T/n2/f" "$T/n3" && [ "$(cat "$T/n3/f")" = 1 ] && "$NB" cp -n "$T/n2/f" "$T/n1/f" "$T/n3" && [ "$(cat "$T/n3/f")" = 1 ] && ok || bad "cp -n of two files of one name"
+"$NB" cp -rn "$T/n1" "$T/n4" && [ "$(cat "$T/n4/n1/f" "$T/n4/n1/sub/s" | tr '\n' ' ')" = "3 s " ] && ok || bad "cp -rn into a directory that is there"
 # A FIFO in a tree is not waited for.
 mkdir "$T/pipes"; mkfifo "$T/pipes/p"; echo k > "$T/pipes/k"
 timeout 5 "$NB" cp -a "$T/pipes" "$T/pipes2" 2> /dev/null; [ $? = 1 ] && [ "$(cat "$T/pipes2/k")" = k ] && ok || bad "cp -a of a tree with a FIFO"
 # -L goes into no directory that it is in already; two links to one are two copies.
 mkdir -p "$T/ring/in" "$T/twice"; ln -s . "$T/ring/a"; ln -s .. "$T/ring/in/b"; echo r > "$T/ring/f"; ln -s ../d1 "$T/twice/1"; ln -s ../d1 "$T/twice/2"; echo d > "$T/d1/f"
 timeout 5 "$NB" cp -rL "$T/ring" "$T/ring2" 2> /dev/null; [ $? = 1 ] && [ "$(find "$T/ring2" | wc -l)" = 3 ] && [ "$(cat "$T/ring2/f")" = r ] && ok || bad "cp -rL round in a circle"
+# …nor into what it makes: a link to where the copy goes.
+mkdir "$T/back"; echo b > "$T/back/f"; ln -s ../back2 "$T/back/z"
+timeout 5 "$NB" cp -rL "$T/back" "$T/back2" 2> /dev/null; [ $? = 1 ] && [ "$(find "$T/back2" | wc -l)" = 2 ] && [ "$(cat "$T/back2/f")" = b ] && ok || bad "cp -rL into its own copy: $(find "$T/back2" | wc -l) names"
 "$NB" cp -rL "$T/twice" "$T/twice2" && [ "$(cat "$T/twice2/1/f" "$T/twice2/2/f" | tr '\n' ' ')" = "d d " ] && ok || bad "cp -rL of two links to one directory"
 # -f: the copy takes the place of what cannot be written to, and is read once.
 if [ "$(id -u)" != 0 ]; then
-    echo old > "$T/shut"; chmod 400 "$T/shut"; mkfifo "$T/once"; { echo new > "$T/once"; } & timeout 5 "$NB" cp -f "$T/once" "$T/shut"; wait
+    echo old > "$T/shut"; chmod 400 "$T/shut"; mkfifo "$T/once"; { echo new > "$T/once"; } & w=$!; timeout 5 "$NB" cp -f "$T/once" "$T/shut"; kill $w 2> /dev/null; wait $w 2> /dev/null
     [ "$(cat "$T/shut")" = new ] && ok || bad "cp -f of a FIFO: $(cat "$T/shut")"
     chmod 755 "$T/open"; echo old > "$T/shut2"; chmod 400 "$T/shut2"; "$NB" cp -f "$T/open" "$T/shut2"; [ "$(stat -c %a "$T/shut2")" = 755 ] && ok || bad "cp -f: the mode of the new file, $(stat -c %a "$T/shut2")"
 else SKIP=$((SKIP+2)); fi
@@ -854,9 +871,9 @@ for p in sys.argv[1:]:
     "$NB" cp -p "$D/plain" "$D/p1"; "$NB" cp -p "$D/listed" "$D/l1"; [ "$(who "$D/p1" "$D/l1")" = "640 640 5151 " ] && ok || bad "cp -p lets others in: $(who "$D/p1" "$D/l1")"
     "$NB" gzip -k "$D/plain" "$D/listed"; [ "$(who "$D/plain.gz" "$D/listed.gz")" = "640 640 5151 " ] && ok || bad "gzip lets others in: $(who "$D/plain.gz" "$D/listed.gz")"
     if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(stat -c %d /dev/shm)" != "$(stat -c %d "$T")" ]; then
-        echo p > /dev/shm/nurlbox-acl.$$; chmod 640 /dev/shm/nurlbox-acl.$$; echo there > "$D/there"
-        "$NB" mv /dev/shm/nurlbox-acl.$$ "$D/there"; [ "$(cat "$D/there") $(who "$D/there")" = "p 640 " ] && ok || bad "mv to another file system lets others in: $(who "$D/there")"
-        rm -f /dev/shm/nurlbox-acl.$$
+        SHM="$(mktemp -d /dev/shm/nurlbox-acl.XXXXXX)"; echo p > "$SHM/p"; chmod 640 "$SHM/p"; echo there > "$D/there"
+        "$NB" mv "$SHM/p" "$D/there"; [ "$(cat "$D/there") $(who "$D/there")" = "p 640 " ] && ok || bad "mv to another file system lets others in: $(who "$D/there")"
+        rm -rf "$SHM"
     else SKIP=$((SKIP+1)); fi
 else SKIP=$((SKIP+4)); fi
 # To another file system: what is there is replaced, never written into.
