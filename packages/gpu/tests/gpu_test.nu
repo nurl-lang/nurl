@@ -10,6 +10,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/float.nu`
 $ `stdlib/std/floatbits.nu`
+$ `stdlib/ext/env.nu`
 $ `src/gpu.nu`
 
 & `c` @ nurl_bits_to_f32 i b → f32
@@ -38,12 +39,32 @@ unsafe @ test_args → v {
     ( check == ( gpu_grid 1024 256 ) 4 `grid(1024,256)=4` )
     ( check == ( gpu_grid 1025 256 ) 5 `grid(1025,256)=5` )
     // gpu_open's choice: a device with NVRTC is CUDA; a device without it
-    // (a driver-only host) is the CPU backend unless NURL_GPU=cuda insists;
-    // no device is the CPU backend whatever is asked.
+    // (a driver-only host) and no device are the CPU backend, unless
+    // NURL_GPU=cuda insists.
     ( check == ( gpu_pick_backend T T F ) 0 `device + NVRTC: CUDA` )
     ( check == ( gpu_pick_backend T F F ) 1 `device, no NVRTC: CPU backend` )
     ( check == ( gpu_pick_backend T F T ) 0 `device, no NVRTC, NURL_GPU=cuda: CUDA` )
-    ( check == ( gpu_pick_backend F T T ) 1 `no device: CPU backend` )
+    ( check == ( gpu_pick_backend F T F ) 1 `no device: CPU backend` )
+    ( check == ( gpu_pick_backend F T T ) 0 `no device, NURL_GPU=cuda: CUDA` )
+}
+
+@ set_gpu_env s v → v {
+    ?? ( env_set `NURL_GPU` v ) { T _ → {} F _ → { ( check F `set NURL_GPU` ) } }
+}
+
+// NURL_GPU=cuda and a device that is not there: no device is opened, and the
+// CPU does not take its place unsaid. The process has chosen no backend by it.
+@ test_insist → v {
+    ( nurl_print `[NURL_GPU=cuda]\n` )
+    : String was ?? ( env_get `NURL_GPU` ) { T v → v F → ( string_new ) }
+    ( set_gpu_env `cuda` )
+    : Gpu none ( gpu_open ( gpu_device_count ) )
+    ( check ! ( gpu_ok none ) `no such device: not ok` )
+    : Gpu again ( gpu_open ( gpu_device_count ) )
+    ( check ! ( gpu_ok again ) `nor the second time` )
+    ? == 0 ( string_len was ) {
+        ?? ( env_unset `NURL_GPU` ) { T _ → {} F _ → { ( check F `unset NURL_GPU` ) } }
+    } { ( set_gpu_env ( string_data was ) ) }
 }
 
 // ── on-device: real vector add ───────────────────────────────────
@@ -411,6 +432,7 @@ unsafe @ test_detmath → v {
 
 @ main → i {
     ( test_args )
+    ( test_insist )
     ( test_device )
     ( test_coop )
     ( test_detmath )

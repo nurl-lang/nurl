@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.17] — 2026-12-31
+
+### Fixed
+
+- Needs gpu 0.19.12: on a real card, a buffer made or let go, an upload or a
+  `gk_sync` while a graph is captured lost the graph (AGORA-2230).
+
 ## [0.13.16] — 2026-12-31
 
 ### Fixed

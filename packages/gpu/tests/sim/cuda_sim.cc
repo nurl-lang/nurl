@@ -62,7 +62,7 @@ struct Op {
     uintptr_t lo = 0, hi = 0;   // host bytes a copy touches
     struct Module *mod = nullptr;
 };
-struct Stream { Ctx *ctx; std::deque<Op> q; bool busy = false; bool capturing = false; std::vector<Op> graph; bool broken = false; };
+struct Stream { Ctx *ctx; std::deque<Op> q; bool busy = false; bool capturing = false; std::vector<Op> graph; bool broken = false; int mode = 0; std::thread::id by = {}; bool spoiled = false; };
 struct Ctx { int dev; int refs = 0; bool alive = true; std::vector<Stream *> streams; bool broken = false; };
 struct Event { Ctx *ctx; i64 sent = 0; std::set<i64> over; bool is_over(i64 n) { return n == 0 || over.count(n); } double at = 0; bool dead = false; };
 struct Module { Ctx *ctx; void *so; std::string name; bool dead = false; };
@@ -118,7 +118,20 @@ void drain(Lock &l, Stream *s) { cv.wait(l, [&] { return s->q.empty(); }); }
 
 void drain_ctx(Lock &l, Ctx *c) { for (size_t k = 0; k < c->streams.size(); k++) drain(l, c->streams[k]); }
 
-bool capturing(Ctx *c) { for (auto *s : c->streams) if (s->capturing) return true; return false; }
+// While a stream is captured, a driver refuses some calls with 900, and the
+// capture is lost with the refusal: its end answers 901. Which calls depends on
+// the mode it was begun in (0 global, 1 thread local, 2 relaxed). As a driver
+// of API 13.2 answers:
+//   any mode     a wait for the context, or for the captured stream (`waits`)
+//   0, and 1 from the thread that captures
+//                memory made, locked or released, a module unloaded, a wait for
+//                another stream or an event
+bool refused(Ctx *c, bool waits = false) {
+    bool no = false;
+    for (auto *s : c->streams)
+        if (s->capturing && (waits || s->mode == 0 || (s->mode == 1 && s->by == std::this_thread::get_id()))) no = s->spoiled = true;
+    return no;
+}
 
 // (0 is the context's legacy stream, its first)
 Stream *stream_of(i64 h) {
@@ -254,11 +267,12 @@ int cuCtxCreate_v2() { return 801; }
 int cuCtxDestroy_v2() { return 801; }
 int cuCtxSetCurrent(Ctx *c) { Lock l(mu); if (c && (!ctxs.count(c) || !c->alive)) return 201; cur = c; return 0; }
 int cuCtxGetCurrent(Ctx **c) { *c = cur; return 0; }
-int cuCtxSynchronize() { Lock l(mu); if (!cur) return 201; if (capturing(cur)) return 900; if (cur->broken) return 999; drain_ctx(l, cur); return 0; }
+int cuCtxSynchronize() { Lock l(mu); if (!cur) return 201; if (refused(cur, true)) return 900; if (cur->broken) return 999; drain_ctx(l, cur); return 0; }
 
 int cuMemAlloc_v2(uintptr_t *p, size_t n) {
     Lock l(mu);
     if (!cur) return 201;
+    if (refused(cur)) return 900;
     if (n == 0) return 1;
     if (n > (size_t(4) << 30) - in_use()) return 2;
     size_t page = 4096, span = (n + page - 1) / page * page + page;
@@ -281,6 +295,7 @@ int cuMemFree_v2(uintptr_t p) {
     auto it = blocks.find(p);
     if (it == blocks.end() || it->second.dead) wrong("a free of memory that is not there");
     if (it->second.ctx != cur) wrong("a free in another device's context");
+    if (refused(cur)) return 900;
     let_go("device memory", p, p + it->second.bytes);
     check_pad(p, it->second);
     it->second.dead = true;
@@ -325,6 +340,7 @@ int cuMemcpyPeer(uintptr_t d, Ctx *dc, uintptr_t s, Ctx *sc, size_t n) {
 }
 
 int cuMemHostAlloc(void **p, size_t n, unsigned) {
+    { Lock l(mu); if (cur && refused(cur)) return 900; }
     void *m = mmap(nullptr, (n + 4095) / 4096 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (m == MAP_FAILED) return 2;
     Lock l(mu);
@@ -336,6 +352,7 @@ int cuMemFreeHost(void *p) {
     Lock l(mu);
     auto it = pins.find(reinterpret_cast<uintptr_t>(p));
     if (it == pins.end()) wrong("a free of page-locked memory that is not there");
+    if (cur && refused(cur)) return 900;
     let_go("page-locked memory", it->first, it->first + it->second.first);
     mprotect(p, (it->second.first + 4095) / 4096 * 4096, PROT_NONE);
     pins.erase(it);
@@ -344,6 +361,7 @@ int cuMemFreeHost(void *p) {
 int cuMemHostRegister_v2(void *p, size_t n, unsigned) {
     Lock l(mu);
     if (env_int("CUDA_SIM_NO_REGISTER", 0)) return 801;
+    if (cur && refused(cur)) return 900;
     pins[reinterpret_cast<uintptr_t>(p)] = {n, nullptr};
     return 0;
 }
@@ -351,6 +369,7 @@ int cuMemHostUnregister(void *p) {
     Lock l(mu);
     auto it = pins.find(reinterpret_cast<uintptr_t>(p));
     if (it == pins.end()) wrong("page-locked memory released twice");
+    if (cur && refused(cur)) return 900;
     let_go("page-locked memory", it->first, it->first + it->second.first);
     pins.erase(it);
     return 0;
@@ -369,7 +388,8 @@ int cuStreamSynchronize(i64 h) {
     Lock l(mu);
     Stream *s = stream_of(h);
     if (!s) return 201;
-    if (s->capturing) return 900;
+    if (s->capturing) { s->spoiled = true; return 900; }
+    if (refused(s->ctx)) return 900;
     if (broken(s)) return 999;
     drain(l, s);
     return 0;
@@ -391,6 +411,7 @@ int cuEventRecord(Event *e, i64 st) {
 int cuEventSynchronize(Event *e) {
     Lock l(mu);
     if (!events.count(e) || e->dead) wrong("an event that is gone");
+    if (refused(e->ctx)) return 900;
     i64 n = e->sent;
     cv.wait(l, [&] { return e->is_over(n); });
     return 0;
@@ -459,7 +480,7 @@ int cuModuleLoadData(Module **out, const char *ptx) {
     modules.insert(*out);
     return 0;
 }
-int cuModuleUnload(Module *m) { Lock l(mu); if (!modules.count(m) || m->dead) wrong("a module unloaded twice"); for (auto *s : streams) for (auto &op : s->q) if (op.mod == m) wrong("a module unloaded under a kernel of it"); m->dead = true; return 0; }
+int cuModuleUnload(Module *m) { Lock l(mu); if (!modules.count(m) || m->dead) wrong("a module unloaded twice"); if (refused(m->ctx)) return 900; for (auto *s : streams) for (auto &op : s->q) if (op.mod == m) wrong("a module unloaded under a kernel of it"); m->dead = true; return 0; }
 int cuModuleGetFunction(Fn **o, Module *m, const char *) {
     *o = new Fn{m, reinterpret_cast<void (*)(i64 *, i64, i64)>(dlsym(m->so, "sim_launch")), *static_cast<int *>(dlsym(m->so, "sim_nargs"))};
     return 0;
@@ -502,12 +523,24 @@ int cuLaunchKernel(Fn *f, int gx, int, int, int bx, int, int, int, i64 st, void 
     return 0;
 }
 
-int cuStreamBeginCapture_v2(i64 st, int) { Lock l(mu); Stream *s = stream_of(st); if (!s || st == 0 || s->capturing) return 900; s->capturing = true; s->graph.clear(); return 0; }
+int cuStreamBeginCapture_v2(i64 st, int mode) {
+    Lock l(mu);
+    Stream *s = stream_of(st);
+    if (!s || st == 0) return 900;
+    if (s->capturing) return 401;
+    s->capturing = true;
+    s->mode = mode;
+    s->by = std::this_thread::get_id();
+    s->spoiled = false;
+    s->graph.clear();
+    return 0;
+}
 int cuStreamEndCapture(i64 st, Graph **g) {
     Lock l(mu);
     Stream *s = stream_of(st);
     if (!s || !s->capturing) return 901;
     s->capturing = false;
+    if (s->spoiled) { *g = nullptr; return 901; }
     *g = new Graph{s->graph};
     return 0;
 }
