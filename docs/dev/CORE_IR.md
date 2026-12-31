@@ -95,7 +95,7 @@ virt    <virtual callee> <impl function>…
 sum     <function> <parameter count> (<key>=<words>)…
 init    <global> <function> <type>
 unsafe  <file:line what>
-version 5
+version 6
 ```
 
 The `prim` lines come first, then one `fn` … `endfn` block per function
@@ -166,7 +166,7 @@ ty	%Point	1	0---------	Point	A	0	F	2	x	i64	y	i64	V	0
 ty	i64	1	0---------		A	0	F	0	V	0
 sum	shift	2	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
 sum	main	0	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
-version	5
+version	6
 ```
 
 The sum `+ . p x d` is a computation of numbers: it is evaluated
@@ -259,7 +259,9 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   extern: `ret_owned`, `ffi`, `ffi_writes`). `ret_borrow=1` is a result
   that is a borrow on every call, and a word `%k` of `rviews` (a copy of
   the views argument k holds) is left out where that argument's type can
-  hold no view (`__core_rviews`). `ret_text=1` is raw text that
+  hold no view (`__core_rviews`). `textw=1`: the function writes a text
+  through a view of it, or hands one to what writes it, which the engine
+  refuses (a literal's may not be written). `ret_text=1` is raw text that
   is the function's own on some paths and a literal on all the others.
   `retclomut=0` names the
   parameters whose storage a run of the closure the function hands back may
@@ -299,11 +301,12 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   that a call leaves nothing in an `inout` argument that the callee hands on
   whole, for an option, a slice and a result one of whose arms has an empty
   value as for a handle, and that the callee takes any other result over
-  (docs/MEMORY.md §7.6); from version 5 the engine's words in a `sum` line.
+  (docs/MEMORY.md §7.6); from version 5 the engine's words in a `sum` line; from
+  version 6 its `textw`, without which no function writes a text.
   Without the line, an IR that lacks such records
   cannot be told from one of a program that needs none, so a reader refuses
   an IR older than what it relies on: nurl-cert's certify one below version
-  5 (`cert_core_version_ok`), tools/ncore one below version 4
+  6 (`cert_core_version_ok`), tools/ncore one below version 4
   (`IR_VERSION`). A new flag of a `v` line leaves the version as it is: a
   program with a flag that tools/ncore does not know is one it does not
   check (`VF_KNOWN`); its types are compared all the same.
@@ -823,7 +826,7 @@ mode none of its paths run, and an ordinary compile's LLVM IR and
 It reads it into records with `packages/nurl-cert/src/coreir.nu` (the
 text of §2) and:
 
-- refuses an IR older than version 2 (`cert_core_version_ok`);
+- refuses an IR older than version 6 (`cert_core_version_ok`);
 - translates each function into a term of `formal/A2`'s calculus
   (`packages/nurl-cert/src/tolean.nu`), written as `Program.lean` for the
   verified checker of `formal/C` to decide. Each `init` line is a

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **A closure's environment let go twice, or used after** (AGORA-2218), where one register names it, could be `validated`; and so could one that a function makes for a call, and never lets go. Each way from the release, and from the making, is followed.
 - **The block of a counted value never freed** (AGORA-2219) could be `validated` in `rcbox_release`, which lets a share go by the block's address. It is asked now what a handle's destructor is: each way through it takes the share off once, and where that was the last, moves the value out and frees the block once.
 - **A name's closure whose environment is never let go** (AGORA-2221) could be `validated`: its owner mark was read by the release, and with none in sight nobody asked what it had said. Each way from where the mark is set comes to a release or a hand-over before the mark is cleared.
 
@@ -11,7 +12,8 @@
 
 ### Fixed
 
-- **A closure's environment let go twice, or used after** (AGORA-2218), where one register names it, could be `validated`; and so could one that a function makes for a call, and never lets go. Each way from the release, and from the making, is followed.
+- **Soundness: a write into a string literal** (AGORA-2212). Since 0.33.13 (AGORA-2136) the stub of `slice_put` says that it changes nothing through a borrow, for a number written over a number ends nothing. A program that wrote so into the text of a literal, which lies in memory that may not be written, was accepted with `slice_put` alone assumed. nurlc refuses such a program (AGORA-2111, AGORA-2155), and says of the function in the core IR what it refuses (`textw=1`): that function has neither a term nor a stub now, and the program no certificate. A write through a slice of a buffer is as it was. Found by the guard over the hole sweep.
+- certify, translate and verify refuse a core IR below format 6, which does not say `textw`: this version needs the nurlc of a NURL after 0.109.0, and a bundle made before is made again.
 
 ## [0.33.24] — 2026-12-31
 

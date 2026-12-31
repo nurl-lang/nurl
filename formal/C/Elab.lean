@@ -206,6 +206,8 @@ def kThreads : W := 0x173646165726874
 def kSink : List Nat := [115, 105, 110, 107]
 def kKeeps : List Nat := [107, 101, 101, 112, 115]
 def kRetOwned : List Nat := [114, 101, 116, 95, 111, 119, 110, 101, 100]
+/-- `textw` (AGORA-2212). -/
+def kTextw : List Nat := [116, 101, 120, 116, 119]
 /-- `ret_text` (AGORA-2170). -/
 def kRetText : List Nat := [114, 101, 116, 95, 116, 101, 120, 116]
 def kRetUnowned : List Nat := [114, 101, 116, 95, 117, 110, 111, 119, 110, 101, 100]
@@ -10491,12 +10493,21 @@ def lkHolds (sm : Summary) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) :=
   | .fn _ _ => []
   | _ => if !rt.holdsView then [] else (mayLend sm fn).mapK fun j => (j, Kind.view)
 
+/-- (AGORA-2212, the translator's `__text_written`) Does `fn` write a text
+    through a view of it, or hand one to a function that writes it (`textw=1`,
+    which nurlc's engine refuses)? A literal's text may not be written, and A2
+    has no such write: no term, and no stub. -/
+def textWrittenB (tops : List (List W)) (name : W) : Bool := (sumOf tops name).val kTextw == some [49]
+
+example : kTextw = bytesOf "textw" := by decide +kernel
+
 /-- A function of the subset as A2's `Fn` (`__fn_init`, `__lean`): its
     variables, parameters and result numbers, buffers, views or closures
     (`tyOf`); a closure's code by `cloFnElab`. -/
 def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) (sv : List (Nat × W))
     (tv : List Nat := []) : Option (Fn × List (Nat × Nat)) := do
   let fn := fn.nf
+  if textWrittenB tops fn.name then none
   let lets := headNF (letLines fn.body)
   -- (AGORA-1187: a slice literal's temporary and binding, an owned buffer)
   let slo := headNF (slicesOf cl prog tops fn lets)
@@ -11191,6 +11202,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if openFnB fn then return ← if fn.np == 0 && fn.name == kMain then some (openStub, []) else none
   -- (AGORA-1299) a null or zeroed Box: no stub (`boxUnvaluedB`)
   if boxUnvaluedB fn.name then none
+  if textWrittenB tops fn.name then none
   -- (AGORA-1091) a raw-text parameter the function keeps (`keeps`, not a
   -- `sink`): a stub's signature cannot say what it keeps (`__fn_stub`)
   let sk := sumOf tops fn.name
