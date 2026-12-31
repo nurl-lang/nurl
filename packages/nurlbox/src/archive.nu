@@ -671,6 +671,7 @@ $ `bx.nu`
     ( Vec i ) over  // of each: 1, its file is gone
     ( HashMap String i ) standing  // the files that stand in for one, by their id
     ( Vec TarDir ) dirs
+    ( HashMap String i ) gone  // the directories that made room, by their id: which of `dirs` came before that. The next one made may get the number.
     i bits  // of a member's mode, those that it gets
 }
 
@@ -680,7 +681,7 @@ $ `bx.nu`
     : i mask ( bx_making 511 )
     ( bx_made mask )
     : i bits ? | ( bx_has o `p` ) == ( proc_self_euid ) 0 4095 & 511 ~ mask
-    ^ @ TarTo { ? ( bx_has o `C` ) ( bx_val o `C` ) `.` ( bx_has o `k` ) ( bx_has o `O` ) F T ( vec_new [TarWait] ) ( vec_new [i] ) ( map_new [String i] ) ( vec_new [TarDir] ) bits }
+    ^ @ TarTo { ? ( bx_has o `C` ) ( bx_val o `C` ) `.` ( bx_has o `k` ) ( bx_has o `O` ) F T ( vec_new [TarWait] ) ( vec_new [i] ) ( map_new [String i] ) ( vec_new [TarDir] ) ( map_new [String i] ) bits }
 }
 
 @ __tar_id FileStat st → String {
@@ -727,7 +728,10 @@ $ `bx.nu`
             ? . w keep { ^ F } {}
             ? ( stat_is_dir st ) {
                 // (An empty one makes room.)
-                ?? ( dir_remove ( string_data full ) ) { T _ → { ^ T } F _ → { ( __tar_oops w name `there is a directory of this name` ) ^ F } }
+                ?? ( dir_remove ( string_data full ) ) { T _ → {
+                        : ?i _before ( map_set [String i] . w gone ( __tar_id st ) ( vec_len [TarDir] . w dirs ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+                        ^ T
+                    } F _ → { ( __tar_oops w name `there is a directory of this name` ) ^ F } }
             } {}
             // (Not written into: it may have other names, or be a link to
             // somewhere else.)
@@ -914,8 +918,9 @@ $ `bx.nu`
     = k 0
     ~ < k ( vec_len [TarDir] . w dirs ) {
         : TarDir dir ( vec_at [TarDir] . w dirs k )
-        // (Unless it has made room for something else.)
-        ? ?? ( fs_lstat ( string_data . dir at ) ) { T st → && ( stat_is_dir st ) ( string_eq . dir id ( __tar_id st ) ) F _ → F } { ( __tar_finish w . dir h . dir at ) } {}
+        // (Unless it has made room for something else, which may have its number.)
+        : i since ?? ( map_get [String i] . w gone . dir id \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) { T n → n F _ → 0 }
+        ? && >= . dir nr since ?? ( fs_lstat ( string_data . dir at ) ) { T st → && ( stat_is_dir st ) ( string_eq . dir id ( __tar_id st ) ) F _ → F } { ( __tar_finish w . dir h . dir at ) } {}
         = k + k 1
     }
 }
