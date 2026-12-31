@@ -6149,6 +6149,9 @@ $ `tv_init.nu`
     : LlFn f04 ?? ( tb_norm f05 m ctx ) { T g → g F → f05 }
     // (AGORA-2172) a value put into memory where another was taken out goes with the place
     : i has ( tp_marks m ctx f04 )
+    // (what a slot read with nothing in it is, is asked before: a load that takes a value out is read as
+    // the making of one)
+    : s unset ? == 1 % has 2 ( ti_unset f04 m ) ``
     : LlFn f00 ?? ( tp_norm m ctx f04 has ) { T g → g F → f04 }
     // (AGORA-2055: first what a copy that stops leaves, then the copy itself)
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
@@ -6178,7 +6181,7 @@ $ `tv_init.nu`
     } {}
     ? && journal ( __tv_glue_astray m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot in the panic journal whose destructor a panic leaves out` ) } {}
     ? && journal ( __tv_journal_left f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot of its own left in the panic journal at a return` ) } {}
-    : s why ( ti_unset f00 m )
+    : s why ? != 0 ( nurl_str_len unset ) unset ( ti_unset f00 m )
     ^ ? == 0 ( nurl_str_len why ) r ( __tv_res_unsup ( string_data . f00 name ) why )
 }
 
@@ -6188,7 +6191,7 @@ $ `tv_init.nu`
 // Only what it finds wrong is asked, where the parted function is found wrong or cannot
 // be made.
 @ __tv_check_cases LlFn f00 LlMod m TvCtx ctx b journal → TvFnRes {
-    ? ! ( tow_must f00 ctx ) { ^ ( __tv_check_whole f00 m ctx journal ) } {}
+    ? ! ( tow_must m f00 ctx ) { ^ ( __tv_check_whole f00 m ctx journal ) } {}
     ? ! ( ll_map_has . ctx asked `@__nurl_ret_own` ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a question of who owns a call's result, by a helper that is not nurlc's` ) } {}
     // (what is not read with each such result the caller's is not with two paths)
     ?? ( tow_owned f00 m ctx ) {

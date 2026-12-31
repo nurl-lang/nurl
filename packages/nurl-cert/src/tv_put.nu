@@ -273,7 +273,9 @@ $ `tv_glue.nu`
         : String ix ( string_trim ( vec_at [String] ps k ) )
         : String w ( ll_last_word ( string_data ix ) )
         ( string_push_str out `,` )
-        ( string_push_str out ( string_data ? ( ll_is_reg ( string_data w ) ) ( __tp_addr in w + depth 1 ) w ) )
+        : String wa ? ( ll_is_reg ( string_data w ) ) ( __tp_addr in w + depth 1 ) ( string_clone w )
+        ? == 0 ( string_len wa ) { ^ wa } {}
+        ( string_push_str out ( string_data wa ) )
         = k + k 1
     }
     ( string_push_str out `)` )
@@ -338,7 +340,7 @@ $ `tv_glue.nu`
         ~ < j ( vec_len [String] ls ) {
             : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
             ? && && == . st status 1 ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has . in slot ( string_data . st ptr ) ) {
-                ? && | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ! || ( __tp_made m in . st ptr ) || ( __tp_let_go_there in ls j . st ptr ) ( __tp_closure_over in ls j st ) { = n + n 1 } {}
+                ? && | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) ! || ( __tp_made m in . st ptr ) || ( __tp_let_go_there m ctx in ls j . st ptr . st ty ) ( __tp_closure_over in ls j st ) { = n + n 1 } {}
             } {}
             = j + j 1
         }
@@ -356,7 +358,7 @@ $ `tv_glue.nu`
 
 // Is what lay at `p` released there above line `j`, by `call void @__nurl_rawdrop.<n>(i1 true, ptr %q)`
 // with %q the same address, and nothing called or stored in memory since?
-@ __tp_let_go_there TpIn in ( Vec String ) ls i j String p → b {
+@ __tp_let_go_there LlMod m TvCtx ctx TpIn in ( Vec String ) ls i j String p String ty → b {
     : String key ( __tp_addr in p 0 )
     ? == 0 ( string_len key ) { ^ F } {}
     : ~ i k - j 1
@@ -367,6 +369,9 @@ $ `tv_glue.nu`
             : LlCall c ( ll_parse_call ( string_data l ) )
             ? | ! . c is_call != 2 ( vec_len [String] . c raw_args ) { ^ F } {}
             ? ! ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 true` ) { ^ F } {}
+            // (…all of it: the helper's release is of the type that is put in)
+            : i fi ( ll_map_get . ctx fn_ix ( string_data ( string_substr . c callee 1 - ( string_len . c callee ) 1 ) ) )
+            ? | < fi 0 ! ( string_eq ( tg_layout m ( string_clone ty ) ) ( tg_layout m ( __tp_drops m ctx ( vec_at [LlFn] . m fns fi ) ) ) ) { ^ F } {}
             ^ ( string_eq key ( __tp_addr in ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) ) 0 ) )
         } {}
         : LlStore st ( ll_parse_store ( string_data l ) )
@@ -395,14 +400,15 @@ $ `tv_glue.nu`
         // (no call between but the release of an environment)
         ? && >= ( nurl_str_find l `call ` ) 0 == 0 ( nurl_str_starts l `  call void @nurl_closure_drop(` ) { ^ F } {}
         : LlLoad pl ( ll_parse_load l )
-        ? && && == . pl status 1 ( string_eq . pl ty . st ty ) ( string_eq key ( __tp_addr in . pl ptr 0 ) ) { ^ ( __tp_env_gone in ls . pl reg ) } {}
+        ? && && == . pl status 1 ( string_eq . pl ty . st ty ) ( string_eq key ( __tp_addr in . pl ptr 0 ) ) { ^ ( __tp_env_gone in ls j . pl reg ) } {}
         = k - k 1
     }
     ^ F
 }
 
-// Does the block let go of the environment of the closure `%o`?
-@ __tp_env_gone TpIn in ( Vec String ) ls String o → b {
+// Does the block let go of the environment of the closure `%o`, with nothing else called between that
+// and line `j`?
+@ __tp_env_gone TpIn in ( Vec String ) ls i j String o → b {
     : String part ( string_from ` ` )
     ( string_push_str part ( string_data o ) )
     ( string_push_str part `, 1` )
@@ -418,11 +424,23 @@ $ `tv_glue.nu`
                 : ( Vec String ) ps ( ll_split_top t 7 ( slice_len [u] t ) )
                 ? > ( vec_len [String] ps ) 1 { = d ( __tp_made_as in ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps 1 ) ) ) ) ) } {}
             } {}
-            ? && ( string_starts_with d `extractvalue ` ) ( string_ends_with d ( string_data part ) ) { ^ T } {}
+            ? && ( string_starts_with d `extractvalue ` ) ( string_ends_with d ( string_data part ) ) { ^ ( __tp_quiet ls ? < q j q j ? < q j j q ) } {}
         } {}
         = q + q 1
     }
     ^ F
+}
+
+// Is there no call between lines `a` and `z` but a closure's release? (One that stopped there would
+// leave the old environment to nobody, or the place with one that is gone.)
+@ __tp_quiet ( Vec String ) ls i a i z → b {
+    : ~ i k + a 1
+    ~ < k z {
+        : s l ( string_data ( vec_at [String] ls k ) )
+        ? && >= ( nurl_str_find l `call ` ) 0 == 0 ( nurl_str_starts l `  call void @nurl_closure_drop(` ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
 }
 
 @ __tp_made_as TpIn in String r → String {

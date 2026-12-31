@@ -49,12 +49,12 @@ $ `tv_core.nu`
 // …or -1 where what `callee`, called right before, tells at run time is not known either.
 @ __tow_answered TvCtx ctx LlMod m s l String callee → i {
     : i known ( _tow_known m l )
-    ^ ? >= known 0 known ( __tow_told ctx l callee )
+    ^ ? >= known 0 known ( __tow_told ctx m l callee )
 }
 
 // 1 where `callee`, called right before the question on line `l`, answers it `true` whenever it
 // returns (tow_tellers); -1 where that is not known.
-@ __tow_told TvCtx ctx s l String callee → i {
+@ __tow_told TvCtx ctx LlMod m s l String callee → i {
     : i at ( nurl_str_find l `@.__nurl_retdyn.` )
     ? < at 0 { ^ -1 } {}
     : ( Slice u ) t ( slice_of_str l )
@@ -63,6 +63,8 @@ $ `tv_core.nu`
     : String key ( ll_cut t + at 16 - - z at 16 )
     ( string_push_str key `|` )
     ( string_push_str key ( string_data callee ) )
+    // (the module says that the answer is told at all: `@__nurl_hown_pub` tells none by a key that is false)
+    ? != 1 ( ll_map_get . m consts ( string_data ( ll_cut t at - z at ) ) ) { ^ -1 } {}
     ^ ? ( ll_map_has . ctx tells_true ( string_data key ) ) 1 -1
 }
 
@@ -669,7 +671,7 @@ $ `tv_core.nu`
 }
 
 // Does function `f` call one whose result is owned on some calls only?
-@ tow_must LlFn f TvCtx ctx → b {
+@ tow_must LlMod m LlFn f TvCtx ctx → b {
     : ~ i bi 0
     ~ < bi ( vec_len [LlBlock] . f blocks ) {
         : LlBlock b ( vec_at [LlBlock] . f blocks bi )
@@ -683,7 +685,7 @@ $ `tv_core.nu`
                 // (…or a question that one answer is known to: AGORA-2177)
                 ? && > k 0 ( ll_at ( slice_of_str l ) at `@__nurl_ret_own(` ) {
                     : TowSite x ( __tow_site_at b bi - k 1 ctx )
-                    ? && >= . x b 0 == . x ask k { ? == 1 ( __tow_told ctx l . x callee ) { ^ T } {} } {}
+                    ? && >= . x b 0 == . x ask k { ? == 1 ( __tow_told ctx m l . x callee ) { ^ T } {} } {}
                 } {}
             } {}
             = k + k 1

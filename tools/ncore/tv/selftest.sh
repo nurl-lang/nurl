@@ -2193,6 +2193,7 @@ bxc a_box_freed_with_its_value_in_it "validated 0," '{/zeroinitializer, ptr/d}' 
 VRP="$D/a_value_read_in_place.nu"
 "$NURLC" "$VRP" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$VRP" > "$TMP/pnc.core"
 VRF=__nurl_fn.found.ctl; VRS='^  \(store %Row \(%r[0-9]*\), %Row\* \(%r[0-9]*\)\)$'; VRG='s/^  \(%r[0-9]*\) = getelementptr %Row, %Row\* \(.*\)$/&\n  %zg = getelementptr %Row, %Row* \2/'
+VRH='s/^  \(%r[0-9]*\) = getelementptr %Row, %Row\* \(%r[0-9]*\), .*$/  %zh = getelementptr %Row, %Row* \2, i64 0\n&/'
 pnc1 a_value_read_in_place "$ONE" '' $VRF
 pnc1 a_value_read_in_place_released_by_its_slot "validated 0," "{s/$VRS/&\n  call void @__dropif_Row(i1 true, ptr \3)/}" $VRF
 pnc1 a_value_read_in_place_released_by_its_register "validated 0," "{s/$VRS/&\n  call void @__dropifv_Row(i1 true, %Row \2)/}" $VRF
@@ -2201,6 +2202,8 @@ pnc1 a_value_read_in_place_put_elsewhere "validated 0," "{s/$VRS/&\n  store %Row
 pnc1 a_value_read_in_place_and_the_place_emptied "validated 0," "{$VRG; s/$VRS/&\n  store %Row zeroinitializer, ptr %zg/}" $VRF
 pnc1 a_value_read_in_place_and_memory_freed "validated 0," "{s/$VRS/&\n  %zi = inttoptr i64 64 to i8*\n  call void @nurl_free(i8* %zi)/}" $VRF
 pnc1 a_value_read_in_place_and_a_part_of_it_emptied "validated 0," "{$VRG; s/$VRS/&\n  %zb = bitcast %Row* %zg to i8**\n  store i8* null, i8** %zb/}" $VRF
+pnc1 a_value_read_in_place_and_its_address_given_on "validated 0," "{$VRH; s/$VRS/&\n  call void @__nurl_fn.zz(ptr %zh)/}" $VRF
+pnc1 a_value_read_in_place_and_a_number_put_over_it "validated 0," "{$VRH; s/$VRS/&\n  %zn = getelementptr i64, ptr %zh, i64 0\n  store i64 0, i64* %zn/}" $VRF
 pnc1 a_value_read_in_place_and_changed_by_the_runtime "validated 0," "{s/$VRS/&\n  %zp = extractvalue %Row \2, 0, 0\n  call void @nurl_vec_slot_clear_if(i1 zeroext true, i8* %zp, i64 0, i64 8, i64 0, i64 8)/}" $VRF
 # (AGORA-2172) A value put into memory where another was taken out goes with the place; the old one is
 # owed as any value is
@@ -2213,6 +2216,24 @@ pnc1 a_value_put_where_another_was_released_twice "validated 0," "{s/^  $VPO/&\n
 pnc1 a_value_put_where_another_was_and_released "validated 0," '{s/^  store %String \(%r[0-9]*\), .*/&\n  call void @__dropifv_String(i1 true, %String \1)/}' $VPF
 pnc1 a_value_put_where_another_was_twice "validated 0," '{s/^  store %String .*/&\n&/}' $VPF
 pnc1 a_value_put_where_another_place_was_emptied "validated 0," '{s/^  %r6 = load %String, %String\* %r5/  %zg = getelementptr %Named, %Named* %.x, i32 0, i32 1\n  %r6 = load %String, %String* %zg/}' $VPF
+# (…and where it is a slot of the function's that nothing was put in, there is none to take out)
+cp "$TMP/pnc.ll" "$TMP/pnc_was.ll"
+cat >> "$TMP/pnc.ll" <<'EOF'
+define void @__nurl_fn.probe(%String %new) {
+entry:
+  %saved = alloca %String
+  %local = alloca [1 x %String]
+  %p = getelementptr [1 x %String], ptr %local, i32 0, i32 0
+  %old = load %String, ptr %p
+  store %String %old, ptr %saved
+  store %String zeroinitializer, ptr %p
+  store %String %new, ptr %p
+  call void @__dropif_String(i1 true, ptr %saved)
+  ret void
+}
+EOF
+pnc1 a_value_taken_out_of_a_slot_with_none "validated 0," '' __nurl_fn.probe
+cp "$TMP/pnc_was.ll" "$TMP/pnc.ll"
 "$NURLC" "$MVR" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$MVR" > "$TMP/pnc.core"
 VDG="$(grep -o '@__nurl_fn\.__dq_grow__fp[0-9]*(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
 # …and one put over another that nobody took out leaves that one to nobody (AGORA-2173)
@@ -2243,6 +2264,8 @@ SPE="$ROOT/compiler/tests/trace_span.nu"
 SPF="$(grep -o '@__nurl_fn\.__span_set_error[_a-z0-9]*(' "$TMP/pnc.ll" | head -1 | tr -d '@(')"
 ovr a_value_put_where_the_old_one_was_released "$SPF" 0
 ovr a_value_put_where_the_old_one_was_not_released "$SPF" 1 '{/@__nurl_rawdrop\./d}'
+# (a release of another type is none of all that lay there)
+ovr a_value_put_where_a_part_was_released "$SPF" 1 '{s/@__nurl_rawdrop\.[1-9][0-9]*(/@__nurl_rawdrop.0(/}'
 PRE="$ROOT/compiler/tests/prometheus.nu"
 "$NURLC" "$PRE" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$PRE" > "$TMP/pnc.core"
 ovr a_value_put_into_memory_said_to_be_empty __nurl_fn.metric_expo_init 1
@@ -2254,6 +2277,7 @@ CPI="$ROOT/compiler/tests/closure_place_inout.nu"
 "$NURLC" "$CPI" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CPI" > "$TMP/pnc.core"
 pnc1 a_closure_put_over_another "$ONE" '' __nurl_fn.copy_in
 pnc1 a_closure_put_over_another_and_one_between "validated 0," '{s/^  call void @nurl_closure_drop(.*/  store { i64 (i8*, i64)*, i8* } %.src, { i64 (i8*, i64)*, i8* }* %.g\n&/}' __nurl_fn.copy_in
+pnc1 a_closure_put_over_another_and_a_call_before_that_is_let_go "validated 0," '{s/^  call void @nurl_closure_drop(.*/  call void @__nurl_fn.zz()\n&/}' __nurl_fn.copy_in
 pnc1 a_closure_put_over_another_that_is_let_go_nowhere "validated 0," '{s/^  call void @nurl_closure_drop(i8\* \(%r[0-9]*\))/  %zd = select i1 false, i8* \1, i8* null\n  call void @nurl_closure_drop(i8* %zd)/}' __nurl_fn.copy_in
 # (AGORA-2177) A flag kept as it is, `xor i1 %f, false`, is that flag: turned round, or another's, it is not
 FKA="$D/a_flag_kept_as_it_is.nu"
@@ -2276,6 +2300,10 @@ cp "$TMP/pnc.ll" "$TMP/pnc_was.ll"
 sed "/@${WOF//./\\.}(/,/^}/{/^  %r0 = alloca i1/d}" "$TMP/pnc_was.ll" > "$TMP/pnc.ll"
 cmp -s "$TMP/pnc.ll" "$TMP/pnc_was.ll" && { echo "FAIL: an_answer_from_a_slot_not_its_own: the edit did not apply"; fail=1; }
 pnc1 an_answer_from_a_slot_not_its_own "validated 0," '' "$PWF"
+# (the module says that no answer is told at run time, by a key its reader does not know)
+awk -v k="$(sed -n "/^define.*@${PWF//./\\.}(/,/^}/s/.*@__nurl_ret_own(ptr \(@[.]__nurl_retdyn[.][0-9]*\),.*/\1/p" "$TMP/pnc_was.ll")" 'index($0, k " = ") == 1 { sub(/ = .*/, " = internal constant i1 false") } { print }' "$TMP/pnc_was.ll" > "$TMP/pnc.ll"
+cmp -s "$TMP/pnc.ll" "$TMP/pnc_was.ll" && { echo "FAIL: an_answer_that_is_not_told: the edit did not apply"; fail=1; }
+pnc1 an_answer_that_is_not_told "validated 0," '' "$PWF"
 # (the last return of the one asked says that its result is lent)
 awk -v f="@$WOF(" 'index($0, f) && /^define/ { m = 1 } m && /^  store i1 true, ptr %r0/ { n++; if (n == 3) sub(/true/, "false") } { print } /^}/ { m = 0 }' "$TMP/pnc_was.ll" > "$TMP/pnc.ll"
 cmp -s "$TMP/pnc.ll" "$TMP/pnc_was.ll" && { echo "FAIL: an_answer_that_is_once_no: the edit did not apply"; fail=1; }

@@ -52,6 +52,8 @@ $ `tv_raw.nu`
         = hops + hops 1
         ? > hops 32 { ^ F } {}
     }
+    // (the address it is worked out from: nothing by that is given to a call or stored, either)
+    : String root ( __vw_root def_idx def_rhs ( string_from place ) )
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
@@ -60,6 +62,7 @@ $ `tv_raw.nu`
             : s l ( string_data ( vec_at [String] ls j ) )
             ? >= ( nurl_str_find l `call ` ) 0 {
                 : LlCall c ( ll_parse_call l )
+                ? && . c is_call ( __vw_gives def_idx def_rhs c root ) { ^ F } {}
                 ? && . c is_call | ( ll_has_reg_tok l place ) ( __vw_empties c ) { ^ F } {}
             } {}
             : LlStore st ( ll_parse_store l )
@@ -67,6 +70,7 @@ $ `tv_raw.nu`
             // (nor by the same address worked out again, whole or a part of it: nothing is emptied in
             // memory, no owner or address put there, and no number by an address made of another type's)
             ? && == . st status 1 ! ( __vw_alloca def_idx def_rhs . st ptr ) {
+                ? ( string_eq root ( __vw_root def_idx def_rhs . st ptr ) ) { ^ F } {}
                 ? | | ( nc_is . st val `zeroinitializer` ) ( nc_is . st val `null` ) | ( __vw_owns m ctx ( string_data . st ty ) ) ( __vw_cast def_idx def_rhs . st ptr ) { ^ F } {}
             } {}
             = j + j 1
@@ -74,6 +78,42 @@ $ `tv_raw.nu`
         = b + b 1
     }
     ^ T
+}
+
+// Where the address `p` is worked out from: past every `getelementptr` and `bitcast`, the register, or
+// `*%s` for what slot %s holds.
+@ __vw_root ( HashMap String i ) def_idx ( Vec String ) def_rhs String p0 → String {
+    : ~ String p ( string_clone p0 )
+    : ~ i hops 0
+    ~ < hops 64 {
+        : i di ( ll_map_get def_idx ( string_data p ) )
+        ? < di 0 { ^ p } {}
+        : String d ( string_trim ( vec_at [String] def_rhs di ) )
+        ? ( string_starts_with d `load ` ) {
+            : String o ( string_from `*` )
+            ( string_push_str o ( string_data ( ll_last_word ( string_data d ) ) ) )
+            ^ o
+        } {}
+        ? ! | ( string_starts_with d `getelementptr ` ) ( string_starts_with d `bitcast ` ) { ^ p } {}
+        : String base ( __vw_base d def_idx )
+        ? == 0 ( string_len base ) { ^ p } {}
+        = p base
+        = hops + hops 1
+    }
+    ^ p
+}
+
+// Is the call given an address worked out from `root`?
+@ __vw_gives ( HashMap String i ) def_idx ( Vec String ) def_rhs LlCall c String root → b {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . c raw_args ) {
+        : String a ( string_trim ( vec_at [String] . c raw_args k ) )
+        : String w ( ll_last_word ( string_data a ) )
+        // (an address: a value loaded by one is none)
+        ? && && ( ll_is_reg ( string_data w ) ) | ( string_contains a `*` ) ( string_starts_with a `ptr ` ) ( string_eq root ( __vw_root def_idx def_rhs w ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
 }
 
 // Does the call write into memory by an address: the runtime's pokes and slot takes, LLVM's block
@@ -163,6 +203,13 @@ $ `tv_raw.nu`
 // …or a struct with one in it that has no name of its own (an option)?
 @ __vw_has_owner LlMod m TvCtx ctx s ty i depth → b {
     ? > depth 8 { ^ T } {}
+    // (an array holds what its elements do: `[4 x %String]`)
+    ? != 0 ( nurl_str_starts ty `[` ) {
+        : i x ( nurl_str_find ty ` x ` )
+        ? < x 0 { ^ T } {}
+        : String el ( string_from ( nurl_str_slice ty + x 3 - - ( nurl_str_len ty ) x 4 ) )
+        ^ ( __vw_owns m ctx ( string_data ( string_trim el ) ) )
+    } {}
     : ( Vec String ) fs ( __vw_fields m ty )
     : ~ i k 0
     ~ < k ( vec_len [String] fs ) {
