@@ -134,52 +134,59 @@ $ `tv_same.nu`
     ^ ? ( ll_is_reg ( string_data v ) ) v ( string_new )
 }
 
-// `f` without the lines that only work out a register nobody reads.
-@ __tf_no_dead LlFn f0 → LlFn {
-    : ~ LlFn f f0
-    : ~ b more T
-    ~ more {
-        = more F
-        : ( HashMap String i ) uses ( map_new [String i] )
-        : ~ i b 0
-        ~ < b ( vec_len [LlBlock] . f blocks ) {
-            : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
-            : ~ i j 0
-            ~ < j ( vec_len [String] ls ) {
-                : ( Slice u ) t ( slice_of_str ( string_data ( vec_at [String] ls j ) ) )
-                : ~ i k 0
-                ~ < k ( slice_len [u] t ) {
-                    ? != 37 ( slice_byte t k ) { = k + k 1 } {
-                        : ~ i z + k 1
-                        ~ && < z ( slice_len [u] t ) ( ll_is_id_ch ( slice_byte t z ) ) { = z + z 1 }
-                        : String r ( ll_cut t k - z k )
-                        : i n ( ll_map_get uses ( string_data r ) )
-                        ( ll_map_set uses ( string_data r ) ? < n 0 1 + n 1 )
-                        = k z
-                    }
-                }
-                = j + j 1
-            }
-            = b + b 1
-        }
-        : ~ ( Vec LlBlock ) out ( vec_new [LlBlock] )
-        = b 0
-        ~ < b ( vec_len [LlBlock] . f blocks ) {
-            : LlBlock blk ( vec_at [LlBlock] . f blocks b )
-            : ( Vec String ) ls ( vec_new [String] )
-            : ~ i j 0
-            ~ < j ( vec_len [String] . blk lines ) {
-                : String l ( vec_at [String] . blk lines j )
-                ? && ( __tf_pure l ) == 1 ( ll_map_get uses ( string_data ( ll_first_word ( string_data l ) ) ) ) { = more T } { ( vec_push [String] ls ( string_clone l ) ) }
-                = j + j 1
-            }
-            ( vec_push [LlBlock] out @ LlBlock { ( string_clone . blk label ) ls } )
-            = b + b 1
-        }
-        : LlFn g ( __tf_with f out )
-        = f g
+// `f` without the lines that only work out a register nobody reads. (Read from the end: a line gone
+// takes its registers' uses with it, and what made them stands above it, but round a loop, where it
+// stays.)
+@ __tf_no_dead LlFn f → LlFn {
+    : ~ ( HashMap String i ) uses ( map_new [String i] )
+    : i nb ( vec_len [LlBlock] . f blocks )
+    : ~ i b 0
+    ~ < b nb {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) { ( __tf_count uses ( vec_at [String] ls j ) 1 ) = j + j 1 }
+        = b + b 1
     }
-    ^ f
+    : ( Vec LlBlock ) back ( vec_new [LlBlock] )
+    = b - nb 1
+    ~ >= b 0 {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks b )
+        : ( Vec String ) kept ( vec_new [String] )
+        : ~ i j - ( vec_len [String] . blk lines ) 1
+        ~ >= j 0 {
+            : String l ( vec_at [String] . blk lines j )
+            ? && ( __tf_pure l ) == 1 ( ll_map_get uses ( string_data ( ll_first_word ( string_data l ) ) ) ) { ( __tf_count uses l -1 ) } { ( vec_push [String] kept ( string_clone l ) ) }
+            = j - j 1
+        }
+        : ( Vec String ) ls ( vec_new [String] )
+        = j - ( vec_len [String] kept ) 1
+        ~ >= j 0 { ( vec_push [String] ls ( string_clone ( vec_at [String] kept j ) ) ) = j - j 1 }
+        ( vec_push [LlBlock] back @ LlBlock { ( string_clone . blk label ) ls } )
+        = b - b 1
+    }
+    : ( Vec LlBlock ) out ( vec_new [LlBlock] )
+    = b - nb 1
+    ~ >= b 0 {
+        : LlBlock blk ( vec_at [LlBlock] back b )
+        ( vec_push [LlBlock] out @ LlBlock { ( string_clone . blk label ) ( vec_clone [String] . blk lines ) } )
+        = b - b 1
+    }
+    ^ ( __tf_with f out )
+}
+
+@ __tf_count inout ( HashMap String i ) uses String l i by → v {
+    : ( Slice u ) t ( slice_of_str ( string_data l ) )
+    : ~ i k 0
+    ~ < k ( slice_len [u] t ) {
+        ? != 37 ( slice_byte t k ) { = k + k 1 } {
+            : ~ i z + k 1
+            ~ && < z ( slice_len [u] t ) ( ll_is_id_ch ( slice_byte t z ) ) { = z + z 1 }
+            : String r ( ll_cut t k - z k )
+            : i n ( ll_map_get uses ( string_data r ) )
+            ( ll_map_set uses ( string_data r ) ? < n 0 by + n by )
+            = k z
+        }
+    }
 }
 
 @ __tf_pure String l → b {
@@ -518,14 +525,14 @@ $ `tv_same.nu`
     : ~ i j 0
     ~ < j ( vec_len [String] ls ) {
         : s l ( string_data ( vec_at [String] ls j ) )
-        : LlStore s0 ( ll_parse_store l )
-        ? == . s0 status 1 {
-            : i fi ( ll_map_get . g flag_ix ( string_data . s0 ptr ) )
+        ? != 0 ( nurl_str_starts l `  store` ) {
+            : LlStore s0 ( ll_parse_store l )
+            : i fi ? == . s0 status 1 ( ll_map_get . g flag_ix ( string_data . s0 ptr ) ) -1
             ? >= fi 0 { ( vec_set [i] st fi ( __tf_val g . s0 val ) ) } {}
         } {}
         ? && learn != 0 ( nurl_str_starts l `  %` ) {
-            : LlLoad ld ( ll_parse_load l )
-            ? == . ld status 1 {
+            ? >= ( nurl_str_find l ` = load i1` ) 0 {
+                : LlLoad ld ( ll_parse_load l )
                 : i fi ( ll_map_get . g flag_ix ( string_data . ld ptr ) )
                 ? >= fi 0 { ( __tf_learn g . ld reg ( vec_at [i] st fi ) ) } {}
             } { ( __tf_bits g ( ll_first_word l ) ) }
