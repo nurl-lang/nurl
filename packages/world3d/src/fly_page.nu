@@ -237,10 +237,10 @@ function draw(dt) {
 let fade = 0; function attr_grass(k) { gl.bindBuffer(gl.ARRAY_BUFFER, grass_buf); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 16 * k); }
 
 // ── how fast it goes ──
-const asked = [], idle = []; let gpu = 0, cpu = 0, fps = 60, wait_ms = 16.7, stats = ask.get('stats') !== '0', tuned = 0; const fixed_scale = parseFloat(ask.get('scale')) || 0;
+const asked = [], idle = []; let gpu = 0, cpu = 0, fps = 60, wait_ms = 16.7, stats = ask.get('stats') !== '0', tuned = -100; const fixed_scale = parseFloat(ask.get('scale')) || 0;
 function clock_read() { while (asked.length && gl.getQueryParameter(asked[0], gl.QUERY_RESULT_AVAILABLE)) { const q = asked.shift(); if (!gl.getParameter(clock.GPU_DISJOINT_EXT)) { const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6; gpu += (ms - gpu) * (gpu ? 0.08 : 1); if (bench) bench.gpu.push(ms); } idle.push(q); } }
 // fewer pixels when the card cannot keep up, more when it can
-function tune() { if (fixed_scale) { scale = fixed_scale; return; } if (++tuned < 20 || !gpu) return; const slow = gpu > 14; if (!slow && tuned < 90) return; tuned = 0; const s = slow ? scale * Math.sqrt(11.5 / gpu) : gpu < 9.5 ? scale * Math.min(1.12, Math.sqrt(12 / gpu)) : scale; scale = Math.round(clamp(s, 0.55, 1) * 20) / 20; }
+function tune() { if (fixed_scale) { scale = fixed_scale; return; } if (++tuned === 0) gpu = 0; if (tuned < 20 || !gpu) return; const slow = gpu > 14; if (!slow && tuned < 90) return; tuned = 0; const s = slow ? scale * Math.sqrt(11.5 / gpu) : gpu < 9.5 ? scale * Math.min(1.12, Math.sqrt(12 / gpu)) : scale; scale = Math.round(clamp(s, 0.55, 1) * 20) / 20; }
 let bench = null, last = 0, alive = false;
 function loop(now) {
     if (!alive) return; requestAnimationFrame(loop); const gap = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; const dt = bench ? 1 / 60 : gap; wait_ms += (gap * 1000 - wait_ms) * 0.05; fps = 1000 / wait_ms; time += dt; const t0 = performance.now(); if (bench) bench_step(gap); else fly(dt);
