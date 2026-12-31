@@ -160581,6 +160581,10 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     ( emit_jdrop_thunk dynty mangle )
 }
 
+// Is the k-th name of g_dyn_needed a trait's? A signature may name what is none
+// (scan_skip_type notes it before all traits are known); that is said where it is compiled.
+@ __dyn_is_trait i k → b { ^ != 0 ( nurl_sym_len2 g_trait_syms ( word_at g_dyn_needed k ) `__istrait` ) }
+
 // ensure_dyn_types_emitted: at module scope, before parse_program, emit every
 // needed `%dyn.<T>` type definition (sized-type allocas need the def first),
 // then their synthesized Drop functions.
@@ -160590,12 +160594,12 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     : i n ( wv_len g_dyn_needed )
     : ~ i k 0
     ~ < k n {
-        ( nurl_print `%dyn.` ) ( nurl_print ( word_at g_dyn_needed k ) ) ( nurl_print ` = type { i8*, i8* }\n` )
+        ? ( __dyn_is_trait k ) { ( nurl_print `%dyn.` ) ( nurl_print ( word_at g_dyn_needed k ) ) ( nurl_print ` = type { i8*, i8* }\n` ) } {}
         = k + k 1
     }
     // Pass 2: synthesized drop functions (reference the type defs above).
     = k 0
-    ~ < k n { ( emit_dyn_drop_fn ( word_at g_dyn_needed k ) ) = k + k 1 }
+    ~ < k n { ? ( __dyn_is_trait k ) { ( emit_dyn_drop_fn ( word_at g_dyn_needed k ) ) } {} = k + k 1 }
 }
 
 // scan_dyn_types: a body-aware pre-pass collecting every trait genuinely used
@@ -161288,9 +161292,12 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // struct passed where the trait object is declared reached clang as
     // invalid IR, or ran with its second field taken for the vtable
     // (agora #275).
+    // Noted here, too: scan_dyn_types reads the program's own file, and a
+    // module may take an object that nothing in the program makes.
     ? == tt TT_PERCENT {
         ( nurl_lex_advance lex )
         ? ! ( is_ident_tok ( nurl_lex_type lex ) ) { ^ 0 } {}
+        ( dyn_note_needed ( nurl_lex_val lex ) )
         ( nurl_lex_advance lex )
         ^ 1
     } {}
