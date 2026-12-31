@@ -69,6 +69,9 @@ $ `tv_own.nu`
     ~ && counted < b ( vec_len [b] live ) {
         : LlBlock blk ( vec_at [LlBlock] . g blocks b )
         ? && ! ( vec_at [b] live b ) | != 1 ( vec_len [String] . blk lines ) ! ( string_starts_with . blk label `next_` ) { ^ @ ?LlFn { F } } {}
+        // (and no `if` made to go one way: its branch goes to a `then_` and an `else_`)
+        : LlBrCond bc ( ll_br_cond ( string_data ( vec_at [String] . blk lines - ( vec_len [String] . blk lines ) 1 ) ) )
+        ? && && . bc ok == 1 ( vec_len [i] ( vec_at [( Vec i )] . g succs b ) ) | ( string_starts_with . bc t_lab `then_` ) ( string_starts_with . bc e_lab `else_` ) { ^ @ ?LlFn { F } } {}
         = b + b 1
     }
     ^ ( __tf_write f g live )

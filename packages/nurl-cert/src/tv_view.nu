@@ -53,7 +53,8 @@ $ `tv_raw.nu`
         ? > hops 32 { ^ F } {}
     }
     // (the address it is worked out from: nothing by that is given to a call or stored, either)
-    : String root ( __vw_root def_idx def_rhs ( string_from place ) )
+    : VwAt how ( __vw_at f def_idx def_rhs )
+    : ( Vec String ) roots ?? ( __vw_roots how f ( string_from place ) ) { T x → x F → { ^ F } }
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
@@ -62,15 +63,29 @@ $ `tv_raw.nu`
             : s l ( string_data ( vec_at [String] ls j ) )
             ? >= ( nurl_str_find l `call ` ) 0 {
                 : LlCall c ( ll_parse_call l )
-                ? && . c is_call ( __vw_gives def_idx def_rhs c root ) { ^ F } {}
+                ? && . c is_call ( __vw_gives how c roots ) { ^ F } {}
                 ? && . c is_call | ( ll_has_reg_tok l place ) ( __vw_empties c ) { ^ F } {}
             } {}
             : LlStore st ( ll_parse_store l )
             ? && == . st status 1 | ( nc_is . st ptr place ) ( nc_is . st val place ) { ^ F } {}
+            // (nor is such an address kept where it has another name: in memory, or in a slot that is
+            // given another value, too, and is not where the place's own is from)
+            ? && == . st status 1 ( ll_is_reg ( string_data . st val ) ) {
+                ? && | ( string_ends_with . st ty `*` ) ( nc_is . st ty `ptr` ) ( __vw_of how . st val roots ) {
+                    ? ! ( __vw_alloca def_idx def_rhs . st ptr ) { ^ F } {}
+                    : String held ( string_from `*` )
+                    ( string_push_str held ( string_data . st ptr ) )
+                    : b once > ( string_len ( vec_at [String] . how put ( ll_map_get . how put_ix ( string_data . st ptr ) ) ) ) 0
+                    : ~ b own F
+                    : ~ i q 0
+                    ~ < q ( vec_len [String] roots ) { ? ( string_eq held ( vec_at [String] roots q ) ) { = own T } {} = q + q 1 }
+                    ? ! | once own { ^ F } {}
+                } {}
+            } {}
             // (nor by the same address worked out again, whole or a part of it: nothing is emptied in
             // memory, no owner or address put there, and no number by an address made of another type's)
             ? && == . st status 1 ! ( __vw_alloca def_idx def_rhs . st ptr ) {
-                ? ( string_eq root ( __vw_root def_idx def_rhs . st ptr ) ) { ^ F } {}
+                ? ( __vw_of how . st ptr roots ) { ^ F } {}
                 ? | | ( nc_is . st val `zeroinitializer` ) ( nc_is . st val `null` ) | ( __vw_owns m ctx ( string_data . st ty ) ) ( __vw_cast def_idx def_rhs . st ptr ) { ^ F } {}
             } {}
             = j + j 1
@@ -80,37 +95,142 @@ $ `tv_raw.nu`
     ^ T
 }
 
-// Where the address `p` is worked out from: past every `getelementptr` and `bitcast`, the register, or
-// `*%s` for what slot %s holds.
-@ __vw_root ( HashMap String i ) def_idx ( Vec String ) def_rhs String p0 → String {
-    : ~ String p ( string_clone p0 )
-    : ~ i hops 0
-    ~ < hops 64 {
-        : i di ( ll_map_get def_idx ( string_data p ) )
-        ? < di 0 { ^ p } {}
-        : String d ( string_trim ( vec_at [String] def_rhs di ) )
-        ? ( string_starts_with d `load ` ) {
-            : String o ( string_from `*` )
-            ( string_push_str o ( string_data ( ll_last_word ( string_data d ) ) ) )
-            ^ o
-        } {}
-        ? ! | ( string_starts_with d `getelementptr ` ) ( string_starts_with d `bitcast ` ) { ^ p } {}
-        : String base ( __vw_base d def_idx )
-        ? == 0 ( string_len base ) { ^ p } {}
-        = p base
-        = hops + hops 1
-    }
-    ^ p
+// How a function's addresses are made: its registers, and the slots with the values put in them.
+: VwAt {
+    ( HashMap String i ) def_idx
+    ( Vec String ) def_rhs
+    // each slot of the function that is stored in: its value, or `` for more than one
+    ( HashMap String i ) put_ix
+    ( Vec String ) put
 }
 
-// Is the call given an address worked out from `root`?
-@ __vw_gives ( HashMap String i ) def_idx ( Vec String ) def_rhs LlCall c String root → b {
+@ __vw_at LlFn f ( HashMap String i ) def_idx ( Vec String ) def_rhs → VwAt {
+    : VwAt at @ VwAt { ( map_clone [String i] def_idx ) ( vec_clone [String] def_rhs ) ( map_new [String i] ) ( vec_new [String] ) }
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+            ? && == . st status 1 ( __vw_alloca def_idx def_rhs . st ptr ) {
+                : i had ( ll_map_get . at put_ix ( string_data . st ptr ) )
+                ? >= had 0 { ( vec_set [String] . at put had ( string_new ) ) } {
+                    ( ll_map_set . at put_ix ( string_data . st ptr ) ( vec_len [String] . at put ) )
+                    ( vec_push [String] . at put ( string_clone . st val ) )
+                }
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ at
+}
+
+// The address `p` written out, so that two that are the same are written the same: past every
+// `bitcast`, what a slot holds that is given one value read as that, `*…` for what is loaded; `whole`:
+// with the steps of each `getelementptr`, else only where it starts from. Empty where too long.
+@ __vw_root VwAt at String p0 b whole i depth → String {
+    ? > depth 24 { ^ ( string_new ) } {}
+    : i di ( ll_map_get . at def_idx ( string_data p0 ) )
+    ? < di 0 { ^ ( string_clone p0 ) } {}
+    : String d ( string_trim ( vec_at [String] . at def_rhs di ) )
+    ? ( string_starts_with d `load ` ) {
+        : String from ( ll_last_word ( string_data d ) )
+        : i pi ( ll_map_get . at put_ix ( string_data from ) )
+        ? >= pi 0 {
+            : String v ( vec_at [String] . at put pi )
+            ? ( ll_is_reg ( string_data v ) ) { ^ ( __vw_root at v whole + depth 1 ) } {}
+        } {}
+        : String k ( __vw_root at from T + depth 1 )
+        ? == 0 ( string_len k ) { ^ k } {}
+        : String o ( string_from `*` )
+        ( string_push_str o ( string_data k ) )
+        ^ o
+    } {}
+    ? ( string_starts_with d `bitcast ` ) { ^ ( __vw_root at ( __vw_base d . at def_idx ) whole + depth 1 ) } {}
+    ? ! ( string_starts_with d `getelementptr ` ) { ^ ( string_clone p0 ) } {}
+    : String base ( __vw_root at ( __vw_base d . at def_idx ) whole + depth 1 )
+    ? | ! whole == 0 ( string_len base ) { ^ base } {}
+    : ( Slice u ) t ( slice_of_str ( string_data d ) )
+    : ( Vec String ) ps ( ll_split_top t 14 ( slice_len [u] t ) )
+    : String o ( string_from `(` )
+    ( string_push_str o ( string_data ( string_trim ( vec_at [String] ps 0 ) ) ) )
+    ( string_push_str o ` ` )
+    ( string_push_str o ( string_data base ) )
+    : ~ i k 2
+    ~ < k ( vec_len [String] ps ) {
+        : String w ( ll_last_word ( string_data ( string_trim ( vec_at [String] ps k ) ) ) )
+        : String wa ? ( ll_is_reg ( string_data w ) ) ( __vw_root at w T + depth 1 ) ( string_clone w )
+        ? == 0 ( string_len wa ) { ^ wa } {}
+        ( string_push_str o `,` )
+        ( string_push_str o ( string_data wa ) )
+        = k + k 1
+    }
+    ( string_push_str o `)` )
+    ^ o
+}
+
+// Is the register `w` an address worked out from one of `roots` (or one that is not told)?
+@ __vw_of VwAt at String w ( Vec String ) roots → b {
+    : String r ( __vw_root at w F 0 )
+    ? == 0 ( string_len r ) { ^ T } {}
+    : ~ i k 0
+    ~ < k ( vec_len [String] roots ) { ? ( string_eq r ( vec_at [String] roots k ) ) { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// Where `place` is worked out from: more than one, where a slot that holds it is given several values.
+// None where that is not told.
+@ __vw_roots VwAt at LlFn f String place → ?( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : String r ( __vw_root at place F 0 )
+    ? == 0 ( string_len r ) { ^ @ ?( Vec String ) { F } } {}
+    ( vec_push [String] out r )
+    : ~ i q 0
+    ~ < q ( vec_len [String] out ) {
+        ? > q 16 { ^ @ ?( Vec String ) { F } } {}
+        : String o ( string_clone ( vec_at [String] out q ) )
+        : String sl ? ( string_starts_with o `*` ) ( string_substr o 1 - ( string_len o ) 1 ) ( string_new )
+        ? && > ( string_len sl ) 0 ( ll_map_has . at put_ix ( string_data sl ) ) {
+            : ~ i b 0
+            ~ < b ( vec_len [LlBlock] . f blocks ) {
+                : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+                : ~ i j 0
+                ~ < j ( vec_len [String] ls ) {
+                    : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+                    ? && && == . st status 1 ( string_eq . st ptr sl ) ( ll_is_reg ( string_data . st val ) ) {
+                        ? ! ( __vw_of at . st val out ) { ( vec_push [String] out ( __vw_root at . st val F 0 ) ) } {}
+                    } {}
+                    = j + j 1
+                }
+                = b + b 1
+            }
+        } {}
+        = q + q 1
+    }
+    ^ @ ?( Vec String ) { T out }
+}
+
+// Is the call given an address worked out from one of `roots`, or that of a slot which holds one?
+@ __vw_gives VwAt at LlCall c ( Vec String ) roots → b {
     : ~ i k 0
     ~ < k ( vec_len [String] . c raw_args ) {
         : String a ( string_trim ( vec_at [String] . c raw_args k ) )
         : String w ( ll_last_word ( string_data a ) )
         // (an address: a value loaded by one is none)
-        ? && && ( ll_is_reg ( string_data w ) ) | ( string_contains a `*` ) ( string_starts_with a `ptr ` ) ( string_eq root ( __vw_root def_idx def_rhs w ) ) { ^ T } {}
+        ? && ( ll_is_reg ( string_data w ) ) | ( string_contains a `*` ) ( string_starts_with a `ptr ` ) {
+            ? ( __vw_of at w roots ) { ^ T } {}
+            : i pi ( ll_map_get . at put_ix ( string_data w ) )
+            ? >= pi 0 {
+                : String v ( vec_at [String] . at put pi )
+                ? && ( ll_is_reg ( string_data v ) ) ( __vw_of at v roots ) { ^ T } {}
+                // (one given several values, one of them this)
+                : String held ( string_from `*` )
+                ( string_push_str held ( string_data w ) )
+                : ~ i q 0
+                ~ < q ( vec_len [String] roots ) { ? ( string_eq held ( vec_at [String] roots q ) ) { ^ T } {} = q + q 1 }
+            } {}
+        } {}
         = k + k 1
     }
     ^ F
