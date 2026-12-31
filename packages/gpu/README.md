@@ -79,7 +79,9 @@ flowchart TD
     S -->|no| C{"NURL_GPU=cpu"}
     C -->|yes| B1["CPU (1)"]
     C -->|no| D{"CUDA device and context"}
-    D -->|no| B1
+    D -->|no| I{"NURL_GPU=cuda"}
+    I -->|yes| X["not gpu_ok"]
+    I -->|no| B1
     D -->|yes| N{"NVRTC, or NURL_GPU=cuda"}
     N -->|yes| B0["CUDA (0)"]
     N -->|no| B1
@@ -91,8 +93,10 @@ there, beside one that is open) is not `gpu_ok`. The CPU and the static backend
 give way to each other. `gpu_backend` reports it and
 `gpu_is_cpu` is true for every backend but CUDA. A forced static backend
 without a linked kernel set, or a forced WebGPU backend without a host or
-adapter, gives a `Gpu` that is not `gpu_ok`; the CUDA path falls back to
-the CPU backend instead.
+adapter, gives a `Gpu` that is not `gpu_ok`, and so does `NURL_GPU=cuda`
+without a device: standard error says once whether the program is linked
+without CUDA, the driver or the device is missing, or the driver refused.
+Where nothing is forced, the CPU backend takes CUDA's place.
 
 **CUDA (0).** Kernels are compiled at run time by NVRTC to a
 device-specific CUBIN (PTX when that fails) and run through the CUDA Driver
@@ -229,7 +233,7 @@ concurrent processes are safe.
 
 | variable | effect |
 |---|---|
-| `NURL_GPU` | `webgpu`, `static` or `cpu` forces that backend; the checks run in the diagram's order, WebGPU (`gpu_force_webgpu` or `webgpu`), then static (`gpu_force_static` or `static`), then CPU, so the first that applies wins; `cuda` keeps CUDA on a device without NVRTC (without a device or a context the CPU backend is still chosen) |
+| `NURL_GPU` | `webgpu`, `static` or `cpu` forces that backend; the checks run in the diagram's order, WebGPU (`gpu_force_webgpu` or `webgpu`), then static (`gpu_force_static` or `static`), then CPU, so the first that applies wins; `cuda` insists on CUDA: without a device or a context `gpu_open` gives a `Gpu` that is not `gpu_ok`, and without NVRTC every compile fails |
 | `NURL_GPU_DEVICE` | the ordinal `gpu_best_device` returns |
 | `NURL_GPU_CACHE` | the kernel cache directory; `off` disables the cache |
 | `NURL_GPU_DUMP` | a directory: every CUDA kernel's source is written there as `<name>.<hash>.cu` |

@@ -214,6 +214,8 @@ unsafe @ _cuda_capture → i { ^ ( nurl_atomic_i64_load # *u ( mem_addr g_cuda_c
 : ~ i __cuda_init_done 0
 : ~ i __cuda_init_rc 0
 
+: i CUDA_STUB_LIBRARY 34  // CUDA_ERROR_STUB_LIBRARY: stdlib/cuda_stubs.c is linked in the driver's place
+
 // SAFETY: takes nothing, keeps nothing.
 unsafe @ cuda_init → i {
     ? != __cuda_init_done 0 { ^ __cuda_init_rc } {}

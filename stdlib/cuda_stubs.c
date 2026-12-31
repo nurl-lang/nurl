@@ -20,9 +20,11 @@
  * exactly one. */
 
 #define CUDA_ERROR_NO_DEVICE 100
+/* What the driver's own interface calls a library that only stands in for it. */
+#define CUDA_ERROR_STUB_LIBRARY 34
 
 /* ── init / device query ─────────────────────────────────────── */
-int cuInit()                 { return CUDA_ERROR_NO_DEVICE; }
+int cuInit()                 { return CUDA_ERROR_STUB_LIBRARY; }
 int cuDeviceGetCount(void *c){ if (c) *(int *)c = 0; return CUDA_ERROR_NO_DEVICE; }
 int cuDeviceGet()            { return CUDA_ERROR_NO_DEVICE; }
 int cuDeviceGetName()        { return CUDA_ERROR_NO_DEVICE; }
