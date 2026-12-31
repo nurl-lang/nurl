@@ -725,13 +725,11 @@ ONE_STAGE=0
 # level 2 whatever it says, and that is nearly all of the time (stage 0:
 # 60 s, 11 s at level 0), so a throwaway link asks for level 0 by name.
 BOOT_LD=""
-KEEP_LD=""
 if [ -n "$LTO_FLAG" ] && "$CLANG" -Wl,--version 2>/dev/null | grep -q LLD; then
     BOOT_LD="-Wl,--lto-CGO0"
-    # The compiler that is kept is optimised as one module and its code then
-    # generated in four parts at once: 84 s in place of 120, and it retires the
-    # same instructions (6,372 M and 6,373 M over packages/nurlbox).
-    KEEP_LD="-Wl,--lto-partitions=4"
+    # No --lto-partitions for the compiler that is kept: its code made in four
+    # parts takes 0.45 % more processor time and 1 MB more memory to compile
+    # nurlc.nu, at the same count of instructions.
 fi
 if (( SAN == 1 )); then
     BOOT_RT="build/runtime.boot.o"
@@ -758,8 +756,7 @@ stage_ir() {  # stage_ir <compiler> <ir-prefix>
 # is bitcode and still needs an LTO link either way.
 link_stage() {  # link_stage <ir-prefix> <out> <opt-level>
     local pre="$1" out="$2" opt="$3" objs="" pids="" rc=0 p ld=""
-    if [ "$opt" = "$BOOT_OPT" ]; then ld="$BOOT_LD"
-    elif ! compgen -G "$pre.[0-9]*.ll" > /dev/null; then ld="$KEEP_LD"; fi
+    [ "$opt" != "$BOOT_OPT" ] || ld="$BOOT_LD"
     if compgen -G "$pre.[0-9]*.ll" > /dev/null; then
         for p in "$pre".[0-9]*.ll; do
             objs="$objs ${p%.ll}.o"

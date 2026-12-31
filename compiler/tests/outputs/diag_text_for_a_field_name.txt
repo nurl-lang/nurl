@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_text_for_a_field_name.nu:7:11: error: type 'Rec' has no field 'first…'. Its fields are 'name', 'n'.
+    = . r `first
+          ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
