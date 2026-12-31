@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.20] — 2026-12-31
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2170) where a function that returns `s` hands back text of its own on some paths, joined there or a copy of text in an element, and a literal on the others. The term had the literal as a number and the copy as the view it is made of. nurlc says now of a function that each of its answers is its own or a literal (`ret_text=1` in the core IR), and the term has a fresh text for both. `grpc_header_value`, one of the functions `nproxy` is refused for, is accepted.
+
 ## [0.33.19] — 2026-12-31
 
 ### Fixed
