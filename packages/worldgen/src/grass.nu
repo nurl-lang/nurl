@@ -3,7 +3,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/float.nu`
 $ `deps/scene3d/src/scene3d.nu`
-$ `sprig.nu`
+$ `deps/flora/src/sprig.nu`
 
 // A blade of grass from the ground up, in `segs` pieces, bending over towards `lean`.
 @ grass_blade inout Part p V3 at V3 lean f high f wid f bend i segs → v {

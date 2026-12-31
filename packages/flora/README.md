@@ -1,0 +1,60 @@
+# flora
+
+Plants of the north as geometry, in pure NURL: what each species needs, how it looks, and a
+grower that makes one of any age for the place it stands in.
+
+```
+$ `deps/flora/src/grow.nu`
+
+: TreeKind rowan ( tree_species ROWAN )
+: ~ Habitat here ( habitat_new )          // bilberry wood, fresh soil, half shade, summer
+= . here light 0.9                        // …in the open
+: Grown g ( tree_raised rowan here 25.0 7 )     // 25 years, seed 7
+: Mesh m ( tree_mesh_of g ( tree_paint scene rowan ) 60000 0.004 7 )
+```
+
+`Habitat` is the place: how rich the soil is, how wet, how much light there is, the slope and
+whether it faces south, how far north it lies, and the time of year. `tree_suits` says how
+well a species does there, `tree_high` how high it is after so many years. A tree among others
+goes up and loses its lower limbs; one in the open spreads. Old crowns are broad, old bark is
+furrowed. In autumn leaves take the colours of their species.
+
+`tree_mesh_of` makes every leaf, in as many triangles as you allow; fewer leaves are larger,
+so the crown stays as dense. `tree_sprays` makes short twigs with their leaves on one blade,
+for a renderer that cuts them out (`packages/world3d`, `src/fly_light.nu`).
+
+## Species
+
+| constant | in Finnish | Latin | grown, m |
+|---|---|---|---|
+| `PINE` | mänty | Pinus sylvestris | 15–30 |
+| `SPRUCE` | kuusi | Picea abies | 15–30 |
+| `SILVER_BIRCH` | rauduskoivu | Betula pendula | 8–25 |
+| `DOWNY_BIRCH` | hieskoivu | Betula pubescens | 5–20 |
+| `ASPEN` | haapa | Populus tremula | 5–25 |
+| `GREY_ALDER` | harmaaleppä | Alnus incana | 3–18 |
+| `BLACK_ALDER` | tervaleppä | Alnus glutinosa | 5–25 |
+| `GOAT_WILLOW` | raita | Salix caprea | 4–15 |
+| `ROWAN` | pihlaja | Sorbus aucuparia | 3–12 |
+| `BIRD_CHERRY` | tuomi | Prunus padus | 4–15 |
+| `JUNIPER_TREE` | kataja | Juniperus communis | 0.7–8 |
+| `LINDEN` | metsälehmus | Tilia cordata | 15–30 |
+| `MAPLE` | metsävaahtera | Acer platanoides | 10–20 |
+| `OAK` | metsätammi | Quercus robur | 10–25 |
+
+Spruces and pines are grown by `tree.nu`, limb by limb with their needles; the others by
+`grow.nu`.
+
+## Where the numbers come from
+
+- Heights, ages and leaf sizes: UPM, *Metsiemme puita*; Suomen Metsäyhdistys, *Betulasta
+  Pinukseen*.
+- What grows on which soil: Luonnontieteellinen keskusmuseo, *Metsätyyppien määrittäminen*.
+
+How often a species is met where it can grow (`often`) is set so that woods made by
+`packages/worldgen` have shares near those of Finland's forests; it is no measured number.
+
+## Tests
+
+`tests/flora_test.sh` runs the checks of `tests/check.nu`, once with the sanitizers.
+`tests/look.nu` draws species side by side with `packages/pathtrace`.

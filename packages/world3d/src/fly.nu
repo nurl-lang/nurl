@@ -15,6 +15,8 @@ $ `stdlib/std/floatbits.nu`
 $ `deps/gpukit/src/checked.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `deps/worldgen/src/worldgen.nu`
+$ `deps/worldgen/src/sites.nu`
+$ `deps/flora/src/grow.nu`
 
 // The land of a seed: each has its own height, sharpness, season and rivers.
 @ fly_plan i seed → Plan {
@@ -65,16 +67,33 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 
 // ── things ──
 
+// What is on a leaf's blade: one leaf, or a twig with short needles, with a pine's long
+// ones, or with leaves of that length.
+: | Clad { Whole Needles Brush Leafage f }
+
+// The last byte of a corner: which of those it is, and how far along the twig, in 2 cm
+// for needles and in eighths of a leaf for leaves. Wood and stone have 0.
+@ __clad_byte Clad c f along → i {
+    ^ ?? c {
+        Whole → 255
+        Needles → # i ( f_clamp + 1.5 * 50.0 along 1.0 63.0 )
+        Brush → # i ( f_clamp + 64.5 * 50.0 along 64.0 126.0 )
+        Leafage long → # i ( f_clamp + 128.5 / * 8.0 along long 128.0 254.0 )
+    }
+}
+
 // The corners of a part, sixteen bytes each and three to a triangle: place (within
 // `size`), how open it lies to the sky, normal, how far across its blade, colour, and
-// how far along it: 0 for wood and stone, 255 for a whole leaf, else 1 and up, five
-// millimetres each, for a twig that is to be drawn with needles. Of leaves no more than `most` triangles: a share of them, each so much larger.
-@ __corners inout FlyPack out Scene sc Part p f size f high i most b needles i seed → i {
+// `__clad_byte`. Of leaves no more than `most` triangles: a share of them, each so much
+// larger.
+@ __corners inout FlyPack out Scene sc Part p f size f high i most Clad clad i seed → i {
     : Material m ( vec_at [Material] . sc materials . p material )
     : b leaf > . m through 0.0
+    : b twig & leaf ?? clad { Whole → F _ → T }
     : i nt ( part_triangles p )
     : f share ? & leaf > nt most / # f most # f nt 1.0
-    : f grow ( f_min 2.4 / 1.0 ( float_sqrt share ) )
+    // (a pine's few long brushes make up for what is gone between them)
+    : f grow * ?? clad { Brush → 1.25 _ → 1.0 } ( f_min 2.4 / 1.0 ( float_sqrt share ) )
     : b dyed > ( vec_len [f32] . p col ) 0
     : f to / 32767.0 size
     : ~ i made 0
@@ -90,8 +109,8 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
             : i k ? == j 0 a ? == j 1 b2 c
             // (a blade is four corners: its foot, its right side, its tip, its left)
             : i foot * 4 / k 4
-            : f across ? & leaf needles ? == % k 4 1 1.0 ? == % k 4 3 -1.0 0.0 0.0
-            : f along ? & & leaf needles != % k 4 0 ( v3_dot ( v3_sub ( at3 . p pos k ) ( at3 . p pos foot ) ) ( v3_unit ( v3_sub ( at3 . p pos + foot 2 ) ( at3 . p pos foot ) ) ) ) 0.0
+            : f across ? twig ? == % k 4 1 1.0 ? == % k 4 3 -1.0 0.0 0.0
+            : f along ? & twig != % k 4 0 ( v3_dot ( v3_sub ( at3 . p pos k ) ( at3 . p pos foot ) ) ( v3_unit ( v3_sub ( at3 . p pos + foot 2 ) ( at3 . p pos foot ) ) ) ) 0.0
             : V3 at ( v3_lerp mid ( at3 . p pos k ) grow )
             : f up ( f_clamp / . at y high 0.0 1.0 )
             // a crown is lit as the round thing it is, not leaf by leaf
@@ -106,7 +125,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
             ( bytes_push_u16_le . out data # u16 & 65535 # i * to . at z )
             ( bytes_push_u16_le . out data # u16 # i * 32767.0 open )
             ( __i8 . out data . n x ) ( __i8 . out data . n y ) ( __i8 . out data . n z ) ( __i8 . out data across )
-            ( __root . out data . col x ) ( __root . out data . col y ) ( __root . out data . col z ) ( vec_push [u] . out data # u ? leaf ? needles # i ( f_clamp + 1.5 * 200.0 * along grow 1.0 254.0 ) 255 0 )
+            ( __root . out data . col x ) ( __root . out data . col y ) ( __root . out data . col z ) ( vec_push [u] . out data # u ? leaf ( __clad_byte clad * along grow ) 0 )
             = j + j 1
         }
         = made + made 3
@@ -116,74 +135,78 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 }
 
 // A mesh into the list that is open; [first corner, corners] goes into the JSON.
-@ __mesh inout FlyPack out Scene sc Mesh m f size f high i most b needles i seed i from → i {
+@ __mesh inout FlyPack out Scene sc Mesh m f size f high i most Clad clad i seed i from → i {
     : ~ i n 0
-    ~ p . m parts { = n + n ( __corners out sc p size high most needles + seed n ) }
+    ~ p . m parts { = n + n ( __corners out sc p size high most clad + seed n ) }
     ( string_push_str . out head `[` ) ( string_push_int . out head from ) ( string_push_str . out head `,` ) ( string_push_int . out head n ) ( string_push_str . out head `]` )
     ^ + from n
 }
 
-// One form of tree, near by and further off, into the list that is open.
-@ __tree inout FlyPack out Scene sc Growth g TreeMats tm i s f high i seed i from0 → i {
-    : ~ i from from0
-    ? > from 0 { ( string_push_str . out head `,` ) } {}
-    ( string_push_str . out head `{"kind":` ) ( string_push_int . out head s )
-    ( string_push_str . out head `,"high":` ) ( string_push_float . out head high )
-    ( string_push_str . out head `,"size":` ) ( string_push_float . out head * 1.25 high )
-    ( string_push_str . out head `,"near":` )
-    = from ( __mesh out sc ( tree_mesh g tm 1 seed ) * 1.25 high high 11000 != s 2 seed from )
-    ( string_push_str . out head `,"far":` )
-    = from ( __mesh out sc ( tree_mesh g tm 2 seed ) * 1.25 high high 3200 != s 2 seed from )
-    ( string_push_str . out head `}` )
-    ^ from
+// One form of tree: its species, how high it is, whether it is one of the bent.
+: TreeForm { i kind f high b bent }
+
+@ __form_list → ( Vec TreeForm ) {
+    : ( Vec TreeForm ) v ( vec_new [TreeForm] )
+    ( vec_push [TreeForm] v @ TreeForm { PINE 5.0 F } ) ( vec_push [TreeForm] v @ TreeForm { PINE 11.0 F } ) ( vec_push [TreeForm] v @ TreeForm { PINE 17.0 F } ) ( vec_push [TreeForm] v @ TreeForm { PINE 23.0 F } )
+    ( vec_push [TreeForm] v @ TreeForm { SPRUCE 3.0 F } ) ( vec_push [TreeForm] v @ TreeForm { SPRUCE 9.0 F } ) ( vec_push [TreeForm] v @ TreeForm { SPRUCE 16.0 F } ) ( vec_push [TreeForm] v @ TreeForm { SPRUCE 24.0 F } )
+    ( vec_push [TreeForm] v @ TreeForm { SILVER_BIRCH 5.0 F } ) ( vec_push [TreeForm] v @ TreeForm { SILVER_BIRCH 11.0 F } ) ( vec_push [TreeForm] v @ TreeForm { SILVER_BIRCH 18.0 F } )
+    ( vec_push [TreeForm] v @ TreeForm { DOWNY_BIRCH 3.0 F } ) ( vec_push [TreeForm] v @ TreeForm { DOWNY_BIRCH 7.0 F } ) ( vec_push [TreeForm] v @ TreeForm { DOWNY_BIRCH 13.0 F } )
+    ( vec_push [TreeForm] v @ TreeForm { ASPEN 7.0 F } ) ( vec_push [TreeForm] v @ TreeForm { ASPEN 16.0 F } )
+    ( vec_push [TreeForm] v @ TreeForm { GREY_ALDER 4.0 F } ) ( vec_push [TreeForm] v @ TreeForm { GREY_ALDER 9.0 F } )
+    ( vec_push [TreeForm] v @ TreeForm { BLACK_ALDER 6.0 F } ) ( vec_push [TreeForm] v @ TreeForm { BLACK_ALDER 14.0 F } )
+    ( vec_push [TreeForm] v @ TreeForm { GOAT_WILLOW 3.5 F } ) ( vec_push [TreeForm] v @ TreeForm { GOAT_WILLOW 8.0 F } )
+    ( vec_push [TreeForm] v @ TreeForm { ROWAN 2.5 F } ) ( vec_push [TreeForm] v @ TreeForm { ROWAN 6.5 F } )
+    ( vec_push [TreeForm] v @ TreeForm { BIRD_CHERRY 3.0 F } ) ( vec_push [TreeForm] v @ TreeForm { BIRD_CHERRY 7.5 F } )
+    ( vec_push [TreeForm] v @ TreeForm { JUNIPER_TREE 1.2 F } ) ( vec_push [TreeForm] v @ TreeForm { JUNIPER_TREE 3.2 F } )
+    ( vec_push [TreeForm] v @ TreeForm { LINDEN 14.0 F } ) ( vec_push [TreeForm] v @ TreeForm { MAPLE 11.0 F } ) ( vec_push [TreeForm] v @ TreeForm { OAK 12.0 F } )
+    ( vec_push [TreeForm] v @ TreeForm { PINE 14.0 T } ) ( vec_push [TreeForm] v @ TreeForm { SILVER_BIRCH 11.0 T } )
+    ^ v
 }
 
-// The heights each kind is made in.
-@ __heights i species → ( Vec f ) {
-    : ( Vec f ) h ( vec_new [f] )
-    ? == species 0 { ( vec_push [f] h 5.0 ) ( vec_push [f] h 10.0 ) ( vec_push [f] h 16.0 ) ( vec_push [f] h 23.0 ) } ? == species 1 { ( vec_push [f] h 6.0 ) ( vec_push [f] h 12.0 ) ( vec_push [f] h 18.0 ) } { ( vec_push [f] h 3.5 ) ( vec_push [f] h 6.5 ) ( vec_push [f] h 11.0 ) }
-    ^ h
-}
-
-: i TWINS 2
-
-// Every form of tree near by and further off, and stones. The heights come back, by form.
-@ __forms inout FlyPack out Plan p → ( Vec f ) {
-    : ( Vec f ) highs ( vec_new [f] )
+// Every form near by and further off, and stones.
+@ __forms inout FlyPack out Plan p ( Vec TreeForm ) forms → v {
     ( __list out `corners` )
     ( __key out `forms` )
     ( string_push_str . out head `[` )
     : ~ i from 0
-    : ~ i s 0
-    ~ < s 3 {
-        : Species sp ? == s 0 @ Species { Spruce } ? == s 1 @ Species { Pine } @ Species { Birch }
-        : ( Vec f ) made ( __heights s )
-        ~ high made {
-            : ~ i twin 0
-            ~ < twin TWINS {
-                : ~ Scene sc ( scene_new `tree` )
-                : i seed + + * . p seed 100 * s 40 ( vec_len [f] highs )
-                : TreeMats tm ( tree_materials sc sp . p autumn twin )
-                : Growth g ( growth_new sp high seed )
-                = from ( __tree out sc g tm s high seed from )
-                ( vec_push [f] highs high )
-                = twin + twin 1
-            }
-        }
-        = s + s 1
-    }
-    // behind them the bent ones, one of each species
-    = s 0
-    ~ < s 3 {
-        : Species sp ? == s 0 @ Species { Spruce } ? == s 1 @ Species { Pine } @ Species { Birch }
-        : f high ? == s 0 16.0 ? == s 1 18.0 11.0
+    : ~ i k 0
+    ~ fo forms {
+        : TreeKind sp ( tree_species . fo kind )
         : ~ Scene sc ( scene_new `tree` )
-        : i seed + + * . p seed 100 * s 40 39
-        : TreeMats tm ( tree_materials sc sp . p autumn 1 )
-        : Growth g ( growth_bent sp high seed BENT_CROOK )
-        = from ( __tree out sc g tm s high seed from )
-        ( vec_push [f] highs high )
-        = s + s 1
+        : i seed + + * . p seed 100 700 k
+        : b needles ?? . sp habit { Leafy → F _ → T }
+        : f size * 1.3 ( f_max . fo high 2.0 )
+        ? > k 0 { ( string_push_str . out head `,` ) } {}
+        ( string_push_str . out head `{"kind":` ) ( string_push_int . out head . fo kind )
+        ( string_push_str . out head `,"name":"` ) ( string_append . out head . sp name )
+        ( string_push_str . out head `","high":` ) ( string_push_float . out head . fo high )
+        ( string_push_str . out head `,"size":` ) ( string_push_float . out head size )
+        ( string_push_str . out head `,"through":` ) ( string_push_float . out head . . sp leaf through )
+        ( string_push_str . out head `,"near":` )
+        ? & needles != . fo kind JUNIPER_TREE {
+            : Species old ? == . fo kind PINE @ Species { Pine } @ Species { Spruce }
+            : Clad clad ? == . fo kind PINE @ Clad { Brush } @ Clad { Needles }
+            : TreeMats tm ( tree_materials sc old . p autumn & k 1 )
+            : Growth g ( growth_bent old . fo high seed ? . fo bent BENT_CROOK 1.0 )
+            = from ( __mesh out sc ( tree_mesh g tm 1 seed ) size . fo high 11000 clad seed from )
+            ( string_push_str . out head `,"far":` )
+            = from ( __mesh out sc ( tree_mesh g tm 2 seed ) size . fo high 3200 clad seed from )
+        } {
+            : ~ Habitat at ( habitat_new )
+            = . at year . p autumn
+            = . at light 0.35
+            // (as old as one of that height is, about)
+            : f years * . sp slow ( f_lerp 0.25 1.6 ( f_clamp / . fo high . sp high 0.0 1.0 ) )
+            : ~ Grown g ( tree_grown sp at years . fo high seed )
+            ? . fo bent { = g ( tree_bent g 0.055 seed ) } {}
+            : TreePaint c ( tree_paint sc sp )
+            : Clad clad ? needles @ Clad { Needles } @ Clad { Leafage * . . sp leaf long ? > . . sp leaf leaflets 1 0.30 0.85 }
+            = from ( __mesh out sc ( tree_sprays g c 9000 0.010 seed ) size . fo high 100000 clad seed from )
+            ( string_push_str . out head `,"far":` )
+            = from ( __mesh out sc ( tree_sprays g c 2400 0.045 seed ) size . fo high 100000 clad seed from )
+        }
+        ( string_push_str . out head `}` )
+        = k + k 1
     }
     ( string_push_str . out head `]` )
     ( __key out `stones` )
@@ -194,11 +217,10 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         : ~ Part r ( rock_part + + * . p seed 1000 70 k 3 * 0.25 # f k 0.5 )
         = . r material ( rock_material sc )
         ? > k 0 { ( string_push_str . out head `,` ) } {}
-        = from ( __mesh out sc ( mesh_of_part `stone` r . r material ) 1.0 1.0 1000000 F k from )
+        = from ( __mesh out sc ( mesh_of_part `stone` r . r material ) 1.0 1.0 1000000 @ Clad { Whole } k from )
         = k + k 1
     }
     ( string_push_str . out head `]` )
-    ^ highs
 }
 
 // ── the wood ──
@@ -206,44 +228,103 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 // Squares the trees are sorted into, a side.
 : i SQUARES 32
 
-// The form for a tree of `kind` (1 spruce, 2 pine, 3 birch) that is `high`.
-@ __form_for ( Vec f ) highs i kind f high i twin → i {
-    : i lo ? == kind 1 0 ? == kind 2 * 4 TWINS * 7 TWINS
-    : i many ? == kind 1 4 3
-    : ~ i best 0
-    : ~ f off 1.0e9
-    : ~ i j 0
-    ~ < j many {
-        : f d ( float_abs ( float_log / high ( vec_at [f] highs + lo * j TWINS ) ) )
-        ? < d off { = off d = best j } {}
-        = j + j 1
+// What grows on the land, for squares of 16 m: the odds of each species one after the
+// other, added up, and the soil, its water, how far north it is, and the wood's years.
+: WoodMap { i n f cell f half ( Vec f32 ) odds ( Vec f32 ) more }
+
+@ __wood_map World w ( Vec TreeKind ) all → WoodMap {
+    : Sites s ( sites_new w )
+    : f size . . w plan size
+    : f cell 16.0
+    : i n # i / size cell
+    : WoodMap m @ WoodMap { n cell * 0.5 size ( vec_with_cap [f32] * * n n TREES ) ( vec_with_cap [f32] * * n n 4 ) }
+    : ~ i q 0
+    ~ < q * n n {
+        : f x - * cell + 0.5 # f % q n . m half
+        : f z - * cell + 0.5 # f / q n . m half
+        : Habitat at ( habitat_at s w x z )
+        : ( Vec f ) odds ( tree_odds w all at x z )
+        ~ v odds { ( vec_push [f32] . m odds # f32 v ) }
+        ( vec_push [f32] . m more # f32 . at rich ) ( vec_push [f32] . m more # f32 . at wet ) ( vec_push [f32] . m more # f32 . at north ) ( vec_push [f32] . m more # f32 ( wood_years w x z ) )
+        = q + q 1
     }
-    ^ + + lo * best TWINS twin
+    ^ m
+}
+
+@ __odds_at WoodMap m i q i k → f { ^ # f ( vec_at [f32] . m odds + * q TREES k ) }
+
+// The species that stands in square q; `u` is chance.
+@ __who WoodMap m i q f u → i {
+    : f sum ( __odds_at m q - TREES 1 )
+    ? <= sum 1.0e-4 { ^ -1 } {}
+    : ~ i k 0
+    ~ & < k - TREES 1 < ( __odds_at m q k ) * u sum { = k + k 1 }
+    ^ k
+}
+
+// The form nearest to that height.
+@ __form_for ( Vec TreeForm ) forms i kind f high b bent → i {
+    : ~ i best -1
+    : ~ f off 1.0e9
+    : ~ i k 0
+    ~ fo forms {
+        ? & == . fo kind kind == . fo bent bent {
+            : f d ( float_abs ( float_log / high . fo high ) )
+            ? < d off { = off d = best k } {}
+        } {}
+        = k + k 1
+    }
+    ^ best
 }
 
 // Eight bytes a tree: where it stands in its square, its form, how large, how turned, how light.
-@ __trees inout FlyPack out GpuKit kit World w ( Vec f ) highs → v {
+@ __trees inout FlyPack out GpuKit kit World w ( Vec TreeForm ) forms → v {
     : Plan p . w plan
-    : Stands all ( stand_trees kit w ( soil_new kit w ( vec_new [V3] ) ) )
-    : i n ( stands_len all )
+    : ( Vec TreeKind ) all ( vec_new [TreeKind] )
+    : ~ i k 0
+    ~ < k TREES { ( vec_push [TreeKind] all ( tree_species k ) ) = k + k 1 }
+    : WoodMap wood ( __wood_map w all )
+    : Stands standing ( stand_trees kit w ( soil_new kit w ( vec_new [V3] ) ) )
+    : i n ( stands_len standing )
     : f wide / . p size # f SQUARES
     : f half * 0.5 . p size
     : i many * SQUARES SQUARES
     : ( Vec i ) from ( vec_zeroed [i] + many 1 )
     : ( Vec i ) in ( vec_with_cap [i] n )
-    : ~ i k 0
+    : ( Vec i32 ) looks ( vec_with_cap [i32] n )  // the form, and a hundred times the size over it
+    = k 0
     ~ < k n {
-        : i a ( __square / + ( stand_num all k 0 ) half wide )
-        : i b2 ( __square / + ( stand_num all k 1 ) half wide )
-        : i q ? == 4 # i ( stand_num all k 2 ) -1 + * b2 SQUARES a
+        : f x ( stand_num standing k 0 )
+        : f z ( stand_num standing k 1 )
+        : i h ( hash3 . p seed k 5 0 )
+        : f u1 ( hash_u01 h )
+        : f u2 ( hash_u01 ( hash_mix h ) )
+        : f u3 ( hash_u01 ( hash_mix + h 1 ) )
+        // (the squares' borders are blurred: a tree may ask the square beside its own)
+        : i c # i ( f_clamp / + + x half * 14.0 - u2 0.5 . wood cell 0.0 # f - . wood n 1 )
+        : i r # i ( f_clamp / + + z half * 14.0 - u3 0.5 . wood cell 0.0 # f - . wood n 1 )
+        : i cellq + * r . wood n c
+        : i kind ? == 4 # i ( stand_num standing k 2 ) -1 ( __who wood cellq ( hash_u01 ( hash_mix + h 3 ) ) )
+        : ~ i q -1
+        : ~ i look 0
+        ? >= kind 0 {
+            : Habitat at @ Habitat { # f ( vec_at [f32] . wood more * 4 cellq ) # f ( vec_at [f32] . wood more + * 4 cellq 1 ) 0.3 0.0 0.0 # f ( vec_at [f32] . wood more + * 4 cellq 2 ) 0.0 }
+            : f years * # f ( vec_at [f32] . wood more + * 4 cellq 3 ) + 0.30 * 0.85 ( stand_num standing k 3 )
+            : f high ( f_max 0.6 * ( tree_high ( vec_at [TreeKind] all kind ) at years ) + 0.86 * 0.28 u1 )
+            : b bent & | == kind PINE == kind SILVER_BIRCH < ( hash_u01 ( hash_mix + h 2 ) ) * 1.6 BENT_SHARE
+            : i form ( __form_for forms kind high bent )
+            = look + * 256 form # i ( f_clamp * 100.0 / high . ( vec_at [TreeForm] forms form ) high 25.0 250.0 )
+            = q + * ( __square / + z half wide ) SQUARES ( __square / + x half wide )
+            ( vec_put [i] from + q 1 + 1 ( vec_at [i] from + q 1 ) )
+        } {}
         ( vec_push [i] in q )
-        ? >= q 0 { ( vec_put [i] from + q 1 + 1 ( vec_at [i] from + q 1 ) ) } {}
+        ( vec_push [i32] looks # i32 look )
         = k + k 1
     }
     = k 0
     ~ < k many { ( vec_put [i] from + k 1 + ( vec_at [i] from k ) ( vec_at [i] from + k 1 ) ) = k + k 1 }
-    : i standing ( vec_at [i] from many )
-    : ( Vec i ) who ( vec_zeroed [i] standing )
+    : i alive ( vec_at [i] from many )
+    : ( Vec i ) who ( vec_zeroed [i] alive )
     : ( Vec i ) next ( vec_clone [i] from )
     = k 0
     ~ < k n {
@@ -265,29 +346,22 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         }
         = q + q 1
     }
-    ( __number out `trees` # f standing )
+    ( __number out `trees` # f alive )
     ( __number out `squares` # f SQUARES )
     ( __list out `tree_from` )
     ~ x from { ( bytes_push_u32_le . out data # u32 x ) }
     ( __list out `tree_at` )
     ~ t who {
-        : f x ( stand_num all t 0 )
-        : f z ( stand_num all t 1 )
-        : i kind # i ( stand_num all t 2 )
         : i h ( hash3 . p seed t 5 0 )
-        : f u1 ( hash_u01 h )
-        : f u2 ( hash_u01 ( hash_mix h ) )
-        : f u3 ( hash_u01 ( hash_mix + h 1 ) )
-        : f high * ( tree_height kind ( stand_num all t 3 ) ) + 0.9 * 0.2 u1
-        : i form ? < ( hash_u01 ( hash_mix + h 2 ) ) BENT_SHARE + - ( vec_len [f] highs ) 4 kind ( __form_for highs kind high # i * u2 # f TWINS )
-        : f a / + x half wide
-        : f b2 / + z half wide
+        : f a / + ( stand_num standing t 0 ) half wide
+        : f b2 / + ( stand_num standing t 1 ) half wide
+        : i look # i ( vec_at [i32] looks t )
         ( __u16 . out data * 65535.0 - a # f ( __square a ) )
         ( __u16 . out data * 65535.0 - b2 # f ( __square b2 ) )
-        ( vec_push [u] . out data # u form )
-        ( vec_push [u] . out data # u # i ( f_clamp * 100.0 / high ( vec_at [f] highs form ) 1.0 255.0 ) )
-        ( vec_push [u] . out data # u # i * 255.0 u3 )
-        ( vec_push [u] . out data # u # i * 255.0 u1 )
+        ( vec_push [u] . out data # u >> look 8 )
+        ( vec_push [u] . out data # u & look 255 )
+        ( vec_push [u] . out data # u # i * 255.0 ( hash_u01 ( hash_mix + h 1 ) ) )
+        ( vec_push [u] . out data # u # i * 255.0 ( hash_u01 h ) )
     }
 }
 
@@ -373,8 +447,9 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ( __color out `grass` ( v3_lerp ( v3 0.105 0.145 0.034 ) ( v3 0.30 0.21 0.07 ) a ) )
     ( __color out `berry` ( v3_lerp ( v3 0.060 0.105 0.022 ) ( v3 0.24 0.045 0.016 ) a ) )
     ( __color out `heather` ( v3_lerp ( v3 0.075 0.075 0.030 ) ( v3 0.13 0.062 0.030 ) a ) )
-    : ( Vec f ) highs ( __forms out p )
-    ( __trees out kit w highs )
+    : ( Vec TreeForm ) forms ( __form_list )
+    ( __forms out p forms )
+    ( __trees out kit w forms )
 
     ^ out
 }

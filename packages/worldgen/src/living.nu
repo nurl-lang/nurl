@@ -5,7 +5,7 @@ $ `stdlib/std/float.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `world.nu`
 $ `scatter.nu`
-$ `tree.nu`
+$ `deps/flora/src/tree.nu`
 $ `grass.nu`
 $ `plants.nu`
 $ `rocks.nu`

@@ -150,8 +150,8 @@ function plant() {
     // the land beyond
     const bb = buffer(new Uint8Array(raw, W.start + W.beyond, W.beyond_idx - W.beyond)), bi = buffer(list(Uint32Array, W.beyond_idx, W.beyond_corners), gl.ELEMENT_ARRAY_BUFFER); beyond_vao = array(() => { attr(0, bb, 3, gl.FLOAT, false, 20, 0); attr(1, bb, 4, gl.BYTE, true, 20, 12); attr(2, bb, 4, gl.UNSIGNED_BYTE, true, 20, 16); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bi); });
     // trees and stones as they are, each kind with a list of where it stands
-    corner_buf = buffer(new Uint8Array(raw, W.start + W.corners, W.tree_from - W.corners)); const mesh = (at, size, high) => { const where = buffer(32 * 64, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW); return { at, size, high, where, room: 64, n: 0, list: new Float32Array(8 * 64), vao: array(() => { attr(0, corner_buf, 4, gl.SHORT, true, 16, 0); attr(1, corner_buf, 4, gl.BYTE, true, 16, 8); attr(2, corner_buf, 4, gl.UNSIGNED_BYTE, true, 16, 12); attr(3, where, 4, gl.FLOAT, false, 32, 0, 1); attr(4, where, 4, gl.FLOAT, false, 32, 16, 1); }) }; };
-    mesh_near = [...W.forms.map(f => mesh(f.near, f.size, f.high)), ...W.forms.map(f => mesh(f.far, f.size, f.high)), ...W.stones.map(s => mesh(s, 1, 0)), ...W.forms.map(f => mesh(f.far, f.size, f.high))];
+    corner_buf = buffer(new Uint8Array(raw, W.start + W.corners, W.tree_from - W.corners)); const mesh = (at, size, high, through) => { const where = buffer(32 * 64, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW); return { at, size, high, through, where, room: 64, n: 0, list: new Float32Array(8 * 64), vao: array(() => { attr(0, corner_buf, 4, gl.SHORT, true, 16, 0); attr(1, corner_buf, 4, gl.BYTE, true, 16, 8); attr(2, corner_buf, 4, gl.UNSIGNED_BYTE, true, 16, 12); attr(3, where, 4, gl.FLOAT, false, 32, 0, 1); attr(4, where, 4, gl.FLOAT, false, 32, 16, 1); }) }; };
+    mesh_near = [...W.forms.map(f => mesh(f.near, f.size, f.high, f.through)), ...W.forms.map(f => mesh(f.far, f.size, f.high, f.through)), ...W.stones.map(s => mesh(s, 1, 0, 0)), ...W.forms.map(f => mesh(f.far, f.size, f.high, f.through))];
     make_cards();
     // blades of grass for a square, the first of them thinly spread over all of it
     luck = 5; const g = [], order = []; for (let j = 0; j < GRASS; j++) for (let i = 0; i < GRASS; i++) order.push([(i + rnd()) / GRASS, (j + rnd()) / GRASS]); for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
@@ -163,15 +163,29 @@ function plant() {
 // sRGB8 has mipmaps made by the card only where it can be drawn to: made here, layer by layer
 function make_skin_mips(wide) { for (let l = 0; l < 3; l++) { let from = list(Uint8Array, W.layers[l + 1].skin, 3 * wide * wide), n = wide; for (let level = 1; n > 1; level++) { const m = n / 2, to = new Uint8Array(3 * m * m); for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) for (let c = 0; c < 3; c++) { const a = 3 * (2 * j * n + 2 * i) + c; to[3 * (j * m + i) + c] = Math.sqrt((from[a] ** 2 + from[a + 3] ** 2 + from[a + 3 * n] ** 2 + from[a + 3 * n + 3] ** 2) / 4) + 0.5; } gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, l, m, m, 1, gl.RGB, gl.UNSIGNED_BYTE, to); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); from = to; n = m; } } }
 
+// The two trapezoids that cover a tree as closely as may be, seen from any side: a card is
+// mostly air, and air costs as much to draw as leaves do. pix: its 8 by 4 pictures.
+function hulls(pix, n) {
+    const w = n / 8, h = n / 4, out = new Uint32Array(8), wide = [0, 1, 2, 3].map(e => { const p = new Float32Array(h); for (let y = 0; y < h; y++) for (let x = 0; x < n; x++) if (pix[4 * ((e * h + y) * n + x) + 3] > 12) { const c = x % w; p[y] = Math.max(p[y], Math.min(1, Math.abs((c + 0.5) / w * 2 - 1) + 3 / w)); } return p.map((v, y) => Math.max(v, p[Math.max(0, y - 1)], p[Math.min(h - 1, y + 1)])); });
+    // the lowest line over p from row a to row b: its width at both ends
+    const over = (p, a, b) => { let best = [1, 1], low = 2; for (let k = -64; k <= 64; k++) { const s = k / 32; let c = -9; for (let y = a; y < b; y++) c = Math.max(c, p[y] - s * (y - a) / (b - a), p[y] - s * (y + 1 - a) / (b - a)); const l = c, r = c + s; if (l <= 1 && r <= 1 && l + r < low) { low = l + r; best = [l, r]; } } return best; };
+    for (let e = 0; e < 4; e++) {
+        // (the picture blends into the one from higher up)
+        const p = wide[e].map((v, y) => Math.max(v, wide[Math.min(3, e + 1)][y])); let least = 9, got = [255, 255, 255, 255, 255]; for (let c = 2; c < h - 1; c += 2) { const a = over(p, 0, c), b = over(p, c, h), area = (a[0] + a[1]) * c / h + (b[0] + b[1]) * (h - c) / h; if (area < least) { least = area; got = [c / h, ...a, ...b].map((v, k) => k ? Math.ceil(clamp(v, 0, 1) * 255) : Math.round(v * 255)); } }
+        out[2 * e] = (got[0] | got[1] << 8 | got[2] << 16 | got[3] << 24) >>> 0; out[2 * e + 1] = got[4];
+    }
+    return out;
+}
+
 // ── cards: every tree from 8 sides at 4 heights of the eye ──
-let lost_cards = 0;
+let lost_cards = 0; const CUT = 700;
 function make_cards() {
     const C = LITE ? 512 : 1024;
     const n = W.forms.length, make = unit => picture(unit, gl.TEXTURE_2D_ARRAY, () => gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 6, gl.RGBA8, C, C, n), true, true), a = make(UNIT.t_cards), b = make(UNIT.t_cards_n); for (const u of [UNIT.t_cards, UNIT.t_cards_n]) { gl.activeTexture(gl.TEXTURE0 + u); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, 5); }
     const ms = gl.createFramebuffer(), rb = [0, 1, 2].map(k => { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, k < 2 ? gl.RGBA8 : gl.DEPTH_COMPONENT24, C, C); return r; }); gl.bindFramebuffer(gl.FRAMEBUFFER, ms); rb.forEach((r, k) => gl.framebufferRenderbuffer(gl.FRAMEBUFFER, k < 2 ? gl.COLOR_ATTACHMENT0 + k : gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, r));
-    const one = [0, 1].map(() => gl.createFramebuffer()), sheets = [0, 1].map(() => picture(UNIT.u_from, gl.TEXTURE_2D, () => gl.texStorage2D(gl.TEXTURE_2D, 6, gl.RGBA8, C, C), true, true)); lost_cards = 0; form_words = new Float32Array(24 * 4); gl.useProgram(P.card_make.p); const u = P.card_make.u; gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.CULL_FACE);
+    const one = [0, 1].map(() => gl.createFramebuffer()), sheets = [0, 1].map(() => picture(UNIT.u_from, gl.TEXTURE_2D, () => gl.texStorage2D(gl.TEXTURE_2D, 6, gl.RGBA8, C, C), true, true)); lost_cards = 0; form_words = new Float32Array(48 * 4); const hull_words = new Uint32Array(96 * 4), H = LITE ? 1 : 2; gl.useProgram(P.card_make.p); const u = P.card_make.u; gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.CULL_FACE);
     W.forms.forEach((f, k) => {
-        const c = list(Int16Array, W.corners, (W.tree_from - W.corners) >> 1); let r = 0.2; for (let v = f.near[0]; v < f.near[0] + f.near[1]; v += 3) { const x = c[v * 8], z = c[v * 8 + 2], q = Math.hypot(x, z) / 32767 * f.size; if (q > r) r = q; } const tall = f.high * 1.06; form_words.set([r, tall, 0, 0], 4 * k);
+        const c = list(Int16Array, W.corners, (W.tree_from - W.corners) >> 1); let r = 0.2; for (let v = f.near[0]; v < f.near[0] + f.near[1]; v += 3) { const x = c[v * 8], z = c[v * 8 + 2], q = Math.hypot(x, z) / 32767 * f.size; if (q > r) r = q; } const tall = f.high * 1.06; form_words.set([r, tall, 1.6 * f.through, 0], 4 * k);
         gl.bindFramebuffer(gl.FRAMEBUFFER, ms); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); gl.viewport(0, 0, C, C); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.bindVertexArray(mesh_near[k].vao); gl.uniform1f(u.u_size, f.size); gl.uniform4f(u.u_box, r, tall, 0, 0);
         for (let e = 0; e < 4; e++) for (let s = 0; s < 8; s++) { gl.viewport(s * C / 8, e * C / 4, C / 8, C / 4); gl.uniform2f(u.u_turn, s * Math.PI / 4, e * Math.PI / 6); gl.drawArrays(gl.TRIANGLES, f.near[0], f.near[1]); }
         // (some phones draw to the first layer only, or make the smaller pictures of that one alone: each is
@@ -180,15 +194,16 @@ function make_cards() {
             gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms); gl.readBuffer(gl.COLOR_ATTACHMENT0 + q); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, one[q]); gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheets[q], 0); gl.blitFramebuffer(0, 0, C, C, 0, 0, C, C, gl.COLOR_BUFFER_BIT, gl.NEAREST);
             gl.activeTexture(gl.TEXTURE0 + UNIT.u_from); gl.bindTexture(gl.TEXTURE_2D, sheets[q]); gl.generateMipmap(gl.TEXTURE_2D); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0 + (q ? UNIT.t_cards_n : UNIT.t_cards)); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.bindFramebuffer(gl.FRAMEBUFFER, one[q]);
             for (let l = 0; l < 6; l++) { const n = C >> l; gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheets[q], l); gl.copyTexSubImage3D(gl.TEXTURE_2D_ARRAY, l, 0, 0, k, 0, 0, n, n); }
+            if (!q) { const n = C >> H, p = new Uint8Array(4 * n * n); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheets[q], H); gl.readPixels(0, 0, n, n, gl.RGBA, gl.UNSIGNED_BYTE, p); hull_words.set(hulls(p, n), 8 * k); }
             const n = C >> 3, look = () => { const p = new Uint8Array(4 * n * n); gl.readPixels(0, 0, n, n, gl.RGBA, gl.UNSIGNED_BYTE, p); let s = 0; for (let i = 3; i < p.length; i += 4) s += p[i]; return s; };
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheets[q], 3); const want = look(); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, 3, k); const has = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE ? look() : -1;
             if (has !== want || ask.has('byhand')) { if (!q) lost_cards++; for (let l = 0; l < 6; l++) { const n = C >> l, p = new Uint8Array(4 * n * n); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheets[q], l); gl.readPixels(0, 0, n, n, gl.RGBA, gl.UNSIGNED_BYTE, p); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, l, 0, 0, k, n, n, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); } }
         });
     });
     sheets.forEach(s => gl.deleteTexture(s)); rb.forEach(r => gl.deleteRenderbuffer(r)); one.concat(ms).forEach(f => gl.deleteFramebuffer(f)); gl.disable(gl.DEPTH_TEST);
-    const quad = buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), trees = buffer(tree_at); card_vaos = [];
+    const quad = buffer(new Float32Array([-1, 0, 1, 0, -1, 1, 1, 1, -1, 2, 1, 2, -1, 3, 1, 3, -1, 4, 1, 4, -1, 5, 1, 5])), trees = buffer(tree_at); card_vaos = [];
     for (let s = 0; s < W.squares * W.squares; s++) card_vaos.push(array(() => { const off = 8 * tree_from[s]; attr(0, quad, 2, gl.FLOAT, false, 0, 0); attr(1, trees, 2, gl.UNSIGNED_SHORT, true, 8, off, 1); attr(2, trees, 4, gl.UNSIGNED_BYTE, false, 8, off + 4, 1, true); }));
-    for (const p of [P.card, P.card_shadow]) { gl.useProgram(p.p); gl.uniform4fv(p.u.u_form, form_words); }
+    for (const p of [P.card, P.card_shadow]) { gl.useProgram(p.p); gl.uniform4fv(p.u.u_form, form_words); gl.uniform4uiv(p.u.u_hull, hull_words); }
 }
 
 // ── what no world is without: noise, sky, shadow maps ──
@@ -264,10 +279,13 @@ function gather(high) {
     for (const m of mesh_near) if (m.n) { gl.bindBuffer(gl.ARRAY_BUFFER, m.where); if (m.grown) { gl.bufferData(gl.ARRAY_BUFFER, 32 * m.room, gl.DYNAMIC_DRAW); m.grown = false; } gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.list, 0, 8 * m.n); }
 }
 let triangles = 0, calls = 0; const drew = n => { triangles += n; calls++; };
-function meshes(p, from, to) { for (let k = from; k < to; k++) { const m = mesh_near[k]; if (!m.n) continue; gl.uniform1f(p.u.u_size, m.size); if (p.u.u_wind) gl.uniform1f(p.u.u_wind, m.high ? 1 : 0); gl.bindVertexArray(m.vao); gl.drawArraysInstanced(gl.TRIANGLES, m.at[0], m.at[1], m.n); drew(m.at[1] / 3 * m.n); } }
+function meshes(p, from, to) { for (let k = from; k < to; k++) { const m = mesh_near[k]; if (!m.n) continue; gl.uniform1f(p.u.u_size, m.size); if (p.u.u_wind) gl.uniform1f(p.u.u_wind, m.high ? 1 : 0); if (p.u.u_through) gl.uniform1f(p.u.u_through, 1.6 * m.through); gl.bindVertexArray(m.vao); gl.drawArraysInstanced(gl.TRIANGLES, m.at[0], m.at[1], m.n); drew(m.at[1] / 3 * m.n); } }
 function cards(p, m, reach, dark) {
-    gl.useProgram(p.p); gl.uniformMatrix4fv(p.u.u_clip, false, m); const S = W.squares, side = SIZE / S;
-    for (let k = 0; k < S * S; k++) { const x = (k % S) * side - HALF, z = Math.floor(k / S) * side - HALF, all = tree_from[k + 1] - tree_from[k]; if (!all) continue; const l = Math.log2(side / LEAF), y0 = low_of[l][k], y1 = high_of[l][k] + 26, d = far_from(x, y0, z, side, y1); if (d > reach || !dark && !seen(x - 5, y0, z - 5, x + side + 5, y1, z + side + 5)) continue; const share = dark ? 1 : clamp(Math.pow(dist.wood / Math.max(d, 1), 0.85), 0.10, 1), n = Math.ceil(all * share); gl.uniform4f(p.u.u_square, x, z, side, all); gl.uniform4f(p.u.u_near, FAR - 10, share, dark ? 1 : 0, 0); gl.bindVertexArray(card_vaos[k]); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n); drew(2 * n); }
+    gl.useProgram(p.p); gl.uniformMatrix4fv(p.u.u_clip, false, m); const S = W.squares, side = SIZE / S, l = Math.log2(side / LEAF), due = [];
+    for (let k = 0; k < S * S; k++) { const x = (k % S) * side - HALF, z = Math.floor(k / S) * side - HALF, all = tree_from[k + 1] - tree_from[k]; if (!all) continue; const y0 = low_of[l][k], y1 = high_of[l][k] + 26, d = far_from(x, y0, z, side, y1); if (d > reach || !dark && !seen(x - 5, y0, z - 5, x + side + 5, y1, z + side + 5)) continue; due.push([d, x, z, all, k]); }
+    // the nearest first: what they hide is not drawn
+    if (!dark) due.sort((a, b) => a[0] - b[0]);
+    for (const [d, x, z, all, k] of due) { const share = dark ? 1 : clamp(Math.pow(dist.wood / Math.max(d, 1), 0.85), 0.10, 1), n = Math.ceil(all * share), cut = d < CUT; gl.uniform4f(p.u.u_square, x, z, side, all); gl.uniform4f(p.u.u_near, FAR - 10, share, dark ? 1 : 0, 0); gl.bindVertexArray(card_vaos[k]); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, cut ? 0 : 8, cut ? 8 : 4, n); drew(cut ? 4 * n : 2 * n); }
 }
 // (the wide map is drawn anew every second time)
 let wide_map = false;
@@ -283,8 +301,11 @@ function draw(dt) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, msaa); gl.viewport(0, 0, wide, tall); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.clear(gl.DEPTH_BUFFER_BIT);
     const n = W.forms.length, own = 2 * n + W.stones.length; gl.useProgram(P.mesh.p); gl.uniformMatrix4fv(P.mesh.u.u_clip, false, clip); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); meshes(P.mesh, 0, own); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     if (high < Math.max(70, GRASS_R) && GRASS_R > 4) { const G = 8, R = GRASS_R; let g = []; for (let j = Math.floor((eye[2] - R) / G); j <= (eye[2] + R) / G; j++) for (let i = Math.floor((eye[0] - R) / G); i <= (eye[0] + R) / G; i++) { const x = i * G, z = j * G, y = land_at(x + G / 2, z + G / 2), d = far_from(x, y - 2, z, G, y + 2); if (d < R && Math.abs(x) < HALF - G && Math.abs(z) < HALF - G && seen(x, y - 4, z, x + G, y + 4, z + G)) g.push([d, x, z]); } g.sort((a, b) => a[0] - b[0]); g = g.slice(0, 1024); if (g.length) { const v = new Float32Array(g.flatMap(q => [q[1], q[2], G, R])); gl.bindBuffer(gl.ARRAY_BUFFER, grass_buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, v); gl.useProgram(P.grass.p); gl.bindVertexArray(grass_vao); const all = GRASS * GRASS * 63; let from = 0; for (const [to, share] of [[R * 0.25, 1], [R * 0.53, 0.5], [R + 1, 0.22]]) { let k = from; while (k < g.length && g[k][0] < to) k++; if (k > from) { attr_grass(from); const c = Math.floor(all * share / 63) * 63; gl.drawArraysInstanced(gl.TRIANGLES, 0, c, k - from); drew(c / 3 * (k - from)); } from = k; } } }
+    n_patches = n_wet = 0; const top = Math.log2(SIZE / LEAF); cut(top, 0, 0); const ground = (p, unit, list, k) => { gl.useProgram(p.p); gl.uniform1i(p.u.u_top, unit); gl.bindBuffer(gl.ARRAY_BUFFER, patch_buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, list, 0, 4 * k); gl.bindVertexArray(patch_vao); gl.drawElementsInstanced(gl.TRIANGLES, patch_n, gl.UNSIGNED_SHORT, 0, k); drew(patch_n / 3 * k); }; 
+    // the land's depth goes first: the woods behind a hill are not drawn, nor the land behind trees
+    const land = () => { gl.enable(gl.CULL_FACE); if (n_patches) ground(P.ground, UNIT.t_height, patches, n_patches); gl.disable(gl.CULL_FACE); }; gl.colorMask(false, false, false, false); land(); gl.colorMask(true, true, true, true);
     gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); cards(P.card, clip, 7000, false); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-    n_patches = n_wet = 0; const top = Math.log2(SIZE / LEAF); cut(top, 0, 0); gl.enable(gl.CULL_FACE); const ground = (p, unit, list, k) => { gl.useProgram(p.p); gl.uniform1i(p.u.u_top, unit); gl.bindBuffer(gl.ARRAY_BUFFER, patch_buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, list, 0, 4 * k); gl.bindVertexArray(patch_vao); gl.drawElementsInstanced(gl.TRIANGLES, patch_n, gl.UNSIGNED_SHORT, 0, k); drew(patch_n / 3 * k); }; if (n_patches) ground(P.ground, UNIT.t_height, patches, n_patches); gl.disable(gl.CULL_FACE);
+    land();
     gl.useProgram(P.beyond.p); gl.bindVertexArray(beyond_vao); gl.drawElements(gl.TRIANGLES, W.beyond_corners, gl.UNSIGNED_INT, 0); drew(W.beyond_corners / 3); gl.depthMask(false); full(P.sky);
     if (n_wet) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); ground(P.water, UNIT.t_water, wet_patches, n_wet); gl.disable(gl.BLEND); }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaa); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flat_fbo); gl.blitFramebuffer(0, 0, wide, tall, 0, 0, wide, tall, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.disable(gl.DEPTH_TEST);

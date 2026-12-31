@@ -1,0 +1,126 @@
+// tests/check.nu — what must hold of every species.
+$ `stdlib/core/io.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/float.nu`
+$ `deps/scene3d/src/scene3d.nu`
+$ `src/grow.nu`
+
+: Tally { i bad }
+
+@ say inout Tally t b ok s what → v {
+    ( nurl_print ? ok `ok   ` `FAIL ` )
+    ( nurl_println what )
+    ? ok {} { = . t bad + . t bad 1 }
+}
+
+@ place f rich f wet f light f north → Habitat {
+    : ~ Habitat h ( habitat_new )
+    = . h rich rich
+    = . h wet wet
+    = . h light light
+    = . h north north
+    ^ h
+}
+
+@ suits i kind Habitat h → f { ^ ( tree_suits ( tree_species kind ) h ) }
+
+@ all_finite Mesh m → b {
+    ~ p . m parts {
+        ~ x . p pos { : f v # f x ? | != v v > ( float_abs v ) 100.0 { ^ F } {} }
+        ~ x . p nrm { : f v # f x ? | != v v > ( float_abs v ) 1.01 { ^ F } {} }
+        : i n ( part_vertices p )
+        ~ k . p idx { ? >= # i k n { ^ F } {} }
+    }
+    ^ T
+}
+
+@ same_mesh Mesh a Mesh c → b {
+    ? != ( vec_len [Part] . a parts ) ( vec_len [Part] . c parts ) { ^ F } {}
+    : ~ i k 0
+    ~ < k ( vec_len [Part] . a parts ) {
+        : Part p ( vec_at [Part] . a parts k )
+        : Part q ( vec_at [Part] . c parts k )
+        ? != ( vec_len [f32] . p pos ) ( vec_len [f32] . q pos ) { ^ F } {}
+        : ~ i j 0
+        ~ < j ( vec_len [f32] . p pos ) { ? != ( vec_at [f32] . p pos j ) ( vec_at [f32] . q pos j ) { ^ F } {} = j + j 1 }
+        = k + k 1
+    }
+    ^ T
+}
+
+// How far the first trunk strays from the line between its ends, as a share of its height.
+@ stray Grown g → f {
+    : ( Vec V3 ) line . ( vec_at [Stem] . g trunks 0 ) line
+    : V3 a ( vec_at [V3] line 0 )
+    : V3 b2 ( vec_at [V3] line - ( vec_len [V3] line ) 1 )
+    : ~ f most 0.0
+    ~ p line { = most ( f_max most ( v3_dist p ( v3_lerp a b2 / - . p y . a y ( f_max 0.01 - . b2 y . a y ) ) ) ) }
+    ^ / most . g high
+}
+
+@ main → i {
+    : ~ Tally t @ Tally { 0 }
+    : Habitat lichen ( place 0.05 0.15 0.6 0.3 )
+    : Habitat bilberry ( place 0.55 0.4 0.3 0.3 )
+    : Habitat grove ( place 0.95 0.5 0.4 0.05 )
+    : Habitat shore ( place 0.7 0.85 0.8 0.2 )
+    ( say t & > ( suits PINE lichen ) 0.5 < ( suits SPRUCE lichen ) 0.2 `a lichen heath is the pine's, not the spruce's` )
+    ( say t > ( suits SPRUCE bilberry ) 0.5 `spruces stand on bilberry ground` )
+    ( say t & > ( suits BLACK_ALDER shore ) 0.5 < ( suits BLACK_ALDER lichen ) 0.01 `black alders stand on shores and on no heath` )
+    ( say t & > ( suits OAK grove ) 0.3 < ( suits OAK ( place 0.95 0.5 0.4 0.8 ) ) 0.02 `oaks stand in groves of the south, none in Lapland` )
+    : ~ Habitat south ( habitat_new )
+    = . south slope 0.4
+    = . south south 1.0
+    : ~ Habitat north south
+    = . north south -1.0
+    ( say t < ( habitat_wet south ) ( habitat_wet north ) `a slope to the south is drier than one to the north` )
+    : ~ b grows T
+    : ~ b bounded T
+    : ~ b whole T
+    : ~ b few T
+    : ~ b straight T
+    : ~ b crooked T
+    : ~ b again T
+    : ~ b aged T
+    : ~ i k 0
+    ~ < k TREES {
+        : TreeKind sp ( tree_species k )
+        : Habitat h ( place * 0.5 + . sp rich0 . sp rich1 * 0.5 + . sp wet0 . sp wet1 0.3 0.1 )
+        : ~ f was 0.0
+        : ~ i y 5
+        ~ < y 200 {
+            : f high ( tree_high sp h # f y )
+            ? <= high was { = grows F } {}
+            ? > high * 1.02 . sp high { = bounded F } {}
+            = was high
+            = y + y 15
+        }
+        // (needles in millions: the limbs of spruces and pines are tree.nu's)
+        ? ?? . sp habit { Firs → F Pines → F _ → T } {
+            : ~ Scene sc ( scene_new `t` )
+            : TreePaint c ( tree_paint sc sp )
+            : Grown g ( tree_raised sp h * 0.5 . sp life + 3 k )
+            : Mesh m ( tree_mesh_of g c 6000 0.004 5 )
+            ? ( all_finite m ) {} { = whole F }
+            : Mesh light ( tree_sprays g c 2000 0.02 5 )
+            ? ( all_finite light ) {} { = whole F }
+            ~ p . light parts { ? & == . p material . c leaf > ( part_triangles p ) 2100 { = few F } {} }
+            ? & <= . sp stems 1 > ( stray g ) 0.04 { = straight F } {}
+            ? & <= . sp stems 1 < ( stray ( tree_bent g 0.08 3 ) ) ( stray g ) { = crooked F } {}
+            ? ( same_mesh m ( tree_mesh_of ( tree_raised sp h * 0.5 . sp life + 3 k ) c 6000 0.004 5 ) ) {} { = again F }
+            ? < . ( tree_raised sp h 6.0 3 ) reach . ( tree_raised sp h . sp life 3 ) reach {} { = aged F }
+        } {}
+        = k + k 1
+    }
+    ( say t grows `every species grows with the years` )
+    ( say t bounded `and stays within its height` )
+    ( say t whole `every tree is whole: its corners are numbers, its triangles have corners` )
+    ( say t few `leaves keep to the triangles they may have` )
+    ( say t straight `trunks are straight` )
+    ( say t crooked `those that are bent are bent` )
+    ( say t aged `old crowns are wider than young ones` )
+    ( say t again `the same tree again` )
+    ? > . t bad 0 { ( nurl_println `flora: FAILED` ) ^ 1 } {}
+    ( nurl_println `flora: all passed` )
+    ^ 0
+}

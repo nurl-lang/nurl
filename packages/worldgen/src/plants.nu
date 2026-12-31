@@ -4,8 +4,8 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/float.nu`
 $ `deps/scene3d/src/scene3d.nu`
-$ `sprig.nu`
-$ `tree.nu`
+$ `deps/flora/src/sprig.nu`
+$ `deps/flora/src/tree.nu`
 
 // Low shrubs over a patch `wide` across: stems that fork, a leaf at every step. The
 // leaves come back in `green`, the stems in `wood`.
