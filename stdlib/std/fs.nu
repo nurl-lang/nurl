@@ -269,6 +269,12 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 
 & `c` @ nurl_utimes_set in s path i atime i ansec i mtime i mnsec i follow → i
 
+& `c` @ nurl_owner_set in s path i uid i gid i follow → i
+
+& `c` @ nurl_acl_copy in s from in s to → i
+
+& `c` @ nurl_umask_set i mask → i
+
 & `c` @ nurl_user_name i uid → sink s
 
 & `c` @ nurl_group_name i gid → sink s
@@ -385,6 +391,10 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
 
 @ stat_is_symlink FileStat st → b { ^ == ( stat_kind st ) FS_KIND_SYMLINK }
 
+// Whether both are of one file, whatever the names they were asked for by. F
+// where the file system numbers no files.
+@ stat_same FileStat a FileStat b → b { ^ & & == . a dev . b dev == . a ino . b ino != . a ino 0 }
+
 // The permission bits alone — 0777 plus setuid / setgid / sticky (07777).
 @ stat_mode_bits FileStat st → i { ^ & . st mode 4095 }
 
@@ -428,6 +438,34 @@ $ `stdlib/ext/env.nu`  // env_temp_dir: where fs_tempfile / fs_tempdir create by
     : IoErr e ( _io_err_of_kind ( errno_kind ) )
     ^ @ !v IoErr { F e }
 }
+
+// ── Whose a file is, and what others may do with a new one ──────────
+
+// The owner and the group of `path`, with `follow` of what a link leads to, else of
+// the link itself; -1 leaves one of the two as it is (chown(2), lchown(2)). To give a
+// file away takes root's rights; the group may be any that the caller is in. On
+// Windows an error, always.
+@ fs_set_owner s path i uid i gid b follow → !v IoErr {
+    ? == ( nurl_owner_set path uid gid ? follow 1 0 ) 0 { ^ @ !v IoErr { T 0 } } {}
+    ^ @ !v IoErr { F ( _io_err_of_kind ( errno_kind ) ) }
+}
+
+// What `from` lets others do beyond its permission bits, for `to`: its access control
+// list, a directory's default one too. On Linux only: elsewhere nothing is copied, and
+// a list that `from` has is not said. Where `from` has none, `to` has none
+// after this, and that matters for a file that is to take the place of `from`: made
+// in a directory with a default list, it has got that one, and set_permissions gives
+// it effect. So this first, then the permission bits. An error where `from` has a
+// list and the file system of `to` knows none, or where one of the two is not there.
+@ fs_copy_acl s from s to → !v IoErr {
+    ? == ( nurl_acl_copy from to ) 0 { ^ @ !v IoErr { T 0 } } {}
+    ^ @ !v IoErr { F ( _io_err_of_kind ( errno_kind ) ) }
+}
+
+// The permission bits that a file or a directory made from here on does not get,
+// whatever it is made with; the ones from before come back (umask(2)). It is the
+// process's, all threads have the same. On Windows nothing changes, and it is 0.
+@ fs_umask i mask → i { ^ ( nurl_umask_set mask ) }
 
 // ── The user database ───────────────────────────────────────────────
 //
@@ -1193,8 +1231,13 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
 // Copy `src` to `dst` (truncating / creating `dst`). Streams in 64 KiB
 // chunks through libc stdio so arbitrarily large files copy in bounded
 // memory — never slurps the whole file. Does NOT preserve mode/mtime
-// (a plain content copy); layer chmod on top if needed.
+// (a plain content copy); layer chmod on top if needed. `dst` is emptied for
+// what can be copied only: a directory as `src` is an error, and so is the file
+// itself, by whatever name (a hard link, a symlink): AlreadyExists.
 @ fs_copy_file s src s dst → !v IoErr {
+    : FileStat st \ ( fs_stat src )
+    ? ( stat_is_dir st ) { ^ @ !v IoErr { F @ IoErr { Other } } } {}
+    ? && ( stat_is_file st ) ?? ( fs_stat dst ) { T there → ( stat_same st there ) F _ → F } { ^ @ !v IoErr { F @ IoErr { AlreadyExists } } } {}
     : s rf # s ( __fs_fopen src `rb` )
     ? == # i rf 0 { ^ @ !v IoErr { F ( _io_err_of_kind ( errno_kind ) ) } } {}
     : s wf # s ( __fs_fopen dst `wb` )

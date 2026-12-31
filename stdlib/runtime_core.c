@@ -3316,6 +3316,16 @@ long long nurl_stdout_ok(void) {
     return ok;
 }
 
+/* The same, and what failed is forgotten: the next answer is about what is
+ * printed after this one. */
+long long nurl_stdout_take(void) {
+    NURL_IO_LOCK();
+    int ok = fflush(stdout) == 0 && !ferror(stdout);
+    if (!ok) clearerr(stdout);
+    NURL_IO_UNLOCK();
+    return ok;
+}
+
 /* The end of every program that ends by itself: one whose output is not all
  * there says so and does not end with 0. Not when standard output is closed,
  * or a pipe or a socket: there the reader has left, as `prog | head` does. */
@@ -3568,6 +3578,9 @@ const char* nurl_read_source_stdin(const char *name) {
 #  include <sys/time.h>
 #  include <sys/utsname.h>
 #  include <sys/statvfs.h>
+#  if defined(__linux__)
+#    include <sys/xattr.h>
+#  endif
 #endif
 #ifdef _WIN32
 #  include <sys/utime.h>
@@ -3882,6 +3895,63 @@ long long nurl_utimes_set(const char *path, long long atime, long long ansec,
     (void)atime; (void)ansec; (void)mtime; (void)mnsec; (void)follow;
     errno = ENOSYS;
     return -1;
+#endif
+}
+
+/* Owner and group of an entry, with `follow` of what a symlink leads to, else the
+ * link's own; -1 leaves one as it is. 0, or -1 with errno (ENOSYS on Windows, whose
+ * files have no such numbers). */
+long long nurl_owner_set(const char *path, long long uid, long long gid, long long follow) {
+#if defined(_WIN32) || defined(__wasi__)
+    (void)path; (void)uid; (void)gid; (void)follow;
+    errno = ENOSYS;
+    return -1;
+#else
+    if (!path) return -1;
+    return (follow ? chown : lchown)(path, (uid_t)uid, (gid_t)gid) == 0 ? 0 : -1;
+#endif
+}
+
+/* What `from` lets others do beyond its permission bits (Linux: a POSIX ACL; a
+ * directory's default one, too), for `to`. A `from` without any takes away what `to`
+ * has: a file that is made in a directory with a default ACL has got that one, and
+ * the next chmod gives it effect. 0, or -1 with errno: ENOTSUP where the file system
+ * of `to` knows no ACL and `from` has one. Elsewhere it only sees that both are
+ * there. */
+long long nurl_acl_copy(const char *from, const char *to) {
+    struct stat st;
+    if (!from || !to || stat(from, &st) != 0 || stat(to, &st) != 0) return -1;
+#if defined(__linux__)
+    static const char *const names[2] = { "system.posix_acl_access", "system.posix_acl_default" };
+    for (int k = 0; k < (S_ISDIR(st.st_mode) ? 2 : 1); k++) {
+        ssize_t n = getxattr(from, names[k], NULL, 0);
+        int rc;
+        if (n > 0) {
+            void *acl = malloc((size_t)n);
+            if (!acl) { errno = ENOMEM; return -1; }
+            n = getxattr(from, names[k], acl, (size_t)n);
+            rc = n > 0 ? setxattr(to, names[k], acl, (size_t)n, 0) : -1;
+            int why = errno;
+            free(acl);
+            errno = why;
+            if (rc != 0) return -1;
+            continue;
+        }
+        rc = n == 0 || errno == ENODATA || errno == ENOTSUP || errno == ENOSYS ? removexattr(to, names[k]) : -1;
+        if (rc != 0 && errno != ENODATA && errno != ENOTSUP && errno != ENOSYS) return -1;
+    }
+#endif
+    return 0;
+}
+
+/* The permission bits that a new file or directory does not get, set to `mask`:
+ * the ones from before. */
+long long nurl_umask_set(long long mask) {
+#if defined(_WIN32) || defined(__wasi__)
+    (void)mask;
+    return 0;
+#else
+    return (long long)umask((mode_t)(mask & 0777));
 #endif
 }
 
@@ -13018,7 +13088,7 @@ long long nurl_arc_weak_release(void *p) {
  * its globals for a compare-and-swap, which is why the slots live here.
  * SEQ_CST CAS; `id` is a small stable constant chosen by the module
  * (see stdlib/std/tls_server.nu for the registry of ids in use). */
-NURL__SHARED long long nurl__once_slots[NURL_ONCE_SLOTS];
+NURL__SHARED __attribute__((aligned(128))) long long nurl__once_slots[NURL_ONCE_SLOTS];
 long long nurl_once_slot(long long id, long long candidate) {
     if (id < 0 || id >= NURL_ONCE_SLOTS) return 0;
     long long *p = &nurl__once_slots[id];
@@ -13031,6 +13101,36 @@ long long nurl_once_slot(long long id, long long candidate) {
                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return candidate;
     return expect;   /* the value already published */
 #endif
+}
+
+/* …of a Vec (its control block, `bytes` bytes of elements), which all threads read
+ * for as long as the program runs: a copy of the block and of the elements, each on
+ * cache lines that hold nothing else. (In the heap of the thread that made it, it
+ * lies between blocks that thread writes all the time, and with each write its line
+ * leaves the caches of all who read the table: on four threads a SHA-256, whose
+ * round constants are such a table, took 1.7 times what it does on one.) Two lines
+ * at a time are fetched, so 128. The Vec that is published gives its elements up, and
+ * they are wiped, for some are secret (the key of a hash, the tickets' master): there
+ * is one copy, as before. One that comes later keeps them. */
+#define NURL_ONCE_LINE 128
+long long nurl_once_vec(long long id, void *ctl, long long bytes) {
+    static void *blocks[NURL_ONCE_SLOTS];      /* where each begins, for leak checkers */
+    long long there = nurl_once_get(id);
+    if (there || id < 0 || id >= NURL_ONCE_SLOTS) return there;
+    size_t n = bytes > 0 ? (size_t)bytes : 0;
+    void *raw = nurl_alloc((long long)(n + 3 * NURL_ONCE_LINE));
+    char *home = (char *)(((uintptr_t)raw + NURL_ONCE_LINE - 1) & ~(uintptr_t)(NURL_ONCE_LINE - 1));
+    long long *c = (long long *)home;
+    memcpy(c, ctl, 3 * sizeof *c);
+    if (n) memcpy(home + NURL_ONCE_LINE, (void *)(uintptr_t)c[0], n);
+    c[0] = (long long)(uintptr_t)(home + NURL_ONCE_LINE);
+    there = nurl_once_slot(id, (long long)(uintptr_t)home);
+    if (there != (long long)(uintptr_t)home) { nurl_free(raw); return there; }
+    blocks[id] = raw;
+    volatile unsigned char *was = (volatile unsigned char *)(uintptr_t)((long long *)ctl)[0];
+    for (size_t k = 0; k < n; k++) was[k] = 0;
+    ((long long *)ctl)[1] = 0;
+    return there;
 }
 
 /* A small number for the running thread, 0 for the first that asks, 1 for the

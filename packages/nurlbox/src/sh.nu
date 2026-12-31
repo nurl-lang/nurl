@@ -2310,7 +2310,11 @@ $ `stdlib/std/process.nu`
                         }
                     }
                 }
-                ( flush )
+                // (Asked here, while the output is where the command's went.)
+                ? ! ( flush_all ) {
+                    = rc ? == rc 0 1 rc
+                    ? ?? ( fs_fstat 1 ) { T st → ! | == ( stat_kind st ) FS_KIND_FIFO == ( stat_kind st ) FS_KIND_SOCKET F _ → T } { ( bx_err_at cmd `not all of the output was written` ) } {}
+                } {}
                 : ~ i back ( vec_len [ShLent] lent )
                 ~ > back 0 {
                     = back - back 1

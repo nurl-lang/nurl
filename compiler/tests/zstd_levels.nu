@@ -97,7 +97,7 @@ $ `stdlib/std/zstd.nu`
         ( through v 1 )
         ( through v 3 )
         ( through v 6 )
-        ? < . sizes k 6000 { ( through v 13 ) } {}
+        ? < . sizes k 6000 { ( through v 13 ) ( through v 19 ) } {}
         = k + k 1
     }
     : ( Vec u ) same ( vec_zeroed [u] 200000 )
@@ -121,6 +121,7 @@ $ `stdlib/std/zstd.nu`
     : ( Vec u ) long ( pieces state 150000 )
     ( through long 6 )
     ( through long 13 )
+    ( through long 19 )
     // As many bits before a flush as there can be.
     = state 26
     : ( Vec u ) most ( rare state 600000 )
@@ -128,6 +129,15 @@ $ `stdlib/std/zstd.nu`
     ( through most 3 )
     ( through most 6 )
     ( through most 13 )
+    ( through most 16 )
+    // Runs that end in a few bytes of their own: every place in one has all the runs
+    // before it for its matches, and the best one far down in the tree of them.
+    = state 11
+    : ( Vec u ) runs ( vec_new [u] )
+    = k 0
+    ~ < k 160000 { ( vec_push [u] runs ? < % k 40 35 # u 97 # u + 97 % ( next state ) 3 ) = k + k 1 }
+    ( through runs 13 )
+    ( through runs 19 )
     // One frame after another, and one that is cut short.
     : ( Vec u ) v ( some state 3000 )
     : ( Vec u ) z ( zstd_encode v )

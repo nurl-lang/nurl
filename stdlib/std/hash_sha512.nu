@@ -7,6 +7,11 @@
 //   ( hmac_sha512_pure ( Vec u ) key
 //                       ( Vec u ) msg )   → ( Vec u )   64-byte HMAC
 //
+// …and in pieces, for what is larger than memory or not all there yet:
+//   : ~ Sha512 h ( sha512_init )              (or sha384_init)
+//   ( sha512_update h piece )                 as often as there are pieces
+//   ( sha512_final h ) → ( Vec u )            the digest of all of them
+//
 // u64 constants > 2^63-1 are written as their negative-two's-
 // complement i64 equivalents (NURL has no hex literals; decimal-
 // literal lexer caps at LLONG_MAX). `# u64 -N` is a zero-cost
@@ -259,7 +264,7 @@ inline @ __sha512_rnd u64 a u64 b u64 c inout u64 d u64 e u64 f u64 g inout u64 
 
 // ── Public entry — bytes-in, 64-byte digest out. ──────────────────
 
-@ sha512_pure ( Vec u ) data → ( Vec u ) {
+@ __sha512_iv → ( Vec u64 ) {
     : ( Vec u64 ) state ( vec_with_cap [u64] 8 )
     ( vec_push [u64] state # u64 7640891576956012808 )
     ( vec_push [u64] state # u64 -4942790177534073029 )
@@ -269,11 +274,13 @@ inline @ __sha512_rnd u64 a u64 b u64 c inout u64 d u64 e u64 f u64 g inout u64 
     ( vec_push [u64] state # u64 -7276294671716946913 )
     ( vec_push [u64] state # u64 2270897969802886507 )
     ( vec_push [u64] state # u64 6620516959819538809 )
-    ^ ( __sha512_finish data state 64 )
+    ^ state
 }
 
+@ sha512_pure ( Vec u ) data → ( Vec u ) { ^ ( __sha512_finish data ( __sha512_iv ) 64 ) }
+
 // SHA-384 — SHA-512 with a distinct IV, truncated to 48 bytes.
-@ sha384_pure ( Vec u ) data → ( Vec u ) {
+@ __sha384_iv → ( Vec u64 ) {
     : ( Vec u64 ) state ( vec_with_cap [u64] 8 )
     ( vec_push [u64] state # u64 -3766243637369397544 )
     ( vec_push [u64] state # u64 7105036623409894663 )
@@ -283,36 +290,41 @@ inline @ __sha512_rnd u64 a u64 b u64 c inout u64 d u64 e u64 f u64 g inout u64 
     ( vec_push [u64] state # u64 -8163818279084223215 )
     ( vec_push [u64] state # u64 -2662702644619276377 )
     ( vec_push [u64] state # u64 5167115440072839076 )
-    ^ ( __sha512_finish data state 48 )
+    ^ state
 }
 
-// Shared SHA-512/384 finaliser: pad, transform, and serialise the state
-// to `outlen` bytes.
+@ sha384_pure ( Vec u ) data → ( Vec u ) { ^ ( __sha512_finish data ( __sha384_iv ) 48 ) }
+
+// The digest of `data`, `outlen` bytes of it, from the state a variant
+// begins with.
 @ __sha512_finish ( Vec u ) data ( Vec u64 ) state i outlen → ( Vec u ) {
     : ( Vec u64 ) kv ( __sha512_k_shared )
-    : ( Slice u64 ) k ( slice_from_vec [u64] kv )
-    : ( Slice u64 ) st ( slice_from_vec [u64] state )
     : ( Slice u ) d ( slice_from_vec [u] data )
     : i n ( slice_len [u] d )
-
     // Complete 128-byte blocks straight from the input.
     : i whole >> n 7
     : ( Vec u64 ) sched ( vec_zeroed [u64] ? >= whole 4 640 80 )
-    : ( Slice u64 ) w ( slice_from_vec [u64] sched )
-    ( __sha512_run st d 0 whole k w )
+    ( __sha512_run ( slice_from_vec [u64] state ) d 0 whole ( slice_from_vec [u64] kv ) ( slice_from_vec [u64] sched ) )
+    : i left & n 127
+    ^ ( __sha512_end state ( slice_window [u] d - n left left ) n sched outlen )
+}
 
-    // Tail: leftover bytes + 0x80 + zero pad + 128-bit BIG-endian
-    // length (its high 64 bits always zero: an i64 count of bytes).
+// The end of a message `n` bytes long: `rest`, fewer than 128 bytes that no
+// whole block took, 0x80, zeros and the 128-bit big-endian count of bits (its
+// high half always zero: an i64 count of bytes); then the state as big-endian
+// bytes, `outlen` of them.
+@ __sha512_end ( Vec u64 ) state ( Slice u ) rest i n ( Vec u64 ) sched i outlen → ( Vec u ) {
+    : ( Vec u64 ) kv ( __sha512_k_shared )
+    : ( Slice u64 ) st ( slice_from_vec [u64] state )
     : ( Vec u ) tail ( vec_zeroed [u] 256 )
     : ( Slice u ) t ( slice_from_vec [u] tail )
-    : i left & n 127
-    ( slice_copy [u] t ( slice_window [u] d - n left left ) )
+    : i left ( slice_len [u] rest )
+    ( slice_copy [u] t rest )
     ( slice_put [u] t left # u 128 )
     : i blocks ? < left 112 1 2
     ( slice_put_u64_le t - * blocks 128 8 # i ( nurl_bswap64 # u64 * n 8 ) )
-    ( __sha512_run st t 0 blocks k w )
+    ( __sha512_run st t 0 blocks ( slice_from_vec [u64] kv ) ( slice_from_vec [u64] sched ) )
 
-    // The state as big-endian bytes.
     : ( Vec u ) out ( vec_zeroed [u] 64 )
     : ~ i j 0
     ~ < j 8 {
@@ -321,6 +333,46 @@ inline @ __sha512_rnd u64 a u64 b u64 c inout u64 d u64 e u64 f u64 g inout u64 
     }
     ( vec_truncate [u] out outlen )
     ^ out
+}
+
+// ── In pieces ─────────────────────────────────────────────────────
+
+: Sha512 {
+    ( Vec u64 ) state
+    ( Vec u64 ) sched  // the words of four blocks' rounds
+    ( Vec u ) part  // what no whole block took yet, fewer than 128 bytes
+    i total  // how long the message is so far
+    i outlen  // the digest's bytes: 64, or SHA-384's 48
+}
+
+@ sha512_init → Sha512 { ^ @ Sha512 { ( __sha512_iv ) ( vec_zeroed [u64] 640 ) ( vec_new [u] ) 0 64 } }
+
+@ sha384_init → Sha512 { ^ @ Sha512 { ( __sha384_iv ) ( vec_zeroed [u64] 640 ) ( vec_new [u] ) 0 48 } }
+
+// The message goes on with `data`.
+@ sha512_update inout Sha512 h ( Vec u ) data → v {
+    : ( Vec u64 ) kv ( __sha512_k_shared )
+    : ( Slice u64 ) k ( slice_from_vec [u64] kv )
+    : ( Slice u ) all ( slice_from_vec [u] data )
+    : i n ( slice_len [u] all )
+    = . h total + . h total n
+    // The block begun before is filled first.
+    : i have ( vec_len [u] . h part )
+    : i off ? == have 0 0 ? < n - 128 have n - 128 have
+    ( bytes_extend_slice . h part ( slice_window [u] all 0 off ) )
+    ? == ( vec_len [u] . h part ) 128 {
+        ( __sha512_run ( slice_from_vec [u64] . h state ) ( slice_from_vec [u] . h part ) 0 1 k ( slice_from_vec [u64] . h sched ) )
+        ( vec_clear [u] . h part )
+    } {}
+    : i whole >> - n off 7
+    ( __sha512_run ( slice_from_vec [u64] . h state ) all off whole k ( slice_from_vec [u64] . h sched ) )
+    : i done + off * whole 128
+    ( bytes_extend_slice . h part ( slice_window [u] all done - n done ) )
+}
+
+// The digest of the pieces so far. The stream is as it was: it can go on.
+@ sha512_final Sha512 h → ( Vec u ) {
+    ^ ( __sha512_end ( vec_clone [u64] . h state ) ( slice_from_vec [u] . h part ) . h total . h sched . h outlen )
 }
 
 // ── HMAC-SHA-512 (RFC 2104; block size B = 128 bytes). ────────────

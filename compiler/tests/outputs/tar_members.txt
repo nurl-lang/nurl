@@ -1,0 +1,87 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+written and read back:
+48 dir/file mode 420 size 1234 time 1700000000 of 1000:0/somebody
+53 dir/ mode 493 size 0 time 0 of 0:0/
+50 a link mode 420 size 0 time 0 of 0:0/ to where it points
+48 begins--… 100 bytes …----ends mode 420 size 0 time 0 of 0:0/
+49 begins--… 100 bytes …----ends mode 420 size 0 time 0 of 0:0/ to 100
+48 begins--… 101 bytes …----ends mode 420 size 0 time 0 of 0:0/
+49 begins--… 101 bytes …----ends mode 420 size 0 time 0 of 0:0/ to 101
+48 big mode 420 size 123456789012 time -2 of 4000000000:0/
+48 big mode 420 size 123456789012 time -123456789012 of 4000000000:0/an-owner-with-a-name-of-31-byte
+48 big mode 420 size 123456789012 time -123456789012 of 4000000000:0/an-owner-with-a-name-of-32-bytes
+48 nobody's mode 420 size 0 time 0 of 0:0/
+the end
+pax records:
+48 other/name mode 420 size 77 time 1600000000 of 0:0/
+48 next mode 420 size 0 time 0 of 0:0/
+50 a link mode 420 size 0 time 0 of 0:0/ to elsewhere
+48 before 1970 mode 420 size 0 time -4 of 77:0/someone
+48 before 1970, too mode 420 size 0 time -4 of 0:0/
+no end
+both:
+50 pax-name mode 420 size 0 time 0 of 0:0/ to there
+50 pax-name mode 420 size 0 time 0 of 0:0/ to where it points
+50 gnu-name mode 420 size 0 time 0 of 0:0/ to where it points
+no end
+owners:
+48 owner mode 420 size 0 time 0 of 4611686018427387903:4611686018427387904/
+48 owner mode 420 size 0 time 0 of 9223372036854775807:0/
+no end
+for all:
+48 one mode 420 size 0 time 1600000000 of 0:0/all
+48 two mode 420 size 0 time 1500000000 of 0:0/all
+48 three mode 420 size 0 time 1600000000 of 0:0/all
+48 four mode 420 size 0 time 0 of 0:0/all
+no end
+said to be none:
+50 a link mode 420 size 0 time 0 of 0:0/
+50 a link mode 420 size 0 time 0 of 0:0/somebody to where it points
+50 a link mode 420 size 0 time 0 of 0:0/
+50 a link mode 420 size 0 time 0 of 0:0/all to all
+50 a link mode 420 size 0 time 0 of 0:0/
+no end
+ends:
+48 last mode 420 size 0 time 9223372036854775807 of 0:0/
+48 first mode 420 size 0 time -9223372036854775808 of 0:0/
+48 first, too mode 420 size 0 time -9223372036854775808 of 0:0/
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+48 large mode 420 size 9223372036854775296 time 0 of 0:0/
+more: TarBadHeader
+48 after them mode 420 size 0 time 0 of 0:0/
+no end
+gnu's has holes, 83
+pax's has holes, 48
+contiguous has none, 48
+all of them has holes, 48
+its map goes on
+too large:
+TarBadHeader
+no records:
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+48 after them mode 420 size 0 time 0 of 0:0/
+no end
+a byte changed:
+TarBadChecksum
+no tar:
+TarBadHeader
+cut:
+48 dir/file mode 420 size 1234 time 1700000000 of 1000:0/somebody
+no end
+a stays inside, a/b stays inside, ./a stays inside, ../a does not, a/../b does not, a/.. does not, /a does not, 

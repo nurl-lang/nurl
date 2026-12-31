@@ -32,6 +32,13 @@ the offset's own byte: YES
 seek to the end: YES
 append wrote: YES
 append landed at the end: YES
+two files are two: YES
+one file by two names is one: YES
+the root: YES
+directories, too: YES
+a directory by any of its entries is one: YES
+none for what is not there: YES
+the handle's number is the file's: YES
 truncate down: YES
 truncated content: YES
 truncate a big file down: YES
@@ -53,6 +60,16 @@ a file to replace: YES
 rename over a file: YES
 replacement content: YES
 rename of a missing file: YES
+a file, open: YES
+rename while it is open: YES
+the handle goes with it: YES
+a new one of the old name: YES
+is another file: YES
+written on: YES
+into the one that is open: YES
+and not into the new one: YES
+unlink the moved one: YES
+unlink the new one: YES
 dir cannot replace a file: YES
 open of a missing file: YES
 O_EXCL on an existing file: YES
@@ -112,6 +129,13 @@ the offset's own byte: YES
 seek to the end: YES
 append wrote: YES
 append landed at the end: YES
+two files are two: YES
+one file by two names is one: YES
+the root: YES
+directories, too: YES
+a directory by any of its entries is one: YES
+none for what is not there: YES
+the handle's number is the file's: YES
 truncate down: YES
 truncated content: YES
 truncate a big file down: YES
@@ -133,6 +157,16 @@ a file to replace: YES
 rename over a file: YES
 replacement content: YES
 rename of a missing file: YES
+a file, open: YES
+rename while it is open: YES
+the handle goes with it: YES
+a new one of the old name: YES
+is another file: YES
+written on: YES
+into the one that is open: YES
+and not into the new one: YES
+unlink the moved one: YES
+unlink the new one: YES
 dir cannot replace a file: YES
 open of a missing file: YES
 O_EXCL on an existing file: YES

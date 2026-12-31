@@ -62,6 +62,10 @@ del __nurl_fn.words | store i1 1, i1* %r2 =>
 del __nurl_fn.words | store i1 true, i1* %r2 =>
 dup __nurl_fn.words | call void @__dropif_String(i1 %r17, ptr %r1) => call void @__dropif_String(i1 %r17, ptr %r1) /   call void @__dropif_String(i1 %r17, ptr %r1)
 number __nurl_fn.words | store i1 1, i1* %r2 => store i1 2, i1* %r2
+# The flag of a slot on a way that releases it nowhere after, to its own return (AGORA-2199): nobody reads
+# it, and LLVM makes the same function of it.
+del __nurl_fn.local | store i1 0, i1* %r2 =>
+number __nurl_fn.local | store i1 0, i1* %r2 => store i1 1, i1* %r2
 # A variant that keeps nothing in the words left at 0, or a second such: nothing is lost.
 number __nurl_fn.fresh | %r1 = insertvalue %Txt zeroinitializer, i64 1, 0 => %r1 = insertvalue %Txt zeroinitializer, i64 2, 0
 number __nurl_fn.local | %r7 = insertvalue %Txt zeroinitializer, i64 0, 0 => %r7 = insertvalue %Txt zeroinitializer, i64 0, 1

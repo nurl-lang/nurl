@@ -370,9 +370,9 @@ fi
 # them: to machine code each and plainly ("One pass", below), or where that is
 # not to be had with ThinLTO, whose summaries carry inlining across the parts.
 #
-# A program in parts is as fast as one compiled whole (bench/additional, 40 rows:
-# 1 % apart, less than the rows' own spread) and up to a tenth larger, so set
-# NURL_SPLIT=0 for the smallest file.
+# A program in parts is nearly as fast as one compiled whole (bench/additional, 40
+# rows: 1 % apart; one of many small calls a few per cent) and up to a tenth larger, so set
+# NURL_SPLIT=0 for the smallest and fastest file.
 #
 # N is a CEILING: nurlc splits only as far as it can keep each part
 # above --split-min, and a small program is not split at all — cutting

@@ -1469,6 +1469,14 @@ its other arguments hold, as it is taken to hand back a result that
 does; a view of an argument's own storage it keeps is its author's word
 (§3).
 
+**A text is read-only.** A `Slice u` of a raw string (`slice_of_str`) views
+memory that may be a literal's, which cannot be written, or that others read.
+What is made of a raw string says so, and says it wherever it goes: into a
+field, a container, a payload, a closure, a function's result. A write that
+reaches one - `( slice_put [u] . h text 0 x )`, or a function that writes the
+slice it is handed - is refused; reading it is free. `( slice_to_vec [u] … )` is
+a copy to change.
+
 ### 2.14 A destructor's drop is a use
 
 A value whose type has a `% Drop` of the program's own runs that code when
@@ -2797,7 +2805,9 @@ A `% Drop` type is dropped by its impl wherever it lives: a local, a
 a compiler-written drop of its fields. A struct with an enum or
 trait-object field is move-only in the same way. A `( dyn Trait v )` box
 owns `v`: boxing an owned local moves it in, boxing a borrowed value
-copies it.
+copies it. A box made in a call's argument, or handed back by a call there,
+is a temporary like a `String` made there: what the callee lends out of it is
+copied before it is dropped, and refused where it cannot be copied.
 
 **Handles.** `String`, `Vec T`, owning structs, owning enums (`Json`,
 `TomlValue`), Options and results that own memory, and library handles

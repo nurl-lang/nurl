@@ -1,0 +1,17 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a default that makes an object: 5
+drop Loud 6
+a default with a Vec of what is dropped: 1
+an object of a type with a private name: 101
+…and its default: 202
+a Vec of them: 1
+drop Quiet 3
+of a type that is not named here: 3
+drop Quiet 4
+drop Quiet 5
+…through a bound: 14
+drop __Hidden 2
+drop __Hidden 1

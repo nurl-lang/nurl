@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a hundred words, each 0: ok
+one is stored, the others stay: ok
+an add answers with what was there: ok
+four threads, a hundred thousand times each: ok
+…a word as often as the next: ok
+behind the last one: ok
+before the first one: ok
+none at all: ok

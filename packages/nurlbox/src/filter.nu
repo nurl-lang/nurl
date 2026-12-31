@@ -18,7 +18,7 @@ $ `stdlib/std/cmp.nu`
 $ `bx.nu`
 $ `stdlib/core/slice.nu`
 
-// Collect every line of one input, terminators stripped.
+// Collect every line of one input, newlines stripped.
 @ bx_read_lines s path ( Vec String ) out → b {
     ?? ( bx_reader path ) {
         F _ → { ^ F }
@@ -26,7 +26,7 @@ $ `stdlib/core/slice.nu`
             : String line ( string_new )
             : ~ b more T
             ~ more {
-                ? ( bufreader_read_line_into br line ) {
+                ? ( bx_line br line ) {
                     ( vec_push [String] out ( string_clone line ) )
                 } { = more F }
             }
@@ -36,51 +36,95 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-// Every operand, or `-` when there are none.
-@ bx_inputs BxOpts o ( Vec String ) out → v {
-    : i n ( bx_operand_count o )
-    ? == n 0 {
-        ( vec_push [String] out ( string_from `-` ) )
-    } {
-        : ~ i i 0
-        ~ < i n {
-            ( vec_push [String] out ( string_from ( bx_operand o i ) ) )
-            = i + i 1
-        }
-    }
-}
-
 // ── tac ───────────────────────────────────────────────────────────
 
+// A file is read from its end, a piece at a time: its last lines are there at
+// once, however long it is. What has no end to go to is read whole first.
 @ ap_tac ( Vec String ) argv → i {
     : BxOpts o ( bx_getopt argv 1 `` `` )
+    ? ! ( bx_ok o ) { ^ 1 } {}
+    : ( Vec String ) ins ( vec_new [String] )
+    ( bx_inputs o ins )
     : ~ i rc 0
-    ? ! ( bx_ok o ) { = rc 1 } {
-        : ( Vec String ) ins ( vec_new [String] )
-        ( bx_inputs o ins )
-        : i ni ( vec_len [String] ins )
-        : ~ i k 0
-        ~ < k ni {
-            : ( Vec String ) lines ( vec_new [String] )
-            ? ( bx_read_lines ( bx_at ins k ) lines ) {
-                : String out ( string_new )
-                : ~ i j ( vec_len [String] lines )
-                ~ > j 0 {
-                    ?? ( vec_get [String] lines - j 1 ) {
-                        T l → {
-                            ( string_append out l )
-                            ( string_push_char out 10 )
-                        }
-                        F _ → {}
-                    }
-                    = j - j 1
-                }
-                ( bx_write out )
-            } { = rc 1 }
-            = k + k 1
-        }
+    : ~ i k 0
+    ~ < k ( vec_len [String] ins ) {
+        : s path ( bx_at ins k )
+        : ~ b ok T
+        : ~ BxSource src ( bx_source path )
+        ? && ( bx_open src ok ) ! ( __tac_file . src f path ok ) {
+            : ( Vec u ) data ( bx_rest src ok )
+            : String out ( string_new )
+            : ( Vec ( Vec u ) ) rest ( vec_new [( Vec u )] )
+            ( __tac_piece out ( slice_from_vec [u] data ) rest )
+            ( __tac_line out ( slice_empty [u] ) rest )
+            ( bx_write out )
+        } {}
+        ? ! ok { = rc 1 } {}
+        = k + k 1
     }
     ^ rc
+}
+
+// The lines of `f` from the last to the first; F, and nothing done, when it is
+// not a file one can go to the end of.
+@ __tac_file File f s path inout b ok → b {
+    ? ! ( file_is_open f ) { ^ F } {}
+    : i size ?? ( file_seek f 0 FS_SEEK_END ) { T n → n F _ → { ^ F } }
+    // (What the kernel makes up has no size: it is read whole.)
+    ? <= size 0 {
+        ?? ( file_seek f 0 FS_SEEK_SET ) { T _ → {} F _ → {} }
+        ^ F
+    } {}
+    : String out ( string_new )
+    : ( Vec ( Vec u ) ) rest ( vec_new [( Vec u )] )
+    : ~ i at size
+    ~ > at 0 {
+        : i n ? < at BX_PIECE at BX_PIECE
+        = at - at n
+        ?? ( file_read_at f at n ) {
+            T piece → {
+                ( __tac_piece out ( slice_from_vec [u] piece ) rest )
+                ( bx_spill out )
+            }
+            F e → {
+                ( bx_write out )
+                ( bx_err_at path ( bx_ioerr e ) )
+                = ok F
+                ^ T
+            }
+        }
+    }
+    ( __tac_line out ( slice_empty [u] ) rest )
+    ( bx_write out )
+    ^ T
+}
+
+// The lines that begin in `t`, last first. `rest` is what comes behind it and
+// belongs to its last line, the piece nearest to `t` last; it is left with what
+// `t` has of a line that begins before it.
+@ __tac_piece String out ( Slice u ) t ( Vec ( Vec u ) ) rest → v {
+    : ~ i end ( slice_len [u] t )
+    : ~ i k end
+    ~ > k 0 {
+        = k - k 1
+        ? == # i ( slice_at [u] t k ) 10 {
+            ( __tac_line out ( slice_window [u] t + k 1 - end + k 1 ) rest )
+            = end + k 1
+        } {}
+    }
+    ? > end 0 { ( vec_push [( Vec u )] rest ( slice_to_vec [u] ( slice_window [u] t 0 end ) ) ) } {}
+}
+
+// One line: `head`, and then `rest`, which it uses up.
+@ __tac_line String out ( Slice u ) head ( Vec ( Vec u ) ) rest → v {
+    ( string_push_window out head 0 ( slice_len [u] head ) )
+    : ~ i k ( vec_len [( Vec u )] rest )
+    ~ > k 0 {
+        = k - k 1
+        : ( Slice u ) more ( slice_from_vec [u] ( vec_at [( Vec u )] rest k ) )
+        ( string_push_window out more 0 ( slice_len [u] more ) )
+    }
+    ( vec_clear [( Vec u )] rest )
 }
 
 // ── rev ───────────────────────────────────────────────────────────
@@ -99,17 +143,15 @@ $ `stdlib/core/slice.nu`
                 T br → {
                     : String line ( string_new )
                     : String out ( string_new )
-                    : ~ b more T
-                    ~ more {
-                        ? ( bufreader_read_line_into br line ) {
-                            : ~ i j ( string_len line )
-                            ~ > j 0 {
-                                ( string_push_char out ( string_get line - j 1 ) )
-                                = j - j 1
-                            }
-                            ( string_push_char out 10 )
-                            ? > ( string_len out ) 32768 { ( bx_write out ) ( string_clear out ) } {}
-                        } { = more F }
+                    : ~ b whole T
+                    ~ ( bufreader_read_line_lf br line whole ) {
+                        : ~ i j ( string_len line )
+                        ~ > j 0 {
+                            ( string_push_char out ( string_get line - j 1 ) )
+                            = j - j 1
+                        }
+                        ? whole { ( string_push_char out 10 ) } {}
+                        ( bx_spill out )
                     }
                     ( bx_write out )
                     ( bufreader_close br )
@@ -129,6 +171,10 @@ $ `stdlib/core/slice.nu`
     ? ! ( bx_ok o ) { = rc 1 } {
         : s style ? ( bx_has o `b` ) ( bx_val o `b` ) `t`
         : s fmt ? ( bx_has o `n` ) ( bx_val o `n` ) `rn`
+        : b every ( bx_streq style `a` )
+        : b some ( bx_streq style `t` )
+        : b left ( bx_streq fmt `ln` )
+        : i fill ? ( bx_streq fmt `rz` ) 48 32
         : s sep ? ( bx_has o `s` ) ( bx_val o `s` ) `\t`
         : i width ? ( bx_has o `w` ) ( nurl_str_to_int ( bx_val o `w` ) ) 6
         : i start ? ( bx_has o `v` ) ( nurl_str_to_int ( bx_val o `v` ) ) 1
@@ -146,30 +192,25 @@ $ `stdlib/core/slice.nu`
                     : String out ( string_new )
                     : ~ b more T
                     ~ more {
-                        ? ( bufreader_read_line_into br line ) {
+                        ? ( bx_line br line ) {
                             : b blank == ( string_len line ) 0
-                            : b numbered | ( bx_streq style `a` ) & ( bx_streq style `t` ) ! blank
+                            : b numbered | every & some ! blank
                             ? numbered {
-                                : s d ( nurl_str_int num )
-                                : i pad - width ( nurl_str_len d )
-                                ? ( bx_streq fmt `ln` ) {
-                                    ( string_push_str out d )
-                                    : ~ i q pad
-                                    ~ > q 0 { ( string_push_char out 32 ) = q - q 1 }
-                                } {
-                                    : ~ i q pad
-                                    ~ > q 0 { ( string_push_char out ? ( bx_streq fmt `rz` ) 48 32 ) = q - q 1 }
-                                    ( string_push_str out d )
-                                }
+                                : i before ( string_len out )
+                                ? left {
+                                    ( string_push_int out num )
+                                    ~ < ( string_len out ) + before width { ( string_push_char out 32 ) }
+                                } { ( bx_push_int out num width fill ) }
                                 ( string_push_str out sep )
                                 = num + num step
                             } {
-                                : ~ i q width
+                                // (As many blanks as the number and what follows it take.)
+                                : ~ i q + width ( nurl_str_len sep )
                                 ~ > q 0 { ( string_push_char out 32 ) = q - q 1 }
-                                ( string_push_str out sep )
                             }
                             ( string_append out line )
                             ( string_push_char out 10 )
+                            ( bx_spill out )
                         } { = more F }
                     }
                     ( bx_write out )
@@ -298,7 +339,7 @@ $ `stdlib/core/slice.nu`
                             : String out ( string_new )
                             : ~ b more T
                             ~ more {
-                                ? ( bufreader_read_line_into br line ) {
+                                ? ( bx_line br line ) {
                                     : i ln ( string_len line )
                                     ? == mode 1 {
                                         : i nr ( vec_len [CutRange] . list ranges )
@@ -313,11 +354,9 @@ $ `stdlib/core/slice.nu`
                                         }
                                         ( string_push_char out 10 )
                                     } {
-                                        : ~ b has_delim F
-                                        : ~ i j 0
-                                        ~ < j ln {
-                                            ? == ( string_get line j ) delim { = has_delim T = j ln } { = j + j 1 }
-                                        }
+                                        : ~ i mark 0
+                                        ~ & < mark ln != ( string_get line mark ) delim { = mark + mark 1 }
+                                        : b has_delim < mark ln
                                         ? & only ! has_delim {} {
                                             ? ! has_delim {
                                                 ( string_push_window out ( string_bytes line ) 0 ln )
@@ -327,7 +366,9 @@ $ `stdlib/core/slice.nu`
                                                 : ~ i field 1
                                                 : ~ i from 0
                                                 : ~ b first T
-                                                : ~ i j 0
+                                                // (Nothing is wanted past the last range.)
+                                                : i last . ( vec_at [CutRange] . list ranges - ( vec_len [CutRange] . list ranges ) 1 ) hi
+                                                : ~ i j mark
                                                 ~ <= j ln {
                                                     ? | == j ln == ( string_get line j ) delim {
                                                         ? ( __cut_has list field range ) {
@@ -336,6 +377,7 @@ $ `stdlib/core/slice.nu`
                                                         } {}
                                                         = field + field 1
                                                         = from + j 1
+                                                        ? > field last { = j ln } {}
                                                     } {}
                                                     = j + j 1
                                                 }
@@ -343,7 +385,7 @@ $ `stdlib/core/slice.nu`
                                             }
                                         }
                                     }
-                                    ? > ( string_len out ) 32768 { ( bx_write out ) ( string_clear out ) } {}
+                                    ( bx_spill out )
                                 } { = more F }
                             }
                             ( bx_write out )
@@ -511,7 +553,7 @@ $ `stdlib/core/slice.nu`
                         }
                         = q + q 1
                     }
-                    ? > ( string_len out ) 32768 { ( bx_write out ) ( string_clear out ) } {}
+                    ( bx_spill out )
                 }
             }
             ( bx_write out )
@@ -567,8 +609,6 @@ $ `stdlib/core/slice.nu`
         ~ & < from to ( bx_is_blank ( string_get line from ) ) { = from + from 1 }
     } {}
 }
-
-@ bx_is_blank i c → b { ^ | == c 32 == c 9 }
 
 @ __sort_numeric String line i from i to → f {
     : ~ i i from
@@ -711,7 +751,7 @@ $ `stdlib/core/slice.nu`
                     }
                     F _ → {}
                 }
-                ? > ( string_len out ) 32768 { ( bx_write out ) ( string_clear out ) } {}
+                ( bx_spill out )
                 = j + j 1
             }
             ( bx_write out )
@@ -734,9 +774,13 @@ $ `stdlib/core/slice.nu`
     }
     : ~ i c 0
     ~ & < c skip_chars < i n { = i + i 1 = c + c 1 }
+    ? ! fold {
+        ( string_push_window out ( string_bytes line ) i - n i )
+        ^
+    } {}
     ~ < i n {
         : ~ i ch ( string_get line i )
-        ? & fold & >= ch 65 <= ch 90 { = ch + ch 32 } {}
+        ? & >= ch 65 <= ch 90 { = ch + ch 32 } {}
         ( string_push_char out ch )
         = i + i 1
     }
@@ -766,7 +810,7 @@ $ `stdlib/core/slice.nu`
                 : ~ b have F
                 : ~ b more T
                 ~ more {
-                    ? ( bufreader_read_line_into br line ) {
+                    ? ( bx_line br line ) {
                         ( __uniq_key line skip_fields skip_chars fold key )
                         ? & >= check 0 > ( string_len key ) check {
                             : String cut ( string_substr key 0 check )
@@ -776,6 +820,7 @@ $ `stdlib/core/slice.nu`
                         : b same & have ( string_eq key prevkey )
                         ? same { = run + run 1 } {
                             ? have { ( __uniq_emit out prev run count want_dup want_uniq ) } {}
+                            ( bx_spill out )
                             ( string_clear prev )
                             ( string_append prev line )
                             ( string_clear prevkey )
@@ -798,10 +843,7 @@ $ `stdlib/core/slice.nu`
     ? & want_dup < run 2 { ^ } {}
     ? & want_uniq > run 1 { ^ } {}
     ? count {
-        : s d ( nurl_str_int run )
-        : ~ i pad - 7 ( nurl_str_len d )
-        ~ > pad 0 { ( string_push_char out 32 ) = pad - pad 1 }
-        ( string_push_str out d )
+        ( bx_push_int out run 7 32 )
         ( string_push_char out 32 )
     } {}
     ( string_append out line )
