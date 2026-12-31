@@ -90,8 +90,6 @@ unsafe @ _cuda_capture → i { ^ ( nurl_atomic_i64_load # *u ( mem_addr g_cuda_c
 
 & `cuda` @ cuCtxDestroy_v2 i ctx → i32
 
-& `cuda` @ cuCtxSynchronize → i32
-
 & `cuda` @ cuModuleLoadData inout i module *u image → i32
 
 & `cuda` @ cuModuleUnload i module → i32
@@ -359,11 +357,27 @@ raw @ cuda_ctx_destroy_dev i dev i ctx → i {
 // SAFETY: requires g_cuda_gs held and a row whose `run` came or went.
 raw @ __cuda_running_add i d → v { : i _p ( nurl_atomic_i64_fetch_add # *u ( mem_addr g_cuda_running ) d ) }
 
-// SAFETY: waits for the current context, if there is one.
-unsafe @ cuda_sync → i {
-    : i rs ( cuda_settle )
-    : i rc # i ( cuCtxSynchronize )
-    ^ ? != rs 0 rs rc
+// The current context's kernels are over, and its copies on the streams beside.
+// (Not cuCtxSynchronize: it is refused while a graph is captured, and the
+// capture is lost with it.)
+@ cuda_sync → i {
+    : i rq ( __cuda_quiet )
+    : i ru ( __cuda_beside_over 1 )
+    : i rd ( __cuda_beside_over 2 )
+    ^ ? != rq 0 rq ? != ru 0 ru rd
+}
+
+// The current context's copies to the device (1) or from it (2) on their own
+// stream are over, where it has made that stream. 0 = ok.
+// SAFETY: a row's own stream, waited for.
+unsafe @ __cuda_beside_over i which → i {
+    : ~ i cur 0
+    ? | != # i ( cuCtxGetCurrent cur ) 0 == cur 0 { ^ 0 } {}
+    : i st ( locked_apply [CudaGs i] g_cuda_gs \ inout CudaGs t → i {
+        : i at ( __cuda_row t cur )
+        ^ ? == which 1 ( vec_at [i] . t up at ) ( vec_at [i] . t dn at )
+    } )
+    ^ ? == st 0 0 # i ( cuStreamSynchronize st )
 }
 
 // ── NVRTC: compile CUDA-C source → PTX text ───────────────────────
@@ -675,10 +689,10 @@ raw @ cuda_event_free sink i ev → v { ? != ev 0 { : i32 _r ( cuEventDestroy_v2
 // overhead; a captured graph turns N launches into one cuGraphLaunch with
 // the SAME kernels, argument values and order — bit-identical results,
 // driver-level dispatch. The capture stream is created once and kept for
-// the context; capture mode is THREAD_LOCAL so other threads' work cannot
-// invalidate a capture. A stream belongs to one context, so each context
-// has its own (CudaGs), found by the context current when it is asked for
-// (every caller has bound the one it means).
+// the context; the capture is relaxed, so that work beside it, of this
+// thread's or another's, cannot invalidate it. A stream belongs to one
+// context, so each context has its own (CudaGs), found by the context current
+// when it is asked for (every caller has bound the one it means).
 
 // The current context's own stream for graphs (which 0), for copies to the
 // device (1) or for copies from it (2) — made on first use, 0 when there is
@@ -764,6 +778,8 @@ raw @ cuda_event_mark i ev → i {
     ^ # i ( cuEventRecord ev st )
 }
 
+: i CUDA_CAPTURE_RELAXED 2  // CU_STREAM_CAPTURE_MODE_RELAXED
+
 // Begin capturing: launches go into the graph instead of running
 // (cuda_launch_captured) until cuda_graph_end. 0 = ok. One capture at a time per
 // process: g_cuda_capture names the one stream launches ride, so a second
@@ -772,6 +788,11 @@ raw @ cuda_event_mark i ev → i {
 // driver's begin and the publish happen under one lock, so two threads on
 // two devices cannot both pass the check and both open a capture; a begin
 // the driver refuses publishes nothing.
+// Relaxed: whoever captures goes on making, releasing and waiting for what is no
+// part of the graph (an upload, a buffer that ends). In the two stricter modes
+// the driver refuses each of those calls, and the capture is lost with the first.
+// (Two are refused in any mode: cuCtxSynchronize, which this layer never calls,
+// and a wait for the captured stream, which has no graph under way then.)
 // SAFETY: requires a cuda_graph_end from whoever got 0.
 raw @ cuda_graph_begin → i {
     ( mutex_lock g_cuda_cap )
@@ -779,7 +800,7 @@ raw @ cuda_graph_begin → i {
     // (no graph starts in here: cuda_graph_start takes the same lock)
     ? & == ( _cuda_capture ) 0 == ( cuda_settle ) 0 {
         : i st ( cuda_ctx_stream 0 )
-        ? != st 0 { = rc # i ( cuStreamBeginCapture_v2 st # i32 1 ) } {}
+        ? != st 0 { = rc # i ( cuStreamBeginCapture_v2 st # i32 CUDA_CAPTURE_RELAXED ) } {}
         ? == rc 0 { ( nurl_atomic_i64_store # *u ( mem_addr g_cuda_capture ) st ) } {}
     } {}
     ( mutex_unlock g_cuda_cap )
