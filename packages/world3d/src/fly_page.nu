@@ -6,7 +6,7 @@
 $ `fly_light.nu`
 
 @ fly_head → s {
-    ^ `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>world3d</title><style>
+    ^ `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover"><title>world3d</title><style>
 html,body{margin:0;height:100%;background:#0b0f14;color:#e8ecef;font:14px/1.45 system-ui,sans-serif;overflow:hidden;user-select:none}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
 #stats{position:fixed;left:14px;top:12px;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000b;white-space:pre;pointer-events:none}
@@ -15,11 +15,20 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
 #card{max-width:30rem;padding:28px 34px;text-align:center;text-shadow:0 1px 4px #000c}
 h1{font-size:30px;font-weight:600;margin:0 0 6px}p{margin:6px 0;opacity:.9}
 table{margin:18px auto 0;border-spacing:14px 5px;text-align:left}td:first-child{text-align:right;font-weight:600}
+#pads{position:fixed;inset:0;pointer-events:none;touch-action:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#pads .stick,#pads .key{position:absolute;pointer-events:auto;touch-action:none;border-radius:50%;display:grid;place-items:center;color:#fffc;background:#0d131a4d;border:2px solid #ffffff59}
+#pads .stick{width:132px;height:132px;bottom:calc(22px + env(safe-area-inset-bottom))}#pads .stick::before{content:'';position:absolute;inset:-34px;border-radius:50%}
+#pads .stick i{width:60px;height:60px;border-radius:50%;background:radial-gradient(circle at 50% 38%,#e8ecefd9,#aab3bbbf);box-shadow:0 2px 8px #0007;pointer-events:none}
+#go{left:calc(26px + env(safe-area-inset-left))}#look{right:calc(26px + env(safe-area-inset-right))}
+#pads .key{width:56px;height:56px;margin:0;padding:0;font-size:18px}#pads .key.on{background:#e8ecefb3;color:#10151b}
+#fast{left:calc(64px + env(safe-area-inset-left));bottom:calc(196px + env(safe-area-inset-bottom))}#up{right:calc(100px + env(safe-area-inset-right));bottom:calc(196px + env(safe-area-inset-bottom))}#down{right:calc(28px + env(safe-area-inset-right));bottom:calc(196px + env(safe-area-inset-bottom))}#menu{right:calc(14px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top))}
+.touch #stats{font-size:11px;max-width:70vw;white-space:pre-wrap}
 button{margin-top:18px;background:#e8ecef;color:#10151b;border:0;border-radius:7px;padding:9px 18px;font:inherit;font-weight:600;cursor:pointer}button:hover{background:#fff}
 #bar{width:22rem;max-width:80vw;height:6px;margin:16px auto 0;border-radius:3px;background:#ffffff22;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#e8ecef;transition:width .25s linear}
 [hidden]{display:none!important}</style></head><body><canvas id="c" tabindex="0"></canvas><div id="stats"></div>
+<div id="pads" hidden><div class="stick" id="go" role="application" aria-label="fly"><i></i></div><div class="stick" id="look" role="application" aria-label="look"><i></i></div><button class="key" id="fast" aria-label="fast">&#187;</button><button class="key" id="up" aria-label="up">&#9650;</button><button class="key" id="down" aria-label="down">&#9660;</button><button class="key" id="menu" aria-label="menu">&#9776;</button></div>
 <div id="sheet" class="wait"><div id="card"><h1 id="title">Making a world</h1><p id="note"></p><div id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-<div id="keys" hidden><table><tr><td>Mouse</td><td>look</td></tr><tr><td>W A S D or arrows</td><td>fly</td></tr><tr><td>Space or Page Up</td><td>up (0 on the number pad, too)</td></tr><tr><td>C or Page Down</td><td>down (right Ctrl, too)</td></tr><tr><td>Shift, left or right</td><td>fast</td></tr><tr><td>Wheel</td><td>speed</td></tr><tr><td>[ ]</td><td>time of day</td></tr><tr><td>F</td><td>numbers on and off</td></tr></table><button id="new">Another world</button></div></div></div>`
+<div id="keys" hidden><table><tr><td>Mouse</td><td>look</td></tr><tr><td>W A S D or arrows</td><td>fly</td></tr><tr><td>Space or Page Up</td><td>up (0 on the number pad, too)</td></tr><tr><td>C or Page Down</td><td>down (right Ctrl, too)</td></tr><tr><td>Shift, left or right</td><td>fast</td></tr><tr><td>Wheel</td><td>speed</td></tr><tr><td>[ ]</td><td>time of day</td></tr><tr><td>F</td><td>numbers on and off</td></tr></table></div><div id="touch" hidden><table><tr><td>Left stick</td><td>fly</td></tr><tr><td>Right stick</td><td>look</td></tr><tr><td>&#9650; &#9660;</td><td>up, down</td></tr><tr><td>&#187;</td><td>fast, on and off</td></tr></table></div><div id="more" hidden><button id="new">Another world</button></div></div></div>`
 }
 
 @ fly_engine → s {
@@ -30,7 +39,11 @@ const $ = id => document.getElementById(id), ask = new URLSearchParams(location.
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
 const stop = why => { $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'No world'; $('note').textContent = why; $('bar').hidden = true; throw new Error(why); };
 if (!gl) stop('This browser has no WebGL 2.');
-if (!gl.getExtension('EXT_color_buffer_float')) stop('This graphics card cannot draw to float pictures.');
+// (phones may have the smaller of the two only)
+const floats = gl.getExtension('EXT_color_buffer_float'); if (!floats && !gl.getExtension('EXT_color_buffer_half_float')) stop('This graphics card cannot draw to float pictures.');
+const HDR = floats ? gl.R11F_G11F_B10F : gl.RGBA16F;
+// a hand-held thing: sticks on the glass, and less of what takes memory and time
+const TOUCH = ask.has('touch') || matchMedia('(hover: none) and (pointer: coarse)').matches, LITE = TOUCH && !ask.has('full'); if (TOUCH) document.body.className = 'touch';
 const aniso = gl.getExtension('EXT_texture_filter_anisotropic'), clock = gl.getExtension('EXT_disjoint_timer_query_webgl2');
 gl.getExtension('OES_texture_float_linear');
 
@@ -151,14 +164,15 @@ function make_skin_mips(wide) { for (let l = 0; l < 3; l++) { let from = list(Ui
 
 // ── cards: every tree from 8 sides at 4 heights of the eye ──
 function make_cards() {
-    const n = W.forms.length, make = unit => picture(unit, gl.TEXTURE_2D_ARRAY, () => gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 6, gl.RGBA8, 1024, 1024, n), true, true), a = make(UNIT.t_cards), b = make(UNIT.t_cards_n); for (const u of [UNIT.t_cards, UNIT.t_cards_n]) { gl.activeTexture(gl.TEXTURE0 + u); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, 5); }
-    const ms = gl.createFramebuffer(), rb = [0, 1, 2].map(k => { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, k < 2 ? gl.RGBA8 : gl.DEPTH_COMPONENT24, 1024, 1024); return r; }); gl.bindFramebuffer(gl.FRAMEBUFFER, ms); rb.forEach((r, k) => gl.framebufferRenderbuffer(gl.FRAMEBUFFER, k < 2 ? gl.COLOR_ATTACHMENT0 + k : gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, r));
+    const C = LITE ? 512 : 1024;
+    const n = W.forms.length, make = unit => picture(unit, gl.TEXTURE_2D_ARRAY, () => gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 6, gl.RGBA8, C, C, n), true, true), a = make(UNIT.t_cards), b = make(UNIT.t_cards_n); for (const u of [UNIT.t_cards, UNIT.t_cards_n]) { gl.activeTexture(gl.TEXTURE0 + u); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, 5); }
+    const ms = gl.createFramebuffer(), rb = [0, 1, 2].map(k => { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, k < 2 ? gl.RGBA8 : gl.DEPTH_COMPONENT24, C, C); return r; }); gl.bindFramebuffer(gl.FRAMEBUFFER, ms); rb.forEach((r, k) => gl.framebufferRenderbuffer(gl.FRAMEBUFFER, k < 2 ? gl.COLOR_ATTACHMENT0 + k : gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, r));
     const one = [0, 1].map(() => gl.createFramebuffer()); form_words = new Float32Array(24 * 4); gl.useProgram(P.card_make.p); const u = P.card_make.u; gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.CULL_FACE);
     W.forms.forEach((f, k) => {
         const c = list(Int16Array, W.corners, (W.tree_from - W.corners) >> 1); let r = 0.2; for (let v = f.near[0]; v < f.near[0] + f.near[1]; v += 3) { const x = c[v * 8], z = c[v * 8 + 2], q = Math.hypot(x, z) / 32767 * f.size; if (q > r) r = q; } const tall = f.high * 1.06; form_words.set([r, tall, 0, 0], 4 * k);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, ms); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); gl.viewport(0, 0, 1024, 1024); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.bindVertexArray(mesh_near[k].vao); gl.uniform1f(u.u_size, f.size); gl.uniform4f(u.u_box, r, tall, 0, 0);
-        for (let e = 0; e < 4; e++) for (let s = 0; s < 8; s++) { gl.viewport(s * 128, e * 256, 128, 256); gl.uniform2f(u.u_turn, s * Math.PI / 4, e * Math.PI / 6); gl.drawArrays(gl.TRIANGLES, f.near[0], f.near[1]); }
-        [a, b].forEach((t, q) => { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms); gl.readBuffer(gl.COLOR_ATTACHMENT0 + q); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, one[q]); gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, 0, k); gl.blitFramebuffer(0, 0, 1024, 1024, 0, 0, 1024, 1024, gl.COLOR_BUFFER_BIT, gl.NEAREST); });
+        gl.bindFramebuffer(gl.FRAMEBUFFER, ms); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); gl.viewport(0, 0, C, C); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.bindVertexArray(mesh_near[k].vao); gl.uniform1f(u.u_size, f.size); gl.uniform4f(u.u_box, r, tall, 0, 0);
+        for (let e = 0; e < 4; e++) for (let s = 0; s < 8; s++) { gl.viewport(s * C / 8, e * C / 4, C / 8, C / 4); gl.uniform2f(u.u_turn, s * Math.PI / 4, e * Math.PI / 6); gl.drawArrays(gl.TRIANGLES, f.near[0], f.near[1]); }
+        [a, b].forEach((t, q) => { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms); gl.readBuffer(gl.COLOR_ATTACHMENT0 + q); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, one[q]); gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, 0, k); gl.blitFramebuffer(0, 0, C, C, 0, 0, C, C, gl.COLOR_BUFFER_BIT, gl.NEAREST); });
     });
     for (const q of [UNIT.t_cards, UNIT.t_cards_n]) { gl.activeTexture(gl.TEXTURE0 + q); gl.generateMipmap(gl.TEXTURE_2D_ARRAY); } rb.forEach(r => gl.deleteRenderbuffer(r)); one.concat(ms).forEach(f => gl.deleteFramebuffer(f)); gl.disable(gl.DEPTH_TEST);
     const quad = buffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), trees = buffer(tree_at); card_vaos = [];
@@ -181,11 +195,11 @@ function fixed() {
 const shadow_fbo = [];
 
 // ── the picture's own targets ──
-let scale = 1, wide = 0, tall = 0, msaa, flat_tex, flat_fbo, glow = [], held = [];
+let scale = LITE ? 0.7 : 1, wide = 0, tall = 0, msaa, flat_tex, flat_fbo, glow = [], held = [];
 function targets() {
     const w = Math.max(320, Math.round(canvas.clientWidth * Math.min(devicePixelRatio, 1.5) * scale)), h = Math.max(200, Math.round(canvas.clientHeight * Math.min(devicePixelRatio, 1.5) * scale)); if (w === wide && h === tall) return; wide = w; tall = h; canvas.width = w; canvas.height = h; for (const [kind, x] of held) gl['delete' + kind](x); held = []; glow = [];
-    msaa = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, msaa); [gl.R11F_G11F_B10F, gl.DEPTH_COMPONENT24].forEach((f, k) => { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, f, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, k ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, r); held.push(['Renderbuffer', r]); }); held.push(['Framebuffer', msaa]);
-    const pic = (a, b) => { const t = picture(UNIT.u_from, gl.TEXTURE_2D, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R11F_G11F_B10F, a, b), true, false), f = target(t); held.push(['Texture', t], ['Framebuffer', f]); return { t, f, w: a, h: b }; }; const m = pic(w, h); flat_tex = m.t; flat_fbo = m.f; for (let k = 0, a = w >> 1, b = h >> 1; k < 5; k++, a >>= 1, b >>= 1) glow.push(pic(Math.max(1, a), Math.max(1, b)));
+    msaa = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, msaa); [HDR, gl.DEPTH_COMPONENT24].forEach((f, k) => { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, f, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, k ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, r); held.push(['Renderbuffer', r]); }); held.push(['Framebuffer', msaa]);
+    const pic = (a, b) => { const t = picture(UNIT.u_from, gl.TEXTURE_2D, () => gl.texStorage2D(gl.TEXTURE_2D, 1, HDR, a, b), true, false), f = target(t); held.push(['Texture', t], ['Framebuffer', f]); return { t, f, w: a, h: b }; }; const m = pic(w, h); flat_tex = m.t; flat_fbo = m.f; for (let k = 0, a = w >> 1, b = h >> 1; k < 5; k++, a >>= 1, b >>= 1) glow.push(pic(Math.max(1, a), Math.max(1, b)));
 }
 
 // ── where one is ──
@@ -196,7 +210,8 @@ function place() { const d = sub(W.to, W.eye); let [x, , z] = W.eye, best = -1; 
 const ahead = () => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
 function fly(dt) {
     const f = ahead(), r = [Math.cos(yaw), 0, Math.sin(yaw)], v = [0, 0, 0], go = (a, k) => { for (let i = 0; i < 3; i++) v[i] += a[i] * k; }; if (keys.KeyW || keys.ArrowUp) go(f, 1); if (keys.KeyS || keys.ArrowDown) go(f, -1); if (keys.KeyD || keys.ArrowRight) go(r, 1); if (keys.KeyA || keys.ArrowLeft) go(r, -1); if (keys.Space || keys.KeyE || keys.PageUp || keys.Numpad0) v[1] += 1; if (keys.KeyC || keys.KeyQ || keys.PageDown || keys.ControlRight) v[1] -= 1;
-    const l = Math.hypot(...v), k = l ? speed * (keys.ShiftLeft || keys.ShiftRight ? 6 : 1) / l : 0, ease = 1 - Math.exp(-dt * 7); for (let i = 0; i < 3; i++) { moved[i] += (v[i] * k - moved[i]) * ease; eye[i] += moved[i] * dt; }
+    pads(dt); go(f, -stick.y); go(r, stick.x); v[1] += stick.up;
+    const l = Math.hypot(...v), k = l ? speed * (keys.ShiftLeft || keys.ShiftRight || stick.fast ? 6 : 1) / Math.max(l, 1) : 0, ease = 1 - Math.exp(-dt * 7); for (let i = 0; i < 3; i++) { moved[i] += (v[i] * k - moved[i]) * ease; eye[i] += moved[i] * dt; }
     eye[0] = clamp(eye[0], -HALF * 1.6, HALF * 1.6); eye[2] = clamp(eye[2], -HALF * 1.6, HALF * 1.6); eye[1] = clamp(eye[1], (Math.abs(eye[0]) < HALF && Math.abs(eye[2]) < HALF ? surface_at(eye[0], eye[2]) : W.high * 0.4) + 1.7, 3500);
     const s = (keys.BracketRight ? 1 : 0) - (keys.BracketLeft ? 1 : 0); if (s) { sun_h = clamp(sun_h + s * dt * 0.22, -0.12, 1.15); sun_moved = true; }
 }
@@ -226,7 +241,7 @@ function cut(l, i, j) { const n = SIZE / LEAF >> l, s = LEAF << l, x = i * s - H
 
 const stones = new Map(), STONE = 16;
 function stones_of(i, j) { const key = i * 65536 + j; let s = stones.get(key); if (s) return s; s = []; for (let k = 0; k < 3; k++) { const h = mixed(i * 7 + k, j * 13 + k * 5), u = (h & 1023) / 1024, v = (h >>> 10 & 1023) / 1024, w = (h >>> 20 & 1023) / 1024, x = (i + u) * STONE, z = (j + v) * STONE; if (Math.abs(x) > HALF - 20 || Math.abs(z) > HALF - 20) continue; const y = land_at(x, z), q = Math.round((z / SIZE + 0.5) * (N - 1)) * N + Math.round((x / SIZE + 0.5) * (N - 1)), rock = K[4 * q] / 255, near = Math.abs(reads(Q, x, z) - y) < 1.2; if (w < 0.10 + 0.5 * rock + (near ? 0.35 : 0)) { const g = (mixed(h, 9) & 1023) / 1024, size = 0.35 + 3.2 * g * g * g * g; s.push([x, y - 0.12 * size, z, size, w * 40, 0.75 + 0.5 * u, h & 3]); } } if (stones.size > 6000) stones.clear(); stones.set(key, s); return s; }
-const NEAR = 22, FAR = 72; let shown = 0;
+const NEAR = LITE ? 12 : 22, FAR = LITE ? 46 : 72; let shown = 0;
 function put(m, x, y, z, s, turn, light, there) { if (m.n === m.room) { m.room *= 2; const l = new Float32Array(8 * m.room); l.set(m.list); m.list = l; m.grown = true; } m.list.set([x, y, z, s, turn, light, there, 0], 8 * m.n++); }
 function gather(high) {
     for (const m of mesh_near) m.n = 0; const n = W.forms.length, side = SIZE / W.squares, at16 = new Uint16Array(tree_at.buffer, tree_at.byteOffset, W.trees * 4);
@@ -245,7 +260,7 @@ function cards(p, m, reach, dark) {
 let wide_map = false;
 function shadows(high) {
     maps_on = step(500, 260, high) * step(0.02, 0.08, sun[1]); if (maps_on <= 0) { wide_map = false; return; } gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 3); const b = basis([-sun[0], -sun[1], -sun[2]]), f = ahead(), y = surface_at(eye[0], eye[2]);
-    [[0, 34, 20], [1, 230, 130]].forEach(([k, r, out]) => { if (k && sky_turn & 1 && wide_map) return; if (k) wide_map = true; if (k === 0 && high > 60) { shadow[0] = mul(flat(1, 0, 1), looking(b, [1e6, 0, 0])); return; } const c = [eye[0] + f[0] * out, y + 5, eye[2] + f[2] * out], t = 2 * r / 2048, u = Math.round(dot(c, b[0]) / t) * t, v = Math.round(dot(c, b[1]) / t) * t, w = dot(c, b[2]), e = [0, 1, 2].map(i => b[0][i] * u + b[1][i] * v + b[2][i] * w); shadow[k] = mul(flat(r, -400, 400), looking(b, e)); gl.bindFramebuffer(gl.FRAMEBUFFER, shadow_fbo[k]); gl.viewport(0, 0, 2048, 2048); gl.clear(gl.DEPTH_BUFFER_BIT); const n = W.forms.length, own = 2 * n + W.stones.length; if (k === 0) { gl.useProgram(P.mesh_shadow.p); gl.uniformMatrix4fv(P.mesh_shadow.u.u_clip, false, shadow[k]); meshes(P.mesh_shadow, own, own + n); meshes(P.mesh_shadow, 2 * n, own); } else cards(P.card_shadow, shadow[k], r + out, true); }); gl.disable(gl.POLYGON_OFFSET_FILL);
+    [[0, 34, 20], [1, 230, 130]].forEach(([k, r, out]) => { if (k && sky_turn & (LITE ? 3 : 1) && wide_map) return; if (k) wide_map = true; if (k === 0 && high > 60) { shadow[0] = mul(flat(1, 0, 1), looking(b, [1e6, 0, 0])); return; } const c = [eye[0] + f[0] * out, y + 5, eye[2] + f[2] * out], t = 2 * r / 2048, u = Math.round(dot(c, b[0]) / t) * t, v = Math.round(dot(c, b[1]) / t) * t, w = dot(c, b[2]), e = [0, 1, 2].map(i => b[0][i] * u + b[1][i] * v + b[2][i] * w); shadow[k] = mul(flat(r, -400, 400), looking(b, e)); gl.bindFramebuffer(gl.FRAMEBUFFER, shadow_fbo[k]); gl.viewport(0, 0, 2048, 2048); gl.clear(gl.DEPTH_BUFFER_BIT); const n = W.forms.length, own = 2 * n + W.stones.length; if (k === 0) { gl.useProgram(P.mesh_shadow.p); gl.uniformMatrix4fv(P.mesh_shadow.u.u_clip, false, shadow[k]); meshes(P.mesh_shadow, own, own + n); meshes(P.mesh_shadow, 2 * n, own); } else cards(P.card_shadow, shadow[k], r + out, true); }); gl.disable(gl.POLYGON_OFFSET_FILL);
 }
 
 function draw(dt) {
@@ -254,7 +269,7 @@ function draw(dt) {
     gl.activeTexture(gl.TEXTURE0 + UNIT.t_cloud_a); gl.bindTexture(gl.TEXTURE_2D, cloud[0].t); gl.activeTexture(gl.TEXTURE0 + UNIT.t_cloud_b); gl.bindTexture(gl.TEXTURE_2D, cloud[1].t); gl.activeTexture(gl.TEXTURE0 + UNIT.t_shade); gl.bindTexture(gl.TEXTURE_2D, shade_tex[0]); gl.activeTexture(gl.TEXTURE0 + UNIT.t_skin); gl.bindTexture(gl.TEXTURE_2D_ARRAY, skins);
     gl.bindFramebuffer(gl.FRAMEBUFFER, msaa); gl.viewport(0, 0, wide, tall); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.clear(gl.DEPTH_BUFFER_BIT);
     const n = W.forms.length, own = 2 * n + W.stones.length; gl.useProgram(P.mesh.p); gl.uniformMatrix4fv(P.mesh.u.u_clip, false, clip); gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); meshes(P.mesh, 0, own); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-    if (high < 70) { const G = 8, R = 72; let g = []; for (let j = Math.floor((eye[2] - R) / G); j <= (eye[2] + R) / G; j++) for (let i = Math.floor((eye[0] - R) / G); i <= (eye[0] + R) / G; i++) { const x = i * G, z = j * G, y = land_at(x + G / 2, z + G / 2), d = far_from(x, y - 2, z, G, y + 2); if (d < R && Math.abs(x) < HALF - G && Math.abs(z) < HALF - G && seen(x, y - 4, z, x + G, y + 4, z + G)) g.push([d, x, z]); } g.sort((a, b) => a[0] - b[0]); g = g.slice(0, 1024); if (g.length) { const v = new Float32Array(g.flatMap(q => [q[1], q[2], G, R])); gl.bindBuffer(gl.ARRAY_BUFFER, grass_buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, v); gl.useProgram(P.grass.p); gl.bindVertexArray(grass_vao); const all = GRASS * GRASS * 63; let from = 0; for (const [to, share] of [[18, 1], [38, 0.5], [R + 1, 0.22]]) { let k = from; while (k < g.length && g[k][0] < to) k++; if (k > from) { attr_grass(from); const c = Math.floor(all * share / 63) * 63; gl.drawArraysInstanced(gl.TRIANGLES, 0, c, k - from); drew(c / 3 * (k - from)); } from = k; } } }
+    if (high < 70) { const G = 8, R = LITE ? 38 : 72; let g = []; for (let j = Math.floor((eye[2] - R) / G); j <= (eye[2] + R) / G; j++) for (let i = Math.floor((eye[0] - R) / G); i <= (eye[0] + R) / G; i++) { const x = i * G, z = j * G, y = land_at(x + G / 2, z + G / 2), d = far_from(x, y - 2, z, G, y + 2); if (d < R && Math.abs(x) < HALF - G && Math.abs(z) < HALF - G && seen(x, y - 4, z, x + G, y + 4, z + G)) g.push([d, x, z]); } g.sort((a, b) => a[0] - b[0]); g = g.slice(0, 1024); if (g.length) { const v = new Float32Array(g.flatMap(q => [q[1], q[2], G, R])); gl.bindBuffer(gl.ARRAY_BUFFER, grass_buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, v); gl.useProgram(P.grass.p); gl.bindVertexArray(grass_vao); const all = GRASS * GRASS * 63; let from = 0; for (const [to, share] of [[18, 1], [38, 0.5], [R + 1, 0.22]]) { let k = from; while (k < g.length && g[k][0] < to) k++; if (k > from) { attr_grass(from); const c = Math.floor(all * share / 63) * 63; gl.drawArraysInstanced(gl.TRIANGLES, 0, c, k - from); drew(c / 3 * (k - from)); } from = k; } } }
     gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); cards(P.card, clip, 7000, false); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     n_patches = n_wet = 0; const top = Math.log2(SIZE / LEAF); cut(top, 0, 0); gl.enable(gl.CULL_FACE); const ground = (p, unit, list, k) => { gl.useProgram(p.p); gl.uniform1i(p.u.u_top, unit); gl.bindBuffer(gl.ARRAY_BUFFER, patch_buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, list, 0, 4 * k); gl.bindVertexArray(patch_vao); gl.drawElementsInstanced(gl.TRIANGLES, patch_n, gl.UNSIGNED_SHORT, 0, k); drew(patch_n / 3 * k); }; if (n_patches) ground(P.ground, UNIT.t_height, patches, n_patches); gl.disable(gl.CULL_FACE);
     gl.useProgram(P.beyond.p); gl.bindVertexArray(beyond_vao); gl.drawElements(gl.TRIANGLES, W.beyond_corners, gl.UNSIGNED_INT, 0); drew(W.beyond_corners / 3); gl.depthMask(false); full(P.sky);
@@ -272,7 +287,11 @@ const network = () => { if (!trips.length) return 'network: no answer yet'; cons
 const asked = [], idle = []; let gpu = 0, cpu = 0, fps = 60, wait_ms = 16.7, stats = ask.get('stats') !== '0', tuned = -100; const fixed_scale = parseFloat(ask.get('scale')) || 0;
 function clock_read() { while (asked.length && gl.getQueryParameter(asked[0], gl.QUERY_RESULT_AVAILABLE)) { const q = asked.shift(); if (!gl.getParameter(clock.GPU_DISJOINT_EXT)) { const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6; gpu += (ms - gpu) * (gpu ? 0.08 : 1); if (bench) bench.gpu.push(ms); } idle.push(q); } }
 // fewer pixels when the card cannot keep up, more when it can
-function tune() { if (fixed_scale) { scale = fixed_scale; return; } if (++tuned === 0) gpu = 0; if (tuned < 20 || !gpu) return; const slow = gpu > 14; if (!slow && tuned < 90) return; tuned = 0; const s = slow ? scale * Math.sqrt(11.5 / gpu) : gpu < 9.5 ? scale * Math.min(1.12, Math.sqrt(12 / gpu)) : scale; scale = Math.round(clamp(s, 0.55, 1) * 20) / 20; }
+// (where the card has no clock, the pictures' own pace tells: late ones ask for fewer pixels, and
+// more are tried only after a long good while)
+let good = 0, most = 1;
+function tune_by_pace() { if (++tuned < 40) return; if (tuned === 40) { wait_ms = 16.7; return; } if (tuned < 75) return; if (wait_ms > 20.5) { most = Math.max(0.35, scale - 0.05); scale = Math.round(clamp(scale * Math.sqrt(17 / wait_ms), 0.35, 1) * 20) / 20; good = 0; tuned = 0; } else if (++good > 600 && scale < most) { scale = Math.round((scale + 0.05) * 20) / 20; good = 0; tuned = 0; } }
+function tune() { if (fixed_scale) { scale = fixed_scale; return; } if (!clock) { tune_by_pace(); return; } if (++tuned === 0) gpu = 0; if (tuned < 20 || !gpu) return; const slow = gpu > 14; if (!slow && tuned < 90) return; tuned = 0; const s = slow ? scale * Math.sqrt(11.5 / gpu) : gpu < 9.5 ? scale * Math.min(1.12, Math.sqrt(12 / gpu)) : scale; scale = Math.round(clamp(s, LITE ? 0.35 : 0.55, 1) * 20) / 20; }
 let bench = null, last = 0, alive = false;
 function loop(now) {
     if (!alive) return; requestAnimationFrame(loop); const gap = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; const dt = bench ? 1 / 60 : gap; wait_ms += (gap * 1000 - wait_ms) * 0.05; fps = 1000 / wait_ms; time += dt; const t0 = performance.now(); if (bench) bench_step(gap); else fly(dt);
@@ -283,15 +302,31 @@ function loop(now) {
 function bench_step(gap) { const b = bench, u = b.k / b.n, turn = u * 6.2832; if (b.k > 20) b.gap.push(gap * 1000); eye[0] = b.at[0] + Math.sin(turn) * 1100; eye[2] = b.at[2] + (1 - Math.cos(turn)) * 1100; eye[1] = surface_at(eye[0], eye[2]) + (u < 0.45 ? 3 : u < 0.8 ? 25 : 25 + (u - 0.8) * 2500); yaw = Math.PI / 2 + turn; pitch = u < 0.8 ? -0.03 : -0.25; if (++b.k > b.n) { const say = v => { const s = v.slice().sort((a, b) => a - b), p = q => +(s[Math.min(s.length - 1, Math.floor(q * s.length))] || 0).toFixed(2); return { middle: p(0.5), p95: p(0.95), p99: p(0.99), worst: p(1) }; }; const w = gl.getExtension('WEBGL_debug_renderer_info'), o = { card: w ? gl.getParameter(w.UNMASKED_RENDERER_WEBGL) : '', size: wide + 'x' + tall, pictures: b.n, picture_ms: say(b.gap), graphics_ms: say(b.gpu), script_ms: say(b.cpu) }; bench = null; window.result = o; stats = false; $('stats').textContent = JSON.stringify(o, null, 1); } }
 
 // ── hands ──
-const sheet = () => { $('sheet').className = ''; $('sheet').hidden = false; $('title').textContent = 'Seed ' + W.seed; $('note').textContent = 'Click to fly'; $('bar').hidden = true; $('keys').hidden = false; };
-$('sheet').onclick = e => { if (!alive || e.target === $('new')) return; const p = canvas.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(() => canvas.requestPointerLock()); };
+const sheet = () => { $('sheet').className = ''; $('sheet').hidden = false; $('title').textContent = 'Seed ' + W.seed; $('note').textContent = TOUCH ? 'Tap to fly' : 'Click to fly'; $('bar').hidden = true; $(TOUCH ? 'touch' : 'keys').hidden = false; $('more').hidden = false; $('pads').hidden = true; };
+const begin = () => { $('sheet').hidden = true; if (TOUCH) $('pads').hidden = false; canvas.focus(); };
+$('sheet').onclick = e => { if (!alive || e.target === $('new')) return; if (TOUCH) { begin(); const d = document.documentElement; if (d.requestFullscreen) d.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape')).catch(() => {}); return; } const p = canvas.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(() => canvas.requestPointerLock()); };
 $('new').onclick = () => { seed = wild(); history.replaceState(null, '', '?seed=' + seed); location.reload(); };
-document.addEventListener('pointerlockchange', () => { const on = document.pointerLockElement === canvas; keys = {}; if (on) { $('sheet').hidden = true; canvas.focus(); } else if (alive) sheet(); });
+document.addEventListener('pointerlockchange', () => { const on = document.pointerLockElement === canvas; keys = {}; if (on) begin(); else if (alive) sheet(); });
 document.addEventListener('mousemove', e => { if (document.pointerLockElement !== canvas) return; yaw += e.movementX * 0.0019; pitch = clamp(pitch - e.movementY * 0.0019, -1.55, 1.55); });
 // (the right Ctrl flies down; the left one stays the browser's)
 addEventListener('keydown', e => { if (e.ctrlKey && !keys.ControlRight && e.code !== 'ControlRight' || e.metaKey || e.altKey) return; keys[e.code] = 1; if (e.code === 'KeyF' && !e.repeat) stats = !stats; if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Numpad0', 'ControlRight'].includes(e.code)) e.preventDefault(); }); addEventListener('keyup', e => { delete keys[e.code]; }); addEventListener('blur', () => { keys = {}; });
+// ── sticks: on the glass, and a game pad's ──
+const stick = { x: 0, y: 0, lx: 0, ly: 0, up: 0, fast: false }, held_by = { go: null, look: null }, glass = { x: 0, y: 0, lx: 0, ly: 0, up: 0, down: 0, fast: false };
+for (const id of ['go', 'look']) { const s = $(id), knob = s.firstChild, put = (x, y) => { knob.style.transform = 'translate(' + x * 48 + 'px,' + y * 48 + 'px)'; if (id === 'go') { glass.x = x; glass.y = y; } else { glass.lx = x; glass.ly = y; } };
+    const move = e => { const b = s.getBoundingClientRect(); let x = (e.clientX - b.left - b.width / 2) / 48, y = (e.clientY - b.top - b.height / 2) / 48; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } put(x, y); };
+    s.addEventListener('pointerdown', e => { e.preventDefault(); held_by[id] = e.pointerId; s.setPointerCapture(e.pointerId); move(e); }); s.addEventListener('pointermove', e => { if (held_by[id] === e.pointerId) move(e); }); for (const w of ['pointerup', 'pointercancel', 'lostpointercapture']) s.addEventListener(w, e => { if (held_by[id] === e.pointerId) { held_by[id] = null; put(0, 0); } }); }
+for (const id of ['up', 'down']) { const k = $(id), set = on => { glass[id] = on ? 1 : 0; k.classList.toggle('on', on); }; k.addEventListener('pointerdown', e => { e.preventDefault(); k.setPointerCapture(e.pointerId); set(true); }); for (const w of ['pointerup', 'pointercancel', 'lostpointercapture']) k.addEventListener(w, () => set(false)); }
+$('fast').addEventListener('pointerdown', e => { e.preventDefault(); glass.fast = !glass.fast; $('fast').classList.toggle('on', glass.fast); }); $('menu').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); sheet(); }; $('pads').addEventListener('contextmenu', e => e.preventDefault());
+let pad_was = false;
+function pads(dt) {
+    let { x, y, lx, ly, fast } = glass, up = glass.up - glass.down; const dead = a => Math.abs(a) < 0.12 ? 0 : (a - Math.sign(a) * 0.12) / 0.88;
+    for (const p of navigator.getGamepads ? navigator.getGamepads() : []) { if (!p || !p.connected || p.axes.length < 4) continue; const b = k => p.buttons[k] ? p.buttons[k].value : 0; if (!$('sheet').hidden) { if (b(0) && !pad_was) begin(); } else if (b(9) && !pad_was) { sheet(); if (document.pointerLockElement) document.exitPointerLock(); } pad_was = b(0) > 0 || b(9) > 0; x += dead(p.axes[0]); y += dead(p.axes[1]); lx += dead(p.axes[2]); ly += dead(p.axes[3]); up += b(7) - b(6); fast = fast || b(4) > 0 || b(5) > 0 || b(10) > 0; }
+    if (!$('sheet').hidden) { x = y = lx = ly = up = 0; } Object.assign(stick, { x: clamp(x, -1, 1), y: clamp(y, -1, 1), up: clamp(up, -1, 1), fast }); lx = clamp(lx, -1, 1); ly = clamp(ly, -1, 1);
+    // (gently in the middle, fast at the rim)
+    yaw += lx * (0.35 + 0.65 * Math.abs(lx)) * 2.1 * dt; pitch = clamp(pitch - ly * (0.35 + 0.65 * Math.abs(ly)) * 1.4 * dt, -1.55, 1.55);
+}
 addEventListener('wheel', e => { if (document.pointerLockElement === canvas) speed = clamp(speed * Math.exp(-e.deltaY * 0.0012), 1.5, 600); }, { passive: true });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); alive = false; stop('The graphics card was reset. Load the page again.'); });
-(async () => { await fetch_world(); for (const p of programs) p.done(); fixed(); plant(); place(); raw = tree_at.buffer; alive = true; if (!ask.get('bench')) ping(); if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else if (ask.get('at')) $('sheet').hidden = true; else sheet(); requestAnimationFrame(loop); })();
+(async () => { await fetch_world(); for (const p of programs) p.done(); fixed(); plant(); place(); tree_at = tree_at.slice(); K = K.slice(); raw = null; alive = true; if (!ask.get('bench')) ping(); if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else if (ask.get('at')) begin(); else sheet(); requestAnimationFrame(loop); })();
 </script></body></html>`
 }

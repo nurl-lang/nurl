@@ -5,7 +5,7 @@
 @ fly_shaders → s {
     ^ `
 <script type="x-shader" id="common">
-precision highp float; precision highp int; precision highp sampler2DArray; precision highp sampler3D; precision highp sampler2DShadow;
+precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray; precision highp sampler3D; precision highp sampler2DShadow;
 layout(std140) uniform Frame {
     mat4 view_to_clip;      // from the world
     mat4 clip_to_dir;       // directions from the eye
@@ -296,7 +296,7 @@ void main() {
 in vec3 v_at; in vec2 v_uv; flat in vec4 v_cell; flat in vec3 v_turn; flat in float v_layer; in float v_light; flat in float v_there; flat in vec4 v_sky; flat in vec3 v_thru; flat in vec3 v_air; out vec4 o; uniform sampler2DArray t_cards, t_cards_n;
 vec4 tap(float c, float r, float l) { return textureLod(t_cards, vec3((v_uv.x + c) / 8.0, (v_uv.y + r) / 4.0, v_layer), l); }
 void main() {
-    vec2 px = fwidth(v_uv) * vec2(128.0, 256.0); float l = clamp(log2(max(max(px.x, px.y), 1.0)), 0.0, 5.0); vec4 c;
+    vec2 px = fwidth(v_uv) * vec2(textureSize(t_cards, 0).xy) / vec2(8.0, 4.0); float l = clamp(log2(max(max(px.x, px.y), 1.0)), 0.0, 5.0); vec4 c;
     if (v_turn.x + v_turn.y > 0.0) { c = mix(mix(tap(v_cell.x, v_cell.z, l), tap(v_cell.y, v_cell.z, l), v_turn.x), mix(tap(v_cell.x, v_cell.w, l), tap(v_cell.y, v_cell.w, l), v_turn.x), v_turn.y); } else { c = tap(v_cell.x, v_cell.z, l); }
     float a = c.a * (1.0 + 0.28 * l); a = sat((a - 0.42) / max(fwidth(a) * 0.7, 0.08) + 0.5); if (v_there < 1.0 && grain(gl_FragCoord.xy) < 1.0 - v_there) { discard; } if (a < 0.03) { discard; }
 #ifdef SHADOW
