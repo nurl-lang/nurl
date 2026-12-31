@@ -2470,6 +2470,13 @@ pnc1 a_share_let_go_that_was_not_the_last "validated 0," "{s/$RBL/  \1 = icmp eq
 pnc1 a_share_let_go_and_the_block_whatever_it_was "validated 0," "{s/$RBL/  \1 = or i1 true, true/}" $RBF
 pnc1 a_share_let_go_twice "validated 0," '{s/^  %r[0-9]* = call i64 @nurl_rc_release(i8\* \(%r[0-9]*\))$/&\n  %zz = call i64 @nurl_rc_release(i8* \1)/}' $RBF
 pnc1 a_share_let_go_and_the_value_lost "validated 0," '{/^  call void @__dropif_CondImpl(/d}' $RBF
+# (AGORA-2221) A closure that a name holds: its owner mark is cleared where its environment is let go
+CMS="$ROOT/compiler/tests/async_http_server.nu"; CMF=__nurl_fn.http_asked_by
+"$NURLC" "$CMS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CMS" > "$TMP/pnc.core"
+CMD='^  call void @nurl_closure_drop(i8\* %r[0-9]*)$'
+pnc1 a_name_s_closure_let_go "$ONE" '' $CMF
+pnc1 a_name_s_closure_never_let_go "validated 0," "{/$CMD/d}" $CMF
+pnc1 a_name_s_closure_let_go_twice "validated 0," "{s/$CMD/&\n&/}" $CMF
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

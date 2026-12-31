@@ -346,3 +346,165 @@ $ `tv_copy.nu`
     }
     ^ T
 }
+
+// A closure that a name holds has a mark beside it, which says whether the environment is the name's:
+//
+//     store { …, i8* } %c, { …, i8* }* %slot
+//     store i8* %x, i8** %mark                   null, where it is not
+//     …
+//     %s = select i1 <the mark is not null>, i8* <%slot's environment>, i8* null
+//     store i8* null, i8** %mark
+//     call void @nurl_closure_drop(i8* %s)
+//
+// The walk reads the mark as a drop flag by that release (__tv_clo_norm); with none in sight nobody asked
+// what it had said. So from where a mark is set, each way comes to a release of what the slot has, or to
+// a line that hands it on, before the mark is cleared, set again, or the function ends (AGORA-2221).
+@ tl_mark_lost TvCtx ctx LlFn f → b {
+    : ( HashMap String i ) copies ( map_new [String i] )
+    : ~ ( Vec ( Vec i ) ) succs ( vec_new [( Vec i )] )
+    : ~ b read F
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 1
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            // (a register put in a mark, the line after a closure is put in a slot)
+            ? && ( string_starts_with l `  store i8* %` ) ( string_starts_with ( vec_at [String] ls - j 1 ) `  store { ` ) {
+                : LlStore st ( ll_parse_store ( string_data l ) )
+                : LlStore cs ( ll_parse_store ( string_data ( vec_at [String] ls - j 1 ) ) )
+                ? && && == . st status 1 == . cs status 1 && ( string_ends_with . cs ty `)*,i8*}` ) && ( __tl_alloca f . st ptr ) ( __tl_alloca f . cs ptr ) {
+                    ? ! read { = read T = succs ( __tl_succs f ) } {}
+                    ? ( __tl_mark_loses ctx f succs copies . st ptr . cs ptr b j ) { ^ T } {}
+                } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+@ __tl_alloca LlFn f String p → b {
+    ? == 0 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
+    : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
+    : ~ i j 0
+    ~ < j ( vec_len [String] ls ) {
+        : LlAlloca pa ( ll_parse_alloca ( string_data ( vec_at [String] ls j ) ) )
+        ? && == . pa status 1 ( string_eq . pa reg p ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// From line `j0` of block `b0`, which sets `mark`: is there such a way that meets neither?
+@ __tl_mark_loses TvCtx ctx LlFn f ( Vec ( Vec i ) ) succs ( HashMap String i ) copies String mark String slot i b0 i j0 → b {
+    // (what is read out of the slot, and what is made of that)
+    : ( HashMap String i ) of ( map_new [String i] )
+    ( ll_map_set of ( string_data slot ) 1 )
+    // (…and what was put in the two: nurlc reads a parameter by its own name)
+    : LlStore env ( ll_parse_store ( string_data ( vec_at [String] . ( vec_at [LlBlock] . f blocks b0 ) lines j0 ) ) )
+    : LlStore clo ( ll_parse_store ( string_data ( vec_at [String] . ( vec_at [LlBlock] . f blocks b0 ) lines - j0 1 ) ) )
+    ( ll_map_set of ( string_data . env val ) 2 )
+    ? ( ll_is_reg ( string_data . clo val ) ) { ( ll_map_set of ( string_data . clo val ) 2 ) } {}
+    : ~ b more T
+    ~ more {
+        = more F
+        : ( Vec b ) marks ( ll_marks of )
+        : ~ i b 0
+        ~ < b ( vec_len [LlBlock] . f blocks ) {
+            : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+            : ~ i j 0
+            ~ < j ( vec_len [String] ls ) {
+                : String l ( vec_at [String] ls j )
+                ? && ( __tl_reads_on l ) ( ll_names_marked ( string_data l ) of marks ) {
+                    : String r ( ll_first_word ( string_data l ) )
+                    ? ! ( ll_map_has of ( string_data r ) ) { ( ll_map_set of ( string_data r ) 2 ) = more T } {}
+                } {}
+                = j + j 1
+            }
+            = b + b 1
+        }
+    }
+    : ( Vec b ) marks ( ll_marks of )
+    : ( Vec b ) seen ( vec_zeroed [b] ( vec_len [LlBlock] . f blocks ) )
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work b0 )
+    : ~ b first T
+    ~ > ( vec_len [i] work ) 0 {
+        : i b ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first + j0 1 0
+        = first F
+        : ~ b held T
+        ~ && held < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            : b named ( ll_names_marked ( string_data l ) of marks )
+            ? ( string_starts_with l `  ret ` ) { ^ ! named } {}
+            ? named { = held ( __tl_slot_stays ctx copies of slot l ) } {
+                ? ( ll_has_reg_tok ( string_data l ) ( string_data mark ) ) {
+                    : LlStore st ( ll_parse_store ( string_data l ) )
+                    ? && == . st status 1 ( string_eq . st ptr mark ) {
+                        // (cleared first, and let go on the next line: the release is looked for)
+                        ^ ! ( __tl_goes_in ctx copies of slot ls + j 1 )
+                    } {
+                        // (its address goes to another: what that does is not read)
+                        ? ! | == . ( ll_parse_load ( string_data l ) ) status 1 ( string_contains l `@nurl_journal_` ) { = held F } {}
+                    }
+                } {}
+            }
+            = j + j 1
+        }
+        ? held {
+            : ( Vec i ) to ( vec_at [( Vec i )] succs b )
+            : ~ i k 0
+            ~ < k ( vec_len [i] to ) {
+                : i x ( vec_at [i] to k )
+                ? < x 0 {} { ? ! ( vec_at [b] seen x ) { ( vec_set [b] seen x T ) ( vec_push [i] work x ) } {} }
+                = k + k 1
+            }
+        } {}
+    }
+    ^ F
+}
+
+// Does the closure go in what is left of the block `ls`, from line `j0` on?
+@ __tl_goes_in TvCtx ctx ( HashMap String i ) copies ( HashMap String i ) of String slot ( Vec String ) ls i j0 → b {
+    : ( Vec b ) marks ( ll_marks of )
+    : ~ i j j0
+    ~ < j ( vec_len [String] ls ) {
+        : String l ( vec_at [String] ls j )
+        ? && ( ll_names_marked ( string_data l ) of marks ) ! ( __tl_slot_stays ctx copies of slot l ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+@ __tl_reads_on String l → b {
+    ? ! ( string_starts_with l `  %` ) { ^ F } {}
+    ^ || || ( string_contains l ` = load ` ) ( string_contains l ` = extractvalue ` ) || ( string_contains l ` = select ` ) ( string_contains l ` = bitcast ` )
+}
+
+// Does line `l`, which names the slot or what was read out of it, leave the closure there?
+@ __tl_slot_stays TvCtx ctx ( HashMap String i ) copies ( HashMap String i ) of String slot String l → b {
+    ? | ( __tl_reads_on l ) ( string_contains l ` = icmp ` ) { ^ T } {}
+    : LlStore st ( ll_parse_store ( string_data l ) )
+    ? == . st status 1 { ^ ! ( ll_map_has of ( string_data . st val ) ) } {}
+    ? | ( string_contains l `@nurl_journal_` ) | ( string_contains l `@nurl_closure_clone(` ) ( string_contains l `@nurl_closure_own_copy(` ) { ^ T } {}
+    // (its code with another environment is another closure)
+    ? && ( string_contains l ` = insertvalue { ` ) ( string_ends_with l `, 1` ) {
+        : String x ( ll_last_word ( string_data ( string_substr l 0 - ( string_len l ) 3 ) ) )
+        ^ && ( ll_is_reg ( string_data x ) ) ! ( ll_map_has of ( string_data x ) )
+    } {}
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? ! && . c is_call . c has_callee { ^ F } {}
+    // (called)
+    ? ( string_starts_with . c callee `%` ) { ^ T } {}
+    : ( Vec String ) ks ( map_keys [String i] of )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ks ) {
+        ? && ( ll_has_reg_tok ( string_data l ) ( string_data ( vec_at [String] ks k ) ) ) ! ( __tl_looks ctx copies l ( vec_at [String] ks k ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}

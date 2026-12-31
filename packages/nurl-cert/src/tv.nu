@@ -6222,6 +6222,8 @@ $ `tv_init.nu`
         ( string_push_str w ( string_data lost ) )
         ^ ( __tv_res_unsup ( string_data . f00 name ) ( string_data w ) )
     } {}
+    // (AGORA-2221) nor a name's own environment, whose mark is cleared with nothing let go
+    ? ( tl_mark_lost ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a closure whose owner mark is cleared, and its environment not let go` ) } {}
     // (AGORA-2219) nor does what takes a share off a counted block leave the block, or what is in it
     ? ( tb_keeps m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a share of a counted block let go in a form that is not read` ) } {}
     // (AGORA-2218) nor a closure's environment let go twice, or lost
