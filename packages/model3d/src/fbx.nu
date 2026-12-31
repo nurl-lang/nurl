@@ -187,6 +187,10 @@ $ `fbx_nodes.nu`
 }
 
 // The mesh a model shows, as a number in `work`'s list; -1 for none.
+// Among so many of a geometry's meshes one with the same materials and place is looked for;
+// beyond them a model gets a mesh of its own.
+: i VARIANT_MOST 256
+
 @ __mesh_of FbFile w i object FbWork work inout FbLook look FbSpace sp inout Scene sc inout FbState e → i {
     : i g ( fb_in_of w object @ FbKind { FbGeometry } )
     ? < g 0 { ^ -1 } {}
@@ -202,10 +206,12 @@ $ `fbx_nodes.nu`
     : ( Vec i ) mats ( fb_all_in w object @ FbKind { FbMaterial } )
     : i last ( _fb_get . work by_geometry g )
     : ~ i was last
-    ~ >= was 0 {
+    : ~ i steps 0
+    ~ & >= was 0 < steps VARIANT_MOST {
         : FbMade m ( vec_at [FbMade] . work made was )
         ? & ( __same_list . m materials mats ) ( __same_place . m place place ) { ^ was } {}
         = was ( vec_at [i] . work before was )
+        = steps + steps 1
     }
     : i slots ( vec_len [i] mats )
     : ~ Poly poly ( fb_polygons . w d rec slots e )

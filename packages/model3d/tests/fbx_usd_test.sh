@@ -27,9 +27,10 @@ else
     ASAN_OPTIONS=symbolize=0 "$WORK/san" >"$WORK/san.out" 2>&1 || { tail -30 "$WORK/san.out"; echo "FAIL with the sanitizers"; exit 1; }
     echo "ok   the same with the sanitizers"
 fi
+. tests/watched.sh
 if NURL_SAN=$SAN $NURL tests/fbx_usd_fuzz.nu "$WORK/fuzz" >/dev/null 2>"$WORK/err"; then
     for f in tests/fixtures/*.fbx tests/fixtures/usd/main.usda tests/fixtures/usd/parts.usda tests/fixtures/usd/flat_08.usdc; do
-        ASAN_OPTIONS=symbolize=0 "$WORK/fuzz" "$f" "$ROUNDS" 1 >"$WORK/fuzz.out" 2>&1 || { tail -30 "$WORK/fuzz.out"; echo "FAIL damaged copies of $f"; exit 1; }
+        watched 60 "$f" "$ROUNDS" 1 >"$WORK/fuzz.out" || { cat "$WORK/fuzz.out"; tail -30 "$WORK/fuzz.err"; echo "FAIL damaged copies of $f"; exit 1; }
         if grep -q '^slow' "$WORK/fuzz.out"; then cat "$WORK/fuzz.out"; echo "FAIL a damaged copy of $f takes long"; exit 1; fi
     done
     echo "ok   $ROUNDS damaged copies of each fixture"

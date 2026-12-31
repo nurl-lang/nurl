@@ -150,7 +150,7 @@ $ `src/model3d.nu`
                     ~ == k stall { ( sleep_ms 1000 ) }
                     : ( Vec u ) w ? zipped ( damage_zip v d ) ( damage v d )
                     ? & glb != 0 ( roll d 4 ) { ( mend_glb w ) } {}
-                    ? > ( string_len keep ) 0 { ?? ( write_file_bytes ( string_data keep ) w ) { T _ → {} F _ → {} } } {}
+                    ? > ( string_len keep ) 0 { ?? ( write_file_bytes ( string_data keep ) w ) { T _ → {} F _ → { ( nurl_eprint `cannot write ` ) ( nurl_eprintln ( string_data keep ) ) ^ 1 } } } {}
                     : i t0 ( monotonic_ns )
                     ?? ( model_read ( slice_from_vec [u] w ) ( string_data ext ) around ) {
                         T sc → {

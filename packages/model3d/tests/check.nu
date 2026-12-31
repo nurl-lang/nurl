@@ -1669,6 +1669,27 @@ $ `tests/same.nu`
     ( ok `a name with a DEL in it is whole` >= ( scene_find ( dae_but `<node id="w" name="worn">` `<node id="w" name="left&#127;right">` ) ( string_data name ) ) 0 )
 }
 
+// What a file picks out by number or by name.
+@ check_picked → v {
+    ( refused `a scene to show that is not there` ( read_text `{"asset":{"version":"2.0"},"nodes":[{"name":"a"}],"scene":1,"scenes":[{"nodes":[0]}]}` `gltf` ) `the scene it shows` )
+    : Scene crowd ( got ( read_text `{"asset":{"version":"2.0"},"accessors":[{"componentType":5126,"count":3,"type":"VEC3"},{"componentType":5123,"count":2,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"nodes":[{"mesh":0,"extensions":{"EXT_mesh_gpu_instancing":{"attributes":{"_ID":1}}}}],"scenes":[{"nodes":[0]}]}` `gltf` ) )
+    ( ok `a crowd that says only who each one is` & == 1 ( vec_len [Scatter] . crowd scatters ) == 2 ( scatter_len ( vec_at [Scatter] . crowd scatters 0 ) ) )
+    : ~ ( Vec u ) marked ( vec_new [u] )
+    ( vec_push [u] marked # u 239 ) ( vec_push [u] marked # u 187 ) ( vec_push [u] marked # u 191 )
+    ( vec_extend [u] marked ( slice_to_vec [u] ( slice_of_str `v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n` ) ) )
+    ( ok `an OBJ behind the mark of UTF-8 is known without its name` != 0 ( nurl_str_eq ( model_kind ( slice_from_vec [u] marked ) `` ) `OBJ` ) )
+    // (the comparison that the ways through the formats are judged by sees a texture that is another one)
+    : ~ Material m ( material_new `m` ( v3_all 1.0 ) 0.0 1.0 )
+    = . . m base_tex tex 0
+    : ~ Material o ( mem_dup m )
+    ( ok `the same picture is the same` == 0 ( nurl_str_len ( material_differs m o 1.0e-6 ) ) )
+    = . . o base_tex tex 1
+    ( ok `another picture is not` != 0 ( nurl_str_len ( material_differs m o 1.0e-6 ) ) )
+    = . . o base_tex tex 0
+    = . . o base_tex set 1
+    ( ok `nor other coordinates` != 0 ( nurl_str_len ( material_differs m o 1.0e-6 ) ) )
+}
+
 @ main → i {
     ( check_front )
     ( check_gltf )
@@ -1703,6 +1724,7 @@ $ `tests/same.nu`
     ( check_edges )
     ( check_told )
     ( check_dae_edges )
+    ( check_picked )
     ? == g_fail 0 { ( nurl_println `all good` ) ^ 0 } {}
     ( nurl_println `something failed` )
     ^ 1

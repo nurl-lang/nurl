@@ -174,7 +174,7 @@ $ `fbx_keys.nu`
         ( string_push_char t 95 ) ( string_push_int t n )
         : ~ String q ( string_clone above )
         ( string_push_char q 47 ) ( string_append q t )
-        ? < ( _out_get . w taken q ) 0 { ( _out_put . w taken q 1 ) ^ t } {}
+        ? < ( _out_get . w taken q ) 0 { ( _out_put . w taken q 1 ) ( _out_put . w taken p + n 1 ) ^ t } {}
         = n + n 1
     }
     ^ base

@@ -177,6 +177,7 @@ $ `src/usd_write.nu`
     : ~ i good 0
     : ~ i k 0
     ~ < k rounds {
+        ( nurl_eprint ( string_data path ) ) ( nurl_eprint ` round ` ) ( nurl_eprintln ( nurl_str_int k ) )
         : ( Vec u ) v ( damaged b places text d )
         ? > ( string_len keep ) 0 { ?? ( write_file_bytes ( string_data keep ) v ) { T _ → {} F _ → { ^ 1 } } } {}
         : i t0 ( monotonic_ns )

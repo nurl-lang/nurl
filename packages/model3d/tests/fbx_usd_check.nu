@@ -1462,7 +1462,35 @@ def Mesh "sheet" ( inherits = </shape> ) {}
     ( ok `points and a mesh of one class are two things` & == 0 ( part_triangles ( part_of twice `dots` 0 ) ) == 1 ( part_triangles ( part_of twice `sheet` 0 ) ) )
 }
 
+// Layers and references deeper than are followed are said, not left out; and pictures that
+// lie in a folder `textures`.
+@ depths → v {
+    : ( Vec Beside ) files ( vec_new [Beside] )
+    : ~ i k 1
+    ~ < k 70 {
+        : ~ String t ( string_from `#usda 1.0\n( subLayers = [@l` )
+        ( string_push_int t + k 1 ) ( string_push_str t `.usda@] )\n` )
+        : ~ String n ( string_from `l` )
+        ( string_push_int n k ) ( string_push_str n `.usda` )
+        ( put_text files ( string_data n ) ( string_data t ) )
+        = k + k 1
+    }
+    ( put_text files `l70.usda` `#usda 1.0\ndef Mesh "m" {}\n` )
+    ( ok `USD: layers too deep in each other are said` ?? ( usd_read ( slice_of_str `#usda 1.0\n( subLayers = [@l1.usda@] )\n` ) ( beside files ) ) { T _ → F F why → ( string_contains why `64 deep` ) } )
+    : ~ String chain ( string_from `#usda 1.0\n` )
+    = k 0
+    ~ < k 260 {
+        ( string_push_str chain `class "c` ) ( string_push_int chain k ) ( string_push_str chain `" ( references = </c` ) ( string_push_int chain + k 1 ) ( string_push_str chain `> ) {}\n` )
+        = k + k 1
+    }
+    ( string_push_str chain `class "c260" { def Mesh "m" {} }\ndef "seen" ( references = </c0> ) {}\n` )
+    ( ok `USD: references too deep in each other are said` ?? ( usd_read ( string_bytes chain ) ( beside files ) ) { T _ → F F why → ( string_contains why `200 deep` ) } )
+    ( put_text files `textures/leaf.png` `x` )
+    ( ok `a picture by its bare name is found in textures` ?? ( tex_open ( beside files ) ( string_from `leaf.png` ) ) { T b → == 1 ( vec_len [u] b ) F → F } )
+}
+
 @ main → i {
+    ( depths )
     ( fbx_nodes `tests/fixtures/nodes_7400.fbx` )
     ( fbx_nodes `tests/fixtures/nodes_7700.fbx` )
     ( fbx_nodes `tests/fixtures/nodes_ascii.fbx` )

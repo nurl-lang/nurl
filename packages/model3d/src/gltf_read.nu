@@ -107,7 +107,6 @@ $ `gltf_gloss.nu`
     : JsonAt im ( _gl_nth . p images ( _gl_int . g d x `source` -1 ) )
     : ~ String name ( _gl_name . g d x )
     ? == 0 ( string_len name ) { = name ( _gl_name . g d im ) } {}
-    ? == 0 ( string_len name ) { = name ( __file_name ( json_doc_str . g d ( _gl_at . g d im `uri` ) ) ) } {}
     : JsonAt sa ( _gl_nth . p samplers ( _gl_int . g d x `sampler` -1 ) )
     ( _gl_visit e im ) ( _gl_visit e sa )
     ? ( _gl_bad e ) { ^ -1 } {}
@@ -146,6 +145,7 @@ $ `gltf_gloss.nu`
         }
     }
     : b there > . pic width 0
+    ? == 0 ( string_len name ) { = name ( __file_name ( json_doc_str . g d ( _gl_at . g d im `uri` ) ) ) } {}
     : ~ Texture out ( texture_new ( string_data name ) pic srgb )
     = . out wrap_u ( __wrap across )
     = . out wrap_v ( __wrap down )
@@ -734,7 +734,9 @@ simd @ __most ( Slice u32 ) v → i {
     : ( Vec JsonAt ) scenes ( _gl_list d root `scenes` )
     : ( Vec b ) shown ( vec_zeroed [b] n )
     ? > ( vec_len [JsonAt] scenes ) 0 {
-        : JsonAt s0 ( _gl_nth scenes ( _gl_int d root `scene` 0 ) )
+        : i which ( _gl_int d root `scene` 0 )
+        ? | < which 0 >= which ( vec_len [JsonAt] scenes ) { ( _gl_fail e `the scene it shows is not there` ) ^ } {}
+        : JsonAt s0 ( _gl_nth scenes which )
         = . sc name ( _gl_name d s0 )
         : ( Vec JsonAt ) all_nodes ( _gl_list d s0 `nodes` )
         ~ r all_nodes {
@@ -815,10 +817,10 @@ simd @ __most ( Slice u32 ) v → i {
 }
 
 @ __crowd Gltf g JsonAt attrs inout Scatter s inout GlTrouble e → v {
-    : i kt ( _gl_int . g d attrs `TRANSLATION` -1 )
-    : i kr ( _gl_int . g d attrs `ROTATION` -1 )
-    : i ks ( _gl_int . g d attrs `SCALE` -1 )
-    : i first ? >= kt 0 kt ? >= kr 0 kr ks
+    // (as many as any attribute has: one that has none of the three moves nothing)
+    : JsonAt some ( json_doc_first . g d attrs )
+    ? > ( json_at_len attrs ) 0 {} { ^ }
+    : i first ( _gl_i . g d some -1 )
     ? < first 0 { ^ } {}
     : i n . ( _gl_acc g first e ) count
     ? ( _gl_bad e ) { ^ } {}
@@ -893,6 +895,8 @@ simd @ __most ( Slice u32 ) v → i {
     : i nn ( vec_len [SceneNode] . sc nodes )
     : ~ i k 0
     : ( Vec JsonAt ) all_animations ( _gl_list d root `animations` )
+    : ( Vec i ) targets ( vec_new [i] )  // of each mesh, once they were asked for, and 1 more
+    ~ _m . sc meshes { ( vec_push [i] targets 0 ) }
     ~ x all_animations {
         : ~ Anim an @ Anim { ( _gl_name d x ) ( vec_new [Motion] ) }
         : ( Vec JsonAt ) samplers ( _gl_list d x `samplers` )
@@ -913,8 +917,7 @@ simd @ __most ( Slice u32 ) v → i {
                 : ( Slice u ) kind ( json_doc_str d ( _gl_at d sa `interpolation` ) )
                 : Between how ? ( _tx_eq kind `STEP` ) @ Between { Step } ? ( _tx_eq kind `CUBICSPLINE` ) @ Between { Cubic } @ Between { Linear }
                 : i per ?? how { Cubic → 3 _ → 1 }
-                : i targets ( node_targets sc ( vec_at [SceneNode] . sc nodes node ) )
-                : i wide ? ( _tx_eq path `weights` ) targets width
+                : i wide ? ( _tx_eq path `weights` ) ( __targets_of sc node targets ) width
                 ? | != . at comps 1 != * . av count . av comps * * . at count per wide {
                     ( _gl_fail_at e `animation` k `its keys and values do not match` )
                     ^
@@ -930,6 +933,14 @@ simd @ __most ( Slice u32 ) v → i {
         : i _n ( scene_anim sc an )
         = k + k 1
     }
+}
+
+// How many morph targets node k's mesh has; `known` keeps it for the next one.
+@ __targets_of Scene sc i k ( Vec i ) known → i {
+    : SceneNode nd ( vec_at [SceneNode] . sc nodes k )
+    ? | < . nd mesh 0 >= . nd mesh ( vec_len [i] known ) { ^ 0 } {}
+    ? == 0 ( vec_at [i] known . nd mesh ) { ( vec_put [i] known . nd mesh + 1 ( node_targets sc nd ) ) } {}
+    ^ - ( vec_at [i] known . nd mesh ) 1
 }
 
 @ _in_order ( Vec f ) t → b {

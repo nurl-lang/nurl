@@ -199,6 +199,9 @@ $ `usd_mesh.nu`
     ^ @ UsTies { n o ( us_words_of s ( us_attr s p US_SKEL_JOINTS ) t ) ( us_aff_of g 0 ) }
 }
 
+// How many joints that skin will have: those the mesh names, or all.
+@ us_skin_joints UsTies ties UsBones b → i { : i own ( vec_len [i] . ties joints ) ^ ? > own 0 own ( vec_len [i] . b joints ) }
+
 // The skin of a mesh on a skeleton, its joints in the order the bonds count them.
 @ us_skin UsTies ties UsBones b s name f unit inout Scene sc → i {
     : i nb ( vec_len [i] . b joints )

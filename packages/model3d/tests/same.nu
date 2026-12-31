@@ -58,6 +58,9 @@ $ `deps/scene3d/src/scene3d.nu`
     ^ ``
 }
 
+// The same picture, read by the same coordinates.
+@ __same_tex TexRef a TexRef b2 → b { ^ | & < . a tex 0 < . b2 tex 0 & == . a tex . b2 tex == . a set . b2 set }
+
 @ material_differs Material a Material b f e → s {
     ? ! ( string_eq . a name . b name ) { ^ ` name` } {}
     ? ! & ( near_v . a base . b base e ) ( near_f . a alpha . b alpha e ) { ^ ` base colour` } {}
@@ -67,7 +70,7 @@ $ `deps/scene3d/src/scene3d.nu`
     ? ! & & ( near_f . a transmit . b transmit e ) == . a thin . b thin ( near_v . a absorb . b absorb e ) { ^ ` transmission` } {}
     ? ! & ( near_f . a coat . b coat e ) ( near_v . a sheen . b sheen e ) { ^ ` coat or sheen` } {}
     ? ! & & ( near_f . a aniso . b aniso e ) ( near_f . a through . b through e ) == . a unlit . b unlit { ^ ` the rest` } {}
-    ? ! & == < . . a base_tex tex 0 < . . b base_tex tex 0 == < . . a nrm_tex tex 0 < . . b nrm_tex tex 0 { ^ ` textures` } {}
+    ? ! & & ( __same_tex . a base_tex . b base_tex ) ( __same_tex . a nrm_tex . b nrm_tex ) & ( __same_tex . a mr_tex . b mr_tex ) ( __same_tex . a emit_tex . b emit_tex ) { ^ ` textures` } {}
     : TexRef p . a base_tex
     : TexRef q . b base_tex
     ? ! & & & & ( near_f . p rot . q rot e ) ( near_f . p su . q su e ) ( near_f . p sv . q sv e ) ( near_f . p ou . q ou e ) ( near_f . p ov . q ov e ) { ^ ` how the texture lies` } {}

@@ -101,7 +101,8 @@ rm "kept/$long"; ln -s "$WORK/elsewhere" kept/new.glb.part; (umask 027; ./model3
 (umask 027; OS=Windows_NT ./model3d convert cube.obj kept/beside.glb 2>/dev/null) && ./model3d check kept/beside.glb >/dev/null || { echo "FAIL a file made beside its place"; exit 1; }
 [ "$(ls -A kept | wc -l)" -eq 6 ] || { ls -A kept; echo "FAIL something is left behind beside it"; exit 1; }
 if command -v setfacl >/dev/null && setfacl -m u:65534:r kept/a.gltf 2>/dev/null; then
-    ./model3d convert cube.obj kept/a.gltf 2>/dev/null; getfacl -cn kept/a.gltf 2>/dev/null | grep -q '^user:65534:r' || { getfacl kept/a.gltf; echo "FAIL a file keeps its access list"; exit 1; }
+    ./model3d convert cube.obj kept/a.gltf 2>/dev/null || { echo "FAIL a model over one with an access list"; exit 1; }
+    getfacl -cn kept/a.gltf 2>/dev/null | grep -q '^user:65534:r' || { getfacl kept/a.gltf; echo "FAIL a file keeps its access list"; exit 1; }
 fi
 echo "ok   a model is written whole or not at all"
 
@@ -131,6 +132,8 @@ awk -v dir=hungry 'BEGIN {
     f = dir "/path.usda"; printf "%sdef SkelRoot \"r\" { def Skeleton \"s\" { uniform token[] joints = [\"a", head > f; for (i = 0; i < 60000; i++) printf "/a" > f; printf "\"]\nuniform matrix4d[] restTransforms = [%s] } }\n", one > f; close(f)
     f = dir "/groups.obj"; printf "v 0 0 0\nv 1 0 0\nv 0 1 0\no %s\n", name > f; for (i = 0; i < times; i++) printf "g g%d\nf 1 2 3\n", i > f; close(f)
     f = dir "/shared.dae"; printf "<COLLADA version=\"1.4.1\"><library_geometries><geometry id=\"g\"><mesh><source id=\"p\"><float_array count=\"9\">0 0 0 1 0 0 0 1 0</float_array><technique_common><accessor count=\"3\" stride=\"3\"/></technique_common></source><vertices id=\"v\"><input semantic=\"POSITION\" source=\"#p\"/></vertices><triangles count=\"1\"><input semantic=\"VERTEX\" source=\"#v\" offset=\"0\"/><p>0 1 2</p></triangles></mesh></geometry></library_geometries><library_controllers><controller id=\"k\"><skin source=\"#g\"><source id=\"kj\"><Name_array count=\"1\">%s</Name_array></source><source id=\"kw\"><float_array count=\"1\">1</float_array></source></skin></controller>", name > f; for (i = 0; i < times; i++) printf "<controller id=\"k%d\"><skin source=\"#g\"><joints><input semantic=\"JOINT\" source=\"#kj\"/></joints><vertex_weights count=\"3\"><input semantic=\"JOINT\" source=\"#kj\" offset=\"0\"/><input semantic=\"WEIGHT\" source=\"#kw\" offset=\"1\"/><vcount>1 1 1</vcount><v>0 0 0 0 0 0</v></vertex_weights></skin></controller>", i > f; printf "</library_controllers><library_visual_scenes><visual_scene id=\"s\"><node id=\"j\" sid=\"%s\"/>", name > f; for (i = 0; i < times; i++) printf "<node><instance_controller url=\"#k%d\"/></node>", i > f; print "</visual_scene></library_visual_scenes><scene><instance_visual_scene url=\"#s\"/></scene></COLLADA>" > f; close(f)
+    f = dir "/sids.dae"; sid = name name name name name name name name name name; printf "<COLLADA version=\"1.4.1\"><library_geometries><geometry id=\"g\"><mesh><source id=\"p\"><float_array count=\"9\">0 0 0 1 0 0 0 1 0</float_array><technique_common><accessor count=\"3\" stride=\"3\"/></technique_common></source><vertices id=\"v\"><input semantic=\"POSITION\" source=\"#p\"/></vertices><triangles count=\"1\"><input semantic=\"VERTEX\" source=\"#v\" offset=\"0\"/><p>0 1 2</p></triangles></mesh></geometry></library_geometries><library_controllers><controller id=\"k\"><skin source=\"#g\"><source id=\"kj\"><Name_array count=\"1\">%s</Name_array></source><source id=\"kw\"><float_array count=\"1\">1</float_array></source><joints><input semantic=\"JOINT\" source=\"#kj\"/></joints><vertex_weights count=\"3\"><input semantic=\"JOINT\" source=\"#kj\" offset=\"0\"/><input semantic=\"WEIGHT\" source=\"#kw\" offset=\"1\"/><vcount>1 1 1</vcount><v>0 0 0 0 0 0</v></vertex_weights></skin></controller></library_controllers><library_visual_scenes><visual_scene id=\"s\">", sid > f; for (i = 0; i < 190; i++) printf "<node id=\"r%d\">", i > f; printf "<node sid=\"%s\"/>", sid > f; for (i = 0; i < 190; i++) printf "</node>" > f; printf "<node><instance_controller url=\"#k\">" > f; for (i = 0; i < 190; i++) printf "<skeleton>#r%d</skeleton>", i > f; print "</instance_controller></node></visual_scene></library_visual_scenes><scene><instance_visual_scene url=\"#s\"/></scene></COLLADA>" > f; close(f)
+    f = dir "/worn.usda"; many = 6000; printf "%sdef Mesh \"m\" ( prepend apiSchemas = [\"SkelBindingAPI\"] ) { %sint[] primvars:skel:jointIndices = [0, 0, 0] ( interpolation = \"vertex\"\nelementSize = 1 )\nfloat[] primvars:skel:jointWeights = [1, 1, 1] ( interpolation = \"vertex\"\nelementSize = 1 ) }\ndef SkelRoot \"r\" { def Skeleton \"s\" { uniform token[] joints = [", head, tri > f; for (i = 0; i < many; i++) printf "%s\"j%d\"", (i ? ", " : ""), i > f; printf "]\nuniform matrix4d[] restTransforms = [" > f; for (i = 0; i < many; i++) printf "%s%s", (i ? ", " : ""), one > f; printf "]\nuniform matrix4d[] bindTransforms = [" > f; for (i = 0; i < many; i++) printf "%s%s", (i ? ", " : ""), one > f; print "] }" > f; for (i = 0; i < many; i++) printf "def \"x%d\" ( references = </m> ) { rel skel:skeleton = </r/s> }\n", i > f; print "}" > f; close(f)
     f = dir "/skins.fbx"; printf "; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n FBXVersion: 7400\n}\nObjects:  {\n Geometry: 1, \"Geometry::g\", \"Mesh\" {\n  Vertices: *9 {\n   a: 0,0,0,1,0,0,0,1,0\n  }\n  PolygonVertexIndex: *3 {\n   a: 0,1,-3\n  }\n }\n Model: 2, \"Model::bone\", \"LimbNode\" {\n }\n Deformer: 3, \"Deformer::s\", \"Skin\" {\n }\n" > f; many = 8000; for (i = 0; i < many; i++) printf " Deformer: %d, \"SubDeformer::c\", \"Cluster\" {\n }\n Model: %d, \"Model::m\", \"Mesh\" {\n }\n", 100000 + i, 200000 + i > f; printf "}\nConnections:  {\n C: \"OO\",3,1\n C: \"OO\",2,0\n" > f; for (i = 0; i < many; i++) printf " C: \"OO\",%d,3\n C: \"OO\",2,%d\n C: \"OO\",1,%d\n C: \"OO\",%d,0\n", 100000 + i, 100000 + i, 200000 + i, 200000 + i > f; print "}" > f; close(f)
 }'
 if (ulimit -v 2000000) 2>/dev/null; then
@@ -172,18 +175,7 @@ fi
 NURL_SAN=$SAN $NURL tests/fuzz.nu "$WORK/fuzz" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; echo "FAIL tests/fuzz.nu does not compile"; exit 1; }
 # every round names itself before it begins: a round that is still the last after $1
 # seconds never ends, and is stopped
-watched() {
-    most=$1; shift
-    ASAN_OPTIONS=symbolize=0 "$WORK/fuzz" "$@" 2>"$WORK/fuzz.err" &
-    pid=$!; last=""; same=0
-    while kill -0 $pid 2>/dev/null; do
-        sleep 1
-        now="$(tail -n 1 "$WORK/fuzz.err")"
-        if [ "$now" = "$last" ]; then same=$((same + 1)); else same=0; last="$now"; fi
-        if [ $same -ge "$most" ]; then kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; echo "FAIL it never ends: $last"; return 1; fi
-    done
-    wait $pid
-}
+. tests/watched.sh
 FUZZ_STALL=2 watched 3 5 1 "$WORK/cube.obj" >"$WORK/stall.out" 2>&1 && { echo "FAIL a round without end is not noticed"; exit 1; }
 grep -q 'never ends: .*cube.obj round 2$' "$WORK/stall.out" || { cat "$WORK/stall.out"; echo "FAIL a round without end is not named"; exit 1; }
 watched 60 "${MODEL3D_ROUNDS:-300}" 1 "$WORK/out.glb" "$WORK/out.gltf" "$WORK/cube.obj" "$WORK/out.stl" "$WORK/out.ply" "$WORK/out.3mf" "$WORK/holed.dae" "$WORK/model/m.obj" || { tail -20 "$WORK/fuzz.err"; exit 1; }

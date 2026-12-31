@@ -209,9 +209,9 @@ $ `usd_files.nu`
 }
 
 @ __members inout UsStage s i layer f off f scale i deep ( Vec UsMember ) into → v {
-    ? | > deep 64 > ( vec_len [UsMember] into ) 4096 { ^ } {}
     // (a layer that is there already is not taken twice: circles end)
     ~ x into { ? == . x layer layer { ^ } {} }
+    ? | > deep 64 >= ( vec_len [UsMember] into ) 4096 { ( us_stage_fail s `layers more than 64 deep in each other, or more than 4096 in one stack` ) ^ } {}
     ( vec_push [UsMember] into @ UsMember { layer off scale } )
     : ( Vec UsRef ) subs ( __sublayers s layer )
     ~ r subs {
@@ -405,7 +405,8 @@ $ `usd_files.nu`
 @ us_index inout UsStage s i stack i path i choices → i { ^ ( __index s stack path choices 0 ) }
 
 @ __index inout UsStage s i stack i path i choices i deep → i {
-    ? | | == path 0 > deep US_NEST ( us_bad . s state ) { ^ 0 } {}
+    ? | == path 0 ( us_bad . s state ) { ^ 0 } {}
+    ? > deep US_NEST { ( us_stage_fail s `references more than 200 deep in each other` ) ^ 0 } {}
     : i pair | << stack 32 choices
     : ~ i at ( _us_find . s place_of pair )
     ? < at 0 { = at ( map_len [i i] . s place_of ) ( _us_keep . s place_of pair at ) } {}

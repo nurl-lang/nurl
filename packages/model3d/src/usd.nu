@@ -646,14 +646,26 @@ $ `usd_skel.nu`
 
 // Meshes to their skeletons, which are all there now.
 @ __tie inout UsBuild b inout Scene sc → v {
+    : ( HashMap i i ) rigs ( map_new [i i] )
+    : ~ i k 0
+    ~ x . b bones { ( _us_keep rigs . x path k ) = k + k 1 }
+    // (a mesh that stands many times on one skeleton wears one skin)
+    : ( HashMap i i ) worn ( map_new [i i] )
     ~ m . b bound {
-        ~ x . b bones {
-            ? == . x path . m skeleton {
-                : ~ SceneNode nd ( vec_at [SceneNode] . sc nodes . m node )
-                = . nd skin ( us_skin . m ties x ( string_data . nd name ) . . b clock unit sc )
-                ( vec_put [SceneNode] . sc nodes . m node nd )
+        : i rig ( _us_find rigs . m skeleton )
+        ? >= rig 0 {
+            : i pair | << rig 32 . m mesh
+            : ~ SceneNode nd ( vec_at [SceneNode] . sc nodes . m node )
+            : ~ i skin ( _us_find worn pair )
+            ? < skin 0 {
+                : UsBones x ( vec_at [UsBones] . b bones rig )
+                ? ( us_stage_may . b s + 1 ( us_skin_joints . m ties x ) 104 ) {} { ^ }
+                = skin ( us_skin . m ties x ( string_data . nd name ) . . b clock unit sc )
+                ( _us_keep worn pair skin )
             } {}
-        }
+            = . nd skin skin
+            ( vec_put [SceneNode] . sc nodes . m node nd )
+        } {}
     }
 }
 

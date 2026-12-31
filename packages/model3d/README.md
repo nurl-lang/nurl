@@ -2,7 +2,7 @@
 
 3-D model files, read into a [scene3d](../scene3d) scene and written from one.
 
-**Requires:** NURL 0.108.0 or later.
+**Requires:** NURL 0.109.0 or later.
 
 ```toml
 [dependencies]

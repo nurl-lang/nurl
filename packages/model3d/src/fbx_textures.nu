@@ -519,9 +519,9 @@ inline @ __raw ( Slice u ) d i lane i at → i {
     : ~ i from 0
     : ~ i k 0
     ~ < k len { : i c ( slice_byte n k ) ? | == c 47 == c 92 { = from + k 1 } {} = k + k 1 }
-    ? & == from 0 > len 0 { ^ @ ?( Vec u ) { F } } {}
     : String last ( string_from_slice n from - len from )
-    ?? ( around_open a ( string_data last ) ) { T b → { ^ @ ?( Vec u ) { T b } } F → {} }
+    // (a name without a folder is the one that was tried first)
+    ? > from 0 { ?? ( around_open a ( string_data last ) ) { T b → { ^ @ ?( Vec u ) { T b } } F → {} } } {}
     : String sub ( string_from `textures/` )
     ( string_append sub last )
     ^ ( around_open a ( string_data sub ) )

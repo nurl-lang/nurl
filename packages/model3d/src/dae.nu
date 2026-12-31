@@ -1339,18 +1339,21 @@ inline @ __pick DaeSource s i k i c f or → f {
     ^ ( vec_at [i] found 0 )
 }
 
-// The nodes under element r by their sids, in `under` as `r sid`.
-@ __index Dae x DaeWorld w i r ( Dict i ) under → v {
+// The nodes under element r by their sids, in `under` as `r sid`; F: there is no room for
+// so many names.
+@ __index Dae x DaeWorld w i r ( Dict i ) under inout DaeTrouble e → b {
     : ~ i k r
     ~ < k ( _xd_end . x d r ) {
         : ( Slice u ) sid ( _xd_attr . x d k `sid` )
         ? & >= ( vec_at [i] . w node_of k ) 0 > ( slice_len [u] sid ) 0 {
+            ? ( __take e + 48 ( slice_len [u] sid ) ) {} { ^ F }
             : ~ String key ( string_new )
             ( string_push_int key r ) ( string_push_char key 32 ) ( string_append key ( _tx_string sid ) )
             ? ( dict_has [i] under ( string_data key ) ) {} { : b _s ( dict_set [i] under ( string_data key ) k ) }
         } {}
         = k + k 1
     }
+    ^ T
 }
 
 // The element of the node called `name`: by its sid under one of the roots (where those are
@@ -1395,7 +1398,7 @@ inline @ __pick DaeSource s i k i c f or → f {
                 ? ( vec_at [b] indexed r ) {} {
                     ( vec_put [b] indexed r T )
                     ? ( __take e * 8 - ( _xd_end . x d r ) r ) {} { ^ }
-                    ( __index x w r under )
+                    ? ( __index x w r under e ) {} { ^ }
                 }
             }
         } {}

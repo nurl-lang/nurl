@@ -47,10 +47,13 @@ $ `usd_write.nu`
 
 @ __is String a s b2 → b { ^ != 0 ( nurl_str_eq ( string_data a ) b2 ) }
 
+// Where a text begins: behind the mark of UTF-8, if it has one.
+@ __text_from ( Slice u ) b → i { ^ ? & & == ( slice_byte b 0 ) 239 == ( slice_byte b 1 ) 187 == ( slice_byte b 2 ) 191 3 0 }
+
 // Does a line of the text begin as one of an OBJ does?
 @ __like_obj ( Slice u ) b → b {
     : i n ( slice_len [u] b )
-    : ~ i at 0
+    : ~ i at ( __text_from b )
     ~ < at n {
         ( _tx_space b at )
         : i c ( slice_byte b at )
@@ -84,7 +87,7 @@ $ `usd_write.nu`
     // (a binary STL may begin with anything)
     ? & >= n 84 == n + 84 * 50 ( _stl_triangles b ) { ^ `STL` } {}
     ? > ( _tx_wide b ) 0 { ^ ? | ( __is e `obj` ) ( __is e `dae` ) ? ( __is e `obj` ) `OBJ` `Collada` `` } {}
-    : ~ i at ? & & == ( slice_byte b 0 ) 239 == ( slice_byte b 1 ) 187 == ( slice_byte b 2 ) 191 3 0
+    : ~ i at ( __text_from b )
     ( _tx_space b at )
     ? & == ( slice_byte b at ) 123 ( __has front `"asset"` ) { ^ `glTF` } {}
     ? & == ( slice_byte b at ) 60 ( __has front `<COLLADA` ) { ^ `Collada` } {}
@@ -191,8 +194,10 @@ $ `usd_write.nu`
 // A file on its way: whole in `part`, which is to become `to`. It waits in a new
 // directory `room` beside it that is its owner's alone: nobody reads it before it
 // has its place, and nothing that was put there leads it elsewhere. On Windows a
-// file keeps the access list it was made with when it moves, so there it is made
-// beside `to` (`room` is empty) and others may do with it what the folder lets them.
+// file keeps the access list it was made with when it moves, so there a new one is
+// made beside `to` (`room` is empty): others may do with it what the folder lets
+// them. One that takes another's place goes by the room there too: at worst fewer may
+// read it than before, never more.
 // An empty `part`: `to` is no plain file (a link, a pipe) and is written where it is.
 : Staged { String room String part String to }
 
@@ -201,23 +206,30 @@ $ `usd_write.nu`
 
 @ __stage s path ( Vec u ) bytes inout ( Vec Staged ) all → !v String {
     : ~ i mode -1
+    : ~ i group -1
     ?? ( fs_lstat path ) {
         T st → {
             ? ( stat_is_file st ) {} { ( vec_push [Staged] all @ Staged { ( string_new ) ( string_new ) ( string_from path ) } ) ^ @ !v String { T 0 } }
             // (one that may not be written to is not to be put aside either)
             ?? ( file_append path ) { T _ → {} F _ → { ^ ( __no_way `cannot write ` path ) } }
             = mode ( stat_mode_bits st )
+            = group . st gid
         }
         F _ → {}
     }
     : String dir ( path_dirname path )
-    : b beside ( __on_windows )
+    : b beside & < mode 0 ( __on_windows )
     : String made ?? ? beside ( fs_tempfile ( string_data dir ) `.model3d-` ) ( fs_tempdir ( string_data dir ) `.model3d-` ) { T d → d F _ → { ^ ( __no_way `cannot write ` path ) } }
     : String part ? beside ( string_clone made ) ( path_join ( string_data made ) `model` )
     : String room ? beside ( string_new ) made
     ( vec_push [Staged] all @ Staged { room ( string_clone part ) ( string_from path ) } )
     ?? ( write_file_bytes ( string_data part ) bytes ) { T _ → {} F _ → { ^ ( __no_way `cannot write ` path ) } }
-    ? >= mode 0 { ?? ( fs_copy_acl path ( string_data part ) ) { T _ → {} F _ → { ^ ( __no_way `cannot keep who may read ` path ) } } } {}
+    // (rights are a group's: first it is that of the file before, and where it cannot be,
+    // a group gets none, nor does anybody that a list names)
+    ? >= mode 0 {
+        : b ours ?? ( fs_lstat ( string_data part ) ) { T st → | == . st gid group ?? ( fs_set_owner ( string_data part ) -1 group F ) { T _ → T F _ → F } F _ → F }
+        ? ours { ?? ( fs_copy_acl path ( string_data part ) ) { T _ → {} F _ → { ^ ( __no_way `cannot keep who may read ` path ) } } } { = mode & mode ~ 56 }
+    } {}
     : b same ?? ( fs_lstat ( string_data part ) ) { T st → | < mode 0 == mode ( stat_mode_bits st ) F _ → F }
     ? same {} { ?? ( set_permissions ( string_data part ) mode ) { T _ → {} F _ → { ^ ( __no_way `cannot keep who may read ` path ) } } }
     ^ @ !v String { T 0 }
