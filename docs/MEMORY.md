@@ -1469,6 +1469,14 @@ its other arguments hold, as it is taken to hand back a result that
 does; a view of an argument's own storage it keeps is its author's word
 (§3).
 
+**A text is read-only.** A `Slice u` of a raw string (`slice_of_str`) views
+memory that may be a literal's, which cannot be written, or that others read.
+What is made of a raw string says so, and says it wherever it goes: into a
+field, a container, a payload, a closure, a function's result. A write that
+reaches one - `( slice_put [u] . h text 0 x )`, or a function that writes the
+slice it is handed - is refused; reading it is free. `( slice_to_vec [u] … )` is
+a copy to change.
+
 ### 2.14 A destructor's drop is a use
 
 A value whose type has a `% Drop` of the program's own runs that code when
