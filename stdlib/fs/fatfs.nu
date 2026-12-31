@@ -1886,6 +1886,32 @@ $ `stdlib/core/slice.nu`
     ^ . e size
 }
 
+// A number for the file or directory that no other one on the volume has while it
+// is there: FAT has no inodes, so it is the place of a file's entry (a rename moves
+// that, and the number with it), and a directory's first cluster, for it has an entry
+// in the one above it, one in itself (`.`) and one in each below (`..`). 1 for the
+// root. 0: not found.
+@ fatfs_stat_id s path → i {
+    ? ! ( fat_mounted ) { ^ 0 } {}
+    ? ( __path_is_root path ) { ^ 1 } {}
+    : FatEnt e ( fat_lookup ( fat_vol ) path )
+    ? ! . e found { ^ 0 } {}
+    ^ ? != 0 & . e attr ( fat_attr_dir ) ( __dir_id . e first_clus ) ( __ent_id . e lba . e off )
+}
+
+// The same of an open handle.
+@ fatfs_handle_id i h → i {
+    : *FatFile f ( __file h )
+    ? == # i f 0 { ^ 0 } {}
+    ^ ? . f isdir ( __dir_id . f first ) ( __ent_id . f dlba . f doff )
+}
+
+// (An entry has 32 bytes, a sector at most 4,096. Files have the even numbers.)
+@ __ent_id i lba i off → i { ^ + 2 * 2 + * lba 128 / off 32 }
+
+// (`..` has cluster 0 for the root.)
+@ __dir_id i clus → i { ^ ? | == clus 0 == clus ( fat_root_cluster ) 1 + 1 * 2 clus }
+
 // The modification stamp, as it is stored: (date << 16) | time. A
 // caller wanting epoch seconds converts; this returns the truth on the
 // medium rather than a conversion through a zone nobody stated.
@@ -2080,6 +2106,18 @@ $ `stdlib/core/slice.nu`
     : b same_entry && == . again lba . made lba == . again off . made off
     ? && . again found ! same_entry {
         ? ! ( fat_dir_remove v again ) { ^ ( fe_io ) } {}
+        // An open handle goes with its file: what it writes of the entry (the size,
+        // the first cluster) goes into the new one. Into the old one it would go
+        // into whatever file has that place by then.
+        : ~ i h 0
+        ~ < h ( fatfs_max_open ) {
+            : *FatFile f ( __slot h )
+            ? && . f used && == . f dlba . again lba == . f doff . again off {
+                = . f dlba . made lba
+                = . f doff . made off
+            } {}
+            = h + h 1
+        }
     } {}
 
     // A moved directory's ".." must follow it.

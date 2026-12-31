@@ -119,6 +119,7 @@ mkstemp	fs.write	creates, writes, renames, removes or changes a file or director
 mmap	fd.std	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error)
 munmap	mem	allocates, shares or releases memory of the process
 nanosleep	clock	reads a clock or sleeps
+nurl_acl_copy	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_alloc	mem	allocates, shares or releases memory of the process
 nurl_alloc_count	mem	allocates, shares or releases memory of the process
 nurl_arc_downgrade	thread	starts, joins, schedules or synchronises threads and fibers
@@ -313,6 +314,7 @@ nurl_native_constant	compute	computes on its arguments and memory the program ow
 nurl_native_sizeof	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_once_get	mem	allocates, shares or releases memory of the process
 nurl_once_slot	mem	allocates, shares or releases memory of the process
+nurl_owner_set	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_panic	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_index	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_index_u	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
@@ -420,6 +422,7 @@ nurl_str_float	compute	computes on its arguments and memory the program owns; no
 nurl_str_int	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_put_float	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_put_int	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_stdout_take	stdio.out	writes to the process's standard output
 nurl_strdup	mem	allocates, shares or releases memory of the process
 nurl_strdup_n	mem	allocates, shares or releases memory of the process
 nurl_stream_read	fd.std	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error)
@@ -490,6 +493,7 @@ nurl_udp_set_nonblock	net.io	reads, writes, configures or closes a connection th
 nurl_udp_set_timeout	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_setsockopt_int	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_udp_shutdown	net.io	reads, writes, configures or closes a connection the program already holds
+nurl_umask_set	proc.user	changes what rights the process's new files are made with
 nurl_uname_field	sys.info	reads facts about the host, the user or other processes
 nurl_user_name	sys.info	reads facts about the host, the user or other processes
 nurl_utimes_set	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)

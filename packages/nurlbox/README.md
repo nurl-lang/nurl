@@ -67,8 +67,12 @@ permission bits — because that is a `cp`'s real output, not what it
 printed.
 
 ```sh
-./tests/nurlbox_test.sh          # ~520 differential cases
+./tests/nurlbox_test.sh          # ~700 differential cases, and the six below
 ./tests/sh_fuzz.py NURLBOX       # random words, against dash and busybox
+./tests/bytes_fuzz.py NURLBOX    # random inputs and options, against busybox and GNU
+./tests/names_fuzz.py NURLBOX    # random cp, mv and ln on names of the same few files, against GNU
+./tests/tar_fuzz.py NURLBOX      # random trees and archives, packed by one tar, unpacked by another
+./tests/memory.py NURLBOX        # what a tool holds in memory on 2 MB and on 32
 ./tests/scaling.sh NURLBOX       # what an applet costs on 4n against n
 BUSYBOX=/path/to/busybox ./tests/nurlbox_test.sh
 ```
@@ -77,9 +81,10 @@ Three deliberate divergences, each because the original takes a shortcut
 a modern tool should not:
 
 - **Byte fidelity.** A file whose last line has no newline does not grow
-  one, in any applet. busybox's `cat -n` and `sed` both append one.
-- **CRLF survives.** `head`, `cat`, `sed` and the rest copy the line
-  terminator the input carried, rather than normalising it to `\n`.
+  one in a tool that hands lines on (`cat`, `sed`, `head`, `rev`, `fold`,
+  `expand`). busybox's `cat -n` and `sed` both append one.
+- **CRLF survives.** A `\r` before the newline is a byte of the line, in
+  every tool: only `dos2unix` takes it away.
 - **No trailing whitespace.** `ls -lh` prints `total 12K`, not
   `total 12K····`.
 
@@ -120,6 +125,32 @@ And on the freestanding side, so that all of the above works in a guest:
 | The guest could not redirect a descriptor | a redirection table for fds 0–2 behind `dup` / `dup2` / `fcntl(F_DUPFD)`, so `>`, `2>&1`, `$(…)` and pipelines work there |
 
 ## Memory
+
+A tool reads its input as it comes, in pieces of 64 KB, and holds about 2 MB
+however long the input is: `sha256sum` of a disk image, `od`, `cmp` and `dd`
+take what `cat` does, and an input without an end is answered as it goes.
+`gzip`, `gunzip` and `tar` hold 3 to 6 MB. These hold more, because of what they
+do: `sort` and `shuf` (every line), `tac` of a pipe (all of it; a file is read
+from its end), `dos2unix FILE` (the file it writes over).
+
+## Archives
+
+`tar` writes what GNU tar reads and reads what it writes, GNU's, pax's and
+ustar's formats, plain or through gzip: files, directories, links of both kinds
+and FIFOs, names of any length, modes and times. What an archive holds does not
+lead out of the directory it is unpacked to: a name with `..` is left out, a
+leading `/` taken away, a file that is there is replaced and not written into, and
+a symlink whose target could lie outside, one from the root or with a `..`, is made
+after the last file, so that no member goes through it. (Other links are made where
+they come.) A symlink to another directory that was there *before* is followed, as
+with any tar: unpack what you do not trust in a new directory.
+Owners are written and listed, but not restored. A member gets the mode that the
+archive has for it with `-p` or when root unpacks, a setuid or setgid bit only
+where the file's owner or group is the one in the archive; else it gets the
+permission bits that the umask leaves. Neither devices nor FIFOs are made.
+
+`gzip` and `gunzip` write over nothing (without `-f`) and take the original away
+only when the new file is whole.
 
 Nothing is released by hand: the compiler drops every `String`, `Vec`,
 compiled `Regex` and parsed record at the end of its scope, on every path,

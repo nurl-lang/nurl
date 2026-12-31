@@ -10,6 +10,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/bufio.nu`
+$ `stdlib/std/bytes.nu`
 $ `bx.nu`
 $ `stdlib/core/slice.nu`
 
@@ -157,11 +158,7 @@ $ `stdlib/core/slice.nu`
 
 // `%6d\t` — the numbering coreutils emits.
 @ __cat_number String out i lineno → v {
-    : s digits ( nurl_str_int lineno )
-    : i w ( nurl_str_len digits )
-    : ~ i pad - 6 w
-    ~ > pad 0 { ( string_push_char out 32 ) = pad - pad 1 }
-    ( string_push_str out digits )
+    ( bx_push_int out lineno 6 32 )
     ( string_push_char out 9 )
 }
 
@@ -192,62 +189,40 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-@ __cat_cooked s path i flags inout i lineno inout i blanks → i {
+// `begun`: the file before ended within a line, which this one goes on with.
+@ __cat_cooked s path i flags inout i lineno inout i blanks inout b begun → i {
     ?? ( bx_reader path ) {
         F _ → { ^ 1 }
         T br → {
             : String line ( string_new )
             : String out ( string_new )
-            : ~ b more T
-            ~ more {
-                ? ( bufreader_read_line_raw br line ) {
-                    : i ln ( string_len line )
-                    // The payload is the line without its terminator.
-                    : ~ i body ln
-                    : ~ b had_nl F
-                    ? & > body 0 == ( string_get line - body 1 ) 10 {
-                        = body - body 1
-                        = had_nl T
-                        ? & > body 0 == ( string_get line - body 1 ) 13 { = body - body 1 } {}
+            : ~ b whole T
+            ~ ( bufreader_read_line_lf br line whole ) {
+                : i n ( string_len line )
+                : b blank & == n 0 ! begun
+                = blanks ? blank + blanks 1 0
+                ? ! & != 0 & flags CAT_SQUEEZE > blanks 1 {
+                    ? & ! begun != 0 & flags ? blank CAT_NUMBER | CAT_NUMBER CAT_NONBLANK {
+                        // (-b goes before -n.)
+                        ? ! & blank != 0 & flags CAT_NONBLANK {
+                            = lineno + lineno 1
+                            ( __cat_number out lineno )
+                        } {}
                     } {}
-                    : b blank == body 0
-                    : ~ b skip F
-                    ? & != 0 & flags CAT_SQUEEZE blank {
-                        = blanks + blanks 1
-                        ? > blanks 1 { = skip T } {}
-                    } {}
-                    ? ! blank { = blanks 0 } {}
-                    ? ! skip {
-                        ( string_clear out )
-                        ? != 0 & flags CAT_NONBLANK {
-                            ? ! blank {
-                                = lineno + lineno 1
-                                ( __cat_number out lineno )
-                            } {}
-                        } {
-                            ? != 0 & flags CAT_NUMBER {
-                                = lineno + lineno 1
-                                ( __cat_number out lineno )
-                            } {}
-                        }
-                        : ~ i k 0
-                        ~ < k body {
-                            ( __cat_byte out ( string_get line k ) flags )
-                            = k + k 1
-                        }
+                    : ~ i k 0
+                    ~ < k n {
+                        ( __cat_byte out ( string_get line k ) flags )
+                        = k + k 1
+                    }
+                    ? whole {
                         ? != 0 & flags CAT_ENDS { ( string_push_char out 36 ) } {}
-                        // The terminator is copied verbatim: a CRLF file
-                        // stays CRLF, a file with no final newline gains
-                        // none.
-                        : ~ i t body
-                        ~ < t ln {
-                            ( string_push_char out ( string_get line t ) )
-                            = t + t 1
-                        }
-                        ( bx_write out )
+                        ( string_push_char out 10 )
                     } {}
-                } { = more F }
+                    ( bx_spill out )
+                } {}
+                = begun ! whole
             }
+            ( bx_write out )
             ( bufreader_close br )
             ^ 0
         }
@@ -271,11 +246,12 @@ $ `stdlib/core/slice.nu`
         : i nops ( bx_operand_count o )
         : ~ i lineno 0
         : ~ i blanks 0
+        : ~ b begun F
         ? == nops 0 {
             ? == flags 0 {
                 = rc ( __cat_raw `-` )
             } {
-                = rc ( __cat_cooked `-` flags lineno blanks )
+                = rc ( __cat_cooked `-` flags lineno blanks begun )
             }
         } {
             : ~ i i 0
@@ -285,7 +261,7 @@ $ `stdlib/core/slice.nu`
                 ? == flags 0 {
                     = one ( __cat_raw p )
                 } {
-                    = one ( __cat_cooked p flags lineno blanks )
+                    = one ( __cat_cooked p flags lineno blanks begun )
                 }
                 ? != one 0 { = rc 1 } {}
                 = i + i 1
@@ -326,15 +302,23 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __head_bytes s path i count → i {
+    : ~ BxSource src ( bx_source path )
     : ~ b ok T
-    : ( Vec u ) data ( bx_slurp path ok )
-    : ~ i rc 0
-    ? ok {
-        : i n ( vec_len [u] data )
-        : i take ? < count n count n
-        ? > take 0 { ( write_slice ( slice_window [u] ( slice_from_vec [u] data ) 0 take ) ) } {}
-    } { = rc 1 }
-    ^ rc
+    ( bx_open src ok )
+    ( __copy_bytes src count ok )
+    ^ ? ok 0 1
+}
+
+// The next `count` bytes to standard output (-1: all there are).
+@ __copy_bytes inout BxSource src i count inout b ok → v {
+    : ~ i left count
+    ~ != left 0 {
+        : ( Vec u ) piece ( bx_next src ? & > left 0 < left BX_PIECE left BX_PIECE ok )
+        : i n ( vec_len [u] piece )
+        ? == n 0 { ^ } {}
+        ( bx_write_bytes piece )
+        ? > left 0 { = left - left n } {}
+    }
 }
 
 @ ap_head ( Vec String ) argv → i {
@@ -445,22 +429,45 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __tail_bytes s path i count b from_start → i {
+    : ~ BxSource src ( bx_source path )
     : ~ b ok T
-    : ( Vec u ) data ( bx_slurp path ok )
-    : ~ i rc 0
-    ? ok {
-        : i n ( vec_len [u] data )
-        : ~ i from 0
-        ? from_start {
-            = from ? > count 0 - count 1 0
-            ? > from n { = from n } {}
-        } {
-            = from ? > - n count 0 - n count 0
+    ? from_start {
+        : i _s ( bx_skip src ? > count 0 - count 1 0 ok )
+        ( __copy_bytes src -1 ok )
+        ^ ? ok 0 1
+    } {}
+    // A file is moved in; of what has no end to go to, the last `count` bytes
+    // are kept. (Asked by its name how large it is: a FIFO opened for the question
+    // would be at its end when it is read.)
+    ? ! ( bx_is_stdin path ) {
+        ?? ( fs_stat path ) {
+            T st → {
+                ? & ( stat_is_file st ) > . st size count {
+                    : i _s ( bx_skip src - . st size count ok )
+                    : ( Vec u ) last ( __last_bytes src count ok )
+                    ? | ! ok == ( vec_len [u] last ) count { ( bx_write_bytes last ) ^ ? ok 0 1 } {}
+                    // It has fewer than it says, as those of /sys do.
+                    = src ( bx_source path )
+                } {}
+            }
+            F _ → {}
         }
-        : i take - n from
-        ? > take 0 { ( write_slice ( slice_window [u] ( slice_from_vec [u] data ) from take ) ) } {}
-    } { = rc 1 }
-    ^ rc
+    } {}
+    ( bx_write_bytes ( __last_bytes src count ok ) )
+    ^ ? ok 0 1
+}
+
+@ __last_bytes inout BxSource src i count inout b ok → ( Vec u ) {
+    : ( Vec u ) last ( vec_new [u] )
+    : ~ b more T
+    ~ more {
+        : ( Vec u ) piece ( bx_next src BX_PIECE ok )
+        = more > ( vec_len [u] piece ) 0
+        ( bytes_extend_bytes last piece )
+        : i over - ( vec_len [u] last ) count
+        ? | ! more > over + count BX_PIECE { ( bytes_drop_front last over ) } {}
+    }
+    ^ last
 }
 
 @ ap_tail ( Vec String ) argv → i {

@@ -8,6 +8,11 @@
 // API:
 //   ( md5_pure ( Vec u ) data ) → ( Vec u )   16-byte digest (owned)
 //
+// …and in pieces, for what is larger than memory or not all there yet:
+//   : ~ Md5 h ( md5_init )
+//   ( md5_update h piece )                    as often as there are pieces
+//   ( md5_final h ) → ( Vec u )               the digest of all of them
+//
 // `stdlib/std/hash.nu`'s `md5_bytes` calls this directly; the public
 // surface is unchanged.
 //
@@ -18,6 +23,7 @@
 // rotation as literals, so nothing is looked up at run time.
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 
 // Left-rotate u32 by c bits (0 < c < 32).
@@ -44,31 +50,26 @@ inline @ __md5_ii inout u32 a u32 b u32 c u32 d u32 x u32 t i s → v {
     = a + b ( __md5_rotl + + + a ^^ c | b ~ d x t s )
 }
 
-// The little-endian u32 at `blk[off .. off+4]`; every caller reads inside
-// a block it has already sized, so the out-of-range arm never runs.
-@ __md5_w ( Vec u ) blk i off → u32 {
-    ?? ( bytes_read_u32_le blk off ) { T x → ^ x F → ^ # u32 0 }
-}
+// ── Transform: one 64-byte block at `data[at ..]` into h0..h3. ─────
 
-// ── Transform: one 64-byte block at `blk[off ..]` into h0..h3. ─────
-
-@ __md5_transform inout u32 h0 inout u32 h1 inout u32 h2 inout u32 h3 ( Vec u ) blk i off → v {
-    : u32 m0 ( __md5_w blk off )
-    : u32 m1 ( __md5_w blk + off 4 )
-    : u32 m2 ( __md5_w blk + off 8 )
-    : u32 m3 ( __md5_w blk + off 12 )
-    : u32 m4 ( __md5_w blk + off 16 )
-    : u32 m5 ( __md5_w blk + off 20 )
-    : u32 m6 ( __md5_w blk + off 24 )
-    : u32 m7 ( __md5_w blk + off 28 )
-    : u32 m8 ( __md5_w blk + off 32 )
-    : u32 m9 ( __md5_w blk + off 36 )
-    : u32 m10 ( __md5_w blk + off 40 )
-    : u32 m11 ( __md5_w blk + off 44 )
-    : u32 m12 ( __md5_w blk + off 48 )
-    : u32 m13 ( __md5_w blk + off 52 )
-    : u32 m14 ( __md5_w blk + off 56 )
-    : u32 m15 ( __md5_w blk + off 60 )
+@ __md5_transform inout u32 h0 inout u32 h1 inout u32 h2 inout u32 h3 ( Slice u ) data i at → v {
+    : ( Slice u ) blk ( slice_window [u] data at 64 )
+    : u32 m0 # u32 ( slice_u32_le blk 0 )
+    : u32 m1 # u32 ( slice_u32_le blk 4 )
+    : u32 m2 # u32 ( slice_u32_le blk 8 )
+    : u32 m3 # u32 ( slice_u32_le blk 12 )
+    : u32 m4 # u32 ( slice_u32_le blk 16 )
+    : u32 m5 # u32 ( slice_u32_le blk 20 )
+    : u32 m6 # u32 ( slice_u32_le blk 24 )
+    : u32 m7 # u32 ( slice_u32_le blk 28 )
+    : u32 m8 # u32 ( slice_u32_le blk 32 )
+    : u32 m9 # u32 ( slice_u32_le blk 36 )
+    : u32 m10 # u32 ( slice_u32_le blk 40 )
+    : u32 m11 # u32 ( slice_u32_le blk 44 )
+    : u32 m12 # u32 ( slice_u32_le blk 48 )
+    : u32 m13 # u32 ( slice_u32_le blk 52 )
+    : u32 m14 # u32 ( slice_u32_le blk 56 )
+    : u32 m15 # u32 ( slice_u32_le blk 60 )
 
     : ~ u32 a h0
     : ~ u32 b h1
@@ -146,6 +147,45 @@ inline @ __md5_ii inout u32 a u32 b u32 c u32 d u32 x u32 t i s → v {
     = h3 + h3 d
 }
 
+// ── The end of a message ───────────────────────────────────────────
+//
+// `data` from `off` on is what no whole block took (fewer than 64 bytes), and
+// `total` how long the message was. Those bytes, 0x80, zeros and the 64-bit
+// little-endian count of bits make one block or two; then the four words are
+// the digest, little-endian.
+@ __md5_finish u32 a0 u32 b0 u32 c0 u32 d0 ( Vec u ) data i off i total → ( Vec u ) {
+    : ~ u32 h0 a0
+    : ~ u32 h1 b0
+    : ~ u32 h2 c0
+    : ~ u32 h3 d0
+    : ( Vec u ) tail ( vec_with_cap [u] 128 )
+    : i n ( vec_len [u] data )
+    : ~ i ti off
+    ~ < ti n {
+        ( vec_push [u] tail ( vec_at [u] data ti ) )
+        = ti + ti 1
+    }
+    ( vec_push [u] tail # u 128 )
+    : i after_one + - n off 1
+    : ~ i zeros ? <= after_one 56 - 56 after_one - 120 after_one
+    ~ > zeros 0 { ( vec_push [u] tail # u 0 ) = zeros - zeros 1 }
+    ( bytes_push_u64_le tail # u64 * total 8 )
+
+    : i tail_len ( vec_len [u] tail )
+    : ~ i toff 0
+    ~ < toff tail_len {
+        ( __md5_transform h0 h1 h2 h3 ( slice_from_vec [u] tail ) toff )
+        = toff + toff 64
+    }
+
+    : ( Vec u ) out ( vec_with_cap [u] 16 )
+    ( bytes_push_u32_le out h0 )
+    ( bytes_push_u32_le out h1 )
+    ( bytes_push_u32_le out h2 )
+    ( bytes_push_u32_le out h3 )
+    ^ out
+}
+
 // ── Public entry — same shape as runtime-backed `md5_bytes`. ───────
 
 @ md5_pure ( Vec u ) data → ( Vec u ) {
@@ -156,57 +196,59 @@ inline @ __md5_ii inout u32 a u32 b u32 c u32 d u32 x u32 t i s → v {
     : ~ u32 h3 # u32 271733878  // 0x10325476
 
     : i n ( vec_len [u] data )
+    : ( Slice u ) all ( slice_from_vec [u] data )
 
     // Process complete 64-byte blocks straight from the input.
     : ~ i off 0
     ~ <= + off 64 n {
-        ( __md5_transform h0 h1 h2 h3 data off )
+        ( __md5_transform h0 h1 h2 h3 all off )
         = off + off 64
     }
-
-    // Build the tail block: leftover bytes + 0x80 + zero padding +
-    // 64-bit little-endian bit-length, transformed as 1 or 2 blocks.
-    : ( Vec u ) tail ( vec_with_cap [u] 128 )
-    : ~ i ti off
-    ~ < ti n {
-        ( vec_push [u] tail ( vec_at [u] data ti ) )
-        = ti + ti 1
-    }
-    // Append the mandatory 0x80 byte.
-    ( vec_push [u] tail # u 128 )
-    // Pad with zeros until length ≡ 56 (mod 64).
-    : i leftover - n off
-    : i after_one + leftover 1
-    : i need_zeros ? <= after_one 56 - 56 after_one - 120 after_one
-    : ~ i zi 0
-    ~ < zi need_zeros {
-        ( vec_push [u] tail # u 0 )
-        = zi + zi 1
-    }
-    // Append 64-bit bit-length little-endian.
-    : i bitlen * n 8
-    ( vec_push [u] tail # u & bitlen 255 )
-    ( vec_push [u] tail # u & >> bitlen 8 255 )
-    ( vec_push [u] tail # u & >> bitlen 16 255 )
-    ( vec_push [u] tail # u & >> bitlen 24 255 )
-    ( vec_push [u] tail # u & >> bitlen 32 255 )
-    ( vec_push [u] tail # u & >> bitlen 40 255 )
-    ( vec_push [u] tail # u & >> bitlen 48 255 )
-    ( vec_push [u] tail # u & >> bitlen 56 255 )
-
-    // Transform 1 or 2 blocks of tail.
-    : i tail_len ( vec_len [u] tail )
-    : ~ i toff 0
-    ~ < toff tail_len {
-        ( __md5_transform h0 h1 h2 h3 tail toff )
-        = toff + toff 64
-    }
-
-    // Serialise h0..h3 as 16 little-endian bytes.
-    : ( Vec u ) out ( vec_with_cap [u] 16 )
-    ( bytes_push_u32_le out h0 )
-    ( bytes_push_u32_le out h1 )
-    ( bytes_push_u32_le out h2 )
-    ( bytes_push_u32_le out h3 )
-    ^ out
+    ^ ( __md5_finish h0 h1 h2 h3 data off n )
 }
+
+// ── In pieces ──────────────────────────────────────────────────────
+
+: Md5 {
+    u32 a
+    u32 b
+    u32 c
+    u32 d
+    ( Vec u ) part  // what no whole block took yet, fewer than 64 bytes
+    i total  // how long the message is so far
+}
+
+@ md5_init → Md5 {
+    ^ @ Md5 { # u32 1732584193 # u32 4023233417 # u32 2562383102 # u32 271733878 ( vec_new [u] ) 0 }
+}
+
+// The message goes on with `data`.
+@ md5_update inout Md5 h ( Vec u ) data → v {
+    : i n ( vec_len [u] data )
+    : ( Slice u ) all ( slice_from_vec [u] data )
+    : ~ u32 h0 . h a
+    : ~ u32 h1 . h b
+    : ~ u32 h2 . h c
+    : ~ u32 h3 . h d
+    = . h total + . h total n
+    // The block begun before is filled first.
+    : i have ( vec_len [u] . h part )
+    : ~ i off ? == have 0 0 ? < n - 64 have n - 64 have
+    ( bytes_extend_slice . h part ( slice_window [u] all 0 off ) )
+    ? == ( vec_len [u] . h part ) 64 {
+        ( __md5_transform h0 h1 h2 h3 ( slice_from_vec [u] . h part ) 0 )
+        ( vec_clear [u] . h part )
+    } {}
+    ~ <= + off 64 n {
+        ( __md5_transform h0 h1 h2 h3 all off )
+        = off + off 64
+    }
+    ( bytes_extend_slice . h part ( slice_window [u] all off - n off ) )
+    = . h a h0
+    = . h b h1
+    = . h c h2
+    = . h d h3
+}
+
+// The digest of the pieces so far. The stream is as it was: it can go on.
+@ md5_final Md5 h → ( Vec u ) { ^ ( __md5_finish . h a . h b . h c . h d . h part 0 . h total ) }

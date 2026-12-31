@@ -462,26 +462,6 @@ $ `stdlib/core/slice.nu`
     ? had_nl { ( string_push_char out 10 ) } { = g_sed_nonl T }
 }
 
-// Read one line, keeping whether it carried a terminator.
-@ __sed_read BufReader br String raw String dst inout b had_nl → b {
-    ? ! ( bufreader_read_line_raw br raw ) {
-        = had_nl F
-        ^ F
-    } {}
-    : i n ( string_len raw )
-    : ~ i body n
-    = had_nl F
-    // Only '\n' is a terminator: a '\r' is DATA, and every sed keeps it
-    // in the pattern space so `s/\r$//` has something to remove.
-    ? & > body 0 == ( string_get raw - body 1 ) 10 {
-        = body - body 1
-        = had_nl T
-    } {}
-    ( string_clear dst )
-    ( string_push_window dst ( string_bytes raw ) 0 body )
-    ^ T
-}
-
 // Find the index of a label, or -1.
 @ __sed_label ( Vec SedCmd ) cmds String name → i {
     : i n ( vec_len [SedCmd] cmds )
@@ -501,13 +481,27 @@ $ `stdlib/core/slice.nu`
 : ~ b g_sed_quit F
 : ~ i g_sed_rc 0
 
-@ __sed_stream ( Vec SedCmd ) cmds ( Vec i ) ranges s path b quiet String out → i {
+// Where the text goes: standard output, or for -i the file that is to take the
+// place of the one that is read.
+: SedTo {
+    File f
+    b in_file
+    b ok
+}
+
+@ __sed_put inout SedTo to String out → v {
+    ? ! . to in_file { ( bx_write out ) } {
+        ? & . to ok > ( string_len out ) 0 { ?? ( file_write_chunk . to f ( slice_to_vec [u] ( string_bytes out ) ) ) { T _ → {} F _ → { = . to ok F } } } {}
+    }
+    ( string_clear out )
+}
+
+@ __sed_stream ( Vec SedCmd ) cmds ( Vec i ) ranges s path b quiet String out inout SedTo to → i {
     ?? ( bx_reader path ) {
         F _ → { ^ 1 }
         T br → {
             : String space ( string_new )
             : String ahead ( string_new )
-            : String raw ( string_new )
             : ~ b space_nl T
             : ~ b ahead_nl T
             : String hold ( string_new )
@@ -519,8 +513,10 @@ $ `stdlib/core/slice.nu`
             : ~ ( Vec SedScans ) scans ( vec_with_cap [SedScans] ncmds )
             ~ c cmds { ( vec_push [SedScans] scans ( __sed_scans c ) ) }
             = g_sed_nonl F
-            = have_space ( __sed_read br raw space space_nl )
-            = have_ahead ( __sed_read br raw ahead ahead_nl )
+            // (Only '\n' is a terminator: a '\r' is DATA, and every sed keeps it
+            // in the pattern space so `s/\r$//` has something to remove.)
+            = have_space ( bufreader_read_line_lf br space space_nl )
+            = have_ahead ( bufreader_read_line_lf br ahead ahead_nl )
             ~ & have_space ! g_sed_quit {
                 = lineno + lineno 1
                 : ~ b is_last ! have_ahead
@@ -582,7 +578,7 @@ $ `stdlib/core/slice.nu`
                                         ( string_append space ahead )
                                         = space_nl ahead_nl
                                         = lineno + lineno 1
-                                        = have_ahead ( __sed_read br raw ahead ahead_nl )
+                                        = have_ahead ( bufreader_read_line_lf br ahead ahead_nl )
                                         = is_last ! have_ahead
                                     } {
                                         = deleted T
@@ -595,7 +591,7 @@ $ `stdlib/core/slice.nu`
                                         ( string_append space ahead )
                                         = space_nl ahead_nl
                                         = lineno + lineno 1
-                                        = have_ahead ( __sed_read br raw ahead ahead_nl )
+                                        = have_ahead ( bufreader_read_line_lf br ahead ahead_nl )
                                         = is_last ! have_ahead
                                     } { = next ncmds }
                                 } {}
@@ -692,20 +688,46 @@ $ `stdlib/core/slice.nu`
                     ( string_append out append )
                     ( string_clear append )
                 } {}
-                ? > ( string_len out ) 32768 { ( bx_write out ) ( string_clear out ) } {}
+                ? > ( string_len out ) 32768 { ( __sed_put to out ) } {}
                 ? & have_space ! g_sed_quit {
                     ? have_ahead {
                         ( string_clear space )
                         ( string_append space ahead )
                         = space_nl ahead_nl
-                        = have_ahead ( __sed_read br raw ahead ahead_nl )
+                        = have_ahead ( bufreader_read_line_lf br ahead ahead_nl )
                     } { = have_space F }
                 } {}
             }
+            // (Half of the input is not all of it: with -i it must not take the place
+            // of the file.)
+            : b broken ( bufreader_error br )
             ( bufreader_close br )
-            ^ 0
+            ? broken { ( bx_err_at path ( bx_ioerr @ IoErr { ReadFailed } ) ) } {}
+            ^ ? broken 1 0
         }
     }
+}
+
+// -i: what the script makes of `p` takes its place when it is whole; until then, and
+// if anything fails, `p` is as it was.
+@ __sed_in_place ( Vec SedCmd ) cmds ( Vec i ) ranges s p b quiet → i {
+    : FileStat st ?? ( fs_stat p ) { T x → x F e → { ( bx_err_at p ( bx_ioerr e ) ) ^ 1 } }
+    ? ! ( stat_is_file st ) { ( bx_err_at p `not a file; not edited` ) ^ 1 } {}
+    : String beside ?? ( fs_tempfile ( string_data ( path_dirname p ) ) `.sed-` ) { T name → name F e → { ( bx_err_at p ( bx_ioerr e ) ) ^ 1 } }
+    : s tmp ( string_data beside )
+    : ~ SedTo to @ SedTo { ?? ( file_create tmp ) { T f → f F _ → ( file_none ) } T T }
+    : String out ( string_new )
+    : b read == 0 ( __sed_stream cmds ranges p quiet out to )
+    ( __sed_put to out )
+    : b closed ?? ( file_close . to f ) { T _ → T F _ → F }
+    ? & read ! & . to ok closed { ( bx_err_at p ( bx_ioerr @ IoErr { WriteFailed } ) ) } {}
+    : ~ b whole & & read . to ok closed
+    ? whole {
+        ( bx_as p tmp st )
+        ?? ( fs_rename tmp p ) { T _ → {} F e → { ( bx_err_at p ( bx_ioerr e ) ) = whole F } }
+    } {}
+    ? ! whole { ?? ( file_delete tmp ) { T _ → {} F _ → {} } } {}
+    ^ ? whole 0 1
 }
 
 @ ap_sed ( Vec String ) argv → i {
@@ -763,29 +785,19 @@ $ `stdlib/core/slice.nu`
                 : i nfiles - nops first_file
                 : String out ( string_new )
                 ? == nfiles 0 {
-                    : i one ( __sed_stream cmds ranges `-` quiet out )
+                    : ~ SedTo to @ SedTo { ( file_none ) F T }
+                    : i one ( __sed_stream cmds ranges `-` quiet out to )
                     ? != one 0 { = rc 1 } {}
-                    ( bx_write out )
+                    ( __sed_put to out )
                 } {
                     : ~ i i first_file
                     ~ & < i nops ! g_sed_quit {
                         : s p ( bx_operand o i )
-                        ( string_clear out )
-                        : i one ( __sed_stream cmds ranges p quiet out )
-                        ? != one 0 { = rc 1 } {}
-                        ? ( bx_has o `i` ) {
-                            // -i replaces the file with what the script
-                            // produced. The write is a whole-file
-                            // replacement, so a script that fails part
-                            // way leaves the original untouched.
-                            ?? ( write_file p ( string_data out ) ) {
-                                T _ → {}
-                                F e → {
-                                    ( bx_err_at p ( bx_ioerr e ) )
-                                    = rc 1
-                                }
-                            }
-                        } { ( bx_write out ) }
+                        ? ( bx_has o `i` ) { ? != 0 ( __sed_in_place cmds ranges p quiet ) { = rc 1 } {} } {
+                            : ~ SedTo to @ SedTo { ( file_none ) F T }
+                            ? != 0 ( __sed_stream cmds ranges p quiet out to ) { = rc 1 } {}
+                            ( __sed_put to out )
+                        }
                         = i + i 1
                     }
                 }
