@@ -422,18 +422,16 @@ raw @ _tls_word_release i w → v { : ( Shared TlsConnImpl ) _back ( shared_from
 // no socket (a connection state built for a test).
 // requires: `raw` is 0 or a live runtime TCP handle nothing else closes.
 // SAFETY: the state is a zeroed box of its own, for which every field is
-// empty and valid, and each Vec is stored over such an empty one. The socket
-// is owned from here, which is why nothing else may close it.
+// empty and valid (the numbers that begin at 0 stay as they are), and each Vec
+// is stored over such an empty one. The socket is owned from here, which is why
+// nothing else may close it.
 raw @ _tls_conn_new i raw → TlsConn {
     ? == 0 ( once_published TLS_CLIENT_SIDE ) { ( _tls_side_publish TLS_CLIENT_SIDE ( dyn TlsSide @ TlsClientSide { T } ) ) } {}
     : ( Shared TlsConnImpl ) c__box ( shared_zero [TlsConnImpl] )
     : *TlsConnImpl c ( shared_ptr [TlsConnImpl] c__box )
     = . c fd raw
-    = . c read_nowait 0
     = . c s_secret ( vec_new [u] )
     = . c c_secret ( vec_new [u] )
-    = . c update_pending 0
-    = . c fatal_alert 0
     = . c rxbuf ( vec_new [u] )
     = . c hsbuf ( vec_new [u] )
     = . c appbuf ( vec_new [u] )
@@ -442,29 +440,17 @@ raw @ _tls_conn_new i raw → TlsConn {
     = . c c_key ( vec_new [u] )
     = . c c_iv ( vec_new [u] )
     = . c txbuf ( vec_new [u] )
-    = . c s_seq 0
-    = . c c_seq 0
-    = . c enc_read 0
-    = . c established 0
-    = . c closed 0
     = . c cert_msg ( vec_new [u] )
     = . c cv_sig ( vec_new [u] )
     = . c th_cert ( vec_new [u] )
-    = . c cv_scheme 0
-    = . c cipher 0
     = . c version 13
     = . c kx_p256 ( vec_new [u] )
     = . c kx_mlkem ( vec_new [u] )
-    = . c kx_group 0
     = . c alpn_sel ( vec_new [u] )
-    = . c resumed 0
     = . c res_master ( vec_new [u] )
     = . c res_early ( vec_new [u] )
     = . c tk_ticket ( vec_new [u] )
     = . c tk_psk ( vec_new [u] )
-    = . c tk_age_add 0
-    = . c tk_lifetime 0
-    = . c tk_received_ms 0
     = . c owns_fd ? > raw 0 1 0
     ^ @ TlsConn { c__box }
 }
