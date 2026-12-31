@@ -901,12 +901,13 @@ $ `stdlib/core/slice.nu`
 // What one command has done so far.
 : CpSeen {
     ( HashMap String String ) at  // where the first name of a file with several went: `device:inode`, its copy
+    ( HashMap String String ) of  // …and the other way round: such a copy's place (__cp_place), `device:inode`
     ( HashMap String i ) made  // the names it has put something under
     ( Vec FileStat ) above  // the directories it is in, the first one first
     ( HashMap String i ) ours  // `device:inode` of the directories that the copy of this source has made
 }
 
-@ __cp_seen → CpSeen { ^ @ CpSeen { ( map_new [String String] ) ( map_new [String i] ) ( vec_new [FileStat] ) ( map_new [String i] ) } }
+@ __cp_seen → CpSeen { ^ @ CpSeen { ( map_new [String String] ) ( map_new [String String] ) ( map_new [String i] ) ( vec_new [FileStat] ) ( map_new [String i] ) } }
 
 @ __cp_id FileStat st → String {
     : String id ( string_new )
@@ -914,6 +915,26 @@ $ `stdlib/core/slice.nu`
     ( string_push_char id 58 )
     ( string_push_int id . st ino )
     ^ id
+}
+
+// `dst` as one name, however it is spelled (`d/x`, `d/./x`): its directory's
+// identity and its last part.
+@ __cp_place s dst → String {
+    : String name ?? ( fs_stat ( string_data ( path_dirname dst ) ) ) { T st → ( __cp_id st ) F _ → ( path_dirname dst ) }
+    ( string_push_char name 47 )
+    ( string_push_str name ( string_data ( path_basename dst ) ) )
+    ^ name
+}
+
+// `dst` gets something else in it: where a copy of a file with several names stands
+// there, of a tree that this one is laid over, no further name of that file is made a
+// link to it.
+@ __cp_over inout CpSeen seen s dst → v {
+    ? == 0 ( map_len [String String] . seen of ) { ^ } {}
+    ?? ( map_remove [String String] . seen of ( __cp_place dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+        T id → { : ?String _first ( map_remove [String String] . seen at id \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) }
+        F _ → {}
+    }
 }
 
 // Whether this command has put another of its sources under `dst`: two with the
@@ -957,6 +978,7 @@ $ `stdlib/core/slice.nu`
         ^ rc
     } {}
     ? && != 0 & flags CP_ASK ( __is_there dst ) { ? ! ( bx_ask ( nurl_str_cat3 `overwrite '` dst `'? ` ) ) { ^ 1 } {} } {}
+    ? ( __is_there dst ) { ( __cp_over seen dst ) } {}
     ^ ? link ( __cp_link src dst flags ) ( __cp_file src dst st flags seen )
 }
 
@@ -1059,7 +1081,10 @@ $ `stdlib/core/slice.nu`
     : !b IoErr copied ( __cp_bytes src dst != 0 & flags CP_FORCE apart )
     ( bx_made mask )
     : b new ?? copied { T is_new → is_new F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
-    ? > ( string_len id ) 0 { : ?String _before ( map_set [String String] . seen at id ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) } {}
+    ? > ( string_len id ) 0 {
+        : ?String _of ( map_set [String String] . seen of ( __cp_place dst ) ( string_clone id ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+        : ?String _at ( map_set [String String] . seen at id ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+    } {}
     // A new file gets the source's permission bits but for those of the umask, as
     // POSIX has it (setuid is not one), and one that was there keeps its own; -p sets
     // them all, the owner and the times.

@@ -829,6 +829,11 @@ ln -s d2 "$T/dl"; touch "$T/d2/1"; "$NB" mv "$T/dl/" "$T/gone" 2> /dev/null; [ -
 mkdir -p "$T/n1" "$T/n2" "$T/n3" "$T/n4/n1/sub" "$T/n1/sub"; echo 1 > "$T/n1/f"; echo 2 > "$T/n2/f"; echo 3 > "$T/n4/n1/f"; echo s > "$T/n1/sub/s"
 "$NB" cp -n "$T/n1/f" "$T/n2/f" "$T/n3" && [ "$(cat "$T/n3/f")" = 1 ] && "$NB" cp -n "$T/n2/f" "$T/n1/f" "$T/n3" && [ "$(cat "$T/n3/f")" = 1 ] && ok || bad "cp -n of two files of one name"
 "$NB" cp -rn "$T/n1" "$T/n4" && [ "$(cat "$T/n4/n1/f" "$T/n4/n1/sub/s" | tr '\n' ' ')" = "3 s " ] && ok || bad "cp -rn into a directory that is there"
+# One tree laid over another: a further name of a file whose copy that has replaced is
+# a copy of its own, with the bytes of the file.
+mkdir -p "$T/j1/d" "$T/j2/d" "$T/j3" "$T/j4"; echo one > "$T/j1/d/x"; echo two > "$T/j2/d/x"; ln "$T/j1/d/x" "$T/j1/c"; ln "$T/j1/d/x" "$T/j1/e"
+"$NB" cp -a "$T/j1/d" "$T/j2/d" "$T/j1/c" "$T/j1/e" "$T/j3" && [ "$(cat "$T/j3/d/x" "$T/j3/c" "$T/j3/e" | tr '\n' ' ')" = "two one one " ] && [ "$T/j3/c" -ef "$T/j3/e" ] && ok || bad "cp -a of a file whose first copy is replaced: $(cat "$T/j3/d/x" "$T/j3/c" "$T/j3/e" | tr '\n' ' ')"
+"$NB" cp -a "$T/j1/d/." "$T/j2/d/." "$T/j1/c" "$T/j4" && [ "$(cat "$T/j4/x" "$T/j4/c" | tr '\n' ' ')" = "two one " ] && ok || bad "…by another spelling: $(cat "$T/j4/x" "$T/j4/c" | tr '\n' ' ')"
 # A FIFO in a tree is not waited for.
 mkdir "$T/pipes"; mkfifo "$T/pipes/p"; echo k > "$T/pipes/k"
 timeout 5 "$NB" cp -a "$T/pipes" "$T/pipes2" 2> /dev/null; [ $? = 1 ] && [ "$(cat "$T/pipes2/k")" = k ] && ok || bad "cp -a of a tree with a FIFO"
