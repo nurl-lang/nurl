@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.25] — 2026-12-31
+
+### Fixed
+
+- **Soundness: a write into a string literal** (AGORA-2212). Since 0.33.13 (AGORA-2136) the stub of `slice_put` says that it changes nothing through a borrow, for a number written over a number ends nothing. A program that wrote so into the text of a literal, which lies in memory that may not be written, was accepted with `slice_put` alone assumed. nurlc refuses such a program (AGORA-2111, AGORA-2155), and says of the function in the core IR what it refuses (`textw=1`): that function has neither a term nor a stub now, and the program no certificate. A write through a slice of a buffer is as it was. Found by the guard over the hole sweep.
+- certify, translate and verify refuse a core IR below format 6, which does not say `textw`: this version needs the nurlc of a NURL after 0.109.0, and a bundle made before is made again.
+
 ## [0.33.23] — 2026-12-31
 
 ### Fixed

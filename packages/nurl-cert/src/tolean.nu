@@ -14659,6 +14659,7 @@ $ `marks.nu`
 }
 
 @ __fn_stub TlMod m inout TlSt t i p s why ( Vec TlStub ) stubs → !String String {
+    ? ( __text_written m p ) { ^ @ !String String { F ( __u m p `stub: a write into a text, which nurlc refuses` ) } } {}
     ? ( __is_open m p ) {
         ( vec_push [TlStub] stubs @ TlStub { p ( string_from ( __name m p ) ) ( string_new ) ( string_new ) F ( string_from why ) } )
         ^ ( __ok ( string_from `{ params := [], resTy := .int, resOwn := false, lends := [], rholds := [],\n    outHolds := [], body := (.seq .panic .panic), nvars := 0 }` ) )
@@ -14987,8 +14988,18 @@ $ `marks.nu`
     ? != 0 & . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) flags 1 {
         ^ @ !String String { F ( __f1 `%: an unsafe function, vouched for by the program and not proved` ( __name m p ) ) }
     } {}
+    ? ( __text_written m p ) { ^ @ !String String { F ( __f1 `%: a write into a text, which may be a literal's: nurlc refuses it` ( __name m p ) ) } } {}
     ^ ( __fn_lean m t p )
 }
+
+// (AGORA-2212) Does function `p` of the program's own write a text through a
+// view of it, or hand one to a function that writes it (its summary's
+// `textw=1`, which nurlc's engine refuses)? A literal's text lies in memory
+// that may not be written. A2 has no such write: the stub of `slice_put` says
+// that a number written over a number harms nothing (__lib_nothru), which holds
+// of a buffer's numbers alone. So the function has no term, and no stub: no
+// body like it is one that may be assumed. (C.Elab's textWrittenB.)
+@ __text_written TlMod m i p → b { ^ ( __eq ( __sval m ( __name m p ) `textw` `` ) `1` ) }
 
 // The module of core IR `ir`: its program functions, their names, the
 // types with a destructor and each variable's flags; the fields made from
