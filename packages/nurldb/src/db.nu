@@ -18,10 +18,16 @@
 //                        overflow pages (ovf.nu), which version 1 —
 //                        nurldb 0.1 and 0.2 — cannot read. 3: the log may
 //                        say that dead row versions were taken out of a
-//                        page, which an earlier nurldb does not redo. Every
-//                        open of an existing database checkpoints after
-//                        recovery, so an older one is version 3 before it
-//                        is written to
+//                        page, which an earlier nurldb does not redo. 4:
+//                        its indexes were made by a nurldb that splits
+//                        their nodes by bytes; one split by the number of
+//                        its entries could lose some, and what an earlier
+//                        nurldb wrote of it in the log may not fit. An
+//                        older database is read as before, but for such
+//                        records. It is marked version 4 before anything
+//                        in it is changed, so that no older nurldb takes
+//                        up an index that is half made, and then has its
+//                        indexes made again from its tables
 //   44  u32 nurldb_tables root      the catalog's own tables (heap
 //   48  u32 nurldb_columns root     tables like any other, made by the
 //   52  u32 nurldb_indexes root     bootstrap transaction)
@@ -29,6 +35,9 @@
 //   64  u64 redo LSN     where recovery starts: every page change before
 //                        it is in the data file
 //   72  u64 next object id
+//   80  u32 1 while the indexes are being made again: whatever ends the
+//                        process before the checkpoint after that, it is
+//                        begun anew
 //
 // Open. An empty directory is bootstrapped. Otherwise the log's torn tail
 // (a crash in the middle of an append) is cut off, every record from the
@@ -89,7 +98,10 @@ $ `keys.nu`
 $ `btree.nu`
 
 : i META_MAGIC 3544395820347757646
-: i META_VERSION 3
+: i META_VERSION 4
+// Before this version a node could be split so that its entries did not fit: the
+// indexes of such a database are made again when it is opened (__renew_indexes).
+: i META_INDEXES 4
 : i M_MAGIC 32
 : i M_VERSION 40
 : i M_TABLES 44
@@ -98,6 +110,7 @@ $ `btree.nu`
 : i M_NEXT_XID 56
 : i M_REDO 64
 : i M_NEXT_OID 72
+: i M_RENEWING 80
 
 // Ids are logged this many at a time.
 : i XID_BLOCK 1024
@@ -361,7 +374,7 @@ $ `btree.nu`
             ? & != smin XS_RUNNING == xmax . x xid { ^ T } {}
             : i smax ? | == smin XS_RUNNING == xmax 0 XS_ABORTED ( clog_get . dx tm xmax )
             ? == smax XS_COMMITTED { ( vec_push [i] dead tid ) ^ T } {}
-            ? ! ( slice_bytes_eq ( slice_from_vec [u] ( index_key . idef ix ( tuple_row_full . dx st tup . m types ) tid ) ) k ) { ^ T } {}
+            ? ! ( slice_bytes_eq ( slice_from_vec [u] ( index_key . idef ix ( tuple_row_full . dx st tup ( index_reads . idef ix . m types ) ) tid ) ) k ) { ^ T } {}
             ? == smin XS_RUNNING { = wait_for xmin ^ F } {}
             ? == smax XS_RUNNING { = wait_for xmax ^ F } {}
             = dup T
@@ -390,6 +403,7 @@ $ `btree.nu`
 @ __prune Db d Txn x TableMeta m ( Vec i ) tids → v {
     : DbImpl dx ( db_impl d )
     : Horizon horizon ( txn_horizon . dx tm . x xid . x cid )
+    : Clog clog ( txn_clog . dx tm )
     : i n ( vec_len [i] tids )
     : ~ i k 0
     ~ < k n {
@@ -403,7 +417,7 @@ $ `btree.nu`
                 : i tid ( vec_at [i] tids k )
                 : ( Slice u ) tup ( hp_tuple ( page_bytes pr ) ( tid_slot tid ) )
                 ? > ( slice_len [u] tup ) 0 {
-                    ? ( tuple_dead . dx tm horizon tup ) {
+                    ? ( tuple_dead clog horizon tup ) {
                         ( vec_push [i] slots ( tid_slot tid ) )
                         ? > ( vec_len [IndexDef] . m indexes ) 0 {
                             : ( Vec Value ) row ( tuple_row_full . dx st tup . m types )
@@ -673,7 +687,7 @@ $ `btree.nu`
     : Index ix ( index_new id . m id anchor ( bt_anchor_root . dx st anchor ) pos types unique )
     : IndexDef idef @ IndexDef { ( string_clone name ) ( Index_share ix ) primary }
     // Every version, checked for uniqueness by the same rule as an insert.
-    ( tbl_scan_all . dx st . dx tm . m t \ i tid ( Vec Value ) row → b {
+    ( tbl_scan_all . dx st . dx tm . m t ( index_reads ix . m types ) \ i tid ( Vec Value ) row → b {
         : ( Vec u ) key ( index_key ix row tid )
         ? unique { ( __check_unique_build d x idef key tid ) } {}
         ( bt_insert . dx st ix ( slice_from_vec [u] key ) )
@@ -757,8 +771,9 @@ $ `btree.nu`
 }
 
 // Apply the log from `from` to the pages of `st`; commits and aborts to
-// `clog`.
-@ __redo Store st String lpath i from ( Vec u ) clog → !Replay String {
+// `clog`. `sound`: what it says of an index fits (else what does not is left
+// out, for all of them are made again).
+@ __redo Store st String lpath b sound i from ( Vec u ) clog → !Replay String {
     : ~ i applied 0
     : ~ i xid_max 0
     : !i String rr ( wal_replay ( string_data lpath ) from \ i lsn ( Slice u ) r → v {
@@ -784,7 +799,9 @@ $ `btree.nu`
         : PageWrite pw ( pool_write . st pool pid )
         : ( Slice u ) p ( page_bytes_mut pw )
         ? < ( pg_lsn p ) lsn {
-            ? | == kind R_BT_INSERT == kind R_BT_DELETE { ( bt_redo p r ) } { ( heap_redo p r ) }
+            ? | == kind R_BT_INSERT == kind R_BT_DELETE {
+                ? || sound ( bt_redo_fits p r ) { ( bt_redo p r ) } {}
+            } { ( heap_redo p r ) }
             ( pg_set_lsn p lsn )
             = applied + applied 1
         } {}
@@ -823,13 +840,18 @@ $ `btree.nu`
 
 // The meta page's fields, read once.
 : Meta {
+    i version
     i troot
     i croot
     i iroot
     i next_xid
     i redo
     i next_oid
+    b renewing
 }
+
+// Whether the indexes of the database are to be made again.
+@ __to_renew Meta m → b { ^ || . m renewing < . m version META_INDEXES }
 
 @ __read_meta Store st → !Meta String {
     : PageRead meta ( pool_read . st pool 0 )
@@ -837,8 +859,10 @@ $ `btree.nu`
     ? != ( slice_u64_le mp M_MAGIC ) META_MAGIC { ^ @ !Meta String { F ( string_from `nurldb: not a nurldb database` ) } } {}
     ? > ( slice_u32_le mp M_VERSION ) META_VERSION { ^ @ !Meta String { F ( string_from `nurldb: the database was written by a newer nurldb` ) } } {}
     ^ @ !Meta String { T @ Meta {
+            ( slice_u32_le mp M_VERSION )
             ( slice_u32_le mp M_TABLES ) ( slice_u32_le mp M_COLUMNS ) ( slice_u32_le mp M_INDEXES )
             ( slice_u64_le mp M_NEXT_XID ) ( slice_u64_le mp M_REDO ) ( slice_u64_le mp M_NEXT_OID )
+            != 0 ( slice_u32_le mp M_RENEWING )
         } }
 }
 
@@ -860,7 +884,7 @@ $ `btree.nu`
     ( pool_set_recovering . st pool T )
     : Meta m ?? ( __read_meta st ) { T x → x F e → { ( wal_close w ) ^ @ !i String { F e } } }
     : ( Vec u ) clog ?? ( read_file_bytes ( string_data cpath ) ) { T v → v F _ → ( vec_new [u] ) }
-    : Replay rp ?? ( __redo st lpath . m redo clog ) { T x → x F e → { ( wal_close w ) ^ @ !i String { F e } } }
+    : Replay rp ?? ( __redo st lpath ! ( __to_renew m ) . m redo clog ) { T x → x F e → { ( wal_close w ) ^ @ !i String { F e } } }
     : ~ i next_xid . m next_xid
     ? >= . rp xid_max next_xid { = next_xid + . rp xid_max 1 } {}
     // A transaction the log did not see end: aborted.
@@ -872,7 +896,7 @@ $ `btree.nu`
     }
     ( pool_set_recovering . st pool F )
     : TxnMgr tm ( txnmgr_new next_xid clog )
-    ( __ckpt_write st tm df dirs . m next_oid next_xid )
+    ( __ckpt_write st tm df dirs . m version . m renewing . m next_oid next_xid )
     : i end ( wal_next . st wal )
     ( wal_close w )
     ^ @ !i String { T end }
@@ -913,8 +937,68 @@ $ `btree.nu`
             ( locked_new [? PFile] @ ?PFile { T lk } )
         } ) }
     ( __load_catalog d )
-    ? fresh { ( db_checkpoint d ) } {}
+    : b old & ! fresh ( __to_renew m )
+    ? old {
+        : DbImpl dx ( db_impl d )
+        ( __ckpt_write . dx st . dx tm . dx data . dx dir META_VERSION T ( atomic_load . dx next_oid ) ( atomic_load . dx xid_bound ) )
+        ( __renew_indexes d )
+    } {}
+    ? | fresh old { ( db_checkpoint d ) } {}
     ^ @ !Db String { T d }
+}
+
+// Every index anew, from the versions its table holds. A unique one that has lost
+// entries (version 4, above) may have let a key in twice: that is said, and nothing
+// is refused, for the rows are all there and only whoever knows them can tell which
+// of two is to go.
+@ __renew_indexes Db d → v {
+    : DbImpl dx ( db_impl d )
+    : ( Vec TableInfo ) tables ( vec_new [TableInfo] )
+    {
+        : ( RGuard CatState ) g ( rw_read [CatState] . dx cat )
+        ~ t . ( rguard_get [CatState] g ) tables { ( vec_push [TableInfo] tables ( TableInfo_share t ) ) }
+    }
+    ~ t tables {
+        : TableMeta m ( ti_meta t )
+        ~ idef . m indexes {
+            ( bt_renew . dx st . idef ix )
+            ( tbl_scan_all . dx st . dx tm . m t ( index_reads . idef ix . m types ) \ i tid ( Vec Value ) row → b {
+                ( bt_insert . dx st . idef ix ( slice_from_vec [u] ( index_key . idef ix row tid ) ) )
+                ^ T
+            } )
+            : i twice ? ( index_unique . idef ix ) ( db_keys_twice d idef ) 0
+            ? > twice 0 {
+                : String said ( string_from `nurldb: the unique index ` )
+                ( string_push_str said ( string_data . idef name ) )
+                ( string_push_str said ` of the table ` )
+                ( string_push_str said ( string_data . m name ) )
+                ( string_push_str said ` holds ` )
+                ( string_push_int said twice )
+                ( string_push_str said ` rows whose key an earlier row has: an earlier nurldb let them in` )
+                ( nurl_eprintln ( string_data said ) )
+            } {}
+        }
+    }
+}
+
+// How many live rows of a unique index have the key of another one before them.
+@ db_keys_twice Db d IndexDef idef → i {
+    : DbImpl dx ( db_impl d )
+    : ~ i twice 0
+    : ~ b live F  // a row of the key `last` is
+    : ( Vec u ) last ( vec_new [u] )
+    : ( Vec u ) hi ( key_hi ( slice_from_vec [u] ( vec_new [u] ) ) )
+    ( bt_scan . dx st . idef ix ( slice_from_vec [u] ( vec_new [u] ) ) ( slice_from_vec [u] hi ) \ ( Slice u ) k → b {
+        : ( Slice u ) pre ( slice_prefix [u] k - ( slice_len [u] k ) 8 )
+        ? ! ( slice_bytes_eq pre ( slice_from_vec [u] last ) ) {
+            ( vec_clear [u] last )
+            ( bytes_extend_slice last pre )
+            = live F
+        } {}
+        ? ( __version_live d ( key_tid k ) ) { ? live { = twice + twice 1 } { = live T } } {}
+        ^ T
+    } )
+    ^ twice
 }
 
 // The last page of the chain that starts at `root`.
@@ -1020,12 +1104,12 @@ $ `btree.nu`
 @ db_checkpoint Db d → v {
     : DbImpl dx ( db_impl d )
     : ( WGuard i ) g ( rw_write [i] . dx ckpt )
-    ( __ckpt_write . dx st . dx tm . dx data . dx dir ( atomic_load . dx next_oid ) ( atomic_load . dx xid_bound ) )
+    ( __ckpt_write . dx st . dx tm . dx data . dx dir META_VERSION F ( atomic_load . dx next_oid ) ( atomic_load . dx xid_bound ) )
 }
 
 // `xid_floor`: the ids handed out without a record of their own — those
 // below the last block logged (db_begin) — end below it.
-@ __ckpt_write Store st TxnMgr tm PFile data String dir i next_oid i xid_floor → v {
+@ __ckpt_write Store st TxnMgr tm PFile data String dir i version b renewing i next_oid i xid_floor → v {
     : i redo ( wal_next . st wal )
     ( pool_flush_all . st pool )
     // The clog, replaced whole.
@@ -1047,7 +1131,8 @@ $ `btree.nu`
         ( slice_put_u64_le mp M_REDO redo )
         ( slice_put_u64_le mp M_NEXT_OID next_oid )
         // What is written from now on, an earlier nurldb cannot read.
-        ( slice_put_u32_le mp M_VERSION META_VERSION )
+        ( slice_put_u32_le mp M_VERSION version )
+        ( slice_put_u32_le mp M_RENEWING ? renewing 1 0 )
         ( __bt_image_db st meta )
     }
     ( wal_flush_all . st wal )

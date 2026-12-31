@@ -104,10 +104,10 @@ Measured against the reference on this repository's `compiler/nurlc.nu`
 | 5 | 2 132 058 | 2 189 976 |
 | 9 | 2 077 006 | 1 997 561 |
 
-At level 19 the two are within 1–3 % of each other. There the reference
-has a binary-tree match finder whose deep search a hash chain does not
-reproduce, and time is the price of the parse: level 19 runs at a
-fraction of a megabyte per second.
+At level 19 the two are within 2 % of each other, now the one ahead and now
+the other (`nurlc.nu` of today, 9 315 129 bytes: 1 743 681 here, 1 749 186
+there). Time is the price of the parse: level 19 takes about twice as long as
+the reference's, some 0.7 MB a second.
 
 ```
 $ zst b nurlc.nu

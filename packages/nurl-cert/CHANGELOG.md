@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.33.21] — 2026-12-31
+
+### Changed
+
+- **A refusal says which function is refused** (AGORA-2135): `the verified checker refuses __host_say at src/board_cli.nu:172 (C.certOK2BA is false, proved by the kernel)`, where it was "the program", for one function of 718. Up to three are named, and counted from there. Lean's compiled code finds them, in the parts of a large program that failed; the kernel then proves the refusal of the first. In the manifest these functions are `refused` and the others `open`: every function of a refused program was `refused`. Where every function is accepted and the entry or a condition on the whole program is not, it is still "the program".
+- Lean reads a large program's term in three quarters of the time (AGORA-2135): under the `kernel` profile no code is made of it. packages/RISC-V-emulator, 718 functions: 36 → 27 s in each run of Lean, and the check of its claims 342 → 314 s and 4.0 → 3.7 GB.
+
+Requires NURL 0.107.1. (The versions from 0.33.17 on said 0.106.0, with which it does not compile.)
+
 ## [0.33.20] — 2026-12-31
 
 ### Fixed

@@ -11,9 +11,10 @@
 //
 //   ( txn_begin m )                     → Txn
 //   ( txn_snapshot m x cid )            → Snapshot
-//   ( tuple_visible m s tuple )         → b
+//   ( txn_clog m )                      → Clog
+//   ( tuple_visible clog s tuple )      → b
 //   ( txn_horizon m xid cid )           → Horizon   what transaction xid may take out in its statement cid
-//   ( tuple_dead m horizon tuple )      → b    no snapshot sees it any more
+//   ( tuple_dead clog horizon tuple )   → b    no snapshot sees it any more
 //   ( txn_commit m wal x )              → v    durable before it returns
 //   ( txn_finish_readonly m x )         → v    one that wrote nothing
 //   ( txn_abort m wal x )               → v
@@ -49,13 +50,10 @@ $ `stdlib/std/rwlock.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/hashmap.nu`
 $ `stdlib/std/set.nu`
+$ `clog.nu`
 $ `wal.nu`
 $ `logrec.nu`
 $ `heap.nu`
-
-: i XS_RUNNING 0
-: i XS_COMMITTED 1
-: i XS_ABORTED 2
 
 // The id of the bootstrap transaction: committed before anything began
 // (what the catalog's first rows are stamped with).
@@ -99,9 +97,14 @@ $ `heap.nu`
     ( HashMap i i ) waits  // transaction → the resource
 }
 
+: CommitLog {
+    Clog c
+    i end  // no transaction from it on has finished
+}
+
 : TxnMgrImpl {
     ( Locked TxnState ) state
-    ( RwLocked ( Vec u ) ) clog
+    ( RwLocked CommitLog ) clog
     ( Locked LockTable ) locks
     // Commits / aborts / deadlocks so far (statistics).
     Atomic commits
@@ -118,12 +121,11 @@ $ `heap.nu`
 // A manager whose next id is `next` and whose clog is `clog` (both from
 // recovery; a fresh database starts at 2 with an empty clog).
 @ txnmgr_new i next ( Vec u ) clog → TxnMgr {
-    : ( Vec u ) c clog
-    ? < ( vec_len [u] c ) + XID_BOOT 1 { : b _r ( vec_resize_zeroed [u] c + XID_BOOT 1 ) } {}
-    ( vec_put [u] c XID_BOOT # u XS_COMMITTED )
+    ? < ( vec_len [u] clog ) + XID_BOOT 1 { : b _r ( vec_resize_zeroed [u] clog + XID_BOOT 1 ) } {}
+    ( vec_put [u] clog XID_BOOT # u XS_COMMITTED )
     ^ @ TxnMgr { ( arc_new [TxnMgrImpl] @ TxnMgrImpl {
             ( locked_new [TxnState] @ TxnState { next ( vec_new [i] ) ( vec_new [i] ) } )
-            ( rw_new [( Vec u )] c )
+            ( rw_new [CommitLog] @ CommitLog { ( clog_of_bytes clog ) ( vec_len [u] clog ) } )
             ( locked_new [LockTable] @ LockTable { ( vec_new [( Vec LockEntry )] ) ( map_new [i i] ) ( vec_new [i] ) ( map_new [i ( Vec i )] ) ( map_new [i i] ) } )
             ( atomic_new 0 ) ( atomic_new 0 ) ( atomic_new 0 )
         } ) }
@@ -141,22 +143,32 @@ $ `heap.nu`
 
 // ── the commit log ─────────────────────────────────────────────────────
 
+// The commit log for a reader that asks for many: it knows every transaction
+// that has finished by now.
+@ txn_clog TxnMgr m → Clog {
+    : ( RGuard CommitLog ) g ( rw_read [CommitLog] . ( arc_get [TxnMgrImpl] . m a ) clog )
+    ^ ( Clog_share . ( rguard_get [CommitLog] g ) c )
+}
+
 @ clog_get TxnMgr m i xid → i {
-    : ( RGuard ( Vec u ) ) g ( rw_read [( Vec u )] . ( arc_get [TxnMgrImpl] . m a ) clog )
-    : ( Vec u ) c ( rguard_get [( Vec u )] g )
-    ? >= xid ( vec_len [u] c ) { ^ XS_RUNNING } {}
-    ^ # i ( vec_at [u] c xid )
+    : ( RGuard CommitLog ) g ( rw_read [CommitLog] . ( arc_get [TxnMgrImpl] . m a ) clog )
+    ^ ( clog_at . ( rguard_get [CommitLog] g ) c xid )
 }
 
 @ clog_set TxnMgr m i xid i st → v {
-    : ( WGuard ( Vec u ) ) g ( rw_write [( Vec u )] . ( arc_get [TxnMgrImpl] . m a ) clog )
-    : ( Vec u ) c ( wguard_get [( Vec u )] g )
-    ? >= xid ( vec_len [u] c ) { : b _r ( vec_resize_zeroed [u] c + xid 4096 ) } {}
-    ( vec_put [u] c xid # u st )
+    ( rw_update [CommitLog] . ( arc_get [TxnMgrImpl] . m a ) clog \ inout CommitLog l → v {
+        ? ! ( clog_has_room . l c xid ) { = . l c ( clog_grown . l c xid ) } {}
+        ( clog_mark . l c xid st )
+        ? >= xid . l end { = . l end + xid 1 } {}
+    } )
 }
 
-// A copy of the clog (for a checkpoint to write out).
-@ clog_copy TxnMgr m → ( Vec u ) { ^ ( rw_get [( Vec u )] . ( arc_get [TxnMgrImpl] . m a ) clog ) }
+// The clog as a checkpoint writes it out.
+@ clog_copy TxnMgr m → ( Vec u ) {
+    : ( RGuard CommitLog ) g ( rw_read [CommitLog] . ( arc_get [TxnMgrImpl] . m a ) clog )
+    : CommitLog l ( rguard_get [CommitLog] g )
+    ^ ( clog_bytes . l c . l end )
+}
 
 // ── transactions ───────────────────────────────────────────────────────
 
@@ -265,37 +277,39 @@ $ `heap.nu`
     ^ F
 }
 
-// Did `x` commit before the snapshot was taken?
-@ snap_committed TxnMgr m Snapshot s i x → b {
+// Did `x` commit before the snapshot was taken? (`c` is the log from after that.)
+@ snap_committed Clog c Snapshot s i x → b {
     ? == x XID_BOOT { ^ T } {}
     ? >= x . s xmax { ^ F } {}
     ? & >= x . s xmin ( __snap_active s x ) { ^ F } {}
-    ^ == ( clog_get m x ) XS_COMMITTED
+    ^ == ( clog_at c x ) XS_COMMITTED
 }
 
+@ snap_copy Snapshot s → Snapshot { ^ @ Snapshot { . s xid . s cid . s xmin . s xmax ( vec_clone [i] . s active ) } }
+
 // Is the version `t` (a tuple's bytes) part of what snapshot `s` sees?
-@ tuple_visible TxnMgr m Snapshot s ( Slice u ) t → b {
+@ tuple_visible Clog c Snapshot s ( Slice u ) t → b {
     : i xmin ( th_xmin t )
     ? == xmin . s xid {
         ? >= ( th_cmin t ) . s cid { ^ F } {}
     } {
-        ? ! ( snap_committed m s xmin ) { ^ F } {}
+        ? ! ( snap_committed c s xmin ) { ^ F } {}
     }
     : i xmax ( th_xmax t )
     ? == xmax 0 { ^ T } {}
     ? == xmax . s xid { ^ >= ( th_cmax t ) . s cid } {}
-    ^ ! ( snap_committed m s xmax )
+    ^ ! ( snap_committed c s xmax )
 }
 
 // Is the version `t` one that no snapshot sees, now or later? Its maker
 // aborted, or the transaction that deleted it committed and is below `horizon`
 // (txn_horizon). Or the transaction that asks made it and deleted it, in an
 // earlier statement: whether it commits or not, no other ever sees it.
-@ tuple_dead TxnMgr m Horizon horizon ( Slice u ) t → b {
+@ tuple_dead Clog c Horizon horizon ( Slice u ) t → b {
     : i xmax ( th_xmax t )
     ? & & != xmax 0 == xmax . horizon xid & == xmax ( th_xmin t ) < ( th_cmax t ) . horizon cid { ^ T } {}
-    ? & != xmax 0 < xmax . horizon below { ? == ( clog_get m xmax ) XS_COMMITTED { ^ T } {} } {}
-    ^ == ( clog_get m ( th_xmin t ) ) XS_ABORTED
+    ? & != xmax 0 < xmax . horizon below { ? == ( clog_at c xmax ) XS_COMMITTED { ^ T } {} } {}
+    ^ == ( clog_at c ( th_xmin t ) ) XS_ABORTED
 }
 
 // ── the lock manager ───────────────────────────────────────────────────

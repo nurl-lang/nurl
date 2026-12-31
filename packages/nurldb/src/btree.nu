@@ -46,6 +46,7 @@
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/atomic.nu`
 $ `page.nu`
@@ -63,7 +64,7 @@ $ `keys.nu`
 : i BTF_ROOT 1
 
 // The longest key an index takes (columns and TID): a node holds at least
-// seven, so a split always leaves room in both halves.
+// seven, so a split by bytes always leaves room in both halves (__bt_half).
 : i BT_MAX_KEY 1032
 // The room one entry needs at most (slot, length, key, child).
 : i BT_MAX_ENTRY 1040
@@ -100,6 +101,16 @@ $ `keys.nu`
 @ index_key Index t ( Vec Value ) row i tid → ( Vec u ) {
     : IndexImpl x ( arc_get [IndexImpl] . t a )
     ^ ( key_of_row row . x cols . x types tid )
+}
+
+// The types `types` of a table's columns, with a minus for the ones this index does
+// not have: what index_key asks of a row (value.nu's row_decode_into).
+@ index_reads Index t ( Vec i ) types → ( Vec i ) {
+    : IndexImpl x ( arc_get [IndexImpl] . t a )
+    : ( Vec i ) out ( vec_with_cap [i] ( vec_len [i] types ) )
+    ~ ty types { ( vec_push [i] out - 0 ty ) }
+    ~ c . x cols { ( vec_put [i] out c ( vec_at [i] types c ) ) }
+    ^ out
 }
 
 // ── node operations (pure: no log, no latch) ──────────────────────────
@@ -249,6 +260,19 @@ $ `keys.nu`
     ( __bt_image st root )
     ( __bt_image st anchor )
     ^ ( page_write_pid anchor )
+}
+
+// Begin the tree of `ix` again, with an empty root leaf. (Nobody else uses it
+// yet; the pages it had stay unused.)
+@ bt_renew Store st Index ix → v {
+    : IndexImpl x ( arc_get [IndexImpl] . ix a )
+    : PageWrite anchor ( pool_write . st pool . x anchor )
+    : PageWrite root ( pool_new_page . st pool PT_LEAF )
+    ( bt_init ( page_bytes_mut root ) 0 T )
+    ( pg_set_aux ( page_bytes_mut anchor ) ( page_write_pid root ) )
+    ( __bt_image st root )
+    ( __bt_image st anchor )
+    ( atomic_store . x root ( page_write_pid root ) )
 }
 
 // The root an anchor page names.
@@ -405,6 +429,39 @@ $ `keys.nu`
     ^ ( __bt_compact st w need )
 }
 
+// The entries of the node `p` and one more, `key` at position `pos`, as one row:
+// the k-th key of it, and its child in an inner node.
+@ __bt_row_key ( Slice u ) p i pos ( Slice u ) key i k → ( Slice u ) { ^ ? == k pos key ( bt_key p ? < k pos k - k 1 ) }
+
+@ __bt_row_child ( Slice u ) p i pos i child i k → i { ^ ? == k pos child ( bt_child p ? < k pos k - k 1 ) }
+
+// How many entries of that row the left half gets: the fewest that hold half of
+// its bytes. (By their number would not do: a few long keys behind many short
+// ones do not fit in one half.) The row has no more than a node and an entry, so
+// the left half has less than half of that and an entry more, and the right one
+// no more than half: both fit.
+@ __bt_half ( Slice u ) p i pos ( Slice u ) key b inner → i {
+    : i half / + ( __bt_used p ) ( bt_need ( slice_len [u] key ) inner ) 2
+    : ~ i sum 0
+    : ~ i k 0
+    ~ < sum half {
+        = sum + sum ( bt_need ( slice_len [u] ( __bt_row_key p pos key k ) ) inner )
+        = k + k 1
+    }
+    ^ k
+}
+
+// Rewrite `to_page` to hold entries [from, to) of that row.
+@ __bt_fill ( Slice u ) to_page ( Slice u ) p i pos ( Slice u ) key i child i from i to b inner → v {
+    ( slice_put_u16_le to_page BT_N 0 )
+    ( slice_put_u16_le to_page BT_HI 0 )
+    : ~ i k from
+    ~ < k to {
+        ( bt_put_at to_page - k from ( __bt_row_key p pos key k ) ? inner ( __bt_row_child p pos child k ) 0 inner )
+        = k + k 1
+    }
+}
+
 // Split the full node under `w` into itself and a new right sibling, with
 // the pending entry put in the half it belongs to. The entry the parent
 // needs then — the separator, pointing at the new node — replaces the
@@ -421,26 +478,23 @@ $ `keys.nu`
     : ( Slice u ) rp ( page_bytes_mut nw )
     : ( Vec u ) snap ( slice_to_vec [u] lp )
     : ( Slice u ) sv ( slice_from_vec [u] snap )
-    : i n ( bt_n sv )
-    : i mid / n 2
-    : ( Vec u ) sep ( slice_to_vec [u] ( bt_key sv mid ) )
+    : i n + ( bt_n sv ) 1
+    : i pos ( bt_lower sv iv )
+    : i mid ( __bt_half sv pos iv inner )
+    : ( Vec u ) sep ( slice_to_vec [u] ( __bt_row_key sv pos iv mid ) )
     : b was_root ( bt_is_root sv )
     ( bt_init rp level F )
     ? inner {
-        ( pg_set_aux rp ( bt_child sv mid ) )
-        ( __bt_refill rp sv + mid 1 n T )
+        // (The entry in the middle goes up, and leaves its child here.)
+        ( pg_set_aux rp ( __bt_row_child sv pos . pend child mid ) )
+        ( __bt_fill rp sv pos iv . pend child + mid 1 n T )
     } {
-        ( __bt_refill rp sv mid n F )
+        ( __bt_fill rp sv pos iv 0 mid n F )
         ( pg_set_next rp ( pg_next lp ) )
         ( pg_set_next lp npid )
     }
-    ( __bt_refill lp sv 0 mid inner )
+    ( __bt_fill lp sv pos iv . pend child 0 mid inner )
     ( bt_set_root lp F )
-    ? >= ( slice_bytes_cmp iv ( slice_from_vec [u] sep ) ) 0 {
-        ( bt_put_at rp ( bt_lower rp iv ) iv . pend child inner )
-    } {
-        ( bt_put_at lp ( bt_lower lp iv ) iv . pend child inner )
-    }
     ( __bt_image st nw )
     ( __bt_image st w )
     ? was_root {
@@ -468,96 +522,154 @@ $ `keys.nu`
 
 // ── scans ──────────────────────────────────────────────────────────────
 
-// Call `f` with each entry key from `lo` to `hi` (both inclusive), in
-// order; F from `f` stops. A leaf is copied out and let go before `f`
-// sees its keys: `f` may read the table, or change it. Entries a split
-// moves right while the scan is between leaves are met on the leaf they
-// moved to; ones inserted meanwhile belong to row versions the scan's
-// snapshot does not see either way.
-@ bt_scan Store st Index ix ( Slice u ) lo ( Slice u ) hi ( @ b ( Slice u ) ) f → v {
-    : IndexImpl x ( arc_get [IndexImpl] . ix a )
-    : ( Vec u ) buf ( vec_zeroed [u] PAGE_SIZE )
-    : ( Slice u ) bv ( slice_from_vec [u] buf )
-    : ~ i next NO_PAGE
-    ~ T {
-        ?? ( __bt_leaf_r st x lo ) {
-            T r → {
-                ( slice_copy [u] bv ( page_bytes r ) )
-                = next ( pg_next bv )
-                break
-            }
-            F → {}
-        }
-    }
-    : ~ i k ( bt_lower bv lo )
-    ~ T {
-        : i n ( bt_n bv )
-        ~ < k n {
-            : ( Slice u ) key ( bt_key bv k )
-            ? > ( slice_bytes_cmp key hi ) 0 { ^ } {}
-            ? ! ( f key ) { ^ } {}
-            = k + k 1
-        }
-        ? == next NO_PAGE { ^ } {}
-        {
-            : PageRead r ( pool_read . st pool next )
-            ( slice_copy [u] bv ( page_bytes r ) )
-        }
-        = next ( pg_next bv )
-        = k ( bt_lower bv lo )
-    }
-}
-
-// A scan one entry at a time (a query's index scan): the leaf it is on,
-// copied out, and where in it.
+// A scan one entry at a time, up or down. What one leaf has of the range is
+// copied out and the leaf let go before a key is handed out: who takes it may
+// read the table, or change it. Entries a split moves right while the scan is
+// between leaves are met on the leaf they moved to; ones inserted meanwhile
+// belong to row versions the scan's snapshot does not see either way.
 : BtCursor {
-    ( Vec u ) page
-    i k
-    i next
+    ( Vec u ) keys  // the leaf's entries in the range, one behind the other…
+    ( Vec i ) ends  // …and where each ends
+    i k  // which of them is next
     b started
-    b done
+    b last  // nothing of the range lies beyond this leaf
+    i next  // going up: the leaf to the right
+    ( Vec u ) above  // going down: every key from here on is behind it
 }
 
-@ bt_cursor → BtCursor { ^ @ BtCursor { ( vec_zeroed [u] PAGE_SIZE ) 0 NO_PAGE F F } }
+@ bt_cursor → BtCursor { ^ @ BtCursor { ( vec_new [u] ) ( vec_new [i] ) 0 F F NO_PAGE ( vec_new [u] ) } }
 
-// The next entry key from `lo` up to `hi` (inclusive) into `out`: F at the
-// end of the range.
-@ bt_cursor_next Store st Index ix inout BtCursor c ( Slice u ) lo ( Slice u ) hi inout ( Vec u ) out → b {
-    ? . c done { ^ F } {}
-    : ( Slice u ) bv ( slice_from_vec [u] . c page )
+// What the leaf `p` has from `lo` to `hi`, both inclusive. T when it has a key
+// beyond `hi`.
+@ __bt_take ( Slice u ) p ( Slice u ) lo ( Slice u ) hi inout BtCursor c → b {
+    ( vec_clear [u] . c keys )
+    ( vec_clear [i] . c ends )
+    : i n ( bt_n p )
+    : ~ i k ( bt_lower p lo )
+    ~ < k n {
+        : ( Slice u ) key ( bt_key p k )
+        ? > ( slice_bytes_cmp key hi ) 0 { ^ T } {}
+        ( bytes_extend_slice . c keys key )
+        ( vec_push [i] . c ends ( vec_len [u] . c keys ) )
+        = k + k 1
+    }
+    ^ F
+}
+
+// The k-th key the cursor holds.
+@ __bt_held BtCursor c i k → ( Slice u ) {
+    : i from ? == k 0 0 ( vec_at [i] . c ends - k 1 )
+    ^ ( slice_window [u] ( slice_from_vec [u] . c keys ) from - ( vec_at [i] . c ends k ) from )
+}
+
+// Go to the next leaf that has some of the range. F at its end.
+@ __bt_load_up Store st Index ix inout BtCursor c ( Slice u ) lo ( Slice u ) hi → b {
+    = . c k 0
+    ( vec_clear [i] . c ends )
     ? ! . c started {
+        = . c started T
         : IndexImpl x ( arc_get [IndexImpl] . ix a )
         ~ T {
             ?? ( __bt_leaf_r st x lo ) {
                 T r → {
-                    ( slice_copy [u] bv ( page_bytes r ) )
+                    : ( Slice u ) p ( page_bytes r )
+                    = . c next ( pg_next p )
+                    = . c last ( __bt_take p lo hi c )
                     break
                 }
                 F → {}
             }
         }
-        = . c next ( pg_next bv )
-        = . c k ( bt_lower bv lo )
-        = . c started T
     } {}
-    ~ T {
-        ? < . c k ( bt_n bv ) {
-            : ( Slice u ) key ( bt_key bv . c k )
-            ? > ( slice_bytes_cmp key hi ) 0 { = . c done T ^ F } {}
-            = . c k + . c k 1
-            ( vec_clear [u] out )
-            : ~ i j 0
-            ~ < j ( slice_len [u] key ) { ( vec_push [u] out # u ( slice_byte key j ) ) = j + j 1 }
-            ^ T
-        } {}
-        ? == . c next NO_PAGE { = . c done T ^ F } {}
-        {
-            : PageRead r ( pool_read . st pool . c next )
-            ( slice_copy [u] bv ( page_bytes r ) )
-        }
-        = . c next ( pg_next bv )
-        = . c k ( bt_lower bv lo )
+    ~ == 0 ( vec_len [i] . c ends ) {
+        ? | . c last == . c next NO_PAGE { ^ F } {}
+        : PageRead r ( pool_read . st pool . c next )
+        : ( Slice u ) p ( page_bytes r )
+        = . c next ( pg_next p )
+        = . c last ( __bt_take p lo hi c )
     }
+    ^ T
+}
+
+// The next entry key from `lo` up to `hi` (inclusive) into `out`: F at the
+// end of the range.
+@ bt_cursor_next Store st Index ix inout BtCursor c ( Slice u ) lo ( Slice u ) hi inout ( Vec u ) out → b {
+    ? | ! . c started == . c k ( vec_len [i] . c ends ) { ? ! ( __bt_load_up st ix c lo hi ) { ^ F } {} } {}
+    ( vec_clear [u] out )
+    ( bytes_extend_slice out ( __bt_held c . c k ) )
+    = . c k + . c k 1
+    ^ T
+}
+
+// Call `f` with each entry key from `lo` to `hi` (both inclusive), in
+// order; F from `f` stops.
+@ bt_scan Store st Index ix ( Slice u ) lo ( Slice u ) hi ( @ b ( Slice u ) ) f → v {
+    : ~ BtCursor c ( bt_cursor )
+    ~ T {
+        ? ! ( __bt_load_up st ix c lo hi ) { ^ } {}
+        ~ < . c k ( vec_len [i] . c ends ) {
+            ? ! ( f ( __bt_held c . c k ) ) { ^ } {}
+            = . c k + . c k 1
+        }
+    }
+}
+
+// What of `lo` to `above` (which is not in it) the leaf with the greatest keys
+// below `above` has. Every key of the index from the new `above` up to the old one
+// is in that leaf: the next one to the left is found the same way. F when the
+// root moved (start again).
+//
+// A leaf has no link to its left neighbour: the separators met on the way down
+// say where it begins. So each leaf costs a descent, and a split meanwhile hides
+// nothing: what the range held when the descent went by, the leaf has.
+@ __bt_load_down Store st IndexImpl x inout BtCursor c ( Slice u ) lo → b {
+    : ~ ( Vec u ) low ( vec_new [u] )
+    : ~ b least T
+    : ~ PageRead cur ( pool_read . st pool ( atomic_load . x root ) )
+    ? ! ( bt_is_root ( page_bytes cur ) ) { ^ F } {}
+    ~ T {
+        : ~ i child 0
+        {
+            : ( Slice u ) p ( page_bytes cur )
+            ? == ( bt_level p ) 0 { break } {}
+            // (A child begins with its separator: below `above` is the one
+            // before the first that is not below it.)
+            : i pos ( bt_lower p ( slice_from_vec [u] . c above ) )
+            ? == pos 0 { = child ( pg_aux p ) } {
+                = child ( bt_child p - pos 1 )
+                ( vec_clear [u] low )
+                ( bytes_extend_slice low ( bt_key p - pos 1 ) )
+                = least F
+            }
+        }
+        : PageRead nxt ( pool_read . st pool child )
+        = cur nxt
+    }
+    : ( Vec u ) above . c above
+    : b _more ( __bt_take ( page_bytes cur ) lo ( slice_from_vec [u] above ) c )
+    = . c k ( vec_len [i] . c ends )
+    = . c last | least < ( slice_bytes_cmp ( slice_from_vec [u] low ) lo ) 0
+    = . c above low
+    ^ T
+}
+
+// As bt_cursor_next, from `hi` down to `lo`. A cursor goes one way.
+@ bt_cursor_prev Store st Index ix inout BtCursor c ( Slice u ) lo ( Slice u ) hi inout ( Vec u ) out → b {
+    ? ! . c started {
+        = . c started T
+        // (The least key above `hi`.)
+        ( bytes_extend_slice . c above hi )
+        ( vec_push [u] . c above # u 0 )
+    } {}
+    ~ == . c k 0 {
+        ? . c last { ^ F } {}
+        : IndexImpl x ( arc_get [IndexImpl] . ix a )
+        ~ T { ? ( __bt_load_down st x c lo ) { break } {} }
+    }
+    = . c k - . c k 1
+    ( vec_clear [u] out )
+    ( bytes_extend_slice out ( __bt_held c . c k ) )
+    ^ T
 }
 
 // ── delete ─────────────────────────────────────────────────────────────
@@ -594,6 +706,15 @@ $ `keys.nu`
 }
 
 // ── redo ───────────────────────────────────────────────────────────────
+
+// Can the record `r` be applied to `p`? Always, in the log of a nurldb that splits
+// its nodes right (db.nu's META_INDEXES).
+@ bt_redo_fits ( Slice u ) p ( Slice u ) r → b {
+    : i pos ( slice_u16_le r 5 )
+    : i n ( bt_n p )
+    ? == ( rec_kind r ) R_BT_DELETE { ^ < pos n } {}
+    ^ && <= pos n & <= + BT_SLOTS * 2 n PAGE_SIZE >= ( bt_free p ) ( bt_need ( slice_u16_le r 11 ) > ( bt_level p ) 0 )
+}
 
 // Apply an R_BT_INSERT / R_BT_DELETE record `r` to the node `p` it names.
 @ bt_redo ( Slice u ) p ( Slice u ) r → v {

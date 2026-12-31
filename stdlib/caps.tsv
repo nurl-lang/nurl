@@ -314,6 +314,7 @@ nurl_native_constant	compute	computes on its arguments and memory the program ow
 nurl_native_sizeof	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_once_get	mem	allocates, shares or releases memory of the process
 nurl_once_slot	mem	allocates, shares or releases memory of the process
+nurl_once_vec	mem	allocates, shares or releases memory of the process
 nurl_owner_set	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_panic	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_index	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
