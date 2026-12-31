@@ -233,6 +233,22 @@ $ `usd_mesh.nu`
 // changes of all points and normals.
 : UsBlend { i name ( Vec f ) full ( Vec ( Vec f32 ) ) pos ( Vec ( Vec f32 ) ) nrm }
 
+// Which shapes those are, as they are composed there: what a mesh's key says of them.
+@ us_blends_key inout UsStage s UsPrim p inout String key → v {
+    : ( Vec i ) targets ( us_targets s p US_SKEL_BLEND_SHAPE_TARGETS )
+    ~ t targets {
+        : UsPrim b ( us_prim_at s t )
+        : UsIndex ix ( vec_at [UsIndex] . s indexes . b index )
+        ( string_push_char key 98 )
+        : ~ i k . b from
+        ~ < k ( vec_len [UsSite] . ix sites ) {
+            : UsSite a ( vec_at [UsSite] . ix sites k )
+            ( string_push_int key . a layer ) ( string_push_char key 58 ) ( string_push_int key . a spec ) ( string_push_char key 32 )
+            = k + k 1
+        }
+    }
+}
+
 @ us_blends inout UsStage s UsPrim p i points → ( Vec UsBlend ) {
     : ( Vec UsBlend ) out ( vec_new [UsBlend] )
     : ( Vec i ) names ( us_words_of s ( us_attr s p US_SKEL_BLEND_SHAPES ) 0.0 )
@@ -312,7 +328,7 @@ $ `usd_mesh.nu`
             : ~ i j 0
             ~ < j ( vec_len [Part] parts ) {
                 : ( Vec i32 ) point ( vec_at [( Vec i32 )] . from points j )
-                ? ( us_may . s state ( vec_len [i32] point ) 24 ) {} { ^ }
+                ? & ( us_may . s state ( vec_len [i32] point ) 24 ) ( us_may . s state ( _tx_name_room ( us_text_len . s names . b name ) ) 1 ) {} { ^ }
                 : ( Vec f32 ) dn ( vec_at [( Vec f32 )] . b nrm k )
                 : Morph m @ Morph {
                     ( us_text_name . s names . b name ) ( poly_deltas ( vec_at [( Vec f32 )] . b pos k ) point place )

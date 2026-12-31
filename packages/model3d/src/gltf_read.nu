@@ -577,7 +577,9 @@ simd @ __most ( Slice u32 ) v → i {
     : ~ i k 0
     : ( Vec JsonAt ) all_targets ( _gl_list . g d pr `targets` )
     ~ t all_targets {
-        : ~ Morph m @ Morph { ( _tx_name ( json_doc_str . g d ( _gl_nth names k ) ) ) ( vec_new [f32] ) ( vec_new [f32] ) }
+        : ( Slice u ) name ( json_doc_str . g d ( _gl_nth names k ) )
+        ? ( _gl_take e ( _tx_name_room ( slice_len [u] name ) ) ) {} { ^ }
+        : ~ Morph m @ Morph { ( _tx_name name ) ( vec_new [f32] ) ( vec_new [f32] ) }
         = . m pos ( __attribute g t none `POSITION` 3 n e )
         = . m nrm ( __attribute g t none `NORMAL` 3 n e )
         ? ( _gl_bad e ) { ^ } {}

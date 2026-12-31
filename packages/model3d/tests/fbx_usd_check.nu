@@ -1489,8 +1489,57 @@ def Mesh "sheet" ( inherits = </shape> ) {}
     ( ok `a picture by its bare name is found in textures` ?? ( tex_open ( beside files ) ( string_from `leaf.png` ) ) { T b → == 1 ( vec_len [u] b ) F → F } )
 }
 
+// A crowd of a thing that a skeleton holds, and shapes that differ where they are composed.
+@ held → v {
+    : ( Vec Beside ) files ( vec_new [Beside] )
+    : s tri `uniform token subdivisionScheme = "none"\nint[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n`
+    : ~ String t ( string_from `( metersPerUnit = 1 )
+def PointInstancer "crowd" { rel prototypes = [</crowd/p>]
+int[] protoIndices = [0, 0]
+point3f[] positions = [(0, 0, 0), (9, 0, 0)]
+def SkelRoot "p" {
+def Skeleton "sk" { uniform token[] joints = ["j"]
+uniform matrix4d[] bindTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))]
+uniform matrix4d[] restTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 7, 1))]
+}
+def Mesh "m" ( prepend apiSchemas = ["SkelBindingAPI"] ) { rel skel:skeleton = </crowd/p/sk>
+int[] primvars:skel:jointIndices = [0] ( interpolation = "constant"
+elementSize = 1 )
+float[] primvars:skel:jointWeights = [1] ( interpolation = "constant"
+elementSize = 1 )
+` )
+    ( string_push_str t tri ) ( string_push_str t `} } }\n` )
+    : Scene crowd ( usd_of `held` ( string_data t ) files 0 )
+    : Seen all ( seen_all crowd -1 0.0 )
+    ( ok `USD: one of a crowd stands as its skeleton holds it` & ( near . . . all box lo z 7.0 1.0e-6 ) ( near . . . all box hi z 7.0 1.0e-6 ) )
+    ( ok `…and the skeleton is gone with the prototype` == 0 ( vec_len [Skin] . crowd skins ) )
+    : ~ String u ( string_from `( metersPerUnit = 1 )
+class SkelRoot "Proto" {
+def SkelAnimation "a" { uniform token[] blendShapes = ["up"]
+float[] blendShapeWeights = [1]
+}
+def Skeleton "sk" { uniform token[] joints = []
+rel skel:animationSource = </Proto/a>
+}
+def BlendShape "B" { uniform vector3f[] offsets = [(0, 0, 5)]
+uniform int[] pointIndices = [0]
+}
+def Mesh "m" { uniform token[] skel:blendShapes = ["up"]
+rel skel:blendShapeTargets = </Proto/B>
+rel skel:skeleton = </Proto/sk>
+` )
+    ( string_push_str u tri )
+    ( string_push_str u `} }\ndef "A" ( references = </Proto> ) {}\ndef "C" ( references = </Proto> ) { over "B" { uniform vector3f[] offsets = [(0, 0, 50)] } }\n` )
+    : Scene two ( usd_of `two` ( string_data u ) files 0 )
+    : ~ f most 0.0
+    : ~ f least 1.0e9
+    ~ m . two meshes { ~ p . m parts { ~ o . p morphs { ~ x . o pos { ? > x 0.0 { = most ( f_max most # f x ) = least ( f_min least # f x ) } {} } } } }
+    ( ok `USD: a shape that is another one there makes another mesh` & ( near most 50.0 1.0e-6 ) ( near least 5.0 1.0e-6 ) )
+}
+
 @ main → i {
     ( depths )
+    ( held )
     ( fbx_nodes `tests/fixtures/nodes_7400.fbx` )
     ( fbx_nodes `tests/fixtures/nodes_7700.fbx` )
     ( fbx_nodes `tests/fixtures/nodes_ascii.fbx` )

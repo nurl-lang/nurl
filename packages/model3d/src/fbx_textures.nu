@@ -28,6 +28,7 @@ $ `textscan.nu`
     ( Vec TexSource ) sources
     ( HashMap String i ) names  // a source by its name
     ( HashMap String i ) made  // a scene's texture by what it was made of, or by what it shows
+    ( HashMap String i ) told  // what the alpha of a source says, by how it is read
     ( Vec i ) lost  // sources that could be read and are in no texture
     i open  // how many bytes of pixels more may be opened
     i room  // …may be made and kept
@@ -39,7 +40,7 @@ $ `textscan.nu`
 : i TEX_ROOM 67108864
 : i TEX_MOST 1032
 
-@ tex_pool → TexPool { ^ @ TexPool { ( vec_new [TexSource] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [i] ) TEX_ROOM TEX_ROOM * 4 TEX_ROOM } }
+@ tex_pool → TexPool { ^ @ TexPool { ( vec_new [TexSource] ) ( map_new [String i] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [i] ) TEX_ROOM TEX_ROOM * 4 TEX_ROOM } }
 
 // The material goes without that source.
 @ tex_lose TexPool p i source → v { ( vec_push [i] . p lost source ) }
@@ -449,6 +450,17 @@ inline @ __raw ( Slice u ) d i lane i at → i {
 // Does the picture's alpha say anything: 0 no, 1 only on and off, 2 between.
 @ tex_alpha TexPool p TexChannel c → i {
     ? ( tex_there p . c source ) {} { ^ 0 }
+    // (many materials may ask the same of one picture)
+    : ~ String key ( string_new )
+    ( string_push_int key . c source ) ( string_push_char key 32 ) ( string_push_int key . c channel ) ( string_push_char key 32 )
+    ( string_push_float key . c scale ) ( string_push_char key 32 ) ( string_push_float key . c bias ) ( string_push_char key ? . c light 108 32 )
+    ?? ( map_get [String i] . p told key \ String x → i { ^ ( hash_untrusted_bytes ( string_bytes x ) ) } \ String x String y → b { ^ ( string_eq x y ) } ) { T v → { ^ v } F → {} }
+    : i said ( __alpha p c )
+    : ?i _o ( map_set [String i] . p told key said \ String x → i { ^ ( hash_untrusted_bytes ( string_bytes x ) ) } \ String x String y → b { ^ ( string_eq x y ) } )
+    ^ said
+}
+
+@ __alpha TexPool p TexChannel c → i {
     ^ ?? . ( vec_at [TexSource] . p sources . c source ) img {
         T im → {
             : i n * . im width . im height

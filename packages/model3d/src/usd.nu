@@ -105,7 +105,7 @@ $ `usd_skel.nu`
     : UsPrim root ( us_prim_at . b s US_ROOT )
     : UsAbove none @ UsAbove { -1 0 F F 0 0 ( vec_new [i] ) }
     ( __below b root none sc )
-    ( __tie b sc )
+    ( __tie b 0 sc )
     ? ( us_bad . . b s state ) {} { ( __refine b sc ) }
     ( __sides b sc )
     ( tex_tell_missing . . b looks pool sc )
@@ -240,7 +240,7 @@ $ `usd_skel.nu`
 
 // A mesh is what it is made of: every place that says something about it
 // besides where it stands (and when, if it says something for times), the materials it wears, and the shapes that move it.
-@ __mesh_key UsBuild b UsPrim p b cloud ( Vec UsWorn ) worn i anim → String {
+@ __mesh_key inout UsBuild b UsPrim p b cloud ( Vec UsWorn ) worn i anim → String {
     : ~ String key ( string_from ? cloud `cloud ` `` )
     : UsIndex ix ( vec_at [UsIndex] . . b s indexes . p index )
     : ~ i k . p from
@@ -256,6 +256,7 @@ $ `usd_skel.nu`
     }
     ~ w worn { ( string_push_char key 109 ) ( string_push_int key . w number ) }
     ( string_push_char key 97 ) ( string_push_int key anim )
+    ? cloud {} { ( us_blends_key . b s p key ) }
     ^ key
 }
 
@@ -644,14 +645,17 @@ $ `usd_skel.nu`
     } {}
 }
 
-// Meshes to their skeletons, which are all there now.
-@ __tie inout UsBuild b inout Scene sc → v {
+// Meshes to their skeletons, which are all there now: those of number `first` on.
+@ __tie inout UsBuild b i first inout Scene sc → v {
     : ( HashMap i i ) rigs ( map_new [i i] )
     : ~ i k 0
     ~ x . b bones { ( _us_keep rigs . x path k ) = k + k 1 }
     // (a mesh that stands many times on one skeleton wears one skin)
     : ( HashMap i i ) worn ( map_new [i i] )
-    ~ m . b bound {
+    : ~ i at first
+    ~ < at ( vec_len [UsBound] . b bound ) {
+        : UsBound m ( vec_at [UsBound] . b bound at )
+        = at + at 1
         : i rig ( _us_find rigs . m skeleton )
         ? >= rig 0 {
             : i pair | << rig 32 . m mesh
@@ -769,7 +773,7 @@ $ `usd_skel.nu`
     : ~ i numbers 0
     ~ p . ( vec_at [Mesh] . sc meshes . nd mesh ) parts {
         = numbers + + + numbers * 24 ( part_vertices p ) ( vec_len [u32] . p idx ) + ( vec_len [f32] . p uv1 ) ( vec_len [f32] . p col )
-        ~ t . p morphs { = numbers + numbers + ( vec_len [f32] . t pos ) ( vec_len [f32] . t nrm ) }
+        ~ t . p morphs { = numbers + + numbers / ( _tx_name_room ( string_len . t name ) ) 4 + ( vec_len [f32] . t pos ) ( vec_len [f32] . t nrm ) }
     }
     ? ( us_stage_may . b s numbers 4 ) {} { ^ . nd mesh }
     : ~ Mesh m ( mem_dup ( vec_at [Mesh] . sc meshes . nd mesh ) )
@@ -777,6 +781,28 @@ $ `usd_skel.nu`
     : i to ( scene_mesh sc m )
     ( vec_push [UsShaped] . b shaped @ UsShaped { to . nd mesh } )
     ( _us_keep_text . b meshes key to )
+    ^ to
+}
+
+// A node's mesh as its skeleton holds it at the start, told from where nodes without a parent
+// stand: one of a crowd has no skeleton of its own. -1: there is no room for it.
+@ __as_worn inout UsBuild b i node Pose at inout Scene sc → i {
+    : SceneNode nd ( vec_at [SceneNode] . sc nodes node )
+    : Mesh src ( vec_at [Mesh] . sc meshes . nd mesh )
+    : ~ i numbers 0
+    ~ p . src parts { = numbers + + + numbers * 24 ( part_vertices p ) ( vec_len [u32] . p idx ) + ( vec_len [f32] . p uv1 ) ( vec_len [f32] . p col ) }
+    ? ( us_stage_may . b s numbers 4 ) {} { ^ -1 }
+    : ~ Mesh m ( mesh_new ( string_data . src name ) )
+    : ~ i k 0
+    ~ < k ( vec_len [Part] . src parts ) {
+        : ~ Part p ( pose_part sc at node k )
+        = . p joints ( vec_new [i32] )
+        = . p weights ( vec_new [f32] )
+        ( vec_push [Part] . m parts p )
+        = k + k 1
+    }
+    : i to ( scene_mesh sc m )
+    ( vec_push [UsShaped] . b shaped @ UsShaped { to . nd mesh } )
     ^ to
 }
 
@@ -789,6 +815,7 @@ $ `usd_skel.nu`
     : i motions ( vec_len [Motion] . b motions )
     : i bones ( vec_len [UsBones] . b bones )
     : i bound ( vec_len [UsBound] . b bound )
+    : i skins ( vec_len [Skin] . sc skins )
     : b same . b same
     : ~ UsAbove from ( mem_dup here )
     // (told from the instancer: the axes stay the file's)
@@ -797,6 +824,10 @@ $ `usd_skel.nu`
     ( __prim b ( us_prim_at . b s path ) from sc )
     = . b same same
     : i n - ( vec_len [SceneNode] . sc nodes ) first
+    ( __tie b bound sc )
+    : b worn > ( vec_len [Skin] . sc skins ) skins
+    ? & worn ! ( us_stage_may . b s ( vec_len [SceneNode] . sc nodes ) 128 ) { ^ out } {}
+    : Pose at ( pose_at ? worn sc ( scene_new `` ) -1 0.0 )
     : ( Vec Aff ) world ( vec_with_cap [Aff] n )
     : ( Vec b ) unseen ( vec_with_cap [b] n )  // it, or what it hangs under
     : ~ i k 0
@@ -809,7 +840,10 @@ $ `usd_skel.nu`
         ( vec_push [Aff] world w )
         : b dark | . nd hidden ? & >= up 0 < up k ( vec_at [b] unseen up ) F
         ( vec_push [b] unseen dark )
-        ? & >= . nd mesh 0 ! dark { ( vec_push [UsPiece] out @ UsPiece { ( __as_shaped b nd sc ) w } ) } {}
+        ? & >= . nd mesh 0 ! dark {
+            : i held ? >= . nd skin 0 ( __as_worn b + first k at sc ) -1
+            ( vec_push [UsPiece] out ? >= held 0 @ UsPiece { held ( aff_one ) } @ UsPiece { ( __as_shaped b nd sc ) w } )
+        } {}
         = k + k 1
     }
     = k crowds
@@ -828,6 +862,7 @@ $ `usd_skel.nu`
     : b _c ( vec_truncate [Motion] . b motions motions )
     : b _d ( vec_truncate [UsBones] . b bones bones )
     : b _e ( vec_truncate [UsBound] . b bound bound )
+    : b _f ( vec_truncate [Skin] . sc skins skins )
     ^ out
 }
 

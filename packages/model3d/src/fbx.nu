@@ -308,7 +308,7 @@ $ `fbx_nodes.nu`
             : ~ i j 0
             ~ < j ( vec_len [Part] . mesh parts ) {
                 : ( Vec i32 ) point ( vec_at [( Vec i32 )] . from points j )
-                ? ( fb_may e ( vec_len [i32] point ) 24 ) {} { ^ }
+                ? & ( fb_may e ( vec_len [i32] point ) 24 ) ( fb_may e ( _tx_name_room ( string_len ( vec_at [String] . c names k ) ) ) 1 ) {} { ^ }
                 : Morph m @ Morph {
                     ( _tx_name ( string_bytes ( vec_at [String] . c names k ) ) ) ( poly_deltas dp point place )
                     ? == ( vec_len [f32] dn ) 0 ( vec_new [f32] ) ( poly_normal_deltas dn point . ( vec_at [Part] . mesh parts j ) nrm place )

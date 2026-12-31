@@ -225,10 +225,10 @@ $ `usd_write.nu`
     ( vec_push [Staged] all @ Staged { room ( string_clone part ) ( string_from path ) } )
     ?? ( write_file_bytes ( string_data part ) bytes ) { T _ → {} F _ → { ^ ( __no_way `cannot write ` path ) } }
     // (rights are a group's: first it is that of the file before, and where it cannot be,
-    // a group gets none, nor does anybody that a list names)
+    // nobody but the owner gets any: a list that is gone may have kept somebody out)
     ? >= mode 0 {
         : b ours ?? ( fs_lstat ( string_data part ) ) { T st → | == . st gid group ?? ( fs_set_owner ( string_data part ) -1 group F ) { T _ → T F _ → F } F _ → F }
-        ? ours { ?? ( fs_copy_acl path ( string_data part ) ) { T _ → {} F _ → { ^ ( __no_way `cannot keep who may read ` path ) } } } { = mode & mode ~ 56 }
+        ? ours { ?? ( fs_copy_acl path ( string_data part ) ) { T _ → {} F _ → { ^ ( __no_way `cannot keep who may read ` path ) } } } { = mode & mode ~ 63 }
     } {}
     : b same ?? ( fs_lstat ( string_data part ) ) { T st → | < mode 0 == mode ( stat_mode_bits st ) F _ → F }
     ? same {} { ?? ( set_permissions ( string_data part ) mode ) { T _ → {} F _ → { ^ ( __no_way `cannot keep who may read ` path ) } } }

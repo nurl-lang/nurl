@@ -248,6 +248,9 @@ inline @ _tx_int ( Slice u ) b inout i at → i {
 // letters. A file may use one name thousands of times, and each thing keeps its own.
 : i NAME_MOST 1000
 
+// How many bytes a name takes that is kept so: what a reader charges for each copy of one.
+@ _tx_name_room i len → i { ^ + 48 ? < len NAME_MOST len NAME_MOST }
+
 @ _tx_name ( Slice u ) v → String {
     : ~ i n ( slice_len [u] v )
     ? > n NAME_MOST {

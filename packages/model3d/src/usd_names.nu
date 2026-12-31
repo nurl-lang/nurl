@@ -323,6 +323,8 @@ $ `stdlib/std/hash_keyed.nu`
 // …as what a thing in a scene is called.
 @ us_text_name UsNames n i name → String { ^ ( _tx_name ( string_bytes ( us_text n name ) ) ) }
 
+@ us_text_len UsNames n i name → i { ^ ? & > name 0 < name ( vec_len [String] . n text ) ( string_len ( vec_at [String] . n text name ) ) 0 }
+
 @ us_text UsNames n i name → String {
     ^ ? & > name 0 < name ( vec_len [String] . n text ) ( string_clone ( vec_at [String] . n text name ) ) ( string_new )
 }

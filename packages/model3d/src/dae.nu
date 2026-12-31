@@ -859,7 +859,7 @@ inline @ __pick DaeSource s i k i c f or → f {
             : DaeSource p0 ( vec_at [DaeSource] . x read at0 )
             : DaeSource p1 ( vec_at [DaeSource] . x read at1 )
             ~ p parts {
-                ? ( __take e * 12 ( vec_len [i32] . p places ) ) {} { ^ }
+                ? ( __take e + ( _tx_name_room ( string_len name ) ) * 12 ( vec_len [i32] . p places ) ) {} { ^ }
                 : Morph m @ Morph { ( _tx_name ( string_bytes name ) ) ( vec_new [f32] ) ( vec_new [f32] ) }
                 ~ place . p places {
                     : i at # i place
