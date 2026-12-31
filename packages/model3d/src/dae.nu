@@ -411,6 +411,19 @@ inline @ __pick DaeSource s i k i c f or → f {
 // gets the lowest that is free.
 : DaeSaid { i what i offset i set i source }
 
+// What reading them takes: each VERTEX stands for all that its element says.
+@ __said_weight Dae x i prim → i {
+    : ( Vec i ) all ( _xd_children . x d prim `input` )
+    : ~ i n * 64 ( vec_len [i] all )
+    ~ k all {
+        ? ( _tx_eq ( _xd_attr . x d k `semantic` ) `VERTEX` ) {
+            : i source ( _xd_named . x d ( _xd_attr . x d k `source` ) )
+            ? >= source 0 { = n + n * 64 - ( _xd_end . x d source ) source } {}
+        } {}
+    }
+    ^ n
+}
+
 @ __said Dae x i prim → ( Vec DaeSaid ) {
     : ( Vec DaeSaid ) out ( vec_new [DaeSaid] )
     : ( Vec i ) all ( _xd_children . x d prim `input` )
@@ -627,6 +640,7 @@ inline @ __pick DaeSource s i k i c f or → f {
     : XmDoc d . x d
     : i kind ? ( _xd_is d k `triangles` ) 1 ? ( _xd_is d k `polylist` ) 2 ? ( _xd_is d k `polygons` ) 3 ? ( _xd_is d k `tristrips` ) 4 ? ( _xd_is d k `trifans` ) 5 0
     ? == kind 0 { ^ @ ?DaePart { F } } {}
+    ? ( __take e ( __said_weight x k ) ) {} { ^ @ ?DaePart { F } }
     : ( Vec DaeSaid ) said ( __said x k )
     ~ q said { ? >= . q offset 64 { ( __wrong e `a corner of too many numbers` ) ^ @ ?DaePart { F } } {} }
     ? < ( __input said DAE_POS -1 ) 0 { ^ @ ?DaePart { F } } {}
@@ -1285,6 +1299,27 @@ inline @ __pick DaeSource s i k i c f or → f {
     ^ first
 }
 
+// The scene's node of a joint for a skin worn at `at`: under the skeleton that the
+// skin names, of its instances the nearest; where it names none that has the
+// joint, the nearest of all.
+@ __joint_node DaeRigs o DaeWorld w ( Vec i ) roots i element i at → i {
+    : i n ( __nearest o w element at )
+    ? | == 0 ( vec_len [i] . o from ) < n 0 { ^ n } {}
+    : i lo ( vec_at [i] . o from element )
+    : i hi ( vec_at [i] . o from + element 1 )
+    ? < - hi lo 2 { ^ n } {}
+    ~ r roots {
+        : i top ( __nearest o w r at )
+        ? >= top 0 {
+            : i end ( vec_at [i] . o ends top )
+            ? & >= n top < n end { ^ n } {}
+            : i k ( __not_before . o all lo hi top )
+            ? & < k hi < ( vec_at [i] . o all ? < k hi k lo ) end { ^ ( vec_at [i] . o all k ) } {}
+        } {}
+    }
+    ^ n
+}
+
 // The nodes under element r by their sids, in `under` as `r sid`.
 @ __index Dae x DaeWorld w i r ( Dict i ) under → v {
     : ~ i k r
@@ -1344,11 +1379,12 @@ inline @ __pick DaeSource s i k i c f or → f {
                 }
             }
         } {}
+        : ( Vec i ) roots ? few ( vec_clone [i] . q roots ) ( vec_new [i] )
         ~ name . q names {
             : ~ i n ( __joint x w name . q roots few under )
             ? < n 0 { = n ?? ( dict_get [i] sids ( string_data name ) ) { T v → v F → -1 } } {}
             ? < n 0 { ( __wrong e `a skin names a joint that is not there` ) ^ } {}
-            ( vec_push [i] . s0 joints ( __nearest rigs w n . q at ) )
+            ( vec_push [i] . s0 joints ( __joint_node rigs w roots n . q at ) )
         }
         ? . q still {
             ? < still 0 { = still ( scene_node sc ( scene_node_new `bind shape` . w root ( nothing ) ) ) } {}

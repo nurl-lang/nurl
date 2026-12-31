@@ -84,13 +84,18 @@ cp out.gltf keep.gltf; mkdir kept; cp keep.gltf kept/a.gltf; printf 'old' >kept/
 if [ -w kept/a.gltf ]; then echo "     (whoever runs this may write everywhere: files that may not be written are not tried)"; else
     ./model3d convert cube.obj kept/a.gltf 2>/dev/null && { echo "FAIL a file that may not be written is"; exit 1; }
     [ "$(cat kept/a.bin)" = old ] || { echo "FAIL a model that was not written took its companion along"; exit 1; }
-    [ "$(ls kept | wc -l)" -eq 2 ] || { ls kept; echo "FAIL something is left behind"; exit 1; }
+    [ "$(ls -A kept | wc -l)" -eq 2 ] || { ls kept; echo "FAIL something is left behind"; exit 1; }
 fi
 chmod 640 kept/a.gltf; rm kept/a.bin; ln -s real.bin kept/a.bin
 ./model3d convert cube.obj kept/a.gltf 2>/dev/null || { echo "FAIL a model over another"; exit 1; }
-[ -L kept/a.bin ] && [ -s kept/real.bin ] && [ "$(ls kept | wc -l)" -eq 3 ] || { ls -l kept; echo "FAIL a link is written through"; exit 1; }
+[ -L kept/a.bin ] && [ -s kept/real.bin ] && [ "$(ls -A kept | wc -l)" -eq 3 ] || { ls -l kept; echo "FAIL a link is written through"; exit 1; }
 [ "$(ls -l kept/a.gltf | cut -c1-10)" = "-rw-r-----" ] || { ls -l kept; echo "FAIL a file keeps who may read it"; exit 1; }
 ./model3d check kept/a.gltf >check.out || { cat check.out; echo "FAIL the model written over another"; exit 1; }
+long=$(printf '%0247d' 0).glb
+./model3d convert cube.obj "kept/$long" 2>/dev/null && ./model3d check "kept/$long" >/dev/null || { echo "FAIL a name as long as names may be"; exit 1; }
+rm "kept/$long"; (umask 027; ./model3d convert cube.obj kept/new.glb 2>/dev/null)
+[ "$(ls -l kept/new.glb | cut -c1-10)" = "-rw-r-----" ] || { ls -l kept; echo "FAIL a new file is as the umask says"; exit 1; }
+[ "$(ls -A kept | wc -l)" -eq 4 ] || { ls -A kept; echo "FAIL something is left behind"; exit 1; }
 echo "ok   a model is written whole or not at all"
 
 splat() { printf 'ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float f_dc_0\nproperty float f_dc_1\nproperty float f_dc_2\nproperty float opacity\nproperty float scale_0\nproperty float scale_1\nproperty float scale_2\nproperty float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\nend_header\n%s 2 3 0 0 0 0 %s 0 0 1 0 0 0\n' "$1" "$2"; }
