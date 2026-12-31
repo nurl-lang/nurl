@@ -47,7 +47,8 @@ $ `stdlib/std/process.nu`
     ^ @ !b IoErr { T & == 2 ( string_count list `(` ) & == 1 ( string_count list ( string_data mine ) ) == 1 ( string_count list ( string_data systems ) ) }
 }
 
-// Windows: the access list of `path`, in that notation.
+// Windows: the access list of `path`, in that notation, but for the flag AI, which
+// tells only which way of making lists has made this one.
 @ access_of s path s scratch → !String IoErr {
     : ( Vec s ) save ( vec_new [s] )
     ( vec_push [s] save path ) ( vec_push [s] save `/save` ) ( vec_push [s] save scratch )
@@ -57,7 +58,8 @@ $ `stdlib/std/process.nu`
     ~ c wide { ? != c 0 { ( string_push_char list # i c ) } {} }
     : i at ( nurl_str_find ( string_data list ) `D:` )
     ( ensure >= at 0 `icacls saves a list` )
-    ^ @ !String IoErr { T ( string_substr list at - ( string_len list ) at ) }
+    : String all ( string_substr list at - ( string_len list ) at )
+    ^ @ !String IoErr { T ( string_replace ( string_replace all `D:AI` `D:` ) `D:PAI` `D:P` ) }
 }
 
 // Windows: a file that waits in the private `directory` takes the list of one that it
