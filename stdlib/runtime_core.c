@@ -13109,8 +13109,9 @@ long long nurl_once_slot(long long id, long long candidate) {
  * lies between blocks that thread writes all the time, and with each write its line
  * leaves the caches of all who read the table: on four threads a SHA-256, whose
  * round constants are such a table, took 1.7 times what it does on one.) Two lines
- * at a time are fetched, so 128. The Vec that is published gives its elements up;
- * one that comes later keeps them. */
+ * at a time are fetched, so 128. The Vec that is published gives its elements up, and
+ * they are wiped, for some are secret (the key of a hash, the tickets' master): there
+ * is one copy, as before. One that comes later keeps them. */
 #define NURL_ONCE_LINE 128
 long long nurl_once_vec(long long id, void *ctl, long long bytes) {
     static void *blocks[NURL_ONCE_SLOTS];      /* where each begins, for leak checkers */
@@ -13126,6 +13127,8 @@ long long nurl_once_vec(long long id, void *ctl, long long bytes) {
     there = nurl_once_slot(id, (long long)(uintptr_t)home);
     if (there != (long long)(uintptr_t)home) { nurl_free(raw); return there; }
     blocks[id] = raw;
+    volatile unsigned char *was = (volatile unsigned char *)(uintptr_t)((long long *)ctl)[0];
+    for (size_t k = 0; k < n; k++) was[k] = 0;
     ((long long *)ctl)[1] = 0;
     return there;
 }

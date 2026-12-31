@@ -8,6 +8,7 @@ $ `stdlib/core/io.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/atomic.nu`
+$ `stdlib/std/rwlock.nu`
 $ `src/clog.nu`
 
 : ~ i g_pass 0
@@ -75,20 +76,21 @@ $ `src/clog.nu`
     ( check `an older list sees a mark in a part that it has` == ( clog_at first 10 ) XS_COMMITTED )
     ( check `…and has none for one behind its parts` && == ( clog_at first 5000 ) XS_RUNNING == ( clog_at later 5000 ) XS_COMMITTED )
 
-    // One marks, in order, and says how far it is; whoever reads after that finds
-    // everything before it marked, and what is once marked stays.
-    : Clog all ( clog_grown ( clog_new ) - n 1 )
+    // One marks, in order, takes a longer list where the log has no room, as txn.nu
+    // does, and says how far it is; whoever reads after that, by the list there is
+    // then, finds everything before it marked, and what is once marked stays.
+    : ( RwLocked Clog ) all ( rw_new [Clog] ( clog_new ) )
     : Atomic done ( atomic_new 0 )
     : Atomic bad ( atomic_new 0 )
     : ( Vec Thread ) ts ( vec_new [Thread] )
     : ~ i t 0
     ~ < t 4 {
-        : Clog mine ( Clog_share all )
         : i step + 7 * t 6
         ?? ( thread_spawn \ → v {
             : ~ i seen 0
             ~ < seen n {
                 = seen ( atomic_load done )
+                : Clog mine { : ( RGuard Clog ) g ( rw_read [Clog] all ) ( Clog_share ( rguard_get [Clog] g ) ) }
                 : ~ i j 0
                 ~ < j seen { ? != ( clog_at mine j ) + 1 % j 2 { ( atomic_add bad 1 ) } {} = j + j * step 11 }
             }
@@ -96,9 +98,19 @@ $ `src/clog.nu`
         = t + t 1
     }
     = k 0
-    ~ < k n { ( clog_mark all k + 1 % k 2 ) = k + k 1 ( atomic_store done k ) }
+    : ~ Clog own ( clog_new )
+    ~ < k n {
+        ? ! ( clog_has_room own k ) {
+            = own ( clog_grown own k )
+            : ( WGuard Clog ) g ( rw_write [Clog] all )
+            ( wguard_update [Clog] g \ inout Clog c → v { = c ( Clog_share own ) } )
+        } {}
+        ( clog_mark own k + 1 % k 2 )
+        = k + k 1
+        ( atomic_store done k )
+    }
     ~ h ts { ( thread_join h ) }
-    ( check `four threads read what one marks` == ( atomic_load bad ) 0 )
+    ( check `four threads read what one marks while the log grows` == ( atomic_load bad ) 0 )
 
     ( nurl_print `clog_test: ` ) ( nurl_print_int g_pass ) ( nurl_print ` passed, ` ) ( nurl_print_int g_fail ) ( nurl_println ` failed` )
     ^ ? == g_fail 0 0 1

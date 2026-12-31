@@ -12,7 +12,7 @@ same, and at the end hold the same.
 
     tests/state_fuzz.py NURLDB [ROUNDS] [SEED]
 """
-import os, random, shutil, sqlite3, subprocess, sys, tempfile
+import os, random, shutil, signal, sqlite3, subprocess, sys, tempfile
 
 DB = os.path.abspath(sys.argv[1])
 ROUNDS = int(sys.argv[2]) if len(sys.argv) > 2 else 20
@@ -31,6 +31,23 @@ def fail(what):
         print(f"FAIL seed {SEED}", what[:1500], flush=True)
 
 
+LIVE = []  # the processes started: none is left behind, however this ends
+
+
+def no_answer(*_):
+    raise SystemExit("FAIL: nurldb has not answered for five minutes")
+
+
+signal.signal(signal.SIGALRM, no_answer)
+
+
+def end_all():
+    signal.alarm(0)
+    for p in LIVE:
+        p.kill()
+        p.wait()
+
+
 class Shell:
     """nurldb on a directory, a statement at a time."""
 
@@ -40,11 +57,13 @@ class Shell:
 
     def start(self):
         self.p = subprocess.Popen([DB, self.path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        LIVE.append(self.p)
         self.ask("SELECT 1")
 
     def ask(self, sql):
         self.marks += 1
         mark = f"mark{self.marks}x"
+        signal.alarm(300)
         self.p.stdin.write(f"{sql};\nSELECT '{mark}';\n".encode())
         self.p.stdin.flush()
         out = b""
@@ -56,6 +75,7 @@ class Shell:
                 self.p.stdout.readline()
                 break
             out += line
+        signal.alarm(0)
         return ("\n".join(out.decode().split("\n")[:-3]) + "\n").replace("nurldb> ", "")
 
     def rows(self, sql):
@@ -303,8 +323,8 @@ class Round:
 for r in range(ROUNDS):
     long_text = R.choice([40, 40, 150, 600, 950])
     work = tempfile.mkdtemp(prefix="nurldb-state.")
-    it = Round(work)
     try:
+        it = Round(work)
         it.tables()
         for _ in range(60):
             if not it.step() or fails > 6:
@@ -317,8 +337,7 @@ for r in range(ROUNDS):
             if sorted(got) != sorted(want):
                 fail(f"round {r}: the table {t} has {len(got)} rows for {len(want)}, or others")
     finally:
-        it.db.p.kill()
-        it.db.p.wait()
+        end_all()
         shutil.rmtree(work, ignore_errors=True)
 print(f"states: {ROUNDS} rounds, {fails} failure(s)")
 sys.exit(1 if fails else 0)

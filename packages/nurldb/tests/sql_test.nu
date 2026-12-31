@@ -191,6 +191,8 @@ $ `src/exec.nu`
     ( check `with an exponent` ( is ( rows s `SELECT 1e3, 2.5E-3, 1e+2 + 1` ) `1000,0.0025,101` ) )
     ( check `the largest INT` ( is ( rows s `SELECT 9223372036854775807, 0 - 9223372036854775807 - 1` ) `9223372036854775807,-9223372036854775808` ) )
     ( check `one more is none` ( is ( tag s `SELECT 9223372036854775808` ) `ERROR: nurldb: a number out of range` ) )
+    ( check `nor for a LIMIT` ( is ( tag s `SELECT 1 LIMIT 9223372036854775808` ) `ERROR: nurldb: a number out of range` ) )
+    ( check `nor for an OFFSET` ( is ( tag s `SELECT 1 LIMIT 1 OFFSET 9223372036854775808` ) `ERROR: nurldb: a number out of range` ) )
     ( check `nor is 1e400` ( is ( tag s `SELECT 1e400` ) `ERROR: nurldb: a number out of range` ) )
     ( check `a sum that does not fit` ( is ( tag s `SELECT 9223372036854775807 + 1` ) `ERROR: nurldb: integer out of range` ) )
     ( check `a difference` ( is ( tag s `SELECT 0 - 9223372036854775807 - 2` ) `ERROR: nurldb: integer out of range` ) )

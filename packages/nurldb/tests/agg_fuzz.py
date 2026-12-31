@@ -11,7 +11,7 @@ texts too long for a page, and rows that were deleted and changed.
 
     tests/agg_fuzz.py NURLDB [ROUNDS] [SEED]
 """
-import math, os, random, shutil, subprocess, sys, tempfile
+import math, os, random, shutil, signal, subprocess, sys, tempfile
 
 DB = os.path.abspath(sys.argv[1])
 ROUNDS = int(sys.argv[2]) if len(sys.argv) > 2 else 20
@@ -29,17 +29,36 @@ def fail(what):
         print("FAIL", what[:900])
 
 
+LIVE = []  # the processes started: none is left behind, however this ends
+
+
+def no_answer(*_):
+    raise SystemExit("FAIL: nurldb has not answered for five minutes")
+
+
+signal.signal(signal.SIGALRM, no_answer)
+
+
+def end_all():
+    signal.alarm(0)
+    for p in LIVE:
+        p.kill()
+        p.wait()
+
+
 class Shell:
     """nurldb's shell: a statement in, its text out."""
 
     def __init__(self, path):
         self.p = subprocess.Popen([DB, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        LIVE.append(self.p)
         self.marks = 0
         self.ask("SELECT 1")
 
     def ask(self, sql):
         self.marks += 1
         mark = f"mark{self.marks}x"
+        signal.alarm(300)
         self.p.stdin.write(f"{sql};\nSELECT '{mark}';\n".encode())
         self.p.stdin.flush()
         out = b""
@@ -51,6 +70,7 @@ class Shell:
                 self.p.stdout.readline()  # (1 row)
                 break
             out += line
+        signal.alarm(0)
         # (The mark's own heading and rule are at the end.)
         return "\n".join(out.decode().split("\n")[:-3]).replace("nurldb> ", "") + "\n"
 
@@ -217,6 +237,7 @@ try:
         sh.close()
         shutil.rmtree(f"{work}/{r}", ignore_errors=True)
 finally:
+    end_all()
     shutil.rmtree(work, ignore_errors=True)
 print(f"aggregates: {ROUNDS} rounds, {asked} queries, {refused} sums refused, {fails} failure(s)")
 sys.exit(1 if fails else 0)

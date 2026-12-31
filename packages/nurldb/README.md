@@ -2,7 +2,7 @@
 
 A relational database in pure NURL, multi-threaded throughout: SQL over
 B+tree-indexed tables, snapshot-isolation transactions, a write-ahead log
-with group commit, crash recovery, and a TCP server — 6 000 lines with
+with group commit, crash recovery, and a TCP server — 8 000 lines with
 no `unsafe` function in them.
 
 ```sh
@@ -130,8 +130,8 @@ tests/plan_cost.sh NURLDB        # what a statement costs in 4n rows against n
 | `txn_test` | visibility by snapshot; 300 rounds of two threads locking in opposite orders, one refused each time |
 | `table_test` | 8 threads insert 16 000 rows; deletes and snapshots; a bank of 64 accounts under 6 writers and 2 readers: conflicts retried, every total right |
 | `btree_test` | key order; 20 000 keys sorted; a cursor over 400 random ranges, up and down, over leaves without a key too; long keys among short ones; 8 writers and 2 readers splitting leaves, inner nodes and the root under each other |
-| `clog_test` | the commit log: 70 000 transactions, each as it was marked, at the ends of its parts too; four threads read while one marks |
-| `db_test` | catalog, a database of an earlier version, unique keys, a waiter for a key a running transaction holds, 10 racing threads, CREATE INDEX on a populated table, reopen |
+| `clog_test` | the commit log: 70 000 transactions, each as it was marked, at the ends of its parts too; four threads read while one marks and the log grows |
+| `db_test` | catalog, a database of an earlier version, one whose upgrade was cut short, one that let a key in twice, unique keys, a waiter for a key a running transaction holds, 10 racing threads, CREATE INDEX on a populated table, reopen |
 | `sql_test` | the SQL above, statement by statement; the plans of `ORDER BY`, `LIMIT` and `JOIN`, that the pages of a query are the whole of it, and numbers at the ends of INT and REAL |
 | `conc_test` | 8 SQL sessions moving money while 2 total it; a 200 000-row GROUP BY on 4 threads and on 1 |
 | `ovf_test` | TEXT of every size edge up to 300 KB, by key, by scan and LIKE, through UPDATEs, a rollback, four threads, a clean close and a crash; the directory lock against this process and another |

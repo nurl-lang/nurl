@@ -156,7 +156,7 @@ $ `value.nu`
                 : ~ i j 0
                 ~ < j ( slice_len [u] digits ) {
                     : i d - ( slice_byte digits j ) 48
-                    // (2^63 is one with a minus before it: `__primary` takes it for no other.)
+                    // (2^63 is one with a minus before it: `__primary` takes it for no other, `__int` for none.)
                     ? && > iv / - 9223372036854775807 d 10 || != iv 922337203685477580 || != d 8 != + j 1 ( slice_len [u] digits ) { ^ @ !( Vec SqlTok ) String { F ( string_from `nurldb: a number out of range` ) } } {}
                     = iv + * iv 10 d
                     = j + j 1
@@ -402,6 +402,8 @@ $ `value.nu`
 @ __int inout P p → i {
     : SqlTok t ( vec_at [SqlTok] . p toks . p pos )
     ? != . t kind TK_INT { ( __err p `a number` ) } {}
+    // (2^63, which only a minus makes a number of)
+    ? < . t ival 0 { ( panic `nurldb: a number out of range` ) } {}
     = . p pos + . p pos 1
     ^ . t ival
 }

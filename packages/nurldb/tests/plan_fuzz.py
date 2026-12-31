@@ -10,7 +10,7 @@ rows of the query without a LIMIT, each once: also where rows are alike.
 
     tests/plan_fuzz.py NURLDB [ROUNDS] [SEED]
 """
-import os, random, shutil, sqlite3, subprocess, sys, tempfile
+import os, random, shutil, signal, sqlite3, subprocess, sys, tempfile
 
 DB = os.path.abspath(sys.argv[1])
 ROUNDS = int(sys.argv[2]) if len(sys.argv) > 2 else 20
@@ -27,17 +27,36 @@ def fail(what):
         print("FAIL", what)
 
 
+LIVE = []  # the processes started: none is left behind, however this ends
+
+
+def no_answer(*_):
+    raise SystemExit("FAIL: nurldb has not answered for five minutes")
+
+
+signal.signal(signal.SIGALRM, no_answer)
+
+
+def end_all():
+    signal.alarm(0)
+    for p in LIVE:
+        p.kill()
+        p.wait()
+
+
 class Shell:
     """nurldb's shell: a statement in, its text out."""
 
     def __init__(self, path):
         self.p = subprocess.Popen([DB, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        LIVE.append(self.p)
         self.marks = 0
         self.ask("SELECT 1")
 
     def ask(self, sql):
         self.marks += 1
         mark = f"mark{self.marks}x"
+        signal.alarm(300)
         self.p.stdin.write(f"{sql};\nSELECT '{mark}';\n".encode())
         self.p.stdin.flush()
         out = b""
@@ -50,6 +69,7 @@ class Shell:
                 self.p.stdout.readline()  # (1 row)
                 break
             out += line
+        signal.alarm(0)
         # (The mark's own heading and rule are at the end.)
         return "\n".join(out.decode().split("\n")[:-3]) + "\n"
 
@@ -111,8 +131,9 @@ def condition(t, simple=False):
 
 for r in range(ROUNDS):
     work = tempfile.mkdtemp(prefix="nurldb-plans.")
-    db, lite = Shell(os.path.join(work, "db")), sqlite3.connect(":memory:")
     try:
+        db, lite = Shell(os.path.join(work, "db")), sqlite3.connect(":memory:")
+
         def both(sql):
             out = db.ask(sql)
             n = lite.execute(sql).rowcount
@@ -180,6 +201,7 @@ for r in range(ROUNDS):
                 plans[name] = plans.get(name, 0) + (name in plan)
         db.close()
     finally:
+        end_all()
         shutil.rmtree(work, ignore_errors=True)
 print(f"plans: {ROUNDS} rounds, {fails} failure(s); met: " + ", ".join(f"{k} {v}" for k, v in sorted(plans.items())))
 sys.exit(1 if fails else 0)

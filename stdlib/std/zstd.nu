@@ -422,11 +422,11 @@ inline @ __zs_opt_relax inout ZsOpt o i k i c0 i off i lmin i lmax → v {
 // All match edges out of position k: the three rep offsets (length 3
 // up — an ML code starts at 3, and a rep is the cheapest offset there
 // is), one hash3 candidate (the length-3 matches the 4-byte hash can
-// never see), and the hash4 chain. Chain candidates are kept only when
-// strictly longer than everything cheaper: the chain yields offsets in
-// increasing order, so for any target length the first candidate that
-// covers it is the cheapest, and each candidate relaxes only the
-// lengths the previous one could not reach.
+// never see), and those of the tree of the places with the same four bytes.
+// A candidate is kept only when strictly longer than everything cheaper: on
+// the way down the tree the offsets grow, so for any target length the first
+// candidate that covers it is the cheapest, and each candidate relaxes only
+// the lengths the previous one could not reach.
 inline @ __zs_opt_matches inout ZsOpt o i k → v {
     : *u p . o p
     : i bstart . o bstart
@@ -1147,9 +1147,9 @@ inline @ __zs_relax_at * i32 costp * i32 blnp * i32 bofp * i32 mlenp i k i c0 i 
             // (The prices that the block before has come to are a better start than
             // any that know nothing of the input.)
             ? | == pos 0 > seed 0 { ( __zs_opt_price_static o pos blen scratch llx mlx seed ) } {}
-            // The chain and the candidate cache are built by the very
+            // The trees grow and the candidates are found in the very
             // first parse of the block; every later parse — later
-            // rounds and the other seed alike — replays the cache.
+            // rounds and the other start alike — replays them.
             ? == seed 0 { ( __zs_opt_parse o ) } { ( __zs_opt_replay o ) }
             ( vec_clear [u] lits )
             ( vec_clear [i] sll )
@@ -1160,8 +1160,9 @@ inline @ __zs_relax_at * i32 costp * i32 blnp * i32 bofp * i32 mlenp i k i c0 i 
             = . reps3p 2 rep2
             ( __zs_opt_extract o src lits sll sml soff reps3p )
             : ~ i round 0
-            // (The prices come to rest: after two rounds that took off less than a
-            // 4,096th each, the ones that are left take off next to nothing.)
+            // (The prices come to rest: after two rounds that took less than a
+            // 4,096th off the best so far, of both starts, the ones that are left
+            // take off next to nothing.)
             : ~ i idle 0
             ~ && <= round extra < idle 2 {
                 ? > round 0 {

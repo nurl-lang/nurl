@@ -103,8 +103,8 @@ $ `stdlib/std/arc.nu`
 // cuts a live ticket short. A process restart draws a new master and
 // invalidates outstanding tickets — a full handshake, not a failure.
 
-// Runtime publish-once slots (stdlib/runtime_core.c nurl_once_slot,
-// offered through vec_publish_once in stdlib/core/vec.nu): the first
+// Runtime publish-once slots (stdlib/runtime_core.c nurl_once_slot and
+// nurl_once_vec, offered through vec_publish_once in stdlib/core/vec.nu): the first
 // non-zero value published into a slot wins; every caller gets the winner
 // back, and once_published reads it on every later use. Slot ids in use across the stdlib:
 //   1  TLS server ticket master (this module)
