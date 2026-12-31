@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.2] — 2027-01-01
+
+Requires NURL 0.109.0.
+
+- FBX asks `src/budget.nu`, too: its arrays, its keys and what is worked out for the corners of
+  its meshes count together. One mesh that is shown with thousands of materials is refused where
+  it was made anew for each: 428 KB took 261 MB.
+
 ## [0.1.1] — 2026-12-31
 
 Requires NURL 0.109.0.

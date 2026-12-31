@@ -67,8 +67,11 @@ $ `fbx_keys.nu`
     : ( Vec i ) data ( fb_float_bits d ( fb_child d rec `KeyAttrDataFloat` ) e )
     : ( Vec i ) refs ( fb_ints d ( fb_child d rec `KeyAttrRefCount` ) e )
     : i m ? < ( vec_len [i] kt ) ( vec_len [f] v ) ( vec_len [i] kt ) ( vec_len [f] v )
+    // bounded: as many keys as the arrays that were asked for
     : ( Vec f ) t ( vec_with_cap [f] m )
+    // bounded: as many keys
     : ( Vec f ) vals ( vec_with_cap [f] m )
+    // bounded: as many keys
     : ( Vec i ) attr ( vec_with_cap [i] m )
     : ~ i at 0
     : ~ i left ? > ( vec_len [i] refs ) 0 ( vec_at [i] refs 0 ) 0
@@ -87,10 +90,15 @@ $ `fbx_keys.nu`
         = k + k 1
     }
     : i n ( vec_len [f] t )
+    // bounded: as many keys as the curve has
     : ( Vec FbHow ) how ( vec_with_cap [FbHow] n )
+    // bounded: as many keys
     : ( Vec f ) s0 ( vec_with_cap [f] n )
+    // bounded: as many keys
     : ( Vec f ) w0 ( vec_with_cap [f] n )
+    // bounded: as many keys
     : ( Vec f ) s1 ( vec_zeroed [f] n )
+    // bounded: as many keys
     : ( Vec f ) w1 ( vec_zeroed [f] n )
     // `sl`, `wl`: what the key before says about this key's left side
     : ~ f sl 0.0
@@ -353,6 +361,7 @@ $ `fbx_keys.nu`
 @ __heard FbFile w ( Vec i ) layers → ( Vec i ) {
     : ~ b solo F
     ~ l layers { ? != 0 ( fb_i w ( fb_obj w l ) `Solo` 0 ) { = solo T } {} }
+    // bounded: the layers of one take: connections of the file
     : ( Vec i ) out ( vec_with_cap [i] ( vec_len [i] layers ) )
     ~ l layers {
         : FbObj o ( fb_obj w l )
@@ -447,7 +456,7 @@ $ `fbx_keys.nu`
 @ fb_is_told FbTake a i object i prop → b { ^ >= ( fb_track_of a object prop ) 0 }
 
 // The times of every key a property has, within the take, into `t`.
-@ fb_times_of FbTake a i object i prop inout KeyRoom room ( Vec f ) t → v {
+@ fb_times_of FbTake a i object i prop inout Budget room ( Vec f ) t → v {
     : ~ i k ( fb_track_of a object prop )
     ~ >= k 0 {
         : FbTrack r ( vec_at [FbTrack] . a tracks k )
@@ -463,7 +472,7 @@ $ `fbx_keys.nu`
 // needs no keys there.)
 @ __repeats FbOut o → b { ^ & != . o how 67 != . o how 75 }
 
-@ __times_in FbTake a i curve inout KeyRoom room ( Vec f ) t → v {
+@ __times_in FbTake a i curve inout Budget room ( Vec f ) t → v {
     ? < curve 0 { ^ } {}
     : FbCurveKeys c ( vec_at [FbCurveKeys] . a curves curve )
     : i n ( vec_len [f] . c t )

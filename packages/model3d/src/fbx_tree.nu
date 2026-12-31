@@ -11,6 +11,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/std/floatbits.nu`
 $ `stdlib/ext/compress.nu`
 $ `textscan.nu`
+$ `budget.nu`
 
 // How a property is held:
 //   I  a: a whole number         F  a: the bits of a double
@@ -32,12 +33,14 @@ $ `textscan.nu`
     TxTens tens
 }
 
-// What went wrong first, how many bytes arrays may still unfold to, and how many
+// What went wrong first, what the file may still ask for, and how many
 // links from what moves to what is moved may still be followed: a file that
 // shares nothing has written each of them out, in more than 16 bytes.
-: FbState { String why i room i links }
+: FbState { String why Budget ask i links }
 
-@ fb_state ( Slice u ) src → FbState { ^ @ FbState { ( string_new ) + 268435456 * 64 ( slice_len [u] src ) + 100000 / ( slice_len [u] src ) 16 } }
+: s FB_OVER `the arrays unfold to far more than the file holds`
+
+@ fb_state ( Slice u ) src → FbState { ^ @ FbState { ( string_new ) ( budget_from PACKED_LEAST ( slice_len [u] src ) ) + 100000 / ( slice_len [u] src ) 16 } }
 
 @ fb_bad FbState e → b { ^ > ( string_len . e why ) 0 }
 
@@ -424,8 +427,8 @@ inline @ __asc_gap ( Slice u ) b inout i at b comma → v {
 // The bytes of a binary array, unpacked.
 @ __unpacked FbDoc d FbProp p inout FbState e → ( Vec u ) {
     : i size * . p b ( __width . p kind )
-    ? > size . e room { ( fb_fail e `the arrays unfold to far more than the file holds` ) ^ ( vec_new [u] ) } {}
-    = . e room - . e room size
+    ? ( budget_take . e ask size ) {} { ( fb_fail e FB_OVER ) ^ ( vec_new [u] ) }
+    // bounded: packed bytes of the file, one array at a time
     : ( Vec u ) in ( slice_to_vec [u] ( slice_window [u] . d src . p a . p c ) )
     ^ ?? ( zlib_decompress_max in ? > size 0 size 1 ) {
         T v → {
@@ -439,9 +442,9 @@ inline @ __asc_gap ( Slice u ) b inout i at b comma → v {
 // Whether the array may be made as `n` numbers of `width` bytes.
 @ fb_may inout FbState e i n i width → b {
     ? ( fb_bad e ) { ^ F } {}
-    ? > * n width . e room { ( fb_fail e `the arrays unfold to far more than the file holds` ) ^ F } {}
-    = . e room - . e room * n width
-    ^ T
+    ? ( budget_may . e ask n width ) { ^ T } {}
+    ( fb_fail e FB_OVER )
+    ^ F
 }
 
 inline @ __num_at ( Slice u ) b i kind i k → f {
@@ -467,6 +470,7 @@ inline @ __int_at ( Slice u ) b i kind i k → i {
     : i n ( fb_count d rec )
     ? | == n 0 ! ( fb_may e n 8 ) { ^ ( vec_new [f] ) } {}
     : FbProp p ( fb_prop d rec 0 )
+    // bounded: asked for just now
     : ( Vec f ) out ( vec_zeroed [f] n )
     : ( Slice f ) o ( slice_from_vec [f] out )
     ? == . p kind 116 { ( __asc_floats d p o e ) ^ out } {}
@@ -511,6 +515,7 @@ inline @ __int_at ( Slice u ) b i kind i k → i {
 
 @ fb_narrow ( Vec f ) v → ( Vec f32 ) {
     : i n ( vec_len [f] v )
+    // bounded: half as many bytes as were asked for
     : ( Vec f32 ) out ( vec_zeroed [f32] n )
     : ( Slice f32 ) o ( slice_from_vec [f32] out )
     : ( Slice f ) x ( slice_from_vec [f] v )
@@ -523,6 +528,7 @@ inline @ __int_at ( Slice u ) b i kind i k → i {
     : i n ( fb_count d rec )
     ? | == n 0 ! ( fb_may e n 8 ) { ^ ( vec_new [i] ) } {}
     : FbProp p ( fb_prop d rec 0 )
+    // bounded: asked for just now
     : ( Vec i ) out ( vec_zeroed [i] n )
     : ( Slice i ) o ( slice_from_vec [i] out )
     ? == . p kind 116 { ( __asc_ints d p o e ) ^ out } {}
@@ -560,6 +566,7 @@ inline @ __int_at ( Slice u ) b i kind i k → i {
 @ fb_i32s FbDoc d i rec inout FbState e → ( Vec i32 ) {
     : ( Vec i ) v ( fb_ints d rec e )
     : i n ( vec_len [i] v )
+    // bounded: half as many bytes as were asked for
     : ( Vec i32 ) out ( vec_zeroed [i32] n )
     : ( Slice i32 ) o ( slice_from_vec [i32] out )
     : ( Slice i ) x ( slice_from_vec [i] v )
@@ -575,6 +582,7 @@ inline @ __int_at ( Slice u ) b i kind i k → i {
     ? & == . p kind 116 >= . d version 7200 { ^ ( fb_ints d rec e ) } {}
     ? != . p kind 102 {
         : ( Vec f ) v ( fb_floats d rec e )
+        // bounded: as many bytes as were asked for
         : ( Vec i ) out ( vec_with_cap [i] ( vec_len [f] v ) )
         ~ x v { ( vec_push [i] out ( f32_to_bits # f32 x ) ) }
         ^ out
@@ -583,6 +591,7 @@ inline @ __int_at ( Slice u ) b i kind i k → i {
     = . q kind 105
     : i n . p b
     ? ! ( fb_may e n 8 ) { ^ ( vec_new [i] ) } {}
+    // bounded: asked for just now
     : ( Vec i ) out ( vec_zeroed [i] n )
     ? >= . q c 0 {
         : ( Vec u ) raw ( __unpacked d q e )

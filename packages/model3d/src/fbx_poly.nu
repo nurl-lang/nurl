@@ -98,6 +98,7 @@ inline @ __elem AttrView a i point i corner i face → i {
 // The value each point has, one after the other, of an attribute by point.
 @ poly_by_points PolyAttr a i width i points → ( Vec f32 ) {
     : AttrView v ( __view a width )
+    // bounded: one value a point, whose places were asked for: twice as many bytes at most
     : ( Vec f32 ) out ( vec_zeroed [f32] * points width )
     : ~ i p 0
     ~ < p points {
@@ -115,6 +116,7 @@ inline @ __elem AttrView a i point i corner i face → i {
     : i n / ( vec_len [f32] . c val ) 4
     : b all == . ov by 4
     ? | all & & == . cv by . ov by == . ov n n & == 0 ( slice_len [i32] . cv ix ) == 0 ( slice_len [i32] . ov ix ) {
+        // bounded: as many as were asked for
         : ( Vec f32 ) val ( vec_clone [f32] . c val )
         : i first ( __elem ov 0 0 0 )
         : ~ i k 0
@@ -123,10 +125,12 @@ inline @ __elem AttrView a i point i corner i face → i {
             ? >= e 0 { ( vec_put [f32] val + * 4 k 3 ( slice_at [f32] . ov val e ) ) } {}
             = k + k 1
         }
+        // bounded: as many as were asked for
         ^ ( poly_attr . c by val ( vec_clone [i32] . c ix ) )
     } {}
     // told by different things: for every corner what it has of each
     : i nf ( poly_faces m )
+    // bounded: asked for with the corners
     : ( Vec f32 ) out ( vec_zeroed [f32] * 4 ( vec_len [i32] . m corner ) )
     : ~ i fc 0
     ~ < fc nf {
@@ -168,6 +172,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
 @ __gather AttrView a i width ( Slice i32 ) corner ( Slice i32 ) vc ( Slice i32 ) vf → ( Vec f32 ) {
     : i n ( slice_len [i32] vc )
     ? == . a by 0 { ^ ( vec_new [f32] ) } {}
+    // bounded: asked for with the corners: no more vertices than those
     : ( Vec f32 ) out ( vec_zeroed [f32] * n width )
     : ( Slice f32 ) o ( slice_from_vec [f32] out )
     : ( Slice f32 ) v . a val
@@ -213,6 +218,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
     : ( Slice f32 ) pos ( slice_from_vec [f32] . m pos )
     : ( Slice i32 ) co ( slice_from_vec [i32] . m corner )
     : ( Slice i32 ) st ( slice_from_vec [i32] . m start )
+    // bounded: asked for with the corners: no more faces than those
     : ( Vec f32 ) out ( vec_with_cap [f32] * 3 nf )
     : ~ i k 0
     ~ < k nf {
@@ -236,6 +242,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
     : ~ b far F
     ~ x part { ? > # i x nf { = far T } {} }
     ? far {} { ^ out }
+    // bounded: one a face
     : ( Vec i ) all ( vec_with_cap [i] ( vec_len [i32] part ) )
     ~ x part { ? >= # i x 0 { ( vec_push [i] all # i x ) } {} }
     ( sort_by [i] all \ i a i b0 → i { ^ - a b0 } )
@@ -267,6 +274,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
     : ~ i parts 1
     : ~ i k 0
     ~ < k no { : i x # i ( slice_at [i32] of k ) ? >= x parts { = parts + x 1 } {} = k + k 1 }
+    // bounded: no more parts than faces, or than the slots of the model
     : ( Vec i ) upto ( vec_zeroed [i] + parts 1 )
     = k 0
     ~ < k nf {
@@ -276,7 +284,9 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
     }
     = k 0
     ~ < k parts { ( vec_put [i] upto + k 1 + ( vec_at [i] upto k ) ( vec_at [i] upto + k 1 ) ) = k + k 1 }
+    // bounded: as many again
     : ( Vec i ) fill ( vec_clone [i] upto )
+    // bounded: one a face
     : ( Vec i32 ) order ( vec_zeroed [i32] ( vec_at [i] upto parts ) )
     = k 0
     ~ < k nf {
@@ -295,6 +305,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
     : AttrView col ( __view . m col 4 )
     : b flip != . m flip < ( aff_det . m place ) 0.0
     // the vertices of each point, a chain from the last one made
+    // bounded: one a point, whose places were asked for
     : ( Vec i32 ) head ( vec_zeroed [i32] np )
     : ( Slice i32 ) hd ( slice_from_vec [i32] head )
     : ( Vec i ) names ( vec_new [i] )
@@ -308,6 +319,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
             : ( Vec i32 ) vc ( vec_new [i32] )
             : ( Vec i32 ) vf ( vec_new [i32] )
             : ( Vec i32 ) link ( vec_new [i32] )
+            // bounded: asked for with the corners
             : ( Vec u32 ) idx ( vec_with_cap [u32] * 3 - to from )
             : ~ i o from
             ~ < o to {
@@ -381,6 +393,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
                 = . p uv1 ( __gather uv1 2 corner svc svf )
                 = . p col ( __gather col 4 corner svc svf )
                 : i nv ( slice_len [i32] svc )
+                // bounded: asked for with the corners
                 : ( Vec i32 ) point ( vec_with_cap [i32] nv )
                 : ~ i j 0
                 ~ < j nv {
@@ -418,6 +431,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
 
 @ __placed ( Slice f32 ) pos ( Slice i32 ) point Aff m → ( Vec f32 ) {
     : i n ( slice_len [i32] point )
+    // bounded: asked for with the corners
     : ( Vec f32 ) out ( vec_zeroed [f32] * 3 n )
     : ( Slice f32 ) o ( slice_from_vec [f32] out )
     : b same ( _aff_is_one m )
@@ -475,6 +489,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
 // it every (point, joint, weight) there is, then ask for a part's lists.
 : Bonds { ( Vec i32 ) joint ( Vec f32 ) weight }
 
+// bounded: 32 bytes a point, whose places were asked for as three numbers of eight
 @ bonds_new i points → Bonds { ^ @ Bonds { ( vec_zeroed [i32] * 4 points ) ( vec_zeroed [f32] * 4 points ) } }
 
 @ bonds_add Bonds o i point i joint f weight → v {
@@ -495,7 +510,9 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
 // A point no joint holds goes with the joint `free`.
 @ bonds_into Bonds o inout Part p ( Vec i32 ) point i free → v {
     : i n ( vec_len [i32] point )
+    // bounded: asked for with the corners
     : ( Vec i32 ) j ( vec_with_cap [i32] * 4 n )
+    // bounded: asked for with the corners
     : ( Vec f32 ) w ( vec_with_cap [f32] * 4 n )
     : ~ i k 0
     ~ < k n {
@@ -520,6 +537,7 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
 @ poly_deltas ( Vec f32 ) d ( Vec i32 ) point Aff m → ( Vec f32 ) {
     : i n ( vec_len [i32] point )
     : i have / ( vec_len [f32] d ) 3
+    // bounded: asked for by the caller, for each shape
     : ( Vec f32 ) out ( vec_with_cap [f32] * 3 n )
     : ~ i k 0
     ~ < k n {
@@ -537,12 +555,14 @@ inline @ __same AttrView a i width i p i c0 i f0 i c1 i f1 → b {
     : i n ( vec_len [i32] point )
     ? | ( _aff_is_one m ) < ( vec_len [f32] nrm ) * 3 n { ^ ( poly_deltas d point ( aff_one ) ) } {}
     : f det ( aff_det m )
+    // bounded: asked for by the caller, for each shape
     ? == det 0.0 { ^ ( vec_zeroed [f32] * 3 n ) } {}
     : i have / ( vec_len [f32] d ) 3
     // (what takes normals along, before they are made one long again)
     : V3 cx ( v3_scale ( v3_cross . m y . m z ) / 1.0 det )
     : V3 cy ( v3_scale ( v3_cross . m z . m x ) / 1.0 det )
     : V3 cz ( v3_scale ( v3_cross . m x . m y ) / 1.0 det )
+    // bounded: asked for by the caller, for each shape
     : ( Vec f32 ) out ( vec_with_cap [f32] * 3 n )
     : ~ i k 0
     ~ < k n {

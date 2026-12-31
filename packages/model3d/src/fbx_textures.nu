@@ -49,11 +49,13 @@ $ `textscan.nu`
 // (No material names them; whoever checks the scene finds them.)
 @ tex_tell_missing TexPool p inout Scene sc → v {
     : i n ( vec_len [TexSource] . p sources )
+    // bounded: one for each picture of the file
     : ( Vec b ) missing ( vec_zeroed [b] n )
     ~ k . p lost { ? & >= k 0 < k n { ( vec_put [b] missing k T ) } {} }
     : ~ i k 0
     ~ < k n {
         ? | ( vec_at [b] missing k ) ! ( tex_there p k ) {
+            // bounded: one name for each picture
             : i _t ( scene_texture sc ( texture_new ( string_data ( _tx_name ( string_bytes . ( vec_at [TexSource] . p sources k ) name ) ) ) ( image_new 0 0 4 ) T ) )
         } {}
         = k + k 1
@@ -65,6 +67,7 @@ $ `textscan.nu`
 }
 
 @ __keep ( HashMap String i ) m String key i v → v {
+    // bounded: one name for each picture, and for each way it is read
     : ?i _o ( map_set [String i] m ( string_clone key ) v \ String x → i { ^ ( hash_untrusted_bytes ( string_bytes x ) ) } \ String x String y → b { ^ ( string_eq x y ) } )
 }
 
@@ -96,6 +99,7 @@ $ `textscan.nu`
         = . p work + . p work * 4 more
         ? > size . p open { = im @ ?Image { F } } { = . p open - . p open size ( __keep . p names same k ) }
     } {}
+    // bounded: one name for each picture
     ( vec_push [TexSource] . p sources @ TexSource { ( string_clone name ) im } )
     ( __keep . p names name k )
     ^ k
@@ -133,6 +137,7 @@ $ `textscan.nu`
 }
 
 @ __put_texture inout TexPool p inout Scene sc String key i source Image im b srgb TexWay w → i {
+    // bounded: one name for each texture, whose pixels `room` counts
     : ~ Texture t ( texture_new ( string_data ( _tx_name ( string_bytes . ( vec_at [TexSource] . p sources source ) name ) ) ) im srgb )
     = . t wrap_u . w u
     = . t wrap_v . w v
@@ -163,6 +168,7 @@ $ `textscan.nu`
     ^ ?? . ( vec_at [TexSource] . p sources source ) img {
         T im → {
             ? ( __room p ( __size_of im ) ) {} { ( tex_lose p source ) ^ -1 }
+            // bounded: __room has just been asked
             ( __put_texture p sc key source ( image_clone im ) srgb w )
         }
         F → -1
@@ -194,6 +200,7 @@ inline @ __raw ( Slice u ) d i lane i at → i {
 
 // What becomes of each of the 256 numbers a channel can have.
 @ __numbers TexChannel c → ( Vec u ) {
+    // bounded: 256
     : ( Vec u ) out ( vec_with_cap [u] 256 )
     : b same & == . c scale 1.0 == . c bias 0.0
     : ~ i v 0
@@ -222,6 +229,7 @@ inline @ __raw ( Slice u ) d i lane i at → i {
 @ __image_of TexPool p i source → Image {
     : Image none ( image_new 1 1 1 )
     ? ( tex_there p source ) {} { ^ none }
+    // bounded: the pool counts it in `work` before it is made
     ^ ?? . ( vec_at [TexSource] . p sources source ) img { T im → ( image_clone im ) F → none }
 }
 
@@ -272,6 +280,7 @@ inline @ __raw ( Slice u ) d i lane i at → i {
 }
 
 @ __map_key String k TexMap m → v {
+    // bounded: six
     : ( Vec f ) all ( vec_with_cap [f] 6 )
     ( vec_push [f] all . m a ) ( vec_push [f] all . m b ) ( vec_push [f] all . m c ) ( vec_push [f] all . m d ) ( vec_push [f] all . m x ) ( vec_push [f] all . m y )
     ~ x all { ( string_push_char k 44 ) ( string_push_float k x ) }
@@ -353,6 +362,7 @@ inline @ __raw ( Slice u ) d i lane i at → i {
     ? & < named 0 ( tex_there p . a source ) { = named . a source } {}
     : i size * * wd ht n
     ? | < named 0 ! ( __room p size ) { ^ -1 } {}
+    // bounded: __room has just been asked
     : ( Vec u ) out ( vec_zeroed [u] size )
     : ( Slice u ) o ( slice_from_vec [u] out )
     ( __put_channel o 0 n ir r mr wd ht )
@@ -393,6 +403,7 @@ inline @ __raw ( Slice u ) d i lane i at → i {
     : ~ i y 0
     ? ( __map_is_one m ) {
         // where each column of the picture is taken from
+        // bounded: one a pixel of a row
         : ( Vec i ) from ( vec_with_cap [i] w )
         ~ < k w { ( vec_push [i] from * ch ? == w . im width k / * k . im width w ) = k + k 1 }
         : ( Slice i ) col ( slice_from_vec [i] from )
