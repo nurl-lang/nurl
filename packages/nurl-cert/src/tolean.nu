@@ -12061,6 +12061,73 @@ $ `marks.nu`
     ^ -1
 }
 
+// (AGORA-2169) The closure type of closure code `p`, as nurlc writes the type
+// its literal is bound at: its result, and its parameters after the
+// environment, one taken `inout` by its address (__clo_sig2). (C.Elab's
+// codeTyW.)
+@ __code_ty TlMod m i p → String {
+    : ( Vec i ) ids ( __ids_sorted m p )
+    : String o ( __f1 `{ % (i8*` ( __ret m p ) )
+    : ~ i j 0
+    ~ < j ( vec_len [i] ids ) {
+        : i k ( vec_at [i] ids j )
+        ? == ( __vkind m p k ) 0 {
+            ( string_push_str o `, ` )
+            ( string_push_str o ( __vtyd m p k `` ) )
+            ? != 0 & ( __vflags_raw m p k ) 2 { ( string_push_str o ` addrspace(0)*` ) } {}
+        } {}
+        = j + j 1
+    }
+    ( string_push_str o `)*, i8* }` )
+    ^ o
+}
+
+// Closure code `q`, whose literal is of type `ty`, entered in its type's union
+// (the first entry of the type; a new one where there is none).
+@ __clo_union_add inout TlMod m i q s ty → v {
+    : ~ i ci -1
+    : i nt ( vec_len [String] . m cu_ty )
+    : ~ i k 0
+    ~ < k nt { ? ( __eq ( string_data ( vec_at [String] . m cu_ty k ) ) ty ) { = ci k } {} = k + k 1 }
+    ? < ci 0 {
+        = ci nt
+        ( vec_push [String] . m cu_ty ( string_from ty ) )
+        ( vec_push [( Vec i )] . m cu_mask ( vec_new [i] ) )
+        ( vec_push [( Vec i )] . m cu_pair ( vec_new [i] ) )
+    } {}
+    ( vec_set [i] . m code_cu q ci )
+    : String qn ( string_from ( __name m q ) )
+    : i nq ( __np m q )
+    : ~ ( Vec i ) mk ( vec_clone [i] ( vec_at [( Vec i )] . m cu_mask ci ) )
+    ~ < ( vec_len [i] mk ) nq { ( vec_push [i] mk 0 ) }
+    : ~ i j 0
+    ~ < j nq {
+        : ~ i b 0
+        ? ( __sum_drops m ( string_data qn ) j ) { = b | b 1 } {}
+        ? ( __sum_has_word m ( string_data qn ) `reallocs` j ) { = b | b 2 } {}
+        ? ( __sum_has_word m ( string_data qn ) `ireallocs` j ) { = b | b 4 } {}
+        ? ( __sum_has_word m ( string_data qn ) `mutates` j ) { = b | b 8 } {}
+        ( vec_set [i] mk j | ( vec_at [i] mk j ) b )
+        = j + j 1
+    }
+    ( vec_set [( Vec i )] . m cu_mask ci mk )
+    : ~ ( Vec i ) pr ( vec_clone [i] ( vec_at [( Vec i )] . m cu_pair ci ) )
+    : ( Vec i ) qp ( __hold_pairs m ( string_data qn ) nq )
+    : i nqp ( vec_len [i] qp )
+    = j 0
+    ~ < j nqp { ? ! ( __in pr ( vec_at [i] qp j ) ) { ( vec_push [i] pr ( vec_at [i] qp j ) ) } {} = j + j 1 }
+    // (AGORA-1319) …and those of the program functions the
+    // code calls on its own parameters: a callee's pair `h>k`
+    // whose arguments `h` and `k` are the code's parameters
+    // is the code's (nurlc writes no answer for a closure's
+    // code past an indirect call, `unverified`; its A2 body
+    // leaves the parameter holding what the callee says)
+    : ( Vec i ) cp ( __code_call_pairs m q nq )
+    = j 0
+    ~ < j ( vec_len [i] cp ) { ? ! ( __in pr ( vec_at [i] cp j ) ) { ( vec_push [i] pr ( vec_at [i] cp j ) ) } {} = j + j 1 }
+    ( vec_set [( Vec i )] . m cu_pair ci pr )
+}
+
 // AGORA-1054: the closure types' tables (TlMod.cu_*): each closure
 // code's type is its literal's binding's (`let X closure CODE`, the first
 // one met); per type, over its codes, the union of what each code's
@@ -12081,51 +12148,21 @@ $ `marks.nu`
                 : i q ( __mget . m names ( __wd m p l 3 ) )
                 ? & >= q 0 < ( vec_at [i] . m code_cu q ) 0 {
                     : s ty ( __vtyd m p ( __pint ( __wd m p l 1 ) ) `` )
-                    : ~ i ci -1
-                    : i nt ( vec_len [String] . m cu_ty )
-                    : ~ i k 0
-                    ~ < k nt { ? ( __eq ( string_data ( vec_at [String] . m cu_ty k ) ) ty ) { = ci k } {} = k + k 1 }
-                    ? < ci 0 {
-                        = ci nt
-                        ( vec_push [String] . m cu_ty ( string_from ty ) )
-                        ( vec_push [( Vec i )] . m cu_mask ( vec_new [i] ) )
-                        ( vec_push [( Vec i )] . m cu_pair ( vec_new [i] ) )
-                    } {}
-                    ( vec_set [i] . m code_cu q ci )
-                    : String qn ( string_from ( __name m q ) )
-                    : i nq ( __np m q )
-                    : ~ ( Vec i ) mk ( vec_clone [i] ( vec_at [( Vec i )] . m cu_mask ci ) )
-                    ~ < ( vec_len [i] mk ) nq { ( vec_push [i] mk 0 ) }
-                    : ~ i j 0
-                    ~ < j nq {
-                        : ~ i b 0
-                        ? ( __sum_drops m ( string_data qn ) j ) { = b | b 1 } {}
-                        ? ( __sum_has_word m ( string_data qn ) `reallocs` j ) { = b | b 2 } {}
-                        ? ( __sum_has_word m ( string_data qn ) `ireallocs` j ) { = b | b 4 } {}
-                        ? ( __sum_has_word m ( string_data qn ) `mutates` j ) { = b | b 8 } {}
-                        ( vec_set [i] mk j | ( vec_at [i] mk j ) b )
-                        = j + j 1
-                    }
-                    ( vec_set [( Vec i )] . m cu_mask ci mk )
-                    : ~ ( Vec i ) pr ( vec_clone [i] ( vec_at [( Vec i )] . m cu_pair ci ) )
-                    : ( Vec i ) qp ( __hold_pairs m ( string_data qn ) nq )
-                    : i nqp ( vec_len [i] qp )
-                    = j 0
-                    ~ < j nqp { ? ! ( __in pr ( vec_at [i] qp j ) ) { ( vec_push [i] pr ( vec_at [i] qp j ) ) } {} = j + j 1 }
-                    // (AGORA-1319) …and those of the program functions the
-                    // code calls on its own parameters: a callee's pair `h>k`
-                    // whose arguments `h` and `k` are the code's parameters
-                    // is the code's (nurlc writes no answer for a closure's
-                    // code past an indirect call, `unverified`; its A2 body
-                    // leaves the parameter holding what the callee says)
-                    : ( Vec i ) cp ( __code_call_pairs m q nq )
-                    = j 0
-                    ~ < j ( vec_len [i] cp ) { ? ! ( __in pr ( vec_at [i] cp j ) ) { ( vec_push [i] pr ( vec_at [i] cp j ) ) } {} = j + j 1 }
-                    ( vec_set [( Vec i )] . m cu_pair ci pr )
+                    ( __clo_union_add m q ty )
                 } {}
             } {}
             = l + l 1
         }
+        = p + p 1
+    }
+    // (AGORA-2169) A code whose literal is in a function that has no term, and
+    // so not in the module any more: its type is its own signature's.
+    = p 0
+    ~ < p nf {
+        ? & < ( vec_at [i] . m code_cu p ) 0 ( __sw ( __name m p ) `__closure_` ) {
+            : String ty ( __code_ty m p )
+            ( __clo_union_add m p ( string_data ty ) )
+        } {}
         = p + p 1
     }
 }

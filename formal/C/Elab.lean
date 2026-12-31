@@ -9799,11 +9799,22 @@ def capBindsOnce (c : Ctx) (q : CoreFn) (ks : List Nat) (inner : Stmt) : M Stmt 
     pure (wrapPre decl (.seq apart (wrapPre binds inner)))
   | _, _ => M.fail
 
-/-- (AGORA-1054) Each closure code's type, its first literal's binding's
-    (`let X closure CODE`, in the program's order), for a code of the
-    program (`__clo_unions`). -/
-def litTys (prog : List CoreFn) : List (W × W) :=
-  let names := prog.mapK (·.name)
+/-- ` addrspace(0)*`: a closure's parameter passed by its address. -/
+def addrSufB : List Nat := [32, 97, 100, 100, 114, 115, 112, 97, 99, 101, 40, 48, 41, 42]
+
+/-- (AGORA-2169, the translator's `__code_ty`) The closure type of a closure's
+    code, as nurlc writes the type its literal is bound at: its result, and its
+    parameters after the environment, one taken `inout` by its address. -/
+def codeTyW (f : CoreFn) : W :=
+  encB ([123, 32] ++ wordOf f.ret ++ [32, 40, 105, 56, 42] ++
+    (f.vars.filterK (·.2.1 == 0)).foldrK (fun v acc =>
+      44 :: 32 :: wordOf v.2.2.2 ++ (if bitB v.2.2.1 1 then addrSufB else []) ++ acc) [41, 42, 44, 32, 105, 56, 42, 32, 125])
+
+example : addrSufB = bytesOf " addrspace(0)*" := by decide +kernel
+example : [123, 32] = bytesOf "{ " ∧ [32, 40, 105, 56, 42] = bytesOf " (i8*" ∧ [41, 42, 44, 32, 105, 56, 42, 32, 125] = bytesOf ")*, i8* }" := by decide +kernel
+
+/-- The codes whose literals the program has (`litTys`), by their names. -/
+def litTysOf (names : List W) (prog : List CoreFn) : List (W × W) :=
   prog.foldlK (fun acc f => f.body.foldlK (fun acc l =>
     match l with
     | kLet :: x :: kClosure :: c :: _ =>
@@ -9812,6 +9823,15 @@ def litTys (prog : List CoreFn) : List (W × W) :=
         | some id => acc ++ [(c, tyD f.rvars id kEmpty)]
         | none => acc
     | _ => acc) acc) []
+
+/-- (AGORA-1054) Each closure code's type, its first literal's binding's
+    (`let X closure CODE`, in the program's order), for a code of the
+    program (`__clo_unions`). (AGORA-2169) A code whose literal is in a function
+    that has no term, and so not in the program: its own signature's. -/
+def litTys (prog : List CoreFn) : List (W × W) :=
+  let names := prog.mapK (·.name)
+  let l := litTysOf names prog
+  l ++ (prog.filterK fun f => startsB f.name closureB && !l.anyK (·.1 == f.name)).mapK fun f => (f.name, codeTyW f)
 
 /-- (AGORA-1319) Is word `t` a closure type (`__is_clo`)? -/
 def isCloTyW (t : W) : Bool := (cloSigB (wordOf t)).isSome
@@ -12513,9 +12533,6 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   -- function's variables in id order; `elabIR` reads them in the order of
   -- their `v` lines, and requires the two the same)
   if (!cl.tys.isEmpty || names.anyK (startsB · closureB)) && !(prog.allK fun f => idsInc f.vars) then none
-  -- a closure's code where the program has no closure type, which no
-  -- literal can pack (stricter: the translator translates it)
-  if cl.tys.isEmpty && names.anyK (startsB · closureB) then none
   -- (AGORA-2136: found once, for the loops and the stubs)
   let nsp := headNF (numsWritten tops prog)
   if !nsp.isEmpty || numWritesB cl tops prog then

@@ -1,0 +1,19 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+
+an argument: a text of its own, number 1 ~1
+two of them: a text of its own, number 1 a text of its own, number 2 ~2 ~1
+one of two: a text of its own, number 2 ~2 a text of its own, number 1 ~1
+an element: a text of its own, number 1 ~1
+a loop: a text of its own, number 1 ~1
+a field of a field: a text of its own, number 1 ~1
+a match: a text of its own, number 1 ~1
+a closure: 28 ~1
+a struct: a text of its own, number 1 ~1
+a name: a text of its own, number 1 ~1
+a condition: ~0 ~1
+rounds: a text of its own, number 0 ~0 a text of its own, number 1 ~1
+kept: none ~0 a text of its own, number 0 ~1 a text of its own, number 1
+a panic: a text of its own, number 1 ~1 recovered

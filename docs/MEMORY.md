@@ -1809,7 +1809,8 @@ The rules that carry it:
   field), and such a field cannot leave a struct that still drops it.
 - **Every temporary has an owner.** An enum a call hands over that
   nothing binds is given an owner for the rest of the scope, as is a
-  call's result read for a field it cannot give up (§7.6); any other
+  call's result read for a field that it cannot give up or that may view
+  the rest of it (§7.6); any other
   temporary — discarded, or read for a field that owns nothing — is
   dropped where it is left. One handed straight to another call is
   dropped after that call, or becomes the result when the callee hands
@@ -2506,7 +2507,7 @@ which drops it:
 | a closure or call result passed straight to a call | the call site, right after the call, unless it went into an aggregate literal first |
 | a statement whose value is discarded | that statement |
 | a function result | the caller |
-| a closure field read out of a call's result (`. ( mk ) cb`) | whatever takes the read — the field leaves the temporary, whose rest is dropped there (§7.6) |
+| a closure field read out of a call's result (`. ( mk ) cb`) | whatever takes the read — the field leaves the temporary, whose rest is dropped there; where the rest has something to release, which the closure may view, the temporary, at the end of the scope (§7.6) |
 | a struct field | the struct, with its other fields; copying the struct copies the environment |
 | a slice of closures | the slice, element by element |
 | a container whose element type is a closure (`( Vec ( @ i i ) )`, a map's values, an `Rc`, a generic struct's field) | the container, element by element; copying the container copies each environment |
@@ -3074,10 +3075,19 @@ are dropped, moved and copied by the same rules:
   (`: D x . ( mk ) f  ( eat x )`). A struct with a `% Drop` of its own runs
   it on the whole value, so a field that owns something stays: the temporary
   gets an owner for the rest of the scope, which drops it, and the field is
-  lent out of it. So is a field that cannot be copied and may hold a view: it
-  may view another field of the result. Handed on or stored, a lent field is
+  lent out of it. So is a field that may hold a view, where something else in
+  the result is there to release: it may view that (`: Line { s v String text }`,
+  `( nurl_println . ( mk ) v )`). Handed on or stored, a lent field is
   copied, and one that cannot be copied is an error; so is one of a result the
   call only lent.
+- **A loop over what nothing else owns** (`~ x . ( mk ) parts { … }`) has the
+  container, and what it was read out of, until the loop ends: at its last
+  round, or by `break`, `^`, `\` or a panic.
+- **What a result views is kept for a field of the result too.** In
+  `( nurl_println . ( view ( mk ) ) t )` the value `mk` made is released after
+  the call that is given the field, as it is in
+  `( nurl_println ( text_of ( mk ) ) )`; read out of a `?` or a block, or by a
+  loop or a match, it is the same.
 - **A value nothing takes is released where it stands**: the result of a
   call or a join that is a statement of its own (`( pick c a )`, `? c { @ B {
   ( mk ) 1 } } {}`), and the operand of `mem_dup` where it is a value of its

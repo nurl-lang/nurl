@@ -7444,6 +7444,78 @@ if [ "$(grep -c "ret_text=1" "$UR/rta.sum")" = 2 ] && grep -qP "^sum\th\t" "$UR/
     ok "text of its own or a literal is said (ret_text), and not where a parameter's text is handed back beside them: that one gets no certificate"
 else bad "text of its own or a literal (ret_text), a parameter's beside them (certify rc $crc)"; cut -c1-200 "$UR/rta.sum" "$UR/rtx.sum"; tail -n 3 "$UR/rtx.out"; fi
 
+echo "== 3z16. a closure's code whose literal is in a function with no term (AGORA-2169)"
+# The code is checked, and what it does to its parameter read off its own
+# summary: it pushes into the Vec it is run on. One that reads a view of it
+# after the push stays refused.
+cat > "$UR/cnt.nu" <<'NU'
+// A closure's code whose literal is in a function with no term (AGORA-2169):
+// `either` can be neither translated nor assumed (text of its own, or its
+// parameter's), so `shown`, which calls it, and main's body have none.
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/thread.nu`
+
+@ either s x b f → s {
+    ? f { ^ ( nurl_str_cat x `b` ) } {}
+    ^ x
+}
+
+@ shown s t ( Locked ( Vec i ) ) a i n → i {
+    : s u ( either t F )
+    ( locked_with [( Vec i )] a \ ( Vec i ) w → v { ( vec_push [i] w n ) } )
+    ^ ( nurl_str_len u )
+}
+
+@ filled i n → ( Vec i ) {
+    : ( Vec i ) v ( vec_new [i] )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v k ) = k + k 1 }
+    ^ v
+}
+
+@ main → i {
+    : ( Locked ( Vec i ) ) a ( locked_new [( Vec i )] ( filled 2 ) )
+    ^ - ( shown `x` a 3 ) 1
+}
+NU
+cat > "$UR/cnb.nu" <<'NU'
+// A closure's code whose literal is in a function with no term (AGORA-2169):
+// `either` can be neither translated nor assumed (text of its own, or its
+// parameter's), so `shown`, which calls it, and main's body have none.
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/thread.nu`
+
+@ either s x b f → s {
+    ? f { ^ ( nurl_str_cat x `b` ) } {}
+    ^ x
+}
+
+@ shown s t ( Locked ( Vec i ) ) a i n → i {
+    : s u ( either t F )
+    ( locked_with [( Vec i )] a \ ( Vec i ) w → v { : ( Slice i ) z ( slice_from_vec [i] w ) ( vec_push [i] w n ) : i q ( slice_len [i] z ) } )
+    ^ ( nurl_str_len u )
+}
+
+@ filled i n → ( Vec i ) {
+    : ( Vec i ) v ( vec_new [i] )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v k ) = k + k 1 }
+    ^ v
+}
+
+@ main → i {
+    : ( Locked ( Vec i ) ) a ( locked_new [( Vec i )] ( filled 2 ) )
+    ^ - ( shown `x` a 3 ) 1
+}
+NU
+"$C" certify "$UR/cnt.nu" "${CA[@]}" > "$UR/cnt.out" 2>&1; crc=$?
+"$C" certify "$UR/cnb.nu" "${CA[@]}" > "$UR/cnb.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/cnt.out" && grep -q "term: Cert.elab" "$UR/cnt.out" && grep -q "left out: 3 function(s) with no term" "$UR/cnt.out" \
+    && grep -A2 "^def fn0 " "$UR/cnt.cert/Program.lean" | tr -d '\n' | grep -qF '((.inout .drop), (.vec .int))' && [ "$brc" = 3 ] && grep -q "^refused" "$UR/cnb.out"; then
+    ok "a closure's code whose literal is in a function with no term: its changed parameter taken so, accepted; a view read after the push: refused"
+else bad "a closure's code whose literal is in a function with no term (certify rc $crc, a view read after the push $brc)"; tail -n 3 "$UR/cnt.out" "$UR/cnb.out"; fi
 echo "== 3z17. a text written through a slice of it (AGORA-2212)"
 # slice_put's stub says that a number written over a number harms nothing: so
 # of a buffer's, and not of a literal's text, which may not be written. nurlc

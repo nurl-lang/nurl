@@ -642,6 +642,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_core_pl_n 0
 : ~ i g_core_os_n 0
 : ~ i g_core_tmp_n 0
+: ~ i g_mb_root 0  // the token the object of the last field read begins with, through fields of fields, or a block's last value does (__made_here)
 : ~ i g_core_mb_reltmp 0  // 3: the field read, with no copy, left the temporary it was read out of; 2: …it is lent out of it, and the temporary has an owner to the end of the scope; 1: the field read just made released the temporary it read (`. ( mk ) n`, a field that owns nothing: h232) - the IR reads the field and drops the temporary there, as codegen does (AGORA-877)
 // The tables of the functions a closure body or an instance is being built
 // inside, and their scalar state, innermost last (a word vector; -1 until
@@ -58111,6 +58112,9 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     : i origin_result ( origin_new )
     : i __hand0 g_hand_n
     : ~ s closure_envs_free ``
+    // (What an argument left to whoever uses this call's result, past those after it.)
+    : ~ s __dt_carry ``
+    : ~ s __di_carry ``
     : ~ i posk 0
     : ~ b seen_named F
     ~ != ( nurl_lex_type lex ) TT_RPAREN {
@@ -58186,6 +58190,8 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
             ( nurl_sym_def syms `__agg_blk_call__` ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) )
         } {}
         = g_dyn_box_reg -1
+        ( nurl_sym_def syms `__deferred_temps__` `` )
+        ( nurl_sym_def syms `__deferred_ids__` `` )
         : ~ s av ( gen_operand lex syms cg )
         // (What the argument is judged by for what it leaves to drop, as a positional
         // one is: the call or the slice's literal its block ends in, and whose a
@@ -58348,7 +58354,13 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
                 ? ( __exit_ahead lex syms F ) { ( __hand_push ( nurl_str_cat ( __hand_forgets __hw ) ( __hand_viewed syms __hv ) ) ) } {}
             } {}
         }
+        ? != 0 ( nurl_sym_len syms `__deferred_temps__` ) {
+            = __dt_carry ( __words_join __dt_carry ( nurl_sym_get syms `__deferred_temps__` ) )
+            = __di_carry ( __words_join __di_carry ( nurl_sym_get syms `__deferred_ids__` ) )
+        } {}
     }
+    ( nurl_sym_def syms `__deferred_temps__` __dt_carry )
+    ( nurl_sym_def syms `__deferred_ids__` __di_carry )
     ( __hand_end __hand0 )
     ( expect lex TT_RPAREN )
     ? == 1 g_core_live { ( core_kw_note __ck_h __ck_slots ) } {}
@@ -68189,7 +68201,7 @@ unsafe @ __sym_snapshot i syms s name → s {
     : s match_type ( nurl_get_last_type )
     : s __m_sealed ? ( __raw_asked ) ( __sealed_of syms match_first_tt match_var_name ) ``
     // (A temporary the matched call's result may view: it lives on for the arms.)
-    ? & == match_first_tt TT_LPAREN != 0 ( nurl_sym_len syms `__deferred_temps__` ) { ( mem_view_temps_own syms cg ) ( nurl_set_last_type match_type ) } {}
+    ? && != 0 ( nurl_sym_len syms `__deferred_temps__` ) ( __made_here match_first_tt ) { ( mem_view_temps_own syms cg ) ( nurl_set_last_type match_type ) } {}
     // (A field the read took out of a call's result — `?? . ( mk ) ev`, a
     // user enum's field, gen_member's `__last_tmp_field_own__` — is its own
     // exactly where that flag says the call handed its result over: the
@@ -70854,6 +70866,10 @@ unsafe @ __sym_snapshot i syms s name → s {
     // of what it holds: __clo_hold_elem; agora #736.)
     : s fe_hms ? == 0 g_clo_hold_n `` ( __clo_val_members syms fe_tt0 fe_v0 )
     : s slice_ty ( nurl_get_last_type )
+    // (Whether the container is the read's own, `~ x . ( mk ) items { … }`: a field
+    // that left the temporary it was read out of, by the call's answer.)
+    : s fe_own ? == fe_tt0 TT_DOT ( nurl_str_cat ( nurl_sym_get syms `__last_tmp_field_own__` ) `` ) ``
+    : b fe_views && && == fe_tt0 TT_DOT ( __made_here TT_DOT ) != 0 ( nurl_sym_len syms `__deferred_temps__` )
     // (What the element is a part of, for the walk: the container by its
     // name or path, or the iterated expression's source expression — a
     // value it lends; agora #414.)
@@ -70954,6 +70970,15 @@ unsafe @ __sym_snapshot i syms s name → s {
     // loop (never written) — and replaced an outer binding of its name
     // (agora #245).
     ( nurl_sym_push syms )
+    // A container that is the read's own is the loop's: whatever leaves the loop
+    // releases it, its exit label the ways that stay in the function.
+    : s fe_strs0 ( nurl_sym_get syms `__owned_strings__` )
+    : s fe_structs0 ( nurl_sym_get syms `__owned_struct_fields__` )
+    : s fe_user0 ( nurl_sym_get syms `__user_drops__` )
+    : s fe_clo0 ( nurl_sym_get syms `__owned_closure_envs__` )
+    ? != 0 ( nurl_str_len fe_own ) { : s _tp ( __mb_tmp_owner syms cg slice_ty slice_val fe_own ) } {}
+    // (…and so are the temporaries that its call was handed and its elements may view.)
+    ? fe_views { ( mem_view_temps_own syms cg ) } {}
     : s fe_from ( __sh_rep syms fe_cont var_name ( __shadow_alias syms var_name ) )
     ( __shadow_reset syms var_name F )
     ( nurl_sym_def syms var_name elem_ty )
@@ -71147,8 +71172,11 @@ unsafe @ __sym_snapshot i syms s name → s {
     ( nurl_print `  br label %` ) ( nurl_print lc ) ( emit_dbg_eol )
     ? __fe_dl { ( __dloop_close syms cg ) } {}
     ( emit ( nurl_str_cat le `:` ) )
-    ( nurl_sym_pop syms )
     ( nurl_sym_def syms `__cur_lbl__` le )
+    ? || != 0 ( nurl_str_len fe_own ) fe_views { ( mem_drop_scope syms cg fe_strs0 fe_structs0 fe_user0 fe_clo0 ) } {}
+    : s fe_lbl ( nurl_str_cat ( nurl_sym_get syms `__cur_lbl__` ) `` )
+    ( nurl_sym_pop syms )
+    ( nurl_sym_def syms `__cur_lbl__` fe_lbl )
     ( nurl_sym_def syms ( nurl_str_cat var_name `__eslot` ) fe_eslot_saved )
     ( nurl_sym_def syms ( nurl_str_cat var_name `__econt` ) fe_econt_saved )
     ( nurl_sym_def syms ( nurl_str_cat var_name `__eslot_at` ) fe_eat_saved )
@@ -72441,7 +72469,7 @@ unsafe @ __sym_snapshot i syms s name → s {
             : s __blk_jal ? __blk_ret_val ( nurl_sym_get syms `__last_join_arm_lends__` ) ``
             : s __blk_jsl ? __blk_ret_val ( nurl_sym_get syms `__last_join_scr_lend__` ) ``
             // (A tail call's result may view temporaries: they go with it.)
-            : b __blk_dt & & any == __tail_tt TT_LPAREN == g_did_ret 0
+            : b __blk_dt && && any == g_did_ret 0 ( __made_here __tail_tt )
             : s __blk_dtw ? __blk_dt ( nurl_sym_get syms `__deferred_temps__` ) ``
             : s __blk_dti ? != 0 ( nurl_str_len __blk_dtw ) ( nurl_sym_get syms `__deferred_ids__` ) ``
             // (…and whose a raw text it ends in is.)
@@ -78080,10 +78108,10 @@ unsafe @ __src_drop_comment_lines s text → s {
     // provably keeps no argument it was handed (the raw-argument rule).
     : s __dtmp ( nurl_sym_get syms `__deferred_temps__` )
     // Only through an argument that IS a call, or a `?` join, which hands
-    // on its arms' as phis (gen_cond): a block or a match in between may
-    // have made it in a branch this point does not follow.
+    // on its arms' as phis (gen_cond), or what is read out of one there: a match
+    // in between may have made it in a branch this point does not follow.
     // (Left to nothing, it is one no call consumed: resolve_view_temps.)
-    : b __dt_via | == arg_tt TT_LPAREN == arg_tt TT_QUEST
+    : b __dt_via ( __made_here arg_tt )
     ? & != 0 ( nurl_str_len __dtmp ) ! __dt_via {
         ( nurl_sym_def syms `__deferred_temps__` `` )
         ( nurl_sym_def syms `__deferred_ids__` `` )
@@ -114798,6 +114826,21 @@ inline @ gen_field_store i lex i syms i cg → v {
 
 // ── Member . obj field|index ───────────────────────────────────────
 
+// May field `idx` (type `ft`) of a `%sname` (`ot`) view what a read of it leaves behind
+// in a temporary: does it hold a view, and does another field, or a `% Drop` of the
+// struct's own, have something to release?
+@ __field_views_rest s sname s ot i idx s ft i syms → b {
+    ? ! ( __ty_may_hold_view ft ) { ^ F } {}
+    ? ( __has_user_drop ot ) { ^ T } {}
+    : i n ( __glue_field_count sname syms )
+    : ~ i k 0
+    ~ < k n {
+        ? && != k idx ( __glue_field_drops ( nurl_sym_get syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int k ) `__type` ) ) ) syms ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // Whether the object of a field read is a temporary the read's expression
 // owns, as an i1 operand (`` when nothing says): a call's result — the
 // call's own answer (mem_call_retown) — or a field the read inside this
@@ -114855,8 +114898,19 @@ inline @ gen_field_store i lex i syms i cg → v {
     ( nurl_print `, ` ) ( nurl_print ( nurl_llty ot ) ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)` ) ( emit_dbg_eol )
 }
 
+// Did a call or a `?` make the value judged by token `tt` - itself, as the last value of
+// a block, or as what a field was read out of (`. ( f ) a`, `. . ? c ( f ) ( g ) a b`)?
+// What it left to whoever uses its result (`__deferred_temps__`) is then left to
+// whoever uses the value, in the block of code that is current.
+@ __made_here i tt → b {
+    : i last ? == tt TT_LBRACE g_blk_tail_eff tt
+    : i maker ? == last TT_DOT g_mb_root last
+    ^ | == maker TT_LPAREN == maker TT_QUEST
+}
+
 inline @ gen_member i lex i syms i cg → s {
-    ? == ( nurl_lex_peek_type lex ) TT_LPAREN { ^ ( __gen_member_of_call lex syms cg ) } {}
+    : i of ( nurl_lex_peek_type lex )
+    ? || || == of TT_LPAREN == of TT_QUEST == of TT_LBRACE { ^ ( __gen_member_of_call lex syms cg ) } {}
     ^ ( __gen_member_any lex syms cg )
 }
 
@@ -115160,7 +115214,7 @@ inline @ __gen_member_any i lex i syms i cg → s {
         ? != __mb_tt TT_DOT { ( nurl_sym_def syms `__last_member_root__` `` ) } {} }
     // (…or the call whose result it leads into, `. ( vec_at [P] v 0 ) f`:
     // __member_of_call.)
-    ? != __mb_tt TT_DOT { ( nurl_sym_def syms `__last_member_call__` ? == __mb_tt TT_LPAREN `1` `` ) } {}
+    ? != __mb_tt TT_DOT { ( nurl_sym_def syms `__last_member_call__` ? == __mb_tt TT_LPAREN `1` `` ) = g_mb_root ? == __mb_tt TT_LBRACE g_blk_tail_eff __mb_tt } {}
     // (Inside a `% Drop` impl, a field of its receiver it reads: what a sink
     // may not take out of a value of that type - resolve_drop_field_takes,
     // agora #929.)
@@ -115333,10 +115387,12 @@ inline @ __gen_member_any i lex i syms i cg → s {
                 : s __mb_root ( nurl_sym_get syms `__last_member_root__` )
                 : s __mb_path ( nurl_str_cat g_member_path `` )
                 : s __mb_mcall ( nurl_sym_get syms `__last_member_call__` )
+                : i __mb_root0 g_mb_root
                 : i __ix_at ( nurl_lex_cur_start lex )
                 : s idx_val ( gen_expr lex syms cg )
                 ( nurl_sym_def syms `__last_member_root__` __mb_root )
                 ( nurl_sym_def syms `__last_member_call__` __mb_mcall )
+                = g_mb_root __mb_root0
                 = g_member_path ( __keep __mb_path )
                 ( nurl_sym_def syms `__last_field_read__` `` )
                 // (…nor a field taken out of a temporary: what the index
@@ -115555,7 +115611,10 @@ inline @ __gen_member_any i lex i syms i cg → s {
                     // for a field that owns nothing, `( ln . ( mkb ) s )`
                     // released the struct under the slice it handed on: a
                     // use-after-free, agora #895.)
-                    ? & & & & & __mb_tobj != 0 g_auto_drop_strings ( __type_needs_drop ot syms )
+                    // (One that may view the rest leaves it whole: below, the
+                    // last of these. AGORA-2226.)
+                    : b __tf_stays && && && __mb_tobj != 0 g_auto_drop_strings ( __type_needs_drop ot syms ) ( __field_views_rest sname ot fidx ftype syms )
+                    ? & & & & & & ! __tf_stays __mb_tobj != 0 g_auto_drop_strings ( __type_needs_drop ot syms )
                     ! ( __type_needs_drop ftype syms ) ! ( __is_closure_ty ftype ) ! ( __owned_slice_ty ( nurl_llty ftype ) ) {
                         : s tro ( __mb_tmp_flag syms cg __mb_tt __mb_inner_tfo )
                         ? != 0 ( nurl_str_len tro ) {
@@ -115586,7 +115645,7 @@ inline @ __gen_member_any i lex i syms i cg → s {
                     : ~ s __tf_res ( nurl_str_cat res `` )
                     : ~ b __tf_taken F
                     // (…and an owned slice the same: agora #895.)
-                    ? & & & & __mb_tobj != 0 g_auto_drop_strings ( __type_needs_drop ot syms )
+                    ? & & & & & ! __tf_stays __mb_tobj != 0 g_auto_drop_strings ( __type_needs_drop ot syms )
                     ! ( __has_user_drop ot ) | & ( __is_handle_ty ftype ) ( __clone_supported ftype syms ) ( __owned_slice_ty ( nurl_llty ftype ) ) {
                         // (Exactly when the call handed its result over — its
                         // flag: a lent one, `. ( arc_get a ) file`, stays a
@@ -115617,7 +115676,7 @@ inline @ __gen_member_any i lex i syms i cg → s {
                     // an owned closure temporary (g_clo_tmp) for the binding,
                     // argument, return or store that takes it. Neither the
                     // temporary nor the read released the env (h323).
-                    ? & & & & __mb_tobj != 0 g_auto_drop_strings ( __type_needs_drop ot syms )
+                    ? & & & & & ! __tf_stays __mb_tobj != 0 g_auto_drop_strings ( __type_needs_drop ot syms )
                     ( __is_closure_ty ftype ) ! ( __has_user_drop ot ) {
                         : s tro3 ( __mb_tmp_flag syms cg __mb_tt __mb_inner_tfo )
                         ? != 0 ( nurl_str_len tro3 ) {
@@ -115655,7 +115714,7 @@ inline @ __gen_member_any i lex i syms i cg → s {
                     } {}
                     // …and a field the read cannot take out of the temporary:
                     // the struct has a `% Drop` of its own, which would see the
-                    // field gone, or the field has no copy and may view another.
+                    // field gone, or the field may view another.
                     // The temporary gets an owner
                     // of its own for the rest of the scope, as an enum a match
                     // takes does (h233), and the field is read out of it — lent,
@@ -115668,7 +115727,7 @@ inline @ __gen_member_any i lex i syms i cg → s {
                     // out, and the temporary with its slice was released by
                     // no one - its drop never ran; agora #895's review.)
                     ? & & & & ! __tf_taken __mb_tobj != 0 g_auto_drop_strings ( __type_needs_drop ot syms )
-                    | | ( __type_needs_drop ftype syms ) ( __is_closure_ty ftype ) ( __owned_slice_ty ( nurl_llty ftype ) ) {
+                    | | | __tf_stays ( __type_needs_drop ftype syms ) ( __is_closure_ty ftype ) ( __owned_slice_ty ( nurl_llty ftype ) ) {
                         : s tro4 ( __mb_tmp_flag syms cg __mb_tt __mb_inner_tfo )
                         ? != 0 ( nurl_str_len tro4 ) {
                             : s tp ( __mb_tmp_owner syms cg ot ov tro4 )
@@ -115677,7 +115736,7 @@ inline @ __gen_member_any i lex i syms i cg → s {
                             // `__last_value_borrow__`, is not asked of it. A
                             // field with no copy stays the lend it was.)
                             ? ( __clone_supported ftype syms ) { ( nurl_sym_def syms `__last_value_borrow__` `` ) } {}
-                            ? && == 1 g_core_live ( __nc_held_ty ftype ) { = g_core_mb_reltmp 2 } {}
+                            ? && == 1 g_core_live || __tf_stays ( __nc_held_ty ftype ) { = g_core_mb_reltmp 2 } {}
                             ( nurl_sym_def syms `__last_field_read__` ( nurl_str_cat4 ( nurl_str_cat3 tp ` ` ot ) ` ` fidx_s ( nurl_str_cat ` ` ftype ) ) )
                         } {}
                     } {}
@@ -166318,7 +166377,8 @@ unsafe @ __dce_print_range i from i to → v {
 //   call void @__nurl_clear_if(ptr @.F, …)  → a store, or nothing
 //
 // and then the drop flags those answers feed. A binding's drop flag is an
-// `alloca i1`; when every store that can reach a load of it stores the
+// `alloca i1` (or `alloca i1, align 1`, one that is cleared at entry); when
+// every store that can reach a load of it stores the
 // same constant (a store overwritten in the same block before anything
 // reads the flag does not count) and nothing else takes its address, the
 // flag is that constant (a store of what was loaded from the flag itself
@@ -168137,15 +168197,23 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     }
 }
 
+// Is what follows a register's name at `e` the slot of a flag: ` = alloca i1`, or one
+// that is cleared at entry, ` = alloca i1, align 1` (__emit_hoisted_body)?
+@ __fold_flag_slot i e i le → b {
+    ? ! ( __fold_at e ` = alloca i1` 12 ) { ^ F } {}
+    : i rest - le + e 12
+    ^ || == rest 0 && == rest 9 ( __fold_at + e 12 `, align 1` 9 )
+}
+
 // Flag bookkeeping for one line in pass 1's first round. True when the
 // line was a flag access (it needs no other folding).
 @ __fold_flag_line i ls i le → b {
     ? == 0 g_fold_nf {
-        // No flag yet: only an `alloca i1` can start one.
+        // No flag yet: only a flag's slot can start one.
         ? ( __fold_at ls `  %r` 4 ) {
             : i r0 ( __fold_reg + ls 2 le )
             ? >= r0 0 {
-                ? & ( __fold_at g_fold_end ` = alloca i1` 12 ) == le + g_fold_end 12 { ( __fold_add_flag r0 ) ^ T } {}
+                ? ( __fold_flag_slot g_fold_end le ) { ( __fold_add_flag r0 ) ^ T } {}
             } {}
         } {}
         ^ F
@@ -168207,7 +168275,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
             : i e g_fold_end
             = dr r
             = de e
-            ? & ( __fold_at e ` = alloca i1` 12 ) == le + e 12 { ( __fold_add_flag r ) ^ T } {}
+            ? ( __fold_flag_slot e le ) { ( __fold_add_flag r ) ^ T } {}
             ? ( __fold_at e ` = load i1, ` 12 ) {
                 : i f ( __fold_ptr_reg + e 12 le )
                 ? & >= f 0 != 0 ( __fold_get f 3 ) {
