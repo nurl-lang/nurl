@@ -109,6 +109,8 @@ $ `gltf_gloss.nu`
     ? == 0 ( string_len name ) { = name ( _gl_text . g d im `name` ) } {}
     ? == 0 ( string_len name ) { = name ( __file_name ( json_doc_str . g d ( _gl_at . g d im `uri` ) ) ) } {}
     : JsonAt sa ( _gl_nth . p samplers ( _gl_int . g d x `sampler` -1 ) )
+    ( _gl_visit e im ) ( _gl_visit e sa )
+    ? ( _gl_bad e ) { ^ -1 } {}
     : i across ( _gl_int . g d sa `wrapS` 10497 )
     : i down ( _gl_int . g d sa `wrapT` 10497 )
     : b nearest == ( _gl_int . g d sa `magFilter` 9729 ) 9728
@@ -339,6 +341,7 @@ $ `gltf_gloss.nu`
             ? | == mode 0 >= mode 4 {
                 : i mat ( _gl_int d pr `material` -1 )
                 ? >= mat ( vec_len [JsonAt] mats ) { ( _gl_fail_at e `mesh` k `its material is not there` ) ^ } {}
+                ? >= mat 0 { ( _gl_visit e ( vec_at [JsonAt] mats mat ) ) ? ( _gl_bad e ) { ^ } {} } {}
                 : ~ Part p ( __part g pr mode ? >= mat 0 ( __second_set g ( vec_at [JsonAt] mats mat ) ) 1 uses names e )
                 ? ( _gl_bad e ) { ( string_push_str . e why ` (in mesh ` ) ( string_push_int . e why k ) ( string_push_str . e why `)` ) ^ } {}
                 = . p material mat
@@ -888,6 +891,7 @@ simd @ __most ( Slice u32 ) v → i {
             // (what is no node's place, size or shape has nothing to move here)
             ? & >= node 0 > width 0 {
                 : JsonAt sa ( _gl_nth samplers ( _gl_int d c `sampler` -1 ) )
+                ( _gl_visit e sa )
                 : GlAcc at ( _gl_acc g ( _gl_int d sa `input` -1 ) e )
                 : GlAcc av ( _gl_acc g ( _gl_int d sa `output` -1 ) e )
                 ? ( _gl_bad e ) { ^ } {}

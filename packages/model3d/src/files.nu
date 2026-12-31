@@ -35,6 +35,31 @@ $ `stdlib/std/path.nu`
     ^ T
 }
 
+// A model's name as files beside it bear it: what a reader or a system takes for
+// something else (a drive, a folder, an option, the end of a path) as %XX, and so
+// that no two names come out as one.
+@ _beside_stem s name → String {
+    : ( Slice u ) b ( slice_of_str name )
+    : ~ String o ( string_new )
+    : i n ( slice_len [u] b )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte b k )
+        : b special | | | < c 32 == c 127 | == c 34 == c 37 | | | == c 42 == c 47 | == c 58 == c 60 | | == c 62 == c 63 | | == c 64 == c 92 == c 124
+        : b edge & | == c 32 == c 45 == k 0
+        ? | special | edge & == c 32 == k - n 1 {
+            : i hi >> c 4
+            : i lo & c 15
+            ( string_push_char o 37 )
+            ( string_push_char o ? < hi 10 + 48 hi + 55 hi )
+            ( string_push_char o ? < lo 10 + 48 lo + 55 lo )
+        } { ( string_push_char o c ) }
+        = k + k 1
+    }
+    ? == 0 n { ( string_push_str o `model` ) } {}
+    ^ o
+}
+
 // Files under `dir`. `\` in a name is `/`: exporters on Windows write it.
 @ around_dir s dir → Around {
     : String base ( string_from dir )

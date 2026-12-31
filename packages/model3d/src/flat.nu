@@ -17,7 +17,16 @@ $ `deps/scene3d/src/scene3d.nu`
 
 // Part `part` of mesh `mesh` as node `node` shows it (-1: one of a crowd),
 // placed by `at`.
-: FlatPart { i node i mesh i part Aff at String name }
+: FlatPart { i node i mesh i part Aff at }
+
+// What it is called: as its node is, else as its mesh.
+@ _flat_name Scene sc FlatPart f → String {
+    ? >= . f node 0 {
+        : SceneNode n ( vec_at [SceneNode] . sc nodes . f node )
+        ? > ( string_len . n name ) 0 { ^ ( string_clone . n name ) } {}
+    } {}
+    ^ ( string_clone . ( vec_at [Mesh] . sc meshes . f mesh ) name )
+}
 
 @ __is_one Aff a → b {
     : Aff o ( aff_one )
@@ -26,7 +35,12 @@ $ `deps/scene3d/src/scene3d.nu`
 
 // Every part that is to be seen, in the order of the nodes; the pose is the
 // scene's as it stands.
-@ _flat_parts Scene sc Pose pose → ( Vec FlatPart ) {
+@ _flat_parts Scene sc Pose pose → ( Vec FlatPart ) { ^ ( __flat sc pose F ) }
+
+// …the first part of each mesh alone.
+@ _flat_meshes Scene sc Pose pose → ( Vec FlatPart ) { ^ ( __flat sc pose T ) }
+
+@ __flat Scene sc Pose pose b firsts → ( Vec FlatPart ) {
     : ~ ( Vec FlatPart ) out ( vec_new [FlatPart] )
     : ~ i k 0
     ~ n . sc nodes {
@@ -34,10 +48,11 @@ $ `deps/scene3d/src/scene3d.nu`
             : Mesh m ( vec_at [Mesh] . sc meshes . n mesh )
             // (a skin places its vertices in the world by itself)
             : Aff at ? >= . n skin 0 ( aff_one ) ( vec_at [Aff] . pose world k )
+            : i have ( vec_len [Part] . m parts )
+            : i many ? & firsts > have 1 1 have
             : ~ i j 0
-            ~ < j ( vec_len [Part] . m parts ) {
-                : String name ? > ( string_len . n name ) 0 ( string_clone . n name ) ( string_clone . m name )
-                ( vec_push [FlatPart] out @ FlatPart { k . n mesh j at name } )
+            ~ < j many {
+                ( vec_push [FlatPart] out @ FlatPart { k . n mesh j at } )
                 = j + j 1
             }
         } {}
@@ -47,13 +62,15 @@ $ `deps/scene3d/src/scene3d.nu`
         : Mesh m ( vec_at [Mesh] . sc meshes . s mesh )
         : b seen ? < . s parent 0 T ! ( vec_at [b] . pose hidden . s parent )
         ? seen {
+            : i have ( vec_len [Part] . m parts )
+            : i many ? & firsts > have 1 1 have
             : Aff up ? < . s parent 0 ( aff_one ) ( vec_at [Aff] . pose world . s parent )
             : ~ i c 0
             ~ < c ( scatter_len s ) {
                 : Aff at ( aff_mul up ( scatter_at s c ) )
                 : ~ i j 0
-                ~ < j ( vec_len [Part] . m parts ) {
-                    ( vec_push [FlatPart] out @ FlatPart { -1 . s mesh j at ( string_clone . m name ) } )
+                ~ < j many {
+                    ( vec_push [FlatPart] out @ FlatPart { -1 . s mesh j at } )
                     = j + j 1
                 }
                 = c + c 1
@@ -61,6 +78,72 @@ $ `deps/scene3d/src/scene3d.nu`
         } {}
     }
     ^ out
+}
+
+// ── the box around it all ──
+
+// A mesh as it lies in the file, and the box of it.
+: FlatMesh { b bends Box3 box }
+
+// The world's box of every mesh that is to be seen: the same as that of all
+// _flat_parts, without making them. A mesh in many places is looked through again
+// only where it is turned and may reach further than what is known.
+@ _flat_box Scene sc Pose pose → Box3 {
+    : ( Vec FlatMesh ) of ( vec_new [FlatMesh] )
+    ~ m . sc meshes {
+        : ~ b bends F
+        ~ p . m parts { ? > ( vec_len [Morph] . p morphs ) 0 { = bends T } {} }
+        ( vec_push [FlatMesh] of @ FlatMesh { bends ( mesh_box m ) } )
+    }
+    : ~ Box3 all ( box3_none )
+    : ( Vec FlatPart ) firsts ( _flat_meshes sc pose )
+    ~ f firsts {
+        : FlatMesh q ( vec_at [FlatMesh] of . f mesh )
+        : Mesh m ( vec_at [Mesh] . sc meshes . f mesh )
+        : b worn ? >= . f node 0 >= . ( vec_at [SceneNode] . sc nodes . f node ) skin 0 F
+        ? | . q bends worn {
+            : ~ i j 0
+            ~ < j ( vec_len [Part] . m parts ) {
+                = all ( box3_join all ( part_box ( _flat_part sc pose @ FlatPart { . f node . f mesh j . f at } ) ) )
+                = j + j 1
+            }
+        } ? ( __is_one . f at ) { = all ( box3_join all . q box ) } ? ! ( box3_is_none . q box ) {
+            : Box3 around ( __box_at . q box . f at )
+            ? ( __keeps_axes . f at ) { = all ( box3_join all around ) } ? ( __holds all around ) {} {
+                ~ p . m parts {
+                    : ~ i k 0
+                    ~ < k ( part_vertices p ) { = all ( box3_grow all ( __single ( aff_point . f at ( at3 . p pos k ) ) ) ) = k + k 1 }
+                }
+            }
+        } {}
+    }
+    ^ all
+}
+
+// A place as a scene holds it: in 32 bits.
+@ __single V3 p → V3 { ^ @ V3 { # f # f32 . p x # f # f32 . p y # f # f32 . p z } }
+
+// The box around the corners of a box that is moved.
+@ __box_at Box3 b2 Aff m → Box3 {
+    : ~ Box3 o ( box3_none )
+    : ~ i k 0
+    ~ < k 8 {
+        : V3 c @ V3 { ? == & k 1 0 . . b2 lo x . . b2 hi x ? == & k 2 0 . . b2 lo y . . b2 hi y ? == & k 4 0 . . b2 lo z . . b2 hi z }
+        = o ( box3_grow o ( __single ( aff_point m c ) ) )
+        = k + k 1
+    }
+    ^ o
+}
+
+// Does every axis stay along one of the world's?
+@ __keeps_axes Aff m → b {
+    ^ & & ( __one_of . . m x x . . m y x . . m z x ) ( __one_of . . m x y . . m y y . . m z y ) ( __one_of . . m x z . . m y z . . m z z )
+}
+
+@ __one_of f a f b2 f c → b { ^ | | & == a 0.0 == b2 0.0 & == a 0.0 == c 0.0 & == b2 0.0 == c 0.0 }
+
+@ __holds Box3 a Box3 b2 → b {
+    ^ & & & <= . . a lo x . . b2 lo x <= . . a lo y . . b2 lo y & <= . . a lo z . . b2 lo z >= . . a hi x . . b2 hi x & >= . . a hi y . . b2 hi y >= . . a hi z . . b2 hi z
 }
 
 // The part itself, bent and in the world. One that stands where it was made

@@ -144,6 +144,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
     : i n ( slice_len [u] b )
     : ~ ObjCounts all @ ObjCounts { -1 0 0 }  // counted when a face is ahead of its vertices
     : ~ ( Dict i ) mats ( dict_new [i] )
+    : ~ Pics pics ( _pics_new )
     : ~ ( Dict i ) meshes ( dict_new [i] )
     : ~ ( HashMap i i ) parts ( map_new [i i] )
     : ~ ObjPlace here @ ObjPlace { ( string_new ) ( string_new ) -1 -1 }
@@ -268,7 +269,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
         } ? & == c 109 ( _tx_is b at `mtllib` ) {
             = at + at 6
             : ( Slice u ) names ( _tx_rest b at )
-            ( __libraries names around sc mats )
+            ( __libraries names around sc pics mats )
             continue
         } ? & | == c 111 == c 103 <= d 32 {
             = at + at 1
@@ -358,19 +359,36 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
     ~ k cut { ( vec_push [u32] idx # u32 ( vec_at [i] corners k ) ) }
 }
 
-// Libraries of materials: one name, which may have blanks in it, or several.
-@ __libraries ( Slice u ) names Around around inout Scene sc inout ( Dict i ) mats → v {
-    : String whole ( _tx_string names )
-    ?? ( around_open around ( string_data whole ) ) {
-        T v → { ( _mtl_read ( slice_from_vec [u] v ) around sc mats ) ^ }
-        F → {}
+// The library `name`, once however often it is asked for; F where there is none.
+@ __library s name Around around inout Scene sc inout Pics pics inout ( Dict i ) mats → b {
+    : ~ String key ( string_from `lib ` )
+    ( string_push_str key name )
+    ? | ( dict_has [i] . pics known ( string_data key ) ) ( dict_has [i] . pics known `no more libraries` ) { ^ T } {}
+    ?? ( around_open around name ) {
+        T v → {
+            : b _n ( _pics_first pics ( string_data key ) )
+            // (the same under another name: its reading counts, for there is no
+            // end to names)
+            : ( Slice u ) b ( slice_from_vec [u] v )
+            : ~ String same ( string_from `=lib ` )
+            ( string_push_int same ( slice_len [u] b ) ) ( string_push_char same 32 ) ( string_push_int same ( hash_untrusted_bytes b ) )
+            ? ( _pics_first pics ( string_data same ) ) { ( _mtl_read b around sc pics mats ) } { ? ( _pics_take pics ( slice_len [u] b ) ) {} { : b _t ( _pics_first pics `no more libraries` ) } }
+            ^ T
+        }
+        F → { ^ F }
     }
+}
+
+// Libraries of materials: one name, which may have blanks in it, or several.
+@ __libraries ( Slice u ) names Around around inout Scene sc inout Pics pics inout ( Dict i ) mats → v {
+    : String whole ( _tx_string names )
+    ? ( __library ( string_data whole ) around sc pics mats ) { ^ } {}
     : ~ i at 0
     ~ < at ( slice_len [u] names ) {
         : ( Slice u ) w ( _tx_word names at )
         ? == ( slice_len [u] w ) 0 { break } {}
         : String one ( _tx_string w )
-        ?? ( around_open around ( string_data one ) ) { T v → { ( _mtl_read ( slice_from_vec [u] v ) around sc mats ) } F → {} }
+        : b _l ( __library ( string_data one ) around sc pics mats )
     }
 }
 

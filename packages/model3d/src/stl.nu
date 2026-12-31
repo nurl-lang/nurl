@@ -269,7 +269,7 @@ simd @ __facets ( Slice u ) b i t i how inout Weld w ( Slice u32 ) idx inout i m
     : ( Vec FlatPart ) all ( _flat_parts sc pose )
     ~ f all {
         : Part p ( _flat_part sc pose f )
-        ( string_push_str o `solid ` ) ( string_append o . f name ) ( string_push_char o 10 )
+        ( string_push_str o `solid ` ) ( string_append o ( _flat_name sc f ) ) ( string_push_char o 10 )
         : ~ i k 0
         ~ < k ( part_triangles p ) {
             : V3 n ( __normal p k )
@@ -285,7 +285,7 @@ simd @ __facets ( Slice u ) b i t i how inout Weld w ( Slice u32 ) idx inout i m
             ( string_push_str o `endloop\nendfacet\n` )
             = k + k 1
         }
-        ( string_push_str o `endsolid ` ) ( string_append o . f name ) ( string_push_char o 10 )
+        ( string_push_str o `endsolid ` ) ( string_append o ( _flat_name sc f ) ) ( string_push_char o 10 )
     }
     ^ @ !( Vec u ) String { T ( slice_to_vec [u] ( string_bytes o ) ) }
 }

@@ -185,6 +185,15 @@ $ `files.nu`
     ^ is
 }
 
+// Has the picture a channel of coverage that says nothing: all is there?
+@ _pics_whole inout Pics p Scene sc i tex → b {
+    ^ & >= ( _pic_cover . ( vec_at [Texture] . sc textures tex ) img ) 0 < ( _pics_cover p sc tex ) 0
+}
+
+// Is something read for the first time? `what` says what: a library of
+// materials, by its name or by its bytes.
+@ _pics_first inout Pics p s what → b { ^ ( dict_set [i] . p known what 1 ) }
+
 @ __full Image im i channel → b {
     : ( Slice u ) d ( slice_from_vec [u] . im data )
     : ~ i k channel

@@ -142,8 +142,11 @@ $ `usd_write.nu`
 }
 
 // The files that say `scene` in the format of `ext`: its own, and those that go
-// beside it, whose names begin with `name`.
-@ model_write Scene sc s ext s name → !ModelFiles String {
+// beside it, whose names begin with `name` (what cannot stand in a file's name or
+// means something else there as %XX).
+@ model_write Scene sc s ext s model → !ModelFiles String {
+    : String stem ( _beside_stem model )
+    : s name ( string_data stem )
     : String e ( __ext ext )
     ? ( __is e `glb` ) { ^ ( __alone ( gltf_glb sc ) ) } {}
     ? ( __is e `gltf` ) {
@@ -165,8 +168,7 @@ $ `usd_write.nu`
     ? ( __is e `3mf` ) { ^ ( __alone ( threemf_write sc ) ) } {}
     ? ( __is e `usdz` ) { ^ ( __alone ( usdz_bytes sc ) ) } {}
     ? ( __is e `usda` ) {
-        // (a path stands between two @ there)
-        : ~ String dir ( string_replace ( string_from name ) `@` `_` )
+        : ~ String dir ( string_from name )
         ( string_push_str dir `_textures/` )
         ?? ( usda_write sc ( string_data dir ) ) {
             T text → { ^ @ !ModelFiles String { T @ ModelFiles { ( slice_to_vec [u] ( string_bytes text ) ) ( usda_pictures sc ( string_data dir ) ) } } }
@@ -236,6 +238,7 @@ $ `usd_write.nu`
     : b usd | ( __is e `usda` ) ( __is e `usdz` )
     : i splats ( vec_len [Splats] . sc splats )
     : ~ i clouds 0
+    : ~ i solid 0
     : ~ i coloured 0
     : ~ i sheer 0
     : ~ i dyed 0
@@ -246,7 +249,7 @@ $ `usd_write.nu`
     ~ m . sc meshes {
         = targets + targets ( _mesh_targets m )
         ~ p . m parts {
-            ? == 0 ( vec_len [u32] . p idx ) { = clouds + clouds 1 } {}
+            ? == 0 ( vec_len [u32] . p idx ) { = clouds + clouds 1 } { = solid + solid 1 }
             ? > ( vec_len [f32] . p col ) 0 {
                 = coloured + coloured 1
                 ? ( __shines_through . p col ) { = sheer + sheer 1 } {}
@@ -262,6 +265,7 @@ $ `usd_write.nu`
     ? | | gl usd | obj | ( __is e `stl` ) mf { ( __lose o splats `sets of splats` ) } {}
     ? | spl & ply > splats 0 { ( __lose o ( vec_len [Mesh] . sc meshes ) `meshes` ) } {}
     ? | ( __is e `stl` ) mf { ( __lose o clouds `clouds of points` ) } {}
+    ? & ply > solid 0 { ( __lose o clouds `clouds of points (loose corners of the mesh)` ) } {}
     ? spl { ( __lose o fine `sets of splats' colours by direction` ) } {}
     ? ( __is e `stl` ) { ( __lose o coloured `parts with colours` ) } {}
     ? obj { ( __lose o sheer `parts with colours that let light through` ) } {}
@@ -281,6 +285,8 @@ $ `usd_write.nu`
         ( __lose o ( vec_len [Skin] . sc skins ) `skins (bent as they stand)` )
         ( __lose o targets `morph targets (put in as they stand)` )
     } {}
+    ? | obj | mf usd { ( __materials_lost o sc obj mf ) } {}
+    ? ! | gl | usd mf { ( __lose o ( __unseen sc ) `hidden nodes` ) } {}
     ( __lose o ( vec_len [Volume] . sc volumes ) `volumes` )
     ( __lose o ( vec_len [Ground] . sc grounds ) `grounds` )
     // (of skies USD takes one that is a colour and nothing else)
@@ -288,6 +294,99 @@ $ `usd_write.nu`
     : b more | | . k physical > ( vec_len [f32] . k picture ) 0 | > . . k clouds cover 0.0 > . . k mist density 0.0
     ? | more & ! usd > ( v3_len . k color ) 0.0 { ( __lose o 1 `sky` ) } {}
     ^ o
+}
+
+// Nodes that show something and are not to be seen.
+@ __unseen Scene sc → i {
+    : ~ i n 0
+    ~ x . sc nodes { ? & . x hidden | >= . x mesh 0 >= . x splats 0 { = n + n 1 } {} }
+    ^ n
+}
+
+@ __one b x → i { ^ ? x 1 0 }
+
+// What an OBJ's, a 3MF's or (neither) a USD's materials have no place for. A
+// 3MF has a colour, its coverage, metal and roughness; its textures are told of
+// elsewhere.
+@ __materials_lost inout String o Scene sc b obj b mf → v {
+    : b usd ! | obj mf
+    : ~ i cut 0
+    : ~ i glass 0
+    : ~ i absorb 0
+    : ~ i film 0
+    : ~ i shade 0
+    : ~ i sides 0
+    : ~ i lit 0
+    : ~ i through 0
+    : ~ i glow 0
+    : ~ i coat 0
+    : ~ i cloth 0
+    : ~ i brushed 0
+    : ~ i shine 0
+    : ~ i bend 0
+    : ( Vec b ) turned ( vec_zeroed [b] ( vec_len [Texture] . sc textures ) )
+    : ( Vec b ) used ( vec_zeroed [b] ( vec_len [Texture] . sc textures ) )
+    ~ m . sc materials {
+        = cut + cut ?? . m mode { Mask → 1 _ → 0 }
+        // (an OBJ knows glass or none)
+        = glass + glass ( __one ? obj | & > . m transmit 0.0 < . m transmit 1.0 >= . . m transmit_tex tex 0 > . m transmit 0.0 )
+        = absorb + absorb ( __one > ( v3_len . m absorb ) 0.0 )
+        = film + film ( __one & . m thin > . m transmit 0.0 )
+        = shade + shade ( __one >= . . m occ_tex tex 0 )
+        = sides + sides ( __one . m two_sided )
+        = lit + lit ( __one . m unlit )
+        = through + through ( __one > . m through 0.0 )
+        = glow + glow ( __one > ( v3_len . m emit ) 0.0 )
+        = coat + coat ( __one > . m coat 0.0 )
+        = cloth + cloth ( __one > ( v3_len . m sheen ) 0.0 )
+        = brushed + brushed ( __one != . m aniso 0.0 )
+        = shine + shine ( __one | != . m spec 1.0 > ( v3_dist . m spec_tint ( v3_all 1.0 ) ) 0.0 )
+        = bend + bend ( __one != . m ior 1.5 )
+        ? mf {} { ( __look . m base_tex used turned ) ( __look . m mr_tex used turned ) ( __look . m nrm_tex used turned ) ( __look . m emit_tex used turned ) }
+    }
+    ? usd {} { ( __lose o cut `materials with cut-out edges (they blend)` ) }
+    ( __lose o glass ? obj `materials that let part of the light through (all or none)` ? usd `materials that let light through (they are less there)` `materials that let light through` )
+    ( __lose o absorb `materials that take light inside` )
+    ? obj { ( __lose o film `materials as thin as a film` ) ( __lose o shade `pictures of shade` ) } {}
+    ? usd {} { ( __lose o sides `materials seen from both sides` ) }
+    ( __lose o lit `materials without light` )
+    ( __lose o through `materials that let light shine through them` )
+    ? mf {
+        ( __lose o glow `materials that shine` )
+        ( __lose o coat `materials with a coat` )
+        ( __lose o bend `materials that bend light their own way` )
+    } {}
+    ? obj {} {
+        ( __lose o cloth `materials with a sheen` )
+        ( __lose o brushed `materials that shine along one way` )
+        ( __lose o shine `materials that shine more, less or in a colour` )
+    }
+    ? mf { ^ } {}
+    : ~ i slant 0
+    : ~ i edges 0
+    : ~ i coarse 0
+    : ~ i k 0
+    ~ t . sc textures {
+        ? ( vec_at [b] turned k ) { = slant + slant 1 } {}
+        ? ( vec_at [b] used k ) {
+            : i u ( __way . t wrap_u )
+            : i v ( __way . t wrap_v )
+            = edges + edges ( __one | | == u 1 == v 1 != u v )
+            = coarse + coarse ( __one . t nearest )
+        } {}
+        = k + k 1
+    }
+    ? obj { ( __lose o slant `textures that lie turned` ) ( __lose o edges `textures that mirror, or end one way only` ) } {}
+    ( __lose o coarse `textures shown pixel by pixel` )
+}
+
+// 0: over and over, 1: mirrored, 2: held at the edge.
+@ __way Wrap x → i { ^ ?? x { Repeat → 0 Mirror → 1 Clamp → 2 } }
+
+@ __look TexRef r ( Vec b ) used ( Vec b ) turned → v {
+    ? | < . r tex 0 >= . r tex ( vec_len [b] used ) { ^ } {}
+    ( vec_put [b] used . r tex T )
+    ? != . r rot 0.0 { ( vec_put [b] turned . r tex T ) } {}
 }
 
 // Is there a colour whose fourth number is not 1?
