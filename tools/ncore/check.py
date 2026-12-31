@@ -266,6 +266,12 @@ def call_may_panic(prog, name):
 # before its declared one - how far the walk's own answers carry.
 DERIVE_FIRST = os.environ.get("NCORE_DERIVE") == "1"
 PATH_MAX = 5
+# The text a slice may be a view of (AGORA-2155): its place, the loan on it that
+# every value made of a raw string holds, and what a summary says for it in the
+# place of a parameter's number.
+TEXT = -10 ** 7
+TEXT_LOAN = ("text",)
+TEXT_PARAM = 10 ** 6
 # The parts of a value that a view may be are told apart up to this many (nurlc's
 # VIEW_PLACES_MAX); past it a place ends in `~`: some part below, which one is
 # not said (view_paths).
@@ -674,6 +680,12 @@ class FnCheck:
             if h not in fn.vars:
                 fn.vars[h] = Var(h, f"what {fn.vars[vid].name} holds", None, "param", fn.vars[vid].line, 0)
             self.hvid[h] = i
+        # The text a slice may be a view of, whichever it is: a place of its
+        # own, which nothing changes and which outlives the frame. A value
+        # made of a raw string holds a loan on it (kind `text`), and a write
+        # that reaches one is refused: a text is read-only (AGORA-2155).
+        fn.vars[TEXT] = Var(TEXT, "a text", ("s",), "global", 0, 0)
+        self.loans[TEXT_LOAN] = ((TEXT, ()), "text")
         self.s_effects = set()
         # AGORA-1121: what an `inout` parameter or a capture by pointer holds
         # of the parameters where the body may unwind - a `recover` caller
@@ -1752,6 +1764,9 @@ class FnCheck:
         av = st.vals.get(vid)
         if av is None:
             return
+        if eff != "end" and "*" in path and (TEXT_LOAN in av.loans or self.holds_text(av.held, tuple(path))):
+            self.err(line, f"a write to a text through {self.pname((vid, tuple(path)))}: a text is read-only")
+            return
         if depth:
             # (names that name each other could make a path longer with every
             # step: far out one is cut as a loan's place is)
@@ -1927,6 +1942,25 @@ class FnCheck:
                             out.add((q[0], (tuple(q[1]) + p[len(hp):])[:PATH_MAX]))
             out |= self.caller_places(vid, av.held, tuple(path) + p)
         return out
+
+    @staticmethod
+    def holds_text(held, path):
+        """Is what lies at `path` of a value that holds `held` in a text?"""
+        return any(l == TEXT_LOAN and path[:len(hp)] == hp and "*" in path[len(hp):] for hp, l in held)
+
+    def texts_of(self, op, av):
+        """Is what a call views of its argument `op` (`av`) a text: a raw
+        string, or a literal (a number is viewed by nobody)?"""
+        if op[0] != "v":
+            return av.own == "N"
+        ty = self.ty_of_place((op[1], op[2]))
+        return ty is not None and ty[0] == "s"
+
+    def text_at(self, dest, dpath):
+        """Has a result kept at `dpath` of `dest` room for a view that is no
+        raw string itself?"""
+        ty = self.ty_of_place((dest, tuple(dpath))) if dest is not None else None
+        return ty is not None and ty[0] != "s"
 
     def effect_in_views(self, st, vid, held, path, eff, line, depth=0, weak=False, base=()):
         """An effect at `path` inside a part of `vid`'s value that is a view
@@ -5147,6 +5181,9 @@ class FnCheck:
                         if caught:
                             self.s_catches.add(self.pidx[a[0]])
         # …and what the callee hands that closure of its other arguments
+        for (k, i, j, path) in sm.get("cloargs", ()):
+            if j == TEXT_PARAM and k < len(avs):
+                self.text_handed(ops[k], avs[k], i, tuple(path), line)
         handed = {}
         for (k, i, j, path) in sorted(sm.get("cloargs", ())):
             if k < len(avs) and j < len(ops) and ops[j][0] == "v":
@@ -5176,6 +5213,10 @@ class FnCheck:
             self.closure_ends(st, name, sm, k, avs[k], ops[k], line, 0, ops, avs)
         # stores into arguments
         for (j, dpath, k, path, kind) in sm["stores"]:
+            if j < len(ops) and ops[j][0] == "v" and (kind == "text" or (
+                    k < len(ops) and kind in ("view", "handle") and self.texts_of(ops[k], avs[k])
+                    and self.text_at(ops[j][1], tuple(ops[j][2]) + tuple(dpath)))):
+                self.store_into(st, (ops[j][1], ops[j][2] + tuple(dpath)), {(tuple(dpath), TEXT_LOAN)}, already_rooted=True, base=ops[j][2])
             if j >= len(ops) or k >= len(ops) or ops[j][0] != "v":
                 continue
             src = avs[k]
@@ -5361,6 +5402,10 @@ class FnCheck:
                 self.store_into(st, (ops[j][1], ops[j][2]), {(tuple(dpath), ("clo", fname))})
         for (dpath, fname) in sm.get("rclos", ()):
             held.add((tuple(dpath), ("clo", fname)))
+        for (dpath, k, path, kind) in [*sm["rholds"], *(((), k, p, kd) for (k, p, kd) in sm["lends"])]:
+            if kind == "text" or (k < len(ops) and kind in ("view", "handle") and self.texts_of(ops[k], avs[k])
+                                  and self.text_at(dest_vid, dpath)):
+                held.add((tuple(dpath), TEXT_LOAN))
         vcopy = None
         vcopy_own = False
         # (where in the result each temporary handed back whole sits: the
@@ -6440,6 +6485,10 @@ class FnCheck:
                     self.err(line, "a closure hands back a view of what it captured")
                 continue
             av = self.read(st, op, line, (site, i), f"capture {i + 1}")
+            if TEXT_LOAN in av.loans and any(k == i and "*" in tuple(p) and eff != "end" for (k, p, eff) in sm.get("effects", ())):
+                # (a view of a text: the body may not write it, wherever it
+                # is run - nurlc's __clo_writes_text)
+                self.err(line, "a closure writes a text it captured: a text is read-only")
             if av.own == "N":
                 # (a number, a string literal: nothing a view could outlive)
                 continue
@@ -7601,6 +7650,31 @@ class FnCheck:
                                    f"of its argument {src + 1}, which the call ends")
                     return
 
+    @staticmethod
+    def texts_in(av, at=()):
+        """Where in what lies at `at` of a value that is `av` a text is held."""
+        out = {hp[len(at):] for hp, l in av.held if l == TEXT_LOAN and hp[:len(at)] == at}
+        return out | ({()} if TEXT_LOAN in av.loans or any(l == TEXT_LOAN and at[:len(hp)] == hp for hp, l in av.held) else set())
+
+    def text_handed(self, op, cav, i, hp, line):
+        """The closure `op`, `cav` (None: known by `cav` alone), is run on an
+        argument `i` that holds a text at `hp`: its body may not write there.
+        A closure this function was handed is its caller's to ask
+        (AGORA-2155)."""
+        bodies = self.closures_in(cav)
+        for _, fname in bodies:
+            ncap = getattr(self.prog.fns.get(fname), "ncap", 0)
+            for (k, path, eff) in (self.summ.get(fname) or {}).get("effects", ()):
+                path = tuple(path)
+                if k - ncap == i and path[:len(hp)] == hp and "*" in path[len(hp):]:
+                    self.err(line, "a closure that writes what it is handed is run on a text: a text is read-only")
+                    return
+        if not bodies:
+            roots = {self.pidx[a[0]] for a in cav.alias if a[0] in self.pidx}
+            if op is not None and op[0] == "v" and op[1] in self.pidx:
+                roots.add(self.pidx[op[1]])
+            self.s_cloargs |= {(r, i, TEXT_PARAM, hp[:3]) for r in roots}
+
     def opaque_handed(self, st, op, cav, pl, line):
         """A callee runs the closure `op` (its value `cav`), whose body
         nothing here knows, on the places `pl` (None: none): they are changed
@@ -7614,6 +7688,8 @@ class FnCheck:
             if p is None:
                 continue
             cur = st.vals.get(p[0])
+            for hp in self.texts_in(cur, tuple(p[1])) if cur is not None else ():
+                self.text_handed(op, cav, i, hp, line)
             places = {(p[0], tuple(p[1]))} | (set(cur.alias) if cur is not None and not p[1] else set())
             for q in places:
                 if q[0] in self.pidx:
@@ -7708,6 +7784,9 @@ class FnCheck:
                                    f"which gives {self.pname(self.loans[ended[0]][0])} a new value when it runs here")
                     break
         known = self.closures_in(cav)
+        for i, a in enumerate(avs):
+            for hp in self.texts_in(a):
+                self.text_handed(ops[0], cav, i, hp, line)
         # what the body does to its parameters it does to these arguments
         for base, fname in known:
             self.clo_args_apart(st, None, fname, cav.held, base, [(i, i, ()) for i, op in enumerate(ops[1:]) if op[0] == "v"],
@@ -7748,6 +7827,9 @@ class FnCheck:
                                     self.s_cloargs.add((r, pi, self.pidx[a[0]], (a[1] + tuple(path))[:3]))
             for i in range(len(avs)):
                 self.closure_ends(st, "the closure", sm, i + ncap, avs[i], ops[1 + i], line, ncap, ops[1:], avs)
+            for (k, pi, j, path) in sm.get("cloargs", ()):
+                if j == TEXT_PARAM and 0 <= k - ncap < len(avs):
+                    self.text_handed(ops[1 + k - ncap], avs[k - ncap], pi, tuple(path), line)
             for (k, pi, j, path) in sm.get("cloargs", ()):
                 i, src = k - ncap, j - ncap
                 if 0 <= i < len(avs) and 0 <= src < len(avs) and ops[1 + src][0] == "v":
@@ -8059,6 +8141,9 @@ class FnCheck:
                 self.s_cloends |= {(r,) + tuple(x[1:]) for x in sm.get("cloends", ()) if x[0] == ik for r in roots}
                 # …on what the body hands it of its captures
                 for (k2, pi, src, path) in sm.get("cloargs", ()):
+                    if k2 == ik and src == TEXT_PARAM:
+                        self.text_handed(None if vid is None else ("v", vid, ()), inner if self.closures_in(inner) or sav is None else sav,
+                                         pi, tuple(path), line)
                     if k2 != ik or src >= ncap:
                         continue
                     for sp in caps.get(src, ()):
@@ -8336,7 +8421,7 @@ class FnCheck:
                 # (live or ended: a view of a local that ended inside the
                 # function is one the caller's storage still holds - not a
                 # `sink` parameter's stand-in, PSELF)
-                if l in self.loans and l not in PSELF:
+                if l in self.loans and l not in PSELF and l != TEXT_LOAN:
                     v = self.fn.vars[self.loans[l][0][0]]
                     if v.kind != "param" and self.loans[l][1] != "share":
                         self.err(line, f"{self.vname(vid)} is the caller's, and goes back holding a view of {v.name}")
@@ -10834,6 +10919,9 @@ class FnCheck:
         return out
 
     def param_loan(self, lid):
+        if lid == TEXT_LOAN:
+            # (its summary's word: no parameter's)
+            return TEXT_PARAM, (), "text"
         if lid not in self.loans:
             return None
         place, kind = self.loans[lid]
