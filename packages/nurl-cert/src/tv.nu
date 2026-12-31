@@ -13112,8 +13112,8 @@ $ `tv_init.nu`
             // 13. Catch-all: an owed value used in an unhandled instruction -> unsupported
             ? ! handled {
                 : ( Slice u ) lt ( slice_of_str ls )
-                : ~ i rhs_st 0
-                : b _lhs ?? ( ll_lhs_reg lt rhs_st ) { T _r → T F → F }
+                : i rp0 ( ll_rhs_pos lt )
+                : i rhs_st ? < rp0 0 0 rp0
                 : b joins ( ll_at lt ( ll_skip_ws lt rhs_st ( slice_len [u] lt ) ) `phi ` )
                 : ( Vec String ) rgs ( vec_new [String] )
                 ( ll_find_regs_from lt rhs_st rgs )

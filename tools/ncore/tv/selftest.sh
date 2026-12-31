@@ -2422,6 +2422,20 @@ CFS="$ROOT/compiler/tests/closure_field_store_drops_old_value.nu"
 "$NURLC" "$CFS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CFS" > "$TMP/pnc.core"
 pnc1 an_options_old_value_released_twice "validated 0," '{s/^  call void @__nurl_rawdrop\.0(i1 %r[0-9]*, ptr %r[0-9]*)$/&\n&/}' __closure_5
 pnc1 an_options_old_value_never_released "validated 0," '{/^  call void @__nurl_rawdrop\.0(i1 %r[0-9]*, ptr %r[0-9]*)$/d}' __closure_5
+# (AGORA-2211) A slot that the panic journal has is an owner's where no other line holds its value, or
+# where it is read: with its only release gone, the value is lost
+while read -r jf jn js; do
+  "$NURLC" "$ROOT/$jf" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$ROOT/$jf" > "$TMP/pnc.core"
+  # (a private function's name has its file's number)
+  jn="$(sed -n "s/^define .*@\\($jn\\)(.*/\\1/p" "$TMP/pnc.ll" | head -1)"
+  pnc1 "${jn##*.}_with_its_slot_in_the_journal" "$ONE" '' "$jn"
+  pnc1 "${jn##*.}_with_its_slot_in_the_journal_and_no_release" "validated 0," "{/^  call void @__dropif_$js(i1 [^ ]*, ptr %r[0-9]*)\$/d}" "$jn"
+done <<'JRN'
+compiler/tests/dict_of_handles.nu __nurl_fn.thread_spawn Thread
+tools/fuzz/holes/value_put_where_the_old_ones_destructor_panics_runs_clean.nu __nurl_fn.g_af FH
+compiler/tests/http_measure.nu __nurl_fn.fiber_local_once__HttpRoute FiberLocalMaking
+tools/fuzz/holes/map_clone_with_clone_panics_under_recover_runs_clean.nu __nurl_fn.__map_release__fp[0-9]*__String__Res String
+JRN
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

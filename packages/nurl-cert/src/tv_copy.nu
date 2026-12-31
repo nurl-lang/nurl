@@ -20,23 +20,19 @@ $ `stdlib/std/hashmap.nu`
 $ `util.nu`
 $ `llvm_ir.nu`
 
-// The slots of `f` in the journal that hold copies alone.
+// The slots of `f` in the journal that hold copies alone. (One that a `@__dropif_` names is none, and is
+// not asked for.)
 @ tj_copies LlFn f → ( HashMap String i ) {
     // (each slot that is registered: 1, or 0 for one that is no copy's)
     : ~ ( HashMap String i ) is ( map_new [String i] )
-    : ~ i b 0
-    ~ < b ( vec_len [LlBlock] . f blocks ) {
-        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
-        : ~ i j 0
-        ~ < j ( vec_len [String] ls ) {
-            : String l ( vec_at [String] ls j )
-            ? ( string_starts_with l `  call void @nurl_journal_push_drop2(ptr %` ) {
-                : i z ( nurl_str_find ( string_data l ) `,` )
-                ? > z 0 { ( ll_map_set is ( string_data ( string_substr l 41 - z 41 ) ) 1 ) } {}
-            } {}
-            = j + j 1
-        }
-        = b + b 1
+    : ( Vec String ) had ( vec_new [String] )
+    : ( HashMap String i ) let_go ( map_new [String i] )
+    ( __tj_slots f had let_go )
+    : ~ i h 0
+    ~ < h ( vec_len [String] had ) {
+        : s sl ( string_data ( vec_at [String] had h ) )
+        ? ! ( ll_map_has let_go sl ) { ( ll_map_set is sl 1 ) } {}
+        = h + h 1
     }
     ? == 0 ( map_len [String i] is ) { ^ is } {}
     // (what is put in each, and how many lines name it)
@@ -45,12 +41,14 @@ $ `llvm_ir.nu`
     : ~ ( HashMap String i ) named ( map_new [String i] )
     : ~ i pass 0
     ~ < pass 2 {
-        = b 0
+        // (most lines name none: told by a mark, and not read)
+        : ( Vec b ) marks ( ll_marks ? == pass 0 is named )
+        : ~ i b 0
         ~ < b ( vec_len [LlBlock] . f blocks ) {
             : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
             : ~ i j 0
             ~ < j ( vec_len [String] ls ) {
-                ( __tj_line ( vec_at [String] ls j ) pass is of val named )
+                ? ( ll_names_marked ( string_data ( vec_at [String] ls j ) ) ? == pass 0 is named marks ) { ( __tj_line ( vec_at [String] ls j ) pass is of val named ) } {}
                 = j + j 1
             }
             = b + b 1
@@ -80,29 +78,37 @@ $ `llvm_ir.nu`
     ^ out
 }
 
-// A slot of `f` in the journal that is no copy's, and that no `@__dropif_` names; empty for none.
-@ tj_unreleased LlFn f → String {
-    : ( HashMap String i ) copies ( tj_copies f )
-    : ( HashMap String i ) let_go ( map_new [String i] )
-    : ( Vec String ) had ( vec_new [String] )
+// In `had` the slots that `f` registers, and in `let_go` those that a `@__dropif_` of its names.
+@ __tj_slots LlFn f ( Vec String ) had ( HashMap String i ) let_go → v {
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
-            : String l ( vec_at [String] ls j )
-            ? ( string_starts_with l `  call void @nurl_journal_push_drop2(ptr %` ) {
-                : i z ( nurl_str_find ( string_data l ) `,` )
-                ? > z 0 { ( vec_push [String] had ( string_substr l 41 - z 41 ) ) } {}
-            } {}
-            ? ( string_starts_with l `  call void @__dropif_` ) {
-                : LlCall c ( ll_parse_call ( string_data l ) )
-                ? == 2 ( vec_len [String] . c raw_args ) { ( ll_map_set let_go ( string_data ( ll_last_word ( string_data ( vec_at [String] . c raw_args 1 ) ) ) ) 1 ) } {}
+            : ( Slice u ) t ( slice_of_str ( string_data ( vec_at [String] ls j ) ) )
+            ? && > ( slice_len [u] t ) 41 ( ll_at t 0 `  call void @` ) {
+                ? ( ll_at t 13 `nurl_journal_push_drop2(ptr %` ) {
+                    : ~ i z 42
+                    ~ && < z ( slice_len [u] t ) != 44 ( slice_byte t z ) { = z + z 1 }
+                    ( vec_push [String] had ( ll_cut t 41 - z 41 ) )
+                } {}
+                ? ( ll_at t 13 `__dropif_` ) {
+                    : LlCall c ( ll_parse_call ( string_data ( vec_at [String] ls j ) ) )
+                    ? == 2 ( vec_len [String] . c raw_args ) { ( ll_map_set let_go ( string_data ( ll_last_word ( string_data ( vec_at [String] . c raw_args 1 ) ) ) ) 1 ) } {}
+                } {}
             } {}
             = j + j 1
         }
         = b + b 1
     }
+}
+
+// A slot of `f` in the journal that is no copy's, and that no `@__dropif_` names; empty for none.
+@ tj_unreleased LlFn f → String {
+    : ( HashMap String i ) copies ( tj_copies f )
+    : ( HashMap String i ) let_go ( map_new [String i] )
+    : ( Vec String ) had ( vec_new [String] )
+    ( __tj_slots f had let_go )
     : ~ i k 0
     ~ < k ( vec_len [String] had ) {
         : String sl ( vec_at [String] had k )

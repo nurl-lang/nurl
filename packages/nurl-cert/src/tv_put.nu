@@ -85,7 +85,10 @@ $ `tv_glue.nu`
             ? && && == c 115 ( ll_at t 2 `store` ) ! ( __tp_number t ) {
                 : LlStore st ( ll_parse_store l )
                 ? == . st status 1 {
-                    ? ( nc_is . st val `zeroinitializer` ) { = has ( __tp_or has 4 ) } {}
+                    ? ( nc_is . st val `zeroinitializer` ) {
+                        = has ( __tp_or has 4 )
+                        ? ! ( ll_map_has slot ( string_data . st ptr ) ) { = has ( __tp_or has 8 ) } {}
+                    } {}
                     ? && && ( __tp_or_not has 1 ) ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has slot ( string_data . st ptr ) ) {
                         ? | ( tv_owns ctx m ( string_data . st ty ) ) ( tg_owns ctx ( string_data ( tg_norm ( string_data . st ty ) ) ) ) { = has ( __tp_or has 1 ) } {}
                     } {}
@@ -240,7 +243,7 @@ $ `tv_glue.nu`
 //
 // (vec_pop, vec_remove, mem_take). None where it has none (AGORA-2208).
 @ tp_takes LlMod m TvCtx ctx LlFn f i has → ?LlFn {
-    ? ( __tp_or_not has 4 ) { ^ @ ?LlFn { F } } {}
+    ? ( __tp_or_not has 8 ) { ^ @ ?LlFn { F } } {}
     : TpIn in ( __tp_in f )
     : ~ ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
     : ~ b any F
