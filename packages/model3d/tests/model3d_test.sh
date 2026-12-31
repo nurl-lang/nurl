@@ -140,15 +140,21 @@ awk -v dir=hungry 'BEGIN {
     f = dir "/names.usda"; printf "%sdef SkelRoot \"r\" { def SkelAnimation \"a\" { uniform token[] blendShapes = [\"x\"]\nfloat[] blendShapeWeights = [1] }\ndef Skeleton \"sk\" { uniform token[] joints = []\nrel skel:animationSource = </r/a> }\ndef Mesh \"m\" { rel skel:skeleton = </r/sk>\nuniform token subdivisionScheme = \"none\"\nint[] faceVertexCounts = [", head > f; for (i = 0; i < many; i++) printf "%s3", (i ? ", " : "") > f; printf "]\nint[] faceVertexIndices = [" > f; for (i = 0; i < many; i++) printf "%s0, 1, 2", (i ? ", " : "") > f; printf "]\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\nuniform token[] skel:blendShapes = [" > f; for (i = 0; i < many * 2; i++) printf "%s\"%s%d\"", (i ? ", " : ""), short, i > f; printf "]\nrel skel:blendShapeTargets = [" > f; for (i = 0; i < many * 2; i++) printf "%s</b%d>", (i ? ", " : ""), i > f; printf "]\n" > f; for (i = 0; i < many; i++) printf "def GeomSubset \"s%d\" { uniform token elementType = \"face\"\nuniform token familyName = \"materialBind\"\nint[] indices = [%d]\nrel material:binding = </M%d> }\n", i, i, i > f; print "} }" > f; for (i = 0; i < many * 2; i++) printf "def BlendShape \"b%d\" { uniform vector3f[] offsets = [(0, 0, 1)]\nuniform int[] pointIndices = [0] }\n", i > f; for (i = 0; i < many; i++) printf "def Material \"M%d\" { token outputs:surface.connect = </M%d/s.outputs:surface>\ndef Shader \"s\" { uniform token info:id = \"UsdPreviewSurface\"\ncolor3f inputs:diffuseColor = (0, 0, %d) } }\n", i, i, i > f; close(f)
     f = dir "/skins.fbx"; printf "; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n FBXVersion: 7400\n}\nObjects:  {\n Geometry: 1, \"Geometry::g\", \"Mesh\" {\n  Vertices: *9 {\n   a: 0,0,0,1,0,0,0,1,0\n  }\n  PolygonVertexIndex: *3 {\n   a: 0,1,-3\n  }\n }\n Model: 2, \"Model::bone\", \"LimbNode\" {\n }\n Deformer: 3, \"Deformer::s\", \"Skin\" {\n }\n" > f; many = 8000; for (i = 0; i < many; i++) printf " Deformer: %d, \"SubDeformer::c\", \"Cluster\" {\n }\n Model: %d, \"Model::m\", \"Mesh\" {\n }\n", 100000 + i, 200000 + i > f; printf "}\nConnections:  {\n C: \"OO\",3,1\n C: \"OO\",2,0\n" > f; for (i = 0; i < many; i++) printf " C: \"OO\",%d,3\n C: \"OO\",2,%d\n C: \"OO\",1,%d\n C: \"OO\",%d,0\n", 100000 + i, 100000 + i, 200000 + i, 200000 + i > f; print "}" > f; close(f)
     f = dir "/groups_names.obj"; printf "v 0 0 0\nv 1 0 0\nv 0 1 0\no %s\n", substr(name, 1, 1000) > f; for (i = 0; i < 200000; i++) printf "g %d\nf 1 2 3\n", i > f; close(f)
-    f = dir "/solids.stl"; printf "solid a\n" > f; for (i = 0; i < 40000; i++) print "endsolid" > f; print "facet\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0" > f; close(f)
 }'
 if (ulimit -v 2000000) 2>/dev/null; then
     for f in hungry/*; do
         (ulimit -v 2000000; ./model3d info "$f") >hungry.out 2>&1; rc=$?
         [ $rc -eq 0 ] || { [ $rc -eq 1 ] && grep -q 'unfold' hungry.out; } || { cut -c1-200 hungry.out | tail -3; echo "FAIL $f (exit code $rc): a small file takes two gigabytes"; exit 1; }
     done
+    ./model3d info hungry/groups_names.obj >hungry.out 2>&1; rc=$?
+    [ $rc -eq 1 ] && grep -q 'unfold' hungry.out || { cut -c1-200 hungry.out | tail -3; echo "FAIL the names of 200,000 groups are kept (exit code $rc)"; exit 1; }
     echo "ok   small files that ask for much"
 else echo "     (no limit on memory here: small files that ask for much are not tried)"; fi
+# work that grows with the file, not with its square: 1.5 million ends of nothing take a tenth
+# of a second (17 with a table for the rest of the file at each)
+awk 'BEGIN { print "solid a"; for (i = 0; i < 1500000; i++) print "endsolid"; print "facet\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0" }' >ends.stl
+(ulimit -t 5 2>/dev/null; ./model3d info ends.stl) >ends.out 2>&1 || { tail -3 ends.out; echo "FAIL a text STL of many ends"; exit 1; }
+echo "ok   a text STL of many ends"
 
 # a Collada file for the damage: a polygon with a hole, two sets of
 # coordinates, a skin with a corner on no joint, steps between straight ways, a

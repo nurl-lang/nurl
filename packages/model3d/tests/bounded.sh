@@ -7,7 +7,7 @@ bad=0
 for f in src/*.nu; do
     case "$f" in src/budget.nu|src/main.nu|src/*_write.nu|src/fbx*.nu|src/usd*.nu|src/dae.nu|src/threemf.nu) continue;; esac
     awk -v f="$f" '
-        /\( (vec_zeroed|vec_with_cap|vec_reserve|mem_dup|vec_clone|string_clone|_tx_string|_tx_name|slice_to_vec|image_clone) ?[\[(.a-z]/ && !/^ *\/\// && !/bounded:/ && above !~ /bounded:/ { printf "%s:%d: %s\n", f, FNR, $0; n++ }
+        /\( (vec_zeroed|vec_with_cap|vec_reserve|mem_dup|vec_clone|string_clone|_tx_string|_tx_name|slice_to_vec|image_clone)[ \[]/ && !/^ *\/\// && !/bounded:/ && above !~ /bounded:/ { printf "%s:%d: %s\n", f, FNR, $0; n++ }
         { above = $0 }
         END { exit n > 0 }' "$f" || bad=1
 done

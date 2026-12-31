@@ -372,6 +372,18 @@ $ `tests/same.nu`
         }
         F _ → { ( ok `STL is written as text` F ) }
     }
+    // more corners than a table begins with
+    : ~ Scene ball ( scene_new `ball` )
+    : i _n ( scene_put ball `ball` ( mesh_at ( scene_mesh ball ( mesh_of_part `ball` ( shape_sphere 1.0 24 ) -1 ) ) ) ( v3_zero ) )
+    : Scene round ( through ball `stl` )
+    ?? ( stl_write_text round ) {
+        T v → {
+            : Part q ( part0 ( got ( model_read ( slice_from_vec [u] v ) `stl` ( around_none ) ) ) 0 0 )
+            : Part p ( part0 round 0 0 )
+            ( ok `as text, corners at one place are one vertex, however many` & > ( part_vertices p ) 200 & == ( part_vertices q ) ( part_vertices p ) ( same_f32 . q pos . p pos 0.0 ) )
+        }
+        F _ → { ( ok `a ball is written as text` F ) }
+    }
 }
 
 @ check_ply → v {
@@ -860,6 +872,17 @@ $ `tests/same.nu`
 }
 
 @ side_named ModelFiles w s name → b { ~ f . w beside { ? != 0 ( nurl_str_eq ( string_data . f name ) name ) { ^ T } {} } ^ F }
+
+// Two groups in turn, under an object of a long name: two meshes, however often.
+@ check_obj_turns → v {
+    : ~ String o ( string_from `v 0 0 0\nv 1 0 0\nv 0 1 0\no ` )
+    : ~ i k 0
+    ~ < k 1000 { ( string_push_char o 110 ) = k + k 1 }
+    ( string_push_char o 10 )
+    = k 0
+    ~ < k 10000 { ( string_push_str o `g a\nf 1 2 3\ng b\nf 1 2 3\n` ) = k + k 1 }
+    ( ok `a name used again takes nothing more` == 2 ( vec_len [Mesh] . ( got ( read_text ( string_data o ) `obj` ) ) meshes ) )
+}
 
 @ check_obj_more → v {
     // the same quad, that turns inwards, before and after its places
@@ -1707,6 +1730,7 @@ $ `tests/same.nu`
     ( check_shapes )
     ( check_mtl )
     ( check_obj_more )
+    ( check_obj_turns )
     ( check_ply_more )
     ( check_splats_more )
     ( check_stl_more )

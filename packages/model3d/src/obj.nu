@@ -124,7 +124,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
 
 // A mesh's name in the file: object and group.
 @ __key String object String group → String {
-    // bounded: `__part_for` asks for it
+    // bounded: one at a time; `__part_for` asks for those that are kept
     : ~ String k ( string_clone object )
     ( string_push_char k 10 ) ( string_append k group )
     ^ k
@@ -137,13 +137,13 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
 // The part of the object and material at hand, for faces or for points.
 @ __part_for ObjIn o inout ObjPlace at ( Dict i ) meshes inout ( HashMap i i ) parts b points → i {
     ? < . at mesh 0 {
-        // (a line of three letters can name a group under an object of a long name)
-        ? ( budget_take . at ask * 3 + ( _tx_name_room ( string_len . at object ) ) ( _tx_name_room ( string_len . at group ) ) ) {} { ^ -1 }
         : String key ( __key . at object . at group )
         ?? ( dict_get [i] meshes ( string_data key ) ) { T v → { = . at mesh v } F → {} }
         ? < . at mesh 0 {
+            // (a line of three letters can name a group under an object of a long name)
+            ? ( budget_take . at ask * 3 + ( _tx_name_room ( string_len . at object ) ) ( _tx_name_room ( string_len . at group ) ) ) {} { ^ -1 }
             = . at mesh ( vec_len [String] . o meshes )
-            // bounded: asked for with its key
+            // bounded: asked for just now, with its key
             ( vec_push [String] . o meshes ( string_clone ? > ( string_len . at group ) 0 . at group . at object ) )
             : b _s ( dict_set [i] meshes ( string_data key ) . at mesh )
         } {}
