@@ -74,9 +74,12 @@ at = [0.0, 0.0, -1.2]
 browser as a game would: eight kilometres by eight of mountains, rivers, lakes and well
 over a million trees, with more mountains beyond. The mouse looks, W A S D or the arrows
 fly, Space and C or Page Up and Page Down go up and down, Shift is fast, the wheel sets the speed, `[` and `]` the time of day.
-One goes through trees but not through the ground. A phone has two sticks on the glass, the left
-one to fly, the right one to look, and draws a little less; a game pad works, too: its
-sticks, R2 up, L2 down, L1 or R1 fast. F shows and hides the numbers: how long
+One goes through trees but not through the ground. A phone has two sticks on the glass that
+go as a drone's do (mode 2): the left one up, down and round, the right one forward, back
+and sideways; a finger on the picture turns the camera. A game pad's sticks do the same,
+with R2 and L2 for the camera and L1 or R1 fast. "Distances" on the page sets how far
+trees are drawn in full, how far woods are whole, how far there is grass, and how sharp
+the picture is; a phone begins with less. F shows and hides the numbers: how long
 a picture takes, how long the way to the server and back does, how the world came. The page needs WebGL 2 and draws all of it
 itself; the server makes the world once and sends it in one piece of some 18 MB (79 when it is laid out). It keeps
 the last three.
