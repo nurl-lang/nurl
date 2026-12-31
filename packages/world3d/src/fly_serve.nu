@@ -3,14 +3,16 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/time.nu`
 $ `deps/http/src/http.nu`
 $ `asked.nu`
 $ `fly.nu`
 $ `fly_page.nu`
 
 // The worlds that were made last, the newest at the end, and the seeds of those that are
-// being made or wait for it.
-: _Shelf { ( Vec i ) seeds ( Vec ( Vec u ) ) worlds ( Vec i ) awaited }
+// being made or wait for it. `now`: the one that is being made (0: none), since `begun`;
+// `took`: how long the last one took, ms (0: none was made yet).
+: _Shelf { ( Vec i ) seeds ( Vec ( Vec u ) ) worlds ( Vec i ) awaited i now i begun i took }
 
 // So many worlds are kept, of some 80 MB each.
 : i KEPT 3
@@ -47,7 +49,7 @@ $ `fly_page.nu`
     ? ( gk_ok kit ) {} { ( nurl_eprintln `world3d: no graphics card, and no C++ compiler to do without one` ) ^ 1 }
     : String page ( __page seed )
     : String here ( asked_names host names )
-    : ( Locked _Shelf ) shelf ( locked_new [_Shelf] @ _Shelf { ( vec_new [i] ) ( vec_new [( Vec u )] ) ( vec_new [i] ) } )
+    : ( Locked _Shelf ) shelf ( locked_new [_Shelf] @ _Shelf { ( vec_new [i] ) ( vec_new [( Vec u )] ) ( vec_new [i] ) 0 0 0 } )
     // (one world at a time is made)
     : ( Locked GpuKit ) card ( locked_new [GpuKit] kit )
     : HttpApp a ( http_app_new )
@@ -60,20 +62,26 @@ $ `fly_page.nu`
         ^ r
     } )
     // the world, where it is made. Else 202 at once, for no proxy waits as long as it takes: with
-    // `making`, or with `none` where nobody has asked for it to be
+    // `making`, the ms since it was begun and those the last one took; `waiting` for another to
+    // be made; or `none` where nobody has asked for it to be
     ( http_app_get a `/world` \ HttpRequest rq Params _p → HttpResponse {
         ? ( from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
         : i want ( __seed_of rq )
         ? == want 0 { ^ ( response_text 400 `a world has a seed from 1 to 999999999` ) } {}
         : ~ i status 202
         : ~ ( Vec u ) world ( vec_new [u] )
-        : ~ b under_way F
+        : ~ String word ( string_from `none` )
         ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
             : i k ( __index_of . m seeds want )
-            ? >= k 0 { = status 200 = world ( mem_dup ( vec_at [( Vec u )] . m worlds k ) ) } { = under_way >= ( __index_of . m awaited want ) 0 }
+            ? >= k 0 { = status 200 = world ( mem_dup ( vec_at [( Vec u )] . m worlds k ) ) } {
+                ? == . m now want {
+                    = word ( string_from `making ` )
+                    ( string_push_int word / - ( monotonic_ns ) . m begun 1000000 ) ( string_push_char word 32 ) ( string_push_int word . m took )
+                } { ? >= ( __index_of . m awaited want ) 0 { = word ( string_from `waiting` ) } {} }
+            }
         } )
         : HttpResponse r ( response_new status )
-        ? == status 200 { ( response_set_body_bytes r world ) } { ( response_set_body_str r ? under_way `making` `none` ) }
+        ? == status 200 { ( response_set_body_bytes r world ) } { ( response_set_body_str r ( string_data word ) ) }
         ( response_set_header r `Content-Type` ? == status 200 `application/octet-stream` `text/plain` )
         ( response_set_header r `Cache-Control` `no-store` )
         ^ r
@@ -91,9 +99,12 @@ $ `fly_page.nu`
         : ~ ( Vec u ) made ( vec_new [u] )
         ( locked_update [GpuKit] card \ inout GpuKit g → v {
             : b _b ( gk_bind_thread g )
+            ( locked_update [_Shelf] shelf \ inout _Shelf m → v { = . m now want = . m begun ( monotonic_ns ) } )
             = made ( fly_pack g ( fly_plan want ) )
         } )
         ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
+            = . m took / - ( monotonic_ns ) . m begun 1000000
+            = . m now 0
             ( vec_push [i] . m seeds want )
             ( vec_push [( Vec u )] . m worlds made )
             ? > ( vec_len [i] . m seeds ) KEPT { : ?i _s ( vec_remove [i] . m seeds 0 ) : ?( Vec u ) _w ( vec_remove [( Vec u )] . m worlds 0 ) } {}

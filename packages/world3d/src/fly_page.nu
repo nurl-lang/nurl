@@ -16,8 +16,9 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
 h1{font-size:30px;font-weight:600;margin:0 0 6px}p{margin:6px 0;opacity:.9}
 table{margin:18px auto 0;border-spacing:14px 5px;text-align:left}td:first-child{text-align:right;font-weight:600}
 button{margin-top:18px;background:#e8ecef;color:#10151b;border:0;border-radius:7px;padding:9px 18px;font:inherit;font-weight:600;cursor:pointer}button:hover{background:#fff}
+#bar{width:22rem;max-width:80vw;height:6px;margin:16px auto 0;border-radius:3px;background:#ffffff22;overflow:hidden}#bar i{display:block;height:100%;width:0;background:#e8ecef;transition:width .25s linear}
 [hidden]{display:none!important}</style></head><body><canvas id="c" tabindex="0"></canvas><div id="stats"></div>
-<div id="sheet" class="wait"><div id="card"><h1 id="title">Making a world</h1><p id="note"></p>
+<div id="sheet" class="wait"><div id="card"><h1 id="title">Making a world</h1><p id="note"></p><div id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
 <div id="keys" hidden><table><tr><td>Mouse</td><td>look</td></tr><tr><td>W A S D</td><td>fly</td></tr><tr><td>Space / C</td><td>up / down</td></tr><tr><td>Shift</td><td>fast</td></tr><tr><td>Wheel</td><td>speed</td></tr><tr><td>[ ]</td><td>time of day</td></tr><tr><td>F</td><td>numbers on and off</td></tr></table><button id="new">Another world</button></div></div></div>`
 }
 
@@ -27,7 +28,7 @@ button{margin-top:18px;background:#e8ecef;color:#10151b;border:0;border-radius:7
 'use strict';
 const $ = id => document.getElementById(id), ask = new URLSearchParams(location.search), canvas = $('c');
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
-const stop = why => { $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'No world'; $('note').textContent = why; throw new Error(why); };
+const stop = why => { $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'No world'; $('note').textContent = why; $('bar').hidden = true; throw new Error(why); };
 if (!gl) stop('This browser has no WebGL 2.');
 if (!gl.getExtension('EXT_color_buffer_float')) stop('This graphics card cannot draw to float pictures.');
 const aniso = gl.getExtension('EXT_texture_filter_anisotropic'), clock = gl.getExtension('EXT_disjoint_timer_query_webgl2');
@@ -69,20 +70,24 @@ const none = gl.createVertexArray(), full = p => { gl.useProgram(p.p); gl.bindVe
 const wild = () => 1 + Math.floor(Math.random() * 999999);
 let seed = parseInt(ask.get('seed')) || SEED || wild(), W = null, raw = null;
 let came = '';
+// how far it is, 0 … 1, and what is said of it
+const far = (part, what) => { const p = Math.round(100 * Math.min(1, Math.max(0, part))); $('bar').firstChild.style.width = p + '%'; $('bar').setAttribute('aria-valuenow', p); $('note').textContent = what; };
+const left = s => s < 1.5 ? 'about a second left' : s < 90 ? 'about ' + Math.round(s) + ' s left' : 'about ' + Math.round(s / 60) + ' min left';
 async function fetch_world() {
-    const t0 = performance.now(), say = setInterval(() => { if (!got) $('note').textContent = 'Seed ' + seed + '. Mountains rise, rivers cut, a forest grows: ' + ((performance.now() - t0) / 1000).toFixed(0) + ' s'; }, 200); let got = 0;
-    $('title').textContent = 'Making a world'; $('note').textContent = 'Seed ' + seed;
+    const t0 = performance.now(); let got = 0, begun = 0, took = 0, waiting = false;
+    const making = () => { if (got) return; if (waiting) { far(0, 'Step 1 of 2: another world is being made first'); return; } const s = (performance.now() - (begun || t0)) / 1000, all = took / 1000 || 18; far(s < all ? 0.95 * s / all : 0.99 - 0.04 * all / s, 'Step 1 of 2: mountains rise, rivers cut, a forest grows; ' + (s < all ? left(all - s) : 'a little longer than usual')); };
+    const say = setInterval(making, 250); $('title').textContent = 'Making world ' + seed; making();
     // asked for once a second until it is there: nothing on the way has to wait long, and what
     // breaks off (a network that changes, a server that begins anew) is asked for again
     let parts = [], t1 = t0; for (let failed = 0; ; ) {
         try {
-            got = 0; parts = []; const r = await fetch('/world?seed=' + seed); if (r.status === 202) { failed = 0; if (await r.text() === 'none') fetch('/make?seed=' + seed).catch(() => {}); await new Promise(y => setTimeout(y, 1000)); continue; }
+            got = 0; parts = []; const r = await fetch('/world?seed=' + seed); if (r.status === 202) { failed = 0; const word = (await r.text()).split(' '); waiting = word[0] === 'waiting'; if (word[0] === 'making') { begun = performance.now() - word[1]; took = +word[2]; } if (word[0] === 'none') fetch('/make?seed=' + seed).catch(() => {}); await new Promise(y => setTimeout(y, 1000)); continue; }
             if (!r.ok) { const why = await r.text(); if (r.status < 500) { clearInterval(say); stop(why); } throw 0; }
-            t1 = performance.now(); const all = +r.headers.get('content-length'), read = r.body.getReader(); for (;;) { const { done, value } = await read.read(); if (done) break; parts.push(value); got += value.length; $('note').textContent = 'It is on its way: ' + (got / 1048576).toFixed(0) + ' MB'; } if (all && got !== all) throw 0; break;
+            t1 = performance.now(); const all = +r.headers.get('content-length'), read = r.body.getReader(); for (;;) { const { done, value } = await read.read(); if (done) break; parts.push(value); got += value.length; const s = (performance.now() - t1) / 1000, mb = x => (x / 1048576).toFixed(0); far(all ? got / all : 0, 'Step 2 of 2: ' + mb(got) + (all ? ' of ' + mb(all) : '') + ' MB' + (all ? ', ' + Math.floor(100 * got / all) + ' %' : '') + (s > 0.5 ? ', ' + (got * 8e-6 / s).toFixed(0) + ' Mbit/s' + (all ? ', ' + left((all - got) * s / got) : '') : '')); } if (all && got !== all) throw 0; break;
         } catch (e) { if ($('title').textContent === 'No world') throw e; got = 0; if (++failed > 30) { clearInterval(say); stop('The server does not answer.'); } await new Promise(y => setTimeout(y, 1000)); }
     }
     clearInterval(say); const t2 = performance.now(); came = 'made in ' + ((t1 - t0) / 1000).toFixed(1) + ' s, ' + (got / 1048576).toFixed(0) + ' MB in ' + ((t2 - t1) / 1000).toFixed(1) + ' s (' + (got * 8e-3 / (t2 - t1)).toFixed(0) + ' Mbit/s)'; const b = new Uint8Array(got); let at = 0; for (const p of parts) { b.set(p, at); at += p.length; }
-    const n = new DataView(b.buffer).getUint32(0, true); W = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n))); W.start = 4 + n; raw = b.buffer; $('note').textContent = 'Planting it'; await new Promise(y => setTimeout(y, 30));
+    const n = new DataView(b.buffer).getUint32(0, true); W = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n))); W.start = 4 + n; raw = b.buffer; far(1, 'Planting it'); await new Promise(y => setTimeout(y, 30));
 }
 const list = (Kind, at, n) => new Kind(raw, W.start + at, n);
 
@@ -261,7 +266,7 @@ function loop(now) {
 function bench_step(gap) { const b = bench, u = b.k / b.n, turn = u * 6.2832; if (b.k > 20) b.gap.push(gap * 1000); eye[0] = b.at[0] + Math.sin(turn) * 1100; eye[2] = b.at[2] + (1 - Math.cos(turn)) * 1100; eye[1] = surface_at(eye[0], eye[2]) + (u < 0.45 ? 3 : u < 0.8 ? 25 : 25 + (u - 0.8) * 2500); yaw = Math.PI / 2 + turn; pitch = u < 0.8 ? -0.03 : -0.25; if (++b.k > b.n) { const say = v => { const s = v.slice().sort((a, b) => a - b), p = q => +(s[Math.min(s.length - 1, Math.floor(q * s.length))] || 0).toFixed(2); return { middle: p(0.5), p95: p(0.95), p99: p(0.99), worst: p(1) }; }; const w = gl.getExtension('WEBGL_debug_renderer_info'), o = { card: w ? gl.getParameter(w.UNMASKED_RENDERER_WEBGL) : '', size: wide + 'x' + tall, pictures: b.n, picture_ms: say(b.gap), graphics_ms: say(b.gpu), script_ms: say(b.cpu) }; bench = null; window.result = o; stats = false; $('stats').textContent = JSON.stringify(o, null, 1); } }
 
 // ── hands ──
-const sheet = () => { $('sheet').className = ''; $('sheet').hidden = false; $('title').textContent = 'Seed ' + W.seed; $('note').textContent = 'Click to fly'; $('keys').hidden = false; };
+const sheet = () => { $('sheet').className = ''; $('sheet').hidden = false; $('title').textContent = 'Seed ' + W.seed; $('note').textContent = 'Click to fly'; $('bar').hidden = true; $('keys').hidden = false; };
 $('sheet').onclick = e => { if (!alive || e.target === $('new')) return; const p = canvas.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(() => canvas.requestPointerLock()); };
 $('new').onclick = () => { seed = wild(); history.replaceState(null, '', '?seed=' + seed); location.reload(); };
 document.addEventListener('pointerlockchange', () => { const on = document.pointerLockElement === canvas; keys = {}; if (on) { $('sheet').hidden = true; canvas.focus(); } else if (alive) sheet(); });
