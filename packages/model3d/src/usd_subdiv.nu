@@ -345,6 +345,49 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
     ^ ?? ( vec_get [f32] . a val + * e width j ) { T x → # f x F → 0.0 }
 }
 
+// The faces of m that its surface leaves out where nothing is made of its border:
+// those with a point on an open edge that is not told to be sharp for good.
+// They still shape the faces beside them.
+@ poly_border_faces Poly m Sharp sharp → ( Vec i32 ) {
+    : ( Slice i32 ) co ( slice_from_vec [i32] . m corner )
+    : ( Slice i32 ) st ( slice_from_vec [i32] . m start )
+    : i nf ( poly_faces m )
+    : ( HashMap i i ) names ( map_with_cap [i i] ( slice_len [i32] co ) \ i x → i { ^ ( hash_untrusted_int x ) } )
+    : ( Vec i ) keys ( vec_new [i] )
+    : ( Vec i32 ) faces ( vec_new [i32] )
+    : ~ i fc 0
+    ~ < fc nf {
+        : i a # i ( slice_at [i32] st fc )
+        : i z # i ( slice_at [i32] st + fc 1 )
+        : ~ i k a
+        ~ < k z {
+            : i key ( __edge_key # i ( slice_at [i32] co k ) # i ( slice_at [i32] co ? < + k 1 z + k 1 a ) )
+            : i e ( __find names key )
+            ? < e 0 { ( __keep names key ( vec_len [i] keys ) ) ( vec_push [i] keys key ) ( vec_push [i32] faces # i32 1 ) } { ( __one_more faces e ) }
+            = k + k 1
+        }
+        = fc + fc 1
+    }
+    : ( Vec b ) open ( vec_zeroed [b] / ( vec_len [f32] . m pos ) 3 )
+    : ~ i e 0
+    ~ key keys {
+        ? & == # i ( vec_at [i32] faces e ) 1 < ( __sharp_at . sharp edge . sharp edge_by key ) 10.0 {
+            ( vec_put [b] open >> key 32 T ) ( vec_put [b] open & key 4294967295 T )
+        } {}
+        = e + e 1
+    }
+    : ( Vec i32 ) out ( vec_new [i32] )
+    = fc 0
+    ~ < fc nf {
+        : ~ b at F
+        : ~ i k # i ( slice_at [i32] st fc )
+        ~ < k # i ( slice_at [i32] st + fc 1 ) { ? ( vec_at [b] open # i ( slice_at [i32] co k ) ) { = at T } {} = k + k 1 }
+        ? at { ( vec_push [i32] out # i32 fc ) } {}
+        = fc + fc 1
+    }
+    ^ out
+}
+
 // The mesh after `steps` steps. It has to be one that poly_problem finds nothing
 // wrong with.
 @ poly_subdivided Poly m Sharp sharp0 i steps → Poly {

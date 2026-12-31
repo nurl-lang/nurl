@@ -77,7 +77,8 @@ it says: a person reads its list.)
 
 **Fail closed.** A program the checker refuses (exit 3) or the translation
 does not cover (exit 2) gets a bundle whose M claims are `open`, with the
-reason in the manifest. A bundle is replaced whole: certify writes it into
+reason in the manifest. A refusal names the functions that are refused, up to
+three with their file and line. A bundle is replaced whole: certify writes it into
 `<out>.new` and moves it into `<out>`'s place only when its manifest was
 written whole. When Lean did not check the M claims (it could not run, or
 stopped with an error that is no refusal) and `<out>` already holds a
@@ -879,10 +880,12 @@ ledger        [ { id, what, why, where, vouches, claims [..] } ]
   - `error`: the translation stopped on an internal error in it, or did not
     reach it after one (`reason` names the function it stopped in).
   - `open`: the translation covers it, but not the whole program
-    (`reason`: `translated; the program is not: …`).
+    (`reason`: `translated; the program is not: …`), or the checker refuses the
+    program for another function (`reason`: the program's, which names it).
+  - `refused`: the checker refuses it. (Where Lean could not say which
+    function it is, every one of the program's.)
   - otherwise the program's: `proved` or `validated` when it is accepted,
-    `conditional` when it is accepted conditionally, `refused` when the
-    checker refuses it.
+    `conditional` when it is accepted conditionally.
 
   The counts beside `functions` are per status. `nurl-cert coverage DIR`
   sums the bundles `DIR/*.cert` into one Markdown table: the programs by

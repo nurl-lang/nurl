@@ -604,17 +604,26 @@ $ `util.nu`
                         ? < close 0 {
                             ^ @ LlCall { T T F res callee ( vec_new [String] ) ( vec_new [String] ) }
                         } {}
-                        : String inner ( ll_trim_window t + e 1 - close 1 )
                         : ( Vec String ) raw ( vec_new [String] )
                         : ( Vec String ) regs ( vec_new [String] )
-                        ? > ( string_len inner ) 0 {
-                            : ( Vec String ) parts ( ll_split_top t + e 1 - close 1 )
-                            : i np ( vec_len [String] parts )
-                            : ~ i k 0
-                            ~ < k np {
-                                : String pt ( string_trim ( vec_at [String] parts k ) )
-                                ( vec_push [String] regs ( ll_arg_value ( string_data pt ) ) )
-                                ( vec_push [String] raw pt )
+                        // (each argument is cut out once, without the spaces around it)
+                        : i z - close 1
+                        ? < ( ll_skip_ws t + e 1 z ) z {
+                            : ~ i d 0
+                            : ~ i st + e 1
+                            : ~ i k st
+                            ~ <= k z {
+                                : i c ? < k z ( slice_byte t k ) 44
+                                ? ( ll_is_open c ) { = d + d 1 } {
+                                    ? ( ll_is_close c ) { = d - d 1 } {
+                                        ? | == k z & == c 44 == d 0 {
+                                            : String pt ( ll_trim_window t st k )
+                                            ( vec_push [String] regs ( ll_arg_value ( string_data pt ) ) )
+                                            ( vec_push [String] raw pt )
+                                            = st + k 1
+                                        } {}
+                                    }
+                                }
                                 = k + k 1
                             }
                         } {}
@@ -866,6 +875,20 @@ $ `util.nu`
     : i a ( ll_skip_ws t 0 n )
     ? ! ( ll_at t a `br i1 ` ) {
         ^ @ LlBrCond { F ( string_new ) ( string_new ) ( string_new ) }
+    } {}
+    // (as nurlc writes it, `br i1 X, label %A, label %B`: cut once, of the line)
+    : ~ i c1 + a 6
+    ~ & < c1 n & != ( slice_byte t c1 ) 44 ! ( ll_is_open ( slice_byte t c1 ) ) { = c1 + c1 1 }
+    : i s1 ( ll_skip_ws t + c1 1 n )
+    ? && & < c1 n == ( slice_byte t c1 ) 44 ( ll_at t s1 `label %` ) {
+        : ~ i c2 + s1 7
+        ~ & < c2 n ( ll_is_id_ch ( slice_byte t c2 ) ) { = c2 + c2 1 }
+        : i s2 ( ll_skip_ws t + c2 1 n )
+        ? && & < c2 n == ( slice_byte t c2 ) 44 ( ll_at t s2 `label %` ) {
+            : ~ i z + s2 7
+            ~ & < z n ( ll_is_id_ch ( slice_byte t z ) ) { = z + z 1 }
+            ? == z n { ^ @ LlBrCond { T ( ll_trim_window t + a 6 c1 ) ( ll_cut t + s1 7 - c2 + s1 7 ) ( ll_cut t + s2 7 - z + s2 7 ) } } {}
+        } {}
     } {}
     : ( Vec String ) parts ( ll_split_top t + a 6 n )
     ? != ( vec_len [String] parts ) 3 {

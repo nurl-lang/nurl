@@ -284,7 +284,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
             continue
         } ? & | == c 111 == c 103 <= d 32 {
             = at + at 1
-            : String name ( _tx_string ( _tx_rest b at ) )
+            : String name ( _tx_name ( _tx_rest b at ) )
             ? == c 111 { = . here object name = . here group ( string_new ) } { = . here group name }
             = . here mesh -1
             = part -1

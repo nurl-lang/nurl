@@ -346,7 +346,9 @@ $ `stdlib/std/async_ffi.nu`
     ( string_push_char out + 48 ( __i_mod n 10 ) )
 }
 
+// A year: four digits, or as many as it has past 9999, and a minus before year 0.
 @ __push_4digit String out i n → v {
+    ? | < n 0 > n 9999 { ( string_push_int out n ) ^ } {}
     : i a / n 1000
     : i b / ( __i_mod n 1000 ) 100
     : i c / ( __i_mod n 100 ) 10

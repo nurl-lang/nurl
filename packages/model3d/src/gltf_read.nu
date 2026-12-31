@@ -89,7 +89,7 @@ $ `gltf_gloss.nu`
     : ~ i from 0
     : ~ i k 0
     ~ < k ( slice_len [u] uri ) { ? == ( slice_byte uri k ) 47 { = from + k 1 } {} = k + k 1 }
-    ^ ( string_from_slice uri from - ( slice_len [u] uri ) from )
+    ^ ( _tx_name ( slice_window [u] uri from - ( slice_len [u] uri ) from ) )
 }
 
 // The scene's number of the file's texture t. A picture that cannot be had, or
@@ -105,8 +105,8 @@ $ `gltf_gloss.nu`
     ? != had -1 { ^ ? < had 0 -1 had } {}
     : JsonAt x ( vec_at [JsonAt] . p texs t )
     : JsonAt im ( _gl_nth . p images ( _gl_int . g d x `source` -1 ) )
-    : ~ String name ( _gl_text . g d x `name` )
-    ? == 0 ( string_len name ) { = name ( _gl_text . g d im `name` ) } {}
+    : ~ String name ( _gl_name . g d x )
+    ? == 0 ( string_len name ) { = name ( _gl_name . g d im ) } {}
     ? == 0 ( string_len name ) { = name ( __file_name ( json_doc_str . g d ( _gl_at . g d im `uri` ) ) ) } {}
     : JsonAt sa ( _gl_nth . p samplers ( _gl_int . g d x `sampler` -1 ) )
     ( _gl_visit e im ) ( _gl_visit e sa )
@@ -231,7 +231,7 @@ $ `gltf_gloss.nu`
 
 @ __material Gltf g GlPics p JsonAt x inout Scene sc inout GlTrouble e → Material {
     : JsonDoc d . g d
-    : String name ( _gl_text d x `name` )
+    : String name ( _gl_name d x )
     : JsonAt pbr ( _gl_at d x `pbrMetallicRoughness` )
     : ( Vec f ) base ( _gl_nums d pbr `baseColorFactor` 4 1.0 )
     : ~ Material m ( material_new ( string_data name ) @ V3 { ( vec_at [f] base 0 ) ( vec_at [f] base 1 ) ( vec_at [f] base 2 ) } ( _gl_num d pbr `metallicFactor` 1.0 ) ( _gl_num d pbr `roughnessFactor` 1.0 ) )
@@ -330,7 +330,7 @@ $ `gltf_gloss.nu`
     }
     : ~ i k 0
     ~ x all {
-        : String name ( _gl_text d x `name` )
+        : String name ( _gl_name d x )
         : ~ Mesh m ( mesh_new ( string_data name ) )
         : ( Vec JsonAt ) all_weights ( _gl_list d x `weights` )
         ~ w all_weights { ( vec_push [f] . m weights ( _gl_f d w 0.0 ) ) }
@@ -577,7 +577,7 @@ simd @ __most ( Slice u32 ) v → i {
     : ~ i k 0
     : ( Vec JsonAt ) all_targets ( _gl_list . g d pr `targets` )
     ~ t all_targets {
-        : ~ Morph m @ Morph { ( _tx_string ( json_doc_str . g d ( _gl_nth names k ) ) ) ( vec_new [f32] ) ( vec_new [f32] ) }
+        : ~ Morph m @ Morph { ( _tx_name ( json_doc_str . g d ( _gl_nth names k ) ) ) ( vec_new [f32] ) ( vec_new [f32] ) }
         = . m pos ( __attribute g t none `POSITION` 3 n e )
         = . m nrm ( __attribute g t none `NORMAL` 3 n e )
         ? ( _gl_bad e ) { ^ } {}
@@ -665,7 +665,7 @@ simd @ __most ( Slice u32 ) v → i {
     : JsonDoc d . g d
     : ( Vec JsonAt ) all_cameras ( _gl_list d root `cameras` )
     ~ x all_cameras {
-        : String name ( _gl_text d x `name` )
+        : String name ( _gl_name d x )
         : JsonAt o ( _gl_at d x `orthographic` )
         : JsonAt p ( _gl_at d x `perspective` )
         : ~ Camera c ( camera_new ( string_data name ) ( _gl_num d p `yfov` 0.8 ) )
@@ -694,7 +694,7 @@ simd @ __most ( Slice u32 ) v → i {
     ~ x all_lights {
         : ( Slice u ) t ( json_doc_str d ( _gl_at d x `type` ) )
         : LightKind kind ? ( _tx_eq t `directional` ) @ LightKind { Sun } ? ( _tx_eq t `spot` ) @ LightKind { Spot } @ LightKind { Point }
-        : String name ( _gl_text d x `name` )
+        : String name ( _gl_name d x )
         : ~ Light l ( light_new ( string_data name ) kind ( __v3 d x `color` 1.0 ) ( _gl_num d x `intensity` 1.0 ) )
         : JsonAt sp ( _gl_at d x `spot` )
         = . l inner ( _gl_num d sp `innerConeAngle` 0.0 )
@@ -735,7 +735,7 @@ simd @ __most ( Slice u32 ) v → i {
     : ( Vec b ) shown ( vec_zeroed [b] n )
     ? > ( vec_len [JsonAt] scenes ) 0 {
         : JsonAt s0 ( _gl_nth scenes ( _gl_int d root `scene` 0 ) )
-        = . sc name ( _gl_text d s0 `name` )
+        = . sc name ( _gl_name d s0 )
         : ( Vec JsonAt ) all_nodes ( _gl_list d s0 `nodes` )
         ~ r all_nodes {
             : i j ( _gl_i d r -1 )
@@ -746,7 +746,7 @@ simd @ __most ( Slice u32 ) v → i {
     : ~ ( Vec Scatter ) crowds ( vec_new [Scatter] )
     = k 0
     ~ x all {
-        : String name ( _gl_text d x `name` )
+        : String name ( _gl_name d x )
         : ~ What w ( mesh_at ( _gl_int d x `mesh` -1 ) )
         = . w skin ( _gl_int d x `skin` -1 )
         = . w camera ( _gl_int d x `camera` -1 )
@@ -849,7 +849,7 @@ simd @ __most ( Slice u32 ) v → i {
     : ~ i k 0
     : ( Vec JsonAt ) all_skins ( _gl_list d root `skins` )
     ~ x all_skins {
-        : ~ Skin s @ Skin { ( _gl_text d x `name` ) ( vec_new [i] ) ( vec_new [f32] ) ( _gl_int d x `skeleton` -1 ) }
+        : ~ Skin s @ Skin { ( _gl_name d x ) ( vec_new [i] ) ( vec_new [f32] ) ( _gl_int d x `skeleton` -1 ) }
         : ( Vec JsonAt ) all_joints ( _gl_list d x `joints` )
         ~ j all_joints {
             : i at ( _gl_i d j -1 )
@@ -894,7 +894,7 @@ simd @ __most ( Slice u32 ) v → i {
     : ~ i k 0
     : ( Vec JsonAt ) all_animations ( _gl_list d root `animations` )
     ~ x all_animations {
-        : ~ Anim an @ Anim { ( _gl_text d x `name` ) ( vec_new [Motion] ) }
+        : ~ Anim an @ Anim { ( _gl_name d x ) ( vec_new [Motion] ) }
         : ( Vec JsonAt ) samplers ( _gl_list d x `samplers` )
         : ( Vec JsonAt ) all_channels ( _gl_list d x `channels` )
         ~ c all_channels {

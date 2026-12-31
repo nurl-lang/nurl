@@ -1,5 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_text_changed_by_a_function.nu:10:17: error: this is a view of a text ('s'), and 'capital' changes what it is handed. A text is read-only: it may be a literal, which lies in memory that cannot be written, and whoever else holds it reads it as it is. Change a copy ('( slice_to_vec [u] … )'), or build the text in a String.
+compiler/tests/diag_text_changed_by_a_function.nu:10:5: error: 'v' is, or holds, a view of a text ('s'), and 'capital' changes what it views. A text is read-only. Change a copy ('( slice_to_vec [u] … )'), or build the text in a String.
     ( capital v )
-                ^
+    ^
+  note: a raw string may be a literal, which lies in memory that cannot be written, and whoever else holds it reads it as it is: every view of it is read-only, wherever it is kept (docs/MEMORY.md §2.13)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

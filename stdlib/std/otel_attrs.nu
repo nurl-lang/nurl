@@ -201,7 +201,7 @@ inline @ __attr_delimited inout OtelAttrs a s key i kn u64 bit i any_tag ( Slice
 // ── text ───────────────────────────────────────────────────────────
 
 // Every byte below 128?
-@ _text_is_ascii ( Slice u ) v → b {
+inline @ _text_is_ascii ( Slice u ) v → b {
     : i n . v len
     ? < n 8 {
         : ~ i seen 0

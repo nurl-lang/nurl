@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+nothing: 0 lines, 0 newlines, the same
+a newline: 1 lines, 1 newlines, the same
+CR: 4 lines, 3 newlines, the same
+no newline at the end: 3 lines, 2 newlines, the same
+a newline at the end: 3 lines, 3 newlines, the same
+long ones: 702 lines, 701 newlines, the same

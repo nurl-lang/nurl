@@ -122,6 +122,8 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
     ^ ?? ( json_doc_get d v key ) { T x → ( _gl_i d x or ) F → or }
 }
 
+@ _gl_name JsonDoc d JsonAt v → String { ^ ( _tx_name ( json_doc_str d ( _gl_at d v `name` ) ) ) }
+
 @ _gl_text JsonDoc d JsonAt v s key → String { ^ ( _tx_string ( json_doc_str d ( _gl_at d v key ) ) ) }
 
 @ _gl_flag JsonDoc d JsonAt v s key b or → b {

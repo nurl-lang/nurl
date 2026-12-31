@@ -9,6 +9,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/hashmap.nu`
+$ `textscan.nu`
 $ `stdlib/std/hash_keyed.nu`
 
 : i US_DEFAULT 1
@@ -271,6 +272,19 @@ $ `stdlib/std/hash_keyed.nu`
     ~ x w { : i _k ( us_name n ( string_bytes x ) ) }
 }
 
+// A name's number; 0 where nobody has said it.
+@ us_name_said UsNames n ( Slice u ) name → i {
+    ? == 0 ( slice_len [u] name ) { ^ 0 } {}
+    : i mask - ( vec_len [i] . n slot ) 1
+    : ~ i h & ( hash_untrusted_bytes name ) mask
+    ~ T {
+        : i k ( vec_at [i] . n slot h )
+        ? | == k 0 ( slice_bytes_eq ( string_bytes ( vec_at [String] . n text k ) ) name ) { ^ k } {}
+        = h & + h 1 mask
+    }
+    ^ 0
+}
+
 // A name's number, a new one for a new name.
 @ us_name inout UsNames n ( Slice u ) name → i {
     ? == 0 ( slice_len [u] name ) { ^ 0 } {}
@@ -305,6 +319,9 @@ $ `stdlib/std/hash_keyed.nu`
     }
     = . n slot slot
 }
+
+// …as what a thing in a scene is called.
+@ us_text_name UsNames n i name → String { ^ ( _tx_name ( string_bytes ( us_text n name ) ) ) }
 
 @ us_text UsNames n i name → String {
     ^ ? & > name 0 < name ( vec_len [String] . n text ) ( string_clone ( vec_at [String] . n text name ) ) ( string_new )

@@ -74,6 +74,16 @@ unsafe @ page_start ( Vec u ) v → i {
     ?? ( pfile_sync f ) { T _ → {} F _ → { ( nurl_println `sync failed` ) } }
     ?? ( pfile_datasync f ) { T _ → {} F _ → { ( nurl_println `datasync failed` ) } }
 
+    // Write only: what is there stays, and nothing can be read.
+    ?? ( pfile_open path PFILE_WRITE ) {
+        T w → {
+            ?? ( pfile_write_at w ( slice_from_vec [u] world ) 1 ) { T _ → {} F _ → { ( nurl_println `write 3 failed` ) } }
+            ( show `write only:  ` ?? ( pfile_read_at w ( slice_from_vec [u] tail ) 0 ) { T n → n F _ → -1 } )
+        }
+        F _ → { ( nurl_println `open for writing failed` ) }
+    }
+    ( show `then:        ` ?? ( pfile_read_vec_at f 0 100 ) { T v → + * 1000 ( vec_len [u] v ) # i ( vec_at [u] v 0 ) F _ → -1 } )
+
     // Four threads, one handle, interleaved blocks.
     ?? ( pfile_set_len f 0 ) { T _ → {} F _ → {} }
     : Atomic bad ( atomic_new 0 )

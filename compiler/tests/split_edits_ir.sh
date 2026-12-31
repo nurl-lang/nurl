@@ -54,8 +54,15 @@ parts was "" ""
 n=$(ls "$WORK"/was.[0-9].ll 2>/dev/null | wc -l)
 if [ "$n" -eq 5 ]; then note "four parts, and one of the program's own" ok; else bad "four parts, and one of the program's own" "$n parts"; fi
 # (…and the instances of generics that it asked for: `vec_push` of an `i`.)
-defs=$(grep '^define ' "$WORK/was.$(own was).ll" | grep -v linkonce | grep -oE '@[A-Za-z0-9_.]+\(' | tr -d '@(' | grep -v '__i64$')
-if [ "$(echo $defs)" = "__nurl_fn.pair __nurl_fn.count _nurl_main main" ]; then note "…which has its functions and no library's" ok; else bad "…which has its functions and no library's" "$(echo $defs)"; fi
+# (…and copies: `internal`, of the library's small ones, and of larger ones that a
+# single function names. AGORA-2207. So a large one that several name is none of them.)
+defs=$(awk '/^define /{n = $0; sub(/^[^@]*@/, "", n); sub(/\(.*/, "", n); lines = 0; skip = /linkonce/; line = $0; sub(/^[^@]*@[A-Za-z0-9_.]+/, "", line)}
+    !/^define /{line = $0}
+    n != "" {lines++; while (match(line, /@[A-Za-z0-9_.]+/)) {x = substr(line, RSTART + 1, RLENGTH - 1); line = substr(line, RSTART + RLENGTH)
+        if (x != n && !((x, n) in by)) {by[x, n] = 1; names[x]++}}}
+    /^}/ {if (!skip) {order[++k] = n; size[n] = lines}; n = ""}
+    END {for (i = 1; i <= k; i++) {f = order[i]; if (f ~ /pair$|count$|main$/ || (size[f] > 120 && names[f] > 1)) print f}}' "$WORK/was.$(own was).ll" | grep -v '__i64$')
+if [ "$(echo $defs)" = "__nurl_fn.pair __nurl_fn.count _nurl_main main" ]; then note "…which has its functions, and no library's that several name" ok; else bad "…which has its functions, and no library's that several name" "$(echo $defs)"; fi
 if grep -q '^define [^@]*@__nurl_fn.vec_push__i64(' "$WORK/was.$(own was).ll"; then note "…and the instance its loop calls" ok; else bad "…and the instance its loop calls" "vec_push__i64 is not there"; fi
 
 # What a part names, it defines or declares; and it has no line for what it does not name.

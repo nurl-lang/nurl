@@ -16,6 +16,8 @@
 //        PFILE_RW     read and write; the file must exist
 //        PFILE_CREATE read and write; created (empty) when absent
 //        PFILE_TRUNC  read and write; created, or emptied when present
+//        PFILE_WRITE  write only; created (empty) when absent: a file one may
+//                     write to but not read will do
 //        PFILE_READ_NOWAIT  read only, and the open never waits: a FIFO
 //                     with no writer or a device opens at once
 //                     (O_NONBLOCK), for a caller that then checks what it
@@ -114,6 +116,7 @@ $ `stdlib/std/fs.nu`
 : i PFILE_TRUNC 3
 : i PFILE_READ_NOWAIT 4
 : i PFILE_READ_DIRECT 5
+: i PFILE_WRITE 6
 
 // What a direct read's offset, length and address are multiples of: a
 // page, which every disk's sector divides.
@@ -156,14 +159,14 @@ $ `stdlib/std/fs.nu`
     : i cr ( posix_const `O_CREAT` )
     : i tr ( posix_const `O_TRUNC` )
     : b ro | | == mode PFILE_READ == mode PFILE_READ_NOWAIT == mode PFILE_READ_DIRECT
-    : ~ i flags ? ro rd rw
+    : ~ i flags ? ro rd ? == mode PFILE_WRITE ( posix_const `O_WRONLY` ) rw
     ? | == mode PFILE_READ_NOWAIT == mode PFILE_READ_DIRECT {
         // (-1 where there is no such flag: Windows and WASI never wait
         // on an open of a FIFO)
         : i nb ( posix_const `O_NONBLOCK` )
         ? > nb 0 { = flags | flags nb } {}
     } {}
-    ? | == mode PFILE_CREATE == mode PFILE_TRUNC { = flags | flags cr } {}
+    ? | == mode PFILE_WRITE | == mode PFILE_CREATE == mode PFILE_TRUNC { = flags | flags cr } {}
     ? == mode PFILE_TRUNC { = flags | flags tr } {}
     // (No text mode: a byte read is the byte on the disk, on Windows too.)
     : i bin ( posix_const `O_BINARY` )

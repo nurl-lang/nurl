@@ -193,7 +193,11 @@ $ `usd_prim.nu`
         ? != set1 0 { = . m uv1 ( us_uv s p set1 0 t ) } {}
         ? color { = . m col ( us_colors s p m t ) } {}
         // the faces that are holes go nowhere
-        : ( Vec i32 ) holes ( us_i32s_at s p US_HOLE_INDICES t )
+        : ~ ( Vec i32 ) holes ( us_i32s_at s p US_HOLE_INDICES t )
+        ? & == scheme US_CATMULL_CLARK == ( us_token_at s p US_INTERPOLATE_BOUNDARY t ) US_NONE {
+            : Sharp folds ( us_sharp s p t )
+            ( vec_extend [i32] holes ( poly_border_faces m folds ) )
+        } {}
         ? > ( vec_len [i32] holes ) 0 {
             : ( Vec i32 ) part ( vec_zeroed [i32] ( poly_faces m ) )
             ~ h holes { : b _s ( vec_set [i32] part # i h # i32 -1 ) }

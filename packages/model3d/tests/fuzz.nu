@@ -130,6 +130,8 @@ $ `src/model3d.nu`
     : ~ Dice d @ Dice { + 88172645463325252 * 7919 ( nurl_str_to_int ( nurl_argv_get 2 ) ) }
     // (each round's file is kept here before it is read)
     : String keep ?? ( env_get `FUZZ_KEEP` ) { T k → k F → ( string_new ) }
+    // (the round that never ends, to see that somebody notices)
+    : i stall ?? ( env_get `FUZZ_STALL` ) { T k → ( nurl_str_to_int ( string_data k ) ) F → -1 }
     : ~ i good 0
     : ~ i bad 0
     : ~ i slowest 0
@@ -145,6 +147,7 @@ $ `src/model3d.nu`
                 : ~ i k 0
                 ~ < k rounds {
                     ( nurl_eprint path ) ( nurl_eprint ` round ` ) ( nurl_eprintln ( nurl_str_int k ) )
+                    ~ == k stall { ( sleep_ms 1000 ) }
                     : ( Vec u ) w ? zipped ( damage_zip v d ) ( damage v d )
                     ? & glb != 0 ( roll d 4 ) { ( mend_glb w ) } {}
                     ? > ( string_len keep ) 0 { ?? ( write_file_bytes ( string_data keep ) w ) { T _ → {} F _ → {} } } {}

@@ -20,6 +20,7 @@ $ `deps/image/src/image.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `files.nu`
 $ `fbx_poly.nu`
+$ `textscan.nu`
 
 : TexSource { String name ? Image img }
 
@@ -52,7 +53,7 @@ $ `fbx_poly.nu`
     : ~ i k 0
     ~ < k n {
         ? | ( vec_at [b] missing k ) ! ( tex_there p k ) {
-            : i _t ( scene_texture sc ( texture_new ( string_data . ( vec_at [TexSource] . p sources k ) name ) ( image_new 0 0 4 ) T ) )
+            : i _t ( scene_texture sc ( texture_new ( string_data ( _tx_name ( string_bytes . ( vec_at [TexSource] . p sources k ) name ) ) ) ( image_new 0 0 4 ) T ) )
         } {}
         = k + k 1
     }
@@ -131,7 +132,7 @@ $ `fbx_poly.nu`
 }
 
 @ __put_texture inout TexPool p inout Scene sc String key i source Image im b srgb TexWay w → i {
-    : ~ Texture t ( texture_new ( string_data . ( vec_at [TexSource] . p sources source ) name ) im srgb )
+    : ~ Texture t ( texture_new ( string_data ( _tx_name ( string_bytes . ( vec_at [TexSource] . p sources source ) name ) ) ) im srgb )
     = . t wrap_u . w u
     = . t wrap_v . w v
     = . t nearest . w nearest
@@ -316,12 +317,13 @@ inline @ __raw ( Slice u ) d i lane i at → i {
 // `w` × `h` that is moved, so that none of its own is passed over; what is
 // asked for by a scale alone ends at 8192.
 @ __across_of Image im TexMap m → i {
-    : f x ( f_max * ( float_abs . m a ) # f . im width * ( float_abs . m c ) # f . im height )
+    // (a step to the side may go through both of its directions at once)
+    : f x + * ( float_abs . m a ) # f . im width * ( float_abs . m c ) # f . im height
     ^ ( __most . im width ( whole_within x 1 8192 ) )
 }
 
 @ __down_of Image im TexMap m → i {
-    : f x ( f_max * ( float_abs . m b ) # f . im width * ( float_abs . m d ) # f . im height )
+    : f x + * ( float_abs . m b ) # f . im width * ( float_abs . m d ) # f . im height
     ^ ( __most . im height ( whole_within x 1 8192 ) )
 }
 

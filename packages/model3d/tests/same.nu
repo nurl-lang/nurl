@@ -68,9 +68,31 @@ $ `deps/scene3d/src/scene3d.nu`
     ? ! & ( near_f . a coat . b coat e ) ( near_v . a sheen . b sheen e ) { ^ ` coat or sheen` } {}
     ? ! & & ( near_f . a aniso . b aniso e ) ( near_f . a through . b through e ) == . a unlit . b unlit { ^ ` the rest` } {}
     ? ! & == < . . a base_tex tex 0 < . . b base_tex tex 0 == < . . a nrm_tex tex 0 < . . b nrm_tex tex 0 { ^ ` textures` } {}
-    ? ! & ( near_f . . a base_tex rot . . b base_tex rot e ) ( near_f . . a base_tex su . . b base_tex su e ) { ^ ` how the texture lies` } {}
+    : TexRef p . a base_tex
+    : TexRef q . b base_tex
+    ? ! & & & & ( near_f . p rot . q rot e ) ( near_f . p su . q su e ) ( near_f . p sv . q sv e ) ( near_f . p ou . q ou e ) ( near_f . p ov . q ov e ) { ^ ` how the texture lies` } {}
+    ? ! & == # i . a mode # i . b mode ( near_f . a cutoff . b cutoff e ) { ^ ` how it covers` } {}
+    ? != . a two_sided . b two_sided { ^ ` its two sides` } {}
+    ? ! ( near_f . a coat_rough . b coat_rough e ) { ^ ` how rough the coat is` } {}
     ^ ``
 }
+
+@ camera_differs Camera a Camera b f e → s {
+    ? ! & & ( near_f . a yfov . b yfov e ) ( near_f . a aspect . b aspect e ) ( near_f . a half_height . b half_height e ) { ^ ` what it sees` } {}
+    ? ! & ( near_f . a near . b near e ) ( near_f . a far . b far e ) { ^ ` how far it sees` } {}
+    ? ! & & ( near_f . a lens . b lens e ) ( near_f . a focus . b focus e ) == . a blades . b blades { ^ ` its lens` } {}
+    ^ ``
+}
+
+@ light_differs Light a Light b f e → s {
+    ? != # i . a kind # i . b kind { ^ ` kind` } {}
+    ? ! & & ( near_v . a color . b color e ) ( near_f . a power . b power e ) ( near_f . a size . b size e ) { ^ ` its light` } {}
+    ? ! & ( near_f . a inner . b inner e ) ( near_f . a outer . b outer e ) { ^ ` its cone` } {}
+    ^ ``
+}
+
+// Where instance j of a crowd stands in the world.
+@ __stands Scatter s ( Vec Aff ) world i j → Aff { ^ ? < . s parent 0 ( scatter_at s j ) ( aff_mul ( vec_at [Aff] world . s parent ) ( scatter_at s j ) ) }
 
 // What a motion moves and how it goes from key to key, as one number.
 @ motion_kind Motion m → i {
@@ -114,6 +136,31 @@ $ `deps/scene3d/src/scene3d.nu`
         : Aff x ( vec_at [Aff] wa k )
         : Aff y ( vec_at [Aff] wb k )
         ? ! & & & ( near_v . x x . y x eps ) ( near_v . x y . y y eps ) ( near_v . x z . y z eps ) ( near_v . x t . y t eps ) { ^ ( __say `node` k ` place` ) } {}
+        = k + k 1
+    }
+    = k 0
+    ~ c . a cameras {
+        : s w ( camera_differs c ( vec_at [Camera] . b cameras k ) eps )
+        ? != 0 ( nurl_str_len w ) { ^ ( __say `camera` k w ) } {}
+        = k + k 1
+    }
+    = k 0
+    ~ l . a lights {
+        : s w ( light_differs l ( vec_at [Light] . b lights k ) eps )
+        ? != 0 ( nurl_str_len w ) { ^ ( __say `light` k w ) } {}
+        = k + k 1
+    }
+    = k 0
+    ~ s0 . a scatters {
+        : Scatter o ( vec_at [Scatter] . b scatters k )
+        ? != ( scatter_len s0 ) ( scatter_len o ) { ^ ( __say `scatter` k ` how many` ) } {}
+        : ~ i j 0
+        ~ < j ( scatter_len s0 ) {
+            : Aff x ( __stands s0 wa j )
+            : Aff y ( __stands o wb j )
+            ? ! & & & ( near_v . x x . y x eps ) ( near_v . x y . y y eps ) ( near_v . x z . y z eps ) ( near_v . x t . y t eps ) { ^ ( __say `scatter` k ` a place` ) } {}
+            = j + j 1
+        }
         = k + k 1
     }
     = k 0

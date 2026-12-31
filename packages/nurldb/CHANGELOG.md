@@ -1,5 +1,54 @@
 # Changelog
 
+## [0.5.0] — 2026-12-31
+
+Requires NURL 0.109.0 (`Atomics`).
+
+A database is marked version 4 when it is opened, and nurldb 0.4 cannot open it after that. Its indexes are made again then, once, from its tables: that takes about as long as `CREATE INDEX` for each. If the process ends meanwhile, the next one begins it anew. Where an earlier version has let a key into a unique index twice, that is said on standard error, with the number of such rows; they all stay, and both are found by their key.
+
+### Data loss
+
+- **An INSERT that is allowed broke an index, and after a crash the database did not open** (AGORA-2175). A full page of the index was split by the number of its entries: a few long keys (600 bytes and more) behind many short ones did not fit in their half. The INSERT failed with `index out of bounds`, half of the page's entries were missing in the index from then on, and recovery ended at the same place. A page is split by its bytes now. A database that has met this is opened again, and its indexes are whole: the rows were in the tables all the time.
+
+### Fixed
+
+- **A REAL in a statement was not the number written**: `0.7` was 0.7000000000000001 and `1.75` 1.7500000000000002, in an `INSERT` as in a `WHERE`. It is the nearest one now, and may have an exponent (`2.5E-3`). What was stored from a statement before keeps its value: compare it with a range, or write it again.
+- **A number that does not fit became another one**: `9223372036854775807 + 1` was -9223372036854775808, a `SUM` over the end negative, and the literal `99999999999999999999` 7766279631452241919. Each is an error. A `SUM` has to fit at its end, not on its way there; `AVG` always has an answer.
+- **The two zeros of REAL are one**: `WHERE c = 0` by an index found those of one kind only, where a calculation such as `0.0 * -1` had stored the other, and `DELETE` left them. No calculation gives the second one any more, and those that a table has are found.
+- An INT is compared with a REAL as the number it is: beyond 2^53 a `JOIN` had more or fewer rows with one plan than with another.
+- `x % y` of REALs is the exact remainder: `1e17 % 3.0` was 0. A result that is no number (infinity less infinity) is an error.
+- `ORDER BY 2` counts the columns of a `*`, and a position that is not there is an error: the rows came in no order. So is `HAVING` without groups, which was passed over.
+- Groups that `ORDER BY` calls equal come in the same order each time, so the pages of such a query hold each once. The order was that in which the threads came to an end.
+
+### Performance
+
+In a table of 200,000 rows, on a virtual machine with four processors:
+
+| | 0.4.3 | 0.5.0 |
+|---|---|---|
+| `SELECT COUNT(*) FROM t` | 38.7 ms | 3.5 ms |
+| `SELECT SUM(a) FROM t` | 40.2 ms | 8.5 ms |
+| `SELECT b, SUM(a), AVG(c), COUNT(*) FROM t GROUP BY b` | 46.8 ms | 18.3 ms |
+| `… FROM t x JOIN t y ON x.a = y.id WHERE x.id = 77` | 472 ms | 0.5 ms |
+| `… ORDER BY id DESC LIMIT 10` | 208 ms | 0.1 ms |
+| `SELECT * … ORDER BY a LIMIT 10`, no index | 635 ms, 147 MB | 33 ms, 36 MB |
+| `SELECT id … ORDER BY a` | 847 ms, 147 MB | 631 ms, 92 MB |
+| `SELECT COUNT(*)` of three rows | 0.2 ms | 0.006 ms |
+
+- **A scan has one row in one place** (AGORA-2187). Each row was made of memory of its own, of all its columns, and so was the value that it is grouped by. Now a page is copied, and its rows are read one after another into the same place, of each the columns that the query names, those of a condition before the texts. `COUNT(*)` takes 465 instructions a row, not 4,245, `SUM` 700, not 4,420. `DELETE` takes a quarter of what it did, `UPDATE` and `CREATE INDEX` three quarters.
+- **Threads that share an aggregate no longer wait for each other** (AGORA-2187). Each row asked the commit log what became of its transaction, and that took a lock: four threads took 52 ms for what one did in 69. The log is read without a lock. And a table has as many threads as its pages are worth, one up to some hundred: to start four took 200 µs, for whatever number of rows.
+- **A `JOIN` uses the conditions on both sides, and looks a few rows up in an index.** It read both tables. It does so where there are few to look up: a side whose own condition leaves few rows is read as it is, and a table is read whole where the index would find as many. A `JOIN` of whole tables takes a third fewer instructions, one that needs a few columns half.
+- **`ORDER BY` an indexed column with a `LIMIT` reads as many rows as it gives**, up or down, as does the next page (`WHERE id > 1000 ORDER BY id LIMIT 10`).
+- **A sort under a `LIMIT` holds the rows it is to give**, not the table.
+- `UPDATE` holds one row at a time, 32 MB less for 200,000. A look into an index no longer copies a page.
+- A condition with a negative number (`a = -5`) uses an index, and a range without a lower end (`a < 100`) does not begin with the NULLs.
+- `EXPLAIN` of a `JOIN` no longer reads the tables. (Of the left one it reads up to 257 rows that its conditions leave, for the plan depends on whether there are more.)
+
+### Changed
+
+- A condition that compares a column with a constant is asked before the others of its `WHERE`, wherever it stands. An error in one of those does not come up for a row that it leaves out: `WHERE 1 / a > 0 AND b = 2` divides where `b` is 2.
+- Rows that `ORDER BY` calls equal come in one order whatever the `LIMIT`, so that the pages of a query hold each row once. The order itself is none to rely on.
+
 ## [0.4.3] — 2026-12-30
 
 ### Fixed

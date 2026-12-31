@@ -133,7 +133,7 @@ $ `fbx_nodes.nu`
     ~ < k n {
         : FbNode x ( vec_at [FbNode] all k )
         : i mk ( vec_at [i] made k )
-        ? >= mk 0 { ( __skin_of ( vec_at [FbMade] . work made mk ) . x node all number sp sc ) } {}
+        ? >= mk 0 { ( __skin_of ( vec_at [FbMade] . work made mk ) . x node all number sp sc e ) } {}
         ( __attribute_of w . x object . x node sp . look blender sc )
         = k + k 1
     }
@@ -304,7 +304,7 @@ $ `fbx_nodes.nu`
                 : ( Vec i32 ) point ( vec_at [( Vec i32 )] . from points j )
                 ? ( fb_may e ( vec_len [i32] point ) 24 ) {} { ^ }
                 : Morph m @ Morph {
-                    ( string_clone ( vec_at [String] . c names k ) ) ( poly_deltas dp point place )
+                    ( _tx_name ( string_bytes ( vec_at [String] . c names k ) ) ) ( poly_deltas dp point place )
                     ? == ( vec_len [f32] dn ) 0 ( vec_new [f32] ) ( poly_normal_deltas dn point . ( vec_at [Part] . mesh parts j ) nrm place )
                 }
                 ( vec_push [Morph] . ( vec_at [Part] . mesh parts j ) morphs m )
@@ -317,9 +317,11 @@ $ `fbx_nodes.nu`
 
 // ── skins ──
 
-@ __skin_of FbMade m i node ( Vec FbNode ) all ( Vec i ) number FbSpace sp inout Scene sc → v {
+@ __skin_of FbMade m i node ( Vec FbNode ) all ( Vec i ) number FbSpace sp inout Scene sc inout FbState e → v {
     : i n ( vec_len [FbCluster] . m clusters )
     ? == n 0 { ^ } {}
+    // (each mesh that is worn has a skeleton of its own)
+    ? ( fb_may e + n 1 56 ) {} { ^ }
     : ( Vec i ) joints ( vec_with_cap [i] + n 1 )
     : ( Vec f32 ) bind ( vec_with_cap [f32] * 12 + n 1 )
     ~ c . m clusters {

@@ -16,6 +16,7 @@ $ `stdlib/std/hash_keyed.nu`
 $ `deps/image/src/image.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `files.nu`
+$ `textscan.nu`
 
 // How many bytes pictures may unfold to whatever they hold, and for each byte of
 // a picture's file: no packed picture says more with one (a byte of deflate
@@ -95,7 +96,7 @@ $ `files.nu`
                 : ~ b again F
                 ?? ( __knows p same ) {
                     T t → {
-                        : i is ? & >= t 0 ( _pics_take p n ) t ( _pics_lost sc ( string_data ( _base_name name ) ) )
+                        : i is ? & >= t 0 ( _pics_take p n ) t ( _pics_lost sc ( string_data ( _tx_name ( string_bytes ( _base_name name ) ) ) ) )
                         ( __learn p key is )
                         ^ is
                     }
@@ -117,7 +118,7 @@ $ `files.nu`
         ? ( _pics_take p ( _image_bytes o ) ) { = pic ( image_clone o ) } {}
     } {}
     : b there > . pic width 0
-    : i n ( scene_texture sc ( texture_new ( string_data ( _base_name name ) ) pic srgb ) )
+    : i n ( scene_texture sc ( texture_new ( string_data ( _tx_name ( string_bytes ( _base_name name ) ) ) ) pic srgb ) )
     : i is ? there n -1
     ( __learn p key is )
     ? > ( string_len same ) 0 { ( __learn p same is ) } {}
@@ -159,7 +160,7 @@ $ `files.nu`
     ? ( _pics_is_grey p sc tex ) {
         : Texture t ( mem_dup ( vec_at [Texture] . sc textures tex ) )
         = is ? ( _pics_take p * 3 * . . t img width . . t img height )
-        ( scene_texture sc ( _pics_like t ( string_data . t name ) ( _pic_normals . t img 2.0 ) F ) )
+        ( scene_texture sc ( _pics_like t ( string_data . t name ) ( _pic_normals t 2.0 ) F ) )
         ( _pics_lost sc ( string_data . t name ) )
     } {}
     ( __learn p key is )
@@ -233,8 +234,16 @@ inline @ __pic_part Image im i c → i { ^ ? < c 3 ? < . im channels 3 0 c - . i
     ^ T
 }
 
+// What lies beside the first or the last of n pixels: the other end where the
+// picture goes on, the pixel itself where it is held or turned round there.
+inline @ __beside i k i n Wrap wrap → i {
+    ? & >= k 0 < k n { ^ k } {}
+    ^ ?? wrap { Repeat → % + k n n _ → ? < k 0 0 - n 1 }
+}
+
 // The normals of a picture of heights.
-@ _pic_normals Image im f strength → Image {
+@ _pic_normals Texture t f strength → Image {
+    : Image im . t img
     : i w . im width
     : i h . im height
     : ( Slice u ) d ( slice_from_vec [u] . im data )
@@ -242,11 +251,11 @@ inline @ __pic_part Image im i c → i { ^ ? < c 3 ? < . im channels 3 0 c - . i
     : ( Slice u ) o ( slice_from_vec [u] . out data )
     : ~ i y 0
     ~ < y h {
-        : i up % + y - h 1 h
-        : i down % + y 1 h
+        : i up ( __beside - y 1 h . t wrap_v )
+        : i down ( __beside + y 1 h . t wrap_v )
         : ~ i x 0
         ~ < x w {
-            : f dx # f - ( _pic_at im d % + x - w 1 w y w h 0 ) ( _pic_at im d % + x 1 w y w h 0 )
+            : f dx # f - ( _pic_at im d ( __beside - x 1 w . t wrap_u ) y w h 0 ) ( _pic_at im d ( __beside + x 1 w . t wrap_u ) y w h 0 )
             : f dy # f - ( _pic_at im d x down w h 0 ) ( _pic_at im d x up w h 0 )
             : V3 n ( v3_unit @ V3 { * strength / dx 255.0 * strength / dy 255.0 1.0 } )
             : i at * 3 + * y w x

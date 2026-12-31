@@ -148,7 +148,17 @@ inline @ __pixel ? GlossPic q i x i y i w i h → i {
             = y + y 1
         }
     }
-    : Texture like ( mem_dup ( vec_at [Texture] . sc textures . how tex ) )
+    : ~ Texture like ( mem_dup ( vec_at [Texture] . sc textures . how tex ) )
+    ? both {
+        // (one picture has one way to be read: smoothly, where one of the two is)
+        : b sharp . ( vec_at [Texture] . sc textures . dt tex ) nearest
+        ? == sharp . ( vec_at [Texture] . sc textures . st tex ) nearest {} {
+            = . like nearest F
+            : ~ String what ( string_clone . m name )
+            ( string_push_str what ` (one of its two pictures is read pixel by pixel, the other smoothly)` )
+            : i _t ( _pics_lost sc ( string_data what ) )
+        }
+    } {}
     = . m base ( v3_all 1.0 )
     = . m metallic 1.0
     = . m rough 1.0

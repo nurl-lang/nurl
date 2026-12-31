@@ -254,7 +254,7 @@ $ `xmlscan.nu`
                 } {}
             } ? ( _xm_is b x `object` ) {
                 = object ( vec_len [TmfObject] . m objects )
-                ( vec_push [TmfObject] . m objects @ TmfObject { ( _xm_text ( _xm_attr b x `name` ) ) -1 ( vec_new [TmfPiece] ) ( vec_new [String] ) } )
+                ( vec_push [TmfObject] . m objects @ TmfObject { ( _tx_name ( string_bytes ( _xm_text ( _xm_attr b x `name` ) ) ) ) -1 ( vec_new [TmfPiece] ) ( vec_new [String] ) } )
                 : b _s ( dict_set [i] . m object_of ( string_data ( __key path ( _xm_attr b x `id` ) ) ) object )
                 = opid ?? ( dict_get_bytes [i] group_of ( _xm_attr b x `pid` ) ) { T v → v F → -1 }
                 = opindex ( __int ( _xm_attr b x `pindex` ) 0 )
@@ -289,7 +289,7 @@ $ `xmlscan.nu`
                 ? >= group 0 {
                     : ( Vec f32 ) c ( vec_new [f32] )
                     ( __colour ( _xm_attr b x `displaycolor` ) c )
-                    : ~ Material mt ( material_new ( string_data ( _xm_text ( _xm_attr b x `name` ) ) ) ( at3 c 0 ) 0.0 0.5 )
+                    : ~ Material mt ( material_new ( string_data ( _tx_name ( string_bytes ( _xm_text ( _xm_attr b x `name` ) ) ) ) ) ( at3 c 0 ) 0.0 0.5 )
                     = . mt alpha # f ( vec_at [f32] c 3 )
                     ? < . mt alpha 1.0 { = . mt mode @ AlphaMode { Blend } } {}
                     : TmfGroup q ( vec_at [TmfGroup] groups group )
@@ -308,7 +308,7 @@ $ `xmlscan.nu`
             } ? ( _xm_is b x `texture2d` ) {
                 : String file ( _xm_text ( _xm_attr b x `path` ) )
                 : i t ( _pics_texture pics sc inside ( string_data file ) T )
-                : ~ Material mt ( material_new ( string_data ( _base_name ( string_data file ) ) ) ( v3_all 1.0 ) 0.0 0.5 )
+                : ~ Material mt ( material_new ( string_data ( _tx_name ( string_bytes ( _base_name ( string_data file ) ) ) ) ) ( v3_all 1.0 ) 0.0 0.5 )
                 = . mt base_tex ( tex_ref t )
                 : i k ( scene_material sc mt )
                 : b _s ( dict_set_bytes [i] pictures ( _xm_attr b x `id` ) k )

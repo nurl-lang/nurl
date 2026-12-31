@@ -22,3 +22,6 @@ the write deadline is the transport's: ok
 …and past it no wait to write: ok
 …and nothing more goes out, though there is room: ok
 shut down: a read says closed: ok
+a server that goes on as a TcpConn: ok
+…is read, whichever way it wrote: ok
+…to its end: ok

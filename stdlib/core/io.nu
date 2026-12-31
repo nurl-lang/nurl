@@ -185,6 +185,14 @@ $ `stdlib/core/posix.nu`  // buffered stdin bridge
     ( nurl_flush_stdout )
 }
 
+& `c` @ nurl_stdout_take → i
+
+// Flush, and say whether all that was printed since the last time this was asked
+// has reached standard output. (A program that ends asks by itself, and does not
+// end with 0 when it has not; this is for one that goes on, as a shell does behind
+// `cmd > file`.)
+@ flush_all → b { ^ != ( nurl_stdout_take ) 0 }
+
 @ eflush → v {
     ( nurl_flush_stderr )
 }

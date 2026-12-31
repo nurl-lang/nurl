@@ -244,6 +244,19 @@ inline @ _tx_int ( Slice u ) b inout i at → i {
     ^ ( slice_window [u] b from - to from )
 }
 
+// What a thing in a scene is called: at most NAME_MOST bytes of it, ended between two
+// letters. A file may use one name thousands of times, and each thing keeps its own.
+: i NAME_MOST 1000
+
+@ _tx_name ( Slice u ) v → String {
+    : ~ i n ( slice_len [u] v )
+    ? > n NAME_MOST {
+        = n NAME_MOST
+        ~ & > n 0 == & ( slice_byte v n ) 192 128 { = n - n 1 }
+    } {}
+    ^ ( string_from_slice v 0 n )
+}
+
 @ _tx_string ( Slice u ) v → String { ^ ( string_from_slice v 0 ( slice_len [u] v ) ) }
 
 // The shortest text that reads back as the same 32-bit float (nine digits always
