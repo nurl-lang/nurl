@@ -2355,7 +2355,6 @@ case "$("$NURL_CERT" tv "$TMP/oai.ll" --protect "$TMP/oa.protect" --sums "$TMP/o
   "validated 0,"*) echo "ok: an_if_that_goes_one_way_where_ifs_are_counted" ;;
   *) echo "FAIL: an_if_that_goes_one_way_where_ifs_are_counted"; fail=1 ;;
 esac
-<<<<<<< HEAD
 # (AGORA-2199) Two addresses that are one: a flag that is left to their comparison is known. Not where
 # another value was put in one of the two slots, nor where the answer is turned round
 JSU="$ROOT/compiler/tests/json_stringify_invalid_utf8.nu"; SFV=__nurl_fn.string_from_vec
@@ -2370,8 +2369,6 @@ RLD="$ROOT/tools/fuzz/holes/result_lost_when_a_defer_or_a_destructor_panics_on_t
 "$NURLC" "$RLD" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$RLD" > "$TMP/pnc.core"
 pnc1 paths_that_meet_to_return "$ONE" '' $RLF
 pnc1 paths_that_meet_to_return_and_one_release_gone "validated 0," '{/^  call void @__dropif/d}' $RLF
-=======
->>>>>>> origin/main
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
