@@ -62,31 +62,39 @@ $ `stdlib/std/process.nu`
     ^ @ !String IoErr { T ( string_replace ( string_replace all `D:AI` `D:` ) `D:PAI` `D:P` ) }
 }
 
+// …and without what tells whether an entry came from the directory: the system finds that
+// by comparing with the directory the file is in, and a file that waits is in another one.
+@ entries_of String list → String { ^ ( string_replace ( string_replace list `;ID;` `;;` ) `D:P` `D:` ) }
+
 // Windows: a file that waits in the private `directory` takes the list of one that it
-// is to replace, be that inherited or its own, and keeps it when it moves.
+// is to replace, and in its place has it whole: one that came from the directory, one of
+// its own, and one that is marked as the directory's.
 @ lists_are_copied s directory s scratch → !v IoErr {
     : String waits ( path_join directory `waits` )
     : String place ( string_from `.nurl-fs-atomic-place` )
     ; { ?? ( file_delete ( string_data place ) ) { T _ → {} F _ → {} } }
     : ~ i way 0
-    ~ < way 2 {
+    ~ < way 3 {
         \ ( write_file ( string_data place ) `old` )
-        ? == way 1 {
-            // (its own: everyone may read, nothing comes from the directory)
+        ? > way 0 {
             : ( Vec s ) ask ( vec_new [s] )
-            ( vec_push [s] ask ( string_data place ) ) ( vec_push [s] ask `/inheritance:d` ) ( vec_push [s] ask `/grant` ) ( vec_push [s] ask `*S-1-1-0:R` )
+            ( vec_push [s] ask ( string_data place ) )
+            ? == way 1 { ( vec_push [s] ask `/inheritance:d` ) ( vec_push [s] ask `/grant` ) ( vec_push [s] ask `*S-1-1-0:R` ) } { ( vec_push [s] ask `/reset` ) }
             : String _said ( system_tool `icacls.exe` ask )
         } {}
         : String was \ ( access_of ( string_data place ) scratch )
         ? == way 1 { ( ensure > ( string_count was `WD)` ) 0 `everyone is on the list` ) } {}
         \ ( write_file ( string_data waits ) `new` )
-        ( ensure ! ( string_eq was \ ( access_of ( string_data waits ) scratch ) ) `what waits is private` )
+        ( ensure ! ( string_eq ( entries_of was ) ( entries_of \ ( access_of ( string_data waits ) scratch ) ) ) `what waits is private` )
         \ ( fs_copy_acl ( string_data place ) ( string_data waits ) )
         : String has \ ( access_of ( string_data waits ) scratch )
-        ? ( string_eq was has ) {} { ( nurl_eprintln ( string_data was ) ) ( nurl_eprintln ( string_data has ) ) }
-        ( ensure ( string_eq was has ) `the list is copied` )
+        ? ( string_eq ( entries_of was ) ( entries_of has ) ) {} { ( nurl_eprintln ( string_data was ) ) ( nurl_eprintln ( string_data has ) ) }
+        ( ensure ( string_eq ( entries_of was ) ( entries_of has ) ) `the list is copied` )
         \ ( fs_rename ( string_data waits ) ( string_data place ) )
-        ( ensure ( string_eq was \ ( access_of ( string_data place ) scratch ) ) `the list moves with the file` )
+        : String now \ ( access_of ( string_data place ) scratch )
+        ? ( string_eq was now ) {} { ( nurl_eprintln ( string_data was ) ) ( nurl_eprintln ( string_data now ) ) }
+        ( ensure ( string_eq was now ) `in its place it is the same list` )
+        \ ( file_delete ( string_data place ) )
         = way + way 1
     }
     ^ @ !v IoErr { T 0 }

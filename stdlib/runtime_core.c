@@ -4742,11 +4742,10 @@ long long nurl_acl_copy(const char *from, const char *to) {
     if (!list) { errno = ENOMEM; return -1; }
     if (!GetFileSecurityA(from, DACL_SECURITY_INFORMATION, list, size, &size) ||
         !GetSecurityDescriptorControl(list, &control, &revision) ||
-        /* (without these two the system takes the marks of inheritance off, and
-         * makes a list that takes nothing over from the directory) */
-        (!(control & SE_DACL_PROTECTED) &&
-         !SetSecurityDescriptorControl(list, SE_DACL_AUTO_INHERIT_REQ | SE_DACL_AUTO_INHERITED,
-                                             SE_DACL_AUTO_INHERIT_REQ | SE_DACL_AUTO_INHERITED)) ||
+        /* (a list whose entries are marked keeps the marks only if that is asked
+         * for; one that is not marked is read by comparing it with its directory) */
+        ((control & SE_DACL_AUTO_INHERITED) &&
+         !SetSecurityDescriptorControl(list, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ)) ||
         !SetFileSecurityA(to, DACL_SECURITY_INFORMATION |
             (control & SE_DACL_PROTECTED ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION), list))
         error = GetLastError();
