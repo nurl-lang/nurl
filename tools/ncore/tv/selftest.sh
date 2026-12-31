@@ -2416,6 +2416,12 @@ pnc1 a_value_taken_out_in_part "validated 0," "{s/$POZ/  store i64 0, ptr \1/}" 
 pnc1 a_value_taken_out_and_lost "validated 0," '{s/^  ret { i1, %String } %r[0-9]*$/  ret { i1, %String } zeroinitializer/}' $POF
 pnc1 a_value_taken_out_and_released_too "validated 0," "{s/$POL/&\n  call void @__nurl_fn.drop__String(%String \1)/}" $POF
 pnc1 a_value_taken_out_of_the_functions_own_slot "validated 0," "{s/$POL/  \1 = load %String, %String* %r1/; s/$POZ/  store %String zeroinitializer, ptr %r1/}" $POF
+# (AGORA-2208) An option's slot is an owner's, however its type is spaced: a second release of what is
+# in one, and none, were let through
+CFS="$ROOT/compiler/tests/closure_field_store_drops_old_value.nu"
+"$NURLC" "$CFS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CFS" > "$TMP/pnc.core"
+pnc1 an_options_old_value_released_twice "validated 0," '{s/^  call void @__nurl_rawdrop\.0(i1 %r[0-9]*, ptr %r[0-9]*)$/&\n&/}' __closure_5
+pnc1 an_options_old_value_never_released "validated 0," '{/^  call void @__nurl_rawdrop\.0(i1 %r[0-9]*, ptr %r[0-9]*)$/d}' __closure_5
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
