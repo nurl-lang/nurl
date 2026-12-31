@@ -47,6 +47,47 @@ $ `stdlib/std/process.nu`
     ^ @ !b IoErr { T & == 2 ( string_count list `(` ) & == 1 ( string_count list ( string_data mine ) ) == 1 ( string_count list ( string_data systems ) ) }
 }
 
+// Windows: the access list of `path`, in that notation.
+@ access_of s path s scratch → !String IoErr {
+    : ( Vec s ) save ( vec_new [s] )
+    ( vec_push [s] save path ) ( vec_push [s] save `/save` ) ( vec_push [s] save scratch )
+    : String _said ( system_tool `icacls.exe` save )
+    : String list ( string_new )
+    : ( Vec u ) wide \ ( read_file_bytes scratch )
+    ~ c wide { ? != c 0 { ( string_push_char list # i c ) } {} }
+    : i at ( nurl_str_find ( string_data list ) `D:` )
+    ( ensure >= at 0 `icacls saves a list` )
+    ^ @ !String IoErr { T ( string_substr list at - ( string_len list ) at ) }
+}
+
+// Windows: a file that waits in the private `directory` takes the list of one that it
+// is to replace, be that inherited or its own, and keeps it when it moves.
+@ lists_are_copied s directory s scratch → !v IoErr {
+    : String waits ( path_join directory `waits` )
+    : String place ( string_from `.nurl-fs-atomic-place` )
+    ; { ?? ( file_delete ( string_data place ) ) { T _ → {} F _ → {} } }
+    : ~ i way 0
+    ~ < way 2 {
+        \ ( write_file ( string_data place ) `old` )
+        ? == way 1 {
+            // (its own: everyone may read, nothing comes from the directory)
+            : ( Vec s ) ask ( vec_new [s] )
+            ( vec_push [s] ask ( string_data place ) ) ( vec_push [s] ask `/inheritance:d` ) ( vec_push [s] ask `/grant` ) ( vec_push [s] ask `*S-1-1-0:R` )
+            : String _said ( system_tool `icacls.exe` ask )
+        } {}
+        : String was \ ( access_of ( string_data place ) scratch )
+        ? == way 1 { ( ensure > ( string_count was `WD)` ) 0 `everyone is on the list` ) } {}
+        \ ( write_file ( string_data waits ) `new` )
+        ( ensure ! ( string_eq was \ ( access_of ( string_data waits ) scratch ) ) `what waits is private` )
+        \ ( fs_copy_acl ( string_data place ) ( string_data waits ) )
+        ( ensure ( string_eq was \ ( access_of ( string_data waits ) scratch ) ) `the list is copied` )
+        \ ( fs_rename ( string_data waits ) ( string_data place ) )
+        ( ensure ( string_eq was \ ( access_of ( string_data place ) scratch ) ) `the list moves with the file` )
+        = way + way 1
+    }
+    ^ @ !v IoErr { T 0 }
+}
+
 @ exercise → !v IoErr {
     : String directory \ ( fs_tempdir `.` `.nurl-fs-atomic-` )
     ; { ( string_free directory ) }
@@ -63,6 +104,7 @@ $ `stdlib/std/process.nu`
     ? windows {
         // By entries of its own: an inherited one has ID among its flags.
         ( ensure \ ( is_private ( string_data directory ) `(A;OICI` ( string_data scratch ) ) `private directory access list` )
+        \ ( lists_are_copied ( string_data directory ) ( string_data scratch ) )
     } {
         ( ensure == ( stat_mode_bits info ) 448 `private directory permissions` )
     }
