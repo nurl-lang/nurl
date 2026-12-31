@@ -639,10 +639,10 @@ example : (elabS (irNumW cbW litW [["let", "3", "call", "nurl_println_int", "1",
     [["v", "3", "1", "1", "0", "1", "-1", "r", "i64"]] [])).isNone := by decide +kernel
 example : (elabS (irNumW cbW litW [["eval", "call", "nurl_println_int", "1", "v0"]] [] [])).isSome := by
   decide +kernel
-/-- …and a closure's code in a program with no closure type, which no literal
-    can pack. -/
+/-- (AGORA-2169) A closure's code in a program with no closure type is
+    translated: its literal is in a function that has no term. -/
 example : (elabS ([["fn", "__closure_1", "i64", "0", "1", "a.nu", "0", ""], ["scope"], ["ret", "c"], ["end"], ["endfn"]] ++
-    irM [] [["ret", "c"]] [])).isNone := by decide +kernel
+    irM [] [["ret", "c"]] [])).isSome := by decide +kernel
 example : (elabS ([["fn", "f1", "i64", "0", "1", "a.nu", "0", ""], ["scope"], ["ret", "c"], ["end"], ["endfn"]] ++
     irM [] [["ret", "c"]] [])).isSome := by decide +kernel
 
