@@ -128,7 +128,67 @@ $ `llvm_ir.nu`
         }
         = k + k 1
     }
+    // (kept in a slot while a destructor runs that may stop, it is handed back out of there)
+    : String kept ( __tn_kept f out . h res )
+    ? > ( string_len kept ) 0 {
+        : String back ( string_from `  ret ` )
+        ( string_push_str back ( string_data hty ) )
+        ( string_push_str back ` ` )
+        ( string_push_str back ( string_data . h res ) )
+        : ( Vec String ) o2 ( vec_new [String] )
+        = k 0
+        ~ < k ( vec_len [String] out ) {
+            : String l ( vec_at [String] out k )
+            ? ! ( string_eq l back ) { ( vec_push [String] o2 ( string_clone l ) ) } {
+                : String ld ( string_from `  ` )
+                ( string_push_str ld ( string_data . h res ) )
+                ( string_push_str ld `.zkept = load ` )
+                ( string_push_str ld ( string_data hty ) )
+                ( string_push_str ld `, ptr ` )
+                ( string_push_str ld ( string_data kept ) )
+                ( vec_push [String] o2 ld )
+                ( string_push_str back `.zkept` )
+                ( vec_push [String] o2 ( string_clone back ) )
+            }
+            = k + k 1
+        }
+        ^ @ ?( Vec String ) { T o2 }
+    } {}
     ^ @ ?( Vec String ) { T out }
+}
+
+// The slot that %h is put in, where it is given nothing else, and named but for that by the panic
+// journal alone; empty where there is none.
+@ __tn_kept LlFn f ( Vec String ) ls String h → String {
+    : ~ String sl ( string_new )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ls ) {
+        : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls k ) ) )
+        ? && == . st status 1 ( string_eq . st val h ) { = sl ( string_clone . st ptr ) } {}
+        = k + k 1
+    }
+    ? ! ( ll_is_reg ( string_data sl ) ) { ^ ( string_new ) } {}
+    : ~ i made 0
+    : ~ i puts 0
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) bl . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] bl ) {
+            : String l ( vec_at [String] bl j )
+            ? ( ll_has_reg_tok ( string_data l ) ( string_data sl ) ) {
+                : LlStore st ( ll_parse_store ( string_data l ) )
+                ? && == . st status 1 ( string_eq . st val h ) { = puts + puts 1 } {
+                    ? == . ( ll_parse_alloca ( string_data l ) ) status 1 { = made + made 1 } {
+                        ? ! | ( string_starts_with l `  call void @nurl_journal_push_drop2(` ) ( string_starts_with l `  call void @nurl_journal_forget_slot(` ) { ^ ( string_new ) } {}
+                    }
+                }
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ ? && == made 1 == puts 1 sl ( string_new )
 }
 
 // %H where `l` is `  %h = insertvalue %H zeroinitializer, i8* %b, 0`; empty for any other line.
@@ -326,13 +386,7 @@ $ `llvm_ir.nu`
     = k 0
     ~ < k ( vec_len [String] ls ) { ? ( string_eq want ( vec_at [String] ls k ) ) { = sized T } {} = k + k 1 }
     ? ! sized { ^ F } {}
-    // (in this block of code, the lines read; in any other, none but a slot's own)
-    : ~ i mine 0
-    = k 0
-    ~ < k ( vec_len [String] ls ) {
-        ? | ( ll_names_one ( string_data ( vec_at [String] ls k ) ) . t at ) ( ll_names_one ( string_data ( vec_at [String] ls k ) ) . t slot ) { = mine + mine 1 } {}
-        = k + k 1
-    }
+    // (no line of the function but those read, and the slots' own)
     : ~ i read 0
     = k 0
     ~ < k ( vec_len [b] gone ) { ? ( vec_at [b] gone k ) { = read + read 1 } {} = k + k 1 }

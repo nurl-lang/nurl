@@ -2369,6 +2369,31 @@ RLD="$ROOT/tools/fuzz/holes/result_lost_when_a_defer_or_a_destructor_panics_on_t
 "$NURLC" "$RLD" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$RLD" > "$TMP/pnc.core"
 pnc1 paths_that_meet_to_return "$ONE" '' $RLF
 pnc1 paths_that_meet_to_return_and_one_release_gone "validated 0," '{/^  call void @__dropif/d}' $RLF
+# (AGORA-2206) A counted handle made: the value goes in a new block of one owner, once, at its place, and
+# the block's address goes in the handle and nowhere else
+CHM="$D/a_counted_handle_made.nu"
+"$NURLC" "$CHM" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$CHM" > "$TMP/pnc.core"
+for fn in arc_new rc_new; do pnc1 "a_counted_handle_made_by_$fn" "$ONE" '' "__nurl_fn.${fn}__Note"; done
+CHA=__nurl_fn.arc_new__Note; CHR=__nurl_fn.rc_new__Note
+CHI='^  \(%r[0-9]*\) = insertvalue %Arc__Note zeroinitializer, i8\* \(%r[0-9]*\), 0'
+pnc1 a_counted_handle_of_two_owners "validated 0," '{s/^  store i64 1, i64\* /  store i64 2, i64* /}' $CHA
+pnc1 a_counted_handle_of_no_owner "validated 0," '{/^  store i64 1, i64\* /d}' $CHA
+pnc1 a_counted_handle_watched_by_nobody "validated 0," '{/, i32 0, i32 1$/{n;s/^  store i64 1,/  store i64 0,/}}' $CHA
+pnc1 a_counted_handle_of_another_colour "validated 0," '{s/^  store i64 0, i64\* /  store i64 1, i64* /}' $CHR
+pnc1 a_counted_handle_whose_value_is_kept "validated 0," '{s/^  store i1 false, i1\* %r2/  store i1 true, i1* %r2/}' $CHA
+pnc1 a_counted_handle_with_no_value "validated 0," '{/^  store %Note %r[0-9]*, %Note\* %r[0-9]*/d}' $CHA
+pnc1 a_counted_handle_whose_value_is_put_in_twice "validated 0," '{s/^  store %Note %r[0-9]*, %Note\* %r[0-9]*/&\n&/}' $CHA
+pnc1 a_counted_handle_emptied_after "validated 0," "{/llvm.memset/{h;d}; /$CHI/{x;G}}" $CHA
+pnc1 a_counted_handle_of_a_smaller_block "validated 0," '{s/ = getelementptr %ArcImpl__Note, %ArcImpl__Note\* null, i64 1/ = getelementptr %ArcImpl__Note, %ArcImpl__Note* null, i32 0, i32 1/}' $CHA
+pnc1 a_counted_handle_of_a_block_that_is_not_new "validated 0," '{s/ = call i8\* @nurl_alloc(/ = call i8* @__nurl_fn.zz(/}' $CHA
+pnc1 a_counted_handle_and_a_call_on_the_way "validated 0," "{s/$CHI/  call void @__nurl_fn.zz()\n&/}" $CHA
+pnc1 a_counted_handle_whose_block_is_known_elsewhere "validated 0," "{s/$CHI/&\n  call void @__nurl_fn.zz(i8* \2)/}" $CHA
+pnc1 a_counted_handle_whose_block_is_freed "validated 0," "{s/$CHI/&\n  call void @nurl_free(i8* \2)/}" $CHA
+pnc1 a_counted_handle_of_another_kind "validated 0," '{s/%ArcImpl__Note/%RcImpl__Note/g}' $CHA
+pnc1 a_counted_handle_lost "validated 0," '{s/^  ret %Arc__Note %r[0-9]*/  ret %Arc__Note zeroinitializer/}' $CHA
+"$NURLC" "$LHS" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$LHS" > "$TMP/pnc.core"
+pnc1 a_counted_handle_made_by_shared_new "$ONE" '' __nurl_fn.shared_new__MutexImpl
+pnc1 a_counted_handle_made_by_shared_new_of_two_owners "validated 0," '{s/^  store i64 1, i64\* /  store i64 2, i64* /}' __nurl_fn.shared_new__MutexImpl
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
