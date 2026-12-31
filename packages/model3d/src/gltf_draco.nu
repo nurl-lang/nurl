@@ -1120,7 +1120,8 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     ^ @ DrShape { ( __no_mesh ) points idx ( vec_new [( Vec b )] ) 0 }
 }
 
-@ __edgebreaker ( Slice u ) b i room inout DrIn r → DrShape {
+// `most`: how many bytes it may unfold to.
+@ __edgebreaker ( Slice u ) b i room i most inout DrIn r → DrShape {
     : DrShape none @ DrShape { ( __no_mesh ) 0 ( vec_new [u32] ) ( vec_new [( Vec b )] ) 0 }
     : i how ( __u8 b r )
     : i verts ( __var b r )
@@ -1155,11 +1156,11 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
         ( vec_put [DrSplit] splits k @ DrSplit { . s0 source . s0 split == ( __bits sides k 1 ) 1 } )
         = k + k 1
     }
-    : i most + verts split_symbols
+    : i ends + verts split_symbols
     : DrSymbols sy @ DrSymbols {
         == how 2
         ? == how 0 ( __take b ( __var b r ) r ) ( slice_window [u] b 0 0 )
-        ( vec_new [( Vec i32 )] ) ( vec_new [i] ) ( __filled ? == how 2 most 0 0 )
+        ( vec_new [( Vec i32 )] ) ( vec_new [i] ) ( __filled ? == how 2 ends 0 0 )
     }
     : DrFlags start ( __flags b r )
     : ( Vec DrFlags ) seam_bits ( vec_new [DrFlags] )
@@ -1176,12 +1177,14 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
         }
     } {}
     ? ( __bad r ) { ^ none } {}
-    : DrMesh m @ DrMesh { faces ( __filled * 3 faces -1 ) ( __filled * 3 faces -1 ) ( vec_new [i32] ) ( __all_true + most 1 ) }
+    : DrMesh m @ DrMesh { faces ( __filled * 3 faces -1 ) ( __filled * 3 faces -1 ) ( vec_new [i32] ) ( __all_true + ends 1 ) }
     = . r solo == data 0
-    : i nv ( __connect m sy symbols splits most start r )
+    : i nv ( __connect m sy symbols splits ends start r )
     ? ( __bad r ) { ^ none } {}
     ~ v . m vert { ? < # i v 0 { ( __wrong r `its triangles are damaged` ) ^ none } {} }
-    // where values jump
+    // where values jump: of each corner whether they do, and three numbers of
+    // the mesh that is cut open there
+    ? > * * 39 faces data most { ( __wrong r `it unfolds to far more than the file holds` ) ^ none } {}
     : ( Vec ( Vec b ) ) seams ( vec_new [( Vec b )] )
     : ( Vec DrAns ) coders ( vec_new [DrAns] )
     ~ w seam_bits { ( vec_push [( Vec b )] seams ( vec_zeroed [b] * 3 faces ) ) ( vec_push [DrAns] coders . w a ) }
@@ -1298,7 +1301,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     // (a stream says nothing about a million flat triangles in a few bytes: so
     // many more than its bytes are believed)
     : i room + 65536 * 256 ( slice_len [u] b )
-    : DrShape sh ? == how 0 ( __sequential b room r ) ( __edgebreaker b room r )
+    : DrShape sh ? == how 0 ( __sequential b room r ) ( __edgebreaker b room most r )
     ? ( __bad r ) { ^ ( __no . r why ) } {}
 
     // the coders of attributes, and what each has

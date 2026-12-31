@@ -181,16 +181,37 @@ $ `usd_write.nu`
     ^ @ !ModelFiles String { F w }
 }
 
-@ __put_file s path ( Vec u ) bytes → !v String {
-    ?? ( write_file_bytes path bytes ) {
-        T _ → { ^ @ !v String { T 0 } }
-        F _ → {
-            : ~ String w ( string_from `cannot write ` )
-            ( string_push_str w path )
-            ^ @ !v String { F w }
-        }
-    }
+@ __no_way s what s path → !v String {
+    : ~ String w ( string_from what )
+    ( string_push_str w path )
+    ^ @ !v String { F w }
 }
+
+// A file on its way: whole in `part`, which is to become `to`. An empty `part`:
+// `to` is no plain file (a link, a pipe) and is written where it is.
+: Staged { String part String to }
+
+@ __stage s path ( Vec u ) bytes inout ( Vec Staged ) all → !v String {
+    : ~ i mode -1
+    ?? ( fs_lstat path ) {
+        T st → {
+            ? ( stat_is_file st ) {} { ( vec_push [Staged] all @ Staged { ( string_new ) ( string_from path ) } ) ^ @ !v String { T 0 } }
+            // (one that may not be written to is not to be put aside either)
+            ?? ( file_append path ) { T _ → {} F _ → { ^ ( __no_way `cannot write ` path ) } }
+            = mode ( stat_mode_bits st )
+        }
+        F _ → {}
+    }
+    : ~ String part ( string_from path )
+    ( string_push_str part `.part` )
+    ~ ( file_exists ( string_data part ) ) { ( string_push_char part 95 ) }
+    ( vec_push [Staged] all @ Staged { ( string_clone part ) ( string_from path ) } )
+    ?? ( write_file_bytes ( string_data part ) bytes ) { T _ → {} F _ → { ^ ( __no_way `cannot write ` path ) } }
+    ? >= mode 0 { : !v IoErr _m ( set_permissions ( string_data part ) mode ) } {}
+    ^ @ !v String { T 0 }
+}
+
+@ __forget ( Vec Staged ) all → v { ~ x all { ? > ( string_len . x part ) 0 { : !v IoErr _d ( file_delete ( string_data . x part ) ) } {} } }
 
 @ model_save Scene sc s path → !v String {
     : String ext ( path_extension path )
@@ -200,20 +221,28 @@ $ `usd_write.nu`
     ?? ( model_write sc ( string_data ext ) ( string_data name ) ) {
         T w → {
             : String dir ( path_dirname path )
-            // (what the model names is there before the model is)
+            // all of it is written before any of it takes the place of what was
+            // there: a disk that is full, or a file that may not be written to,
+            // leaves a model and its companions as they were
+            : ~ ( Vec Staged ) all ( vec_new [Staged] )
             ~ f . w beside {
                 : String to ( path_join ( string_data dir ) ( string_data . f name ) )
                 ?? ( dir_create_all ( string_data ( path_dirname ( string_data to ) ) ) ) {
                     T _ → {}
-                    F _ → {
-                        : ~ String w0 ( string_from `cannot make the directory of ` )
-                        ( string_append w0 to )
-                        ^ @ !v String { F w0 }
-                    }
+                    F _ → { ( __forget all ) ^ ( __no_way `cannot make the directory of ` ( string_data to ) ) }
                 }
-                ?? ( __put_file ( string_data to ) . f bytes ) { T _ → {} F e → { ^ @ !v String { F e } } }
+                ?? ( __stage ( string_data to ) . f bytes all ) { T _ → {} F e → { ( __forget all ) ^ @ !v String { F e } } }
             }
-            ^ ( __put_file path . w own )
+            ?? ( __stage path . w own all ) { T _ → {} F e → { ( __forget all ) ^ @ !v String { F e } } }
+            // (what the model names is there before the model is)
+            : ~ i k 0
+            ~ x all {
+                : b beside < k ( vec_len [SideFile] . w beside )
+                : !v IoErr done ? > ( string_len . x part ) 0 ( fs_rename ( string_data . x part ) ( string_data . x to ) ) ( write_file_bytes ( string_data . x to ) ? beside . ( vec_at [SideFile] . w beside k ) bytes . w own )
+                ?? done { T _ → {} F _ → { ( __forget all ) ^ ( __no_way `cannot write ` ( string_data . x to ) ) } }
+                = k + k 1
+            }
+            ^ @ !v String { T 0 }
         }
         F e → { ^ @ !v String { F e } }
     }
@@ -374,6 +403,7 @@ $ `usd_write.nu`
         = shine + shine ( __one | != . m spec 1.0 > ( v3_dist . m spec_tint ( v3_all 1.0 ) ) 0.0 )
         = bend + bend ( __one != . m ior 1.5 )
         ? mf {} { ( __look . m base_tex used turned ) ( __look . m mr_tex used turned ) ( __look . m nrm_tex used turned ) ( __look . m emit_tex used turned ) }
+        ? usd { ( __look . m occ_tex used turned ) } {}
     }
     ? usd {} { ( __lose o cut `materials with cut-out edges (they blend)` ) }
     ( __lose o glass ? obj `materials that let part of the light through (all or none)` ? usd `materials that let light through (they are less there)` `materials that let light through` )

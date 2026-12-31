@@ -336,9 +336,8 @@ inline @ _pic_under Texture t PicLay l i x i y i w i h → i {
     : i iw . . t img width
     : i ih . . t img height
     ? . l plain { ^ ? high ih iw } {}
-    : i a * iw # i ( float_abs ? high . l xy . l xx )
-    : i b2 * ih # i ( float_abs ? high . l yy . l yx )
-    ^ ? > a b2 a b2
+    // (a step to the side may go through both of its directions at once)
+    ^ + * iw # i ( float_abs ? high . l xy . l xx ) * ih # i ( float_abs ? high . l yy . l yx )
 }
 
 // Can one picture that lies as `a` does say what the one of `b2` says, outside of

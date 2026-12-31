@@ -97,6 +97,7 @@ $ `usd_skel.nu`
         ( vec_new [i] ) 0 ( map_new [String i] ) ( vec_new [UsMade] ) ( vec_new [UsBones] ) ( vec_new [UsBound] ) ( vec_new [Motion] )
         ( vec_new [b] ) ( vec_new [UsBoth] ) ( vec_new [UsCoarse] ) ( key_room ( slice_len [u] ( us_layer_bytes st 0 ) ) ) US_PRIMS_MOST steps
     }
+    = . . b s start start
     : UsPrim root ( us_prim_at . b s US_ROOT )
     : UsAbove none @ UsAbove { -1 0 F F 0 0 ( vec_new [i] ) }
     ( __below b root none sc )
@@ -237,16 +238,9 @@ $ `usd_skel.nu`
     ~ < k ( vec_len [UsSite] . ix sites ) {
         : UsSite a ( vec_at [UsSite] . ix sites k )
         : UsLayer l ( vec_at [UsLayer] . . b s layers . a layer )
-        : UsSpec sp ( vec_at [UsSpec] . l specs . a spec )
-        : ~ b says >= . sp kid 0
-        : ~ b timed F
-        : ~ i pr . sp prop
-        ~ >= pr 0 {
-            : UsProp q ( vec_at [UsProp] . l props pr )
-            : String t ( vec_at [String] . . . b s names text . q name )
-            ? | ( string_starts_with t `xformOp` ) | == . q name US_VISIBILITY ( string_starts_with t `material:` ) {} { = says T ? >= ( us_prop_field l pr US_TIME_SAMPLES ) 0 { = timed T } {} }
-            = pr . q next
-        }
+        : i told ( us_told . b s . a layer . a spec )
+        : b says | != 0 & told US_SAYS >= . ( vec_at [UsSpec] . l specs . a spec ) kid 0
+        : b timed != 0 & told US_TIMED
         ? says { ( string_push_int key . a layer ) ( string_push_char key 58 ) ( string_push_int key . a spec ) ( string_push_char key 32 ) } {}
         ? & timed | != . a off 0.0 != . a scale 1.0 { ( string_push_char key 64 ) ( string_push_float key . a off ) ( string_push_char key 42 ) ( string_push_float key . a scale ) ( string_push_char key 32 ) } {}
         = k + k 1

@@ -1185,6 +1185,24 @@ float2 inputs:scale = (2, 1)
     ^ sc
 }
 
+// Is what follows `head`, up to a bracket, a list of ones?
+@ all_ones String text s head → b {
+    ?? ( string_index_of text head ) {
+        T at → {
+            : i from + at ( nurl_str_len head )
+            : ~ i k from
+            : ~ i ones 0
+            ~ & < k ( string_len text ) != ( string_get text k ) 93 {
+                : i c ( string_get text k )
+                ? == c 49 { = ones + ones 1 } ? | == c 44 <= c 32 {} { ^ F }
+                = k + k 1
+            }
+            ^ > ones 0
+        }
+        F → { ^ F }
+    }
+}
+
 @ usd_told → v {
     : Scene back ( again ( long_chain 290 ) `290 joints` )
     : Box3 b0 . ( seen back -1 0.0 ) box
@@ -1200,7 +1218,7 @@ float2 inputs:scale = (2, 1)
     ~ < k * 4 ( part_vertices p ) { ( vec_push [f32] . p col # f32 1.0 ) = k + k 1 }
     : i _n ( scene_put sc `it` ( mesh_at ( scene_mesh sc ( mesh_of_part `it` p mat ) ) ) ( v3_zero ) )
     ?? ( usda_write sc `textures/` ) {
-        T text → { ( ok `a mesh that says nothing of how much is there is all there` | ( string_contains text `displayOpacity = [` ) ( string_contains text `inputs:fallback = 1` ) ) }
+        T text → { ( ok `a mesh that says nothing of how much is there is all there` | ( all_ones text `displayOpacity = [` ) ( string_contains text `inputs:fallback = 1` ) ) }
         F why → { ( ok ( string_data why ) F ) }
     }
 }
@@ -1244,6 +1262,27 @@ string inputs:varname = "st"
     : f r * . . m emit x ( srgb_to_linear / # f ( pixel sc . . m emit_tex tex 0 0 0 ) 255.0 )
     : f g * . . m emit y ( srgb_to_linear / # f ( pixel sc . . m emit_tex tex 0 0 1 ) 255.0 )
     ( ok `…as light, and once` & ( near r 0.8634 0.01 ) ( near g 0.4659 0.004 ) )
+    // a material for times, seen from two; and what a mesh says after much else
+    : ~ String far ( string_from `( metersPerUnit = 1
+startTimeCode = 10 )
+def Scope "paints" { def Material "M" { token outputs:surface.connect = <S.outputs:surface>
+def Shader "S" { uniform token info:id = "UsdPreviewSurface"
+float inputs:roughness.timeSamples = {0: 0.25, 10: 1}
+}
+} }
+def "early" ( references = </paints> ) {}
+def "late" ( references = </paints> (offset = 10) ) {}
+def Mesh "a" { rel material:binding = </early/M>
+` )
+    ( string_push_str far QUADS )
+    ( string_push_str far `}\ndef Mesh "b" { rel material:binding = </late/M>\n` )
+    : ~ i k 0
+    ~ < k 60 { ( string_push_str far `custom int more` ) ( string_push_int far k ) ( string_push_str far ` = 1\n` ) = k + k 1 }
+    ( string_push_str far QUADS )
+    ( string_push_str far `}\n` )
+    : Scene when ( usd_of `a material for times` ( string_data far ) ( no_files ) 0 )
+    ( ok `a material is what it is at the start, there where it is` & ( near . ( material_of when `a` 0 ) rough 1.0 1.0e-6 ) ( near . ( material_of when `b` 0 ) rough 0.25 1.0e-6 ) )
+    ( ok `a mesh is found behind sixty other things it says` > ( part_triangles ( part_of when `b` 0 ) ) 0 )
     // one class, at two times and as two things
     : Scene twice ( usd_of `one mesh, two times` `( metersPerUnit = 1
 startTimeCode = 5

@@ -706,7 +706,8 @@ inline @ __pick DaeSource s i k i c f or → f {
 
 // Joints by the names the file gives them, to be found when all nodes are made.
 // `still`: after them comes one that never moves.
-: DaeSkin { i skin ( Vec String ) names ( Vec i ) roots b still }
+// `at`: the node of the scene that wears it, or the one above that.
+: DaeSkin { i skin ( Vec String ) names ( Vec i ) roots b still i at }
 
 @ __words ( Slice u ) t → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
@@ -881,6 +882,8 @@ inline @ __pick DaeSource s i k i c f or → f {
     ( Dict i ) meshes  // a geometry with its materials, once; -1: nothing to show
     ( Dict i ) worn  // which of `skins` a geometry was made with
     ( Vec DaeSkin ) skins
+    ( Vec i ) weight  // what it costs to read each source or sampler once, -1:
+    //                   not looked at yet
     i root  // the node above all others, -1 for none
 }
 
@@ -1010,6 +1013,8 @@ inline @ __pick DaeSource s i k i c f or → f {
 @ __shown Dae x i use inout DaeWorld w inout Pics pics inout Scene sc inout DaeTrouble e → DaeShown {
     : XmDoc d . x d
     : DaeShown none @ DaeShown { -1 -1 }
+    // (the node that shows it is the next to be made)
+    : i at_node ( vec_len [SceneNode] . sc nodes )
     : i first ( _xd_named d ( _xd_attr d use `url` ) )
     ? < first 0 { ^ none } {}
     // what an instance shows is told by what it says: which, and what is bound
@@ -1042,7 +1047,7 @@ inline @ __pick DaeSource s i k i c f or → f {
                 : Skin again ( mem_dup ( vec_at [Skin] . sc skins . was skin ) )
                 ? ( __take e + * 4 ( vec_len [f32] . again bind ) * 32 ( vec_len [String] . was names ) ) {} { ^ none }
                 : i sk ( scene_skin sc again )
-                ( vec_push [DaeSkin] . w skins @ DaeSkin { sk . was names roots . was still } )
+                ( vec_push [DaeSkin] . w skins @ DaeSkin { sk . was names roots . was still at_node } )
                 ^ @ DaeShown { mesh sk }
             }
             F → {}
@@ -1078,7 +1083,7 @@ inline @ __pick DaeSource s i k i c f or → f {
         ? ( __bad e ) { ^ none } {}
         = sk ( scene_skin sc made )
         : b _w ( dict_set [i] . w worn ( string_data key ) ( vec_len [DaeSkin] . w skins ) )
-        ( vec_push [DaeSkin] . w skins @ DaeSkin { sk names roots still } )
+        ( vec_push [DaeSkin] . w skins @ DaeSkin { sk names roots still at_node } )
     } {}
     ? < mesh 0 {
         ~ p parts {
@@ -1222,6 +1227,64 @@ inline @ __pick DaeSource s i k i c f or → f {
 
 // ── joints ──
 
+// A node of the file that is instanced stands in the scene many times. `all` has
+// the scene's nodes of element k from `from` k on, in the order they were made:
+// a node, then all that hangs under it, up to its `ends`. Empty where nothing
+// stands twice.
+: DaeRigs { ( Vec i ) from ( Vec i ) all ( Vec i ) ends ( Vec i ) up }
+
+@ __rigs DaeWorld w Scene sc → DaeRigs {
+    : DaeRigs o @ DaeRigs { ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+    : ~ b twice F
+    ~ t . w twin { ? >= t 0 { = twice T break } {} }
+    ? twice {} { ^ o }
+    ~ first . w node_of {
+        ( vec_push [i] . o from ( vec_len [i] . o all ) )
+        : ~ i at first
+        ~ >= at 0 { ( vec_push [i] . o all at ) = at ( vec_at [i] . w twin at ) }
+    }
+    ( vec_push [i] . o from ( vec_len [i] . o all ) )
+    : ~ i k 0
+    ~ n . sc nodes { = k + k 1 ( vec_push [i] . o up . n parent ) ( vec_push [i] . o ends k ) }
+    ~ > k 0 {
+        = k - k 1
+        : i up ( vec_at [i] . o up k )
+        ? & >= up 0 < ( vec_at [i] . o ends ? < up 0 0 up ) ( vec_at [i] . o ends k ) { ( vec_put [i] . o ends up ( vec_at [i] . o ends k ) ) } {}
+    }
+    ^ o
+}
+
+// The first of all[lo, hi) that is not before `at`.
+@ __not_before ( Vec i ) all i lo i hi i at → i {
+    : ~ i a lo
+    : ~ i z hi
+    ~ < a z {
+        : i mid / + a z 2
+        ? < ( vec_at [i] all mid ) at { = a + mid 1 } { = z mid }
+    }
+    ^ a
+}
+
+// The scene's node of `element` for a mesh worn at node `at`: under the nearest
+// node above it that has one below it; -1 for none.
+@ __nearest DaeRigs o DaeWorld w i element i at → i {
+    ? < element 0 { ^ -1 } {}
+    : i first ( vec_at [i] . w node_of element )
+    ? == 0 ( vec_len [i] . o from ) { ^ first } {}
+    : i lo ( vec_at [i] . o from element )
+    : i hi ( vec_at [i] . o from + element 1 )
+    ? < - hi lo 2 { ^ first } {}
+    : i next ( __not_before . o all lo hi at )
+    : ~ i a at
+    ~ >= a 0 {
+        ? | & < next hi < ( vec_at [i] . o all ? < next hi next lo ) ( vec_at [i] . o ends a ) & > next lo >= ( vec_at [i] . o all ? > next lo - next 1 lo ) a {
+            ^ ( vec_at [i] . o all ( __not_before . o all lo hi a ) )
+        } {}
+        = a ( vec_at [i] . o up a )
+    }
+    ^ first
+}
+
 // The nodes under element r by their sids, in `under` as `r sid`.
 @ __index Dae x DaeWorld w i r ( Dict i ) under → v {
     : ~ i k r
@@ -1230,13 +1293,13 @@ inline @ __pick DaeSource s i k i c f or → f {
         ? & >= ( vec_at [i] . w node_of k ) 0 > ( slice_len [u] sid ) 0 {
             : ~ String key ( string_new )
             ( string_push_int key r ) ( string_push_char key 32 ) ( string_append key ( _tx_string sid ) )
-            ? ( dict_has [i] under ( string_data key ) ) {} { : b _s ( dict_set [i] under ( string_data key ) ( vec_at [i] . w node_of k ) ) }
+            ? ( dict_has [i] under ( string_data key ) ) {} { : b _s ( dict_set [i] under ( string_data key ) k ) }
         } {}
         = k + k 1
     }
 }
 
-// The node called `name`: by its sid under one of the roots (where those are
+// The element of the node called `name`: by its sid under one of the roots (where those are
 // `indexed`), or by its id anywhere.
 @ __joint Dae x DaeWorld w String name ( Vec i ) roots b indexed ( Dict i ) under → i {
     : XmDoc d . x d
@@ -1246,7 +1309,7 @@ inline @ __pick DaeSource s i k i c f or → f {
             ?? ( dict_get [i] under ( string_data key ) ) { T n → { ^ n } F → {} }
         } } {}
     : i id ( _xd_named d ( string_bytes name ) )
-    ? >= id 0 { ? >= ( vec_at [i] . w node_of id ) 0 { ^ ( vec_at [i] . w node_of id ) } {} } {}
+    ? >= id 0 { ? >= ( vec_at [i] . w node_of id ) 0 { ^ id } {} } {}
     ^ -1
 }
 
@@ -1256,14 +1319,14 @@ inline @ __pick DaeSource s i k i c f or → f {
     ? > ( vec_len [DaeSkin] . w skins ) 0 {
         : ~ i k 0
         ~ < k ( vec_len [i] . w node_of ) {
-            : i n ( vec_at [i] . w node_of k )
-            ? >= n 0 {
+            ? >= ( vec_at [i] . w node_of k ) 0 {
                 : ( Slice u ) sid ( _xd_attr . x d k `sid` )
-                ? & > ( slice_len [u] sid ) 0 < ( _dict_find [i] sids sid ) 0 { : b _s ( dict_set_bytes [i] sids sid n ) } {}
+                ? & > ( slice_len [u] sid ) 0 < ( _dict_find [i] sids sid ) 0 { : b _s ( dict_set_bytes [i] sids sid k ) } {}
             } {}
             = k + k 1
         }
     } {}
+    : DaeRigs rigs ( __rigs w sc )
     // (where the shapes stay as they were bound: in the file's own frame)
     : ~ i still -1
     : ( Dict i ) under ( dict_new [i] )
@@ -1285,7 +1348,7 @@ inline @ __pick DaeSource s i k i c f or → f {
             : ~ i n ( __joint x w name . q roots few under )
             ? < n 0 { = n ?? ( dict_get [i] sids ( string_data name ) ) { T v → v F → -1 } } {}
             ? < n 0 { ( __wrong e `a skin names a joint that is not there` ) ^ } {}
-            ( vec_push [i] . s0 joints n )
+            ( vec_push [i] . s0 joints ( __nearest rigs w n . q at ) )
         }
         ? . q still {
             ? < still 0 { = still ( scene_node sc ( scene_node_new `bind shape` . w root ( nothing ) ) ) } {}
@@ -1302,16 +1365,20 @@ inline @ __pick DaeSource s i k i c f or → f {
 
 @ __input_floats Dae x i sampler s what → ( Vec f ) { ^ ( __shown_floats x ( __source_of x sampler what ) ) }
 
-// How many bytes the text of a source has.
-@ __said_in Dae x i source → i {
-    : ~ i n 0
-    : ~ i k + source 1
+// What it costs to read a source or a sampler: the bytes of its text, and as
+// much for each element in it.
+@ __weight Dae x DaeWorld w i source → i {
     ? < source 0 { ^ 0 } {}
+    : i had ( vec_at [i] . w weight source )
+    ? >= had 0 { ^ had } {}
+    : ~ i n * 8 - ( _xd_end . x d source ) source
+    : ~ i k + source 1
     ~ < k ( _xd_end . x d source ) {
         // (its list, not what the accessor has in it)
         ? == . ( vec_at [XmNode] . . x d nodes k ) up source { = n + n ( slice_len [u] ( _xd_text . x d k ) ) } {}
         = k + k 1
     }
+    ( vec_put [i] . w weight source n )
     ^ n
 }
 
@@ -1354,9 +1421,10 @@ inline @ __pick DaeSource s i k i c f or → f {
         ? == part -2 { ^ none } {}
     } {}
     : i sampler ( _xd_named d ( _xd_attr d k `source` ) )
+    ? ( __take e ( __weight x w sampler ) ) {} { ^ none }
     : ( Vec i ) inputs ( _xd_children d sampler `input` )
     : ~ i said 0
-    ~ q inputs { = said + said + 2 ( __said_in x ( _xd_named d ( _xd_attr d q `source` ) ) ) }
+    ~ q inputs { = said + said + 2 ( __weight x w ( _xd_named d ( _xd_attr d q `source` ) ) ) }
     ? ( __take e * 4 said ) {} { ^ none }
     : ( Vec f ) times ( __input_floats x sampler `INPUT` )
     : ( Vec f ) values ( __input_floats x sampler `OUTPUT` )
@@ -1639,7 +1707,7 @@ inline @ __cubic f a f b f c f d f s → f {
             @ Aff { @ V3 { u 0.0 0.0 } @ V3 { 0.0 u 0.0 } @ V3 { 0.0 0.0 u } ( v3_zero ) }
             : b plain & == u 1.0 ! | ( _tx_eq up `Z_UP` ) ( _tx_eq up `X_UP` )
             : i root ? plain -1 ( scene_put_as sc `Collada` ( nothing ) turn )
-            : ~ DaeWorld w @ DaeWorld { ( vec_clone [i] none ) ( vec_new [i] ) ( vec_clone [i] none ) none ( dict_new [i] ) unlooked ( vec_zeroed [i] n ) ( vec_new [( Vec String )] ) ( vec_zeroed [i] n ) ( vec_new [( Vec i )] ) ( dict_new [i] ) ( dict_new [i] ) ( vec_new [DaeSkin] ) root }
+            : ~ DaeWorld w @ DaeWorld { ( vec_clone [i] none ) ( vec_new [i] ) ( vec_clone [i] none ) none ( dict_new [i] ) unlooked ( vec_zeroed [i] n ) ( vec_new [( Vec String )] ) ( vec_zeroed [i] n ) ( vec_new [( Vec i )] ) ( dict_new [i] ) ( dict_new [i] ) ( vec_new [DaeSkin] ) ( vec_clone [i] none ) root }
             : i use ( _xd_child d ( _xd_child d 0 `scene` ) `instance_visual_scene` )
             : ~ i shown ( _xd_named d ( _xd_attr d use `url` ) )
             ? < shown 0 { = shown ( _xd_child d ( _xd_child d 0 `library_visual_scenes` ) `visual_scene` ) } {}

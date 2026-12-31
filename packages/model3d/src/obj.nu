@@ -34,6 +34,13 @@ $ `mtl.nu`
 // `part` its triangles are to be.
 : ObjLate { i part i at ( Vec i ) corners }
 
+// Is what was read from `from` up to `at` a 0 that is written there, and not the
+// want of a number?
+@ __is_zero ( Slice u ) b i from i at → b {
+    : i next ( slice_byte b at )
+    ^ & > at from & ( _tx_digit ( slice_byte b - at 1 ) ) | <= next 32 == next 47
+}
+
 // The number that `by`, less than 0, counts back to from `n`; -2 where there is none.
 @ __back i n i by → i { ^ ? < + n by 0 -2 + n by }
 
@@ -201,6 +208,7 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
                 : i from at
                 : i v0 ( _tx_int b at )
                 ? == v0 0 {
+                    ? ( __is_zero b from at ) { ^ ( __at_line b from `a face names vertex 0, and they are counted from 1` ) } {}
                     // the end of the line, or a line that goes on
                     ? & == ( slice_byte b at ) 92 <= ( slice_byte b + at 1 ) 13 { = at ( _tx_next_line b at ) continue } {}
                     ? > ( slice_byte b at ) 32 { ? != ( slice_byte b at ) 35 { ^ ( __at_line b at `a face's corner that is no number of a vertex` ) } {} } {}
@@ -292,8 +300,12 @@ inline @ __vertex ( Vec i32 ) head ( Vec ObjSeen ) seen ( Vec i32 ) named i part
             ? < dots 0 { = dots ( __part_for o here meshes parts T ) } {}
             : ObjPart p ( vec_at [ObjPart] . o parts dots )
             ~ T {
+                : i from at
                 : i v0 ( _tx_int b at )
-                ? == v0 0 { break } {}
+                ? == v0 0 {
+                    ? ( __is_zero b from at ) { ^ ( __at_line b from `a point names vertex 0, and they are counted from 1` ) } {}
+                    break
+                } {}
                 : i have / ( vec_len [f32] . o pos ) 3
                 ? & > v0 have < . all v 0 { = all ( __count b ) } {}
                 : i v ? < v0 0 + have v0 - v0 1

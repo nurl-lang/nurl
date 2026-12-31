@@ -73,6 +73,10 @@ Written files keep every 32-bit number of the scene. A transform with shear
 becomes two nodes, a rectangular light a surface that shines. The size of a light
 and the lens of a camera are kept in `extras`.
 
+`model_save` writes all files of a model, in any format, before one of them takes the
+place of an older one: a full disk or a file that may not be written to leaves the
+old model whole.
+
 Not held: lines; animations of anything but nodes and morph weights
 (`KHR_animation_pointer`); textures of a coat, a sheen, a specular colour or an anisotropy
 (their factors are read); iridescence and dispersion; pictures other than PNG and

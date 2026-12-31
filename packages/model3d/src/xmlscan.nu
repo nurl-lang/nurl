@@ -159,8 +159,12 @@ inline @ _xm_attr ( Slice u ) b XmTag x s name → ( Slice u ) { ^ ( _xm_attr_in
         : i c ( slice_byte t k )
         ? != c 38 { ( string_push_char o c ) = k + k 1 continue } {}
         : ~ i end k
-        ~ & & < end n < end + k 12 != ( slice_byte t end ) 59 { = end + end 1 }
-        : ( Slice u ) e ( slice_window [u] t + k 1 ? < end n - - end k 1 0 )
+        ? == ( slice_byte t + k 1 ) 35 {
+            // (a number may begin with any count of zeros)
+            = end + k 2
+            ~ & < end n ( __is_code ( slice_byte t end ) ) { = end + end 1 }
+        } { ~ & & < end n < end + k 12 != ( slice_byte t end ) 59 { = end + end 1 } }
+        : ( Slice u ) e ( slice_window [u] t + k 1 ? == ( slice_byte t end ) 59 - - end k 1 0 )
         : ~ i code -1
         ? ( _tx_eq e `amp` ) { = code 38 } {}
         ? ( _tx_eq e `lt` ) { = code 60 } {}
@@ -172,6 +176,8 @@ inline @ _xm_attr ( Slice u ) b XmTag x s name → ( Slice u ) { ^ ( _xm_attr_in
     }
     ^ o
 }
+
+@ __is_code i c → b { ^ | ( _tx_digit c ) & >= | c 32 97 <= | c 32 122 }
 
 @ __code ( Slice u ) e → i {
     : b hex == | ( slice_byte e 1 ) 32 120

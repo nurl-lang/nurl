@@ -56,13 +56,13 @@ $ `usd_prim.nu`
 @ __value inout UsStage s UsPrim p i name → ( Vec f ) {
     : UsEnd e ( __source s p name )
     ? . e shader { ^ ( vec_new [f] ) } {}
-    ^ ( us_nums_at s ( us_attr s . e p . e name ) 0.0 )
+    ^ ( us_nums_at s ( us_attr s . e p . e name ) . s start )
 }
 
 @ __word_at inout UsStage s UsPrim p i name → i {
     : UsEnd e ( __source s p name )
     ? . e shader { ^ 0 } {}
-    ^ ( us_token_at s . e p . e name 0.0 )
+    ^ ( us_token_at s . e p . e name . s start )
 }
 
 @ __first ( Vec f ) v f or → f { ^ ? > ( vec_len [f] v ) 0 ( vec_at [f] v 0 ) or }
@@ -93,7 +93,7 @@ $ `usd_prim.nu`
 @ us_picture inout UsStage s inout UsLooks k UsPrim p i name → i {
     : UsAttr a ( us_attr s p name )
     ? ( us_has a ) {} { ^ -1 }
-    : i asset ( us_word_of s a 0.0 )
+    : i asset ( us_word_of s a . s start )
     ? == asset 0 { ^ -1 } {}
     : UsNamed o ( vec_at [UsNamed] . s origins . a layer )
     : String told ( us_text . s names asset )
@@ -241,10 +241,14 @@ $ `usd_prim.nu`
     ^ w
 }
 
-// The places that speak of a prim and of those below it, as a text.
+// The places that speak of a prim and of those below it, as a text; where one says
+// something for times, with what the stage's time is there.
 @ __told_by inout UsStage s UsPrim p i deep String out → v {
     : ( Vec UsSite ) sites ( us_sites s p )
-    ~ x sites { ( string_push_int out . x layer ) ( string_push_char out 58 ) ( string_push_int out . x spec ) ( string_push_char out 32 ) }
+    ~ x sites { ( string_push_int out . x layer ) ( string_push_char out 58 ) ( string_push_int out . x spec )
+        ? & != 0 & US_SAMPLED ( us_told s . x layer . x spec ) | != . x off 0.0 != . x scale 1.0 { ( string_push_char out 64 ) ( string_push_float out . x off ) ( string_push_char out 42 ) ( string_push_float out . x scale ) } {}
+        ( string_push_char out 32 )
+    }
     ( string_push_char out 47 )
     ? | > deep 8 > ( string_len out ) 100000 { ^ } {}
     : ( Vec i ) kids ( us_kids_few s p )
