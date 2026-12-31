@@ -164,7 +164,7 @@ $ `xmlscan.nu`
     : Pose pose ( pose_at sc -1 0.0 )
     // (x, y, z) of the scene is (x, -z, y) of the file
     : Aff up @ Aff { @ V3 { 1.0 0.0 0.0 } @ V3 { 0.0 0.0 1.0 } @ V3 { 0.0 -1.0 0.0 } ( v3_zero ) }
-    : ( Vec FlatPart ) all ( _flat_parts sc pose )
+    : ( Vec FlatPart ) all ( _flat_meshes sc pose )
     ~ f all {
         // (an object is all parts of a mesh: once for the first of them)
         ? == . f part 0 {
@@ -174,11 +174,11 @@ $ `xmlscan.nu`
                 : ~ ( Vec Part ) bent ( vec_new [Part] )
                 : ~ i j 0
                 ~ < j ( vec_len [Part] . m parts ) {
-                    ( vec_push [Part] bent ( _flat_part sc pose @ FlatPart { . f node . f mesh j ( aff_one ) ( string_new ) } ) )
+                    ( vec_push [Part] bent ( _flat_part sc pose @ FlatPart { . f node . f mesh j ( aff_one ) } ) )
                     = j + j 1
                 }
                 = ob id
-                = id + id ( __object o id . f name bent . sc materials t )
+                = id + id ( __object o id ( _flat_name sc f ) bent . sc materials t )
             } {}
             ? >= ob 0 {
                 ( __q build `<item objectid="` ob )

@@ -474,6 +474,49 @@ $ `src/usd_write.nu`
     ( ok `a channel is full only when all of it is` & == 1 ( tex_alpha pool ( tex_channel ( tex_known pool ( string_from `columns.png` ) ) 0 ) ) == 0 ( tex_alpha pool ( tex_channel ( tex_known pool ( string_from `full.png` ) ) 0 ) ) )
 }
 
+@ bytes_shown Scene sc → i {
+    : ~ i n 0
+    ~ t . sc textures { = n + n ( vec_len [u] . . t img data ) }
+    ^ n
+}
+
+@ made_pictures → v {
+    // 24 materials that ask for one flat picture of 2048 x 2048 in 24 ways
+    : ( Vec Beside ) files ( no_files )
+    ( put_grey files `flat.png` 2048 2048 \ i x i y → i { ^ 200 } )
+    : ~ String t ( string_from `( metersPerUnit = 1 )\n` )
+    : ~ i k 0
+    ~ < k 24 {
+        ( string_push_str t `def Material "M` ) ( string_push_int t k )
+        ( string_push_str t `" { token outputs:surface.connect = <S.outputs:surface>\ndef Shader "S" { uniform token info:id = "UsdPreviewSurface"\nfloat inputs:roughness.connect = <../T.outputs:r>\nfloat inputs:metallic = ` )
+        ( string_push_float t * 0.04 # f k )
+        ( string_push_str t `\n}\ndef Shader "T" { uniform token info:id = "UsdUVTexture"\nasset inputs:file = @flat.png@\nfloat4 inputs:scale = (` )
+        ( string_push_float t - 1.0 * 0.02 # f k )
+        ( string_push_str t `, 1, 1, 1)\n}\n}\ndef Mesh "m` ) ( string_push_int t k ) ( string_push_str t `" { rel material:binding = </M` ) ( string_push_int t k ) ( string_push_str t `>\n` )
+        ( string_push_str t QUADS ) ( string_push_str t `}\n` )
+        = k + k 1
+    }
+    : Scene sc ( usd_of `one picture, many materials` ( string_data t ) files 0 )
+    : i most + 67108864 * 1032 ( vec_len [u] . ( vec_at [Beside] files 0 ) bytes )
+    ( ok `pictures that are made take no more than the file unpacked` & <= ( bytes_shown sc ) most > ( bytes_shown sc ) 12582912 )
+    ( ok `…and the rest is told of` ( tells_missing sc `flat.png` ) )
+    // the same pixels, asked for in other words, and the same file by another name
+    : ( Vec Beside ) two ( no_files )
+    ( put_grey two `a.png` 4 1 \ i x i y → i { ^ ? < x 2 0 255 } )
+    ( vec_push [Beside] two @ Beside { ( string_from `b.png` ) ( vec_clone [u] . ( vec_at [Beside] two 0 ) bytes ) } )
+    : ~ TexPool p ( tex_pool )
+    : ~ Scene s2 ( scene_new `` )
+    : i a ( tex_add p ( string_from `a.png` ) @ ?( Vec u ) { T ( vec_clone [u] . ( vec_at [Beside] two 0 ) bytes ) } )
+    : i b0 ( tex_add p ( string_from `b.png` ) @ ?( Vec u ) { T ( vec_clone [u] . ( vec_at [Beside] two 1 ) bytes ) } )
+    : TexChannel full ( tex_channel_of 1.0 )
+    : ~ TexChannel g ( tex_channel a 0 )
+    : i t1 ( tex_mix p s2 full g full full 3 F ( tex_way ) )
+    // (0 and 255 stay what they are: 255 · 1.5 is 255 too)
+    = . g scale 1.5
+    : i t2 ( tex_mix p s2 full g full full 3 F ( tex_way ) )
+    ( ok `one picture by two names, and what comes out the same, is one` & & == a b0 >= t1 0 & == t1 t2 == 1 ( vec_len [Texture] . s2 textures ) )
+}
+
 // A PNG of one pixel whose data goes on for 8 MB.
 @ bomb → ( Vec u ) {
     : ( Vec u ) small ( png_encode ( image_new 1 1 1 ) )
@@ -718,12 +761,13 @@ uniform token subdivisionScheme = "none"
 : s CUBE `int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]\nint[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]\npoint3f[] points = [(-1, -1, 1), (1, -1, 1), (-1, 1, 1), (1, 1, 1), (-1, 1, -1), (1, 1, -1), (-1, -1, -1), (1, -1, -1)]\n`
 
 @ usd_surfaces → v {
-    : ~ String t ( string_from `( metersPerUnit = 1 )\ndef Mesh "quiet" { ` )
+    : ~ String t ( string_from `( metersPerUnit = 1 )\ndef Mesh "quiet" { uniform token subdivisionScheme = "catmullClark"\n` )
     ( string_push_str t CUBE )
     // (u = x and v = y at every point)
     ( string_push_str t `texCoord2f[] primvars:st = [(-1, -1), (1, -1), (-1, 1), (1, 1), (-1, 1), (1, 1), (-1, -1), (1, -1)] ( interpolation = "vertex" )
 }
-def Mesh "line" { ` )
+def Mesh "line" { uniform token subdivisionScheme = "catmullClark"
+` )
     ( string_push_str t CUBE )
     ( string_push_str t `texCoord2f[] primvars:st = [(-1, -1), (1, -1), (-1, 1), (1, 1), (-1, 1), (1, 1), (-1, -1), (1, -1)] ( interpolation = "varying" )
 }
@@ -732,10 +776,12 @@ normal3f[] normals = [(1, 0, 0)] ( interpolation = "constant" )
 ` )
     ( string_push_str t CUBE )
     ( string_push_str t `}\ndef Mesh "none" { uniform token subdivisionScheme = "none"\n` )
+    ( string_push_str t CUBE ) ( string_push_str t `}\ndef Mesh "silent" {\n` )
     ( string_push_str t CUBE ) ( string_push_str t `}\n` )
     : Scene sc ( usd_of `surfaces` ( string_data t ) ( no_files ) 1 )
     : Part q ( part_of sc `quiet` 0 )
-    ( ok `a mesh that names no scheme is a smooth surface` & == 48 ( part_triangles q ) == 12 ( part_triangles ( part_of sc `none` 0 ) ) )
+    ( ok `a mesh that is told to be a surface is made one` & == 48 ( part_triangles q ) == 12 ( part_triangles ( part_of sc `none` 0 ) ) )
+    ( ok `…and one that names no scheme is what its polygons are` == 12 ( part_triangles ( part_of sc `silent` 0 ) ) )
     : ~ f worst 0.0
     : ~ f least 1.0
     : ~ i k 0
@@ -753,6 +799,44 @@ normal3f[] normals = [(1, 0, 0)] ( interpolation = "constant" )
     ( ok `…and what varies goes straight across the old face` == edge 1.0 )
     : Part n ( part_of sc `normals` 0 )
     ( ok `normals do not keep a surface from being smooth` & == 48 ( part_triangles n ) > ( v3_dot ( at3 . n nrm 0 ) ( v3_unit ( at3 . n pos 0 ) ) ) 0.9 )
+}
+
+// `n` meshes of 6000 quads each, all on the same four points: little text for many
+// corners. How many triangles each of them has when it is read; 0: not all alike.
+@ heaps_of i n → i {
+    : ~ String t ( string_from `( metersPerUnit = 1 )\n` )
+    : ~ String heap ( string_from `uniform token subdivisionScheme = "catmullClark"\npoint3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]\nint[] faceVertexCounts = [4` )
+    : ~ i k 1
+    ~ < k 6000 { ( string_push_str heap `,4` ) = k + k 1 }
+    ( string_push_str heap `]\nint[] faceVertexIndices = [0,1,2,3` )
+    = k 1
+    ~ < k 6000 { ( string_push_str heap `,0,1,2,3` ) = k + k 1 }
+    ( string_push_str heap `]\n}\n` )
+    = k 0
+    ~ < k n { ( string_push_str t `def Mesh "m` ) ( string_push_int t k ) ( string_push_str t `" { ` ) ( string_append t heap ) = k + k 1 }
+    : Scene sc ( usd_of `many surfaces` ( string_data t ) ( no_files ) 2 )
+    ? != ( vec_len [Mesh] . sc meshes ) n { ^ 0 } {}
+    : i first ( part_triangles ( vec_at [Part] . ( vec_at [Mesh] . sc meshes 0 ) parts 0 ) )
+    ~ m . sc meshes { ? != first ( part_triangles ( vec_at [Part] . m parts 0 ) ) { ^ 0 } {} }
+    ^ first
+}
+
+@ usd_heaps → v {
+    ( ok `a few surfaces are as fine as they come` == * 6000 32 ( heaps_of 4 ) )
+    ( ok `…and more than there is room for all a step coarser` == * 6000 8 ( heaps_of 20 ) )
+}
+
+@ usd_clouds → v {
+    : Scene sc ( usd_of `points` `( metersPerUnit = 0.5 )
+def Points "cloud" { point3f[] points.timeSamples = {0: [(0, 0, 0), (2, 0, 0)], 24: [(0, 0, 0), (2, 4, 0)]}
+color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)] ( interpolation = "vertex" )
+float[] primvars:displayOpacity = [0.5]
+normal3f[] normals = [(0, 0, 1), (0, 1, 0)]
+}` ( no_files ) 2 )
+    : Part p ( part_of sc `cloud` 0 )
+    ( ok `a cloud of points` & & & == 2 ( part_vertices p ) == 0 ( part_triangles p ) ( near3 ( at3 . p pos 1 ) ( v3 1.0 0.0 0.0 ) 1.0e-6 ) ( near3 ( at3 . p nrm 1 ) ( v3 0.0 1.0 0.0 ) 1.0e-6 ) )
+    ( ok `…with its colours` & == 8 ( vec_len [f32] . p col ) & == # f ( vec_at [f32] . p col 5 ) 1.0 == # f ( vec_at [f32] . p col 7 ) 0.5 )
+    ( ok `…that moves` ( near3 ( at3 . ( pose_part sc ( pose_at sc 0 0.5 ) ( scene_find sc `cloud` ) 0 ) pos 1 ) ( v3 1.0 1.0 0.0 ) 1.0e-6 ) )
 }
 
 @ usd_instances → v {
@@ -872,6 +956,8 @@ float2 inputs:scale = (2, 1)
     }
     ( written_colours )
     ( written_arc )
+    ( written_cloud )
+    ( written_crowd )
 }
 
 @ written_colours → v {
@@ -921,6 +1007,38 @@ float2 inputs:scale = (2, 1)
         T m → ? ( is_opaque m ) 1.0 * . m alpha ? < ( vec_len [f32] . p col ) 4 1.0 # f ( vec_at [f32] . p col 3 )
         F → 0.0
     }
+}
+
+@ written_cloud → v {
+    : ~ Scene sc ( scene_new `cloud` )
+    : ~ Part p ( part_new -1 )
+    ( push3 . p pos ( v3 1.0 2.0 3.0 ) ) ( push3 . p pos ( v3 4.0 5.0 6.0 ) )
+    : ~ i k 0
+    ~ < k 8 { ( vec_push [f32] . p col # f32 * 0.125 # f k ) = k + k 1 }
+    : i m ( scene_mesh sc ( mesh_of_part `dots` p -1 ) )
+    : i _n ( scene_node sc ( scene_node_new `n0` -1 ( mesh_at m ) ) )
+    : Scene b0 ( again sc `a cloud` )
+    : Part q ( __first_part b0 ( _first_shown b0 `n0` ) )
+    ( ok `points without faces are written, and read` & & == 2 ( part_vertices q ) == 0 ( part_triangles q ) ( near3 ( at3 . q pos 1 ) ( v3 4.0 5.0 6.0 ) 1.0e-6 ) )
+    ( ok `…in their colours` & == 8 ( vec_len [f32] . q col ) == # f ( vec_at [f32] . q col 7 ) 0.875 )
+}
+
+@ written_crowd → v {
+    // two of a mesh whose one shape is half there
+    : ~ Scene sc ( scene_new `crowd` )
+    : ~ Part p ( shape_box ( v3_all 1.0 ) )
+    : ( Vec f32 ) up ( vec_new [f32] )
+    : ~ i k 0
+    ~ < k ( part_vertices p ) { ( push3 up ( v3 0.0 4.0 0.0 ) ) = k + k 1 }
+    ( vec_push [Morph] . p morphs @ Morph { ( string_from `up` ) up ( vec_new [f32] ) } )
+    : ~ Mesh m ( mesh_of_part `box` p -1 )
+    ( vec_push [f] . m weights 0.5 )
+    : ~ Scatter c ( scatter_new `two` ( scene_mesh sc m ) )
+    ( scatter_push c ( aff_move ( v3 0.0 0.0 0.0 ) ) )
+    ( scatter_push c ( aff_move ( v3 3.0 0.0 0.0 ) ) )
+    : i _s ( scene_scatter sc c )
+    : Seen x ( seen ( again sc `a crowd` ) -1 0.0 )
+    ( ok `a crowd of a bent mesh is written bent` & == 24 . x n & ( near3 . . x box lo ( v3 -0.5 1.5 -0.5 ) 1.0e-6 ) ( near3 . . x box hi ( v3 3.5 2.5 0.5 ) 1.0e-6 ) )
 }
 
 @ written_arc → v {
@@ -980,8 +1098,11 @@ float2 inputs:scale = (2, 1)
     ( usd_times )
     ( usd_meshes )
     ( usd_surfaces )
+    ( usd_heaps )
+    ( usd_clouds )
     ( usd_instances )
     ( usd_looks )
+    ( made_pictures )
     ( written )
     ^ ? > g_fail 0 1 0
 }

@@ -53,6 +53,10 @@ inline @ _gl_bad GlTrouble e → b { ^ != 0 ( string_len . e why ) }
     ^ T
 }
 
+// A value of the JSON that others name is looked through once more: its members
+// count, for a small file may name a large one over and over.
+@ _gl_visit inout GlTrouble e JsonAt v → v { : b _t ( _gl_take e * 8 ( json_at_len v ) ) }
+
 // …for `n` bytes of pixels.
 @ _gl_take_pixels inout GlTrouble e i n → b {
     ? | < n 0 > n . e pixels {
@@ -384,6 +388,8 @@ inline @ _gl_get JsonDoc d JsonAt v s key → ?JsonAt { ^ ( json_doc_get d v key
     ?? ( vec_get [JsonAt] . g accs k ) {
         F → { ( _gl_fail_at e `accessor` k `it is not there` ) }
         T x → {
+            ( _gl_visit e x )
+            ? ( _gl_bad e ) { ^ ( _gl_acc_none ) } {}
             : i kind ( _gl_int . g d x `componentType` 0 )
             : i size ( _gl_kind_size kind )
             : i comps ( __comps ( json_doc_str . g d ( _gl_at . g d x `type` ) ) )

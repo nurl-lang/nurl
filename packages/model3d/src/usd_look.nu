@@ -24,9 +24,11 @@ $ `usd_prim.nu`
 
 // A material is found again by its path and, in another instance of the same
 // file, by the places that say what it is.
-: UsLooks { TexPool pool ( Vec UsWorn ) made ( HashMap i i ) by_path ( HashMap String i ) by_what }
+// `left`: how many bytes the pictures in each archive may still be counted with,
+// the first being the model's own.
+: UsLooks { TexPool pool ( Vec UsWorn ) made ( HashMap i i ) by_path ( HashMap String i ) by_what ( Vec i ) left }
 
-@ us_looks → UsLooks { ^ @ UsLooks { ( tex_pool ) ( vec_new [UsWorn] ) ( map_new [i i] ) ( map_new [String i] ) } }
+@ us_looks → UsLooks { ^ @ UsLooks { ( tex_pool ) ( vec_new [UsWorn] ) ( map_new [i i] ) ( map_new [String i] ) ( vec_new [i] ) } }
 
 // ── along connections ──
 
@@ -104,9 +106,27 @@ $ `usd_prim.nu`
     : ~ ? ( Vec u ) bytes @ ?( Vec u ) { F }
     ? >= . o pack 0 {
         : UsNamed f ( us_find . s open . o pack path . s names )
-        ? >= . f place 0 { = bytes @ ?( Vec u ) { T ( slice_to_vec [u] ( us_bytes . . s open files . f place ) ) } } {}
+        ? >= . f place 0 {
+            : ( Slice u ) in ( us_bytes . . s open files . f place )
+            : i held ( __counted s k . f place ( slice_len [u] in ) )
+            ^ ( tex_add_of . k pool key @ ?( Vec u ) { T ( slice_to_vec [u] in ) } held )
+        } {}
     } { = bytes ( tex_open . . s open around path ) }
     ^ ( tex_add . k pool key bytes )
+}
+
+// How many of `n` bytes of a file in an archive count: all its files together no
+// more than the archive has, as their stretches may lie over each other.
+@ __counted UsStage s UsLooks k i place i n → i {
+    : i whole + 1 . ( vec_at [UsPlace] . . . s open files places place ) whole
+    ~ <= ( vec_len [i] . k left ) whole {
+        : i x ( vec_len [i] . k left )
+        ( vec_push [i] . k left ? == x 0 ( slice_len [u] . . . s open files main ) ( vec_len [u] ( vec_at [( Vec u )] . . . s open files beside - x 1 ) ) )
+    }
+    : i left ( vec_at [i] . k left whole )
+    : i counts ? < n left n left
+    ( vec_put [i] . k left whole - left counts )
+    ^ counts
 }
 
 @ __tex inout UsStage s inout UsLooks k UsPrim p i name → UsTex {

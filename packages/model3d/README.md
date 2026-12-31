@@ -32,7 +32,7 @@ $ `deps/model3d/src/model3d.nu`
 | `( model_load path )` | `! Scene String`: the scene, or why not |
 | `( model_read bytes ext around )` | the same from memory; `around` is an `Around` that finds the files the model names (`around_dir`, `around_none`, or one of your own) |
 | `( model_save scene path )` | `! v String`, in the format of the path's extension, with the files it names beside it |
-| `( model_write scene ext name )` | `! ModelFiles String`: those files in memory |
+| `( model_write scene ext name )` | `! ModelFiles String`: those files in memory. What a file's name cannot say (`a:b`, a `-` in front) stands as `%XX` in the names beside it |
 | `( model_kind bytes ext )` | which format it is. The bytes decide; the extension only where they say nothing |
 | `( model_lost scene ext )` | what a format has no place for, as text; empty when it holds everything |
 
@@ -82,7 +82,9 @@ JPEG. glTF 1.0 is not read.
   (sRGB), smoothing groups (across materials, too), points with their object and
   material, UTF-16 files. MTL with `Pr Pm Pc Pcr Ps Ke aniso norm` and picture
   options; without `Pr`, roughness comes from `Ns`. Lines and curves are passed
-  over. Pictures are written as `<model>_<texture>.png`.
+  over. Pictures are written into the folder `<model>_textures`; an RGBA picture as
+  `map_d` covers as its fourth channel says, or, if it is grey and that channel says
+  nothing, as its grey does.
 * **STL**: corners at the very same place are one vertex. Colours of facets as
   Magics and VisCAM mark them are read, not written; a facet without a mark is
   white.
@@ -101,7 +103,8 @@ JPEG. glTF 1.0 is not read.
 * **Collada**: polygons with holes, every kind of node transform, nodes that stand
   for others, skins, morph targets, cameras, lights; animations of transforms,
   worked out as keys of place, turn and size. A part has two sets of texture
-  coordinates: those its material is bound to, else the two of the lowest numbers.
+  coordinates: the two that its material's textures are bound to, else those of the lowest
+  numbers.
 
 * **FBX**: geometry with every mapping, materials by face, the full chain of
   transforms with pivots, rotation orders and inherit types, skins, blend shapes
@@ -120,16 +123,23 @@ JPEG. glTF 1.0 is not read.
   Meshes with all primvar interpolations, subsets, holes and creases, basic shapes,
   cameras, UsdLux lights, `UsdPreviewSurface`, UsdSkel with blend shapes, and
   points that move over time. The scene stands as at the start time; what moves is
-  one animation. A mesh whose scheme is Catmull-Clark, or that names none, is
-  refined up to twice, whatever normals it has, unless something bends it
-  (`usd_read_steps` sets how often). Points whose number changes over time stand as
+  one animation. A mesh written as a Catmull-Clark surface is refined up to
+  twice, whatever normals it has, unless something bends it (`usd_read_steps` sets
+  how often); where all of them would grow too large for the file, each gets a step
+  less. One that names no scheme is read as its polygons, not by the schema's
+  fallback: exporters that leave it out mean the polygons, and viewers show them.
+  Points whose number changes over time stand as
   at the start. Not read: `reorder` edits, MaterialX and other shader networks,
-  points, curves and NURBS, relocates, value clips, tiles of a UDIM beyond the
+  the widths of points, curves and NURBS, relocates, value clips, tiles of a UDIM beyond the
   first; animated instancers, cameras and lights. Written: meshes, materials,
-  textures, skins, blend shapes, the first animation, cameras, lights and crowds;
+  textures, skins, blend shapes, the first animation, cameras, lights, crowds and
+  clouds of points;
   glass becomes partial opacity, and a mesh's colours are lost where its material
   has a colour picture. A scene deeper than 300 nodes is refused. Pictures of a
   `usda` stand in a folder `<name>_textures` beside it.
+
+Pictures of an FBX or USD file that would unfold to far more than their files hold
+are left out, and `check` names them.
 
 STL, OBJ and PLY do not say what their lengths are in: the numbers stay as they
 are.
@@ -157,7 +167,7 @@ what a file may unfold to is bounded by what it holds, and an answer is a scene 
 a reason. An `around_dir` gives a model only files under its own directory, by
 name and after links are followed; a directory that others may change while it is
 read is not one to trust with that. The same picture under several names is read
-once; one that is asked for in so many ways that it would unfold to far more than
+once, and so is a library of materials; a picture that is asked for in so many ways that it would unfold to far more than
 the file holds is refused (glTF) or left without pixels (OBJ, Collada, 3MF).
 
 ## Command line

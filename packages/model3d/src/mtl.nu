@@ -5,7 +5,8 @@
 // made of the other, r = √(2 / (Ns + 2)).
 //
 // `mats` has the scene's number of each material by its name, and -2 less that
-// number for one that was asked for before a library said what it is.
+// number for one that was asked for before a library said what it is. `pics` are
+// the pictures of the whole file, whatever library names them.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -36,10 +37,9 @@ $ `textscan.nu`
     ^ ? == 0.0 * 0.0 x x or
 }
 
-@ _mtl_read ( Slice u ) b Around around inout Scene sc inout ( Dict i ) mats → v {
+@ _mtl_read ( Slice u ) b Around around inout Scene sc inout Pics pics inout ( Dict i ) mats → v {
     : TxTens t ( _tx_tens )
     : i n ( slice_len [u] b )
-    : ~ Pics pics ( _pics_new )
     : ~ Material m ( material_new `` ( v3_all 0.8 ) 0.0 0.5 )
     : ~ MtlMaps maps ( __no_maps )
     : ~ i at 0
@@ -138,6 +138,17 @@ $ `textscan.nu`
     ^ @ V3 { x y ? == z z z or }
 }
 
+// Are two textures the same picture, one read as colours and one as numbers?
+@ __one_picture Scene sc i a i b2 → b {
+    ^ ?? ( vec_get [Texture] . sc textures b2 ) {
+        T y → {
+            : Texture x ( vec_at [Texture] . sc textures a )
+            & & ( string_eq . x name . y name ) == . . x img width . . y img width ( slice_bytes_eq ( slice_from_vec [u] . . x img data ) ( slice_from_vec [u] . . y img data ) )
+        }
+        F → F
+    }
+}
+
 @ __ref3 TexRef a TexRef b2 TexRef c → ( Vec TexRef ) {
     : ( Vec TexRef ) v ( vec_new [TexRef] )
     ( vec_push [TexRef] v a ) ( vec_push [TexRef] v b2 ) ( vec_push [TexRef] v c )
@@ -175,7 +186,10 @@ $ `textscan.nu`
         } {}
     } {}
     // what is see-through by a picture has it in the colour's fourth channel
-    ? >= . . maps alpha tex 0 {
+    // (one of colours whose own fourth channel says that all is there says so; a
+    // grey one with such a channel is a picture of coverage all the same)
+    : b whole ? < . . maps alpha tex 0 F & ( _pics_whole pics sc . . maps alpha tex ) | ! ( _pics_is_grey pics sc . . maps alpha tex ) ( __one_picture sc . . maps alpha tex . . maps color tex )
+    ? & >= . . maps alpha tex 0 ! whole {
         : TexRef c . maps color
         : i cover ( _pics_cover pics sc . . maps alpha tex )
         : ( Vec TexRef ) from ( __ref3 c c c )

@@ -2,7 +2,8 @@
 //
 //   ( obj_write scene name ) → ! ModelFiles String
 //
-// `name`.mtl and the pictures it names, `name`_….png, are the files beside. Every node that
+// `name`.mtl and the pictures it names, in the folder `name`_textures, are the
+// files beside. Every node that
 // shows a mesh is an object, in the world's place and bent as the scene stands;
 // a point cloud is points. A number is written so that it reads back as the same
 // 32-bit float. The format has no tree, no cameras and lights, no animation.
@@ -48,19 +49,20 @@ $ `textscan.nu`
 @ __v3 String o s key V3 x → v { ( string_push_str o key ) ( __num o . x x ) ( __num o . x y ) ( __num o . x z ) ( string_push_char o 10 ) }
 
 // A texture as a file beside, one channel of it alone where `channel` is not
-// -1; its name, which begins with the model's: of two models in one folder each
-// has its own pictures.
+// -1; its name in the folder `model`. (Small letters: some systems take a name
+// for the same in either. A number gets a letter, for a USD text of that name
+// calls its pictures so.)
 @ __picture Scene sc s model i tex i channel s suffix inout ( Dict i ) taken ( Vec SideFile ) beside → String {
     : Texture t ( vec_at [Texture] . sc textures tex )
-    : ~ String base ( string_from model )
-    ( string_push_char base 95 )
-    : String stem ( _own_stem . t name )
-    ? ( string_starts_with stem ( string_data base ) ) { = base ( string_clone stem ) } { ( string_append base stem ) }
+    : String stem ( string_to_lower ( _own_stem . t name ) )
+    : ~ String base ( string_from ? ( _tx_digit ( string_get stem 0 ) ) `t` `` )
+    ( string_append base stem )
     ( string_push_str base suffix )
     : ~ String key ( string_from `=` )
     ( string_push_int key tex ) ( string_push_char key 32 ) ( string_push_int key channel )
     ?? ( dict_get [i] taken ( string_data key ) ) { T at → { ^ ( string_clone . ( vec_at [SideFile] beside at ) name ) } F → {} }
-    : ~ String name ( _own_name taken ( string_data base ) `picture` )
+    : ~ String name ( string_from model )
+    ( string_append name ( _own_name taken ( string_data base ) `picture` ) )
     ( string_push_str name `.png` )
     ? < channel 0 { ( vec_push [SideFile] beside @ SideFile { ( string_clone name ) ( png_encode . t img ) } ) } {
         : i n * . . t img width . . t img height
@@ -100,6 +102,8 @@ $ `textscan.nu`
     ^ o
 }
 
+@ __is_clamp Wrap x → b { ^ ?? x { Clamp → T _ → F } }
+
 @ __map_line String o s key Scene sc s model TexRef r f strength i channel s suffix inout ( Dict i ) taken ( Vec SideFile ) beside → v {
     ?? ( vec_get [Texture] . sc textures . r tex ) {
         T t → {
@@ -109,8 +113,7 @@ $ `textscan.nu`
             ? & == . r su 1.0 == . r sv 1.0 {} { ( string_push_str o ` -s` ) ( __num o . r su ) ( __num o . r sv ) ( string_push_str o ` 1` ) }
             : f ov - - 1.0 . r sv . r ov
             ? & == . r ou 0.0 == ov 0.0 {} { ( string_push_str o ` -o` ) ( __num o . r ou ) ( __num o ov ) ( string_push_str o ` 0` ) }
-            : b clamp ?? . t wrap_u { Clamp → T _ → F }
-            ? clamp { ( string_push_str o ` -clamp on` ) } {}
+            ? & ( __is_clamp . t wrap_u ) ( __is_clamp . t wrap_v ) { ( string_push_str o ` -clamp on` ) } {}
             ( string_push_char o 32 )
             ( string_append o ( __picture sc model . r tex channel suffix taken beside ) )
             ( string_push_char o 10 )
@@ -176,6 +179,8 @@ $ `textscan.nu`
     ? > ( string_len wrong ) 0 { ^ @ !ModelFiles String { F ( model_error `OBJ` ( string_data wrong ) ) } } {}
     ? ( _is_wild sc ) { ^ @ !ModelFiles String { F ( model_error `OBJ` `a vertex that is not finite` ) } } {}
     : TxTens t ( _tx_tens )
+    : ~ String folder ( string_from name )
+    ( string_push_str folder `_textures/` )
     : ~ ( Vec SideFile ) beside ( vec_new [SideFile] )
     : ~ ( Dict i ) files ( dict_new [i] )
     : ~ ( Dict i ) taken ( dict_new [i] )
@@ -185,7 +190,7 @@ $ `textscan.nu`
         : ~ String lib ( string_from `# NURL model3d\n\n` )
         ~ m . sc materials {
             : String own ( _own_name taken ( string_data . m name ) `material` )
-            ( __material_text sc name m own files beside lib )
+            ( __material_text sc ( string_data folder ) m own files beside lib )
             ( vec_push [String] mats own )
         }
         : ~ String file ( string_from name )
@@ -206,7 +211,7 @@ $ `textscan.nu`
         : i n ( part_vertices p )
         // the parts of one node are one object
         ? | | != . f node node == . f part 0 != . f mesh mesh {
-            ( string_push_str o `o ` ) ( string_append o ( _own_name objects ( string_data . f name ) `object` ) ) ( string_push_char o 10 )
+            ( string_push_str o `o ` ) ( string_append o ( _own_name objects ( string_data ( _flat_name sc f ) ) `object` ) ) ( string_push_char o 10 )
             = node . f node
             = mesh . f mesh
         } {}

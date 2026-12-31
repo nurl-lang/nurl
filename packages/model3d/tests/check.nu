@@ -815,7 +815,7 @@ $ `tests/same.nu`
     ( ok `a place of very many corners is not looked through to its end` & == 101 ( part_triangles many ) & == 103 ( part_vertices many ) ( near # f ( vec_at [f32] . many uv * 2 # i ( vec_at [u32] . many idx 300 ) ) 0.1 1.0e-7 ) )
     // two models in one folder have pictures of their own
     ?? ( model_write ( rich ) `obj` `chair` ) {
-        T w → { ( ok `a picture's file begins with its model's name` & ( side_named w `chair_paint.png` ) ! ( side_named w `paint.png` ) ) }
+        T w → { ( ok `a picture's file begins with its model's name` & ( side_named w `chair_textures/paint.png` ) ! ( side_named w `paint.png` ) ) }
         F e → { ( ok ( string_data e ) F ) }
     }
     ?? ( model_write ( rich ) `usda` `chair` ) {
@@ -877,8 +877,8 @@ $ `tests/same.nu`
     : ~ Scene sc ( scene_new `` )
     : i k ( scene_splats sc @ Splats { ( string_new ) 0 ( vec_clone [f32] . s pos ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) ( vec_new [f32] ) } )
     : i _n ( scene_put sc `s` ( splats_at k ) ( v3 1.0 0.0 0.0 ) )
-    ?? ( splat_write sc ) { T _ → { ( ok `splats without their numbers are not written` F ) } F e → { ( ok `splats without their numbers are not written` ( string_contains e `all of their numbers` ) ) } }
-    ?? ( splat_write_ply sc ) { T _ → { ( ok `…nor as PLY` F ) } F e → { ( ok `…nor as PLY` ( string_contains e `all of their numbers` ) ) } }
+    ?? ( splat_write sc ) { T _ → { ( ok `splats without their numbers are not written` F ) } F e → { ( ok `splats without their numbers are not written` ( string_contains e `not every number for every one of them` ) ) } }
+    ?? ( splat_write_ply sc ) { T _ → { ( ok `…nor as PLY` F ) } F e → { ( ok `…nor as PLY` ( string_contains e `not every number for every one of them` ) ) } }
     : Scene fine ( _splat_scene s )
     ( ok `colours by direction are told of where they are lost` & ( string_contains ( model_lost fine `splat` ) `direction` ) == 0 ( string_len ( model_lost fine `ply` ) ) )
 }
@@ -1119,6 +1119,226 @@ $ `tests/same.nu`
     ( ok `…one with a sun is not` ( string_contains ( model_lost sc `usda` ) `sky` ) )
 }
 
+// ── sets, names, what is lost, and work that has an end ──
+
+// The scene that a Collada file has whose inputs are `inputs` (sets 0, 1 and 2
+// are #u0, #u1 and #u2, all u's of a set 0.25 times its number and one), with a
+// picture on its colour by the name A and on its glow by the name B, bound so.
+@ dae_sets s inputs s bound → Scene {
+    : ~ String t ( string_replace ( dae_text `Y_UP` ) `<input semantic="NORMAL" source="#n" offset="1"/>` inputs )
+    : ~ String sources ( string_new )
+    : ~ i k 0
+    ~ < k 3 {
+        ( string_push_str sources `<source id="u` ) ( string_push_int sources k ) ( string_push_str sources `"><float_array>` ) ( string_push_float sources * 0.25 # f + k 1 )
+        ( string_push_str sources ` 0</float_array><technique_common><accessor count="1" stride="2"/></technique_common></source>` )
+        = k + k 1
+    }
+    ( string_push_str sources `<vertices id="v">` )
+    = t ( string_replace t `<vertices id="v">` ( string_data sources ) )
+    = t ( string_replace t `<color>1 0.5 0 1</color></diffuse>` `<texture texture="pic" texcoord="A"/></diffuse><emission><texture texture="pic" texcoord="B"/></emission>` )
+    = t ( string_replace t `</asset>` `</asset><library_images><image id="pic"><init_from>tex.png</init_from></image></library_images>` )
+    : ~ String by ( string_from `<instance_material symbol="s" target="#m">` )
+    ( string_push_str by bound ) ( string_push_str by `</instance_material>` )
+    = t ( string_replace t `<instance_material symbol="s" target="#m"/>` ( string_data by ) )
+    : ( Vec SideFile ) all ( vec_new [SideFile] )
+    ( beside all `tex.png` ( painted 1 1 3 ( ints `9` ) ) )
+    ^ ( got ( read_with ( string_data t ) `dae` all ) )
+}
+
+// The u that a texture of part 0 reads.
+@ u_read Scene sc TexRef r → f {
+    : Part p ( part0 sc 0 0 )
+    ^ ?? ( vec_get [f32] ? == . r set 1 . p uv1 . p uv 0 ) { T x → # f x F → -1.0 }
+}
+
+@ reads Scene sc f a f b2 → b {
+    : Material m ( material0 sc 0 )
+    ^ & ( near ( u_read sc . m base_tex ) a 1.0e-9 ) ( near ( u_read sc . m emit_tex ) b2 1.0e-9 )
+}
+
+@ check_sets_more → v {
+    : s three `<input semantic="TEXCOORD" source="#u2" offset="1" set="2"/><input semantic="TEXCOORD" source="#u0" offset="1" set="0"/><input semantic="TEXCOORD" source="#u1" offset="1" set="1"/>`
+    : ~ i good 0
+    : ~ i a 0
+    ~ < a 3 {
+        : ~ i b2 0
+        ~ < b2 3 {
+            : ~ String by ( string_from `<bind_vertex_input semantic="C" input_semantic="TEXCOORD" input_set="0"/><bind_vertex_input semantic="B" input_semantic="TEXCOORD" input_set="` )
+            ( string_push_int by b2 )
+            ( string_push_str by `"/><bind_vertex_input semantic="A" input_semantic="TEXCOORD" input_set="` )
+            ( string_push_int by a ) ( string_push_str by `"/>` )
+            ? ( reads ( dae_sets three ( string_data by ) ) * 0.25 # f + a 1 * 0.25 # f + b2 1 ) { = good + good 1 } {}
+            = b2 + b2 1
+        }
+        = a + a 1
+    }
+    ( ok `any two of three sets, in any order` == good 9 )
+    : Part two ( part0 ( dae_sets `<input semantic="TEXCOORD" source="#u0" offset="1"/><input semantic="TEXCOORD" source="#u1" offset="1"/>` `` ) 0 0 )
+    ( ok `two sets without numbers are two` & & > ( vec_len [f32] . two uv ) 0 > ( vec_len [f32] . two uv1 ) 0 & ( near # f ( vec_at [f32] . two uv 0 ) 0.25 1.0e-9 ) ( near # f ( vec_at [f32] . two uv1 0 ) 0.5 1.0e-9 ) )
+    // materials of one effect have their own names
+    : Scene many ( dae_but `<material id="m" name="orange &amp; more"><instance_effect url="#e"/></material>` `<material id="m2" name="second"><instance_effect url="#e"/></material><material id="m" name="first"><instance_effect url="#e"/></material>` )
+    ( ok `a material keeps its name` != 0 ( nurl_str_eq ( string_data . ( material0 many 0 ) name ) `first` ) )
+}
+
+@ check_libraries → v {
+    // one picture asked for by a hundred libraries, one library a hundred times
+    : ( Vec SideFile ) all ( vec_new [SideFile] )
+    ( beside all `p.png` ( painted 2 2 3 ( ints `1 2 3` ) ) )
+    : ~ String t ( string_new )
+    : ~ i k 0
+    ~ < k 100 {
+        : ~ String n ( string_from `l` )
+        ( string_push_int n % k 50 ) ( string_push_str n `.mtl` )
+        ( string_push_str t `mtllib ` ) ( string_append t n ) ( string_push_char t 10 )
+        : ~ String lib ( string_from `newmtl m` )
+        ( string_push_int lib k ) ( string_push_str lib `\nmap_Kd p.png\n` )
+        ? < k 50 { ( beside all ( string_data n ) ( slice_to_vec [u] ( string_bytes lib ) ) ) } {}
+        = k + k 1
+    }
+    ( string_push_str t `v 0 0 0\n` )
+    : Scene sc ( got ( read_with ( string_data t ) `obj` all ) )
+    ( ok `all libraries of a file share their pictures` & == 50 ( vec_len [Material] . sc materials ) == 1 ( vec_len [Texture] . sc textures ) )
+}
+
+@ check_coverage → v {
+    : s use `mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n`
+    : ( Vec SideFile ) all ( vec_new [SideFile] )
+    ( beside all `full.png` ( painted 2 1 4 ( ints `10 200 30 255 250 20 30 255` ) ) )
+    ( beside all `grey.png` ( painted 2 1 4 ( ints `0 0 0 255 200 200 200 255` ) ) )
+    ( beside all `m.mtl` ( bytes_of `newmtl m\nmap_Kd full.png\nmap_d full.png\nnewmtl g\nmap_Kd grey.png\nmap_d grey.png\nnewmtl h\nmap_Kd full.png\nmap_d grey.png\n` ) )
+    : Scene sc ( got ( read_with use `obj` all ) )
+    : ~ i solid 0
+    : ~ i k 0
+    ~ < k 2 {
+        : Material m ( material0 sc k )
+        ? & ?? . m mode { Opaque → T _ → F } == 255 ( pixel sc . . m base_tex tex 0 3 ) { = solid + solid 1 } {}
+        = k + k 1
+    }
+    ( ok `a picture that says all is there is not read for its red` == solid 2 )
+    ( ok `…a grey one apart is a picture of coverage` & == 0 ( pixel sc . . ( material0 sc 2 ) base_tex tex 0 3 ) == 200 ( pixel sc . . ( material0 sc 2 ) base_tex tex 1 3 ) )
+}
+
+// The scene through files whose model is called `name`.
+@ through_as Scene sc s ext s name → Scene {
+    ?? ( model_write sc ext name ) {
+        T w → { ^ ( got ( model_read ( slice_from_vec [u] . w own ) ext ( strict_files w ) ) ) }
+        F e → { ( ok ( string_data e ) F ) ^ ( empty_scene ) }
+    }
+}
+
+// …as a folder gives them: no name that leads out of it.
+@ strict_files ModelFiles w → Around {
+    : Around loose ( around_files w )
+    ^ @ Around { \ s name → ?( Vec u ) { ^ ? ( _name_stays_inside name ) ( around_open loose name ) @ ?( Vec u ) { F } } }
+}
+
+@ check_names → v {
+    : ( Vec String ) names ( vec_new [String] )
+    : ( Vec String ) stems ( vec_new [String] )
+    ( vec_push [String] names ( string_from `a:b` ) ) ( vec_push [String] names ( string_from `-s 2` ) ) ( vec_push [String] names ( string_from ` x ` ) ) ( vec_push [String] names ( string_from `50%3A @"` ) ) ( vec_push [String] names ( string_from `..` ) ) ( vec_push [String] names ( string_from `a%3Ab` ) )
+    : ~ i good 0
+    ~ n names {
+        ( vec_push [String] stems ( _beside_stem ( string_data n ) ) )
+        : ~ i k 0
+        ~ < k 3 {
+            : s ext ? == k 0 `gltf` ? == k 1 `obj` `usda`
+            : Scene back ( through_as ( rich ) ext ( string_data n ) )
+            : ~ i pictures 0
+            : ~ i gone 0
+            ~ t . back textures { ? > . . t img width 0 { = pictures + pictures 1 } { = gone + gone 1 } }
+            ? & >= pictures 2 == gone 0 { = good + good 1 } { ( nurl_print `     ` ) ( nurl_print ext ) ( nurl_print ` ` ) ( nurl_println ( string_data n ) ) }
+            = k + k 1
+        }
+    }
+    ( ok `what a model of any name writes is read` == good 18 )
+    ( ok `no two names become one` ! ( string_eq ( vec_at [String] stems 0 ) ( vec_at [String] stems 5 ) ) )
+    // models `a` and `a_b`, whose pictures are `b_c` and `c`
+    ( ok `pictures of two models never have one name` ! ( share_a_name ( one_picture_as `b_c` `a` ) ( one_picture_as `c` `a_b` ) ) )
+    ( ok `…nor those of an OBJ and a USD text of one name` ( side_named ( one_picture_as `0` `a` ) `a_textures/t0.png` ) )
+}
+
+@ one_picture_as s texture s model → ModelFiles {
+    : ~ Scene sc ( scene_new `` )
+    : i t ( scene_texture sc ( texture_new texture ( checker 2 3 ) T ) )
+    : ~ Material m ( material_new `m` ( v3_all 1.0 ) 0.0 1.0 )
+    = . m base_tex ( tex_ref t )
+    : i _m ( scene_material sc m )
+    ^ ?? ( model_write sc `obj` model ) { T w → ( mem_dup w ) F _ → @ ModelFiles { ( vec_new [u] ) ( vec_new [SideFile] ) } }
+}
+
+@ share_a_name ModelFiles a ModelFiles b2 → b { ~ f . a beside { ? ( side_named b2 ( string_data . f name ) ) { ^ T } {} } ^ F }
+
+@ says Scene sc s ext s what → b {
+    ? ( string_contains ( model_lost sc ext ) what ) { ^ T } {}
+    ( nurl_print `     ` ) ( nurl_print ext ) ( nurl_print `: ` ) ( nurl_println what )
+    ^ F
+}
+
+@ check_lost_more → v {
+    : ~ Scene sc ( scene_new `` )
+    : ~ Texture mirror ( texture_new `m` ( checker 2 3 ) T )
+    = . mirror wrap_u @ Wrap { Mirror }
+    = . mirror nearest T
+    : i t ( scene_texture sc mirror )
+    : i shade ( scene_texture sc ( texture_new `s` ( checker 2 3 ) F ) )
+    : ~ Material m ( material_new `all` ( v3_all 1.0 ) 0.0 1.0 )
+    = . m base_tex @ TexRef { t 0 1.0 1.0 0.0 0.0 0.5 }
+    = . m occ_tex ( tex_ref shade )
+    = . m mode @ AlphaMode { Mask }
+    = . m transmit 0.5
+    = . m absorb ( v3 1.0 0.0 0.0 )
+    = . m two_sided T
+    = . m unlit T
+    = . m sheen ( v3_all 0.5 )
+    = . m emit ( v3_all 1.0 )
+    : i mk ( scene_material sc m )
+    : i mesh ( scene_mesh sc ( mesh_of_part `t` ( one_triangle ) mk ) )
+    : i _n ( scene_put sc `t` ( mesh_at mesh ) ( v3_zero ) )
+    ( ok `what an OBJ leaves out of a material` & & & ( says sc `obj` `turned` ) ( says sc `obj` `mirror` ) & ( says sc `obj` `cut-out` ) ( says sc `obj` `part of the light` ) & & ( says sc `obj` `inside` ) ( says sc `obj` `shade` ) & ( says sc `obj` `both sides` ) & ( says sc `obj` `without light` ) ( says sc `obj` `pixel by pixel` ) )
+    ( ok `…a 3MF` & & & ( says sc `3mf` `let light through` ) ( says sc `3mf` `both sides` ) & ( says sc `3mf` `cut-out` ) ( says sc `3mf` `that shine` ) & ( says sc `3mf` `inside` ) ( says sc `3mf` `sheen` ) )
+    ( ok `…a USD` & & ( says sc `usda` `less there` ) ( says sc `usda` `inside` ) & & ( says sc `usda` `sheen` ) ! ( string_contains ( model_lost sc `usda` ) `both sides` ) ! ( string_contains ( model_lost sc `usda` ) `cut-out` ) )
+    ( ok `…and a GLB nothing` == 0 ( string_len ( model_lost sc `glb` ) ) )
+    : i dots ( scene_mesh sc ( mesh_of_part `dots` ( part_pick_points ) -1 ) )
+    : ~ SceneNode n2 ( scene_node_new `dots` -1 ( mesh_at dots ) )
+    = . n2 hidden T
+    : i _d ( scene_node sc n2 )
+    ( ok `points beside a mesh, and what is hidden` & ( says sc `ply` `clouds of points` ) ( says sc `obj` `hidden` ) )
+    // one that is plain loses nothing
+    : Scene plain ( got ( read_text `v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n` `obj` ) )
+    ( ok `a plain mesh loses nothing` & == 0 ( string_len ( model_lost plain `obj` ) ) & == 0 ( string_len ( model_lost plain `3mf` ) ) == 0 ( string_len ( model_lost plain `usda` ) ) )
+}
+
+@ part_pick_points → Part { : ~ Part p ( one_triangle ) ( vec_clear [u32] . p idx ) ^ p }
+
+@ same_box Box3 a Box3 b2 f eps → b { ^ & ( near3 . a lo . b2 lo eps ) ( near3 . a hi . b2 hi eps ) }
+
+@ check_visits → v {
+    // an accessor of four thousand members that eight thousand primitives name
+    : ~ String t ( string_from `"accessors":[{` )
+    : ~ i k 0
+    ~ < k 4000 { ( string_push_str t `"k` ) ( string_push_int t k ) ( string_push_str t `":0,` ) = k + k 1 }
+    ( string_push_str t `"componentType":5126,"count":1,"type":"VEC3"}],"meshes":[{"primitives":[` )
+    = k 0
+    ~ < k 8000 { ? > k 0 { ( string_push_char t 44 ) } {} ( string_push_str t `{"mode":0,"attributes":{"POSITION":0}}` ) = k + k 1 }
+    ( string_push_str t `]}]` )
+    ( refused `a value of many members is not looked through without end` ( read_text ( string_data ( gltf_of ( string_data t ) ) ) `gltf` ) `unfolds` )
+}
+
+@ check_bounds → v {
+    : Scene a ( rich )
+    ( ok `the box of all is that of its parts` ( same_box ( _flat_box a ( pose_at a -1 0.0 ) ) ( world_box a ) 1.0e-9 ) )
+    // many turned nodes, stretched and mirrored ones among them
+    : ~ Scene sc ( scene_new `` )
+    : i m ( scene_mesh sc ( mesh_of_part `ball` ( shape_ico 1.0 2 ) -1 ) )
+    : ~ i k 0
+    ~ < k 60 {
+        : f x # f k
+        : i _n ( scene_put_as sc `n` ( mesh_at m ) ( aff_trs ( v3 * 0.1 x ( float_sin x ) ( float_cos * 2.0 x ) ) ( quat_axis ( v3 1.0 ( float_sin x ) 0.3 ) ? == 0 % k 3 0.0 x ) ( v3 ? == 0 % k 5 -1.0 1.0 1.0 + 1.0 ( float_sin * 3.0 x ) ) ) )
+        = k + k 1
+    }
+    ( ok `…however its nodes are turned` ( same_box ( _flat_box sc ( pose_at sc -1 0.0 ) ) ( world_box sc ) 1.0e-9 ) )
+}
+
 @ main → i {
     ( check_front )
     ( check_gltf )
@@ -1143,6 +1363,13 @@ $ `tests/same.nu`
     ( check_xml )
     ( check_dae_more )
     ( check_lost )
+    ( check_sets_more )
+    ( check_libraries )
+    ( check_coverage )
+    ( check_names )
+    ( check_lost_more )
+    ( check_bounds )
+    ( check_visits )
     ? == g_fail 0 { ( nurl_println `all good` ) ^ 0 } {}
     ( nurl_println `something failed` )
     ^ 1

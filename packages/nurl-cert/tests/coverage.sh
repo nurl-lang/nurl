@@ -12,7 +12,7 @@
 # tools/fuzz/holes), examples (examples/*.nu and examples/*/main.nu), tests
 # (compiler/tests' programs that compile and run: no should_fail_, diag_,
 # borrow_ or lint_ prefix, no `// fixture: module`), packages
-# (packages/*/src/main.nu), or all (the last four).
+# (packages/*/src/main.nu, nurl-cert's own aside), or all (the last four).
 #
 # Prints the Markdown tables. --readme also writes them into
 # formal/README.md between its `coverage:begin` and `coverage:end` marks:
@@ -103,7 +103,17 @@ programs() {
             done ;;
         packages)
             # (each from its own root, $OUT/roots/<name>, made by pkg_roots)
-            for f in packages/*/src/main.nu; do echo "$(basename "$(dirname "$(dirname "$f")")") src/main.nu"; done ;;
+            # (AGORA-2183: nurllama, the longest, first, so that the end does
+            # not wait for it alone; not nurl-cert, which has a job of its own
+            # in certify-coverage.yml, with a verdict and its bundle verified:
+            # beside the others Lean ran out of memory on it, half an hour for
+            # no answer)
+            echo "nurllama src/main.nu"
+            for f in packages/*/src/main.nu; do
+                b="$(basename "$(dirname "$(dirname "$f")")")"
+                case "$b" in nurllama|nurl-cert) continue ;; esac
+                echo "$b src/main.nu"
+            done ;;
     esac
 }
 

@@ -38,9 +38,7 @@ $ `model3d.nu`
 // their middles.
 @ scene_bounds Scene sc → Box3 {
     : Pose pose ( pose_at sc -1 0.0 )
-    : ( Vec FlatPart ) all ( _flat_parts sc pose )
-    : ~ Box3 b ( box3_none )
-    ~ f all { = b ( box3_join b ( part_box ( _flat_part sc pose f ) ) ) }
+    : ~ Box3 b ( _flat_box sc pose )
     : ~ i k 0
     ~ n . sc nodes {
         ? & & >= . n splats 0 < . n splats ( vec_len [Splats] . sc splats ) ! ( vec_at [b] . pose hidden k ) {
