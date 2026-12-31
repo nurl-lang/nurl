@@ -83,6 +83,38 @@ $ `src/model3d.nu`
     ^ v
 }
 
+// What a package holds is damaged inside it.
+@ damage_zip ( Vec u ) v inout Dice d → ( Vec u ) {
+    ? == 0 ( roll d 8 ) { ^ ( damage v d ) } {}
+    ?? ( zip_open v ) {
+        T z → {
+            : Zip w ( zip_new )
+            : i n ( zip_count z )
+            : i which ( roll d n )
+            : ~ i k 0
+            ~ < k n {
+                ?? ( zip_name_at z k ) {
+                    T name → {
+                        ?? ( zip_extract z k ) {
+                            T data → {
+                                : b hit | == k which ( string_ends_with name `.model` )
+                                : ( Vec u ) out ? hit ( damage data d ) ( vec_clone [u] data )
+                                ?? ( zip_add_stored w ( string_data name ) out ) { T _ → {} F _ → {} }
+                            }
+                            F _ → {}
+                        }
+                    }
+                    F → {}
+                }
+                = k + k 1
+            }
+            ^ ( zip_finish w )
+        }
+        F _ → {}
+    }
+    ^ ( damage v d )
+}
+
 // The lengths in a GLB's front made right again, so that what is inside is read.
 @ mend_glb ( Vec u ) v → v {
     ? < ( vec_len [u] v ) 20 { ^ } {}
@@ -108,6 +140,7 @@ $ `src/model3d.nu`
         : s path ( nurl_argv_get a )
         : String ext ( path_extension path )
         : Around around ( around_dir ( string_data ( path_dirname path ) ) )
+        : b zipped ( string_ends_with ( string_to_lower ( string_from path ) ) `.3mf` )
         : b glb ( string_ends_with ( string_to_lower ( string_from path ) ) `.glb` )
         ?? ( read_file_bytes path ) {
             T v → {
@@ -115,7 +148,7 @@ $ `src/model3d.nu`
                 ~ < k rounds {
                     ( nurl_eprint path ) ( nurl_eprint ` round ` ) ( nurl_eprintln ( nurl_str_int k ) )
                     ~ == k stall { ( sleep_ms 1000 ) }
-                    : ( Vec u ) w ( damage v d )
+                    : ( Vec u ) w ? zipped ( damage_zip v d ) ( damage v d )
                     ? & glb != 0 ( roll d 4 ) { ( mend_glb w ) } {}
                     ? > ( string_len keep ) 0 { ?? ( write_file_bytes ( string_data keep ) w ) { T _ → {} F _ → { ( nurl_eprint `cannot write ` ) ( nurl_eprintln ( string_data keep ) ) ^ 1 } } } {}
                     : i t0 ( monotonic_ns )
@@ -127,6 +160,7 @@ $ `src/model3d.nu`
                                 ?? ( model_write sc `obj` `m` ) { T _ → {} F _ → {} }
                                 ?? ( model_write sc `ply` `m` ) { T _ → {} F _ → {} }
                                 ?? ( model_write sc `stl` `m` ) { T _ → {} F _ → {} }
+                                ?? ( model_write sc `3mf` `m` ) { T _ → {} F _ → {} }
                                 ?? ( model_write sc `splat` `m` ) { T _ → {} F _ → {} }
                             } {}
                         }
