@@ -6,6 +6,10 @@
 
 - `LDV4` reads a `SHARED_F` array of a multiple of 4, as its rule says: the check let it through, and the kernel did not compile.
 
+### Performance
+
+- A program that uses checked kernels compiles in 1.4 % fewer instructions: the source of a kernel is put together by fewer calls, to the same text.
+
 ### Changed
 
 - What `LDV4` stands for is written only into kernels that use it: the others are the same text as before there was one, and are found in a cache.
