@@ -1,0 +1,13 @@
+[package]
+name = "worldgen"
+version = "0.1.0"
+nurl-version = "0.107.0"
+license = "MIT OR Apache-2.0"
+description = "Makes a northern landscape from a seed, in pure NURL: land shaped by rivers, ice and frost, lakes and rivers with their water, ground cover, spruce, pine and birch, bushes, grass and flowers as real geometry, rocks, and where each of them stands. The result is a scene3d scene that a renderer draws."
+
+[dependencies]
+scene3d = { path = "../scene3d", version = "^0.1" }
+vmath = { path = "../vmath", version = "^0.1" }
+image = { path = "../image", version = "^0.8" }
+gpukit = { path = "../gpukit", version = "^0.13.14" }
+gpu = { path = "../gpu", version = "^0.19.11" }

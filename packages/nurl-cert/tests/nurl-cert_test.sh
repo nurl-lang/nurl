@@ -205,7 +205,7 @@ esac
 # (the accepted ones among EXPECT_CERTIFY: a refused program gets no Elab.lean)
 have_elab=$(sed -n 's/^ok \(.*\) accepted (elab)$/\1/p' "$TMP/progs.txt" | sort | tr '\n' ' ')
 want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec \
-    loop_with_continue_and_break moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
+    loop_with_continue_and_break loop_left_by_a_return_alone moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
@@ -7249,6 +7249,52 @@ if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/fel.out" && grep -q "term: Cert.el
     && grep -q "Seg last" "$UR/fe2.nu" && [ "$brc" = 3 ] && [ "$(grep -cF 'lends := [(0, .inner)]' "$UR/fe2.cert/Program.lean")" = 1 ]; then
     ok "an element of a Vec in a field, handed back: lent from inside the elements; beside a field of its type: as before"
 else bad "an element of a Vec in a field, handed back (certify rc $crc, beside its type $brc)"; tail -n 3 "$UR/fel.out" "$UR/fe2.out"; fi
+
+echo "== 3z13. a closure parameter handed to recover (AGORA-2171)"
+# recover runs its closure at once and keeps nothing of it, nurlc's declared
+# summary says: no closure that a thread could take is asked for, so one that
+# views the caller's Vec will do. One whose Vec has ended stays refused.
+cat > "$UR/rcv.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/panic.nu`
+
+@ guard i n ( @ v ) work → i {
+    ?? ( recover work ) { T u → { ^ n } F e → { ^ 0 } }
+}
+
+@ main → i {
+    : ( Vec i ) a ( vec_new [i] )
+    ( vec_push [i] a 3 )
+    : i r ( guard 1 \ → v { : i z ( vec_len [i] a ) } )
+    ?? ( recover \ → v { : i z ( vec_len [i] a ) } ) { T u → {} F e → {} }
+    ^ - + r ( vec_len [i] a ) 2
+}
+NU
+cat > "$UR/rcm.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/panic.nu`
+
+@ taken sink ( Vec i ) v → i { ^ ( vec_len [i] v ) }
+
+@ guard i n ( @ v ) work → i {
+    ?? ( recover work ) { T u → { ^ n } F e → { ^ 0 } }
+}
+
+@ main → i {
+    : ( Vec i ) a ( vec_new [i] )
+    ( vec_push [i] a 3 )
+    : ( @ v ) f \ → v { : i z ( vec_len [i] a ) }
+    : i t ( taken a )
+    ^ - + t ( guard 1 f ) 2
+}
+NU
+"$C" certify "$UR/rcv.nu" "${CA[@]}" > "$UR/rcv.out" 2>&1; crc=$?
+"$C" certify "$UR/rcm.nu" "${CA[@]}" > "$UR/rcm.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/rcv.out" && grep -q "term: Cert.elab" "$UR/rcv.out" && [ "$brc" = 3 ] && grep -q "^refused" "$UR/rcm.out"; then
+    ok "a closure parameter handed to recover, one over the caller's Vec: accepted; run after its Vec ended: refused"
+else bad "a closure parameter handed to recover (certify rc $crc, after its Vec ended $brc)"; tail -n 3 "$UR/rcv.out" "$UR/rcm.out"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"

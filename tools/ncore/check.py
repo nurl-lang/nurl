@@ -6361,6 +6361,7 @@ class FnCheck:
         its body: `('clo', F)` beside its captures."""
         _, fname, ops, site = rv
         held = {(("^f",), ("clo", fname))}
+        self.prog.clo_makers[fname] = self.fn.name
         body = self.prog.fns.get(fname)
         sm = self.summ.get(fname) or {}
         # (a second name of a local's value that the body gives away: the name
@@ -6403,8 +6404,11 @@ class FnCheck:
                 self.moved_from = None
             self.inout_taken(st, takes)
         # the captures the body hands back a view of
-        vback = ({k for (k, _, kind) in sm.get("lends", ()) if kind == "view"}
-                 | {k for (_, k, _, kind) in sm.get("rholds", ()) if kind == "view"})
+        # (…of a closure it hands back, a handle too: one that the
+        # environment could not copy in, AGORA-1989)
+        seen = ("view", "handle") if body is not None and body.ret is not None and body.ret[0] == "closure" else ("view",)
+        vback = ({k for (k, _, kind) in sm.get("lends", ()) if kind in seen}
+                 | {k for (_, k, _, kind) in sm.get("rholds", ()) if kind in seen})
         if body is not None and body.ret is not None and body.ret[0] == "s":
             # (a raw string a closure hands back is its caller's own: the
             # text is copied, whatever buffer the body read it out of)
@@ -6420,6 +6424,8 @@ class FnCheck:
                 # value that a new one would end
                 held.add((fp, self.loan(st, (site, i, "ref"), (op[1], op[2]), "ref")))
                 self.stale_capture_check(st, fname, i, (op[1], op[2]), line)
+                if i in vback:
+                    self.err(line, "a closure hands back a view of what it captured")
                 continue
             av = self.read(st, op, line, (site, i), f"capture {i + 1}")
             if av.own == "N":
@@ -6920,9 +6926,11 @@ class FnCheck:
         if not bases:
             return held
         # (a closure captured by another keeps the handles it holds as they
-        # are: no owner copies them in - agora #161)
+        # are where the environment is only copied, agora #161; an owner that
+        # adopts it adopts those it captured too, all the way down: AGORA-1220,
+        # AGORA-1989)
         bases = [(b, f) for b, f in bases
-                 if not any(len(o) < len(b) and b[:len(o)] == o and b[len(o)].startswith("^") for o, _ in bases)]
+                 if not (ret or itself) or not any(len(o) < len(b) and b[:len(o)] == o and b[len(o)].startswith("^") for o, _ in bases)]
         drop = set()
         add = set()
         shared = getattr(self.prog, "shared", ())
@@ -10899,12 +10907,46 @@ class FnCheck:
         ty = self.ty_of_place((vid, tuple(hp)))
         return not (at[0] < 0 and at[1] in (tuple(hp), BY_CLO)) and (ty is None or self.T.view_capable(ty))
 
+    def clo_ret_changes(self, held):
+        """Does a closure in `held`, a value handed back, change what it is
+        about to be given a copy of?  (nurlc's __clo_ret_changes)"""
+        for hp, l in held:
+            if not (isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] == "^f"):
+                continue
+            body = self.prog.fns.get(l[1])
+            ch = {k for (k, _, _) in (self.summ.get(l[1]) or {}).get("effects", ())}
+            for hq, m in held:
+                if (len(hq) == len(hp) and hq[:-1] == hp[:-1] and hq[-1] != "^f" and hq[-1].startswith("^")
+                        and m in self.loans and self.loans[m][1] == "handle" and int(hq[-1][1:]) in ch
+                        and self.param_loan(m)):
+                    # (…not of one its environment owns already, which is its
+                    # own state: a literal made here owns what it took of this
+                    # function, but for its parameters. One that a call handed
+                    # back holds a handle only of what it views, whatever its
+                    # flag says of where it was made.)
+                    v = body.vars[body.params[int(hq[-1][1:])]]
+                    if ((getattr(v, "envown", False) or getattr(v, "taken", False))
+                            and self.prog.clo_makers.get(l[1]) == self.fn.name and self.param_loan(m)[0] < self.ncap):
+                        continue
+                    self.err(self.fn.line, f"the closure handed back changes {self.pname(self.loans[m][0])}, and would change a "
+                                           f"copy of it: what a closure hands back owns what it reads of what that closure captured")
+
     def make_summary(self):
         res = "none"
         lends, rholds = set(), set()
         rclos, sclos = set(), set()
 
         calllends = set()
+        if getattr(self.fn, "is_closure", False) and self.fn.ret is not None and self.fn.ret[0] == "closure":
+            # (a closure that hands back one that views something it captured
+            # gives what it hands back copies of what that only viewed, on
+            # every way out: nurlc's __clo_rets_own, AGORA-1989)
+            pls = [self.param_loan(l) for av, _ in self.rets for _, l in av.held if l in self.loans]
+            if self.fn.name in self.prog.clo_adopts or any(pl and pl[0] < self.ncap for pl in pls):
+                self.prog.clo_adopts.add(self.fn.name)
+                for av, _ in self.rets:
+                    self.clo_ret_changes(av.held)
+                self.rets = [(AV("O", (), (), self.closure_owned(av.held)), s) for av, s in self.rets]
         for av, _ in self.rets:
             if av.call and av.loans and av.own in ("L", "O"):
                 # (handed back as a call lent it: not the parameter itself;

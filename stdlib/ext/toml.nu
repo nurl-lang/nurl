@@ -785,6 +785,7 @@ $ `stdlib/std/float.nu`
                 // Both branches own hr.path, even the empty failure payload.
                 = pos ( __t_skip_inline src n . hr pos )
             } {
+                : i start pos
                 : KeyResult kr ( __t_parse_key src n pos )
                 ? . kr ok {
                     : i ap ( __t_skip_inline src n . kr pos )
@@ -795,8 +796,8 @@ $ `stdlib/std/float.nu`
                         ? . vr ok {
                             ? ( __t_claim idx table . kr key ) {
                                 ( vec_push [TomlEntry] . ( vec_at [__TNode] nodes table ) entries @ TomlEntry { . kr key . vr value } )
-                            } { = err T = ek # TomlErr TomlSyntax }
-                            = pos ( __t_skip_inline src n . vr pos )
+                                = pos ( __t_skip_inline src n . vr pos )
+                            } { = err T = ek # TomlErr TomlSyntax = pos start }
                         } {
                             = err T = ek . vr err = pos . vr pos
                         }
@@ -822,8 +823,8 @@ $ `stdlib/std/float.nu`
 }
 
 // What is wrong with a text `toml_parse` refuses, for a person: `line 3, column 7:
-// this is not TOML: fps = ,`; empty for one it reads. (It reads the text again: the
-// place is asked for only where there is something to say.)
+// this cannot be read here: fps = ,`; empty for one it reads. Columns count characters.
+// (It reads the text again: the place is asked for only where there is something to say.)
 @ toml_error s src → String {
     : ~ i at 0
     : ~ String out ( string_new )
@@ -839,18 +840,23 @@ $ `stdlib/std/float.nu`
             ~ < k at { ? == ( slice_byte t k ) 10 { = line + line 1 = from + k 1 } {} = k + k 1 }
             : ~ i end from
             ~ & < end n & != ( slice_byte t end ) 10 != ( slice_byte t end ) 13 { = end + end 1 }
+            : ~ i column 1
+            = k from
+            ~ < k at { ? != & ( slice_byte t k ) 192 128 { = column + column 1 } {} = k + k 1 }
             ( string_push_str out `line ` ) ( string_push_int out line )
-            ( string_push_str out `, column ` ) ( string_push_int out + 1 - at from )
+            ( string_push_str out `, column ` ) ( string_push_int out column )
             ( string_push_str out ?? e {
-                TomlSyntax → `: this is not TOML: `
+                TomlSyntax → `: this cannot be read here: `
                 TomlUnterminated → `: this does not end: `
                 TomlBadEscape → `: there is no such escape: `
                 TomlOther → `: this cannot be read: `
             } )
-            // (a long line is told by its beginning, no character cut in two)
-            : ~ i most - end from
-            ? > most 80 { = most 80 ~ & > most 0 == & ( slice_byte t + from most ) 192 128 { = most - most 1 } } {}
-            ( string_push_window out t from most )
+            // (of a long line the part round the place, no character cut in two)
+            : ~ i a ? > - at from 60 - at 60 from
+            ~ & > a from == & ( slice_byte t a ) 192 128 { = a - a 1 }
+            : ~ i b ? > - end a 80 + a 80 end
+            ~ & > b a & < b end == & ( slice_byte t b ) 192 128 { = b - b 1 }
+            ( string_push_window out t a - b a )
         }
     }
     ^ out

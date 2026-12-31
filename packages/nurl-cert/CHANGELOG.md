@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.33.16] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2171) where a function hands a closure it was handed to `recover`. A library function that takes a closure and calls none was taken for one that keeps it, and a closure that is kept must be one a thread could take. `recover` has the runtime run it, at once. What a library function does with a closure is read off its summary now: `invoke_only`, which nurlc writes for `recover` too.
+
+## [0.33.14] — 2026-12-30
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2168) where a function with a result ends in a loop that only a `^` leaves (`~ T { … ? done { ^ k } {} … }`). The checker took what follows the loop for a place that a run comes to, with no result set. The term has a panic there now, after the loop, and the checker takes the end of code that cannot go on to be where the `^` left. No rule of A2 changed.
+
 ## [0.33.13] — 2026-12-30
 
 ### Fixed
