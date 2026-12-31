@@ -262,7 +262,7 @@ $ `stdlib/core/slice.nu`
             : ~ i hits 0
             : ~ b more T
             ~ more {
-                ? ( bufreader_read_line_into br line ) {
+                ? ( bx_line br line ) {
                     = lineno + lineno 1
                     : b lowered != 0 & flags GREP_IGNORE
                     ? lowered {
@@ -278,17 +278,18 @@ $ `stdlib/core/slice.nu`
                         = hits + hits 1
                         = total + total 1
                         ? == 0 & flags | | GREP_COUNT GREP_QUIET | GREP_FILES GREP_NOMATCH_FILES {
-                            ? | == 0 & flags GREP_ONLY != 0 & flags GREP_INVERT {
+                            ? == 0 & flags GREP_ONLY {
                                 ( __grep_emit out label ( string_bytes line ) lineno flags with_name F 0 0 )
                             } {
-                                // Each match on a line of its own, an empty one on none.
-                                : ~ b another T
+                                // Each match on a line of its own, an empty one on
+                                // none; a line that has none (-v) has none to show.
+                                : ~ b another == 0 & flags GREP_INVERT
                                 ~ another {
                                     ? > mlen 0 { ( __grep_emit out label ( string_bytes line ) lineno flags with_name T mstart mlen ) } {}
                                     = another ( __grep_again want probe mstart mlen )
                                 }
                             }
-                            ? > ( string_len out ) 32768 { ( bx_write out ) ( string_clear out ) } {}
+                            ( bx_spill out )
                         } {}
                         ? & > maxcount 0 >= hits maxcount { = more F } {}
                         ? != 0 & flags GREP_QUIET { = more F } {}

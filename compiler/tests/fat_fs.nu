@@ -183,6 +183,22 @@ unsafe @ run_layout s tag i sectors i want_type → v {
     : i _a ( fatfs_close ah )
     ( ck ( text_is `/hello.txt` `hello world` ) `append landed at the end` )
 
+    // ── a number for each, by its name and by its handle ──
+    : i big_id ( fatfs_stat_id `/big.bin` )
+    ( ck && > big_id 1 != big_id ( fatfs_stat_id `/hello.txt` ) `two files are two` )
+    ( ckn ( fatfs_stat_id `/BIG.bin` ) big_id `one file by two names is one` )
+    ( ckn ( fatfs_stat_id `/` ) 1 `the root` )
+    ( ck != ( fatfs_stat_id `/var` ) ( fatfs_stat_id `/var/log` ) `directories, too` )
+    // (By its entry in itself and in the ones below, too, and by a handle.)
+    : i var_id ( fatfs_stat_id `/var` )
+    : i vh ( fatfs_open `/var/log/..` 0 )
+    : b one && && == ( fatfs_stat_id `/var/.` ) var_id == ( fatfs_stat_id `/var/log/..` ) var_id == ( fatfs_handle_id vh ) var_id
+    ( ck && && one == ( fatfs_stat_id `/var/..` ) 1 == ( fatfs_close vh ) 0 `a directory by any of its entries is one` )
+    ( ckn ( fatfs_stat_id `/nope` ) 0 `none for what is not there` )
+    : i nh ( fatfs_open `/big.bin` 0 )
+    ( ckn ( fatfs_handle_id nh ) big_id `the handle's number is the file's` )
+    : i _n ( fatfs_close nh )
+
     // ── truncate, both directions ──
     ( ckn ( fatfs_truncate `/hello.txt` 5 ) 0 `truncate down` )
     ( ck ( text_is `/hello.txt` `hello` ) `truncated content` )
@@ -211,6 +227,19 @@ unsafe @ run_layout s tag i sectors i want_type → v {
     ( ckn ( fatfs_rename `/greeting.txt` `/victim.txt` ) 0 `rename over a file` )
     ( ck ( text_is `/victim.txt` `hello` ) `replacement content` )
     ( ckn ( fatfs_rename `/nope.txt` `/x.txt` ) ( fe_noent ) `rename of a missing file` )
+    // One that is open keeps its handle, and another file takes the old entry's place.
+    : i oh ( fatfs_open `/open.txt` | | ( fo_rdwr ) ( fo_creat ) ( fo_trunc ) )
+    ( ckn ( fatfs_write_raw oh `one` 3 ) 3 `a file, open` )
+    ( ckn ( fatfs_rename `/open.txt` `/moved.txt` ) 0 `rename while it is open` )
+    ( ckn ( fatfs_handle_id oh ) ( fatfs_stat_id `/moved.txt` ) `the handle goes with it` )
+    ( ckn ( put `/open.txt` `another file` ) 0 `a new one of the old name` )
+    ( ck != ( fatfs_handle_id oh ) ( fatfs_stat_id `/open.txt` ) `is another file` )
+    ( ckn ( fatfs_write_raw oh ` and two` 8 ) 8 `written on` )
+    : i _oc ( fatfs_close oh )
+    ( ck ( text_is `/moved.txt` `one and two` ) `into the one that is open` )
+    ( ck ( text_is `/open.txt` `another file` ) `and not into the new one` )
+    ( ckn ( fatfs_unlink `/moved.txt` ) 0 `unlink the moved one` )
+    ( ckn ( fatfs_unlink `/open.txt` ) 0 `unlink the new one` )
     ( ckn ( fatfs_rename `/var` `/victim.txt` ) ( fe_notdir ) `dir cannot replace a file` )
 
     // ── errors ──

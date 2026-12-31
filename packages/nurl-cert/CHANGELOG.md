@@ -1,10 +1,25 @@
 # Changelog
 
-## [0.33.18] — 2026-12-31
+## [0.33.20] — 2026-12-31
+
+### Changed
+
+- **Two addresses that are one** (AGORA-2199). Where a part of a value is handed on under another name, nurlc leaves the value's drop flag to a comparison of the two addresses, and the function had no answer ("a drop flag given a computed value"). What each slot holds is followed over all paths, and where both addresses are read out of what one value was, the comparison is known, and with it the flag, and whether a copy is made (`@__nurl_cloneif_T`).
+- **Paths that meet only to return** (AGORA-2199) need not hold the same in every slot: where that stops the walk, each is read with a return of its own.
+- Of 323 programs, 144 more functions are `validated`, and none fewer.
+- **`tv` is 7 to 15 % faster** on the two largest of them: a block's state is made when a walk comes to it.
+
+## [0.33.19] — 2026-12-31
 
 ### Fixed
 
 - **Three edits that `tv` let through** (AGORA-2200), each of LLVM that nurlc does not write. An `if` that is made to go one way only no longer switches off the protection of a binding that is found by counting `if`s: the function keeps the answer it had. Between a closure's store over another and the release of the old one's environment nothing is called, another environment's release included, as a destructor may stop there. And the address of a value read in place is known by whatever name: out of a slot, out of memory, worked out again. None of 241,000 functions of 323 programs loses its answer.
+
+## [0.33.18] — 2026-12-31
+
+### Fixed
+
+- **One function cost a program its certificate** (AGORA-2102, AGORA-2104) where a name in it is a borrow on some paths and an owner on others: `: ~ String body trimmed … = body inner` in a branch, or `?? ( json_obj_get p k ) { T v → v F _ → @ Json { JNull } }`. The checker's bindings are one or the other. The function has no term now and is assumed, by name in the certificate, and the rest of the program is checked. The payload of an option that a call lends on some calls, and that holds nothing on the others, was taken for the function's own. `mermaid-server`, `f5tts` and `anomaly` were refused for it.
 
 ## [0.33.17] — 2026-12-30
 

@@ -92,6 +92,28 @@ $ `stdlib/std/process.nu`
     : String copied \ ( read_file ( string_data source ) )
     ( ensure != 0 ( nurl_str_eq ( string_data copied ) `complete replacement` ) `copy contents` )
     ( string_free copied )
+    // Onto itself, by its own name and by another one: an error, and it stays.
+    : String again ( path_join ( string_data directory ) `again` )
+    \ ( fs_link ( string_data source ) ( string_data again ) )
+    : FileStat one \ ( fs_stat ( string_data source ) )
+    ( ensure ( stat_same one \ ( fs_stat ( string_data again ) ) ) `two names of one file` )
+    ( ensure ! ( stat_same one \ ( fs_stat ( string_data dest ) ) ) `two files` )
+    : ~ i way 0
+    ~ < way 2 {
+        : String onto ? == way 0 ( string_clone source ) ( string_clone again )
+        ?? ( fs_copy_file ( string_data source ) ( string_data onto ) ) {
+            T _ → { ( nurl_panic `a copy onto itself must fail` ) }
+            F e → { ?? e { AlreadyExists → {} _ → { ( nurl_panic `a copy onto itself, classified` ) } } }
+        }
+        = way + way 1
+    }
+    // A directory cannot be copied: what it was to go to stays.
+    ?? ( fs_copy_file ( string_data other ) ( string_data source ) ) {
+        T _ → { ( nurl_panic `a directory's bytes must fail` ) }
+        F _ → {}
+    }
+    : String kept \ ( read_file ( string_data source ) )
+    ( ensure != 0 ( nurl_str_eq ( string_data kept ) `complete replacement` ) `a copy that fails empties nothing` )
     ?? ( fs_copy_file ( string_data other ) ( string_data missing ) ) {
         T _ → { ( nurl_panic `directory read must fail` ) }
         F _ → {}

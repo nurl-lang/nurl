@@ -29,6 +29,7 @@ $ `stdlib/core/errors.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/bufio.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
 $ `stdlib/core/posix.nu`
 $ `stdlib/std/process.nu`
 $ `stdlib/ext/env.nu`
@@ -84,6 +85,21 @@ $ `stdlib/ext/env.nu`
     ? > n 0 { ( write_slice ( slice_window [u] ( slice_from_vec [u] buf ) 0 n ) ) } {}
 }
 
+// `v` at the end of `width` columns, `fill` before it.
+@ bx_push_int String out i v i width i fill → v {
+    : ~ i digits ? < v 0 2 1
+    : ~ i rest / v 10
+    ~ != rest 0 {
+        = digits + digits 1
+        = rest / rest 10
+    }
+    ~ < digits width {
+        ( string_push_char out fill )
+        = digits + digits 1
+    }
+    ( string_push_int out v )
+}
+
 // ── Small string helpers ──────────────────────────────────────────
 
 @ bx_streq s a s b → b { ^ != 0 ( nurl_str_eq a b ) }
@@ -106,6 +122,7 @@ $ `stdlib/ext/env.nu`
     ( Vec String ) vals  // one slot per option letter, `` when unset
     ( Vec String ) allvals  // every value-bearing occurrence, in order
     ( Vec i ) allords  // the option ordinal each `allvals` entry belongs to
+    ( Vec i ) given  // the ordinal of every option, in order
     ( Vec String ) args  // the operands, in order
     b ok
 }
@@ -217,6 +234,7 @@ $ `stdlib/ext/env.nu`
     }
     : ( Vec String ) allvals ( vec_new [String] )
     : ( Vec i ) allords ( vec_new [i] )
+    : ( Vec i ) given ( vec_new [i] )
     : ( Vec String ) args ( vec_new [String] )
     : ~ i flags 0
     : ~ b ok T
@@ -256,6 +274,7 @@ $ `stdlib/ext/env.nu`
                     } {
                         : i ord ( __bx_ord spec lc )
                         = flags | flags << 1 ord
+                        ( vec_push [i] given ord )
                         ? ( __bx_takes_val spec ord ) {
                             ? < eq tl {
                                 : s v ( nurl_str_slice tok + eq 1 - tl + eq 1 )
@@ -292,6 +311,7 @@ $ `stdlib/ext/env.nu`
                             = i n
                         } {
                             = flags | flags << 1 ord
+                            ( vec_push [i] given ord )
                             ? ( __bx_takes_val spec ord ) {
                                 ? < + k 1 tl {
                                     : s v ( nurl_str_slice tok + k 1 - tl + k 1 )
@@ -321,13 +341,25 @@ $ `stdlib/ext/env.nu`
         }
         = i + i 1
     }
-    ^ @ BxOpts { spec flags vals allvals allords args ok }
+    ^ @ BxOpts { spec flags vals allvals allords given args ok }
 }
 
 @ bx_has BxOpts o s letter → b {
     : i ord ( __bx_ord . o spec ( nurl_str_get letter 0 ) )
     ? < ord 0 { ^ F } {}
     ^ != 0 & . o flags << 1 ord
+}
+
+// Whether `letter` is given and is the last one of `group`, the options that undo
+// each other: `rm -if` asks nothing, and `rm -fi` does.
+@ bx_last BxOpts o s letter s group → b {
+    : ~ i last -1
+    : ( Vec i ) given . o given
+    ~ ord given {
+        : ~ i k 0
+        ~ < k ( nurl_str_len group ) { ? == ord ( __bx_ord . o spec ( nurl_str_get group k ) ) { = last ord } {} = k + k 1 }
+    }
+    ^ && >= last 0 == last ( __bx_ord . o spec ( nurl_str_get letter 0 ) )
 }
 
 // The value given for an option, or `` when it was never supplied.
@@ -366,6 +398,20 @@ $ `stdlib/ext/env.nu`
 // Every filter takes the same shape of operand list: paths, where `-`
 // (and, for a tool given none at all, the empty list) means stdin.
 
+// Every operand, or `-` when there are none.
+@ bx_inputs BxOpts o ( Vec String ) out → v {
+    : i n ( bx_operand_count o )
+    ? == n 0 {
+        ( vec_push [String] out ( string_from `-` ) )
+    } {
+        : ~ i i 0
+        ~ < i n {
+            ( vec_push [String] out ( string_from ( bx_operand o i ) ) )
+            = i + i 1
+        }
+    }
+}
+
 @ bx_is_stdin s path → b {
     ^ | == ( nurl_str_len path ) 0 ( bx_streq path `-` )
 }
@@ -399,8 +445,288 @@ $ `stdlib/ext/env.nu`
     }
 }
 
-// Whole input as bytes, diagnostics included. `ok` says whether the
-// returned Vec means anything.
+// The next line of `br` into `line`, without its newline and with every other
+// byte it has, a `\r` before the newline too. F at the end of the input. (A tool
+// that changes what is in a line gives the last one no newline if it had none:
+// bufreader_read_line_lf says so.)
+@ bx_line BufReader br String line → b {
+    : ~ b _ended F
+    ^ ( bufreader_read_line_lf br line _ended )
+}
+
+// ── Inputs in pieces ──────────────────────────────────────────────
+//
+// A tool that takes its whole input before it says a word holds all of it in
+// memory, and says nothing about one that does not end. These hand it over as
+// it comes: BX_PIECE bytes of a file, whatever a pipe has.
+
+: i BX_PIECE 65536
+
+// The inputs `paths` behind each other, opened as their turn comes.
+: BxSource {
+    ( Vec String ) paths
+    i next  // which of them is opened next
+    b reading  // whether the one before it is being read…
+    File f  // …and from what; a null File: standard input
+}
+
+@ bx_sources ( Vec String ) paths → BxSource { ^ @ BxSource { paths 0 F ( file_none ) } }
+
+@ bx_source s path → BxSource {
+    : ( Vec String ) one ( vec_new [String] )
+    ( vec_push [String] one ( string_from path ) )
+    ^ ( bx_sources one )
+}
+
+// Open the next input, where none is being read; F when there is none left. One
+// that cannot be opened is reported, makes `ok` F, and is passed over. (For a
+// tool that must know that it is there before the first byte is asked for.)
+@ bx_open inout BxSource src inout b ok → b {
+    ~ ! . src reading {
+        ? >= . src next ( vec_len [String] . src paths ) { ^ F } {}
+        : s path ( bx_at . src paths . src next )
+        = . src next + . src next 1
+        ? ( bx_is_stdin path ) {
+            = . src f ( file_none )
+            = . src reading T
+        } {
+            ?? ( file_open path ) {
+                T f → { = . src f f = . src reading T }
+                F e → { ( bx_err_at path ( bx_ioerr e ) ) = ok F }
+            }
+        }
+    }
+    ^ T
+}
+
+// The next bytes, `max` at the most; none at the end of the last input. One
+// that cannot be opened or read is reported, makes `ok` F, and is passed over.
+@ bx_next inout BxSource src i max inout b ok → ( Vec u ) {
+    ? <= max 0 { ^ ( vec_new [u] ) } {}
+    ~ ( bx_open src ok ) {
+        : ( Vec u ) got ( __bx_read src max ok )
+        ? > ( vec_len [u] got ) 0 { ^ got } {}
+        = . src f ( file_none )
+        = . src reading F
+    }
+    ^ ( vec_new [u] )
+}
+
+// All that is still to come.
+@ bx_rest inout BxSource src inout b ok → ( Vec u ) {
+    : ( Vec u ) all ( vec_new [u] )
+    ~ T {
+        : ( Vec u ) piece ( bx_next src BX_PIECE ok )
+        ? == ( vec_len [u] piece ) 0 { ^ all } {}
+        ( bytes_extend_bytes all piece )
+    }
+    ^ all
+}
+
+// ── Two names, one file ───────────────────────────────────────────
+//
+// A tool that writes must not write to what it reads from: emptying the one
+// empties the other. Names say nothing (hard links, symlinks, `d/../f`).
+
+// What `path`, or for `-` standard input, leads to.
+@ bx_stat_input s path → ?FileStat {
+    ^ ?? ? ( bx_is_stdin path ) ( fs_fstat 0 ) ( fs_stat path ) { T st → @ ?FileStat { T st } F _ → @ ?FileStat { F } }
+}
+
+// Whether writing to `to` writes to the file that `from` is read from. (Of a
+// device or a pipe nothing is lost.)
+@ bx_same_file s from s to → b {
+    ^ ?? ( fs_stat to ) {
+        T there → && ( stat_is_file there ) ?? ( bx_stat_input from ) { T st → ( stat_same st there ) F _ → F }
+        F _ → F
+    }
+}
+
+// ── Whose a new file is ───────────────────────────────────────────
+
+// What is made from here on gets no more rights than `mode`, nor than the umask
+// leaves: what comes back is that umask, for bx_made.
+@ bx_making i mode → i {
+    : i mask ( fs_umask 511 )
+    : i _all ( fs_umask | mask & 511 ~ mode )
+    ^ mask
+}
+
+@ bx_made i mask → v { : i _narrow ( fs_umask mask ) }
+
+// `path` to the owner and the group `uid` and `gid`, as far as one may; with `follow`
+// what a link leads to, else the link.
+@ bx_give s path i uid i gid b follow → v {
+    ?? ( fs_set_owner path uid gid follow ) { T _ → {} F _ → { ?? ( fs_set_owner path -1 gid follow ) { T _ → {} F _ → {} } } }
+}
+
+// `mode` for `path`, a file of `uid` and `gid`: setuid and setgid lend out what the
+// owner may do, so they stay only where the owner is that one.
+@ bx_mode_for FileStat now i uid i gid i mode → i { ^ & mode ~ | ? == . now uid uid 0 2048 ? == . now gid gid 0 1024 }
+
+// `to` lets others do what `from` does: its access control list, and the permission
+// bits `mode`. The list first, for a new file has the one of its directory, and the
+// bits give that effect. Where the list cannot be had the group gets nothing: its
+// bits are the most that the list gives to anybody.
+@ bx_rights s from s to i mode → v {
+    : ~ i bits mode
+    ?? ( fs_copy_acl from to ) {
+        T _ → {}
+        F _ → {
+            ( bx_err_at to `its access control list is not kept` )
+            = bits & mode ~ 56
+        }
+    }
+    ?? ( set_permissions to bits ) { T _ → {} F _ → {} }
+}
+
+// `to`, or what it leads to, belongs to whom `from` does, whose `st` is, as far as one
+// may, and lets others do the same.
+@ bx_as s from s to FileStat st → v {
+    ( bx_give to . st uid . st gid T )
+    ( bx_rights from to ?? ( fs_stat to ) { T now → ( bx_mode_for now . st uid . st gid ( stat_mode_bits st ) ) F _ → & ( stat_mode_bits st ) 1023 } )
+}
+
+// A question to whoever is there; T for an answer that begins with y.
+@ bx_ask s question → b {
+    ( flush )
+    ( nurl_eprint question )
+    ( eflush )
+    : ( Vec u ) one ( vec_new [u] )
+    : ~ i first -1
+    ~ T {
+        ( vec_clear [u] one )
+        ? < ( posix_read_append 0 one 1 ) 1 { ^ | == first 121 == first 89 } {}
+        : i c # i ( vec_at [u] one 0 )
+        ? == c 10 { ^ | == first 121 == first 89 } {}
+        ? < first 0 { = first c } {}
+    }
+}
+
+// Whether both are the same entry of the same directory.
+@ bx_same_name s a s b → b {
+    ? ! ( string_eq ( path_basename a ) ( path_basename b ) ) { ^ F } {}
+    ^ ?? ( fs_stat ( string_data ( path_dirname a ) ) ) {
+        T there → ?? ( fs_stat ( string_data ( path_dirname b ) ) ) { T st → ( stat_same st there ) F _ → F }
+        F _ → F
+    }
+}
+
+// Whether `path` is `dir` or lies in it, `path` itself perhaps not there yet.
+@ bx_inside s path s dir → b {
+    : String root ?? ( path_canonical ( path_new dir ) ) { T p → ( string_from ( path_str p ) ) F _ → { ^ F } }
+    : ~ String at ( string_from path )
+    ~ T {
+        ?? ( path_canonical ( path_new ( string_data at ) ) ) {
+            T p → {
+                ? ( bx_streq ( path_str p ) ( string_data root ) ) { ^ T } {}
+                : String within ( string_clone root )
+                ? ! ( string_ends_with within `/` ) { ( string_push_char within 47 ) } {}
+                ^ ( string_starts_with ( string_from ( path_str p ) ) ( string_data within ) )
+            }
+            F _ → {}
+        }
+        // Not there: what it is to be put in.
+        : String up ( path_dirname ( string_data at ) )
+        ? ( string_eq up at ) { ^ F } {}
+        = at up
+    }
+    ^ F
+}
+
+@ __bx_read inout BxSource src i max inout b ok → ( Vec u ) {
+    : s path ( bx_at . src paths - . src next 1 )
+    ? ! ( file_is_open . src f ) {
+        : ( Vec u ) got ( vec_new [u] )
+        ? < ( posix_read_append 0 got max ) 0 {
+            ( bx_err_at path ( bx_ioerr @ IoErr { ReadFailed } ) )
+            = ok F
+        } {}
+        ^ got
+    } {}
+    ?? ( file_read_chunk . src f max ) {
+        T got → { ^ got }
+        F e → {
+            ( bx_err_at path ( bx_ioerr e ) )
+            = ok F
+            ^ ( vec_new [u] )
+        }
+    }
+}
+
+// Pass over `n` bytes, and say how many there were.
+@ bx_skip inout BxSource src i n inout b ok → i {
+    : ~ i left n
+    // A single file that has as many is moved in, not read.
+    ? & > n BX_PIECE == ( vec_len [String] . src paths ) 1 {
+        ? ! . src reading {
+            : ( Vec u ) first ( bx_next src 1 ok )
+            ? == ( vec_len [u] first ) 0 { ^ 0 } {}
+            = left - left 1
+        } {}
+        ? ( __bx_move . src f left ) { ^ n } {}
+    } {}
+    ~ > left 0 {
+        : i got ( vec_len [u] ( bx_next src ? < left BX_PIECE left BX_PIECE ok ) )
+        ? == got 0 { ^ - n left } {}
+        = left - left got
+    }
+    ^ n
+}
+
+// Go `n` bytes on in the open file. F, and it stays where it is, when it has
+// fewer or is a pipe or a device.
+@ __bx_move File f i n → b {
+    ? ! ( file_is_open f ) { ^ F } {}
+    : i at ?? ( file_tell f ) { T x → x F _ → { ^ F } }
+    : i size ?? ( file_seek f 0 FS_SEEK_END ) { T x → x F _ → { ^ F } }
+    : b there >= - size at n
+    ?? ( file_seek f ? there + at n at FS_SEEK_SET ) { T _ → { ^ there } F _ → { ^ F } }
+}
+
+// The input in rows of `width` bytes, the last one perhaps shorter, and no
+// more than `left` bytes of it (-1: all). A row is there as soon as its bytes
+// are: `have` of them, in `buf` from `at` on.
+: BxRows {
+    BxSource src
+    i width
+    i left
+    ( Vec u ) buf
+    i at
+    i have
+}
+
+@ bx_rows sink BxSource src i width i left → BxRows { ^ @ BxRows { src width left ( vec_new [u] ) 0 0 } }
+
+// Go to the next row, and say how many bytes it has: 0 at the end.
+@ bx_row inout BxRows r inout b ok → i {
+    = . r at + . r at . r have
+    : ~ b more T
+    ~ & more < - ( vec_len [u] . r buf ) . r at . r width {
+        ( bytes_drop_front . r buf . r at )
+        = . r at 0
+        : i want ? & >= . r left 0 < . r left BX_PIECE . r left BX_PIECE
+        : ( Vec u ) piece ( bx_next . r src want ok )
+        : i got ( vec_len [u] piece )
+        = more > got 0
+        ? >= . r left 0 { = . r left - . r left got } {}
+        ( bytes_extend_bytes . r buf piece )
+    }
+    : i rest - ( vec_len [u] . r buf ) . r at
+    = . r have ? < rest . r width rest . r width
+    ^ . r have
+}
+
+// Write out what has gathered once it is worth a call.
+@ bx_spill String out → v {
+    ? > ( string_len out ) 32768 {
+        ( bx_write out )
+        ( string_clear out )
+    } {}
+}
+
+// Whole input as bytes, for a tool that cannot begin before its end.
+// Diagnostics included; `ok` says whether the returned Vec means anything.
 @ bx_slurp s path inout b ok → ( Vec u ) {
     = ok T
     ? ( bx_is_stdin path ) { ^ ( read_all_stdin_bytes ) } {}
@@ -418,33 +744,55 @@ $ `stdlib/ext/env.nu`
 //
 // A count with the size suffixes every utility accepts: `b` (512),
 // `k`/`K` (1024), `M`, `G`, and the decimal `kB`/`MB`/`GB`. Returns -1
-// when the text is not a count at all, so a caller can diagnose it.
-@ bx_count s text → i {
+// when the text is not a count at all, or none that an `i` holds, so a caller
+// can diagnose it.
+@ bx_count s text → i { ^ ( __bx_counted text F ) }
+
+// The same for what is said in C's way: 0x10 is 16, and 010 is 8.
+@ bx_offset s text → i { ^ ( __bx_counted text T ) }
+
+@ __bx_counted s text b c_way → i {
     : ( Slice u ) text_v ( slice_of_str text )
     : i n ( nurl_str_len text )
     ? == n 0 { ^ -1 } {}
-    : ~ i i 0
+    : b hex && && c_way > n 2 && == ( slice_byte text_v 0 ) 48 == | ( slice_byte text_v 1 ) 32 120
+    : i base ? hex 16 ? & & c_way > n 1 == ( slice_byte text_v 0 ) 48 8 10
+    : ~ i i ? hex 2 0
     : ~ i val 0
     : ~ b any F
-    ~ & < i n ( bx_is_digit ( slice_byte text_v i ) ) {
-        = val + * val 10 - ( slice_byte text_v i ) 48
+    ~ & < i n ? hex ( bx_is_hex ( slice_byte text_v i ) ) & ( bx_is_digit ( slice_byte text_v i ) ) < - ( slice_byte text_v i ) 48 base {
+        : i digit ( bx_hex_val ( slice_byte text_v i ) )
+        ? > val / - INT_MOST digit base { ^ -1 } {}
+        = val + * val base digit
         = any T
         = i + i 1
     }
     ? ! any { ^ -1 } {}
-    ? == i n { ^ val } {}
+    : i unit ( __bx_unit text_v i )
+    ^ ? | < unit 0 > val / INT_MOST unit -1 * val unit
+}
+
+: i INT_MOST 9223372036854775807
+
+// What the size suffix from `i` on stands for: 1 where there is none, -1 for what
+// is not one.
+@ __bx_unit ( Slice u ) text_v i i → i {
+    : i n ( slice_len [u] text_v )
+    ? == i n { ^ 1 } {}
     : i c ( slice_byte text_v i )
     : b kb & < + i 1 n == ( slice_byte text_v + i 1 ) 66
     : i rest ? kb - n + i 2 - n + i 1
     ? != rest 0 { ^ -1 } {}
-    ? == c 98 { ^ * val 512 } {}
-    ? | == c 107 == c 75 { ^ * val ? kb 1000 1024 } {}
-    ? == c 77 { ^ * val ? kb 1000000 1048576 } {}
-    ? == c 71 { ^ * val ? kb 1000000000 1073741824 } {}
+    ? & == c 98 ! kb { ^ 512 } {}
+    ? | == c 107 == c 75 { ^ ? kb 1000 1024 } {}
+    ? == c 77 { ^ ? kb 1000000 1048576 } {}
+    ? == c 71 { ^ ? kb 1000000000 1073741824 } {}
     ^ -1
 }
 
 @ bx_is_digit i c → b { ^ & >= c 48 <= c 57 }
+
+@ bx_is_blank i c → b { ^ | == c 32 == c 9 }
 
 @ bx_is_hex i c → b {
     ^ | ( bx_is_digit c ) | & >= c 97 <= c 102 & >= c 65 <= c 70
@@ -497,10 +845,11 @@ $ `stdlib/ext/env.nu`
 }
 
 // Applets that change the process they run in: a shell its environment and its
-// directory, `env` its environment, or it becomes the program it is given. Run
+// directory, `tar -C` its directory, `env` its environment, or it becomes the
+// program it is given. Run
 // from another applet they get a process of their own, or, on a machine that has
 // none, what they did to the two is undone behind them.
-@ __bx_own_process s name → b { ^ | | ( bx_streq name `sh` ) ( bx_streq name `ash` ) ( bx_streq name `env` ) }
+@ __bx_own_process s name → b { ^ | | ( bx_streq name `sh` ) ( bx_streq name `ash` ) | ( bx_streq name `env` ) ( bx_streq name `tar` ) }
 
 // -1 when nobody installed one, which is every caller that is not the
 // multiplexer — a library used on its own has no applet table.

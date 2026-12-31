@@ -33,5 +33,8 @@ compiler/tests/diag_type_called.nu:29:32: error: 'Err' is no function: an error 
 compiler/tests/diag_type_called.nu:31:33: error: '@ s { … }' makes nothing: '@' makes a struct, an enum, an option or a result. 's' is written `text`.
 @ string_made s x → s { ^ @ s { x } }
                               ^
-error: aborting due to 11 previous errors
+compiler/tests/diag_type_called.nu:36:33: error: 'Box' is a type, not a function. A value of it is made with '@ ( Box T ) { … }', its fields in their order.
+@ generic → i { : ( Box i ) b ( Box 1 ) ^ . b held }
+                              ^
+error: aborting due to 12 previous errors
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

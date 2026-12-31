@@ -1993,10 +1993,12 @@ $ `marks.nu`
         ? & & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k {
             : s h ( __wd m p l 2 )
             : s w ( __wd m p l 3 )
-            // (AGORA-2030: or on some calls, an answer in an owner cell)
+            // (AGORA-2030: or on some calls, an answer in an owner cell;
+            // AGORA-2104: or an answer that holds nothing on the others,
+            // json_obj_get's `None`: a lend, as the call's own result is)
             ? ( __eq h `call` ) {
-                : b ost ( __shas m w `retost` )
-                ^ ? ost & ( __eq ( __sval m w `retdyn` `` ) `1` ) ( __shas m w `lkind` ) ( __call_lends m w )
+                ? & ( __eq ( __sval m w `retdyn` `` ) `1` ) ( __shas m w `lkind` ) { ^ T } {}
+                ^ & ! ( __shas m w `retost` ) ( __call_lends m w )
             } {}
             ^ & & ( __eq h `use` ) ( __vref w ) ( __enum_lent m p ( __pint_from w 1 ) - d 1 )
         } {}
@@ -5156,6 +5158,37 @@ $ `marks.nu`
     }
     ? != depth 0 { ^ -1 } {}
     ^ tv
+}
+
+// (AGORA-2102) Is `assign vY use vT` (statement sr) an owner given to a borrow:
+// T a temporary or a binding with a drop flag of its own (4096), Y a `: ~`
+// cursor that `__rhs` binds to a borrow (`let Y use vZ`, Z a parameter or a
+// binding, no view, not handed over for good, __moved_on), of a type that is no
+// number and no struct of numbers and views alone? (C.Elab's
+// borrowGivenOwnerB.)
+@ __borrow_given_owner TlMod m inout TlSt t i sr i y → b {
+    : i p . t p
+    ? != ( __lnw m p sr ) 4 { ^ F } {}
+    ? ! & ( __eq ( __lw m p sr 2 ) `use` ) ( __vref ( __lw m p sr 3 ) ) { ^ F } {}
+    ? | != ( __vkind m p y ) 1 == 0 & ( __vflags m p y ) 1 { ^ F } {}
+    : i tv ( __pint_from ( __lw m p sr 3 ) 1 )
+    ? ! | == ( __vkind m p tv ) 2 & == ( __vkind m p tv ) 1 != 0 & ( __vflags_raw m p tv ) 4096 { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ i l 0
+    ~ < l nl {
+        ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __is_id ( __wd m p l 1 ) y ) {
+            ? ! & ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ F } {}
+            : i z ( __pint_from ( __wd m p l 3 ) 1 )
+            : i kz ( __vkind m p z )
+            ? | ! | == kz 0 == kz 1 | ( __in . t views z ) ( __moved_on m t y z ) { ^ F } {}
+            ^ ?? ( __vlean m t z ) {
+                T ty → ! | ( __eq ( string_data ty ) `.int` ) ( __nums_views ( string_data ty ) )
+                F _ → F
+            }
+        } {}
+        = l + l 1
+    }
+    ^ F
 }
 
 // The variable a `: ~` cursor `y` is bound from: `y`'s only `let`, `let y
@@ -10151,6 +10184,9 @@ $ `marks.nu`
             ( __rcall r li + a 1 b ti )
             ^ @ !b String { T T }
         } {}
+        // (AGORA-2102) a cursor given an owner in a block of its own: a borrow
+        // on some runs and an owner on others, which one binding of A2's is not
+        ? ( __borrow_given_owner m t r0 y ) { ^ @ !b String { F ( __u m p `a borrow given a value of its own on some paths` ) } } {}
         // (AGORA-1105) an owner given a String's or a Vec's value that a
         // binding holds without owning it (a view, a borrowed parameter):
         // nurlc copies it there, a step A2's `assign` of the borrow is not

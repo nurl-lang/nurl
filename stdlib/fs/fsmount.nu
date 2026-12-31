@@ -747,6 +747,7 @@ $ `stdlib/fs/ext4fmt.nu`
         : b d ( fatfs_is_dir rp )
         ( __fsm_st_set 0 ? d 2 1 )
         ( __fsm_st_set 1 ? d 0 ( fatfs_stat_size rp ) )
+        ( __fsm_st_set 5 ( fatfs_stat_id rp ) )
         ( __fsm_st_set 4 ? d 16749 33060 )  // 040555 / 0100444: FAT has no permissions
         ( __fsm_st_set 6 1 )
         ( __fsm_st_set 7 + m 2 )
@@ -773,6 +774,7 @@ $ `stdlib/fs/ext4fmt.nu`
         : b d ( fatfs_is_dir_handle ( __fsm_hf h ) )
         ( __fsm_st_set 0 ? d 2 1 )
         ( __fsm_st_set 1 ? d 0 ( fatfs_size ( __fsm_hf h ) ) )
+        ( __fsm_st_set 5 ( fatfs_handle_id ( __fsm_hf h ) ) )
         ( __fsm_st_set 4 ? d 16749 33060 )
         ( __fsm_st_set 6 1 )
         ( __fsm_st_set 7 + ( __fsm_hm h ) 2 )

@@ -56,7 +56,12 @@ $ `stdlib/std/bytes.nu`
     i base  // …where the first one went
     i limit  // how many bytes may be produced; -1: any number
     i window  // how far back a match may reach
+    i pause  // a block stops where `at` has come so far, to go on in the next call
+    b more  // the input goes on: a block stops before it wants what is not there
 }
+
+// No symbol of a block, a length with its distance, takes more bits.
+: i INFL_SYMBOL_BITS 48
 
 // The room ahead of `at` for one round of the loops below, whatever an entry's
 // bytes could say: four of them, a word and a register.
@@ -248,7 +253,7 @@ $ `stdlib/std/bytes.nu`
     : i before ( slice_len [u] history )
     : ( Vec u ) out ( vec_zeroed [u] + + before ? < cap INFL_CHUNK cap INFL_CHUNK INFL_SLOP )
     ( slice_copy [u] ( slice_from_vec [u] out ) history )
-    ^ @ Infl { 0 0 0 0 out before before limit window }
+    ^ @ Infl { 0 0 0 0 out before before limit window 9223372036854775807 F }
 }
 
 // Whether `n` more bytes are within the limit.
@@ -777,33 +782,62 @@ simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) 
 // making, for as many bits as that length.
 : i INFL_LONG 9
 
-// A block's symbols. `about` is the length of its end's code, `codes` its two
-// codes; `dist` is made and `lit` is not. For the fixed codes `about` is 0 and
-// both are made.
-@ __infl_block inout Infl s ( Slice u ) src i about ( Slice i ) codes ( Slice u32 ) lit ( Slice u32 ) dist inout InflWide x → v {
+// The block that is being read, from its header on until it ends.
+: InflOpen {
+    i kind  // INFL_CLOSED, or one of the three below
+    b last  // it is the stream's last one
+    i left  // stored: bytes to come
+    i about  // the length of its end's code; 0 for the fixed codes
+    b plain  // the first two tables are made
+    b wide  // the third one is
+}
+
+: i INFL_CLOSED 0
+: i INFL_STORED 1
+: i INFL_FIXED 2
+: i INFL_DYNAMIC 3
+
+// A block's symbols, up to its end, which closes `o`, or a pause. `codes` are its
+// two codes; of the tables `dist` is made, and `lit` is once `o.plain`. For the
+// fixed codes both are.
+@ __infl_block inout Infl s ( Slice u ) src inout InflOpen o ( Slice i ) codes ( Slice u32 ) lit ( Slice u32 ) dist inout InflWide x → v {
     : i near - ( slice_len [u] src ) 16
-    : b long & >= about INFL_LONG >= . s window 32768
-    : ~ b wide F
-    : ~ b plain == about 0
-    ~ == . s err 0 {
+    : b long & >= . o about INFL_LONG >= . s window 32768
+    ~ & == . s err 0 < . s at . s pause {
         ? & & & long < . s pos near >= . s at INFL_KEEP | < . s limit 0 <= + INFL_CHUNK INFL_SLOP - . s limit - . s at . s base {
             : ( Slice i ) code ( slice_window [i] codes 0 INFL_CODE_SIZE )
-            ? ! wide {
-                ( __infl_widen x code ( slice_window [i] codes INFL_CODE_SIZE INFL_CODE_SIZE ) ? > about INFL_WIDE_BITS INFL_WIDE_BITS about )
-                = wide T
+            ? ! . o wide {
+                ( __infl_widen x code ( slice_window [i] codes INFL_CODE_SIZE INFL_CODE_SIZE ) ? > . o about INFL_WIDE_BITS INFL_WIDE_BITS . o about )
+                = . o wide T
             } {}
             ( __infl_room s + INFL_CHUNK INFL_SLOP )
-            ? ( __infl_wide s src code dist ( slice_from_vec [u] . x table ) ) { ^ } {}
+            ? ( __infl_wide s src code dist ( slice_from_vec [u] . x table ) ) { = . o kind INFL_CLOSED ^ } {}
         } {
-            ? ! plain {
+            ? ! . o plain {
                 ( __infl_table ( slice_window [i] codes 0 INFL_CODE_SIZE ) INFL_FOR_LIT INFL_LIT_BITS lit )
-                = plain T
+                = . o plain T
             } {}
             ( __infl_room s INFL_SLOP )
-            ? ( __infl_fast s src lit dist ? & long < . s at INFL_KEEP INFL_KEEP ( vec_len [u] . s out ) ) { ^ } {}
+            ? ( __infl_fast s src lit dist ? & long < . s at INFL_KEEP INFL_KEEP ( vec_len [u] . s out ) ) { = . o kind INFL_CLOSED ^ } {}
             ? != . s err 0 { ^ } {}
             ( __infl_room s INFL_SLOP )
-            ? ( __infl_step s src lit dist ) { ^ } {}
+            // The last bits there are may be a symbol, the end of the stream among
+            // them, or the first ones of one: then they stay for the next call.
+            : b few & . s more < + . s cnt << - ( slice_len [u] src ) . s pos 3 INFL_SYMBOL_BITS
+            : i pos . s pos
+            : u64 bits . s bits
+            : i cnt . s cnt
+            : i at . s at
+            : b end ( __infl_step s src lit dist )
+            ? & few & != . s err 0 != . s err INFL_LIMIT {
+                = . s pos pos
+                = . s bits bits
+                = . s cnt cnt
+                = . s at at
+                = . s err 0
+                ^
+            } {}
+            ? end { = . o kind INFL_CLOSED ^ } {}
         }
     }
 }
@@ -836,7 +870,8 @@ simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) 
     ^ # ( Vec u32 ) w
 }
 
-@ __infl_stored inout Infl s ( Slice u ) src → v {
+// The header of a stored block: how many bytes it has.
+@ __infl_stored inout Infl s ( Slice u ) src inout InflOpen o → v {
     // On to the next whole byte; those read ahead go back to the input.
     = . s pos - . s pos >> . s cnt 3
     = . s bits 0
@@ -845,14 +880,24 @@ simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) 
     ? > . s pos - n 4 { = . s err INFL_CUT ^ } {}
     : i length ( slice_u16_le src . s pos )
     : i check ( slice_u16_le src + . s pos 2 )
+    ? & ! . s more > length - n + . s pos 4 { = . s err INFL_CUT ^ } {}
     = . s pos + . s pos 4
-    ? > length - n . s pos { = . s err INFL_CUT ^ } {}
     ? != ^^ length check 65535 { = . s err INFL_LENGTH ^ } {}
     ? ! ( __infl_may s length ) { ^ } {}
-    ( __infl_room s length )
-    ( slice_copy [u] ( slice_window [u] ( slice_from_vec [u] . s out ) . s at length ) ( slice_window [u] src . s pos length ) )
-    = . s at + . s at length
-    = . s pos + . s pos length
+    = . o left length
+    = . o kind INFL_STORED
+}
+
+// Its bytes, as many as are there.
+@ __infl_copy inout Infl s ( Slice u ) src inout InflOpen o → v {
+    : i there - ( slice_len [u] src ) . s pos
+    : i n ? < there . o left there . o left
+    ( __infl_room s n )
+    ( slice_copy [u] ( slice_window [u] ( slice_from_vec [u] . s out ) . s at n ) ( slice_window [u] src . s pos n ) )
+    = . s at + . s at n
+    = . s pos + . s pos n
+    = . o left - . o left n
+    ? == . o left 0 { = . o kind INFL_CLOSED } {}
 }
 
 // The place of the k-th length sent, in the order 16 17 18 0 8 7 9 6 10 5 11 4
@@ -861,9 +906,9 @@ simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) 
     ^ ? < k 12 & >> 156687220093241904 * 5 k 31 & >> 16154440812 * 5 - k 12 31
 }
 
-// `lens`, `codes` and `tables` are scratch: 320 lengths, a code and a table of
-// each kind.
-@ __infl_dynamic inout Infl s ( Slice u ) src ( Slice u ) lens ( Slice i ) codes ( Slice u32 ) tables inout InflWide x → v {
+// The header of a block with codes of its own, into `codes` and `tables`: a code
+// and a table of each kind. `lens` is scratch, 320 lengths.
+@ __infl_dynamic inout Infl s ( Slice u ) src inout InflOpen o ( Slice u ) lens ( Slice i ) codes ( Slice u32 ) tables → v {
     : i nlit + 257 ( __infl_take s src 5 )
     : i ndist + 1 ( __infl_take s src 5 )
     : i nlens + 4 ( __infl_take s src 4 )
@@ -902,42 +947,104 @@ simd @ __infl_wide inout Infl s ( Slice u ) src ( Slice i ) codes ( Slice u32 ) 
             ~ < k stop { ( slice_put [u] lens k same ) = k + k 1 }
         }
     }
-    : ( Slice u32 ) lit ( slice_window [u32] tables 0 INFL_LIT_SIZE )
-    : ( Slice u32 ) dist ( slice_window [u32] tables INFL_LIT_SIZE INFL_DIST_SIZE )
     : i about # i ( slice_at [u] lens 256 )
     ? | | == about 0
     ! ( __infl_sort ( slice_window [u] lens 0 nlit ) INFL_FOR_LIT code )
     ! ( __infl_sort ( slice_window [u] lens nlit ndist ) INFL_FOR_DIST dcode ) { = . s err INFL_CODE ^ } {}
-    ( __infl_table dcode INFL_FOR_DIST INFL_DIST_BITS dist )
-    ( __infl_block s src about codes lit dist x )
+    ( __infl_table dcode INFL_FOR_DIST INFL_DIST_BITS ( slice_window [u32] tables INFL_LIT_SIZE INFL_DIST_SIZE ) )
+    = . o kind INFL_DYNAMIC
+    = . o about about
+    = . o plain F
+    = . o wide F
+}
+
+// What the blocks of a stream are decoded with, kept from one to the next.
+: InflWork {
+    ( Vec u ) lens
+    ( Vec i ) codes
+    ( Vec u32 ) tables
+    InflWide wide
+    InflOpen open
+}
+
+@ _infl_work → InflWork {
+    ^ @ InflWork { ( vec_new [u] ) ( vec_new [i] ) ( vec_new [u32] ) @ InflWide { ( vec_new [u] ) ( vec_new [i] ) ( vec_new [i] ) } @ InflOpen { INFL_CLOSED F 0 0 F F } }
+}
+
+// The next block's header.
+@ __infl_open inout Infl s ( Slice u ) src inout InflWork w → v {
+    = . . w open last == 1 ( __infl_take s src 1 )
+    : i kind ( __infl_take s src 2 )
+    ? != . s err 0 { ^ } {}
+    ? == kind 0 { ( __infl_stored s src . w open ) ^ } {}
+    ? == kind 1 {
+        = . . w open kind INFL_FIXED
+        = . . w open about 0
+        = . . w open plain T
+        ^
+    } {}
+    ? == kind 3 { = . s err INFL_BLOCK ^ } {}
+    ( vec_resize_zeroed [u] . w lens 320 )
+    ( vec_resize_zeroed [u32] . w tables + INFL_LIT_SIZE INFL_DIST_SIZE )
+    ( vec_resize_zeroed [i] . w codes * 2 INFL_CODE_SIZE )
+    ( __infl_dynamic s src . w open ( slice_from_vec [u] . w lens ) ( slice_from_vec [i] . w codes ) ( slice_from_vec [u32] . w tables ) )
+}
+
+// On in the open block: to its end, a pause or an error.
+@ __infl_body inout Infl s ( Slice u ) src inout InflWork w → v {
+    ? == . . w open kind INFL_STORED { ( __infl_copy s src . w open ) ^ } {}
+    ? == . . w open kind INFL_FIXED {
+        : ( Vec u32 ) fixed ( __infl_fixed )
+        : ( Slice u32 ) t ( slice_from_vec [u32] fixed )
+        ( __infl_block s src . w open ( slice_empty [i] ) ( slice_window [u32] t 0 INFL_LIT_SIZE ) ( slice_window [u32] t INFL_LIT_SIZE INFL_DIST_SIZE ) . w wide )
+        ^
+    } {}
+    : ( Slice u32 ) t ( slice_from_vec [u32] . w tables )
+    ( __infl_block s src . w open ( slice_from_vec [i] . w codes ) ( slice_window [u32] t 0 INFL_LIT_SIZE ) ( slice_window [u32] t INFL_LIT_SIZE INFL_DIST_SIZE ) . w wide )
 }
 
 // Drive the blocks of `src`. `partial`: an input that ends where a block does
 // is whole (a sync flush), though none of them was the last.
 @ _infl_run inout Infl s ( Slice u ) src b partial → v {
-    : ( Vec u ) lens ( vec_new [u] )
-    : ( Vec u32 ) tables ( vec_new [u32] )
-    : ( Vec i ) codes ( vec_new [i] )
-    : ~ InflWide x @ InflWide { ( vec_new [u] ) ( vec_new [i] ) ( vec_new [i] ) }
-    : ~ b last F
-    ~ & ! last == . s err 0 {
+    : ~ InflWork w ( _infl_work )
+    ~ T {
         ? & partial & >= . s pos ( slice_len [u] src ) == . s cnt 0 { ^ } {}
-        = last == 1 ( __infl_take s src 1 )
-        : i kind ( __infl_take s src 2 )
-        ? != . s err 0 { ^ } {}
-        ? == kind 0 { ( __infl_stored s src ) } {
-            ? == kind 1 {
-                : ( Vec u32 ) fixed ( __infl_fixed )
-                : ( Slice u32 ) t ( slice_from_vec [u32] fixed )
-                ( __infl_block s src 0 ( slice_empty [i] ) ( slice_window [u32] t 0 INFL_LIT_SIZE ) ( slice_window [u32] t INFL_LIT_SIZE INFL_DIST_SIZE ) x )
-            } {
-                ? == kind 2 {
-                    ( vec_resize_zeroed [u] lens 320 )
-                    ( vec_resize_zeroed [u32] tables + INFL_LIT_SIZE INFL_DIST_SIZE )
-                    ( vec_resize_zeroed [i] codes * 2 INFL_CODE_SIZE )
-                    ( __infl_dynamic s src ( slice_from_vec [u] lens ) ( slice_from_vec [i] codes ) ( slice_from_vec [u32] tables ) x )
-                } { = . s err INFL_BLOCK }
-            }
-        }
+        ( __infl_open s src w )
+        ? == . s err 0 { ( __infl_body s src w ) } {}
+        ? | != . s err 0 . . w open last { ^ } {}
     }
+}
+
+: i INFL_WAITS 0  // for more input
+: i INFL_ON 1  // call again
+: i INFL_DONE 2  // the last block has ended, or there was an error
+
+// A stream that is handed over in pieces: `src` is what there is of it. Goes on
+// with the open block, or opens the next one.
+@ _infl_on inout Infl s ( Slice u ) src inout InflWork w → i {
+    ? == . . w open kind INFL_CLOSED {
+        : i pos . s pos
+        : u64 bits . s bits
+        : i cnt . s cnt
+        ( __infl_open s src w )
+        // (Where every byte was read, what looks like an error may be the lack
+        // of the next. A header has fewer than 600 bytes.)
+        ? & & . s more != . s err 0 | == . s err INFL_CUT >= . s pos ( slice_len [u] src ) {
+            = . s pos pos
+            = . s bits bits
+            = . s cnt cnt
+            = . s err 0
+            = . . w open kind INFL_CLOSED
+            ^ INFL_WAITS
+        } {}
+        ? != . s err 0 { ^ INFL_DONE } {}
+    } {}
+    ( __infl_body s src w )
+    ? != . s err 0 { ^ INFL_DONE } {}
+    ? == . . w open kind INFL_CLOSED { ^ ? . . w open last INFL_DONE INFL_ON } {}
+    ? >= . s at . s pause { ^ INFL_ON } {}
+    ? . s more { ^ INFL_WAITS } {}
+    // (A stored block's bytes: they ended before it.)
+    = . s err INFL_CUT
+    ^ INFL_DONE
 }

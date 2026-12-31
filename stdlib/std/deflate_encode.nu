@@ -14,6 +14,7 @@
 // it looks at more than one match for a byte.
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
 $ `stdlib/std/code_lengths.nu`
 
 // ── Tokens ───────────────────────────────────────────────────────────
@@ -134,14 +135,26 @@ inline @ __defl_match i length i dist → i {
     = . d cnt & all 7
 }
 
+// On to a whole byte.
+@ _defl_pad inout Defl d → v {
+    ( __defl_room d 8 )
+    ? > . d cnt 0 { ( __defl_put d 0 - 8 . d cnt ) } {}
+}
+
 // What is written, on to a whole byte.
 @ _defl_bytes sink Defl whole → ( Vec u ) {
     : ~ Defl d whole
-    ( __defl_room d 8 )
-    ? > . d cnt 0 { ( __defl_put d 0 - 8 . d cnt ) } {}
+    ( _defl_pad d )
     : ( Vec u ) out . d out
     ( vec_truncate [u] out . d at )
     ^ out
+}
+
+// The whole bytes written so far go on the end of `out`; what is left is less
+// than one.
+@ _defl_drain inout Defl d ( Vec u ) out → v {
+    ( bytes_extend_slice out ( slice_window [u] ( slice_from_vec [u] . d out ) 0 . d at ) )
+    = . d at 0
 }
 
 // An empty stored block: whatever was written before it can be read once this

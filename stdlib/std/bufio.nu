@@ -46,6 +46,13 @@
 //                                                     filter that must not
 //                                                     rewrite line endings
 //                                                     needs.
+//   ( bufreader_read_line_lf br dst ended ) → b     the same, without the '\n'
+//                                                     alone: a '\r' is data,
+//                                                     and `ended` (`inout b`)
+//                                                     says whether there was
+//                                                     a '\n'. What a tool
+//                                                     that changes what is in
+//                                                     a line wants.
 //   ( bufreader_eof br )               → b          T once fully drained
 //   ( bufreader_error br )             → b          T once a read failed
 //                                                     (the end was not the
@@ -277,10 +284,9 @@ raw : BufReaderImpl { i h ( Vec u ) buf i start i end i eof i owns i scratch i e
 @ bufreader_read_line_into BufReader br String dst → b {
     : *BufReaderImpl r ( __br br )
     : i len ( __bufreader_next_line r )
-    ( string_clear dst )
-    ? < len 0 { ^ F } {}
+    ? < len 0 { ( string_clear dst ) ^ F } {}
     : *u buf ( vec_data [u] . r buf )
-    ( string_push_bytes dst # *u + # i buf . r scratch len )
+    ( string_set_bytes dst # *u + # i buf . r scratch len )
     ^ T
 }
 
@@ -297,14 +303,39 @@ raw : BufReaderImpl { i h ( Vec u ) buf i start i end i eof i owns i scratch i e
 @ bufreader_read_line_raw BufReader br String dst → b {
     : *BufReaderImpl r ( __br br )
     : i len ( __bufreader_next_line r )
-    ( string_clear dst )
-    ? < len 0 { ^ F } {}
+    ? < len 0 { ( string_clear dst ) ^ F } {}
     : *u buf ( vec_data [u] . r buf )
     : i off . r scratch
     // `start` is the next unconsumed byte, so the span [off, start) is
     // the line plus whatever terminated it.
     : i raw - . r start off
-    ( string_push_bytes dst # *u + # i buf off raw )
+    ( string_set_bytes dst # *u + # i buf off raw )
+    ^ T
+}
+
+// The next line without its `\n` and with every other byte it has: a `\r`
+// before the newline is data here, as it is to every tool that changes what is
+// in a line. `ended` says whether there was a newline, which the last line of
+// a file may not have. F at the end of the input, `dst` cleared.
+@ bufreader_read_line_lf BufReader br String dst inout b ended → b {
+    : *BufReaderImpl r ( __br br )
+    // Most lines lie whole in the buffer.
+    : i nl ( __bufreader_find_nl r )
+    ? >= nl 0 {
+        : i from . r start
+        ( string_set_bytes dst # *u + # i ( vec_data [u] . r buf ) from - nl from )
+        = . r start + nl 1
+        = ended T
+        ^ T
+    } {}
+    = ended F
+    ? < ( __bufreader_next_line r ) 0 { ( string_clear dst ) ^ F } {}
+    : *u buf ( vec_data [u] . r buf )
+    : i off . r scratch
+    // (The line is [off, start), its terminator with it: never empty.)
+    : i last - . r start 1
+    = ended == # i . buf last 10
+    ( string_set_bytes dst # *u + # i buf off - ? ended last + last 1 off )
     ^ T
 }
 

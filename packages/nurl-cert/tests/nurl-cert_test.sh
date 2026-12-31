@@ -7295,6 +7295,79 @@ NU
 if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/rcv.out" && grep -q "term: Cert.elab" "$UR/rcv.out" && [ "$brc" = 3 ] && grep -q "^refused" "$UR/rcm.out"; then
     ok "a closure parameter handed to recover, one over the caller's Vec: accepted; run after its Vec ended: refused"
 else bad "a closure parameter handed to recover (certify rc $crc, after its Vec ended $brc)"; tail -n 3 "$UR/rcv.out" "$UR/rcm.out"; fi
+
+echo "== 3z14. a name that is a borrow on one path and an owner on another (AGORA-2102, AGORA-2104)"
+# One binding of A2's is one or the other, so the function has no term: it is
+# assumed, by name, and the rest of the program checked. (jo: json_obj_get's
+# answer is lent, or nothing; its payload, or a value made there. jb: two lent
+# payloads. cb: a cursor given an owner in a branch.)
+cat > "$UR/jo.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/ext/json.nu`
+
+@ f Json p → String {
+    ^ ( string_from ( json_as_str ?? ( json_obj_get p `name` ) { T v → v F _ → @ Json { JNull } } ) )
+}
+
+@ main → i {
+    : Json o ( json_obj_new )
+    ( json_obj_set o `name` ( json_str_lit `x` ) )
+    : String r ( f o )
+    ^ - ( string_len r ) 1
+}
+NU
+cat > "$UR/jb.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/ext/json.nu`
+
+@ named Json ts → i {
+    ?? ( json_arr_get ts 0 ) {
+        T t → {
+            : Json f ?? ( json_obj_get t `function` ) { T x → x F → t }
+            ^ ?? ( json_obj_get f `name` ) { T v → ( nurl_str_len ( json_str_data v ) ) F → 0 }
+        }
+        F → {}
+    }
+    ^ 0
+}
+
+@ main → i {
+    ^ ?? ( json_parse `[{"name":"abc"}]` ) { T j → - ( named j ) 3 F e → 1 }
+}
+NU
+cat > "$UR/cb.nu" <<'NU'
+$ `stdlib/core/string.nu`
+
+@ clean String t → i {
+    : String trimmed ( string_trim t )
+    : ~ String body trimmed
+    ? > ( string_len trimmed ) 2 {
+        : String inner ( string_from `ab` )
+        = body inner
+    } {}
+    ^ ( string_len body )
+}
+
+@ main → i {
+    : String s ( string_from `abc` )
+    ^ - ( clean s ) 2
+}
+NU
+bo=""
+for x in "jo f" "jb named" "cb clean"; do
+    set -- $x
+    "$C" certify "$UR/$1.nu" "${CA[@]}" > "$UR/$1.out" 2>&1 || bo="$bo $1:exit"
+    grep -q "^accepted" "$UR/$1.out" || bo="$bo $1:verdict"
+    python3 - "$UR/$1.cert/manifest.json" "$2" <<'EOF2' || bo="$bo $1:status"
+import json, sys
+f = {f["name"]: f for f in json.load(open(sys.argv[1], encoding="utf-8"))["coverage"]["functions"]}
+sys.exit(0 if f[sys.argv[2]]["status"] == "unsupported" and f["main"]["status"] == "conditional" else 1)
+EOF2
+done
+if [ -z "$bo" ]; then ok "a name that is a borrow on one path and an owner on another: its function assumed, by name, the program accepted (3 programs)"
+else bad "a name that is a borrow on one path and an owner on another:$bo"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"

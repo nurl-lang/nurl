@@ -23,7 +23,10 @@ $ `stdlib/std/channel.nu`
 
 @ element → i { ~ T { : [i a [i | 1 { break }] } ^ 0 }
 
-// A select whose every arm leaves is no value either.
+// A select is a statement, and no value either.
 @ select ( Channel i ) a → i { ~ T { : i y + 1 ?? { [i] a → x { break } } } ^ 0 }
+
+// (…nor for a binding: the error stands there, not in the select's own text.)
+@ bound ( Channel i ) a → i { ~ T { : i y ?? { [i] a → x { break } } } ^ 0 }
 
 @ main → i { ^ 0 }

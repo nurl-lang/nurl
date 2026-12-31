@@ -21,7 +21,7 @@
 #  fibers accept on; a text of n bytes against a pattern of four stars; a gauge
 #  that a callback answers for n sets of attributes, read three times; a text
 #  whose end is looked at after each of n appends; a server-sent event of n
-#  lines.
+#  lines; n small gzip members in one piece.
 #
 #  Four counts, and random numbers that are the same in every run, so the gate
 #  depends on no clock, no machine and no chance: the steps the
@@ -142,6 +142,7 @@ $ `stdlib/fs/fatfs.nu`
 $ `stdlib/fs/fatfmt.nu`
 $ `stdlib/net/socket.nu`
 $ `stdlib/ext/mcp_tasks.nu`
+$ `stdlib/ext/compress.nu`
 $ `stdlib/std/async.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/atomic.nu`
@@ -566,6 +567,19 @@ $ `stdlib/std/thread.nu`
     ^ ? == ( string_len . ev data ) - * 2 n 1 1 0
 }
 
+// n gzip members of one byte each, unpacked from one piece.
+@ gzip_members i n → i {
+    : ( Vec u ) one ?? ( gzip_compress ( bytes_from_str `x` ) ) { T v → v F _ → { ^ 0 } }
+    : ( Vec u ) all ( vec_new [u] )
+    : ~ i k 0
+    ~ < k n { ( vec_extend [u] all ( vec_clone [u] one ) ) = k + k 1 }
+    : ( Vec u ) out ( vec_new [u] )
+    : ~ Gunzip z ( gunzip_init 0 )
+    ?? ( gunzip_update z all out ) { T _ → {} F _ → { ^ 0 } }
+    ?? ( gunzip_final z out ) { T _ → {} F _ → { ^ 0 } }
+    ^ ? == ( vec_len [u] out ) n 1 0
+}
+
 @ main → i {
     : s op ( nurl_argv 1 )
     : i n ( nurl_str_to_int ( nurl_argv 2 ) )
@@ -594,6 +608,7 @@ $ `stdlib/std/thread.nu`
     ? != 0 ( nurl_str_eq op `suffixes` ) { = ok ( suffixes n ) } {}
     ? != 0 ( nurl_str_eq op `event_lines` ) { = ok ( event_lines n ) } {}
     ? != 0 ( nurl_str_eq op `observed` ) { = ok ( observed n ) } {}
+    ? != 0 ( nurl_str_eq op `gzip_members` ) { = ok ( gzip_members n ) } {}
     ? ( string_starts_with ( string_from op ) `fat_` ) { = ok ( fat_files n op ) } {}
     ^ ? == ok 1 0 1
 }
@@ -629,7 +644,7 @@ for spec in xml_children:1000:440 xml_attributes:1000:440 xml_comments:1000:440 
             tcp_connections:400:440 sets_merged:500:560 set_history:500:440 ring_members:300:560 \
             cluster:500:440 open_sockets:500:440 \
             fat_creates:500:440 fat_lookups:500:440 fat_renames:500:440 \
-            fat_listing:500:440 mcp_polls:500:440 job_rounds:500:440 accepts:100:440 globs:150:440 suffixes:500:440 event_lines:500:440 observed:250:440; do
+            fat_listing:500:440 mcp_polls:500:440 job_rounds:500:440 accepts:100:440 globs:150:440 suffixes:500:440 event_lines:500:440 observed:250:440 gzip_members:500:440; do
     IFS=: read -r op n limit <<< "$spec"
     read -r s1 b1 c1 m1 <<< "$(counts "$op" "$n")"
     read -r s4 b4 c4 m4 <<< "$(counts "$op" $((4 * n)))"

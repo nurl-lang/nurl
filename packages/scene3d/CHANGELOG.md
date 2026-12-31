@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.2] — 2026-12-31
+
+Requires NURL 0.107.0.
+
+### Performance
+
+- `pose_at`, `pose_all` and `scene_problem` take time by the number of nodes, not by its square, where they hang deep under each other: a chain of 30,000 took seconds.
+- `scene_problem` looks through the joints of a mesh once, however many nodes wear it.
+
 ## [0.1.1] — 2026-12-30
 
 Requires NURL 0.107.0.
