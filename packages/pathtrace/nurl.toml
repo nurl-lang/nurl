@@ -1,6 +1,6 @@
 [package]
 name = "pathtrace"
-version = "0.1.0"
+version = "0.1.1"
 nurl-version = "0.107.0"
 license = "MIT OR Apache-2.0"
 description = "Draws a scene3d scene by following light, in pure NURL: a path tracer on NVIDIA cards and on the CPU, written entirely in checked kernels. Meshes and millions of instances, glTF materials that keep their energy, lamps with soft shadows, a physical sky with clouds, mist, stars and northern lights, land and water as height fields, smoke, fire and Gaussian splats; lens and motion blur, noise taken away over space and time, and a film curve at the end."
