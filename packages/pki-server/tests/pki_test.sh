@@ -32,6 +32,11 @@ trap cleanup EXIT
 
 fail() { echo "FAIL: $*"; exit 1; }
 
+# Does standard input hold this text? (All of it is read: `grep -q` leaves at the
+# first match, and what writes to it still, curl or python, is then told that nobody
+# reads any more, which `pipefail` makes a failure of the whole.)
+holds() { local all; all="$(cat)"; [[ "$all" == *"$1"* ]]; }
+
 # JSON field extraction. The previous suite used a greedy sed, which
 # silently matched "ca_certificate" when asked for "certificate" — so
 # the OpenSSL chain check was verifying the CA against itself.
@@ -129,7 +134,7 @@ run_suite() {
     # ── Test 2: GET /ca-cert ──────────────────────────────────────────
     echo "--> Test 2: GET /ca-cert"
     curl -sf "http://127.0.0.1:$PORT/ca-cert" >"$WORK/ca.json"
-    jget ca_certificate <"$WORK/ca.json" | grep -q "BEGIN CERTIFICATE" || fail "ca-cert missing PEM"
+    jget ca_certificate <"$WORK/ca.json" | holds "BEGIN CERTIFICATE" || fail "ca-cert missing PEM"
 
     # ── Test 3: POST /init ────────────────────────────────────────────
     echo "--> Test 3: POST /init"
@@ -231,7 +236,7 @@ req = urllib.request.Request("http://127.0.0.1:%s/revoke" % port, data=body,
 sys.stdout.write(urllib.request.urlopen(req).read().decode())
 PY
     [ "$(jget status <"$WORK/revoke100.json")" = "success" ] || fail "revoke response not success"
-    jget crl <"$WORK/revoke100.json" | grep -q "BEGIN X509 CRL" || fail "revoke response missing updated CRL"
+    jget crl <"$WORK/revoke100.json" | holds "BEGIN X509 CRL" || fail "revoke response missing updated CRL"
     [ "$(jget serial <"$WORK/revoke100.json")" = "$OP100_SERIAL" ] || fail "revoked the wrong serial"
 
     # Revoking the operational certificate also invalidates dev-100's
@@ -253,13 +258,13 @@ PY
 
     # ── Test 8: Web UI pages ──────────────────────────────────────────
     echo "--> Test 8: Web UI pages"
-    curl -sf "http://127.0.0.1:$PORT/" | grep -q "Welcome to your Private PKI Service" || fail "index page"
-    curl -sf "http://127.0.0.1:$PORT/request-cert" | grep -q "Request a New Certificate" || fail "request-cert page"
-    curl -sf "http://127.0.0.1:$PORT/revoke" | grep -q "Revoke a Certificate" || fail "revoke page"
-    curl -sf "http://127.0.0.1:$PORT/api" | grep -q "REST API Documentation" || fail "api docs page"
-    curl -sf "http://127.0.0.1:$PORT/api" | grep -q "CA signature algorithm" || fail "api docs missing algorithm"
-    curl -sf "http://127.0.0.1:$PORT/css/style.css" | grep -q ":root" || fail "css stylesheet"
-    curl -sf "http://127.0.0.1:$PORT/js/app.js" | grep -q "copy-btn" || fail "app.js not served"
+    curl -sf "http://127.0.0.1:$PORT/" | holds "Welcome to your Private PKI Service" || fail "index page"
+    curl -sf "http://127.0.0.1:$PORT/request-cert" | holds "Request a New Certificate" || fail "request-cert page"
+    curl -sf "http://127.0.0.1:$PORT/revoke" | holds "Revoke a Certificate" || fail "revoke page"
+    curl -sf "http://127.0.0.1:$PORT/api" | holds "REST API Documentation" || fail "api docs page"
+    curl -sf "http://127.0.0.1:$PORT/api" | holds "CA signature algorithm" || fail "api docs missing algorithm"
+    curl -sf "http://127.0.0.1:$PORT/css/style.css" | holds ":root" || fail "css stylesheet"
+    curl -sf "http://127.0.0.1:$PORT/js/app.js" | holds "copy-btn" || fail "app.js not served"
 
     curl -sfI "http://127.0.0.1:$PORT/" >"$WORK/head.txt"
     grep -qi "content-security-policy:.*script-src 'self'" "$WORK/head.txt" || fail "missing CSP"
@@ -363,7 +368,7 @@ PY
     jget certificate <"$WORK/csr.json" >"$WORK/client.crt"
     # The subject key stays whatever the requester generated (EC here),
     # while the issuer signature follows the CA.
-    openssl x509 -in "$WORK/client.crt" -noout -text 2>/dev/null | grep -q "id-ecPublicKey" \
+    openssl x509 -in "$WORK/client.crt" -noout -text 2>/dev/null | holds "id-ecPublicKey" \
         || fail "CSR-issued cert lost the requester's EC key"
 
     # A tampered CSR must not pass its own self-signature check.
@@ -400,13 +405,13 @@ PY
     openssl asn1parse -in "$WORK/ca.crl.pem" -inform PEM >/dev/null 2>&1 || fail "CRL is not well-formed DER"
     openssl crl -in "$WORK/ca.crl.pem" -noout -text >/dev/null 2>&1 || fail "OpenSSL cannot parse the CRL"
 
-    openssl x509 -in "$WORK/ca.crt" -noout -text 2>/dev/null | grep -q "CA:TRUE" \
+    openssl x509 -in "$WORK/ca.crt" -noout -text 2>/dev/null | holds "CA:TRUE" \
         || fail "CA cert missing basicConstraints CA:TRUE"
-    openssl x509 -in "$WORK/ca.crt" -noout -text 2>/dev/null | grep -q "Certificate Sign" \
+    openssl x509 -in "$WORK/ca.crt" -noout -text 2>/dev/null | holds "Certificate Sign" \
         || fail "CA cert missing keyCertSign"
-    openssl x509 -in "$WORK/dev100-op.crt" -noout -text 2>/dev/null | grep -q "CA:FALSE" \
+    openssl x509 -in "$WORK/dev100-op.crt" -noout -text 2>/dev/null | holds "CA:FALSE" \
         || fail "leaf cert missing basicConstraints CA:FALSE"
-    openssl x509 -in "$WORK/dev100-op.crt" -noout -text 2>/dev/null | grep -q "Authority Key Identifier" \
+    openssl x509 -in "$WORK/dev100-op.crt" -noout -text 2>/dev/null | holds "Authority Key Identifier" \
         || fail "leaf cert missing authorityKeyIdentifier"
 
     if [ "$ALG" = "p256" ]; then
@@ -419,7 +424,7 @@ PY
         # OpenSSL < 3.5 has no ML-DSA, so a chain build is not available
         # here; the signature is verified by the in-process smoke tests.
         openssl x509 -in "$WORK/ca.crt" -noout -text 2>/dev/null \
-            | grep -q "2.16.840.1.101.3.4.3.18" || fail "PQ CA is not ML-DSA-65"
+            | holds "2.16.840.1.101.3.4.3.18" || fail "PQ CA is not ML-DSA-65"
         echo "    ML-DSA OIDs present; chain verify skipped (OpenSSL $(openssl version -v | cut -d' ' -f2) has no ML-DSA)"
     fi
 

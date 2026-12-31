@@ -24676,6 +24676,25 @@ inline @ st_nextv i st i v → i {
     ^ F
 }
 
+// Does `vid`, of a type with no copy, hold on some runs what a call lent of a `sink`
+// parameter, `: ~ H b ( id a )  ? c { = b o } {}`? A name of that parameter has its value
+// from it when a closure that gives it away is made; what a call lent stays with the
+// parameter, and `( eat b )` is refused too. (AGORA-2071)
+@ __eng_call_lent_whole i st i vid → b {
+    : i av ( st_av st vid )
+    ? || == av 0 != ( av_own av ) OW_O { ^ F } {}
+    : i ty ( fv_ty vid )
+    ? || == ty ET_NONE ( et_copyable ty ) { ^ F } {}
+    : i ls ( av_loans av )
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE && == ( el_tag l ) TG_L >= ( fv_pidx ( pl_var ( el_place l ) ) ) 0 { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // `by` takes `vid` over, which may be such a borrow (eng_maybe_lent).
 // `sinks`: `by` is a function, whose parameter could borrow instead.
 @ eng_maybe_lent_err i line i vid s by b sinks → v {
@@ -28373,7 +28392,7 @@ inline @ st_nextv i st i v → i {
     // (where the body gives that value away, one with no copy is not a
     // borrow's to give; and a closure body that runs it gives it away too)
     ? && && runs == ( pl_path place ) 0 ( sm_has f SM_GIVES ( tp2 i 0 ) ) {
-        ? ( __eng_lent_part st vid T ) { ( eng_clo_lent_err st line vid ) ^ } {}
+        ? || ( __eng_lent_part st vid T ) ( __eng_call_lent_whole st vid ) { ( eng_clo_lent_err st line vid ) ^ } {}
         ? ( fv_byref vid ) { ( __eng_param_given st vid ) } {}
     } {}
     // (a closure this closure body makes, over a capture of its own held by
@@ -32909,7 +32928,7 @@ inline @ st_nextv i st i v → i {
             } {
                 // (…nor a second name that on some runs is another's value,
                 // given by `=`: the env would own it by the name's flag alone.)
-                ? && && taken == okind VK_LOCAL && && == ( av_own av ) OW_O != ( wv_at g_fx_tail ( pl_var op ) ) -1 ( __eng_lent_part st ( pl_var op ) T ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
+                ? && && taken == okind VK_LOCAL && && == ( av_own av ) OW_O != ( wv_at g_fx_tail ( pl_var op ) ) -1 || ( __eng_lent_part st ( pl_var op ) T ) ( __eng_call_lent_whole st ( pl_var op ) ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
             }
             // (…nor what the body hands on where the env does not take the
             // capture: a part a holder keeps, or an option or a result with no
@@ -32928,7 +32947,7 @@ inline @ st_nextv i st i v → i {
                         // second name of a `: ~` one an `=` gave its own on the
                         // others: the flag the closure reaches is the name's. One
                         // bound to a join has its own rule, eng_join_lends.)
-                        ? && && == okind VK_LOCAL && == ( av_own av ) OW_O != ( wv_at g_fx_tail ( pl_var op ) ) -1 ( __eng_lent_part st ( pl_var op ) T ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
+                        ? && && == okind VK_LOCAL && == ( av_own av ) OW_O != ( wv_at g_fx_tail ( pl_var op ) ) -1 || ( __eng_lent_part st ( pl_var op ) T ) ( __eng_call_lent_whole st ( pl_var op ) ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
                     }
                 } {}
             } {}
@@ -151832,7 +151851,10 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ~ != 0 ( nurl_str_len rest ) {
         : s z ( str_first_word rest ) = rest ( str_skip_word rest )
         : s up ( mem_udrop_ptr_of syms z )
-        ? && && && ( str_contains_word g_nc_flag_caps z ) != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__alias` ) && ! ( __jsel_has syms z ) ( __nc_drop_ty ( nurl_sym_get2 syms up `__udty` ) ) {
+        // (One taken by pointer reaches z's own flag, `: ~ H z a  ? c { = z o } {}`: left as
+        // it was, that said on the runs of a's value that z had been given away already,
+        // and the closure stopped at its first run. AGORA-2071)
+        ? && && && || ( str_contains_word g_nc_flag_caps z ) ( __is_capture_byref z syms ) != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__alias` ) && ! ( __jsel_has syms z ) ( __nc_drop_ty ( nurl_sym_get2 syms up `__udty` ) ) {
             : s own0 ( nurl_str_cat ( mem_udrop_flag_get syms cg up ) `` )
             : ~ s own ( nurl_str_cat own0 `` )
             : s al ( nurl_str_cat ( nurl_sym_get2 syms up `__alias` ) `` )
