@@ -259,10 +259,24 @@ inline @ __png_row_bytes i pw i color i depth → i { ^ / + * * pw ( __png_raw_c
         ? & > tn 0 || == color 0 == color 2 { = outch + rch 1 } {}
     }
 
+    // How many bytes the rows of every pass take.
+    : i passes ? == interlace 0 1 7
+    : ~ i want 0
+    : ~ i k 0
+    ~ < k passes {
+        : PngPass a ? == interlace 0 @ PngPass { 0 0 1 1 } ( __png_adam7 k )
+        : i pw ( __png_across width . a x . a dx )
+        : i ph ( __png_across height . a y . a dy )
+        ? & > pw 0 > ph 0 { = want + want * ph + 1 ( __png_row_bytes pw color depth ) } {}
+        = k + k 1
+    }
+
     // zlib: skip the 2-byte header and decode the stream's prefix — the
     // decoder stops at the final block, so the trailing adler32 is simply
     // not read (`inflate` itself insists on consuming every byte).
-    : !Inflated DeflateErr ir ( inflate_prefix_max zdata 2 0 )
+    // (Some writers pack more than the picture; a stream that goes on far past
+    // twice its rows is not unfolded.)
+    : !Inflated DeflateErr ir ( inflate_prefix_max zdata 2 + 1048576 * 2 want )
     : ~ ( Vec u ) raw ( vec_new [u] )
     : ~ b infl_ok F
     ?? ir {
@@ -278,16 +292,6 @@ inline @ __png_row_bytes i pw i color i depth → i { ^ / + * * pw ( __png_raw_c
     // output raster is allocated — a 12-byte IDAT must not cost a 1 GB
     // zero-fill just because the IHDR claims huge dimensions.
     : i rawlen ( vec_len [u] raw )
-    : i passes ? == interlace 0 1 7
-    : ~ i want 0
-    : ~ i k 0
-    ~ < k passes {
-        : PngPass a ? == interlace 0 @ PngPass { 0 0 1 1 } ( __png_adam7 k )
-        : i pw ( __png_across width . a x . a dx )
-        : i ph ( __png_across height . a y . a dy )
-        ? & > pw 0 > ph 0 { = want + want * ph + 1 ( __png_row_bytes pw color depth ) } {}
-        = k + k 1
-    }
     ? < rawlen want {
         = __img_err `PNG: truncated pixel data`
         ^ @ ?Image { F }
