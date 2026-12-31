@@ -256,6 +256,7 @@ $ `tv_glue.nu`
                 ? >= k 0 {
                     ( vec_set [String] out k ( __tp_take_out ( ll_parse_load ( string_data ( vec_at [String] out k ) ) ) ) )
                     ( vec_set [String] out j ( string_from `  ;` ) )
+                    ( __tp_flag_again out k j )
                     = any T
                 } {}
             } {}
@@ -266,6 +267,24 @@ $ `tv_glue.nu`
     }
     ? ! any { ^ @ ?LlFn { F } } {}
     ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
+}
+
+// A flag is set to false between line `k`, the load, and line `j`, which empties the place, and to true
+// next: the first of the two is read by no line, and is taken out of `ls`.
+@ __tp_flag_again ( Vec String ) ls i k i j → v {
+    ? >= + j 1 ( vec_len [String] ls ) { ^ } {}
+    : LlFlagStore up ( ll_store_flag ( string_data ( vec_at [String] ls + j 1 ) ) )
+    ? ! && == . up kind 1 . up val_bool { ^ } {}
+    : ~ i q - j 1
+    ~ > q k {
+        : s l ( string_data ( vec_at [String] ls q ) )
+        ? ( ll_has_reg_tok l ( string_data . up ptr ) ) {
+            : LlFlagStore down ( ll_store_flag l )
+            ? && && == . down kind 1 ! . down val_bool ( string_eq . down ptr . up ptr ) { ( vec_set [String] ls q ( string_from `  ;` ) ) } {}
+            ^
+        } {}
+        = q - q 1
+    }
 }
 
 // `  %o = call T @__tv.take_out()`, for the load `old`.

@@ -22,6 +22,7 @@ $ `tv_view.nu`
 $ `tv_put.nu`
 $ `tv_flag.nu`
 $ `tv_count.nu`
+$ `tv_copy.nu`
 $ `tv_glue.nu`
 $ `tv_helpers.nu`
 $ `tv_cenv.nu`
@@ -5829,6 +5830,7 @@ $ `tv_init.nu`
         = b + b 1
     }
     ? == 0 ( map_len [String i] is ) { ^ @ ?LlFn { F } } {}
+    : ( HashMap String i ) copies ( tj_copies f )
     // (one that is no alloca of `f`'s own is the caller's place, or another's: what is stored there
     // is handed on)
     : ( HashMap String i ) local ( map_new [String i] )
@@ -5847,7 +5849,8 @@ $ `tv_init.nu`
     : ~ i q 0
     ~ < q ( vec_len [String] named ) {
         : s w ( string_data ( vec_at [String] named q ) )
-        ? ! ( ll_map_has local w ) { ( ll_map_set is w 0 ) } {}
+        // (nor is one that has a value which no other line holds: it owns that, AGORA-2211)
+        ? | ! ( ll_map_has local w ) && == 1 ( ll_map_get is w ) ! ( ll_map_has copies w ) { ( ll_map_set is w 0 ) } {}
         = q + q 1
     }
     // (each other line that names one: a flag is a slot's own, so one that is read keeps its slot)
@@ -6166,6 +6169,16 @@ $ `tv_init.nu`
     ? && == . r status 1 ! env_held {
         ?? ( tp_takes m ctx cur has ) {
             T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            F → {}
+        }
+    } {}
+    // (AGORA-2211: and one that has an answer, for the walk follows no value it met in memory)
+    ? && == . r status 0 ! env_held {
+        ?? ( tp_takes m ctx f00 has ) {
+            T g → {
+                : TvFnRes q ( __tv_check_cases g m ctx journal )
+                ? != . q status 0 { = r ( __tv_res_unsup ( string_data . f00 name ) ( string_data . q reason ) ) } {}
+            }
             F → {}
         }
     } {}
@@ -6692,6 +6705,17 @@ $ `tv_init.nu`
         ( string_push_str w ` with no drop flag: ` )
         ( string_push_str w ( string_data ? > ( string_len lax ) 0 lax . r reason ) )
         ^ ( __tv_res_unsup ( string_data . f name ) ( string_data w ) )
+    } {}
+    // (AGORA-2211: …nor is one that the journal has, with a value of its own and no release)
+    ? && journal == . r status 2 {
+        : String own ( tj_unreleased f )
+        ? > ( string_len own ) 0 {
+            : String w ( string_from `an owning slot ` )
+            ( string_push_str w ( string_data own ) )
+            ( string_push_str w ` with no drop flag: ` )
+            ( string_push_str w ( string_data . r reason ) )
+            ^ ( __tv_res_unsup ( string_data . f name ) ( string_data w ) )
+        } {}
     } {}
     // (AGORA-1106) refused: the same paths with each guarded join's region
     // copied per predecessor (__tv_tail_dup) are walked again, and that
@@ -8513,6 +8537,9 @@ $ `tv_init.nu`
 
     // Journal-only slots (when journal is on)
     ? journal {
+        : ( HashMap String i ) copies ( tj_copies f )
+        // (the slots whose flag their registration alone names)
+        : ( HashMap String i ) by_journal ( map_new [String i] )
         = li 0
         ~ < li nall {
             // (a record is made only of a line that is one)
@@ -8526,7 +8553,7 @@ $ `tv_init.nu`
                 // own: where every one of them is always true at its registration
                 // they say one thing, and are one flag of the model)
                 : i ex_j ( ll_map_get slot_idx sl )
-                ? && && && >= ex_j 0 ( ll_map_has . pinfo local fp ) ! ( ll_map_has flag_idx fp ) ( vec_at [b] slot_jonly ex_j ) {
+                ? && && && >= ex_j 0 ( ll_map_has . pinfo local fp ) ! ( ll_map_has flag_idx fp ) ( ll_map_has by_journal sl ) {
                     ? && ( __tv_flag_always f sl fp ) ( __tv_flag_always f sl ( string_data ( vec_at [String] flag_names ex_j ) ) ) {
                         ( ll_map_set flag_idx fp ex_j )
                     } {}
@@ -8544,7 +8571,9 @@ $ `tv_init.nu`
                         ( vec_push [String] slot_names ( string_from sl ) )
                         ( vec_push [String] flag_names ( string_from fp ) )
                         ( vec_push [b] slot_uncond F )
-                        ( vec_push [b] slot_jonly T )
+                        // (AGORA-2211: …where it holds a copy, and no value of its own)
+                        ( vec_push [b] slot_jonly ( ll_map_has copies sl ) )
+                        ( ll_map_set by_journal sl 1 )
                     }
                 } {}
             } {}
