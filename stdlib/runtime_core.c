@@ -4136,6 +4136,9 @@ int nurl_hard_link(const char *target, const char *linkpath) {
              e == ERROR_FILE_NOT_FOUND)  errno = ENOENT;
     else                                  errno = EIO;
     return -1;
+#elif defined(__APPLE__)
+    /* (link(2) follows a symlink there and names what it leads to.) */
+    return linkat(AT_FDCWD, target, AT_FDCWD, linkpath, 0);
 #else
     return link(target, linkpath);
 #endif
