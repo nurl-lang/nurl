@@ -219,7 +219,8 @@ $ `bx.nu`
         }
     }
     ? whole {
-        ?? ( set_permissions tmp ( stat_mode_bits st ) ) { T _ → {} F _ → {} }
+        // (Not setuid and its like: the new file is of who runs this.)
+        ?? ( set_permissions tmp & ( stat_mode_bits st ) 511 ) { T _ → {} F _ → {} }
         ?? ( fs_set_times tmp . st atime . st atime_ns . st mtime . st mtime_ns T ) { T _ → {} F _ → {} }
     } {}
     : b placed && whole ?? ( fs_rename tmp to ) { T _ → T F e → { ( bx_err_at to ( bx_ioerr e ) ) F } }
@@ -725,16 +726,26 @@ $ `bx.nu`
     ( __tar_finish w h full )
 }
 
-// The mode and the time that the archive has for it.
+// The mode and the time that the archive has for it. What is unpacked belongs to who
+// unpacks it, so a setuid bit stays only where that is the owner that the archive
+// names, and a setgid bit where it is the group: they lend what the owner may do.
 @ __tar_finish inout TarTo w TarHead h String full → v {
-    ?? ( set_permissions ( string_data full ) . h mode ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
+    : ~ i mode . h mode
+    ?? ( fs_lstat ( string_data full ) ) {
+        T st → {
+            ? != . st uid . h uid { = mode & mode ~ 2048 } {}
+            ? != . st gid . h gid { = mode & mode ~ 1024 } {}
+        }
+        F _ → { = mode & mode 1023 }
+    }
+    ?? ( set_permissions ( string_data full ) mode ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
     ?? ( fs_set_times ( string_data full ) . h mtime 0 . h mtime 0 T ) { T _ → {} F e → { ( __tar_oops w . h path ( bx_ioerr e ) ) } }
 }
 
 @ __tar_extract inout TarIn a inout TarTo w TarHead h → v {
     ? ! ( tar_name_ok ( string_data . h path ) ) {
         ( __tar_oops w . h path `leads out of the directory; left out` )
-        ( __tar_pass a + . h size ( tar_padding . h size ) )
+        ( __tar_leave a h )
         ^
     } {}
     ? == . h typeflag 48 { ( __tar_unfile a w h ) ^ } {}
@@ -743,7 +754,12 @@ $ `bx.nu`
     ? == . h typeflag 49 { ( __tar_hard_link w h ) ^ } {}
     ? == . h typeflag 50 { ( __tar_symlink w h ) ^ } {}
     ( __tar_oops w . h path `a device or a FIFO; left out` )
-    ( __tar_pass a + . h size ( tar_padding . h size ) )
+    ( __tar_leave a h )
+}
+
+// Past the bytes of a member that nobody wants.
+@ __tar_leave inout TarIn a TarHead h → v {
+    ? ! ( __tar_pass a + . h size ( tar_padding . h size ) ) { ( __tar_bad a `short read` ) } {}
 }
 
 @ __tar_undir inout TarTo w TarHead h → v {
@@ -940,17 +956,13 @@ $ `bx.nu`
                     ? == . h typeflag 49 { = . h link ( __tar_inside ( string_data . h link ) said ) } {}
                     = . w slash_said said
                 } {}
-                ? ! ( __tar_wanted o ( string_data . h path ) used ) {
-                    ? ! ( __tar_pass a + . h size ( tar_padding . h size ) ) { ( __tar_bad a `short read` ) } {}
-                } {
+                ? ! ( __tar_wanted o ( string_data . h path ) used ) { ( __tar_leave a h ) } {
                     ? | list verbose {
                         : String line ( string_new )
                         ( __tar_line line h & list verbose )
                         ? & . w to_stdout ! list { ( nurl_eprint ( string_data line ) ) } { ( bx_write line ) }
                     } {}
-                    ? list {
-                        ? ! ( __tar_pass a + . h size ( tar_padding . h size ) ) { ( __tar_bad a `short read` ) } {}
-                    } { ( __tar_extract a w h ) }
+                    ? list { ( __tar_leave a h ) } { ( __tar_extract a w h ) }
                 }
             }
         }

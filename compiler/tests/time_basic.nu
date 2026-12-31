@@ -53,6 +53,18 @@ $ `stdlib/std/time.nu`
     : i fast ( elapsed_ms_since t1 )
     ( pb < fast 100 `nonpositive_sleep_no_op` )
 
+    // ── years of more than four digits, and before year 0 ──
+    : ( Vec i ) far ( vec_new [i] )
+    ( vec_push [i] far 253402300799 )
+    ( vec_push [i] far 253402300800 )
+    ( vec_push [i] far -62167219201 )
+    ( vec_push [i] far 9223372036854775807 )
+    ~ x far {
+        ( nurl_print ( string_data ( time_format ( time_from_unix x ) `%Y-%m-%d %H:%M:%S` ) ) )
+        ( nurl_print ` ` )
+        ( nurl_println ( string_data ( time_format_iso ( time_from_unix x ) ) ) )
+    }
+
     ( nurl_print `done\n` )
     ^ 0
 }

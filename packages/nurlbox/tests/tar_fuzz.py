@@ -275,6 +275,26 @@ try:
         shutil.rmtree(dst)
         shutil.rmtree(outside)
 
+    # Whoever unpacks a file is its owner, so setuid and setgid stay only where the
+    # archive's owner or group is the same.
+    for mine_u, mine_g in ((True, True), (False, True), (True, False), (False, False)):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as t:
+            for name, kind in (("prog", REG), ("dir", DIR)):
+                h = tarfile.TarInfo(name)
+                h.type, h.mode = kind, 0o6755
+                h.uid, h.gid = os.geteuid() + (not mine_u), os.getegid() + (not mine_g)
+                t.addfile(h)
+        dst = os.path.join(work, "dst")
+        os.mkdir(dst)
+        p = run([NB, "tar", "-xpf", "-", "-C", dst], work, out.getvalue())
+        want = 0o755 | (0o4000 if mine_u else 0) | (0o2000 if mine_g else 0)
+        for name in ("prog", "dir"):
+            m = os.lstat(os.path.join(dst, name)).st_mode & 0o7777
+            if p.returncode or m != want:
+                fail(f"{name}, owner {'mine' if mine_u else 'another'}, group {'mine' if mine_g else 'another'}: mode {oct(m)} for {oct(want)}")
+        shutil.rmtree(dst)
+
     # …and random ones: nothing outside changes, not its mode, time or links.
     def snap():
         out = {}
@@ -342,6 +362,11 @@ try:
         fail("gunzip of a file cut short must leave it, and nothing beside it")
     if [n for n in os.listdir(work) if n.startswith(".gz-")]:
         fail("gzip leaves its own files behind")
+    os.chmod(os.path.join(work, "one"), 0o6755)
+    gz("gzip", "-kf", "one")
+    gz("gunzip", "-f", "one.gz")
+    if os.stat(os.path.join(work, "one")).st_mode & 0o7777 != 0o755:
+        fail("what gunzip writes is nobody's setuid program")
     os.chmod(os.path.join(work, "one"), 0o640)
     os.utime(os.path.join(work, "one"), (5, 1234567890))
     gz("gzip", "-k", "one")

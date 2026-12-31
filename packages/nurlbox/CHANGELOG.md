@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.7.0] — 2026-12-30
+## [0.7.0] — 2026-12-31
 
 Requires NURL 0.108.1 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in pieces; `tar_scan`; `stat_same`, `PFILE_WRITE`).
 
@@ -25,7 +25,7 @@ Requires NURL 0.108.1 (`bufreader_read_line_lf`; MD5, SHA-1, SHA-512 and gzip in
 ### Changed
 
 - **`tar` is a tar for real archives** (AGORA-2174). It reads GNU's, pax's and ustar's, and writes GNU's: symlinks and hard links, which were stored as copies and could not be unpacked, names of more than 100 bytes, which were refused, files of more than 8 GB. Unpacked files have their modes and times: a script was no longer executable. `-O`, `-k` and the names of single members work, which were passed over, and `-tv` prints owner and time as busybox does.
-- Members that are there twice, that go through links of the archive or take the place of one, end as with GNU's tar (`tests/tar_fuzz.py`: random archives, unpacked by both). No member is unpacked outside of the directory, whatever the archive's links say. (A link out of it that was there before is followed, as one that you have made yourself.)
+- Members that are there twice, that go through links of the archive or take the place of one, end as with GNU's tar (`tests/tar_fuzz.py`: random archives, unpacked by both). No member is unpacked outside of the directory, whatever the archive's links say. (A link out of it that was there before is followed, as one that you have made yourself.) A setuid or setgid bit is set only where the file's owner or group is the one in the archive: who unpacks a file is its owner.
 - A packed archive that is cut short or damaged behind its last member is an error.
 - `gzip` knows its levels, and keeps the mode and the time of the file.
 - `cp` gives a new file the permission bits of what a link leads to, not the link's own (0777), and leaves those of a file that was there; setuid is copied by `-p` only. `-a` and `-d` keep hard links among what is copied, and an old target's other names keep the old bytes. A link that leads nowhere is not written through.
@@ -36,7 +36,7 @@ Over random inputs (`tests/bytes_fuzz.py`), 936 runs in 3,000 gave neither busyb
 
 - **A `\r` before the newline is kept** by `cut`, `grep`, `sort`, `uniq`, `nl`, `rev`, `tac`, `comm`, `paste`, `expand`, `unexpand` and `fold`. They took it away.
 - **`dd`** knows `ibs=`, `obs=`, `conv=sync`, `conv=fsync`, `iflag=skip_bytes,count_bytes`, `oflag=seek_bytes,append`, and refuses what it does not know: `ibs=2 skip=1` copied nothing, `count=x` everything, and `conv=ucase` was passed over, each with status 0.
-- **`xxd -r`** gives the bytes back. It read the text column as hex, and forgot the lines before the last. The text column stands where it should for any `-c` and `-g`.
+- **`xxd -r`** gives the bytes back. It read the text column as hex, and forgot the lines before the last. `-r -p` takes a digit of a pair from the next line, passes over other characters, and leaves the rest of a line that is no dump, all as xxd does. The text column stands where it should for any `-c` and `-g`.
 - `od` and `hexdump` take several files, as one input, and `od` refuses to pass over more than there is. A last row that is shorter than the one before is shown, whatever it holds.
 - `uniq -f` and `-s`, `nl`'s empty lines, `sum`'s leading zeros, `strings -t` and `-o`, `strings -f` of standard input, `base64 -w 0`, `cmp -n` and `cmp -l` at the end of the shorter file, `cat -n` and `-b` of a file that ends within a line, `cat -e` and `-v` of a `\r`, `grep -o -v`, `ls -i` in its column.
 - `fold` counts columns: a tab goes to the next multiple of eight, a `\r` to the first. `unexpand` converts blanks as GNU's does. `rev`, `fold`, `expand` and `unexpand` add no newline to a last line that has none.

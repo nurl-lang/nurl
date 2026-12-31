@@ -161,6 +161,43 @@ $ `stdlib/ext/tar.nu`
     ( add all ( tar_head `four` 48 ) )
     ( walk `for all` all )
 
+    // An empty value: that there is no target and no name of an owner, over what
+    // the header has and what is said of all.
+    : ( Vec u ) none ( vec_new [u] )
+    ( add_pax none `13 linkpath=\n9 uname=\n8 path=\n9 mtime=\n` )
+    : ~ TarHead owned l
+    = . owned user ( string_from `somebody` )
+    ( add none owned )
+    ( add none owned )
+    ( add_records none 103 `13 uname=all\n16 linkpath=all\n` )
+    ( add_pax none `9 uname=\n13 linkpath=\n` )
+    ( add none owned )
+    ( add none owned )
+    ( add_records none 103 `9 uname=\n13 linkpath=\n` )
+    ( add none owned )
+    ( walk `said to be none` none )
+
+    // The first and the last time there is, and the first and the last that is none.
+    : ( Vec u ) ends ( vec_new [u] )
+    ( add_pax ends `29 mtime=9223372036854775807\n` )
+    ( add ends ( tar_head `last` 48 ) )
+    ( add_pax ends `30 mtime=-9223372036854775808\n` )
+    ( add ends ( tar_head `first` 48 ) )
+    ( add_pax ends `32 mtime=-9223372036854775807.5\n` )
+    ( add ends ( tar_head `first, too` 48 ) )
+    ( add_pax ends `29 mtime=9223372036854775808\n` )
+    ( add_pax ends `30 mtime=-9223372036854775809\n` )
+    ( add_pax ends `32 mtime=-9223372036854775808.5\n` )
+    // …and of sizes: with its padding a size is a number still.
+    ( add_pax ends `28 size=9223372036854775296\n` )
+    ( add ends ( tar_head `large` 48 ) )
+    ( add_pax ends `28 size=9223372036854775297\n` )
+    ( add ends ( tar_head `after them` 48 ) )
+    ( walk `ends` ends )
+    : ~ TarHead over ( tar_head `too large` 48 )
+    = . over size 9223372036854775297
+    ( walk `too large` ( tar_head_bytes over ) )
+
     // What is no record.
     : ( Vec u ) q ( vec_new [u] )
     ( add_pax q `99 path=x\n` )

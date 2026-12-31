@@ -17,6 +17,10 @@
   hard link or a symlink, too), and `dst` when `src` was a directory
   (AGORA-2166). Both are errors now, `AlreadyExists` the first, and nothing is
   written.
+- **On a unikernel's FAT volume every file had inode 1** (AGORA-2166), so that any
+  two were one file for whoever compares: each has a number of its own now, by its
+  name and by its handle (`fatfs_stat_id`, `fatfs_handle_id`). The files of the
+  image's archive have none (0).
 
 ### Performance
 

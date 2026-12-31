@@ -17,7 +17,7 @@ if "GNU" not in subprocess.run(["cp", "--version"], capture_output=True, text=Tr
     sys.exit(0)
 
 OPTIONS = {"cp": ["-f", "-p", "-r", "-a", "-d", "-n", "-T", "-L"], "mv": ["-f", "-n", "-T"], "ln": ["-f", "-s", "-T"]}
-NAMES = ["f", "hard", "sym", "d", "dl", "d/x", "d/f", "dl/x", "d/../f", "./f", "new", "d/new", "nope", "loop", "lost", "e", "e/x", ".", "d/", "new/"]
+NAMES = ["f", "hard", "sym", "other", "twin", "d", "dl", "d/x", "d/f", "dl/x", "d/../f", "./f", "new", "d/new", "nope", "loop", "lost", "e", "e/x", ".", "d/", "new/"]
 
 
 def plant(root):
@@ -27,6 +27,8 @@ def plant(root):
             f.write(text)
     os.link(f"{root}/f", f"{root}/hard")
     os.symlink("f", f"{root}/sym")
+    os.symlink("./f", f"{root}/other")
+    os.link(f"{root}/sym", f"{root}/twin", follow_symlinks=False)
     os.mkdir(f"{root}/d")
     os.mkdir(f"{root}/e")
     for name, text in (("d/x", "in d"), ("e/x", "in e"), ("d/f", "f in d")):
@@ -98,9 +100,15 @@ try:
         # refused, where GNU's sometimes does it.
         if tool == "ln" and "are the same file" in a_said and all(a.get(k) == v for k, v in before.items() if k != "shared"):
             continue
-        # (The same source twice is a warning; a link in a circle is something
-        # that `-n` leaves; a directory that has just been moved away.)
-        if "more than once" in b_said and a == b or "-n" in args and "loop" in args or tool == "mv" and args[-1] in args[:-1]:
+        # (The same source twice is a warning.)
+        if "more than once" in b_said:
+            a_bad = b_bad
+        # `-n` leaves a link round in a circle, too, which GNU's replaces.
+        if "-n" in args and args[-1] == "loop" and a == before:
+            continue
+        # A link to a directory moved into that directory: GNU's goes on into it
+        # with the names after that, here they stay, and it is said.
+        if tool == "mv" and args[-1] in args[:-1] and a_bad and all(v in a.values() for k, v in before.items() if v[0:1] == ("file",)):
             continue
         if (a_bad, a) != (b_bad, b):
             fails += 1

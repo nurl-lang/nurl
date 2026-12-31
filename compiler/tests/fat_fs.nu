@@ -183,6 +183,17 @@ unsafe @ run_layout s tag i sectors i want_type → v {
     : i _a ( fatfs_close ah )
     ( ck ( text_is `/hello.txt` `hello world` ) `append landed at the end` )
 
+    // ── a number for each, by its name and by its handle ──
+    : i big_id ( fatfs_stat_id `/big.bin` )
+    ( ck && > big_id 1 != big_id ( fatfs_stat_id `/hello.txt` ) `two files are two` )
+    ( ckn ( fatfs_stat_id `/BIG.bin` ) big_id `one file by two names is one` )
+    ( ckn ( fatfs_stat_id `/` ) 1 `the root` )
+    ( ck != ( fatfs_stat_id `/var` ) ( fatfs_stat_id `/var/log` ) `directories, too` )
+    ( ckn ( fatfs_stat_id `/nope` ) 0 `none for what is not there` )
+    : i nh ( fatfs_open `/big.bin` 0 )
+    ( ckn ( fatfs_handle_id nh ) big_id `the handle's number is the file's` )
+    : i _n ( fatfs_close nh )
+
     // ── truncate, both directions ──
     ( ckn ( fatfs_truncate `/hello.txt` 5 ) 0 `truncate down` )
     ( ck ( text_is `/hello.txt` `hello` ) `truncated content` )

@@ -463,6 +463,8 @@ $ `stdlib/std/path.nu`
 
 // (No name is so long, and no archive makes a reader hold more.)
 : i TAR_MORE_MOST 1048576
+: i TAR_SIZE_MOST 9223372036854775296
+: i TAR_LEAST - -9223372036854775807 1
 
 // The 512 bytes where a header is due.
 @ tar_scan_block inout TarScan t ( Slice u ) block → !TarBlock TarErr {
@@ -473,7 +475,8 @@ $ `stdlib/std/path.nu`
     ? ! ( __tar_verify_chksum p 0 ) { ^ @ !TarBlock TarErr { F # TarErr TarBadChecksum } } {}
     : i kind # i . p 156
     : i size ?? ( __tar_read_number p 124 12 ) { T n → n F _ → -1 }
-    ? < size 0 { ^ @ !TarBlock TarErr { F # TarErr TarBadHeader } } {}
+    // (A size that its padding would take past the end of an `i` is none.)
+    ? | < size 0 > size TAR_SIZE_MOST { ^ @ !TarBlock TarErr { F # TarErr TarBadHeader } } {}
     ? | | == kind 76 == kind 75 | == kind 120 == kind 103 {
         ? > size TAR_MORE_MOST { ^ @ !TarBlock TarErr { F # TarErr TarBadHeader } } {}
         = . t kind kind
@@ -552,10 +555,11 @@ $ `stdlib/std/path.nu`
     ^ T
 }
 
-// One record. An empty value takes back what was said. F where the value is
-// not one for this key.
+// One record. An empty value takes back what was said, but of a link's target and
+// of the owners' names it says that there is none, over what the header has. (What
+// GNU tar does.) F where the value is not one for this key.
 @ __tar_said_of inout TarSaid said ( Slice u ) key ( Slice u ) value → b {
-    ? ( slice_bytes_eq key ( slice_of_str `path` ) ) { = . said path ( __tar_text value ) ^ T } {}
+    ? ( slice_bytes_eq key ( slice_of_str `path` ) ) { = . said path ? == ( slice_len [u] value ) 0 @ ?String { F } ( __tar_text value ) ^ T } {}
     ? ( slice_bytes_eq key ( slice_of_str `linkpath` ) ) { = . said link ( __tar_text value ) ^ T } {}
     ? ( slice_bytes_eq key ( slice_of_str `uname` ) ) { = . said user ( __tar_text value ) ^ T } {}
     ? ( slice_bytes_eq key ( slice_of_str `gname` ) ) { = . said group ( __tar_text value ) ^ T } {}
@@ -566,6 +570,7 @@ $ `stdlib/std/path.nu`
     ? ! | | size mtime | uid gid { ^ T } {}
     : ?i x ? == ( slice_len [u] value ) 0 @ ?i { F } ( __tar_decimal value mtime )
     ? & > ( slice_len [u] value ) 0 ?? x { T _ → F F _ → T } { ^ F } {}
+    ? & size ?? x { T n → > n TAR_SIZE_MOST F _ → F } { ^ F } {}
     ? size { = . said size x } {}
     ? mtime { = . said mtime x } {}
     ? uid { = . said uid x } {}
@@ -574,7 +579,6 @@ $ `stdlib/std/path.nu`
 }
 
 @ __tar_text ( Slice u ) value → ?String {
-    ? == ( slice_len [u] value ) 0 { ^ @ ?String { F } } {}
     : String out ( string_new )
     ( string_push_window out value 0 ( slice_len [u] value ) )
     ^ @ ?String { T out }
@@ -587,10 +591,12 @@ $ `stdlib/std/path.nu`
     : b minus & & time > n 0 == # i ( slice_at [u] value 0 ) 45
     : ~ i k ? minus 1 0
     : i first k
+    // (Below zero, where there is one number more.)
     : ~ i x 0
     ~ & < k n & >= # i ( slice_at [u] value k ) 48 <= # i ( slice_at [u] value k ) 57 {
-        ? > x 922337203685477579 { ^ @ ?i { F } } {}
-        = x + * x 10 - # i ( slice_at [u] value k ) 48
+        : i digit - # i ( slice_at [u] value k ) 48
+        ? | < x -922337203685477580 & == x -922337203685477580 > digit 8 { ^ @ ?i { F } } {}
+        = x - * x 10 digit
         = k + k 1
     }
     ? == k first { ^ @ ?i { F } } {}
@@ -603,7 +609,8 @@ $ `stdlib/std/path.nu`
         }
     } {}
     ? < k n { ^ @ ?i { F } } {}
-    ^ @ ?i { T ? minus - ? part -1 0 x x }
+    ? == x TAR_LEAST { ^ ? & minus ! part @ ?i { T x } @ ?i { F } } {}
+    ^ @ ?i { T ? minus - x ? part 1 0 - 0 x }
 }
 
 // A number in octal digits, or in GNU's form: the bytes of its two's complement

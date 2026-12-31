@@ -339,7 +339,7 @@ $ `bx.nu`
     : i skip ? ( bx_has o `s` ) ( bx_count ( bx_val o `s` ) ) 0
     : i limit ? ( bx_has o `l` ) ( bx_count ( bx_val o `l` ) ) -1
     : s p ? > ( bx_operand_count o ) 0 ( bx_operand o 0 ) `-`
-    ? ( bx_has o `r` ) { ^ ( __xxd_back p plain ) } {}
+    ? ( bx_has o `r` ) { ^ ? plain ( __xxd_back_plain p ) ( __xxd_back p ) } {}
     : ~ BxSource src ( bx_source p )
     : ~ b ok T
     : String out ( string_new )
@@ -379,10 +379,54 @@ $ `bx.nu`
     ^ ? ok 0 1
 }
 
-// -r: the bytes a dump shows. A line is an address (unless `plain`), hex
-// digits with a blank between them here and there, and from two blanks or
-// anything else on, text. What lies between one address and the next is zeros.
-@ __xxd_back s path b plain → i {
+// -r -p: the bytes of hex digits, two each, with blanks and ends of lines wherever
+// they are. Another character parts the digits before it from those after it, and
+// where three have gone by without a digit that waits for its second one, the rest
+// of the line is none of the dump. (As xxd counts: a byte done is one of the three.)
+@ __xxd_back_plain s path → i {
+    : ~ BxSource src ( bx_source path )
+    : ~ b ok T
+    : String out ( string_new )
+    : ~ b begun F  // whether there was a digit, on this line where one was left
+    : ~ i last -1  // the character before: a digit, or -1
+    : ~ i before 0  // the one before that
+    : ~ b text F  // whether this is the rest of a line that is none of the dump
+    : ~ b more T
+    ~ more {
+        : ( Vec u ) piece ( bx_next src BX_PIECE ok )
+        : ( Slice u ) t ( slice_from_vec [u] piece )
+        : i n ( slice_len [u] t )
+        = more > n 0
+        : ~ i k 0
+        ~ < k n {
+            : i c ( slice_byte t k )
+            = k + k 1
+            ? text { ? == c 10 { = text F = begun F } {} } {
+                ? ! | | == c 32 == c 9 | == c 10 == c 13 {
+                    : i v ( __xxd_nibble c )
+                    = begun | begun >= v 0
+                    ? & >= last 0 >= v 0 {
+                        ( string_push_char out | << last 4 v )
+                        = before last
+                        = last -1
+                    } {
+                        = text && begun & & < v 0 < last 0 < before 0
+                        = before last
+                        = last v
+                    }
+                } {}
+            }
+        }
+        ( bx_spill out )
+    }
+    ( bx_write out )
+    ^ ? ok 0 1
+}
+
+// -r: the bytes a dump shows. A line is an address, hex digits with a blank
+// between them here and there, and from two blanks or anything else on, text.
+// What lies between one address and the next is zeros.
+@ __xxd_back s path → i {
     ?? ( bx_reader path ) {
         F _ → { ^ 1 }
         T br → {
@@ -391,10 +435,11 @@ $ `bx.nu`
             : ~ i at 0  // how many bytes there are
             ~ ( bx_line br line ) {
                 : ( Slice u ) t ( string_bytes line )
-                : i n ( slice_len [u] t )
+                : ~ i n ( slice_len [u] t )
+                ? & > n 0 == 13 ( slice_byte t - n 1 ) { = n - n 1 } {}
                 : ~ i k 0
                 ~ & < k n ( bx_is_blank ( slice_byte t k ) ) { = k + k 1 }
-                ? & ! plain < k n {
+                ? < k n {
                     : i digits k
                     : ~ i address 0
                     ~ & < k n ( bx_is_hex ( slice_byte t k ) ) {
@@ -406,6 +451,8 @@ $ `bx.nu`
                         ( bx_err_at ( string_data line ) `not a line of a dump` )
                         ^ 1
                     } {}
+                    // (An address alone goes nowhere.)
+                    ? >= + k 1 n { continue } {}
                     ? < address at {
                         ( bx_write out )
                         ( bx_err_at ( string_data line ) `cannot go back to this address` )
@@ -427,7 +474,7 @@ $ `bx.nu`
                     = k + k 1
                     ? ( bx_is_blank c ) {
                         = blanks + blanks 1
-                        ? & ! plain == blanks 2 { = k n } {}
+                        ? == blanks 2 { = k n } {}
                     } {
                         = blanks 0
                         ? < v 0 { = k n } {
@@ -864,7 +911,8 @@ $ `bx.nu`
 
 // Where a copy goes: standard output, a file written from its beginning (or,
 // for `oflag=append` with `conv=notrunc`, on from its end), or, for `seek=` and
-// `conv=notrunc`, a file written in place.
+// `conv=notrunc`, a file written in place. (A pipe or a terminal has no places: it
+// is written on.)
 : | DdOut {
     DdStdout
     DdFile File
@@ -874,7 +922,8 @@ $ `bx.nu`
 @ __dd_open DdArgs a i seek → !DdOut IoErr {
     ? == ( string_len . a out ) 0 { ^ @ !DdOut IoErr { T @ DdOut { DdStdout } } } {}
     ? & . a append . a notrunc { ^ @ !DdOut IoErr { T @ DdOut { DdFile \ ( file_append ( string_data . a out ) ) } } } {}
-    ? & == seek 0 ! . a notrunc { ^ @ !DdOut IoErr { T @ DdOut { DdFile \ ( file_create ( string_data . a out ) ) } } } {}
+    : b flows ?? ( fs_stat ( string_data . a out ) ) { T st → ! | ( stat_is_file st ) == ( stat_kind st ) FS_KIND_BLOCKDEV F _ → F }
+    ? & == seek 0 | ! . a notrunc flows { ^ @ !DdOut IoErr { T @ DdOut { DdFile \ ( file_create ( string_data . a out ) ) } } } {}
     : PFile p \ ( pfile_open ( string_data . a out ) PFILE_WRITE )
     // What lies before the place it goes to stays; without `notrunc`, what lay
     // behind goes. (A device has no length to set.)

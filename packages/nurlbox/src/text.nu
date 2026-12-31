@@ -437,13 +437,27 @@ $ `stdlib/core/slice.nu`
         ^ ? ok 0 1
     } {}
     // A file is moved in; of what has no end to go to, the last `count` bytes
-    // are kept.
+    // are kept. (Asked by its name how large it is: a FIFO opened for the question
+    // would be at its end when it is read.)
     ? ! ( bx_is_stdin path ) {
-        ?? ( file_size path ) {
-            T size → { ? > size count { : i _s ( bx_skip src - size count ok ) } {} }
+        ?? ( fs_stat path ) {
+            T st → {
+                ? & ( stat_is_file st ) > . st size count {
+                    : i _s ( bx_skip src - . st size count ok )
+                    : ( Vec u ) last ( __last_bytes src count ok )
+                    ? | ! ok == ( vec_len [u] last ) count { ( bx_write_bytes last ) ^ ? ok 0 1 } {}
+                    // It has fewer than it says, as those of /sys do.
+                    = src ( bx_source path )
+                } {}
+            }
             F _ → {}
         }
     } {}
+    ( bx_write_bytes ( __last_bytes src count ok ) )
+    ^ ? ok 0 1
+}
+
+@ __last_bytes inout BxSource src i count inout b ok → ( Vec u ) {
     : ( Vec u ) last ( vec_new [u] )
     : ~ b more T
     ~ more {
@@ -453,8 +467,7 @@ $ `stdlib/core/slice.nu`
         : i over - ( vec_len [u] last ) count
         ? | ! more > over + count BX_PIECE { ( bytes_drop_front last over ) } {}
     }
-    ( bx_write_bytes last )
-    ^ ? ok 0 1
+    ^ last
 }
 
 @ ap_tail ( Vec String ) argv → i {

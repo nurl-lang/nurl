@@ -924,7 +924,17 @@ $ `stdlib/core/slice.nu`
 
 // A symlink as one, in the place of what is there.
 @ __cp_link s src s dst i flags → i {
-    ? | ( bx_same_name src dst ) ( bx_same_file src dst ) { ^ ( __same_said src dst ) } {}
+    ? ( bx_same_name src dst ) { ^ ( __same_said src dst ) } {}
+    ?? ( fs_lstat dst ) {
+        T there → {
+            ? ( stat_is_symlink there ) {
+                // (Another name of this very link: it is what it is to be. But
+                // another link that leads to the same file is not.)
+                ? ?? ( fs_lstat src ) { T st → ( stat_same st there ) F _ → F } { ^ 0 } {}
+            } { ? ( bx_same_file src dst ) { ^ ( __same_said src dst ) } {} }
+        }
+        F _ → {}
+    }
     : String target ?? ( fs_readlink src ) { T x → x F e → { ^ ( __cp_fail src ( bx_ioerr e ) ) } }
     ?? ( __ln_one ( string_data target ) dst T T ) { T _ → {} F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
     ? != 0 & flags CP_VERBOSE { ( __cp_verbose src dst ) } {}
@@ -970,8 +980,8 @@ $ `stdlib/core/slice.nu`
         }
     }
     // …and names that shared one share one again.
+    : String id ( string_new )
     ? & != 0 & flags CP_LINKS > . st nlink 1 {
-        : String id ( string_new )
         ( string_push_int id . st dev )
         ( string_push_char id 58 )
         ( string_push_int id . st ino )
@@ -983,9 +993,9 @@ $ `stdlib/core/slice.nu`
             }
             F _ → {}
         }
-        : ?String _before ( map_set [String String] . seen at id ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
     } {}
     ?? ( __cp_bytes src dst != 0 & flags CP_FORCE ) { T _ → {} F e → { ^ ( __cp_fail dst ( bx_ioerr e ) ) } }
+    ? > ( string_len id ) 0 { : ?String _before ( map_set [String String] . seen at id ( string_from dst ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) } {}
     // A new file gets the source's permission bits, as POSIX has it (setuid is not
     // one), and one that was there keeps its own; -p sets them all, and the times.
     ? != 0 & flags CP_PRESERVE { ( __cp_preserve dst st ) } {

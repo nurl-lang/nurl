@@ -748,10 +748,11 @@ $ `stdlib/ext/env.nu`
 }
 
 // Applets that change the process they run in: a shell its environment and its
-// directory, `env` its environment, or it becomes the program it is given. Run
+// directory, `tar -C` its directory, `env` its environment, or it becomes the
+// program it is given. Run
 // from another applet they get a process of their own, or, on a machine that has
 // none, what they did to the two is undone behind them.
-@ __bx_own_process s name → b { ^ | | ( bx_streq name `sh` ) ( bx_streq name `ash` ) ( bx_streq name `env` ) }
+@ __bx_own_process s name → b { ^ | | ( bx_streq name `sh` ) ( bx_streq name `ash` ) | ( bx_streq name `env` ) ( bx_streq name `tar` ) }
 
 // -1 when nobody installed one, which is every caller that is not the
 // multiplexer — a library used on its own has no applet table.

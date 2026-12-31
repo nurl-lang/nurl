@@ -138,6 +138,15 @@ FILES = {
 }
 
 
+def digits():
+    """What `xxd -r -p` may be given: hex digits, blanks, and other characters."""
+    return "".join(R.choice(R.choice(["0123456789abcdefABCDEF"] * R.choice([1, 4, 9]) + [" \n\t\r", "zxg.:\v\f-\0"])) for _ in range(R.randrange(60))).encode()
+
+
+if shutil.which("xxd"):  # (busybox's says less of what is no digit)
+    FILES["xxd -r -p"] = (lambda: {"f0": digits()}, lambda: ["-r", "-p", "f0"])
+
+
 # applet: what makes its input, its options, how many inputs it takes at most
 CASES = {
     "od": (data, lambda: some(["-v"], lambda: ["-j", num()], lambda: ["-N", num()], lambda: ["-A", R.choice("doxn")],
@@ -227,7 +236,7 @@ def show(b):
 OWN = {a: shutil.which(a) for a in CASES}
 OWN = {a: w if w and "busybox" not in os.path.realpath(w) else None for a, w in OWN.items()}
 names = sorted(a for a in CASES if (a in HAVE or OWN[a]) and (not ONLY or a in ONLY))
-names += sorted(f"{a} (files)" for a in FILES if (a in HAVE or shutil.which(a)) and (not ONLY or a in ONLY))
+names += sorted(f"{a} (files)" for a in FILES if (a in HAVE or shutil.which(a.split()[0])) and (not ONLY or a.split()[0] in ONLY))
 bad = {}
 runs = 0
 
@@ -254,7 +263,7 @@ try:
         a = R.choice(names)
         if a.endswith(" (files)"):
             name = a.split()[0]
-            make, options = FILES[name]
+            make, options = FILES[a.removesuffix(" (files)")]
             made, opts = make(), options()
             got, *others = in_files(name, opts, made)
             runs += 1

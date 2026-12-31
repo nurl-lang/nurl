@@ -33,6 +33,26 @@ for all:
 48 three mode 420 size 0 time 1600000000 of 0/all
 48 four mode 420 size 0 time 0 of 0/all
 no end
+said to be none:
+50 a link mode 420 size 0 time 0 of 0/
+50 a link mode 420 size 0 time 0 of 0/somebody to where it points
+50 a link mode 420 size 0 time 0 of 0/
+50 a link mode 420 size 0 time 0 of 0/all to all
+50 a link mode 420 size 0 time 0 of 0/
+no end
+ends:
+48 last mode 420 size 0 time 9223372036854775807 of 0/
+48 first mode 420 size 0 time -9223372036854775808 of 0/
+48 first, too mode 420 size 0 time -9223372036854775808 of 0/
+more: TarBadHeader
+more: TarBadHeader
+more: TarBadHeader
+48 large mode 420 size 9223372036854775296 time 0 of 0/
+more: TarBadHeader
+48 after them mode 420 size 0 time 0 of 0/
+no end
+too large:
+TarBadHeader
 no records:
 more: TarBadHeader
 more: TarBadHeader

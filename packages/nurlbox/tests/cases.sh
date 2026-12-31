@@ -731,3 +731,38 @@ else SKIP=$((SKIP+1)); fi
 mkfifo "$WORK/fifo"; (cat "$FX/four.txt" > "$WORK/fifo" &)
 [ "$(timeout 10 "$NB" tac "$WORK/fifo")" = "$(tac "$FX/four.txt")" ] && ok || bad "tac of a FIFO"
 [ "$(printf 'AA\vAB\fAA' | "$NB" base64 -d | od -An -tx1)" = " 00 00 01 00" ] && ok || bad "base64 -d of a text with a vertical tab"
+(printf 0123456789 > "$WORK/fifo" &); [ "$(timeout 10 "$NB" tail -c 4 "$WORK/fifo")" = 6789 ] && ok || bad "tail -c of a FIFO"
+# What has fewer bytes than it says.
+if [ -r /sys/devices/system/cpu/online ]; then
+    [ "$("$NB" tail -c 3 /sys/devices/system/cpu/online)" = "$(cat /sys/devices/system/cpu/online | tail -c 3)" ] && ok || bad "tail -c of a file of /sys"
+else SKIP=$((SKIP+1)); fi
+# A pipe has no places to write to: it is written on.
+[ "$(printf abc | "$NB" dd of=/dev/stdout conv=notrunc status=none | cat)" = abc ] && ok || bad "dd of=/dev/stdout conv=notrunc into a pipe"
+printf 123456 > "$WORK/in"; printf abc | "$NB" dd of=/dev/stdout conv=notrunc status=none 1<> "$WORK/in"
+[ "$(cat "$WORK/in")" = abc456 ] && ok || bad "dd of=/dev/stdout conv=notrunc into a file"
+# `tar -C` changes its own directory, not that of the shell it runs in.
+mkdir -p "$WORK/here/sub"; printf outer > "$WORK/here/marker"; printf inner > "$WORK/here/sub/marker"
+[ "$(cd "$WORK/here" && "$NB" sh -c 'tar -cf ../here.tar -C sub marker; cat marker; tar -cf ../here.tar -C sub nope 2>/dev/null; cat marker')" = outerouter ] && ok || bad "tar -C moves the shell"
+# A copy that failed is nothing to make links to.
+D="$(mktemp -d /tmp/nurlbox-cp.XXXXXX)"; chmod 755 "$D"; cp "$NB" "$D/nurlbox"; mkdir "$D/out"
+printf secret > "$D/s1"; ln "$D/s1" "$D/s2"; printf other > "$D/out/s1"; chmod 0 "$D/s1"
+as=; [ "$(id -u)" = 0 ] && { as="setpriv --reuid=65534 --regid=65534 --clear-groups"; chown -R 65534:65534 "$D/out"; }
+if [ -z "$as" ] || command -v setpriv > /dev/null; then
+    $as "$D/nurlbox" cp -a "$D/s1" "$D/s2" "$D/out" 2> /dev/null && bad "cp of files that cannot be read" || ok
+    [ ! -e "$D/out/s2" ] && [ "$(cat "$D/out/s1")" = other ] && ok || bad "cp -a makes a link to a file that it did not copy"
+else SKIP=$((SKIP+2)); fi
+rm -rf "$D"
+# One link more to a file is not the file.
+(cd "$WORK" && printf data > plain && ln -s plain one && ln -s ./plain two && "$NB" cp -af one two) && [ "$(readlink "$WORK/two")" = plain ] && [ "$(cat "$WORK/plain")" = data ] && ok || bad "cp -af of a link over another one to the same file"
+# A member whose size is no number that a file can have.
+if command -v python3 > /dev/null; then
+    python3 -c '
+import sys
+h = bytearray(512)
+h[0:4] = b"huge"; h[100:108] = b"0000644\0"; h[108:116] = h[116:124] = b"0000000\0"; h[136:148] = b"00000000000\0"
+h[124:136] = b"\x80" + (2**63 - 511).to_bytes(11, "big"); h[156] = 48; h[257:265] = b"ustar\x0000"
+h[148:156] = b" " * 8; h[148:156] = b"%06o\0 " % sum(h)
+sys.stdout.buffer.write(h + bytes(1024))' > "$WORK/huge.tar"
+    "$NB" tar -tf "$WORK/huge.tar" > /dev/null 2>&1 && bad "tar -t of a member of 2^63 bytes" || ok
+    "$NB" tar -xf "$WORK/huge.tar" -C "$WORK/here" > /dev/null 2>&1 && bad "tar -x of a member of 2^63 bytes" || ok
+else SKIP=$((SKIP+2)); fi

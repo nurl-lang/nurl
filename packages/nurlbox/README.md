@@ -137,12 +137,16 @@ from its end), `dos2unix FILE` (the file it writes over).
 
 `tar` writes what GNU tar reads and reads what it writes, GNU's, pax's and
 ustar's formats, plain or through gzip: files, directories, links of both kinds
-and FIFOs, names of any length, modes and times. Unpacking never leaves the
-directory it is told: a name with `..` is left out, a leading `/` taken away, a
-file that is there is replaced and not written into, and the links of an archive
-are made after its last file, so that none of them leads another member out.
-Owners are written and listed, but not restored, and neither devices nor FIFOs
-are made.
+and FIFOs, names of any length, modes and times. What an archive holds does not
+lead out of the directory it is unpacked to: a name with `..` is left out, a
+leading `/` taken away, a file that is there is replaced and not written into, and
+a symlink whose target could lie outside, one from the root or with a `..`, is made
+after the last file, so that no member goes through it. (Other links are made where
+they come.) A symlink to another directory that was there *before* is followed, as
+with any tar: unpack what you do not trust in a new directory.
+Owners are written and listed, but not restored; a setuid or setgid bit is set only
+where the file's owner or group is the one in the archive. Neither devices nor
+FIFOs are made.
 
 `gzip` and `gunzip` write over nothing (without `-f`) and take the original away
 only when the new file is whole.

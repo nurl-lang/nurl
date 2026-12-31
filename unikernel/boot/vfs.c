@@ -894,7 +894,8 @@ void vfs_fill_stat(void *st, int is_dir, long long size) {
     unsigned long i;
     for (i = 0; i < 144; i++) p[i] = 0;
     vfs_put_u64(p, 1);                                   /* st_dev  */
-    vfs_put_u64(p + 8, 1);                               /* st_ino  */
+    /* st_ino stays 0, "not known": the archive numbers no files, and one number
+     * for all of them would say that they are one file. */
     vfs_put_u64(p + 16, 1);                              /* st_nlink */
     /* Read-only for the archive; the disk's FAT has no permission bits
      * either, so 0555 / 0444 is the truth about both. */
