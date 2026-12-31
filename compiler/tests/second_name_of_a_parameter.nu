@@ -32,9 +32,12 @@ $ `stdlib/core/vec.nu`
     ^ q
 }
 
+// (…in code that the compiler does not check.)
+// SAFETY: reads the first byte of a text, which has its end mark at least.
 unsafe @ text_or_kept_u ( Vec String ) v String h b c → String {
     : String q h
-    ? c { ( vec_push [String] v q ) ^ ( string_from `another` ) } {}
+    : i first # i . # *u ( string_data h ) 0
+    ? & c != first 0 { ( vec_push [String] v q ) ^ ( string_from `another` ) } {}
     ^ q
 }
 

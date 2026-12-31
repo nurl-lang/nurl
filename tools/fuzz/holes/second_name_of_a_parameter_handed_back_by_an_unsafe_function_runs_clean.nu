@@ -4,9 +4,11 @@ $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
+// SAFETY: reads the first byte of a text, which has its end mark at least.
 unsafe @ keep_or_back ( Vec String ) v String h b keep → String {
     : String q h
-    ? keep { ( vec_push [String] v q ) ^ ( string_from `another text, long enough for the heap` ) } {}
+    : i first # i . # *u ( string_data h ) 0
+    ? & keep != first 0 { ( vec_push [String] v q ) ^ ( string_from `another text, long enough for the heap` ) } {}
     ^ q
 }
 
