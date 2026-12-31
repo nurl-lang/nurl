@@ -70,8 +70,10 @@ inline @ __size i kind → i { ^ ? <= kind 2 1 ? <= kind 4 2 ? == kind 8 8 4 }
             = form ? ( _tx_eq f0 `ascii` ) 1 ? ( _tx_eq f0 `binary_little_endian` ) 2 ? ( _tx_eq f0 `binary_big_endian` ) 3 0
             ? == form 0 { ^ ( __bad_head `a format that is not known` ) } {}
         } ? ( _tx_eq w `comment` ) {
+            // bounded: one line of the head
             ? ( _tx_eq ( _tx_word b at ) `TextureFile` ) { = picture ( _tx_string ( _tx_rest b at ) ) continue } {}
         } ? ( _tx_eq w `element` ) {
+            // bounded: one word of the head
             : String name ( _tx_string ( _tx_word b at ) )
             : i was at
             : i count ( _tx_int b at )
@@ -92,6 +94,7 @@ inline @ __size i kind → i { ^ ? <= kind 2 1 ? <= kind 4 2 ? == kind 8 8 4 }
             ? == kind 0 { ^ ( __bad_head `a type of property that is not known` ) } {}
             : ( Vec PlyProp ) into . ( vec_at [PlyElem] elems e ) props
             ? > ( vec_len [PlyProp] into ) 1024 { ^ ( __bad_head `too many properties` ) } {}
+            // bounded: one word of the head
             ( vec_push [PlyProp] into @ PlyProp { ( _tx_string ( _tx_word b at ) ) kind many } )
         } {}
         = at ( _tx_next_line b at )
@@ -174,6 +177,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     : i b2 ( __prop e y )
     : i c ( __prop e z )
     ? | | < a 0 < b2 0 < c 0 { ^ ( vec_new [f32] ) } {}
+    // bounded: r's rows are in the file, and have these three numbers
     : ( Vec f32 ) out ( vec_zeroed [f32] * 3 . r count )
     ( __take b e r a ( slice_from_vec [f32] out ) 0 3 )
     ( __take b e r b2 ( slice_from_vec [f32] out ) 1 3 )
@@ -189,6 +193,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     : i cb ( __prop_of e `blue` `diffuse_blue` `b` )
     ? | | < cr 0 < cg 0 < cb 0 { ^ ( vec_new [f32] ) } {}
     : i ca ( __prop_of e `alpha` `diffuse_alpha` `a` )
+    // bounded: r's rows are in the file, and have three of these numbers
     : ( Vec f32 ) out ( vec_zeroed [f32] * 4 . r count )
     : ( Slice f32 ) o ( slice_from_vec [f32] out )
     ( __take b e r cr o 0 4 ) ( __take b e r cg o 1 4 ) ( __take b e r cb o 2 4 ) ( __take b e r ca o 3 4 )
@@ -196,6 +201,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     ( vec_push [i] kinds . ( vec_at [PlyProp] . e props cr ) kind ) ( vec_push [i] kinds . ( vec_at [PlyProp] . e props cg ) kind ) ( vec_push [i] kinds . ( vec_at [PlyProp] . e props cb ) kind )
     : f atop ? < ca 0 1.0 ( __full . ( vec_at [PlyProp] . e props ca ) kind )
     // (a byte has only so many values)
+    // bounded: 256
     : ( Vec f32 ) lut ( vec_with_cap [f32] 256 )
     : ~ i k 0
     ~ < k 256 { ( vec_push [f32] lut # f32 ( srgb_to_linear / # f k 255.0 ) ) = k + k 1 }
@@ -229,6 +235,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     ? < n 3 { ^ } {}
     ( vec_clear [i] . out cut )
     ? == n 3 { ( vec_push [i] . out cut 0 ) ( vec_push [i] . out cut 1 ) ( vec_push [i] . out cut 2 ) } {
+        // bounded: a face's corners, as many as the file gives it
         : ( Vec V3 ) line ( vec_with_cap [V3] n )
         ~ v . out corners { ( vec_push [V3] line ( at3 pos v ) ) }
         ( _polygon_cut line . out cut )
@@ -310,6 +317,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     : i pu ? >= ( __prop e `s` ) 0 ( __prop e `s` ) ( __prop_of e `u` `texture_u` `tu` )
     : i pv ? >= ( __prop e `t` ) 0 ( __prop e `t` ) ( __prop_of e `v` `texture_v` `tv` )
     ? & >= pu 0 >= pv 0 {
+        // bounded: the rows are in the file, and have these two numbers
         : ( Vec f32 ) uv ( vec_zeroed [f32] * 2 nv )
         ( __take b e r pu ( slice_from_vec [f32] uv ) 0 2 )
         ( __take b e r pv ( slice_from_vec [f32] uv ) 1 2 )
@@ -317,6 +325,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
         ~ < j * 2 nv { ( vec_put [f32] uv j # f32 - 1.0 # f ( vec_at [f32] uv j ) ) = j + j 2 }
         = . p uv uv
     } {}
+    // bounded: the triangles once more
     = . p idx ( vec_clone [u32] . faces idx )
     // coordinates given for the corners of faces, not for vertices
     ? & > ( vec_len [f32] . faces uv ) 0 == ( vec_len [f32] . faces uv ) * 2 ( vec_len [u32] . faces idx ) { = p ( __corner_uv p . faces uv ) } {}
@@ -356,6 +365,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     ? == np 0 { ^ @ PlyWalk { at ( string_new ) } } {}
     // (every property takes a byte at least, but for lists that are empty)
     ? > . e count / - n at np { ^ @ PlyWalk { at ( string_from `it ends before all of its elements` ) } } {}
+    // bounded: checked above: every one takes a byte that is left
     ( vec_reserve [f32] cells * np . e count )
     : ~ i k 0
     ~ < k . e count {
@@ -404,6 +414,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     : b plain & & & == form 2 == 1 ( vec_len [PlyProp] . e props ) & == . p0 many 2 | == . p0 kind 5 == . p0 kind 6 & ( __is_corners . p0 name ) ! strips
     : ~ i k 0
     ? plain {
+        // bounded: no more than 13 bytes each allow
         ( vec_reserve [u32] . out idx * 3 ? > . e count / - n at 13 / - n at 13 . e count )
         ~ & < k . e count <= + at 13 n {
             : ( Slice u ) w ( slice_window [u] b at 13 )
@@ -493,10 +504,12 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
 @ __corner_uv Part p ( Vec f32 ) uv → Part {
     : i n ( part_vertices p )
     : i nc ( vec_len [u32] . p idx )
+    // bounded: as many as the part has vertices
     : ( Vec i32 ) first ( vec_zeroed [i32] n )  // the last one made of it, + 1
     : ~ ( Vec i32 ) next ( vec_new [i32] )
     : ~ ( Vec u32 ) from ( vec_new [u32] )
     : ~ ( Vec f32 ) made ( vec_new [f32] )
+    // bounded: as many as the part has corners
     : ( Vec u32 ) idx ( vec_zeroed [u32] nc )
     : ~ i k 0
     ~ < k nc {
@@ -549,6 +562,7 @@ simd @ __column ( Slice u ) b i from i stride i n i kind b high ( Slice f32 ) ou
     ~ & < rest 72 >= ( __numbered e `f_rest_` rest ) 0 { = rest + rest 1 }
     : i degree ? >= rest 72 4 ? >= rest 45 3 ? >= rest 24 2 ? >= rest 9 1 0
     : i per * + degree 1 + degree 1  // basis functions
+    // bounded: the rows are in the file, with `rest` numbers each, of which `per` follows
     : ~ Splats s @ Splats { ( string_new ) degree pos ( vec_zeroed [f32] * 3 n ) ( vec_zeroed [f32] * 4 n ) ( vec_zeroed [f32] n ) ( vec_zeroed [f32] * * 3 per n ) }
     : ( Slice f32 ) size ( slice_from_vec [f32] . s size )
     : ( Slice f32 ) rot ( slice_from_vec [f32] . s rot )
@@ -620,6 +634,7 @@ inline @ __unorm i v i bits → f { : i m - << 1 bits 1 ^ / # f & v m # f m }
     } {}
     : i degree ? >= rest 45 3 ? >= rest 24 2 ? >= rest 9 1 0
     : i per * + degree 1 + degree 1
+    // bounded: the rows are in the file, 16 bytes each and `rest` more, of which `per` follows
     : ~ Splats s @ Splats { ( string_new ) degree ( vec_with_cap [f32] * 3 n ) ( vec_with_cap [f32] * 3 n ) ( vec_with_cap [f32] * 4 n ) ( vec_with_cap [f32] n ) ( vec_zeroed [f32] * * 3 per n ) }
     : ( Slice f32 ) sh ( slice_from_vec [f32] . s sh )
     : ~ i j 1
@@ -728,8 +743,10 @@ inline @ __unorm i v i bits → f { : i m - << 1 bits 1 ^ / # f & v m # f m }
     ? col { ( string_push_str o ? fine `property uchar red\nproperty uchar green\nproperty uchar blue\nproperty uchar alpha\n` `property float red\nproperty float green\nproperty float blue\nproperty float alpha\n` ) } {}
     ? > nt 0 { ( string_push_str o `element face ` ) ( string_push_int o nt ) ( string_push_str o `\nproperty list uchar int vertex_indices\n` ) } {}
     ( string_push_str o `end_header\n` )
+    // bounded: the head of what is written
     : ( Vec u ) out ( slice_to_vec [u] ( string_bytes o ) )
     ( string_clear o )
+    // bounded: what is written
     ( vec_reserve [u] out + * nv 48 * nt 13 )
     ~ p parts {
         : i n ( part_vertices p )

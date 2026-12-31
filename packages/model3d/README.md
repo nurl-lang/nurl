@@ -177,6 +177,11 @@ read is not one to trust with that. The same picture under several names is read
 once, and so is a library of materials; a picture that is asked for in so many ways that it would unfold to far more than
 the file holds is refused (glTF) or left without pixels (OBJ, Collada, 3MF).
 
+What a glTF, OBJ, STL, PLY or splat file decides the size of is asked for in one place,
+`src/budget.nu`: 16 MB, and 64 bytes for each byte of the file. A line in those readers that
+makes a vector or a copy by itself says what bounds it, and `tests/bounded.sh` finds one that
+does not. The readers of the other formats count what they make by themselves.
+
 ## Command line
 
 ```

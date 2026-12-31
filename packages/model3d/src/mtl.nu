@@ -45,10 +45,12 @@ $ `textscan.nu`
     : ~ i at 0
     ~ < at n {
         : ( Slice u ) w ( _tx_word b at )
+        // bounded: one word of the file at a time
         : String key ( string_to_lower ( _tx_string w ) )
         : s k ( string_data key )
         ? != 0 ( nurl_str_eq k `newmtl` ) {
             ( __finish sc pics m maps mats )
+            // bounded: one line of the file at a time
             : String name ( _tx_string ( _tx_rest b at ) )
             = m ( material_new ( string_data name ) ( v3_all 0.8 ) 0.0 0.5 )
             = maps ( __no_maps )
@@ -99,6 +101,7 @@ $ `textscan.nu`
     ~ T {
         ( _tx_blank b at )
         ? & == ( slice_byte b at ) 45 > ( slice_byte b + at 1 ) 57 {} { break }
+        // bounded: one word of the file at a time
         : String o ( _tx_string ( _tx_word b at ) )
         : s op ( string_data o )
         ? | | != 0 ( nurl_str_eq op `-s` ) != 0 ( nurl_str_eq op `-o` ) != 0 ( nurl_str_eq op `-t` ) {
@@ -110,6 +113,7 @@ $ `textscan.nu`
             : f _b ( _tx_num b t at )
         } ? != 0 ( nurl_str_eq op `-clamp` ) { = clamp ( _tx_eq ( _tx_word b at ) `on` ) } { : ( Slice u ) _w ( _tx_word b at ) }
     }
+    // bounded: one line of the file at a time
     : String name ( _tx_string ( _tx_rest b at ) )
     ? == 0 ( string_len name ) { ^ } {}
     // (v runs the other way in the file)
@@ -165,6 +169,7 @@ $ `textscan.nu`
     ? . maps is_new {} { ^ }
     : i had ?? ( dict_get [i] mats ( string_data . m0 name ) ) { T v → v F → -1 }
     ? >= had 0 { ^ } {}
+    // bounded: one for each material of the file
     : ~ Material m ( mem_dup m0 )
     ? & ! . maps has_pr >= . maps ns 0.0 { = . m rough ( f_clamp ( float_sqrt / 2.0 + . maps ns 2.0 ) 0.0 1.0 ) } {}
     = . m base_tex . maps color
@@ -205,6 +210,7 @@ $ `textscan.nu`
         } {}
     } {}
     ? < . m alpha 1.0 { ? > . m transmit 0.0 { = . m alpha 1.0 } { = . m mode @ AlphaMode { Blend } } } {}
+    // bounded: one name
     : String name ( string_clone . m name )
     : ~ i k - -2 had
     ? < k 0 { = k ( scene_material sc m ) } { ( vec_put [Material] . sc materials k m ) }

@@ -325,6 +325,7 @@ inline @ _tx_int ( Slice u ) b inout i at → i {
 @ _tx_narrow ( Slice u ) b → ( Vec u ) {
     : i lo ? == ( _tx_wide b ) 1 0 1
     : i n ( slice_len [u] b )
+    // bounded: the text once more
     : ( Vec u ) o ( vec_with_cap [u] n )
     : ~ i k 2
     ~ < + k 1 n {
@@ -365,6 +366,7 @@ inline @ _tx_int ( Slice u ) b inout i at → i {
 
 // A name as UTF-8: one in another code is taken for Latin-1.
 @ _tx_clean ( Slice u ) b → String {
+    // bounded: one name or line
     ? ( _tx_is_utf8 b ) { ^ ( _tx_string b ) } {}
     : ~ String o ( string_new )
     : ~ i k 0

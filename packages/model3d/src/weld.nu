@@ -21,7 +21,33 @@ $ `deps/vmath/src/noise.nu`
 @ _weld_new i corners b marked → Weld {
     : ~ i cap 64
     ~ < cap / * 3 corners 4 { = cap * cap 2 }
+    // bounded: a slot or two for each corner there will be, which its caller has counted in the file
     ^ @ Weld { ( vec_new [f32] ) ( vec_new [i32] ) ( vec_zeroed [i32] cap ) - cap 1 marked }
+}
+
+// Where a slot is looked for first.
+inline @ __slot_of i kx i ky i kz i mark i mask → i { ^ & ( hash_mix + | kx << ky 32 * 0x2545F4914F6CDD1D | kz << mark 32 ) mask }
+
+// Room for three corners more, where nobody knows how many there will be.
+@ _weld_room inout Weld w → v {
+    : i n / ( vec_len [f32] . w pos ) 3
+    ? < * 4 + n 3 * 3 + . w mask 1 { ^ } {}
+    : i cap * 2 + . w mask 1
+    // bounded: two or three slots for each vertex that was read
+    : ( Vec i32 ) slots ( vec_zeroed [i32] cap )
+    = . w mask - cap 1
+    : ~ i v 0
+    ~ < v n {
+        : i x ( f32_to_bits ( vec_at [f32] . w pos * 3 v ) )
+        : i y ( f32_to_bits ( vec_at [f32] . w pos + * 3 v 1 ) )
+        : i z ( f32_to_bits ( vec_at [f32] . w pos + * 3 v 2 ) )
+        : ~ i h ( __slot_of ? == x 2147483648 0 x ? == y 2147483648 0 y ? == z 2147483648 0 z ? . w marked # i ( vec_at [i32] . w mark v ) 0 . w mask )
+        : ~ i steps 0
+        ~ & < steps 64 != 0 # i ( vec_at [i32] slots h ) { = h & + h 1 . w mask = steps + steps 1 }
+        ? < steps 64 { ( vec_put [i32] slots h # i32 + v 1 ) } {}
+        = v + v 1
+    }
+    = . w slot slots
 }
 
 // (A file may be made so that everything falls into one chain: a chain is
@@ -33,7 +59,7 @@ inline @ _weld_at inout Weld w i bx i by i bz i mark → i {
     : i kx ? == bx 2147483648 0 bx
     : i ky ? == by 2147483648 0 by
     : i kz ? == bz 2147483648 0 bz
-    : ~ i h & ( hash_mix + | kx << ky 32 * 0x2545F4914F6CDD1D | kz << mark 32 ) . w mask
+    : ~ i h ( __slot_of kx ky kz mark . w mask )
     : ~ i steps 0
     ~ < steps 64 {
         : i at - # i ( slice_at [i32] slot h ) 1

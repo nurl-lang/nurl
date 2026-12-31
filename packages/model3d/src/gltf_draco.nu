@@ -55,8 +55,10 @@ $ `stdlib/ext/json_doc.nu`
     ? < k 0 { ^ @ ?( Vec f32 ) { F } } {}
     : DracoAttr a ( vec_at [DracoAttr] . d attrs k )
     ? != . a comps comps { ^ @ ?( Vec f32 ) { T ( vec_new [f32] ) } } {}
+    // bounded: what `_draco_bytes` counts, asked for when it was unpacked
     ? . a real { ^ @ ?( Vec f32 ) { T ( vec_clone [f32] . a floats ) } } {}
     : f top ? ! norm 1.0 ? == kind 5120 127.0 ? == kind 5121 255.0 ? == kind 5122 32767.0 ? == kind 5123 65535.0 1.0
+    // bounded: what `_draco_bytes` counts, asked for when it was unpacked
     : ( Vec f32 ) out ( vec_with_cap [f32] ( vec_len [i32] . a ints ) )
     ~ v . a ints { : f x / # f # i v top ( vec_push [f32] out # f32 ? & norm < x -1.0 -1.0 x ) }
     ^ @ ?( Vec f32 ) { T out }
@@ -73,6 +75,7 @@ $ `stdlib/ext/json_doc.nu`
 }
 
 @ _draco_triangles Draco d → ?( Vec u32 ) {
+    // bounded: what `_draco_bytes` counts, asked for when it was unpacked
     ? . d any { ^ @ ?( Vec u32 ) { T ( vec_clone [u32] . d idx ) } } {}
     ^ @ ?( Vec u32 ) { F }
 }
@@ -188,6 +191,7 @@ inline @ __flag ( Slice u ) b inout DrAns a i zero → b {
     : i whole << 1 bits
     : DrTable t @ DrTable { bits ( vec_new [i32] ) ( vec_new [i32] ) ( vec_new [i32] ) }
     ? | ( __bad r ) > n * 64 + 1 - ( slice_len [u] b ) . r at { ( __wrong r `more symbols than it can hold` ) ^ t } {}
+    // bounded: checked above: 64 for each byte that is left
     ( vec_reserve [i32] . t prob n )
     ~ & < ( vec_len [i32] . t prob ) n ! ( __bad r ) {
         : i d ( __u8 b r )
@@ -203,6 +207,7 @@ inline @ __flag ( Slice u ) b inout DrAns a i zero → b {
         }
     }
     ? | ( __bad r ) != ( vec_len [i32] . t prob ) n { ( __wrong r `a table of symbols that is damaged` ) ^ t } {}
+    // bounded: a table of 2^20 numbers at most
     ( vec_reserve [i32] . t lut whole )
     : ~ i sum 0
     : ~ i k 0
@@ -251,6 +256,7 @@ inline @ __symbol ( Slice u ) b inout DrAns a ( Slice i32 ) lut ( Slice i32 ) pr
     : ( Slice i32 ) lut ( slice_from_vec [i32] . t lut )
     : ( Slice i32 ) prob ( slice_from_vec [i32] . t prob )
     : ( Slice i32 ) from ( slice_from_vec [i32] . t from )
+    // bounded: n values of an attribute, checked against `room` where it is read
     ( vec_reserve [i32] out n )
     ? == scheme 1 {
         : ~ i k 0
@@ -292,6 +298,7 @@ inline @ __swing_left ( Vec i32 ) opp i c → i { ^ ( __next ( __get opp ( __nex
 inline @ __swing_right ( Vec i32 ) opp i c → i { ^ ( __prev ( __get opp ( __prev c ) ) ) }
 
 @ __filled i n i x → ( Vec i32 ) {
+    // bounded: n is a number of corners or points, checked against `room` and `most`
     : ( Vec i32 ) v ( vec_with_cap [i32] n )
     : ~ i k 0
     ~ < k n { ( vec_push [i32] v # i32 x ) = k + k 1 }
@@ -299,6 +306,7 @@ inline @ __swing_right ( Vec i32 ) opp i c → i { ^ ( __prev ( __get opp ( __pr
 }
 
 @ __all_true i n → ( Vec b ) {
+    // bounded: n is a number of corners or points, checked against `room` and `most`
     : ( Vec b ) v ( vec_with_cap [b] n )
     : ~ i k 0
     ~ < k n { ( vec_push [b] v T ) = k + k 1 }
@@ -518,7 +526,9 @@ inline @ __swing_right ( Vec i32 ) opp i c → i { ^ ( __prev ( __get opp ( __pr
 
 @ __cut_open DrMesh m ( Vec b ) seam inout DrIn r → DrSeen {
     : i corners * 3 . m faces
+    // bounded: as large as the mesh, which was checked against `room`
     : DrSeen s @ DrSeen { ( vec_clone [i32] . m opp ) ( __filled corners -1 ) ( vec_new [i32] ) }
+    // bounded: as large as the mesh, which was checked against `room`
     : ( Vec b ) on ( vec_zeroed [b] ( vec_len [i32] . m left ) )
     : ~ i c 0
     ~ < c corners {
@@ -581,6 +591,7 @@ inline @ __seen ( Vec b ) faces i c → b { ^ ? < c 0 T ( vec_at [b] faces / c 3
 
 @ __by_depth DrSeen s i faces → DrOrder {
     : DrOrder o @ DrOrder { ( vec_new [i32] ) ( __filled ( vec_len [i32] . s left ) -1 ) }
+    // bounded: as large as the mesh, which was checked against `room`
     : ( Vec b ) done ( vec_zeroed [b] faces )
     : ( Vec i ) stack ( vec_new [i] )
     : ~ i f0 0
@@ -625,6 +636,7 @@ inline @ __seen ( Vec b ) faces i c → b { ^ ? < c 0 T ( vec_at [b] faces / c 3
 
 @ __by_degree DrSeen s i faces → DrOrder {
     : DrOrder o @ DrOrder { ( vec_new [i32] ) ( __filled ( vec_len [i32] . s left ) -1 ) }
+    // bounded: as large as the mesh, which was checked against `room`
     : ( Vec b ) done ( vec_zeroed [b] faces )
     : ( Vec i32 ) degree ( __filled ( vec_len [i32] . s left ) 0 )
     : ( Vec ( Vec i ) ) stacks ( vec_new [( Vec i )] )
@@ -713,6 +725,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
 : DrOct { i top i mid }
 
 @ __oct_turn i x i y i times → ( Vec i ) {
+    // bounded: 2
     : ( Vec i ) o ( vec_with_cap [i] 2 )
     ? == times 1 { ( vec_push [i] o y ) ( vec_push [i] o - 0 x ) } ? == times 2 { ( vec_push [i] o - 0 x ) ( vec_push [i] o - 0 y ) } ? == times 3 { ( vec_push [i] o - 0 y ) ( vec_push [i] o x ) } { ( vec_push [i] o x ) ( vec_push [i] o y ) }
     ^ o
@@ -728,6 +741,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     : i c - * 2 t0 ct
     : i s1 ? >= * ss st 0 - 0 c c
     : i t1 ? >= * ss st 0 - 0 a a
+    // bounded: 2
     : ( Vec i ) o ( vec_with_cap [i] 2 )
     ( vec_push [i] o / + s1 cs 2 ) ( vec_push [i] o / + t1 ct 2 )
     ^ o
@@ -748,6 +762,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     : ~ i c ( __oct_wrap + y ct q )
     ? settled {} { : ( Vec i ) t2 ( __oct_turn a c % - 4 times 4 ) = a ( vec_at [i] t2 0 ) = c ( vec_at [i] t2 1 ) }
     ? inside {} { : ( Vec i ) f2 ( __oct_flip a c . q mid ) = a ( vec_at [i] f2 0 ) = c ( vec_at [i] f2 1 ) }
+    // bounded: 2
     : ( Vec i ) o ( vec_with_cap [i] 2 )
     ( vec_push [i] o ( __i32 + a . q mid ) ) ( vec_push [i] o ( __i32 + c . q mid ) )
     ^ o
@@ -838,7 +853,9 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     } {}
     ? ( __bad r ) { ^ } {}
     ? == n 0 { ^ } {}
+    // bounded: five values of one point, 255 numbers each at most
     : ( Vec i ) pred ( vec_zeroed [i] * 5 comps )
+    // bounded: 4
     : ( Vec i ) used ( vec_zeroed [i] 4 )
     : ( Vec DrAns ) ca ( vec_new [DrAns] )
     ~ w crease { ( vec_push [DrAns] ca . w a ) }
@@ -921,7 +938,9 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
         : i pu # i ( vec_at [i32] v * 2 ep )
         : i pv # i ( vec_at [i32] v + * 2 ep 1 )
         ? & == nu pu == nv pv { ( vec_put [i] out 0 pu ) ( vec_put [i] out 1 pv ) ^ } {}
+        // bounded: 3
         : ( Vec i ) pn ( vec_with_cap [i] 3 )
+        // bounded: 3
         : ( Vec i ) cn ( vec_with_cap [i] 3 )
         : ~ i len2 0
         : ~ i dot 0
@@ -1193,6 +1212,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     ? > + tables * * 39 faces data most { ( __wrong r `it unfolds to far more than the file holds` ) ^ none } {}
     : ( Vec ( Vec b ) ) seams ( vec_new [( Vec b )] )
     : ( Vec DrAns ) coders ( vec_new [DrAns] )
+    // bounded: counted by the check above: it unfolds to far more than the file holds
     ~ w seam_bits { ( vec_push [( Vec b )] seams ( vec_zeroed [b] * 3 faces ) ) ( vec_push [DrAns] coders . w a ) }
     : ~ i c 0
     ~ < c * 3 faces {
@@ -1355,6 +1375,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     : ( Vec i32 ) to ? == how 1 ( __filled corners -1 ) ( vec_new [i32] )
     : ( Vec DrSeen ) seen ( vec_new [DrSeen] )
     : ~ i points . sh points
+    // bounded: the mesh once more
     : ~ ( Vec u32 ) idx ( vec_clone [u32] . sh idx )
     ? == how 1 {
         ~ w . sh seams { ( vec_push [DrSeen] seen ( __cut_open . sh m w r ) ) ? ( __bad r ) { ^ ( __no . r why ) } {} }
@@ -1371,6 +1392,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
     ~ a atts { = left - left * * 4 . a comps points }
     ? < left 0 { ^ ( __no `Draco: it unfolds to far more than the file holds` ) } {}
     : ( Vec DracoAttr ) made ( vec_new [DracoAttr] )
+    // bounded: the mesh once more
     : DrSeen whole @ DrSeen { ( vec_clone [i32] . . sh m opp ) ( vec_clone [i32] . . sh m vert ) ( vec_clone [i32] . . sh m left ) }
     : ~ ( Vec i32 ) pentry ( vec_new [i32] )
     : ~ ( Vec i32 ) pos ( vec_new [i32] )
@@ -1380,6 +1402,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
         : b own & == ( vec_at [i] per_corner k ) 1 >= d 0
         ? & >= d 0 >= d ( vec_len [DrSeen] seen ) { ^ ( __no `Draco: an attribute of no seams` ) } {}
         ? & own != 0 ( vec_at [i] walk k ) { ^ ( __no `Draco: an order that is not known` ) } {}
+        // bounded: the mesh once more, for one coder at a time
         : ~ DrGuide g @ DrGuide { == how 1 ( mem_dup ? own ( vec_at [DrSeen] seen d ) whole ) @ DrOrder { ( vec_new [i32] ) ( vec_new [i32] ) } ( vec_clone [i32] . . sh m vert ) ( vec_clone [i32] pentry ) ( vec_clone [i32] pos ) }
         ? == how 1 { = . g o ? == 1 ( vec_at [i] walk k ) ( __by_degree . g s . . sh m faces ) ( __by_depth . g s . . sh m faces ) } {}
         : i n ? == how 1 ( vec_len [i32] . . g o corner ) points
@@ -1407,6 +1430,7 @@ inline @ __div i a i b2 → i { ^ ? | == b2 0 == b2 -1 - 0 a / a b2 }
                     : ( Vec i32 ) v ( __coded b g a n r )
                     // (the first positions, three whole numbers each and one
                     // for every vertex, are what others are predicted from)
+                    // bounded: the positions once more
                     ? & & & == . a type 0 == . a comps 3 & != . a coder 3 ! own & == 0 ( vec_len [i32] pos ) ! ( __bad r ) { = pos ( vec_clone [i32] v ) = pentry ( vec_clone [i32] . . g o entry ) = . g pos ( vec_clone [i32] v ) = . g pentry ( vec_clone [i32] . . g o entry ) } {}
                     ( vec_push [( Vec i32 )] coded v )
                     ( vec_push [( Slice u )] raw ( slice_window [u] b 0 0 ) )

@@ -71,6 +71,7 @@ $ `usd_write.nu`
     ? < ( slice_len [u] b ) 30 { ^ F } {}
     : i n ( slice_u16_le b 26 )
     ? > + 30 n ( slice_len [u] b ) { ^ F } {}
+    // bounded: one name, of at most 65,535 bytes
     : String name ( string_to_lower ( _tx_string ( slice_window [u] b 30 n ) ) )
     ^ | | ( string_ends_with name `.usd` ) ( string_ends_with name `.usda` ) ( string_ends_with name `.usdc` )
 }
@@ -117,6 +118,7 @@ $ `usd_write.nu`
     ? != 0 ( nurl_str_eq kind `3MF` ) { ^ ( threemf_read b ) } {}
     ? != 0 ( nurl_str_eq kind `Collada` ) { ^ ( dae_read b around ) } {}
     ? != 0 ( nurl_str_eq kind `FBX` ) { ^ ( fbx_read b around ) } {}
+    // bounded: where the model lies, once
     ? != 0 ( nurl_str_eq kind `USD` ) { ^ ( usd_read b ( mem_dup around ) ) } {}
     ^ ( __no `not a model file of a known kind` )
 }
@@ -159,7 +161,9 @@ $ `usd_write.nu`
         ?? ( gltf_pair sc ( string_data bin ) ) {
             T p → {
                 : ( Vec SideFile ) beside ( vec_new [SideFile] )
+                // bounded: what is written
                 ? > ( vec_len [u] . p bin ) 0 { ( vec_push [SideFile] beside @ SideFile { bin ( mem_dup . p bin ) } ) } {}
+                // bounded: what is written
                 ^ @ !ModelFiles String { T @ ModelFiles { ( slice_to_vec [u] ( string_bytes . p json ) ) beside } }
             }
             F w → { ^ @ !ModelFiles String { F w } }
@@ -175,6 +179,7 @@ $ `usd_write.nu`
         : ~ String dir ( string_from name )
         ( string_push_str dir `_textures/` )
         ?? ( usda_write sc ( string_data dir ) ) {
+            // bounded: what is written
             T text → { ^ @ !ModelFiles String { T @ ModelFiles { ( slice_to_vec [u] ( string_bytes text ) ) ( usda_pictures sc ( string_data dir ) ) } } }
             F w → { ^ @ !ModelFiles String { F w } }
         }
@@ -220,8 +225,10 @@ $ `usd_write.nu`
     : String dir ( path_dirname path )
     : b beside & < mode 0 ( __on_windows )
     : String made ?? ? beside ( fs_tempfile ( string_data dir ) `.model3d-` ) ( fs_tempdir ( string_data dir ) `.model3d-` ) { T d → d F _ → { ^ ( __no_way `cannot write ` path ) } }
+    // bounded: one path
     : String part ? beside ( string_clone made ) ( path_join ( string_data made ) `model` )
     : String room ? beside ( string_new ) made
+    // bounded: one path
     ( vec_push [Staged] all @ Staged { room ( string_clone part ) ( string_from path ) } )
     ?? ( write_file_bytes ( string_data part ) bytes ) { T _ → {} F _ → { ^ ( __no_way `cannot write ` path ) } }
     // (rights are a group's: first it is that of the file before, and where it cannot be,
@@ -242,6 +249,7 @@ $ `usd_write.nu`
     : String ext ( path_extension path )
     : String base ( path_basename path )
     : i cut - - ( string_len base ) ( string_len ( __ext ( string_data ext ) ) ) 1
+    // bounded: one path
     : String name ? > cut 0 ( string_substr base 0 cut ) ( string_clone base )
     ?? ( model_write sc ( string_data ext ) ( string_data name ) ) {
         T w → {
@@ -289,6 +297,7 @@ $ `usd_write.nu`
     ? | == n 0 != ( vec_len [f32] . p tan ) * 4 n { ^ F } {}
     : b used ?? ( vec_get [Material] . sc materials . p material ) { T m → | >= . . m nrm_tex tex 0 != . m aniso 0.0 F → F }
     ? used {} { ^ F }
+    // bounded: a part of a scene, to write it: one at a time
     : ~ Part q ( mem_dup p )
     ( vec_clear [f32] . q tan )
     ( part_make_tangents q )
@@ -410,7 +419,9 @@ $ `usd_write.nu`
     : ~ i brushed 0
     : ~ i shine 0
     : ~ i bend 0
+    // bounded: one for each texture of the scene
     : ( Vec b ) turned ( vec_zeroed [b] ( vec_len [Texture] . sc textures ) )
+    // bounded: one for each texture of the scene
     : ( Vec b ) used ( vec_zeroed [b] ( vec_len [Texture] . sc textures ) )
     ~ m . sc materials {
         = cut + cut ?? . m mode { Mask → 1 _ → 0 }

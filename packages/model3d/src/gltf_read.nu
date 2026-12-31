@@ -81,6 +81,7 @@ $ `gltf_gloss.nu`
     ? < view 0 { ^ @ ?( Vec u ) { F } } {}
     : ( Slice u ) b ( _gl_view_bytes g view e )
     ? ( _gl_bad e ) { ^ @ ?( Vec u ) { F } } {}
+    // bounded: asked for by whoever reads it (`_gl_take_pixels`), and one at a time
     ^ @ ?( Vec u ) { T ( slice_to_vec [u] b ) }
 }
 
@@ -89,6 +90,7 @@ $ `gltf_gloss.nu`
     : ~ i from 0
     : ~ i k 0
     ~ < k ( slice_len [u] uri ) { ? == ( slice_byte uri k ) 47 { = from + k 1 } {} = k + k 1 }
+    // bounded: one name, for a picture that is new
     ^ ( _tx_name ( slice_window [u] uri from - ( slice_len [u] uri ) from ) )
 }
 
@@ -118,6 +120,7 @@ $ `gltf_gloss.nu`
     : i view ? ( _gl_has . g d im `uri` ) -1 ( _gl_int . g d im `bufferView` -1 )
     : ~ String key ( string_from ? >= view 0 `view ` ? & >= source 0 < source ( vec_len [JsonAt] . p images ) `image ` `texture ` )
     ( string_push_int key ? >= view 0 view ? & >= source 0 < source ( vec_len [JsonAt] . p images ) source t )
+    // bounded: a key of some twenty letters
     : ~ String way ( string_clone key )
     ( string_push_str way ? srgb ` c ` ` n ` ) ( string_push_int way across ) ( string_push_char way 32 ) ( string_push_int way down ) ( string_push_str way ? nearest ` near` `` )
     ?? ( dict_get [i] . p known ( string_data way ) ) {
@@ -130,6 +133,7 @@ $ `gltf_gloss.nu`
             // (the same picture, read another way)
             ? >= n 0 {
                 : Image o . ( vec_at [Texture] . sc textures n ) img
+                // bounded: _gl_take_pixels has just asked for it
                 ? ( _gl_take_pixels e ( _image_bytes o ) ) { = pic ( image_clone o ) } {}
             } {}
         }
@@ -316,9 +320,11 @@ $ `gltf_gloss.nu`
     : JsonDoc d . g d
     : ( Vec JsonAt ) mats ( _gl_list d root `materials` )
     // (each looked through once, however many primitives wear it)
+    // bounded: as many as the file has materials
     : ( Vec i ) seconds ( vec_with_cap [i] ( vec_len [JsonAt] mats ) )
     ~ x mats { ( vec_push [i] seconds ( __second_set g x ) ) }
     // how many primitives use an accessor's vertices
+    // bounded: as many as the file has accessors
     : ( Vec i ) uses ( vec_zeroed [i] ( vec_len [JsonAt] . g accs ) )
     : ( Vec JsonAt ) all ( _gl_list d root `meshes` )
     ~ x all {
@@ -407,7 +413,7 @@ $ `gltf_gloss.nu`
         T x → {
             : ( Slice u ) packed ( _gl_view_bytes g ( _gl_int d x `bufferView` -1 ) e )
             ? ( _gl_bad e ) { ^ p } {}
-            = dr ( _draco_unpack packed d ( _gl_at d x `attributes` ) * 4 . e room )
+            = dr ( _draco_unpack packed d ( _gl_at d x `attributes` ) * 4 . . e budget left )
             ? != 0 ( nurl_str_len . dr why ) { ( _gl_fail e . dr why ) ^ p } {}
             // (Draco packs better than others: what it unfolds to counts a quarter)
             ? ( _gl_take e / ( _draco_bytes dr ) 4 ) {} { ^ p }
@@ -453,8 +459,8 @@ $ `gltf_gloss.nu`
         ^ p
     } {}
     ? ! listed {
-        ? ! ( _gl_take e * 4 n ) { ^ p } {}
-        = ix ( __iota n )
+        = ix ( __iota ( _gl_u32s e n ) )
+        ? ( _gl_bad e ) { ^ p } {}
     } {}
     ? == mode 4 {
         ? != 0 % ( vec_len [u32] ix ) 3 { : b _t ( vec_truncate [u32] ix * 3 / ( vec_len [u32] ix ) 3 ) } {}
@@ -470,8 +476,9 @@ $ `gltf_gloss.nu`
     ^ p
 }
 
-@ __iota i n → ( Vec u32 ) {
-    : ( Vec u32 ) v ( vec_zeroed [u32] n )
+// 0, 1, 2, … in v.
+@ __iota sink ( Vec u32 ) v → ( Vec u32 ) {
+    : i n ( vec_len [u32] v )
     : ( Slice u32 ) o ( slice_from_vec [u32] v )
     : ~ i k 0
     ~ < k n { ( slice_put [u32] o k # u32 k ) = k + k 1 }
@@ -493,6 +500,7 @@ simd @ __most ( Slice u32 ) v → i {
 @ __unroll ( Vec u32 ) ix b strip → ( Vec u32 ) {
     : ( Slice u32 ) v ( slice_from_vec [u32] ix )
     : i n ( slice_len [u32] v )
+    // bounded: its caller has asked for three numbers for each of ix
     : ( Vec u32 ) out ( vec_with_cap [u32] ? > n 2 * 3 - n 2 0 )
     : ~ i k 2
     ~ < k n {
@@ -513,6 +521,7 @@ simd @ __most ( Slice u32 ) v → i {
 // r g b as r g b 1.
 @ __colours sink ( Vec f32 ) v i n → ( Vec f32 ) {
     ? | == n 0 != ( vec_len [f32] v ) * 3 n { ^ v } {}
+    // bounded: a third more than v, which was asked for and goes
     : ( Vec f32 ) out ( vec_zeroed [f32] * 4 n )
     : ( Slice f32 ) from ( slice_from_vec [f32] v )
     : ( Slice f32 ) to ( slice_from_vec [f32] out )
@@ -537,6 +546,7 @@ simd @ __most ( Slice u32 ) v → i {
     : ( Vec f32 ) w1 ( __attribute g attrs dr `WEIGHTS_1` 4 n e )
     ? ( _gl_bad e ) { ^ } {}
     : b more & > ( vec_len [u32] j1 ) 0 == ( vec_len [f32] w1 ) ( vec_len [u32] j1 )
+    // bounded: as many as j0, which was asked for and goes
     : ( Vec i32 ) out ( vec_zeroed [i32] * 4 n )
     : ~ i k 0
     ~ < k * 4 n { ( vec_put [i32] out k # i32 # i ( vec_at [u32] j0 k ) ) = k + k 1 }
@@ -578,14 +588,14 @@ simd @ __most ( Slice u32 ) v → i {
     : ( Vec JsonAt ) all_targets ( _gl_list . g d pr `targets` )
     ~ t all_targets {
         : ( Slice u ) name ( json_doc_str . g d ( _gl_nth names k ) )
-        ? ( _gl_take e ( _tx_name_room ( slice_len [u] name ) ) ) {} { ^ }
-        : ~ Morph m @ Morph { ( _tx_name name ) ( vec_new [f32] ) ( vec_new [f32] ) }
+        : ~ Morph m @ Morph { ( budget_name . e budget name ) ( vec_new [f32] ) ( vec_new [f32] ) }
         = . m pos ( __attribute g t none `POSITION` 3 n e )
         = . m nrm ( __attribute g t none `NORMAL` 3 n e )
         ? ( _gl_bad e ) { ^ } {}
         // (one that moves nothing is there all the same: the weights count it)
         ? == 0 ( vec_len [f32] . m pos ) {
-            ? ( _gl_take e * 12 n ) { = . m pos ( vec_zeroed [f32] * 3 n ) } { ^ }
+            = . m pos ( _gl_f32s e * 3 n )
+            ? ( _gl_bad e ) { ^ } {}
         } {}
         ( vec_push [Morph] . p morphs m )
         = k + k 1
@@ -595,6 +605,7 @@ simd @ __most ( Slice u32 ) v → i {
 @ __pick ( Vec f32 ) from ( Slice u32 ) which i wide → ( Vec f32 ) {
     : i n ( slice_len [u32] which )
     ? == 0 ( vec_len [f32] from ) { ^ ( vec_new [f32] ) } {}
+    // bounded: its callers have asked for `which` times a vertex, or make no more than there was
     : ( Vec f32 ) out ( vec_zeroed [f32] * wide n )
     : ( Slice f32 ) a ( slice_from_vec [f32] from )
     : ( Slice f32 ) o ( slice_from_vec [f32] out )
@@ -635,6 +646,7 @@ simd @ __most ( Slice u32 ) v → i {
             ~ < c 4 { ( vec_push [i32] . q joints ( vec_at [i32] . p joints + * 4 # i v c ) ) = c + c 1 }
         }
     } {}
+    // bounded: in the place of the part it is taken from, or asked for with its vertices
     ~ m . p morphs { ( vec_push [Morph] . q morphs @ Morph { ( string_clone . m name ) ( __pick . m pos w 3 ) ( __pick . m nrm w 3 ) } ) }
     ^ q
 }
@@ -642,6 +654,7 @@ simd @ __most ( Slice u32 ) v → i {
 // p with only the vertices its triangles use, in the order they had.
 @ _part_used sink Part p → Part {
     : i n ( part_vertices p )
+    // bounded: one number for each vertex of p
     : ( Vec u32 ) to ( vec_zeroed [u32] n )
     : ( Slice u32 ) t ( slice_from_vec [u32] to )
     ~ v . p idx { ( slice_put [u32] t # i v # u32 1 ) }
@@ -654,6 +667,7 @@ simd @ __most ( Slice u32 ) v → i {
     ? == ( vec_len [u32] which ) n { ^ p } {}
     : ~ Part q ( _part_pick p which )
     : i ni ( vec_len [u32] . p idx )
+    // bounded: as many as p has, in their place
     : ( Vec u32 ) ix ( vec_zeroed [u32] ni )
     = k 0
     ~ < k ni { ( vec_put [u32] ix k ( slice_at [u32] t # i ( vec_at [u32] . p idx k ) ) ) = k + k 1 }
@@ -717,6 +731,7 @@ simd @ __most ( Slice u32 ) v → i {
     : JsonDoc d . g d
     : ( Vec JsonAt ) all ( _gl_list d root `nodes` )
     : i n ( vec_len [JsonAt] all )
+    // bounded: as many as the file has nodes
     : ( Vec i ) parent ( vec_zeroed [i] n )
     : ~ i k 0
     ~ < k n { ( vec_put [i] parent k -1 ) = k + k 1 }
@@ -734,6 +749,7 @@ simd @ __most ( Slice u32 ) v → i {
     ? ! ( __is_forest parent ) { ( _gl_fail e `nodes that are their own ancestors` ) ^ } {}
     // what the file shows
     : ( Vec JsonAt ) scenes ( _gl_list d root `scenes` )
+    // bounded: as many as the file has nodes
     : ( Vec b ) shown ( vec_zeroed [b] n )
     ? > ( vec_len [JsonAt] scenes ) 0 {
         : i which ( _gl_int d root `scene` 0 )
@@ -804,6 +820,7 @@ simd @ __most ( Slice u32 ) v → i {
 // Does every chain of parents end?
 @ __is_forest ( Vec i ) parent → b {
     : i n ( vec_len [i] parent )
+    // bounded: as many as the file has nodes
     : ( Vec i ) seen ( vec_zeroed [i] n )
     : ~ i k 0
     ~ < k n {
@@ -832,6 +849,7 @@ simd @ __most ( Slice u32 ) v → i {
     : ( Vec f32 ) z ( __attribute g attrs none `SCALE` 3 n e )
     ? | ( _gl_bad e ) ! ( _gl_take e * 48 n ) { ^ } {}
     ? & > ( vec_len [f32] r ) 0 != ( vec_len [f32] r ) * 4 n { ( _gl_fail e `a rotation is four numbers` ) ^ } {}
+    // bounded: asked for just above, 48 bytes each
     ( vec_reserve [f32] . s at * 12 n )
     : ~ i k 0
     ~ < k n {
@@ -884,6 +902,7 @@ simd @ __most ( Slice u32 ) v → i {
 
 @ __doubles ( Vec f32 ) v → ( Vec f ) {
     : i n ( vec_len [f32] v )
+    // bounded: twice as wide as v, which was asked for
     : ( Vec f ) out ( vec_zeroed [f] n )
     : ( Slice f32 ) a ( slice_from_vec [f32] v )
     : ( Slice f ) o ( slice_from_vec [f] out )

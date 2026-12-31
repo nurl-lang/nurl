@@ -29,6 +29,7 @@ $ `files.nu`
 
 @ _splat_scene Splats s → Scene {
     : ~ Scene sc ( scene_new `` )
+    // bounded: the splats once more
     : i k ( scene_splats sc ( mem_dup s ) )
     : ~ SceneNode n ( scene_node_new `splats` -1 ( splats_at k ) )
     = . n r ( _upright )
@@ -46,6 +47,7 @@ $ `files.nu`
     : i len ( slice_len [u] b )
     ? | == len 0 != 0 % len 32 { ^ @ !Scene String { F ( model_error `splat` `its length is no multiple of 32` ) } } {}
     : i n / len 32
+    // bounded: n is the file's length over 32
     : ~ Splats s @ Splats { ( string_new ) 0 ( vec_with_cap [f32] * 3 n ) ( vec_with_cap [f32] * 3 n ) ( vec_zeroed [f32] * 4 n ) ( vec_with_cap [f32] n ) ( vec_with_cap [f32] * 3 n ) }
     : ( Slice f32 ) rot ( slice_from_vec [f32] . s rot )
     : ~ i k 0
@@ -118,6 +120,7 @@ $ `files.nu`
 @ __turn_band i l Quat q → ( Vec f ) {
     : i n + * 2 l 1
     // [ A | B ]: A x = B, by elimination
+    // bounded: n is 9 at most: a band of the harmonics
     : ( Vec f ) m ( vec_zeroed [f] * * 2 n n )
     : ~ i r 0
     ~ < r n {
@@ -162,6 +165,7 @@ $ `files.nu`
         }
         = p + p 1
     }
+    // bounded: n is 9 at most: a band of the harmonics
     : ( Vec f ) out ( vec_with_cap [f] * n n )
     = r 0
     ~ < r n {
@@ -182,6 +186,7 @@ $ `files.nu`
     : ~ i l 1
     ~ <= l . s degree { ( vec_push [( Vec f )] bands ( __turn_band l . t r ) ) = l + l 1 }
     : ( Slice f32 ) sh ( slice_from_vec [f32] . s sh )
+    // bounded: 9
     : ( Vec f ) tmp ( vec_zeroed [f] 9 )
     : ~ i j 0
     ~ < j n {
@@ -223,6 +228,7 @@ $ `files.nu`
     : ~ i k 0
     ~ n . sc nodes {
         ? & >= . n splats 0 ! ( vec_at [b] . pose hidden k ) {
+            // bounded: splats of a scene, to write them
             : ~ Splats s ( mem_dup ( vec_at [Splats] . sc splats . n splats ) )
             : Aff m ( aff_mul down ( vec_at [Aff] . pose world k ) )
             : Aff o ( aff_one )
@@ -275,7 +281,9 @@ $ `files.nu`
     ( string_push_str o `property float opacity\n` )
     ( __names o `scale_` 3 ) ( __names o `rot_` 4 )
     ( string_push_str o `end_header\n` )
+    // bounded: the head of what is written
     : ( Vec u ) out ( slice_to_vec [u] ( string_bytes o ) )
+    // bounded: what is written
     ( vec_reserve [u] out * n * 4 + 14 * 3 per )
     ~ s0 all {
         : i own * + . s0 degree 1 + . s0 degree 1

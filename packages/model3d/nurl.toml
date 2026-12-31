@@ -1,6 +1,6 @@
 [package]
 name = "model3d"
-version = "0.1.0"
+version = "0.1.1"
 nurl-version = "0.109.0"
 license = "MIT OR Apache-2.0"
 description = "3-D model files in pure NURL, read into and written from a scene3d scene: glTF 2.0 and GLB (with meshopt and Draco compression, instancing, skins, morph targets and every material extension a scene can hold), OBJ with MTL, STL, PLY, 3-D Gaussian splats, 3MF, Collada, FBX and USD. Says why a damaged file cannot be read, and what a format has no place for. Ships a command-line tool: info, convert, check."
