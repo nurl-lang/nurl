@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.19.13] — 2027-01-01
+
+### Changed
+
+- **Breaking:** `NURL_GPU=cuda` without a CUDA device opens no device (`gpu_ok` is
+  F), as `NURL_GPU=static` and `NURL_GPU=webgpu` do without theirs, and standard
+  error says why: the program is linked without CUDA, there is no driver or device,
+  or the driver refused. It computed on the CPU and said nothing. A run that may
+  use either leaves `NURL_GPU` unset. `gpu_pick_backend` answers 0 (CUDA) for no
+  device where CUDA is insisted on. (AGORA-2229)
+
 ## [0.19.12] — 2026-12-31
 
 ### Fixed
