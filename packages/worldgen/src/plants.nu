@@ -176,7 +176,8 @@ $ `deps/flora/src/tree.nu`
 @ log_part_in i seed f len f thick i around f rows → Part {
     : ~ Part p ( part_new 0 )
     : ~ Luck l ( luck_new + seed 8300 )
-    : i up # i * len rows
+    : i rings # i * len rows
+    : i up ? > rings 0 rings 1
     : ~ i j 0
     ~ <= j up {
         : f t / # f j # f up

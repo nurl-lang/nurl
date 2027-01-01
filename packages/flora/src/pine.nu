@@ -216,7 +216,8 @@ $ `species.nu`
 }
 
 // Where the leader is gone, the highest shoot that lives takes its place: what led to it is
-// trunk from now on, and what hangs on that, limbs.
+// trunk from now on, and what hangs on that, limbs. What is left of the old trunk above the
+// fork is a limb, too.
 @ __pine_leader inout PineTree p → v {
     : i n ( pine_segments p )
     : ~ i best -1
@@ -235,10 +236,17 @@ $ `species.nu`
     : ( Vec i ) was ( vec_clone [i] . p order )
     = k best
     ~ & >= k 0 > ( vec_at [i] was k ) 1 { ( vec_put [b] leads k T ) = k ( vec_at [i] . p parent k ) }
+    : i fork k
+    : ( Vec b ) passed ( vec_zeroed [b] n )
     = k 0
     ~ < k n {
         : i up ( vec_at [i] . p parent k )
         ? ( vec_at [b] leads k ) { ( vec_put [i] . p order k 1 ) ( vec_put [i] . p limb k -1 ) } {
+            ? & & >= up 0 == ( vec_at [i] was k ) 1 | == up fork ( vec_at [b] passed up ) {
+                ( vec_put [b] passed k T )
+                ( vec_put [i] . p order k 2 )
+                ( vec_put [i] . p limb k ? == up fork k ( vec_at [i] . p limb up ) )
+            } {}
             ? & >= up 0 > ( vec_at [i] was k ) 1 {
                 : i order + ( vec_at [i] . p order up ) ? > ( vec_at [i] was k ) ( vec_at [i] was up ) 1 ? ( vec_at [b] leads up ) 1 0
                 ( vec_put [i] . p order k order )
@@ -430,10 +438,15 @@ $ `species.nu`
     // (18–20)
     = . p roots + * . p roots - 1.0 PINE_SR * PINE_AR leaves
     ( __pine_die p )
-    : ~ f now 0.0
-    = k 0
-    ~ < k ( pine_segments p ) { ? < ( vec_at [i] . p died k ) 0 { = now ( f_max now . ( pine_end p k ) y ) } {} = k + k 1 }
-    ( vec_push [f] . p highs now )
+    ( vec_push [f] . p highs ( __pine_top p ) )
+}
+
+// How high the highest shoot that lives reaches, m.
+@ __pine_top PineTree p → f {
+    : ~ f top 0.0
+    : ~ i k 0
+    ~ < k ( pine_segments p ) { ? < ( vec_at [i] . p died k ) 0 { = top ( f_max top . ( pine_end p k ) y ) } {} = k + k 1 }
+    ^ top
 }
 
 @ pine_grow PineWays w → PineTree {
@@ -452,7 +465,11 @@ $ `species.nu`
         // how much the site lets a pine of that age rise
         : f rise * 1.25 - ( tree_high kind . w site # f + y 2 ) ( tree_high kind . w site # f + y 1 )
         ( __pine_year p l ( f_max 0.03 * rise ( luck l 0.85 1.15 ) ) )
-        ? & < y + 4 . w browsed >= y 4 { ( __pine_eaten p l ) ( __pine_leader p ) } {}
+        ? & < y + 4 . w browsed >= y 4 {
+            ( __pine_eaten p l )
+            ( __pine_leader p )
+            ( vec_put [f] . p highs - ( vec_len [f] . p highs ) 1 ( __pine_top p ) )
+        } {}
         = y + y 1
     }
     ^ p
@@ -594,8 +611,14 @@ $ `species.nu`
     ~ < k n { ? > ( pine_needles p k ) 0.0 { = shoots + shoots 1 } {} = k + k 1 }
     : f share ? . w needles 1.0 ( f_min 1.0 / # f . w most * 4.0 # f ( max_i 1 shoots ) )
     : f grow ( f_min 3.0 ( float_sqrt / 1.0 share ) )
+    // (brushes that may still be drawn, and the shoots they are for: as many of these as of
+    // those, all the way up)
+    : ~ f room / # f . w most 4.0
+    : ~ f rest # f shoots
     = k 0
     ~ < k n {
+        : f odds / room ( f_max 1.0 rest )
+        : ~ f spent ? > ( pine_needles p k ) 0.0 ( f_min 1.0 odds ) 0.0
         : i order ( vec_at [i] . p order k )
         : f left ( __pine_left p k )
         ? > left 0.0 {
@@ -637,7 +660,9 @@ $ `species.nu`
                         = j + j 1
                     }
                 } {
-                    ? < ( luck l 0.0 1.0 ) share {
+                    : b drawn & < ( luck l 0.0 1.0 ) odds >= room 1.0
+                    = spent ? drawn 1.0 0.0
+                    ? drawn {
                         // two blades across each other, as wide as the needles reach
                         : V3 f0 ( v3_mad a d * -0.02 grow )
                         : V3 f1 ( v3_mad e d * 0.045 grow )
@@ -655,6 +680,7 @@ $ `species.nu`
                 ( paint_from green v ( v3_scale ? == age 0 ( v3_lerp young full 0.35 ) ? >= age 3 ( v3_lerp full ( v3 0.12 0.105 0.03 ) 0.3 ) full ( luck l 0.82 1.18 ) ) )
             } {}
         } {}
+        ? > ( pine_needles p k ) 0.0 { = room - room spent = rest - rest 1.0 } {}
         = k + k 1
     }
     : ~ Mesh m ( mesh_new `Pinus sylvestris` )

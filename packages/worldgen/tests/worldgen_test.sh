@@ -18,7 +18,10 @@ link .
 for d in pathtrace bvh; do [ -e "deps/$d" ] || ln -s "../../$d" "deps/$d"; done
 $NURL tests/check.nu "$WORK/check" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; exit 1; }
 "$WORK/check" || exit 1
-if NURL_SAN=1 $NURL tests/check.nu "$WORK/san" >/dev/null 2>&1; then
+# (a toolchain without the sanitizers cannot build even this)
+echo '@ main → i { ^ 0 }' >"$WORK/empty.nu"
+if NURL_SAN=1 $NURL "$WORK/empty.nu" "$WORK/empty" >/dev/null 2>&1; then
+    NURL_SAN=1 $NURL tests/check.nu "$WORK/san" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; echo "FAIL to build with the sanitizers"; exit 1; }
     ASAN_OPTIONS=symbolize=0 "$WORK/san" >"$WORK/san.out" 2>&1 || { tail -30 "$WORK/san.out"; echo "FAIL with the sanitizers"; exit 1; }
     echo "ok   the same with the sanitizers"
-fi
+else echo "skip the sanitizers: this toolchain has none"; fi
