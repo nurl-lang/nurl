@@ -885,6 +885,54 @@ $ `stdlib/std/hashmap.nu`
     ^ T
 }
 
+// (AGORA-2246) Is line k of `fn` a copy of a whole value: `let y call
+// mem_dup 1 vx`, or gen_ret's `__nurl_ret_copyif`, `__nurl_ret_copy_v` where
+// the answer before it may lend (core_copyif_dead)? It is then the copy that
+// `nurl_strdup` is. Of a variable (gen_ret's of raw text: of a literal, too).
+// Not `mem_dup` of raw text, or of any pointer, nor a slice's: each is the
+// value itself, another name of what it points to (MEMORY.md §7.6). (Gen_ret makes its copy on the
+// runs the answer lent, and hands it on where it did not; the term copies on
+// each, and lets the answer go.) A number's copy may have no name: `eval call
+// mem_dup 1 vx`.
+// (tolean.nu's __copyif_use; C.Elab's copyMade.)
+@ core_copy_made CoreFn fn i k → b {
+    : i a ( vec_at [i] . fn wstart k )
+    : i nw - ( vec_at [i] . fn wstart + k 1 ) a
+    ? & != nw 6 != nw 5 { ^ F } {}
+    // (the callee's word: behind `let y`, or behind `eval`)
+    : i q - nw 3
+    : s cw ( string_data ( vec_at [String] . fn words + a q ) )
+    : i nc ( nurl_str_len cw )
+    ? ! | & == nc 7 != 0 ( nurl_str_eq cw `mem_dup` ) & == nc 17 | != 0 ( nurl_str_eq cw `__nurl_ret_copyif` ) != 0 ( nurl_str_eq cw `__nurl_ret_copy_v` ) { ^ F } {}
+    ? | | == 0 ( nurl_str_eq ( core_word fn k 0 ) ? == nw 6 `let` `eval` ) == 0 ( nurl_str_eq ( core_word fn k - q 1 ) `call` ) == 0 ( nurl_str_eq ( core_word fn k + q 1 ) `1` ) { ^ F } {}
+    : s o ( core_word fn k + q 2 )
+    ? == nw 6 {
+        : s yt ( __core_ty_at fn ( core_word fn k 1 ) )
+        : i nt ( nurl_str_len yt )
+        ? | == 0 nt != 0 ( nurl_str_starts yt `%Slice__` ) { ^ F } {}
+        ? & == nc 7 == ( nurl_str_get yt - nt 1 ) 42 { ^ F } {}
+        ? & != 0 ( nurl_str_eq o `c` ) != 0 ( nurl_str_eq yt `i8*` ) { ^ T } {}
+    } {}
+    : i no ( nurl_str_len o )
+    ? | < no 2 != ( nurl_str_get o 0 ) 118 { ^ F } {}
+    : ~ i j 1
+    ~ < j no { : i d ( nurl_str_get o j ) ? | < d 48 > d 57 { ^ F } {} = j + j 1 }
+    ? == nw 6 { ^ T } {}
+    : String on ( string_from o )
+    : String xn ( string_substr on 1 - no 1 )
+    : s xt ( __core_ty_at fn ( string_data xn ) )
+    : i nx ( nurl_str_len xt )
+    ? == nx 0 { ^ F } {}
+    : i c0 ( nurl_str_get xt 0 )
+    ^ & | | == c0 105 == c0 102 == c0 100 != ( nurl_str_get xt - nx 1 ) 42
+}
+
+// The type of `fn`'s variable whose number is the text `w`; empty for none.
+@ __core_ty_at CoreFn fn s w → s {
+    : i r ( core_var fn ?? ( core_parse_int w ) { T v → v F → -1 } )
+    ^ ? < r 0 `` ( string_data . ( vec_at [CoreVar] . fn vars r ) ty )
+}
+
 @ core_nwords CoreFn fn i k → i { ^ - ( vec_at [i] . fn wstart + k 1 ) ( vec_at [i] . fn wstart k ) }
 
 // The number of value words of statement k (`--emit-core=values`).

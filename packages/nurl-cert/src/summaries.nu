@@ -220,7 +220,9 @@ $ `coreir.nu`
                 // answer it takes, not a call, in the term: core_copyif_dead)
                 ? & >= cidx 0 ( core_copyif_dead ir fn li ) { = cidx -1 } {}
                 ? >= cidx 0 {
-                    : String callee ( vec_at [String] . fn words cidx )
+                    // (AGORA-2246: any other copy of a whole value is
+                    // `nurl_strdup`'s, in the term: core_copy_made)
+                    : String callee ? ( core_copy_made fn li ) ( string_from `nurl_strdup` ) ( string_clone ( vec_at [String] . fn words cidx ) )
                     // (AGORA-1187: a library function the program takes in
                     // as an assumed stub is a function of the program's, with
                     // its own `assumed-fn` row, not a library call)
