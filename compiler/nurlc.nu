@@ -41606,6 +41606,16 @@ inline @ st_nextv i st i v → i {
     ^ ? < sm 0 0 ( eng_ret_whose f sm )
 }
 
+// Does `callee` (`generic`: its generic) take argument `k` over, as the engine
+// has it? What it takes over goes with it, and its result lends nothing of it.
+@ eng_callee_takes s callee s generic i k → b {
+    ? == 0 g_eng_ans { ^ F } {}
+    : ~ i f ( ef_find ( eng_intern callee ) )
+    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    ^ && >= sm 0 ( sm_has sm SM_CONSUMES k )
+}
+
 // The engine's answer for each `@.__nurl_retown` codegen asked for, where it
 // says the result lent: `eans#rl#<n>`. A result of a type that owns nothing
 // and holds a view of an argument the callee does not take over - a slice
@@ -61685,6 +61695,7 @@ unsafe @ bck_list_len i which → i {
                 ? != 0 ( nurl_sym_len2 syms call_name `__ffi_writes` ) {
                     ? ( str_contains_word ( nurl_sym_get2 syms call_name `__ffi_writes` ) arg_ix ) { ( __rpg_write syms __rda `m` ) } {}
                 } {}
+                ? & == arg_idx 1 ( str_contains_word `nurl_tcp_read realpath` call_name ) { ( __rpg_write syms __rda `m` ) } {}
                 ? == arg_idx 0 {
                     : s __me_base ( bck_prim_name call_name )
                     ? ( __raw_writer __me_base ) { ( __rpg_write syms __rda `m` ) } {}
@@ -85927,7 +85938,7 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __bck_raw_call_l s base → b {
     // (`vec_set_len` declares raw writes initialised: the elements it
     // exposes are whatever the memory held.)
-    ^ ( str_contains_word `nurl_alloc nurl_zalloc nurl_block_alloc nurl_block_zalloc nurl_free nurl_block_free nurl_realloc alloc zalloc mem_forget nurl_peek nurl_poke nurl_vctl_get nurl_vctl_set nurl_vctl_data nurl_memcpy nurl_memmove nurl_memset nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm malloc calloc realloc free memcpy memmove memset nurl_closure_drop nurl_closure_clone rcbox_ptr rcbox_new rcbox_zero rcbox_share rcbox_release shared_new shared_zero shared_null shared_ptr shared_addr shared_publish_once shared_into_word shared_from_word vec_publish_once arc_into_word arc_from_word arc_word_share mem_take mem_put_back vec_put_back mem_addr mem_drop_range mem_move_drop vec_set_len` base )
+    ^ ( str_contains_word `nurl_alloc nurl_zalloc nurl_block_alloc nurl_block_zalloc nurl_free nurl_block_free nurl_realloc alloc zalloc mem_forget nurl_peek nurl_poke nurl_vctl_get nurl_vctl_set nurl_vctl_data nurl_memcpy nurl_memmove nurl_memset nurl_v128_ld nurl_v128_ldn nurl_v128_st nurl_v128_stn nurl_v256_ld nurl_v256_st nurl_v512_ld nurl_v512_st nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm malloc calloc realloc free memcpy memmove memset nurl_closure_drop nurl_closure_clone rcbox_ptr rcbox_new rcbox_zero rcbox_share rcbox_release shared_new shared_zero shared_null shared_ptr shared_addr shared_publish_once shared_into_word shared_from_word vec_publish_once arc_into_word arc_from_word arc_word_share mem_take mem_put_back vec_put_back mem_addr mem_drop_range mem_move_drop vec_set_len` base )
 }
 
 // A function that takes a raw pointer (`*T` in a parameter's type, outside
@@ -86737,7 +86748,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     : b __rb_val == 2 g_rpg_on
     // (A slice's length points at nothing: an offset summed up of lengths is no
     // address into the slices, and a write there changes none of them.)
-    ? && ( __rpg_live ) && | ! __rb_val ( __ty_holds_addr vt 0 ) ! & == rhs_tt TT_DOT g_member_len {
+    ? && ( __rpg_live ) && | ! __rb_val ( __ty_lendable vt ) ! & == rhs_tt TT_DOT g_member_len {
         // A fresh allocation (an owned string or slice the call returned)
         // reaches nothing of what its arguments did.
         // A call, or a cast of one (`# s ( nurl_strdup_n a 0 )`); where
@@ -86758,7 +86769,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
         // …and neither does a value with no address in it an ordinary call
         // computed (a length, a count, a struct or option of numbers): only a
         // raw-memory primitive hands back an address as a number.
-        : b __rb_num & != 0 ( nurl_str_len cn ) ! ( __ty_holds_addr vt 0 )
+        : b __rb_num & != 0 ( nurl_str_len cn ) ! ( __ty_lendable vt )
         // (A view the call hands back owns nothing, whatever its result is
         // marked: it is derived through the callee's summary.)
         : b fresh | | | ( seq __rb_own `str` ) & ( seq __rb_own `1` ) != ( bck_bind_class vt ) 2 & __rb_num ! ( bck_raw_call cbase ) __rb_clo_own
@@ -114136,6 +114147,17 @@ inline @ gen_field_store i lex i syms i cg → v {
     ^ == ( nurl_str_get ty - n 1 ) 42
 }
 
+// May a value of type `ty` be lent: does it hold an address, or is it one that
+// a destructor of the program's own ends? `: H { i n }` with a `% Drop` is a
+// number to every copy, but who holds it has to know whose it is: lent and not
+// told, both ran its destructor (AGORA-2220).
+@ __ty_lendable s ty → b {
+    ? ( __ty_holds_addr ty 0 ) { ^ T } {}
+    // (A number, asked most, by its first byte.)
+    : i c0 ( nurl_str_get ty 0 )
+    ^ && && != 0 g_user_drop_seen || || == c0 37 == c0 123 == c0 91 ( __holds_user_drop ty 0 )
+}
+
 // Whether a value of LLVM type `ty` holds an address (a pointer, an `s`, a
 // closure, a handle) or a payload tag (an enum with payloads), anywhere in
 // it: what a cast may not make outside `unsafe`. Numbers, unit-only enums
@@ -128296,10 +128318,17 @@ unsafe inline @ __ic_kept i k i f → s {
     ^ | ( is_raw_release base ) ( str_contains_word `nurl_realloc free realloc` base )
 }
 
-// A raw-memory primitive that writes through its first argument.
+// A raw-memory primitive that writes through its first argument. (Every
+// function that nurlc makes itself or declares of the runtime and that is
+// handed a pointer is sorted into readers and writers by
+// tools/tests/test_raw_writers.py, which fails on one it does not know: a
+// writer left out here is a reader to every rule. AGORA-2236: the vector
+// stores and the wide multiplications were. Those that write through their
+// second, nurl_tcp_read and realpath, are asked at the call.)
 @ __raw_writer s base → b {
     ? != 0 ( nurl_str_starts base `nurl_poke` ) { ^ T } {}
     ? ( is_raw_release base ) { ^ T } {}
+    ? ( str_contains_word `nurl_v128_st nurl_v128_stn nurl_v256_st nurl_v512_st nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm fread` base ) { ^ T } {}
     ^ ( str_contains_word `nurl_vctl_set nurl_memcpy nurl_memmove nurl_memset nurl_realloc memcpy memmove memset free realloc` base )
 }
 
@@ -145515,7 +145544,8 @@ unsafe @ __lazy_scan → v {
         ? && == ( mem_fn_lend_kind syms who ( nurl_str_to_int index ) ) 2 ! && ( seq retk `=` ) ( seq ( mem_fn_lent_params syms who ) index ) {
             // …and only a temporary that may be owned: one a call lent is
             // its owner's to drop.
-            ? ( __ncl_owned syms rec ) {
+            // (…nor one the callee takes over, AGORA-2039.)
+            ? && ! ( eng_callee_takes callee generic ( nurl_str_to_int index ) ) ( __ncl_owned syms rec ) {
                 ( bck_emit_error file ( nurl_str_to_int line ) ( nurl_str_cat4
                 ( nurl_str_cat3 `the result of '` ( bck_fn_show callee ) `' borrows part of its argument ` )
                 ( nurl_str_int + ( nurl_str_to_int index ) 1 )
@@ -150757,7 +150787,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
         ? & == tt TT_LPAREN ( __rpg_call_summarised syms ) { ^ ( __rprov_ret_bind syms r TT_LPAREN vt `` ) } {}
         ^ ( nurl_str_cat r `` )
     } {}
-    ? ! ( __ty_holds_addr vt 0 ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? ! ( __ty_lendable vt ) { ^ ( nurl_str_cat `` `` ) } {}
     ? join { ^ ( nurl_sym_get syms `__last_join_reads__` ) } {}
     ? == tt TT_LBRACE { ^ ( nurl_str_cat g_rpg_vreads `` ) } {}
     ? == tt TT_AT { ^ ( nurl_str_cat g_rpg_litv `` ) } {}
@@ -150870,7 +150900,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // fresh name, bound through the callee's summary — `?? ( vec_get p 0 ) {
 // T e → … }`, e an element of p.
 @ __rpg_scrut_src i syms i tt s v0 s vt → s {
-    ? | ! ( __rpg_live ) ! ( __ty_holds_addr vt 0 ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? | ! ( __rpg_live ) ! ( __ty_lendable vt ) { ^ ( nurl_str_cat `` `` ) } {}
     : s r ( nurl_sym_get g_bck `reads` )
     ? == tt TT_LPAREN { ^ ( __rprov_ret_bind syms r TT_LPAREN vt `` ) } {}
     ^ ( __rpg_demark ( __rpg_val_from syms tt v0 vt r `` ) )
@@ -163007,7 +163037,7 @@ unsafe @ __print_unwind → v { ( nurl_print_buf_unwind ) }
 // caller lets it (--split=), a clang to a processor: each is machine code by itself
 // too, and a plain link joins them. What a part has to itself is `internal` in
 // it, and what it calls of another it has a copy of, where that is small
-// (SPLIT_REP_WHOLE) or marked `inline`. examples/find.nu, 0.8 MB, on four processors:
+// (SPLIT_REP_WHOLE), marked `inline`, or named by one function. examples/find.nu, 0.8 MB, on four processors:
 // half of the time, the same size and speed.
 : i WHOLE_MAX 409600
 : i WHOLE_PART 163840  // …no part smaller than this
@@ -163026,7 +163056,7 @@ unsafe @ __print_unwind → v { ( nurl_print_buf_unwind ) }
 : ~ i g_split_part 0  // i64[n]: which part each function went to
 : ~ i g_sp_own 0  // i64[n]: 1 a function of the program's own part, 2 one it has a copy of (__sp_own_set); 0 no such part
 : ~ i g_split_fill 0  // i64[parts]: bytes assigned to each part so far
-: ~ i g_split_rep 0  // i64[n]: 1 when a small function may be copied into other parts, 2 when it is marked `inline`
+: ~ i g_split_rep 0  // i64[n]: 1 when a small function may be copied into other parts
 : ~ i g_split_repmask 0  // i64[n]: bit k set when part k calls the small function (its copy goes there)
 : ~ i g_split_ext 0  // i64[n]: 1 when another part than its own names the function (--whole-program)
 : ~ i g_split_size 0  // i64[n]: the bytes of its code (__sp_code_bytes)
@@ -163047,13 +163077,12 @@ unsafe @ __print_unwind → v { ( nurl_print_buf_unwind ) }
 // it calls and those copies' own small callees, no others: copying every
 // small function everywhere cost a large program's build a quarter more.
 : i SPLIT_REP_MAX 1600
-: i SPLIT_REP_WHOLE 2800  // …where the parts are machine code by themselves (g_whole)
-// A function of the library that the program's own file alone names is in that one's part
-// up to this size (__sp_own_callees).
-: i SPLIT_OWN_MAX 8000
-: ~ i g_split_many 0  // i64[n]: bit k set where more than one function in part k names it (__sp_find_many)
-: ~ i g_sp_unit 0  // i64[n]: the function in whose part each one is, mostly itself (__sp_find_units); 0 no such units
-: ~ i g_sp_load 0  // i64[n]: the bytes of all that go where it goes; 0 of what goes with another
+: i SPLIT_REP_WHOLE 2400  // …where the parts are machine code by themselves (g_whole)
+// In a program that is written in parts of machine code, a function that one other
+// alone names is copied up to this size: LLVM inlines such a one whatever its size,
+// if it sees the caller, and drops the one that is left behind (AGORA-2207).
+: i SPLIT_ONE_MAX 32000
+: ~ i g_split_callers 0  // i64[n]: how many other functions name it (__sp_find_callers); 0 no such count
 
 : ~ i g_split_fh 0  // FILE* of the part being written, as an integer
 // The module text, as an integer cast of a BORROWED `s`. Deliberately
@@ -170848,13 +170877,21 @@ unsafe @ __sp_close → v {
 // Does each part that calls the function get a copy of it: a small one, or one that has to be inlined? (A function whose registers are wider than those
 // that every x86-64 has is marked so for its callers' sake: they hand it over in
 // other places, once they are compiled for a CPU that has them.)
-@ __sp_copied i fi → b { ^ | <= ( nt_get g_split_size fi ) ? g_whole SPLIT_REP_WHOLE SPLIT_REP_MAX ( __sp_always fi ) }
-
-// Is it marked `inline`?
-@ __sp_always i fi → b {
+@ __sp_copied i fi → b {
+    : i sz ( nt_get g_split_size fi )
+    ? <= sz ? g_whole SPLIT_REP_WHOLE SPLIT_REP_MAX { ^ T } {}
+    ? & != 0 g_split_callers <= sz SPLIT_ONE_MAX { ? == 1 ( nt_get g_split_callers fi ) { ^ T } {} } {}
     : i st ( nt_get g_dce_start fi )
     : i en ( nt_get g_dce_end fi )
     ^ >= ( ir_find st - ( __sp_line_end st en ) st `alwaysinline` ) 0
+}
+
+// Is it copied for no other reason than that one function names it?
+@ __sp_only_named i fi → b {
+    ? <= ( nt_get g_split_size fi ) ? g_whole SPLIT_REP_WHOLE SPLIT_REP_MAX { ^ F } {}
+    : i st ( nt_get g_dce_start fi )
+    : i en ( nt_get g_dce_end fi )
+    ^ < ( ir_find st - ( __sp_line_end st en ) st `alwaysinline` ) 0
 }
 
 // Is the function in module bytes [st, en) a marked one's: a clone, or the
@@ -170864,6 +170901,46 @@ unsafe @ __sp_close → v {
     ^ | | >= ( ir_find st n `.x86v3(` ) 0 >= ( ir_find st n `.base(` ) 0 >= ( ir_find st n `"target-features"` ) 0
 }
 
+// How many functions name each, in g_split_callers: two for one that module scope
+// names, which is in every part or none.
+@ __sp_find_callers PartRefs r i n → v {
+    = g_split_callers ( nt_new n )
+    : ~ i fi 0
+    ~ <= fi n {
+        : ~ i e ( vec_at [i] . r first fi )
+        ~ < e ( vec_at [i] . r first + fi 1 ) {
+            : i to ( vec_at [i] . r to e )
+            ? != to fi { ( nt_set g_split_callers to + ( nt_get g_split_callers to ) ? == fi n 2 1 ) } {}
+            = e + e 1
+        }
+        = fi + fi 1
+    }
+}
+
+// Which parts each copyable function goes to: those whose own functions
+// call it, closed over the copies' calls (a copy in part k that calls
+// another small function needs that one in part k too).
+@ __sp_rep_masks PartRefs r i n → v {
+    : ( Vec i ) queue ( vec_new [i] )
+    : ~ i fi 0
+    ~ < fi n {
+        // (What the program's own part, the last, has a copy of whatever its size.)
+        ? ? == 0 g_sp_own F & == 2 ( nt_get g_sp_own fi ) < ( nt_get g_split_part fi ) - g_split_n 1 {
+            ( nt_set g_split_repmask fi | ( nt_get g_split_repmask fi ) << 1 - g_split_n 1 )
+            ( vec_push [i] queue fi )
+        } {}
+        ? != 0 ( nt_get g_dce_live fi ) { ( __sp_rep_give r fi ( __sp_parts_of fi ) F queue ) } {}
+        = fi + fi 1
+    }
+    // (A function is in the queue again for each part it is given later.)
+    : ~ i qh 0
+    ~ < qh ( vec_len [i] queue ) {
+        = fi ( vec_at [i] queue qh )
+        ( __sp_rep_give r fi ( nt_get g_split_repmask fi ) T queue )
+        = qh + qh 1
+    }
+}
+
 // The parts, a bit each, that function `fi` is in by itself: its own, or, of one that
 // is every part's (`linkonce_odr`), all of the 64 at most that --split= gives.
 @ __sp_parts_of i fi → i {
@@ -170871,350 +170948,22 @@ unsafe @ __sp_close → v {
     ^ ? < pk g_split_n << 1 pk ? < g_split_n 64 - << 1 g_split_n 1 -1
 }
 
-// Which parts each copyable function goes to: those whose own functions call it, and
-// with a copy go the copyable functions that it calls. But only as far as all of it may be
-// inlined together: in parts of machine code the copies on the way from one of the part's
-// own functions have SPLIT_REP_WHOLE bytes at the most. (Without an end to it, functions
-// that call each other in a ring, or at random, went into every part, all of them.) Only
-// the program's own part has them all, or an edit there that makes a way longer or shorter
-// would change whether a part of the library has to give a function away.
-: RepWalk {
-    ( Vec i ) far  // of each function: 1 + the bytes of the copies on the shortest way to it, 0 for none yet
-    ( Vec i ) met  // the functions that have such a way in this part
-    ( Vec i ) at  // of each length: the last one of its entries, from 1; 0 for none
-    ( Vec i ) who  // of each entry: the function
-    ( Vec i ) more  // …and the entry before it
-}
-
-@ __sp_rep_masks PartRefs r i n → v {
-    // (What is marked `inline` goes along whatever the way: 2 in g_split_rep.)
-    : ~ i fi 0
-    ~ < fi n { ? != 0 ( nt_get g_split_rep fi ) { ? ( __sp_always fi ) { ( nt_set g_split_rep fi 2 ) } {} } {} = fi + fi 1 }
-    : RepWalk w @ RepWalk { ( vec_zeroed [i] n ) ( vec_new [i] ) ( vec_zeroed [i] + SPLIT_REP_WHOLE 1 ) ( vec_new [i] ) ( vec_new [i] ) }
-    // The functions of each part, and behind the parts those of every part: from first[k] on.
-    : ( Vec i ) first ( vec_zeroed [i] + g_split_n 3 )
-    = fi 0
-    ~ < fi n {
-        : i row ( __sp_rep_row fi )
-        ? >= row 0 { ( vec_put [i] first + row 2 + ( vec_at [i] first + row 2 ) 1 ) } {}
-        = fi + fi 1
-    }
-    : ~ i k 2
-    ~ < k ( vec_len [i] first ) { ( vec_put [i] first k + ( vec_at [i] first k ) ( vec_at [i] first - k 1 ) ) = k + k 1 }
-    : ( Vec i ) in ( vec_zeroed [i] ( vec_at [i] first + g_split_n 2 ) )
-    = fi 0
-    ~ < fi n {
-        : i row ( __sp_rep_row fi )
-        ? >= row 0 {
-            ( vec_put [i] in ( vec_at [i] first + row 1 ) fi )
-            ( vec_put [i] first + row 1 + ( vec_at [i] first + row 1 ) 1 )
-        } {}
-        = fi + fi 1
-    }
-    = k 0
-    ~ < k g_split_n {
-        : b own & != 0 g_sp_own == k - g_split_n 1
-        // (ThinLTO's parts have them all, too: it does not inline what is not there.)
-        : b all | own ! g_whole
-        : ~ i j ( vec_at [i] first k )
-        ~ < j ( vec_at [i] first + k 1 ) { ( __sp_rep_give r ( vec_at [i] in j ) k 0 all w ) = j + j 1 }
-        = j ( vec_at [i] first g_split_n )
-        ~ < j ( vec_at [i] first + g_split_n 1 ) { ( __sp_rep_give r ( vec_at [i] in j ) k 0 all w ) = j + j 1 }
-        // (What the program's own part, the last, has a copy of whatever its size.)
-        ? own {
-            = fi 0
-            ~ < fi n {
-                ? & == 2 ( nt_get g_sp_own fi ) < ( nt_get g_split_part fi ) k {
-                    ( nt_set g_split_repmask fi | ( nt_get g_split_repmask fi ) << 1 k )
-                    ( __sp_rep_give r fi k 0 all w )
-                } {}
-                = fi + fi 1
-            }
-        } {}
-        // The shortest ways first, so each function is met once.
-        : ~ i d 0
-        ~ <= d SPLIT_REP_WHOLE {
-            ~ != 0 ( vec_at [i] . w at d ) {
-                : i e - ( vec_at [i] . w at d ) 1
-                ( vec_put [i] . w at d ( vec_at [i] . w more e ) )
-                = fi ( vec_at [i] . w who e )
-                ? & == + d 1 ( vec_at [i] . w far fi ) == 0 & ( nt_get g_split_repmask fi ) << 1 k {
-                    ( nt_set g_split_repmask fi | ( nt_get g_split_repmask fi ) << 1 k )
-                    ( __sp_rep_give r fi k d all w )
-                } {}
-            }
-            = d + d 1
-        }
-        ~ m . w met { ( vec_put [i] . w far m 0 ) }
-        ( vec_clear [i] . w met )
-        ( vec_clear [i] . w who )
-        ( vec_clear [i] . w more )
-        = k + k 1
-    }
-}
-
-// The row of __sp_rep_masks that function `fi` is in: its part's, or the last one, of
-// those that are in every part (`linkonce_odr`); -1 for a dead one.
-@ __sp_rep_row i fi → i {
-    : i pk ( nt_get g_split_part fi )
-    ^ ? < pk g_split_n pk ? > pk g_split_n g_split_n -1
-}
-
-// Part `k` has function `fi`, behind `d` bytes of copies: what it names and is copyable
-// has a way there, too. (`all`: none is too long.)
-@ __sp_rep_give PartRefs r i fi i k i d b all RepWalk w → v {
+// The parts `parts` have function `fi`: they get a copy of each copyable one it names.
+// (`copy`: what they have is a copy. A large one that `fi` alone names goes where the
+// original of `fi` is, or its one copy, if `fi` is such a one itself, and no further: a
+// small function that all parts call would take everything behind it into each.)
+@ __sp_rep_give PartRefs r i fi i parts b copy ( Vec i ) queue → v {
+    : b many && copy ! ( __sp_only_named fi )
     : ~ i e ( vec_at [i] . r first fi )
     ~ < e ( vec_at [i] . r first + fi 1 ) {
         : i idx ( vec_at [i] . r to e )
-        ? & != 0 ( nt_get g_split_rep idx ) == 0 & ( __sp_parts_of idx ) << 1 k {
-            : i to + d ? | all == 2 ( nt_get g_split_rep idx ) 0 ( nt_get g_split_size idx )
-            : i was ( vec_at [i] . w far idx )
-            ? & <= to SPLIT_REP_WHOLE | == was 0 < + to 1 was {
-                ? == was 0 { ( vec_push [i] . w met idx ) } {}
-                ( vec_put [i] . w far idx + to 1 )
-                ( vec_push [i] . w who idx )
-                ( vec_push [i] . w more ( vec_at [i] . w at to ) )
-                ( vec_put [i] . w at to ( vec_len [i] . w who ) )
-            } {}
+        ? && != 0 ( nt_get g_split_rep idx ) ! & many ( __sp_only_named idx ) {
+            : i has ( nt_get g_split_repmask idx )
+            : i want | has & parts ^^ -1 ( __sp_parts_of idx )
+            ? != has want { ( nt_set g_split_repmask idx want ) ( vec_push [i] queue idx ) } {}
         } {}
         = e + e 1
     }
-}
-
-// What goes together. A function that is reached only through another one belongs to
-// that one's part: LLVM inlines the last call of a function, and knows more of one whose
-// callers it sees. That is the call graph's dominator tree, down from what the runs do
-// not share out: module scope and the simd group. (What the program's own part names does
-// not count, __sp_is_own.) A subtree larger than half a part's share is no unit: its largest branches are units of
-// their own, until it is that small.
-@ __sp_unit i fi → i { ^ ? == 0 g_sp_unit fi ( nt_get g_sp_unit fi ) }
-
-@ __sp_units_free → v {
-    ? != 0 g_sp_unit { ( nt_free g_sp_unit ) = g_sp_unit 0 } {}
-    ? != 0 g_sp_load { ( nt_free g_sp_load ) = g_sp_load 0 } {}
-}
-
-: CallTree {
-    ( Vec i ) num  // of each function: its number, from 1 in the order of a walk down the calls; 0 for one that is not shared out
-    ( Vec i ) fun  // of each number: its function
-    ( Vec i ) up  // of each number: whom the walk came from
-}
-
-// The walk: function `fi`, named by number `from`, and what is reached from there and has no number yet.
-@ __sp_walk PartRefs r CallTree c i fi i from ( Vec i ) path ( Vec i ) next → v {
-    : ~ i at fi
-    : ~ i by from
-    ~ T {
-        ? >= at 0 {
-            ( vec_put [i] . c num at ( vec_len [i] . c fun ) )
-            ( vec_push [i] . c fun at )
-            ( vec_push [i] . c up by )
-            ( vec_push [i] path at )
-            ( vec_push [i] next ( vec_at [i] . r first at ) )
-        } {}
-        : i top - ( vec_len [i] path ) 1
-        ? < top 0 { ^ } {}
-        : i who ( vec_at [i] path top )
-        : ~ i e ( vec_at [i] next top )
-        : i end ( vec_at [i] . r first + who 1 )
-        = by ( vec_at [i] . c num who )
-        = at -1
-        ~ & < at 0 < e end {
-            : i idx ( vec_at [i] . r to e )
-            ? & == 0 ( vec_at [i] . c num idx ) ( __sp_shared idx ) { = at idx } {}
-            = e + e 1
-        }
-        ? < at 0 { ( vec_truncate [i] path top ) ( vec_truncate [i] next top ) } { ( vec_put [i] next top e ) }
-    }
-}
-
-// The number with the least semidominator between `v` and the top of its tree so far.
-@ __sp_least ( Vec i ) anc ( Vec i ) label ( Vec i ) semi i v ( Vec i ) path → i {
-    ? < ( vec_at [i] anc v ) 0 { ^ v } {}
-    ( vec_clear [i] path )
-    : ~ i x v
-    ~ >= ( vec_at [i] anc ( vec_at [i] anc x ) ) 0 { ( vec_push [i] path x ) = x ( vec_at [i] anc x ) }
-    : ~ i k ( vec_len [i] path )
-    ~ > k 0 {
-        = k - k 1
-        : i y ( vec_at [i] path k )
-        : i a ( vec_at [i] anc y )
-        ? < ( vec_at [i] semi ( vec_at [i] label a ) ) ( vec_at [i] semi ( vec_at [i] label y ) ) { ( vec_put [i] label y ( vec_at [i] label a ) ) } {}
-        ( vec_put [i] anc y ( vec_at [i] anc a ) )
-    }
-    ^ ( vec_at [i] label v )
-}
-
-// Of each number: the one that all the ways to it go through last (Lengauer and Tarjan,
-// 1979, with path compression: a long chain of calls costs no more than a wide program).
-@ __sp_dominators PartRefs r CallTree c i n → ( Vec i ) {
-    : i m ( vec_len [i] . c fun )
-    // Who names each number, module scope (row n) among them: `from[at[w]]` to `from[at[w + 1]]`.
-    : ( Vec i ) at ( vec_zeroed [i] + m 2 )
-    : ~ i fi 0
-    ~ <= fi n {
-        : ~ i e ? ( __sp_is_own fi n ) ( vec_at [i] . r first + fi 1 ) ( vec_at [i] . r first fi )
-        ~ < e ( vec_at [i] . r first + fi 1 ) {
-            : i w ( vec_at [i] . c num ( vec_at [i] . r to e ) )
-            ( vec_put [i] at + w 2 + ( vec_at [i] at + w 2 ) 1 )
-            = e + e 1
-        }
-        = fi + fi 1
-    }
-    : ~ i w 2
-    ~ < w + m 2 { ( vec_put [i] at w + ( vec_at [i] at w ) ( vec_at [i] at - w 1 ) ) = w + w 1 }
-    : ( Vec i ) from ( vec_zeroed [i] ( vec_at [i] at + m 1 ) )
-    = fi 0
-    ~ <= fi n {
-        : ~ i e ? ( __sp_is_own fi n ) ( vec_at [i] . r first + fi 1 ) ( vec_at [i] . r first fi )
-        ~ < e ( vec_at [i] . r first + fi 1 ) {
-            : i to + ( vec_at [i] . c num ( vec_at [i] . r to e ) ) 1
-            ( vec_put [i] from ( vec_at [i] at to ) ? < fi n ( vec_at [i] . c num fi ) 0 )
-            ( vec_put [i] at to + ( vec_at [i] at to ) 1 )
-            = e + e 1
-        }
-        = fi + fi 1
-    }
-    : ( Vec i ) semi ( vec_zeroed [i] m )
-    : ( Vec i ) dom ( vec_zeroed [i] m )
-    : ( Vec i ) label ( vec_zeroed [i] m )
-    : ( Vec i ) anc ( vec_zeroed [i] m )
-    // (The numbers whose semidominator each is: a list, 0 its end.)
-    : ( Vec i ) head ( vec_zeroed [i] m )
-    : ( Vec i ) more ( vec_zeroed [i] m )
-    : ( Vec i ) path ( vec_new [i] )
-    = w 0
-    ~ < w m { ( vec_put [i] label w w ) ( vec_put [i] anc w -1 ) ( vec_put [i] semi w w ) = w + w 1 }
-    = w - m 1
-    ~ > w 0 {
-        : i up ( vec_at [i] . c up w )
-        ( vec_put [i] semi w up )
-        : ~ i e ( vec_at [i] at w )
-        ~ < e ( vec_at [i] at + w 1 ) {
-            : i s ( vec_at [i] semi ( __sp_least anc label semi ( vec_at [i] from e ) path ) )
-            ? < s ( vec_at [i] semi w ) { ( vec_put [i] semi w s ) } {}
-            = e + e 1
-        }
-        : i sw ( vec_at [i] semi w )
-        ( vec_put [i] more w ( vec_at [i] head sw ) )
-        ( vec_put [i] head sw w )
-        ( vec_put [i] anc w up )
-        : ~ i v ( vec_at [i] head up )
-        ( vec_put [i] head up 0 )
-        ~ != v 0 {
-            : i u ( __sp_least anc label semi v path )
-            ( vec_put [i] dom v ? < ( vec_at [i] semi u ) ( vec_at [i] semi v ) u up )
-            = v ( vec_at [i] more v )
-        }
-        = w - w 1
-    }
-    = w 1
-    ~ < w m {
-        : i d ( vec_at [i] dom w )
-        ? != d ( vec_at [i] semi w ) { ( vec_put [i] dom w ( vec_at [i] dom d ) ) } {}
-        = w + w 1
-    }
-    ^ dom
-}
-
-// A size's class: how many bits it has.
-@ __sp_bits i x → i { : ~ i b 0 : ~ i y x ~ > y 0 { = b + b 1 = y >> y 1 } ^ b }
-
-// Is row `fi` that of a function in the program's own part? What such a one names is not
-// asked for the tree, or an edit there would move functions of the library.
-@ __sp_is_own i fi i n → b { ^ ? | == 0 g_sp_own >= fi n F == 1 ( nt_get g_sp_own fi ) }
-
-// Finds the units: g_sp_unit and g_sp_load, none larger than `limit` bytes but where one function is.
-@ __sp_find_units PartRefs r i n i limit → v {
-    : CallTree c @ CallTree { ( vec_zeroed [i] n ) ( vec_new [i] ) ( vec_new [i] ) }
-    ( vec_push [i] . c fun n )
-    ( vec_push [i] . c up 0 )
-    : ( Vec i ) path ( vec_new [i] )
-    : ( Vec i ) next ( vec_new [i] )
-    : ( Vec i ) named ( vec_zeroed [i] n )
-    : ~ i fi 0
-    ~ <= fi n {
-        : b scope ? < fi n ! ( __sp_shared fi ) T
-        ? & scope ( __sp_is_own fi n ) {} {
-            : ~ i e ( vec_at [i] . r first fi )
-            ~ < e ( vec_at [i] . r first + fi 1 ) {
-                : i idx ( vec_at [i] . r to e )
-                ? != idx fi { ( vec_put [i] named idx 1 ) } {}
-                ? & & scope == 0 ( vec_at [i] . c num idx ) ( __sp_shared idx ) { ( __sp_walk r c idx 0 path next ) } {}
-                = e + e 1
-            }
-        }
-        = fi + fi 1
-    }
-    // What the program's own functions alone name, or nobody: first those that no other
-    // function of these names, then a ring of calls from its first one on.
-    : ~ i ring 0
-    ~ < ring 2 {
-        = fi 0
-        ~ < fi n {
-            ? & & == 0 ( vec_at [i] . c num fi ) ( __sp_shared fi ) | == ring 1 == 0 ( vec_at [i] named fi ) { ( __sp_walk r c fi 0 path next ) } {}
-            = fi + fi 1
-        }
-        = ring + ring 1
-    }
-    : i m ( vec_len [i] . c fun )
-    : ( Vec i ) dom ( __sp_dominators r c n )
-    // Each one's branches, and what it holds with those that stay. (A branch has a larger
-    // number than its stem.)
-    : ( Vec i ) load ( vec_zeroed [i] m )
-    : ( Vec i ) head ( vec_zeroed [i] m )
-    : ( Vec i ) more ( vec_zeroed [i] m )
-    : ( Vec i ) alone ( vec_zeroed [i] m )
-    : ( Vec i ) class ( vec_zeroed [i] 65 )
-    : ~ i w - m 1
-    ~ > w 0 {
-        : ~ i sum ( __sp_size ( vec_at [i] . c fun w ) )
-        : ~ i k ( vec_at [i] head w )
-        ~ != k 0 { = sum + sum ( vec_at [i] load k ) = k ( vec_at [i] more k ) }
-        ? > sum limit {
-            // The largest go, by the number of their bits: all of a class, or as many as it takes.
-            = k 0
-            ~ < k 65 { ( vec_put [i] class k 0 ) = k + k 1 }
-            = k ( vec_at [i] head w )
-            ~ != k 0 {
-                : i bits ( __sp_bits ( vec_at [i] load k ) )
-                ( vec_put [i] class bits + ( vec_at [i] class bits ) ( vec_at [i] load k ) )
-                = k ( vec_at [i] more k )
-            }
-            : ~ i last 64
-            : ~ i left sum
-            ~ & > last 0 > - left ( vec_at [i] class last ) limit { = left - left ( vec_at [i] class last ) = last - last 1 }
-            = k ( vec_at [i] head w )
-            ~ != k 0 {
-                : i lk ( vec_at [i] load k )
-                : i bits ( __sp_bits lk )
-                ? | > bits last & == bits last > left limit {
-                    ( vec_put [i] alone k 1 )
-                    = sum - sum lk
-                    ? == bits last { = left - left lk } {}
-                } {}
-                = k ( vec_at [i] more k )
-            }
-        } {}
-        ( vec_put [i] load w sum )
-        : i d ( vec_at [i] dom w )
-        ( vec_put [i] more w ( vec_at [i] head d ) )
-        ( vec_put [i] head d w )
-        = w - w 1
-    }
-    : i unit ( nt_new n )
-    : i held ( nt_new n )
-    = fi 0
-    ~ < fi n { ( nt_set unit fi fi ) = fi + fi 1 }
-    = w 1
-    ~ < w m {
-        = fi ( vec_at [i] . c fun w )
-        : i d ( vec_at [i] dom w )
-        ? | == d 0 != 0 ( vec_at [i] alone w ) { ( nt_set held fi ( vec_at [i] load w ) ) } { ( nt_set unit fi ( nt_get unit ( vec_at [i] . c fun d ) ) ) }
-        = w + w 1
-    }
-    = g_sp_unit unit
-    = g_sp_load held
 }
 
 // What a cut before each function costs, in g_split_cost: the bytes of the
@@ -171227,16 +170976,15 @@ unsafe @ __sp_close → v {
     : i lo ( nt_new + n 1 )
     : i hi ( nt_new + n 1 )
     : ~ i fi 0
-    ~ < fi n { ( nt_set lo fi ( __sp_unit fi ) ) ( nt_set hi fi ( __sp_unit fi ) ) = fi + fi 1 }
+    ~ < fi n { ( nt_set lo fi fi ) ( nt_set hi fi fi ) = fi + fi 1 }
     = fi 0
     ~ < fi n {
         ? ( __sp_shared fi ) {
             : ~ i e ( vec_at [i] . r first fi )
             ~ < e ( vec_at [i] . r first + fi 1 ) {
                 : i idx ( vec_at [i] . r to e )
-                : i at ( __sp_unit fi )
-                ? < at ( nt_get lo idx ) { ( nt_set lo idx at ) } {}
-                ? > at ( nt_get hi idx ) { ( nt_set hi idx at ) } {}
+                ? < fi ( nt_get lo idx ) { ( nt_set lo idx fi ) } {}
+                ? > fi ( nt_get hi idx ) { ( nt_set hi idx fi ) } {}
                 = e + e 1
             }
         } {}
@@ -171264,9 +171012,8 @@ unsafe @ __sp_close → v {
 }
 
 // The bytes of a function, as a part's share of the work: a whole program's as it
-// is written (__sp_code_bytes), with what goes where it goes once that is known.
+// is written (__sp_code_bytes).
 @ __sp_size i fi → i {
-    ? != 0 g_sp_load { ^ ( nt_get g_sp_load fi ) } {}
     ^ ? g_whole ( nt_get g_split_size fi ) - ( nt_get g_dce_end fi ) ( nt_get g_dce_start fi )
 }
 
@@ -171299,39 +171046,9 @@ unsafe @ __sp_close → v {
     ^ ? & == best n < fi n fi best
 }
 
-// In which parts more than one function names each, in g_split_many.
-@ __sp_find_many PartRefs r i n → v {
-    : i one ( nt_new n )
-    = g_split_many ( nt_new n )
-    : ~ i fi 0
-    ~ < fi n {
-        : i parts ? == g_split_n ( nt_get g_split_part fi ) 0 | ( nt_get g_split_repmask fi ) ( __sp_parts_of fi )
-        : ~ i e ( vec_at [i] . r first fi )
-        ~ < e ( vec_at [i] . r first + fi 1 ) {
-            : i idx ( vec_at [i] . r to e )
-            ? != idx fi {
-                ( nt_set g_split_many idx | ( nt_get g_split_many idx ) & ( nt_get one idx ) parts )
-                ( nt_set one idx | ( nt_get one idx ) parts )
-            } {}
-            = e + e 1
-        }
-        = fi + fi 1
-    }
-    ( nt_free one )
-}
-
-// The parts, a bit each, whose copy of function `fi` is there for the optimiser alone
-// (`available_externally`). LLVM inlines a function of one caller whatever its size, if it
-// sees that there is no other: that copy is `internal`. One with more callers and of some
-// size it often leaves a function, and each part would have its code once more.
-@ __sp_seen_in i fi → i {
-    ? <= ( nt_get g_split_size fi ) SPLIT_REP_MAX { ^ 0 } {}
-    ^ & ( nt_get g_split_repmask fi ) ( nt_get g_split_many fi )
-}
-
 // Which functions a part has to itself: g_split_ext is 1 for those that the module
 // scope names, or another part - its own functions or its copies - with no copy
-// there or one that has no code. (A copy is its part's own as well.)
+// there. (A copy is its part's own as well.)
 @ __sp_find_ext PartRefs r i n → v {
     = g_split_ext ( nt_new + n 1 )
     : ~ i fi 0
@@ -171339,7 +171056,6 @@ unsafe @ __sp_close → v {
         // (Behind the functions: module scope, which may be in any part.)
         : i copies ? < fi n ( nt_get g_split_repmask fi ) 0
         : i parts ? == fi n -1 ? == g_split_n ( nt_get g_split_part fi ) 0 | copies ( __sp_parts_of fi )
-        ? < fi n { ? != 0 ( __sp_seen_in fi ) { ( nt_set g_split_ext fi 1 ) } {} } {}
         : ~ i e ( vec_at [i] . r first fi )
         ~ < e ( vec_at [i] . r first + fi 1 ) {
             : i idx ( vec_at [i] . r to e )
@@ -171444,58 +171160,6 @@ unsafe @ __sp_close → v {
     = g_sp_own own
 }
 
-// What the program's own functions name of the library, and nobody else but what went with
-// them for that reason, goes with them: LLVM inlines the last call of a function. All of it
-// up to SPLIT_OWN_MAX bytes each, or nothing where it is more than `room` together, or all
-// that the other parts would have. The bytes that went. (No order of the calls and no sum
-// decides which ones go, or an edit that moves a line would move functions of the library.)
-@ __sp_own_callees PartRefs r i own i n i room i shared → i {
-    // Of each function: how many others name it, and whether one of the program does.
-    : ( Vec i ) others ( vec_zeroed [i] n )
-    : ( Vec i ) named ( vec_zeroed [i] n )
-    : ~ i fi 0
-    ~ <= fi n {
-        : b mine ( __sp_is_own fi n )
-        : ~ i e ( vec_at [i] . r first fi )
-        ~ < e ( vec_at [i] . r first + fi 1 ) {
-            : i idx ( vec_at [i] . r to e )
-            ? mine { ( vec_put [i] named idx 1 ) } { ? != idx fi { ( vec_put [i] others idx + ( vec_at [i] others idx ) 1 ) } {} }
-            = e + e 1
-        }
-        = fi + fi 1
-    }
-    : ( Vec i ) taken ( vec_new [i] )
-    = fi 0
-    ~ < fi n { ( __sp_own_take own others named fi taken ) = fi + fi 1 }
-    : ~ i sum 0
-    : ~ i k 0
-    ~ < k ( vec_len [i] taken ) {
-        = fi ( vec_at [i] taken k )
-        = sum + sum ( __sp_size fi )
-        : ~ i e ( vec_at [i] . r first fi )
-        ~ < e ( vec_at [i] . r first + fi 1 ) {
-            : i idx ( vec_at [i] . r to e )
-            ? != idx fi {
-                ( vec_put [i] others idx - ( vec_at [i] others idx ) 1 )
-                ( __sp_own_take own others named idx taken )
-            } {}
-            = e + e 1
-        }
-        = k + k 1
-    }
-    ? | > sum room >= sum shared { ^ 0 } {}
-    ~ idx taken { ( nt_set own idx 1 ) }
-    ^ sum
-}
-
-// Takes function `fi` if nobody else names it (any more), once.
-@ __sp_own_take i own ( Vec i ) others ( Vec i ) named i fi ( Vec i ) taken → v {
-    ? | != 0 ( vec_at [i] others fi ) == 0 ( vec_at [i] named fi ) { ^ } {}
-    ? | | != 0 ( nt_get own fi ) ! ( __sp_shared fi ) > ( __sp_size fi ) SPLIT_OWN_MAX { ^ } {}
-    ( vec_put [i] named fi 0 )
-    ( vec_push [i] taken fi )
-}
-
 // What the row `fi` names behind function `b` and has the mark `was` gets the mark `now`.
 @ __sp_own_mark PartRefs r i own i fi i was i now i b ( Vec i ) queue → v {
     : ~ i e ( vec_at [i] . r first fi )
@@ -171569,13 +171233,8 @@ unsafe @ __sp_close → v {
     // The program's own functions, if one part's share holds them, are one more part.
     ? & g_whole < g_split_n 64 { ( __sp_own_set refs n ) } {}
     : i own_n ? == 0 g_sp_own 0 ( __sp_own_bytes n 1 )
-    : i own_room - - / shared run_parts own_n ? == 0 g_sp_own 0 ( __sp_own_bytes n 2 )
-    : i own_part ? & > own_n 0 >= own_room 0 g_split_n -1
-    ? >= own_part 0 {
-        = shared - shared own_n
-        = shared - shared ( __sp_own_callees refs g_sp_own n own_room shared )
-        = g_split_n + g_split_n 1
-    } { ( __sp_own_free ) }
+    : i own_part ? & > own_n 0 <= + own_n ( __sp_own_bytes n 2 ) / shared run_parts g_split_n -1
+    ? >= own_part 0 { = shared - shared own_n = g_split_n + g_split_n 1 } { ( __sp_own_free ) }
     = g_split_part ( nt_new n )
     = g_sp_bsvk ( nt_new n )
     = g_split_rep ( nt_new n )
@@ -171599,8 +171258,7 @@ unsafe @ __sp_close → v {
     // does: a 1 MB function (gen_call) no longer rides on a part that was
     // nearly full.
     // (A whole program's: at the best place near there, __sp_cut.)
-    ? & g_whole > run_parts 1 { ( __sp_find_units refs n / ( __sp_target shared extra run_parts ) 2 ) } {}
-    ? g_whole { ( __sp_find_cuts refs n ) } {}
+    ? g_whole { ( __sp_find_cuts refs n ) ( __sp_find_callers refs n ) } {}
     : ~ i cut 0  // …the first function of the next part
     : ~ i cur 0  // part being filled
     : ~ i acc 0  // bytes in it so far
@@ -171630,35 +171288,28 @@ unsafe @ __sp_close → v {
                 } { ? ? == 0 g_sp_own F == 1 ( nt_get g_sp_own fi ) {
                         ( nt_set g_split_part fi own_part )
                         ? ( __sp_copied fi ) { ( nt_set g_split_rep fi 1 ) } {}
-                    } { ? != fi ( __sp_unit fi ) { ? ( __sp_copied fi ) { ( nt_set g_split_rep fi 1 ) } {} } {
-                            : i sz ( __sp_size fi )
-                            ? & & > acc 0 < cur - run_parts 1 ? g_whole >= fi cut > - + acc sz target - target acc {
-                                = cur + cur 1
-                                = acc 0
-                                = target ( __sp_target rem extra - run_parts cur )
-                                ? & g_whole < cur - run_parts 1 { = cut ( __sp_cut n fi target ) } {}
-                            } {}
-                            ( nt_set g_split_part fi cur )
-                            ? ( __sp_copied fi ) { ( nt_set g_split_rep fi 1 ) } {}
-                            = acc + acc sz
-                            = rem - rem sz
-                            ( nt_set g_split_fill cur + ( nt_get g_split_fill cur ) - en st )
-                        } } } } }
+                    } {
+                        : i sz ( __sp_size fi )
+                        ? & & > acc 0 < cur - run_parts 1 ? g_whole >= fi cut > - + acc sz target - target acc {
+                            = cur + cur 1
+                            = acc 0
+                            = target ( __sp_target rem extra - run_parts cur )
+                            ? & g_whole < cur - run_parts 1 { = cut ( __sp_cut n fi target ) } {}
+                        } {}
+                        ( nt_set g_split_part fi cur )
+                        ? ( __sp_copied fi ) { ( nt_set g_split_rep fi 1 ) } {}
+                        = acc + acc sz
+                        = rem - rem sz
+                        ( nt_set g_split_fill cur + ( nt_get g_split_fill cur ) - en st )
+                    } } } }
         = fi + fi 1
     }
-    // (What goes with another one, which may stand behind it.)
-    = fi 0
-    ~ < fi n {
-        ? != fi ( __sp_unit fi ) { ( nt_set g_split_part fi ( nt_get g_split_part ( __sp_unit fi ) ) ) } {}
-        = fi + fi 1
-    }
-    ( __sp_units_free )
-    ? g_whole { ( nt_free g_split_cost ) = g_split_cost 0 } {}
+    ? g_whole { ( nt_free g_split_cost ) = g_split_cost 0 ( nt_free g_split_callers ) = g_split_callers 0 } {}
     ( __sp_pin_free )
     ( __sp_compact n cur simd_part pinned own_part )
     ( __sp_rep_masks refs n )
     ( __sp_own_free )
-    ? g_whole { ( __wp_find_big n ) ( __sp_find_many refs n ) ( __sp_find_ext refs n ) = g_whole_on T } {}
+    ? g_whole { ( __wp_find_big n ) ( __sp_find_ext refs n ) = g_whole_on T } {}
     // Write the parts.
     : ~ PartItems pi ( __pi_new n )
     : ~ i k 0
@@ -171698,11 +171349,10 @@ unsafe @ __sp_close → v {
                         // A copy: `define <ret> @f(…)` → `define linkonce_odr <ret> @f(…)`,
                         // or, of a part that is machine code by itself, `internal`: LLVM
                         // inlines a function whose one caller it sees only where no other
-                        // file may call it (AGORA-2207). Or without code (__sp_seen_in).
-                        : b seen ? g_whole != 0 & ( __sp_seen_in fi ) << 1 k F
+                        // file may call it (AGORA-2207).
                         ? g_whole { = g_wp_apart != 0 ( nt_get g_wp_big fi ) } {}
-                        ( nurl_print ? seen `define available_externally ` ? g_whole `define internal ` `define linkonce_odr ` )
-                        = g_ir_local & g_whole ! seen
+                        ( nurl_print ? g_whole `define internal ` `define linkonce_odr ` )
+                        = g_ir_local g_whole
                         ( __ir_write_function + st 7 en 1 )
                         = g_ir_local F
                     }
@@ -171727,7 +171377,6 @@ unsafe @ __sp_close → v {
     ? g_whole {
         ( nt_free g_wp_big ) = g_wp_big 0 = g_wp_apart F
         ( nt_free g_split_ext ) = g_split_ext 0
-        ( nt_free g_split_many ) = g_split_many 0
         = g_whole_on F
     } {}
     ? != g_sp_bsvh 0 { ( nurl_sym_free g_sp_bsvh ) = g_sp_bsvh 0 } {}

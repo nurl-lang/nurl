@@ -565,7 +565,10 @@ A function or method declaration may carry a leading `unsafe` prefix
   cannot be written. A copy
   (`slice_to_vec`) is the program's own;
 - call a raw-memory primitive (`nurl_alloc`, `nurl_free`, `nurl_block_alloc`, `nurl_block_free`, `nurl_realloc`,
-  `nurl_peek*` / `nurl_poke*`, `nurl_memcpy`, …), an ownership primitive
+  `nurl_peek*` / `nurl_poke*`, `nurl_memcpy`, the vector loads and stores
+  `nurl_v128_ld` / `_ldn` / `_st` / `_stn`, `nurl_v256_ld` / `_st`,
+  `nurl_v512_ld` / `_st`, …; safe code has `slice_v128`, `slice_put_v128` and
+  their like, which check their range), an ownership primitive
   that gives a value up or claims it by hand (`mem_forget`, `mem_take`,
   `mem_put_back`, `vec_put_back`, `mem_drop_range`, `mem_move_drop`), an `rcbox` primitive (`rcbox_new`, `rcbox_zero`,
   `rcbox_share`, `rcbox_release`, `rcbox_ptr`), an `Arc` held as a
