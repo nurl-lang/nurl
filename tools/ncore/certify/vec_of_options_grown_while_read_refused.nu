@@ -4,17 +4,17 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 
-@ grow inout ( Vec ?String ) v → v { ( vec_push [?String] v @ ?String { F } ) }
+@ grow inout ( Vec ? String ) v → v { ( vec_push [? String] v @ ?String { F } ) }
 
-@ first_len inout ( Vec ?String ) v → i {
-    ?? ( vec_at [?String] v 0 ) {
+@ first_len inout ( Vec ? String ) v → i {
+    ?? ( vec_at [? String] v 0 ) {
         T x → { ( grow v ) ^ ( string_len x ) }
         F → { ^ 0 }
     }
 }
 
 @ main → i {
-    : ~ ( Vec ?String ) v ( vec_new [?String] )
-    ( vec_push [?String] v @ ?String { T ( string_from `abc` ) } )
+    : ~ ( Vec ? String ) v ( vec_new [? String] )
+    ( vec_push [? String] v @ ?String { T ( string_from `abc` ) } )
     ^ ? == ( first_len v ) 3 0 1
 }

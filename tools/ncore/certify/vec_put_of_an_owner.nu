@@ -6,15 +6,15 @@ $ `stdlib/core/string.nu`
 
 : Entry { String key i n }
 
-: Table { ( Vec ?Entry ) rows i used }
+: Table { ( Vec ? Entry ) rows i used }
 
-@ store inout Table t i k sink Entry e → v { ( vec_put [?Entry] . t rows k @ ?Entry { T e } ) }
+@ store inout Table t i k sink Entry e → v { ( vec_put [? Entry] . t rows k @ ?Entry { T e } ) }
 
 @ rename ( Vec String ) v i k sink String to → b { ^ ( vec_set [String] v k to ) }
 
 @ main → i {
-    : ~ Table t @ Table { ( vec_new [?Entry] ) 0 }
-    ( vec_push [?Entry] . t rows @ ?Entry { F } )
+    : ~ Table t @ Table { ( vec_new [? Entry] ) 0 }
+    ( vec_push [? Entry] . t rows @ ?Entry { F } )
     ( store t 0 @ Entry { ( string_from `one` ) 1 } )
     ( store t 0 @ Entry { ( string_from `three` ) 3 } )
     : ( Vec String ) names ( vec_new [String] )

@@ -16,7 +16,7 @@ $ `stdlib/std/rc.nu`
 
 @ sum Row r → i { : Row c ( mem_dup r ) ^ + ( vec_len [i] . c counts ) ( number . c first ) }
 
-@ some ?String o → i { : ?String c ( mem_dup o ) ^ ?? c { T t → ( string_len t ) F → 0 } }
+@ some ? String o → i { : ?String c ( mem_dup o ) ^ ?? c { T t → ( string_len t ) F → 0 } }
 
 @ share ( Rc String ) r → ( Rc String ) { ^ ( mem_dup r ) }
 
