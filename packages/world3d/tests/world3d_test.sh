@@ -105,6 +105,16 @@ if command -v curl >/dev/null 2>&1; then
     if command -v node >/dev/null 2>&1; then
         sed -n '/^<script>$/,/^<\/script>/p' fly.html | sed 's/^<\/*script>.*//' >fly.js
         node --check fly.js || no "the page's script does not parse"
+        # what the optimal settings take away first is what is far, and the sharpness last
+        { echo "const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), devicePixelRatio = 3;"; sed -n '/^function levels(q) {/,/^}/p' fly.js; cat <<'JS'
+const names = ['wood', 'trees', 'water', 'grass', 'floor', 'dots', 'scale'], half = {}, all = levels(1), none = levels(0); let was = all;
+for (let k = 1000; k >= 0; k--) { const v = levels(k / 1000); for (const n of names) { if (!(v[n] > 0) || v[n] > was[n] + 1e-9) throw new Error(n + ' does not fall with the rest at ' + k); if (!(n in half) && v[n] < all[n] * 0.999) half[n] = k; } was = v; }
+if (!(half.wood > half.trees && half.trees > half.grass && half.grass > half.dots && half.dots > half.scale)) throw new Error('the order in which things fall: ' + JSON.stringify(half));
+if (levels(0.25).scale !== 1 || levels(0.3).scale !== 1) throw new Error('the picture is blurred while there is something far to take away');
+if (all.trees < 2 * levels(0.55).trees || none.trees > 30) throw new Error('not much between all and nothing');
+JS
+        } >levels.js
+        node levels.js || no "the optimal settings"
     fi
     kill $viewer; wait $viewer 2>/dev/null
     echo "ok   the page that flies"
