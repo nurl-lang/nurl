@@ -18,6 +18,7 @@ $ `fbx_curves.nu`
 
 @ us_prim_at inout UsStage s i path → UsPrim { ^ @ UsPrim { ( us_index s 0 path 0 ) path 0 } }
 
+// bounded: the sites of one prim, which were asked for
 @ us_sites UsStage s UsPrim p → ( Vec UsSite ) { ^ ( vec_clone [UsSite] . ( vec_at [UsIndex] . s indexes . p index ) sites ) }
 
 // The prim's type: the strongest that is told.
@@ -74,8 +75,10 @@ $ `fbx_curves.nu`
             : i fs ( us_prop_field l prop US_TIME_SAMPLES )
             ? >= fs 0 {
                 : UsSamples sm ( us_samples ( us_layer_bytes s . x layer ) l ( vec_at [UsField] . l fields fs ) . s state )
+                // bounded: the samples were asked for
                 : ( Vec f ) t ( vec_with_cap [f] ( vec_len [f] . sm t ) )
                 ~ y . sm t { ( vec_push [f] t + . x off * . x scale y ) }
+                // bounded: the samples were asked for
                 : ( Vec UsField ) v ( vec_clone [UsField] . sm v )
                 // (a scale below 0 runs backwards)
                 ? < . x scale 0.0 { ( vec_reverse [f] t ) ( vec_reverse [UsField] v ) } {}
@@ -148,6 +151,7 @@ $ `fbx_curves.nu`
     : i n ( vec_len [f] p )
     ? != n ( vec_len [f] q ) { ^ p } {}
     : f u / - t t0 - t1 t0
+    // bounded: as many as were read just now
     : ( Vec f ) out ( vec_with_cap [f] n )
     ? quats {
         : ~ i j 0
@@ -278,6 +282,7 @@ $ `fbx_curves.nu`
             : i op ( us_edit_order step )
             ~ d ed {
                 ? == . d op op {
+                    // bounded: one list, as the file writes it
                     : ( Vec i ) items ( vec_with_cap [i] ( vec_len [UsRef] . d items ) )
                     ~ r . d items { : i q ( us_stage_path s x . r path ) ? != q 0 { ( vec_push [i] items q ) } {} }
                     ? ( us_stage_may s + ( vec_len [i] out ) ( vec_len [i] items ) 8 ) {} { ^ ( vec_new [i] ) }
@@ -300,6 +305,7 @@ $ `fbx_curves.nu`
 // puts it.
 @ __edited ( Vec i ) had i op ( Vec i ) items → ( Vec i ) {
     : i n ( vec_len [i] items )
+    // bounded: asked for by the caller
     : ( Vec i ) out ( vec_with_cap [i] + n ( vec_len [i] had ) )
     // (a look through a few is quicker than a table of them)
     : b few <= + n ( vec_len [i] had ) 16

@@ -99,6 +99,7 @@ $ `usd_prim.nu`
     : String told ( us_text . s names asset )
     // (of a picture in tiles the first one)
     : String path ( us_joined ( us_text . s names . o name ) ( string_replace told `<UDIM>` `1001` ) )
+    // bounded: one path
     : ~ String key ( string_clone path )
     ? >= . o pack 0 { ( string_push_char key 91 ) ( string_push_int key . o pack ) } {}
     : i had ( tex_known . k pool key )
@@ -109,6 +110,7 @@ $ `usd_prim.nu`
         ? >= . f place 0 {
             : ( Slice u ) in ( us_bytes . . s open files . f place )
             : i held ( __counted s k . f place ( slice_len [u] in ) )
+            // bounded: bytes of the file, one picture at a time; the pool of textures counts its pixels
             ^ ( tex_add_of . k pool key @ ?( Vec u ) { T ( slice_to_vec [u] in ) } held )
         } {}
     } { = bytes ( tex_open . . s open around path ) }

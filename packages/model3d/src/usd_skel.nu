@@ -35,6 +35,7 @@ $ `usd_mesh.nu`
     : ( HashMap i i ) m ( map_new [i i] )
     : ~ i k 0
     ~ < k ( vec_len [i] have ) { ( _fb_put m ( vec_at [i] have k ) k ) = k + k 1 }
+    // bounded: one for each joint that is named
     : ( Vec i ) out ( vec_with_cap [i] ( vec_len [i] want ) )
     ~ x want { ( vec_push [i] out ( _fb_get m x ) ) }
     ^ out
@@ -70,6 +71,8 @@ $ `usd_mesh.nu`
         }
         : ~ i cut whole
         ~ & > cut 0 != 47 ( string_get t - cut 1 ) { = cut - cut 1 }
+        ? ( us_stage_may s ( _tx_name_room - whole cut ) 1 ) {} { ^ @ UsBones { . p path node first ( vec_new [i] ) ( vec_new [f] ) } }
+        // bounded: asked for just now
         : ~ SceneNode nd ( scene_node_new ( string_data ( _tx_name ( slice_window [u] ( string_bytes t ) cut - whole cut ) ) ) ? >= up 0 + first up node ( nothing ) )
         : ~ Aff m ? >= ( vec_len [f] rest ) * 16 + k 1 ( us_aff_of rest * 16 k ) ( __from_bind bind k up )
         = . m t ( v3_scale . m t . clock unit )
@@ -123,7 +126,9 @@ $ `usd_mesh.nu`
     }
     ? | < samples 2 ! ( us_may . s state * * samples nj width 8 ) { ^ } {}
     // all samples, one after the other
+    // bounded: asked for just now
     : ( Vec f ) t ( vec_with_cap [f] samples )
+    // bounded: asked for just now
     : ( Vec f ) all ( vec_with_cap [f] * * samples nj width )
     : ~ i k 0
     ~ < k samples {
@@ -139,6 +144,7 @@ $ `usd_mesh.nu`
     = j 0
     ~ < j nj {
         ? >= ( vec_at [i] at j ) 0 {
+            // bounded: asked for above, a joint at a time
             : ( Vec f ) v ( vec_with_cap [f] * m width )
             : ~ b still T
             = k 0
@@ -153,6 +159,7 @@ $ `usd_mesh.nu`
                 }
                 = k + k 1
             }
+            // bounded: asked for above, with its numbers
             ? still {} { ( vec_push [Motion] into @ Motion { + first ( vec_at [i] at j ) what @ Between { Linear } ( vec_clone [f] t ) v } ) }
         } {}
         = j + j 1
@@ -208,7 +215,9 @@ $ `usd_mesh.nu`
     : b own > ( vec_len [i] . ties joints ) 0
     : ( Vec i ) map ( us_places . ties joints . b joints )
     : i n ? own ( vec_len [i] map ) nb
+    // bounded: asked for by the caller
     : ( Vec i ) joints ( vec_with_cap [i] + n 1 )
+    // bounded: asked for by the caller
     : ( Vec f32 ) bind ( vec_with_cap [f32] * 12 + n 1 )
     ( vec_push [i] joints . b node )
     ( __push_bind bind . ties bind unit )
@@ -263,6 +272,7 @@ $ `usd_mesh.nu`
         ~ x more {
             : String t ( us_text . s names x )
             ? ( string_ends_with t `:normalOffsets` ) {} {
+                // bounded: one name
                 : ~ String nt ( string_clone t )
                 ( string_push_str nt `:normalOffsets` )
                 : f at ( us_prop_number s b x US_WEIGHT 0.0 )
@@ -292,6 +302,7 @@ $ `usd_mesh.nu`
 @ __spread ( Vec f32 ) v ( Vec i32 ) ix i points → ( Vec f32 ) {
     : i n / ( vec_len [f32] v ) 3
     ? | == n 0 == ( vec_len [i32] ix ) 0 { ^ v } {}
+    // bounded: asked for by the caller, once for places and once for normals
     : ( Vec f32 ) out ( vec_zeroed [f32] * 3 points )
     : ~ i k 0
     ~ & < k n < k ( vec_len [i32] ix ) {

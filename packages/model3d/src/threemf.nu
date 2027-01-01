@@ -20,6 +20,7 @@ $ `deps/scene3d/src/scene3d.nu`
 $ `files.nu`
 $ `pics.nu`
 $ `textscan.nu`
+$ `budget.nu`
 $ `xmlscan.nu`
 
 // What a triangle's `pid` names. `kind`: 1 materials (`count` of them, `first`
@@ -40,10 +41,16 @@ $ `xmlscan.nu`
     ( Vec TmfPiece ) items
     ( Dict i ) open  // the models read so far
     b built  // the root says what is to be built, if only nothing
+    Budget ask  // what the package may still unfold to
 }
 
 // More nodes than this no package unfolds to.
 : i TMF_MOST 200000
+
+// Its parts are packed: they may unfold to 64 MB whatever the package holds.
+: i TMF_LEAST 67108864
+
+: s TMF_OVER `it unfolds to far more than the file holds`
 
 @ __fail s why → !Scene String { ^ @ !Scene String { F ( model_error `3MF` why ) } }
 
@@ -71,6 +78,7 @@ $ `xmlscan.nu`
 }
 
 @ threemf_read ( Slice u ) bytes → !Scene String {
+    // bounded: the file once more
     ?? ( zip_open ( slice_to_vec [u] bytes ) ) {
         F _ → { ^ ( __fail `it is no ZIP archive that can be read` ) }
         T z → {
@@ -87,7 +95,7 @@ $ `xmlscan.nu`
                 }
                 F → {}
             }
-            : ~ Tmf m @ Tmf { z ( vec_new [TmfObject] ) ( dict_new [i] ) ( vec_new [TmfPiece] ) ( dict_new [i] ) F }
+            : ~ Tmf m @ Tmf { z ( vec_new [TmfObject] ) ( dict_new [i] ) ( vec_new [TmfPiece] ) ( dict_new [i] ) F ( budget_from TMF_LEAST ( slice_len [u] bytes ) ) }
             : ~ Scene sc ( scene_new `` )
             : ~ Pics pics ( _pics_of ( slice_len [u] bytes ) )
             : ~ f unit 0.001
@@ -97,6 +105,7 @@ $ `xmlscan.nu`
             : ~ i k 0
             ~ < k ( vec_len [TmfObject] . m objects ) {
                 : TmfObject o ( vec_at [TmfObject] . m objects k )
+                // bounded: the paths of one object, which the file writes
                 : ( Vec String ) paths ( mem_dup . o paths )
                 ~ p paths {
                     ? & > ( string_len p ) 0 ! ( dict_has [i] . m open ( string_data p ) ) {
@@ -140,6 +149,7 @@ $ `xmlscan.nu`
 @ __place ( Slice u ) t TxTens ten → Aff {
     ? == 0 ( slice_len [u] t ) { ^ ( aff_one ) } {}
     : ~ i at 0
+    // bounded: twelve
     : ( Vec f ) v ( vec_with_cap [f] 12 )
     : ~ i k 0
     ~ < k 12 {
@@ -172,6 +182,7 @@ $ `xmlscan.nu`
 }
 
 @ __key String path ( Slice u ) id → String {
+    // bounded: what it is kept for asks for it
     : ~ String k ( string_clone path )
     ( string_push_char k 32 )
     ( string_push_window k id 0 ( slice_len [u] id ) )
@@ -187,7 +198,12 @@ $ `xmlscan.nu`
             ( string_append w path )
             ^ w
         }
-        T v → { ^ ( __xml m sc pics path unit is_root ( slice_from_vec [u] v ) ) }
+        T v → {
+            // (names in a package may share its bytes: each part counts by what it unfolds to, which is more than
+            // the scene that is made of it)
+            ? ( budget_take . m ask ( vec_len [u] v ) ) {} { ^ ( string_from TMF_OVER ) }
+            ^ ( __xml m sc pics path unit is_root ( slice_from_vec [u] v ) )
+        }
     }
 }
 
@@ -254,7 +270,10 @@ $ `xmlscan.nu`
                 } {}
             } ? ( _xm_is b x `object` ) {
                 = object ( vec_len [TmfObject] . m objects )
+                // bounded: an object that the file writes, once each
                 ( vec_push [TmfObject] . m objects @ TmfObject { ( _tx_name ( string_bytes ( _xm_text ( _xm_attr b x `name` ) ) ) ) -1 ( vec_new [TmfPiece] ) ( vec_new [String] ) } )
+                // (it is known by its part's name, too, which may be long)
+                ? ( budget_take . m ask + 64 + ( string_len path ) ( slice_len [u] ( _xm_attr b x `id` ) ) ) {} { ^ ( string_from TMF_OVER ) }
                 : b _s ( dict_set [i] . m object_of ( string_data ( __key path ( _xm_attr b x `id` ) ) ) object )
                 = opid ?? ( dict_get_bytes [i] group_of ( _xm_attr b x `pid` ) ) { T v → v F → -1 }
                 = opindex ( __int ( _xm_attr b x `pindex` ) 0 )
@@ -262,6 +281,7 @@ $ `xmlscan.nu`
             } ? | ( _xm_is b x `component` ) ( _xm_is b x `item` ) {
                 : b item ( _xm_is b x `item` )
                 : ( Slice u ) p ( _xm_attr b x `path` )
+                // bounded: one path, to look it up
                 : String from ? > ( slice_len [u] p ) 0 ( __inside ( string_bytes ( _xm_text p ) ) ) ( string_clone path )
                 : String key ( __key from ( _xm_attr b x `objectid` ) )
                 // an object of another file is known by name until that is read
@@ -271,6 +291,7 @@ $ `xmlscan.nu`
                     = to ( vec_len [TmfObject] . m objects )
                     ? > ( slice_len [u] p ) 0 {
                         // (its place in the list is taken; what it is made of is the one named)
+                        // bounded: a path and a number that the file writes, or `__xml` has asked for them
                         ( vec_push [TmfObject] . m objects @ TmfObject { ( string_clone key ) -2 ( vec_new [TmfPiece] ) ( vec_new [String] ) } )
                         ( vec_push [String] . ( vec_at [TmfObject] . m objects to ) paths from )
                     } { ^ ( string_from `it is made of an object that is not there` ) }
@@ -289,6 +310,7 @@ $ `xmlscan.nu`
                 ? >= group 0 {
                     : ( Vec f32 ) c ( vec_new [f32] )
                     ( __colour ( _xm_attr b x `displaycolor` ) c )
+                    // bounded: a name that the file writes, once each
                     : ~ Material mt ( material_new ( string_data ( _tx_name ( string_bytes ( _xm_text ( _xm_attr b x `name` ) ) ) ) ) ( at3 c 0 ) 0.0 0.5 )
                     = . mt alpha # f ( vec_at [f32] c 3 )
                     ? < . mt alpha 1.0 { = . mt mode @ AlphaMode { Blend } } {}
@@ -308,6 +330,7 @@ $ `xmlscan.nu`
             } ? ( _xm_is b x `texture2d` ) {
                 : String file ( _xm_text ( _xm_attr b x `path` ) )
                 : i t ( _pics_texture pics sc inside ( string_data file ) T )
+                // bounded: a name that the file writes, once each
                 : ~ Material mt ( material_new ( string_data ( _tx_name ( string_bytes ( _base_name ( string_data file ) ) ) ) ) ( v3_all 1.0 ) 0.0 0.5 )
                 = . mt base_tex ( tex_ref t )
                 : i k ( scene_material sc mt )
@@ -342,6 +365,7 @@ $ `xmlscan.nu`
                 ? >= group 0 { ( vec_push [f32] . ( vec_at [TmfGroup] groups group ) nums # f32 ( __nth ( _xm_attr b x `pindices` ) layer ) ) } {}
             } ? ( _xm_is b x `compositematerials` ) {
                 = group ( __group group_of groups ( _xm_attr b x `id` ) 4 ?? ( dict_get_bytes [i] group_of ( _xm_attr b x `matid` ) ) { T v → v F → -1 } )
+                // bounded: one attribute, one at a time
                 = mixed ( _tx_string ( _xm_attr b x `matindices` ) )
             } ? ( _xm_is b x `composite` ) {
                 ? >= group 0 {
@@ -370,6 +394,7 @@ $ `xmlscan.nu`
                 : ~ Mesh made ( mesh_new ( string_data . o name ) )
                 ( __parts g groups made )
                 : i k ( scene_mesh sc made )
+                // bounded: an object once for each of its meshes, as the file writes them
                 ( vec_put [TmfObject] . m objects object @ TmfObject { ( string_clone . o name ) k ( mem_dup . o pieces ) ( mem_dup . o paths ) } )
             } {}
         } ? & == kind XM_CLOSE | | ( _xm_is b x `basematerials` ) ( _xm_is b x `colorgroup` ) | ( _xm_is b x `texture2dgroup` ) | ( _xm_is b x `multiproperties` ) ( _xm_is b x `compositematerials` ) { = group -1 } {}
@@ -409,13 +434,16 @@ inline @ __held i v → i { ^ ? | < v 0 > v 2147483647 -1 v }
     : i nt / ( vec_len [u32] . g idx ) 3
     ? == 0 ( vec_len [i32] . g props ) {
         : ~ Part p ( part_new -1 )
+        // bounded: as many as the file writes
         = . p pos ( vec_clone [f32] . g pos )
+        // bounded: as many as the file writes
         = . p idx ( vec_clone [u32] . g idx )
         ( vec_push [Part] . made parts p )
         ^
     } {}
     : i nv / ( vec_len [f32] . g pos ) 3
     // for each vertex of the file the last one made of it, + 1
+    // bounded: one a vertex of the file
     : ( Vec i32 ) head ( vec_zeroed [i32] nv )
     : ~ ( Vec i ) seen ( vec_new [i] )  // part, group, place, number, next
     : ~ ( Dict i ) part_of ( dict_new [i] )
@@ -489,7 +517,7 @@ inline @ __held i v → i { ^ ? | < v 0 > v 2147483647 -1 v }
     ^ ?? ( dict_get [i] . m object_of ( string_data . o name ) ) { T v → ? == v k -1 v F → -1 }
 }
 
-@ __link Tmf m inout Scene sc f unit → String {
+@ __link inout Tmf m inout Scene sc f unit → String {
     // y up, and z towards the viewer: (x, y, z) stands at (x, z, -y)
     : Aff turn @ Aff { @ V3 { unit 0.0 0.0 } @ V3 { 0.0 0.0 - 0.0 unit } @ V3 { 0.0 unit 0.0 } ( v3_zero ) }
     : i root ( scene_put_as sc `3MF` ( nothing ) turn )
@@ -514,6 +542,8 @@ inline @ __held i v → i { ^ ? | < v 0 > v 2147483647 -1 v }
         : i k ( __real m . q object )
         ? < k 0 { ^ ( string_from `it is made of an object that is not there` ) } {}
         : TmfObject o ( vec_at [TmfObject] . m objects k )
+        // (a node is some 300 bytes, and its name)
+        ? ( budget_take . m ask + 300 ( _tx_name_room ( string_len . o name ) ) ) {} { ^ ( string_from TMF_OVER ) }
         : ~ SceneNode n ( scene_node_new ( string_data . o name ) ( vec_at [i] above at ) ( mesh_at . o mesh ) )
         ? < . o mesh 0 { = . n mesh -1 } {}
         = . n m . q at

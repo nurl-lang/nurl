@@ -104,6 +104,7 @@ inline @ __number ( Slice u ) b i kind i at → f {
     ? == code 105 {
         : ( Vec i ) v ( us_unpack_ints ( __stretch_of c ) total 4 )
         ? != ( vec_len [i] v ) total { ( us_fail_at e `a packed array is damaged` . r at ) ^ none } {}
+        // bounded: asked for by the caller
         : ( Vec f ) out ( vec_with_cap [f] total )
         ~ x v { ( vec_push [f] out # f x ) }
         ^ out
@@ -116,6 +117,7 @@ inline @ __number ( Slice u ) b i kind i at → f {
     = . c at + table * m w
     : ( Vec i ) v ( us_unpack_ints ( __stretch_of c ) total 4 )
     ? != ( vec_len [i] v ) total { ( us_fail_at e `a packed array is damaged` . r at ) ^ none } {}
+    // bounded: asked for by the caller
     : ( Vec f ) out ( vec_with_cap [f] total )
     ~ x v { ( vec_push [f] out ? & >= x 0 < x m ( __number b . sh kind + table * x w ) 0.0 ) }
     ^ out
@@ -163,6 +165,7 @@ inline @ __number ( Slice u ) b i kind i at → f {
             ? == . sh kind 99 {} { ^ ( __packed_floats b r sh e ) }
         } {}
         ? > total / - ( slice_len [u] b ) . r at w { ( us_fail_at e `an array is cut off` at ) ^ out } {}
+        // bounded: asked for just now
         ( vec_reserve [f] out total )
         : ( Slice u ) s ( slice_window [u] b . r at * total w )
         : i kind . sh kind
@@ -199,6 +202,7 @@ inline @ __number ( Slice u ) b i kind i at → f {
 }
 
 @ __ints_as_floats ( Vec i ) v → ( Vec f ) {
+    // bounded: asked for by the caller
     : ( Vec f ) out ( vec_with_cap [f] ( vec_len [i] v ) )
     ~ x v { ( vec_push [f] out # f x ) }
     ^ out
@@ -261,6 +265,7 @@ inline @ __number ( Slice u ) b i kind i at → f {
             ? | < . r n 0 > . r n / - ( slice_len [u] b ) . r at * 4 . sh per { ( us_fail_at e `an array is cut off` at ) ^ ( vec_new [f32] ) } {}
             : i total * . r n . sh per
             ? ( us_may e total 4 ) {} { ^ ( vec_new [f32] ) }
+            // bounded: asked for just now
             : ( Vec f32 ) out ( vec_zeroed [f32] total )
             : ( Slice f32 ) o ( slice_from_vec [f32] out )
             : ( Slice u ) s ( slice_window [u] b . r at * 4 total )
@@ -276,6 +281,7 @@ inline @ __number ( Slice u ) b i kind i at → f {
     } {}
     : ( Vec f ) v ( us_nums b l fd e )
     : i n ( vec_len [f] v )
+    // bounded: half as many bytes as were asked for
     : ( Vec f32 ) out ( vec_zeroed [f32] n )
     : ( Slice f32 ) o ( slice_from_vec [f32] out )
     : ( Slice f ) x ( slice_from_vec [f] v )
@@ -287,6 +293,7 @@ inline @ __number ( Slice u ) b i kind i at → f {
 @ us_i32s ( Slice u ) b UsLayer l UsField fd inout UsState e → ( Vec i32 ) {
     : ( Vec f ) v ( us_nums b l fd e )
     : i n ( vec_len [f] v )
+    // bounded: half as many bytes as were asked for
     : ( Vec i32 ) out ( vec_zeroed [i32] n )
     : ( Slice i32 ) o ( slice_from_vec [i32] out )
     : ( Slice f ) x ( slice_from_vec [f] v )
@@ -653,12 +660,16 @@ inline @ __number ( Slice u ) b i kind i at → f {
     : ~ b good T
     : ~ i k 1
     ~ < k n { ? > ( vec_at [f] t k ) ( vec_at [f] t - k 1 ) {} { = good F } = k + k 1 }
+    // bounded: the samples were asked for
     ? good { ^ @ UsSamples { ( vec_clone [f] t ) ( vec_clone [UsField] v ) } } {}
+    // bounded: the samples were asked for
     : ( Vec UsWhen ) all ( vec_with_cap [UsWhen] n )
     = k 0
     ~ < k n { ( vec_push [UsWhen] all @ UsWhen { ( vec_at [f] t k ) k } ) = k + k 1 }
     ( sort_by [UsWhen] all \ UsWhen a UsWhen b0 → i { ^ ? < . a t . b0 t -1 ? > . a t . b0 t 1 - . a at . b0 at } )
+    // bounded: the samples were asked for
     : ( Vec f ) ot ( vec_with_cap [f] n )
+    // bounded: the samples were asked for
     : ( Vec UsField ) ov ( vec_with_cap [UsField] n )
     = k 0
     ~ < k n {
