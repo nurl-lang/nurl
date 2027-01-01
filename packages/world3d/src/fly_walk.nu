@@ -39,6 +39,8 @@ function footing(x, z) {
 }
 // which way the ground looks, over about a step
 function level(x, z) { const e = 0.5; return unit([land_at(x - e, z) - land_at(x + e, z), 2 * e, land_at(x, z - e) - land_at(x, z + e)]); }
+// What the feet stand on: where the land bends away in front of them, still what is under the heel.
+function foothold(p, v) { const here = level(p[0], p[2]), fast = Math.hypot(v[0], v[2]); if (me.slip || fast < 0.1) return here; const heel = level(p[0] - v[0] / fast * 0.6, p[2] - v[2] / fast * 0.6); return heel[1] > here[1] ? heel : here; }
 // which way a river runs there, m/s
 function current(x, z) { const e = 4, a = [(reads(Q, x - e, z) - reads(Q, x + e, z)) / (2 * e), (reads(Q, x, z - e) - reads(Q, x, z + e)) / (2 * e)], l = Math.hypot(...a); if (l < 0.002) return [0, 0]; const fast = Math.min(2.2, 9 * Math.sqrt(l)) / l; return [a[0] * fast, a[1] * fast]; }
 
@@ -93,7 +95,7 @@ function pace(h, w) {
     if (!me.swim && deep > DEEP && p[1] < water - DEEP) { me.swim = true; me.on = me.slip = me.fell = false; me.hurt = 0; }
     if (me.swim && deep < DEEP - 0.1) { me.swim = false; me.ease += p[1] - Math.max(p[1], ground); p[1] = Math.max(p[1], ground); v[1] = Math.min(v[1], 0); }
     if (me.swim) { swim(h, w, go, water, ground); return; }
-    const [n, , slope] = me.on ? (() => { const on = footing(p[0], p[2])[1], n = on ? [0, 1, 0] : level(p[0], p[2]); return [n, 0, Math.sqrt(1 - n[1] * n[1]) / n[1]]; })() : [[0, 1, 0], 0, 0];
+    const [n, , slope] = me.on ? (() => { const on = footing(p[0], p[2])[1], n = on ? [0, 1, 0] : foothold(p, v); return [n, 0, Math.sqrt(1 - n[1] * n[1]) / n[1]]; })() : [[0, 1, 0], 0, 0];
     if (me.on) {
         const rise = -(n[0] * go[0] + n[2] * go[1]) / n[1], wade = 1 - 0.74 * clamp(sunk / DEEP, 0, 1), top = (me.fell ? 0 : w.fast && !me.slip ? RUN : WALK) * Math.exp(rise > 0 ? -1.6 * rise : 0.6 * rise) * wade * soggy(p[0], p[2], ground, water) * (me.down > 0 ? 0.15 : 1), drift = sunk > 0.3 ? current(p[0], p[2]).map(c => c * clamp(sunk / DEEP, 0, 1) * 0.5) : [0, 0];
         // gravity along the slope, and what the feet do against it as far as they hold

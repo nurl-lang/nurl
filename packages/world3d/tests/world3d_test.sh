@@ -145,6 +145,8 @@ for (const steep of [0.85, 0.9, 1.3]) { land = x => -steep * x; stems = [[10, 0,
 land = x => -0.2 * x; wet = x => 1 - 0.2 * x; go(0, {}); me.p[1] = 20; me.on = false; me.v = [5.4, 0, 0]; run(20); sure(!me.fell && me.down === 0, 'one lies in a stream for ever'); keys = { KeyD: 1 }; const side = me.p[2]; run(10); sure(Math.abs(me.p[2] - side) > 2, 'one cannot get out of a stream');
 stems = [[10, 0, 0.3, 1e4]]; wet = x => 1.2 - 0.2 * x; go(0, {}); me.p[1] = 20; me.on = false; me.v = [5.4, 0, 0]; run(30); sure(!me.fell && me.down === 0, 'one lies for ever where a stream holds one against a trunk'); stems = [];
 land = () => -5; wet = () => 0; stems = [[3, 0, 0.3, 1e4]]; go(0, {}); me.p[1] = -1.5; me.on = false; me.swim = true; me.v = [20, 0, 0]; run(1); sure(me.swim && !me.fell, 'one lies while swimming'); stems = []; wet = () => -1000;
+// over a sharp edge one goes on one's feet, and can jump until just after it
+for (const k of [1.3, 3, 6]) for (const fast of [0, 1]) { land = x => x < 0 ? 0 : -k * x; go(-3, { KeyW: 1, ShiftLeft: fast }); sure(run(5, () => me.p[0] > 0) < 5 && !me.fell && !me.slip, 'one falls over before an edge of ' + k + (fast ? ', running' : ', walking')); run(0.04); me.leap = true; const y = me.p[1]; let up = false; run(0.1, () => { if (me.v[1] > 2) up = true; }); sure(up, 'no jump just after an edge of ' + k + (fast ? ', running' : ', walking')); }
 // and rolling land is run over without falling
 land = x => 1.2 * Math.sin(x / 4); go(0, { KeyW: 1, ShiftLeft: 1 }); run(40, () => { sure(!me.fell, 'one falls over on rolling land'); }); sure(me.p[0] > 120, 'rolling land holds one back');
 JS
