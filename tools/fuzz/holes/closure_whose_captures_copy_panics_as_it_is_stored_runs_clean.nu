@@ -3,6 +3,7 @@
 // main f0bc75b: accepted, valgrind reports an environment for each such panic.
 // map: §7.5 | B | runs-clean | - | AGORA-2255 guard: an environment whose captures are copied in, or asked for, is let go where that panics
 $ `stdlib/std/panic.nu`
+$ `stdlib/std/thread.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
@@ -61,6 +62,22 @@ $ `stdlib/core/vec.nu`
     } )
 }
 
+// …one that only holds a closure which owns what it captures
+@ owning ( Vec Tok ) a → ( @ i ) { ^ \ → i { ^ ( vec_len [Tok] a ) } }
+
+@ holds ( Vec Tok ) a → i {
+    : ( @ i ) inner ( owning a )
+    ^ ( twice \ → i { ^ ( inner ) } )
+}
+
+// …and one handed to a thread, which copies in what it views, with the spawner's hold of it in the journal
+@ to_a_thread ( Vec Tok ) a ( Vec Tok ) b → i {
+    ?? ( thread_spawn \ → v { : i _n + ( vec_len [Tok] a ) ( vec_len [Tok] b ) } ) {
+        T t → { ^ ( thread_join t ) }
+        F _ → { ^ 3 }
+    }
+}
+
 // Run `f` with the copy panicking at call k, for k = 1, 2, … until a run finishes.
 @ sweep s what ( @ i ) f → v {
     : i base g_live
@@ -71,8 +88,8 @@ $ `stdlib/core/vec.nu`
         : ~ i got -1
         : !v PanicInfo r ( recover \ → v { = got ( f ) } )
         ? >= got 0 { = done T } { = k + k 1 }
-        ? != g_live base { ( nurl_println ( string_data ( string_from what ) ) ) ( nurl_println `: copies lost or released twice` ) ^ } {}
-        ? > k 50 { ^ } {}
+        ? != g_live base { ( nurl_eprintln ( string_data ( string_concat ( string_from `probe check failed: copies lost or released twice: ` ) ( string_from what ) ) ) ) ^ } {}
+        ? > k 50 { ( nurl_eprintln ( string_data ( string_concat ( string_from `probe check failed: no run finishes: ` ) ( string_from what ) ) ) ) ^ } {}
     }
     = g_left 0
     ( nurl_println what )
@@ -89,6 +106,8 @@ $ `stdlib/core/vec.nu`
     ( sweep `nested` \ → i { ^ ( nested a b ) } )
     ( sweep `handed back` \ → i { ^ ( handed_back a b ) } )
     ( sweep `made and moved` \ → i { ^ ( made_and_moved a b ) } )
+    ( sweep `holds` \ → i { ^ ( holds a ) } )
+    ( sweep `to a thread` \ → i { ^ ( to_a_thread a b ) } )
     : ~ i q 0
     ~ < q 4 {
         : ( Vec Tok ) v ( toks 1 )
@@ -100,6 +119,6 @@ $ `stdlib/core/vec.nu`
         } )
         = q + q 1
     }
-    ( nurl_println ? == g_live 5 `given away` `given away: lost or twice` )
+    ? == g_live 5 { ( nurl_println `given away` ) } { ( nurl_eprintln `probe check failed: what was given away is lost or released twice` ) }
     ^ 0
 }

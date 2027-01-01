@@ -347,6 +347,17 @@ $ `tv_copy.nu`
     ^ F
 }
 
+// Is line `l`, which names the environment or what was made of it, one whose way with it is known: another
+// name of it that tl_made_of follows, a load, a store, a call, a return? A `select`, a `phi`, a comparison, a
+// number made of it: what has it after is not told, and it is no hand-over either.
+@ tl_env_read ( HashMap String i ) of String l → b {
+    ? | ( string_starts_with l `  store ` ) ( string_starts_with l `  ret ` ) { ^ T } {}
+    ? && ( string_starts_with l `  %` ) ( ll_map_has of ( string_data ( ll_first_word ( string_data l ) ) ) ) { ^ T } {}
+    ? | ( string_contains l ` = extractvalue ` ) ( string_contains l ` = load ` ) { ^ T } {}
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ^ && . c is_call . c has_callee
+}
+
 // Does line `l`, which names the environment or what was made of it, leave it with `f`?
 @ tl_env_stays TvCtx ctx ( HashMap String i ) copies ( HashMap String i ) of String l → b {
     ? && ( string_starts_with l `  %` ) ( ll_map_has of ( string_data ( ll_first_word ( string_data l ) ) ) ) { ^ T } {}
@@ -364,7 +375,7 @@ $ `tv_copy.nu`
         ~ < k ( vec_len [String] rs ) { ? ( ll_map_has of ( string_data ( vec_at [String] rs k ) ) ) { = n + n 1 } {} = k + k 1 }
         ^ && == n 1 == 1 ( ll_map_get of ( string_data ( ll_last_word ( string_data l ) ) ) )
     } {}
-    ? | ( string_contains l ` @nurl_journal_` ) ( string_contains l ` @nurl_closure_adopt(` ) { ^ T } {}
+    ? || ( string_contains l ` @nurl_journal_` ) | ( string_contains l ` @nurl_closure_adopt(` ) ( string_contains l ` @nurl_closure_adopt_in(` ) { ^ T } {}
     // (a member of it read, or a load out of it)
     ? | ( string_contains l ` = extractvalue ` ) ( string_contains l ` = load ` ) { ^ ( string_contains l ` = load ` ) } {}
     : LlCall c ( ll_parse_call ( string_data l ) )

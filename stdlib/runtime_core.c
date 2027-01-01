@@ -6370,7 +6370,8 @@ void *nurl_closure_own_copy(void *env) {
     /* Handed over: this owner takes the env itself (owning, in place). */
     if (env && (*(uintptr_t *)env & NURL__CENV_HANDED)) {
         *(uintptr_t *)env &= ~NURL__CENV_HANDED;
-        nurl_closure_adopt(env);
+        /* (…its maker has it in the journal until the call is over.) */
+        nurl_closure_adopt_in(env);
         return env;
     }
     void *copy = nurl_closure_clone(env);

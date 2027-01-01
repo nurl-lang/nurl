@@ -56,7 +56,7 @@ $ `tv_path.nu`
             : String l ( vec_at [String] ls j )
             : b gives ( tl_gives_env l mine )
             ? | gives ( string_contains l ` = call i8* @nurl_malloc(` ) {
-                : ( HashMap String i ) of ( tl_made_of f ( ll_first_word ( string_data l ) ) )
+                : ( HashMap String i ) of ( __tj_made_of f ( ll_first_word ( string_data l ) ) )
                 ? | gives ( tl_is_env f of ) {
                     : ( Vec i ) rs ( vec_at [( Vec i )] . g regs b )
                     : ~ i k 0
@@ -96,7 +96,7 @@ $ `tv_path.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
-            ? && ( string_starts_with l `  call void @nurl_journal_push_drop2(ptr %` ) ( string_ends_with l `, ptr @nurl_jdrop_cloenv)` ) { ( __tj_add . g bit ( __tj_slot l ) ) } {}
+            ? ( __tj_registers l ) { ( __tj_add . g bit ( __tj_slot l ) ) } {}
             : String m ( __tj_mark l )
             ? > ( string_len m ) 0 { : i mb ( __tj_add . g bit m ) = . g marks | . g marks mb = . g table | . g table mb } {}
             // (…and a slot of the frame's that an environment may be put in, in the journal or not; the mark
@@ -112,7 +112,7 @@ $ `tv_path.nu`
         }
         = b + b 1
     }
-    ? > ( map_len [String i] . g bit ) TJ_SLOTS { ^ F } {}
+    ? || > ( map_len [String i] . g bit ) TJ_SLOTS ( __tj_otherwise f g ) { ^ F } {}
     : i nb ( vec_len [LlBlock] . f blocks )
     = b 0
     ~ < b nb { ( vec_push [( Vec i )] . g regs ( vec_new [i] ) ) = b + b 1 }
@@ -140,6 +140,33 @@ $ `tv_path.nu`
         }
     }
     ^ T
+}
+
+// A slot of an environment's registered as nurlc does it: for every run, to be let go as an environment is.
+@ __tj_registers String l → b {
+    ^ && ( string_starts_with l `  call void @nurl_journal_push_drop2(ptr %` ) ( string_ends_with l `, ptr null, ptr @nurl_jdrop_cloenv)` )
+}
+
+// Is one of the slots, or the frame's table, in the journal in another way: by a flag, or to be let go as
+// something else?
+@ __tj_otherwise LlFn f TjEnv g → b {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( string_contains l ` @nurl_journal_push` ) ! ( __tj_registers l ) {
+                ? ( string_contains l `nurl_jdrop_cloenv` ) { ^ T } {}
+                : String s ( __tj_slot l )
+                ? && ( nc_is s `%__jc` ) ! ( string_ends_with l `(ptr %__jc, ptr null, ptr @nurl_jframe_clo_drop)` ) { ^ T } {}
+                ? ( ll_map_has . g bit ( string_data s ) ) { ^ T } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
 }
 
 // The bit of `slot`, made where it has none.
@@ -190,6 +217,7 @@ $ `tv_path.nu`
 @ __tj_follow TvCtx ctx LlFn f TjEnv g ( HashMap String i ) copies ( HashMap String i ) of i b0 i j0 i r0 ( @ b s ) stops → s {
     : s lost `a closure's environment that nobody lets go where a call panics`
     : s twice `a closure's environment that the panic journal has twice, or once it is gone`
+    : s unread `a closure's environment on a line that is not read`
     : ( Vec b ) marks ( ll_marks of )
     : ( HashMap String i ) seen ( map_new [String i] )
     // (a way: its block, the slots registered, those that hold the environment, and is it the function's still?)
@@ -214,6 +242,9 @@ $ `tv_path.nu`
         ~ && on < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
             ? && && own ( string_starts_with l `  ret ` ) ! ( ll_names_marked ( string_data l ) of marks ) { ^ `a closure's environment let go on no way, or not on each` } {}
+            // (made once more, which may panic, too: the one of before is gone by then, and from the journal)
+            ? && && == b b0 == j j0 && ( stops ( string_data l ) ) != 0 & h r { ^ twice } {}
+            ? && && own == b b0 == j j0 { ^ `a closure's environment let go on no way, or not on each` } {}
             ? | && == b b0 == j j0 ( string_starts_with l `  ret ` ) { = on F } {
                 = r ( __tj_line g l r )
                 : LlStore st ( ll_parse_store ( string_data l ) )
@@ -226,10 +257,11 @@ $ `tv_path.nu`
                     ? && && mark != 0 & h bit ! ( ll_map_has of ( string_data . st val ) ) { = own F } {}
                     = h ? ( ll_map_has of ( string_data . st val ) ) | h bit - h & h bit
                 } {
+                    ? && named ! ( tl_env_read of l ) { ^ unread } {}
                     ? && named own {
                         // (a value with the closure in it, put in a slot of its own: the slot's owner's)
                         ? && && == . st status 1 ( ll_map_has of ( string_data . st val ) ) && ! ( string_ends_with . st ty `)*,i8*}` ) ! ( string_eq . st ty ( string_from `i8*` ) ) { = own F } {}
-                        ? && own ! || ( __tj_in_a_name ls j of ) ( __tj_lent_to_a_name f ls j ) {
+                        ? && own ! || || ( __tj_in_a_name ls j of ) ( __tj_lent_to_a_name f ls j ) ( __tj_in_a_slot f l of ) {
                             ? ! ( tl_env_stays ctx copies of l ) {
                                 = own F
                                 // (let go, or handed on, with the journal to let it go again)
@@ -304,6 +336,64 @@ $ `tv_path.nu`
     : ~ i y x
     ~ != y 0 { = y & y - y 1 = n + n 1 }
     ^ n
+}
+
+// What is made of the environment `e`, and of a closure with it that is put in a slot of the frame's which is
+// no name's (where two ways meet, a result's) and read out again.
+@ __tj_made_of LlFn f String e → ( HashMap String i ) {
+    : ( HashMap String i ) of ( tl_made_of f e )
+    : ~ b more T
+    : ~ i rounds 0
+    ~ && more < rounds 8 {
+        = more F
+        = rounds + rounds 1
+        : ~ i b 0
+        ~ < b ( vec_len [LlBlock] . f blocks ) {
+            : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+            : ~ i j 0
+            ~ < j ( vec_len [String] ls ) {
+                ? ( __tj_in_a_slot f ( vec_at [String] ls j ) of ) {
+                    : LlStore c ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+                    ? ! || ( __tj_in_a_name ls j of ) ( __tj_lent_to_a_name f ls j ) {
+                        ? ( __tj_read_out f . c ptr of ) { = more T } {}
+                    } {}
+                } {}
+                = j + j 1
+            }
+            = b + b 1
+        }
+    }
+    ^ of
+}
+
+// A closure with the environment put in a slot of the frame's?
+@ __tj_in_a_slot LlFn f String l ( HashMap String i ) of → b {
+    ? ! ( __tj_closure_put l ) { ^ F } {}
+    : LlStore c ( ll_parse_store ( string_data l ) )
+    ^ && ( ll_map_has of ( string_data . c val ) ) ( tl_alloca f . c ptr )
+}
+
+// Each `%x = load C, C* %slot`, and what is made of it, into `of`: was there one that was not in it?
+@ __tj_read_out LlFn f String slot ( HashMap String i ) of → b {
+    : ~ b any F
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls j ) ) )
+            ? && && == . ld status 1 ( string_eq . ld ptr slot ) ! ( ll_map_has of ( string_data . ld reg ) ) {
+                = any T
+                : ( HashMap String i ) made ( tl_made_of f . ld reg )
+                : ( Vec String ) ks ( map_keys [String i] made )
+                : ~ i k 0
+                ~ < k ( vec_len [String] ks ) { ( ll_map_set of ( string_data ( vec_at [String] ks k ) ) 2 ) = k + k 1 }
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ any
 }
 
 // The registers of `f` that are an environment which is its own: one it makes, copies, or takes out of a

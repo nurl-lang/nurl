@@ -80,7 +80,10 @@ $ `tv_envj.nu`
     ? < ( nurl_str_find l `call ` ) 0 { ^ F } {}
     : LlCall c ( ll_parse_call l )
     ? ! . c is_call { ^ F } {}
-    ? ( ll_names_drop l ) { ^ ( __tv_dropif_can_panic ctx l ) } {}
+    // (nurlc's release by value, `@__dropifv_T(i1 …, T %v)`, runs the destructor as the other does)
+    ? | ( ll_names_drop l ) ( string_starts_with . c callee `@__dropifv_` ) {
+        ^ && ! && > ( vec_len [String] . c raw_args ) 0 ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 false` ) ( __tv_dropif_can_panic ctx l )
+    } {}
     ^ && ( __tv_can_panic ctx ( string_data . c callee ) ) ! ( __tv_call_args_nopanic c )
 }
 

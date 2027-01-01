@@ -23,6 +23,7 @@ $ `stdlib/std/hashmap.nu`
 $ `util.nu`
 $ `llvm_ir.nu`
 $ `tv_core.nu`
+$ `tv_path.nu`
 $ `tv_glue.nu`
 
 // The runtime's functions that give the address of a new block.
@@ -475,22 +476,23 @@ $ `tv_glue.nu`
 //
 //     %o = load T, T* %p            a field's value
 //     store T %o, T* %s             put in a slot,
-//     store i1 1, i1* %flag         which owns it: then the field is emptied, or given another, before
+//     store i1 1, i1* %flag         which owns it: then the field was emptied, or given another, before
 //
-// and what is put in memory (`store T %n, T* %p`) is not in the slot that `@__nurl_rawdrop.<n>` lets go next:
-// that one is for the old value.
+// and what is put in memory (`store T %n, T* %p`) is not in the slot that `@__nurl_rawdrop.<n>` lets go: that
+// one is for the old value.
 @ tp_in_two LlMod m TvCtx ctx LlFn f → s {
-    ? ! ( __tp_two_asked f ) { ^ `` } {}
+    : i asks ( __tp_two_asked f )
+    ? == asks 0 { ^ `` } {}
     : TpIn in ( __tp_in f )
+    : ( Vec ( Vec i ) ) succs ( tl_succs f )
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
-        : ~ i j 1
+        : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
-            ? && ( string_starts_with l `  call void @__nurl_rawdrop.` ) ( __tp_let_go_new in ls j ) { ^ `a value put into memory and let go` } {}
-            : LlFlagStore up ( ll_store_flag ( string_data l ) )
-            ? && && == . up kind 1 . up val_bool ( __tp_left_there m ctx in ls j ) { ^ `a field's value that a slot owns, and the field still` } {}
+            ? && && != 0 & asks 1 ( string_starts_with l `  call void @__nurl_rawdrop.` ) ( __tp_let_go_new f in l ) { ^ `a value put into memory and let go` } {}
+            ? && && != 0 & asks 2 ( string_starts_with l `  store %` ) ( __tp_left_there m ctx f in succs b j ) { ^ `a field's value that a slot owns, and the field still` } {}
             = j + j 1
         }
         = b + b 1
@@ -498,26 +500,67 @@ $ `tv_glue.nu`
     ^ ``
 }
 
-// Is there a line that tp_in_two asks of: such a release, or a flag put up behind the store of a value that the
-// line above loads? (Few functions have one.)
-@ __tp_two_asked LlFn f → b {
+// What tp_in_two has to ask of `f`: 1, there is such a release; 2, a value is stored that the block loaded, and a
+// flag is put up. (Few functions have either.)
+@ __tp_two_asked LlFn f → i {
+    : ~ i out 0
+    : ~ b held F
+    : ~ b up F
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
         : ~ b loaded F
-        : ~ b held F
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
-            ? ( string_starts_with l `  %` ) { = loaded ( string_contains l ` = load %` ) = held F } {
-                ? ( string_starts_with l `  store i1 ` ) { ? && held || ( string_starts_with l `  store i1 1,` ) ( string_starts_with l `  store i1 true,` ) { ^ T } {} } {
-                    ? ( string_starts_with l `  store ` ) { ? && loaded ( string_starts_with l `  store %` ) { = held T } { ? ! ( string_contains l ` zeroinitializer, ` ) { = held F } {} } } {
-                        ? ( string_starts_with l `  call void @__nurl_rawdrop.` ) { ^ T } {}
-                        ? ! ( string_starts_with l `  call void @nurl_journal_` ) { = held F } {}
-                    }
-                    = loaded F
+            ? ( string_starts_with l `  %` ) { ? ( string_contains l ` = load %` ) { = loaded T } {} } {
+                ? ( string_starts_with l `  store i1 ` ) { ? || ( string_starts_with l `  store i1 1,` ) ( string_starts_with l `  store i1 true,` ) { = up T } {} } {
+                    ? && loaded ( string_starts_with l `  store %` ) { = held T } {}
+                    ? ( string_starts_with l `  call void @__nurl_rawdrop.` ) { = out | out 1 } {}
                 }
             }
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ ? && held up | out 2 out
+}
+
+// `call void @__nurl_rawdrop.<n>(i1 …, ptr %s)`: is a value that is put in `%s`, by whatever name, put in
+// memory, too?
+@ __tp_let_go_new LlFn f TpIn in String l → b {
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? != 2 ( vec_len [String] . c raw_args ) { ^ F } {}
+    // (told not to: it lets nothing go)
+    : String flag ( string_trim ( vec_at [String] . c raw_args 0 ) )
+    ? | ( nc_is flag `i1 false` ) ( nc_is flag `i1 0` ) { ^ F } {}
+    : String s ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) )
+    ? ! ( ll_map_has . in slot ( string_data s ) ) { ^ F } {}
+    : ( HashMap String i ) names ( map_new [String i] )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+            ? && && == . st status 1 ( string_eq . st ptr s ) ( ll_is_reg ( string_data . st val ) ) { ( __tp_named_so in . st val names ) } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+            ? && && && == . st status 1 ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has . in slot ( string_data . st ptr ) ) ( __tp_elsewhere in . st ptr ) {
+                : ( HashMap String i ) put ( map_new [String i] )
+                ( __tp_named_so in . st val put )
+                : ( Vec String ) ks ( map_keys [String i] put )
+                : ~ i k 0
+                ~ < k ( vec_len [String] ks ) { ? ( ll_map_has names ( string_data ( vec_at [String] ks k ) ) ) { ^ T } {} = k + k 1 }
+            } {}
             = j + j 1
         }
         = b + b 1
@@ -525,60 +568,126 @@ $ `tv_glue.nu`
     ^ F
 }
 
-// `call void @__nurl_rawdrop.<n>(i1 …, ptr %s)` on line `j`: is what the block put in `%s` last put in memory,
-// too?
-@ __tp_let_go_new TpIn in ( Vec String ) ls i j → b {
-    : LlCall c ( ll_parse_call ( string_data ( vec_at [String] ls j ) ) )
-    ? != 2 ( vec_len [String] . c raw_args ) { ^ F } {}
-    : String s ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) )
-    ? ! ( ll_map_has . in slot ( string_data s ) ) { ^ F } {}
-    : ~ i k - j 1
-    : ~ i at -1
-    ~ && >= k 0 < at 0 {
-        : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls k ) ) )
-        ? && == . st status 1 ( string_eq . st ptr s ) { = at k } {}
-        = k - k 1
+// The names that the value `v` comes by, `v` with them, into `out`: what a `select`, a `phi`, a `freeze` or a
+// `bitcast` makes it of.
+@ __tp_named_so TpIn in String v ( HashMap String i ) out → v {
+    : ( Vec String ) work ( vec_new [String] )
+    ( vec_push [String] work ( string_clone v ) )
+    ~ > ( vec_len [String] work ) 0 {
+        : String r ?? ( vec_pop [String] work ) { T y → y F → ( string_new ) }
+        ? ! ( ll_map_has out ( string_data r ) ) {
+            ( ll_map_set out ( string_data r ) 1 )
+            : i di ( ll_map_get . in at ( string_data r ) )
+            ? >= di 0 {
+                : String d ( string_trim ( vec_at [String] . in defs di ) )
+                ? | | ( string_starts_with d `select ` ) ( string_starts_with d `phi ` ) | ( string_starts_with d `freeze ` ) ( string_starts_with d `bitcast ` ) { ( ll_find_regs ( string_data d ) work ) } {}
+            } {}
+        } {}
     }
-    ? < at 0 { ^ F } {}
-    : LlStore put ( ll_parse_store ( string_data ( vec_at [String] ls at ) ) )
-    ? ! ( ll_is_reg ( string_data . put val ) ) { ^ F } {}
-    = k 0
-    ~ < k j {
-        : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls k ) ) )
-        ? && && == . st status 1 ( string_eq . st val . put val ) ( __tp_elsewhere in . st ptr ) { ^ T } {}
-        = k + k 1
-    }
-    ^ F
 }
 
-// A flag is put up on line `j`: is it over a field's value, loaded whole above and put in a slot, with the field
-// left as it was?
-@ __tp_left_there LlMod m TvCtx ctx TpIn in ( Vec String ) ls i j → b {
-    // (the store of it is the last to a slot above, but for flags)
-    : ~ i k - j 1
-    : ~ b look T
-    : ~ i put -1
-    ~ && look >= k 0 {
-        : String l ( vec_at [String] ls k )
-        : LlStore st ( ll_parse_store ( string_data l ) )
-        ? == . st status 1 {
-            ? ! ( nc_is . st ty `i1` ) {
-                ? ( __tp_elsewhere in . st ptr ) { ^ F } {}
-                = put k
-                = look F
-            } {}
-        } { ? ! ( string_contains l `@nurl_journal_` ) { = look F } {} }
-        = k - k 1
-    }
-    ? < put 1 { ^ F } {}
-    : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls put ) ) )
-    : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls - put 1 ) ) )
-    ? || || != . ld status 1 ! ( string_eq . ld reg . st val ) ! ( tv_owns ctx m ( string_data . ld ty ) ) { ^ F } {}
+// A field's value, loaded whole, is put in a slot of the frame's on line `j0` of block `b0`. Does a run come from
+// there to where the slot's flag goes up, with the field left as it was?
+@ __tp_left_there LlMod m TvCtx ctx LlFn f TpIn in ( Vec ( Vec i ) ) succs i b0 i j0 → b {
+    : LlStore st ( ll_parse_store ( string_data ( vec_at [String] . ( vec_at [LlBlock] . f blocks b0 ) lines j0 ) ) )
+    ? || != . st status 1 || ! ( ll_is_reg ( string_data . st val ) ) ! ( ll_map_has . in slot ( string_data . st ptr ) ) { ^ F } {}
+    : i vi ( ll_map_get . in at ( string_data . st val ) )
+    ? || < vi 0 ! ( string_starts_with ( vec_at [String] . in defs vi ) `load ` ) { ^ F } {}
+    : LlLoad ld ( ll_parse_load ( string_data ( __tp_as_line ( vec_at [String] . in defs vi ) ) ) )
+    ? || != . ld status 1 ! ( tv_owns ctx m ( string_data . ld ty ) ) { ^ F } {}
     : i di ( ll_map_get . in at ( string_data . ld ptr ) )
     ? < di 0 { ^ F } {}
     // (a field of a struct, not an element by its number: whose that is its container's count says)
     : String d ( vec_at [String] . in defs di )
-    ^ && && ( string_starts_with d `getelementptr %` ) ( string_contains d `, i32 0, i32 ` ) ( __tp_elsewhere in . ld ptr )
+    ? ! && && ( string_starts_with d `getelementptr %` ) ( string_contains d `, i32 0, i32 ` ) ( __tp_elsewhere in . ld ptr ) { ^ F } {}
+    : ( HashMap String i ) flags ( __tp_flags_of f in . st ptr )
+    ? == 0 ( map_len [String i] flags ) { ^ F } {}
+    : String place ( __tp_addr in . ld ptr 0 )
+    : ( Vec b ) seen ( vec_zeroed [b] ( vec_len [LlBlock] . f blocks ) )
+    : ( Vec i ) work ( vec_new [i] )
+    // (emptied between the load and the store: no run has both)
+    ? ( __tp_emptied_before f in place . ld reg b0 j0 ) { ^ F } {}
+    ( vec_push [i] work b0 )
+    : ~ b first T
+    ~ > ( vec_len [i] work ) 0 {
+        : i b ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first + j0 1 0
+        = first F
+        : ~ b on T
+        ~ && on < j ( vec_len [String] ls ) {
+            : s l ( string_data ( vec_at [String] ls j ) )
+            : LlFlagStore up ( ll_store_flag l )
+            ? && && == . up kind 1 . up val_bool ( ll_map_has flags ( string_data . up ptr ) ) { ^ T } {}
+            : LlStore o ( ll_parse_store l )
+            ? && == . o status 1 || ( string_eq . o ptr . st ptr ) ( __tp_same_place in . o ptr place ) { = on F } {}
+            = j + j 1
+        }
+        ? on {
+            : ( Vec i ) to ( vec_at [( Vec i )] succs b )
+            : ~ i k 0
+            ~ < k ( vec_len [i] to ) {
+                : i x ( vec_at [i] to k )
+                ? < x 0 {} { ? ! ( vec_at [b] seen x ) { ( vec_set [b] seen x T ) ( vec_push [i] work x ) } {} }
+                = k + k 1
+            }
+        } {}
+    }
+    ^ F
+}
+
+@ __tp_same_place TpIn in String p String place → b {
+    ? ( ll_map_has . in slot ( string_data p ) ) { ^ F } {}
+    : String a ( __tp_addr in p 0 )
+    ^ && > ( string_len a ) 0 ( string_eq a place )
+}
+
+// Is `place` stored in above line `j0` of the block, past the load that makes `r`?
+@ __tp_emptied_before LlFn f TpIn in String place String r i b0 i j0 → b {
+    : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b0 ) lines
+    : ~ i j - j0 1
+    ~ >= j 0 {
+        : String l ( vec_at [String] ls j )
+        ? && ( string_starts_with l `  %` ) ( string_eq ( ll_first_word ( string_data l ) ) r ) { ^ F } {}
+        : LlStore o ( ll_parse_store ( string_data l ) )
+        ? && == . o status 1 ( __tp_same_place in . o ptr place ) { ^ T } {}
+        = j - j 1
+    }
+    ^ F
+}
+
+// The flags that say whether slot `s` owns what it has: those read for its release, or named beside it in the
+// journal.
+@ __tp_flags_of LlFn f TpIn in String s → ( HashMap String i ) {
+    : ( HashMap String i ) out ( map_new [String i] )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( string_starts_with l `  call void @` ) ( ll_has_reg_tok ( string_data l ) ( string_data s ) ) {
+                : LlCall c ( ll_parse_call ( string_data l ) )
+                : ( Vec String ) rs ( vec_new [String] )
+                ? && . c is_call || ( string_starts_with . c callee `@__dropif_` ) ( string_starts_with . c callee `@nurl_journal_push_drop2` ) { ( ll_find_regs ( string_data l ) rs ) } {}
+                : ~ i k 0
+                ~ < k ( vec_len [String] rs ) {
+                    : String r ( vec_at [String] rs k )
+                    ? ! ( string_eq r s ) {
+                        : i di ( ll_map_get . in at ( string_data r ) )
+                        ? >= di 0 {
+                            : String d ( string_trim ( vec_at [String] . in defs di ) )
+                            ( ll_map_set out ( string_data ? ( string_starts_with d `load i1, ` ) ( ll_last_word ( string_data d ) ) r ) 1 )
+                        } {}
+                    } {}
+                    = k + k 1
+                }
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ out
 }
 
 // Is a value that `@__nurl_rawdrop.<n>` let go where it lies let go there again, or read whole, in the same
