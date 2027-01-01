@@ -1,7 +1,7 @@
 ### Fixed
 
 - **A value with a destructor and no copy is released once, and after its last use, whatever it is
-  handed back through** (AGORA-2263). Safe code that compiled in 0.109.1 ran a destructor twice,
+  handed back through** (AGORA-2263). Safe code that compiled up to 0.109.2 ran a destructor twice,
   or before the value was read, or never. These are refused now:
   - a function that takes its parameter over and hands it back in two fields of one value, one of
     them through a call, a block or an arm: `^ @ D { @ B { a } ( id [H] a ) }`;
