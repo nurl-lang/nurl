@@ -10,6 +10,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.109.2] — 2027-01-01
+
+### Added
+
+- **nurl-cert 0.33.35 checks a name that is a borrow on one path and a value of
+  its own on another where it is handed on** (AGORA-2233): back to the caller,
+  to a `sink` parameter, into a Vec or a struct; where it is given a value in a
+  loop; and where it is joined out of another such name. The function was
+  assumed.
+
+- **nurl-cert 0.33.38 checks code that uses SIMD vectors** (AGORA-2234): `v128`,
+  `v256` and `v512` are values of numbers. Some 630 functions of ten packages
+  had no term for that type alone.
+
+### Changed
+
+- **nurl-cert 0.33.36 accepts no program that `nurlc` refuses** (AGORA-1983).
+  `certify` said `accepted` of a program whose core IR the checker takes, though
+  there was no binary. It is `unsupported` now, with `nurlc`'s error;
+  `--core-only` judges the core IR alone.
+
+### Fixed
+
+- **nurl-cert 0.33.35 no longer refuses a correct program that changes such a
+  name's value** (AGORA-2233), `( string_push_str r … )` after
+  ``: String r ?? o { T x → x F → ( string_from `none` ) }``: the function is
+  assumed, by name.
+- **nurl-cert 0.33.35 says at once that enums of enums are too large to write
+  out** (AGORA-2240): ten enums of eight variants in one another kept `certify`
+  busy for hours.
+
+- **A closure that may be one of several releases each capture once** (AGORA-2254). One after the other, the drop of a capture they share was refused for what its own first release had changed.
+- **A closure parameter that a function keeps in a field, an element or a payload of its result may outlive what it captured** (AGORA-2254). Whoever stores a closure copies in what it captured, and what the closures in it captured, all the way down; the compiler knew it of the outermost one only and refused `@ Device { base \ → i { ^ ( send ) } }` handed back, once what `send` had captured was gone.
+
+### Security
+
+- **What a closure does when it runs is known however deep it is held, and in however many places** (AGORA-2254). A program in safe code could read freed memory: a closure that grows a `Vec` or replaces an `Rc`'s payload, wrapped by other closures (three times in a function that hands it back, eight times in one expression, or in a loop, as a chain of middleware is), was run while a view of the same value was still in use, and the compiler no longer knew of the change. The same for closures of one maker in more than eight places of a value: ten handlers in a struct. Refused now, as the same closure without a wrapper always was. Take the view after the run, or a copy that owns its data.
+- **A `% Drop` value that a closure captured is seen wherever the closure is released** (AGORA-2254): in a struct's field, a `Vec`, an option or an `Rc`, and any number of closures or structs deep. And what such a value views is no longer forgotten once the closure has run. Its destructor could read what was released before it. Refused now: end the closure, or what holds it, first.
+
+### Known issues
+
+- **No soundness hole is known open.** Closed in this release: AGORA-2254.
+- **Two leaks where a panic is caught by `recover`** (AGORA-2255): a closure whose
+  capture an earlier run of the closure around it gave away, and a closure stored
+  into a struct's field whose capture has a copy of its own that panics. Each such
+  panic loses the closure's environment; nothing is read or freed wrongly.
+- **Right programs that are refused**: AGORA-1894 and the form of AGORA-2220, as in
+  0.109.1, and a closure wrapped eight times or more, or chosen out of several,
+  whose capture has a `% Drop` that changes what it views (AGORA-2254).
+- **A large program of many small calls runs a few per cent slower built in parts**
+  than built whole (AGORA-2115, AGORA-1765); `NURL_SPLIT=0` builds it whole.
+
 ## [0.109.1] — 2027-01-01
 
 ### Added
