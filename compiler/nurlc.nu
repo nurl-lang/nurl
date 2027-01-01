@@ -5537,6 +5537,7 @@ unsafe @ emit_coverage_modules s module → b {
 : ~ i g_share_gen 0  // questions __holds_share and __enum_share asked: `shareq##<enum>` holds the last that met it
 : ~ i g_lend_arm 0  // 1 while what an arm of a join names is handed over (__join_sel_goes): lent back in part, __rec_lent_back
 : ~ i g_queued 0  // how many texts wait for their call (__queue_in)
+: ~ i g_zqc_n 0  // is there such a note (__zq_leaves) that nobody took yet?
 : ~ i g_zq_seq 0  // calls so far; `zq##<n>` in g_impl_name_syms holds what waits for the n-th
 : ~ i g_lc_byflag 0  // the last mem_lent_cond answered by the binding's own drop flag (__lent_by_flag)
 : ~ i g_mlent_n 0  // `=` marks __mlent_note recorded in the function compiled now (mlent##<f>); 0: none, and __mlent_of builds no key
@@ -49643,7 +49644,7 @@ unsafe @ core_flush i syms → v {
 // string's buffer; `own`: where the value is the call's (__hand_own); `lit`: a
 // literal's own fields; `env`: a temporary closure's environment, or, where
 // `takes_env`, that of whatever closure went in; `viewed`: the temporaries it views.
-@ __hand_arg i syms i cg s cn s gn i ix b shadowed s at s av s words s owner s after s own s lit s env b takes_env s viewed → v {
+@ __hand_arg i syms i cg s cn s gn i ix b shadowed s at s av s words s owner s after s own s lit s env b takes_env s viewed s left → v {
     : ~ s hand ( __hand_forgets words )
     // (…a panic too: what no registration among `words` has.)
     : ~ s bare ``
@@ -49671,9 +49672,13 @@ unsafe @ core_flush i syms → v {
             // the call's - a copy of its own where it was lent.)
             : ~ s cond ( nurl_str_cat own `` )
             ? ! shadowed {
-                : s kept ( nurl_cg_reg cg )
+                : ~ s kept ( nurl_cg_reg cg )
                 : s nk ( mem_arg_not_kept cg cn gn ix F )
                 ( nurl_print `  ` ) ( nurl_print kept ) ( nurl_print ` = xor i1 ` ) ( nurl_print nk ) ( nurl_print `, 1\n` )
+                // (…but for what its place has until the call runs: an `inout` name's, a field's, an element's.
+                // Released here as well, its owner released it again.)
+                : ~ s ws ( nurl_str_cat left `` )
+                ~ != 0 ( nurl_str_len ws ) { = kept ( __and_i1 cg kept ( __not_i1 cg ( str_first_word ws ) ) ) = ws ( str_skip_word ws ) }
                 = bare ( __hand_value syms at av kept )
                 = cond ? || == 0 ( nurl_str_len cond ) ( seq cond `false` ) kept ? ( seq cond `true` ) cond ( __or_i1 cg cond kept )
                 ? != 0 ( nurl_str_len lit ) { = hand ( nurl_str_cat hand ( __hand_fields syms cg lit nk ) ) } {}
@@ -59349,7 +59354,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : s __hv ( nurl_str_cat ( nurl_sym_get syms `__hand_viewed__` ) `` )
         ( nurl_sym_def syms `__hand_viewed__` `` )
         : s __hw ( nurl_str_slice owned_temps __xa_t0 - ( nurl_str_len owned_temps ) __xa_t0 )
-        ? __xa { ( __hand_arg syms cg fname fname slot F at av __hw argument_owner __kept __xa_own __kw_own __cle F __hv ) } {
+        ? __xa { ( __hand_arg syms cg fname fname slot F at av __hw argument_owner __kept __xa_own __kw_own __cle F __hv `` ) } {
             ? && && != 0 g_auto_drop_strings != 0 ( nurl_str_len __hv ) != ( nurl_lex_type lex ) TT_RPAREN {
                 ? ( __exit_ahead lex syms F ) { ( __hand_push ( nurl_str_cat ( __hand_forgets __hw ) ( __hand_viewed syms __hv ) ) ) } {}
             } {}
@@ -64994,11 +64999,13 @@ unsafe @ bck_list_len i which → i {
         } {}
         // (…and where another name behind it is read then, too, this one is in the journal while
         // that one's copy is made, no more: a way out comes before either.)
+        // (what this argument leaves in its place until the call runs)
+        : s __left ( __zq_left __zq_at )
         ? __late {
             : b held && && ! is_inout_arg != 0 g_auto_drop_strings && ( __hand_type at syms ) ( __name_ahead lex syms )
             ? held {
                 : i from g_hand_n
-                ( __hand_arg syms cg call_name fname arg_idx __callee_shadowed at av `` `` __kept __xa_own `` `` __clo_sink `` )
+                ( __hand_arg syms cg call_name fname arg_idx __callee_shadowed at av `` `` __kept __xa_own `` `` __clo_sink `` __left )
                 ( __late_held __zq_at from )
             } {}
             ( __arg_when_called ( nurl_print_buf_stop ) )
@@ -65006,7 +65013,7 @@ unsafe @ bck_list_len i which → i {
         // (Nor is a place that the call reads when it runs in hand before that.)
         ? && && __xa ! is_inout_arg ! __late {
             ( __hand_arg syms cg call_name fname arg_idx __callee_shadowed at av
-            ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) argument_owner __kept __xa_own arg_lit_own __xa_env __clo_sink __hv )
+            ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) argument_owner __kept __xa_own arg_lit_own __xa_env __clo_sink __hv __left )
         } {}
         = arg_idx + arg_idx 1
     }
@@ -151371,12 +151378,38 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ^ ( nurl_str_cat ( nurl_str_cat4 `  call void @__nurl_zero_if.` id `(i1 ` cond ) ( nurl_str_cat3 `, ptr ` p `)` ) )
 }
 
+// What an argument of the `g_zq`-th call is handed out of a place that `text` empties is the place's until then:
+// where it does is noted (the i1 that `text` goes by), for who would have the value released in between.
+@ __zq_leaves s text → v {
+    : i at ( nurl_str_find text `(i1 ` )
+    // (the line that works out the address says nothing)
+    ? && < at 0 >= ( nurl_str_find text ` = getelementptr ` ) 0 { ^ v } {}
+    : s rest ? < at 0 `` ( nurl_str_slice text + at 4 - - ( nurl_str_len text ) at 4 )
+    : s c ? < at 0 `true` ( nurl_str_slice rest 0 ( nurl_str_find rest `,` ) )
+    : s key ( __cat_int `zqc##` g_zq )
+    ( nurl_sym_def g_impl_name_syms key ( __words_join ( nurl_sym_get g_impl_name_syms key ) c ) )
+    = g_zqc_n + g_zqc_n 1
+}
+
+// …of the argument that the `n`-th call was just handed: the i1s, and they are forgotten.
+@ __zq_left i n → s {
+    ? == g_zqc_n 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : s key ( __cat_int `zqc##` n )
+    : s all ( nurl_str_cat ( nurl_sym_get g_impl_name_syms key ) `` )
+    ? != 0 ( nurl_str_len all ) {
+        = g_zqc_n 0
+        ( nurl_sym_def g_impl_name_syms key `` )
+    } {}
+    ^ all
+}
+
 // `text`, which empties the place an argument leaves, is printed after the call's
 // other arguments are evaluated, `( eat a ( string_len a ) )`: a place is read
 // before the call takes its value, whichever argument reads it. Printed at once, the
 // second argument read an empty value. (Outside a call's argument: now.)
 @ __zero_when_called s text → v {
     ? == g_zq 0 { ( nurl_print text ) ( nurl_print `\n` ) ^ v } {}
+    ( __zq_leaves text )
     : s key ( __cat_int `zq##` g_zq )
     ( __queue_in key ( nurl_str_cat text `\n` ) )
 }
