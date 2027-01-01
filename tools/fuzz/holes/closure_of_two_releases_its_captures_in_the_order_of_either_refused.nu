@@ -1,6 +1,6 @@
 // closure_of_two_releases_its_captures_in_the_order_of_either_refused: a closure that may be one of two: the second's first capture ends what its second views, which the first holds too
 // What a release reads depends on what the one before it did: each order that one of the two has is gone through.
-// map: §2.14 | A2 | rejected | - | AGORA-2247: a closure that may be one of two: the second's first capture ends what its second views, which the first holds too
+// map: §2.14 | A2 | rejected | - | AGORA-2254: a closure that may be one of two: the second's first capture ends what its second views, which the first holds too
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/rc.nu`

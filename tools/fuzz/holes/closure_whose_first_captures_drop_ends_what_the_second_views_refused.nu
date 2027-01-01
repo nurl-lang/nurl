@@ -1,6 +1,6 @@
 // closure_whose_first_captures_drop_ends_what_the_second_views_refused: a closure that ran releases its first capture, whose drop ends what the second one's drop reads
 // As drop_value_in_a_closure_that_ran_reads_a_view_that_ended_refused, within one environment.
-// map: §2.14 | A2 | rejected | - | AGORA-2247: a closure that ran releases its first capture, whose drop ends what the second one's drop reads
+// map: §2.14 | A2 | rejected | - | AGORA-2254: a closure that ran releases its first capture, whose drop ends what the second one's drop reads
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/rc.nu`

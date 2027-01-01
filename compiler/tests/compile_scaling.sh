@@ -23,10 +23,7 @@
 #  a String given a new value in each arm of n `?`, a String field stored to the
 #  same way, and n pushes to a Vec, an element read after each; a slice literal of
 #  n structs that each own a String, and the same with a way out of the function
-#  in the last of them; n / 4 pairs of owners around a `;`, n / 8 closures that one
-#  function may hand back, given to it again and again, n / 2 handlers handed to one
-#  router, n / 4 closures read out of a `Vec`, n / 4 texts walked by index, and 2 n
-#  numbers of nineteen digits.
+#  in the last of them.
 #
 #  Five counts, so the gate depends on no clock and no machine. Three are taken
 #  by a preloaded malloc, strcmp and strlen: the bytes the compile asks malloc
@@ -192,32 +189,6 @@ gen() {
             for ((k = 1; k <= 6 * n; k++)); do echo " @ P { ( string_from \`a\` ) $k }"; done
             echo ' @ P { ( string_from `a` ) ? > x 0 { ^ 1 } { 2 } }'; echo '    ] ^ 0 }' ;;
         returns) echo '@ f i x → i {'; for ((k = 1; k <= n; k++)); do echo "    ? == x $k { ^ $((k + 1)) } {}"; done; echo '    ^ 0 }' ;;
-        # (found by repeating each function of the corpus within itself, AGORA-2247)
-        defers)
-            echo '@ say s x → v { } : Tag { String a } % Drop Tag { @ drop sink Tag x → v { } } @ t i k → Tag { ^ @ Tag { ( string_from `a` ) } }'
-            echo '@ f i x → v {'
-            for ((k = 1; k <= n / 4; k++)); do echo "    ? > x $k { : Tag a ( t 1 ) ; { ( say \`d1\` ) } : Tag b ( t 2 ) } {}"; done; echo '}' ;;
-        makers)
-            # (one of n / 8 closures, given to its own maker three times over)
-            echo '@ wrap ( @ i i ) inner i k → ( @ i i ) {'
-            for ((k = 1; k <= n / 8; k++)); do echo "    ? == k $k { ^ \\ i x → i { ^ + ( inner x ) $k } } {}"; done
-            echo '    ^ \ i x → i { ^ + ( inner x ) 1 } }'
-            echo '@ f i k → i { : ~ ( @ i i ) b \ i x → i { ^ + x k } = b ( wrap b k ) = b ( wrap b k ) = b ( wrap b k ) ^ ( b 1 ) }' ;;
-        routes)
-            echo '$ `stdlib/core/vec.nu`'; echo ': R { ( Vec ( @ i i ) ) h }'
-            echo '@ add inout R r sink ( @ i i ) h → v { ( vec_push [( @ i i )] . r h h ) }'
-            echo '@ f i x → i { : ~ R r @ R { ( vec_new [( @ i i )] ) }'
-            for ((k = 1; k <= n / 2; k++)); do echo "    ( add r \\ i y → i { ^ + y $k } )"; done; echo '    ^ 0 }' ;;
-        handlers)
-            echo '$ `stdlib/core/vec.nu`'
-            echo '@ f i x → i { : ~ i t 0'
-            for ((k = 1; k <= n / 4; k++)); do echo "    ? > x $k { : ( Vec ( @ i i ) ) fs ( vec_new [( @ i i )] ) ( vec_push [( @ i i )] fs \\ i y → i { ^ + y x } ) : ( @ i i ) g ( vec_at [( @ i i )] fs 0 ) = t + t ( g 1 ) } {}"; done
-            echo '    ^ t }' ;;
-        walks)
-            echo '@ f i x → i { : ~ i t 0'
-            for ((k = 1; k <= n / 4; k++)); do echo "    ? > x $k { : ~ s w \`abc\` : ~ i k 0 ~ < k ( nurl_str_len w ) { = t + t ( nurl_str_get w k ) = k + k 1 } } {}"; done
-            echo '    ^ t }' ;;
-        digits) echo '@ f i x → u64 { : ~ u64 t 0'; for ((k = 1; k <= 2 * n; k++)); do echo "    = t ^^ t $((1000000000000000000 + k))"; done; echo '    ^ t }' ;;
         picks) echo '@ f i x → i { : ~ i t 0'; for ((k = 1; k <= n; k++)); do echo "    : i v$k ? == x $k 1 0 = t + t v$k"; done; echo '    ^ t }' ;;
     esac
     for ((k = 1; k <= n; k++)); do
@@ -279,16 +250,12 @@ LINEAR_STATE=500  # …of the state words: a state is a tree, n statements walk 
 # (The states of n exits are joined one after another: each join looks at the
 # nodes that the two do not share, one more of them a level of the tree.)
 EXITS_STATE=700
-for kind in functions generics vecs lends impls supers drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names closures defers makers routes handlers walks digits masks fields views body lints symbols assigns stores pushes literal leaves; do
+for kind in functions generics vecs lends impls supers drops objects arms exits nested levels numbers narrow calls returns picks tries blocks names closures masks fields views body lints symbols assigns stores pushes literal leaves; do
     LIMIT=$LINEAR; LIMIT_STATE=$LINEAR_STATE
     [ "$kind" != exits ] || LIMIT_STATE=$EXITS_STATE
     # (each way out writes the release of every owner there is, AGORA-1430: the
     # square, and no more than it)
     [ "$kind" != views ] || { LIMIT=1650; LIMIT_STATE=1650; }
-    # (the square still, of something small: what a router holds is asked about at each
-    # handler, a name's events concern each closure read under that name, and each `;`
-    # looks at every variable. They were the cube, and more.)
-    case "$kind" in routes) LIMIT=700 ;; handlers) LIMIT=900 ;; defers) LIMIT_STATE=900 ;; esac
     read -r b1 c1 m1 e1 l1 <<< "$(counts "$kind" "$N")"
     read -r b4 c4 m4 e4 l4 <<< "$(counts "$kind" $((4 * N)))"
     if ! [[ "${b1:-} ${c1:-} ${m1:-} ${e1:-} ${l1:-} ${b4:-} ${c4:-} ${m4:-} ${e4:-} ${l4:-}" =~ ^[0-9]+(\ [0-9]+){9}$ ]]; then

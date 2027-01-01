@@ -888,7 +888,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_ep_tmp -1  // a path's elements, while one is rebuilt
 : i EE_PAY 1  // `#Variant0`: a payload
 : i EE_CAP 2  // `^3`: a closure's capture
-: i EE_FN 4  // `^f`: the closure's body
+: i EE_FN 4  // `^f`: the closure's body (`^g`: one held further in, ep_fold)
 : i EE_STAR 0  // element 0 is `*`
 : i EE_ANY 1  // element 1 is `~`: some part below, which one is not said (et_view_places)
 : i VIEW_PLACES_MAX 1024  // the parts of a value that a view may be are told apart up to this many
@@ -901,6 +901,7 @@ unsafe @ lx_give i h → v {
 : i HELD_MAX 8  // where in a value a loan is held is followed this deep: held deeper, it is held at the prefix (a loop storing into a value what it holds re-roots it under itself every round)
 : i HELD_TIDY 2  // a value with more held entries than this is kept without what they say twice (held_tidy)
 : i HELD_WIDEN 8  // one loan is held in at most this many places of a value; held in more, it is held at their longest common prefix (held_widen)
+: i CLO_PLACES 64  // the closures of a value are held in at most this many places (held_clos_widen)
 : ~ i g_et_ee 0  // an enum type → its one container element type + 3 (__et_enum_elem)
 : ~ i g_chain_on 0  // 1 while the `;` chain runs (run_defers): its blocks' bindings outlive the blocks
 : ~ i g_chain_scopes 0  // …the offsets their scopes start at (scope_end's `from`)
@@ -1864,9 +1865,8 @@ unsafe @ lx_give i h → v {
             : ~ s tps ( nurl_str_slice rest + at 2 - - mid at 2 )
             : ~ s tas ( nurl_str_slice rest + mid 2 - - end mid 2 )
             : ~ s shown ``
-            : ~ Words tas_ws ( words_of tas )
-            ~ ( words_left tas_ws ) {
-                : s w ( next_word tas_ws )
+            ~ != 0 ( nurl_str_len tas ) {
+                : s w ( str_first_word tas ) = tas ( str_skip_word tas )
                 : s p ( str_first_word tps ) = tps ( str_skip_word tps )
                 : s one ? == 0 ( nurl_str_len p ) ( __diag_show_word w ) ( nurl_str_cat3 p ` = ` ( __diag_show_word w ) )
                 = shown ( nurl_str_cat3 shown ? == 0 ( nurl_str_len shown ) `` `, ` one )
@@ -7161,9 +7161,8 @@ unsafe @ encode_str s val → s {
 // Words `ws` are among those of list `k`.
 @ __ctext_add i syms s k s ws → v {
     : ~ s r ( nurl_str_cat ws `` )
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        : s w ( next_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        : s w ( str_first_word r ) = r ( str_skip_word r )
         : s l ( nurl_sym_get syms k )
         ? ! ( str_contains_word l w ) { ( nurl_sym_set_deep syms k ( nurl_str_cat3 l ` ` w ) ) } {}
     }
@@ -7334,9 +7333,8 @@ unsafe @ encode_str s val → s {
     ? ! g_ncl_thru { ^ } {}
     : ~ s js ``
     : ~ s rest ( nurl_str_cat one `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s key ( nurl_str_cat `thru#` ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s key ( nurl_str_cat `thru#` ( str_first_word rest ) ) = rest ( str_skip_word rest )
         : s j ( nurl_sym_get g_call_cp key )
         ? != 0 ( nurl_str_len j ) {
             = js ? == 0 ( nurl_str_len js ) ( nurl_str_cat j `` ) ( nurl_str_cat3 js `,` j )
@@ -7364,9 +7362,8 @@ unsafe @ encode_str s val → s {
     } {}
     : ~ s rest ( nurl_str_cat k `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? == 0 ( nurl_str_starts w `@.__nurl_retown.` ) { ^ ( nurl_str_cat `` `` ) } {}
         : s pr ( nurl_sym_get g_pending_impl ( nurl_str_cat `retownpair##` ( nurl_str_slice w 16 - ( nurl_str_len w ) 16 ) ) )
         ? == 0 ( nurl_str_len pr ) { ^ ( nurl_str_cat `` `` ) } {}
@@ -7389,10 +7386,9 @@ unsafe @ encode_str s val → s {
     : ~ s cur ( nurl_sym_get g_pending_impl k )
     // (`pair` may be several `callee generic` pairs: each one not there yet)
     : ~ s rest ( nurl_str_cat pair `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
-        : s g ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s g ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word cur c ) {
             = cur ? == 0 ( nurl_str_len cur ) ( nurl_str_cat3 c ` ` g ) ( nurl_str_cat4 cur ` ` c ( nurl_str_cat ` ` g ) )
         } {}
@@ -7594,9 +7590,8 @@ unsafe @ encode_str s val → s {
 @ __slot_of_params i syms s ptrs → b {
     : ~ s rest ( nurl_str_cat ptrs `` )
     ? == 0 ( nurl_str_len rest ) { ^ F } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s p ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
         ? | == 0 ( nurl_sym_len2 syms p `__pname` ) ( __param_owned_slot syms p ) { ^ F } {}
     }
     ^ T
@@ -7740,18 +7735,16 @@ unsafe @ encode_str s val → s {
     // A result copied where its call lent from a value this frame owns
     // (mem_hown_dyn_lend): a copy, when that call can lend so.
     : ~ s lt ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `retdynlend##` n ) ) `` )
-    : ~ Words lt_ws ( words_of lt )
-    ~ & ! r ( words_left lt_ws ) {
-        : s c ( next_word lt_ws )
-        : s g ( next_word lt_ws )
-        : s ix ( next_word lt_ws )
+    ~ & ! r != 0 ( nurl_str_len lt ) {
+        : s c ( str_first_word lt ) = lt ( str_skip_word lt )
+        : s g ( str_first_word lt ) = lt ( str_skip_word lt )
+        : s ix ( str_first_word lt ) = lt ( str_skip_word lt )
         : s who ? != 0 ( nurl_sym_len2 syms c `__body_done` ) c g
         ? != 0 ( mem_fn_lend_kind syms who ( nurl_str_to_int ix ) ) { = r T } {}
     }
     : ~ s es ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `retoste##` n ) ) `` )
-    : ~ Words es_ws ( words_of es )
-    ~ & ! r ( words_left es_ws ) {
-        : s e ( next_word es_ws )
+    ~ & ! r != 0 ( nurl_str_len es ) {
+        : s e ( str_first_word es ) = es ( str_skip_word es )
         : s pr ( nurl_sym_get g_pending_impl ( nurl_str_cat `retownpair##` e ) )
         ? == 0 ( nurl_str_len pr ) { = r T } {
             : s c2 ( str_first_word pr )
@@ -7791,10 +7784,9 @@ unsafe @ encode_str s val → s {
         : s rfn ( nurl_sym_get syms `__fn_self_name__` )
         : s rfc ( str_first_word fwd )
         : ~ s rfp ( nurl_str_cat pargs `` )
-        : ~ Words rfp_ws ( words_of rfp )
-        ~ ( words_left rfp_ws ) {
-            : s rfai ( next_word rfp_ws )
-            : s rfpn ( next_word rfp_ws )
+        ~ != 0 ( nurl_str_len rfp ) {
+            : s rfai ( str_first_word rfp ) = rfp ( str_skip_word rfp )
+            : s rfpn ( str_first_word rfp ) = rfp ( str_skip_word rfp )
             : i rfpi ( __param_index syms rfpn )
             ? >= rfpi 0 { ( __retfwd_note rfn ( nurl_str_cat4 rfc `:` rfai ( __cat_int `:` rfpi ) ) ) } {}
         }
@@ -7829,9 +7821,8 @@ unsafe @ encode_str s val → s {
     : s self ( nurl_sym_get syms `__fn_self_name__` )
     : ~ s rest ( nurl_str_cat roots `` )
     : ~ i ai 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s r0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r0 ( str_first_word rest ) = rest ( str_skip_word rest )
         // (A call argument's stand-in: what that call lends of a parameter
         // is lent on where this callee lends that argument — a chained
         // note, resolved at module end; agora #777.)
@@ -7875,9 +7866,8 @@ unsafe @ encode_str s val → s {
 // function it does not own — or a stand-in for a call lending one?
 @ __roots_have_param i syms s roots → b {
     : ~ s rest ( nurl_str_cat roots `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s r0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r0 ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts r0 `__alp#` ) { ^ T } {}
         : s r ( __path_root_name r0 )
         ? >= ( __param_index syms r ) 0 {
@@ -7916,9 +7906,8 @@ unsafe @ encode_str s val → s {
     : s cn ( str_first_word key )
     : ~ s rest ( nurl_sym_get g_pending_impl ( nurl_str_cat alp `__pr` ) )
     : ~ i ai 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s r0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : s link ( nurl_str_cat4 prefix cn `:` ( nurl_str_int ai ) )
         ? != 0 ( nurl_str_starts r0 `__alp#` ) { ( __retfwd_chain_note syms self ( nurl_str_cat link `:` ) r0 + depth 1 ) } {
             : s r ( __path_root_name r0 )
@@ -8449,9 +8438,8 @@ unsafe @ encode_str s val → s {
 // longer the name's.
 @ __sh_facts i syms s name s a b gone s fs → v {
     : ~ s rest ( nurl_str_cat fs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s f ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s f ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_sym_len2 syms name f ) {
             ( nurl_sym_def syms ( nurl_str_cat a f ) ( nurl_sym_get2 syms name f ) )
             ? gone { ( nurl_sym_def syms ( nurl_str_cat name f ) `` ) } {}
@@ -8537,9 +8525,8 @@ unsafe @ encode_str s val → s {
     : ~ s out ( nurl_str_cat txt `` )
     ? == 0 g_sh_n { ^ out } {}
     : ~ s rest ( nurl_str_cat pvs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_sym_len2 syms w `__shadowed` ) { = out ( __sh_rep syms out w ( nurl_sym_get2 syms w `__shadowed` ) ) } {}
     }
     ^ out
@@ -8550,9 +8537,8 @@ unsafe @ encode_str s val → s {
 @ __sh_transients i syms s name s a → v {
     ? == 0 ( nurl_str_len a ) { ^ v } {}
     : ~ s rest `__last_call_args__ __last_join_lend_args__ __last_phi_idents__ __last_call_part_idents__ __last_join_tails__ __last_member_root__ __last_ident_name__ __tail_first_val__ __last_call_param_args__ __last_call_ret_param_idents__ __last_agg_param_idents__ __last_closure_param_idents__`
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s k ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
         : s v ( nurl_sym_get syms k )
         ? >= ( nurl_str_find v name ) 0 { ( nurl_sym_set_deep syms k ( __sh_rep syms v name a ) ) } {}
     }
@@ -8650,9 +8636,8 @@ unsafe @ encode_str s val → s {
         : ~ s rs ( nurl_str_slice ent + tb 1 - - ( nurl_str_len ent ) tb 1 )
         : ~ s o ( nurl_str_slice ent 0 + tb 1 )
         : ~ i k 0
-        : ~ Words rs_ws ( words_of rs )
-        ~ ( words_left rs_ws ) {
-            : s w ( next_word rs_ws )
+        ~ != 0 ( nurl_str_len rs ) {
+            : s w ( str_first_word rs ) = rs ( str_skip_word rs )
             : s b ( __path_root_name w )
             : b keep | | ( seq w `-` ) != 0 ( nurl_str_starts w `__al` ) ( __bound_by syms b td )
             : ~ s r ( nurl_str_cat w `` )
@@ -8693,9 +8678,8 @@ unsafe @ encode_str s val → s {
 // borrows?
 @ __lines_not_param i syms s z → b {
     : ~ s rest ( bck_swap_char ( __pairs_unzip z T ) 10 32 )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ! ( seq w `-` ) ! ( __borrowed_param_name syms ( __path_root_name w ) ) { ^ T } {}
     }
     ^ F
@@ -8783,12 +8767,11 @@ unsafe @ encode_str s val → s {
     }
     // (…and the binding an arm reads a field of, `? c . w s x`.)
     : ~ s fr ( nurl_str_cat g_join_frs `` )
-    : ~ Words fr_ws ( words_of fr )
-    ~ ( words_left fr_ws ) {
-        : s part ? roots ( peek_word fr_ws ) ( nurl_str_cat `__field__` `` )
+    ~ != 0 ( nurl_str_len fr ) {
+        : s part ? roots ( str_first_word fr ) ( nurl_str_cat `__field__` `` )
         = out ? first ( nurl_str_cat part `` ) ( nurl_str_cat3 out `\n` part )
         = first F
-        ( skip_word fr_ws )
+        = fr ( str_skip_word fr )
     }
     ^ out
 }
@@ -8835,9 +8818,8 @@ unsafe @ encode_str s val → s {
 // Is every word of `a` a word of `b` (`` is in anything)?
 @ __words_all_in s a s b → b {
     : ~ s rest ( nurl_str_cat a `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word b w ) { ^ F } {}
     }
     ^ T
@@ -8913,9 +8895,8 @@ unsafe @ encode_str s val → s {
     : ~ s rec ``
     : ~ i n 0
     : ~ i idx 0
-    : ~ Words args_ws ( words_of args )
-    ~ ( words_left args_ws ) {
-        : s nm ( next_word args_ws )
+    ~ != 0 ( nurl_str_len args ) {
+        : s nm ( str_first_word args ) = args ( str_skip_word args )
         ? ! ( seq nm `-` ) {
             : s up ( mem_udrop_ptr_of syms nm )
             : s sb ( nurl_sym_get2 syms up `__sborrow` )
@@ -9006,9 +8987,8 @@ unsafe @ encode_str s val → s {
 // own, the shape __mem_payload_local_lend1 follows down the chain?
 @ __roots_have_lend_chain i syms s roots0 → b {
     : ~ s roots ( nurl_str_cat roots0 `` )
-    : ~ Words roots_ws ( words_of roots )
-    ~ ( words_left roots_ws ) {
-        : s r ( next_word roots_ws )
+    ~ != 0 ( nurl_str_len roots ) {
+        : s r ( str_first_word roots ) = roots ( str_skip_word roots )
         ? & ! ( seq r `-` ) < ( nurl_str_find r `.` ) 0 {
             : s up ( mem_udrop_ptr_of syms r )
             ? & | | == 0 ( nurl_str_len up ) & != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__alias` ) != 0 ( nurl_sym_len2 syms r `__plbind` ) | != 0 ( nurl_sym_len2 syms r `__pljk` ) != 0 ( nurl_str_len ( __vlj_get syms r `__vljk` ) ) { ^ T } {}
@@ -9040,9 +9020,8 @@ unsafe @ encode_str s val → s {
 // owning the field read, or a lend of one (__roots_have_lend_chain)?
 @ __roots_may_lend_local i syms s roots0 → b {
     : ~ s roots ( nurl_str_cat roots0 `` )
-    : ~ Words roots_ws ( words_of roots )
-    ~ ( words_left roots_ws ) {
-        : s r ( next_word roots_ws )
+    ~ != 0 ( nurl_str_len roots ) {
+        : s r ( str_first_word roots ) = roots ( str_skip_word roots )
         ? ! ( seq r `-` ) {
             : i rdot ( nurl_str_find r `.` )
             : s rb ? > rdot 0 ( nurl_str_slice r 0 rdot ) ( nurl_str_cat r `` )
@@ -9082,9 +9061,8 @@ unsafe @ encode_str s val → s {
 @ __epl_names_end i body_syms → v {
     : ~ s rest ( nurl_str_cat ( nurl_sym_get body_syms `__epl_names__` ) `` )
     ? == 0 ( nurl_str_len rest ) { ^ } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ( __payload_marks_forget body_syms w )
     }
     ( nurl_sym_def body_syms `__epl_names__` `` )
@@ -9113,9 +9091,8 @@ unsafe @ encode_str s val → s {
     // (Not one an `=` gave a parameter's value on some run: it owns its own on
     // the others.)
     ? | == 0 ( nurl_str_len al ) ( __cursor_turned syms ptr ) { ^ F } {}
-    : ~ Words al_ws ( words_of al )
-    ~ ( words_left al_ws ) {
-        : s w ( next_word al_ws )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
         ? | & == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) ( __param_owned_slot syms w ) { ^ F } {}
     }
     ^ T
@@ -9161,10 +9138,9 @@ unsafe @ encode_str s val → s {
     ? | == eff TT_QUEST == eff TT_QUESTQUEST {
         = z ( __pairs_zip ( __lend_pairs_of syms eff `` F ) ( __lend_pairs_of syms eff `` T ) )
         : ~ s rest ( nurl_sym_get syms `__last_phi_idents__` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            = z ( __lines_union z ( nurl_str_cat `__field__\t` ( peek_word rest_ws ) ) )
-            ( skip_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            = z ( __lines_union z ( nurl_str_cat `__field__\t` ( str_first_word rest ) ) )
+            = rest ( str_skip_word rest )
         }
     } {
         ? != tt TT_LBRACE { ^ ( nurl_str_cat `` `` ) } {}
@@ -9206,9 +9182,8 @@ unsafe @ encode_str s val → s {
     : ~ s args ( nurl_str_cat args0 `` )
     : ~ s acc ``
     : ~ i idx 0
-    : ~ Words args_ws ( words_of args )
-    ~ ( words_left args_ws ) {
-        : s nm ( next_word args_ws )
+    ~ != 0 ( nurl_str_len args ) {
+        : s nm ( str_first_word args ) = args ( str_skip_word args )
         ? ! ( seq nm `-` ) {
             : s up ( mem_udrop_ptr_of syms nm )
             // (A parameter this frame owns by its drop flag — one it keeps on
@@ -9332,11 +9307,10 @@ unsafe @ encode_str s val → s {
     ? == 0 ( nurl_str_len b ) { ^ ( nurl_str_cat a `` ) } {}
     : ~ s out ( nurl_str_cat a `` )
     : ~ s rest ( nurl_str_cat b `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w1 ( next_word rest_ws )
-        : s w2 ( next_word rest_ws )
-        : s w3 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w1 ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s w2 ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s w3 ( str_first_word rest ) = rest ( str_skip_word rest )
         : s t ( nurl_str_cat4 w1 ` ` w2 ( nurl_str_cat ` ` w3 ) )
         ? ! ( __tri_has out w1 w2 w3 ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat t `` ) ( nurl_str_cat3 out ` ` t ) } {}
     }
@@ -9346,11 +9320,10 @@ unsafe @ encode_str s val → s {
 // Is the triple `w1 w2 w3` one of `ts`'s, triple by triple?
 @ __tri_has s ts s w1 s w2 s w3 → b {
     : ~ s rest ( nurl_str_cat ts `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s a ( next_word rest_ws )
-        : s b ( next_word rest_ws )
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s a ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s b ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & & ( seq a w1 ) ( seq b w2 ) ( seq c w3 ) { ^ T } {}
     }
     ^ F
@@ -9405,9 +9378,8 @@ unsafe @ encode_str s val → s {
     : ~ s acc ``
     : ~ s lends ``
     : ~ i idx 0
-    : ~ Words roots_ws ( words_of roots )
-    ~ ( words_left roots_ws ) {
-        : s r ( next_word roots_ws )
+    ~ != 0 ( nurl_str_len roots ) {
+        : s r ( str_first_word roots ) = roots ( str_skip_word roots )
         // (A field path, `h.items` for `( vec_get … . h items 0 )`, is judged
         // by the binding it is a field of: taken for no root at all, an
         // element of a local struct's Vec went to the caller as its own and
@@ -9670,9 +9642,8 @@ unsafe @ encode_str s val → s {
 // local — `1` — and nothing to ask a callee's summary.
 @ __field_lend_local i syms s args0 → s {
     : ~ s args ( nurl_str_cat args0 `` )
-    : ~ Words args_ws ( words_of args )
-    ~ ( words_left args_ws ) {
-        : s nm ( next_word args_ws )
+    ~ != 0 ( nurl_str_len args ) {
+        : s nm ( str_first_word args ) = args ( str_skip_word args )
         : s up ( mem_udrop_ptr_of syms nm )
         ? & | & != 0 ( nurl_str_len up ) | == 0 ( nurl_sym_len2 syms up `__pname` ) ( __param_owned_slot syms up ) & == 0 ( nurl_str_len up ) | | ( __local_owns_fields syms nm ) ( __payload_of_frame syms nm ) ( __pl_cparam syms nm ) ( __pl_counts syms nm up ) { ^ ( nurl_str_cat `1` `` ) } {}
     }
@@ -9702,9 +9673,8 @@ unsafe @ encode_str s val → s {
     : ~ s out ( nurl_str_cat `` `` )
     : ~ s rest ( nurl_str_cat args `` )
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        = rest ( str_skip_word rest )
         = out ? == k 0 ( nurl_str_int k ) ( __cat2_int out ` ` k )
         = k + k 1
     }
@@ -9742,9 +9712,8 @@ unsafe @ encode_str s val → s {
     : s ix ? vg ( nurl_str_cat `0` `` ) ? fwd ( __arg_positions args ) ( mem_fn_lent_params syms cn )
     ? == 0 ( nurl_str_len ix ) { ^ F } {}
     : ~ s rest ( nurl_str_cat ix `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i want ( nurl_str_to_int ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i want ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
         : s w0 ( __nth_word args want )
         // (A field path's binding, where the call had one: g_call_roots —
         // `( first . bx items )` lends out of bx, agora #375.)
@@ -9794,9 +9763,8 @@ unsafe @ encode_str s val → s {
 // is a lend of w, which is one of o (agora #375).
 @ __lend_roots_other i syms s name s rs i depth → b {
     : ~ s rest ( bck_swap_char rs 10 32 )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s r ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( __lend_owner_other syms name r + depth 1 ) { ^ F } {}
     }
     ^ T
@@ -9824,9 +9792,8 @@ unsafe @ encode_str s val → s {
     ? != 0 ( nurl_str_len al ) {
         : s nup ( mem_udrop_ptr_of syms name )
         : ~ s ar ( nurl_str_cat al `` )
-        : ~ Words ar_ws ( words_of ar )
-        ~ ( words_left ar_ws ) {
-            : s t ( next_word ar_ws )
+        ~ != 0 ( nurl_str_len ar ) {
+            : s t ( str_first_word ar ) = ar ( str_skip_word ar )
             // (One level, of owners that own what they hold outright: an
             // alias of an alias, a field's or a call's value, is not
             // followed.)
@@ -9858,9 +9825,8 @@ unsafe @ encode_str s val → s {
 @ __call_lends_local_str i syms → b {
     ? == 0 g_auto_drop_strings { ^ F } {}
     : ~ s ids ( nurl_sym_get syms `__last_call_lend_idents__` )
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         : s sp ( nurl_sym_get2 syms id `__ptr` )
         ? & != 0 ( nurl_str_len sp ) ( nurl_sym_has_word syms `__owned_strings__` sp ) { ^ T } {}
         : s gs ( nurl_sym_get2 syms id `__guardslot` )
@@ -9891,9 +9857,8 @@ unsafe @ encode_str s val → s {
 @ __call_args_raw_local i syms → b {
     ? == 0 g_auto_drop_strings { ^ F } {}
     : ~ s ids ( nurl_sym_get syms `__last_call_args__` )
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         ? ( __text_local syms id ) { ^ T } {}
     }
     ^ F
@@ -9917,9 +9882,8 @@ unsafe @ encode_str s val → s {
     : ~ s args ( nurl_str_cat ( nurl_sym_get syms `__last_call_args__` ) `` )
     : ~ s acc ``
     : ~ i idx 0
-    : ~ Words args_ws ( words_of args )
-    ~ ( words_left args_ws ) {
-        : s nm ( next_word args_ws )
+    ~ != 0 ( nurl_str_len args ) {
+        : s nm ( str_first_word args ) = args ( str_skip_word args )
         ? & ! ( seq nm `-` ) ( __text_local syms nm ) {
             : s lo ( nurl_cg_reg cg )
             ( emit_sink_flag_load ( mem_lend_const syms `one` cn gn idx ) lo )
@@ -9960,9 +9924,8 @@ unsafe @ encode_str s val → s {
 
 @ __call_lends_local i syms → b {
     : ~ s ids ( nurl_sym_get syms `__last_call_lend_idents__` )
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         : s up ( mem_udrop_ptr_of syms id )
         ? & != 0 ( nurl_str_len up ) | == 0 ( nurl_sym_len2 syms up `__pname` ) ( __param_owned_slot syms up ) { ^ T } {}
     }
@@ -9974,9 +9937,8 @@ unsafe @ encode_str s val → s {
 @ __call_lends_locals_only i syms → b {
     : ~ s ids ( nurl_sym_get syms `__last_call_lend_idents__` )
     ? | == 0 ( nurl_str_len ids ) ( __call_lends_unnamed syms ) { ^ F } {}
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         : s up ( mem_udrop_ptr_of syms id )
         ? | | == 0 ( nurl_str_len up ) | != 0 ( nurl_sym_len2 syms up `__pname` ) != 0 ( nurl_sym_len2 syms up `__optparam` )
         | != 0 ( nurl_sym_len2 syms up `__alias` ) && != 0 ( nurl_sym_len2 syms up `__sborrow` ) ! ( __binding_owned_now syms up ) { ^ F } {}
@@ -9989,9 +9951,8 @@ unsafe @ encode_str s val → s {
     : s callee ( nurl_sym_get syms `__last_call_name__` )
     : ~ s args ( nurl_sym_get syms `__last_call_args__` )
     : ~ i k 0
-    : ~ Words args_ws ( words_of args )
-    ~ ( words_left args_ws ) {
-        : s w ( next_word args_ws )
+    ~ != 0 ( nurl_str_len args ) {
+        : s w ( str_first_word args ) = args ( str_skip_word args )
         ? && ( seq w `-` ) != 0 ( mem_fn_lend_kind syms callee k ) { ^ T } {}
         = k + k 1
     }
@@ -10001,9 +9962,8 @@ unsafe @ encode_str s val → s {
 // …and which one: the first such binding's drop slot, `` when none.
 @ __call_lent_local i syms → s {
     : ~ s ids ( nurl_sym_get syms `__last_call_lend_idents__` )
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         : s up ( mem_udrop_ptr_of syms id )
         ? & != 0 ( nurl_str_len up ) | == 0 ( nurl_sym_len2 syms up `__pname` ) ( __param_owned_slot syms up ) { ^ up } {}
     }
@@ -10018,14 +9978,13 @@ unsafe @ encode_str s val → s {
     ? != 0 g_join_flends { ^ ( nurl_str_cat `1` `` ) } {}
     : ~ s any ( mem_join_local_lend syms cg )
     : ~ s ids ( __phi_ids_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
-    : ~ Words ids_ws ( words_of ids )
-    ~ & ( words_left ids_ws ) ! ( seq any `1` ) {
-        : s up ( mem_udrop_ptr_of syms ( peek_word ids_ws ) )
-        ? & & & ! ( __is_param syms ( peek_word ids_ws ) ) != 0 ( nurl_str_len up ) ( nurl_sym_has_word syms `__user_drops__` up ) ! ( __jpb_moved up ) {
+    ~ & != 0 ( nurl_str_len ids ) ! ( seq any `1` ) {
+        : s up ( mem_udrop_ptr_of syms ( str_first_word ids ) )
+        ? & & & ! ( __is_param syms ( str_first_word ids ) ) != 0 ( nurl_str_len up ) ( nurl_sym_has_word syms `__user_drops__` up ) ! ( __jpb_moved up ) {
             : s own ( __own_by_identity syms cg up T -1 )
             = any ? == 0 ( nurl_str_len own ) ( nurl_str_cat `1` `` ) ? == 0 ( nurl_str_len any ) ( nurl_str_cat own `` ) ( __or_i1 cg any own )
         } {}
-        ( skip_word ids_ws )
+        = ids ( str_skip_word ids )
     }
     ^ any
 }
@@ -10037,9 +9996,8 @@ unsafe @ encode_str s val → s {
     : ~ s ids ( nurl_sym_get syms `__last_phi_idents__` )
     // (Nor a parameter's: a global set at start, which keeps its share.)
     ? ( __start_global_any syms ids ) { ^ F } {}
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         // Still in scope here, registered, and neither a parameter nor a
         // cursor over one: a local owner of this frame, gone at the return.
         // (An arm's own binding is out of scope by now; its value moved out
@@ -10051,9 +10009,8 @@ unsafe @ encode_str s val → s {
             ( nurl_sym_has_word syms `__user_drops__` up ) ! ( __jpb_moved up ) {
                 : ~ s al ( nurl_sym_get2 syms up `__alias` )
                 ? == 0 ( nurl_str_len al ) { ^ F } {}
-                : ~ Words al_ws ( words_of al )
-                ~ ( words_left al_ws ) {
-                    : s w ( next_word al_ws )
+                ~ != 0 ( nurl_str_len al ) {
+                    : s w ( str_first_word al ) = al ( str_skip_word al )
                     ? & == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) { ^ F } {}
                 }
             } {}
@@ -10519,9 +10476,8 @@ unsafe @ encode_str s val → s {
     : ~ s ids ( nurl_sym_get syms `__last_call_lend_idents__` )
     ? == 0 ( nurl_str_len ids ) { ^ F } {}
     : ~ s ps ``
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         : s c ( bck_param_carriers syms id )
         ? == 0 ( nurl_str_len c ) { ^ F } {}
         = ps ( nurl_str_cat3 ps ` ` c )
@@ -10549,9 +10505,8 @@ unsafe @ encode_str s val → s {
     : ~ s ps ( nurl_str_cat ( nurl_sym_get syms `__lit_rawparams__` ) `` )
     ( nurl_sym_set_deep syms `__lit_rawparams__` `` )
     = g_rawlit_pending 0
-    : ~ Words ps_ws ( words_of ps )
-    ~ ( words_left ps_ws ) {
-        : s p ( next_word ps_ws )
+    ~ != 0 ( nurl_str_len ps ) {
+        : s p ( str_first_word ps ) = ps ( str_skip_word ps )
         ( mem_note_kept syms cg p T `` )
     }
 }
@@ -10559,9 +10514,8 @@ unsafe @ encode_str s val → s {
 // …and `name` read as a whole value: they are kept from here.
 @ mem_rawlit_leaves i syms i cg s name → v {
     : ~ s ps ( nurl_sym_get2 syms name `__rawlit` )
-    : ~ Words ps_ws ( words_of ps )
-    ~ ( words_left ps_ws ) {
-        : s p ( next_word ps_ws )
+    ~ != 0 ( nurl_str_len ps ) {
+        : s p ( str_first_word ps ) = ps ( str_skip_word ps )
         ( mem_note_kept syms cg p T `` )
     }
     ( nurl_sym_def syms ( nurl_str_cat name `__rawlit` ) `` )
@@ -10688,18 +10642,16 @@ unsafe @ encode_str s val → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat effr `` )
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
         : s tag ( nurl_str_cat4 `rce#` cn `#` ( nurl_str_int k ) )
         ? & != 0 ( nurl_str_len nm ) ! ( seq nm `-` ) {
             : i c0 ( nurl_str_get nm 0 )
             ? | == c0 126 == c0 43 {
                 : b plus == c0 43
                 : ~ s ls ( bck_swap_char ( nurl_str_slice nm 1 - ( nurl_str_len nm ) 1 ) 44 32 )
-                : ~ Words ls_ws ( words_of ls )
-                ~ ( words_left ls_ws ) {
-                    : s lw0 ( next_word ls_ws )
+                ~ != 0 ( nurl_str_len ls ) {
+                    : s lw0 ( str_first_word ls ) = ls ( str_skip_word ls )
                     : b lwl == ( nurl_str_get lw0 0 ) 126
                     : s lw ? lwl ( nurl_str_slice lw0 1 - ( nurl_str_len lw0 ) 1 ) ( nurl_str_cat lw0 `` )
                     = out ( __word_union out ( nurl_str_cat4 lw `:` tag ( nurl_str_cat ? | ! plus lwl `#1:0` `#0:0` `` ) ) )
@@ -10722,16 +10674,14 @@ unsafe @ encode_str s val → s {
 @ __rcq_placeholders s cn s byarg → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat byarg `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i bp ( nurl_str_find w `|` )
         ? > bp 0 {
             : s k ( nurl_str_slice w 0 bp )
             : ~ s es ( bck_swap_char ( nurl_str_slice w + bp 1 - - ( nurl_str_len w ) bp 1 ) 44 32 )
-            : ~ Words es_ws ( words_of es )
-            ~ ( words_left es_ws ) {
-                : s e ( next_word es_ws )
+            ~ != 0 ( nurl_str_len es ) {
+                : s e ( str_first_word es ) = es ( str_skip_word es )
                 : i c1 ( nurl_str_find e `:` )
                 : s et ? > c1 0 ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 ) ( nurl_str_cat `` `` )
                 : i c2r ( nurl_str_find et `:` )
@@ -10859,9 +10809,8 @@ unsafe @ encode_str s val → s {
     : s tail ( nurl_str_slice row + o6 ( nurl_str_len f6 ) - - ( nurl_str_len row ) o6 ( nurl_str_len f6 ) )
     : ~ s out ``
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `retcloeff##` cn ) ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : b lw == ( nurl_str_get e 0 ) 126
         : s e1 ? lw ( nurl_str_slice e 1 - ( nurl_str_len e ) 1 ) ( nurl_str_cat e `` )
         : i p ( nurl_str_find e1 `.` )
@@ -10922,9 +10871,8 @@ unsafe @ encode_str s val → s {
     ? == 0 ( nurl_str_len effs ) { ^ v } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat effs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : b lent == ( nurl_str_get e 0 ) 126
         : s e1 ? lent ( nurl_str_slice e 1 - ( nurl_str_len e ) 1 ) ( nurl_str_cat e `` )
         : i c1 ( nurl_str_find e1 `:` )
@@ -11036,14 +10984,12 @@ unsafe @ encode_str s val → s {
     // may be, #686's nodes.)
     ? & != 0 g_clo_nodes | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE {
         : ~ s ms ( __clo_val_members syms tt tv )
-        : ~ Words ms_ws ( words_of ms )
-        ~ ( words_left ms_ws ) {
-            : s m ( next_word ms_ws )
+        ~ != 0 ( nurl_str_len ms ) {
+            : s m ( str_first_word ms ) = ms ( str_skip_word ms )
             ? ! ( seq m `*` ) {
                 : ~ s ls ( __clo_lits_of m )
-                : ~ Words ls_ws ( words_of ls )
-                ~ ( words_left ls_ws ) {
-                    : s l ( next_word ls_ws )
+                ~ != 0 ( nurl_str_len ls ) {
+                    : s l ( str_first_word ls ) = ls ( str_skip_word ls )
                     = effs ( __word_union effs ( nurl_sym_get g_clo_nodes ( nurl_str_cat `le#` l ) ) )
                 }
             } {}
@@ -11076,9 +11022,8 @@ unsafe @ encode_str s val → s {
     ? == 0 ( nurl_str_len effs ) { ^ v } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat effs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : b lent == ( nurl_str_get e 0 ) 126
         : s e1 ? lent ( nurl_str_slice e 1 - ( nurl_str_len e ) 1 ) ( nurl_str_cat e `` )
         : i c1 ( nurl_str_find e1 `:` )
@@ -11109,9 +11054,8 @@ unsafe @ encode_str s val → s {
 @ __ce_by_arg_at s byarg s ks → s {
     : ~ s out ``
     : ~ s r ( nurl_str_cat byarg `` )
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        : s w ( next_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        : s w ( str_first_word r ) = r ( str_skip_word r )
         : i p ( nurl_str_find w `|` )
         ? & > p 0 ( str_contains_word ks ( nurl_str_slice w 0 p ) ) {
             = out ( __word_union out ( bck_swap_char ( nurl_str_slice w + p 1 - - ( nurl_str_len w ) p 1 ) 44 32 ) )
@@ -11126,9 +11070,8 @@ unsafe @ encode_str s val → s {
     : ~ s out ``
     : ~ s pk ``
     : ~ s rest ( nurl_str_cat effs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : i o ? == ( nurl_str_get e 0 ) 126 1 0
         ? == ( nurl_str_get e o ) 37 { = pk ( __word_union pk e ) } { = out ( __word_union out e ) }
     }
@@ -11141,9 +11084,8 @@ unsafe @ encode_str s val → s {
 @ __effr_lent s srcs → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ! ( seq w `-` ) != 0 ( nurl_str_len w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out `,` w ) } {}
     }
     ^ ? == 0 ( nurl_str_len out ) ( nurl_str_cat `-` `` ) ( nurl_str_cat `~` out )
@@ -11154,9 +11096,8 @@ unsafe @ encode_str s val → s {
 @ __clo_eff_roots s effs → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat effs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c1 ( nurl_str_find e `:` )
         : ~ s nm ? > c1 0 ( nurl_str_slice e 0 c1 ) ( nurl_str_cat e `` )
         ? & > ( nurl_str_len nm ) 1 == ( nurl_str_get nm 0 ) 126 { = nm ( nurl_str_slice nm 1 - ( nurl_str_len nm ) 1 ) } {}
@@ -11210,9 +11151,8 @@ unsafe @ encode_str s val → s {
     : s tops ? may ( __sx_top_roots sx ) ``
     : ~ s out ``
     : ~ s seen ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( __path_root_name ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( __path_root_name ( str_first_word rest ) ) = rest ( str_skip_word rest )
         ? & != 0 ( nurl_str_len w ) ! ( str_contains_word seen w ) {
             = seen ( nurl_str_cat3 seen ` ` w )
             : s ew ? & may ( str_contains_word tops w ) ( nurl_str_cat w `` ) ? may ( nurl_str_cat `~` w ) ( nurl_str_cat w `` )
@@ -11258,9 +11198,8 @@ unsafe @ encode_str s val → s {
 @ __clo_effs_onto_args s effs s idents → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat effs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : b lent == ( nurl_str_get e 0 ) 126
         : s e1 ? lent ( nurl_str_slice e 1 - ( nurl_str_len e ) 1 ) ( nurl_str_cat e `` )
         // (An effect on an anonymous Rc handle, `^R_D`, is on no argument:
@@ -11280,9 +11219,8 @@ unsafe @ encode_str s val → s {
                 : b plus == ( nurl_str_get nm 0 ) 43
                 : s tl ( nurl_str_slice e1 c1 - ( nurl_str_len e1 ) c1 )
                 : ~ s ls ( bck_swap_char ( nurl_str_slice nm 1 - ( nurl_str_len nm ) 1 ) 44 32 )
-                : ~ Words ls_ws ( words_of ls )
-                ~ ( words_left ls_ws ) {
-                    : s lw0 ( next_word ls_ws )
+                ~ != 0 ( nurl_str_len ls ) {
+                    : s lw0 ( str_first_word ls ) = ls ( str_skip_word ls )
                     // (In `+a,~b`, `~b`: lent out of b on that arm.)
                     : b lwl & plus == ( nurl_str_get lw0 0 ) 126
                     : s lw ? lwl ( nurl_str_slice lw0 1 - ( nurl_str_len lw0 ) 1 ) ( nurl_str_cat lw0 `` )
@@ -11302,9 +11240,8 @@ unsafe @ encode_str s val → s {
 @ mem_note_ret_clo_cap i syms s lt → v {
     ? ! ( __is_closure_ty lt ) { ^ v } {}
     : ~ s ids ( nurl_str_cat ( nurl_sym_get syms `__last_call_clo_cap_idents__` ) `` )
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         ? ( __capture_sinkp id syms ) { ( __record_param_idx syms `__fn_retcap__` id ) } {}
     }
 }
@@ -11424,10 +11361,9 @@ unsafe @ encode_str s val → s {
     ? == 0 ( nurl_str_len own ) { ^ ( nurl_str_cat `` `` ) } {}
     ( nurl_sym_def syms `__agg_arg_call__` call )
     : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__agg_arg_ncp__` ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        ( mem_note_kept_arg syms cg ( peek_word rest_ws ) ( __agg_arg_goes syms ) )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        ( mem_note_kept_arg syms cg ( str_first_word rest ) ( __agg_arg_goes syms ) )
+        = rest ( str_skip_word rest )
     }
     ^ ( __own_with_moved own )
 }
@@ -11855,9 +11791,8 @@ unsafe @ encode_str s val → s {
     ? & != 0 g_srcx_on ( __is_closure_ty __rlt ) {
         : s __rcx ( __sx_operand_c syms ret_first_tt ret_first_val ( bck_bind_class __rlt ) ( __sx_froot syms ret_first_tt __rlt ) __rsxn0 )
         : ~ s __rcp ? ( seq __rcx `*` ) ( __clo_param_lends syms ( nurl_sym_get syms `__fn_param_names__` ) ) ( __clo_param_lends syms ( __sx_names __rcx ) )
-        : ~ Words __rcp_ws ( words_of __rcp )
-        ~ ( words_left __rcp_ws ) {
-            : s __rcw ( next_word __rcp_ws )
+        ~ != 0 ( nurl_str_len __rcp ) {
+            : s __rcw ( str_first_word __rcp ) = __rcp ( str_skip_word __rcp )
             ( __record_param_idx syms `__fn_retclo__` __rcw )
         }
     } {}
@@ -13218,10 +13153,9 @@ unsafe @ encode_str s val → s {
         : s __fw_cn ( str_first_word __fw )
         : s __fw_fn ( str_first_word ( str_skip_word __fw ) )
         : ~ s __fw_r ( nurl_sym_get syms `__last_call_ref_args__` )
-        : ~ Words __fw_r_ws ( words_of __fw_r )
-        ~ ( words_left __fw_r_ws ) {
-            : s __fw_a ( peek_word __fw_r_ws )
-            ( skip_word __fw_r_ws )
+        ~ != 0 ( nurl_str_len __fw_r ) {
+            : s __fw_a ( str_first_word __fw_r )
+            = __fw_r ( str_skip_word __fw_r )
             : s __fw_rec ( nurl_str_cat3
             ( nurl_str_cat3 __fw_cn ` ` __fw_fn )
             ( nurl_str_cat4 ` ` __fw_a ` ` ( nurl_str_int bck_line ) )
@@ -13266,17 +13200,15 @@ unsafe @ encode_str s val → s {
     // call could hand back made the caller take the copy for a lend of
     // them, which it never released - agora #1004.)
     : ~ s __ra_rest ? ret_call_owned_all `` ( nurl_sym_get syms `__last_phi_idents__` )
-    : ~ Words __ra_rest_ws ( words_of __ra_rest )
-    ~ ( words_left __ra_rest_ws ) {
-        : s __ra_w ( peek_word __ra_rest_ws )
-        ( skip_word __ra_rest_ws )
+    ~ != 0 ( nurl_str_len __ra_rest ) {
+        : s __ra_w ( str_first_word __ra_rest )
+        = __ra_rest ( str_skip_word __ra_rest )
         ( bck_record_ret_alias syms __ra_w )
         // (…and the parameter it is a second name of, `: String b a  ^ @ ?String {
         // T ( pick c b ) }`: a caller that gave a temporary for a has to know.)
         : ~ s __ra_al ( nurl_sym_get2 syms ( mem_udrop_ptr_of syms __ra_w ) `__alias` )
-        : ~ Words __ra_al_ws ( words_of __ra_al )
-        ~ ( words_left __ra_al_ws ) {
-            : s __ra_pn ( nurl_sym_get2 syms ( next_word __ra_al_ws ) `__pname` )
+        ~ != 0 ( nurl_str_len __ra_al ) {
+            : s __ra_pn ( nurl_sym_get2 syms ( str_first_word __ra_al ) `__pname` ) = __ra_al ( str_skip_word __ra_al )
             ? != 0 ( nurl_str_len __ra_pn ) { ( bck_record_ret_alias syms __ra_pn ) } {}
         }
     }
@@ -13606,9 +13538,8 @@ unsafe @ encode_str s val → s {
     ? __al_un {
         : ~ s __awr ( nurl_sym_get syms `__agg_whole__` )
         : ~ s __aws ``
-        : ~ Words __awr_ws ( words_of __awr )
-        ~ ( words_left __awr_ws ) {
-            : s __aw ( next_word __awr_ws )
+        ~ != 0 ( nurl_str_len __awr ) {
+            : s __aw ( str_first_word __awr ) = __awr ( str_skip_word __awr )
             ? ( str_contains_word __aws __aw ) {
                 ( __record_param_idx syms `__fn_retpart__` __aw )
                 // (…and, should this function take it over on another path,
@@ -13647,9 +13578,8 @@ unsafe @ encode_str s val → s {
         : ~ s __awo ``
         : ~ s __awr2 ( nurl_sym_get syms `__agg_whole__` )
         : s __awself ( nurl_sym_get syms `__fn_self_name__` )
-        : ~ Words __awr2_ws ( words_of __awr2 )
-        ~ ( words_left __awr2_ws ) {
-            : s __aw2 ( next_word __awr2_ws )
+        ~ != 0 ( nurl_str_len __awr2 ) {
+            : s __aw2 ( str_first_word __awr2 ) = __awr2 ( str_skip_word __awr2 )
             : i __awi ( __param_index syms __aw2 )
             ? >= __awi 0 {
                 : s __aws ( nurl_cg_reg cg )
@@ -13671,9 +13601,8 @@ unsafe @ encode_str s val → s {
         ? != 0 ( nurl_str_len ( str_skip_word __awall ) ) {
             : ~ s __awix ``
             : ~ s __awr3 ( nurl_str_cat __awall `` )
-            : ~ Words __awr3_ws ( words_of __awr3 )
-            ~ ( words_left __awr3_ws ) {
-                : s __aw3 ( next_word __awr3_ws )
+            ~ != 0 ( nurl_str_len __awr3 ) {
+                : s __aw3 ( str_first_word __awr3 ) = __awr3 ( str_skip_word __awr3 )
                 : i __awi3 ( __param_index syms __aw3 )
                 ? >= __awi3 0 { = __awix ( nurl_str_cat3 __awix ( nurl_str_int __awi3 ) `,` ) } {}
             }
@@ -15099,10 +15028,9 @@ inline @ core_pop → i {
     ~ < k n { ( vec_push [i] tp -1 ) = k + k 1 }
     : ~ s rest ( nurl_str_cat slots `` )
     : ~ i at h0
-    : ~ Words rest_ws ( words_of rest )
-    ~ & ( words_left rest_ws ) < at g_core_os_n {
-        : i slot ( nurl_str_to_int ( peek_word rest_ws ) )
-        ( skip_word rest_ws )
+    ~ & != 0 ( nurl_str_len rest ) < at g_core_os_n {
+        : i slot ( nurl_str_to_int ( str_first_word rest ) )
+        = rest ( str_skip_word rest )
         ? & >= slot 0 < slot n { : b _s ( vec_set [i] tp slot ( __ct_get CT_OS at ) ) } {}
         = at + at 1
     }
@@ -16869,7 +16797,7 @@ inline @ __ek_word ( Vec i ) plain i w → i {
         = variant ( __core_in ( nurl_str_slice str 1 - n 2 ) )
         = idx - ( nurl_str_get str - n 1 ) 48
     } {}
-    ? == c0 94 { = bits ? ( seq str `^f` ) | EE_CAP EE_FN EE_CAP } {}
+    ? == c0 94 { = bits ? || ( seq str `^f` ) ( seq str `^g` ) | EE_CAP EE_FN EE_CAP } {}
     ( wv_push g_ee name ) ( wv_push g_ee bits ) ( wv_push g_ee variant ) ( wv_push g_ee idx )
     ( im_put g_ee_ix name + e 1 )
     ^ e
@@ -16963,6 +16891,47 @@ inline @ __ek_word ( Vec i ) plain i w → i {
 
 // Does `p` have a `*` in it?
 @ ep_has_star i p → b { ^ != 0 & ( ep_flags p ) EPF_STAR }
+
+// The step of `p` that goes into the outermost closure on it (a capture of it, or its
+// body), or - `last` - into the innermost; -1 where none does.
+@ ep_clo_step i p b last → i {
+    : ~ i at -1
+    : ~ i q p
+    ~ && != q 0 != 0 & ( ep_flags q ) EPF_CAP {
+        ? ( ee_is_cap ( ep_last q ) ) {
+            = at - ( ep_len q ) 1
+            ? last { ^ at } {}
+        } {}
+        = q ( ep_parent q )
+    }
+    ^ at
+}
+
+// A held path no longer than `most`. What is held further in is held at the prefix, as
+// held_sub reads it. But a closure's body is known by the place that its captures are
+// held below, so a closure too far in for its mark is no more at the prefix than it was:
+// what its runs and its release do was forgotten, for a chain of eight, or for one that a
+// loop makes. It and what it holds go to the place of the outermost closure on the way, as
+// one more of the bodies that may be there (`^g`): whoever runs or releases that one is
+// asked about all it holds. Where no closure is on the way, they are held at the prefix, for
+// any place below (held_sub).
+@ ep_fold i p i most → i {
+    ? <= ( ep_len p ) most { ^ p } {}
+    : i in ( ep_clo_step p T )
+    ? < in most { ^ ( ep_take p most ) } {}
+    ^ ( ep_fold_in p in most )
+}
+
+// …the closure entered at step `in` of `p`, and what is held below it.
+@ ep_fold_in i p i in i most → i {
+    : i out ( ep_clo_step p F )
+    ^ ( ep_fold_onto ( ep_take p ? < out - most 1 out - most 1 ) ( ep_drop p in ) most )
+}
+
+@ ep_fold_onto i at i rest i most → i {
+    ? != 0 & ( ee_bits ( ep_last rest ) ) EE_FN { ^ ( ep_child at ( ee_str `^g` ) ) } {}
+    ^ ( ep_take ( ep_cat at rest ) most )
+}
 
 // The place `pl`, where it goes through EE_ANY, before that: the part it is
 // somewhere below. -1: it does not.
@@ -17277,34 +17246,39 @@ inline @ __ek_word ( Vec i ) plain i w → i {
 // round, what holds what it holds - a model's buffers pushed into its own
 // fields - re-roots its loans under every field, and the places multiply
 // (6 M of them in nurllama's loader). Held at a prefix, a loan is held at
-// every place below it, which is what held_sub reads.
-@ held_widen i held → i {
-    : i n ( sq_len held )
+// every place below it, which is what held_sub reads. (Not one that a closure holds: what
+// runs the closure finds it below the closure's place alone, held_clos_widen.)
+@ held_widen i held0 → i {
+    : i n0 ( sq_len held0 )
     // (a loan is held once at a path, and the set is in the paths' order: with
     // no more paths in it than that, there is nothing to count)
     : ~ i paths 0
     : ~ i at 0
-    ~ & < at n <= paths HELD_WIDEN {
-        : i past * + ( he_path ( sq_at held at ) ) 1 4294967296
-        : ~ i hi n
+    ~ & < at n0 <= paths HELD_WIDEN {
+        : i past * + ( he_path ( sq_at held0 at ) ) 1 4294967296
+        : ~ i hi n0
         = at + at 1
         ~ < at hi {
             : i mid / + at hi 2
-            ? < ( sq_at held mid ) past { = at + mid 1 } { = hi mid }
+            ? < ( sq_at held0 mid ) past { = at + mid 1 } { = hi mid }
         }
         = paths + paths 1
     }
-    ? <= paths HELD_WIDEN { ^ held } {}
-    : i memo ( im_get g_hw_memo held 0 )
+    ? <= paths HELD_WIDEN { ^ held0 } {}
+    : i memo ( im_get g_hw_memo held0 0 )
     ? != memo 0 { ^ - memo 1 } {}
+    : i held ( held_clos_widen held0 )
+    : i n ( sq_len held )
     : i cnt ( im_new )
     : ~ b over F
     : ~ i k 0
     ~ < k n {
-        : i l ( he_loan ( sq_at held k ) )
-        : i c + ( im_get cnt l 0 ) 1
-        ( im_put cnt l c )
-        ? > c HELD_WIDEN { = over T } {}
+        : i he ( sq_at held k )
+        ? == 0 & ( ep_flags ( he_path he ) ) EPF_CAP {
+            : i c + ( im_get cnt ( he_loan he ) 0 ) 1
+            ( im_put cnt ( he_loan he ) c )
+            ? > c HELD_WIDEN { = over T } {}
+        } {}
         = k + k 1
     }
     : ~ i out held
@@ -17315,7 +17289,7 @@ inline @ __ek_word ( Vec i ) plain i w → i {
         ~ < k n {
             : i he ( sq_at held k )
             : i l ( he_loan he )
-            ? > ( im_get cnt l 0 ) HELD_WIDEN {
+            ? && == 0 & ( ep_flags ( he_path he ) ) EPF_CAP > ( im_get cnt l 0 ) HELD_WIDEN {
                 : i have ( im_get lcp l 0 )
                 ( im_put lcp l + ? == have 0 ( he_path he ) ( ep_lcp - have 1 ( he_path he ) ) 1 )
             } { ( wv_push tmp he ) }
@@ -17332,7 +17306,50 @@ inline @ __ek_word ( Vec i ) plain i w → i {
         ( wv_drop tmp ) ( wv_drop lcp )
     } {}
     ( wv_drop cnt )
-    ( im_put g_hw_memo held + out 1 )
+    ( im_put g_hw_memo held0 + out 1 )
+    ^ out
+}
+
+// `held` with the closures in it at no more than CLO_PLACES places: where there are more,
+// those that other closures hold go to the outermost one's place (ep_fold), and if that is
+// not enough, all of them to the one place around them. A closure's mark and all that it
+// holds go together, or its runs would not be known to change what it captured: widened as
+// any loan is, ten closures in the fields of a struct that had captured one Rc had it "in
+// the struct", and running one of them changed nothing.
+@ held_clos_widen i held → i {
+    : ~ i out held
+    : ~ i round 0
+    ~ < round 2 {
+        : i seen ( im_new )
+        : ~ i places 0
+        : ~ i around -1
+        : ~ i k 0
+        ~ < k ( sq_len out ) {
+            : i hp ( he_path ( sq_at out k ) )
+            ? != 0 & ( ep_flags hp ) EPF_CAP {
+                : i p ( ep_take hp ( ep_clo_step hp == round 0 ) )
+                = around ? < around 0 p ( ep_lcp around p )
+                ? == 0 ( im_get seen p 0 ) { ( im_put seen p 1 ) = places + places 1 } {}
+            } {}
+            = k + k 1
+        }
+        ( wv_drop seen )
+        ? <= places CLO_PLACES { ^ out } {}
+        : i tmp ( wv_new )
+        = k 0
+        ~ < k ( sq_len out ) {
+            : i he ( sq_at out k )
+            : i hp ( he_path he )
+            : i first ? == 0 & ( ep_flags hp ) EPF_CAP -1 ( ep_clo_step hp F )
+            : i last ? < first 0 -1 ( ep_clo_step hp T )
+            ( wv_push tmp ? || < first 0 && == round 0 == first last he
+            ( he_make ( ep_fold_onto ? == round 0 ( ep_take hp first ) around ( ep_drop hp last ) HELD_MAX ) ( he_loan he ) ) )
+            = k + k 1
+        }
+        = out ( sq_set_of_wv tmp )
+        ( wv_drop tmp )
+        = round + round 1
+    }
     ^ out
 }
 
@@ -19000,6 +19017,11 @@ inline @ st_nextv i st i v → i {
             // (…a stand-in for what a whole value views of itself is none
             // of a part's)
             ? & ( ep_prefix hp path ) ! ( el_pself ( he_loan he ) ) { ( wv_push tmp ( he_make 0 ( ph_moved ( he_loan he ) ? == hp 0 path 0 ) ) ) } {}
+            // (…a closure, and what it holds, that is at a place around this part for
+            // any part of it: ep_fold, held_widen. At its own place a closure has no
+            // parts but what it captured.)
+            : i in ? == 0 & ( ep_flags hp ) EPF_CAP -1 ( ep_clo_step hp F )
+            ? && >= in 0 < in np { ? && ( ep_prefix ( ep_take hp in ) path ) ! ( ee_is_cap ( ep_at path in ) ) { ( wv_push tmp ( he_make ( ep_drop hp in ) ( he_loan he ) ) ) } {} } {}
         }
         = k + k 1
     }
@@ -19193,7 +19215,7 @@ inline @ st_nextv i st i v → i {
     : ~ i k 0
     ~ < k n {
         : i he ( sq_at held k )
-        ( wv_push tmp ( he_make ( ep_take ( ep_cat path ( he_path he ) ) HELD_MAX ) ( he_loan he ) ) )
+        ( wv_push tmp ( he_make ( ep_fold ( ep_cat path ( he_path he ) ) HELD_MAX ) ( he_loan he ) ) )
         = k + k 1
     }
     : i out ( sq_set_of_wv tmp )
@@ -23099,7 +23121,7 @@ inline @ st_nextv i st i v → i {
     ~ < k ( et_at t ET_F_N ) {
         : i ft ( et_field_ty t k )
         ? != ( ee_of ( et_field_name t k ) ) fe {
-            ? ( et_reaches_dtor ft 0 ) { ^ F } {}
+            ? ( et_reaches_dtor ft ) { ^ F } {}
             ? & & ( et_owning ft ) != ( et_kind ft ) EK_PTR != ( et_kind ft ) EK_S { ^ F } {}
         } {}
         = k + k 1
@@ -24302,7 +24324,7 @@ inline @ st_nextv i st i v → i {
                 // SM_RMOVES, eng_rmoves)
                 ? ! ( sq_has ( st_dead st ) l ) { = g_fc_ret_pself ( sq_add g_fc_ret_pself ( tp2 ( pl_path ( el_place l ) ) - ( el_kind l ) LK_PSELF ) ) } {}
             } {
-                = g_s_selfholds ( sq_add g_s_selfholds ( tp3 ( ep_take ( he_path he ) 3 ) ( ep_take ( pl_path ( el_place l ) ) PATH_MAX ) ( el_kind l ) ) )
+                = g_s_selfholds ( sq_add g_s_selfholds ( tp3 ( sum_held_path he ) ( ep_take ( pl_path ( el_place l ) ) PATH_MAX ) ( el_kind l ) ) )
             }
         } { ( wv_push tmp he ) }
         = k + k 1
@@ -26885,7 +26907,7 @@ inline @ st_nextv i st i v → i {
         ? & & & ( el_is_loan l ) ! ( el_pself l ) == ( pl_var ( el_place l ) ) pv ! ( sq_has ( st_dead st ) l ) {
             : i q ( el_place l )
             ? & ( ep_prefix pp ( pl_path q ) ) | != ( el_kind l ) LK_VIEW ( pl_into_heap q ) {
-                = g_s_selfholds ( sq_add g_s_selfholds ( tp3 ( ep_take ( he_path he ) 3 ) ( ep_take ( ep_drop ( pl_path q ) np ) PATH_MAX ) ( el_kind l ) ) )
+                = g_s_selfholds ( sq_add g_s_selfholds ( tp3 ( sum_held_path he ) ( ep_take ( ep_drop ( pl_path q ) np ) PATH_MAX ) ( el_kind l ) ) )
                 = done T
             } {}
         } {}
@@ -29612,7 +29634,7 @@ inline @ st_nextv i st i v → i {
                 ? ( __eng_ty_has_clo ty 0 ) { ^ T } {}
                 // (a value it holds, and so may release, whose release
                 // runs a destructor of the program's)
-                ? > g_eng_dtor_unw 0 { ? ( et_reaches_dtor ty 0 ) { ^ T } {} } {}
+                ? > g_eng_dtor_unw 0 { ? ( et_reaches_dtor ty ) { ^ T } {} } {}
             } {}
         } {}
         = v + v 1
@@ -30074,7 +30096,7 @@ inline @ st_nextv i st i v → i {
     : b same && < ( pl_var ( el_place loan ) ) 0 || == own ( he_path he ) == own ( ph_moved_by_clo )
     : b moved && && && == pk LK_HELD ! ( ph_in_place loan ) ! same ( et_view_capable ( eng_ty_of ( pl_make ( fp_vid j ) ( he_path he ) ) ) )
     ? ! | selfh & | | && == pk LK_HELD ! moved == pk LK_HELDIN & selfown | == pk LK_VIEW == pk LK_HANDLE == ( tp_at pl 3 0 ) j {
-        ^ ( sq_add stores ( tp5 j ( ep_take ( he_path he ) 3 ) ( tp_at pl 3 0 ) ? && moved == ( tp_at pl 3 0 ) j ( ph_part_said own ) ( tp_at pl 3 1 ) pk ) )
+        ^ ( sq_add stores ( tp5 j ( sum_held_path he ) ( tp_at pl 3 0 ) ? && moved == ( tp_at pl 3 0 ) j ( ph_part_said own ) ( tp_at pl 3 1 ) pk ) )
     } {}
     ^ stores
 }
@@ -30154,7 +30176,7 @@ inline @ st_nextv i st i v → i {
                     : i l ( he_loan he )
                     ? ! ( sq_has dead l ) {
                         ? == ( el_kind l ) LK_CLO {
-                            = g_s_unw_sclos ( sq_add g_s_unw_sclos ( tp3 p ( mark_path he ) ( el_place l ) ) )
+                            = g_s_unw_sclos ( sq_add g_s_unw_sclos ( tp3 p ( sum_held_path he ) ( el_place l ) ) )
                         } { = g_s_unw_stores ( __eng_store_of g_s_unw_stores p he F ) }
                     } {}
                     = k + k 1
@@ -30371,7 +30393,7 @@ inline @ st_nextv i st i v → i {
                     : ~ i i 0
                     ~ & ! hit < i ( ep_len pp ) {
                         : i oty ( eng_ty_at ( fv_ty pv ) ( ep_take pp i ) )
-                        ? & & != oty ET_NONE == ( et_kind oty ) EK_NAMED ( et_reaches_dtor oty 0 ) {
+                        ? & & != oty ET_NONE == ( et_kind oty ) EK_NAMED ( et_reaches_dtor oty ) {
                             : s tn ( eng_str ( et_at oty ET_NAME ) )
                             // (the destructor itself - `drop__T`, or a handle's
                             // drop hook `T_drop` - takes its own receiver apart)
@@ -30684,7 +30706,7 @@ inline @ st_nextv i st i v → i {
     : i cv ( pl_var ok )
     : i ep ( ep_child ( pl_path ok ) EE_STAR )
     : i ety ( eng_ty_of ( pl_make cv ep ) )
-    ? | == ety ET_NONE ( et_reaches_dtor ety 0 ) { ^ 0 } {}
+    ? | == ety ET_NONE ( et_reaches_dtor ety ) { ^ 0 } {}
     : i en ( ep_len ep )
     : i dead ( st_dead st )
     : ~ i out 0
@@ -31847,7 +31869,7 @@ inline @ st_nextv i st i v → i {
                 ? | < lf 0 != 0 & ( ef_at lf EF_FLAGS ) 1 {
                     : i dpl ( pl_make ( pl_var ok ) ( ep_take ( ep_cat ( pl_path ok ) epath ) PATH_MAX ) )
                     : i dty ( eng_ty_of dpl )
-                    ? & != dty ET_NONE ( et_reaches_dtor dty 0 ) { ( eng_dtor_release st dpl dty line 0 ) } {}
+                    ( eng_dtor_release st dpl dty line )
                 } {}
             } {}
             ? & & & == eff EF_REPLACE == epath 0 == ( pl_path ok ) 0 == ( smb_mode sb ek ) PM_INOUT {
@@ -34639,59 +34661,165 @@ inline @ st_nextv i st i v → i {
 // - its own, a field's, an element's, a payload's (an option's, a result's,
 // an enum variant's)? A type that holds only numbers is asked too: its
 // `% Drop` runs all the same (a struct of counters whose destructor
-// panics, or reports). (Asked once a type; a type met again inside itself
-// answers no there: it is asked whole.)
-@ et_reaches_dtor i t i depth → b {
-    ? | | < t 0 > depth 6 == ( et_kind t ) EK_SCALAR { ^ F } {}
+// panics, or reports). (Asked once a type.)
+@ et_reaches_dtor i t → b {
+    ? | < t 0 == ( et_kind t ) EK_SCALAR { ^ F } {}
     : i have ( im_get g_dt_reach t 0 )
     ? != have 0 { ^ == have 2 } {}
-    : ~ b r >= ( et_dtor_fn t ) 0
+    // (Each type that a value of this one is made of, once: one that holds itself has no end.)
+    : i all ( wv_new )
+    : i met ( im_new )
+    ( wv_push all t )
+    ( im_put met t 1 )
+    : ~ b r F
+    : ~ i k 0
+    ~ && ! r < k ( wv_len all ) {
+        : i u ( wv_at all k )
+        : i known ( im_get g_dt_reach u 0 )
+        ? != known 0 { = r == known 2 } { ? >= ( et_dtor_fn u ) 0 { = r T } { ( __et_released_with u all met ) } }
+        = k + k 1
+    }
+    ? r { ( im_put g_dt_reach t 2 ) } {
+        = k 0
+        ~ < k ( wv_len all ) { ( im_put g_dt_reach ( wv_at all k ) 1 ) = k + k 1 }
+    }
+    ( wv_drop met )
+    ( wv_drop all )
+    ^ r
+}
+
+// The types of the parts that are released with a value of type `t`, onto `all`: each that
+// `met` does not have yet. (An owned slice's elements too, `[H`, not a `( Slice T )` view:
+// releasing one releases them - agora #931, AGORA-869. Of a library handle its payload, which
+// goes with what may be its last share.)
+@ __et_released_with i t i all i met → v {
     : i kind ( et_kind t )
-    // (…an owned slice's elements too, `[H`, not a `( Slice T )` view:
-    // releasing one releases them - agora #931, AGORA-869)
-    ? & ! r || || || == kind EK_VEC == kind EK_BOX == kind EK_OPT == kind EK_RES { = r ( et_reaches_dtor ( et_at t ET_E1 ) + depth 1 ) } {}
-    ? & & ! r == kind EK_RES != ( et_at t ET_E2 ) ET_NONE { = r ( et_reaches_dtor ( et_at t ET_E2 ) + depth 1 ) } {}
-    ? & & & ! r == kind EK_NAMED ( et_flag t ETF_STRUCT ) ! ( __is_libh ( eng_str ( et_at t ET_NAME ) ) ) {
+    ? || || || == kind EK_VEC == kind EK_BOX == kind EK_OPT == kind EK_RES { ( __et_met ( et_at t ET_E1 ) all met ) } {}
+    ? == kind EK_RES { ( __et_met ( et_at t ET_E2 ) all met ) } {}
+    ? != kind EK_NAMED { ^ } {}
+    ? && ( et_flag t ETF_STRUCT ) ! ( __is_libh ( eng_str ( et_at t ET_NAME ) ) ) {
         : ~ i k 0
-        ~ & ! r < k ( et_at t ET_F_N ) { = r ( et_reaches_dtor ( et_field_ty t k ) + depth 1 ) = k + k 1 }
+        ~ < k ( et_at t ET_F_N ) { ( __et_met ( et_field_ty t k ) all met ) = k + k 1 }
     } {}
-    // (…a handle's payload: released with what may be its last share)
-    ? & & ! r == kind EK_NAMED ( et_flag t ETF_HANDLE ) { = r ( et_reaches_dtor ( et_at t ET_E1 ) + depth 1 ) } {}
-    ? & & ! r == kind EK_NAMED ( et_flag t ETF_ENUM ) {
+    ? ( et_flag t ETF_HANDLE ) { ( __et_met ( et_at t ET_E1 ) all met ) } {}
+    ? ( et_flag t ETF_ENUM ) {
         : ~ i v 0
-        ~ & ! r < v ( et_at t ET_V_N ) {
+        ~ < v ( et_at t ET_V_N ) {
             : i at ( __et_variant_at t v )
             : ~ i k 0
-            ~ & ! r < k ( wv_at g_et_w + at 1 ) { = r ( et_reaches_dtor ( et_of ( wv_at g_et_w + + at 2 k ) ) + depth 1 ) = k + k 1 }
+            ~ < k ( wv_at g_et_w + at 1 ) { ( __et_met ( et_of ( wv_at g_et_w + + at 2 k ) ) all met ) = k + k 1 }
             = v + v 1
         }
     } {}
-    ? == depth 0 { ( im_put g_dt_reach t ? r 2 1 ) } {}
-    ^ r
+}
+
+@ __et_met i t i all i met → v {
+    ? || < t 0 != 0 ( im_get met t 0 ) { ^ } {}
+    ( im_put met t 1 )
+    ( wv_push all t )
+}
+
+// What the release under way goes by (eng_dtor_release):
+: ~ i g_dr_bases 0  // where in the value the closures are whose environment runs a destructor
+: ~ i g_dr_types 0  // the types released more than six steps in: each once
+: ~ i g_dr_met 0  // the places whose closures are released, or about to be: each once, whatever types a value there may be of
+
+// Does releasing the part at `path`, of type `t`, run a destructor of the program's own:
+// one that its type says, or one of what a closure that is held there has captured, of
+// which the closure's type says nothing?
+@ __dtor_runs i path i t → b {
+    ? < t 0 { ^ F } {}
+    ? ( et_reaches_dtor t ) { ^ T } {}
+    : ~ i k 0
+    ~ < k ( wv_len g_dr_bases ) { ? ( ep_prefix path ( wv_at g_dr_bases k ) ) { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// Does the environment of closure body `f` release a value that runs one?
+@ __clo_has_dtor i f → b {
+    : ~ i i 0
+    ~ && >= f 0 < i ( ef_ncap f ) { ? ( et_reaches_dtor ( efp_ty f i ) ) { ^ T } {} = i + i 1 }
+    ^ F
+}
+
+// Does the release of a value `av` of type `t`?
+@ eng_release_runs i av i t → b {
+    ? ( et_reaches_dtor t ) { ^ T } {}
+    : i held ? == av 0 0 ( av_held av )
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        ? ( he_is_clo he ) { ? ( __clo_has_dtor ( el_place ( he_loan he ) ) ) { ^ T } {} } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Is the part of type `t` at `path` of a value lent there, a handle of what its lender still
+// has? The release of the value leaves it. (A lend only while its lender still holds the
+// value: one moved into the call that made the closure, a `sink`, is the environment's own.
+// And a loan on a place of another type is none of the part: it is what the part holds, at
+// the whole of it where the path is cut.)
+@ __dtor_lent i st i held i path i t → b {
+    : ~ i j 0
+    ~ < j ( sq_len held ) {
+        : i he ( sq_at held j )
+        : i l ( he_loan he )
+        ? && && == ( he_path he ) path || == ( el_kind l ) LK_HANDLE == ( el_kind l ) LK_REF ! ( __eng_gone_own ( st_own st ( pl_var ( el_place l ) ) ) ) {
+            : i lt ( eng_ty_of ( el_place l ) )
+            ? || == lt ET_NONE == lt t { ^ T } {}
+        } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// The closures held at `place` itself are released: a closure's environment releases what it
+// holds by value - a `sink` parameter the body captured, `mkf`'s `\ → { … h … }` - and each
+// of those runs its `% Drop` (nurlc's retcap sweep, agora #919). The closure's type says
+// nothing of its captures: they are typed from the body's own, g_capty_f. A capture by
+// pointer is a pointer, which reaches no destructor. AGORA-869.
+//
+// There may be many bodies. Each releases its captures from the first to the last, and so
+// they are gone through together: the first of each, then the second. Every order that a run
+// has is in that one, and a place is released once whatever the ways to it: a closure that
+// may be any of n, made of itself three times, took n to the fourth, one body after the
+// other. AGORA-2254
+@ __dtor_closures i st i place i t i line i depth → v {
+    : i path ( pl_path place )
+    ? || == 0 ( wv_len g_dr_bases ) ( __wv_has g_dr_met path ) { ^ } {}
+    : i cav ( st_av st ( pl_var place ) )
+    ? == cav 0 { ^ } {}
+    : i held ( av_held cav )
+    ? && != path 0 ( __dtor_lent st held path t ) { ^ } {}
+    ( wv_push g_dr_met path )
+    : i fs ( wv_new )
+    : ~ i most 0
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        ? ( he_is_clo he ) {
+            : i f ( el_place ( he_loan he ) )
+            ? & >= f 0 == ( ep_parent ( he_path he ) ) path {
+                ( wv_push fs f )
+                ? > ( ef_ncap f ) most { = most ( ef_ncap f ) } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    : ~ i i 0
+    ~ < i most { ( __dtor_capture st place held fs i line depth ) = i + i 1 }
+    ( wv_drop fs )
 }
 
 // Capture `i` of the closure at `place`, which may be any of the bodies `fs`, is released with
 // its environment (`held`: what the closure's variable holds): once for each type it has in
-// one of them, and once as the closure it is in some, whichever that is.
+// one of them, and once as the closure it is in some, whichever that is. (Only a capture that
+// the environment owns: a borrowed parameter captured, `\ → { ( vec_push log p ) }`, is a
+// loan at its path, and the environment releases nothing of it.)
 @ __dtor_capture i st i place i held i fs i i i line i depth → v {
     : i base ( pl_path place )
-    // (…only a capture the environment owns: one that is a lend
-    // of what the closure was made from - a borrowed
-    // parameter captured, `\ → { ( vec_push log p ) }` - is a
-    // loan at its path, and the environment releases nothing
-    // of it)
     : i cpath ( ep_child base ( ee_cap i ) )
-    : ~ i j 0
-    ~ < j ( sq_len held ) {
-        : i he ( sq_at held j )
-        // (not the entry that says which closure a captured
-        // closure is: that is no lend of anything)
-        // (…and a lend only while its lender still holds the value:
-        // one moved into the call that made the closure, a
-        // `sink`, is the environment's own)
-        ? & & & == ( he_path he ) cpath ( el_is_loan ( he_loan he ) ) ! ( he_is_clo he ) ! ( __eng_gone_own ( st_own st ( pl_var ( el_place ( he_loan he ) ) ) ) ) { ^ } {}
-        = j + j 1
-    }
     : i done ( wv_new )
     : ~ i k 0
     ~ < k ( wv_len fs ) {
@@ -34702,19 +34830,17 @@ inline @ st_nextv i st i v → i {
         // it releases it; AGORA-877)
         ? && < i ( ef_ncap f ) == 0 & ( efp_flags f i ) | 8 CORE_VF_FLAGCAP {
             : i cty ( efp_ty f i )
-            // (…a closure it captured, `wrap`'s `\ → { ( c ) }`, releases
-            // its own environment in turn)
-            // (…which is asked for all of them at once, whatever its type)
-            : b clo && != cty ET_NONE == ( et_kind cty ) EK_CLOSURE
-            : i as ? clo -9 cty
-            ? && && != cty ET_NONE | clo ( et_reaches_dtor cty 0 ) ! ( __wv_has done as ) {
+            // (…a closure it captured, `wrap`'s `\ → { ( c ) }`, releases its own
+            // environment in turn: all that it may be at once, whatever its type)
+            : i as ? != cty ET_NONE ? == ( et_kind cty ) EK_CLOSURE -9 cty cty
+            ? && && ( __dtor_runs cpath cty ) ! ( __wv_has done as ) ! ( __dtor_lent st held cpath cty ) {
                 ( wv_push done as )
                 : i f0 g_capty_f
                 = g_capty_f f
                 ? == g_capty_stk 0 { = g_capty_stk ( wv_new ) } {}
                 : i sn ( wv_len g_capty_stk )
                 ( wv_push g_capty_stk base ) ( wv_push g_capty_stk f )
-                ( eng_dtor_release st ( pl_make ( pl_var place ) cpath ) cty line + depth 1 )
+                ( __dtor_release st ( pl_make ( pl_var place ) cpath ) cty line + depth 1 )
                 ( wv_trunc g_capty_stk sn )
                 = g_capty_f f0
             } {}
@@ -34726,43 +34852,45 @@ inline @ st_nextv i st i v → i {
 
 // The value at `place`, of type `t`, is released here: each destructor of
 // the program's own it runs is applied - its own first, then its fields'
-// (the drop glue), an element's, a payload's.
-@ eng_dtor_release i st i place i t i line i depth → v {
-    ? | | < t 0 > depth 6 == ( et_kind t ) EK_SCALAR { ^ } {}
-    // (A closure value released: its environment releases what it holds by
-    // value - a `sink` parameter the body captured, `mkf`'s `\ → { … h … }`
-    // - and each of those runs its `% Drop` (nurlc's retcap sweep, agora
-    // #919). The closure's type says nothing of its captures: they are
-    // typed from the body's own, g_capty_f. A capture by pointer is a
-    // pointer, which reaches no destructor. AGORA-869.)
-    ? == ( et_kind t ) EK_CLOSURE {
-        : i cav ( st_av st ( pl_var place ) )
-        ? == cav 0 { ^ } {}
-        : i cl ( wv_new )
-        ( closures_in ( av_held cav ) cl )
-        // (The bodies it may be. Each releases its captures from the first to the last, and
-        // so they are gone through together: the first of each, then the second. Every
-        // order that a run has is in that one, and a place is released once whatever the
-        // ways to it: a closure that may be any of n, made of itself three times, took n to
-        // the fourth, one body after the other. AGORA-2247)
-        : i fs ( wv_new )
-        : ~ i most 0
-        : ~ i c 0
-        ~ < c ( wv_len cl ) {
-            : i f ( wv_at cl + c 1 )
-            ? & >= f 0 == ( wv_at cl c ) ( pl_path place ) {
-                ( wv_push fs f )
-                ? > ( ef_ncap f ) most { = most ( ef_ncap f ) } {}
-            } {}
-            = c + c 2
-        }
-        ( wv_drop cl )
-        : ~ i i 0
-        ~ < i most { ( __dtor_capture st place ( av_held cav ) fs i line depth ) = i + i 1 }
-        ( wv_drop fs )
-        ^
+// (the drop glue), an element's, a payload's, and what the closures in it
+// captured.
+@ eng_dtor_release i st i place i t i line → v {
+    : i av ( st_av st ( pl_var place ) )
+    : i held ? == av 0 0 ( av_held av )
+    : i bases0 g_dr_bases
+    : i types0 g_dr_types
+    : i met0 g_dr_met
+    : i f0 g_capty_f
+    = g_dr_bases ( wv_new )
+    = g_dr_types ( wv_new )
+    = g_dr_met ( wv_new )
+    : ~ b folded F
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        ? ( he_is_clo he ) {
+            ? == ( ep_last ( he_path he ) ) ( ee_str `^g` ) { = folded T } {}
+            ? ( __clo_has_dtor ( el_place ( he_loan he ) ) ) { ( wv_push g_dr_bases ( ep_parent ( he_path he ) ) ) } {}
+        } {}
+        = k + k 1
+    }
+    ? ( __dtor_runs ( pl_path place ) t ) {
+        ( __dtor_release st place t line 0 )
+        // (Closures that are not at their own places, ep_fold: the order among them is
+        // not known. Released twice, each comes after each other one.)
+        ? && folded != 0 ( wv_len g_dr_bases ) { ( wv_trunc g_dr_types 0 ) ( wv_trunc g_dr_met 0 ) ( __dtor_release st place t line 0 ) } {}
     } {}
-    ? == depth 0 { ? ! ( et_reaches_dtor t 0 ) { ^ } {} } {}
+    ( wv_drop g_dr_bases )
+    ( wv_drop g_dr_types )
+    ( wv_drop g_dr_met )
+    = g_dr_bases bases0
+    = g_dr_types types0
+    = g_dr_met met0
+    = g_capty_f f0
+}
+
+@ __dtor_release i st i place i t i line i depth → v {
+    ? | < t 0 == ( et_kind t ) EK_SCALAR { ^ } {}
     : i vid ( pl_var place )
     : i path ( pl_path place )
     // (a part taken out - a payload matched out, a field a `sink` took -
@@ -34774,6 +34902,15 @@ inline @ st_nextv i st i v → i {
         ? & == ( pl_var gp ) vid ( ep_prefix ( pl_path gp ) path ) { ^ } {}
         = g + g 1
     }
+    : b clo == ( et_kind t ) EK_CLOSURE
+    // (A type that holds itself has no end. Further in than paths are followed, what one
+    // value of a type reads and changes, another does.)
+    ? && > depth 6 ! clo {
+        ? ( __wv_has g_dr_types t ) { ^ } {}
+        ( wv_push g_dr_types t )
+    } {}
+    ( __dtor_closures st place t line depth )
+    ? clo { ^ } {}
     : i f ( et_dtor_fn t )
     ? >= f 0 { ? != f g_ec_f {
             // (a destructor that may panic unwinds this frame from where
@@ -34786,14 +34923,14 @@ inline @ st_nextv i st i v → i {
     : i kind ( et_kind t )
     ? || || == kind EK_VEC == kind EK_BOX == kind EK_OPT {
         : i e ? == kind EK_OPT ( ee_pay g_etn_T 0 ) EE_STAR
-        ( eng_dtor_release st ( pl_make vid ( ep_child path e ) ) ( et_at t ET_E1 ) line + depth 1 )
+        ( __dtor_part st vid ( ep_child path e ) ( et_at t ET_E1 ) line depth )
         ^
     } {}
     ? & & == kind EK_NAMED ( et_flag t ETF_STRUCT ) ! ( __is_libh ( eng_str ( et_at t ET_NAME ) ) ) {
         : ~ i k 0
         ~ < k ( et_at t ET_F_N ) {
             : i ft ( et_field_ty t k )
-            ? ( et_reaches_dtor ft 0 ) { ( eng_dtor_release st ( pl_make vid ( ep_child path ( ee_of ( et_field_name t k ) ) ) ) ft line + depth 1 ) } {}
+            ( __dtor_part st vid ( ep_child path ( ee_of ( et_field_name t k ) ) ) ft line depth )
             = k + k 1
         }
     } {}
@@ -34802,8 +34939,8 @@ inline @ st_nextv i st i v → i {
     ? == kind EK_RES {
         : i pt ( et_at t ET_E1 )
         : i et ( et_at t ET_E2 )
-        ? & != pt ET_NONE ( et_reaches_dtor pt 0 ) { ( eng_dtor_release st ( pl_make vid ( ep_child path ( ee_pay g_etn_T 0 ) ) ) pt line + depth 1 ) } {}
-        ? & != et ET_NONE ( et_reaches_dtor et 0 ) { ( eng_dtor_release st ( pl_make vid ( ep_child path ( ee_pay g_etn_F 0 ) ) ) et line + depth 1 ) } {}
+        ( __dtor_part st vid ( ep_child path ( ee_pay g_etn_T 0 ) ) pt line depth )
+        ( __dtor_part st vid ( ep_child path ( ee_pay g_etn_F 0 ) ) et line depth )
         ^
     } {}
     ? & == kind EK_NAMED ( et_flag t ETF_ENUM ) {
@@ -34813,7 +34950,7 @@ inline @ st_nextv i st i v → i {
             : ~ i k 0
             ~ < k ( wv_at g_et_w + at 1 ) {
                 : i pt ( et_of ( wv_at g_et_w + + at 2 k ) )
-                ? & != pt ET_NONE ( et_reaches_dtor pt 0 ) { ( eng_dtor_release st ( pl_make vid ( ep_child path ( ee_pay ( wv_at g_et_w at ) k ) ) ) pt line + depth 1 ) } {}
+                ( __dtor_part st vid ( ep_child path ( ee_pay ( wv_at g_et_w at ) k ) ) pt line depth )
                 = k + k 1
             }
             = v + v 1
@@ -34826,8 +34963,13 @@ inline @ st_nextv i st i v → i {
     // dtor_parts, AGORA-877)
     ? & == kind EK_NAMED ( et_flag t ETF_HANDLE ) {
         : i pt ( et_at t ET_E1 )
-        ? & != pt ET_NONE ( et_reaches_dtor pt 0 ) { ( eng_dtor_release st ( pl_make vid ( ep_child path EE_STAR ) ) pt line + depth 1 ) } {}
+        ( __dtor_part st vid ( ep_child path EE_STAR ) pt line depth )
     } {}
+}
+
+// …its part at `path`, of type `t`, if anything runs there.
+@ __dtor_part i st i vid i path i t i line i depth → v {
+    ? ( __dtor_runs path t ) { ( __dtor_release st ( pl_make vid path ) t line + depth 1 ) } {}
 }
 
 // The destructor `f` runs on the value at `place`: what it reads of its
@@ -34969,19 +35111,7 @@ inline @ st_nextv i st i v → i {
 // behind?
 @ __exit_ordered i st i av i ty → b {
     ? | < ty 0 != 0 ( wv_at st ST_LEFT ) { ^ T } {}
-    ? != ( et_kind ty ) EK_CLOSURE { ^ ( et_reaches_dtor ty 0 ) } {}
-    : i cl ( wv_new )
-    ( closures_in ( av_held av ) cl )
-    : ~ b r F
-    : ~ i c 1
-    ~ & ! r < c ( wv_len cl ) {
-        : i f ( wv_at cl c )
-        : ~ i i 0
-        ~ && && ! r >= f 0 < i ( ef_ncap f ) { = r ( et_reaches_dtor ( efp_ty f i ) 0 ) = i + i 1 }
-        = c + c 2
-    }
-    ( wv_drop cl )
-    ^ r
+    ^ ( eng_release_runs av ty )
 }
 
 // The loans that the releases of a way out ended so far, in `st`'s set.
@@ -35008,7 +35138,7 @@ inline @ st_nextv i st i v → i {
                 // (one moved on some paths only is dropped on the others)
                 ( check_live st 0 ( av_held av ) WK_DROP vid line )
             } {}
-            ( eng_dtor_release st ( pl_make vid 0 ) ty line 0 )
+            ( eng_dtor_release st ( pl_make vid 0 ) ty line )
             ? == ( av_own av ) OW_O {
                 = g_dd_hold ! ordered
                 ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE line EC_RET 0 )
@@ -35030,7 +35160,7 @@ inline @ st_nextv i st i v → i {
         ? || == ( fp_mode p ) PM_SINK ( fx_has ( fp_vid p ) FX_FRAME_DROPS ) {
             : i vid ( fp_vid p )
             : i av ( st_av st vid )
-            ? & != av 0 == ( av_own av ) OW_P { ( eng_dtor_release st ( pl_make vid 0 ) ( fv_ty vid ) line 0 ) } {}
+            ? & != av 0 == ( av_own av ) OW_P { ( eng_dtor_release st ( pl_make vid 0 ) ( fv_ty vid ) line ) } {}
         } {}
         = p + p 1
     }
@@ -35211,7 +35341,7 @@ inline @ st_nextv i st i v → i {
     ? | == own OW_O == own OW_X {
         : i ty ( fv_ty vid )
         ? & & != ( av_held av ) 0 == ( et_kind ty ) EK_NAMED & != ty ET_NONE ( et_flag ty ETF_UDROP ) { ( check_live st 0 ( av_held av ) WK_DROP vid line ) } {}
-        ( eng_dtor_release st pl ty line 0 )
+        ( eng_dtor_release st pl ty line )
     } {}
     ? == own OW_O { ( eng_effect_as st pl EF_REPLACE line EC_RET xl ) } {}
     ( eng_effect_as st pl EF_END line EC_RET xl )
@@ -36240,7 +36370,7 @@ inline @ st_nextv i st i v → i {
                     // paths only is dropped on the others
                     ( check_live st 0 ( av_held av ) WK_DROP vid line )
                 } {}
-                ( eng_dtor_release st ( pl_make vid 0 ) vty line 0 )
+                ( eng_dtor_release st ( pl_make vid 0 ) vty line )
             } {}
             // (what it ends ended at the block's end: its last line - the
             // IR has none for the closing brace)
@@ -36827,8 +36957,8 @@ inline @ st_nextv i st i v → i {
                 : i sty ( fv_ty sv )
                 // (a temporary - a call's result - only: a binding named as
                 // the tail, `? c { hs } {}`, is lent to the arm, not released)
-                ? & & & == ( fv_kind sv ) VK_TEMP == ( st_own st sv ) OW_O != sty ET_NONE ( et_reaches_dtor sty 0 ) {
-                    ( eng_dtor_release st ( pl_make sv 0 ) sty ln 0 )
+                ? & & == ( fv_kind sv ) VK_TEMP == ( st_own st sv ) OW_O ( eng_release_runs ( st_av st sv ) sty ) {
+                    ( eng_dtor_release st ( pl_make sv 0 ) sty ln )
                     ( eng_effect st ( pl_make sv 0 ) EF_REPLACE ln 0 )
                     ( st_put st sv ( av_make OW_D 0 0 0 F ) )
                     ^
@@ -37115,7 +37245,7 @@ inline @ st_nextv i st i v → i {
             // (the old value is released: its destructor runs on it. One that
             // moved on some paths only is, on the others, and what was lent out
             // of it there ends)
-            ( eng_dtor_release st target vty ln 0 )
+            ( eng_dtor_release st target vty ln )
             ? != cown OW_X { ( eng_handover st target at dead0 ) } {}
             ( eng_effect_as st target EF_REPLACE ln EC_ASSIGN 0 )
         } {}
@@ -37393,7 +37523,7 @@ inline @ st_nextv i st i v → i {
             ? & == ( pl_var gp ) vid ( ep_prefix ( pl_path gp ) path ) { = refill T } {}
             = gi + gi 1
         }
-        ? ! refill { ( eng_dtor_release st target fty ln 0 ) } {}
+        ? ! refill { ( eng_dtor_release st target fty ln ) } {}
     } {}
     // (…a store through a raw pointer, where the engine reads raw bodies:
     // the value it replaces goes to a binding read out of that part, as a
@@ -38437,7 +38567,7 @@ inline @ st_nextv i st i v → i {
         ? != g_fx_tmp_pays 0 { ( eng_pays_go st vid ln ) } {}
         : i own ( st_own st vid )
         ? == own OW_O {
-            ( eng_dtor_release st ( pl_make vid 0 ) ( fv_ty vid ) ln 0 )
+            ( eng_dtor_release st ( pl_make vid 0 ) ( fv_ty vid ) ln )
             ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE ln EC_REL 0 )
             ( st_put st vid ( av_make OW_D 0 0 0 F ) )
             ( mv_note vid ln MV_REL 0 0 )
@@ -38732,10 +38862,9 @@ inline @ st_nextv i st i v → i {
     ( wv_push g_sm_w 0 )
     : ~ i n 0
     : ~ s rest ( nurl_str_cat modes `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ( wv_push g_sm_w ? ( seq w `inout` ) PM_INOUT ? ( seq w `sink` ) PM_SINK PM_IN )
         = n + n 1
     }
@@ -38840,10 +38969,9 @@ inline @ st_nextv i st i v → i {
 // The numbers below `n` among the words of `text`, onto `out`.
 @ __ws_idx s text i n i out → v {
     : ~ s rest ( nurl_str_cat text `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? ( eng_digits w ) {
             : i x ( nurl_str_to_int w )
             ? < x n { ( wv_push out x ) } {}
@@ -38916,10 +39044,9 @@ inline @ st_nextv i st i v → i {
     : s ks ( nurl_str_int k )
     : ~ b known F
     : ~ s rest ( nurl_str_cat pf `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? ( seq w ks ) { ^ T } {}
         ? != 0 ( nurl_str_starts w ( nurl_str_cat ks `.` ) ) {
             = known T
@@ -39076,10 +39203,9 @@ inline @ st_nextv i st i v → i {
     ~ < k ( wv_len tmp ) { ( eng_derive_eff effects ? ( str_contains_word sy ( nurl_str_int ( wv_at tmp k ) ) ) -1 regions ( wv_at tmp k ) ( efp_ty fi ( wv_at tmp k ) ) pf T EF_REALLOC `*` ) = k + k 1 }
     // `k.a.b`: a part of parameter k the callee releases
     : ~ s rest ( ws_get f tmpl `drops` n )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : i dot ( nurl_str_find w `.` )
         : s ks ? < dot 0 w ( nurl_str_slice w 0 dot )
         : ~ b digits & > ( nurl_str_len ks ) 0 ( eng_digits ks )
@@ -39766,13 +39892,12 @@ inline @ st_nextv i st i v → i {
     ^ ( tp3 pi p3 kind )
 }
 
-// A held path as a summary keeps it: at most six elements, the body
-// marker kept at the end of a longer one.
-@ mark_path i he → i { ^ ? ( el_is_text ( he_loan he ) ) ( ep_take ( he_path he ) 6 ) ( clo_path ( he_path he ) ) }
-
-@ clo_path i hp → i {
-    ? <= ( ep_len hp ) 6 { ^ hp } {}
-    ^ ( ep_child ( ep_take hp 5 ) ( ee_str `^f` ) )
+// A held path as a summary keeps it: three elements, and where it goes through a closure
+// six, for the closure's mark and for what it holds alike (ep_fold).
+@ sum_held_path i he → i {
+    : i hp ( he_path he )
+    ? ( el_is_text ( he_loan he ) ) { ^ ( ep_take hp 6 ) } {}
+    ^ ? == 0 & ( ep_flags hp ) EPF_CAP ( ep_take hp 3 ) ( ep_fold hp 6 )
 }
 
 // The run of function `f` under the summaries as they stand: its
@@ -40125,10 +40250,6 @@ inline @ st_nextv i st i v → i {
     ( __eng_mark_rets 0 g_ec_n aggs )
     // (…nested: a whole temporary operand of a marked literal that is a
     // literal itself; to a fixed point)
-    // (the variables a literal is made for)
-    : i made ( im_new )
-    : ~ i q 0
-    ~ < q ( wv_len aggs ) { ( im_put made ( ec + ( wv_at aggs q ) 1 ) 1 ) = q + q 1 }
     : ~ b more T
     ~ more {
         = more F
@@ -40141,9 +40262,13 @@ inline @ st_nextv i st i v → i {
                 : ~ i i 0
                 ~ < i n {
                     : i op ( eng_op ( ec + + rv 4 i ) )
-                    ? & & & ( op_is_place op ) == ( pl_path op ) 0 ! ( fx_has ( pl_var op ) FX_RET_AGG ) != 0 ( im_get made ( pl_var op ) 0 ) {
-                        ( fx_set ( pl_var op ) FX_RET_AGG )
-                        = more T
+                    ? & & ( op_is_place op ) == ( pl_path op ) 0 ! ( fx_has ( pl_var op ) FX_RET_AGG ) {
+                        : i ov ( pl_var op )
+                        : ~ i j 0
+                        ~ < j ( wv_len aggs ) {
+                            ? == ( ec + ( wv_at aggs j ) 1 ) ov { ( fx_set ov FX_RET_AGG ) = more T } {}
+                            = j + j 1
+                        }
                     } {}
                     = i + i 1
                 }
@@ -40151,7 +40276,6 @@ inline @ st_nextv i st i v → i {
             = k + k 1
         }
     }
-    ( wv_drop made )
     ( wv_drop aggs )
 }
 
@@ -40315,7 +40439,7 @@ inline @ st_nextv i st i v → i {
         ~ < k ( sq_len held ) {
             : i he ( sq_at held k )
             // the closure bodies the result may run
-            ? == ( el_kind ( he_loan he ) ) LK_CLO { = rclos ( sq_add rclos ( tp2 ( mark_path he ) ( el_place ( he_loan he ) ) ) ) } {}
+            ? == ( el_kind ( he_loan he ) ) LK_CLO { = rclos ( sq_add rclos ( tp2 ( sum_held_path he ) ( el_place ( he_loan he ) ) ) ) } {}
             = k + k 1
         }
         ? | == own OW_O == own OW_P { ? | == res RES_NONE == res RES_OWN { = res RES_OWN } {} } {
@@ -40341,7 +40465,7 @@ inline @ st_nextv i st i v → i {
             // a field beside it, holds none of it - AGORA-1364)
             : b roomless & & >= pl 0 | == ( tp_at pl 3 2 ) LK_HELD == ( tp_at pl 3 2 ) LK_HELDIN ( et_held_roomless ( eng_ty_at g_f_ret ( he_path he ) ) )
             ? & >= pl 0 ! roomless {
-                = rholds ( sq_add rholds ( tp4 ( ep_take ( he_path he ) 3 ) ( tp_at pl 3 0 ) ( tp_at pl 3 1 ) ( tp_at pl 3 2 ) ) )
+                = rholds ( sq_add rholds ( tp4 ( sum_held_path he ) ( tp_at pl 3 0 ) ( tp_at pl 3 1 ) ( tp_at pl 3 2 ) ) )
             } {}
             = k + k 1
         }
@@ -40442,7 +40566,7 @@ inline @ st_nextv i st i v → i {
                 ~ < k ( sq_len held ) {
                     : i he ( sq_at held k )
                     ? & == ( el_kind ( he_loan he ) ) LK_HELD == ( pl_var ( el_place ( he_loan he ) ) ) - -1 ( fp_vid j ) { = keeps ( sq_add keeps j ) } {}
-                    ? == ( el_kind ( he_loan he ) ) LK_CLO { = sclos ( sq_add sclos ( tp3 j ( mark_path he ) ( el_place ( he_loan he ) ) ) ) } {
+                    ? == ( el_kind ( he_loan he ) ) LK_CLO { = sclos ( sq_add sclos ( tp3 j ( sum_held_path he ) ( el_place ( he_loan he ) ) ) ) } {
                         = stores ( __eng_store_of stores j he selfown )
                     }
                     = k + k 1
@@ -42848,10 +42972,9 @@ inline @ st_nextv i st i v → i {
 // a part of what the caller lent, which stays a view (`views`, __join_views).
 @ core_capture_envown i syms s caps s views → v {
     : ~ s rest ( nurl_str_cat caps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : s t ( nurl_sym_get syms nm )
         ? && && && ( __env_handle_ty t syms ) ! ( __is_capture_byref nm syms ) ! ( str_contains_word g_nc_own_caps nm ) ! ( str_contains_word views nm ) {
             ( core_capture_flag ( __core_in nm ) CORE_VF_ENVOWN F )
@@ -42865,10 +42988,9 @@ inline @ st_nextv i st i v → i {
 // 4, the closure takes them over as a `sink` takes its argument.
 @ core_capture_owned s owned → v {
     : ~ s rest ( nurl_str_cat owned `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i nm ( __core_in ( peek_word rest_ws ) )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i nm ( __core_in ( str_first_word rest ) )
+        = rest ( str_skip_word rest )
         ( core_capture_flag nm 4 T )
     }
 }
@@ -42959,10 +43081,9 @@ inline @ st_nextv i st i v → i {
     = g_core_lite_ok 0
     ( core_fn_ret ret_ty )
     = rest ( nurl_str_cat caps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm2 ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm2 ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ( core_var_new nm2 ( nurl_sym_get syms nm2 ) 3 0 line )
     }
     ? != 0 ( nurl_str_len g_nc_own_caps ) { ( core_capture_owned g_nc_own_caps ) } {}
@@ -43289,15 +43410,14 @@ unsafe @ __core_o s x → v {
 @ __core_hook_all s f i d → b {
     ? | | <= d 0 == 0 g_core_hookp == 0 ( nurl_sym_len g_core_hookp f ) { ^ F } {}
     : ~ s r ( str_skip_word ( nurl_sym_get g_core_hookp f ) )
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        : s w ( peek_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        : s w ( str_first_word r )
         ? == ( nurl_str_get w 0 ) 35 {
             ? ( __core_hook_ty_runs ( __core_str ( nurl_str_to_int ( nurl_str_slice w 1 - ( nurl_str_len w ) 1 ) ) ) ) { ^ F } {}
         } {
             ? ! ( __core_hook_all w - d 1 ) { ^ F } {}
         }
-        ( skip_word r_ws )
+        = r ( str_skip_word r )
     }
     ^ T
 }
@@ -43441,9 +43561,8 @@ unsafe @ __core_o s x → v {
 @ __core_retclo_mut_in i syms s f s seen → s {
     : ~ s out ``
     : ~ s rest ( nurl_sym_get2 g_pending_impl `retcloeff##` f )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : s w ? == ( nurl_str_get w0 0 ) 126 ( nurl_str_slice w0 1 - ( nurl_str_len w0 ) 1 ) ( nurl_str_cat w0 `` )
         // (`^…`: a handle that is no parameter's, the closure's own)
         ? != ( nurl_str_get w 0 ) 37 { continue } {}
@@ -48546,10 +48665,9 @@ unsafe @ core_flush i syms → v {
 // released through nurl_closure_drop (null-safe; frees nested envs too).
 @ mem_drop_closure_temps s temps → v {
     : ~ s rest ( nurl_str_cat temps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s reg ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s reg ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ( nurl_print `  call void @nurl_closure_drop(i8* ` ) ( nurl_print reg ) ( nurl_print `)` ) ( emit_dbg_eol )
     }
 }
@@ -48760,9 +48878,8 @@ unsafe @ core_flush i syms → v {
 @ __hand_forgets s words → s {
     : ~ s rest ( nurl_str_cat words `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? | != 0 ( nurl_str_starts w `j|` ) != 0 ( nurl_str_starts w `p|` ) {
             = out ( nurl_str_cat4 out ( nurl_str_slice w 0 1 ) `\t` ( nurl_str_cat ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 ) `\n` ) )
         } {}
@@ -48776,9 +48893,8 @@ unsafe @ core_flush i syms → v {
 @ __hand_viewed i syms s words → s {
     : ~ s rest ( nurl_str_cat words `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w `h|` ) {
             : s tail ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
             : i b1 ( nurl_str_find tail `|` )
@@ -48928,9 +49044,8 @@ unsafe @ core_flush i syms → v {
     ? == 0 g_user_drop_seen { ^ F } {}
     ? != 0 ( nurl_str_len envs ) { ^ T } {}
     : ~ s rest ( nurl_str_cat temps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w `c|` ) { ^ T } {}
         ? != 0 ( nurl_str_starts w `h|` ) {
             : s tail ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
@@ -48952,9 +49067,8 @@ unsafe @ core_flush i syms → v {
     : ~ s slot ``
     : ~ s moved ``
     : s own0 ( nurl_str_cat ( nurl_sym_get syms `__call_own0__` ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( nurl_str_starts w `j|` ) {
             ( __temp_moved cg slot moved )
             = slot ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
@@ -49733,10 +49847,9 @@ unsafe @ core_flush i syms → v {
 @ __kept_call_owned i syms s ic s ig s backs → b {
     ? ( __result_may_be_own syms ic ig ) { ^ T } {}
     : ~ s lent ? ( seq backs `-` ) `` ( mem_fn_lent_params syms ? != 0 ( nurl_sym_len2 syms ic `__body_done` ) ic ig )
-    : ~ Words lent_ws ( words_of lent )
-    ~ ( words_left lent_ws ) {
-        ? >= ( nurl_str_find ( nurl_str_cat backs `,` ) ( nurl_str_cat3 `,` ( peek_word lent_ws ) `,` ) ) 0 { ^ T } {}
-        ( skip_word lent_ws )
+    ~ != 0 ( nurl_str_len lent ) {
+        ? >= ( nurl_str_find ( nurl_str_cat backs `,` ) ( nurl_str_cat3 `,` ( str_first_word lent ) `,` ) ) 0 { ^ T } {}
+        = lent ( str_skip_word lent )
     }
     ^ F
 }
@@ -49770,9 +49883,8 @@ unsafe @ core_flush i syms → v {
         ( nurl_sym_def syms `__last_call_guard__` guard )
     } {}
     : ~ s rest ( nurl_str_cat words `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : ~ s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : ~ s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i b1 ( nurl_str_find w `|` ) : s owner ( nurl_str_slice w 0 b1 )
         = w ( nurl_str_slice w + b1 1 - - ( nurl_str_len w ) b1 1 )
         : i b2 ( nurl_str_find w `|` ) : s value ( nurl_str_slice w 0 b2 )
@@ -50168,9 +50280,8 @@ unsafe @ core_flush i syms → v {
     ? == 0 ( nurl_str_len ua ) { ^ v } {}
     : s cal ( str_first_word ua )
     : ~ s rest ( str_skip_word ua )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c1 ( nurl_str_find e `:` )
         : s k ( nurl_str_slice e 0 c1 )
         : s r1 ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 )
@@ -50265,9 +50376,8 @@ unsafe @ core_flush i syms → v {
     : s ua ( nurl_sym_get syms `__last_call_udargs__` )
     : s ical ( str_first_word ua )
     : ~ s rest ( str_skip_word ua )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         // (`k':#ud:#rc[:chain]` of the inner call `ical`.)
         : i c1 ( nurl_str_find e `:` )
         : s ik ( nurl_str_slice e 0 c1 )
@@ -50294,9 +50404,8 @@ unsafe @ core_flush i syms → v {
 @ __udrop_sink_params i syms s fname s sinks → v {
     ? | == 0 g_user_drop_seen == 0 ( nurl_str_len sinks ) { ^ v } {}
     : ~ s rest ( nurl_str_cat sinks `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i k ( nurl_str_to_int ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i k ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
         : s pn ( __nth_word ( nurl_sym_get syms `__fn_param_names__` ) k )
         ? != 0 ( nurl_str_len pn ) {
             : s lt ( nurl_llty ( nurl_sym_get syms pn ) )
@@ -50466,10 +50575,9 @@ unsafe @ core_flush i syms → v {
     ? == g_borrowck 0 { ^ } {}
     : ~ s caps ? == first_tt TT_BACKSLASH ( nurl_sym_get syms `__last_closure_caps__` )
     ? ( is_ident_tok first_tt ) ( nurl_sym_get2 syms first_val `__closure_caps` ) ``
-    : ~ Words caps_ws ( words_of caps )
-    ~ ( words_left caps_ws ) {
-        : s w ( peek_word caps_ws )
-        ( skip_word caps_ws )
+    ~ != 0 ( nurl_str_len caps ) {
+        : s w ( str_first_word caps )
+        = caps ( str_skip_word caps )
         ( bck_put ( nurl_str_cat4 `sk_` w `_` ( nurl_str_int line ) ) `1` )
         ( bck_stash_store w line `-` `0` `store` )
     }
@@ -50606,9 +50714,8 @@ unsafe @ core_flush i syms → v {
     = g_clolk_n + g_clolk_n 1
     ( nurl_sym_def g_pending_impl ( __cat_int `clolendnest##` k ) ( nurl_str_int g_loop_nest ) )
     : ~ s __la ( nurl_sym_get syms `__last_call_args__` )
-    : ~ Words __la_ws ( words_of __la )
-    ~ ( words_left __la_ws ) {
-        : s nm ( next_word __la_ws )
+    ~ != 0 ( nurl_str_len __la ) {
+        : s nm ( str_first_word __la ) = __la ( str_skip_word __la )
         ? & ! ( seq nm `-` ) != 0 ( __vec_sp ( nurl_sym_get syms nm ) ) { ( __clol_srcs_set ( nurl_str_cat3 g_clol_srcs ? == 0 ( nurl_str_len g_clol_srcs ) `` ` ` ( __cat2_int nm ` ` k ) ) ) } {}
     }
     = g_use_clo_cloneif 1
@@ -50640,10 +50747,9 @@ unsafe @ core_flush i syms → v {
 // next round may call it.
 @ __clolend_moved s name → v {
     : ~ s rest ( nurl_str_cat g_clol_srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s k ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq nm name ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat ? > g_loop_nest ( nurl_str_to_int ( nurl_sym_get g_pending_impl ( nurl_str_cat `clolendnest##` k ) ) ) `clolendbad##` `clolendmv##` k ) `1` ) } {}
     }
 }
@@ -50654,10 +50760,9 @@ unsafe @ core_flush i syms → v {
 // loop the binding is not in), asked at module end (__clolend_final).
 @ __clolend_pend s name s callee i idx → v {
     : ~ s rest ( nurl_str_cat g_clol_srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s k ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq nm name ) {
             : b deeper > g_loop_nest ( nurl_str_to_int ( nurl_sym_get g_pending_impl ( nurl_str_cat `clolendnest##` k ) ) )
             ( __clolend_event k ( nurl_str_cat3 ? deeper `L,` `P,` callee ( __cat_int `,` idx ) ) )
@@ -50666,7 +50771,9 @@ unsafe @ core_flush i syms → v {
 }
 
 @ __clolend_event s k s ev → v {
-    ( nurl_sym_append_word g_pending_impl ( nurl_str_cat `clolendev##` k ) ev )
+    : s key ( nurl_str_cat `clolendev##` k )
+    : s cur ( nurl_sym_get g_pending_impl key )
+    ( nurl_sym_def g_pending_impl key ? == 0 ( nurl_str_len cur ) ( nurl_str_cat ev `` ) ( nurl_str_cat3 cur ` ` ev ) )
 }
 
 // Does lend `k` keep its lend, now that every summary is final? Not if its
@@ -50678,9 +50785,8 @@ unsafe @ core_flush i syms → v {
     ? != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat `clolendbad##` ks ) ) { ^ F } {}
     : ~ s rest ( nurl_sym_get g_pending_impl ( nurl_str_cat `clolendev##` ks ) )
     : ~ b taken F
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ev ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ev ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq ev `C` ) { ? taken { ^ F } {} } {
             : s tl ( nurl_str_slice ev 2 - ( nurl_str_len ev ) 2 )
             : i cm ( nurl_str_find tl `,` )
@@ -50719,9 +50825,8 @@ unsafe @ core_flush i syms → v {
     ? == nvec 0 { ^ F } {}
     : ~ i nok 0
     : ~ s args ( nurl_sym_get syms `__last_call_args__` )
-    : ~ Words args_ws ( words_of args )
-    ~ ( words_left args_ws ) {
-        : s nm ( next_word args_ws )
+    ~ != 0 ( nurl_str_len args ) {
+        : s nm ( str_first_word args ) = args ( str_skip_word args )
         ? ! ( seq nm `-` ) {
             ? != 0 ( __vec_sp ( nurl_sym_get syms nm ) ) {
                 : s up ( mem_udrop_ptr_of syms nm )
@@ -50742,9 +50847,8 @@ unsafe @ core_flush i syms → v {
     ? == 0 ( nurl_str_len sb ) { ^ T } {}
     ? != ( nurl_str_get sb 0 ) 64 { ^ F } {}
     : ~ s rest ( bck_swap_char ( __recd syms nm `__pljr` ) 10 32 )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq w `-` ) { ^ F } {}
     }
     ^ T
@@ -50764,9 +50868,8 @@ unsafe @ core_flush i syms → v {
     } {}
     : ~ i nvec 0
     : ~ s ps ( nurl_sym_get syms `__fn_param_names__` )
-    : ~ Words ps_ws ( words_of ps )
-    ~ ( words_left ps_ws ) {
-        : s w ( next_word ps_ws )
+    ~ != 0 ( nurl_str_len ps ) {
+        : s w ( str_first_word ps ) = ps ( str_skip_word ps )
         : s t ( nurl_sym_get syms w )
         ? != 0 ( __vec_sp t ) { = nvec + nvec 1 } {
             ? | ( __is_handle_ty t ) | ( __type_needs_drop t g_root_syms ) == ( nurl_str_get t 0 ) 37 { ^ F } {}
@@ -50815,9 +50918,8 @@ unsafe @ core_flush i syms → v {
     ? == depth 0 {
         : s own ( nurl_str_cat own0 `` )
         : ~ s ra ( nurl_sym_get g_fn_ret_alias fname )
-        : ~ Words ra_ws ( words_of ra )
-        ~ ( words_left ra_ws ) {
-            : s w ( next_word ra_ws )
+        ~ != 0 ( nurl_str_len ra ) {
+            : s w ( str_first_word ra ) = ra ( str_skip_word ra )
             ? ! ( str_contains_word own w ) { ^ T } {}
         }
     } {}
@@ -50833,9 +50935,8 @@ unsafe @ core_flush i syms → v {
     // value, which the part summaries name as well.)
     ? & == depth 0 != 0 ( nurl_str_len via ) {
         : ~ s fw ( nurl_sym_get g_pending_impl ( nurl_str_cat `retfwd##` fname ) )
-        : ~ Words fw_ws ( words_of fw )
-        ~ ( words_left fw_ws ) {
-            : s e ( next_word fw_ws )
+        ~ != 0 ( nurl_str_len fw ) {
+            : s e ( str_first_word fw ) = fw ( str_skip_word fw )
             : i c1 ( nurl_str_find e `:` )
             : s cn ( nurl_str_slice e 0 c1 )
             : s tail ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 )
@@ -50848,9 +50949,8 @@ unsafe @ core_flush i syms → v {
         // every callee on the chain hands back the argument the next one
         // is; agora #777.)
         : ~ s fc ? == 0 g_retfwdc_n `` ( nurl_sym_get g_pending_impl ( nurl_str_cat `retfwdc##` fname ) )
-        : ~ Words fc_ws ( words_of fc )
-        ~ ( words_left fc_ws ) {
-            : s e ( next_word fc_ws )
+        ~ != 0 ( nurl_str_len fc ) {
+            : s e ( str_first_word fc ) = fc ( str_skip_word fc )
             : i c0 ( nurl_str_find e `:` )
             ? & > c0 0 ( str_contains_word via ( nurl_str_slice e 0 c0 ) ) {
                 : ~ s t ( nurl_str_cat e `` )
@@ -50955,9 +51055,8 @@ unsafe @ core_flush i syms → v {
                 : s via ( nurl_sym_get g_pending_impl ( nurl_str_cat `retvia##` f ) )
                 ? != 0 ( nurl_str_len via ) {
                     : ~ s fw ( nurl_sym_get g_pending_impl ( nurl_str_cat `retfwd##` f ) )
-                    : ~ Words fw_ws ( words_of fw )
-                    ~ ( words_left fw_ws ) {
-                        : s e ( next_word fw_ws )
+                    ~ != 0 ( nurl_str_len fw ) {
+                        : s e ( str_first_word fw ) = fw ( str_skip_word fw )
                         : i c1 ( nurl_str_find e `:` )
                         : s cn ( nurl_str_slice e 0 c1 )
                         : s tail ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 )
@@ -51021,16 +51120,14 @@ unsafe @ core_flush i syms → v {
         ? && != 0 ( nurl_sym_len2 g_pending_impl `retread##` fname ) ! && g_backs_whole != 0 ( nurl_sym_len2 g_pending_impl `retreadp##` fname ) { ^ F } {}
         : s own ( nurl_str_cat3 ( nurl_sym_get g_fn_sink fname ) ` ` ( nurl_sym_get g_fn_keeps fname ) )
         : ~ s part ( nurl_sym_get g_pending_impl ( nurl_str_cat `retpart##` fname ) )
-        : ~ Words part_ws ( words_of part )
-        ~ ( words_left part_ws ) {
-            : s w ( next_word part_ws )
+        ~ != 0 ( nurl_str_len part ) {
+            : s w ( str_first_word part ) = part ( str_skip_word part )
             ? ! ( str_contains_word own w ) { ^ F } {}
         }
     } {}
     : ~ s via ( nurl_sym_get g_pending_impl ( nurl_str_cat `retvia##` fname ) )
-    : ~ Words via_ws ( words_of via )
-    ~ ( words_left via_ws ) {
-        : s c ( next_word via_ws )
+    ~ != 0 ( nurl_str_len via ) {
+        : s c ( str_first_word via ) = via ( str_skip_word via )
         ? ! ( mem_fn_lends_params syms c whole + depth 1 ) { ^ F } {}
     }
     ^ T
@@ -51069,9 +51166,8 @@ unsafe @ core_flush i syms → v {
     : s own ? == 0 ( nurl_str_len __scp ) ( nurl_str_cat3 ( nurl_sym_get g_fn_sink fname ) ` ` ( nurl_sym_get g_fn_keeps fname ) ) ( nurl_str_cat4 ( nurl_sym_get g_fn_sink fname ) ` ` ( nurl_sym_get g_fn_keeps fname ) ( nurl_str_cat ` ` __scp ) )
     : ~ s rest ( nurl_str_cat4 __ra ` ` __rl ( nurl_str_cat4 ` ` __rp ` ` ( nurl_str_cat3 __rpm ` ` __rd ) ) )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & & != 0 ( nurl_str_len w ) ! ( str_contains_word own w ) ! ( str_contains_word out w )
         { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
@@ -51096,9 +51192,8 @@ unsafe @ core_flush i syms → v {
     ( nurl_str_cat3 ` ` ( nurl_sym_get g_pending_impl ( nurl_str_cat `retpart##` fname ) )
     ( nurl_str_cat ` ` ( nurl_sym_get g_pending_impl ( nurl_str_cat `retread##` fname ) ) ) ) )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & & != 0 ( nurl_str_len w ) ! ( str_contains_word own w ) ! ( str_contains_word out w )
         { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
@@ -51141,9 +51236,8 @@ unsafe @ core_flush i syms → v {
     : ~ i mm 0
     : ~ b big F
     : ~ s rest ( mem_fn_lend_sources fname )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i k ( nurl_str_to_int w )
         ? & >= k 0 <= k 30 { = mm | mm << 1 k } { = big T }
     }
@@ -51200,9 +51294,8 @@ unsafe @ core_flush i syms → v {
     : s who ? != 0 ( nurl_sym_len2 syms cn `__body_done` ) cn gn
     : ~ s rest ( nurl_sym_get syms `__last_call_args__` )
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ( seq w name ) ( __lends_whole_and_part who k ) { ^ T } {}
         = k + k 1
     }
@@ -51276,9 +51369,8 @@ unsafe @ core_flush i syms → v {
             : s fn ( __next_word fr_v fr_p )
             : s pk ( nurl_str_cat `retpart##` fn )
             : ~ s er ( nurl_sym_get g_pending_impl ( nurl_str_cat `retfwd##` fn ) )
-            : ~ Words er_ws ( words_of er )
-            ~ ( words_left er_ws ) {
-                : s e ( next_word er_ws )
+            ~ != 0 ( nurl_str_len er ) {
+                : s e ( str_first_word er ) = er ( str_skip_word er )
                 : i c1 ( nurl_str_find e `:` )
                 : s cn ( nurl_str_slice e 0 c1 )
                 : s tail ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 )
@@ -51296,9 +51388,8 @@ unsafe @ core_flush i syms → v {
             // answers only grow — and is not asked again: `retfwdcok##`.)
             : ~ s ec ? == 0 g_retfwdc_n `` ( nurl_sym_get g_pending_impl ( nurl_str_cat `retfwdc##` fn ) )
             : s okk ( nurl_str_cat `retfwdcok##` fn )
-            : ~ Words ec_ws ( words_of ec )
-            ~ ( words_left ec_ws ) {
-                : s e ( next_word ec_ws )
+            ~ != 0 ( nurl_str_len ec ) {
+                : s e ( str_first_word ec ) = ec ( str_skip_word ec )
                 : ~ s t ( nurl_str_cat e `` )
                 : ~ b ok ! ( nurl_sym_has_word g_pending_impl okk e )
                 : ~ b more T
@@ -51369,9 +51460,8 @@ unsafe @ core_flush i syms → v {
         // (…and a walk that found nothing, for every function it met.)
         ? ! __hd {
             : ~ s vis ( nurl_str_cat g_hd_vis `` )
-            : ~ Words vis_ws ( words_of vis )
-            ~ ( words_left vis_ws ) {
-                : s w ( next_word vis_ws )
+            ~ != 0 ( nurl_str_len vis ) {
+                : s w ( str_first_word vis ) = vis ( str_skip_word vis )
                 ? == 0 ( nurl_sym_len2 g_pending_impl `hdynmemo##` w ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `hdynmemo##` w ) `0` ) } {}
             }
         } {}
@@ -51398,21 +51488,19 @@ unsafe @ core_flush i syms → v {
                 // A binding handed back as it came from a call (mem_hown_dyn_if):
                 // per call exactly when that call may lend.
                 : ~ s cond ( nurl_sym_get g_pending_impl ( nurl_str_cat `retdynif##` f ) )
-                : ~ Words cond_ws ( words_of cond )
-                ~ ( words_left cond_ws ) {
-                    : s c ( next_word cond_ws )
-                    : s g ( next_word cond_ws )
+                ~ != 0 ( nurl_str_len cond ) {
+                    : s c ( str_first_word cond ) = cond ( str_skip_word cond )
+                    : s g ( str_first_word cond ) = cond ( str_skip_word cond )
                     ? ( __callee_lent syms c g ) { ^ T } {}
                     = work ( nurl_str_cat4 work ` ` c ( nurl_str_cat ` ` g ) )
                 }
                 // A result copied where a call lent from a value this frame owns
                 // (mem_hown_dyn_lend): per call exactly when that call can lend so.
                 : ~ s lt ( nurl_sym_get g_pending_impl ( nurl_str_cat `retdynlend##` f ) )
-                : ~ Words lt_ws ( words_of lt )
-                ~ ( words_left lt_ws ) {
-                    : s c ( next_word lt_ws )
-                    : s g ( next_word lt_ws )
-                    : s ix ( next_word lt_ws )
+                ~ != 0 ( nurl_str_len lt ) {
+                    : s c ( str_first_word lt ) = lt ( str_skip_word lt )
+                    : s g ( str_first_word lt ) = lt ( str_skip_word lt )
+                    : s ix ( str_first_word lt ) = lt ( str_skip_word lt )
                     : s who ? != 0 ( nurl_sym_len2 syms c `__body_done` ) c g
                     ? != 0 ( mem_fn_lend_kind syms who ( nurl_str_to_int ix ) ) { ^ T } {}
                 }
@@ -51434,9 +51522,8 @@ unsafe @ core_flush i syms → v {
     : ~ b lends F
     : ~ b owns != 0 ( nurl_sym_len2 g_pending_impl `retownnv##` f )
     : ~ s via ( nurl_sym_get g_pending_impl ( nurl_str_cat `retvia##` f ) )
-    : ~ Words via_ws ( words_of via )
-    ~ ( words_left via_ws ) {
-        : s c ( next_word via_ws )
+    ~ != 0 ( nurl_str_len via ) {
+        : s c ( str_first_word via ) = via ( str_skip_word via )
         ? ( __callee_lent syms c c ) { = lends T } { = owns T }
     }
     ? != 0 ( nurl_sym_len2 g_pending_impl `retplend##` f ) { = lends T } {}
@@ -51448,10 +51535,9 @@ unsafe @ core_flush i syms → v {
     ? ! lends { ^ F } {}
     ? owns { ^ T } {}
     : ~ s cond ( nurl_sym_get g_pending_impl ( nurl_str_cat `retdynif##` f ) )
-    : ~ Words cond_ws ( words_of cond )
-    ~ ( words_left cond_ws ) {
-        : s c ( next_word cond_ws )
-        : s g ( next_word cond_ws )
+    ~ != 0 ( nurl_str_len cond ) {
+        : s c ( str_first_word cond ) = cond ( str_skip_word cond )
+        : s g ( str_first_word cond ) = cond ( str_skip_word cond )
         ? ! ( __callee_lent syms c g ) { ^ T } {}
     }
     ^ F
@@ -51464,9 +51550,8 @@ unsafe @ core_flush i syms → v {
     // caller's: a lend.
     : ~ s rl ( nurl_sym_get g_pending_impl ( nurl_str_cat `retlend##` callee ) )
     : s own ( nurl_str_cat3 ( nurl_sym_get g_fn_sink callee ) ` ` ( nurl_sym_get g_fn_keeps callee ) )
-    : ~ Words rl_ws ( words_of rl )
-    ~ ( words_left rl_ws ) {
-        : s w ( next_word rl_ws )
+    ~ != 0 ( nurl_str_len rl ) {
+        : s w ( str_first_word rl ) = rl ( str_skip_word rl )
         ? ! ( str_contains_word own w ) { ^ T } {}
     }
     ^ F
@@ -51658,13 +51743,12 @@ unsafe @ core_flush i syms → v {
     : ~ i bad 0
     : ~ i wt 0
     : ~ i none 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s kind ( next_word rest_ws )
-        : s callee ( next_word rest_ws )
-        : s generic ( next_word rest_ws )
-        : s index ( next_word rest_ws )
-        : s wv ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s kind ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s callee ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s generic ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s index ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s wv ( str_first_word rest ) = rest ( str_skip_word rest )
         = n + n 1
         : ~ i f ( ef_find ( eng_intern callee ) )
         ? & < f 0 ! ( seq generic `-` ) { = f ( ef_find ( eng_intern generic ) ) } {}
@@ -51692,12 +51776,11 @@ unsafe @ core_flush i syms → v {
     : ~ i n 0
     : ~ i bad 0
     : ~ i none 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s callee ( next_word rest_ws )
-        : s generic ( next_word rest_ws )
-        : s wl ( next_word rest_ws )
-        : s wd ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s callee ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s generic ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s wl ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s wd ( str_first_word rest ) = rest ( str_skip_word rest )
         = n + n 1
         : ~ i f ( ef_find ( eng_intern callee ) )
         ? & < f 0 ! ( seq generic `-` ) { = f ( ef_find ( eng_intern generic ) ) } {}
@@ -51818,19 +51901,17 @@ unsafe @ core_flush i syms → v {
     }
     // `@.__nurl_retone.N` (mem_hown_one_answer).
     : ~ s rones ( nurl_sym_get g_pending_impl `retones` )
-    : ~ Words rones_ws ( words_of rones )
-    ~ ( words_left rones_ws ) {
-        : s ro ( next_word rones_ws )
+    ~ != 0 ( nurl_str_len rones ) {
+        : s ro ( str_first_word rones ) = rones ( str_skip_word rones )
         ( nurl_print `@.__nurl_retone.` ) ( nurl_print_int ( retown_flag ro ro ) )
         ( nurl_print ` = private constant i1 ` ) ( nurl_print ? == 0 ( nurl_sym_len2 g_pending_impl `retdyn##` ro ) `true` `false` ) ( nurl_print `\n` )
     }
     // `@.__nurl_retclo.N` (retclo_flag): the closure a function hands back
     // is its caller's unless every closure `^` it has lends (agora #552).
     : ~ s rcf ( nurl_sym_get g_pending_impl `retcloflags` )
-    : ~ Words rcf_ws ( words_of rcf )
-    ~ ( words_left rcf_ws ) {
-        : s rcn ( next_word rcf_ws )
-        : s rcc ( next_word rcf_ws )
+    ~ != 0 ( nurl_str_len rcf ) {
+        : s rcn ( str_first_word rcf ) = rcf ( str_skip_word rcf )
+        : s rcc ( str_first_word rcf ) = rcf ( str_skip_word rcf )
         : b rc_lent & != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat `retclolend##` rcc ) ) == 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat `retcloown##` rcc ) )
         ( nurl_print `@.__nurl_retclo.` ) ( nurl_print rcn )
         ( nurl_print ` = private constant i1 ` ) ( nurl_print ? rc_lent `false` `true` ) ( nurl_print `\n` )
@@ -51924,9 +52005,8 @@ unsafe @ core_flush i syms → v {
             ? & & == 0 ( nurl_sym_len g_pending_impl vkey ) ( __am_marked mfn midx ) ( nurl_sym_has_word g_fn_sink mfn midx ) {
                 : ~ b must F
                 : ~ s sites ( nurl_sym_get g_pending_impl ( nurl_str_cat4 `amsite##` mfn `##` midx ) )
-                : ~ Words sites_ws ( words_of sites )
-                ~ & ! must ( words_left sites_ws ) {
-                    : s st ( next_word sites_ws )
+                ~ & ! must != 0 ( nurl_str_len sites ) {
+                    : s st ( str_first_word sites ) = sites ( str_skip_word sites )
                     : i c ( nurl_str_find st `:` )
                     ? >= c 0 {
                         : s cal ( nurl_str_slice st 0 c )
@@ -52096,11 +52176,10 @@ unsafe @ core_flush i syms → v {
 
 @ mem_emit_string_arg_transfers i cg s transfers → v {
     : ~ s rest ( nurl_str_cat transfers `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s slot ( next_word rest_ws )
-        : s flag ( next_word rest_ws )
-        : s value ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s flag ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s value ( str_first_word rest ) = rest ( str_skip_word rest )
         // One call the writer drops when the callee turns out not to take
         // the string (the common case): the slot is emptied and its
         // journal entry forgotten only when it does.
@@ -55467,7 +55546,7 @@ unsafe @ __sym_entry_name i h i k → s {
 // never overwrite compiler metadata (`__user_drops__`, `n__ptr`, ...).
 // Kept complete by tools/tests/test_compiler_cleanup.py.
 : ~ i g_comp_keys 0
-: s __COMP_WHOLE_KEYS `__agg_blk_call__ __agg_blk_sink__ __agg_copied__ __agg_fpfx__ __agg_kept__ __agg_lends__ __agg_lends_call__ __agg_lends_part__ __agg_pcopy__ __agg_ret__ __agg_take_ost__ __agg_take_own__ __argtmp_joinown__ __argtmp_litown__ __argtmp_one__ __argtmp_owned__ __argtmp_part__ __argtmp_udrop__ __arm_body__ __assign_name__ __blk_value_own__ __bv_last_inst__ __bv_seen__ __cenvs_final__ __clo_brask__ __clo_cap_impl__ __clo_cap_ptrs__ __clo_consumed__ __clo_fassigned__ __clo_fn__ __consume_count__ __ctext_arm__ __ctext_guard__ __ctext_makers__ __ctext_node__ __ctext_reads__ __current_src_file__ __deferred_count__ __deferred_drops__ __dkeep_pre__ __dkhead__ __dkr_origin__ __dord_a__ __dord_new__ __dret_flags__ __dret_held__ __dret_skips__ __drop_glue_moved__ __dsnap_cenv__ __dsnap_live__ __dsnap_sfield__ __dsnap_str__ __dsnap_udrop__ __dtor_recv__ __env_ptr__ __env_tk_p__ __env_tk_ty__ __flag_by__ __flag_count__ __fn_builds_view__ __fn_cleanup__ __fn_hdr_lex__ __fn_hdr_pos__ __fn_inferred_escape__ __fn_inferred_handkeep__ __fn_inferred_keep__ __fn_inferred_sink__ __fn_inferred_store__ __fn_inferred_vcopy__ __fn_io_edges__ __fn_io_lituse__ __fn_io_locals__ __fn_nurl_ret__ __fn_params__ __fn_pending_esc_impl__ __fn_pending_keep_impl__ __fn_pending_rp_impl__ __fn_rc_param__ __fn_rckeep__ __fn_ret_alias__ __fn_ret_asks__ __fn_ret_borrow__ __fn_ret_borrow_read__ __fn_ret_borrow_x__ __fn_ret_borrow_xo__ __fn_ret_fresh__ __fn_ret_param__ __fn_ret_proof_live__ __fn_ret_str_mixed__ __fn_ret_str_owned__ __fn_ret_text_other__ __fn_retcap__ __fn_retclo__ __fn_retlend__ __fn_retpass__ __fn_retwhole__ __fn_rp_bad__ __fn_rp_defer__ __fn_rp_done__ __fn_scalar_params__ __fn_scratch_objs__ __fn_storage_params__ __fns__ __fr_elem__ __fs_ffsrc__ __fs_same__ __glue_journaled__ __hown_saw_false__ __hown_saw_lendp__ __hown_saw_owned__ __hown_saw_sink__ __imported_files__ __in_call_arg__ __in_defer_body__ __inst_sink_tv__ __jpb_owners__ __last_agg_clo__ __last_agg_owned_fields__ __last_arith_params__ __last_backslash_try__ __last_block_params__ __last_call_argovals__ __last_call_argreads__ __last_call_backs__ __last_call_clo_effects__ __last_call_clo_member__ __last_call_forward__ __last_call_guard__ __last_call_join_phi__ __last_call_lend_key__ __last_call_lendback__ __last_call_lendy_nm__ __last_call_opt_nurl_t__ __last_call_own__ __last_call_own_k__ __last_call_owns_all__ __last_call_param_args__ __last_call_part_idents__ __last_call_ref_args__ __last_call_res_e_llvm__ __last_call_res_t_llvm__ __last_call_ret_ms__ __last_call_ret_view__ __last_call_udargs__ __last_cast_ident__ __last_cast_lit__ __last_cast_of_call__ __last_cast_params__ __last_cast_src__ __last_clo_members__ __last_closure_assigns__ __last_closure_caps__ __last_closure_effects__ __last_closure_fldroots__ __last_closure_frees__ __last_elem_addr__ __last_env_of__ __last_expr_refdepth__ __last_field_addr__ __last_field_fld__ __last_fresh_reg__ __last_ident_env_moved__ __last_join_arm_lends__ __last_join_lend_args__ __last_join_lend_key__ __last_join_lend_roots__ __last_join_ovals__ __last_join_params__ __last_join_reads__ __last_join_scr_lend__ __last_join_tails__ __last_join_vals__ __last_lc_pair__ __last_lc_reg__ __last_local_lend0__ __last_local_lend_idx__ __last_match_params__ __last_member_call__ __last_member_of_call__ __last_nested_root__ __last_nurl_call__ __last_opt_nurl_t__ __last_param_inout__ __last_param_sink__ __last_phi_cause__ __last_phi_definite__ __last_pl_dynlent__ __last_pl_lentrun__ __last_raw_place__ __last_raw_prov__ __last_raw_slot__ __last_res_err_llvm__ __last_res_nurl__ __last_res_t_llvm__ __last_store_wb__ __last_tmp_field_rk__ __last_value_alias__ __last_value_borrow__ __last_value_hown__ __last_vec_get__ __loop_check__ __loop_depth__ __loop_exit__ __loop_hand__ __loop_sdepth__ __loop_snap_cenv__ __loop_snap_dd__ __loop_snap_strs__ __loop_snap_structs__ __loop_snap_user__ __lost_field__ __lost_obj__ __lost_ty__ __m_tmp_slot__ __nc_who__ __origin_escape__ __origin_return__ __origin_sink__ __out_seen__ __owned_closure_envs__ __owned_struct_fields__ __pend_exits__ __pending_drop_types__ __pending_dync__ __pending_glue__ __pending_glueifs__ __pending_hjdrops__ __pending_memfields__ __pending_opt_drops__ __pending_ujdrops__ __pending_wrap_drops__ __pk_c0__ __ptr_src__ __raw_view_drop__ __raw_view_maker__ __ret_agg__ __ret_bit__ __ret_clo__ __ret_clo_join__ __ret_clo_names__ __ret_dguard__ __ret_hown_slot__ __ret_owner_any__ __ret_owner_slot__ __ret_path_lends__ __ret_path_sink__ __ret_proof_slot__ __ret_raw_ids__ __ret_raw_val__ __ret_slguard__ __rhand_key__ __rslots__ __scanned__ __scanned_files__ __tail_call_pending__ __tail_callee__ __tail_first_deep__ __tail_first_tt__ __tail_first_val__ __tail_name__ __tail_ptr__ __tail_root_ptr__ __tail_root_tt__ __tn_scanned__ __udrops_nf__ __user_drops__ __vb_lets__`
+: s __COMP_WHOLE_KEYS `__agg_blk_call__ __agg_blk_sink__ __agg_copied__ __agg_fpfx__ __agg_kept__ __agg_lends__ __agg_lends_call__ __agg_lends_part__ __agg_pcopy__ __agg_ret__ __agg_take_ost__ __agg_take_own__ __argtmp_joinown__ __argtmp_litown__ __argtmp_one__ __argtmp_owned__ __argtmp_part__ __argtmp_udrop__ __arm_body__ __assign_name__ __blk_value_own__ __bv_last_inst__ __bv_seen__ __cenvs_final__ __clo_brask__ __clo_cap_impl__ __clo_cap_ptrs__ __clo_consumed__ __clo_fassigned__ __clo_fn__ __consume_count__ __ctext_arm__ __ctext_guard__ __ctext_makers__ __ctext_node__ __ctext_reads__ __current_src_file__ __deferred_count__ __deferred_drops__ __dkeep_pre__ __dkhead__ __dkr_origin__ __dord_a__ __dord_new__ __dret_flags__ __dret_held__ __dret_skips__ __drop_glue_moved__ __dsnap_cenv__ __dsnap_keep__ __dsnap_live__ __dsnap_sfield__ __dsnap_str__ __dsnap_udrop__ __dtor_recv__ __env_ptr__ __env_tk_p__ __env_tk_ty__ __flag_by__ __flag_count__ __fn_builds_view__ __fn_cleanup__ __fn_hdr_lex__ __fn_hdr_pos__ __fn_inferred_escape__ __fn_inferred_handkeep__ __fn_inferred_keep__ __fn_inferred_sink__ __fn_inferred_store__ __fn_inferred_vcopy__ __fn_io_edges__ __fn_io_lituse__ __fn_io_locals__ __fn_nurl_ret__ __fn_params__ __fn_pending_esc_impl__ __fn_pending_keep_impl__ __fn_pending_rp_impl__ __fn_rc_param__ __fn_rckeep__ __fn_ret_alias__ __fn_ret_asks__ __fn_ret_borrow__ __fn_ret_borrow_read__ __fn_ret_borrow_x__ __fn_ret_borrow_xo__ __fn_ret_fresh__ __fn_ret_param__ __fn_ret_proof_live__ __fn_ret_str_mixed__ __fn_ret_str_owned__ __fn_ret_text_other__ __fn_retcap__ __fn_retclo__ __fn_retlend__ __fn_retpass__ __fn_retwhole__ __fn_rp_bad__ __fn_rp_defer__ __fn_rp_done__ __fn_scalar_params__ __fn_scratch_objs__ __fn_storage_params__ __fns__ __fr_elem__ __fs_ffsrc__ __fs_same__ __glue_journaled__ __hown_saw_false__ __hown_saw_lendp__ __hown_saw_owned__ __hown_saw_sink__ __imported_files__ __in_call_arg__ __in_defer_body__ __inst_sink_tv__ __jpb_owners__ __last_agg_clo__ __last_agg_owned_fields__ __last_arith_params__ __last_backslash_try__ __last_block_params__ __last_call_argovals__ __last_call_argreads__ __last_call_backs__ __last_call_clo_effects__ __last_call_clo_member__ __last_call_forward__ __last_call_guard__ __last_call_join_phi__ __last_call_lend_key__ __last_call_lendback__ __last_call_lendy_nm__ __last_call_opt_nurl_t__ __last_call_own__ __last_call_own_k__ __last_call_owns_all__ __last_call_param_args__ __last_call_part_idents__ __last_call_ref_args__ __last_call_res_e_llvm__ __last_call_res_t_llvm__ __last_call_ret_ms__ __last_call_ret_view__ __last_call_udargs__ __last_cast_ident__ __last_cast_lit__ __last_cast_of_call__ __last_cast_params__ __last_cast_src__ __last_clo_members__ __last_closure_assigns__ __last_closure_caps__ __last_closure_effects__ __last_closure_fldroots__ __last_closure_frees__ __last_elem_addr__ __last_env_of__ __last_expr_refdepth__ __last_field_addr__ __last_field_fld__ __last_fresh_reg__ __last_ident_env_moved__ __last_join_arm_lends__ __last_join_lend_args__ __last_join_lend_key__ __last_join_lend_roots__ __last_join_ovals__ __last_join_params__ __last_join_reads__ __last_join_scr_lend__ __last_join_tails__ __last_join_vals__ __last_lc_pair__ __last_lc_reg__ __last_local_lend0__ __last_local_lend_idx__ __last_match_params__ __last_member_call__ __last_member_of_call__ __last_nested_root__ __last_nurl_call__ __last_opt_nurl_t__ __last_param_inout__ __last_param_sink__ __last_phi_cause__ __last_phi_definite__ __last_pl_dynlent__ __last_pl_lentrun__ __last_raw_place__ __last_raw_prov__ __last_raw_slot__ __last_res_err_llvm__ __last_res_nurl__ __last_res_t_llvm__ __last_store_wb__ __last_tmp_field_rk__ __last_value_alias__ __last_value_borrow__ __last_value_hown__ __last_vec_get__ __loop_check__ __loop_depth__ __loop_exit__ __loop_hand__ __loop_sdepth__ __loop_snap_cenv__ __loop_snap_dd__ __loop_snap_strs__ __loop_snap_structs__ __loop_snap_user__ __lost_field__ __lost_obj__ __lost_ty__ __m_tmp_slot__ __nc_who__ __origin_escape__ __origin_return__ __origin_sink__ __out_seen__ __owned_closure_envs__ __owned_struct_fields__ __pend_exits__ __pending_drop_types__ __pending_dync__ __pending_glue__ __pending_glueifs__ __pending_hjdrops__ __pending_memfields__ __pending_opt_drops__ __pending_ujdrops__ __pending_wrap_drops__ __pk_c0__ __ptr_src__ __raw_view_drop__ __raw_view_maker__ __ret_agg__ __ret_bit__ __ret_clo__ __ret_clo_join__ __ret_clo_names__ __ret_dguard__ __ret_hown_slot__ __ret_owner_any__ __ret_owner_slot__ __ret_path_lends__ __ret_path_sink__ __ret_proof_slot__ __ret_raw_ids__ __ret_raw_val__ __ret_slguard__ __rhand_key__ __rslots__ __scanned__ __scanned_files__ __tail_call_pending__ __tail_callee__ __tail_first_deep__ __tail_first_tt__ __tail_first_val__ __tail_name__ __tail_ptr__ __tail_root_ptr__ __tail_root_tt__ __tn_scanned__ __udrops_nf__ __user_drops__ __vb_lets__`
 : s __COMP_SIDE_KEYS `__abstract __agg_arg_call__ __agg_arg_ncp__ __agg_arg_own__ __agg_arg_sink__ __agg_direct__ __agg_dyn_own__ __agg_whole__ __aggglobal __alias __alias_part __arity __assoc __bdepth __bfpath __bid __blitpos __bname __body __body_done __born __borrow __borrowers __bound__ __brf __brfty __btail __byval __call_own0__ __capcopy __capk __capname __captured_byref __capval __cexpr __cfsrc __cin __clo __clo_inout_amp__ __clo_place __clo_self__ __clocs __clolend __clolendk __clonode __cloparam __closure_assigns __closure_caps __closure_effects __closure_fldroots __closure_frees __closure_nonsend __col __cstr __ctal __ctmk __cty __cur_lbl__ __cv __cvn __cvp __cvt __dead __declfile __declline __defaults __defer_top_fn__ __deferred_ids__ __deferred_temps__ __depth __dloop_top__ __done __dord_b__ __drop_slot __dsel __dyn__ __eaddr __econt __ekeep_tmp __emptybody __enum_of __enum_pl __enum_plp __env_of __envown __envslot __epl_names__ __eslot __eslot_at __eslot_dd __etake __etake_of __etake_ofm __etakedp __faddr __faddrel __fe_copy __ff __ffi __ffi_emitted __ffi_nocapture __ffi_nofree __ffi_params __ffi_raw __ffi_return_capture __ffi_scanned __ffi_sig __ffi_src __ffi_writes __ffleave __ffof __ffrec __ffsrc __ffvia __fgone __fheld __field__ __field_count __field_store_indirect__ __field_store_manual__ __field_store_nested__ __field_store_rawptr__ __file __flagvar __fn __fn_hparams__ __fn_io_caps__ __fn_ownstr_params__ __fn_param_lltys__ __fn_param_names__ __fn_param_valueread__ __fn_pending_sink_impl__ __fn_ret_struct_owned__ __fn_ret_ty__ __fn_retpart__ __fn_self_name__ __fp __fra __fresh __fs_late__ __fsrc __ftk __fview __fwdcarry __g __garity __generic __global __gshare __gslot __gsrc __guardkey __guardslot __hand_viewed__ __has_inout __idx __idx_ __idx_0 __idx_0__type __idx_1 __impl __impl_seen __impls __initglobal __initglobal_at __inl __inline __inout __iocap __iogate __ioplace __iosl __ioslot __is_type __istrait __jalends __jalias __jbind __jdyn __jlargs __jlent __jlkey __jopen __jparts __jpb __jpbby __jpbcur __jpbcv __jpbenv __jpkept __jsel __jtown __kind __kw_ __kw_hasdef __kw_n __last_agg_cs__ __last_agg_param_idents__ __last_borrow_src__ __last_call_argcalls__ __last_call_args__ __last_call_clo_cap_idents__ __last_call_clo_lend_idents__ __last_call_cs__ __last_call_hold_ms__ __last_call_lend_idents__ __last_call_name__ __last_call_ret_owned__ __last_call_ret_param_idents__ __last_call_ret_struct_fields__ __last_closure_env__ __last_closure_param_idents__ __last_dup_operand__ __last_field_obj__ __last_field_read__ __last_ident_name__ __last_join_out__ __last_join_own__ __last_join_variant_enum__ __last_join_vbsel__ __last_local_hand__ __last_local_lend__ __last_member_root__ __last_nested_idx__ __last_nested_names__ __last_phi_idents__ __last_retown_const__ __last_tmp_field_own__ __lcpos __ldepth __ldroot __lendcopy __lentcopy __lentvia __lexfile __lhand __line __lit_rawparams__ __live __llocal __lserial __lview __lvroot __made __max_payloads __methods __mlent __most __mostrd __mostv __mostw __mtmpslot __mutable __mutsl __name __ncla __nclk __nclv __ncname __ncsx __needs_stdlib __newsyntax __nparam __nullguard __nurl_ret __nurlfn __oname __opt_nurl_T __opt_nurl_t __opt_pl __optparam __origin __ostcur __outer_owned __owned_strings__ __ownflag __ownglobal __ownk __owns __ownstr __param __paramsrc __paycount __payload__ __payload__0 __payload__1 __payload__2 __pdpath __pcur __pending_capdrops__ __pending_ccops__ __pending_cctraces__ __pending_clones__ __pending_dkparks__ __pending_dkparks_sl__ __pending_drop_buts__ __pending_dropifs__ __pending_dropifvs__ __pending_elemdrops__ __pending_sendck__ __pending_slicedrops__ __pinit __pk __plbind __plend __plfsrc __pljd __pljk __pljr __plp __plroot __plwhole __pmove __pname __pr __pslot __psrc __ptr __ptr_dead__ __ptypes __ptypes_src __pub __putback __q __raw __rawcall __rawlit __rawparam __rawrep __rawret __rawsrc __rcfresh __rcof __refdepth __repsl __res_e_llvm __res_nurl_E __res_nurl_T __res_t_llvm __ret_borrow __ret_borrow_x __ret_owned __ret_owned_fields __ret_text __ret_unowned __ret_val__ __rlent __roots__ __safe __sbcn __sbcn0 __sbcol __sbline __sbody __sborrow __sbost __sdecl __sealed_view __sfile __shadowed __shdepth __shof __show __sig __simd __sink_tvk __sinkflag __sinkp __slel __src __src_file __src_line __store_rhs_tok__ __stparams __strict __supers __svis __tag __takecn __tmpclr __tmpdyn __tmpj __tmpown __tparam __tparams __type __udty __ujs __unc__ __variadic __variadic_fixed __variadic_sig __variants __vbgone __velem __vget __vgetl __vljk __vljr __x_hold __x_hown __x_rawstr __x_result __x_sfields __x_udrops __x_viewed __x_viewhere __x_viewids`
 : s __COMP_PREFIX_KEYS `__argtmp_udk__ __clo_brtk__ __ddn __fr __fra __frp __mpl __mplc __mplcc __mplx __mtmp `
 
@@ -55996,7 +56075,7 @@ raw @ __lex_one s p i lex i base → v {
             : i hn - pos lit0
             // (Judged by a text of its own: the buffer below is the token's, and
             // an error here would leave it behind.)
-            ? && > hn 18 > ( __num_len ( __bytes_dup # s src lit0 + lit0 hn ) 2 ) 16 { ( __lx_big_die lex lit0 ( __bytes_dup # s src lit0 + lit0 hn ) line ) } {}
+            ? && > hn 18 > ( __num_len ( nurl_str_slice # s src lit0 hn ) 2 ) 16 { ( __lx_big_die lex lit0 ( nurl_str_slice # s src lit0 hn ) line ) } {}
             : s hsv # s ( nurl_alloc + hn 1 )
             ( memcpy hsv # s + # i # *u # s ( nurl_peek p LX_SRC ) lit0 hn )
             : *u hsvp # *u hsv
@@ -56020,7 +56099,7 @@ raw @ __lex_one s p i lex i base → v {
             } {}
             ? & < pos len ( __lx_num_goes_on & # i . src pos 255 ) { ( __lx_num_die lex lit0 pos line ) } {}
             : i bn - pos lit0
-            ? && > bn 66 > ( __num_len ( __bytes_dup # s src lit0 + lit0 bn ) 2 ) 64 { ( __lx_big_die lex lit0 ( __bytes_dup # s src lit0 + lit0 bn ) line ) } {}
+            ? && > bn 66 > ( __num_len ( nurl_str_slice # s src lit0 bn ) 2 ) 64 { ( __lx_big_die lex lit0 ( nurl_str_slice # s src lit0 bn ) line ) } {}
             : s bsv # s ( nurl_alloc + bn 1 )
             ( memcpy bsv # s + # i # *u # s ( nurl_peek p LX_SRC ) lit0 bn )
             : *u bsvp # *u bsv
@@ -56068,8 +56147,8 @@ raw @ __lex_one s p i lex i base → v {
             ? & < pos len ( __lx_num_goes_on & # i . src pos 255 ) { ( __lx_num_die lex lit_start pos line ) } {}
             : i n - pos lit_start
             : i dig0 ? neg + lit_start 1 lit_start
-            ? & & == & # i . src dig0 255 48 < + dig0 1 pos ( __lx_is_digit & # i . src + dig0 1 255 ) { ( __lx_zero_die lex lit_start ( __bytes_dup # s src lit_start + lit_start n ) line ) } {}
-            ? && && ! is_float >= n 19 ! ( __lx_dec_fits ( __bytes_dup # s src lit_start + lit_start n ) ) { ( __lx_big_die lex lit_start ( __bytes_dup # s src lit_start + lit_start n ) line ) } {}
+            ? & & == & # i . src dig0 255 48 < + dig0 1 pos ( __lx_is_digit & # i . src + dig0 1 255 ) { ( __lx_zero_die lex lit_start ( nurl_str_slice # s src lit_start n ) line ) } {}
+            ? && && ! is_float >= n 19 ! ( __lx_dec_fits ( nurl_str_slice # s src lit_start n ) ) { ( __lx_big_die lex lit_start ( nurl_str_slice # s src lit_start n ) line ) } {}
             : s sv # s ( nurl_alloc + n 1 )
             ( memcpy sv # s + # i # *u # s ( nurl_peek p LX_SRC ) lit_start n )
             : *u svp # *u sv
@@ -56914,9 +56993,8 @@ unsafe @ nurl_lex_src_slice i h i start i n → s {
 // of those that have one: the first whose module declares `x`, else `sp##`'s own.
 @ __alias_prefix s sk s x → s {
     : ~ s rest ( nurl_str_cat ( nurl_sym_get2 g_alias_tab `own##` sk ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s p ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
         // (stored as the lexer hands the name on: `value__ptr` is `value__ptr.`)
         ? != 0 ( nurl_sym_len g_alias_tab ( nurl_str_cat `full##` ( __ident_mark_str ( nurl_str_cat p x ) ) ) ) { ^ ( nurl_str_cat `=` p ) } {}
     }
@@ -57157,20 +57235,18 @@ unsafe @ nurl_lex_peek3_type i h → i {
 @ check_generic_bounds i lex i syms s fname s type_args → v {
     : ~ s tp_rest ( nurl_sym_get2 g_generic_syms fname `__tparams` )
     : ~ s ta_rest ( nurl_str_cat type_args `` )
-    : ~ Words tp_rest_ws ( words_of tp_rest )
-    ~ ( words_left tp_rest_ws ) {
-        : s tp ( peek_word tp_rest_ws )
-        ( skip_word tp_rest_ws )
+    ~ != 0 ( nurl_str_len tp_rest ) {
+        : s tp ( str_first_word tp_rest )
+        = tp_rest ( str_skip_word tp_rest )
         : s ta ( str_first_word ta_rest )
         = ta_rest ( str_skip_word ta_rest )
         : s bounds ( nurl_sym_get g_generic_syms ( nurl_str_cat3 fname `__bound__` tp ) )
         ? & != 0 ( nurl_str_len bounds ) != 0 ( nurl_str_len ta ) {
             : s ta_llvm ( nurl_src_to_llvm ta )
             : ~ s br ( nurl_str_cat bounds `` )
-            : ~ Words br_ws ( words_of br )
-            ~ ( words_left br_ws ) {
-                : s bt ( peek_word br_ws )
-                ( skip_word br_ws )
+            ~ != 0 ( nurl_str_len br ) {
+                : s bt ( str_first_word br )
+                = br ( str_skip_word br )
                 // Send / Sync are answered by the structural derivation
                 // rather than the impl registry — see __thr_bound_trait.
                 : i thr_q ( __thr_bound_trait bt )
@@ -57534,9 +57610,8 @@ unsafe @ nurl_lex_peek3_type i h → i {
     : s done ( nurl_sym_get syms `__fn_rp_done__` )
     : ~ s bad ( nurl_sym_get syms `__fn_rp_bad__` )
     : ~ s ps ( nurl_sym_get syms `__fn_param_names__` )
-    : ~ Words ps_ws ( words_of ps )
-    ~ ( words_left ps_ws ) {
-        : s w ( next_word ps_ws )
+    ~ != 0 ( nurl_str_len ps ) {
+        : s w ( str_first_word ps ) = ps ( str_skip_word ps )
         ? & & ( seq ( nurl_sym_get2 syms w `__inout` ) `1` ) ! ( str_contains_word done w ) ! ( str_contains_word bad w ) {
             = bad ? == 0 ( nurl_str_len bad ) ( nurl_str_cat w `` ) ( nurl_str_cat3 bad ` ` w )
         } {}
@@ -57557,9 +57632,8 @@ unsafe @ nurl_lex_peek3_type i h → i {
     : ~ s out ``
     : ~ s ps ( nurl_sym_get syms `__fn_param_names__` )
     : ~ i k 0
-    : ~ Words ps_ws ( words_of ps )
-    ~ ( words_left ps_ws ) {
-        : s w ( next_word ps_ws )
+    ~ != 0 ( nurl_str_len ps ) {
+        : s w ( str_first_word ps ) = ps ( str_skip_word ps )
         ? & ( str_contains_word done w ) ! ( str_contains_word ( nurl_sym_get syms `__fn_rp_bad__` ) w ) {
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_int k ) ( __cat2_int out ` ` k )
         } {}
@@ -57937,10 +58011,9 @@ unsafe @ nurl_lex_peek3_type i h → i {
     // keeps a single tracked owner throughout.
     : ~ s out ( nurl_str_cat `` `` )
     : ~ s rest ( nurl_str_cat src `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : ~ s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : ~ s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? ( seq w from ) { = w ( nurl_str_cat to `` ) } {}
         = out ? == 0 ( nurl_str_len out )
         ( nurl_str_cat w `` )
@@ -59142,9 +59215,8 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
 @ __all_inout i syms s names → b {
     : ~ s rest ( nurl_str_cat names `` )
     ? == 0 ( nurl_str_len rest ) { ^ F } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq ( nurl_sym_get2 syms w `__inout` ) `1` ) { ^ F } {}
     }
     ^ T
@@ -59157,9 +59229,8 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     : s w0 ( str_first_word names )
     ? | == 0 ( nurl_str_len w0 ) ! ( __inout_handle_param syms w0 ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s rest ( str_skip_word names )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq w w0 ) { ^ ( nurl_str_cat `` `` ) } {}
     }
     ^ ( nurl_str_cat w0 `` )
@@ -59168,9 +59239,8 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
 // Is a word of `names` a whole `inout` parameter?
 @ __any_inout i syms s names → b {
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq ( nurl_sym_get2 syms w `__inout` ) `1` ) { ^ T } {}
     }
     ^ F
@@ -59285,9 +59355,8 @@ unsafe @ bck_list_len i which → i {
 @ __lm_drop_word s list s w → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq x w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat x `` ) ( nurl_str_cat3 out ` ` x ) } {}
     }
     ^ out
@@ -59305,9 +59374,8 @@ unsafe @ bck_list_len i which → i {
 // Does any field move a name in bare (a word other than `-`)?
 @ __lm_any_moved s list → b {
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq x `-` ) { ^ T } {}
     }
     ^ F
@@ -59461,9 +59529,8 @@ unsafe @ bck_list_len i which → i {
                 // Moved in by field j: no other field takes it as well,
                 // nor holds an owning value lent from it.
                 : ~ s ms ( nurl_str_cat mset `` )
-                : ~ Words ms_ws ( words_of ms )
-                ~ ( words_left ms_ws ) {
-                    : s mvj ( next_word ms_ws )
+                ~ != 0 ( nurl_str_len ms ) {
+                    : s mvj ( str_first_word ms ) = ms ( str_skip_word ms )
                     ? | | ( seq ( __lm_word moved k ) mvj ) ( str_contains_word ( __lm_moved_names pm pk0 pk1 ) mvj ) ( str_contains_word ( __lm_inner_of itab k n ) mvj ) {
                         ( own_die_pos lex line col ( nurl_str_cat
                         ( nurl_str_cat4 `'` mvj `' is moved into field ` ( nurl_str_cat4 ( nurl_str_int + j 1 ) ` of '` what `'` ) )
@@ -59490,9 +59557,8 @@ unsafe @ bck_list_len i which → i {
                 // keeps more than a scalar of it from before.
                 ? & & < rk0 rk1 <= rk1 rn | ! sck > k j {
                     : ~ s rr ( nurl_str_cat relj `` )
-                    : ~ Words rr_ws ( words_of rr )
-                    ~ ( words_left rr_ws ) {
-                        : s nm ( next_word rr_ws )
+                    ~ != 0 ( nurl_str_len rr ) {
+                        : s nm ( str_first_word rr ) = rr ( str_skip_word rr )
                         ? ( str_contains_word ( nurl_str_slice reads rk0 - rk1 rk0 ) nm ) {
                             ( die_pos lex line col ( nurl_str_cat
                             ( nurl_str_cat4 `'` nm `' is released by field ` ( nurl_str_cat4 ( nurl_str_int + j 1 ) ` of '` what `'` ) )
@@ -60850,9 +60916,8 @@ unsafe @ bck_list_len i which → i {
                     : s __ioa_caps ( nurl_sym_get2 syms __ioa_name `__closure_caps` )
                     ? != 0 ( nurl_str_len __ioa_caps ) {
                         : ~ s __ioa_r ( nurl_str_cat __call_io_roots `` )
-                        : ~ Words __ioa_r_ws ( words_of __ioa_r )
-                        ~ ( words_left __ioa_r_ws ) {
-                            : s __ioa_w ( next_word __ioa_r_ws )
+                        ~ != 0 ( nurl_str_len __ioa_r ) {
+                            : s __ioa_w ( str_first_word __ioa_r ) = __ioa_r ( str_skip_word __ioa_r )
                             ? ( str_contains_word __ioa_caps __ioa_w )
                             { ( own_die lex ( nurl_str_cat3 `'` __ioa_w `' is passed 'inout' beside a closure that captures it — the callee can reach one value under two unrelated names, and a write through one leaves what was read through the other dangling. Pass it as the parameter only (do not capture it), or capture it only.` ) ) } {}
                         }
@@ -61220,9 +61285,8 @@ unsafe @ bck_list_len i which → i {
                     ? & == 0 g_bck_closure_depth ! __callee_shadowed {
                         : s capfx ( nurl_str_cat g_last_closure_fn `=` )
                         : ~ s crest ( nurl_str_cat ( nurl_sym_get syms `__fn_io_caps__` ) `` )
-                        : ~ Words crest_ws ( words_of crest )
-                        ~ ( words_left crest_ws ) {
-                            : s w ( next_word crest_ws )
+                        ~ != 0 ( nurl_str_len crest ) {
+                            : s w ( str_first_word crest ) = crest ( str_skip_word crest )
                             ? != 0 ( nurl_str_starts w capfx ) {
                                 // <litid>=<name>=<root>: the root is what the set reasons about.
                                 : s r1 ( nurl_str_slice w ( nurl_str_len capfx ) - ( nurl_str_len w ) ( nurl_str_len capfx ) )
@@ -61661,9 +61725,8 @@ unsafe @ bck_list_len i which → i {
                         : s __vh0 ? > __vk 0 ( __vkeep_holders __vkc arg_idx ) ``
                         : s __vh1 ? > __vkh0 0 ( __vkheld_holders __vkc arg_idx ) ``
                         : ~ s __vh ? | ( seq __vh0 `*` ) ( seq __vh1 `*` ) ( nurl_str_cat `*` `` ) ( __word_union __vh0 __vh1 )
-                        : ~ Words __vh_ws ( words_of __vh )
-                        ~ ( words_left __vh_ws ) {
-                            : s __h ( next_word __vh_ws )
+                        ~ != 0 ( nurl_str_len __vh ) {
+                            : s __h ( str_first_word __vh ) = __vh ( str_skip_word __vh )
                             = g_vp_tag __vp_me
                             ( bck_stash_vbuf_h ( nurl_str_cat `-h` __h ) ( nurl_lex_line lex ) __vkc arg_idx __h __vk_sx )
                             = g_vp_tag 0
@@ -61722,9 +61785,8 @@ unsafe @ bck_list_len i which → i {
                     : s __vkh_sx ( __sx_operand_c syms bck_arg_tt bck_arg_val __sx_c0 ( __sx_froot syms bck_arg_tt at ) __sx_n0 )
                     ? ! | ( seq __vkh_sx `-` ) ( seq __vkh_sx `*` ) {
                         : ~ s __hh ( __vkheld_holders __vkc arg_idx )
-                        : ~ Words __hh_ws ( words_of __hh )
-                        ~ ( words_left __hh_ws ) {
-                            : s __h2 ( next_word __hh_ws )
+                        ~ != 0 ( nurl_str_len __hh ) {
+                            : s __h2 ( str_first_word __hh ) = __hh ( str_skip_word __hh )
                             = g_vp_tag __vp_me
                             ( bck_stash_vheld_h ( nurl_str_cat `-h` __h2 ) ( nurl_lex_line lex ) __vkc arg_idx __h2 __vkh_sx )
                             = g_vp_tag 0
@@ -61908,9 +61970,8 @@ unsafe @ bck_list_len i which → i {
                     // in this function, g_pl_seen - agora #842.)
                     ? != 0 ( nurl_str_len arg_xsx ) { = __pc ( __word_union __pc ( __sx_param_reach syms arg_xsx != 0 g_pl_seen ) ) } {}
                     : ~ s __pl ? | __arg_shared != 0 ( nurl_str_len arg_xsx ) `` ( nurl_str_cat arg_lend_srcs `` )
-                    : ~ Words __pl_ws ( words_of __pl )
-                    ~ ( words_left __pl_ws ) {
-                        : s __pw ( next_word __pl_ws )
+                    ~ != 0 ( nurl_str_len __pl ) {
+                        : s __pw ( str_first_word __pl ) = __pl ( str_skip_word __pl )
                         : s __plr ( __pderiv_reach syms ( __path_root_name __pw ) )
                         = __pd ( __word_union __pd ( __words_plain __plr ) )
                         = __pc ( __word_union __pc ( __words_cond __plr ) )
@@ -62073,9 +62134,8 @@ unsafe @ bck_list_len i which → i {
                 ? & == 0 g_bck_closure_depth ! __callee_shadowed {
                     ? ( __io_deferred_name syms bck_arg_val ) {
                         : ~ s rrest ( nurl_str_cat ( __io_roots_of syms bck_arg_val ) `` )
-                        : ~ Words rrest_ws ( words_of rrest )
-                        ~ ( words_left rrest_ws ) {
-                            : s rt ( next_word rrest_ws )
+                        ~ != 0 ( nurl_str_len rrest ) {
+                            : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
                             ( __io_lift_root syms rt __io_vr0 call_name fname arg_idx )
                         }
                     } {}
@@ -62439,9 +62499,8 @@ unsafe @ bck_list_len i which → i {
             : s __il_caps ( nurl_sym_get syms `__last_closure_caps__` )
             ? != 0 ( nurl_str_len __il_caps ) {
                 : ~ s __il_r ( nurl_str_cat __call_io_roots `` )
-                : ~ Words __il_r_ws ( words_of __il_r )
-                ~ ( words_left __il_r_ws ) {
-                    : s __il_w ( next_word __il_r_ws )
+                ~ != 0 ( nurl_str_len __il_r ) {
+                    : s __il_w ( str_first_word __il_r ) = __il_r ( str_skip_word __il_r )
                     ? ( str_contains_word __il_caps __il_w )
                     { ( own_die lex ( nurl_str_cat3 `'` __il_w `' is passed 'inout' beside a closure that captures it — the callee can reach one value under two unrelated names, and a write through one leaves what was read through the other dangling. Pass it as the parameter only (do not capture it), or capture it only.` ) ) } {}
                 }
@@ -63096,9 +63155,8 @@ unsafe @ bck_list_len i which → i {
                     ? & != 0 ( nurl_str_len fr_cown ) != 0 ( nurl_str_len fr_ck ) {
                         : s fr_took ( __cursor_owner_take syms cg fr_cown fr_sty fr_idx fr_fty fr_ck zc_own T )
                         : ~ s fr_cw ( nurl_str_cat fr_cown `` )
-                        : ~ Words fr_cw_ws ( words_of fr_cw )
-                        ~ ( words_left fr_cw_ws ) {
-                            : s fr_w ( next_word fr_cw_ws )
+                        ~ != 0 ( nurl_str_len fr_cw ) {
+                            : s fr_w ( str_first_word fr_cw ) = fr_cw ( str_skip_word fr_cw )
                             : s fr_wpn ( nurl_sym_get2 syms fr_w `__pname` )
                             : i fr_wpi ( __param_index syms fr_wpn )
                             ? & != 0 ( nurl_str_len fr_wpn ) >= fr_wpi 0 { ( __param_field_taken syms fr_wpn fr_wpi fr_decl call_name fname arg_idx ) } {}
@@ -63383,9 +63441,8 @@ unsafe @ bck_list_len i which → i {
             } {}
             ( __zero_place cg ( __zero_if_request __atl0 ) c arg_join_place )
             : ~ s ws ? == bck_arg_tt TT_LBRACE ( nurl_str_cat arg_join_ioh `` ) ( __phi_ids_union arg_join_ids ( nurl_sym_get syms `__last_join_tails__` ) )
-            : ~ Words ws_ws ( words_of ws )
-            ~ ( words_left ws_ws ) {
-                : s w ( next_word ws_ws )
+            ~ != 0 ( nurl_str_len ws ) {
+                : s w ( str_first_word ws ) = ws ( str_skip_word ws )
                 ? ( __inout_handle_param syms w ) { ? snk { ( __replaces_note syms w `` ) ( __empties_note syms w ) } { ( __repl_s_edge syms w call_name arg_idx ) } } {}
             }
         } {}
@@ -63486,9 +63543,8 @@ unsafe @ bck_list_len i which → i {
         } {}
         ? & & & != 0 g_borrowck == bck_arg_tt TT_AT __row_callee != 0 ( nurl_str_len arg_sx ) {
             : ~ s __lns ( __sx_top_names arg_sx )
-            : ~ Words __lns_ws ( words_of __lns )
-            ~ ( words_left __lns_ws ) {
-                : s __lnr ( next_word __lns_ws )
+            ~ != 0 ( nurl_str_len __lns ) {
+                : s __lnr ( str_first_word __lns ) = __lns ( str_skip_word __lns )
                 ? & ( bck_is_heap_lty ( nurl_llty ( nurl_sym_get syms __lnr ) ) ) < ( __param_index syms __lnr ) 0 { ( bck_stash_pending_kind __lnr ( nurl_lex_line lex ) __rc arg_idx `` `pendlit` ) } {}
             }
             // (…and one of a type that may view its own storage: a
@@ -63536,9 +63592,8 @@ unsafe @ bck_list_len i which → i {
                 // another value of its type.)
                 : i __drd ( nurl_str_find __dfp `.` )
                 : ~ b __drcv & & != 0 g_drop_glue_on >= __drd 0 ( seq ( nurl_str_slice __dfp 0 __drd ) ( str_first_word ( nurl_sym_get syms `__fn_param_names__` ) ) )
-                : ~ Words __dch_ws ( words_of __dch )
-                ~ ( words_left __dch_ws ) {
-                    : s __dl ( next_word __dch_ws )
+                ~ != 0 ( nurl_str_len __dch ) {
+                    : s __dl ( str_first_word __dch ) = __dch ( str_skip_word __dch )
                     : i __dk ( nurl_str_find __dl `:` )
                     : s __dsty ? < __dk 0 `` ( nurl_str_slice __dl 0 __dk )
                     : b __dself & __drcv ( seq g_drop_glue_ty __dsty )
@@ -63613,9 +63668,8 @@ unsafe @ bck_list_len i which → i {
             ( __clo_effect_note_sx __lsx __rc arg_idx )
             ? != 0 g_loop_nest {
                 : ~ s __lxs ( __sx_leaf_names __lsx )
-                : ~ Words __lxs_ws ( words_of __lxs )
-                ~ ( words_left __lxs_ws ) {
-                    : s __lxw ( next_word __lxs_ws )
+                ~ != 0 ( nurl_str_len __lxs ) {
+                    : s __lxw ( str_first_word __lxs ) = __lxs ( str_skip_word __lxs )
                     ( __loop_arg_note syms __lxw __rc arg_idx )
                 }
             } {}
@@ -63630,9 +63684,8 @@ unsafe @ bck_list_len i which → i {
         } {}
         ? & != 0 ( nurl_str_len arg_lend_srcs ) __row_callee {
             : ~ s __lr ( nurl_str_cat arg_lend_srcs `` )
-            : ~ Words __lr_ws ( words_of __lr )
-            ~ ( words_left __lr_ws ) {
-                : s __ln ( next_word __lr_ws )
+            ~ != 0 ( nurl_str_len __lr ) {
+                : s __ln ( str_first_word __lr ) = __lr ( str_skip_word __lr )
                 : i __ld ( nurl_str_find __ln `.` )
                 : s __lb ? > __ld 0 ( nurl_str_slice __ln 0 __ld ) ( nurl_str_cat __ln `` )
                 ? ( bck_is_heap_lty ( nurl_llty ( nurl_sym_get syms __lb ) ) ) {
@@ -63953,10 +64006,9 @@ unsafe @ bck_list_len i which → i {
                     ? ! ( seq call_name fname ) {
                         : ~ s __tpr ( nurl_sym_get2 g_generic_syms fname `__tparams` )
                         : ~ s __tar ( nurl_str_cat call_targs `` )
-                        : ~ Words __tpr_ws ( words_of __tpr )
-                        ~ ( words_left __tpr_ws ) {
-                            : s __tp ( peek_word __tpr_ws )
-                            ( skip_word __tpr_ws )
+                        ~ != 0 ( nurl_str_len __tpr ) {
+                            : s __tp ( str_first_word __tpr )
+                            = __tpr ( str_skip_word __tpr )
                             : s __ta ( str_first_word __tar )
                             = __tar ( str_skip_word __tar )
                             // Tokenwise, not whole-word: a tparam INSIDE a
@@ -63979,10 +64031,9 @@ unsafe @ bck_list_len i which → i {
                     : ~ b __io_sub_ok T
                     ? ! ( seq call_name fname ) {
                         : ~ s __tpr2 ( nurl_sym_get2 g_generic_syms fname `__tparams` )
-                        : ~ Words __tpr2_ws ( words_of __tpr2 )
-                        ~ ( words_left __tpr2_ws ) {
-                            : s __tp2 ( peek_word __tpr2_ws )
-                            ( skip_word __tpr2_ws )
+                        ~ != 0 ( nurl_str_len __tpr2 ) {
+                            : s __tp2 ( str_first_word __tpr2 )
+                            = __tpr2 ( str_skip_word __tpr2 )
                             ? ( str_contains_word __psrc __tp2 ) { = __io_sub_ok F } {}
                         }
                     } {}
@@ -64037,10 +64088,9 @@ unsafe @ bck_list_len i which → i {
                             // `%`-named token in the parsed spelling.
                             : ~ b __gp_ok T
                             : ~ s __gtpr ( nurl_sym_get2 g_generic_syms fname `__tparams` )
-                            : ~ Words __gtpr_ws ( words_of __gtpr )
-                            ~ ( words_left __gtpr_ws ) {
-                                : s __gtp ( peek_word __gtpr_ws )
-                                ( skip_word __gtpr_ws )
+                            ~ != 0 ( nurl_str_len __gtpr ) {
+                                : s __gtp ( str_first_word __gtpr )
+                                = __gtpr ( str_skip_word __gtpr )
                                 ? ( __has_pct_token __gpll __gtp ) { = __gp_ok F } {}
                             }
                             ? & __gp_ok != 0 ( nurl_str_len __gpll )
@@ -64110,9 +64160,8 @@ unsafe @ bck_list_len i which → i {
             : i __vkt ( __vkeep_ask call_name arg_idx )
             ? > __vkt 0 {
                 : ~ s __vth ( __vkeep_holders call_name arg_idx )
-                : ~ Words __vth_ws ( words_of __vth )
-                ~ ( words_left __vth_ws ) {
-                    : s __th ( next_word __vth_ws )
+                ~ != 0 ( nurl_str_len __vth ) {
+                    : s __th ( str_first_word __vth ) = __vth ( str_skip_word __vth )
                     = g_vp_tag __vp_me
                     ( bck_stash_vbuf_h ( nurl_str_cat `-h` __th ) ( nurl_lex_line lex ) call_name arg_idx __th `!` )
                     = g_vp_tag 0
@@ -64194,9 +64243,8 @@ unsafe @ bck_list_len i which → i {
     ? & != 0 ( nurl_str_len __pk_kall ) != 0 ( nurl_str_len __pk_ppars ) { ( __rck_note syms __pk_kall __pk_ppars ) } {}
     ? & != 0 ( nurl_str_len __pk_cws ) != 0 ( nurl_str_len __pk_locs ) {
         : ~ s __pkl ( nurl_str_cat __pk_locs `` )
-        : ~ Words __pkl_ws ( words_of __pkl )
-        ~ ( words_left __pkl_ws ) {
-            : s __pkw ( next_word __pkl_ws )
+        ~ != 0 ( nurl_str_len __pkl ) {
+            : s __pkw ( str_first_word __pkl ) = __pkl ( str_skip_word __pkl )
             ( __pderiv_put syms __pkw __pk_cws )
         }
     } {}
@@ -64217,9 +64265,8 @@ unsafe @ bck_list_len i which → i {
     // on what the closure captured (bck `cdep`, decided at the walk).
     ? != 0 ( nurl_str_len __clo_args ) {
         : ~ s __ca_rest ( nurl_str_cat __clo_args `` )
-        : ~ Words __ca_rest_ws ( words_of __ca_rest )
-        ~ ( words_left __ca_rest_ws ) {
-            : s __ca ( next_word __ca_rest_ws )
+        ~ != 0 ( nurl_str_len __ca_rest ) {
+            : s __ca ( str_first_word __ca_rest ) = __ca_rest ( str_skip_word __ca_rest )
             : i __cac ( nurl_str_find __ca `:` )
             : s __cai ( nurl_str_slice __ca 0 __cac )
             : s __cacaps ( bck_swap_char ( nurl_str_slice __ca + __cac 1 - - ( nurl_str_len __ca ) __cac 1 ) 44 32 )
@@ -64240,9 +64287,8 @@ unsafe @ bck_list_len i which → i {
             } {}
             : ~ s __cw_rest ( nurl_str_cat arg_idents `` )
             : ~ i __cwi 0
-            : ~ Words __cw_rest_ws ( words_of __cw_rest )
-            ~ ( words_left __cw_rest_ws ) {
-                : s __cw ( next_word __cw_rest_ws )
+            ~ != 0 ( nurl_str_len __cw_rest ) {
+                : s __cw ( str_first_word __cw_rest ) = __cw_rest ( str_skip_word __cw_rest )
                 ? & & ! ( seq __cw `-` ) != __cwi ( nurl_str_to_int __cai ) ! ( str_contains_word __cacaps __cw ) {
                     ( bck_stash_cdep __cw ( nurl_lex_line lex ) call_name __cai __cacaps )
                 } {}
@@ -64456,9 +64502,8 @@ unsafe @ bck_list_len i which → i {
             ( nurl_sym_def g_fn_mutates __clo_node ( __word_union ( nurl_sym_get g_fn_mutates __clo_node ) callee_inout ) )
             ( nurl_sym_def g_fn_reallocs __clo_node ( __word_union ( nurl_sym_get g_fn_reallocs __clo_node ) callee_inout ) )
             : ~ s __ior ( nurl_str_cat callee_inout `` )
-            : ~ Words __ior_ws ( words_of __ior )
-            ~ ( words_left __ior_ws ) {
-                : s __iw ( next_word __ior_ws )
+            ~ != 0 ( nurl_str_len __ior ) {
+                : s __iw ( str_first_word __ior ) = __ior ( str_skip_word __ior )
                 ( __drop_base_add __clo_node __iw )
             }
         } {}
@@ -64650,9 +64695,8 @@ unsafe @ bck_list_len i which → i {
         : ~ s __hms ``
         : ~ b __hres F
         : ~ s __hr ( nurl_str_cat arg_idents `` )
-        : ~ Words __hr_ws ( words_of __hr )
-        ~ ( words_left __hr_ws ) {
-            : s __hn ( next_word __hr_ws )
+        ~ != 0 ( nurl_str_len __hr ) {
+            : s __hn ( str_first_word __hr ) = __hr ( str_skip_word __hr )
             : s __ht ( nurl_sym_get syms __hn )
             : i __ht0 ( nurl_str_get __ht 0 )
             ? ? == __ht0 37 ( __ts_may_hold_closures __ht syms ) & & == __ht0 123 ! ( __is_closure_ty __ht ) ( __ts_may_hold_closures __ht syms ) {
@@ -64726,9 +64770,8 @@ unsafe @ bck_list_len i which → i {
         // callee's `retclo` gives them.)
         : ~ s __lvi ( __clo_run_attr syms fname_bare `__closure_retlend` `lv` )
         : ~ s __lqr ( nurl_str_cat __lqk `` )
-        : ~ Words __lqr_ws ( words_of __lqr )
-        ~ ( words_left __lqr_ws ) {
-            : s __lqw ( next_word __lqr_ws )
+        ~ != 0 ( nurl_str_len __lqr ) {
+            : s __lqw ( str_first_word __lqr ) = __lqr ( str_skip_word __lqr )
             : s __lqa ( bck_nth_word arg_idents ( nurl_str_to_int __lqw ) )
             ? & != 0 ( nurl_str_len __lqa ) ! ( seq __lqa `-` ) { = __lvi ( __word_union __lvi __lqa ) } {}
         }
@@ -65253,13 +65296,12 @@ unsafe @ bck_list_len i which → i {
 @ __ptr_entry_drop s set s ptr → s {
     : ~ s rest ( nurl_str_cat set `` )
     : ~ s out ( nurl_str_cat `` `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s p ( next_word rest_ws )
-        : s l ( next_word rest_ws )
-        : s cn ( next_word rest_ws )
-        : s fn ( next_word rest_ws )
-        : s ai ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s l ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s cn ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s fn ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s ai ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq p ptr ) {} {
             : s entry ( nurl_str_cat3 p ` ` ( nurl_str_cat3 l ` `
             ( nurl_str_cat3 cn ` ` ( nurl_str_cat3 fn ` ` ai ) ) ) )
@@ -65288,13 +65330,12 @@ unsafe @ bck_list_len i which → i {
     // the copy is what makes the assignment rules free the previous one.
     : ~ s out ( nurl_str_cat `` `` )
     : ~ s rest ( nurl_str_cat a `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s p ( next_word rest_ws )
-        : s l ( next_word rest_ws )
-        : s cn ( next_word rest_ws )
-        : s fn ( next_word rest_ws )
-        : s ai ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s l ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s cn ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s fn ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s ai ( str_first_word rest ) = rest ( str_skip_word rest )
         // A pointer stale on BOTH paths keeps the certain answer: a
         // question parked before the `?` must not outrank the mutation
         // an arm actually performed.
@@ -65308,13 +65349,12 @@ unsafe @ bck_list_len i which → i {
         ( nurl_str_cat3 out ` ` entry )
     }
     : ~ s rest2 ( nurl_str_cat b `` )
-    : ~ Words rest2_ws ( words_of rest2 )
-    ~ ( words_left rest2_ws ) {
-        : s p ( next_word rest2_ws )
-        : s l ( next_word rest2_ws )
-        : s cn ( next_word rest2_ws )
-        : s fn ( next_word rest2_ws )
-        : s ai ( next_word rest2_ws )
+    ~ != 0 ( nurl_str_len rest2 ) {
+        : s p ( str_first_word rest2 ) = rest2 ( str_skip_word rest2 )
+        : s l ( str_first_word rest2 ) = rest2 ( str_skip_word rest2 )
+        : s cn ( str_first_word rest2 ) = rest2 ( str_skip_word rest2 )
+        : s fn ( str_first_word rest2 ) = rest2 ( str_skip_word rest2 )
+        : s ai ( str_first_word rest2 ) = rest2 ( str_skip_word rest2 )
         : s oa ( __ptr_entry_find a p )
         ? != 0 ( nurl_str_len oa ) {} {
             : s entry ( nurl_str_cat3 p ` ` ( nurl_str_cat3 l ` `
@@ -65384,12 +65424,11 @@ unsafe @ bck_list_len i which → i {
     ? == 0 ( nurl_str_len rest ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s acc ``
     : ~ i idx 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
+    ~ != 0 ( nurl_str_len rest ) {
         // (A field path, `lo.name` — g_call_roots names one by its path —
         // is its root binding's: lent out of an outer one, it is none of
         // the arm's own; agora #662.)
-        : s nm0 ( next_word rest_ws )
+        : s nm0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : s nm1 ? ( seq nm0 `-` ) nm0 ( __path_root_name nm0 )
         : s nm ( __arm_lend_name syms nm1 here )
         // `how`: `` — a safe lender, nothing to ask; `ask` — ask the callee;
@@ -65573,9 +65612,8 @@ unsafe @ bck_list_len i which → i {
     : s whole ( nurl_sym_get2 syms nm `__plwhole` )
     ? | == 0 ( nurl_str_len whole ) & == 0 ( nurl_str_len al ) | == 0 ( nurl_str_len ks ) ( seq whole `n` ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s acc ( nurl_str_cat `true` `` )
-    : ~ Words al_ws ( words_of al )
-    ~ ( words_left al_ws ) {
-        : s src ( next_word al_ws )
+    ~ != 0 ( nurl_str_len al ) {
+        : s src ( str_first_word al ) = al ( str_skip_word al )
         : s sn ( nurl_sym_get2 syms src `__bname` )
         ? | == 0 ( nurl_str_len sn ) ! ( seq ( mem_udrop_ptr_of syms sn ) src ) { ^ ( nurl_str_cat `` `` ) } {}
         // (Each name once for the arm value mem_arm_out asks about: a
@@ -65684,10 +65722,9 @@ unsafe @ bck_list_len i which → i {
     : ~ b any F
     : ~ s phi ``
     : ~ s rest ( nurl_str_cat outs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s o ( next_word rest_ws )
-        : s l ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s o ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s l ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq o `true` ) { = any T } { = all F ? ! ( seq o `false` ) { = any T } {} }
         = phi ( nurl_str_cat4 phi ? == 0 ( nurl_str_len phi ) `[ ` `, [ ` o ( nurl_str_cat3 `, %` l ` ]` ) )
     }
@@ -65741,14 +65778,13 @@ unsafe @ bck_list_len i which → i {
     : s ssnap ( nurl_sym_get g_fn_escapes `__dsnap_sfield__` )
     : ~ s sdelta ``
     : ~ s srest ( nurl_sym_get syms `__owned_struct_fields__` )
-    : ~ Words srest_ws ( words_of srest )
-    ~ ( words_left srest_ws ) {
-        : s ptr ( next_word srest_ws )
+    ~ != 0 ( nurl_str_len srest ) {
+        : s ptr ( str_first_word srest ) = srest ( str_skip_word srest )
         : ~ s rec ( nurl_str_cat ptr `` )
         : ~ i k 1
         ~ < k 6 {
-            = rec ( nurl_str_cat3 rec ` ` ( peek_word srest_ws ) )
-            ( skip_word srest_ws )
+            = rec ( nurl_str_cat3 rec ` ` ( str_first_word srest ) )
+            = srest ( str_skip_word srest )
             = k + k 1
         }
         ? | ( str_contains_word old_structs ptr ) ( str_contains_word ssnap ptr )
@@ -65787,11 +65823,10 @@ unsafe @ bck_list_len i which → i {
     // arms select: one of them the arm's own, the argument is copied where
     // the callee lends it, as that binding by name is; agora #775.)
     : s __jarg ? == 1 ( __word_count_of rest `-` ) ( __arm_own_phi syms old_user ) ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
+    ~ != 0 ( nurl_str_len rest ) {
         // (A field path, `lo.name`, is its root binding's: a field of one of
         // the arm's own is the arm's own too; agora #662.)
-        : s nm0x ( next_word rest_ws )
+        : s nm0x ( str_first_word rest ) = rest ( str_skip_word rest )
         : s nm0 ? & ( seq nm0x `-` ) != 0 ( nurl_str_len __jarg ) ( nurl_str_cat __jarg `` ) nm0x
         : s nm ? ( seq nm0 `-` ) nm0 ( __path_root_name nm0 )
         : s up ? ( seq nm `-` ) `` ( mem_udrop_ptr_of syms nm )
@@ -65823,9 +65858,8 @@ unsafe @ bck_list_len i which → i {
     ? == 0 ( nurl_str_len rs ) { ^ F } {}
     : ~ s rest ( __str_lines_words rs )
     : ~ b any F
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s r0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r0 ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq r0 `-` ) {
             : s r ( __path_root_name r0 )
             ? | == 0 ( nurl_sym_len syms r ) >= ( nurl_sym_depth_of syms r ) here { ^ F } {}
@@ -65840,9 +65874,8 @@ unsafe @ bck_list_len i which → i {
 @ __words_outer i syms s ws i here → b {
     : ~ s rest ( nurl_str_cat ws `` )
     ? == 0 ( nurl_str_len rest ) { ^ F } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? | == 0 ( nurl_sym_len syms w ) >= ( nurl_sym_depth_of syms w ) here { ^ F } {}
     }
     ^ T
@@ -65852,9 +65885,8 @@ unsafe @ bck_list_len i which → i {
 @ __word_count_of s ws s w → i {
     : ~ s rest ( nurl_str_cat ws `` )
     : ~ i n 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq x w ) { = n + n 1 } {}
     }
     ^ n
@@ -65865,9 +65897,8 @@ unsafe @ bck_list_len i which → i {
 // that is registered for its drop since `old_user` — an arm's own — or ``.
 @ __arm_own_phi i syms s old_user → s {
     : ~ s ids ( nurl_sym_get syms `__last_call_join_phi__` )
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s w ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s w ( str_first_word ids ) = ids ( str_skip_word ids )
         : s up ( mem_udrop_ptr_of syms w )
         ? & != 0 ( nurl_str_len up ) ! ( str_contains_word old_user up ) { ^ ( nurl_str_cat w `` ) } {}
     }
@@ -65880,9 +65911,8 @@ unsafe @ bck_list_len i which → i {
     : s rs ( __recd syms nm `__pljr` )
     ? == 0 ( nurl_str_len rs ) { ^ F } {}
     : ~ s rest ( __str_lines_words rs )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s r0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r0 ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq r0 `-` ) {
             : s r ( __path_root_name r0 )
             : s rp ( mem_udrop_ptr_of syms r )
@@ -66166,9 +66196,8 @@ unsafe @ bck_list_len i which → i {
 
 @ mem_arm_exits_emit_match i syms i cg s records b drop s discard_join → v {
     : ~ s rest ( nurl_str_cat records `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s rec ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s rec ( str_first_word rest ) = rest ( str_skip_word rest )
         : i gt ( nurl_str_find rec `>` )
         : s lbl ( nurl_str_slice rec 0 gt )
         : s end_label ( nurl_str_slice rec + gt 1 - ( nurl_str_len rec ) + gt 1 )
@@ -66267,9 +66296,8 @@ unsafe @ bck_list_len i which → i {
 @ __arm_exit_runs_code s sf s ud → b {
     : ~ s rest ( nurl_str_cat ud `` )
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? && == 1 & k 3 ( __drop_runs_code w ) { ^ T } {}
         = k + k 1
     }
@@ -66336,9 +66364,8 @@ unsafe @ bck_list_len i which → i {
     // return "maybe borrowed" and the callers keep it — see __subst_word).
     : ~ s delta ( nurl_str_cat `` `` )
     : ~ s rest ( nurl_sym_get g_fn_escapes `__pend_exits__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( str_contains_word before w ) {}
         { = delta ? == 0 ( nurl_str_len delta ) ( nurl_str_cat w `` ) ( nurl_str_cat3 delta ` ` w ) }
     }
@@ -67873,9 +67900,8 @@ unsafe @ __sym_snapshot i syms s name → s {
 @ __int_arm_once i lex i syms s pre s ints s text b guarded i line i col → v {
     : ~ s rest ( nurl_str_cat ints `` )
     : ~ b first T
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s n ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s n ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_sym_len2 syms pre n ) {
             : s who ? & first ! ( seq text n ) ( nurl_str_cat4 `'` text `', which is ` n ) ( nurl_str_cat3 `'` n `'` )
             ( die_pos lex line col ( nurl_str_cat3 `an arm before this one takes ` who `, so this one never does. Remove it here, or give one of them another number.` ) )
@@ -68215,11 +68241,10 @@ unsafe @ __sym_snapshot i syms s name → s {
 @ emit_or_chain i cg s tag_reg s or_names s tag_ok_label s next_label s first_label → v {
     : ~ s rest ( nurl_str_cat or_names `` )
     : ~ s cur_lbl ( nurl_str_cat first_label `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s vname ( peek_word rest_ws )
-        ( skip_word rest_ws )
-        : b is_last ! ( words_left rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s vname ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        : b is_last == 0 ( nurl_str_len rest )
         : s miss_lbl ? is_last next_label ( nurl_cg_lbl cg `oralt` )
         ( nurl_print cur_lbl ) ( nurl_print `:\n` )
         : s m ( nurl_cg_reg cg )
@@ -69137,15 +69162,14 @@ unsafe @ __sym_snapshot i syms s name → s {
                     = next_label ( nurl_cg_lbl cg `next` )
                     : ~ s cmp_reg ``
                     : ~ s ints ? == 0 ( nurl_str_len or_ints ) ( nurl_str_cat pattern_name `` ) ( nurl_str_cat3 pattern_name ` ` or_ints )
-                    : ~ Words ints_ws ( words_of ints )
-                    ~ ( words_left ints_ws ) {
+                    ~ != 0 ( nurl_str_len ints ) {
                         : s one ( nurl_cg_reg cg )
                         ( nurl_print `  ` ) ( nurl_print one )
                         ( nurl_print ` = icmp eq ` ) ( nurl_print ( nurl_llty match_type ) )
                         ( nurl_print ` ` ) ( nurl_print match_val )
-                        ( nurl_print `, ` ) ( nurl_print ( peek_word ints_ws ) ) ( nurl_print `\n` )
+                        ( nurl_print `, ` ) ( nurl_print ( str_first_word ints ) ) ( nurl_print `\n` )
                         = cmp_reg ? == 0 ( nurl_str_len cmp_reg ) ( nurl_str_cat one `` ) ( __or_i1 cg cmp_reg one )
-                        ( skip_word ints_ws )
+                        = ints ( str_skip_word ints )
                     }
                     ( nurl_print `  br i1 ` ) ( nurl_print cmp_reg )
                     ( nurl_print `, label %` ) ( nurl_print arm_label )
@@ -69268,10 +69292,9 @@ unsafe @ __sym_snapshot i syms s name → s {
                         : s __or_vl ? != 0 ( nurl_str_len __or_en )
                         ( nurl_sym_get2 syms __or_en `__variants` )
                         ``
-                        : ~ Words orr_ws ( words_of orr )
-                        ~ ( words_left orr_ws ) {
-                            : s vn ( peek_word orr_ws )
-                            ( skip_word orr_ws )
+                        ~ != 0 ( nurl_str_len orr ) {
+                            : s vn ( str_first_word orr )
+                            = orr ( str_skip_word orr )
                             ? & != 0 ( nurl_str_len __or_vl )
                             ! ( sym_list_has syms __or_en `__variants` __or_vl vn )
                             { ( die_pos lex pat_line pat_col ( nurl_str_cat4
@@ -69311,10 +69334,9 @@ unsafe @ __sym_snapshot i syms s name → s {
                         // Literal constraints on payload slots 3+ (rare).
                         : ~ s lc_rest ( nurl_str_cat lit_over `` )
                         : ~ i lc_idx 3
-                        : ~ Words lc_rest_ws ( words_of lc_rest )
-                        ~ ( words_left lc_rest_ws ) {
-                            : s lc_tok ( peek_word lc_rest_ws )
-                            ( skip_word lc_rest_ws )
+                        ~ != 0 ( nurl_str_len lc_rest ) {
+                            : s lc_tok ( str_first_word lc_rest )
+                            = lc_rest ( str_skip_word lc_rest )
                             ? ! ( seq lc_tok `_` ) { ( emit_lit_check lex cg syms match_val match_type pattern_name lc_idx lc_tok lit_at next_label ) } {}
                             = lc_idx + lc_idx 1
                         }
@@ -69348,9 +69370,8 @@ unsafe @ __sym_snapshot i syms s name → s {
             // named beside them (`?? s { T s → … }`: __shadow_alias).
             : s __arm_pvs ? == 0 ( nurl_str_len pv0 ) `` ( nurl_str_cat4 pv0 ` ` pv1 ( nurl_str_cat3 ` ` pv2 ( nurl_str_cat ` ` pv_over ) ) )
             : ~ s __arm_bind ( nurl_str_cat __arm_pvs `` )
-            : ~ Words __arm_bind_ws ( words_of __arm_bind )
-            ~ ( words_left __arm_bind_ws ) {
-                : s __abw ( next_word __arm_bind_ws )
+            ~ != 0 ( nurl_str_len __arm_bind ) {
+                : s __abw ( str_first_word __arm_bind ) = __arm_bind ( str_skip_word __arm_bind )
                 ? ! ( seq __abw `_` ) { : s __abh ( __shadow_alias syms __abw ) } {}
             }
             : s __arm_var ( __sh_out syms match_var_name __arm_pvs )
@@ -69940,10 +69961,9 @@ unsafe @ __sym_snapshot i syms s name → s {
             // call per slot lifts the former 3-payload destructuring limit.
             : ~ s pb_rest ( nurl_str_cat pv_over `` )
             : ~ i pb_idx 3
-            : ~ Words pb_rest_ws ( words_of pb_rest )
-            ~ ( words_left pb_rest_ws ) {
-                : s pb_tok ( peek_word pb_rest_ws )
-                ( skip_word pb_rest_ws )
+            ~ != 0 ( nurl_str_len pb_rest ) {
+                : s pb_tok ( str_first_word pb_rest )
+                = pb_rest ( str_skip_word pb_rest )
                 ? ! ( seq pb_tok `_` ) {
                     ( emit_enum_payload_bind pb_tok pb_idx pattern_name match_type match_val __m_pl_lent syms cg )
                     ( mem_note_plroot syms pb_tok __arm_root )
@@ -69993,10 +70013,9 @@ unsafe @ __sym_snapshot i syms s name → s {
             // on entry to the arm and forgets them after it.
             : ~ s __arm_binds ``
             : ~ s __ab_rest ( nurl_str_cat4 pv0 ` ` pv1 ( nurl_str_cat3 ` ` pv2 ( nurl_str_cat ` ` pv_over ) ) )
-            : ~ Words __ab_rest_ws ( words_of __ab_rest )
-            ~ ( words_left __ab_rest_ws ) {
-                : s __ab ( peek_word __ab_rest_ws )
-                ( skip_word __ab_rest_ws )
+            ~ != 0 ( nurl_str_len __ab_rest ) {
+                : s __ab ( str_first_word __ab_rest )
+                = __ab_rest ( str_skip_word __ab_rest )
                 ? & != 0 ( nurl_str_len __ab ) ! ( seq __ab `_` ) {
                     // A payload of an owning type taken out of a scrutinee that
                     // is itself a borrow (a vec_get result, a field read) is
@@ -70996,9 +71015,8 @@ unsafe @ __sym_snapshot i syms s name → s {
     ? == 0 g_bck_iter_live { ^ v } {}
     : s conts ( nurl_sym_get g_bck `iter_containers` )
     : ~ s rest ( nurl_str_cat assigns `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s a ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s a ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __iter_conflict conts a ) {
             ( __iter_closure_assign_diag who a line file )
             ^ v
@@ -71038,9 +71056,8 @@ unsafe @ __sym_snapshot i syms s name → s {
 @ __iter_conflict s conts s path → b {
     ? == 0 ( nurl_str_len path ) { ^ F } {}
     : ~ s rest ( nurl_str_cat conts `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __path_prefix c path ) { ^ T } {}
         ? ( __path_prefix path c ) { ^ T } {}
     }
@@ -71530,15 +71547,14 @@ unsafe @ __sym_snapshot i syms s name → s {
 @ __lc_new i syms s cur s old i recsz b binds → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat cur `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s key ( peek_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s key ( str_first_word rest )
         : ~ s rec ( nurl_str_cat key `` )
-        ( skip_word rest_ws )
+        = rest ( str_skip_word rest )
         : ~ i k 1
         ~ < k recsz {
-            = rec ( nurl_str_cat3 rec ` ` ( peek_word rest_ws ) )
-            ( skip_word rest_ws )
+            = rec ( nurl_str_cat3 rec ` ` ( str_first_word rest ) )
+            = rest ( str_skip_word rest )
             = k + k 1
         }
         ? & ! ( str_contains_word old key ) == binds ( __lc_is_binding syms key ) {
@@ -72373,10 +72389,9 @@ unsafe @ __sym_snapshot i syms s name → s {
     ? == 0 ( nurl_str_len lets ) { ^ v } {}
     : s ln ( nurl_str_int line )
     : ~ s rest ( nurl_str_cat lets `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s sh ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sh ( str_first_word rest ) = rest ( str_skip_word rest )
         ( nurl_sym_def syms ( nurl_str_cat nm `__vbgone` ) ? ( seq sh `s` ) ( nurl_str_cat ln ` s` ) ln )
         = g_vb_marks + g_vb_marks 1
     }
@@ -73223,9 +73238,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? & != 0 g_srcx_on ( __is_closure_ty rlt ) {
         : s rcx ( __sx_operand_c syms first_tt first_val ( bck_bind_class rlt ) ( __sx_froot syms first_tt rlt ) sxn0 )
         : ~ s rcp ? ( seq rcx `*` ) ( __clo_param_lends syms ( nurl_sym_get syms `__fn_param_names__` ) ) ( __clo_param_lends syms ( __sx_names rcx ) )
-        : ~ Words rcp_ws ( words_of rcp )
-        ~ ( words_left rcp_ws ) {
-            : s rcw ( next_word rcp_ws )
+        ~ != 0 ( nurl_str_len rcp ) {
+            : s rcw ( str_first_word rcp ) = rcp ( str_skip_word rcp )
             ( __record_param_idx syms `__fn_retclo__` rcw )
         }
     } {}
@@ -74136,9 +74150,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __word_set_eq s a s b → b {
     ? != ( count_words a ) ( count_words b ) { ^ F } {}
     : ~ s rest ( nurl_str_cat a `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word b w ) { ^ F } {}
     }
     ^ T
@@ -74157,14 +74170,13 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s newf ( nurl_sym_get syms `__last_agg_owned_fields__` )
     ? ! ( __word_set_eq oldf newf ) { ^ v } {}
     : ~ s rest ( nurl_sym_get syms `__owned_struct_fields__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s eptr ( next_word rest_ws )
-        : s sname ( next_word rest_ws )
-        : s path ( next_word rest_ws )
-        : s kind ( next_word rest_ws )
-        : s leaf_sname ( next_word rest_ws )
-        : s leaf_idx ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s eptr ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sname ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s path ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s kind ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s leaf_sname ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s leaf_idx ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq eptr ptr )
         { ( mem_emit_struct_field_drop syms cg ptr sname path kind leaf_sname leaf_idx ) }
         {}
@@ -74202,10 +74214,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? & != 0 ( nurl_str_len idxs ) == ( nurl_str_get vt 0 ) 37
     { : s sname ( nurl_str_slice vt 1 - ( nurl_str_len vt ) 1 )
         : ~ s rest ( nurl_str_cat idxs `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s tok ( peek_word rest_ws )
-            ( skip_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s tok ( str_first_word rest )
+            = rest ( str_skip_word rest )
             // tok: <path>:<kind>:<leaf_sname>:<leaf_idx>
             : i c1 ( nurl_str_find tok `:` )
             : s path ( nurl_str_slice tok 0 c1 )
@@ -74299,14 +74310,13 @@ unsafe @ __src_drop_comment_lines s text → s {
 // `ptr` (the binding just registered by mem_register_agg_owned_fields).
 @ mem_journal_push_agg_fields i syms i cg s ptr → v {
     : ~ s rest ( nurl_sym_get syms `__owned_struct_fields__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s eptr ( next_word rest_ws )
-        : s sname ( next_word rest_ws )
-        : s path ( next_word rest_ws )
-        : s kind ( next_word rest_ws )
-        : s leaf_sname ( next_word rest_ws )
-        : s leaf_idx ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s eptr ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sname ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s path ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s kind ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s leaf_sname ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s leaf_idx ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq eptr ptr )
         { ( mem_journal_push_struct_field syms cg eptr sname path kind leaf_sname leaf_idx ) }
         {}
@@ -74438,14 +74448,13 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? == 0 ( nurl_str_len want_ptr ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_sym_get syms `__owned_struct_fields__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ptr ( next_word rest_ws )
-        : s sname ( next_word rest_ws )
-        : s path ( next_word rest_ws )
-        : s kind ( next_word rest_ws )
-        : s leaf_sname ( next_word rest_ws )
-        : s leaf_idx ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sname ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s path ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s kind ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s leaf_sname ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s leaf_idx ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq ptr want_ptr )
         { : s tok ( nurl_str_cat4 path `:` kind ( nurl_str_cat4 `:` leaf_sname `:` leaf_idx ) )
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat tok `` ) ( nurl_str_cat3 out ` ` tok )
@@ -74495,26 +74504,34 @@ unsafe @ __src_drop_comment_lines s text → s {
 // exactly where an exit or a scope's end skips the owner because a defer
 // keeps it (mem_dkeep_mark). fn_cleanup releases the owner under it.
 
-// The flag of each kept owner of the function, by its key; 0 while none is kept.
-: ~ i g_dkeep 0
-
-@ __dkeep_reset → v { ? != 0 g_dkeep { ( nurl_sym_free g_dkeep ) = g_dkeep 0 } {} }
-
 // The flag of kept owner `key`, or ``.
-@ __dkeep_of s key → s { ^ ( nurl_str_cat ? == 0 g_dkeep `` ( nurl_sym_get g_dkeep key ) `` ) }
+@ __dkeep_of s key → s {
+    : s k ( nurl_str_cat key `=` )
+    : ~ s rest ( nurl_sym_get g_fn_escapes `__dsnap_keep__` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? != 0 ( nurl_str_starts w k ) { ^ ( nurl_str_slice w ( nurl_str_len k ) - ( nurl_str_len w ) ( nurl_str_len k ) ) } {}
+    }
+    ^ ( nurl_str_cat `` `` )
+}
 
 @ __dkeep_new i cg s key → v {
     ? != 0 ( nurl_str_len ( __dkeep_of key ) ) { ^ v } {}
     : s k ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print k ) ( nurl_print ` = alloca i1, align 1\n` )
-    ? == 0 g_dkeep { = g_dkeep ( nurl_sym_new ) } {}
-    ( nurl_sym_def g_dkeep key k )
+    : s cur ( nurl_sym_get g_fn_escapes `__dsnap_keep__` )
+    : s w ( nurl_str_cat3 key `=` k )
+    ? == 0 ( nurl_str_len cur ) {
+        ( nurl_sym_set g_fn_escapes `__dsnap_keep__` w )
+    } {
+        ( nurl_sym_set g_fn_escapes `__dsnap_keep__` ( nurl_str_cat3 cur ` ` w ) )
+    }
 }
 
 // An exit, or a scope's end, has just skipped `key` because a defer keeps
 // it: it is the cleanup's to release from here.
 @ mem_dkeep_mark s key → v {
-    ? == 0 g_dkeep { ^ v } {}
+    ? == 0 ( nurl_sym_len g_fn_escapes `__dsnap_keep__` ) { ^ v } {}
     : s k ( __dkeep_of key )
     ? == 0 ( nurl_str_len k ) { ^ v } {}
     ( nurl_print `  store i1 true, i1* ` ) ( nurl_print k ) ( nurl_print `\n` )
@@ -74687,15 +74704,14 @@ unsafe @ __src_drop_comment_lines s text → s {
 // …of the records of `list`, in its order.
 @ __dsnap_union_list i syms s list s dst_key i recsz → v {
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s key ( peek_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s key ( str_first_word rest )
         : ~ s rec ( nurl_str_cat key `` )
-        ( skip_word rest_ws )
+        = rest ( str_skip_word rest )
         : ~ i k 1
         ~ < k recsz {
-            = rec ( nurl_str_cat3 rec ` ` ( peek_word rest_ws ) )
-            ( skip_word rest_ws )
+            = rec ( nurl_str_cat3 rec ` ` ( str_first_word rest ) )
+            = rest ( str_skip_word rest )
             = k + k 1
         }
         : s cur ( nurl_sym_get g_fn_escapes dst_key )
@@ -74716,9 +74732,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __dsnap_live_of s ptr → s {
     : s key ( nurl_str_cat ptr `=` )
     : ~ s rest ( nurl_sym_get g_fn_escapes `__dsnap_live__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w key ) { ^ ( nurl_str_slice w ( nurl_str_len key ) - ( nurl_str_len w ) ( nurl_str_len key ) ) } {}
     }
     ^ ( nurl_str_cat `` `` )
@@ -74747,10 +74762,9 @@ unsafe @ __src_drop_comment_lines s text → s {
         = __du_p + ( __word_end __du_v + __du_e 1 ) 1
     }
     : ~ s __dk_rest ( nurl_sym_get syms `__owned_strings__` )
-    : ~ Words __dk_rest_ws ( words_of __dk_rest )
-    ~ ( words_left __dk_rest_ws ) {
-        ( __dkeep_new cg ( peek_word __dk_rest_ws ) )
-        ( skip_word __dk_rest_ws )
+    ~ != 0 ( nurl_str_len __dk_rest ) {
+        ( __dkeep_new cg ( str_first_word __dk_rest ) )
+        = __dk_rest ( str_skip_word __dk_rest )
     }
     = __dk_rest ( nurl_sym_get syms `__owned_struct_fields__` )
     ~ != 0 ( nurl_str_len __dk_rest ) {
@@ -74821,10 +74835,9 @@ unsafe @ __src_drop_comment_lines s text → s {
 // The transferred flag of returned slot `w` ("" when no path returned it).
 @ __dret_flag_of s w → s {
     : ~ s rest ( nurl_sym_get g_fn_escapes `__dret_flags__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s k ( next_word rest_ws )
-        : s r ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s r ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq k w ) { ^ ( nurl_str_cat r `` ) } {}
     }
     ^ ( nurl_str_cat `` `` )
@@ -74865,10 +74878,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s cur ( nurl_sym_get g_fn_escapes `__dret_held__` )
     ? ( str_contains_word cur ptr ) { ^ v } {}
     : ~ s rest ( nurl_sym_get syms `__user_drops__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s p ( next_word rest_ws )
-        : s vt ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s vt ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq p ptr ) {
             ( nurl_sym_set g_fn_escapes `__dret_held__` ? == 0 ( nurl_str_len cur ) ( nurl_str_cat3 ptr ` ` vt ) ( nurl_str_cat4 cur ` ` ptr ( nurl_str_cat ` ` vt ) ) )
             ^ v
@@ -74882,10 +74894,9 @@ unsafe @ __src_drop_comment_lines s text → s {
 // extent destroyed the caller's value through it (AGORA-1799).
 @ __dret_held_end i cg → v {
     : ~ s rest ( nurl_sym_get g_fn_escapes `__dret_held__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ptr ( next_word rest_ws )
-        : s vt ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s vt ( str_first_word rest ) = rest ( str_skip_word rest )
         : s gk ( __dret_guard_open cg ptr F )
         ? != 0 ( nurl_str_len gk ) { ( mem_journal_forget_userdrop cg ptr vt ) } {}
         ( __dret_guard_close gk )
@@ -74925,14 +74936,13 @@ unsafe @ __src_drop_comment_lines s text → s {
             : s gk ( __dret_guard_open cg key T )
             : s kk ( __dkeep_guard_open cg key )
             : ~ s rest ( nurl_sym_get g_fn_escapes `__dsnap_sfield__` )
-            : ~ Words rest_ws ( words_of rest )
-            ~ ( words_left rest_ws ) {
-                : s ptr ( next_word rest_ws )
-                : s sname ( next_word rest_ws )
-                : s path ( next_word rest_ws )
-                : s kind ( next_word rest_ws )
-                : s leaf_sname ( next_word rest_ws )
-                : s leaf_idx ( next_word rest_ws )
+            ~ != 0 ( nurl_str_len rest ) {
+                : s ptr ( str_first_word rest ) = rest ( str_skip_word rest )
+                : s sname ( str_first_word rest ) = rest ( str_skip_word rest )
+                : s path ( str_first_word rest ) = rest ( str_skip_word rest )
+                : s kind ( str_first_word rest ) = rest ( str_skip_word rest )
+                : s leaf_sname ( str_first_word rest ) = rest ( str_skip_word rest )
+                : s leaf_idx ( str_first_word rest ) = rest ( str_skip_word rest )
                 ? ( seq ptr key ) { ( mem_emit_struct_field_drop syms cg ptr sname path kind leaf_sname leaf_idx ) } {}
             }
             ( __dret_guard_close kk )
@@ -75059,9 +75069,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __io_second i syms s name s ty → b {
     ? || ( str_contains_word g_fn_ioh_names name ) ! ( __clone_supported ty syms ) { ^ F } {}
     : ~ s rest g_fn_ioh_names
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __io_place_ty syms w ty ) { ^ T } {}
     }
     ^ F
@@ -75082,9 +75091,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __io_second_goes i syms i cg s v s ty s cond → v {
     : s vk ( mem_ud_ident_key cg ty v )
     : ~ s rest g_fn_ioh_names
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __io_place_ty syms w ty ) {
             : s pp ( nurl_sym_get2 syms w `__ptr` )
             : s same ( __io_place_has cg pp vk ty )
@@ -75098,9 +75106,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s vk ( mem_ud_ident_key cg ty v )
     : ~ s any ( nurl_str_cat `false` `` )
     : ~ s rest g_fn_ioh_names
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __io_place_ty syms w ty ) { = any ( __or_i1 cg any ( __io_place_has cg ( nurl_sym_get2 syms w `__ptr` ) vk ty ) ) } {}
     }
     ^ any
@@ -75300,9 +75307,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __pl_roots_capture i syms s name → b {
     ? == 0 g_bck_closure_depth { ^ F } {}
     : ~ s rest ( bck_swap_char ( __recd syms name `__pljr` ) 10 32 )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ! ( seq w `-` ) ( __is_clo_capture syms w ) { ^ T } {}
     }
     ^ F
@@ -75346,10 +75352,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? || && ! owner != 0 ( nurl_sym_len2 syms name `__lview` ) != 0 ( nurl_sym_len2 syms name `__capcopy` ) { ^ T } {}
     ? == 0 ( nurl_str_len up ) { ^ F } {}
     : ~ s rest ( nurl_sym_get2 syms up `__alias` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        ? != 0 ( nurl_sym_len2 syms ( peek_word rest_ws ) `__vget` ) { ^ T } {}
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        ? != 0 ( nurl_sym_len2 syms ( str_first_word rest ) `__vget` ) { ^ T } {}
+        = rest ( str_skip_word rest )
     }
     ^ F
 }
@@ -75705,9 +75710,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? == 0 ( nurl_str_len bare ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat idxs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ix ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ix ( str_first_word rest ) = rest ( str_skip_word rest )
         : s pn ( __nth_word ( nurl_sym_get syms `__fn_param_names__` ) ( nurl_str_to_int ix ) )
         : s pt ( nurl_sym_get syms pn )
         ? & & & != 0 ( nurl_str_len pn ) ( str_contains_word bare ix ) ! ( seq ( nurl_llty pt ) `i8*` ) ( __type_needs_drop pt syms ) {
@@ -75786,9 +75790,8 @@ unsafe @ __src_drop_comment_lines s text → s {
         : s cn ( str_first_word k )
         : s gn ( __key_gn k )
         : ~ i idx 0
-        : ~ Words r_ws ( words_of r )
-        ~ ( words_left r_ws ) {
-            : s w0 ( next_word r_ws )
+        ~ != 0 ( nurl_str_len r ) {
+            : s w0 ( str_first_word r ) = r ( str_skip_word r )
             // (A field path's root is the binding it is a field of.)
             : i dot ( nurl_str_find w0 `.` )
             : s w ? > dot 0 ( nurl_str_slice w0 0 dot ) ( nurl_str_cat w0 `` )
@@ -76033,10 +76036,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
     : ~ i opts 0
     : ~ i names 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ty ( nurl_sym_get2 syms ( peek_word rest_ws ) `__udty` )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ty ( nurl_sym_get2 syms ( str_first_word rest ) `__udty` )
+        = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts ty `%__opt.` ) { = opts + opts 1 } { ? ( seq ty pt ) { = names + names 1 } {} }
     }
     ^ | > opts 1 > names 1
@@ -76207,9 +76209,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 // May the slot `ptr` hold the value of a parameter the caller keeps?
 @ __slot_may_be_param i syms s ptr → b {
     : ~ s rest ( __slot_and_sources syms ptr )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & != 0 ( nurl_sym_len2 syms w `__pname` ) ! ( __param_owned_slot syms w ) { ^ T } {}
     }
     ^ F
@@ -76228,10 +76229,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s rest ( nurl_str_cat names `` )
     : ~ s any ``
     : s mine ( __slot_and_sources syms ptr )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
-        : s own ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s own ( str_first_word rest ) = rest ( str_skip_word rest )
         ? && ! ( seq own `false` ) != 0 ( nurl_str_len ( __words_common mine ( __slot_and_sources syms w ) ) ) {
             : s ne ( __wrap_differs syms cg w ( nurl_sym_get2 syms w `__udty` ) ptr ( nurl_sym_get2 syms ptr `__udty` ) )
             ? != 0 ( nurl_str_len ne ) {
@@ -76246,10 +76246,9 @@ unsafe @ __src_drop_comment_lines s text → s {
 // The second of the pair whose first is `k` in `pairs`, `` where none is.
 @ __pairs_get s pairs s k → s {
     : ~ s rest ( nurl_str_cat pairs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s a ( next_word rest_ws )
-        : s b ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s a ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s b ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq a k ) { ^ b } {}
     }
     ^ ( nurl_str_cat `` `` )
@@ -76466,9 +76465,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? ( __src_lent_param syms src ) { ( mem_udrop_link_alias syms ptr src ) ^ v } {}
     : ~ s al ( nurl_sym_get2 syms src `__alias` )
     ? == 0 ( nurl_str_len al ) { ( mem_udrop_link_alias syms ptr src ) ^ v } {}
-    : ~ Words al_ws ( words_of al )
-    ~ ( words_left al_ws ) {
-        : s w ( next_word al_ws )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
         // (Not over a name of such a name, `: String x w`: what that is a cursor over
         // is in this list as well. AGORA-1945)
         ? ! ( __plp_of syms w ) { ( mem_udrop_link_alias syms ptr w ) } {}
@@ -76488,9 +76486,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     // callee's records are read)
     ? == 0 ( nurl_sym_len syms `__last_call_lend_idents__` ) { ^ F } {}
     : ~ s ids ( nurl_sym_get syms `__last_call_lend_idents__` )
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         // (a name that is no parameter at all: one search of the names)
         ? < ( __param_index syms id ) 0 { ^ F } {}
         ? ! ( __src_lent_param syms ( mem_udrop_ptr_of syms id ) ) { ^ F } {}
@@ -76505,9 +76502,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s args ( nurl_str_cat ( nurl_sym_get syms `__last_call_args__` ) `` )
     : ~ i idx 0
     : ~ i n 0
-    : ~ Words args_ws ( words_of args )
-    ~ ( words_left args_ws ) {
-        : s nm ( next_word args_ws )
+    ~ != 0 ( nurl_str_len args ) {
+        : s nm ( str_first_word args ) = args ( str_skip_word args )
         : s ix ( nurl_str_int idx )
         : i kind ( mem_fn_lend_kind syms who idx )
         ? != kind 0 {
@@ -76615,9 +76611,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     // `__plp`): the same, AGORA-1239.)
     : ~ b allplp != 0 g_plp_n
     : ~ s rp ( nurl_str_cat locs `` )
-    : ~ Words rp_ws ( words_of rp )
-    ~ && allplp ( words_left rp_ws ) {
-        : s wp ( next_word rp_ws )
+    ~ && allplp != 0 ( nurl_str_len rp ) {
+        : s wp ( str_first_word rp ) = rp ( str_skip_word rp )
         ? ! ( __plp_of syms wp ) { = allplp F } {}
     }
     ? allplp { ^ ? ( __is_ownflag syms ptr ) ( nurl_str_cat ptr `` ) ( nurl_str_cat `` `` ) } {}
@@ -76633,9 +76628,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s one ``
     : ~ b two F
     : ~ s r1 ( nurl_str_cat locs `` )
-    : ~ Words r1_ws ( words_of r1 )
-    ~ ( words_left r1_ws ) {
-        : s w1 ( next_word r1_ws )
+    ~ != 0 ( nurl_str_len r1 ) {
+        : s w1 ( str_first_word r1 ) = r1 ( str_skip_word r1 )
         : s wb ( nurl_sym_get2 syms w1 `__sborrow` )
         ? | | & != 0 ( nurl_str_len wb ) == ( nurl_str_get wb 0 ) 64 ( __is_ownflag syms w1 ) ( __mlent_of syms w1 ) {
             ? != 0 ( nurl_str_len one ) { = two T } { = one ( nurl_str_cat w1 `` ) }
@@ -76648,15 +76642,13 @@ unsafe @ __src_drop_comment_lines s text → s {
     // value of that one's: the return hands over whichever holds the very
     // value by identity, each by its flag (__own_by_identity).
     : ~ s r3 ( nurl_str_cat locs `` )
-    : ~ Words r3_ws ( words_of r3 )
-    ~ ( words_left r3_ws ) {
-        : s w3 ( next_word r3_ws )
+    ~ != 0 ( nurl_str_len r3 ) {
+        : s w3 ( str_first_word r3 ) = r3 ( str_skip_word r3 )
         ? ! ( seq w3 one ) {
             : ~ s wal ( nurl_sym_get2 syms w3 `__alias` )
             ? ! ( str_contains_word wal one ) { ^ ( nurl_str_cat `` `` ) } {}
-            : ~ Words wal_ws ( words_of wal )
-            ~ ( words_left wal_ws ) {
-                : s w4 ( next_word wal_ws )
+            ~ != 0 ( nurl_str_len wal ) {
+                : s w4 ( str_first_word wal ) = wal ( str_skip_word wal )
                 ? & & ! ( seq w4 one ) ! ( str_contains_word oal w4 ) ! ( str_contains_word locs w4 ) { ^ ( nurl_str_cat `` `` ) } {}
             }
         } {}
@@ -76687,9 +76679,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     } {
         : ~ s set has
         : ~ s add ( nurl_str_cat3 src ` ` sal )
-        : ~ Words add_ws ( words_of add )
-        ~ ( words_left add_ws ) {
-            : s w ( next_word add_ws )
+        ~ != 0 ( nurl_str_len add ) {
+            : s w ( str_first_word add ) = add ( str_skip_word add )
             ? & & != 0 ( nurl_str_len w ) ! ( str_contains_word set w ) ! ( seq w ptr )
             { = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat w `` ) ( nurl_str_cat3 set ` ` w ) } {}
         }
@@ -76947,9 +76938,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : b fin & != 0 ( nurl_sym_len2 syms cn `__body_done` ) == 0 ( nurl_sym_len2 g_pending_impl `retfwd##` cn )
     ? fin {
         : ~ s rest ( __word_union ( nurl_sym_get syms `__last_call_lend_idents__` ) ( nurl_sym_get syms `__last_phi_idents__` ) )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
             ? ( __ud_arg_may_hold syms w want ) { ^ ( nurl_str_cat `1` `` ) } {}
         }
         ^ ( nurl_str_cat `` `` )
@@ -76989,9 +76979,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __roots_reach s roots s name → b {
     : ~ s rest ( nurl_str_cat roots `` )
     : s pre ( nurl_str_cat name `.` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? | ( seq w name ) != 0 ( nurl_str_starts w pre ) { ^ T } {}
     }
     ^ F
@@ -77028,9 +77017,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s rest ( nurl_sym_get syms `__last_call_args__` )
     : ~ s acc ``
     : ~ i j 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( __callee_param_scalar syms cn j ) {
             ? ( seq w name ) {
                 ? pend {
@@ -77080,9 +77068,8 @@ unsafe @ __src_drop_comment_lines s text → s {
         : b fin | vg & & ! ( seq cn `__field__` ) != 0 ( nurl_sym_len2 syms cn `__body_done` ) == 0 ( nurl_sym_len2 g_pending_impl `retfwd##` cn )
         ? ( seq cn `__field__` ) {} {
             : ~ s ix ? vg ( nurl_str_cat `0` `` ) ? fin ( mem_fn_lent_params syms cn ) ( __arg_positions r )
-            : ~ Words ix_ws ( words_of ix )
-            ~ ( words_left ix_ws ) {
-                : i xi ( nurl_str_to_int ( next_word ix_ws ) )
+            ~ != 0 ( nurl_str_len ix ) {
+                : i xi ( nurl_str_to_int ( str_first_word ix ) ) = ix ( str_skip_word ix )
                 ? & ! ( __callee_param_scalar syms cn xi ) ( __ud_arg_may_hold syms ( __nth_word r xi ) want ) {
                     = acc ? fin ( nurl_str_cat `1` `` ) ( __ud_or_one syms cg acc cn gn xi )
                 } {}
@@ -77227,9 +77214,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? keyed { ( nurl_print `  ` ) ( nurl_print xnn ) ( nurl_print ` = icmp ne i8* ` ) ( nurl_print xk ) ( nurl_print `, null\n` ) } {}
     : ~ i nasked 0
     : ~ s asked ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s b ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s b ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ! ( seq b ptr ) != 0 ( nurl_sym_len2 syms b `__live` ) {
             = nasked + nasked 1
             = asked ( nurl_str_cat b `` )
@@ -78018,9 +78004,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __words_all_equal s ws s w → b {
     : ~ s rest ( nurl_str_cat ws `` )
     ? == 0 ( nurl_str_len rest ) { ^ F } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq x w ) { ^ F } {}
     }
     ^ T
@@ -78649,9 +78634,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __argtmp_has_val s owned s av → b {
     : s tail ( nurl_str_cat `|` av )
     : ~ s rest ( nurl_str_cat owned `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & != 0 ( nurl_str_starts w `h|` ) != 0 ( nurl_str_ends w tail ) { ^ T } {}
     }
     ^ F
@@ -78842,9 +78826,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 // may be the one (AGORA-1833).
 @ mem_view_temps_eaten s ids s how → v {
     : ~ s rest ( nurl_str_cat ids `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s k ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
         : s key ( nurl_str_cat `viewtmpeat#` k )
         : s was ( nurl_sym_get g_pending_impl key )
         ? ( seq was `1` ) {} { ( nurl_sym_def g_pending_impl key ? | ( seq how `1` ) == 0 ( nurl_str_len was ) ( nurl_str_cat how `` ) ( nurl_str_cat3 was ` ` how ) ) }
@@ -78858,9 +78841,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ mem_join_drop_words i cg s words s own s other → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat words `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( nurl_str_starts w `h|` ) {
             : ~ s t ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
             : i b1 ( nurl_str_find t `|` )
@@ -78888,9 +78870,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ mem_gate_drop_words i cg s words s flag → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat words `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : ~ s g ( nurl_str_cat w `` )
         ? ( nurl_str_starts w `h|` ) {
             : s tail ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
@@ -78996,9 +78977,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ b here F
     : ~ b within F
     : ~ s rest ( nurl_str_cat kws `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s at ( __unpark_ty ( __part_field w 2 ) )
         ? ( seq at ty ) {
             = here T
@@ -79043,9 +79023,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 // after the call, is every run of `bit` that did not move it.
 @ __part_kept i cg s kws → v {
     : ~ s rest ( nurl_str_cat kws `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s bit ( __part_field w 0 )
         : s mv ( nurl_sym_get g_call_cp ( nurl_str_cat `pmove#` bit ) )
         ( nurl_print `  ` ) ( nurl_print ( __part_field w 1 ) ) ( nurl_print ` = xor i1 ` ) ( nurl_print bit ) ( nurl_print `, ` )
@@ -79083,9 +79062,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ( nurl_sym_def syms `__call_own0__` own0 )
     : ~ s any ``
     : ~ s rest ( nurl_str_cat3 one ` ` part )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s b ( __part_bit ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s b ( __part_bit ( str_first_word rest ) ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_len b ) {
             ? == 0 ( nurl_str_len any ) { = any ( nurl_str_cat b `` ) } {
                 : s r ( nurl_cg_reg cg )
@@ -79099,9 +79077,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? != 0 ( nurl_str_len part ) {
         : ~ s anyp ``
         : ~ s pr ( nurl_str_cat part `` )
-        : ~ Words pr_ws ( words_of pr )
-        ~ ( words_left pr_ws ) {
-            : s b ( __part_bit ( next_word pr_ws ) )
+        ~ != 0 ( nurl_str_len pr ) {
+            : s b ( __part_bit ( str_first_word pr ) ) = pr ( str_skip_word pr )
             ? == 0 ( nurl_str_len b ) {} { ? == 0 ( nurl_str_len anyp ) { = anyp ( nurl_str_cat b `` ) } {
                     : s r ( nurl_cg_reg cg )
                     ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = or i1 ` ) ( nurl_print anyp ) ( nurl_print `, ` ) ( nurl_print b ) ( nurl_print `\n` )
@@ -79208,9 +79185,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? == 0 g_fheldp_n { ^ v } {}
     : s pre ( nurl_str_cat src `:` )
     : ~ s rest ( nurl_sym_get g_pending_impl ( nurl_str_cat `fheldp##` ( nurl_sym_get syms `__fn_self_name__` ) ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w pre ) { ( __fheldp_add syms ptr ( nurl_str_slice w ( nurl_str_len pre ) - ( nurl_str_len w ) ( nurl_str_len pre ) ) ) } {}
     }
 }
@@ -79258,9 +79234,8 @@ unsafe @ __src_drop_comment_lines s text → s {
         = part != 0 g_join_flends
         // (…and what an arm's binding may hold of a parameter.)
         : ~ s ids ( __phi_ids_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
-        : ~ Words ids_ws ( words_of ids )
-        ~ ( words_left ids_ws ) {
-            : s id ( next_word ids_ws )
+        ~ != 0 ( nurl_str_len ids ) {
+            : s id ( str_first_word ids ) = ids ( str_skip_word ids )
             ( __fheldp_follow syms ptr ( mem_udrop_ptr_of syms id ) )
         }
         // (…or a field an arm reads itself, `? c . p s ( mk )`: of this join, or
@@ -79502,9 +79477,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __cursor_caps i syms s caps → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat caps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
         : s up ? | ( __is_capture_byref nm syms ) ( str_contains_word g_nc_flag_caps nm ) ( __nc_cursor_of syms nm ) ``
         ? != 0 ( nurl_str_len up ) { = out ( nurl_str_cat4 out nm ` ` ( nurl_str_cat up ` ` ) ) } {}
     }
@@ -79880,9 +79854,8 @@ unsafe @ __src_drop_comment_lines s text → s {
             ? != 0 ( nurl_str_len __mjp ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jparts` ) __mjp ) } {}
             ? | ( seq ( nurl_sym_get2 syms src `__jalias` ) `1` ) != 0 ( nurl_str_len __mjp ) {
                 : ~ s __mq ( nurl_str_cat3 __ma ` ` __mjp )
-                : ~ Words __mq_ws ( words_of __mq )
-                ~ ( words_left __mq_ws ) {
-                    : s __mqw ( next_word __mq_ws )
+                ~ != 0 ( nurl_str_len __mq ) {
+                    : s __mqw ( str_first_word __mq ) = __mq ( str_skip_word __mq )
                     : s __mqt ( nurl_sym_get syms ( nurl_sym_get2 syms __mqw `__bname` ) )
                     ? & & == 0 ( nurl_str_len __mpo ) > ( nurl_str_to_int ( nurl_sym_get2 syms __mqw `__depth` ) ) __pd | == 0 ( nurl_str_len __mqt ) ! ( __ud_key_names __mqt ty ) {
                         = __mpo ( nurl_str_cat ( nurl_sym_get2 syms __mqw `__bname` ) `` )
@@ -80076,9 +80049,8 @@ unsafe @ __src_drop_comment_lines s text → s {
             = __jids ( __phi_ids_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
             // (The roots of the arms' lending calls' arguments.)
             : s __jarg ( __arm_lend_roots ( __recd_txt syms ( nurl_sym_get syms `__last_join_arm_lends__` ) ) )
-            : ~ Words __jids_ws ( words_of __jids )
-            ~ ( words_left __jids_ws ) {
-                : s __jw ( next_word __jids_ws )
+            ~ != 0 ( nurl_str_len __jids ) {
+                : s __jw ( str_first_word __jids ) = __jids ( str_skip_word __jids )
                 ? ! ( __is_param syms __jw ) {
                     : s __jup ( mem_udrop_ptr_of syms __jw )
                     // (…or a local an arm's call lends, as a call's result
@@ -80367,9 +80339,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ mem_view_temps_own i syms i cg → v {
     : ~ s rest ( nurl_sym_get syms `__deferred_temps__` )
     : ~ s other ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w `h|` ) {
             : s t ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
             : i b1 ( nurl_str_find t `|` )
@@ -80710,9 +80681,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ mem_journal_deferred i cg s words → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat words `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( nurl_str_starts w `h|` ) {
             : s tail ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
             : i b1 ( nurl_str_find tail `|` )
@@ -80818,9 +80788,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? & != 0 ( nurl_str_len name ) ( str_contains_word cur name )
     { : ~ s out ``
         : ~ s rest ( nurl_str_cat cur `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
             ? ( seq w name ) {}
             { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) }
         }
@@ -81338,11 +81307,10 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s idx ``
     : ~ s rest ( str_skip_word path )
     ? == 0 ( nurl_str_len rest ) { ^ v } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
+    ~ != 0 ( nurl_str_len rest ) {
         ? == 0 ( nurl_str_starts ty `%` ) { ^ v } {}
         : s nm ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
-        : s f ( next_word rest_ws )
+        : s f ( str_first_word rest ) = rest ( str_skip_word rest )
         : s k ( nurl_sym_get2 syms nm ( nurl_str_cat3 `__` f `__idx` ) )
         ? == 0 ( nurl_str_len k ) { ^ v } {}
         = idx ? == 0 ( nurl_str_len idx ) ( nurl_str_cat k `` ) ( nurl_str_cat3 idx `,` k )
@@ -81401,9 +81369,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s names ( nurl_str_cat4 ? == 0 ( nurl_str_len p0 ) `_` p0 ` ` ? == 0 ( nurl_str_len p1 ) `_` p1 ( nurl_str_cat3 ` ` ? == 0 ( nurl_str_len p2 ) `_` p2 ( nurl_str_cat ` ` pover ) ) )
     : ~ s rest ( nurl_str_cat names `` )
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s pv ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s pv ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq pv `_` ) {
             : s pt ( nurl_sym_get syms ( __cat2_int pattern `__payload__` k ) )
             ? & ! ( __is_closure_ty pt ) | ( __is_handle_ty pt ) ( __type_needs_drop pt syms ) {
@@ -81496,9 +81463,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s names ( nurl_str_cat4 ? == 0 ( nurl_str_len p0 ) `_` p0 ` ` ? == 0 ( nurl_str_len p1 ) `_` p1 ( nurl_str_cat3 ` ` ? == 0 ( nurl_str_len p2 ) `_` p2 ( nurl_str_cat ` ` pover ) ) )
     : ~ s rest ( nurl_str_cat names `` )
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s pv ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s pv ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq pv `_` ) { ( mem_enum_take_note syms pv reg k ( nurl_sym_get syms ( __cat2_int pattern `__payload__` k ) ) ty ) } {}
         = k + k 1
     }
@@ -81607,9 +81573,8 @@ unsafe @ __src_drop_comment_lines s text → s {
         : s oty ( nurl_str_cat3 `{ i1, ` ( nurl_llty ety ) ` }` )
         : ~ s took ( nurl_str_cat `false` `` )
         : ~ s rest ( nurl_str_cat al `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
             ? & & == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) != 0 ( nurl_str_starts ( nurl_sym_get2 syms w `__udty` ) `%__opt.` ) {
                 : s og ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print og ) ( nurl_print ` = getelementptr ` ) ( nurl_print oty ) ( nurl_print `, ptr ` ) ( nurl_print w ) ( nurl_print `, i32 0, i32 1, i32 ` ) ( nurl_print fidx ) ( nurl_print `\n` )
@@ -81746,9 +81711,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     // (A cursor: whose value it is.)
     : ~ s al ( nurl_sym_get2 syms up `__alias` )
     ? == 0 ( nurl_str_len al ) { ^ T } {}
-    : ~ Words al_ws ( words_of al )
-    ~ ( words_left al_ws ) {
-        : s w ( next_word al_ws )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
         ? | & == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) ( __param_owned_slot syms w ) { ^ T } {}
     }
     ^ F
@@ -81937,10 +81901,9 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __call_lend_depth i syms → i {
     : ~ s rest ( __word_union ( nurl_sym_get syms `__last_call_lend_idents__` ) g_call_lend_roots )
     : ~ i d -1
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : s up ( mem_udrop_ptr_of syms ( __path_root_name w ) )
         ? && != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__depth` ) {
             : i wd ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) )
@@ -82093,9 +82056,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s rest ? != 0 ( nurl_str_len g_call_roots ) ( nurl_str_cat g_call_roots `` ) ( nurl_sym_get syms `__last_call_args__` )
     : ~ s deeper ``
     : ~ b any F
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
         : s ap ? ( seq nm `-` ) `` ( mem_udrop_ptr_of syms nm )
         : b dp & != 0 ( nurl_str_len ap ) | > ( nurl_str_to_int ( nurl_sym_get2 syms ap `__depth` ) ) td
         & & >= rmin 0 != 0 ( nurl_str_starts ap `%r` ) >= ( nurl_str_to_int ( nurl_str_slice ap 2 ( nurl_str_len ap ) ) ) rmin
@@ -82164,11 +82126,10 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? == 0 ( nurl_str_len al ) { ^ v } {}
     : ~ s rest ( nurl_str_cat al `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s ln ( next_word rest_ws )
-        : s pt ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s ln ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s pt ( str_first_word rest ) = rest ( str_skip_word rest )
         : b drop & & > ( nurl_str_len pt ) 2 != 0 ( nurl_str_ends pt `:c` ) ( str_contains_word deeper nm )
         ? ! drop { = out ( nurl_str_cat4 out ? == 0 ( nurl_str_len out ) `` ` ` ( nurl_str_cat3 nm ` ` ln ) ( nurl_str_cat ` ` pt ) ) } {}
     }
@@ -82242,9 +82203,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? | == tt TT_QUEST == tt TT_QUESTQUEST {
         : ~ s z ( __pairs_zip ( __lend_pairs_of syms tt var F ) ( __lend_pairs_of syms tt var T ) )
         : ~ s names ( __word_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
-        : ~ Words names_ws ( words_of names )
-        ~ ( words_left names_ws ) {
-            : s w ( next_word names_ws )
+        ~ != 0 ( nurl_str_len names ) {
+            : s w ( str_first_word names ) = names ( str_skip_word names )
             = z ( __lines_union z ( __lines_union ( nurl_str_cat3 `__field__` `\t` w ) ( __pairs_zip ( nurl_sym_get2 syms w `__pljk` ) ( __recd syms w `__pljr` ) ) ) )
         }
         = ks ( __pairs_unzip z F ) = rs ( __pairs_unzip z T )
@@ -82278,9 +82238,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __picked_params i syms → s {
     : s all ( __word_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
     : ~ s rest ( nurl_str_cat all `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? || < ( __param_index syms w ) 0 != 0 ( nurl_sym_len2 syms w `__sinkp` ) { ^ ( nurl_str_cat `` `` ) } {}
     }
     ^ all
@@ -82341,9 +82300,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s rest ( nurl_str_cat cands `` )
     : ~ s acc ``
     : ~ s of ( nurl_str_cat of0 `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         // (Of the binding's own type: a call's arguments may be of any, `= out (
         // joined b out )`, b a struct with a field of its own.)
         : b other || ( seq w name ) ! ( seq ( nurl_llty ( nurl_sym_get syms w ) ) ( nurl_llty vt ) )
@@ -82445,13 +82403,12 @@ unsafe @ __src_drop_comment_lines s text → s {
 // fields' flags clear. (mem_ff_write_back.)
 @ __ff_take_back i cg s qp s sq → v {
     : ~ s fr ( nurl_sym_get g_fn_escapes ( __cat2_int qp `__ff` g_ff_gen ) )
-    : ~ Words fr_ws ( words_of fr )
-    ~ ( words_left fr_ws ) {
-        ( skip_word fr_ws )
-        : s f ( next_word fr_ws )
-        : s fty ( __unpark_ty ( next_word fr_ws ) )
-        ( skip_word fr_ws )
-        : s o ( next_word fr_ws )
+    ~ != 0 ( nurl_str_len fr ) {
+        = fr ( str_skip_word fr )
+        : s f ( str_first_word fr ) = fr ( str_skip_word fr )
+        : s fty ( __unpark_ty ( str_first_word fr ) ) = fr ( str_skip_word fr )
+        = fr ( str_skip_word fr )
+        : s o ( str_first_word fr ) = fr ( str_skip_word fr )
         : s fv ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fv ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
         : s c ( __and_i1 cg fv sq )
@@ -82472,13 +82429,12 @@ unsafe @ __src_drop_comment_lines s text → s {
     ( nurl_print `  ` ) ( nurl_print t ) ( nurl_print ` = alloca ` ) ( nurl_print ll ) ( nurl_print `\n` )
     ( nurl_print `  store ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print qv ) ( nurl_print `, ptr ` ) ( nurl_print t ) ( nurl_print `\n` )
     : ~ s fr ( nurl_sym_get g_fn_escapes ( __cat2_int qp `__ff` g_ff_gen ) )
-    : ~ Words fr_ws ( words_of fr )
-    ~ ( words_left fr_ws ) {
-        : s idx ( next_word fr_ws )
-        : s f ( next_word fr_ws )
-        : s fty ( __unpark_ty ( next_word fr_ws ) )
-        ( skip_word fr_ws )
-        : s o ( next_word fr_ws )
+    ~ != 0 ( nurl_str_len fr ) {
+        : s idx ( str_first_word fr ) = fr ( str_skip_word fr )
+        : s f ( str_first_word fr ) = fr ( str_skip_word fr )
+        : s fty ( __unpark_ty ( str_first_word fr ) ) = fr ( str_skip_word fr )
+        = fr ( str_skip_word fr )
+        : s o ( str_first_word fr ) = fr ( str_skip_word fr )
         : s fl ( nurl_llty fty )
         : s gp ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print gp ) ( nurl_print ` = getelementptr ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print t ) ( nurl_print `, i32 0` ) ( nurl_print ( __ff_gep_path idx ) ) ( nurl_print `\n` )
@@ -82508,9 +82464,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __io_ff_back i syms i cg s name s vt s ptr s ud s val s cands → v {
     : s ll ( nurl_llty vt )
     : ~ s rest ( nurl_str_cat cands `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s by ( nurl_sym_get2 syms w `__ptr` )
         ? && && && ! ( seq w name ) != 0 ( nurl_str_len by ) ( seq ( nurl_llty ( nurl_sym_get syms w ) ) ll ) != 0 ( nurl_sym_len g_fn_escapes ( __cat2_int by `__ff` g_ff_gen ) ) {
             : s has ( __ud_load cg vt by )
@@ -82602,10 +82557,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? != 0 ( nurl_sym_len2 syms ptr `__ffvia` ) { ^ T } {}
     : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
     ? || == 0 ( nurl_str_len rest ) ( __nc_slot_ty ( nurl_sym_get2 syms ptr `__udty` ) ) { ^ F } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        ? != 0 ( nurl_sym_len g_fn_escapes ( __cat2_int ( peek_word rest_ws ) `__ff` g_ff_gen ) ) { ^ T } {}
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        ? != 0 ( nurl_sym_len g_fn_escapes ( __cat2_int ( str_first_word rest ) `__ff` g_ff_gen ) ) { ^ T } {}
+        = rest ( str_skip_word rest )
     }
     ^ F
 }
@@ -82664,10 +82618,9 @@ unsafe @ __src_drop_comment_lines s text → s {
         ^ & ! ( __callee_lent syms cn1 gn1 ) ! | ( __hown_dyn syms cn1 ) ( __hown_dyn syms gn1 )
     } {}
     : ~ s rest ( nurl_str_cat pairs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s cn ( next_word rest_ws )
-        : s gn ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s cn ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s gn ( str_first_word rest ) = rest ( str_skip_word rest )
         ? | == 0 ( nurl_str_len cn ) == 0 ( nurl_sym_len g_fn_compiled cn ) { ^ F } {}
         ? | ( __callee_lent syms cn gn ) | ( __hown_dyn syms cn ) ( __hown_dyn syms gn ) { ^ F } {}
     }
@@ -82710,13 +82663,12 @@ unsafe @ __src_drop_comment_lines s text → s {
 // (mem_ff_slot) — is its source's, and dropped here. Agora #781.
 @ mem_ff_orig_drops i cg s ptr s own s moved → v {
     : ~ s rest ( nurl_sym_get g_fn_escapes ( __cat2_int ptr `__ff` g_ff_gen ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        ( skip_word rest_ws )
-        : s f ( next_word rest_ws )
-        : s fty ( __unpark_ty ( next_word rest_ws ) )
-        ( skip_word rest_ws )
-        : s o ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        = rest ( str_skip_word rest )
+        : s f ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s fty ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
+        = rest ( str_skip_word rest )
+        : s o ( str_first_word rest ) = rest ( str_skip_word rest )
         : s fv ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fv ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
         : s no ( nurl_cg_reg cg )
@@ -82746,13 +82698,12 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s rest ( nurl_sym_get g_fn_escapes ( __cat2_int ptr `__ff` g_ff_gen ) )
     ? == 0 ( nurl_str_len rest ) { ^ v } {}
     ? == 0 ( nurl_str_len cond ) { ^ v } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s idx ( next_word rest_ws )
-        : s f ( next_word rest_ws )
-        : s fty ( __unpark_ty ( next_word rest_ws ) )
-        : s sty ( next_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s idx ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s f ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s fty ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
+        : s sty ( str_first_word rest ) = rest ( str_skip_word rest )
+        = rest ( str_skip_word rest )
         : s fv ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fv ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
         : s nc ( nurl_cg_reg cg )
@@ -82803,13 +82754,12 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s src ( nurl_sym_get syms `__fs_ffsrc__` )
     ? == 0 ( nurl_str_len src ) { ^ v } {}
     : ~ s rest ( nurl_sym_get g_fn_escapes ( __cat2_int src `__ff` g_ff_gen ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s idx ( next_word rest_ws )
-        : s f ( next_word rest_ws )
-        : s fty ( __unpark_ty ( next_word rest_ws ) )
-        ( skip_word rest_ws )
-        : s o ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s idx ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s f ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s fty ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
+        = rest ( str_skip_word rest )
+        : s o ( str_first_word rest ) = rest ( str_skip_word rest )
         : s fv ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fv ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
         ( __ff_old_drop_late cg fv fty o )
@@ -82851,13 +82801,12 @@ unsafe @ __src_drop_comment_lines s text → s {
     // The slot's own value each of those replaced goes, as at a write-back:
     // after the call, which is what stores the new one.
     : ~ s old ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        ( skip_word rest_ws )
-        : s f ( next_word rest_ws )
-        : s fty ( __unpark_ty ( next_word rest_ws ) )
-        ( skip_word rest_ws )
-        : s o ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        = rest ( str_skip_word rest )
+        : s f ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s fty ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
+        = rest ( str_skip_word rest )
+        : s o ( str_first_word rest ) = rest ( str_skip_word rest )
         : s fv ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fv ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
         ? ( __drop_runs_code fty ) {
@@ -83431,9 +83380,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s sinks ( nurl_sym_get g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) )
     : ~ s rest ( nurl_sym_get syms `__agg_kept__` )
     : ~ s bit ( nurl_str_cat hbit `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i k ( __param_index syms w )
         ? & & >= k 0 ! ( str_contains_word sinks ( nurl_str_int k ) ) ! ( str_contains_word copied w ) {
             : s pi ( nurl_sym_get2 syms ( nurl_sym_get2 syms w `__ptr` ) `__pinit` )
@@ -83467,9 +83415,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s copied ( nurl_sym_get syms `__agg_copied__` )
     : s sinks ( nurl_sym_get g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) )
     : ~ s rest ( nurl_str_cat kept `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         // (A name the literal copied: the copy is its own.)
         ? & ! ( str_contains_word copied w ) ! ( __ret_kept_own syms w sinks ) { ^ F } {}
     }
@@ -83893,10 +83840,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? & != 0 ( nurl_str_len ptr ) ( str_contains_word cur ptr )
     { : ~ s out ``
         : ~ s rest ( nurl_str_cat cur `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( peek_word rest_ws )
-            ( skip_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest )
+            = rest ( str_skip_word rest )
             ? ( seq w ptr )
             {}
             { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) }
@@ -84076,9 +84022,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? & ! ( str_contains_word g_clo_caps_now root ) der {
         : s dc ( __clo_deriv_caps root )
         : ~ s dr ( bck_swap_char dc 44 32 )
-        : ~ Words dr_ws ( words_of dr )
-        ~ ( words_left dr_ws ) {
-            : s c ( next_word dr_ws )
+        ~ != 0 ( nurl_str_len dr ) {
+            : s c ( str_first_word dr ) = dr ( str_skip_word dr )
             ( __clo_effect_note_lent c callee aix )
         }
         ( __clo_effect_note_cond root callee aix )
@@ -84103,9 +84048,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? ! ( str_contains_word g_clo_caps_now root ) {
         ? != 0 ( nurl_str_len g_clo_deriv ) {
             : ~ s dr ( bck_swap_char ( __clo_deriv_caps root ) 44 32 )
-            : ~ Words dr_ws ( words_of dr )
-            ~ ( words_left dr_ws ) {
-                : s c ( next_word dr_ws )
+            ~ != 0 ( nurl_str_len dr ) {
+                : s c ( str_first_word dr ) = dr ( str_skip_word dr )
                 ( __clo_effect_note_lent c callee aix )
             }
         } {}
@@ -84129,9 +84073,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __clo_effect_note_cond s root s callee i aix → v {
     ? == 0 ( nurl_str_len g_clo_deriv_c ) { ^ } {}
     : ~ s cr ( __clo_deriv_ccaps root )
-    : ~ Words cr_ws ( words_of cr )
-    ~ ( words_left cr_ws ) {
-        : s w ( next_word cr_ws )
+    ~ != 0 ( nurl_str_len cr ) {
+        : s w ( str_first_word cr ) = cr ( str_skip_word cr )
         : i h ( nurl_str_find w `#` )
         ( __clo_effect_note_lent_c ( nurl_str_slice w 0 h ) callee aix ( nurl_str_slice w + h 1 - - ( nurl_str_len w ) h 1 ) )
     }
@@ -84169,9 +84112,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __clo_effect_note_sx s sx s callee i aix → v {
     ? == 0 ( nurl_str_len g_clo_caps_now ) { ^ } {}
     : ~ s rest ( __sx_leaf_names sx )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ( __clo_effect_note_lent w callee aix )
     }
 }
@@ -84182,9 +84124,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s key ( nurl_str_cat name `=` )
     : ~ s rest ( nurl_str_cat g_clo_deriv `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w key ) {
             = out ( __word_union out ( bck_swap_char ( nurl_str_slice w ( nurl_str_len key ) - ( nurl_str_len w ) ( nurl_str_len key ) ) 44 32 ) )
         } {}
@@ -84199,9 +84140,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s key ( nurl_str_cat name `=` )
     : ~ s rest ( nurl_str_cat g_clo_deriv_c `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w key ) { = out ( __word_union out ( nurl_str_slice w ( nurl_str_len key ) - ( nurl_str_len w ) ( nurl_str_len key ) ) ) } {}
     }
     ^ out
@@ -84223,9 +84163,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? | == 0 g_bck_closure_depth & != tt TT_QUEST != tt TT_QUESTQUEST { ^ v } {}
     ? < ( bck_walk_class vt ) 2 { ^ v } {}
     : ~ s jn ( __sx_bind_names sx )
-    : ~ Words jn_ws ( words_of jn )
-    ~ ( words_left jn_ws ) {
-        : s w ( next_word jn_ws )
+    ~ != 0 ( nurl_str_len jn ) {
+        : s w ( str_first_word jn ) = jn ( str_skip_word jn )
         : s r ( __path_root_name w )
         ? != 0 ( nurl_sym_len syms r ) { ( bck_note_read r ) } {}
     }
@@ -84277,9 +84216,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __sx_clo_reach s sx → s {
     : ~ s out ``
     : ~ s rest ( __sx_leaf_names sx )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s r ( __path_root_name w )
         : s c ( nurl_str_cat3 r `>` sx )
         ? ( str_contains_word g_clo_caps_now r ) { = out ( __word_union out ( nurl_str_cat3 r `#` c ) ) } {
@@ -84370,9 +84308,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     // conditions, __clo_deriv_cadd.)
     : ~ s cout ``
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s r ( __path_root_name w )
         ? ( str_contains_word g_clo_caps_now r ) { = out ( __word_union out r ) } {
             : s dc ( __clo_deriv_caps r )
@@ -84397,9 +84334,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? | == 0 ( nurl_str_len pcs ) == 0 ( nurl_str_len g_clo_caps_now ) { ^ v } {}
     : s have ( bck_swap_char ( __clo_deriv_caps name ) 44 32 )
     : ~ s rest ( nurl_str_cat pcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i h ( nurl_str_find w `#` )
         ? > h 0 {
             : s cap ( nurl_str_slice w 0 h )
@@ -84411,9 +84347,8 @@ unsafe @ __src_drop_comment_lines s text → s {
                     : ~ i n 0
                     : ~ b there F
                     : ~ s dr ( nurl_str_cat g_clo_deriv_c `` )
-                    : ~ Words dr_ws ( words_of dr )
-                    ~ & ! there ( words_left dr_ws ) {
-                        : s x ( next_word dr_ws )
+                    ~ & ! there != 0 ( nurl_str_len dr ) {
+                        : s x ( str_first_word dr ) = dr ( str_skip_word dr )
                         ? != 0 ( nurl_str_starts x key ) {
                             = n + n 1
                             ? ( __cond_within ( nurl_str_slice x kn - ( nurl_str_len x ) kn ) c ) { = there T } {}
@@ -84438,9 +84373,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __clo_frees_note s frees → v {
     ? | == 0 ( nurl_str_len frees ) == 0 ( nurl_str_len g_clo_caps_now ) { ^ } {}
     : ~ s rest ( nurl_str_cat frees `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ( str_contains_word g_clo_caps_now w ) ! ( str_contains_word g_closure_consumed w ) {
             = g_closure_consumed ( __keep ? == 0 ( nurl_str_len g_closure_consumed ) ( nurl_str_cat w `` ) ( nurl_str_cat3 g_closure_consumed ` ` w ) )
         } {}
@@ -84502,9 +84436,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 // it stands for what it points into (`cv_`, g_bck_cv_leaf; agora #331).
 @ __clo_cap_marks i syms s caps i line → v {
     : ~ s rest ( nurl_str_cat caps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         : i k ( bck_walk_class ( nurl_llty ( nurl_sym_get syms c ) ) )
         ? >= k 2 { ( bck_record2 `vpass` c line `@cap` ( nurl_str_cat ( nurl_str_int k ) `\t\t-` ) ) } {}
     }
@@ -84553,9 +84486,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ bck_closure_effects_run i syms s effs i line → v {
     ? | == g_borrowck 0 == 0 ( nurl_str_len effs ) { ^ } {}
     : ~ s rest ( nurl_str_cat effs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c1 ( nurl_str_find e `:` )
         : s nm ( nurl_str_slice e 0 c1 )
         : s tail ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 )
@@ -84618,9 +84550,8 @@ unsafe @ __src_drop_comment_lines s text → s {
                     // read out of one — `: t x` captured by the closure that
                     // runs here: what it changes of t is x's; agora #784.)
                     : ~ s rr ( __words_plain ( __pderiv_reach syms ( __path_root_name pn ) ) )
-                    : ~ Words rr_ws ( words_of rr )
-                    ~ ( words_left rr_ws ) {
-                        : s rw ( next_word rr_ws )
+                    ~ != 0 ( nurl_str_len rr ) {
+                        : s rw ( str_first_word rr ) = rr ( str_skip_word rr )
                         ? ( __clo_drop_note rw cal aix ) { ( __clo_eff_mut_note rw cal aix ) } {}
                     }
                 }
@@ -84641,9 +84572,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? & ! lent ( seq rt pn ) { ( __drop_note_via syms pn callee aix ( nurl_llty ty ) ) } {}
     : b fe ( __pd_may_field syms rt )
     : ~ s rr ( __pderiv_reach syms rt )
-    : ~ Words rr_ws ( words_of rr )
-    ~ ( words_left rr_ws ) {
-        : s w ( next_word rr_ws )
+    ~ != 0 ( nurl_str_len rr ) {
+        : s w ( str_first_word rr ) = rr ( str_skip_word rr )
         : i h ( nurl_str_find w `#` )
         ? < h 0 { ( __irealloc_edge_note syms w callee aix fe ) } { ( __irealloc_edge_note_c syms ( nurl_str_slice w 0 h ) callee aix ( nurl_str_slice w + h 1 - - ( nurl_str_len w ) h 1 ) fe ) }
     }
@@ -84671,9 +84601,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? | == g_borrowck 0 == 0 ( nurl_str_len g_clo_caps_now ) { ^ } {}
     : ~ s effs ``
     : ~ s rest ( nurl_str_cat g_clo_caps_now `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         : s clt ( nurl_llty ( nurl_sym_get syms c ) )
         // (…and a capture that can be given a new value — `: ~`, an
         // `inout` parameter — may be given one there: a closure that
@@ -84723,10 +84652,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     // below reassigns itself with owned slices of it (bck_alias_from_phi
     // idiom).
     : ~ s rest ( nurl_str_cat __caps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ( bck_note_read w )
         ( __cap_via_note w name )
     }
@@ -84734,10 +84662,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     // after this statement they are maybe-freed (a second invocation, or a
     // read through the captured name, is the use-after-free).
     : ~ s frest ( nurl_str_cat __frees `` )
-    : ~ Words frest_ws ( words_of frest )
-    ~ ( words_left frest_ws ) {
-        : s fw ( peek_word frest_ws )
-        ( skip_word frest_ws )
+    ~ != 0 ( nurl_str_len frest ) {
+        : s fw ( str_first_word frest )
+        = frest ( str_skip_word frest )
         ( bck_stash_maybe_move fw line ( nurl_str_cat3 `the closure '` name `' frees it when it runs, and it was used` ) )
     }
 }
@@ -84766,9 +84693,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_clo_nodes `cruns` ) `` )
     : ~ s keep ``
     : ~ b flush F
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s f ( bck_swap_char w 124 32 )
         : i wn ( nurl_str_to_int ( str_first_word f ) )
         : s f2 ( str_skip_word f )
@@ -84785,9 +84711,8 @@ unsafe @ __src_drop_comment_lines s text → s {
                 : ~ s effs ``
                 : ~ s frees ``
                 : ~ s ls ( __clo_lits_of nd )
-                : ~ Words ls_ws ( words_of ls )
-                ~ ( words_left ls_ws ) {
-                    : s l ( next_word ls_ws )
+                ~ != 0 ( nurl_str_len ls ) {
+                    : s l ( str_first_word ls ) = ls ( str_skip_word ls )
                     ? ! ( str_contains_word old l ) {
                         = effs ( __word_union effs ( nurl_sym_get g_clo_nodes ( nurl_str_cat `le#` l ) ) )
                         = frees ( __word_union frees ( nurl_sym_get g_clo_nodes ( nurl_str_cat `lf#` l ) ) )
@@ -84795,9 +84720,8 @@ unsafe @ __src_drop_comment_lines s text → s {
                 }
                 ? != 0 ( nurl_str_len effs ) { ( bck_closure_effects_run syms effs ln ) = flush T } {}
                 : ~ s fr ( nurl_str_cat frees `` )
-                : ~ Words fr_ws ( words_of fr )
-                ~ ( words_left fr_ws ) {
-                    : s fw ( next_word fr_ws )
+                ~ != 0 ( nurl_str_len fr ) {
+                    : s fw ( str_first_word fr ) = fr ( str_skip_word fr )
                     ( bck_stash_maybe_move fw ln ( nurl_str_cat3 `the closure '` nm `' frees it when it runs, and it was used` ) )
                 }
             } {}
@@ -84974,9 +84898,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ? == n 0 { ^ `` } {}
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck `unwpf` ) `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i h ( nurl_str_find w `#` )
         : i b ( nurl_str_find w `|` )
         : i sq ( nurl_str_to_int ( nurl_str_slice w 0 h ) )
@@ -84991,9 +84914,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     : i top - ( wv_len g_gc_open ) 1
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck `unwpf` ) `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i h ( nurl_str_find w `#` )
         : i b ( nurl_str_find w `|` )
         : i sq ( nurl_str_to_int ( nurl_str_slice w 0 h ) )
@@ -86085,10 +86007,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     : s ps ( nurl_sym_get syms `__fn_param_names__` )
     : ~ b any F
     : ~ s rest ( nurl_str_cat ps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ & ! any ( words_left rest_ws ) {
-        = any ( __holds_fields_ty ( nurl_sym_get syms ( peek_word rest_ws ) ) )
-        ( skip_word rest_ws )
+    ~ & ! any != 0 ( nurl_str_len rest ) {
+        = any ( __holds_fields_ty ( nurl_sym_get syms ( str_first_word rest ) ) )
+        = rest ( str_skip_word rest )
     }
     ? ! any { ^ ( nurl_str_cat `` `` ) } {}
     : i here ( nurl_lex_cur_start lex )
@@ -86566,10 +86487,9 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 @ __word_count s list s w → i {
     : ~ i n 0
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        ? ( seq ( peek_word rest_ws ) w ) { = n + n 1 } {}
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        ? ( seq ( str_first_word rest ) w ) { = n + n 1 } {}
+        = rest ( str_skip_word rest )
     }
     ^ n
 }
@@ -86586,9 +86506,8 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
     ? | ! | == 0 ( nurl_str_len vk ) ( seq vk `:` ) ! | == 0 ( nurl_str_len vh ) ( seq vh `:` ) { ^ v } {}
     : s args ( nurl_sym_get syms `__last_call_args__` )
     : ~ s rest ( nurl_str_cat rp `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ks ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ks ( str_first_word rest ) = rest ( str_skip_word rest )
         : s nm ( __nth_word args ( nurl_str_to_int ks ) )
         // (…and only where this call's own argument is the one read the
         // body's top-level statement has made so far, g_rp_rd: the walk
@@ -86628,9 +86547,8 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 @ bck_owning_reads i syms s reads s sep → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat reads `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         // A field path (`s.items`) by its binding's type.
         : i dot ( nurl_str_find w `.` )
         : s t ( nurl_sym_get syms ? > dot 0 ( nurl_str_slice w 0 dot ) w )
@@ -86897,9 +86815,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __rprov_storage_params i syms → s {
     : ~ s out ``
     : ~ s rest ( nurl_sym_get syms `__fn_param_names__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s t ( nurl_sym_get syms w )
         // (…an option or a result of one too, `{ i1, %H }`: its payload is
         // storage a pointer reaches — a view of a payload's field handed
@@ -87051,9 +86968,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
                         : s j ( nurl_str_slice one 0 eq )
                         : ~ s nl ( bck_swap_char ( nurl_str_slice one + eq 1 - - ( nurl_str_len one ) eq 1 ) 44 32 )
                         : i __rb_k ? ( str_contains_word skip j ) 10 3
-                        : ~ Words nl_ws ( words_of nl )
-                        ~ ( words_left nl_ws ) {
-                            : s a ( next_word nl_ws )
+                        ~ != 0 ( nurl_str_len nl ) {
+                            : s a ( str_first_word nl ) = nl ( str_skip_word nl )
                             ? != 0 ( nurl_str_len a ) { ( __rpg_push __rb_k ( __rpg_slot syms name ) ( __rpg_slot syms a ) ( __rpg_fn_id cn ) ( nurl_str_to_int j ) ) } {}
                         }
                     } {}
@@ -87074,9 +86990,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
                 // not capture — `nurl_strdup_n`'s source, `fopen`'s path: the
                 // result holds nothing of it.)
                 : ~ s rest ? & == dk0 2 != 0 ( nurl_sym_len2 syms cn `__ffi_nocapture` ) ( __rprov_ffi_captured syms cn ) ? & __rb_val __rb_clo ( __argreads_names ( nurl_sym_get syms `__last_call_argreads__` ) ) ? & __rb_val __rb_call ( __word_union reads ( __argreads_names ( nurl_sym_get syms `__last_call_argreads__` ) ) ) ( nurl_str_cat reads `` )
-                : ~ Words rest_ws ( words_of rest )
-                ~ ( words_left rest_ws ) {
-                    : s a ( next_word rest_ws )
+                ~ != 0 ( nurl_str_len rest ) {
+                    : s a ( str_first_word rest ) = rest ( str_skip_word rest )
                     ? & != 0 ( nurl_str_len a ) ! ( seq a name ) { ( __rpg_push dk ( __rpg_slot syms name ) ( __rpg_slot syms a ) 0 0 ) } {}
                 }
             } }
@@ -87104,9 +87019,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 // way `mem_take` takes it.
 @ __rprov_slot_written i syms s slot → v {
     : ~ s rest ( nurl_sym_get syms `__rslots__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : i eq ( nurl_str_find e `=` )
         ? & >= eq 0 ( seq ( nurl_str_slice e 0 eq ) slot ) {
             : s nm ( nurl_str_slice e + eq 1 - - ( nurl_str_len e ) eq 1 )
@@ -87164,9 +87078,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     ? ! ( __rpg_live ) { ^ v } {}
     : i how ? == 2 g_rpg_on 2 ? part 1 0
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ( __rpg_push 7 ( __rpg_slot syms w ) how 0 0 )
     }
 }
@@ -87177,9 +87090,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __rprov_record_lend_per_call i syms s names → v {
     ? ! ( __rpg_live ) { ^ v } {}
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ( __rpg_push 7 ( __rpg_slot syms w ) 2 1 0 )
     }
 }
@@ -87192,9 +87104,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __rprov_record_borrow i syms s names → v {
     ? ! ( __rpg_live ) { ^ v } {}
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ( __rpg_push 7 ( __rpg_slot syms w ) 2 0 0 )
     }
 }
@@ -87204,9 +87115,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __rpg_write i syms s names s kind → v {
     ? ! ( __rpg_live ) { ^ v } {}
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ( __rpg_push ? ( seq kind `r` ) 5 4 ( __rpg_slot syms w ) 0 0 0 )
     }
 }
@@ -87215,9 +87125,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __rpg_edge i syms s names s callee i j → v {
     ? ! ( __rpg_live ) { ^ v } {}
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ( __rpg_push 6 ( __rpg_slot syms w ) 0 ( __rpg_fn_id callee ) j )
     }
 }
@@ -87228,9 +87137,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 // reads no raw body: what a caller knows of one is its summary, AGORA-1810.)
 @ __rpg_clo_effs i syms s effs → v {
     : ~ s rest ( nurl_str_cat effs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i from ? == ( nurl_str_get w 0 ) 126 1 0
         : s e ( nurl_str_slice w from - ( nurl_str_len w ) from )
         : i c1 ( nurl_str_find e `:` )
@@ -87263,9 +87171,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 // is taken for changed. (AGORA-1862)
 @ __rpg_clo_opens i syms s caps → v {
     : ~ s rest ( nurl_str_cat caps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __may_hold_share ( nurl_sym_get syms w ) syms ) { ( __rpg_write syms w `m` ) } {}
     }
 }
@@ -87364,9 +87271,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __handle_copy_of_reads i syms s bt s reads → b {
     ? | ! | ( __str_sp bt ) != 0 ( __vec_sp bt ) == 0 ( nurl_str_len reads ) { ^ F } {}
     : ~ s rest ( nurl_str_cat reads `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? | >= ( nurl_str_find w `.` ) 0 ! ( seq ( nurl_sym_get syms w ) bt ) { ^ F } {}
     }
     ^ T
@@ -87381,9 +87287,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     : s saved ( nurl_sym_get g_bck `reads` )
     : ~ s out ``
     : ~ s rest ( nurl_str_cat reads `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         // (`|f`: a value block's tail binding, by the spelling its frame
         // closed with — typed as the name it spells, __blk_tail_clo_lent.)
         : s wn ? == 124 ( nurl_str_get w 0 ) ( nurl_str_slice w 1 - ( nurl_str_len w ) 1 ) ( nurl_str_cat w `` )
@@ -87741,10 +87646,9 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     // handle keeps its elements behind one pointer, where no field says
     // what they are.
     : ~ i k 0
-    : ~ Words targs_ws ( words_of targs )
-    ~ ( words_left targs_ws ) {
-        : s w ( peek_word targs_ws )
-        ( skip_word targs_ws )
+    ~ != 0 ( nurl_str_len targs ) {
+        : s w ( str_first_word targs )
+        = targs ( str_skip_word targs )
         ? != 0 ( nurl_str_starts w `dyn_` ) { = g_pay_opq 1 } { ( __pay_walk syms ( nurl_llty ( __libh_targ lty k ) ) in2 + depth 1 ) }
         = k + k 1
     }
@@ -87893,10 +87797,9 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
                 ? ( __ty_user_decl syms hs ) { ^ T } {}
                 : ~ s targs ( nurl_str_cat ( nurl_sym_get2 g_impl_name_syms `libhta##` full ) `` )
                 : ~ i k 0
-                : ~ Words targs_ws ( words_of targs )
-                ~ ( words_left targs_ws ) {
-                    : s w ( peek_word targs_ws )
-                    ( skip_word targs_ws )
+                ~ != 0 ( nurl_str_len targs ) {
+                    : s w ( str_first_word targs )
+                    = targs ( str_skip_word targs )
                     ? == 0 ( nurl_str_starts w `dyn_` ) {
                         ? ( __ty_names_user syms ( nurl_llty ( __libh_targ full k ) ) + depth 1 ) { ^ T } {}
                     } {}
@@ -87942,9 +87845,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __arcp_all_held s cal → b {
     : ~ s ix ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `arcp##` cal ) ) `` )
     : s hkey ( nurl_str_cat `frzh##` cal )
-    : ~ Words ix_ws ( words_of ix )
-    ~ ( words_left ix_ws ) {
-        : s k ( next_word ix_ws )
+    ~ != 0 ( nurl_str_len ix ) {
+        : s k ( str_first_word ix ) = ix ( str_skip_word ix )
         ? ! ( nurl_sym_has_word g_pending_impl hkey k ) { ^ F } {}
     }
     ^ T
@@ -87992,9 +87894,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __ah_raise_srcs s srcs → v {
     ? | == 0 g_bck_ah_any != g_sxe_arc -1 { ^ v } {}
     : ~ s rest ( __src_plain srcs )
-    : ~ Words rest_ws ( words_of rest )
-    ~ & ( words_left rest_ws ) == g_sxe_arc -1 {
-        : s w ( next_word rest_ws )
+    ~ & != 0 ( nurl_str_len rest ) == g_sxe_arc -1 {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __is_int_lit w ) { ( __ah_raise ( nurl_str_int ( bck_path_root ( nurl_str_to_int w ) ) ) ) } {}
     }
 }
@@ -88667,10 +88568,9 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     // cursor below reassigns itself with owned slices of it. Same
     // idiom as bck_max_ret_refdepth.
     : ~ s rest ( nurl_str_cat ids `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? | ( seq nm dest ) ( __is_param syms nm ) {} {
             ? definite
             { ( bck_stash_move nm line `an alias copy through a '?' / '??' result` ) }
@@ -88781,9 +88681,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ bck_unshared_caps i syms s caps → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat caps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s v ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s v ( str_first_word rest ) = rest ( str_skip_word rest )
         : s vt ( nurl_sym_get syms v )
         ? & & ( __is_libh vt ) ( seq ( __libh_copy_op vt ) `share` ) ( __thr_share_ok syms vt ) {} {
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat v `` ) ( nurl_str_cat3 out ` ` v )
@@ -88798,9 +88697,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ bck_nosync_caps i syms s caps → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat caps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s v ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s v ( str_first_word rest ) = rest ( str_skip_word rest )
         : s vt ( nurl_sym_get syms v )
         ? & ! ( __is_closure_ty vt ) ( __thr_not_sync syms vt ) {
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat v `` ) ( nurl_str_cat3 out ` ` v )
@@ -89124,9 +89022,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ bck_side_lists_take → s {
     : ~ s out ``
     : ~ s keys `pvpass pvself pcdeps pxfers paliases pfsets`
-    : ~ Words keys_ws ( words_of keys )
-    ~ ( words_left keys_ws ) {
-        : s k ( next_word keys_ws )
+    ~ != 0 ( nurl_str_len keys ) {
+        : s k ( str_first_word keys ) = keys ( str_skip_word keys )
         : s v ( nurl_sym_get g_bck k )
         = out ( nurl_str_cat4 out k `=` ( nurl_str_cat v `\n` ) )
         ( bck_put k `` )
@@ -89198,13 +89095,12 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     ? & < g_ret_vpos 0 ! nested {
         ( bck_put `pvpass` ( __words_join head other ) )
         : ~ s orest ( nurl_str_cat own `` )
-        : ~ Words orest_ws ( words_of orest )
-        ~ ( words_left orest_ws ) {
-            : s c ( next_word orest_ws )
-            : s l ( next_word orest_ws )
-            : s cal ( next_word orest_ws )
-            : s ix ( next_word orest_ws )
-            : s sx ( next_word orest_ws )
+        ~ != 0 ( nurl_str_len orest ) {
+            : s c ( str_first_word orest ) = orest ( str_skip_word orest )
+            : s l ( str_first_word orest ) = orest ( str_skip_word orest )
+            : s cal ( str_first_word orest ) = orest ( str_skip_word orest )
+            : s ix ( str_first_word orest ) = orest ( str_skip_word orest )
+            : s sx ( str_first_word orest ) = orest ( str_skip_word orest )
             ( bck_add_word `ppends` ( nurl_str_cat4 ( nurl_str_cat4 c ` ` l ` ` ) cal ` ` ( nurl_str_cat4 ix `\t\t` sx ` vpass` ) ) )
         }
         ^
@@ -89225,13 +89121,12 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     ( bck_put `pvpass` `` )
     : s saved ( nurl_sym_get g_bck `reads` )
     ( bck_put `reads` `` )
-    : ~ Words vprest_ws ( words_of vprest )
-    ~ ( words_left vprest_ws ) {
-        : s vpc ( next_word vprest_ws )
-        : s vpl ( next_word vprest_ws )
-        : s vpcal ( next_word vprest_ws )
-        : s vpix ( next_word vprest_ws )
-        : s vpsx ( next_word vprest_ws )
+    ~ != 0 ( nurl_str_len vprest ) {
+        : s vpc ( str_first_word vprest ) = vprest ( str_skip_word vprest )
+        : s vpl ( str_first_word vprest ) = vprest ( str_skip_word vprest )
+        : s vpcal ( str_first_word vprest ) = vprest ( str_skip_word vprest )
+        : s vpix ( str_first_word vprest ) = vprest ( str_skip_word vprest )
+        : s vpsx ( str_first_word vprest ) = vprest ( str_skip_word vprest )
         : i vp0 ( nurl_str_get vpix 0 )
         ( bck_record2 ? ( seq vpix `-1` ) `callx` ? == 97 vp0 `arcx` ? == 99 vp0 `clox` `vpass` vpc ( nurl_str_to_int vpl ) vpcal ( nurl_str_cat3 vpix `\t\t` vpsx ) )
     }
@@ -89313,13 +89208,12 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __vself_waiting → s {
     : ~ s out ``
     : ~ s pp ( __sym_snapshot g_bck `ppends` )
-    : ~ Words pp_ws ( words_of pp )
-    ~ ( words_left pp_ws ) {
-        : s c ( next_word pp_ws )
-        : s l ( next_word pp_ws )
-        : s cal ( next_word pp_ws )
-        : s ix ( next_word pp_ws )
-        : s k ( next_word pp_ws )
+    ~ != 0 ( nurl_str_len pp ) {
+        : s c ( str_first_word pp ) = pp ( str_skip_word pp )
+        : s l ( str_first_word pp ) = pp ( str_skip_word pp )
+        : s cal ( str_first_word pp ) = pp ( str_skip_word pp )
+        : s ix ( str_first_word pp ) = pp ( str_skip_word pp )
+        : s k ( str_first_word pp ) = pp ( str_skip_word pp )
         ? & ( seq k `vpass` ) == 115 ( nurl_str_get ix 0 ) {
             : i t ( nurl_str_find ix `\t` )
             : s e ( nurl_str_cat4 ( nurl_str_cat4 c ` ` l ` ` ) cal ` ` ( nurl_str_cat3 ( nurl_str_slice ix 0 t ) ` ` ( nurl_str_slice ix + t 2 - - ( nurl_str_len ix ) t 2 ) ) )
@@ -89426,13 +89320,12 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     : s saved ( nurl_sym_get g_bck `reads` )
     ( bck_put `reads` `` )
     : ~ s rest ( nurl_str_cat rows `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
-        : s l ( next_word rest_ws )
-        : s cal ( next_word rest_ws )
-        : s ix ( next_word rest_ws )
-        : s sx ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s l ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s cal ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s ix ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sx ( str_first_word rest ) = rest ( str_skip_word rest )
         ( bck_record2 `vpass` c ( nurl_str_to_int l ) cal ( nurl_str_cat3 ix `\t\t` sx ) )
     }
     ( bck_put `reads` saved )
@@ -89498,9 +89391,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
             : s kpart ( nurl_str_slice ix 0 ( nurl_str_find ix `.` ) )
             : s kix ( nurl_str_slice kpart 1 - ( nurl_str_len kpart ) 1 )
             : ~ s hr ( nurl_str_cat hold `` )
-            : ~ Words hr_ws ( words_of hr )
-            ~ ( words_left hr_ws ) {
-                : s hn ( next_word hr_ws )
+            ~ != 0 ( nurl_str_len hr ) {
+                : s hn ( str_first_word hr ) = hr ( str_skip_word hr )
                 : i eq ( nurl_str_find hn `=` )
                 : s hi ( nurl_str_slice hn 0 eq )
                 : s nm ( nurl_str_slice hn + eq 1 - - ( nurl_str_len hn ) eq 1 )
@@ -89559,9 +89451,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
         } {}
         ? == 0 ( nurl_str_len a ) { ^ ( nurl_str_cat `` `` ) } {}
         : ~ s ws ( nurl_str_slice a 1 - ( nurl_str_len a ) 1 )
-        : ~ Words ws_ws ( words_of ws )
-        ~ ( words_left ws_ws ) {
-            : s w ( next_word ws_ws )
+        ~ != 0 ( nurl_str_len ws ) {
+            : s w ( str_first_word ws ) = ws ( str_skip_word ws )
             ? ! ( str_contains_word out w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
         }
     }
@@ -89609,9 +89500,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __vk_self_rels s vk s pre → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_slice vk 1 - ( nurl_str_len vk ) 1 )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w pre ) {
             : s r ( nurl_str_slice w ( nurl_str_len pre ) - ( nurl_str_len w ) ( nurl_str_len pre ) )
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat r `` ) ( nurl_str_cat3 out ` ` r )
@@ -89657,9 +89547,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     : s sue ( __cat_int `>^` k )
     : ~ s out ``
     : ~ s rest ( nurl_str_slice vk 1 - ( nurl_str_len vk ) 1 )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i sl ? != 0 ( nurl_str_ends w suf ) ( nurl_str_len suf ) ? != 0 ( nurl_str_ends w sue ) ( nurl_str_len sue ) 0
         ? != sl 0 {
             : s h ( nurl_str_slice w 0 - ( nurl_str_len w ) sl )
@@ -89722,9 +89611,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     : s suf ( __cat_int `>%` k )
     : ~ s out ``
     : ~ s rest ( nurl_str_slice vk 1 - ( nurl_str_len vk ) 1 )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_ends w suf ) {
             : s h ( nurl_str_slice w 0 - ( nurl_str_len w ) ( nurl_str_len suf ) )
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat h `` ) ( nurl_str_cat3 out ` ` h )
@@ -89780,9 +89668,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     }
     ? == nreal 0 { ^ } {}
     : ~ s rest ( nurl_str_cat routes `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i eq ( nurl_str_find w `=` )
         : s r ( nurl_str_slice w 0 eq )
         : s e ( nurl_str_slice w + eq 1 - - ( nurl_str_len w ) eq 1 )
@@ -89870,9 +89757,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     ? != 0 ( nurl_str_len m ) { ^ ( seq m `1` ) } {}
     : ~ b any F
     : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__fn_param_names__` ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ & ! any ( words_left rest_ws ) {
-        : s pn ( next_word rest_ws )
+    ~ & ! any != 0 ( nurl_str_len rest ) {
+        : s pn ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_len ( __rc_reach ( nurl_llty ( nurl_sym_get syms pn ) ) ) ) { = any T } {}
     }
     ( nurl_sym_def syms `__fn_rc_param__` ? any `1` `0` )
@@ -89892,9 +89778,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     ? == 0 ( nurl_str_len ar ) { ^ v } {}
     : b any | == 0 ( nurl_str_len sx ) >= ( nurl_str_find sx `*` ) 0
     : ~ s rest ( nurl_str_cat g_cur_params `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s pn ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s pn ( str_first_word rest ) = rest ( str_skip_word rest )
         ? | any ( __sx_names_word sx pn ) {
             ? ( __bar_meets ( __rc_reach ( nurl_llty ( nurl_sym_get syms pn ) ) ) ar ) { ( __drop_note pn callee aix ) } {}
         } {}
@@ -90178,9 +90063,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 // …and the reads, behind the rows of the call's arguments.
 @ __bck_sxr_uses s uses i line s callee → v {
     : ~ s rest ( nurl_str_cat uses `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c ( nurl_str_find w `:` )
         ( bck_add_word `ppends` ( nurl_str_cat4 ( nurl_str_cat3 ( nurl_str_slice w 0 c ) ` ` ( __bck_pend_line line ) ) ( nurl_str_cat3 ` ` callee ` ` ) ( nurl_str_slice w + c 1 - - ( nurl_str_len w ) c 1 ) ` pendsxu` ) )
     }
@@ -90357,9 +90241,8 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     : ~ s jr ( nurl_sym_get g_bck `pajoins` )
     ? == 0 ( nurl_str_len jr ) { ^ v } {}
     ( bck_put `pajoins` `` )
-    : ~ Words jr_ws ( words_of jr )
-    ~ ( words_left jr_ws ) {
-        : s id ( next_word jr_ws )
+    ~ != 0 ( nurl_str_len jr ) {
+        : s id ( str_first_word jr ) = jr ( str_skip_word jr )
         = g_bck_ajp - g_bck_ajp 1
         : s t ( nurl_sym_get g_bck ( nurl_str_cat `ajt_` id ) )
         : s e ( nurl_sym_get g_bck ( nurl_str_cat `aje_` id ) )
@@ -90401,14 +90284,13 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 @ __bck_flush_fsets s fsets → v {
     : ~ s frest ( nurl_str_cat fsets `` )
     : ~ s fstore ``
-    : ~ Words frest_ws ( words_of frest )
-    ~ ( words_left frest_ws ) {
-        : s fnm ( peek_word frest_ws )
-        ( skip_word frest_ws )
-        : s fln ( peek_word frest_ws )
-        ( skip_word frest_ws )
-        : s fcal ( peek_word frest_ws )
-        ( skip_word frest_ws )
+    ~ != 0 ( nurl_str_len frest ) {
+        : s fnm ( str_first_word frest )
+        = frest ( str_skip_word frest )
+        : s fln ( str_first_word frest )
+        = frest ( str_skip_word frest )
+        : s fcal ( str_first_word frest )
+        = frest ( str_skip_word frest )
         ? ( seq fcal `-` ) { = fstore ( nurl_str_cat4 fstore ? == 0 ( nurl_str_len fstore ) `` ` ` fnm ( nurl_str_cat ` ` fln ) ) }
         { ( bck_record2 `fieldset` fnm ( nurl_str_to_int fln ) fcal `e` ) }
     }
@@ -90453,20 +90335,18 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
         ? != 0 ( nurl_sym_len g_bck `pxfers` ) {
             : ~ s xrest ( nurl_sym_get g_bck `pxfers` )
             ( bck_put `pxfers` `` )
-            : ~ Words xrest_ws ( words_of xrest )
-            ~ ( words_left xrest_ws ) {
-                : s xs ( next_word xrest_ws )
-                : s xd ( next_word xrest_ws )
-                : s xl ( next_word xrest_ws )
+            ~ != 0 ( nurl_str_len xrest ) {
+                : s xs ( str_first_word xrest ) = xrest ( str_skip_word xrest )
+                : s xd ( str_first_word xrest ) = xrest ( str_skip_word xrest )
+                : s xl ( str_first_word xrest ) = xrest ( str_skip_word xrest )
                 ( bck_record2 `xfer` xs ( nurl_str_to_int xl ) ( nurl_str_cat `=` xd ) `0` )
             }
         } {}
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s nm ( peek_word rest_ws )
-            ( skip_word rest_ws )
-            : s ln ( peek_word rest_ws )
-            ( skip_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s nm ( str_first_word rest )
+            = rest ( str_skip_word rest )
+            : s ln ( str_first_word rest )
+            = rest ( str_skip_word rest )
             ( bck_record `move` nm ( nurl_str_to_int ln ) )
         }
         // Conditional consumes go in after the definite ones: a
@@ -90474,22 +90354,20 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
         // (`: ( Vec i ) c ? f a a` is definite, `? f a b` is not) must
         // settle on the stronger state, and the walk's join keeps
         // Moved once it is reached.
-        : ~ Words qrest_ws ( words_of qrest )
-        ~ ( words_left qrest_ws ) {
-            : s qnm ( peek_word qrest_ws )
-            ( skip_word qrest_ws )
-            : s qln ( peek_word qrest_ws )
-            ( skip_word qrest_ws )
+        ~ != 0 ( nurl_str_len qrest ) {
+            : s qnm ( str_first_word qrest )
+            = qrest ( str_skip_word qrest )
+            : s qln ( str_first_word qrest )
+            = qrest ( str_skip_word qrest )
             ( bck_record `maybemove` qnm ( nurl_str_to_int qln ) )
         }
-        : ~ Words arest_ws ( words_of arest )
-        ~ ( words_left arest_ws ) {
-            : s anm ( peek_word arest_ws )
-            ( skip_word arest_ws )
-            : s aln ( peek_word arest_ws )
-            ( skip_word arest_ws )
-            : s apt ( peek_word arest_ws )
-            ( skip_word arest_ws )
+        ~ != 0 ( nurl_str_len arest ) {
+            : s anm ( str_first_word arest )
+            = arest ( str_skip_word arest )
+            : s aln ( str_first_word arest )
+            = arest ( str_skip_word arest )
+            : s apt ( str_first_word arest )
+            = arest ( str_skip_word arest )
             : b acall & > ( nurl_str_len apt ) 2 != 0 ( nurl_str_ends apt `:c` )
             : b aasg & > ( nurl_str_len apt ) 2 != 0 ( nurl_str_ends apt `:a` )
             // (`:m`: a handover by name the generated code makes a move,
@@ -90509,13 +90387,12 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
         // …the owners a kept closure's captures may now live in…
         : ~ s crest ( nurl_sym_get g_bck `pcdeps` )
         ( bck_put `pcdeps` `` )
-        : ~ Words crest_ws ( words_of crest )
-        ~ ( words_left crest_ws ) {
-            : s cnm ( next_word crest_ws )
-            : s cln ( next_word crest_ws )
-            : s ccal ( next_word crest_ws )
-            : s cix ( next_word crest_ws )
-            : s ccaps ( next_word crest_ws )
+        ~ != 0 ( nurl_str_len crest ) {
+            : s cnm ( str_first_word crest ) = crest ( str_skip_word crest )
+            : s cln ( str_first_word crest ) = crest ( str_skip_word crest )
+            : s ccal ( str_first_word crest ) = crest ( str_skip_word crest )
+            : s cix ( str_first_word crest ) = crest ( str_skip_word crest )
+            : s ccaps ( str_first_word crest ) = crest ( str_skip_word crest )
             ( bck_put `reads` ( bck_swap_char ccaps 44 32 ) )
             : b cmv & > ( nurl_str_len cix ) 0 == ( nurl_str_get cix - ( nurl_str_len cix ) 1 ) 33
             ( bck_record2 ? cmv `cmove` `cdep` cnm ( nurl_str_to_int cln ) ccal ? cmv ( nurl_str_slice cix 0 - ( nurl_str_len cix ) 1 ) cix )
@@ -90578,13 +90455,12 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     : s cur ( nurl_sym_get g_bck `ppends` )
     : ~ s keep ``
     : ~ s rest ( nurl_str_cat cur `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s ln ( next_word rest_ws )
-        : s cal ( next_word rest_ws )
-        : s aix ( next_word rest_ws )
-        : s knd ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s ln ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s cal ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s aix ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s knd ( str_first_word rest ) = rest ( str_skip_word rest )
         : s r5 ( nurl_str_cat4 ( nurl_str_cat3 nm ` ` ln ) ` ` ( nurl_str_cat3 cal ` ` aix ) ( nurl_str_cat ` ` knd ) )
         ? & ( seq knd `store` ) ( seq cal `-` )
         { = held ? == 0 ( nurl_str_len held ) ( nurl_str_cat4 nm ` ` ln ( nurl_str_cat ` ` aix ) ) ( nurl_str_cat4 held ` ` nm ( nurl_str_cat4 ` ` ln ` ` aix ) ) }
@@ -90597,13 +90473,12 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
 // …recorded as stored into `owner` (`=owner` in the callee field).
 @ bck_emit_owner_stores s held s owner → v {
     : ~ s rest ( nurl_str_cat held `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s ln ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s ln ( str_first_word rest ) = rest ( str_skip_word rest )
         // (…and the field it went into, where the literal knew it, in field
         // 6: where its views go, agora #799.)
-        : s fd ( next_word rest_ws )
+        : s fd ( str_first_word rest ) = rest ( str_skip_word rest )
         ( bck_record2 `store` nm ( nurl_str_to_int ln ) ( nurl_str_cat `=` owner ) ? == 0 ( nurl_str_len fd ) `0` fd )
     }
 }
@@ -90828,10 +90703,9 @@ inline @ bck_sound → b { ^ T }
 @ bck_pt_drop_word s k s me → v {
     : ~ s left ( nurl_str_cat ( nurl_sym_get g_bck k ) `` )
     : ~ s kept ``
-    : ~ Words left_ws ( words_of left )
-    ~ ( words_left left_ws ) {
-        : s x ( peek_word left_ws )
-        ( skip_word left_ws )
+    ~ != 0 ( nurl_str_len left ) {
+        : s x ( str_first_word left )
+        = left ( str_skip_word left )
         ? ! ( seq x me ) { = kept ? == 0 ( nurl_str_len kept ) ( nurl_str_cat x `` ) ( nurl_str_cat3 kept ` ` x ) } {}
     }
     ( bck_put k kept )
@@ -90845,19 +90719,17 @@ inline @ bck_sound → b { ^ T }
     : s ks ( bck_pt_key `ps_` id )
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck ks ) `` )
     ? != 0 ( nurl_str_len rest ) { ( bck_put ks `` ) } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ( bck_pt_drop_word ( bck_pt_key `pd_` ( nurl_str_to_int w ) ) me )
     }
     : s kd ( bck_pt_key `pd_` id )
     : ~ s rest2 ( nurl_str_cat ( nurl_sym_get g_bck kd ) `` )
     ? != 0 ( nurl_str_len rest2 ) { ( bck_put kd `` ) } {}
-    : ~ Words rest2_ws ( words_of rest2 )
-    ~ ( words_left rest2_ws ) {
-        : s w ( peek_word rest2_ws )
-        ( skip_word rest2_ws )
+    ~ != 0 ( nurl_str_len rest2 ) {
+        : s w ( str_first_word rest2 )
+        = rest2 ( str_skip_word rest2 )
         ( bck_pt_drop_word ( bck_pt_key `ps_` ( nurl_str_to_int w ) ) me )
     }
 }
@@ -90885,20 +90757,18 @@ inline @ bck_sound → b { ^ T }
     : s who ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int id ) )
     ? == was BCK_MAYBE_ALIAS {
         : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck ( bck_pt_key `ps_` id ) ) `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( peek_word rest_ws )
-            ( skip_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest )
+            = rest ( str_skip_word rest )
             : i pid ( nurl_str_to_int w )
             : i ps ( bck_st_get out pid )
             ? | == ps BCK_OWNED == ps BCK_MAYBE_ALIAS { = out ( bck_pt_free_one out pid who line ) } {}
         }
     } {}
     : ~ s rest2 ( nurl_str_cat ( nurl_sym_get g_bck ( bck_pt_key `pd_` id ) ) `` )
-    : ~ Words rest2_ws ( words_of rest2 )
-    ~ ( words_left rest2_ws ) {
-        : s w ( peek_word rest2_ws )
-        ( skip_word rest2_ws )
+    ~ != 0 ( nurl_str_len rest2 ) {
+        : s w ( str_first_word rest2 )
+        = rest2 ( str_skip_word rest2 )
         : i pid ( nurl_str_to_int w )
         ? == BCK_MAYBE_ALIAS ( bck_st_get out pid ) { = out ( bck_pt_free_one out pid who line ) } {}
     }
@@ -91549,9 +91419,8 @@ unsafe @ bck_field_int s rec i idx → i {
     ? != 0 g_xl_ren {
         : s fk ( bck_bkey_n `xf_` ser )
         : ~ s rest ( nurl_sym_get g_bck fk )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s nm ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
             : s key ( bck_bkey `xv_` nm )
             : s vis ( nurl_sym_get g_bck key )
             // (…kept as the last spelling of it a closed frame had: `|s`.)
@@ -91828,9 +91697,8 @@ unsafe @ bck_field_int s rec i idx → i {
         // (`callee|path|k …`: each path as its interned id.)
         : ~ s rest ( nurl_str_cat u6 `` )
         : ~ s ids ``
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
             : i b1 ( nurl_str_find w `|` )
             : s r1 ( nurl_str_slice w + b1 1 - - ( nurl_str_len w ) b1 1 )
             : i b2 ( nurl_str_find r1 `|` )
@@ -91914,9 +91782,8 @@ unsafe @ bck_field_int s rec i idx → i {
     : s ois ( nurl_str_int oid )
     : s oname ( nurl_sym_get2 g_bck `rv_` ois )
     : ~ s rest ( nurl_sym_get g_bck ( bck_sx_key ois ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ys ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ys ( str_first_word rest ) = rest ( str_skip_word rest )
         : i y ( nurl_str_to_int ys )
         ? & == BCK_STORED ( bck_st_get out y ) ( seq ( nurl_sym_get g_bck ( bck_so_key ys ) ) ois ) {
             = out ( bck_st_set out y BCK_MAYBE_MOVED )
@@ -91934,9 +91801,8 @@ unsafe @ bck_field_int s rec i idx → i {
     : ~ s out ( nurl_str_cat st `` )
     : s ois ( nurl_str_int oid )
     : ~ s rest ( nurl_sym_get g_bck ( bck_sx_key ois ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ys ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ys ( str_first_word rest ) = rest ( str_skip_word rest )
         : i y ( nurl_str_to_int ys )
         ? & == BCK_STORED ( bck_st_get out y ) ( seq ( nurl_sym_get g_bck ( bck_so_key ys ) ) ois ) {
             = out ( bck_st_set out y BCK_MOVED )
@@ -92285,9 +92151,8 @@ unsafe @ __bck_rows_drop → v {
 @ __bck_fmv_rel_check i id i line s st → v {
     ? | < id 0 == id ( bck_path_root id ) { ^ v } {}
     : ~ s rest ( nurl_sym_get g_bck `fmv` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i pid ( nurl_str_to_int ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i pid ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
         ? != pid id {
             : i fs ( bck_st_get st pid )
             : b mv | == BCK_MOVED fs & != 0 g_maybe_moved == BCK_MAYBE_MOVED fs
@@ -92317,9 +92182,8 @@ unsafe @ __bck_rows_drop → v {
 @ __bck_fmv_revive s st i rid → s {
     : ~ s out ( nurl_str_cat st `` )
     : ~ s rest ( nurl_sym_get g_bck `fmv` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i pid ( nurl_str_to_int ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i pid ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
         ? & != rid pid ( bck_id_holds rid pid ) { = out ( bck_st_set out pid BCK_OWNED ) } {}
     }
     ^ out
@@ -92329,14 +92193,13 @@ unsafe @ __bck_rows_drop → v {
 @ __bck_partly_moved_check i rid i line s st → v {
     ? | == 0 g_bck_fmv_any < rid 0 { ^ v } {}
     : ~ s rest ( nurl_sym_get g_bck `fmv` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i pid ( nurl_str_to_int ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i pid ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
         ? & != rid pid ( bck_id_holds rid pid ) {
             : i fs ( bck_st_get st pid )
             ? | == BCK_MOVED fs & != 0 g_maybe_moved == BCK_MAYBE_MOVED fs {
                 ( bck_diag_partly_moved rid pid line == BCK_MAYBE_MOVED fs )
-                ( words_end rest_ws )
+                = rest ``
             } {}
         } {}
     }
@@ -92375,9 +92238,8 @@ unsafe @ __bck_rows_drop → v {
 // it)?
 @ __words_hold_id s ws i id → b {
     : ~ s rest ( nurl_str_cat ws `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & != 0 ( nurl_str_len w ) ( bck_id_holds ( nurl_str_to_int w ) id ) { ^ T } {}
     }
     ^ F
@@ -92567,9 +92429,8 @@ unsafe @ __bck_rows_drop → v {
     : i line ( bck_field_int rec 3 )
     : ~ s st2 ( nurl_str_cat st `` )
     : ~ s took ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i b1 ( nurl_str_find w `|` )
         : s cal ( nurl_str_slice w 0 b1 )
         : s r1 ( nurl_str_slice w + b1 1 - - ( nurl_str_len w ) b1 1 )
@@ -92607,13 +92468,11 @@ unsafe @ __bck_rows_drop → v {
 @ __bck_inout_exit_check s st i line b at_end → v {
     ? | == 0 g_bck_fmv_any == 0 g_bck_inp_any { ^ v } {}
     : ~ s prest ( nurl_sym_get g_bck `inp` )
-    : ~ Words prest_ws ( words_of prest )
-    ~ ( words_left prest_ws ) {
-        : i rid ( nurl_str_to_int ( next_word prest_ws ) )
+    ~ != 0 ( nurl_str_len prest ) {
+        : i rid ( nurl_str_to_int ( str_first_word prest ) ) = prest ( str_skip_word prest )
         : ~ s rest ( nurl_sym_get g_bck `fmv` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : i pid ( nurl_str_to_int ( next_word rest_ws ) )
+        ~ != 0 ( nurl_str_len rest ) {
+            : i pid ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
             // (At a `unw` row, the paths a `fieldset` on its line gives a
             // value again are asked on their own, g_bck_unw_only.)
             ? & != rid pid ( bck_id_holds rid pid ) {
@@ -92736,10 +92595,9 @@ unsafe @ __bck_rows_drop → v {
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck `pml` ) `` )
     ( bck_put `pml` `` )
     : s ws ( nurl_sym_get g_bck `warnset` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s key ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s key ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? ! ( str_contains_word ws key ) {
             : i c ( nurl_str_find key `:` )
             ( bck_emit_error ( nurl_sym_get g_bck `file` ) ( nurl_str_to_int ( nurl_str_slice key 0 c ) )
@@ -92931,9 +92789,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_plain s list → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c0 ( nurl_str_get w0 0 )
         : i mk ? == c0 94 1 ? != c0 126 0 ? == ( nurl_str_get w0 1 ) 94 2 1
         : s w ? == mk 0 ( nurl_str_cat w0 `` ) ( nurl_str_slice w0 mk - ( nurl_str_len w0 ) mk )
@@ -92952,9 +92809,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_indirect s list → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         ? == ( nurl_str_get w0 0 ) 94 {
             : s w ( nurl_str_slice w0 1 - ( nurl_str_len w0 ) 1 )
             ? & ! ( str_contains_word list w ) ! ( str_contains_word out w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
@@ -92970,9 +92826,8 @@ unsafe @ __bck_rows_drop → v {
     ? & < ( nurl_str_find list `^` ) 0 < ( nurl_str_find list `~` ) 0 { ^ ( nurl_str_cat list `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c ( nurl_str_get w 0 )
         ? & & & != c 94 != c 126 ! ( str_contains_word list ( nurl_str_cat `^` w ) ) ! ( str_contains_word out w ) {
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w )
@@ -92986,9 +92841,8 @@ unsafe @ __bck_rows_drop → v {
     ? < ( nurl_str_find list `~` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? == ( nurl_str_get w 0 ) 126 { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
     ^ out
@@ -93001,9 +92855,8 @@ unsafe @ __bck_rows_drop → v {
     ? < ( nurl_str_find list `~` ) 0 { ^ ( nurl_str_cat list `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? | != ( nurl_str_get w 0 ) 126 ( bck_nch ( __src_hid w ) ) {
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w )
         } {}
@@ -93039,9 +92892,8 @@ unsafe @ __bck_rows_drop → v {
     ? < ( nurl_str_find list `~` ) 0 { ^ ( nurl_str_cat list `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != ( nurl_str_get w 0 ) 126 { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
     ^ out
@@ -93065,9 +92917,8 @@ unsafe @ __bck_rows_drop → v {
 // storing it into an owner cannot copy in (`nch_`, `\\~!(…)`).
 @ __src_mark_nc s list → v {
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? == ( nurl_str_get w 0 ) 126 {
             = g_bck_nch_any 1
             ( bck_put ( bck_bkey `nch_` ( __src_hid w ) ) `1` )
@@ -93080,9 +92931,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_handle s list → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & == ( nurl_str_get w0 0 ) 126 != ( nurl_str_get w0 1 ) 94 {
             : s w ( nurl_str_slice w0 1 - ( nurl_str_len w0 ) 1 )
             ? & & & ! ( str_contains_word list w ) ! ( str_contains_word list ( nurl_str_cat `^` w ) ) ! & != 0 g_bck_hn_any ( str_contains_word list ( nurl_str_cat `~^` w ) ) ! ( str_contains_word out w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
@@ -93098,9 +92948,8 @@ unsafe @ __bck_rows_drop → v {
     ? < ( nurl_str_find list `~^` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & == ( nurl_str_get w0 0 ) 126 == ( nurl_str_get w0 1 ) 94 {
             : s w ( nurl_str_slice w0 2 - ( nurl_str_len w0 ) 2 )
             ? & & ! ( str_contains_word list w ) ! ( str_contains_word list ( nurl_str_cat `^` w ) ) ! ( str_contains_word out w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
@@ -93114,9 +92963,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_as_mark s list s mk → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s m ( nurl_str_cat mk w )
         = out ? == 0 ( nurl_str_len out ) m ( nurl_str_cat3 out ` ` m )
     }
@@ -93130,9 +92978,8 @@ unsafe @ __bck_rows_drop → v {
     ? & == 0 ( nurl_str_len hnd ) == 0 ( nurl_str_len hin ) { ^ ( __src_mark ids ind ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat ids `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s m ? ( str_contains_word hnd w ) ( nurl_str_cat `~` w ) ? ( str_contains_word hin w ) ( nurl_str_cat `~^` w ) ? ( str_contains_word ind w ) ( nurl_str_cat `^` w ) ( nurl_str_cat w `` )
         = out ? == 0 ( nurl_str_len out ) m ( nurl_str_cat3 out ` ` m )
     }
@@ -93144,9 +92991,8 @@ unsafe @ __bck_rows_drop → v {
     ? == 0 ( nurl_str_len ind ) { ^ ( nurl_str_cat ids `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat ids `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s m ? ( str_contains_word ind w ) ( nurl_str_cat `^` w ) ( nurl_str_cat w `` )
         = out ? == 0 ( nurl_str_len out ) m ( nurl_str_cat3 out ` ` m )
     }
@@ -93177,9 +93023,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_elem_deps s srcs → s {
     : ~ s out ``
     : ~ s rest ( __src_plain srcs )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s rs ( nurl_str_int ( bck_path_root ( nurl_str_to_int w ) ) )
         ? & != 0 g_bck_has_cv != 0 ( nurl_sym_len g_bck ( bck_bkey `cv_` rs ) ) { = out ( __word_union out w ) } {}
         = out ( __word_union out ( __src_mark2 ( nurl_sym_get g_bck ( bck_bkey `vds_` rs ) ) ( nurl_sym_get g_bck ( bck_bkey `vdi_` rs ) ) ( nurl_sym_get g_bck ( bck_bkey `vdh_` rs ) ) ? == 0 g_bck_hn_any `` ( nurl_sym_get g_bck ( bck_bkey `vdn_` rs ) ) ) )
@@ -93209,9 +93054,8 @@ unsafe @ __bck_rows_drop → v {
         ? hv {
             ? >= ( nurl_str_find cal `__dyn__` ) 0 {
                 : ~ s ms ( __indirect_members cal )
-                : ~ Words ms_ws ( words_of ms )
-                ~ & ! r ( words_left ms_ws ) {
-                    : s m ( next_word ms_ws )
+                ~ & ! r != 0 ( nurl_str_len ms ) {
+                    : s m ( str_first_word ms ) = ms ( str_skip_word ms )
                     ? & != 0 ( nurl_sym_len g_fn_compiled m ) == 0 ( nurl_sym_len g_fn_safe m ) { = r T } {}
                 }
             } { = r & != 0 ( nurl_sym_len g_fn_compiled cal ) == 0 ( nurl_sym_len g_fn_safe cal ) }
@@ -93514,9 +93358,8 @@ unsafe @ __bck_rows_drop → v {
         // (…not where it views that owner besides: what it holds, `vds_`.)
         : s held ( nurl_sym_get g_bck ( bck_bkey `vds_` rs ) )
         : ~ s rest ( nurl_str_cat own `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s o ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s o ( str_first_word rest ) = rest ( str_skip_word rest )
             ? ! ( str_contains_word held o ) { = out ( __word_drop out ( nurl_str_cat `^` o ) ) } {}
             = out ( __word_union out ( nurl_str_cat ? whole `~` `~^` o ) )
         }
@@ -93835,9 +93678,8 @@ unsafe @ __bck_rows_drop → v {
     : s ws ( nurl_str_int wid )
     : ~ s out ``
     : ~ s rest ( nurl_str_cat all `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & & & ! ( seq w ws ) ! ( seq w ( nurl_str_cat `^` ws ) ) ! ( seq w ( nurl_str_cat `~` ws ) ) ! & != 0 g_bck_hn_any ( seq w ( nurl_str_cat `~^` ws ) ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
     ^ out
@@ -93911,9 +93753,8 @@ unsafe @ __bck_rows_drop → v {
     : i m ( nurl_str_get mode 0 )
     ? & != m 112 != m 109 { ^ F } {}
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( nurl_str_to_int w )
         ? != id ( bck_path_root id ) { ^ T } {}
     }
@@ -93924,9 +93765,8 @@ unsafe @ __bck_rows_drop → v {
 @ __bck_any_bxf s srcs → b {
     ? == 0 g_bck_bxf_any { ^ F } {}
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq ( nurl_sym_get g_bck ( bck_bkey `bxf_` w ) ) `1` ) { ^ T } {}
     }
     ^ F
@@ -93937,9 +93777,8 @@ unsafe @ __bck_rows_drop → v {
     : i m ? == 0 ( nurl_str_len mode ) 112 ( nurl_str_get mode 0 )
     : ~ s out ``
     : ~ s rest ( nurl_str_cat all `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( nurl_str_to_int w )
         : i r ( bck_path_root id )
         : i lv ( bck_st_raw st r )
@@ -94050,9 +93889,8 @@ unsafe @ __bck_rows_drop → v {
     : s pl ( nurl_sym_get g_bck `vkparams` )
     : ~ s hix ``
     : ~ s hrest ( nurl_str_cat holders `` )
-    : ~ Words hrest_ws ( words_of hrest )
-    ~ ( words_left hrest_ws ) {
-        : s h ( next_word hrest_ws )
+    ~ != 0 ( nurl_str_len hrest ) {
+        : s h ( str_first_word hrest ) = hrest ( str_skip_word hrest )
         ? != 0 ( nurl_sym_len g_bck ( bck_bkey `pp_` h ) ) {
             : i hi ( str_word_index pl ( nurl_sym_get2 g_bck `rv_` h ) )
             ? >= hi 0 { = hix ( __word_union hix ( nurl_str_int hi ) ) } {}
@@ -94062,9 +93900,8 @@ unsafe @ __bck_rows_drop → v {
     : ~ b unk ( seq vs `*` )
     : ~ s kix ``
     : ~ s lrest ( __sx_leaf_roots sx )
-    : ~ Words lrest_ws ( words_of lrest )
-    ~ ( words_left lrest_ws ) {
-        : s l ( next_word lrest_ws )
+    ~ != 0 ( nurl_str_len lrest ) {
+        : s l ( str_first_word lrest ) = lrest ( str_skip_word lrest )
         ? ( seq l `*` ) { = unk T } {
             : i ki ? == 0 ( nurl_sym_len g_bck ( bck_bkey `pp_` l ) ) -1 ( str_word_index pl ( nurl_sym_get2 g_bck `rv_` l ) )
             ? >= ki 0 { = kix ( __word_union kix ( nurl_str_int ki ) ) } {
@@ -94075,13 +93912,11 @@ unsafe @ __bck_rows_drop → v {
     : ~ s acc ( nurl_sym_get g_bck `vhacc` )
     ? unk { = acc ( __word_union acc `?` ) } {}
     : ~ s hr2 ( nurl_str_cat hix `` )
-    : ~ Words hr2_ws ( words_of hr2 )
-    ~ ( words_left hr2_ws ) {
-        : s h ( next_word hr2_ws )
+    ~ != 0 ( nurl_str_len hr2 ) {
+        : s h ( str_first_word hr2 ) = hr2 ( str_skip_word hr2 )
         : ~ s kr ( nurl_str_cat kix `` )
-        : ~ Words kr_ws ( words_of kr )
-        ~ ( words_left kr_ws ) {
-            : s k ( next_word kr_ws )
+        ~ != 0 ( nurl_str_len kr ) {
+            : s k ( str_first_word kr ) = kr ( str_skip_word kr )
             = acc ( __word_union acc ( nurl_str_cat3 h `>` k ) )
         }
     }
@@ -94118,9 +93953,8 @@ unsafe @ __bck_rows_drop → v {
     // per owner, those marked a part of it — __bck_hr_drop_owner.)
     ( bck_add_word_once ( bck_bkey `hrids` `` ) ids )
     : ~ s rest ( nurl_str_cat val `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s r ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r ( str_first_word rest ) = rest ( str_skip_word rest )
         ( bck_add_word_once ( bck_bkey `hrd_` r ) ids )
     }
 }
@@ -94150,9 +93984,8 @@ unsafe @ __bck_rows_drop → v {
     ~ != 0 ( nurl_str_len owners ) {
         : s ps ( str_first_word owners ) = owners ( str_skip_word owners )
         : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `epy_` ps ) )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s xs ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s xs ( str_first_word rest ) = rest ( str_skip_word rest )
             : i x ( nurl_str_to_int xs )
             ? & == BCK_OWNED ( bck_st_get out x ) ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `hr_` xs ) ) ps ) {
                 = out ( bck_st_set out x BCK_INVALID )
@@ -94186,16 +94019,14 @@ unsafe @ __bck_rows_drop → v {
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `epy_` os ) )
     ? == 0 ( nurl_str_len rest ) { ^ ( nurl_str_cat st `` ) } {}
     : ~ s out ( nurl_str_cat st `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s xs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s xs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i x ( nurl_str_to_int xs )
         ? & ! ( bck_dead_state ( bck_st_get out x ) ) ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `hr_` xs ) ) os ) {
             : s why ( nurl_str_cat4 ( nurl_str_cat3 `it is a payload of '` ( bck_name_show ( nurl_sym_get2 g_bck `rv_` os ) ) `' this '??' arm matched, and '` ) ( bck_name_show ( nurl_sym_get2 g_bck `rv_` os ) ) ( nurl_str_cat3 `' was passed to '` ( bck_fn_show cal ) `'` ) tail )
             : ~ s brest ( nurl_sym_get g_bck ( bck_bkey `bb_` xs ) )
-            : ~ Words brest_ws ( words_of brest )
-            ~ ( words_left brest_ws ) {
-                : s bs ( next_word brest_ws )
+            ~ != 0 ( nurl_str_len brest ) {
+                : s bs ( str_first_word brest ) = brest ( str_skip_word brest )
                 : i b ( nurl_str_to_int bs )
                 ? == BCK_BORROWED_SHARED ( bck_st_get out b ) {
                     = out ( bck_st_set out b BCK_INVALID )
@@ -94218,9 +94049,8 @@ unsafe @ __bck_rows_drop → v {
     : s vs ( nurl_str_int via )
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `epy_` os ) )
     : ~ s out ( nurl_str_cat st `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s xs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s xs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i x ( nurl_str_to_int xs )
         // (A payload of another variant is never this storage while `via`
         // is: gen_match's `pvt_`.)
@@ -94235,9 +94065,8 @@ unsafe @ __bck_rows_drop → v {
             : ~ s brest ( nurl_sym_get g_bck ( bck_bkey `bb_` xs ) )
             ? != 0 g_bck_has_paths {
                 : ~ s pr ( nurl_sym_get g_bck ( bck_bkey `bsrcs` `` ) )
-                : ~ Words pr_ws ( words_of pr )
-                ~ ( words_left pr_ws ) {
-                    : s pw ( next_word pr_ws )
+                ~ != 0 ( nurl_str_len pr ) {
+                    : s pw ( str_first_word pr ) = pr ( str_skip_word pr )
                     : i pwi ( nurl_str_to_int pw )
                     ? & & != pwi x == ( bck_path_root pwi ) x ( __bck_sfx_overlap ( nurl_sym_get2 g_bck `rv_` pw ) sfx ) {
                         : s pb ( nurl_sym_get g_bck ( bck_bkey `bb_` pw ) )
@@ -94262,9 +94091,8 @@ unsafe @ __bck_rows_drop → v {
 @ __bck_hr_drop_owner i x → v {
     : s xs ( nurl_str_int x )
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `hrd_` xs ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s t ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s t ( str_first_word rest ) = rest ( str_skip_word rest )
         : s cur ( nurl_sym_get g_bck ( bck_bkey `hr_` t ) )
         ? ( str_contains_word cur xs ) { ( bck_put_bf `hr_` t ( __word_drop cur xs ) ) } {}
     }
@@ -94628,9 +94456,8 @@ unsafe @ __bck_rows_drop → v {
                 : b mxk & & > mixn 1 == ( nurl_str_get mix - mixn 1 ) 120 ! ( __bck_invoke_only mcal ( nurl_str_slice mix 0 - mixn 1 ) )
                 ? | | mxk ( __thr_is_detach ( bck_generic_base mcal ) ) != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `sendreq##` mcal `##` mix ) ) {
                     : ~ s mr ( nurl_str_cat ( bck_field rec 2 ) `` )
-                    : ~ Words mr_ws ( words_of mr )
-                    ~ ( words_left mr_ws ) {
-                        : s c ( next_word mr_ws )
+                    ~ != 0 ( nurl_str_len mr ) {
+                        : s c ( str_first_word mr ) = mr ( str_skip_word mr )
                         : i ci ( nurl_str_to_int c )
                         ? ! ( bck_dead_state ( bck_st_get st ci ) ) {
                             = st ( bck_st_set st ci BCK_MOVED )
@@ -95145,9 +94972,8 @@ unsafe @ __bck_rows_drop → v {
                     ? != 0 ( nurl_str_len xah ) { ( bck_put ( bck_bkey `ah_` xdn ) xah ) } {}
                 } {}
                 : ~ s xrest ? == g_bck_sx_gen g_bck_gen ( nurl_sym_get g_bck ( bck_sx_key xsn ) ) ``
-                : ~ Words xrest_ws ( words_of xrest )
-                ~ ( words_left xrest_ws ) {
-                    : s ys ( next_word xrest_ws )
+                ~ != 0 ( nurl_str_len xrest ) {
+                    : s ys ( str_first_word xrest ) = xrest ( str_skip_word xrest )
                     ? ( seq ( nurl_sym_get g_bck ( bck_so_key ys ) ) xsn ) {
                         ( bck_put ( bck_so_key ys ) xdn )
                         : s dk ( bck_sx_key xdn )
@@ -95487,9 +95313,8 @@ unsafe @ __bck_rows_drop → v {
                 ? & ( __bck_row_sx rec ) ( mem_fn_lends_arg ( bck_field rec 5 ) ( bck_field rec 6 ) ) {
                     : s w1 ( bck_field rec 1 )
                     : ~ s lrest ( bck_sx_hpaths ( nurl_str_slice w1 1 - ( nurl_str_len w1 ) 1 ) )
-                    : ~ Words lrest_ws ( words_of lrest )
-                    ~ ( words_left lrest_ws ) {
-                        : s lw ( next_word lrest_ws )
+                    ~ != 0 ( nurl_str_len lrest ) {
+                        : s lw ( str_first_word lrest ) = lrest ( str_skip_word lrest )
                         ( bck_plend_add lw ( bck_field rec 5 ) `` ( __bck_pl_line rec ) )
                         ( __plpart_note lw ( bck_field rec 5 ) ( bck_field rec 6 ) )
                     }
@@ -95772,9 +95597,8 @@ unsafe @ __bck_rows_drop → v {
                                 // (Where it was stored: what a diagnostic about
                                 // the dependency points at, bck_caller_view_diag.)
                                 : ~ s vrest ( __src_plain vs )
-                                : ~ Words vrest_ws ( words_of vrest )
-                                ~ ( words_left vrest_ws ) {
-                                    : s vw ( next_word vrest_ws )
+                                ~ != 0 ( nurl_str_len vrest ) {
+                                    : s vw ( str_first_word vrest ) = vrest ( str_skip_word vrest )
                                     ( bck_put ( bck_bkey `vdl_` ( nurl_str_cat3 ( nurl_str_int vroot ) `:` vw ) ) ( bck_field rec 3 ) )
                                 }
                             }
@@ -96184,9 +96008,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_rc_lent s srcs → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 94 {
             : s id ( nurl_str_slice w 1 - ( nurl_str_len w ) 1 )
             : i c1 ( nurl_str_get id 0 )
@@ -96200,9 +96023,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_direct_only s srcs → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c0 ( nurl_str_get w 0 )
         ? & >= c0 48 <= c0 57 { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
@@ -96214,17 +96036,15 @@ unsafe @ __bck_rows_drop → v {
     ? ( seq a b ) { ^ T } {}
     : ~ s ra ( nurl_str_cat a `` )
     : ~ i na 0
-    : ~ Words ra_ws ( words_of ra )
-    ~ ( words_left ra_ws ) {
-        : s w ( next_word ra_ws )
+    ~ != 0 ( nurl_str_len ra ) {
+        : s w ( str_first_word ra ) = ra ( str_skip_word ra )
         ? ! ( str_contains_word b w ) { ^ F } {}
         = na + na 1
     }
     : ~ s rb ( nurl_str_cat b `` )
     : ~ i nb 0
-    : ~ Words rb_ws ( words_of rb )
-    ~ ( words_left rb_ws ) {
-        : s w ( next_word rb_ws )
+    ~ != 0 ( nurl_str_len rb ) {
+        : s w ( str_first_word rb ) = rb ( str_skip_word rb )
         ? ! ( str_contains_word a w ) { ^ F } {}
         = nb + nb 1
     }
@@ -96246,9 +96066,8 @@ unsafe @ __bck_rows_drop → v {
     ? ( str_contains_word ps w ) { ^ T } {}
     : s wb ( nurl_sym_get g_bck ( bck_bkey `bs_` w ) )
     : s wl ( nurl_sym_get g_bck ( bck_bkey `lpa_` w ) )
-    : ~ Words ps_ws ( words_of ps )
-    ~ ( words_left ps_ws ) {
-        : s p ( next_word ps_ws )
+    ~ != 0 ( nurl_str_len ps ) {
+        : s p ( str_first_word ps ) = ps ( str_skip_word ps )
         : s pb ( nurl_sym_get g_bck ( bck_bkey `bs_` p ) )
         // (As sets: one call's arguments may come in another order.)
         ? & & != 0 ( nurl_str_len pb ) ( __words_same pb wb ) ( __words_same ( nurl_sym_get g_bck ( bck_bkey `lpa_` p ) ) wl ) { ^ T } {}
@@ -96372,9 +96191,8 @@ unsafe @ __bck_rows_drop → v {
     // copy of that view, a helper's element of the owner; agora #682.)
     ? & | != 0 g_bck_ab_any != 0 g_bck_ah_any == g_sxe_arc -1 {
         : ~ s ar ( nurl_str_cat srcs `` )
-        : ~ Words ar_ws ( words_of ar )
-        ~ & ( words_left ar_ws ) == g_sxe_arc -1 {
-            : s aw ( next_word ar_ws )
+        ~ & != 0 ( nurl_str_len ar ) == g_sxe_arc -1 {
+            : s aw ( str_first_word ar ) = ar ( str_skip_word ar )
             : s ars ( nurl_str_int ( bck_path_root ( nurl_str_to_int aw ) ) )
             : s ab ( nurl_sym_get g_bck ( bck_bkey `ab_` ars ) )
             ? != 0 ( nurl_str_len ab ) { = g_sxe_arc ( nurl_str_to_int ab ) } {}
@@ -96386,9 +96204,8 @@ unsafe @ __bck_rows_drop → v {
     // frees nothing, so it must not end the borrows taken through it — one
     // that may own its value on some path (BCK_MAYBE_OWNED) excepted.
     : ~ s rest ( bck_borrow_owners st srcs )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ! ( seq w bids ) ! ( str_contains_word set w ) {
             = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat w `` ) ( nurl_str_cat3 set ` ` w )
             : s bk ( bck_bkey `bb_` w )
@@ -96439,9 +96256,8 @@ unsafe @ __bck_rows_drop → v {
     : s rs ( nurl_str_int ( bck_path_root d ) )
     ? != 0 ( nurl_sym_len g_bck ( bck_bkey `pp_` rs ) ) { ^ T } {}
     : ~ s bo ( nurl_sym_get g_bck ( bck_bkey `bs_` rs ) )
-    : ~ Words bo_ws ( words_of bo )
-    ~ ( words_left bo_ws ) {
-        : s b ( next_word bo_ws )
+    ~ != 0 ( nurl_str_len bo ) {
+        : s b ( str_first_word bo ) = bo ( str_skip_word bo )
         ? != 0 ( nurl_sym_len g_bck ( bck_bkey_n `pp_` ( bck_path_root ( nurl_str_to_int b ) ) ) ) { ^ T } {}
     }
     ^ F
@@ -96497,9 +96313,8 @@ unsafe @ __bck_rows_drop → v {
 // that is no parameter and no global (a capture is not seeded: Uninit)?
 @ __srcs_any_capture s st s srcs → b {
     : ~ s rest ( __src_plain srcs )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i ri ( bck_path_root ( nurl_str_to_int w ) )
         : s r ( nurl_str_int ri )
         ? ( seq ( nurl_sym_get g_bck ( bck_bkey `cc_` r ) ) `c` ) { ^ T } {}
@@ -96635,9 +96450,8 @@ unsafe @ __bck_rows_drop → v {
     : s hs ( nurl_str_int holder )
     ? ! ( seq ( nurl_sym_get g_bck ( bck_bkey `vdu_` hs ) ) `1` ) { ^ v } {}
     : ~ s rest ( __src_plain srcs )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s xs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s xs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i x ( bck_path_root ( nurl_str_to_int xs ) )
         ? & != x holder ( __bck_younger x holder p ) {
             : s tag ( nurl_str_cat4 `dy:` hs `:` ( __cat2_int ( nurl_str_int x ) `:` line ) )
@@ -96677,9 +96491,8 @@ unsafe @ __bck_rows_drop → v {
     ~ >= k 0 {
         : i b * k 3
         : ~ s rest ( __bck_scope_lets ( nt_get g_bck_sc b ) ( nt_get g_bck_sc + b 1 ) )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s js ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s js ( str_first_word rest ) = rest ( str_skip_word rest )
             : i id ( bck_rfi ( nurl_str_to_int js ) 1 )
             : i v ( bck_st_get st id )
             // (One whose drop reads views is dropped borrowing too: it owns
@@ -96696,16 +96509,14 @@ unsafe @ __bck_rows_drop → v {
     ? == 0 g_bck_udrop_any { ^ v } {}
     : ~ s gone ``
     : ~ s rest2 ( nurl_str_cat order `` )
-    : ~ Words rest2_ws ( words_of rest2 )
-    ~ ( words_left rest2_ws ) {
-        : s ds ( next_word rest2_ws )
+    ~ != 0 ( nurl_str_len rest2 ) {
+        : s ds ( str_first_word rest2 ) = rest2 ( str_skip_word rest2 )
         ? ( seq ( nurl_sym_get g_bck ( bck_bkey `vdu_` ds ) ) `1` ) {
             // (What it holds views of: an owner's dependencies, a borrow's
             // sources.)
             : ~ s srcs ( nurl_str_cat3 ( nurl_sym_get g_bck ( bck_bkey `vds_` ds ) ) ` ` ( nurl_sym_get g_bck ( bck_bkey `bs_` ds ) ) )
-            : ~ Words srcs_ws ( words_of srcs )
-            ~ ( words_left srcs_ws ) {
-                : s xs ( next_word srcs_ws )
+            ~ != 0 ( nurl_str_len srcs ) {
+                : s xs ( str_first_word srcs ) = srcs ( str_skip_word srcs )
                 : i x ( bck_path_root ( nurl_str_to_int xs ) )
                 ? ( str_has_index gone x ) {
                     ( bck_drop_view_diag ( nurl_str_to_int ds ) x line ( nurl_str_cat3 `the return drops it before '` ( bck_name_show ( nurl_sym_get2 g_bck `rv_` ds ) ) `', which was declared before it` ) == BCK_MAYBE_MOVED ( bck_st_get st ( nurl_str_to_int ds ) ) )
@@ -96730,9 +96541,8 @@ unsafe @ __bck_rows_drop → v {
     ? == 0 ( nurl_str_len rcp ) { ^ v } {}
     : b any ( str_contains_word rcp `*` )
     : ~ s rest ( nurl_str_cat ids `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ids1 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ids1 ( str_first_word rest ) = rest ( str_skip_word rest )
         : s nm ( nurl_sym_get2 g_bck `rv_` ids1 )
         : ~ s fns ( __bck_udrop_fns_of nm )
         ? != 0 ( nurl_str_len fns ) {
@@ -96741,9 +96551,8 @@ unsafe @ __bck_rows_drop → v {
             : s rts ( bck_rc_type_of nm )
             : ~ b meets any
             : ~ s rw ( nurl_str_cat rcp `` )
-            : ~ Words rw_ws ( words_of rw )
-            ~ & ! meets ( words_left rw_ws ) {
-                : s w ( next_word rw_ws )
+            ~ & ! meets != 0 ( nurl_str_len rw ) {
+                : s w ( str_first_word rw ) = rw ( str_skip_word rw )
                 ? ( __bar_has rts w ) { = meets T } {}
             }
             ~ & meets != 0 ( nurl_str_len fns ) {
@@ -96792,9 +96601,8 @@ unsafe @ __bck_rows_drop → v {
 
 @ __bck_unwind_check s st i line → v {
     : ~ s ip ( nurl_sym_get g_bck `inp` )
-    : ~ Words ip_ws ( words_of ip )
-    ~ ( words_left ip_ws ) {
-        : s ps ( next_word ip_ws )
+    ~ != 0 ( nurl_str_len ip ) {
+        : s ps ( str_first_word ip ) = ip ( str_skip_word ip )
         : i pid ( nurl_str_to_int ps )
         : i pv ( bck_st_get st pid )
         ? ! | ( bck_dead_state pv ) == BCK_UNINIT pv {
@@ -96802,9 +96610,8 @@ unsafe @ __bck_rows_drop → v {
             // of views), what it borrows from, `bs_`.)
             : s vd ( __src_plain ( nurl_sym_get g_bck ( bck_bkey `vds_` ps ) ) )
             : ~ s ds ? == pv BCK_BORROWED_SHARED ( __word_union vd ( nurl_sym_get g_bck ( bck_bkey `bs_` ps ) ) ) vd
-            : ~ Words ds_ws ( words_of ds )
-            ~ ( words_left ds_ws ) {
-                : s c ( next_word ds_ws )
+            ~ != 0 ( nurl_str_len ds ) {
+                : s c ( str_first_word ds ) = ds ( str_skip_word ds )
                 : i r ( bck_local_source st ( nurl_str_to_int c ) )
                 ? & & >= r 0 != r pid != BCK_MOVED ( bck_st_get st r ) {
                     : s tag ( __bck_uw_tag ps r )
@@ -96830,9 +96637,8 @@ unsafe @ __bck_rows_drop → v {
     // moved-out bytes, agora #390.)
     ? != 0 g_bck_inp_any {
         : ~ s ip ( nurl_sym_get g_bck `inp` )
-        : ~ Words ip_ws ( words_of ip )
-        ~ ( words_left ip_ws ) {
-            : s ps ( next_word ip_ws )
+        ~ != 0 ( nurl_str_len ip ) {
+            : s ps ( str_first_word ip ) = ip ( str_skip_word ip )
             : i pid ( nurl_str_to_int ps )
             // (Only a view of the caller's own storage — another parameter —
             // that a move here ended: a view of a local is the other checks'.)
@@ -96845,18 +96651,16 @@ unsafe @ __bck_rows_drop → v {
         }
     } {}
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bsrcs` `` ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         : i r ( bck_local_source st ( nurl_str_to_int c ) )
         // (A binding stored into a container is still released here when
         // what it holds is a raw string — the container holds a view of it;
         // one handed to a consumer is not.)
         ? & >= r 0 != BCK_MOVED ( bck_st_get st r ) {
             : ~ s ds ( nurl_sym_get g_bck ( bck_bkey `vdd_` c ) )
-            : ~ Words ds_ws ( words_of ds )
-            ~ ( words_left ds_ws ) {
-                : s d ( next_word ds_ws )
+            ~ != 0 ( nurl_str_len ds ) {
+                : s d ( str_first_word ds ) = ds ( str_skip_word ds )
                 : i di ( nurl_str_to_int d )
                 ? & ! ( bck_dead_state ( bck_st_get st ( bck_path_root di ) ) ) ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vds_` d ) ) c ) {
                     ( bck_caller_view_diag di r line )
@@ -96868,9 +96672,8 @@ unsafe @ __bck_rows_drop → v {
             // the scope's end never comes, and an early return or a value
             // handed back left it viewing the released local (agora #336).)
             : ~ s bl ( nurl_sym_get g_bck ( bck_bkey `bb_` c ) )
-            : ~ Words bl_ws ( words_of bl )
-            ~ ( words_left bl_ws ) {
-                : s b ( next_word bl_ws )
+            ~ != 0 ( nurl_str_len bl ) {
+                : s b ( str_first_word bl ) = bl ( str_skip_word bl )
                 : i bi ( nurl_str_to_int b )
                 ? == BCK_BORROWED_SHARED ( bck_st_get st bi ) {
                     : s brs ( nurl_str_int ( bck_path_root bi ) )
@@ -96897,9 +96700,8 @@ unsafe @ __bck_rows_drop → v {
     ? != 0 g_bck_vs_any { ( __vk_self_keep ) } {}
     : s pl ( nurl_sym_get g_bck `vkparams` )
     : ~ s cs ( nurl_str_cat pl `` )
-    : ~ Words cs_ws ( words_of cs )
-    ~ ( words_left cs_ws ) {
-        : s cn ( next_word cs_ws )
+    ~ != 0 ( nurl_str_len cs ) {
+        : s cn ( str_first_word cs ) = cs ( str_skip_word cs )
         : i ci ( bck_intern cn )
         : s cis ( nurl_str_int ci )
         // (A closure's `inout` parameter `cc_ == "p"` already checks views
@@ -96921,9 +96723,8 @@ unsafe @ __bck_rows_drop → v {
                 ? >= hh0 0 { ( __vk_note_held hh0 ( __src_plain ( __word_union ( __word_drop_all ( nurl_sym_get g_bck ( bck_bkey `vds_` cis ) ) ( nurl_sym_get g_bck ( bck_bkey `vdh_` cis ) ) ) bsl ) ) ) } {}
             } {}
             : ~ s srcs ( __src_plain ( __word_union dl bsl ) )
-            : ~ Words srcs_ws ( words_of srcs )
-            ~ ( words_left srcs_ws ) {
-                : s x ( next_word srcs_ws )
+            ~ != 0 ( nurl_str_len srcs ) {
+                : s x ( str_first_word srcs ) = srcs ( str_skip_word srcs )
                 : s rs ( nurl_str_int ( bck_path_root ( nurl_str_to_int x ) ) )
                 ? & & ! ( seq rs cis ) != 0 ( nurl_sym_len g_bck ( bck_bkey `pp_` rs ) ) == 0 ( nurl_sym_len g_bck ( bck_bkey `po_` rs ) ) {
                     : i k ( str_word_index pl ( nurl_sym_get2 g_bck `rv_` rs ) )
@@ -96955,9 +96756,8 @@ unsafe @ __bck_rows_drop → v {
 @ __vk_all_params s srcs → b {
     ? == 0 ( nurl_str_len srcs ) { ^ F } {}
     : ~ s rest ( bck_swap_char srcs 44 32 )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x ( str_first_word rest ) = rest ( str_skip_word rest )
         : s xr ( nurl_str_int ( bck_path_root ( nurl_str_to_int x ) ) )
         ? | == 0 ( nurl_sym_len g_bck ( bck_bkey `pp_` xr ) ) != 0 ( nurl_sym_len g_bck ( bck_bkey `po_` xr ) ) { ^ F } {}
     }
@@ -96970,9 +96770,8 @@ unsafe @ __bck_rows_drop → v {
 @ __vk_note_el i h s hs s esrcs → v {
     : s pl ( nurl_sym_get g_bck `vkparams` )
     : ~ s rest ( nurl_str_cat esrcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x ( str_first_word rest ) = rest ( str_skip_word rest )
         : s rs ( nurl_str_int ( bck_path_root ( nurl_str_to_int x ) ) )
         ? & & ! ( seq rs hs ) != 0 ( nurl_sym_len g_bck ( bck_bkey `pp_` rs ) ) == 0 ( nurl_sym_len g_bck ( bck_bkey `po_` rs ) ) {
             : i k ( str_word_index pl ( nurl_sym_get2 g_bck `rv_` rs ) )
@@ -97015,9 +96814,8 @@ unsafe @ __bck_rows_drop → v {
     ~ changed {
         = changed F
         : ~ s rest ( nurl_sym_get g_bck `vkself` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s e ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s e ( str_first_word rest ) = rest ( str_skip_word rest )
             : i h1 ( nurl_str_find e `#` )
             // (`K.H`: the source and holder indices of the row, agora #337.)
             : s kh ( nurl_str_slice e 0 h1 )
@@ -97038,9 +96836,8 @@ unsafe @ __bck_rows_drop → v {
                 : i ci ( str_word_index pl ( nurl_sym_get2 g_bck `rv_` cr ) )
                 ? ( seq srcs `!` ) { ( bck_diag_vbuf_temp ( nurl_str_to_int cr ) g_bck_fn ( nurl_str_to_int k ) line ) } {
                     : ~ s sr ( nurl_str_cat srcs `` )
-                    : ~ Words sr_ws ( words_of sr )
-                    ~ ( words_left sr_ws ) {
-                        : s x ( next_word sr_ws )
+                    ~ != 0 ( nurl_str_len sr ) {
+                        : s x ( str_first_word sr ) = sr ( str_skip_word sr )
                         : s xr ( nurl_str_int ( bck_path_root ( nurl_str_to_int x ) ) )
                         : b xpar & != 0 ( nurl_sym_len g_bck ( bck_bkey `pp_` xr ) ) == 0 ( nurl_sym_len g_bck ( bck_bkey `po_` xr ) )
                         ? xpar {
@@ -97212,9 +97009,8 @@ unsafe @ __bck_rows_drop → v {
 @ __rv_note s marked → v {
     : s pl ( nurl_sym_get g_bck `vkparams` )
     : ~ s rest ( nurl_str_cat marked `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c0 ( nurl_str_get w0 0 )
         // (`~^k`, a copy of the handle in an element of k, answers `^k`:
         // the caller ties the result to the argument's elements, as for a
@@ -97249,9 +97045,8 @@ unsafe @ __bck_rows_drop → v {
 @ __rv_note_all → v {
     : ~ s rest ( nurl_sym_get g_bck `vkparams` )
     : ~ s ids ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s pn ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s pn ( str_first_word rest ) = rest ( str_skip_word rest )
         : s w ( nurl_str_int ( bck_intern pn ) )
         = ids ? == 0 ( nurl_str_len ids ) ( nurl_str_cat w `` ) ( nurl_str_cat3 ids ` ` w )
     }
@@ -97269,9 +97064,8 @@ unsafe @ __bck_rows_drop → v {
     ? != 0 ( nurl_str_len ms ) {
         : ~ s rest ( nurl_str_cat ms `` )
         : ~ s out ``
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s fn ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s fn ( str_first_word rest ) = rest ( str_skip_word rest )
             ? ( seq fn `*` ) { ^ ( nurl_str_cat `` `` ) } {}
             ? ( str_contains_word seen fn ) { continue } {}
             : s a ( __rv_of_d fn ( nurl_str_cat3 seen ` ` cal ) )
@@ -97354,9 +97148,8 @@ unsafe @ __bck_rows_drop → v {
     // its own here: its members' result is its result; agora #481.)
     ? == 0 ( nurl_str_len rt ) {
         : ~ s ms ( __indirect_members cal )
-        : ~ Words ms_ws ( words_of ms )
-        ~ & == 0 ( nurl_str_len rt ) ( words_left ms_ws ) {
-            : s m ( next_word ms_ws )
+        ~ & == 0 ( nurl_str_len rt ) != 0 ( nurl_str_len ms ) {
+            : s m ( str_first_word ms ) = ms ( str_skip_word ms )
             ? ! ( seq m `*` ) { = rt ( nurl_sym_get g_root_syms m ) } {}
         }
     } {}
@@ -97476,9 +97269,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_as_ind s list → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c0 ( nurl_str_get w 0 )
         : s m ? | == c0 94 == c0 126 ( nurl_str_cat w `` ) ( nurl_str_cat `^` w )
         = out ? == 0 ( nurl_str_len out ) m ( nurl_str_cat3 out ` ` m )
@@ -97494,9 +97286,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_fe_ind s st s list → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c0 ( nurl_str_get w0 0 )
         ? != c0 126 {
             : s w ? == c0 94 ( nurl_str_slice w0 1 - ( nurl_str_len w0 ) 1 ) ( nurl_str_cat w0 `` )
@@ -97569,9 +97360,8 @@ unsafe @ __bck_rows_drop → v {
     : i selfr ? & & & deps hand != 0 ( nurl_str_len g_bck_fn ) != BCK_BORROWED_SHARED ( bck_st_get st ( nurl_str_to_int rroot ) ) ( nurl_str_to_int rroot ) -1
     : s selfi ? >= selfr 0 ( nurl_sym_get g_bck ( bck_bkey `vdi_` rroot ) ) ``
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & >= selfr 0 & != ( nurl_str_to_int w ) selfr == ( bck_path_root ( nurl_str_to_int w ) ) selfr {
             : s srel ( __bck_rel_path ( nurl_str_to_int w ) )
             ? != 0 ( nurl_str_len srel ) {
@@ -97765,9 +97555,8 @@ unsafe @ __bck_rows_drop → v {
 @ __srcs_cursor_up s ss → s {
     : ~ s out ( nurl_str_cat ss `` )
     : ~ s rest ( nurl_str_cat ss `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s pl ( __src_plain w )
         : i pi ( nurl_str_find w pl )
         : s mark ? > pi 0 ( nurl_str_slice w 0 pi ) ``
@@ -97800,9 +97589,8 @@ unsafe @ __bck_rows_drop → v {
         : i pi ( nurl_str_find w pl )
         : s mark ? > pi 0 ( nurl_str_slice w 0 pi ) ``
         : ~ s hr ( nurl_sym_get g_bck ( bck_bkey `hr_` pl ) )
-        : ~ Words hr_ws ( words_of hr )
-        ~ ( words_left hr_ws ) {
-            : s ow ( next_word hr_ws )
+        ~ != 0 ( nurl_str_len hr ) {
+            : s ow ( str_first_word hr ) = hr ( str_skip_word hr )
             ? ! ( str_contains_word seen ow ) {
                 = seen ( nurl_str_cat3 seen ` ` ow )
                 : s mw ( nurl_str_cat mark ow )
@@ -97824,9 +97612,8 @@ unsafe @ __bck_rows_drop → v {
 @ __bck_held_view_srcs s ms → s {
     : ~ s out ``
     : ~ s mr ( nurl_str_cat ms `` )
-    : ~ Words mr_ws ( words_of mr )
-    ~ ( words_left mr_ws ) {
-        : s m0 ( next_word mr_ws )
+    ~ != 0 ( nurl_str_len mr ) {
+        : s m0 ( str_first_word mr ) = mr ( str_skip_word mr )
         : i mid ( nurl_str_to_int ? == ( nurl_str_get m0 0 ) 94 ( nurl_str_slice m0 1 - ( nurl_str_len m0 ) 1 ) m0 )
         ? >= mid 0 { = out ( __word_union out ( __src_plain ( nurl_sym_get g_bck ( bck_bkey_n `vds_` ( bck_path_root mid ) ) ) ) ) } {}
     }
@@ -97835,14 +97622,12 @@ unsafe @ __bck_rows_drop → v {
 
 @ __bck_elem_view_conflict s ms s ss → s {
     : ~ s mr ( nurl_str_cat ms `` )
-    : ~ Words mr_ws ( words_of mr )
-    ~ ( words_left mr_ws ) {
-        : s m0 ( next_word mr_ws )
+    ~ != 0 ( nurl_str_len mr ) {
+        : s m0 ( str_first_word mr ) = mr ( str_skip_word mr )
         : i mid ( nurl_str_to_int ? == ( nurl_str_get m0 0 ) 94 ( nurl_str_slice m0 1 - ( nurl_str_len m0 ) 1 ) m0 )
         : ~ s sr ( nurl_str_cat ss `` )
-        : ~ Words sr_ws ( words_of sr )
-        ~ ( words_left sr_ws ) {
-            : s s0 ( next_word sr_ws )
+        ~ != 0 ( nurl_str_len sr ) {
+            : s s0 ( str_first_word sr ) = sr ( str_skip_word sr )
             ? == ( nurl_str_get s0 0 ) 94 {
                 ? ( bck_paths_overlap mid ( nurl_str_to_int ( nurl_str_slice s0 1 - ( nurl_str_len s0 ) 1 ) ) ) { ^ ( nurl_str_int mid ) } {}
             } {}
@@ -97853,15 +97638,13 @@ unsafe @ __bck_rows_drop → v {
 
 @ bck_alias_conflict s ms s ss b drops → s {
     : ~ s mr ( nurl_str_cat ms `` )
-    : ~ Words mr_ws ( words_of mr )
-    ~ ( words_left mr_ws ) {
-        : s m0 ( next_word mr_ws )
+    ~ != 0 ( nurl_str_len mr ) {
+        : s m0 ( str_first_word mr ) = mr ( str_skip_word mr )
         : b mi == ( nurl_str_get m0 0 ) 94
         : i mid ( nurl_str_to_int ? mi ( nurl_str_slice m0 1 - ( nurl_str_len m0 ) 1 ) m0 )
         : ~ s sr ( nurl_str_cat ss `` )
-        : ~ Words sr_ws ( words_of sr )
-        ~ ( words_left sr_ws ) {
-            : s s0 ( next_word sr_ws )
+        ~ != 0 ( nurl_str_len sr ) {
+            : s s0 ( str_first_word sr ) = sr ( str_skip_word sr )
             // (A copy of a handle, `~id`, reaches what it holds through it
             // when it runs: a buffer moved or elements dropped leave it be.
             // A copy of the handle in an element, `~^id`, is good while that
@@ -98175,9 +97958,8 @@ unsafe @ __bck_rows_drop → v {
                 : s cty ? dj ( bck_rc_type_of ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int cap_root ) ) ) ( bck_rc_direct_of ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int cap_root ) ) )
                 ? != 0 ( nurl_str_len cty ) {
                     : ~ s srest ( __src_plain sk )
-                    : ~ Words srest_ws ( words_of srest )
-                    ~ & == 0 ( nurl_str_len hit ) ( words_left srest_ws ) {
-                        : s sw ( next_word srest_ws )
+                    ~ & == 0 ( nurl_str_len hit ) != 0 ( nurl_str_len srest ) {
+                        : s sw ( str_first_word srest ) = srest ( str_skip_word srest )
                         : s sr ( nurl_str_int ( bck_path_root ( nurl_str_to_int sw ) ) )
                         ? ( __bar_meets cty ( bck_rc_direct_of ( nurl_sym_get2 g_bck `rv_` sr ) ) ) { = hit sw } {}
                     }
@@ -98261,9 +98043,8 @@ unsafe @ __bck_rows_drop → v {
 @ __clo_caps_sx i syms s vars → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat vars `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s ic ( nurl_sym_get2 syms w `__closure_caps` )
         : s part ? == 0 ( nurl_str_len ic ) ( nurl_str_cat w `` ) ( bck_swap_char ic 32 124 )
         = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat part `` ) ( nurl_str_cat3 out `|` part )
@@ -98276,9 +98057,8 @@ unsafe @ __bck_rows_drop → v {
 @ __clo_args_caps s clo i k → s {
     : s ks ( nurl_str_cat ( nurl_str_int k ) `:` )
     : ~ s rest ( nurl_str_cat clo `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w ks ) { ^ ( nurl_str_slice w ( nurl_str_len ks ) - ( nurl_str_len w ) ( nurl_str_len ks ) ) } {}
     }
     ^ ( nurl_str_cat `` `` )
@@ -98295,9 +98075,8 @@ unsafe @ __bck_rows_drop → v {
 @ __clo_routes_add_m s routes s r s effs → s {
     : ~ s out ( nurl_str_cat routes `` )
     : ~ s rest ( nurl_str_cat effs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( __eff_plain ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( __eff_plain ( str_first_word rest ) ) = rest ( str_skip_word rest )
         : s w ( nurl_str_cat3 r `=` e )
         = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w )
     }
@@ -98317,9 +98096,8 @@ unsafe @ __bck_rows_drop → v {
     ? == 0 ( nurl_str_len asg ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat asg `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & != 0 ( nurl_str_len w ) < ( nurl_str_find w `.` ) 0 {
             : s ty ( nurl_sym_get syms w )
             ? | | ( __type_needs_drop ty syms ) ( __is_handle_ty ty ) ( __is_closure_ty ty ) { = out ( __word_add out ( nurl_str_cat w `:=:0` ) ) } {}
@@ -98338,9 +98116,8 @@ unsafe @ __bck_rows_drop → v {
     : s srcs ( __src_plain0 ( __src_drop_handles_all raw ) )
     ? ( seq srcs `*` ) { ^ } {}
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i r ( bck_path_root ( nurl_str_to_int w ) )
         : s ph ( nurl_sym_get g_bck ( bck_bkey_n `ph_` r ) )
         ? & ! ( bck_id_is_global r ) == 0 ( nurl_str_len ph ) {
@@ -98391,9 +98168,8 @@ unsafe @ __bck_rows_drop → v {
 @ bck_global_view_check s st i gid i line → v {
     : s gs ( nurl_str_int gid )
     : ~ s rest ( __word_union ? == BCK_BORROWED_SHARED ( bck_st_get st gid ) ( nurl_sym_get g_bck ( bck_bkey `bs_` gs ) ) `` ( nurl_sym_get g_bck ( bck_bkey `vds_` gs ) ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i r ( bck_path_root ( nurl_str_to_int w ) )
         : s ph ( nurl_sym_get g_bck ( bck_bkey_n `ph_` r ) )
         ? & ! ( bck_id_is_global r ) == 0 ( nurl_str_len ph ) {
@@ -98429,9 +98205,8 @@ unsafe @ __bck_rows_drop → v {
 @ __bck_self_view_note i wid s srcs0 s srcs → v {
     : i wr ( bck_path_root wid )
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         ? == ( bck_path_root ( nurl_str_to_int c ) ) wr {
             : s k ( bck_bkey_n `vsv_` wr )
             : b ind ( str_contains_word srcs0 ( nurl_str_cat `^` c ) )
@@ -98517,9 +98292,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_pseudos s srcs → s {
     : ~ s out ``
     : ~ s rest ( __src_plain srcs )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_sym_len g_bck ( bck_bkey_n `ph_` ( bck_path_root ( nurl_str_to_int w ) ) ) ) { = out ( __word_union out w ) } {}
     }
     ^ out
@@ -98530,9 +98304,8 @@ unsafe @ __bck_rows_drop → v {
 @ __src_drop_plain s srcs s drop → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word drop ( __src_plain w ) ) { = out ( __word_union out w ) } {}
     }
     ^ out
@@ -98543,9 +98316,8 @@ unsafe @ __bck_rows_drop → v {
     ? == 0 ( nurl_str_len drop ) { ^ ( nurl_str_cat list `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word drop x ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat x `` ) ( nurl_str_cat3 out ` ` x ) } {}
     }
     ^ out
@@ -98794,9 +98566,8 @@ unsafe @ __bck_rows_drop → v {
         ( bck_dep_add vroot srcs )
         // (Where it was made: what a diagnostic about the dependency points at.)
         : ~ s vrest ( __src_plain srcs )
-        : ~ Words vrest_ws ( words_of vrest )
-        ~ ( words_left vrest_ws ) {
-            : s vw ( next_word vrest_ws )
+        ~ != 0 ( nurl_str_len vrest ) {
+            : s vw ( str_first_word vrest ) = vrest ( str_skip_word vrest )
             ( bck_put ( bck_bkey `vdl_` ( nurl_str_cat3 ( nurl_str_int vroot ) `:` vw ) ) ( bck_field rec 3 ) )
         }
     } {}
@@ -98814,9 +98585,8 @@ unsafe @ __bck_rows_drop → v {
     : s base ? named ( __bck_id_spelling ( nurl_str_to_int sx ) ) ``
     : ~ s srcs ``
     : ~ s rels ( nurl_str_cat rels0 `` )
-    : ~ Words rels_ws ( words_of rels )
-    ~ ( words_left rels_ws ) {
-        : s r1 ( next_word rels_ws )
+    ~ != 0 ( nurl_str_len rels ) {
+        : s r1 ( str_first_word rels ) = rels ( str_skip_word rels )
         // (`^rel`: through the field's elements — the source marked `^`,
         // as a local view of an element is; agora #600.)
         : b ind == 94 ( nurl_str_get r1 0 )
@@ -98848,9 +98618,8 @@ unsafe @ __bck_rows_drop → v {
     : i h ( str_word_index ( nurl_sym_get g_bck `vkparams` ) ( nurl_sym_get2 g_bck `rv_` hr ) )
     ? < h 0 { ^ } {}
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x0 ( str_first_word rest ) = rest ( str_skip_word rest )
         // (`^id`: through the field's elements, `h>.^rel`; agora #600.)
         : b ind == 94 ( nurl_str_get x0 0 )
         : s x ? ind ( nurl_str_slice x0 1 - ( nurl_str_len x0 ) 1 ) ( nurl_str_cat x0 `` )
@@ -98903,9 +98672,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __src_drop_selfviews s srcs → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : s x ( __src_plain w0 )
         : ~ b selfv F
         ? ( __is_int_lit x ) {
@@ -98936,9 +98704,8 @@ unsafe @ __bck_id_spelling i id → s {
     : s blt ( nurl_sym_get g_bck ( nurl_str_cat4 `blt_` ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int wid ) ) `@` ( nurl_str_int line ) ) )
     : ~ s ok ``
     : ~ s rest ( nurl_str_cat sxs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         : b direct & ( seq c cal ) != 0 ( nurl_str_starts sx ( nurl_str_cat c `(` ) )
         : b sty & != 0 ( nurl_str_len blt ) ( seq ( nurl_llty ( nurl_sym_get g_root_syms c ) ) blt )
         ? | direct sty { = ok ( __word_union ok c ) } {}
@@ -98956,16 +98723,14 @@ unsafe @ __bck_id_spelling i id → s {
     : s fty ( nurl_llty ( nurl_sym_get g_root_syms g_bck_fn ) )
     : ~ s ok ( nurl_sym_get g_bck `sxok` )
     : ~ s rest ( nurl_str_cat sxs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & != 0 ( nurl_str_len fty ) ( seq ( nurl_llty ( nurl_sym_get g_root_syms c ) ) fty ) {
             = ok ( __word_union ok c )
             : s rv ( __rv_of c )
             : ~ s ws ( nurl_str_slice rv 1 - ( nurl_str_len rv ) 1 )
-            : ~ Words ws_ws ( words_of ws )
-            ~ ( words_left ws_ws ) {
-                : s w ( next_word ws_ws )
+            ~ != 0 ( nurl_str_len ws ) {
+                : s w ( str_first_word ws ) = ws ( str_skip_word ws )
                 ? == ( nurl_str_get w 0 ) 46 {
                     : s acc ( nurl_sym_get g_bck `rvacc` )
                     ? ! ( str_contains_word acc w ) { ( bck_put `rvacc` ? == 0 ( nurl_str_len acc ) ( nurl_str_cat w `` ) ( nurl_str_cat3 acc ` ` w ) ) } {}
@@ -99002,9 +98767,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? == 0 ( nurl_str_len base ) { ^ v } {}
     : ~ s rest ``
     : ~ s cl ( nurl_str_cat cals `` )
-    : ~ Words cl_ws ( words_of cl )
-    ~ ( words_left cl_ws ) {
-        : s cal ( next_word cl_ws )
+    ~ != 0 ( nurl_str_len cl ) {
+        : s cal ( str_first_word cl ) = cl ( str_skip_word cl )
         : s rv ( __rv_of cal )
         ? > ( nurl_str_len rv ) 1 { = rest ( __word_union rest ( nurl_str_slice rv 1 - ( nurl_str_len rv ) 1 ) ) } {}
     }
@@ -99027,9 +98791,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __vk_self_keep → v {
     : ~ s rest ( nurl_sym_get g_bck `vscand` )
     : ~ s perm ( nurl_sym_get g_bck `vsperm` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : s w ( nurl_str_slice e + ( nurl_str_find e `#` ) 1 - - ( nurl_str_len e ) ( nurl_str_find e `#` ) 1 )
         = perm ( __word_union perm w )
     }
@@ -99040,9 +98803,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __vk_self_publish → v {
     ( __vk_self_keep )
     : ~ s rest ( nurl_sym_get g_bck `vsperm` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s acc ( nurl_sym_get g_bck `vkacc` )
         ? ! ( str_contains_word acc w ) { ( bck_put `vkacc` ? == 0 ( nurl_str_len acc ) ( nurl_str_cat w `` ) ( nurl_str_cat3 acc ` ` w ) ) } {}
     }
@@ -99050,9 +98812,8 @@ unsafe @ __bck_id_spelling i id → s {
     // `recover` sees the parameter as the panic left it.)
     : s perm ( nurl_sym_get g_bck `vsperm` )
     : ~ s pr ( nurl_sym_get g_bck `vspanic` )
-    : ~ Words pr_ws ( words_of pr )
-    ~ ( words_left pr_ws ) {
-        : s w ( next_word pr_ws )
+    ~ != 0 ( nurl_str_len pr ) {
+        : s w ( str_first_word pr ) = pr ( str_skip_word pr )
         ? ! ( str_contains_word perm w ) {
             : i gt ( nurl_str_find w `>` )
             : s pw ( nurl_str_cat3 ( nurl_str_slice w 0 + gt 1 ) `!` ( nurl_str_slice w + gt 1 - - ( nurl_str_len w ) gt 1 ) )
@@ -99069,9 +98830,8 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ s rest ( nurl_sym_get g_bck `vscand` )
     : ~ s out ``
     : ~ b any F
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts e pre ) {
             = any T
             // (…but a panic before the new value leaves it: `vspanic`.)
@@ -99086,9 +98846,8 @@ unsafe @ __bck_id_spelling i id → s {
 // pseudo, what that parameter holds (`ph_`, __bck_seed_held).
 @ __vk_note_held i h s srcs → v {
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x ( str_first_word rest ) = rest ( str_skip_word rest )
         : s ph ( nurl_sym_get g_bck ( bck_bkey_n `ph_` ( bck_path_root ( nurl_str_to_int x ) ) ) )
         ? & != 0 ( nurl_str_len ph ) ! ( seq ph ( nurl_str_int h ) ) { ( __vk_acc_add_held h ph ) } {}
     }
@@ -99113,9 +98872,8 @@ unsafe @ __bck_id_spelling i id → s {
     : s dk ( bck_bkey `vds_` ws )
     : ~ s rest ( nurl_sym_get g_bck dk )
     ? == 0 ( nurl_str_len rest ) { ^ } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         : s ck ( bck_bkey `vdd_` c )
         ( bck_put_vd ck ( bck_path_root ( nurl_str_to_int c ) ) ( __word_drop ( nurl_sym_get g_bck ck ) ws ) )
     }
@@ -99126,9 +98884,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __word_drop s list s w → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq x w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat x `` ) ( nurl_str_cat3 out ` ` x ) } {}
     }
     ^ out
@@ -99139,9 +98896,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ bck_dep_reads s st s reads i wid → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat reads `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( nurl_str_to_int w )
         ? != id wid {
             : i r ( bck_path_root id )
@@ -99180,9 +98936,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? & g_sxe_inv_hit ( bck_sound ) {
         : s sxinv ( nurl_sym_get g_bck `sxinv` )
         : ~ s pr ( nurl_str_cat sxinv `` )
-        : ~ Words pr_ws ( words_of pr )
-        ~ ( words_left pr_ws ) {
-            : s pw ( next_word pr_ws )
+        ~ != 0 ( nurl_str_len pr ) {
+            : s pw ( str_first_word pr ) = pr ( str_skip_word pr )
             // (Released on an earlier line, the statement's own read of it
             // is refused already: only this line's, by an earlier call.)
             ? ( seq ( str_first_word ( nurl_sym_get g_bck ( bck_bkey `bv_` pw ) ) ) ( bck_field rec 3 ) ) { ( bck_diag_invalid ( nurl_str_to_int pw ) ( bck_field_int rec 3 ) ) } {}
@@ -99217,13 +98972,12 @@ unsafe @ __bck_id_spelling i id → s {
     // (agora #332).
     ? & & != 0 g_bck_has_cv | | == mk 118 == mk 119 == mk 111 ! ( seq srcs `*` ) {
         : ~ s rr ( nurl_str_cat ( bck_field rec 7 ) `` )
-        : ~ Words rr_ws ( words_of rr )
-        ~ ( words_left rr_ws ) {
-            : s w ( next_word rr_ws )
+        ~ != 0 ( nurl_str_len rr ) {
+            : s w ( str_first_word rr ) = rr ( str_skip_word rr )
             : s cvk ( nurl_sym_get g_bck ( bck_bkey_n `cv_` ( bck_path_root ( nurl_str_to_int w ) ) ) )
             ? & != 0 ( nurl_str_len cvk ) != wid ( bck_path_root ( nurl_str_to_int w ) ) {
                 ( bck_put ( bck_bkey_n `cv_` wid ) cvk )
-                ( words_end rr_ws )
+                = rr ``
             } {}
         }
     } {}
@@ -99343,9 +99097,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ bck_view_from_reads s st i wid s reads → s {
     : ~ s srcs ``
     : ~ s rest ( nurl_str_cat reads `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( nurl_str_to_int w )
         ? & != id wid == BCK_BORROWED_SHARED ( bck_st_get st id ) {
             : s add ( nurl_sym_get g_bck ( bck_bkey `bs_` w ) )
@@ -99453,9 +99206,8 @@ unsafe @ __bck_id_spelling i id → s {
     // (The callees that lent, for what else their results may be: below.)
     : ~ s wcs ``
     : ~ s rest ( nurl_str_cat pl `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i wcl ( nurl_str_find w0 `:` )
         : s w ? < wcl 0 ( nurl_str_cat w0 `` ) ( nurl_str_slice w0 0 wcl )
         : s wc0 ? < wcl 0 `` ( nurl_str_slice w0 + wcl 1 - - ( nurl_str_len w0 ) wcl 1 )
@@ -99562,9 +99314,8 @@ unsafe @ __bck_id_spelling i id → s {
     // (A source read twice — `vs vs`, the call's lend and its argument —
     // or two fields of it is still one binding's bytes.)
     : ~ s rest ( str_skip_word srcs )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != r ( bck_path_root ( nurl_str_to_int w ) ) { ^ -1 } {}
     }
     : i v ( bck_st_get st r )
@@ -99590,10 +99341,9 @@ unsafe @ __bck_id_spelling i id → s {
     ? == 0 ( nurl_str_len s ) { ^ F } {}
     : s w ( str_first_word s )
     : ~ s rest ( str_skip_word s )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        ? ! ( seq ( peek_word rest_ws ) w ) { ^ F } {}
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        ? ! ( seq ( str_first_word rest ) w ) { ^ F } {}
+        = rest ( str_skip_word rest )
     }
     ^ T
 }
@@ -99601,9 +99351,8 @@ unsafe @ __bck_id_spelling i id → s {
 // Is every word of `a` one of `b`'s?
 @ __words_within s a s b → b {
     : ~ s rest ( nurl_str_cat a `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word b w ) { ^ F } {}
     }
     ^ T
@@ -99678,9 +99427,8 @@ unsafe @ __bck_id_spelling i id → s {
 // neither: they are made sources the sweep visits here.
 @ __fe_owner_note s xs s owners b expr → v {
     : ~ s rest ( nurl_str_cat owners `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s o ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s o ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c0 ( nurl_str_get o 0 )
         ? & >= c0 48 <= c0 57 {
             ( bck_add_word_once ( bck_bkey `feb_` o ) xs )
@@ -99761,9 +99509,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ bck_borrow_owners s st s srcs → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         // A field of a borrow borrows what that borrow does.
         : i wr ( bck_path_root ( nurl_str_to_int w ) )
         : s ws ( nurl_sym_get g_bck ( bck_bkey_n `bs_` wr ) )
@@ -99811,9 +99558,8 @@ unsafe @ __bck_id_spelling i id → s {
     : s fe ( nurl_sym_get g_bck ( bck_bkey `fe_` fids ) )
     ? & == 0 ( nurl_str_len fe ) == 0 ( nurl_str_len feo ) { ^ v } {}
     : ~ s rest ? == 0 ( nurl_str_len fe ) `` ( nurl_sym_get g_bck ( bck_bkey `bb_` fids ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s bs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s bs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i b ( nurl_str_to_int bs )
         : s bk ( bck_bkey `bs_` bs )
         ? & == BCK_BORROWED_SHARED ( bck_st_get st b ) ( str_contains_word ( nurl_sym_get g_bck bk ) fids ) {
@@ -99824,9 +99570,8 @@ unsafe @ __bck_id_spelling i id → s {
             // `rva_`, read by bck_ret_view_check through bck_sx_name.)
             ( __bck_rva_add bs fe )
             : ~ s orest ( nurl_str_cat fe `` )
-            : ~ Words orest_ws ( words_of orest )
-            ~ ( words_left orest_ws ) {
-                : s os ( next_word orest_ws )
+            ~ != 0 ( nurl_str_len orest ) {
+                : s os ( str_first_word orest ) = orest ( str_skip_word orest )
                 : s obk ( bck_bkey `bb_` os )
                 : s obl ( nurl_sym_get g_bck obk )
                 ? ! ( str_contains_word obl bs ) { ( bck_put obk ? == 0 ( nurl_str_len obl ) ( nurl_str_cat bs `` ) ( nurl_str_cat3 obl ` ` bs ) ) } {}
@@ -99836,9 +99581,8 @@ unsafe @ __bck_id_spelling i id → s {
         } {}
     }
     : ~ s drest ( nurl_sym_get g_bck ( bck_bkey `vdd_` fids ) )
-    : ~ Words drest_ws ( words_of drest )
-    ~ ( words_left drest_ws ) {
-        : s ds ( next_word drest_ws )
+    ~ != 0 ( nurl_str_len drest ) {
+        : s ds ( str_first_word drest ) = drest ( str_skip_word drest )
         : i d ( nurl_str_to_int ds )
         ? & ! ( bck_dead_state ( bck_st_get st d ) ) ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vds_` ds ) ) fids ) {
             // (One that held a copy of its handle — a closure that captured
@@ -99858,10 +99602,9 @@ unsafe @ __bck_id_spelling i id → s {
 @ __bck_defer_reads_fe i lo i hi s fids → b {
     ? == 0 g_bck_has_defers { ^ F } {}
     : ~ s rest ( nurl_sym_get g_bck `defer_blocks` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i d0 ( nurl_str_to_int ( peek_word rest_ws ) )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i d0 ( nurl_str_to_int ( str_first_word rest ) )
+        = rest ( str_skip_word rest )
         ? & >= d0 lo < d0 hi {
             : i de ( bck_match_close d0 `block` `endblock` )
             : ~ i q + d0 1
@@ -100026,9 +99769,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? ( str_contains_word words aix ) { ^ T } {}
     : s pre ( nurl_str_cat aix `.` )
     : ~ s rest ( nurl_str_cat words `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w pre ) { ^ T } {}
     }
     ^ F
@@ -100048,9 +99790,8 @@ unsafe @ __bck_id_spelling i id → s {
     : i pl ( nurl_str_len pre )
     : ~ s rest ( nurl_str_cat words `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w pre ) {
             : s r ( nurl_str_slice w pl - ( nurl_str_len w ) pl )
             = out ( __word_union out r )
@@ -100081,9 +99822,8 @@ unsafe @ __bck_id_spelling i id → s {
     }
     ? == 0 ( nurl_str_len rel ) { ^ T } {}
     : ~ s rest ( nurl_str_cat rels `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s d ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s d ( str_first_word rest ) = rest ( str_skip_word rest )
         ? | | ( seq d rel ) != 0 ( nurl_str_starts rel ( nurl_str_cat d `.` ) ) != 0 ( nurl_str_starts d ( nurl_str_cat rel `.` ) ) { ^ T } {}
     }
     ^ F
@@ -100214,9 +99954,8 @@ unsafe @ __bck_id_spelling i id → s {
     // (…and a binding a call lent — `: ( Vec T ) x0 ( vec_at xss 0 )`: its
     // `__pljr` roots, by position, one call a line — is part of them.)
     : ~ s rs ( nurl_str_cat3 ( __econt_of syms name ) ` ` ( bck_swap_char ( __recd syms name `__pljr` ) 10 32 ) )
-    : ~ Words rs_ws ( words_of rs )
-    ~ ( words_left rs_ws ) {
-        : s w ( next_word rs_ws )
+    ~ != 0 ( nurl_str_len rs ) {
+        : s w ( str_first_word rs ) = rs ( str_skip_word rs )
         : s wp ? | ( seq w `-` ) ( seq w name ) `` ( nurl_sym_get2 syms ( __path_root_name w ) `__ptr` )
         ? & != 0 ( nurl_str_len wp ) ! ( seq wp ptr ) { ( __pderiv_put_at wp ps0 ) } {}
     }
@@ -100268,9 +100007,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __pd_names_params i syms s ns → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat ns `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         = out ( __word_union out ( __pd_name_params syms w ) )
     }
     ^ out
@@ -100323,9 +100061,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? | == 0 ( nurl_str_len sx ) >= ( nurl_str_find sx `*` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s out ``
     : ~ s rest ( __sx_leaf_names sx )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s r ( __path_root_name w )
         ? != 0 ( nurl_str_len ( __rc_reach ( nurl_llty ( nurl_sym_get syms r ) ) ) ) { = out ( __word_union out r ) } {}
     }
@@ -100407,9 +100144,8 @@ unsafe @ __bck_id_spelling i id → s {
     : s sk ( nurl_str_cat `#pdc:` ptr )
     ? == 0 ( nurl_sym_len g_cedges sk ) { ( nurl_sym_append_word g_cedges `#pdcs` ptr ) } {}
     : ~ s rest ( nurl_str_cat pcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i h ( nurl_str_find w `#` )
         : s ck ( nurl_str_cat ( nurl_str_slice w 0 h ) `#` )
         : s cc ( nurl_str_slice w + h 1 - - ( nurl_str_len w ) h 1 )
@@ -100481,9 +100217,8 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ i n 0
     : ~ s meet ( nurl_str_cat c `` )
     : ~ s rest ( nurl_str_cat l `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w key ) {
             : s x ( nurl_str_slice w kn - ( nurl_str_len w ) kn )
             // (One there holds wherever `c` does: nothing to add.)
@@ -100517,9 +100252,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __cond_onto s ps s c → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat ps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i h ( nurl_str_find w `#` )
         : s e ? < h 0 ( nurl_str_cat3 w `#` c ) ( nurl_str_cat3 ( nurl_str_slice w 0 h ) `#` ( __cond_and ( nurl_str_slice w + h 1 - - ( nurl_str_len w ) h 1 ) c ) )
         = out ( __word_union out e )
@@ -100582,9 +100316,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __sx_param_reach i syms s sx b deep → s {
     : ~ s out ``
     : ~ s rest ( __sx_leaf_names sx )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s r ( __path_root_name w )
         // (…or, in a closure body, one of the literal's own: agora #797.)
         ? | ( str_contains_word g_cur_params r ) ( __pderiv_clo_param r ) { = out ( __word_union out ( nurl_str_cat4 r `#` r ( nurl_str_cat `>` sx ) ) ) } {
@@ -100724,9 +100457,8 @@ unsafe @ __bck_id_spelling i id → s {
 // `#pdcs` lists (__pderiv_cnote).
 @ __pdc_reset → v {
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_cedges `#pdcs` ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ( nurl_sym_set g_cedges ( nurl_str_cat `#pdc:` w ) `` )
     }
     ( nurl_sym_set g_cedges `#pdcs` `` )
@@ -100783,18 +100515,16 @@ unsafe @ __bck_id_spelling i id → s {
     // put into — `( setw ( vec_at ws 0 ) )` with `ws` holding `@ W { h }`:
     // per leaf, as __drop_note_via admits it; agora #786.)
     : b stv & & != 0 ( nurl_str_len g_pd_put ) == 0 ( __vec_sp at ) & | == ( nurl_str_get at 0 ) 37 == ( nurl_str_get at 0 ) 123 ( __type_needs_drop at syms )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s r ( __path_root_name w )
         : s c ( nurl_str_cat3 r `>` sx )
         ? clo { ( __drop_note_c syms g_clo_cur g_clo_params r callee aix c ) } {}
         ? ( str_contains_word g_cur_params r ) { ( __drop_note_c syms g_rpg_me_self g_cur_params r callee aix c ) } {
             ? & | via & stv ( __pd_is_put syms r ) != 0 ( nurl_str_len g_cur_params ) {
                 : ~ s ps ( __cond_onto ( __pderiv_reach syms r ) c )
-                : ~ Words ps_ws ( words_of ps )
-                ~ ( words_left ps_ws ) {
-                    : s pw ( next_word ps_ws )
+                ~ != 0 ( nurl_str_len ps ) {
+                    : s pw ( str_first_word ps ) = ps ( str_skip_word ps )
                     : i h ( nurl_str_find pw `#` )
                     ( __drop_note_c syms g_rpg_me_self g_cur_params ( nurl_str_slice pw 0 h ) callee aix ( nurl_str_slice pw + h 1 - - ( nurl_str_len pw ) h 1 ) )
                 }
@@ -100854,9 +100584,8 @@ unsafe @ __bck_id_spelling i id → s {
         : s __lp ( __pd_lit_names syms sx )
         : ~ s __lps ``
         : ~ s __lr ( nurl_str_cat __lp `` )
-        : ~ Words __lr_ws ( words_of __lr )
-        ~ ( words_left __lr_ws ) {
-            : s __lw ( next_word __lr_ws )
+        ~ != 0 ( nurl_str_len __lr ) {
+            : s __lw ( str_first_word __lr ) = __lr ( str_skip_word __lr )
             = __lps ( __word_union __lps ( __word_union ( __pderiv_params syms __lw ) ( __pderiv_cparams syms __lw ) ) )
         }
         ( __pderiv_put syms name __lps )
@@ -100916,9 +100645,8 @@ unsafe @ __bck_id_spelling i id → s {
     // that grows its own copy; agora #639.)
     : b fwd & & == rhs_tt TT_LPAREN != 0 ( nurl_sym_len syms `__last_call_forward__` ) ( __sx_lendy sx )
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s r ( __path_root_name w )
         ? & ! fwd | | != 0 ( nurl_str_len g_pderiv ) ( __rprov_param syms r ) ( __pderiv_clo_param r ) { = out ( __word_union out ( __pderiv_params syms r ) ) } {}
         // (…which such a callee's argument leads to only where the callee
@@ -100933,9 +100661,8 @@ unsafe @ __bck_id_spelling i id → s {
         // as the push through `. r v` does; agora #646.)
         ? & ! fwd | != 0 ( nurl_sym_len2 syms r `__plroot` ) != 0 ( nurl_sym_len2 syms r `__plend` ) {
             : ~ s via ( __pderiv_reach syms r )
-            : ~ Words via_ws ( words_of via )
-            ~ ( words_left via_ws ) {
-                : s pw ( next_word via_ws )
+            ~ != 0 ( nurl_str_len via ) {
+                : s pw ( str_first_word via ) = via ( str_skip_word via )
                 ? < ( nurl_str_find pw `#` ) 0 { = out ( __word_union out pw ) } { = cout ( __word_union cout pw ) }
             }
         } {}
@@ -101040,9 +100767,8 @@ unsafe @ __bck_id_spelling i id → s {
     // (…and through a read a source expression's lend may make, under the
     // condition that it does: __drop_note_c, agora #461.)
     : ~ s ps ( __pderiv_reach syms root )
-    : ~ Words ps_ws ( words_of ps )
-    ~ ( words_left ps_ws ) {
-        : s pw ( next_word ps_ws )
+    ~ != 0 ( nurl_str_len ps ) {
+        : s pw ( str_first_word ps ) = ps ( str_skip_word ps )
         : i h ( nurl_str_find pw `#` )
         ? < h 0 { ( __drop_note pw callee aix ) } { ( __drop_note_c syms g_rpg_me_self g_cur_params ( nurl_str_slice pw 0 h ) callee aix ( nurl_str_slice pw + h 1 - - ( nurl_str_len pw ) h 1 ) ) }
     }
@@ -101177,9 +100903,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __words_plain s ws → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat ws `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? < ( nurl_str_find w `#` ) 0 { = out ( __word_union out w ) } {}
     }
     ^ out
@@ -101188,9 +100913,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __words_cond s ws → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat ws `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? >= ( nurl_str_find w `#` ) 0 { = out ( __word_union out w ) } {}
     }
     ^ out
@@ -101224,9 +100948,8 @@ unsafe @ __bck_id_spelling i id → s {
             : s f ( __next_word rf_v rf_p )
             : i fid ( __rpg_fn_id f )
             : ~ s es ( nurl_sym_get g_irealloc_edges f )
-            : ~ Words es_ws ( words_of es )
-            ~ ( words_left es_ws ) {
-                : s e ( next_word es_ws )
+            ~ != 0 ( nurl_str_len es ) {
+                : s e ( str_first_word es ) = es ( str_skip_word es )
                 : i c1 ( nurl_str_find e `:` )
                 : i k ( nurl_str_to_int ( nurl_str_slice e 0 c1 ) )
                 : s t1 ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 )
@@ -101244,9 +100967,8 @@ unsafe @ __bck_id_spelling i id → s {
             // path: the callee moves its buffer, or one at a field path of
             // it — agora #647.)
             : ~ s fes ( nurl_sym_get g_ifr_edges f )
-            : ~ Words fes_ws ( words_of fes )
-            ~ ( words_left fes_ws ) {
-                : s e ( next_word fes_ws )
+            ~ != 0 ( nurl_str_len fes ) {
+                : s e ( str_first_word fes ) = fes ( str_skip_word fes )
                 : i c1 ( nurl_str_find e `:` )
                 : i k ( nurl_str_to_int ( nurl_str_slice e 0 c1 ) )
                 : s t1 ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 )
@@ -101540,9 +101262,8 @@ unsafe @ __bck_id_spelling i id → s {
         ? & ts & != 0 ( nurl_str_len seed ) != 0 ( __fn_sync_params f ) {
             : ~ s ws ( nurl_str_cat seed `` )
             : ~ s kept ``
-            : ~ Words ws_ws ( words_of ws )
-            ~ ( words_left ws_ws ) {
-                : s w ( next_word ws_ws )
+            ~ != 0 ( nurl_str_len ws ) {
+                : s w ( str_first_word ws ) = ws ( str_skip_word ws )
                 ? ! ( __drop_key_synced f w ) { = kept ? == 0 ( nurl_str_len kept ) ( nurl_str_cat w `` ) ( nurl_str_cat3 kept ` ` w ) } {}
             }
             ( nurl_sym_def tab f kept )
@@ -101585,9 +101306,8 @@ unsafe @ __bck_id_spelling i id → s {
                             : s k0 ? < kd 0 ( nurl_str_cat ks `` ) ( nurl_str_slice ks 0 kd )
                             : s kr ? < kd 0 `` ( nurl_str_slice ks + kd 1 - - ( nurl_str_len ks ) kd 1 )
                             : ~ s rr ( nurl_str_cat rels `` )
-                            : ~ Words rr_ws ( words_of rr )
-                            ~ ( words_left rr_ws ) {
-                                : s r ( next_word rr_ws )
+                            ~ != 0 ( nurl_str_len rr ) {
+                                : s r ( str_first_word rr ) = rr ( str_skip_word rr )
                                 : s full ? == 0 ( nurl_str_len kr ) ( nurl_str_cat r `` ) ( nurl_str_cat3 kr `.` r )
                                 = add ( __word_union add ( nurl_str_cat3 k0 `.` ( __drop_rel_cap full ) ) )
                             }
@@ -101680,9 +101400,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __sx_one_root s sx → s {
     : ~ s r ``
     : ~ s rest ( __sx_leaf_names sx )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s wr ( __path_root_name w )
         ? == 0 ( nurl_str_len r ) { = r ( nurl_str_cat wr `` ) } { ? ! ( seq r wr ) { ^ `` } {} }
     }
@@ -101705,9 +101424,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __rck_note i syms s ws s ps → v {
     : ~ s cur ( nurl_sym_get syms `__fn_rckeep__` )
     : ~ s rest ( nurl_str_cat ws `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i h ( nurl_str_find w `#` )
         : s nm ? < h 0 ( nurl_str_cat w `` ) ( nurl_str_slice w 0 h )
         : s cd ? < h 0 `` ( nurl_str_slice w h - ( nurl_str_len w ) h )
@@ -101749,9 +101467,8 @@ unsafe @ __bck_id_spelling i id → s {
         ~ < fr_p fr_n {
             : s f ( __next_word fr_v fr_p )
             : ~ s wr ( nurl_sym_get g_rck_pend f )
-            : ~ Words wr_ws ( words_of wr )
-            ~ ( words_left wr_ws ) {
-                : s w ( next_word wr_ws )
+            ~ != 0 ( nurl_str_len wr ) {
+                : s w ( str_first_word wr ) = wr ( str_skip_word wr )
                 : i h ( nurl_str_find w `#` )
                 : s k ? < h 0 ( nurl_str_cat w `` ) ( nurl_str_slice w 0 h )
                 ? ! ( nurl_sym_has_word g_fn_rckeeps f k ) {
@@ -101856,17 +101573,15 @@ unsafe @ __bck_id_spelling i id → s {
     ~ < fr_p fr_n {
         : s f ( __next_word fr_v fr_p )
         : ~ s es ( nurl_str_cat ( nurl_sym_get g_cedges f ) `` )
-        : ~ Words es_ws ( words_of es )
-        ~ ( words_left es_ws ) {
-            : s ek ( next_word es_ws )
+        ~ != 0 ( nurl_str_len es ) {
+            : s ek ( str_first_word es ) = es ( str_skip_word es )
             : i kd ( nurl_str_get ek 0 )
             : b ir | == kd 82 == kd 81
             // (Each call's condition, until one holds.)
             : ~ s alts ( nurl_str_cat ( nurl_sym_get g_cedges ( nurl_str_cat3 f `^^` ek ) ) `` )
             : ~ b holds F
-            : ~ Words alts_ws ( words_of alts )
-            ~ & ! holds ( words_left alts_ws ) {
-                : s aw ( next_word alts_ws )
+            ~ & ! holds != 0 ( nurl_str_len alts ) {
+                : s aw ( str_first_word alts ) = alts ( str_skip_word alts )
                 = holds ( __cond_holds ( nurl_str_slice aw 1 - ( nurl_str_len aw ) 1 ) ir )
                 ? trace { ( nurl_eprintln ( nurl_str_cat4 ( nurl_str_cat4 `rpg: ` f ` edge ` ek ) ? holds ` holds by ` ` not by ` aw `` ) ) } {}
             }
@@ -102035,9 +101750,8 @@ unsafe @ __bck_id_spelling i id → s {
     ~ != 0 ( nurl_str_len work ) {
         : s tn ( str_first_word work ) = work ( str_skip_word work )
         : ~ s sup ( nurl_str_cat ( nurl_sym_get2 g_trait_syms tn `__supers` ) `` )
-        : ~ Words sup_ws ( words_of sup )
-        ~ ( words_left sup_ws ) {
-            : s sw ( next_word sup_ws )
+        ~ != 0 ( nurl_str_len sup ) {
+            : s sw ( str_first_word sup ) = sup ( str_skip_word sup )
             ? ! ( str_contains_word seen sw ) { = seen ( nurl_str_cat3 seen ` ` sw ) = work ( nurl_str_cat3 work ` ` sw ) } {}
         }
         : s ms ( nurl_str_cat ( nurl_sym_get2 g_trait_syms tn `__methods` ) `` )
@@ -102148,9 +101862,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? != 0 ( nurl_str_starts lty `%dyn.` ) {
         : ~ s ts ( bck_swap_char ( __dyn_impl_tys lty ) 124 32 )
         ? == 0 ( nurl_str_len ts ) { ^ T } {}
-        : ~ Words ts_ws ( words_of ts )
-        ~ ( words_left ts_ws ) {
-            : s t ( next_word ts_ws )
+        ~ != 0 ( nurl_str_len ts ) {
+            : s t ( str_first_word ts ) = ts ( str_skip_word ts )
             ? ( __rc_runs_user_drop t ) { ^ T } {}
         }
         ^ F
@@ -102260,9 +101973,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? < wroot 0 { ^ out } {}
     ? != BCK_BORROWED_SHARED ( bck_st_get st wroot ) { ^ out } {}
     : ~ s rest ( __src_plain ( nurl_sym_get g_bck ( bck_bkey_n `bs_` wroot ) ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         = out ( __bar_union out ( bck_rc_type_of ( nurl_sym_get2 g_bck `rv_` w ) ) )
     }
     ^ out
@@ -102280,9 +101992,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? < wroot 0 { ^ out } {}
     ? != BCK_BORROWED_SHARED ( bck_st_get st wroot ) { ^ out } {}
     : ~ s rest ( __src_plain ( nurl_sym_get g_bck ( bck_bkey_n `bs_` wroot ) ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         = out ( __bar_union out ( bck_rc_type_of ( nurl_sym_get2 g_bck `rv_` w ) ) )
     }
     ^ out
@@ -102304,9 +102015,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? ( __bar_meets ( bck_rc_type_of nm ) sty ) { ^ ( nurl_str_cat me ? ( __bar_meets ( bck_rc_direct_of nm ) sty ) be hold ) } {}
     ? < wroot 0 { ^ ( nurl_str_cat me be ) } {}
     : ~ s rest ( __src_plain ( nurl_sym_get g_bck ( bck_bkey_n `bs_` wroot ) ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s wnm ( nurl_sym_get2 g_bck `rv_` w )
         ? ( __bar_meets ( bck_rc_type_of wnm ) sty ) { ^ ( nurl_str_cat4 me `, lent out of '` ( bck_name_show wnm ) ( nurl_str_cat `'` ? ( __bar_meets ( bck_rc_direct_of wnm ) sty ) be hold ) ) } {}
     }
@@ -102489,9 +102199,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __rcp_meets s marks s wty → b {
     ? | == 0 ( nurl_str_len marks ) == 0 ( nurl_str_len wty ) { ^ F } {}
     : ~ s rest ( nurl_str_cat marks `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? | ( seq w `*` ) ( __bar_has wty w ) { ^ T } {}
     }
     ^ F
@@ -102509,9 +102218,8 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ s out st
     : s sids ( nurl_str_int sid )
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bb_` sids ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s bs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s bs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i b ( nurl_str_to_int bs )
         // (…or a view reached through an element of `sid`, `vi_`, not proven
         // to be read through no payload, `pf_`: what is not known may be.)
@@ -102527,9 +102235,8 @@ unsafe @ __bck_id_spelling i id → s {
     // loop's container marked: its handle is a copy of one in that payload.)
     ? != 0 g_bck_fe_live {
         : ~ s ferest ( nurl_sym_get g_bck ( bck_bkey `feb_` sids ) )
-        : ~ Words ferest_ws ( words_of ferest )
-        ~ ( words_left ferest_ws ) {
-            : s fs ( next_word ferest_ws )
+        ~ != 0 ( nurl_str_len ferest ) {
+            : s fs ( str_first_word ferest ) = ferest ( str_skip_word ferest )
             : i fx ( nurl_str_to_int fs )
             ? & & == BCK_UNINIT ( bck_st_get out fx ) ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `feo_` fs ) ) sids ) ( __rcp_meets ( nurl_sym_get g_bck ( bck_bkey `rcp_` fs ) ) wty ) {
                 = out ( bck_st_set out fx BCK_INVALID )
@@ -102538,9 +102245,8 @@ unsafe @ __bck_id_spelling i id → s {
         }
     } {}
     : ~ s drest ( nurl_sym_get g_bck ( bck_bkey `vdd_` sids ) )
-    : ~ Words drest_ws ( words_of drest )
-    ~ ( words_left drest_ws ) {
-        : s ds ( next_word drest_ws )
+    ~ != 0 ( nurl_str_len drest ) {
+        : s ds ( str_first_word drest ) = drest ( str_skip_word drest )
         : i d ( nurl_str_to_int ds )
         // (A holder's own value says nothing of what was stored into it
         // since: one that holds views reached through an element of `sid`,
@@ -102671,9 +102377,8 @@ unsafe @ __bck_id_spelling i id → s {
             : ~ s cps ( nurl_str_cat cu `` )
             ? != 0 g_bck_has_paths {
                 : ~ s pr ( nurl_sym_get g_bck ( bck_bkey `bsrcs` `` ) )
-                : ~ Words pr_ws ( words_of pr )
-                ~ ( words_left pr_ws ) {
-                    : s pw ( next_word pr_ws )
+                ~ != 0 ( nurl_str_len pr ) {
+                    : s pw ( str_first_word pr ) = pr ( str_skip_word pr )
                     : i pwi ( nurl_str_to_int pw )
                     ? & & != pwi cui == ( bck_path_root pwi ) cui ( __bck_sfx_overlap ( nurl_sym_get2 g_bck `rv_` pw ) sfx ) { = cps ( nurl_str_cat3 cps ` ` pw ) } {}
                 }
@@ -102721,9 +102426,8 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ s todo ( nurl_sym_get g_bck ( bck_bkey `cuo_` wr ) )
     ? == 0 ( nurl_str_len todo ) {
         : ~ s bl ( nurl_sym_get g_bck ( bck_bkey `bs_` wr ) )
-        : ~ Words bl_ws ( words_of bl )
-        ~ ( words_left bl_ws ) {
-            : s b0 ( next_word bl_ws )
+        ~ != 0 ( nurl_str_len bl ) {
+            : s b0 ( str_first_word bl ) = bl ( str_skip_word bl )
             : s bo ( nurl_sym_get g_bck ( bck_bkey_n `cuo_` ( bck_path_root ( nurl_str_to_int b0 ) ) ) )
             ? != 0 ( nurl_str_len bo ) { = todo ( __word_union todo bo ) } {}
         }
@@ -102743,9 +102447,8 @@ unsafe @ __bck_id_spelling i id → s {
     = g_bck_cuo_sweep 1
     = g_bck_sx_part T
     : ~ s orest ( nurl_str_cat owners `` )
-    : ~ Words orest_ws ( words_of orest )
-    ~ ( words_left orest_ws ) {
-        : s ow ( next_word orest_ws )
+    ~ != 0 ( nurl_str_len orest ) {
+        : s ow ( str_first_word orest ) = orest ( str_skip_word orest )
         // (…a cursor's owner is the cursor rules' own: bck_cursor_follow.)
         ? == 0 ( nurl_sym_len g_bck ( bck_bkey `cu_` ow ) ) {
             = g_bck_sx_wid ( nurl_str_to_int ow )
@@ -102778,9 +102481,8 @@ unsafe @ __bck_id_spelling i id → s {
     // t`; agora #482.)
     ? && && == kc 32 != 0 g_bck_fe_live >= wid 0 {
         : ~ s lrest ( __bck_fe_lend_owners wid )
-        : ~ Words lrest_ws ( words_of lrest )
-        ~ ( words_left lrest_ws ) {
-            : s lo ( next_word lrest_ws )
+        ~ != 0 ( nurl_str_len lrest ) {
+            : s lo ( str_first_word lrest ) = lrest ( str_skip_word lrest )
             ? ! ( str_contains_word rest lo ) { = rest ? == 0 ( nurl_str_len rest ) ( nurl_str_cat lo `` ) ( nurl_str_cat3 rest ` ` lo ) } {}
         }
     } {}
@@ -103080,9 +102782,8 @@ unsafe @ __bck_id_spelling i id → s {
             // into the buffers of the elements of each source the argument
             // holds a view of (`vds_`) ends too; agora #933.)
             : ~ s vdrest ( __src_plain ( __bck_vds_or_root wid wroot ) )
-            : ~ Words vdrest_ws ( words_of vdrest )
-            ~ ( words_left vdrest_ws ) {
-                : s vdw ( next_word vdrest_ws )
+            ~ != 0 ( nurl_str_len vdrest ) {
+                : s vdw ( str_first_word vdrest ) = vdrest ( str_skip_word vdrest )
                 : i vdid ( nurl_str_to_int vdw )
                 ? & >= vdid 0 != vdid wid {
                     : s vdy ( nurl_str_cat4 `'` ( bck_name_show ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int wid ) ) ) `', which holds a view of it, was passed to '` ( nurl_str_cat ( bck_fn_show ( bck_field rec 5 ) ) `', which may move the buffer of one of the elements it views` ) )
@@ -103123,9 +102824,8 @@ unsafe @ __bck_id_spelling i id → s {
     // #411).)
     ? & & != 0 g_bck_has_cursor != 0 ( nurl_str_len wsrc ) | | | == kc 9 == kc 12 == kc 13 == kc 32 {
         : ~ s crest ( nurl_str_cat wsrc `` )
-        : ~ Words crest_ws ( words_of crest )
-        ~ ( words_left crest_ws ) {
-            : s cw ( next_word crest_ws )
+        ~ != 0 ( nurl_str_len crest ) {
+            : s cw ( str_first_word crest ) = crest ( str_skip_word crest )
             : i cx ( bck_path_root ( nurl_str_to_int cw ) )
             : i co ( __cursor_src_of cx )
             ? & & >= co 0 == BCK_OWNED ( bck_st_get out cx ) == BCK_OWNED ( bck_st_get out co ) { = out ( bck_cursor_edit out rec ( nurl_str_int cx ) co ( bck_field_int rec 3 ) ) } {}
@@ -103186,9 +102886,8 @@ unsafe @ __bck_id_spelling i id → s {
             // stays.)
             : s fcx ? != 0 g_bck_fe_live ( nurl_sym_get g_bck ( bck_bkey_n `fcx_` wroot ) ) ``
             : ~ s irest ( nurl_str_cat wsrc `` )
-            : ~ Words irest_ws ( words_of irest )
-            ~ ( words_left irest_ws ) {
-                : s o ( next_word irest_ws )
+            ~ != 0 ( nurl_str_len irest ) {
+                : s o ( str_first_word irest ) = irest ( str_skip_word irest )
                 ? deep { = g_bck_end_elem 2 } {}
                 ? != 0 ( nurl_str_len fcx ) { = g_bck_end_fcx ( nurl_str_to_int fcx ) } {}
                 // (A copy of o's own handle grown moves o's own buffer -
@@ -103266,16 +102965,14 @@ unsafe @ __bck_id_spelling i id → s {
             // back as one, and re-pointing it ended nothing.)
             : i keep ( bck_st_raw out wroot )
             : ~ s orest ( nurl_str_cat wsrc `` )
-            : ~ Words orest_ws ( words_of orest )
-            ~ ( words_left orest_ws ) {
-                : s o ( next_word orest_ws )
+            ~ != 0 ( nurl_str_len orest ) {
+                : s o ( str_first_word orest ) = orest ( str_skip_word orest )
                 : i oid ( nurl_str_to_int o )
                 ? == 0 g_bck_has_paths { = out ( bck_borrow_end out oid ( bck_field_int rec 3 ) bwhy 0 ) } {
                     // …the borrows of every field overlapping that owner too.
                     : ~ s orest2 ( nurl_sym_get g_bck ( bck_bkey `bsrcs` `` ) )
-                    : ~ Words orest2_ws ( words_of orest2 )
-                    ~ ( words_left orest2_ws ) {
-                        : s o2 ( next_word orest2_ws )
+                    ~ != 0 ( nurl_str_len orest2 ) {
+                        : s o2 ( str_first_word orest2 ) = orest2 ( str_skip_word orest2 )
                         ? ( bck_paths_overlap oid ( nurl_str_to_int o2 ) ) { = out ( bck_borrow_end out ( nurl_str_to_int o2 ) ( bck_field_int rec 3 ) bwhy 0 ) } {}
                     }
                 }
@@ -103330,14 +103027,12 @@ unsafe @ __bck_id_spelling i id → s {
                 // `. col res`, as for a field replaced.)
                 : ~ s frr ( nurl_sym_get g_bck ( bck_bkey `fp_` ks ) )
                 : s fwhy ? == 0 ( nurl_str_len frr ) `` ( nurl_str_cat3 `the field it reads was taken over by consuming '` ( nurl_sym_get2 g_bck `rv_` ks ) `', a binding read out of it` )
-                : ~ Words frr_ws ( words_of frr )
-                ~ ( words_left frr_ws ) {
-                    : i fsid ( nurl_str_to_int ( next_word frr_ws ) )
+                ~ != 0 ( nurl_str_len frr ) {
+                    : i fsid ( nurl_str_to_int ( str_first_word frr ) ) = frr ( str_skip_word frr )
                     ? == 0 g_bck_has_paths { = out ( bck_borrow_end out fsid ( bck_field_int rec 3 ) fwhy 0 ) } {
                         : ~ s prest ( nurl_sym_get g_bck ( bck_bkey `bsrcs` `` ) )
-                        : ~ Words prest_ws ( words_of prest )
-                        ~ ( words_left prest_ws ) {
-                            : i pid ( nurl_str_to_int ( next_word prest_ws ) )
+                        ~ != 0 ( nurl_str_len prest ) {
+                            : i pid ( nurl_str_to_int ( str_first_word prest ) ) = prest ( str_skip_word prest )
                             ? ( bck_paths_overlap fsid pid ) { = out ( bck_borrow_end out pid ( bck_field_int rec 3 ) fwhy 0 ) } {}
                         }
                     }
@@ -103353,9 +103048,8 @@ unsafe @ __bck_id_spelling i id → s {
                 : b fbh ( seq fbk `h` )
                 : s kn ( nurl_sym_get2 g_bck `rv_` ks )
                 : ~ s fr ( nurl_sym_get g_bck ( bck_bkey `fp_` ks ) )
-                : ~ Words fr_ws ( words_of fr )
-                ~ ( words_left fr_ws ) {
-                    : s fs ( next_word fr_ws )
+                ~ != 0 ( nurl_str_len fr ) {
+                    : s fs ( str_first_word fr ) = fr ( str_skip_word fr )
                     : i fsn ( nurl_str_to_int fs )
                     : i fid ? fbh ( bck_path_root fsn ) fsn
                     : s fids ( nurl_str_int fid )
@@ -103407,9 +103101,8 @@ unsafe @ __bck_id_spelling i id → s {
             : i sco ( __cursor_src_of wroot )
             ? >= sco 0 { = sowners ( nurl_str_cat3 ( nurl_str_int sco ) `:` wsfx ) } {}
             : ~ s swr0 ( nurl_str_cat wsrc `` )
-            : ~ Words swr0_ws ( words_of swr0 )
-            ~ ( words_left swr0_ws ) {
-                : s sw ( next_word swr0_ws )
+            ~ != 0 ( nurl_str_len swr0 ) {
+                : s sw ( str_first_word swr0 ) = swr0 ( str_skip_word swr0 )
                 ? == 0 ( nurl_str_len sw ) { continue } {}
                 : s sent ( nurl_str_cat3 ( nurl_str_int ( bck_path_root ( nurl_str_to_int sw ) ) ) `:` ( nurl_str_cat ( __bck_path_sfx ( nurl_sym_get2 g_bck `rv_` sw ) ) wsfx ) )
                 = sowners ? == 0 ( nurl_str_len sowners ) sent ( nurl_str_cat3 sowners ` ` sent )
@@ -103429,9 +103122,8 @@ unsafe @ __bck_id_spelling i id → s {
                 ? >= swc 0 { = sowners ( nurl_str_cat3 sowners ` ` ( nurl_str_cat3 ( nurl_str_int swc ) `:` es ) ) } {}
                 : ~ s scus ``
                 : ~ s sc ( nurl_sym_get g_bck ( bck_bkey_n `cu_` swr ) )
-                : ~ Words sc_ws ( words_of sc )
-                ~ ( words_left sc_ws ) {
-                    : s c1 ( next_word sc_ws )
+                ~ != 0 ( nurl_str_len sc ) {
+                    : s c1 ( str_first_word sc ) = sc ( str_skip_word sc )
                     ? & ! ( seq c1 wrs ) ! ( str_contains_word scus c1 ) { = scus ( nurl_str_cat3 scus ` ` c1 ) } {}
                 }
                 ? != 0 ( nurl_str_len scus ) { = out ( __bck_cursor_views_end out scus rec swhole scw es ) } {}
@@ -103512,9 +103204,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? != 0 g_bck_has_cursor {
         : s pre ( nurl_str_cat rs `:` )
         : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck ( bck_bkey `cul` `` ) ) `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
             ? != 0 ( nurl_str_starts w pre ) { ^ F } {}
         }
     } {}
@@ -103592,9 +103283,8 @@ unsafe @ __bck_id_spelling i id → s {
 // being moved out, and only the loop's own cursor may look at it.
 @ __bck_fdo_read i id i line → v {
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck `fdo` ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s cs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s cs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c ( nurl_str_to_int cs )
         ? | == c id ( bck_paths_overlap c id ) { ( bck_diag_fdo_read c line ) ^ v } {}
     }
@@ -103632,9 +103322,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __bck_fe_emptied_scan s ist s st s rec i kc → v {
     : s fdr ? != 0 g_bck_fdr_any ( nurl_sym_get g_bck `fdr` ) ``
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck `felv` ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s xs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s xs ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word fdr xs ) {
             : i x ( nurl_str_to_int xs )
             : i now ( bck_st_raw st x )
@@ -103671,9 +103360,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? == 0 ( nurl_str_len lv ) { ^ st } {}
     : ~ s out st
     : ~ s rest ( nurl_str_cat lv `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s xs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s xs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i x ( nurl_str_to_int xs )
         : i now ( bck_st_raw out x )
         ? & == BCK_UNINIT ( bck_st_raw ist x ) | == now BCK_MOVED == now BCK_MAYBE_MOVED {
@@ -103684,16 +103372,14 @@ unsafe @ __bck_id_spelling i id → s {
             : s fex ( nurl_sym_get g_bck ( bck_bkey `fex_` xs ) )
             = g_bck_end_eonly 1
             = g_bck_end_wroot ? == 0 ( nurl_str_len fex ) -1 ( nurl_str_to_int fex )
-            : ~ Words orest_ws ( words_of orest )
-            ~ ( words_left orest_ws ) {
-                : s o ( next_word orest_ws )
+            ~ != 0 ( nurl_str_len orest ) {
+                : s o ( str_first_word orest ) = orest ( str_skip_word orest )
                 : i oid ( nurl_str_to_int o )
                 ? == 0 g_bck_has_paths { = out ( bck_borrow_end out oid line why 0 ) } {
                     : ~ s orest2 ( nurl_sym_get g_bck ( bck_bkey `bsrcs` `` ) )
                     ? ! ( str_contains_word orest2 o ) { = out ( bck_borrow_end out oid line why 0 ) } {}
-                    : ~ Words orest2_ws ( words_of orest2 )
-                    ~ ( words_left orest2_ws ) {
-                        : s o2 ( next_word orest2_ws )
+                    ~ != 0 ( nurl_str_len orest2 ) {
+                        : s o2 ( str_first_word orest2 ) = orest2 ( str_skip_word orest2 )
                         ? ( bck_paths_overlap oid ( nurl_str_to_int o2 ) ) { = out ( bck_borrow_end out ( nurl_str_to_int o2 ) line why 0 ) } {}
                     }
                 }
@@ -103747,9 +103433,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __bck_hc_srcs s st s srcs → b {
     ? == 0 ( nurl_str_len srcs ) { ^ F } {}
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i r ( bck_path_root ( nurl_str_to_int w ) )
         ? & != BCK_OWNED ( bck_st_get st r ) == 0 ( nurl_sym_len g_bck ( bck_bkey_n `hc_` r ) ) { ^ F } {}
     }
@@ -103790,9 +103475,8 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ s out st
     : s sids ( nurl_str_int sid )
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bb_` sids ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s bs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s bs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i b ( nurl_str_to_int bs )
         // (Not one into an element's own buffer: that stays where it is.)
         // (…nor a `~` loop's cursor where only an element's buffer moved,
@@ -103903,9 +103587,8 @@ unsafe @ __bck_id_spelling i id → s {
         : i f ( nurl_str_find rest `(` )
         ? < f 0 { = go F } {
             : ~ s ws ( __sx_leaf_names ( nurl_str_slice rest 0 f ) )
-            : ~ Words ws_ws ( words_of ws )
-            ~ ( words_left ws_ws ) {
-                : s w ( next_word ws_ws )
+            ~ != 0 ( nurl_str_len ws ) {
+                : s w ( str_first_word ws ) = ws ( str_skip_word ws )
                 ? ! ( __vex_std_callee w ok ) { ^ F } {}
             }
             = rest ( nurl_str_slice rest + f 1 - - ( nurl_str_len rest ) f 1 )
@@ -103928,9 +103611,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? == 0 ( nurl_str_len vx ) { ^ F } {}
     : s pre ( nurl_str_cat sids `:` )
     : ~ s rest ( nurl_str_cat vx `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w pre ) { ^ != k ( nurl_str_to_int ( nurl_str_slice w ( nurl_str_len pre ) - ( nurl_str_len w ) ( nurl_str_len pre ) ) ) } {}
     }
     ^ F
@@ -103981,9 +103663,8 @@ unsafe @ __bck_id_spelling i id → s {
 // Every view's "one element alone" fact ends (__bck_vex_keeps).
 @ __bck_vex_kill → v {
     : ~ s rest ( nurl_sym_get g_bck `vexids` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s id ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s id ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_sym_len g_bck ( bck_bkey `vex_` id ) ) { ( bck_put_bf `vex_` id `` ) } {}
     }
 }
@@ -103994,9 +103675,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __vex_join s a s ba s b s bb → s {
     : ~ s out ``
     : ~ s rest ( __word_union a b )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s r ( nurl_str_slice w 0 ( nurl_str_find w `:` ) )
         ? & | ( str_contains_word a w ) ! ( str_contains_word ba r ) | ( str_contains_word b w ) ! ( str_contains_word bb r ) { = out ( __word_union out w ) } {}
     }
@@ -104011,9 +103691,8 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ s out st
     : s sids ( nurl_str_int sid )
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bb_` sids ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s bs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s bs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i b ( nurl_str_to_int bs )
         ? & & & & & == BCK_BORROWED_SHARED ( bck_st_get out b ) != 0 ( nurl_sym_len g_bck ( bck_bkey `vw_` bs ) ) ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `bs_` bs ) ) sids ) ! ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vi_` bs ) ) sids ) ! & != 0 g_bck_end_elem != 0 ( nurl_sym_len g_bck ( bck_bkey `fcu_` bs ) ) ! ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vbk_` bs ) ) sids ) {
             = out ( bck_st_set out b BCK_INVALID )
@@ -104037,9 +103716,8 @@ unsafe @ __bck_id_spelling i id → s {
     : s oids ( nurl_str_int oid )
     : i oroot ( bck_path_root oid )
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bb_` sids ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s bs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s bs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i b ( nurl_str_to_int bs )
         : s bk ( bck_bkey `bs_` bs )
         ? & & == BCK_BORROWED_SHARED ( bck_st_get st b ) ( str_contains_word ( nurl_sym_get g_bck bk ) sids ) != b oroot {
@@ -104066,9 +103744,8 @@ unsafe @ __bck_id_spelling i id → s {
     // `nch_`, is still the frame's handle: the frame releases `sid`, not
     // `oid` — agora #161.)
     : b snc ( bck_nch sids )
-    : ~ Words drest_ws ( words_of drest )
-    ~ ( words_left drest_ws ) {
-        : s ds ( next_word drest_ws )
+    ~ != 0 ( nurl_str_len drest ) {
+        : s ds ( str_first_word drest ) = drest ( str_skip_word drest )
         : i d ( nurl_str_to_int ds )
         ? & & ! ( bck_dead_state ( bck_st_get st d ) ) ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vds_` ds ) ) sids ) ! & snc ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdh_` ds ) ) sids ) {
             // (One holding a copy of the handle in an element of it holds one
@@ -104136,9 +103813,8 @@ unsafe @ __bck_id_spelling i id → s {
                 // agora #569.)
                 ? == rid0 rid { = out ( __bck_epy_elems_end_how out rid line ecal `, which may move its buffer` ) } {}
                 : ~ s hrm ( nurl_sym_get g_bck ( bck_bkey_n `hr_` rid ) )
-                : ~ Words hrm_ws ( words_of hrm )
-                ~ ( words_left hrm_ws ) {
-                    : s ow ( next_word hrm_ws )
+                ~ != 0 ( nurl_str_len hrm ) {
+                    : s ow ( str_first_word hrm ) = hrm ( str_skip_word hrm )
                     = out ( __bck_epy_elems_via_at out ( nurl_str_to_int ow ) rid line ecal `, which may move its buffer` ? == rid0 rid `` ( __bck_path_sfx ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int rid0 ) ) ) )
                 }
             } {}
@@ -104150,9 +103826,8 @@ unsafe @ __bck_id_spelling i id → s {
                 // payloads are the same storage: their borrows end too,
                 // agora #460.)
                 : ~ s hro ( nurl_sym_get g_bck ( bck_bkey_n `hr_` rid ) )
-                : ~ Words hro_ws ( words_of hro )
-                ~ ( words_left hro_ws ) {
-                    : s ow ( next_word hro_ws )
+                ~ != 0 ( nurl_str_len hro ) {
+                    : s ow ( str_first_word hro ) = hro ( str_skip_word hro )
                     = out ( __bck_epy_elems_via_at out ( nurl_str_to_int ow ) rid line ecal `, which may drop or replace what it holds` ? == rid0 rid `` ( __bck_path_sfx ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int rid0 ) ) ) )
                 }
             } {}
@@ -104173,9 +103848,8 @@ unsafe @ __bck_id_spelling i id → s {
     } {}
     ? | == 0 g_bck_has_cursor ! ( bck_cursor_watched rid ) { ^ out } {}
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck ( bck_bkey `cul` `` ) ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c ( nurl_str_find w `:` )
         : s xs ( nurl_str_slice w 0 c )
         : s os ( nurl_str_slice w + c 1 - - ( nurl_str_len w ) c 1 )
@@ -104301,9 +103975,8 @@ unsafe @ __bck_id_spelling i id → s {
     : s why ( nurl_str_cat4 what `, which holds a view of it, was passed to '` ( bck_fn_show cal ) `', which may move the buffer of one of the elements it views` )
     : ~ s out st
     : ~ s rest ( __src_plain held )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( nurl_str_to_int w )
         ? >= id 0 { = out ( bck_view_end_ind out id ( bck_field_int rec 3 ) why ) } {}
     }
@@ -104331,9 +104004,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? | == 0 ( nurl_str_len roots ) ( seq roots `*` ) { ^ st } {}
     : ~ s out st
     : ~ s rest ( nurl_str_cat roots `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s r0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r0 ( str_first_word rest ) = rest ( str_skip_word rest )
         = g_bck_sx_part == ( nurl_str_get r0 0 ) 94
         = g_bck_sx_elem g_bck_sx_part
         = g_bck_sx_wid ( nurl_str_to_int ? g_bck_sx_part ( nurl_str_slice r0 1 - ( nurl_str_len r0 ) 1 ) r0 )
@@ -104411,9 +104083,8 @@ unsafe @ __bck_id_spelling i id → s {
     : s ck ( bck_bkey `cu_` os )
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck ck ) `` )
     ? == 0 ( nurl_str_len rest ) { ^ } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         ( bck_cursor_unpair c os )
     }
     ( bck_put ck `` )
@@ -104435,9 +104106,8 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ i n 0
     = g_bck_cw0 -1 = g_bck_cw1 -1 = g_bck_cw2 -1 = g_bck_cw3 -1
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_bck ( bck_bkey `cul` `` ) ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c ( nurl_str_find w `:` )
         : i a ( nurl_str_to_int ( nurl_str_slice w 0 c ) )
         : i b ( nurl_str_to_int ( nurl_str_slice w + c 1 - - ( nurl_str_len w ) c 1 ) )
@@ -104481,9 +104151,8 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ s out st
     : s sids ( nurl_str_int sid )
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bb_` sids ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s bs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s bs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i b ( nurl_str_to_int bs )
         // (Not a `~` loop's cursor where what moved is a level below the
         // lent container it walks, g_bck_end_elem 2 — or the buffer of that
@@ -104500,9 +104169,8 @@ unsafe @ __bck_id_spelling i id → s {
         } {}
     }
     : ~ s drest ( nurl_sym_get g_bck ( bck_bkey `vdd_` sids ) )
-    : ~ Words drest_ws ( words_of drest )
-    ~ ( words_left drest_ws ) {
-        : s ds ( next_word drest_ws )
+    ~ != 0 ( nurl_str_len drest ) {
+        : s ds ( str_first_word drest ) = drest ( str_skip_word drest )
         : i d ( nurl_str_to_int ds )
         ? & ! ( bck_dead_state ( bck_st_get out d ) ) ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdi_` ds ) ) sids ) {
             ? == d g_bck_sva_root { ( __bck_sva_hit d sid g_bck_sva_wid line why ) } {}
@@ -104540,9 +104208,8 @@ unsafe @ __bck_id_spelling i id → s {
 // #870). Reported once, at the store that handed it over.
 @ __bck_pbo_check → v {
     : ~ s rest ( nurl_sym_get g_bck `pbol` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ids ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ids ( str_first_word rest ) = rest ( str_skip_word rest )
         ( __bck_pbo_report ids )
     }
 }
@@ -104616,9 +104283,8 @@ unsafe @ __bck_id_spelling i id → s {
         ( bck_put_bf `fb_` fs `` )
         ( bck_put_bf `fp_` fs `` )
         : ~ s trest ( nurl_str_cat takers `` )
-        : ~ Words trest_ws ( words_of trest )
-        ~ ( words_left trest_ws ) {
-            : s ts ( next_word trest_ws )
+        ~ != 0 ( nurl_str_len trest ) {
+            : s ts ( str_first_word trest ) = trest ( str_skip_word trest )
             ? ! ( seq ts fs ) {
                 ( bck_put_bf `fb_` ts `` )
                 ( bck_put_bf `fp_` ts `` )
@@ -104639,9 +104305,8 @@ unsafe @ __bck_id_spelling i id → s {
 // with the field (agora #483).
 @ __bck_take_retie s wids s takers → v {
     : ~ s drest ( nurl_str_cat ( nurl_sym_get g_bck ( bck_bkey `vdd_` wids ) ) `` )
-    : ~ Words drest_ws ( words_of drest )
-    ~ ( words_left drest_ws ) {
-        : s ds ( next_word drest_ws )
+    ~ != 0 ( nurl_str_len drest ) {
+        : s ds ( str_first_word drest ) = drest ( str_skip_word drest )
         : b dh ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdh_` ds ) ) wids )
         : b dn & != 0 g_bck_hn_any ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdn_` ds ) ) wids )
         ? | dh dn {
@@ -104662,9 +104327,8 @@ unsafe @ __bck_id_spelling i id → s {
     // a dependency too: bck_deps_end ends it, and names storage the caller
     // holds — agora #161.)
     : b dnc ( bck_nch sids )
-    : ~ Words drest_ws ( words_of drest )
-    ~ ( words_left drest_ws ) {
-        : s ds ( next_word drest_ws )
+    ~ != 0 ( nurl_str_len drest ) {
+        : s ds ( str_first_word drest ) = drest ( str_skip_word drest )
         : i d ( nurl_str_to_int ds )
         ? & ! ( bck_dead_state ( bck_st_get out d ) ) ! & dnc ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdh_` ds ) ) sids ) {
             = out ( bck_st_set out d BCK_INVALID )
@@ -104680,9 +104344,8 @@ unsafe @ __bck_id_spelling i id → s {
     // g_bck_end_eonly: the buffer is where it was. An element that went is
     // the element's to answer, `!fe`.)
     : b sheld | != 0 g_bck_end_eonly == BCK_INVALID ( bck_st_get out ( bck_path_root sid ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s bs ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s bs ( str_first_word rest ) = rest ( str_skip_word rest )
         : i b ( nurl_str_to_int bs )
         // (Only the views among them, where bck_root_end ends a field's.)
         // (…and a borrow of a value moved into that field, `bxf_`: no
@@ -104741,9 +104404,8 @@ unsafe @ __bck_id_spelling i id → s {
         ? ( nurl_sym_has_word g_bck `feoall` sids ) { = out ( __bck_fe_end out sid sids line why ) } {}
         ? != 0 g_bck_fep_any {
             : ~ s prest ( nurl_sym_get g_bck `feoallp` )
-            : ~ Words prest_ws ( words_of prest )
-            ~ ( words_left prest_ws ) {
-                : s po ( next_word prest_ws )
+            ~ != 0 ( nurl_str_len prest ) {
+                : s po ( str_first_word prest ) = prest ( str_skip_word prest )
                 ? & ! ( seq po sids ) ( bck_paths_overlap sid ( nurl_str_to_int po ) ) { = out ( __bck_fe_end out sid po line why ) } {}
             }
         } {}
@@ -104774,9 +104436,8 @@ unsafe @ __bck_id_spelling i id → s {
     : b fev == BCK_INVALID ( bck_st_get out ( bck_path_root sid ) )
     : b eo != 0 g_bck_end_eonly
     : ~ s ferest ( nurl_sym_get g_bck ( bck_bkey `feb_` os ) )
-    : ~ Words ferest_ws ( words_of ferest )
-    ~ ( words_left ferest_ws ) {
-        : s fs ( next_word ferest_ws )
+    ~ != 0 ( nurl_str_len ferest ) {
+        : s fs ( str_first_word ferest ) = ferest ( str_skip_word ferest )
         : i fx ( nurl_str_to_int fs )
         : i fxv ( bck_st_get out fx )
         ? & & | == BCK_UNINIT fxv & & ! fev == BCK_INVALID fxv ! ( __bck_fe_ended fs ) ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `feo_` fs ) ) os ) | | fev ! eo != * fx 2 g_bck_end_wroot {
@@ -104797,9 +104458,8 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ s out st
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `vdd_` sids ) )
     : b hnd_lives | moved != 0 g_bck_end_eonly
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ds ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ds ( str_first_word rest ) = rest ( str_skip_word rest )
         : i d ( nurl_str_to_int ds )
         : i dv ( bck_st_get out d )
         : b dn & != 0 g_bck_hn_any ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdn_` ds ) ) sids )
@@ -104878,9 +104538,8 @@ unsafe @ __bck_id_spelling i id → s {
     // field's storage points into: g_fn_ifreallocs, agora #647.)
     : b ifr & != 0 g_fn_ifreallocs ( nurl_sym_has_word g_fn_ifreallocs cal aix )
     : ~ s rest ( nurl_str_cat vd `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i sid ( nurl_str_to_int w )
         ? & != sid wr == ( bck_path_root sid ) wr {
             : b ind ( str_contains_word vi w )
@@ -104907,9 +104566,8 @@ unsafe @ __bck_id_spelling i id → s {
     : s vi ( nurl_sym_get g_bck ( bck_bkey `vdi_` svs ) )
     : ~ s mine ``
     : ~ s rest ( nurl_str_cat vd `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s x ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s x ( str_first_word rest ) = rest ( str_skip_word rest )
         : i xi ( nurl_str_to_int x )
         ? & != xi svid == ( bck_path_root xi ) svid { = mine ( __word_union mine x ) } {}
     }
@@ -104919,9 +104577,8 @@ unsafe @ __bck_id_spelling i id → s {
         : s base ( __bck_id_spelling fp )
         : ~ s srcs ``
         : ~ s mr ( nurl_str_cat mine `` )
-        : ~ Words mr_ws ( words_of mr )
-        ~ ( words_left mr_ws ) {
-            : s x ( next_word mr_ws )
+        ~ != 0 ( nurl_str_len mr ) {
+            : s x ( str_first_word mr ) = mr ( str_skip_word mr )
             : s rel ( __bck_rel_path ( nurl_str_to_int x ) )
             ? != 0 ( nurl_str_len rel ) {
                 : s nid ( nurl_str_int ( bck_intern ( nurl_str_cat3 base `.` rel ) ) )
@@ -104995,15 +104652,13 @@ unsafe @ __bck_id_spelling i id → s {
     : s base ( __bck_id_spelling wid )
     : ~ s add ``
     : ~ s rest ( __src_plain srcs )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __is_int_lit c ) {
             : s rels ( nurl_sym_get g_bck ( bck_bkey_n `svr_` ( bck_path_root ( nurl_str_to_int c ) ) ) )
             : ~ s rr ( nurl_str_cat rels `` )
-            : ~ Words rr_ws ( words_of rr )
-            ~ ( words_left rr_ws ) {
-                : s r0 ( next_word rr_ws )
+            ~ != 0 ( nurl_str_len rr ) {
+                : s r0 ( str_first_word rr ) = rr ( str_skip_word rr )
                 : b ind == 94 ( nurl_str_get r0 0 )
                 : s r ? ind ( nurl_str_slice r0 1 - ( nurl_str_len r0 ) 1 ) ( nurl_str_cat r0 `` )
                 // (Only a value of a type with that field: a part of an
@@ -105044,9 +104699,8 @@ unsafe @ __bck_id_spelling i id → s {
     : s how ? dr `may drop or replace what it holds` ? rea `may move or free its buffer` `may move the buffer of one of its fields or elements`
     // (A binding it takes over that views its own fields.)
     : ~ s rest ( nurl_str_cat own `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s o ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s o ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __is_int_lit o ) {
             : s ors ( nurl_str_int ( bck_path_root ( nurl_str_to_int o ) ) )
             ? != 0 ( nurl_sym_len g_bck ( bck_bkey `vsv_` ors ) ) {
@@ -105060,14 +104714,12 @@ unsafe @ __bck_id_spelling i id → s {
     // it takes borrows from or holds views of — `bs_`, `vds_`, by the
     // binding, not by the state the call's own rows have left it in.)
     : ~ s r2 ( nurl_str_cat own `` )
-    : ~ Words r2_ws ( words_of r2 )
-    ~ ( words_left r2_ws ) {
-        : s y ( next_word r2_ws )
+    ~ != 0 ( nurl_str_len r2 ) {
+        : s y ( str_first_word r2 ) = r2 ( str_skip_word r2 )
         ? ( __is_int_lit y ) {
             : ~ s sr ( nurl_str_cat3 ( __src_plain ( nurl_sym_get g_bck ( bck_bkey `bs_` y ) ) ) ` ` ( nurl_sym_get g_bck ( bck_bkey `vds_` y ) ) )
-            : ~ Words sr_ws ( words_of sr )
-            ~ ( words_left sr_ws ) {
-                : s x ( next_word sr_ws )
+            ~ != 0 ( nurl_str_len sr ) {
+                : s x ( str_first_word sr ) = sr ( str_skip_word sr )
                 ? ( __is_int_lit x ) {
                     : s xr ( nurl_str_int ( bck_path_root ( nurl_str_to_int x ) ) )
                     ? & ! ( seq xr y ) ( str_contains_word own xr ) {
@@ -105116,9 +104768,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __bck_fe_lend_owners i wid → s {
     : ~ s out ``
     : ~ s rest ( nurl_sym_get g_bck `feoall` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s o ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s o ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( bck_paths_overlap wid ( nurl_str_to_int o ) ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat o `` ) ( nurl_str_cat3 out ` ` o ) } {}
     }
     ^ out
@@ -105147,9 +104798,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? == 0 ( nurl_sym_len g_bck ck ) { ^ v } {}
     : s code ( nurl_str_int * ( nurl_str_to_int xs ) 2 )
     : ~ s rest ( nurl_sym_get g_bck ck )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s b ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s b ( str_first_word rest ) = rest ( str_skip_word rest )
         : s bk ( bck_bkey `br_` b )
         ? ( seq ( nurl_sym_get g_bck bk ) code ) { ( bck_put bk `` ) } {}
     }
@@ -105350,9 +105000,8 @@ unsafe @ __bck_id_spelling i id → s {
     : i el ( nurl_str_to_int ln )
     : ~ i d -1
     : ~ s rest ( nurl_sym_get g_bck `defer_blocks` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i d0 ( nurl_str_to_int ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i d0 ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
         ? & < d0 at > ( bck_match_close d0 `block` `endblock` ) at { = d d0 } {}
     }
     ? < d 0 { ^ ( nurl_str_cat `` `` ) } {}
@@ -105451,9 +105100,8 @@ unsafe @ __bck_id_spelling i id → s {
     // (The defer whose body the read is in.)
     : ~ i d -1
     : ~ s rest ( nurl_sym_get g_bck `defer_blocks` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i d0 ( nurl_str_to_int ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i d0 ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
         ? & & > d0 p < d0 at > ( bck_match_close d0 `block` `endblock` ) at { = d d0 } {}
     }
     ? < d 0 { ^ out } {}
@@ -105479,9 +105127,8 @@ unsafe @ __bck_id_spelling i id → s {
 // here, emptied by the caller.)
 @ bck_defers_release_ret s st i p i id → b {
     : ~ s rest ( nurl_sym_get g_bck `defer_blocks` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s row ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s row ( str_first_word rest ) = rest ( str_skip_word rest )
         : i start ( nurl_str_to_int row )
         : b runs ? < start p T ? == 0 g_bck_loop_defers F ( __bck_rows_share_loop start p )
         ? runs {
@@ -105764,10 +105411,9 @@ unsafe @ __bck_id_spelling i id → s {
 // deduplicate a repeat anyway.
 @ bck_sweep_unwalked_defers → v {
     : ~ s rest ( nurl_sym_get g_bck `defer_blocks` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s row ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s row ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? ( seq ( nurl_sym_get g_bck ( nurl_str_cat `dw_` row ) ) `1` ) {} {
             ( bck_put ( nurl_str_cat `dw_` row ) `1` )
             : i start ( nurl_str_to_int row )
@@ -105859,9 +105505,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __vpay_srcs s st s srcs → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat srcs `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i r ( bck_path_root ( nurl_str_to_int w ) )
         : s rs ( nurl_str_int r )
         : s d ? & == BCK_OWNED ( bck_st_get st r ) == 0 ( nurl_sym_len g_bck ( bck_bkey `pp_` rs ) ) ( nurl_sym_get g_bck ( bck_bkey `vds_` rs ) ) ``
@@ -105882,16 +105527,14 @@ unsafe @ __bck_id_spelling i id → s {
 // frozen handle, itself lends it one; a holder lent it its own.)
 @ __match_arc_mark s plarc s lsrc b outside → v {
     : ~ s rest ( nurl_str_cat plarc `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ & ( words_left rest_ws ) == g_sxe_arc -1 {
-        : s w ( next_word rest_ws )
+    ~ & != 0 ( nurl_str_len rest ) == g_sxe_arc -1 {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c ( nurl_str_find w `:` )
         ? & > c 0 ! & outside ( __arcp_all_held ( nurl_str_slice w + c 1 - - ( nurl_str_len w ) c 1 ) ) {
             : i r ( bck_path_root ( nurl_str_to_int ( nurl_str_slice w 0 c ) ) )
             : ~ s ls ( nurl_str_cat lsrc `` )
-            : ~ Words ls_ws ( words_of ls )
-            ~ & ( words_left ls_ws ) == g_sxe_arc -1 {
-                : s l ( next_word ls_ws )
+            ~ & != 0 ( nurl_str_len ls ) == g_sxe_arc -1 {
+                : s l ( str_first_word ls ) = ls ( str_skip_word ls )
                 ? == r ( bck_path_root ( nurl_str_to_int ( __src_plain l ) ) ) {
                     = g_sxe_arc r
                     ? & != 0 g_frzp_any ( nurl_sym_has_word g_bck `plfrz` w ) { ( bck_put ( bck_bkey_n `fz_` r ) `1` ) } {}
@@ -106024,9 +105667,8 @@ unsafe @ __bck_id_spelling i id → s {
                         : s cargs ( bck_swap_char ( nurl_str_slice after + pc 1 - - ( nurl_str_len after ) pc 1 ) 43 32 )
                         // (…or points into: a payload of a call's view result.)
                         : ~ s lix ( __word_union ( mem_fn_lend_sources callee ) ( nurl_sym_get g_pending_impl ( nurl_str_cat `retptr##` callee ) ) )
-                        : ~ Words lix_ws ( words_of lix )
-                        ~ ( words_left lix_ws ) {
-                            : s k ( next_word lix_ws )
+                        ~ != 0 ( nurl_str_len lix ) {
+                            : s k ( str_first_word lix ) = lix ( str_skip_word lix )
                             : s an ( bck_nth_word cargs ( nurl_str_to_int k ) )
                             ? & != 0 ( nurl_str_len an ) ! ( seq an `-` ) {
                                 : s lid ( nurl_str_int ( bck_intern an ) )
@@ -106057,9 +105699,8 @@ unsafe @ __bck_id_spelling i id → s {
                             ? == 0 ( nurl_str_len csx ) {
                                 : ~ s ca ( nurl_str_cat cargs `` )
                                 : ~ s cl ``
-                                : ~ Words ca_ws ( words_of ca )
-                                ~ ( words_left ca_ws ) {
-                                    : s an ( next_word ca_ws )
+                                ~ != 0 ( nurl_str_len ca ) {
+                                    : s an ( str_first_word ca ) = ca ( str_skip_word ca )
                                     : s ai ? | == 0 ( nurl_str_len an ) ( seq an `-` ) ( nurl_str_cat `-` `` ) ( nurl_str_int ( bck_intern an ) )
                                     = cl ? == 0 ( nurl_str_len cl ) ( nurl_str_cat ai `` ) ( nurl_str_cat3 cl `|` ai )
                                 }
@@ -106307,9 +105948,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? | == 0 g_bck_has_borrow ( seq st `!` ) { ^ st } {}
     : ~ s out st
     : ~ s rest ( nurl_str_cat ids `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( nurl_str_to_int w )
         // (…one that may own its value on some path too, BCK_MAYBE_OWNED.)
         : i vr ( bck_st_raw out id )
@@ -106330,9 +105970,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? == 0 g_bck_has_cursor { ^ -1 } {}
     : s key ( nurl_str_cat ( nurl_str_int id ) `:` )
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `cul` `` ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s cw ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s cw ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts cw key ) { ^ ( nurl_str_to_int ( nurl_str_slice cw ( nurl_str_len key ) - ( nurl_str_len cw ) ( nurl_str_len key ) ) ) } {}
     }
     ^ -1
@@ -106471,9 +106110,8 @@ unsafe @ __bck_id_spelling i id → s {
     // (Gone from here on — until a `let` binds it again: a later change to
     // what it borrowed from no longer concerns it.)
     : ~ s rest ( nurl_str_cat lets `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s js ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s js ( str_first_word rest ) = rest ( str_skip_word rest )
         ( bck_put ( bck_bkey_n `oos_` ( bck_rfi ( nurl_str_to_int js ) 1 ) ) `1` )
     }
     ^ out
@@ -106490,16 +106128,14 @@ unsafe @ __bck_id_spelling i id → s {
 @ bck_join_giveback s st s lets → s {
     : ~ s out ( nurl_str_cat st `` )
     : ~ s rest ( nurl_str_cat lets `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s js ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s js ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( bck_rfi ( nurl_str_to_int js ) 1 )
         : s took ( nurl_sym_get g_bck ( bck_bkey_n `jt_` id ) )
         ? & != 0 ( nurl_str_len took ) == BCK_OWNED ( bck_st_get out id ) {
             : ~ s orest ( nurl_str_cat took `` )
-            : ~ Words orest_ws ( words_of orest )
-            ~ ( words_left orest_ws ) {
-                : s os ( next_word orest_ws )
+            ~ != 0 ( nurl_str_len orest ) {
+                : s os ( str_first_word orest ) = orest ( str_skip_word orest )
                 : i o ( nurl_str_to_int os )
                 : i ov ( bck_st_get out o )
                 ? | == ov BCK_MAYBE_MOVED == ov BCK_MOVED { = out ( bck_st_set out o BCK_OWNED ) } {}
@@ -106524,9 +106160,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? == 0 g_bck_has_paths { ^ out } {}
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bsrcs` `` ) )
     = g_bck_end_views 1
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s o ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s o ( str_first_word rest ) = rest ( str_skip_word rest )
         : i oi ( nurl_str_to_int o )
         ? & != oi id == ( bck_path_root oi ) id { = out ( bck_borrow_end out oi line why 0 ) } {}
     }
@@ -106546,9 +106181,8 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ s out st
     : ~ s rest ( nurl_str_cat lets `` )
     = g_bck_ending ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s js ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s js ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( bck_rfi ( nurl_str_to_int js ) 1 )
         // (…and one that may own its value on some path, BCK_MAYBE_OWNED:
         // there its value is released.)
@@ -106587,9 +106221,8 @@ unsafe @ __bck_id_spelling i id → s {
     // (…one of them further down a loop around `p`: agora #670.)
     : ~ b far F
     : ~ s rest ( nurl_sym_get g_bck `defer_blocks` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s row ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s row ( str_first_word rest ) = rest ( str_skip_word rest )
         : i start ( nurl_str_to_int row )
         // (…or further down a loop around both: an earlier round armed it,
         // agora #670.)
@@ -106648,10 +106281,9 @@ unsafe @ __bck_id_spelling i id → s {
     // the bindings declared above row `kb`, __bck_kept_bound; agora #670.)
     : ~ i kb -1
     : ~ s rest ( nurl_sym_get g_bck `defer_blocks` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i d0 ( nurl_str_to_int ( peek_word rest_ws ) )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i d0 ( nurl_str_to_int ( str_first_word rest ) )
+        = rest ( str_skip_word rest )
         ? & < d0 p > d0 last { = last d0 } {}
         ? & != 0 g_bck_loop_defers > d0 p { ? ( __bck_rows_share_loop d0 p ) { : i b0 ( __bck_kept_bound d0 p ) ? > b0 kb { = kb b0 } {} } {} } {}
     }
@@ -106744,9 +106376,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? != 0 g_bck_jgb_any { = out ( bck_join_giveback out lets ) } {}
     ? ends { = out ( bck_scope_drop out lets line ) } {}
     : ~ s rest ( nurl_str_cat lets `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s js ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s js ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( bck_rfi ( nurl_str_to_int js ) 1 )
         ? ends { ( bck_put ( bck_bkey_n `oos_` id ) `1` ) } {}
         // (…and whether it owned its value when its frame closed: one a
@@ -106766,10 +106397,9 @@ unsafe @ __bck_id_spelling i id → s {
     ? | == 0 g_bck_has_defers == 0 ( nurl_str_len lets ) { ^ ( nurl_str_cat lets `` ) } {}
     : ~ s dreads ``
     : ~ s rest ( nurl_sym_get g_bck `defer_blocks` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i d0 ( nurl_str_to_int ( peek_word rest_ws ) )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i d0 ( nurl_str_to_int ( str_first_word rest ) )
+        = rest ( str_skip_word rest )
         ? & >= d0 lo < d0 hi {
             : i de ( bck_match_close d0 `block` `endblock` )
             : ~ i q + d0 1
@@ -106828,10 +106458,9 @@ unsafe @ __bck_id_spelling i id → s {
 @ bck_restore_ids s ids s pre s post → s {
     : ~ s out ( nurl_str_cat post `` )
     : ~ s rest ( nurl_str_cat ids `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : i id ( nurl_str_to_int w )
         = out ( bck_st_set out id ( bck_st_raw pre id ) )
         ( bck_partner_unlink id )
@@ -106852,9 +106481,8 @@ unsafe @ __bck_id_spelling i id → s {
     : s own ( nurl_sym_get g_bck ( bck_so_key ( nurl_str_int id ) ) )
     ? == 0 ( nurl_str_len own ) { ^ F } {}
     : ~ s rest ( nurl_str_cat own `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i o ( bck_path_root ( nurl_str_to_int w ) )
         ? | >= o ( nurl_str_len pre ) == BCK_UNINIT ( bck_st_get pre o ) { ^ F } {}
     }
@@ -106944,10 +106572,9 @@ unsafe @ __bck_id_spelling i id → s {
     : ~ s out ``
     ? == 0 g_bck_loop_defers { ^ out } {}
     : ~ s rest ( nurl_sym_get g_bck `defer_blocks` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i d0 ( nurl_str_to_int ( peek_word rest_ws ) )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i d0 ( nurl_str_to_int ( str_first_word rest ) )
+        = rest ( str_skip_word rest )
         ? & >= d0 lo < d0 hi {
             // (In scope at the site: a nested block, cond or match that
             // closes before it scoped its own; one around it is stepped
@@ -106989,9 +106616,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? | ( seq st `!` ) ( seq post `!` ) { ^ ( nurl_str_cat st `` ) } {}
     : ~ s out ( nurl_str_cat st `` )
     : ~ s rest ( nurl_str_cat kept `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ids ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ids ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( nurl_str_to_int ids )
         : ~ i v ( bck_st_raw post id )
         ? == v BCK_INVALID {
@@ -107016,9 +106642,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __bck_kept_rebind s ids → v {
     : i id ( nurl_str_to_int ids )
     : ~ s rest ( nurl_str_cat4 ids ` ` ( nurl_sym_get g_bck ( bck_bkey `bsrcs` `` ) ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s o ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s o ( str_first_word rest ) = rest ( str_skip_word rest )
         ? == ( bck_path_root ( nurl_str_to_int o ) ) id {
             ? != 0 ( nurl_sym_len g_bck ( bck_bkey `bb_` o ) ) { ( bck_put_bf `bb_` o `` ) } {}
             ? != 0 ( nurl_sym_len g_bck ( bck_bkey `dd_` o ) ) { ( bck_put_bf `dd_` o `` ) } {}
@@ -107034,9 +106659,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? | ( seq st `!` ) & == 0 g_bck_has_borrow ! ( __bck_du_any ) { ^ ( bck_scope_end lo hi st line ) } {}
     : ~ s lets ``
     : ~ s rest ( __bck_scope_lets lo hi )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s js ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s js ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word kept ( bck_rf ( nurl_str_to_int js ) 1 ) ) {
             = lets ? == 0 ( nurl_str_len lets ) ( nurl_str_cat js `` ) ( nurl_str_cat3 lets ` ` js )
         } {}
@@ -107058,9 +106682,8 @@ unsafe @ __bck_id_spelling i id → s {
     ? | == 0 ( nurl_str_len kept ) ( seq post `!` ) { ^ ( bck_scope_restore lo hi pre post ) } {}
     : ~ s out ( nurl_str_cat post `` )
     : ~ s rest ( __bck_scope_lets lo hi )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s js ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s js ( str_first_word rest ) = rest ( str_skip_word rest )
         : i id ( bck_rfi ( nurl_str_to_int js ) 1 )
         ? ! ( str_contains_word kept ( nurl_str_int id ) ) {
             = out ( bck_st_set out id ( bck_st_raw pre id ) )
@@ -107115,9 +106738,8 @@ unsafe @ __bck_id_spelling i id → s {
 @ __bck_fmv_carry s masked s pre s post → s {
     : ~ s out masked
     : ~ s rest ( nurl_sym_get g_bck `fmv` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i pid ( nurl_str_to_int ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i pid ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
         : i r ( bck_path_root pid )
         : i fs ( bck_st_raw post pid )
         ? & & & != r pid == BCK_UNINIT ( bck_st_raw out pid ) != BCK_UNINIT ( bck_st_raw pre r ) | == fs BCK_MOVED == fs BCK_MAYBE_MOVED {
@@ -107259,14 +106881,12 @@ unsafe @ bck_hash_all s v → i {
 @ __vd_snapshot → s {
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bsrcs` `` ) )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         : ~ s hs ( nurl_sym_get g_bck ( bck_bkey `vdd_` c ) )
         : ~ s hk ``
-        : ~ Words hs_ws ( words_of hs )
-        ~ ( words_left hs_ws ) {
-            : s h ( next_word hs_ws )
+        ~ != 0 ( nurl_str_len hs ) {
+            : s h ( str_first_word hs ) = hs ( str_skip_word hs )
             : s kind ? ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdi_` h ) ) c ) `i` ? ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdh_` h ) ) c ) `h` ? & != 0 g_bck_hn_any ( str_contains_word ( nurl_sym_get g_bck ( bck_bkey `vdn_` h ) ) c ) `n` `d`
             : s hw ( nurl_str_cat h kind )
             = hk ? == 0 ( nurl_str_len hk ) ( nurl_str_cat hw `` ) ( nurl_str_cat3 hk `,` hw )
@@ -107285,13 +106905,11 @@ unsafe @ bck_hash_all s v → i {
 // `break`s, what it leaves with is theirs (agora #453).
 @ __vd_restore s snap → v {
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bsrcs` `` ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         : ~ s hs ( nurl_sym_get g_bck ( bck_bkey `vdd_` c ) )
-        : ~ Words hs_ws ( words_of hs )
-        ~ ( words_left hs_ws ) {
-            : s h ( next_word hs_ws )
+        ~ != 0 ( nurl_str_len hs ) {
+            : s h ( str_first_word hs ) = hs ( str_skip_word hs )
             ? ! ( __vd_snap_has snap c h ) { ( bck_dep_clear_one ( nurl_str_to_int h ) ( nurl_str_to_int c ) ) } {}
         }
     }
@@ -107303,14 +106921,12 @@ unsafe @ bck_hash_all s v → i {
 @ __vd_snap_has s snap s c s h → b {
     : s pre ( nurl_str_cat c `:` )
     : ~ s rest ( nurl_str_cat snap `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w pre ) {
             : ~ s hs ( bck_swap_char ( nurl_str_slice w ( nurl_str_len pre ) - ( nurl_str_len w ) ( nurl_str_len pre ) ) 44 32 )
-            : ~ Words hs_ws ( words_of hs )
-            ~ ( words_left hs_ws ) {
-                : s hw ( next_word hs_ws )
+            ~ != 0 ( nurl_str_len hs ) {
+                : s hw ( str_first_word hs ) = hs ( str_skip_word hs )
                 ? ( seq ( nurl_str_slice hw 0 - ( nurl_str_len hw ) 1 ) h ) { ^ T } {}
             }
         } {}
@@ -107325,17 +106941,15 @@ unsafe @ bck_hash_all s v → i {
 // that ends on everything.
 @ __vd_join s snap → v {
     : ~ s rest ( nurl_str_cat snap `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i colon ( nurl_str_find w `:` )
         : s c ( nurl_str_slice w 0 colon )
         : ~ s hs ( bck_swap_char ( nurl_str_slice w + colon 1 - - ( nurl_str_len w ) colon 1 ) 44 32 )
         : s ck ( bck_bkey `vdd_` c )
         : i cr ( bck_path_root ( nurl_str_to_int c ) )
-        : ~ Words hs_ws ( words_of hs )
-        ~ ( words_left hs_ws ) {
-            : s hw ( next_word hs_ws )
+        ~ != 0 ( nurl_str_len hs ) {
+            : s hw ( str_first_word hs ) = hs ( str_skip_word hs )
             : s h ( nurl_str_slice hw 0 - ( nurl_str_len hw ) 1 )
             : i kind ( nurl_str_get hw - ( nurl_str_len hw ) 1 )
             : i hr ( bck_path_root ( nurl_str_to_int h ) )
@@ -107373,9 +106987,8 @@ unsafe @ bck_hash_all s v → i {
 @ __bs_snapshot → s {
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bsids` `` ) )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s id ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s id ( str_first_word rest ) = rest ( str_skip_word rest )
         // (…and, after a tab, the ones it views only through an element,
         // `vi_`: the head joins how it borrows too, agora #399.)
         : s vil ( nurl_sym_get g_bck ( bck_bkey `vi_` id ) )
@@ -107393,9 +107006,8 @@ unsafe @ bck_hash_all s v → i {
     // holding such a value keeps the mark past it — agora #414.)
     ? != 0 g_bck_hr_any {
         : ~ s hrest ( nurl_sym_get g_bck ( bck_bkey `hrids` `` ) )
-        : ~ Words hrest_ws ( words_of hrest )
-        ~ ( words_left hrest_ws ) {
-            : s hid ( next_word hrest_ws )
+        ~ != 0 ( nurl_str_len hrest ) {
+            : s hid ( str_first_word hrest ) = hrest ( str_skip_word hrest )
             : s hv ( nurl_sym_get g_bck ( bck_bkey `hr_` hid ) )
             ? != 0 ( nurl_str_len hv ) {
                 : s hl ( nurl_str_cat4 `h` hid `:` hv )
@@ -107470,9 +107082,8 @@ unsafe @ bck_hash_all s v → i {
 @ __cj_declared_in s log i known → s {
     : ~ s out ``
     : ~ s rest ( __cj_keys log )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s k ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __cj_knows known ( __cj_key_root k ) ) { = out ( nurl_str_cat4 out `\n` k ( nurl_str_cat `\t` ( __cj_get log k ) ) ) } {}
     }
     ^ out
@@ -107515,9 +107126,8 @@ unsafe @ bck_hash_all s v → i {
 @ __cj_now s log → s {
     : ~ s out ``
     : ~ s rest ( __cj_keys log )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s k ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
         = out ( nurl_str_cat4 out `\n` k ( nurl_str_cat `\t` ( nurl_sym_get g_bck k ) ) )
     }
     ^ out
@@ -107526,9 +107136,8 @@ unsafe @ bck_hash_all s v → i {
 // Put each fact of `log` back to its value there.
 @ __cj_restore s log → v {
     : ~ s rest ( __cj_keys log )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s k ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
         : s v ( __cj_get log k )
         ? ! ( seq v ( nurl_sym_get g_bck k ) ) { ( bck_put k v ) } {}
     }
@@ -107538,9 +107147,8 @@ unsafe @ bck_hash_all s v → i {
 @ __cj_merge s a s b → s {
     : ~ s out ( nurl_str_cat a `` )
     : ~ s rest ( __cj_keys b )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s k ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( __cj_has out k ) { = out ( nurl_str_cat4 out `\n` k ( nurl_str_cat `\t` ( __cj_get b k ) ) ) } {}
     }
     ^ out
@@ -107629,9 +107237,8 @@ unsafe @ bck_hash_all s v → i {
 @ __cj_join2 s j1 s s1 s j2 s s2 s s0 → s {
     : ~ s out ``
     : ~ s rest ( __cj_keys ( nurl_str_cat j1 j2 ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s k ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
         : s v1 ? ( __cj_has j1 k ) ( __cj_get j1 k ) ( __cj_get s0 k )
         : s v2 ? ( __cj_has j2 k ) ( __cj_get j2 k ) ( __cj_get s0 k )
         : s jv ? & == 118 ( nurl_str_get k 0 ) == 100 ( nurl_str_get k 1 ) ( __vd_combine k v1 v2 s1 s2 j1 j2 s0 ) ? & & == 118 ( nurl_str_get k 0 ) == 105 ( nurl_str_get k 1 ) == 95 ( nurl_str_get k 2 ) ( __vi_combine k v1 v2 s1 s2 j1 j2 s0 ) ? & & & == 118 ( nurl_str_get k 0 ) == 98 ( nurl_str_get k 1 ) == 107 ( nurl_str_get k 2 ) == 95 ( nurl_str_get k 3 ) ( __vi_combine k v1 v2 s1 s2 j1 j2 s0 ) ? & & & == 118 ( nurl_str_get k 0 ) == 101 ( nurl_str_get k 1 ) == 120 ( nurl_str_get k 2 ) == 95 ( nurl_str_get k 3 ) ( __vex_combine k v1 v2 s1 s2 j1 j2 s0 ) ( __cj_combine k v1 v2 s1 s2 )
@@ -107645,9 +107252,8 @@ unsafe @ bck_hash_all s v → i {
 @ __fv_snapshot → s {
     : ~ s rest ( nurl_sym_get g_bck ( bck_bkey `bsids` `` ) )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s id ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s id ( str_first_word rest ) = rest ( str_skip_word rest )
         : s fb ( nurl_sym_get g_bck ( bck_bkey `fb_` id ) )
         ? != 0 ( nurl_str_len fb ) {
             : s line ( nurl_str_cat4 id `:` fb ( nurl_str_cat `:` ( nurl_sym_get g_bck ( bck_bkey `fp_` id ) ) ) )
@@ -108048,9 +107654,8 @@ unsafe @ bck_hash_all s v → i {
     // The parameters are the outermost frame's bindings (bck_xl_declare_id).
     ( bck_xl_reset )
     : ~ s xps ( nurl_str_cat params `` )
-    : ~ Words xps_ws ( words_of xps )
-    ~ ( words_left xps_ws ) {
-        : s xpn ( next_word xps_ws )
+    ~ != 0 ( nurl_str_len xps ) {
+        : s xpn ( str_first_word xps ) = xps ( str_skip_word xps )
         ( bck_xl_declare_id xpn )
     }
     : i n ( bck_explode )
@@ -108080,10 +107685,9 @@ unsafe @ bck_hash_all s v → i {
     : ~ i pix 0
     = g_bck_held_any 0
     : b __pclo != 0 ( nurl_str_starts g_bck_fn `__closure_` )
-    : ~ Words prest_ws ( words_of prest )
-    ~ ( words_left prest_ws ) {
-        : s pn ( peek_word prest_ws )
-        ( skip_word prest_ws )
+    ~ != 0 ( nurl_str_len prest ) {
+        : s pn ( str_first_word prest )
+        = prest ( str_skip_word prest )
         // (…what a copy of it holds, the pseudo `%pn`: __bck_seed_held. Not
         // a closure literal's, whose parameters stand for what they hold
         // already, `cv_`.)
@@ -108323,9 +107927,8 @@ unsafe @ bck_hash_all s v → i {
     ? & ! selfq ( seq mem ix ) { ( __bck_walk_one ix ) ( __bck_rows_release ix ) ^ v } {}
     ( __bck_walk_scc mem )
     : ~ s rm ( nurl_str_cat mem `` )
-    : ~ Words rm_ws ( words_of rm )
-    ~ ( words_left rm_ws ) {
-        : s m ( next_word rm_ws )
+    ~ != 0 ( nurl_str_len rm ) {
+        : s m ( str_first_word rm ) = rm ( str_skip_word rm )
         ( __bck_rows_release m )
     }
 }
@@ -108383,9 +107986,8 @@ unsafe @ bck_hash_all s v → i {
 // which is sound.
 @ __bck_walk_scc s mem → v {
     : ~ s r0 ( nurl_str_cat mem `` )
-    : ~ Words r0_ws ( words_of r0 )
-    ~ ( words_left r0_ws ) {
-        : s m ( next_word r0_ws )
+    ~ != 0 ( nurl_str_len r0 ) {
+        : s m ( str_first_word r0 ) = r0 ( str_skip_word r0 )
         : s fn ( nurl_sym_get g_deferred_bck ( nurl_str_cat `n` m ) )
         ? != 0 ( nurl_str_len fn ) {
             ( nurl_sym_def g_fn_vkeeps fn `:` )
@@ -108403,9 +108005,8 @@ unsafe @ bck_hash_all s v → i {
     ~ & changed < round rounds {
         = changed F
         : ~ s r1 ( nurl_str_cat mem `` )
-        : ~ Words r1_ws ( words_of r1 )
-        ~ ( words_left r1_ws ) {
-            : s m ( next_word r1_ws )
+        ~ != 0 ( nurl_str_len r1 ) {
+            : s m ( str_first_word r1 ) = r1 ( str_skip_word r1 )
             : s fn ( nurl_sym_get g_deferred_bck ( nurl_str_cat `n` m ) )
             : s a0 ( __bck_answers fn )
             ( __bck_walk_one m )
@@ -108417,9 +108018,8 @@ unsafe @ bck_hash_all s v → i {
     ? changed {
         = g_bck_ans_union 0
         : ~ s r3 ( nurl_str_cat mem `` )
-        : ~ Words r3_ws ( words_of r3 )
-        ~ ( words_left r3_ws ) {
-            : s m ( next_word r3_ws )
+        ~ != 0 ( nurl_str_len r3 ) {
+            : s m ( str_first_word r3 ) = r3 ( str_skip_word r3 )
             : s fn ( nurl_sym_get g_deferred_bck ( nurl_str_cat `n` m ) )
             ? != 0 ( nurl_str_len fn ) {
                 ( nurl_sym_def g_fn_vkeeps fn `` )
@@ -108430,9 +108030,8 @@ unsafe @ bck_hash_all s v → i {
         }
     } {}
     : ~ s r2 ( nurl_str_cat mem `` )
-    : ~ Words r2_ws ( words_of r2 )
-    ~ ( words_left r2_ws ) {
-        : s m ( next_word r2_ws )
+    ~ != 0 ( nurl_str_len r2 ) {
+        : s m ( str_first_word r2 ) = r2 ( str_skip_word r2 )
         ( __bck_walk_one m )
     }
     = g_bck_ans_union 0
@@ -108446,9 +108045,8 @@ unsafe @ bck_hash_all s v → i {
 @ __bck_scc_height s mem → i {
     : ~ i h 2
     : ~ s r ( nurl_str_cat mem `` )
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        : s m ( next_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        : s m ( str_first_word r ) = r ( str_skip_word r )
         : i p + ( count_words ( nurl_sym_get g_deferred_bck ( nurl_str_cat `p` m ) ) ) 1
         = h + h * p + p 8
         ? > h 64 { ^ 64 } {}
@@ -108965,9 +108563,8 @@ unsafe @ bck_hash_all s v → i {
     : s bk ( __pown_key o `@by` )
     : ~ s rest ( nurl_sym_get g_ptrtab bk )
     ? == 0 ( nurl_str_len rest ) { ^ v } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s p ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
         : s pk ( __pown_key p `@own` )
         ? ( seq ( nurl_sym_get g_ptrtab pk ) o ) { ( nurl_sym_def g_ptrtab pk `` ) } {}
     }
@@ -109019,11 +108616,10 @@ unsafe @ bck_hash_all s v → i {
     : s dead0 ( nurl_str_cat ( nurl_sym_get syms `__ptr_dead__` ) `` )
     : ~ s dead ( nurl_str_cat dead0 `` )
     : b certain ( seq cn `-` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s p ( next_word rest_ws )
-        : s c ( next_word rest_ws )
-        : s _l ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s p ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s _l ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq c cont ) {
             : s old ( __ptr_entry_find dead0 p )
             // A borrow that holds only if a callee not compiled yet keeps
@@ -109149,14 +108745,13 @@ unsafe @ bck_hash_all s v → i {
 @ __ptr_src_of s name → s {
     : i syms g_ptrtab
     : ~ s rest ( nurl_sym_get syms `__ptr_src__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s p ( peek_word rest_ws )
-        ( skip_word rest_ws )
-        : s c ( peek_word rest_ws )
-        ( skip_word rest_ws )
-        : s _l ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s p ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        : s c ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        : s _l ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? ( seq p name ) { ^ c } {}
     }
     ^ ``
@@ -109205,9 +108800,8 @@ unsafe @ bck_hash_all s v → i {
     // 1: in a `[ … ]` type list; 2: a cast's type comes next.
     : ~ i skip 0
     : ~ i pdepth 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i wn ( nurl_str_len w )
         : i c0 ( nurl_str_get w 0 )
         // (A word of one character: `(` 40, `)` 41, `*` 42, `#` 35.)
@@ -109248,9 +108842,8 @@ unsafe @ bck_hash_all s v → i {
     ? ! hv { ^ v } {}
     : s dst ( nurl_sym_get2 syms obj `__rawsrc` )
     : ~ s rest ( nurl_str_cat src `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word dst w ) {
             : s cur ( nurl_sym_get syms `__fn_inferred_vcopy__` )
             ? ! ( str_contains_word cur w ) { ( nurl_sym_set_deep syms `__fn_inferred_vcopy__` ? == 0 ( nurl_str_len cur ) ( nurl_str_cat w `` ) ( nurl_str_cat3 cur ` ` w ) ) } {}
@@ -112910,11 +112503,10 @@ unsafe @ bck_hash_all s v → i {
     : i eff ( __val_eff_tt tt )
     ? && != eff TT_QUEST != eff TT_QUESTQUEST { ^ `` } {}
     : ~ s rest ( __word_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
         ? ( __global_keeps syms w ) { ^ ? ( __nc_held_ty ty ) w `` } {}
-        ( skip_word rest_ws )
+        = rest ( str_skip_word rest )
     }
     ^ ``
 }
@@ -113034,9 +112626,8 @@ unsafe @ bck_hash_all s v → i {
     ( nurl_sym_def g_pending_impl k `0` )
     ? | | | != 0 ( nurl_sym_len2 g_pending_impl `retdyn##` f ) != 0 ( nurl_sym_len2 g_pending_impl `retdynlend##` f ) != 0 ( nurl_sym_len2 g_pending_impl `retplend##` f ) ( __callee_lent syms f `` ) { ^ F } {}
     : ~ s via ( nurl_sym_get2 g_pending_impl `retvia##` f )
-    : ~ Words via_ws ( words_of via )
-    ~ ( words_left via_ws ) {
-        : s c ( next_word via_ws )
+    ~ != 0 ( nurl_str_len via ) {
+        : s c ( str_first_word via ) = via ( str_skip_word via )
         ? ! ( __owns_sure syms c ) { ^ F } {}
     }
     ( nurl_sym_def g_pending_impl k `1` )
@@ -113366,9 +112957,8 @@ unsafe @ bck_hash_all s v → i {
     : ~ s out ``
     : s pre ( nurl_str_cat j `.` )
     : i pn ( nurl_str_len pre )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq w j ) { ^ ( nurl_str_cat `*` `` ) } {}
         ? & > ( nurl_str_len w ) pn ( seq ( nurl_str_slice w 0 pn ) pre ) {
             : s f ( nurl_str_slice w pn - ( nurl_str_len w ) pn )
@@ -113390,9 +112980,8 @@ unsafe @ bck_hash_all s v → i {
     : s sn ( nurl_sym_get2 g_bck `rv_` ( nurl_str_int sid ) )
     ? | == 0 ( nurl_str_len wn ) == 0 ( nurl_str_len sn ) { ^ T } {}
     : ~ s rest ( nurl_str_cat r `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s f ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s f ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __path_names_overlap sn ( nurl_str_cat3 wn `.` f ) ) { ^ T } {}
     }
     ^ F
@@ -115769,9 +115358,8 @@ inline @ __gen_member_any i lex i syms i cg → s {
 // scope has.
 @ __fresh_name i syms s names → s {
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? == 0 ( nurl_sym_len syms w ) { ^ ( nurl_str_cat w `` ) } {}
     }
     ^ ( nurl_str_cat ( str_first_word names ) `_2` )
@@ -116517,10 +116105,9 @@ inline @ gen_agg_lit i lex i syms i cg → s {
 // The word of a list one edit from `want`, else "".
 @ __near_word s list s want → s {
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? ( __one_edit w want ) { ^ ( nurl_str_cat w `` ) } {}
     }
     ^ ( nurl_str_cat `` `` )
@@ -119011,10 +118598,9 @@ inline @ gen_agg_lit i lex i syms i cg → s {
     : ~ s __mx_any ``
     ? __mx_dyn {
         : ~ s __mx_pr ( nurl_str_cat __mx_powns `` )
-        : ~ Words __mx_pr_ws ( words_of __mx_pr )
-        ~ ( words_left __mx_pr_ws ) {
-            ( skip_word __mx_pr_ws )
-            : s __mx_o1 ( next_word __mx_pr_ws )
+        ~ != 0 ( nurl_str_len __mx_pr ) {
+            = __mx_pr ( str_skip_word __mx_pr )
+            : s __mx_o1 ( str_first_word __mx_pr ) = __mx_pr ( str_skip_word __mx_pr )
             = __mx_any ? == 0 ( nurl_str_len __mx_any ) __mx_o1 ( __or_i1 cg __mx_any __mx_o1 )
         }
     } {}
@@ -119093,9 +118679,8 @@ inline @ gen_agg_lit i lex i syms i cg → s {
     // A literal nested in another hands what it moved in bare up to it.
     ? & != 0 g_lm_depth ( __lm_any_moved __lm_mv ) {
         : ~ s __lm_rest ( nurl_str_cat __lm_mv `` )
-        : ~ Words __lm_rest_ws ( words_of __lm_rest )
-        ~ ( words_left __lm_rest_ws ) {
-            : s __lm_x ( next_word __lm_rest_ws )
+        ~ != 0 ( nurl_str_len __lm_rest ) {
+            : s __lm_x ( str_first_word __lm_rest ) = __lm_rest ( str_skip_word __lm_rest )
             ? ! ( seq __lm_x `-` ) { = g_lm_inner ( __keep ( nurl_str_cat3 g_lm_inner __lm_x ` ` ) ) } {}
         }
     } {}
@@ -119160,9 +118745,8 @@ inline @ gen_agg_lit i lex i syms i cg → s {
         // with the binding it is.)
         ? ! __ew {
             : ~ s __eb ( nurl_str_cat enum_boxes `` )
-            : ~ Words __eb_ws ( words_of __eb )
-            ~ ( words_left __eb_ws ) {
-                : s __bx ( next_word __eb_ws )
+            ~ != 0 ( nurl_str_len __eb ) {
+                : s __bx ( str_first_word __eb ) = __eb ( str_skip_word __eb )
                 ? != 0 ( nurl_str_len __bx ) {
                     : s __bxe ( nurl_str_cat `!box|1|` __bx )
                     = __eo ? == 0 ( nurl_str_len __eo ) ( nurl_str_cat __bxe `` ) ( nurl_str_cat3 __eo `;` __bxe )
@@ -120034,10 +119618,9 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     ? ( seq tk `E` ) {
         : s en ( nurl_str_slice t 1 - ( nurl_str_len t ) 1 )
         : ~ s vs ( nurl_str_cat ( nurl_sym_get2 syms en `__variants` ) `` )
-        : ~ Words vs_ws ( words_of vs )
-        ~ ( words_left vs_ws ) {
-            : s vn ( peek_word vs_ws )
-            ( skip_word vs_ws )
+        ~ != 0 ( nurl_str_len vs ) {
+            : s vn ( str_first_word vs )
+            = vs ( str_skip_word vs )
             ? ( seq ( nurl_sym_get2 syms vn `__paycount` ) `1` ) {
                 ? ( __ty_fits from ( nurl_sym_get2 syms vn `__payload__0` ) ) { ^ ( nurl_str_cat4 `@ ` tn ` { ` ( nurl_str_cat4 vn ` ` x ` }` ) ) } {}
             } {}
@@ -120093,10 +119676,9 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         : s en ( nurl_str_slice ll 1 - ( nurl_str_len ll ) 1 )
         : ~ s vs ( nurl_str_cat ( nurl_sym_get2 syms en `__variants` ) `` )
         : ~ i shown 0
-        : ~ Words vs_ws ( words_of vs )
-        ~ & ( words_left vs_ws ) < shown 6 {
-            : s vn ( peek_word vs_ws )
-            ( skip_word vs_ws )
+        ~ & != 0 ( nurl_str_len vs ) < shown 6 {
+            : s vn ( str_first_word vs )
+            = vs ( str_skip_word vs )
             : i pc ( nurl_str_to_int ( nurl_sym_get2 syms vn `__paycount` ) )
             : ~ s one ( nurl_str_cat vn `` )
             : ~ i p 0
@@ -121031,9 +120613,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s out ( nurl_str_cat `` `` )
     ? | leaves == 0 g_auto_drop_strings { ^ out } {}
     : ~ s vars ( nurl_str_cat captured_vars `` )
-    : ~ Words vars_ws ( words_of vars )
-    ~ ( words_left vars_ws ) {
-        : s v ( next_word vars_ws )
+    ~ != 0 ( nurl_str_len vars ) {
+        : s v ( str_first_word vars ) = vars ( str_skip_word vars )
         : s t ( nurl_sym_get syms v )
         ? & & ! ( __is_capture_byref v syms ) ! ( __is_handle_ty t ) ( __nc_drop_ty t ) {
             : s p ( nurl_sym_get2 syms v `__ptr` )
@@ -121053,9 +120634,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     ? == 0 ( nurl_str_len names ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s v ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s v ( str_first_word rest ) = rest ( str_skip_word rest )
         : s p ( nurl_sym_get2 syms v `__ptr` )
         ? && != 0 ( nurl_sym_len2 syms p `__mutsl` ) != 0 ( nurl_sym_len2 syms p `__alias` ) {} {
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat v `` ) ( nurl_str_cat3 out ` ` v )
@@ -121073,9 +120653,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s out ( nurl_str_cat `` `` )
     ? == 0 g_auto_drop_strings { ^ out } {}
     : ~ s vars ( nurl_str_cat captured_vars `` )
-    : ~ Words vars_ws ( words_of vars )
-    ~ ( words_left vars_ws ) {
-        : s v ( next_word vars_ws )
+    ~ != 0 ( nurl_str_len vars ) {
+        : s v ( str_first_word vars ) = vars ( str_skip_word vars )
         ? | ( __is_capture_byref v syms ) ( str_contains_word g_nc_flag_caps v ) {
             // (By the registration's own marks, visible from a closure
             // body's scope, which starts its own list of drops.)
@@ -121095,9 +120674,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s out ( nurl_str_cat `` `` )
     ? == 0 g_auto_drop_strings { ^ out } {}
     : ~ s vars ( nurl_str_cat captured_vars `` )
-    : ~ Words vars_ws ( words_of vars )
-    ~ ( words_left vars_ws ) {
-        : s v ( next_word vars_ws )
+    ~ != 0 ( nurl_str_len vars ) {
+        : s v ( str_first_word vars ) = vars ( str_skip_word vars )
         ? & ( seq ( nurl_llty ( nurl_sym_get syms v ) ) `i8*` ) ( __is_capture_byref v syms ) {
             : s p ( nurl_sym_get2 syms v `__ptr` )
             ? | ( nurl_sym_has_word syms `__owned_strings__` p ) != 0 ( nurl_sym_len2 syms p `__ownstr` ) {
@@ -121116,9 +120694,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
 @ __byref_slot_vars s captured_vars i syms → s {
     : ~ s out ( nurl_str_cat `` `` )
     : ~ s vars ( nurl_str_cat captured_vars `` )
-    : ~ Words vars_ws ( words_of vars )
-    ~ ( words_left vars_ws ) {
-        : s v ( next_word vars_ws )
+    ~ != 0 ( nurl_str_len vars ) {
+        : s v ( str_first_word vars ) = vars ( str_skip_word vars )
         ? & != 0 ( nurl_sym_len2 syms v `__envown` ) ( __is_closure_ty ( nurl_sym_get syms v ) ) {
             ? ( __is_capture_byref v syms ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat v `` ) ( nurl_str_cat3 out ` ` v ) } {}
         } {}
@@ -121134,10 +120711,9 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s ty `{ i64`  // field 0: refcount
     : ~ i nf 1
     : ~ s vars ( nurl_str_cat captured_vars `` )
-    : ~ Words vars_ws ( words_of vars )
-    ~ ( words_left vars_ws ) {
+    ~ != 0 ( nurl_str_len vars ) {
         = nf + nf 1
-        : s var ( peek_word vars_ws )
+        : s var ( str_first_word vars )
         // Lower to the LLVM spelling here: this string is pure IR text
         // (alloca/GEP/store types); the capture BINDINGS keep raw types.
         : ~ s vt ( nurl_llty ( nurl_sym_get syms var ) )
@@ -121146,13 +120722,12 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         // through the closure observe the caller's alloca.
         ? ( __is_capture_byref var syms ) { = vt ( nurl_str_cat vt `*` ) } {}
         = ty ( nurl_str_cat ty ( nurl_str_cat `, ` vt ) )
-        ( skip_word vars_ws )
+        = vars ( str_skip_word vars )
     }
     // …then one `i1*` per by-pointer capture's drop flag.
     : ~ s fvs ( __byref_flag_vars captured_vars syms )
-    : ~ Words fvs_ws ( words_of fvs )
-    ~ ( words_left fvs_ws ) {
-        ( skip_word fvs_ws )
+    ~ != 0 ( nurl_str_len fvs ) {
+        = fvs ( str_skip_word fvs )
         = ty ( nurl_str_cat ty `, i1*` )
         = nf + nf 1
     }
@@ -121160,18 +120735,16 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // and the env's own address: a copy (nurl_closure_clone) reaches the
     // env it was copied from through it, to take those captures over.
     : ~ s ocs ( nurl_str_cat g_nc_own_caps `` )
-    : ~ Words ocs_ws ( words_of ocs )
-    ~ ( words_left ocs_ws ) {
-        ( skip_word ocs_ws )
+    ~ != 0 ( nurl_str_len ocs ) {
+        = ocs ( str_skip_word ocs )
         = ty ( nurl_str_cat ty `, i1` )
         = nf + nf 1
     }
     ? != 0 ( nurl_str_len g_nc_own_caps ) { = ty ( nurl_str_cat ty `, i8*` ) = nf + nf 1 } {}
     // …then one `i8**` per by-pointer closure capture's owner slot.
     : ~ s svs ( __byref_slot_vars captured_vars syms )
-    : ~ Words svs_ws ( words_of svs )
-    ~ ( words_left svs_ws ) {
-        ( skip_word svs_ws )
+    ~ != 0 ( nurl_str_len svs ) {
+        = svs ( str_skip_word svs )
         = ty ( nurl_str_cat ty `, i8**` )
         = nf + nf 1
     }
@@ -121339,9 +120912,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
 @ __join_views i syms s caps → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat caps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s p ( mem_udrop_ptr_of syms w )
         ? && != 0 ( nurl_str_len p ) ( __alias_of_borrowed_param syms p ) { = out ( nurl_str_cat3 out ` ` w ) } {}
     }
@@ -121427,15 +120999,14 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s vars ( nurl_str_cat captured_vars `` )
     : ~ i copied 0
     : ~ b runs F
-    : ~ Words vars_ws ( words_of vars )
-    ~ ( words_left vars_ws ) {
-        : s var ( peek_word vars_ws )
+    ~ != 0 ( nurl_str_len vars ) {
+        : s var ( str_first_word vars )
         : s vty ( nurl_sym_get syms var )
         ? & ! ( __is_capture_byref var syms ) | ( __is_closure_ty vty ) ( __env_handle_ty vty syms ) {
             = copied + copied 1
             ? ( __clone_runs_code vty syms ) { = runs T } {}
         } {}
-        ( skip_word vars_ws )
+        = vars ( str_skip_word vars )
     }
     ^ & runs > copied 1
 }
@@ -121485,9 +121056,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s trace_body ``
     : ~ s vars ( nurl_str_cat captured_vars `` )
     : ~ i field_idx 1
-    : ~ Words vars_ws ( words_of vars )
-    ~ ( words_left vars_ws ) {
-        : s var ( peek_word vars_ws )
+    ~ != 0 ( nurl_str_len vars ) {
+        : s var ( str_first_word vars )
         : s vty ( nurl_sym_get syms var )
         ? ( __sk_needed vty syms ) {
             ( __sk_request vty syms )
@@ -121587,7 +121157,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
             ( nurl_str_cat4 ht ` %v` k ( nurl_str_cat4 `)\n  store ` ht ` %n` ( nurl_str_cat4 k `, ` ht ( nurl_str_cat4 `* %p` k ( __al16 ht ) `\n` ) ) ) ) ( nurl_str_cat ? holds ( __cap_hold k vty ) `` dend ) ) )
             ? holds { = clone_fgt ( nurl_str_cat ( __cap_forget struct_name k tkg ) clone_fgt ) } {} }
         {}
-        ( skip_word vars_ws )
+        = vars ( str_skip_word vars )
         = field_idx + field_idx 1
     }
     // The captures the env owns under a flag (g_nc_own_caps): released if
@@ -121597,9 +121167,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     ? != 0 ( nurl_str_len g_nc_own_caps ) {
         : ~ i ofi + field_idx ( count_words ( __byref_flag_vars captured_vars syms ) )
         : ~ s ocs ( nurl_str_cat g_nc_own_caps `` )
-        : ~ Words ocs_ws ( words_of ocs )
-        ~ ( words_left ocs_ws ) {
-            : s ov ( next_word ocs_ws )
+        ~ != 0 ( nurl_str_len ocs ) {
+            : s ov ( str_first_word ocs ) = ocs ( str_skip_word ocs )
             : s ovt ( nurl_sym_get syms ov )
             : s ht ( nurl_llty ovt )
             : s hm ( __drop_mangle ovt )
@@ -121727,9 +121296,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // every read/write reaches the caller's alloca.
     : ~ s vars ( nurl_str_cat captured_vars `` )
     : ~ i field_idx 1
-    : ~ Words vars_ws ( words_of vars )
-    ~ ( words_left vars_ws ) {
-        : s var ( peek_word vars_ws )
+    ~ != 0 ( nurl_str_len vars ) {
+        : s var ( str_first_word vars )
         ( origin_guard_barrier ( origin_expr syms TT_IDENT var ) )
         : s var_type ( nurl_sym_get syms var )
         : s var_alloca ( nurl_sym_get2 syms var `__ptr` )
@@ -121883,7 +121451,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ( nurl_print loaded ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty eff_type ) )
         ( nurl_print `* ` ) ( nurl_print store_ptr ) ( nurl_print `\n` )
 
-        ( skip_word vars_ws )
+        = vars ( str_skip_word vars )
         = field_idx + field_idx 1
     }
     // The taken marks (g_env_tk_p): none taken yet.
@@ -121898,9 +121466,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // takes it whole, and a clear flag says it is gone (__clo_gone_check).
     : ~ s fvs ( __byref_flag_vars captured_vars syms )
     : ~ s givens ( nurl_str_cat given `` )
-    : ~ Words fvs_ws ( words_of fvs )
-    ~ ( words_left fvs_ws ) {
-        : s fv ( next_word fvs_ws )
+    ~ != 0 ( nurl_str_len fvs ) {
+        : s fv ( str_first_word fvs ) = fvs ( str_skip_word fvs )
         : s fvp ( nurl_sym_get2 syms fv `__ptr` )
         // (A join's binding whose flag the body reads answers for its value
         // whenever the closure runs: __jpb_settle_owners.)
@@ -121930,9 +121497,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // The captures the env owns under a flag (g_nc_own_caps): moved in —
     // the binding no longer drops them — with the flag set.
     : ~ s ocs ( nurl_str_cat g_nc_own_caps `` )
-    : ~ Words ocs_ws ( words_of ocs )
-    ~ ( words_left ocs_ws ) {
-        : s ov ( next_word ocs_ws )
+    ~ != 0 ( nurl_str_len ocs ) {
+        : s ov ( str_first_word ocs ) = ocs ( str_skip_word ocs )
         : s oup ( mem_udrop_ptr_of syms ov )
         ? != 0 ( nurl_str_len oup ) { ( mem_udrop_flag_set syms cg oup `0` ) } {}
         // (A parameter of this function moved in: the function takes it
@@ -121962,9 +121528,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // what the closure assigns over it, so its drop at the end of the
     // scope is due whatever it held when the closure was made.
     : ~ s svs ( __byref_slot_vars captured_vars syms )
-    : ~ Words svs_ws ( words_of svs )
-    ~ ( words_left svs_ws ) {
-        : s sv ( next_word svs_ws )
+    ~ != 0 ( nurl_str_len svs ) {
+        : s sv ( str_first_word svs ) = svs ( str_skip_word svs )
         : s ssp ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print ssp ) ( nurl_print ` = getelementptr ` ) ( nurl_print struct_name )
         ( nurl_print `, ` ) ( nurl_print struct_name ) ( nurl_print `* ` ) ( nurl_print typed_ptr )
@@ -122964,9 +122529,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s rest ( nurl_sym_get2 syms up `__alias` )
     ? == 0 ( nurl_str_len rest ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s a ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s a ( str_first_word rest ) = rest ( str_skip_word rest )
         // (a parameter's slot has its name as `__pname`)
         : s an ? ( __param_owned_slot syms a ) ( nurl_sym_get2 syms a `__pname` ) ( nurl_sym_get2 syms a `__bname` )
         : s asb ( nurl_sym_get2 syms a `__sborrow` )
@@ -122985,9 +122549,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
 @ __clo_dep_used s deps s tv s used → s {
     : ~ s out ( nurl_str_cat used `` )
     : ~ s rest ( nurl_str_cat deps `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s e ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s e ( str_first_word rest ) = rest ( str_skip_word rest )
         : i eq ( nurl_str_find e `=` )
         ? >= eq 0 {
             : s v ( nurl_str_slice e 0 eq )
@@ -123110,9 +122673,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     ? ! spawned { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s out ``
     = rest ( nurl_str_cat cand `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s v ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s v ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word used v ) { = out ( nurl_str_cat3 out ` ` v ) } {}
     }
     // Every other capture that is a handle whose copy is another owner of
@@ -123269,9 +122831,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // (A capture named after the value block that bound it: agora #575.)
     ? != 0 g_vb_marks {
         : ~ s __vbc ( nurl_str_cat captured_vars `` )
-        : ~ Words __vbc_ws ( words_of __vbc )
-        ~ ( words_left __vbc_ws ) {
-            : s __vbw ( next_word __vbc_ws )
+        ~ != 0 ( nurl_str_len __vbc ) {
+            : s __vbw ( str_first_word __vbc ) = __vbc ( str_skip_word __vbc )
             ( __vb_gone_check lex syms __vbw ( nurl_lex_line lex ) ( nurl_lex_col lex ) )
         }
     } {}
@@ -123295,9 +122856,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s clo_cap_cs ``
     : ~ s __ccr ( nurl_str_cat captured_vars `` )
     : ~ b __ccfirst T
-    : ~ Words __ccr_ws ( words_of __ccr )
-    ~ ( words_left __ccr_ws ) {
-        : s __ccv ( next_word __ccr_ws )
+    ~ != 0 ( nurl_str_len __ccr ) {
+        : s __ccv ( str_first_word __ccr ) = __ccr ( str_skip_word __ccr )
         : s __ccs ( __clo_cs_abs syms ( __clo_cs_ident syms __ccv ) )
         = clo_cap_cs ? __ccfirst ( nurl_str_cat __ccs `` ) ( nurl_str_cat3 clo_cap_cs `;` __ccs )
         = __ccfirst F
@@ -123325,9 +122885,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // but they are read as the holder, which they were stored into, so they
     // join only what the body's effects are asked of; agora #736.)
     : ~ s __cap_hold ``
-    : ~ Words __cap_scan_ws ( words_of __cap_scan )
-    ~ ( words_left __cap_scan_ws ) {
-        : s __cap_w ( peek_word __cap_scan_ws )
+    ~ != 0 ( nurl_str_len __cap_scan ) {
+        : s __cap_w ( str_first_word __cap_scan )
         ? ( __io_note_capture syms closure_fn_name __cap_w ) {
             // (g_io_litcaps is a mutable string global: appended here, in
             // the unsafe __gen_closure_expr, not in the safe helper.)
@@ -123403,9 +122962,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
             : s __cap_ce ? __cap_clo ( __clo_run_attr syms __cap_w `__closure_effects` `le` ) ``
             ? != 0 ( nurl_str_len __cap_ce ) {
                 : ~ s __cer ( __clo_eff_roots __cap_ce )
-                : ~ Words __cer_ws ( words_of __cer )
-                ~ ( words_left __cer_ws ) {
-                    : s __crw ( next_word __cer_ws )
+                ~ != 0 ( nurl_str_len __cer ) {
+                    : s __crw ( str_first_word __cer ) = __cer ( str_skip_word __cer )
                     ? & != 0 ( nurl_str_len ( nurl_sym_get syms __crw ) ) ! ( str_contains_word __cap_heap __crw ) { = __cap_heap ? == 0 ( nurl_str_len __cap_heap ) ( nurl_str_cat __crw `` ) ( nurl_str_cat3 __cap_heap ` ` __crw ) } {}
                 }
             } {}
@@ -123414,7 +122972,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
                 ? != 0 ( nurl_str_len __cap_hn ) { = __cap_hold ( __word_union __cap_hold ( __clo_members_attr __cap_hn `lc` ) ) } {}
             } {}
         } {}
-        ( skip_word __cap_scan_ws )
+        = __cap_scan ( str_skip_word __cap_scan )
     }
 
     // Build inline env struct type (e.g., "{ i64, i64 }") if there are captures.
@@ -123434,9 +122992,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : i env_tk_p ? > captured_count 0 g_env_nfields -1
     ? & & > captured_count 0 ! clo_returned != 0 g_auto_drop_strings {
         : ~ s __tkr ( nurl_str_cat captured_vars `` )
-        : ~ Words __tkr_ws ( words_of __tkr )
-        ~ ( words_left __tkr_ws ) {
-            : s __tkw ( next_word __tkr_ws )
+        ~ != 0 ( nurl_str_len __tkr ) {
+            : s __tkw ( str_first_word __tkr ) = __tkr ( str_skip_word __tkr )
             : s __tkt ( nurl_sym_get syms __tkw )
             // (…and the frame's own: a parameter it does not take over -
             // borrowed or `inout` - is the caller's, which a taken payload
@@ -123790,15 +123347,13 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         : ~ s fvs ( __byref_flag_vars captured_vars syms )
         : ~ s fvts ``
         : ~ s __fvr ( nurl_str_cat fvs `` )
-        : ~ Words __fvr_ws ( words_of __fvr )
-        ~ ( words_left __fvr_ws ) {
-            : s __fv1 ( next_word __fvr_ws )
+        ~ != 0 ( nurl_str_len __fvr ) {
+            : s __fv1 ( str_first_word __fvr ) = __fvr ( str_skip_word __fvr )
             : s __fvt1 ( nurl_sym_get2 syms ( nurl_sym_get2 syms __fv1 `__ptr` ) `__udty` )
             = fvts ? == 0 ( nurl_str_len fvts ) ( nurl_str_cat __fvt1 `` ) ( nurl_str_cat3 fvts ` ` __fvt1 )
         }
-        : ~ Words caps_ws ( words_of caps )
-        ~ ( words_left caps_ws ) {
-            : s cap_name ( peek_word caps_ws )
+        ~ != 0 ( nurl_str_len caps ) {
+            : s cap_name ( str_first_word caps )
             : ~ s cap_type ( nurl_sym_get syms cap_name )
             // (The enclosing binding's slot, before the body's own is
             // defined: __pderiv_alias.)
@@ -123967,15 +123522,14 @@ inline @ gen_slice_literal i lex i syms i cg → s {
                 ( __sb body_syms ( nurl_sym_get2 body_syms cap_name `__ptr` ) `1` )
             } {}
             ( origin_parameter body_syms cap_name + param_count - cap_idx 1 )
-            ( skip_word caps_ws )
+            = caps ( str_skip_word caps )
             = cap_idx + cap_idx 1
         }
         // A by-pointer capture whose binding owns its value: the body
         // drops and owns through the caller's flag (__byref_flag_vars). It
         // is no registration of the body's own — never dropped at its exit.
-        : ~ Words fvs_ws ( words_of fvs )
-        ~ ( words_left fvs_ws ) {
-            : s fv ( next_word fvs_ws )
+        ~ != 0 ( nurl_str_len fvs ) {
+            : s fv ( str_first_word fvs ) = fvs ( str_skip_word fvs )
             : s fvty ( str_first_word fvts ) = fvts ( str_skip_word fvts )
             : s fgep ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print fgep ) ( nurl_print ` = getelementptr ` ) ( nurl_print env_struct_name )
@@ -124003,9 +123557,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         // body moves it out through that flag; run again after the move,
         // it stops (its caller cannot see the move, h239).
         : ~ s ocs ( nurl_str_cat g_nc_own_caps `` )
-        : ~ Words ocs_ws ( words_of ocs )
-        ~ ( words_left ocs_ws ) {
-            : s ov ( next_word ocs_ws )
+        ~ != 0 ( nurl_str_len ocs ) {
+            : s ov ( str_first_word ocs ) = ocs ( str_skip_word ocs )
             : s ovt ( nurl_sym_get syms ov )
             : s ofg ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print ofg ) ( nurl_print ` = getelementptr ` ) ( nurl_print env_struct_name )
@@ -124043,9 +123596,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         // of another function.
         : ~ s svs ( __byref_slot_vars captured_vars syms )
         : ~ s ccs ( nurl_str_cat captured_vars `` )
-        : ~ Words ccs_ws ( words_of ccs )
-        ~ ( words_left ccs_ws ) {
-            : s cv ( next_word ccs_ws )
+        ~ != 0 ( nurl_str_len ccs ) {
+            : s cv ( str_first_word ccs ) = ccs ( str_skip_word ccs )
             ? ( __is_closure_ty ( nurl_sym_get syms cv ) ) {
                 ? ( str_contains_word svs cv ) {} {
                     ( nurl_sym_def body_syms ( nurl_str_cat cv `__envown` ) `` )
@@ -124060,9 +123612,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
                 }
             } {}
         }
-        : ~ Words svs_ws ( words_of svs )
-        ~ ( words_left svs_ws ) {
-            : s sv ( next_word svs_ws )
+        ~ != 0 ( nurl_str_len svs ) {
+            : s sv ( str_first_word svs ) = svs ( str_skip_word svs )
             : s sgep ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print sgep ) ( nurl_print ` = getelementptr ` ) ( nurl_print env_struct_name )
             ( nurl_print `, ` ) ( nurl_print env_struct_name ) ( nurl_print `* ` ) ( nurl_print typed_env )
@@ -124528,15 +124079,13 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : b __cl_used_now clo_in_arg
     // What the env owns left this frame when the closure was made.
     : ~ s __cl_own ( nurl_str_cat g_nc_own_caps `` )
-    : ~ Words __cl_own_ws ( words_of __cl_own )
-    ~ ( words_left __cl_own_ws ) {
-        : s __cl_n ( next_word __cl_own_ws )
+    ~ != 0 ( nurl_str_len __cl_own ) {
+        : s __cl_n ( str_first_word __cl_own ) = __cl_own ( str_skip_word __cl_own )
         ( bck_stash_move __cl_n ( nurl_lex_line lex ) `a closure that may outlive this frame` )
     }
-    : ~ Words __cl_cons_ws ( words_of __cl_cons )
-    ~ ( words_left __cl_cons_ws ) {
-        : s __cl_n ( peek_word __cl_cons_ws )
-        ( skip_word __cl_cons_ws )
+    ~ != 0 ( nurl_str_len __cl_cons ) {
+        : s __cl_n ( str_first_word __cl_cons )
+        = __cl_cons ( str_skip_word __cl_cons )
         // (…or one a closure it captured frees when it runs, __clo_frees_note.)
         ? & | ( str_contains_word captured_vars __cl_n ) ( str_contains_word __cap_heap __cl_n ) ! ( str_contains_word g_nc_own_caps __cl_n ) {
             = __cl_frees ? == 0 ( nurl_str_len __cl_frees ) ( nurl_str_cat __cl_n `` ) ( nurl_str_cat3 __cl_frees ` ` __cl_n )
@@ -124661,9 +124210,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // no longer drops them, and the env's own drop skips them.
     : ~ s clo_released ``
     : ~ s __crv ( nurl_str_cat captured_vars `` )
-    : ~ Words __crv_ws ( words_of __crv )
-    ~ ( words_left __crv_ws ) {
-        : s __cv ( next_word __crv_ws )
+    ~ != 0 ( nurl_str_len __crv ) {
+        : s __cv ( str_first_word __crv ) = __crv ( str_skip_word __crv )
         ? ( nurl_sym_has_word syms `__clo_consumed__` __cv )
         { = clo_released ( nurl_str_cat3 clo_released ` ` __cv )
             // …and to the rule for a closure several threads run at once
@@ -124698,12 +124246,11 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         ? | ( str_contains_word g_nc_flag_caps __ccw ) ( str_contains_word clo_tk_params __ccw ) { ( mem_record_kept_param syms __ccw ) ( bck_record_inferred_sink syms __ccw ) } {}
     }
     : ~ s __cci_r ( nurl_str_cat __cci `` )
-    : ~ Words __cci_r_ws ( words_of __cci_r )
-    ~ ( words_left __cci_r_ws ) {
-        : s __ci1 ( next_word __cci_r_ws )
-        : s __ci2 ( next_word __cci_r_ws )
-        : s __ci3 ( next_word __cci_r_ws )
-        : s __ci4 ( next_word __cci_r_ws )
+    ~ != 0 ( nurl_str_len __cci_r ) {
+        : s __ci1 ( str_first_word __cci_r ) = __cci_r ( str_skip_word __cci_r )
+        : s __ci2 ( str_first_word __cci_r ) = __cci_r ( str_skip_word __cci_r )
+        : s __ci3 ( str_first_word __cci_r ) = __cci_r ( str_skip_word __cci_r )
+        : s __ci4 ( str_first_word __cci_r ) = __cci_r ( str_skip_word __cci_r )
         : i __cip ( __pmove_index syms __ci1 )
         ? & >= __cip 0 ! ( __inout_handle_param syms ( __pmove_param syms __ci1 ) ) {
             ( __park_append syms `__fn_pending_sink_impl__` ( nurl_str_cat4 ( nurl_str_int __cip ) ` ` __ci2 ( nurl_str_cat4 ` ` __ci3 ` ` __ci4 ) ) )
@@ -124717,9 +124264,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // the field over for the scope (mem_ff_slot); through the closure's
     // pointer it cannot.
     : ~ s __cfr ( nurl_str_cat __cfa `` )
-    : ~ Words __cfr_ws ( words_of __cfr )
-    ~ ( words_left __cfr_ws ) {
-        : s __cf ( next_word __cfr_ws )
+    ~ != 0 ( nurl_str_len __cfr ) {
+        : s __cf ( str_first_word __cfr ) = __cfr ( str_skip_word __cfr )
         : s __cfp ( nurl_sym_get2 syms __cf `__ptr` )
         // (One bound from a call whose summary says it never lends owns
         // its value: __binding_owned_now.)
@@ -124740,9 +124286,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     = g_env_join_views ( __keep __cl_jviews )
     ? & clo_returned > captured_count 0 {
         : ~ s __rcv ( nurl_str_cat captured_vars `` )
-        : ~ Words __rcv_ws ( words_of __rcv )
-        ~ ( words_left __rcv_ws ) {
-            : s __cv ( next_word __rcv_ws )
+        ~ != 0 ( nurl_str_len __rcv ) {
+            : s __cv ( str_first_word __rcv ) = __rcv ( str_skip_word __rcv )
             : s __cvt ( nurl_sym_get syms __cv )
             : b __cvk | | | ( __is_handle_ty __cvt ) ( __is_closure_ty __cvt ) ( __type_needs_drop __cvt syms ) ( __ty_holds_view __cvt 0 )
             ? & ( __capture_lends __cv syms ) __cvk
@@ -124756,9 +124301,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
         // …and the parameters a captured view, borrow or closure of this
         // frame was made from (`: s v ( string_data s ) ^ \ … v …`).
         : ~ s __rcp ( __clo_param_lends syms captured_vars )
-        : ~ Words __rcp_ws ( words_of __rcp )
-        ~ ( words_left __rcp_ws ) {
-            : s __pw ( next_word __rcp_ws )
+        ~ != 0 ( nurl_str_len __rcp ) {
+            : s __pw ( str_first_word __rcp ) = __rcp ( str_skip_word __rcp )
             ( __record_param_idx syms `__fn_retclo__` __pw )
         }
     } {}
@@ -124774,9 +124318,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // values is (agora #161).
     ? clo_returned {
         : ~ s __cnr ( nurl_str_cat captured_vars `` )
-        : ~ Words __cnr_ws ( words_of __cnr )
-        ~ ( words_left __cnr_ws ) {
-            : s __cnw ( next_word __cnr_ws )
+        ~ != 0 ( nurl_str_len __cnr ) {
+            : s __cnw ( str_first_word __cnr ) = __cnr ( str_skip_word __cnr )
             : s __cnt ( nurl_sym_get syms __cnw )
             // (…one it owns outright: a binding that borrows or wraps what a
             // parameter lends is not released here.)
@@ -124793,9 +124336,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // owned one value (agora #463).
     ? != 0 ( nurl_str_len clo_rshare ) {
         : ~ s __crs ( nurl_str_cat captured_vars `` )
-        : ~ Words __crs_ws ( words_of __crs )
-        ~ ( words_left __crs_ws ) {
-            : s __crw ( next_word __crs_ws )
+        ~ != 0 ( nurl_str_len __crs ) {
+            : s __crw ( str_first_word __crs ) = __crs ( str_skip_word __crs )
             ? & ( str_contains_word clo_rshare __crw ) ! ( str_contains_word clo_shared __crw ) { = clo_shared ( nurl_str_cat3 clo_shared ` ` __crw ) } {}
         }
     } {}
@@ -124811,9 +124353,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     ? || != 0 ( nurl_str_len clo_tk_cands ) clo_gone_asked {
         : ~ b __tkany F
         : ~ s __tkr2 ( nurl_str_cat clo_released `` )
-        : ~ Words __tkr2_ws ( words_of __tkr2 )
-        ~ ( words_left __tkr2_ws ) {
-            : s __tkw2 ( next_word __tkr2_ws )
+        ~ != 0 ( nurl_str_len __tkr2 ) {
+            : s __tkw2 ( str_first_word __tkr2 ) = __tkr2 ( str_skip_word __tkr2 )
             ? ( str_contains_word clo_tk_cands __tkw2 ) { = __tkany T } {}
         }
         : s __tkm `a closure that gave away a value it captured was run again\00`
@@ -124967,9 +124508,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // it asks, __iter_closure_check).
     : ~ s __cl_asg ``
     : ~ s __cl_asr ( nurl_str_cat g_clo_assigned `` )
-    : ~ Words __cl_asr_ws ( words_of __cl_asr )
-    ~ ( words_left __cl_asr_ws ) {
-        : s __cla ( next_word __cl_asr_ws )
+    ~ != 0 ( nurl_str_len __cl_asr ) {
+        : s __cla ( str_first_word __cl_asr ) = __cl_asr ( str_skip_word __cl_asr )
         ? ( str_contains_word captured_vars __cla ) { = __cl_asg ? == 0 ( nurl_str_len __cl_asg ) ( nurl_str_cat __cla `` ) ( nurl_str_cat3 __cl_asg ` ` __cla ) } {}
     }
     // (…and what the closures it runs give a new value, agora #445.)
@@ -124979,9 +124519,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // argument is refused too, agora #339.)
     : ~ s __cl_fr ``
     : ~ s __cl_frr ( nurl_str_cat g_clo_fld_roots `` )
-    : ~ Words __cl_frr_ws ( words_of __cl_frr )
-    ~ ( words_left __cl_frr_ws ) {
-        : s __clf ( next_word __cl_frr_ws )
+    ~ != 0 ( nurl_str_len __cl_frr ) {
+        : s __clf ( str_first_word __cl_frr ) = __cl_frr ( str_skip_word __cl_frr )
         ? ( str_contains_word captured_vars __clf ) { = __cl_fr ? == 0 ( nurl_str_len __cl_fr ) ( nurl_str_cat __clf `` ) ( nurl_str_cat3 __cl_fr ` ` __clf ) } {}
     }
     ( nurl_sym_def syms `__last_closure_fldroots__` __cl_fr )
@@ -125028,9 +124567,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // somewhere that is, it dangled.
     ? & != 0 __sx_me != g_borrowck 0 {
         : ~ s __ncv ( nurl_str_cat captured_vars `` )
-        : ~ Words __ncv_ws ( words_of __ncv )
-        ~ ( words_left __ncv_ws ) {
-            : s __nw ( next_word __ncv_ws )
+        ~ != 0 ( nurl_str_len __ncv ) {
+            : s __nw ( str_first_word __ncv ) = __ncv ( str_skip_word __ncv )
             : s __nt ( nurl_sym_get syms __nw )
             ? & & & & | ! ( str_contains_word clo_released __nw ) ( str_contains_word g_nc_flag_caps __nw ) ! ( str_contains_word g_nc_own_caps __nw ) ! ( __is_capture_byref __nw syms ) ! ( __is_handle_ty __nt ) ( __nc_drop_ty __nt ) {
                 = __cap_sx ( __sx_join __cap_sx ( nurl_str_cat3 `\\(` __nw `)` ) )
@@ -125046,9 +124584,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // body only gives a new value needs no value of its own (agora #358).
     ? != g_borrowck 0 {
         : ~ s __crd ( nurl_str_cat captured_vars `` )
-        : ~ Words __crd_ws ( words_of __crd )
-        ~ ( words_left __crd_ws ) {
-            : s __cw ( next_word __crd_ws )
+        ~ != 0 ( nurl_str_len __crd ) {
+            : s __cw ( str_first_word __crd ) = __crd ( str_skip_word __crd )
             ? & | ( str_contains_word g_clo_assigned __cw ) ( str_contains_word g_clo_fld_roots __cw ) ! ( str_contains_word g_clo_read __cw ) {} { ( bck_note_read __cw ) }
         }
     } {}
@@ -125083,10 +124620,9 @@ inline @ gen_slice_literal i lex i syms i cg → s {
 @ __word_pos s list s w → i {
     : ~ s r ( nurl_str_cat list `` )
     : ~ i k 1
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        ? ( seq ( peek_word r_ws ) w ) { ^ k } {}
-        ( skip_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        ? ( seq ( str_first_word r ) w ) { ^ k } {}
+        = r ( str_skip_word r )
         = k + k 1
     }
     ^ 0
@@ -125112,11 +124648,10 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     ? == 0 ( nurl_str_len word_list ) ^ F {}
 
     : ~ s remaining ( nurl_str_cat word_list `` )
-    : ~ Words remaining_ws ( words_of remaining )
-    ~ ( words_left remaining_ws ) {
-        : s current_word ( peek_word remaining_ws )
+    ~ != 0 ( nurl_str_len remaining ) {
+        : s current_word ( str_first_word remaining )
         ? ( seq current_word target ) ^ T {}
-        ( skip_word remaining_ws )
+        = remaining ( str_skip_word remaining )
     }
     F
 }
@@ -125150,9 +124685,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ b exact T
     : ~ i last 0
     : ~ s rest ( nurl_str_cat idx `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : i ix ( nurl_str_to_int ( next_word rest_ws ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i ix ( nurl_str_to_int ( str_first_word rest ) ) = rest ( str_skip_word rest )
         ? > ix last { = last ix } {}
     }
     ~ & != ( nurl_lex_type lex ) TT_RPAREN != ( nurl_lex_type lex ) TT_EOF {
@@ -125389,9 +124923,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
 @ __cs_cut s list i l b keep_l → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i wl ( nurl_str_to_int w )
         ? | < wl l & keep_l == wl l {
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w )
@@ -125490,9 +125023,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // parameter stays out: `. p j` indexes p by the value `j`.)
     : ~ s __cpn ( nurl_str_cat closure_params `` )
     : ~ s __cpt ( nurl_str_cat closure_ptypes `` )
-    : ~ Words __cpn_ws ( words_of __cpn )
-    ~ ( words_left __cpn_ws ) {
-        : s __pn ( next_word __cpn_ws )
+    ~ != 0 ( nurl_str_len __cpn ) {
+        : s __pn ( str_first_word __cpn ) = __cpn ( str_skip_word __cpn )
         : s __pt ( seplist_first __cpt ) = __cpt ( seplist_rest __cpt )
         ? ( __clo_scan_struct_ty outer_syms ( nurl_llty __pt ) ) { = g_clo_scan_structs ( __keep ( nurl_str_cat3 g_clo_scan_structs ` ` __pn ) ) } {}
     }
@@ -125606,9 +125138,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
             } {}
             ? == pblvl lvl {
                 : ~ s pr ( nurl_str_cat pbind `` )
-                : ~ Words pr_ws ( words_of pr )
-                ~ ( words_left pr_ws ) {
-                    : s pw ( next_word pr_ws )
+                ~ != 0 ( nurl_str_len pr ) {
+                    : s pw ( str_first_word pr ) = pr ( str_skip_word pr )
                     = bl ( __cs_push bl nl pw )
                 }
                 = pbind `` = pblvl -1
@@ -125786,9 +125317,8 @@ inline @ gen_slice_literal i lex i syms i cg → s {
                     // A binding handed to an `inout` parameter is changed.
                     ? == tt TT_LPAREN {
                         : ~ s ios ( __clo_scan_inout_call lex outer_syms closure_params )
-                        : ~ Words ios_ws ( words_of ios )
-                        ~ ( words_left ios_ws ) {
-                            : s iv ( next_word ios_ws )
+                        ~ != 0 ( nurl_str_len ios ) {
+                            : s iv ( str_first_word ios ) = ios ( str_skip_word ios )
                             ? & ! ( str_contains_word assigned iv ) ! ( __cs_bound bl iv ) { = assigned ( nurl_str_cat3 assigned ` ` iv ) } {}
                         }
                     } {}
@@ -126238,37 +125768,6 @@ unsafe @ str_skip_word s str → s {
 // one byte past it.
 @ __word_end ( Slice u ) list i pos → i { ^ ( __byte_end list pos 32 ) }
 
-// A walk over a space-separated list, from word to word in the list itself:
-//
-//     : ~ Words ws ( words_of list )
-//     ~ ( words_left ws ) { : s w ( next_word ws ) … }
-//
-// The list must stand while it is walked. What a symbol table hands back does, whatever the
-// loop's body puts in its place: it is interned for the whole compile.
-: Words { ( Slice u ) list i at }
-
-@ words_of s list → Words { ^ @ Words { ( slice_of_str list ) 0 } }
-
-@ words_left Words w → b { ^ < . w at . . w list len }
-
-// The word the walk is at, empty at the list's end.
-@ peek_word Words w → s { ^ ( __span_dup . w list . w at ( __word_end . w list . w at ) ) }
-
-@ skip_word inout Words w → v {
-    : i e ( __word_end . w list . w at )
-    = . w at ? < e . . w list len + e 1 e
-}
-
-// Both: the word, and on to the one behind it.
-@ next_word inout Words w → s {
-    : i a . w at
-    : i e ( __word_end . w list a )
-    = . w at ? < e . . w list len + e 1 e
-    ^ ( __span_dup . w list a e )
-}
-
-@ words_end inout Words w → v { = . w at . . w list len }
-
 // The word at `pos` of `list`, for a walk whose list changes under it.
 @ __word_from s list i pos → s {
     : ( Slice u ) v ( slice_of_str list )
@@ -126495,9 +125994,8 @@ unsafe @ str_word_index s list s word → i {
         : s pfx ( nurl_str_cat3 ( nurl_str_cat3 g_io_curlit `=` name ) `=` `` )
         : ~ s out ``
         : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__fn_io_caps__` ) `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
             ? != 0 ( nurl_str_starts w pfx ) {
                 : s r ( nurl_str_slice w ( nurl_str_len pfx ) - ( nurl_str_len w ) ( nurl_str_len pfx ) )
                 ? ! ( str_contains_word out r ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat r `` ) ( nurl_str_cat3 out ` ` r ) } {}
@@ -126516,9 +126014,8 @@ unsafe @ str_word_index s list s word → i {
 // Records the capture's ROOT (resolved at this site), not the spelling.
 @ __io_note_lituse i syms s name → v {
     : ~ s rrest ( nurl_str_cat ( __io_root_at syms name ) `` )
-    : ~ Words rrest_ws ( words_of rrest )
-    ~ ( words_left rrest_ws ) {
-        : s rt ( next_word rrest_ws )
+    ~ != 0 ( nurl_str_len rrest ) {
+        : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
         : s lu ( nurl_sym_get syms `__fn_io_lituse__` )
         ( nurl_sym_set_deep syms `__fn_io_lituse__`
         ( __word_add lu ( nurl_str_cat3 g_io_curlit `=` rt ) ) )
@@ -126576,9 +126073,8 @@ unsafe @ str_word_index s list s word → i {
                 // name lets a use inside the literal body find its root
                 // (rule 3), the root is what the invoke-only set reasons about.
                 : ~ s rrest ( nurl_str_cat ( __io_root_at syms name ) `` )
-                : ~ Words rrest_ws ( words_of rrest )
-                ~ ( words_left rrest_ws ) {
-                    : s rt ( next_word rrest_ws )
+                ~ != 0 ( nurl_str_len rrest ) {
+                    : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
                     : s cs ( nurl_sym_get syms `__fn_io_caps__` )
                     ( nurl_sym_set_deep syms `__fn_io_caps__`
                     ( __word_add cs ( nurl_str_cat3 ( nurl_str_cat3 litid `=` name ) `=` rt ) ) )
@@ -126623,9 +126119,8 @@ unsafe @ str_word_index s list s word → i {
     ? ( str_contains_word cur root ) {
         : ~ s out ``
         : ~ s rest ( nurl_str_cat cur `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
             ? ! ( seq w root ) { = out ( __word_add out w ) } {}
         }
         ( nurl_sym_set_deep syms `__fn_param_valueread__` out )
@@ -126653,9 +126148,8 @@ unsafe @ str_word_index s list s word → i {
     : ~ i wi 0
     : ~ s rp ``
     : ~ s rc ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? == wi 0 { = rp w } {}
         ? == wi 1 { = rc w } {}
         ? == wi 3 {
@@ -126692,9 +126186,8 @@ unsafe @ str_word_index s list s word → i {
             : s f ( __next_word rest_v rest_p )
             : s edges ( nurl_sym_get g_pending_impl ( nurl_str_cat `ioedge##` f ) )
             : ~ s crest ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `iocand##` f ) ) `` )
-            : ~ Words crest_ws ( words_of crest )
-            ~ ( words_left crest_ws ) {
-                : s pidx ( next_word crest_ws )
+            ~ != 0 ( nurl_str_len crest ) {
+                : s pidx ( str_first_word crest ) = crest ( str_skip_word crest )
                 ? ! ( nurl_sym_has_word g_fn_invoke_only f pidx ) {
                     ? ( __io_edges_ok syms edges pidx ) {
                         ( nurl_sym_def g_fn_invoke_only f
@@ -126722,10 +126215,9 @@ unsafe @ str_word_index s list s word → i {
     : ~ s epidx ``
     : ~ s erest ( nurl_str_cat edges `` )
     : ~ i wi 0
-    : ~ Words erest_ws ( words_of erest )
-    ~ ( words_left erest_ws ) {
-        : s w ( peek_word erest_ws )
-        ( skip_word erest_ws )
+    ~ != 0 ( nurl_str_len erest ) {
+        : s w ( str_first_word erest )
+        = erest ( str_skip_word erest )
         ? == 0 wi { = epidx ( __word_add epidx w ) } {}
         = wi ? == wi 3 0 + wi 1
     }
@@ -126733,10 +126225,9 @@ unsafe @ str_word_index s list s word → i {
     : ~ s cand ``
     : ~ s names ( nurl_str_cat ( nurl_sym_get syms `__fn_param_names__` ) `` )
     : ~ i idx 0
-    : ~ Words names_ws ( words_of names )
-    ~ ( words_left names_ws ) {
-        : s p ( peek_word names_ws )
-        ( skip_word names_ws )
+    ~ != 0 ( nurl_str_len names ) {
+        : s p ( str_first_word names )
+        = names ( str_skip_word names )
         : s iw ( nurl_str_int idx )
         ? ! ( str_contains_word hard p ) {
             ? ( str_contains_word epidx iw ) {
@@ -126778,9 +126269,8 @@ unsafe @ str_word_index s list s word → i {
 // Cold: called only for a name in the deferred set.
 @ __io_mark_roots i syms s name → v {
     : ~ s rrest ( nurl_str_cat ( __io_roots_of syms name ) `` )
-    : ~ Words rrest_ws ( words_of rrest )
-    ~ ( words_left rrest_ws ) {
-        : s rt ( next_word rrest_ws )
+    ~ != 0 ( nurl_str_len rrest ) {
+        : s rt ( str_first_word rrest ) = rrest ( str_skip_word rrest )
         : s cur ( nurl_sym_get syms `__fn_param_valueread__` )
         ? ! ( str_contains_word cur rt ) {
             ( nurl_sym_set_deep syms `__fn_param_valueread__` ( __word_add cur rt ) )
@@ -126887,9 +126377,8 @@ unsafe @ str_word_index s list s word → i {
     // the argument's source and moves nothing; agora #346.)
     ? & < ( __param_index syms name ) 0 ! ( __type_needs_drop ( nurl_sym_get syms name ) syms ) {
         : ~ s ps ( nurl_str_cat ( __recd syms name `__paramsrc` ) `` )
-        : ~ Words ps_ws ( words_of ps )
-        ~ ( words_left ps_ws ) {
-            : s pw ( next_word ps_ws )
+        ~ != 0 ( nurl_str_len ps ) {
+            : s pw ( str_first_word ps ) = ps ( str_skip_word ps )
             ? & >= ( __param_index syms pw ) 0 ! ( __type_needs_drop ( nurl_sym_get syms pw ) syms ) { ( mem_record_kept_param syms pw ) } {}
         }
     } {}
@@ -127110,9 +126599,8 @@ unsafe @ str_word_index s list s word → i {
     : s up ( mem_udrop_ptr_of syms name )
     ? == 0 ( nurl_str_len up ) { ^ F } {}
     : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    : ~ Words al_ws ( words_of al )
-    ~ ( words_left al_ws ) {
-        : s w ( next_word al_ws )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
         : i k ( __param_index syms ( nurl_sym_get2 syms w `__pname` ) )
         ? && && >= k 0 ( str_contains_word sinks ( nurl_str_int k ) ) ! ( __part_src syms up w ) { ^ T } {}
     }
@@ -127232,9 +126720,8 @@ unsafe @ str_word_index s list s word → i {
     : ~ s out ``
     : ~ s rest ( nurl_sym_get syms `__fn_param_names__` )
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ( __scalar_ty ( nurl_sym_get syms w ) ) == 0 ( nurl_sym_len2 syms w `__inout` ) {
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_int k ) ( __cat2_int out ` ` k )
         } {}
@@ -127734,10 +127221,9 @@ unsafe @ str_word_index s list s word → i {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat arg_refdepths `` )
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? > ( nurl_str_to_int w ) 0
         { : s kw ( nurl_str_int k )
             = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat kw `` )
@@ -127756,10 +127242,9 @@ unsafe @ str_word_index s list s word → i {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat arg_idents `` )
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : i pi ( __param_index syms w )
         ? >= pi 0
         { : s rec ( nurl_str_cat3 ( nurl_str_int k ) ` ` w )
@@ -127822,10 +127307,9 @@ unsafe @ str_word_index s list s word → i {
 @ bck_record_ret_param_list i syms s names → v {
     : s all ( bck_carriers_of_list syms names )
     : ~ s rest ( nurl_str_cat all `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ( bck_record_ret_param syms w )
     }
 }
@@ -127922,10 +127406,9 @@ unsafe @ str_word_index s list s word → i {
     : s fwc ( str_first_word ( nurl_sym_get syms `__last_call_forward__` ) )
     : ~ s rp ( nurl_sym_get syms `__last_call_param_args__` )
     : ~ s out ``
-    : ~ Words rp_ws ( words_of rp )
-    ~ ( words_left rp_ws ) {
-        : s ai ( next_word rp_ws )
-        : s pn ( next_word rp_ws )
+    ~ != 0 ( nurl_str_len rp ) {
+        : s ai ( str_first_word rp ) = rp ( str_skip_word rp )
+        : s pn ( str_first_word rp ) = rp ( str_skip_word rp )
         : i pi ( __param_index syms pn )
         ? >= pi 0 {
             : s rec ( nurl_str_cat4 fwc `:` ai ( __cat_int `:` pi ) )
@@ -128043,10 +127526,9 @@ unsafe @ str_word_index s list s word → i {
 @ bck_nth_word s list i idx → s {
     : ~ s rest ( nurl_str_cat list `` )
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? == k idx { ^ w } {}
         = k + k 1
     }
@@ -128070,10 +127552,9 @@ unsafe @ str_word_index s list s word → i {
 @ __phi_ids_union s a s b → s {
     : ~ s out ( nurl_str_cat a `` )
     : ~ s rest ( nurl_str_cat b `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? | == 0 ( nurl_str_len w ) ( str_contains_word out w ) {}
         { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` )
             ( nurl_str_cat3 out ` ` w ) }
@@ -128085,10 +127566,9 @@ unsafe @ str_word_index s list s word → i {
     : ~ s out ``
     ? == 0 ( nurl_str_len ret_alias ) { ^ out } {}
     : ~ s rest ( nurl_str_cat ret_alias `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : s nm ( bck_nth_word arg_idents ( nurl_str_to_int w ) )
         ? & & != 0 ( nurl_str_len nm ) ! ( seq nm `-` )
         ! ( str_contains_word out nm )
@@ -128103,9 +127583,8 @@ unsafe @ str_word_index s list s word → i {
 // are no bare name and may lend what they read)?
 @ __lend_pos_unnamed s positions s lendy → b {
     : ~ s rest ( nurl_str_cat positions `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( str_contains_word lendy w ) { ^ T } {}
     }
     ^ F
@@ -128114,10 +127593,9 @@ unsafe @ str_word_index s list s word → i {
 @ bck_max_ret_refdepth s ret_params s arg_refdepths → i {
     : ~ i best 0
     : ~ s rest ( nurl_str_cat ret_params `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : s rdw ( bck_nth_word arg_refdepths ( nurl_str_to_int w ) )
         : i rd ? == 0 ( nurl_str_len rdw ) 0 ( nurl_str_to_int rdw )
         ? > rd best { = best rd } {}
@@ -128224,9 +127702,8 @@ unsafe @ str_word_index s list s word → i {
 @ mem_settle_scratch i syms → v {
     : s fnm ( nurl_sym_get syms `__fn_self_name__` )
     : ~ s objs ( nurl_sym_get syms `__fn_scratch_objs__` )
-    : ~ Words objs_ws ( words_of objs )
-    ~ ( words_left objs_ws ) {
-        : s obj ( next_word objs_ws )
+    ~ != 0 ( nurl_str_len objs ) {
+        : s obj ( str_first_word objs ) = objs ( str_skip_word objs )
         : b freed != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `stfree##` fnm `##` obj ) )
         : b ret != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `stret##` fnm `##` obj ) )
         : b scratch & freed ! ret
@@ -128234,9 +127711,8 @@ unsafe @ str_word_index s list s word → i {
         ( __park_append g_pending_impl `scrflags` ( nurl_str_cat3 n ` ` ? scratch `true` `false` ) )
         ? ! scratch {
             : ~ s ps ( nurl_sym_get g_pending_impl ( nurl_str_cat4 `stp##` fnm `##` obj ) )
-            : ~ Words ps_ws ( words_of ps )
-            ~ ( words_left ps_ws ) {
-                : s pn ( next_word ps_ws )
+            ~ != 0 ( nurl_str_len ps ) {
+                : s pn ( str_first_word ps ) = ps ( str_skip_word ps )
                 ( mem_record_kept_param syms pn )
                 ( __record_param_idx syms `__fn_inferred_handkeep__` pn )
             }
@@ -128667,9 +128143,8 @@ unsafe @ str_word_index s list s word → i {
 @ __words_common s a s b → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat a `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( str_contains_word b w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
     ^ out
@@ -129039,9 +128514,8 @@ unsafe inline @ __ic_kept i k i f → s {
 @ __rpg_mask i f s words → i {
     : ~ i m 0
     : ~ s rest ( nurl_str_cat words `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : i c0 ? == 0 ( nurl_str_len w ) 0 ( nurl_str_get w 0 )
         ? & >= c0 48 <= c0 57 { = m | m ( __rpg_bit f ( nurl_str_to_int w ) ) } {}
     }
@@ -129091,9 +128565,8 @@ unsafe inline @ __ic_kept i k i f → s {
         : s fn ( __next_word fr_v fr_p )
         : i f ( __rpg_fn_id fn )
         : ~ s er ( nurl_sym_get g_pending_impl ( nurl_str_cat `retfwd##` fn ) )
-        : ~ Words er_ws ( words_of er )
-        ~ ( words_left er_ws ) {
-            : s e ( next_word er_ws )
+        ~ != 0 ( nurl_str_len er ) {
+            : s e ( str_first_word er ) = er ( str_skip_word er )
             : i c1 ( nurl_str_find e `:` )
             : s tail ( nurl_str_slice e + c1 1 - - ( nurl_str_len e ) c1 1 )
             : i c2 ( nurl_str_find tail `:` )
@@ -129239,15 +128712,13 @@ unsafe inline @ __ic_kept i k i f → s {
 @ __rpg_dyn_refresh i v → b {
     : ~ s fns ( __dyn_impl_fns ( __rpg_fname v ) )
     : ~ b grew F
-    : ~ Words fns_ws ( words_of fns )
-    ~ ( words_left fns_ws ) {
-        : s fn ( next_word fns_ws )
+    ~ != 0 ( nurl_str_len fns ) {
+        : s fn ( str_first_word fns ) = fns ( str_skip_word fns )
         : i c ( nurl_sym_int g_rpg_fid fn )
         ? >= c 0 {
             : ~ s rows `2 4 5 6 12 14 16`
-            : ~ Words rows_ws ( words_of rows )
-            ~ ( words_left rows_ws ) {
-                : i k ( nurl_str_to_int ( next_word rows_ws ) )
+            ~ != 0 ( nurl_str_len rows ) {
+                : i k ( nurl_str_to_int ( str_first_word rows ) ) = rows ( str_skip_word rows )
                 : i was ( __rpg_fget v k )
                 : i now | was ( __rpg_fget c k )
                 ? != now was { ( __rpg_fset v k now ) = grew T } {}
@@ -129412,9 +128883,8 @@ unsafe inline @ __ic_kept i k i f → s {
             // …and the callers of each virtual g is an impl of, where the
             // union grew (Agora #699).
             : ~ s dvs ( nurl_sym_get dvm ( __rpg_fname g ) )
-            : ~ Words dvs_ws ( words_of dvs )
-            ~ ( words_left dvs_ws ) {
-                : i v ( nurl_str_to_int ( next_word dvs_ws ) )
+            ~ != 0 ( nurl_str_len dvs ) {
+                : i v ( nurl_str_to_int ( str_first_word dvs ) ) = dvs ( str_skip_word dvs )
                 ? ( __rpg_dyn_refresh v ) {
                     : ~ i vci ( nt_get ccnt v )
                     : i vce ( nt_get ccnt + v 1 )
@@ -129607,9 +129077,8 @@ unsafe inline @ __ic_kept i k i f → s {
     : s args ? || == 0 ( nurl_str_len g_inst_tmpl ) == 0 ( nurl_str_starts fname g_inst_tmpl ) `` ( nurl_str_slice fname ( nurl_str_len g_inst_tmpl ) - ( nurl_str_len fname ) ( nurl_str_len g_inst_tmpl ) )
     : ~ s rest ( nurl_sym_get g_fn_opens `#body` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? < ( nurl_str_find args w ) 0 { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
     ? != 0 ( nurl_str_len out ) {
@@ -129667,10 +129136,9 @@ unsafe inline @ __ic_kept i k i f → s {
     : ~ i m 0
     ? != 0 g_fn_hparams {
         : ~ s rest ( nurl_str_cat ( nurl_sym_get g_fn_hparams nm ) `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( peek_word rest_ws )
-            ( skip_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest )
+            = rest ( str_skip_word rest )
             : i c ( nurl_str_find w `:` )
             : i k ( nurl_str_to_int ( nurl_str_slice w 0 c ) )
             ? <= k 62 {
@@ -129779,9 +129247,8 @@ unsafe inline @ __ic_kept i k i f → s {
             ? & >= fid 0 < fid n {
                 : i fm ( __fn_sync_params fnm )
                 : ~ s es ( nurl_sym_get g_irealloc_edges fnm )
-                : ~ Words es_ws ( words_of es )
-                ~ ( words_left es_ws ) {
-                    : s ew ( next_word es_ws )
+                ~ != 0 ( nurl_str_len es ) {
+                    : s ew ( str_first_word es ) = es ( str_skip_word es )
                     : i c1 ( nurl_str_find ew `:` )
                     : i k ( nurl_str_to_int ( nurl_str_slice ew 0 c1 ) )
                     : i kb ? <= k 62 << 1 k 0
@@ -129823,9 +129290,8 @@ unsafe inline @ __ic_kept i k i f → s {
 @ __ire_has_param s f s k → b {
     : s pre ( nurl_str_cat k `:` )
     : ~ s es ( nurl_sym_get g_irealloc_edges f )
-    : ~ Words es_ws ( words_of es )
-    ~ ( words_left es_ws ) {
-        : s w ( next_word es_ws )
+    ~ != 0 ( nurl_str_len es ) {
+        : s w ( str_first_word es ) = es ( str_skip_word es )
         ? != 0 ( nurl_str_starts w pre ) { ^ T } {}
     }
     ^ F
@@ -130308,12 +129774,11 @@ unsafe inline @ __ic_kept i k i f → s {
 @ __unc_at s reg → s {
     ? == 0 g_unc_n { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s rest ( nurl_sym_get g_fn_escapes `__unc__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s r ( next_word rest_ws )
-        : s l ( next_word rest_ws )
-        : s c ( next_word rest_ws )
-        : s y ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s l ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s y ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq r reg ) { ^ ( nurl_str_cat3 l ` ` ( nurl_str_cat3 c ` ` y ) ) } {}
     }
     ^ ( nurl_str_cat `` `` )
@@ -130828,12 +130293,11 @@ unsafe @ subst_source s src s from s to → s {
 @ __assoc_val s bindings s name → s {
     : ~ s found ``
     : ~ s rest ( nurl_str_cat bindings `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( peek_word rest_ws )
-        ( skip_word rest_ws )
-        : s vl ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        : s vl ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? ( seq nm name ) { = found vl } {}
     }
     ^ found
@@ -130846,12 +130310,11 @@ unsafe @ subst_source s src s from s to → s {
 @ subst_assoc s src s bindings → s {
     : ~ s result ( nurl_str_cat src `` )
     : ~ s rest ( nurl_str_cat bindings `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( peek_word rest_ws )
-        ( skip_word rest_ws )
-        : s vl ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        : s vl ( str_first_word rest )
+        = rest ( str_skip_word rest )
         = result ( subst_source_raw result nm vl )
     }
     ^ result
@@ -131088,10 +130551,9 @@ unsafe @ __tb_tok i lex → v {
     : ~ s probe ( nurl_str_cat sig `` )
     : ~ s tpr ( nurl_sym_get2 g_generic_syms fname `__tparams` )
     : ~ i tk 0
-    : ~ Words tpr_ws ( words_of tpr )
-    ~ ( words_left tpr_ws ) {
-        : s tp ( peek_word tpr_ws )
-        ( skip_word tpr_ws )
+    ~ != 0 ( nurl_str_len tpr ) {
+        : s tp ( str_first_word tpr )
+        = tpr ( str_skip_word tpr )
         = probe ( subst_source probe tp ( __cat_int `__ntv` tk ) )
         = tk + tk 1
     }
@@ -131124,10 +130586,9 @@ unsafe @ __tb_tok i lex → v {
     : ~ s tpr ( nurl_sym_get2 g_generic_syms fname `__tparams` )
     ? == 0 ( nurl_str_len tpr ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ i tk 0
-    : ~ Words tpr_ws ( words_of tpr )
-    ~ ( words_left tpr_ws ) {
-        : s tp ( peek_word tpr_ws )
-        ( skip_word tpr_ws )
+    ~ != 0 ( nurl_str_len tpr ) {
+        : s tp ( str_first_word tpr )
+        = tpr ( str_skip_word tpr )
         = probe ( subst_source probe tp ( __cat_int `__ntv` tk ) )
         = tk + tk 1
     }
@@ -131155,10 +130616,9 @@ unsafe @ __tb_tok i lex → v {
 @ __generic_view_sinks s fname s targs → s {
     : ~ s rest ( nurl_sym_get g_generic_syms ( nurl_str_cat fname `__sink_tvk` ) )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s ent ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s ent ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : i c ( nurl_str_find ent `:` )
         : s ix ( nurl_str_slice ent 0 c )
         : i k ( nurl_str_to_int ( nurl_str_slice ent + c 1 - - ( nurl_str_len ent ) c 1 ) )
@@ -131175,10 +130635,9 @@ unsafe @ __tb_tok i lex → v {
     ? == 0 ( nurl_str_len drop ) { ^ ( nurl_str_cat ws `` ) } {}
     : ~ s rest ( nurl_str_cat ws `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? ! ( str_contains_word drop w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
     ^ out
@@ -131413,10 +130872,9 @@ unsafe @ __tb_tok i lex → v {
     : ~ s subst_src ( nurl_str_cat gsrc `` )
     : ~ s tp_rest ( nurl_str_cat tparams `` )
     : ~ s ta_rest ( nurl_str_cat type_args `` )
-    : ~ Words tp_rest_ws ( words_of tp_rest )
-    ~ ( words_left tp_rest_ws ) {
-        : s tp ( peek_word tp_rest_ws )
-        ( skip_word tp_rest_ws )
+    ~ != 0 ( nurl_str_len tp_rest ) {
+        : s tp ( str_first_word tp_rest )
+        = tp_rest ( str_skip_word tp_rest )
         : s ta ( str_first_word ta_rest )
         = ta_rest ( str_skip_word ta_rest )
         = subst_src ( subst_source subst_src tp ta )
@@ -131926,10 +131384,9 @@ unsafe @ __tb_tok i lex → v {
     ? == 0 ( nurl_str_len tparams ) { ^ } {}
     : ~ i want 0
     : ~ s w ( nurl_str_cat tparams `` )
-    : ~ Words w_ws ( words_of w )
-    ~ ( words_left w_ws ) {
-        ? != 0 ( nurl_str_len ( peek_word w_ws ) ) { = want + want 1 } {}
-        ( skip_word w_ws )
+    ~ != 0 ( nurl_str_len w ) {
+        ? != 0 ( nurl_str_len ( str_first_word w ) ) { = want + want 1 } {}
+        = w ( str_skip_word w )
     }
     ? | == want 0 == want supplied { ^ } {}
     ( die_pos lex tline tcol ( nurl_str_cat
@@ -132016,10 +131473,9 @@ unsafe @ __tb_tok i lex → v {
         // a type made of one — `( Wrap ?A )`, `( Wrap ( Pair A i ) )`.)
         : ~ s ta_chk ( nurl_str_cat ta_list `` )
         : ~ b skip F
-        : ~ Words ta_chk_ws ( words_of ta_chk )
-        ~ & ( words_left ta_chk_ws ) ! skip {
-            : s ta ( peek_word ta_chk_ws )
-            ( skip_word ta_chk_ws )
+        ~ & != 0 ( nurl_str_len ta_chk ) ! skip {
+            : s ta ( str_first_word ta_chk )
+            = ta_chk ( str_skip_word ta_chk )
             // (What is no type is refused where it is written, parse_type's.)
             ? | ! ( __ta_names_type ta ) ( __ta_abstract syms ta ) { = skip T } {}
         }
@@ -132027,10 +131483,9 @@ unsafe @ __tb_tok i lex → v {
         : ~ s mangled ( nurl_str_cat sname `` )
         : ~ s tp_r ( nurl_str_cat tparams `` )
         : ~ s ta_r ( nurl_str_cat ta_list `` )
-        : ~ Words tp_r_ws ( words_of tp_r )
-        ~ & ( words_left tp_r_ws ) != 0 ( nurl_str_len ta_r ) {
-            : s tp ( peek_word tp_r_ws )
-            ( skip_word tp_r_ws )
+        ~ & != 0 ( nurl_str_len tp_r ) != 0 ( nurl_str_len ta_r ) {
+            : s tp ( str_first_word tp_r )
+            = tp_r ( str_skip_word tp_r )
             : s ta ( str_first_word ta_r )
             = ta_r ( str_skip_word ta_r )
             = mangled ( nurl_str_cat mangled
@@ -132052,10 +131507,9 @@ unsafe @ __tb_tok i lex → v {
                 : ~ s subst ( nurl_str_cat body `` )
                 : ~ s tp_r2 ( nurl_str_cat tparams `` )
                 : ~ s ta_r2 ( nurl_str_cat ta_list `` )
-                : ~ Words tp_r2_ws ( words_of tp_r2 )
-                ~ & ( words_left tp_r2_ws ) != 0 ( nurl_str_len ta_r2 ) {
-                    : s tp ( peek_word tp_r2_ws )
-                    ( skip_word tp_r2_ws )
+                ~ & != 0 ( nurl_str_len tp_r2 ) != 0 ( nurl_str_len ta_r2 ) {
+                    : s tp ( str_first_word tp_r2 )
+                    = tp_r2 ( str_skip_word tp_r2 )
                     : s ta ( str_first_word ta_r2 )
                     = ta_r2 ( str_skip_word ta_r2 )
                     = subst ( subst_source_raw subst tp ta )
@@ -132186,9 +131640,8 @@ unsafe @ __tb_tok i lex → v {
 // of results is new: refused until it is.
 @ __result_arg_check s fname s type_args i syms s file i line i col → v {
     : ~ s rest ( nurl_str_cat type_args `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? >= ( nurl_str_find w `rs_` ) 0 {
             : s ty ( llvm_type w )
             ? && ( __type_needs_drop ty syms ) ! ( __clone_supported ty syms ) {
@@ -132293,13 +131746,12 @@ unsafe @ __tb_tok i lex → v {
     : s ptr ( str_first_word body )
     : s cond ( str_first_word ( str_skip_word body ) )
     : ~ s rest ( nurl_sym_get g_fn_escapes ( __cat2_int ptr `__ff` g_ff_gen ) )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s idx ( next_word rest_ws )
-        : s f ( next_word rest_ws )
-        : s fty ( __unpark_ty ( next_word rest_ws ) )
-        : s sty ( next_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s idx ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s f ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s fty ( __unpark_ty ( str_first_word rest ) ) = rest ( str_skip_word rest )
+        : s sty ( str_first_word rest ) = rest ( str_skip_word rest )
+        = rest ( str_skip_word rest )
         = g_ffx_n + g_ffx_n 1
         : s n ( nurl_str_int g_ffx_n )
         ( nurl_print `  %ffxa` ) ( nurl_print n ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
@@ -132345,9 +131797,8 @@ unsafe @ __tb_tok i lex → v {
 @ __dkr_expand_closure s ptr s hd → v {
     : s owned ( nurl_sym_get g_fn_escapes `__cenvs_final__` )
     : ~ s rest ( nurl_sym_get g_fn_escapes `__dsnap_cenv__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s key ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s key ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & & == 37 ( nurl_str_get key 0 ) ( seq ( nurl_sym_get2 g_fn_escapes key `__cvp` ) ptr ) ( str_contains_word owned key ) {
             : s ty ( nurl_sym_get2 g_fn_escapes key `__cty` )
             = g_dkr_n + g_dkr_n 1
@@ -132437,11 +131888,10 @@ unsafe @ __tb_tok i lex → v {
     // its named twin, `%__opt.String`, not as the slot's `{ i1, %String }`.)
     : ~ s vt ``
     : ~ s pairs ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
-    : ~ Words pairs_ws ( words_of pairs )
-    ~ ( words_left pairs_ws ) {
-        : s pp ( next_word pairs_ws )
-        : s pt ( next_word pairs_ws )
-        ? ( seq pp ptr ) { = vt ( nurl_str_cat pt `` ) ( words_end pairs_ws ) } {}
+    ~ != 0 ( nurl_str_len pairs ) {
+        : s pp ( str_first_word pairs ) = pairs ( str_skip_word pairs )
+        : s pt ( str_first_word pairs ) = pairs ( str_skip_word pairs )
+        ? ( seq pp ptr ) { = vt ( nurl_str_cat pt `` ) = pairs `` } {}
     }
     ? && == 0 ( nurl_str_len vt ) ( str_contains_word ( nurl_sym_get g_fn_escapes `__dsnap_str__` ) ptr ) { ( __dkr_expand_text ( __guard_drop_slot_in ( nurl_sym_get g_fn_escapes `__dkr_origin__` ) ptr ) k hd ) ^ v } {}
     ? && == 0 ( nurl_str_len vt ) ( str_contains_word ( nurl_sym_get g_fn_escapes `__dsnap_sfield__` ) ptr ) { ( __dkr_expand_fields ptr k hd ) ^ v } {}
@@ -132702,10 +132152,9 @@ unsafe @ __tb_tok i lex → v {
                         ? & > jc_n 0 ret { ( nurl_print `  call void @nurl_journal_forget_slot(ptr %__jc)\n` ) } {}
                         ? & != 0 ( nurl_str_len ffj_slots ) ret {
                             : ~ s fj ( nurl_str_cat ffj_slots `` )
-                            : ~ Words fj_ws ( words_of fj )
-                            ~ ( words_left fj_ws ) {
-                                ( nurl_print ( nurl_str_cat3 `  call void @nurl_journal_forget_slot(ptr ` ( peek_word fj_ws ) `)\n` ) )
-                                ( skip_word fj_ws )
+                            ~ != 0 ( nurl_str_len fj ) {
+                                ( nurl_print ( nurl_str_cat3 `  call void @nurl_journal_forget_slot(ptr ` ( str_first_word fj ) `)\n` ) )
+                                = fj ( str_skip_word fj )
                             }
                         } {}
                         ? & != 0 g_dkr_any ( __ha_is_dkr line ) { ( __dkr_expand ( __span_dup v p le ) ) } {
@@ -134196,10 +133645,9 @@ unsafe @ __tb_tok i lex → v {
     // Each one's calls of the others (`sc:`: their names; `e:F>G`: seen).
     : ~ b any F
     : ~ s rest ( nurl_str_cat order `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s f ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s f ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : i st ( nurl_str_to_int ( nurl_sym_get g_vabi_tab ( nurl_str_cat `at:` f ) ) )
         : i en ( nurl_str_to_int ( nurl_sym_get g_vabi_tab ( nurl_str_cat `en:` f ) ) )
         : ~ s succ ``
@@ -134228,10 +133676,9 @@ unsafe @ __tb_tok i lex → v {
         : s f ( str_first_word rest )
         = rest ( str_skip_word rest )
         : ~ s gs ( nurl_str_cat ( nurl_sym_get g_vabi_tab ( nurl_str_cat `sc:` f ) ) `` )
-        : ~ Words gs_ws ( words_of gs )
-        ~ ( words_left gs_ws ) {
-            : s g ( peek_word gs_ws )
-            ( skip_word gs_ws )
+        ~ != 0 ( nurl_str_len gs ) {
+            : s g ( str_first_word gs )
+            = gs ( str_skip_word gs )
             ? > ( nurl_str_len g ) 0 {
                 ? | ( seq g f ) >= ( nurl_str_find ( __vabi_reach g ) ( nurl_str_cat3 ` ` f ` ` ) ) 0 {
                     ( nurl_sym_def g_vabi_tab ( nurl_str_cat4 `ie:` f `>` g ) `1` )
@@ -134882,31 +134329,6 @@ unsafe @ __tb_tok i lex → v {
     ^ 2
 }
 
-// The numbers, in order, of the marked bindings whose register the line [ls, le) names; all
-// `cnt` of them where they are few (a function may have a thousand).
-@ __swk_named ( Slice u ) v i ls i le i tab i cnt → ( Vec i ) {
-    : ( Vec i ) ks ( vec_new [i] )
-    ? < cnt 8 {
-        ~ < ( vec_len [i] ks ) cnt { ( vec_push [i] ks ( vec_len [i] ks ) ) }
-        ^ ks
-    } {}
-    : ~ i p ( __view_next v ls le 37 )
-    ~ < p le {
-        : ~ i e + p 1
-        ~ & < e le ( ir_ident ( slice_byte v e ) ) { = e + e 1 }
-        : ~ s on ( nurl_sym_get2 tab `on ` ( __span_dup v p e ) )
-        : ~ Words on_ws ( words_of on )
-        ~ ( words_left on_ws ) {
-            : i k ( nurl_str_to_int ( next_word on_ws ) )
-            : ~ i at ( vec_len [i] ks )
-            ~ & > at 0 > ( vec_at [i] ks - at 1 ) k { = at - at 1 }
-            ? | == at 0 != ( vec_at [i] ks - at 1 ) k { ( vec_insert [i] ks at k ) } {}
-        }
-        = p ( __view_next v e le 37 )
-    }
-    ^ ks
-}
-
 // `funcdef` with its marked calls rewritten; `` when it has none.
 @ __swk_lower s funcdef → s {
     ? < ( nurl_str_find funcdef `\n  ;swk ` ) 0 { ^ ( nurl_str_cat `` `` ) } {}
@@ -134930,8 +134352,6 @@ unsafe @ __tb_tok i lex → v {
                 ( nurl_sym_def tab ( nurl_str_cat `k ` what ) ( nurl_str_int cnt ) )
                 ( nurl_sym_def tab ( __cat_int `kind` cnt ) ( str_first_word what ) )
                 ( nurl_sym_def tab ( __cat_int `reg` cnt ) ( str_skip_word what ) )
-                : s onk ( nurl_str_cat `on ` ( str_skip_word what ) )
-                ? == 0 ( nurl_sym_len tab onk ) { ( nurl_sym_def tab onk ( nurl_str_int cnt ) ) } { ( nurl_sym_append_word tab onk ( nurl_str_int cnt ) ) }
                 = cnt + cnt 1
             } {}
         } {}
@@ -134942,14 +134362,15 @@ unsafe @ __tb_tok i lex → v {
     ~ < p flen {
         : i le ( __ha_line_end v p flen )
         : s line ( __span_dup v p le )
-        : ( Vec i ) named ( __swk_named v p le tab cnt )
-        ~ kn named {
-            : s ks ( nurl_str_int kn )
+        = k 0
+        ~ < k cnt {
+            : s ks ( nurl_str_int k )
             ? ( seq ( nurl_sym_get2 tab `kind` ks ) `a` ) {
                 : i e ( __swk_effect line ( nurl_sym_get2 tab `reg` ks ) )
                 ? == e 2 { ( nurl_sym_def tab ( nurl_str_cat `bad` ks ) `1` ) } {}
                 ? == e 3 { ( nurl_sym_def tab ( nurl_str_cat `here` ks ) `1` ) } {}
             } {}
+            = k + k 1
         }
         = p + le 1
     }
@@ -134983,15 +134404,16 @@ unsafe @ __tb_tok i lex → v {
                 = mark ``
             } { ( nurl_print line ) }
             ( nurl_print `\n` )
-            : ( Vec i ) named ( __swk_named v p le tab cnt )
-            ~ kn named {
-                : s ks ( nurl_str_int kn )
+            = k 0
+            ~ < k cnt {
+                : s ks ( nurl_str_int k )
                 : s reg ( nurl_sym_get2 tab `reg` ks )
                 : b over ? ( seq ( nurl_sym_get2 tab `kind` ks ) `a` ) == 1 ( __swk_effect line reg ) != 0 ( nurl_str_starts line ( nurl_str_cat3 `  ` reg ` = ` ) )
                 ? & over == 0 ( nurl_sym_len2 tab `bad` ks ) {
                     ( nurl_print `  store i64 0, i64* %swk` ) ( nurl_print ks ) ( nurl_print `\n` )
                     ( nurl_sym_def tab ( nurl_str_cat `new` ks ) ( nurl_str_int p ) )
                 } {}
+                = k + k 1
             }
         }
         = p + le 1
@@ -136147,17 +135569,15 @@ unsafe @ __tb_tok i lex → v {
     // (…and the trait's defaults, made for this type with the block)
     = names ( nurl_str_cat3 names ` ` ( nurl_sym_get2 g_trait_syms tname `__defaults` ) )
     : ~ s each names
-    : ~ Words each_ws ( words_of each )
-    ~ ( words_left each_ws ) {
-        ? != 0 ( nurl_sym_len g_fn_link_exports ( nurl_str_cat3 ( peek_word each_ws ) `__` impl_mangle ) ) { ( nurl_lex_set_pos lex open ) ^ F } {}
-        ( skip_word each_ws )
+    ~ != 0 ( nurl_str_len each ) {
+        ? != 0 ( nurl_sym_len g_fn_link_exports ( nurl_str_cat3 ( str_first_word each ) `__` impl_mangle ) ) { ( nurl_lex_set_pos lex open ) ^ F } {}
+        = each ( str_skip_word each )
     }
     ( expect lex TT_RBRACE )
     : s src ( nurl_lex_src_slice lex start - ( nurl_lex_cur_start lex ) start )
-    : ~ Words names_ws ( words_of names )
-    ~ ( words_left names_ws ) {
-        : s m ( peek_word names_ws )
-        ( skip_word names_ws )
+    ~ != 0 ( nurl_str_len names ) {
+        : s m ( str_first_word names )
+        = names ( str_skip_word names )
         ? != 0 ( nurl_str_len m ) {
             : s fname ( nurl_str_cat3 m `__` impl_mangle )
             ( nurl_sym_def g_lazy ( nurl_str_cat fname `__src` ) src )
@@ -136914,7 +136334,7 @@ unsafe @ __lazy_scan → v {
     ( nurl_sym_set g_fn_escapes `__dsnap_sfield__` `` )
     ( nurl_sym_set g_fn_escapes `__dsnap_udrop__` `` )
     ( nurl_sym_set g_fn_escapes `__dsnap_live__` `` )
-    ( __dkeep_reset )
+    ( nurl_sym_set g_fn_escapes `__dsnap_keep__` `` )
     ( nurl_sym_set g_fn_escapes `__dsnap_cenv__` `` )
     ( nurl_sym_set g_fn_escapes `__dord_a__` `` )
     ( nurl_sym_set g_fn_escapes `__dord_b__` `` )
@@ -137501,10 +136921,9 @@ unsafe @ __lazy_scan → v {
     ? != 0 ( nurl_str_len __as_inferred )
     { : ~ s __as_merged ( nurl_sym_get g_fn_sink fname )
         : ~ s __as_rest ( nurl_str_cat __as_inferred `` )
-        : ~ Words __as_rest_ws ( words_of __as_rest )
-        ~ ( words_left __as_rest_ws ) {
-            : s __as_w ( peek_word __as_rest_ws )
-            ( skip_word __as_rest_ws )
+        ~ != 0 ( nurl_str_len __as_rest ) {
+            : s __as_w ( str_first_word __as_rest )
+            = __as_rest ( str_skip_word __as_rest )
             ? ! ( str_contains_word __as_merged __as_w )
             { = __as_merged ? == 0 ( nurl_str_len __as_merged )
                 ( nurl_str_cat __as_w `` )
@@ -137519,10 +136938,9 @@ unsafe @ __lazy_scan → v {
     ? != 0 ( nurl_str_len __ae_inferred )
     { : ~ s __ae_merged ( nurl_sym_get g_fn_escapes fname )
         : ~ s __ae_rest ( nurl_str_cat __ae_inferred `` )
-        : ~ Words __ae_rest_ws ( words_of __ae_rest )
-        ~ ( words_left __ae_rest_ws ) {
-            : s __ae_w ( peek_word __ae_rest_ws )
-            ( skip_word __ae_rest_ws )
+        ~ != 0 ( nurl_str_len __ae_rest ) {
+            : s __ae_w ( str_first_word __ae_rest )
+            = __ae_rest ( str_skip_word __ae_rest )
             ? ! ( str_contains_word __ae_merged __ae_w )
             { = __ae_merged ? == 0 ( nurl_str_len __ae_merged )
                 ( nurl_str_cat __ae_w `` )
@@ -137603,9 +137021,8 @@ unsafe @ __lazy_scan → v {
         : ~ s __rr_all ``
         : ~ i __rr_i 0
         : ~ s __rr_ns ( nurl_sym_get syms `__fn_param_names__` )
-        : ~ Words __rr_ns_ws ( words_of __rr_ns )
-        ~ ( words_left __rr_ns_ws ) {
-            ( skip_word __rr_ns_ws )
+        ~ != 0 ( nurl_str_len __rr_ns ) {
+            = __rr_ns ( str_skip_word __rr_ns )
             = __rr_all ? == 0 ( nurl_str_len __rr_all ) ( nurl_str_int __rr_i ) ( __cat2_int __rr_all ` ` __rr_i )
             = __rr_i + __rr_i 1
         }
@@ -138328,9 +137745,8 @@ unsafe @ __lazy_scan → v {
 @ __own_sink_closure_params i syms i cg s sinks → v {
     : ~ s names ( nurl_sym_get syms `__fn_param_names__` )
     : ~ i index 0
-    : ~ Words names_ws ( words_of names )
-    ~ ( words_left names_ws ) {
-        : s name ( next_word names_ws )
+    ~ != 0 ( nurl_str_len names ) {
+        : s name ( str_first_word names ) = names ( str_skip_word names )
         : s ty ( nurl_sym_get syms name )
         ? & & ( __is_closure_ty ty ) ( str_has_index sinks index ) == 0 ( nurl_sym_len2 syms name `__inout` ) {
             : s ll ( nurl_llty ty )
@@ -138412,9 +137828,8 @@ unsafe @ __lazy_scan → v {
     ? ! ( bck_unsafe_ctx ) { ^ v } {}
     : ~ s names ( nurl_sym_get syms `__fn_param_names__` )
     : ~ i index 0
-    : ~ Words names_ws ( words_of names )
-    ~ ( words_left names_ws ) {
-        : s name ( next_word names_ws )
+    ~ != 0 ( nurl_str_len names ) {
+        : s name ( str_first_word names ) = names ( str_skip_word names )
         ? & ( seq ( nurl_llty ( nurl_sym_get syms name ) ) `i8*` ) == 0 ( nurl_sym_len2 syms name `__inout` ) {
             // (Taken over on every path, not on some: __am_note_site.)
             : s flag ( __cat_int `@.__nurl_argmust.` ( __argmust_number fname index ) )
@@ -138458,9 +137873,8 @@ unsafe @ __lazy_scan → v {
     : ~ s names ( nurl_sym_get syms `__fn_param_names__` )
     : ~ i index 0
     : ~ s strp ``
-    : ~ Words names_ws ( words_of names )
-    ~ ( words_left names_ws ) {
-        : s name ( next_word names_ws )
+    ~ != 0 ( nurl_str_len names ) {
+        : s name ( str_first_word names ) = names ( str_skip_word names )
         : b __raw & ( seq ( nurl_llty ( nurl_sym_get syms name ) ) `i8*` ) == 0 ( nurl_sym_len2 syms name `__inout` )
         ? & __raw ! ( str_has_index sinks index ) {
             = strp ? == 0 ( nurl_str_len strp ) ( nurl_str_int index ) ( __cat2_int strp ` ` index )
@@ -138581,9 +137995,8 @@ unsafe @ __lazy_scan → v {
     : ~ s names ( nurl_sym_get syms `__fn_param_names__` )
     : ~ i index 0
     : ~ s add ``
-    : ~ Words names_ws ( words_of names )
-    ~ ( words_left names_ws ) {
-        : s name ( next_word names_ws )
+    ~ != 0 ( nurl_str_len names ) {
+        : s name ( str_first_word names ) = names ( str_skip_word names )
         ? ( __inout_handle_binding syms name ) {
             = add ? == 0 ( nurl_str_len add ) ( nurl_str_int index ) ( __cat2_int add ` ` index )
             = g_fn_ioh_names ( __keep ? == 0 ( nurl_str_len g_fn_ioh_names ) ( nurl_str_cat name `` ) ( nurl_str_cat3 g_fn_ioh_names ` ` name ) )
@@ -138604,9 +138017,8 @@ unsafe @ __lazy_scan → v {
 @ __own_dropped_params i syms i cg s fname s sinks → v {
     : ~ s names ( nurl_sym_get syms `__fn_param_names__` )
     : ~ i index 0
-    : ~ Words names_ws ( words_of names )
-    ~ ( words_left names_ws ) {
-        : s name ( next_word names_ws )
+    ~ != 0 ( nurl_str_len names ) {
+        : s name ( str_first_word names ) = names ( str_skip_word names )
         : s ty ( nurl_sym_get syms name )
         // An auto-dropped type taken by value (one with a `% Drop`, an enum): the
         // parameter owns it exactly when the parameter consumes it — a
@@ -139089,10 +138501,9 @@ unsafe @ __lazy_scan → v {
 @ __byval_name_len s t → i {
     : ~ i e ( nurl_str_len t )
     : ~ s stops ( nurl_str_cat `, } * ) ] {` `` )
-    : ~ Words stops_ws ( words_of stops )
-    ~ ( words_left stops_ws ) {
-        : s w ( peek_word stops_ws )
-        ( skip_word stops_ws )
+    ~ != 0 ( nurl_str_len stops ) {
+        : s w ( str_first_word stops )
+        = stops ( str_skip_word stops )
         : i at ( nurl_str_find t w )
         ? & >= at 0 < at e { = e at } {}
     }
@@ -139131,10 +138542,9 @@ unsafe @ __lazy_scan → v {
 // again: it did not lead back, or it is on the way being followed.
 @ __byval_path i syms s start s ty → s {
     : ~ s rest ( __byval_names ty )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? ( seq nm start ) { ^ ( nurl_str_cat `-` `` ) } {}
         : s seen ( nurl_sym_get g_fn_pos_syms `__bv_seen__` )
         ? ! ( str_contains_word seen nm ) {
@@ -139193,10 +138603,9 @@ unsafe @ __lazy_scan → v {
 @ __byval_field_at s pos i k → s {
     : s want ( nurl_str_cat ( nurl_str_int k ) `=` )
     : ~ s rest ( nurl_str_cat pos `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w want ) { ^ ( nurl_str_slice w ( nurl_str_len want ) - ( nurl_str_len w ) ( nurl_str_len want ) ) } {}
     }
     ^ ( nurl_str_cat `0:0` `` )
@@ -139335,10 +138744,9 @@ unsafe @ __lazy_scan → v {
         // its declaration is asked the same when it is declared.
         ? >= ( nurl_str_find flt `%` ) 0 {
             : ~ s __bv_ns ( __byval_names flt )
-            : ~ Words __bv_ns_ws ( words_of __bv_ns )
-            ~ ( words_left __bv_ns_ws ) {
-                : s __bv_n ( peek_word __bv_ns_ws )
-                ( skip_word __bv_ns_ws )
+            ~ != 0 ( nurl_str_len __bv_ns ) {
+                : s __bv_n ( str_first_word __bv_ns )
+                = __bv_ns ( str_skip_word __bv_ns )
                 ? ( seq __bv_n sname ) { = __bv_ask T } {
                     // (One not declared yet, or a generic's instance — it
                     // may hold this struct as its type argument: ask now,
@@ -141556,9 +140964,8 @@ unsafe @ __lazy_scan → v {
         : ~ s rest ( nurl_sym_get2 g_impl_name_syms `libhta##` ty )
         : b targs != 0 ( nurl_str_len rest )
         : ~ i k 0
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
             ? != 0 ( nurl_str_starts w `dyn_` ) { ^ F } {}
             ? ! ( __own_state_closed ( __libh_targ ty k ) lib ) { ^ F } {}
             = k + k 1
@@ -141572,9 +140979,8 @@ unsafe @ __lazy_scan → v {
     : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
         : ~ s scan ( nurl_str_cat vlist `` )
-        : ~ Words scan_ws ( words_of scan )
-        ~ ( words_left scan_ws ) {
-            : s vname ( next_word scan_ws )
+        ~ != 0 ( nurl_str_len scan ) {
+            : s vname ( str_first_word scan ) = scan ( str_skip_word scan )
             : s pcs ( nurl_sym_get2 g_root_syms vname `__paycount` )
             : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
             : ~ i k 0
@@ -141660,9 +141066,8 @@ unsafe @ __lazy_scan → v {
         : ~ s rest ( nurl_sym_get2 g_impl_name_syms `libhta##` ty )
         : b targs != 0 ( nurl_str_len rest )
         : ~ i k 0
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
             ? != 0 ( nurl_str_starts w `dyn_` ) { ^ F } {}
             ? ! ( __lib_state_closed ( __libh_targ ty k ) lib ) { ^ F } {}
             = k + k 1
@@ -141680,9 +141085,8 @@ unsafe @ __lazy_scan → v {
     : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
         : ~ s scan ( nurl_str_cat vlist `` )
-        : ~ Words scan_ws ( words_of scan )
-        ~ ( words_left scan_ws ) {
-            : s vname ( next_word scan_ws )
+        ~ != 0 ( nurl_str_len scan ) {
+            : s vname ( str_first_word scan ) = scan ( str_skip_word scan )
             : s pcs ( nurl_sym_get2 g_root_syms vname `__paycount` )
             : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
             : ~ i k 0
@@ -142260,9 +141664,8 @@ unsafe @ __lazy_scan → v {
 @ __cursor_owner_take i syms i cg s owners s sty s idx s fty s key s cond b params → s {
     : ~ s took ( nurl_str_cat `false` `` )
     : ~ s ow ( nurl_str_cat owners `` )
-    : ~ Words ow_ws ( words_of ow )
-    ~ ( words_left ow_ws ) {
-        : s w ( next_word ow_ws )
+    ~ != 0 ( nurl_str_len ow ) {
+        : s w ( str_first_word ow ) = ow ( str_skip_word ow )
         ? || params == 0 ( nurl_sym_len2 syms w `__pname` ) {
             : s g ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print g ) ( nurl_print ` = getelementptr ` ) ( nurl_print sty ) ( nurl_print `, ptr ` ) ( nurl_print w ) ( nurl_print `, i32 0` ) ( nurl_print ( __ff_gep_path idx ) ) ( nurl_print `\n` )
@@ -142983,10 +142386,9 @@ unsafe @ __lazy_scan → v {
     : ~ s conts ``
     : ~ i vk 0
     : ~ s rest ( nurl_str_cat variants `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s vname ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s vname ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : s pcs ( nurl_sym_get2 syms vname `__paycount` )
         : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
         : ~ b vneed F
@@ -143537,11 +142939,11 @@ unsafe @ __lazy_scan → v {
 @ __bar_has s l s w → b {
     : ( Slice u ) l_v ( slice_of_str l )
     : i n . l_v len
-    : ( Slice u ) w_v ( slice_of_str w )
+    : i wn ( nurl_str_len w )
     : ~ i p 0
     ~ < p n {
         : i e ( __bar_end l_v p )
-        ? ( __drop_span_is l_v p e w_v ) { ^ T } {}
+        ? == - e p wn { ? ( seq ( __span_dup l_v p e ) w ) { ^ T } {} } {}
         = p + e 1
     }
     ^ F
@@ -144548,9 +143950,8 @@ unsafe @ __lazy_scan → v {
 @ __clo_cs_caps i syms s caps i line → s {
     : ~ s rest ( nurl_str_cat caps `` )
     : ~ s out ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s v ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s v ( str_first_word rest ) = rest ( str_skip_word rest )
         // (A capture by reference is a pointer into the building frame: it
         // owns nothing, and closes no cycle — but it may not cross to
         // another thread or fiber, which may run the closure after that
@@ -144640,10 +144041,9 @@ unsafe @ __lazy_scan → v {
 @ __clo_mut_atoms i syms s effs s effco s assigned i line → s {
     : ~ s out ``
     : ~ s r ( nurl_str_cat effs `` )
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        : s e0 ( peek_word r_ws )
-        : s e ( __eff_plain e0 ) ( skip_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        : s e0 ( str_first_word r )
+        : s e ( __eff_plain e0 ) = r ( str_skip_word r )
         : i c1 ( nurl_str_find e `:` )
         : i c2 ( __str_rfind_char e 58 )
         ? & > c1 0 > c2 c1 {
@@ -144698,9 +144098,8 @@ unsafe @ __lazy_scan → v {
     : i kn ( nurl_str_len key )
     : ~ s alts ``
     : ~ s rest ( nurl_str_cat effco `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_str_starts w key ) {
             ? == ( nurl_str_len w ) kn { ^ ( nurl_str_cat k `` ) } {}
             = alts ? == 0 ( nurl_str_len alts ) ( nurl_str_slice w kn - ( nurl_str_len w ) kn ) ( nurl_str_cat3 alts ` ` ( nurl_str_slice w kn - ( nurl_str_len w ) kn ) )
@@ -144720,9 +144119,8 @@ unsafe @ __lazy_scan → v {
     ? == 0 ( nurl_str_len alts ) { ^ T } {}
     ? == 0 g_nroots_memo { = g_nroots_memo ( nurl_sym_new ) } {}
     : b trace ( __rpg_trace_on )
-    : ~ Words alts_ws ( words_of alts )
-    ~ ( words_left alts_ws ) {
-        : s c ( next_word alts_ws )
+    ~ != 0 ( nurl_str_len alts ) {
+        : s c ( str_first_word alts ) = alts ( str_skip_word alts )
         : b holds ( __cond_holds c T )
         ? trace { ( nurl_eprintln ( nurl_str_cat4 `rpg: closure change ` ser ? holds ` holds by ` ` not by ` c ) ) } {}
         ? holds { ^ T } {}
@@ -144957,9 +144355,6 @@ unsafe @ __lazy_scan → v {
     ^ ( nurl_str_cat `*` `` )
 }
 
-// The long ones of g_clo_nodes' member lists, as sets (__clo_node_has).
-: ~ i g_clo_has 0
-
 // Each of members `ms` (words) is one of the closures node `nd` may be;
 // whether that grew it.
 @ __clo_node_add_all s nd s ms → b {
@@ -144970,7 +144365,7 @@ unsafe @ __lazy_scan → v {
     : ~ b grew F
     ~ < r_p r_n {
         : i r_e ( __word_end r_v r_p ) : s m ( __span_dup r_v r_p r_e ) = r_p + r_e 1
-        ? ! ( __clo_node_has nd m ) { ( __clo_node_put nd m ) = grew T } {}
+        ? ! ( nurl_sym_has_word g_clo_nodes nd m ) { ( nurl_sym_append_word g_clo_nodes nd m ) = grew T } {}
     }
     ^ grew
 }
@@ -145000,9 +144395,8 @@ unsafe @ __lazy_scan → v {
     // holder's now — stored into it, adopted: its captures are read as the
     // holder, not by their names; agora #736.)
     : ~ s ls ( __clo_lits_of_h nd ( seq key `lc` ) )
-    : ~ Words ls_ws ( words_of ls )
-    ~ ( words_left ls_ws ) {
-        : s l ( next_word ls_ws )
+    ~ != 0 ( nurl_str_len ls ) {
+        : s l ( str_first_word ls ) = ls ( str_skip_word ls )
         : s a ( nurl_sym_get g_clo_nodes ( nurl_str_cat3 key `#` l ) )
         ? != 0 ( nurl_str_len a ) { = out ( __word_union out a ) } {}
     }
@@ -145014,38 +144408,20 @@ unsafe @ __lazy_scan → v {
 
 // …not through a holder's node (`h#node`, __clo_hold_add) where `noh`.
 @ __clo_lits_of_h s nd b noh → s {
-    // (`work` is what the walk has met, in the order it is gone through: each word once)
     : ~ s out ``
+    : ~ s seen ( nurl_str_cat nd `` )
     : ~ s work ( nurl_str_cat nd `` )
-    : ~ i at 0
-    : ~ s stamp ``
-    ~ < at ( nurl_str_len work ) {
-        : s m ( __word_from work at )
-        = at + + at ( nurl_str_len m ) 1
-        ? == 0 ( nurl_str_find m `__closure_` ) { = out ( __words_join out m ) } {
+    ~ != 0 ( nurl_str_len work ) {
+        : s m ( str_first_word work ) = work ( str_skip_word work )
+        ? == 0 ( nurl_str_find m `__closure_` ) { = out ( __word_add out m ) } {
             : ~ s ms ? & noh != 0 ( nurl_sym_len g_clo_nodes ( nurl_str_cat `h#` m ) ) `` ( nurl_str_cat ( nurl_sym_get g_clo_nodes m ) `` )
-            : ~ Words ms_ws ( words_of ms )
-            ~ ( words_left ms_ws ) {
-                : s x ( next_word ms_ws )
-                ? ( __met_add work stamp x ) { = work ( __words_join work x ) } {}
-                ? & == 0 ( nurl_str_len stamp ) >= ( nurl_str_len work ) 1024 { = stamp ( __met_set work ) } {}
+            ~ != 0 ( nurl_str_len ms ) {
+                : s x ( str_first_word ms ) = ms ( str_skip_word ms )
+                ? ! ( str_contains_word seen x ) { = seen ( nurl_str_cat3 seen ` ` x ) = work ( __word_add work x ) } {}
             }
         }
     }
     ^ out
-}
-
-// What a walk of the closure graph has met is its own list `met` while that is short, and a
-// set of the walk's (__seen_begin) once it is long. Is `x` new to it? `stamp` is the set's, ``
-// while there is none.
-@ __met_add s met s stamp s x → b { ^ ? == 0 ( nurl_str_len stamp ) ! ( str_contains_word met x ) ( __seen_add stamp ( nurl_str_cat `cm|` x ) ) }
-
-// The set, with all of `met` in it: its stamp.
-@ __met_set s met → s {
-    : s st ( __seen_begin )
-    : ~ Words met_ws ( words_of met )
-    ~ ( words_left met_ws ) { : b _n ( __seen_add st ( nurl_str_cat `cm|` ( next_word met_ws ) ) ) }
-    ^ st
 }
 
 // A new node for closure binding `name`, with no member yet.
@@ -145074,28 +144450,8 @@ unsafe @ __lazy_scan → v {
 // the rest of the compile, was O(n²) in time and memory in the closures
 // handed to one parameter — 4 000 to one `sink` took 457 MB, AGORA-1325.)
 @ __clo_node_add s nd s m → v {
-    ? ( __clo_node_has nd m ) { ^ v } {}
-    ( __clo_node_put nd m )
-}
-
-// Is `m` among node `nd`'s members already? A short list is searched; of one that has grown
-// long the members are kept as a set too (`<nd> <m>` in g_clo_has, from the first time it is
-// asked): a program that hands a thousand handlers to one router asks a thousand times.
-@ __clo_node_has s nd s m → b {
-    ? < ( nurl_sym_len g_clo_nodes nd ) 512 { ^ ( nurl_sym_has_word g_clo_nodes nd m ) } {}
-    ? == 0 g_clo_has { = g_clo_has ( nurl_sym_new ) } {}
-    ? == 0 ( nurl_sym_len g_clo_has nd ) {
-        ( nurl_sym_def g_clo_has nd `1` )
-        : ~ s ms ( nurl_sym_get g_clo_nodes nd )
-        : ~ Words ms_ws ( words_of ms )
-        ~ ( words_left ms_ws ) { ( nurl_sym_def g_clo_has ( nurl_str_cat3 nd ` ` ( next_word ms_ws ) ) `1` ) }
-    } {}
-    ^ != 0 ( nurl_sym_len g_clo_has ( nurl_str_cat3 nd ` ` m ) )
-}
-
-@ __clo_node_put s nd s m → v {
+    ? ( nurl_sym_has_word g_clo_nodes nd m ) { ^ v } {}
     ( nurl_sym_append_word g_clo_nodes nd m )
-    ? != 0 g_clo_has { ? != 0 ( nurl_sym_len g_clo_has nd ) { ( nurl_sym_def g_clo_has ( nurl_str_cat3 nd ` ` m ) `1` ) } {} } {}
 }
 
 // A node's or a literal's arity: the arguments its answers cover.
@@ -145164,9 +144520,8 @@ unsafe @ __lazy_scan → v {
 @ __clo_hold_add i syms s name s ms → v {
     : ~ b real F
     : ~ s r ( nurl_str_cat ms `` )
-    : ~ Words r_ws ( words_of r )
-    ~ & ! real ( words_left r_ws ) {
-        : s m ( next_word r_ws )
+    ~ & ! real != 0 ( nurl_str_len r ) {
+        : s m ( str_first_word r ) = r ( str_skip_word r )
         ? ! ( seq m `*` ) { = real T } {}
     }
     ? ! real { ^ v } {}
@@ -145205,9 +144560,8 @@ unsafe @ __lazy_scan → v {
 @ __clo_hand_resolve i syms s rec → s {
     : ~ s out ``
     : ~ s r ( nurl_str_cat rec `` )
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        : s w ( next_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        : s w ( str_first_word r ) = r ( str_skip_word r )
         ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 61 {
             = out ( __word_union out ( __clo_val_members syms TT_IDENT ( nurl_str_slice w 1 - ( nurl_str_len w ) 1 ) ) )
         } { = out ( __word_union out ( __bar_swap_sp w ) ) }
@@ -145238,24 +144592,15 @@ unsafe @ __lazy_scan → v {
     ? == 0 ( nurl_str_len ms ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s out ``
     : ~ s seen ``
-    : ~ s stamp ``
-    // (what is still to be gone through, a list at a time: a node's members stand as they are)
     : ~ s work ( nurl_str_cat ms `` )
     ~ != 0 ( nurl_str_len work ) {
-        : ~ s more ``
-        : ~ Words work_ws ( words_of work )
-        ~ ( words_left work_ws ) {
-            : s m ( next_word work_ws )
-            // (a literal and `*` lead nowhere: most of a long list)
-            ? | == 0 ( nurl_str_find m `__closure_` ) ( seq m `*` ) {} {
-                ? ( __met_add seen stamp m ) {
-                    = seen ( __words_join seen m )
-                    ? & == 0 ( nurl_str_len stamp ) >= ( nurl_str_len seen ) 1024 { = stamp ( __met_set seen ) } {}
-                    ? != 0 ( nurl_str_starts m `hp#` ) { = out ( __words_join out m ) } { = more ( __words_join more ( nurl_sym_get g_clo_nodes m ) ) }
-                } {}
+        : s m ( str_first_word work ) = work ( str_skip_word work )
+        ? ! ( str_contains_word seen m ) {
+            = seen ( __word_add seen m )
+            ? != 0 ( nurl_str_starts m `hp#` ) { = out ( __word_add out m ) } {
+                ? & ! ( seq m `*` ) != 0 ( nurl_str_find m `__closure_` ) { = work ( __words_join work ( nurl_sym_get g_clo_nodes m ) ) } {}
             }
-        }
-        = work more
+        } {}
     }
     ^ out
 }
@@ -145264,9 +144609,8 @@ unsafe @ __lazy_scan → v {
 // hold.
 @ __hruns_mark s hps → v {
     : ~ s r ( nurl_str_cat hps `` )
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        : s w ( next_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        : s w ( str_first_word r ) = r ( str_skip_word r )
         ( nurl_sym_def g_pending_impl ( nurl_str_cat `hrun##` ( nurl_str_slice w 3 - ( nurl_str_len w ) 3 ) ) `1` )
     }
 }
@@ -145277,9 +144621,8 @@ unsafe @ __lazy_scan → v {
     ? ( seq callee `*` ) { ( __hruns_mark hps ) ^ v } {}
     : s e ( __cat2_int callee `#` j )
     : ~ s r ( nurl_str_cat hps `` )
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        : s w ( next_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        : s w ( str_first_word r ) = r ( str_skip_word r )
         : s src ( nurl_str_slice w 3 - ( nurl_str_len w ) 3 )
         : s k ( nurl_str_cat `hre##` src )
         : s cur ( nurl_sym_get g_pending_impl k )
@@ -145303,9 +144646,8 @@ unsafe @ __lazy_scan → v {
     : s ms ? ( is_ident_tok tt ) ( nurl_sym_get2 syms val `__clonode` ) ? | | | == tt TT_DOT == tt TT_AT == tt TT_LPAREN | == tt TT_QUEST == tt TT_QUESTQUEST ( __clo_val_members syms tt val ) ``
     : ~ s real ``
     : ~ s r ( nurl_str_cat ms `` )
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        : s m ( next_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        : s m ( str_first_word r ) = r ( str_skip_word r )
         ? ! ( seq m `*` ) { = real ( __word_add real m ) } {}
     }
     ? == 0 ( nurl_str_len real ) { ^ ( nurl_str_cat `` `` ) } {}
@@ -145343,9 +144685,8 @@ unsafe @ __lazy_scan → v {
             ? ! ( __hruns_is src ) {
                 : ~ s es ( nurl_sym_get g_pending_impl ( nurl_str_cat `hre##` src ) )
                 : ~ b hit F
-                : ~ Words es_ws ( words_of es )
-                ~ & ! hit ( words_left es_ws ) {
-                    : s e ( next_word es_ws )
+                ~ & ! hit != 0 ( nurl_str_len es ) {
+                    : s e ( str_first_word es ) = es ( str_skip_word es )
                     ? ( __hruns_is e ) { = hit T } {}
                 }
                 ? hit { ( nurl_sym_def g_pending_impl ( nurl_str_cat `hrun##` src ) `1` ) = grew T } {}
@@ -145376,14 +144717,12 @@ unsafe @ __lazy_scan → v {
 @ __clo_members_attr s ms s key → s {
     : ~ s out ``
     : ~ s r ( nurl_str_cat ms `` )
-    : ~ Words r_ws ( words_of r )
-    ~ ( words_left r_ws ) {
-        : s m ( next_word r_ws )
+    ~ != 0 ( nurl_str_len r ) {
+        : s m ( str_first_word r ) = r ( str_skip_word r )
         ? ! ( seq m `*` ) {
             : ~ s ls ( __clo_lits_of m )
-            : ~ Words ls_ws ( words_of ls )
-            ~ ( words_left ls_ws ) {
-                : s l ( next_word ls_ws )
+            ~ != 0 ( nurl_str_len ls ) {
+                : s l ( str_first_word ls ) = ls ( str_skip_word ls )
                 : s a ( nurl_sym_get g_clo_nodes ( nurl_str_cat3 key `#` l ) )
                 ? != 0 ( nurl_str_len a ) { = out ( __word_union out a ) } {}
             }
@@ -145522,9 +144861,6 @@ unsafe @ __lazy_scan → v {
             ( nurl_sym_def g_fn_safe nd `1` )
             ( __fn_safe_list_add nd )
             : i nf ( __rpg_fn_id nd )
-            // (the edges it had before: a member is in its list once, so what is put
-            // in here is new to all the rest)
-            : s had ( nurl_str_cat ( nurl_sym_get g_drop_edges nd ) `` )
             : s ms ( nurl_str_cat ( nurl_sym_get g_clo_nodes nd ) `` )
             : ( Slice u ) ms_v ( slice_of_str ms )
             : i ms_n . ms_v len
@@ -145538,11 +144874,11 @@ unsafe @ __lazy_scan → v {
                         ( __rpg_edge_push nf k mf k )
                         : s ks ( nurl_str_int k )
                         : s e ( nurl_str_cat4 ks `:` m ( nurl_str_cat `:` ks ) )
-                        // (Grown in place: a copy of the node's edge list per edge,
-                        // interned for the compile, was O(n²) memory in the closures
-                        // handed to one parameter — 148 MB of 4 000 handed to one
-                        // `sink`, AGORA-1331.)
-                        ? ! ( str_contains_word had e ) { ( nurl_sym_append_word g_drop_edges nd e ) } {}
+                        // (Asked and grown in place: a copy of the node's edge list
+                        // per edge, interned for the compile, was O(n²) memory in
+                        // the closures handed to one parameter — 148 MB of 4 000
+                        // handed to one `sink`, AGORA-1331.)
+                        ? ! ( nurl_sym_has_word g_drop_edges nd e ) { ( nurl_sym_append_word g_drop_edges nd e ) } {}
                         = k + k 1
                     }
                 }
@@ -145643,9 +144979,8 @@ unsafe @ __lazy_scan → v {
     ? != 0 ( nurl_str_len capcs ) {
         : ~ i ri 0
         : ~ s rest ( nurl_str_cat arg_ids `` )
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s nm ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
             : s rt ( __semi_nth arg_tys ri )
             ? & & & ! ( seq nm `-` ) ! ( __is_closure_ty rt ) ! ( __ts_is_node rt ) != 0 ( nurl_sym_len2 syms nm `__ptr` ) {
                 : ~ s old ( nurl_sym_get2 syms nm `__clocs` )
@@ -145769,9 +145104,8 @@ unsafe @ __lazy_scan → v {
     : ~ b cand F
     : ~ i ci 0
     : ~ s cr ( nurl_str_cat arg_ids `` )
-    : ~ Words cr_ws ( words_of cr )
-    ~ & ! cand ( words_left cr_ws ) {
-        : s nm ( next_word cr_ws )
+    ~ & ! cand != 0 ( nurl_str_len cr ) {
+        : s nm ( str_first_word cr ) = cr ( str_skip_word cr )
         ? && ! ( seq nm `-` ) ( str_contains_word mh ( nurl_str_int ci ) ) { = cand != 0 ( nurl_sym_len2 syms nm `__ptr` ) } {}
         = ci + ci 1
     }
@@ -145785,9 +145119,8 @@ unsafe @ __lazy_scan → v {
     : ~ i ri 0
     : ~ i n -1
     : ~ s rest ( nurl_str_cat arg_ids `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
         : b bound && ! ( seq nm `-` ) != 0 ( nurl_sym_len2 syms nm `__ptr` )
         : s rt ? bound ( __semi_nth arg_tys ri ) ( nurl_str_cat `` `` )
         ? && bound && ( __ts_may_hold_closures rt syms ) ! ( __is_closure_ty rt ) {
@@ -146306,10 +145639,9 @@ unsafe @ __lazy_scan → v {
         : ~ b eaten F
         ? ( seq eat `1` ) { = eaten T } {
             : ~ s by ( nurl_str_cat eat `` )
-            : ~ Words by_ws ( words_of by )
-            ~ & ! eaten ( words_left by_ws ) {
-                : s who ( next_word by_ws )
-                : s at ( next_word by_ws )
+            ~ & ! eaten != 0 ( nurl_str_len by ) {
+                : s who ( str_first_word by ) = by ( str_skip_word by )
+                : s at ( str_first_word by ) = by ( str_skip_word by )
                 = eaten ( mem_consumer_arg_drop_safe syms who ( nurl_str_to_int at ) )
             }
         }
@@ -147875,9 +147207,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? ( __lent_for_sure syms up ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s own ( nurl_str_cat up `` )
     : ~ b turned || ( __cursor_turned syms up ) ( __bound_by_bit syms up )
-    : ~ Words al_ws ( words_of al )
-    ~ ( words_left al_ws ) {
-        : s w ( next_word al_ws )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
         ? | | && ! turned != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) ! ( seq ( nurl_sym_get2 syms w `__udty` ) ty ) { ^ ( nurl_str_cat `` `` ) } {}
         ? ! turned {
             = own ( nurl_str_cat3 own ` ` w )
@@ -147924,9 +147255,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : s ty ( nurl_sym_get2 syms up `__udty` )
     : ~ s al ? == 0 ( nurl_str_len up ) `` ( nurl_sym_get2 syms up `__alias` )
     ? == 0 ( nurl_str_len al ) { ^ F } {}
-    : ~ Words al_ws ( words_of al )
-    ~ ( words_left al_ws ) {
-        : s w ( next_word al_ws )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
         ? || && ( __cursor_word_param syms w `` ) ! ( __param_owned_slot syms w ) ! ( seq ( nurl_sym_get2 syms w `__udty` ) ty ) { ^ F } {}
     }
     ^ T
@@ -147937,9 +147267,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __givers_own i syms i cg s up s givers → s {
     : ~ s acc ( mem_udrop_flag_get syms cg up )
     : ~ s rest ( str_skip_word givers )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s same ( __giver_holds syms cg w up )
         ? != 0 ( nurl_str_len same ) { = acc ( __or_i1 cg acc ( __and_i1 cg ( mem_udrop_flag_get syms cg w ) same ) ) } {}
     }
@@ -148026,9 +147355,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __start_global_any i syms s names → b {
     ? == 0 ( nurl_str_len g_init_globals ) { ^ F } {}
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __start_global_lent syms w ) { ^ T } {}
     }
     ^ F
@@ -148095,9 +147423,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
         ^ ? & == 0 ( nurl_sym_len2 syms val `__pljk` ) ! ( __mut_borrow syms up ) ( nurl_str_cat `` `` ) ( nurl_str_cat lent `` )
     } {}
     : ~ s own ``
-    : ~ Words al_ws ( words_of al )
-    ~ ( words_left al_ws ) {
-        : s w ( next_word al_ws )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
         // (A parameter's value: handed over with the parameter, or refused. Not
         // one the binding holds only through a call's lend: __lent_via.)
         ? & | != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) ! ( __lent_via syms up w ) { ^ ( nurl_str_cat `` `` ) } {}
@@ -148152,9 +147479,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __own_closure_params i syms i cg s fname → v {
     : ~ s names ( nurl_sym_get syms `__fn_param_names__` )
     : ~ i index 0
-    : ~ Words names_ws ( words_of names )
-    ~ ( words_left names_ws ) {
-        : s name ( next_word names_ws )
+    ~ != 0 ( nurl_str_len names ) {
+        : s name ( str_first_word names ) = names ( str_skip_word names )
         : s ty ( nurl_sym_get syms name )
         : s pptr ( nurl_sym_get2 syms name `__ptr` )
         : s rty ( __udrop_regty ty )
@@ -148184,9 +147510,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? == 0 ( nurl_str_len add ) { ^ v } {}
     : ~ s merged ( nurl_sym_get tbl fname )
     : ~ s rest ( nurl_str_cat add `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( str_contains_word merged w ) {
             = merged ? == 0 ( nurl_str_len merged ) ( nurl_str_cat w `` ) ( nurl_str_cat3 merged ` ` w )
         } {}
@@ -148290,9 +147615,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __sx_bare_name s sx → b {
     ? == 0 ( nurl_str_len sx ) { ^ F } {}
     : ~ s bad `( ) { } ; | . * - ^ ~ @`
-    : ~ Words bad_ws ( words_of bad )
-    ~ ( words_left bad_ws ) {
-        : s c ( next_word bad_ws )
+    ~ != 0 ( nurl_str_len bad ) {
+        : s c ( str_first_word bad ) = bad ( str_skip_word bad )
         ? >= ( nurl_str_find sx c ) 0 { ^ F } {}
     }
     ^ < ( nurl_str_find sx ` ` ) 0
@@ -148539,9 +147863,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // compiler stand-in (gen_assign's capture rule, agora #872).
 @ __cc_dying_lend i syms s ws s name → b {
     : ~ s rest ( nurl_str_cat ws `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i wd ( nurl_str_find w0 `.` )
         : s w ? > wd 0 ( nurl_str_slice w0 0 wd ) ( nurl_str_cat w0 `` )
         ? | | ( seq w name ) ( seq w `-` ) == 0 ( nurl_sym_len syms w ) { continue } {}
@@ -148564,9 +147887,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     = sp ( bck_swap_char sp 93 32 ) = sp ( bck_swap_char sp 40 32 ) = sp ( bck_swap_char sp 41 32 )
     = sp ( bck_swap_char sp 46 32 )
     : ~ s out ``
-    : ~ Words sp_ws ( words_of sp )
-    ~ ( words_left sp_ws ) {
-        : s cur ( next_word sp_ws )
+    ~ != 0 ( nurl_str_len sp ) {
+        : s cur ( str_first_word sp ) = sp ( str_skip_word sp )
         ? != 0 ( nurl_str_len cur ) {
             = out ( nurl_str_cat3 out ` ` cur )
             // (…and the parts of a mangled name: `Box__N` holds an N.)
@@ -148672,9 +147994,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __aggl_state s callees → s {
     : ~ s rest ( nurl_str_cat callees `` )
     : ~ s acc ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s c ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
         ? == 0 ( nurl_str_len c ) { continue } {}
         : s r ( nurl_sym_get2 g_pending_impl `retaggl##` c )
         ? ( seq r `1` ) { ^ ( nurl_str_cat `1` `` ) } {}
@@ -148687,9 +148008,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // one; a literal, a number or a call is `-`)?
 @ __call_args_bind i syms → b {
     : ~ s rest ( nurl_sym_get syms `__last_call_args__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i wd ( nurl_str_find w0 `.` )
         : s w ? > wd 0 ( nurl_str_slice w0 0 wd ) ( nurl_str_cat w0 `` )
         ? & ! ( seq w `-` ) != 0 ( nurl_sym_len syms w ) { ^ T } {}
@@ -148701,9 +148021,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // the last call was handed (`__last_call_args__`)?
 @ __call_args_name i syms s name → b {
     : ~ s rest ( nurl_sym_get syms `__last_call_args__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i wd ( nurl_str_find w0 `.` )
         : s w ? > wd 0 ( nurl_str_slice w0 0 wd ) ( nurl_str_cat w0 `` )
         ? ( seq w name ) { ^ T } {}
@@ -148718,9 +148037,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // #904).
 @ __cc_capture_lend i syms s ws s name → b {
     : ~ s rest ( nurl_str_cat ws `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i wd ( nurl_str_find w0 `.` )
         : s w ? > wd 0 ( nurl_str_slice w0 0 wd ) ( nurl_str_cat w0 `` )
         ? | ( seq w name ) == 0 ( nurl_sym_len syms w ) { continue } {}
@@ -148751,9 +148069,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ~ s rest ( nurl_str_cat args `` )
     : ~ s out ``
     : ~ i k 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __cc_dying_lend syms w name ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_int k ) ( __cat2_int out `,` k ) } {}
         = k + k 1
     }
@@ -148778,9 +148095,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
         : s who ? != 0 ( nurl_sym_len2 syms cn `__body_done` ) cn ( bck_generic_base cn )
         : ~ b lent F
         : ~ s ir ( bck_swap_char ixs 44 32 )
-        : ~ Words ir_ws ( words_of ir )
-        ~ & ! lent ( words_left ir_ws ) {
-            : s ix ( next_word ir_ws )
+        ~ & ! lent != 0 ( nurl_str_len ir ) {
+            : s ix ( str_first_word ir ) = ir ( str_skip_word ir )
             ? | != 0 ( mem_fn_lend_kind syms who ( nurl_str_to_int ix ) ) != 0 ( mem_fn_lend_kind syms cn ( nurl_str_to_int ix ) ) { = lent T } {}
         }
         ? lent {
@@ -148831,9 +148147,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __park_nc_join i syms i lex s ty s target i idx s show → b {
     ? || == 0 ( nurl_str_len g_join_nc ) ( str_contains_word g_join_nc `-` ) { ^ F } {}
     : ~ s rest ( nurl_str_cat g_join_nc `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? == 126 ( nurl_str_get w 0 ) {
             : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `nclater_n` ) )
             ( nurl_sym_def g_pending_impl `nclater_n` ( nurl_str_int + n 1 ) )
@@ -149002,9 +148317,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
         : i nl ( nurl_str_find nx0 `\n` )
         : ~ s ws ? < nl 0 ( nurl_str_cat nx0 `` ) ( nurl_str_slice nx0 0 nl )
         : ~ s nx ``
-        : ~ Words ws_ws ( words_of ws )
-        ~ & == 0 ( nurl_str_len nx ) ( words_left ws_ws ) {
-            : s w ( next_word ws_ws )
+        ~ & == 0 ( nurl_str_len nx ) != 0 ( nurl_str_len ws ) {
+            : s w ( str_first_word ws ) = ws ( str_skip_word ws )
             ? ! ( seq w `-` ) { = nx w } {}
         }
         ? == 0 ( nurl_str_len nx ) { ^ ? alr ( nurl_sym_get2 g_pending_impl r `__show` ) ( __sh_show syms r ) } {}
@@ -149023,21 +148337,19 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? != 0 g_bck_closure_depth {
         : ~ s cr ( nurl_str_cat triples `` )
         : s tshow ( llvm_to_nurl ty )
-        : ~ Words cr_ws ( words_of cr )
-        ~ ( words_left cr_ws ) {
-            : s ccn ( next_word cr_ws )
-            : s cgn ( next_word cr_ws )
-            ( skip_word cr_ws )
+        ~ != 0 ( nurl_str_len cr ) {
+            : s ccn ( str_first_word cr ) = cr ( str_skip_word cr )
+            : s cgn ( str_first_word cr ) = cr ( str_skip_word cr )
+            = cr ( str_skip_word cr )
             ( __park_clo_nc_ret lex ccn cgn g_stmt_line tshow )
         }
         ^ v
     } {}
     : ~ s rest ( nurl_str_cat triples `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s cn ( next_word rest_ws )
-        : s gn ( next_word rest_ws )
-        : s ix ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s cn ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s gn ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s ix ( str_first_word rest ) = rest ( str_skip_word rest )
         : ~ s an ( nurl_str_cat args `` )
         : ~ i k ( nurl_str_to_int ix )
         ~ > k 0 { = an ( str_skip_word an ) = k - k 1 }
@@ -149101,9 +148413,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ~ s rest ( nurl_str_cat args `` )
     : ~ s acc ``
     : ~ i idx 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq nm `-` ) {
             : s up ( mem_udrop_ptr_of syms nm )
             ? & != 0 ( nurl_str_len up ) | == 0 ( nurl_sym_len2 syms up `__pname` ) ( __param_owned_slot syms up ) {
@@ -149125,9 +148436,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     // root, a temporary the callee may hand back too.)
     : ~ s rest ( nurl_str_cat args `` )
     : ~ b other F
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq w name ) { = other T } {}
     }
     ? ! other { ^ v } {}
@@ -149160,9 +148470,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ~ i ix 0
     : ~ b own F
     : ~ b oth F
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s r ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( mem_fn_lend_kind_all syms who ix ) {
             : i c ( __opt_pick_arg_class syms r name n )
             ? == c 1 { = own T } { = oth T }
@@ -149195,9 +148504,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
         : ~ b other F
         : ~ s rest ( nurl_str_cat args `` )
         : ~ i k 0
-        : ~ Words rest_ws ( words_of rest )
-        ~ ( words_left rest_ws ) {
-            : s w ( next_word rest_ws )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
             ? != 0 ( mem_fn_lend_kind_all syms who k ) { ? == 1 ( __opt_pick_arg_class syms w name -1 ) { = self T ? ( __lends_whole_and_part who k ) { = other T } {} } { = other T } } {}
             = k + k 1
         }
@@ -149242,9 +148550,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ~ mchg {
         = mchg F
         : ~ s mjs ( nurl_str_cat mids `` )
-        : ~ Words mjs_ws ( words_of mjs )
-        ~ ( words_left mjs_ws ) {
-            : s mjw ( next_word mjs_ws )
+        ~ != 0 ( nurl_str_len mjs ) {
+            : s mjw ( str_first_word mjs ) = mjs ( str_skip_word mjs )
             : ~ s mr ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `mixlit#` mjw ) ) `` )
             : s mfn ( str_first_word mr ) = mr ( str_skip_word mr )
             ? ( seq mfn fname ) {
@@ -149280,9 +148587,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     // callee's verdict - overlapping literals included.)
     ? == 0 ( nurl_str_len pend ) { ^ v } {}
     : ~ s pjs ( nurl_str_cat mids `` )
-    : ~ Words pjs_ws ( words_of pjs )
-    ~ ( words_left pjs_ws ) {
-        : s pjw ( next_word pjs_ws )
+    ~ != 0 ( nurl_str_len pjs ) {
+        : s pjw ( str_first_word pjs ) = pjs ( str_skip_word pjs )
         : ~ s pr ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat `mixlit#` pjw ) ) `` )
         : s pfn ( str_first_word pr ) = pr ( str_skip_word pr )
         ? ( seq pfn fname ) {
@@ -149297,20 +148603,17 @@ u` ) ( nurl_print q ) ( nurl_print `:
             }
             : ~ b psunk F
             : ~ s pa ( nurl_str_cat pwords `` )
-            : ~ Words pa_ws ( words_of pa )
-            ~ ( words_left pa_ws ) {
-                : s m ( next_word pa_ws )
+            ~ != 0 ( nurl_str_len pa ) {
+                : s m ( str_first_word pa ) = pa ( str_skip_word pa )
                 ? | ( str_contains_word ( nurl_sym_get g_fn_sink fname ) m ) ( str_contains_word ( nurl_sym_get syms `__fn_inferred_sink__` ) m ) { = psunk T } {}
             }
             ? ! psunk {
                 : ~ s pm ( nurl_str_cat pwords `` )
-                : ~ Words pm_ws ( words_of pm )
-                ~ ( words_left pm_ws ) {
-                    : s m ( next_word pm_ws )
+                ~ != 0 ( nurl_str_len pm ) {
+                    : s m ( str_first_word pm ) = pm ( str_skip_word pm )
                     : ~ s px ( nurl_str_cat pwords `` )
-                    : ~ Words px_ws ( words_of px )
-                    ~ ( words_left px_ws ) {
-                        : s x ( next_word px_ws )
+                    ~ != 0 ( nurl_str_len px ) {
+                        : s x ( str_first_word px ) = px ( str_skip_word px )
                         ? ! ( seq m x ) { ( __park_append syms `__fn_pending_sink_impl__` ( nurl_str_cat4 m ` ` fname ( nurl_str_cat4 ` ` fname ` ` x ) ) ) } {}
                     }
                 }
@@ -149505,9 +148808,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ~ s rest ( nurl_str_cat by `` )
     : ~ s acc ``
     : ~ i n 0
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         : s v ( __cat_int `%v` n )
         = out ( nurl_str_cat out ( nurl_str_cat3 `  ` v ( __clo_gives_read w ) ) )
         ? == n 0 { = acc v } {
@@ -149891,9 +149193,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
         ? & fw_ok ! ( __call_answers syms rhs_tt ) {
             : ~ s src ``
             : ~ s rest ( nurl_str_cat lend `` )
-            : ~ Words rest_ws ( words_of rest )
-            ~ & == 0 ( nurl_str_len src ) ( words_left rest_ws ) {
-                : s w ( next_word rest_ws )
+            ~ & == 0 ( nurl_str_len src ) != 0 ( nurl_str_len rest ) {
+                : s w ( str_first_word rest ) = rest ( str_skip_word rest )
                 ? & & != 0 ( nurl_str_len w ) ! ( seq w `-` ) ( __lendcopy_holds ( __lendcopy_src_ty syms w ) ty ) { = src w } {}
             }
             ? != 0 ( nurl_str_len src ) {
@@ -150064,9 +149365,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // local of this frame?
 @ __args_name_local i syms s args → b {
     : ~ s rest ( nurl_str_cat args `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq nm `-` ) {
             : s up ( mem_udrop_ptr_of syms nm )
             ? & != 0 ( nurl_str_len up ) | == 0 ( nurl_sym_len2 syms up `__pname` ) ( __param_owned_slot syms up ) { ^ T } {}
@@ -150187,9 +149487,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : s sinks ( nurl_sym_get g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) )
     : ~ b anyp F
     : ~ s rest ( nurl_str_cat al `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __cursor_word_param syms w sinks ) { = anyp T } {}
     }
     ? ! anyp { ^ ( nurl_str_cat `` `` ) } {}
@@ -150545,9 +149844,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? & != 0 ( nurl_sym_len2 syms ptr `__sborrow` ) ! ( __mlent_callers syms ptr ) { ^ F } {}
     : ~ s rest ( bck_swap_char ( __lend_pairs_of syms TT_LPAREN `` T ) 10 32 )
     ? == 0 ( nurl_str_len rest ) { ^ F } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ! ( seq w `-` ) ! ( __part_of_callers syms ( __path_root_name w ) ) { ^ F } {}
     }
     ^ T
@@ -150663,10 +149961,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : s all ( nurl_sym_get2 syms up `__alias` )
     : ~ s rest ( nurl_str_cat all `` )
     : ~ i pi -1
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : s pn ( nurl_sym_get2 syms w `__pname` )
         ? != 0 ( nurl_str_len pn ) {
             // (One parameter, which its caller may keep.)
@@ -150833,9 +150130,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
         : ~ s acc ( mem_udrop_flag_get syms cg up )
         // (Part of a local, `: String s ( gets w )`, is not w's to give:
         // __part_src.)
-        : ~ Words al_ws ( words_of al )
-        ~ ( words_left al_ws ) {
-            : s w ( next_word al_ws )
+        ~ != 0 ( nurl_str_len al ) {
+            : s w ( str_first_word al ) = al ( str_skip_word al )
             // (A closure's own parameter is its caller's, by a second name as
             // by its own. AGORA-1497)
             ? ( __is_clo_param syms ( nurl_sym_get2 syms w `__pname` ) ) { ^ ( nurl_str_cat `1` `` ) } {}
@@ -151186,9 +150482,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ( mem_ret_param_lend_via syms ( nurl_sym_get syms `__last_call_lend_key__` ) ? != 0 ( nurl_str_len g_call_proots ) ( nurl_str_cat g_call_proots `` ) ? != 0 ( nurl_str_len g_call_roots ) ( nurl_str_cat g_call_roots `` ) ( nurl_sym_get syms `__last_call_args__` ) )
     = g_ret_lit_lend F
     : ~ s rest ( nurl_sym_get syms `__last_call_join_phi__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __borrowed_param_name syms w ) { ( __record_param_idx syms `__fn_retpart__` w ) } {
             : s up ( mem_udrop_ptr_of syms w )
             : s al ? == 0 ( nurl_str_len up ) `` ( nurl_sym_get2 syms up `__alias` )
@@ -151242,9 +150537,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     // (The lend pairs of the arms that are bindings by name.)
     : ~ s __jid_pairs ``
     : ~ s __jids ( __phi_ids_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
-    : ~ Words __jids_ws ( words_of __jids )
-    ~ ( words_left __jids_ws ) {
-        : s jn ( next_word __jids_ws )
+    ~ != 0 ( nurl_str_len __jids ) {
+        : s jn ( str_first_word __jids ) = __jids ( str_skip_word __jids )
         ? != 0 ( nurl_sym_len2 syms jn `__pljk` ) {
             : s zp ( __pairs_zip ( nurl_sym_get2 syms jn `__pljk` ) ( __recd syms jn `__pljr` ) )
             = __jid_pairs ? == 0 ( nurl_str_len __jid_pairs ) ( nurl_str_cat zp `` ) ( nurl_str_cat3 __jid_pairs `\n` zp )
@@ -151295,9 +150589,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     // the frame — `^ { : A x ( gm [A] a k f ) ? c x a }` handed back what x
     // dropped on the way out; agora #459.)
     : ~ s ids ( __phi_ids_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         ? ! ( __is_param syms id ) {
             : s up ( mem_udrop_ptr_of syms id )
             ? & & != 0 ( nurl_str_len up ) ( nurl_sym_has_word syms `__user_drops__` up ) != 0 ( nurl_str_len ( __call_owned_by syms up ) ) {
@@ -151318,9 +150611,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __join_held_params_taken i syms i cg → s {
     : ~ s acc ``
     : ~ s ids ( __phi_ids_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
-    : ~ Words ids_ws ( words_of ids )
-    ~ ( words_left ids_ws ) {
-        : s id ( next_word ids_ws )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
         : s t ( __held_params_taken syms cg ( mem_udrop_ptr_of syms id ) )
         ? != 0 ( nurl_str_len t ) { = acc ( __or_i1 cg acc t ) } {}
     }
@@ -151445,9 +150737,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // gen_ret's own retlend.
 @ __ret_payload_lends i syms s idents → v {
     : ~ s rest ( nurl_str_cat idents `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? != 0 ( nurl_sym_len2 syms w `__pljk` ) {
             : ~ s ks ( nurl_str_cat ( nurl_sym_get2 syms w `__pljk` ) `` )
             : ~ s rs ( nurl_str_cat ( __recd syms w `__pljr` ) `` )
@@ -151485,9 +150776,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? ! & bound read { ^ acc } {}
     : ~ s out acc
     : ~ s rest ( nurl_str_cat roots `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ! ( seq w `-` ) ! ( str_contains_word out w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
     }
     ^ out
@@ -151533,9 +150823,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __rpg_demark s words → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat words `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i n0 ( nurl_str_len w0 )
         : s w ? & != 0 n0 == ( nurl_str_get w0 0 ) 61 ( nurl_str_slice w0 1 - n0 1 ) ( nurl_str_cat w0 `` )
         ? & != 0 ( nurl_str_len w ) ! ( str_contains_word out w ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w `` ) ( nurl_str_cat3 out ` ` w ) } {}
@@ -151557,9 +150846,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? == 0 ( nurl_str_len aw ) { ^ ( nurl_str_cat words `` ) } {}
     : ~ s out ``
     : ~ s rest ( nurl_str_cat words `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i n0 ( nurl_str_len w0 )
         : s w ? & != 0 n0 == ( nurl_str_get w0 0 ) 61 ( nurl_str_slice w0 1 - n0 1 ) ( nurl_str_cat w0 `` )
         ? & ( str_contains_word aw w ) == 1 ( __word_count aw w ) {} { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat w0 `` ) ( nurl_str_cat3 out ` ` w0 ) }
@@ -151571,9 +150859,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : s ra ( nurl_sym_get syms `__fn_ret_alias__` )
     : ~ s out ``
     : ~ s rest ( nurl_str_cat words `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : i n0 ( nurl_str_len w0 )
         : b whole & != 0 n0 == ( nurl_str_get w0 0 ) 61
         : s w ? whole ( nurl_str_slice w0 1 - n0 1 ) ( nurl_str_cat w0 `` )
@@ -151588,9 +150875,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __rprov_alias i syms s name s of → v {
     ? ! ( __rpg_live ) { ^ v } {}
     : ~ s rest ( nurl_str_cat of `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s a ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s a ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & != 0 ( nurl_str_len a ) ! ( seq a name ) { ( __rpg_push 1 ( __rpg_slot syms name ) ( __rpg_slot syms a ) 0 0 ) } {}
     }
 }
@@ -151776,9 +151062,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
         ? >= eq 0 {
             : s j ( nurl_str_slice one 0 eq )
             : ~ s nl ( bck_swap_char ( nurl_str_slice one + eq 1 - - ( nurl_str_len one ) eq 1 ) 44 32 )
-            : ~ Words nl_ws ( words_of nl )
-            ~ ( words_left nl_ws ) {
-                : s a ( next_word nl_ws )
+            ~ != 0 ( nurl_str_len nl ) {
+                : s a ( str_first_word nl ) = nl ( str_skip_word nl )
                 ? != 0 ( nurl_str_len a ) { ( __rpg_push 3 ( __rpg_slot syms nm ) ( __rpg_slot syms a ) ( __rpg_fn_id cn ) ( nurl_str_to_int j ) ) } {}
             }
         } {}
@@ -151927,10 +151212,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? | == 0 ( nurl_str_len ptr ) == 0 ( nurl_str_len all ) { ^ v } {}
     : ~ s mine ( nurl_str_cat ( nurl_sym_get2 syms ptr `__jpb` ) `` )
     : ~ s from ( nurl_str_cat all `` )
-    : ~ Words from_ws ( words_of from )
-    ~ ( words_left from_ws ) {
-        : s src ( next_word from_ws )
-        : s slot ( next_word from_ws )
+    ~ != 0 ( nurl_str_len from ) {
+        : s src ( str_first_word from ) = from ( str_skip_word from )
+        : s slot ( str_first_word from ) = from ( str_skip_word from )
         ? && ! ( seq src ptr ) ( nurl_sym_has_word syms `__user_drops__` src ) {
             = mine ( nurl_str_cat4 mine src ` ` ( nurl_str_cat slot ` ` ) )
             ( nurl_sym_set_deep syms ( nurl_str_cat src `__jpbby` ) ( nurl_str_cat4 ( nurl_sym_get2 syms src `__jpbby` ) ptr ` ` ( nurl_str_cat slot ` ` ) ) )
@@ -152002,10 +151286,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // what it has of an owner goes back there, which may be read again.
 @ __jpb_cur_back i syms i cg s ptr → v {
     : ~ s rest ( nurl_sym_get2 syms ptr `__jpb` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s src ( next_word rest_ws )
-        : s slot ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( nurl_sym_has_word syms `__user_drops__` src ) { ( __jpb_back syms cg ptr src slot ) } {}
     }
 }
@@ -152032,10 +151315,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     } {}
     : ~ s slot ``
     : ~ s rest ( nurl_str_cat g_jpb_list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ & ( words_left rest_ws ) == 0 ( nurl_str_len slot ) {
-        : s w ( next_word rest_ws )
-        : s sl ( next_word rest_ws )
+    ~ & != 0 ( nurl_str_len rest ) == 0 ( nurl_str_len slot ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sl ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( seq w up ) { = slot ( nurl_str_cat sl `` ) } {}
     }
     ? == 0 ( nurl_str_len slot ) {
@@ -152050,10 +151332,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __jpb_moved s up → b {
     ? == 0 ( nurl_str_len g_jpb_last ) { ^ F } {}
     : ~ s rest ( nurl_str_cat g_jpb_last `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
-        : s slot ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
         ? & ( seq w up ) ! ( seq slot `-` ) { ^ T } {}
     }
     ^ F
@@ -152085,10 +151366,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     } {}
     // (…and who took it, by the owner: __jpb_call_back.)
     : ~ s rest ( nurl_str_cat moved `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s src ( next_word rest_ws )
-        : s slot ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
         : s k ( nurl_str_cat src `__jpbby` )
         ( nurl_sym_def syms k ( nurl_str_cat4 ( nurl_sym_get syms k ) ptr ` ` ( nurl_str_cat slot ` ` ) ) )
         : s own ( nurl_sym_get syms `__jpb_owners__` )
@@ -152108,10 +151388,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ? != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) { ( __jpb_second syms cg ptr src ) ^ v } {}
     : ~ s mine ``
     : ~ s rest ( nurl_sym_get2 syms src `__jpb` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s own ( next_word rest_ws )
-        : s was ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s own ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s was ( str_first_word rest ) = rest ( str_skip_word rest )
         : s slot ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print slot ) ( nurl_print ` = alloca i1, align 1\n` )
         : s took ( __load_of cg `i1` was )
@@ -152140,10 +151419,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // (`cond`: __jpb_settle_of.)
 @ __jpb_call_back i syms i cg s up s but s cond → v {
     : ~ s rest ( nurl_sym_get2 syms up `__jpbby` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s by ( next_word rest_ws )
-        : s slot ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s by ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ! ( seq by but ) { ( __jpb_back_held syms cg by up ( __jpb_held_still syms cg by up ( __and_opt cg ( __jpb_held cg ( mem_udrop_flag_get syms cg by ) slot ) cond ) ) ) } {}
     }
 }
@@ -152157,10 +151435,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __jpb_putback i syms i cg s ptr s old_list → v {
     : ~ s rest ( nurl_sym_get2 syms ptr `__jpb` )
     ? == 0 ( nurl_str_len rest ) { ^ v } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s src ( next_word rest_ws )
-        : s slot ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( str_contains_word old_list src ) { ( __jpb_back syms cg ptr src slot ) } {}
         ( nurl_print `  store i1 false, ptr ` ) ( nurl_print slot ) ( nurl_print `\n` )
     }
@@ -152313,10 +151590,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __jpb_leave_owners i syms i cg s up → v {
     ( __jpb_call_back syms cg up `` `` )
     : ~ s rest ( nurl_sym_get2 syms up `__jpb` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s src ( next_word rest_ws )
-        : s slot ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( nurl_sym_has_word syms `__user_drops__` src ) { ( __jpb_leave_owner syms cg up src slot ) } {}
     }
 }
@@ -152329,10 +151605,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // What `up`, a join's binding itself, gave back since it takes again.
 @ __jpb_own_again i syms i cg s up s cond → v {
     : ~ s rest ( nurl_sym_get2 syms up `__jpb` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s src ( next_word rest_ws )
-        : s slot ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
         // (An arm's own binding is gone.)
         ? ( nurl_sym_has_word syms `__user_drops__` src ) {
             // (Another join's binding may have it.)
@@ -152515,10 +151790,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ~ s rest ( nurl_sym_get2 syms src `__jpbby` )
     ? == 0 ( nurl_str_len rest ) { ^ v } {}
     : s goes ( mem_udrop_flag_get syms cg src )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s by ( next_word rest_ws )
-        : s slot ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s by ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
         ( __jpb_take_again syms cg by src slot ( __ho_ask syms cg by vt val again ) )
         : s left ( __and_not cg ( __load_of cg `i1` slot ) goes )
         ( nurl_print `  store i1 ` ) ( nurl_print left ) ( nurl_print `, ptr ` ) ( nurl_print slot ) ( nurl_print `\n` )
@@ -152537,16 +151811,14 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __jpb_settle_owners i syms i cg → v {
     : s at ( nurl_str_int g_bck_closure_depth )
     : ~ s rest ( nurl_sym_get syms `__jpb_owners__` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s src ( next_word rest_ws )
-        : s d ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s d ( str_first_word rest ) = rest ( str_skip_word rest )
         ? && && ( seq d at ) == 0 ( nurl_sym_len2 syms src `__ncname` ) ! ( __jpb_env_reads syms src ) {
             : ~ s bys ( nurl_sym_get2 syms src `__jpbby` )
-            : ~ Words bys_ws ( words_of bys )
-            ~ ( words_left bys_ws ) {
-                : s by ( next_word bys_ws )
-                : s slot ( next_word bys_ws )
+            ~ != 0 ( nurl_str_len bys ) {
+                : s by ( str_first_word bys ) = bys ( str_skip_word bys )
+                : s slot ( str_first_word bys ) = bys ( str_skip_word bys )
                 : s good ( __jpb_ask syms cg by src )
                 : s held ( __jpb_held_still syms cg by src ( __jpb_held cg ( mem_udrop_flag_get syms cg by ) slot ) )
                 ( __jpb_back_held syms cg by src ? == 0 ( nurl_str_len good ) held ( __and_not cg held good ) )
@@ -152692,10 +151964,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // turn, maybe.
 @ __jpb_hand_on i syms i cg s up s holder s bit i keep b bind → v {
     : ~ s rest ( nurl_sym_get2 syms up `__jpb` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s src ( next_word rest_ws )
-        : s slot ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s src ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
         : b out & bind ( __jpb_outlived syms src )
         : b stays ( __src_stays syms up src keep )
         ? | | out stays != 0 ( nurl_sym_len2 syms src `__jpb` ) {
@@ -152746,10 +152017,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // … and after it: one whose flag it cleared moved.
 @ __jpb_srcs_after i syms i cg s before → v {
     : ~ s rest ( nurl_str_cat before `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s w ( next_word rest_ws )
-        : s f0 ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s f0 ( str_first_word rest ) = rest ( str_skip_word rest )
         : s f1 ( mem_udrop_flag_get syms cg w )
         : s m ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print m ) ( nurl_print ` = xor i1 ` ) ( nurl_print f0 ) ( nurl_print `, ` ) ( nurl_print f1 ) ( nurl_print `\n` )
@@ -152860,10 +152130,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
         ? != 0 ( nurl_str_len nm ) { ( __named_goes syms cg nm callee fname arg_idx at callee_sink summary ) } {}
         ^
     } {}
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s sel ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sel ( str_first_word rest ) = rest ( str_skip_word rest )
         // (What this function's caller keeps goes into no literal made for a
         // call, which is released after it: refused, as its name there is.)
         ? && == 0 ( nurl_str_len callee ) && != 0 ( nurl_sym_len syms `__agg_arg_sink__` ) ( __names_param syms nm ) { ( __nc_copy_die_of syms nm at ) } {}
@@ -152891,10 +152160,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` )
     ? || == 0 ( nurl_str_len rest ) ! ( __nc_held_ty ty ) { ^ F } {}
     : ~ s go ``
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s sel ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sel ( str_first_word rest ) = rest ( str_skip_word rest )
         ? ( __borrowed_param_name syms ( __pmove_param syms nm ) ) {} { = go ( nurl_str_cat4 go nm ` ` ( nurl_str_cat sel ` ` ) ) }
     }
     ( nurl_sym_def syms `__last_join_vbsel__` go )
@@ -152934,10 +152202,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ( nurl_sym_def syms `__last_join_vbsel__` `` )
     = g_jsel_any 1
     : ~ s out ``
-    : ~ Words sels_ws ( words_of sels )
-    ~ ( words_left sels_ws ) {
-        : s nm ( next_word sels_ws )
-        : s sel ( next_word sels_ws )
+    ~ != 0 ( nurl_str_len sels ) {
+        : s nm ( str_first_word sels ) = sels ( str_skip_word sels )
+        : s sel ( str_first_word sels ) = sels ( str_skip_word sels )
         : b neg == ( nurl_str_get sel 0 ) 126
         : s raw ? neg ( nurl_str_slice sel 1 - ( nurl_str_len sel ) 1 ) ( nurl_str_cat sel `` )
         : s bit ? neg ( __not_i1 cg raw ) raw
@@ -152953,10 +152220,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // for one is that name's from here on, by the flag the closure reaches.
 @ __jsel_caps_settle i syms i cg s names → v {
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        ( __jsel_settle syms cg TT_IDENT ( peek_word rest_ws ) )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        ( __jsel_settle syms cg TT_IDENT ( str_first_word rest ) )
+        = rest ( str_skip_word rest )
     }
 }
 
@@ -152965,9 +152231,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // parameter as well, which this function then takes over.
 @ __cursor_caps_settle i syms i cg s names → v {
     : ~ s rest ( nurl_str_cat names `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s z ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s z ( str_first_word rest ) = rest ( str_skip_word rest )
         : s up ( mem_udrop_ptr_of syms z )
         // (One taken by pointer reaches z's own flag, `: ~ H z a  ? c { = z o } {}`: left as
         // it was, that said on the runs of a's value that z had been given away already,
@@ -153122,10 +152387,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __vb_sel_tag s list s label → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s sel ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sel ( str_first_word rest ) = rest ( str_skip_word rest )
         = out ( __words_join out ( nurl_str_cat4 nm ` ` sel ( nurl_str_cat ` ` label ) ) )
     }
     ^ out
@@ -153139,10 +152403,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __vb_sel_lift i cg s list s lbl s other → s {
     : ~ s out ``
     : ~ s rest ( nurl_str_cat list `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s sel ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sel ( str_first_word rest ) = rest ( str_skip_word rest )
         : b neg == ( nurl_str_get sel 0 ) 126
         : s raw ? neg ( nurl_str_slice sel 1 - ( nurl_str_len sel ) 1 ) ( nurl_str_cat sel `` )
         : s r ( nurl_cg_reg cg )
@@ -153229,16 +152492,14 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ~ s left ``
     : ~ s jo ( nurl_sym_get syms `__last_join_own__` )
     : ~ b took F
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( next_word rest_ws )
-        : s sel ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sel ( str_first_word rest ) = rest ( str_skip_word rest )
         : ~ b mine F
         : ~ s lr ( nurl_str_cat lets `` )
-        : ~ Words lr_ws ( words_of lr )
-        ~ & ! mine ( words_left lr_ws ) {
-            : s ln ( next_word lr_ws )
-            ( skip_word lr_ws )
+        ~ & ! mine != 0 ( nurl_str_len lr ) {
+            : s ln ( str_first_word lr ) = lr ( str_skip_word lr )
+            = lr ( str_skip_word lr )
             ? ( seq ln nm ) { = mine T } {}
         }
         ? mine {
@@ -154237,16 +153498,15 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __clone_parts_run s ty i syms → b {
     ? ( __is_handle_enum ty ) {
         : ~ s vs ( nurl_str_cat ( nurl_sym_get2 syms ( __drop_mangle ty ) `__variants` ) `` )
-        : ~ Words vs_ws ( words_of vs )
-        ~ ( words_left vs_ws ) {
-            : s v ( peek_word vs_ws )
+        ~ != 0 ( nurl_str_len vs ) {
+            : s v ( str_first_word vs )
             : i pc ( nurl_str_to_int ( nurl_sym_get2 syms v `__paycount` ) )
             : ~ i k 0
             ~ < k pc {
                 ? ( __clone_runs_code ( nurl_sym_get syms ( __cat2_int v `__payload__` k ) ) syms ) { ^ T } {}
                 = k + k 1
             }
-            ( skip_word vs_ws )
+            = vs ( str_skip_word vs )
         }
         ^ F
     } {}
@@ -154284,10 +153544,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 
 @ __clone_held_done s held → v {
     : ~ s rest ( nurl_str_cat held `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        ( nurl_print `  call void @nurl_journal_forget_slot(ptr ` ) ( nurl_print ( peek_word rest_ws ) ) ( nurl_print `)\n` )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        ( nurl_print `  call void @nurl_journal_forget_slot(ptr ` ) ( nurl_print ( str_first_word rest ) ) ( nurl_print `)\n` )
+        = rest ( str_skip_word rest )
     }
 }
 
@@ -154649,10 +153908,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // enum drop that calls them.
 @ __gen_enum_payload_drops s vlist i syms → v {
     : ~ s scan ( nurl_str_cat vlist `` )
-    : ~ Words scan_ws ( words_of scan )
-    ~ ( words_left scan_ws ) {
-        : s vname ( peek_word scan_ws )
-        ( skip_word scan_ws )
+    ~ != 0 ( nurl_str_len scan ) {
+        : s vname ( str_first_word scan )
+        = scan ( str_skip_word scan )
         : s pcs ( nurl_sym_get2 syms vname `__paycount` )
         : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
         : ~ i i 0
@@ -155173,10 +154431,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     // Which names to rewrite: a table, not a word list searched per token.
     : i want ( nurl_sym_new )
     : ~ s nrest ( nurl_str_cat names `` )
-    : ~ Words nrest_ws ( words_of nrest )
-    ~ ( words_left nrest_ws ) {
-        ( nurl_sym_def want ( __ident_unmark ( peek_word nrest_ws ) ) `1` )
-        ( skip_word nrest_ws )
+    ~ != 0 ( nurl_str_len nrest ) {
+        ( nurl_sym_def want ( __ident_unmark ( str_first_word nrest ) ) `1` )
+        = nrest ( str_skip_word nrest )
     }
     // Bit k is 1 when the token starting at byte k is a field name.
     : NTab flags_own @ NTab { ( nt_new + >> slen 6 1 ) }
@@ -155355,12 +154612,11 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : s out ( alias_rewrite_source src path names prefix )
     ( nurl_sym_def tab ( nurl_str_cat `pre##` path ) prefix )
     : ~ s nrest ( nurl_str_cat names `` )
-    : ~ Words nrest_ws ( words_of nrest )
-    ~ ( words_left nrest_ws ) {
-        : s nm ( __ident_unmark ( peek_word nrest_ws ) )
+    ~ != 0 ( nurl_str_len nrest ) {
+        : s nm ( __ident_unmark ( str_first_word nrest ) )
         ( nurl_sym_def tab ( nurl_str_cat4 `nm##` path `|` nm ) `1` )
         ( nurl_sym_def tab ( nurl_str_cat `full##` ( __ident_mark_str ( nurl_str_cat prefix nm ) ) ) ( nurl_str_cat3 alias `::` nm ) )
-        ( skip_word nrest_ws )
+        = nrest ( str_skip_word nrest )
     }
     ( nurl_sym_def tab ck out )
     ^ out
@@ -155416,9 +154672,8 @@ u` ) ( nurl_print q ) ( nurl_print `:
         ~ != 0 ( nurl_str_len rest ) {
             : s f ( str_first_word rest ) = rest ( str_skip_word rest )
             : ~ s out ( nurl_str_cat ( nurl_sym_get g_imp_files ( nurl_str_cat `e##` f ) ) `` )
-            : ~ Words out_ws ( words_of out )
-            ~ ( words_left out_ws ) {
-                : s o ( next_word out_ws )
+            ~ != 0 ( nurl_str_len out ) {
+                : s o ( str_first_word out ) = out ( str_skip_word out )
                 ? ! ( nurl_sym_has_word g_imp_files rk o ) {
                     ( nurl_sym_append_word g_imp_files rk o )
                     = rest ? == 0 ( nurl_str_len rest ) ( nurl_str_cat o `` ) ( nurl_str_cat3 rest ` ` o )
@@ -155777,10 +155032,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     : ~ s subst_src ( nurl_str_cat gsrc `` )
     : ~ s tp_rest ( nurl_str_cat tparams `` )
     : ~ s ta_rest ( nurl_str_cat type_args `` )
-    : ~ Words tp_rest_ws ( words_of tp_rest )
-    ~ ( words_left tp_rest_ws ) {
-        : s tp ( peek_word tp_rest_ws )
-        ( skip_word tp_rest_ws )
+    ~ != 0 ( nurl_str_len tp_rest ) {
+        : s tp ( str_first_word tp_rest )
+        = tp_rest ( str_skip_word tp_rest )
         : s ta ( str_first_word ta_rest )
         = ta_rest ( str_skip_word ta_rest )
         = subst_src ( subst_source subst_src tp ta )
@@ -155858,10 +155112,9 @@ u` ) ( nurl_print q ) ( nurl_print `:
     // now carries the reason, since this is exactly when it matters.
     : ~ s __tp_scan ( nurl_sym_get2 g_generic_syms fname `__tparams` )
     : ~ s __tp_bool ``
-    : ~ Words __tp_scan_ws ( words_of __tp_scan )
-    ~ ( words_left __tp_scan_ws ) {
-        : s __tp1 ( peek_word __tp_scan_ws )
-        ( skip_word __tp_scan_ws )
+    ~ != 0 ( nurl_str_len __tp_scan ) {
+        : s __tp1 ( str_first_word __tp_scan )
+        = __tp_scan ( str_skip_word __tp_scan )
         // …and only when the body actually spells it as a CONDITION. `[T]`
         // is perfectly fine in a template that never writes a boolean, and
         // most do not — attaching the note to every `[T]` instantiation
@@ -160930,11 +160183,10 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // typo'd `type Elment i` is reported as the unknown name, not as the (also
     // true, but less precise) "Elem unbound".
     : ~ s brest ( nurl_str_cat bindings `` )
-    : ~ Words brest_ws ( words_of brest )
-    ~ ( words_left brest_ws ) {
-        : s bn ( peek_word brest_ws )
-        ( skip_word brest_ws )
-        ( skip_word brest_ws )  // skip the bound value
+    ~ != 0 ( nurl_str_len brest ) {
+        : s bn ( str_first_word brest )
+        = brest ( str_skip_word brest )
+        = brest ( str_skip_word brest )  // skip the bound value
         ? ! ( str_contains_word declared bn )
         { ( die lex ( nurl_str_cat
             ( nurl_str_cat3 `trait '` tname `' has no associated type '` )
@@ -160943,10 +160195,9 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     }
     // (b) every declared associated type is bound
     : ~ s drest ( nurl_str_cat declared `` )
-    : ~ Words drest_ws ( words_of drest )
-    ~ ( words_left drest_ws ) {
-        : s an ( peek_word drest_ws )
-        ( skip_word drest_ws )
+    ~ != 0 ( nurl_str_len drest ) {
+        : s an ( str_first_word drest )
+        = drest ( str_skip_word drest )
         ? == 0 ( nurl_str_len ( __assoc_val bindings an ) )
         { ( die lex ( nurl_str_cat
             ( nurl_str_cat3 `impl of trait '` tname `' for type '` )
@@ -161163,10 +160414,9 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
         : i rest_e6 ( __word_end rest_v rest_p ) : i col ( nurl_str_to_int ( __span_dup rest_v rest_p rest_e6 ) ) = rest_p + rest_e6 1
         // Each supertrait of `sub` must be implemented for `llvm`.
         : ~ s sup_rest ( nurl_sym_get2 g_trait_syms sub `__supers` )
-        : ~ Words sup_rest_ws ( words_of sup_rest )
-        ~ ( words_left sup_rest_ws ) {
-            : s sup ( peek_word sup_rest_ws )
-            ( skip_word sup_rest_ws )
+        ~ != 0 ( nurl_str_len sup_rest ) {
+            : s sup ( str_first_word sup_rest )
+            = sup_rest ( str_skip_word sup_rest )
             // A `: Send` / `: Sync` supertrait is answered by the
             // derivation, as the bound is (__thr_bound_trait): no impl
             // block says it. It is the promise that lets the trait's
@@ -161209,10 +160459,9 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
 @ emit_missing_defaults s tname s impl_nurl s impl_mangle s provided s bindings i syms i cg → v {
     : s tparam ( nurl_sym_get2 g_trait_syms tname `__tparam` )
     : ~ s defaults ( nurl_sym_get2 g_trait_syms tname `__defaults` )
-    : ~ Words defaults_ws ( words_of defaults )
-    ~ ( words_left defaults_ws ) {
-        : s mname ( peek_word defaults_ws )
-        ( skip_word defaults_ws )
+    ~ != 0 ( nurl_str_len defaults ) {
+        : s mname ( str_first_word defaults )
+        = defaults ( str_skip_word defaults )
         ? ( str_contains_word provided mname )
         {}  // overridden: impl's concrete method already emitted
         { : s src ( nurl_sym_get2 g_trait_syms tname ( nurl_str_cat `__` ( nurl_str_cat mname `__src` ) ) )
@@ -161339,9 +160588,8 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
 
 @ __dyn_flat_add s vtTrait s declTrait → v {
     : ~ s ms ( nurl_sym_get2 g_trait_syms declTrait `__methods` )
-    : ~ Words ms_ws ( words_of ms )
-    ~ ( words_left ms_ws ) {
-        : s m ( next_word ms_ws )
+    ~ != 0 ( nurl_str_len ms ) {
+        : s m ( str_first_word ms ) = ms ( str_skip_word ms )
         ? ( str_contains_word g_dyn_flat_seen m ) {}
         { = g_dyn_flat_seen ( __keep ? == 0 ( nurl_str_len g_dyn_flat_seen ) ( nurl_str_cat m `` ) ( nurl_str_cat3 g_dyn_flat_seen ` ` m ) )
             = g_dyn_flat_out ( __keep ? == 0 ( nurl_str_len g_dyn_flat_out )
@@ -161361,10 +160609,9 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // (LSan: one nurl_alloc per hop per dyn call site).
     : ~ s fl ( nurl_str_cat ( dyn_flat_methods tname ) `` )
     : ~ i c 0
-    : ~ Words fl_ws ( words_of fl )
-    ~ ( words_left fl_ws ) {
-        ( skip_word fl_ws )  // method
-        ( skip_word fl_ws )  // declaring trait
+    ~ != 0 ( nurl_str_len fl ) {
+        = fl ( str_skip_word fl )  // method
+        = fl ( str_skip_word fl )  // declaring trait
         = c + c 1
     }
     ^ c
@@ -161386,10 +160633,9 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     : ~ s fl ( nurl_str_cat ( dyn_flat_methods tname ) `` )
     : ~ i idx 0
     : ~ i found -1
-    : ~ Words fl_ws ( words_of fl )
-    ~ ( words_left fl_ws ) {
-        : s mm ( next_word fl_ws )
-        ( skip_word fl_ws )  // declaring trait
+    ~ != 0 ( nurl_str_len fl ) {
+        : s mm ( str_first_word fl ) = fl ( str_skip_word fl )
+        = fl ( str_skip_word fl )  // declaring trait
         ? & == found -1 ( seq mm m ) { = found idx } {}
         = idx + idx 1
     }
@@ -161407,10 +160653,9 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // (LSan: one nurl_alloc per hop per dyn call site).
     : ~ s fl ( nurl_str_cat ( dyn_flat_methods tname ) `` )
     = g_dyn_dtout ``
-    : ~ Words fl_ws ( words_of fl )
-    ~ ( words_left fl_ws ) {
-        : s mm ( next_word fl_ws )
-        : s dt ( next_word fl_ws )
+    ~ != 0 ( nurl_str_len fl ) {
+        : s mm ( str_first_word fl ) = fl ( str_skip_word fl )
+        : s dt ( str_first_word fl ) = fl ( str_skip_word fl )
         ? & == 0 ( nurl_str_len g_dyn_dtout ) ( seq mm m )
         { = g_dyn_dtout ( __keep dt ) }
         {}
@@ -161433,17 +160678,15 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     {}
     : s assoc ( nurl_sym_get2 g_trait_syms tname `__assoc` )
     : ~ s ms ( nurl_sym_get2 g_trait_syms tname `__methods` )
-    : ~ Words ms_ws ( words_of ms )
-    ~ ( words_left ms_ws ) {
-        : s m ( next_word ms_ws )
+    ~ != 0 ( nurl_str_len ms ) {
+        : s m ( str_first_word ms ) = ms ( str_skip_word ms )
         : s sig ( nurl_sym_get2 g_trait_syms tname ( nurl_str_cat `__` ( nurl_str_cat m `__sig` ) ) )
         ( dyn_check_method_safe lex tname m sig tparam assoc )
     }
     // Supertraits must be object-safe too (their methods enter the vtable).
     : ~ s sup ( nurl_sym_get2 g_trait_syms tname `__supers` )
-    : ~ Words sup_ws ( words_of sup )
-    ~ ( words_left sup_ws ) {
-        : s s1 ( next_word sup_ws )
+    ~ != 0 ( nurl_str_len sup ) {
+        : s s1 ( str_first_word sup ) = sup ( str_skip_word sup )
         ? != 0 ( nurl_sym_len2 g_trait_syms s1 `__istrait` )
         { ( dyn_check_object_safe lex s1 ) } {}
     }
@@ -161561,10 +160804,9 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // Pass 1: emit each method thunk (idempotent).
     ( __dyn_flat_reset )
     : ~ s fl1 ( nurl_str_cat ( dyn_flat_methods tname ) `` )  // owned copy — tracked cursor (see dyn_flat_count)
-    : ~ Words fl1_ws ( words_of fl1 )
-    ~ ( words_left fl1_ws ) {
-        : s m ( next_word fl1_ws )
-        : s dt ( next_word fl1_ws )
+    ~ != 0 ( nurl_str_len fl1 ) {
+        : s m ( str_first_word fl1 ) = fl1 ( str_skip_word fl1 )
+        : s dt ( str_first_word fl1 ) = fl1 ( str_skip_word fl1 )
         ( emit_dyn_method_thunk tname dt m impl_nurl impl_llvm impl_mangle cg )
     }
     // Pass 2: emit the vtable constant referencing thunks by symbol.
@@ -161577,10 +160819,9 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     // BOUND before the call: an owned temp inline in an arg list is
     // never collected.
     : ~ s fl2 ( nurl_str_cat ( dyn_flat_methods tname ) `` )
-    : ~ Words fl2_ws ( words_of fl2 )
-    ~ ( words_left fl2_ws ) {
-        : s m ( next_word fl2_ws )
-        : s dt ( next_word fl2_ws )
+    ~ != 0 ( nurl_str_len fl2 ) {
+        : s m ( str_first_word fl2 ) = fl2 ( str_skip_word fl2 )
+        : s dt ( str_first_word fl2 ) = fl2 ( str_skip_word fl2 )
         : s __vparts ( dyn_subst_parts dt m impl_nurl )
         : s fnty ( dyn_call_fnty __vparts )
         ( nurl_print `, i8* bitcast (` ) ( nurl_print fnty ) ( nurl_print ` @__dynm.` )
@@ -161653,11 +160894,10 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
 
 @ emit_pending_dync → v {
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_impl_name_syms `__pending_dync__` ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s tname ( next_word rest_ws )
-        : s dt ( next_word rest_ws )
-        : s m ( next_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s tname ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s dt ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s m ( str_first_word rest ) = rest ( str_skip_word rest )
         ( __emit_dync tname m ( dyn_subst_parts dt m `i64` ) )
     }
 }
@@ -163306,9 +162546,8 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
 // `var`, the table's key of its first place.
 @ __one_name i lex s name s kind → v {
     : ~ s ks `fn gl var`
-    : ~ Words ks_ws ( words_of ks )
-    ~ ( words_left ks_ws ) {
-        : s k ( next_word ks_ws )
+    ~ != 0 ( nurl_str_len ks ) {
+        : s k ( str_first_word ks ) = ks ( str_skip_word ks )
         : s at ? ( seq k kind ) `` ( nurl_sym_get g_fn_pos_syms ? ( seq k `fn` ) name ( nurl_str_cat3 k `##` name ) )
         ? != 0 ( nurl_str_len at ) {
             ( die lex ( nurl_str_cat ( nurl_str_cat4 `'` name `' is already ` ? ( seq k `fn` ) `a function` ? ( seq k `gl` ) `a global` `a variant of an enum` )
@@ -163783,10 +163022,9 @@ unsafe @ __diag_recover ( @ v ) closure → i {
 @ __cut_byval_cycles i syms → v {
     ? == g_type_layouts 0 { ^ v } {}
     : ~ s rest ( nurl_str_cat ( nurl_sym_get g_type_layouts `names` ) `` )
-    : ~ Words rest_ws ( words_of rest )
-    ~ ( words_left rest_ws ) {
-        : s nm ( peek_word rest_ws )
-        ( skip_word rest_ws )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest )
+        = rest ( str_skip_word rest )
         : i nf ( nurl_str_to_int ( nurl_sym_get2 syms nm `__field_count` ) )
         : ~ i k 0
         ~ < k nf {
@@ -167513,11 +166751,6 @@ unsafe @ __dce_print_range i from i to → v {
 : ~ i g_fold_pc0 0  // no `%` in [g_fold_pc0, g_fold_pc) of that function
 : ~ i g_fold_pc 0
 : ~ b g_fold_jdirty F  // a registered flag may hold a pending store
-: ~ i g_fold_plist 0  // the flags whose store is pending (word 5), and some that were
-: ~ i g_fold_np 0
-: ~ i g_fold_pcap 0
-: ~ i g_fold_jmark 0  // by register: 1 for one of g_fold_jlist
-: ~ i g_fold_jmcap 0
 : ~ b g_fold_adirty F  // any flag may hold one (__fold_commit_all)
 : ~ i g_fold_eols 0  // i[n]: the line ends pass 1 found, for pass 2
 : ~ i g_fold_neol 0
@@ -168256,9 +167489,8 @@ unsafe @ __fold_next i from i to i c → i {
                         : s sg ( nurl_str_cat4 rt `(` ts2 `)` )
                         : ~ s tg ( __ext_by_sig n sg )
                         ? == 0 ( nurl_str_len tg ) { ( __ext_mark_all n ) } {}
-                        : ~ Words tg_ws ( words_of tg )
-                        ~ ( words_left tg_ws ) {
-                            : s w ( next_word tg_ws )
+                        ~ != 0 ( nurl_str_len tg ) {
+                            : s w ( str_first_word tg ) = tg ( str_skip_word tg )
                             ( __ext_mark ( nurl_str_to_int w ) )
                         }
                     } {
@@ -168287,20 +167519,6 @@ unsafe @ __fold_next i from i to i c → i {
     }
 }
 
-// Where in the body [cs, ce) the definition `pat` of the value used at `at` stands, or -1. A
-// value has one, as a rule right above its use: looked for there first, in stretches that
-// grow, and not from the body's start for every use in it.
-@ __ext_def i cs i ce i at s pat → i {
-    : ~ i w 2048
-    ~ < w - at cs {
-        : i hit ( ir_find - at w w pat )
-        ? >= hit 0 { ^ + - at w hit } {}
-        = w * w 8
-    }
-    : i hit ( ir_find cs - ce cs pat )
-    ^ ? < hit 0 -1 + cs hit
-}
-
 // The closure value `[vs, ve)` handed to a recover wrapper, traced back
 // through the `insertvalue`s that built it in [cs, ce): the functions it
 // holds are extent roots. False when it is not built right there (a
@@ -168315,9 +167533,9 @@ unsafe @ __fold_next i from i to i c → i {
     ? != ( __fold_byte vs ) 37 { ^ F } {}
     : s v ( ir_span vs ve )
     : s pat ( nurl_str_cat3 `\n  ` v ` = insertvalue ` )
-    : i nl ( __ext_def cs ce vs pat )
-    ? < nl 0 { ^ F } {}
-    : i ls + nl 1
+    : i at ( ir_find cs - ce cs pat )
+    ? < at 0 { ^ F } {}
+    : i ls + + cs at 1
     : i le ( __mp_eol ls ce )
     : ~ b found F
     // The functions this step inserts.
@@ -169033,7 +168251,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
         ~ < w 6 { ( nt_set g_fold_map + * r 6 w 0 ) = w + w 1 }
     }
     = g_fold_nf 0
-    ( __fold_lists_clear )
+    = g_fold_nj 0
     = g_fold_nrl 0
     = g_fold_nds 0
     = g_fold_nld 0
@@ -169103,38 +168321,8 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     ( nt_set g_fold_dstores * k 3 r )
 }
 
-// Flag r has a pending store, `bits`: one no read has been seen of yet. A call or the end of
-// a block asks for the pending ones alone, few, and not for every flag of the function.
-@ __fold_pend i r i bits → v {
-    ? >= g_fold_np g_fold_pcap {
-        : i pcap ? == g_fold_pcap 0 64 * g_fold_pcap 2
-        = g_fold_plist ( nt_room g_fold_plist pcap )
-        = g_fold_pcap pcap
-    } {}
-    ? == 0 ( __fold_get r 5 ) { ( nt_set g_fold_plist g_fold_np r ) = g_fold_np + g_fold_np 1 } {}
-    ( __fold_put r 5 bits )
-    = g_fold_jdirty T
-    = g_fold_adirty T
-}
-
-// No flag is registered or pending: a new function begins.
-@ __fold_lists_clear → v {
-    ~ > g_fold_nj 0 {
-        = g_fold_nj - g_fold_nj 1
-        ( nt_set g_fold_jmark ( nt_get g_fold_jlist g_fold_nj ) 0 )
-    }
-    = g_fold_np 0
-}
-
 // Flag r is read by a journal registration (see g_fold_jlist).
 @ __fold_add_jflag i r → v {
-    ? >= r g_fold_jmcap {
-        : ~ i mcap ? == g_fold_jmcap 0 256 * g_fold_jmcap 2
-        ~ <= mcap r { = mcap * mcap 2 }
-        = g_fold_jmark ( nt_room g_fold_jmark mcap )
-        = g_fold_jmcap mcap
-    } {}
-    ( nt_set g_fold_jmark r 1 )
     ? >= g_fold_nj g_fold_jcap {
         : i jcap ? == g_fold_jcap 0 64 * g_fold_jcap 2
         = g_fold_jlist ( nt_room g_fold_jlist jcap )
@@ -169148,16 +168336,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
 // A call: every journaled flag's pending store may be read by a drain.
 @ __fold_commit_jflags → v {
     : ~ i i 0
-    : ~ i kept 0
-    ~ < i g_fold_np {
-        : i r ( nt_get g_fold_plist i )
-        ? & < r g_fold_jmcap == 1 ( nt_get g_fold_jmark r ) { ( __fold_commit r ) } {
-            ( nt_set g_fold_plist kept r )
-            = kept + kept 1
-        }
-        = i + i 1
-    }
-    = g_fold_np kept
+    ~ < i g_fold_nj { ( __fold_commit ( nt_get g_fold_jlist i ) ) = i + i 1 }
     = g_fold_jdirty F
 }
 
@@ -169213,8 +168392,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     // No flag store since the last commit: none is pending.
     ? ! g_fold_adirty { ^ v } {}
     : ~ i i 0
-    ~ < i g_fold_np { ( __fold_commit ( nt_get g_fold_plist i ) ) = i + i 1 }
-    = g_fold_np 0
+    ~ < i g_fold_nf { ( __fold_commit ( nt_get g_fold_flist i ) ) = i + i 1 }
     = g_fold_adirty F
 }
 
@@ -169415,7 +168593,9 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
         : ~ i bits ? == g_fold_k 1 ? == g_fold_x 1 2 1 4
         // A later round reads the value again if the store is live.
         ? & g_fold_rec == bits 4 { = bits | 4 << + ( __fold_rec_dstore vx vy ) 1 3 } {}
-        ( __fold_pend sf bits )
+        ( __fold_put sf 5 bits )
+        = g_fold_jdirty T
+        = g_fold_adirty T
         ^ T
     } {}
     // A per-call ownership publish that folds away reads nothing.
@@ -169429,7 +168609,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
             ? & >= fr 0 != 0 ( __fold_get fr 3 ) {
                 // select(f, false, old): f false changes nothing; f true
                 // overwrites; unknown may leave either.
-                ? == f 1 { ( __fold_pend fr 1 ) } {}
+                ? == f 1 { ( __fold_put fr 5 1 ) = g_fold_jdirty T = g_fold_adirty T } {}
                 ? < f 0 { ( __fold_commit fr ) ( __fold_put fr 4 | ( __fold_get fr 4 ) 1 ) } {}
                 ^ T
             } {}
@@ -170091,7 +169271,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     // after need (g_fold_rec); they read none of it again. The register
     // folds a round makes stay, and the loads it folds feed the next.
     = g_fold_nf 0
-    ( __fold_lists_clear )
+    = g_fold_nj 0
     = g_fold_nrl 0
     = g_fold_nds 0
     = g_fold_nld 0
@@ -172764,7 +171944,6 @@ unsafe @ __sp_close → v {
     ? != 0 g_cap_outer { ( nurl_sym_free g_cap_outer ) = g_cap_outer 0 } {}
     ? != 0 g_cedges { ( nurl_sym_free g_cedges ) = g_cedges 0 } {}
     ? != 0 g_clo_nodes { ( nurl_sym_free g_clo_nodes ) = g_clo_nodes 0 } {}
-    ? != 0 g_clo_has { ( nurl_sym_free g_clo_has ) = g_clo_has 0 } {}
     ? != 0 g_core_callee_seen { ( nurl_sym_free g_core_callee_seen ) = g_core_callee_seen 0 } {}
     ? != 0 g_core_virt_seen { ( nurl_sym_free g_core_virt_seen ) = g_core_virt_seen 0 } {}
     ? != 0 g_dbg_file_syms { ( nurl_sym_free g_dbg_file_syms ) = g_dbg_file_syms 0 } {}

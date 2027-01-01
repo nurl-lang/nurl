@@ -1,6 +1,6 @@
 // closure_of_any_of_three_releases_its_capture_once_runs_clean: a closure that may be any of three holds one value, whose drop reads its view and then replaces what it views: released once
 // One after the other, the three read what the first had ended.
-// map: §2.14 | A2 | runs-clean | - | AGORA-2247: a closure that may be any of three holds one value, whose drop reads its view and then replaces what it views: released once
+// map: §2.14 | A2 | runs-clean | - | AGORA-2254: a closure that may be any of three holds one value, whose drop reads its view and then replaces what it views: released once
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/rc.nu`

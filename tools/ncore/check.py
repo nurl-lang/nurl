@@ -36,10 +36,42 @@ RT_PANICS = {"nurl_panic", "nurl_panic_index", "nurl_panic_index_u", "nurl_sendc
              "nurl_lk_enter", "nurl_lk_take", "nurl_lk_await"}
 
 
-def clo_path(hp):
-    """Where in a value a closure body's marker is held, as a summary keeps it:
-    six steps deep at most, the rest cut to `^f` (make_summary, unw_note)."""
-    return hp if len(hp) <= 6 else hp[:5] + ("^f",)
+# The marks that say which body a closure is: at its own place, and one held further in
+# than paths are followed, at the place of the outermost closure on the way (ep_fold).
+CLO_BODY = ("^f", "^g")
+
+
+def clo_step(hp, last=False):
+    """The step of `hp` that goes into the outermost closure on it (a capture of it, or its
+    body), or - `last` - into the innermost; -1 where none does."""
+    at = [i for i, e in enumerate(hp) if str(e).startswith("^")]
+    return at[-1 if last else 0] if at else -1
+
+
+def fold_onto(at, rest, most):
+    return at + ("^g",) if rest[-1] in CLO_BODY else (at + rest)[:most]
+
+
+def ep_fold(hp, most):
+    """A held path no longer than `most`.  What is held further in is held at the prefix, as
+    hsub reads it - but not a closure and what it holds: its captures are known by the place
+    its body is at, so the two go together, to the place of the outermost closure on the way,
+    as one more of the bodies that may be there.  (nurlc's ep_fold)"""
+    hp = tuple(hp)
+    if len(hp) <= most:
+        return hp
+    inner = clo_step(hp, True)
+    if inner < most:
+        return hp[:most]
+    return fold_onto(hp[:min(clo_step(hp), most - 1)], hp[inner:], most)
+
+
+def sum_held_path(hp, l=None):
+    """A held path as a summary keeps it: three steps, and where it goes through a closure
+    six, for the closure's mark and for what it holds alike."""
+    if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and not (hp and hp[-1] in CLO_BODY):
+        return tuple(hp)[:6]
+    return ep_fold(hp, 6) if clo_step(hp) >= 0 else tuple(hp)[:3]
 
 
 def idx_callee(name):
@@ -386,6 +418,11 @@ def hsub(held, path):
             # (…a stand-in for what a whole value views of itself is none
             # of a part's)
             out.add(((), ph_moved(l, () if hp else path)))
+        elif 0 <= (at := clo_step(hp)) < n and hp[:at] == tuple(path[:at]) and not str(path[at]).startswith("^"):
+            # (…a closure, and what it holds, that is at a place around this part for any
+            # part of it: ep_fold, clos_widen. At its own place a closure has no parts but
+            # what it captured.)
+            out.add((hp[at:], l))
     return frozenset(out)
 
 
@@ -403,7 +440,7 @@ def swap_av(av, sub):
 
 
 def hroot(held, path):
-    return frozenset(((path + hp)[:HELD_MAX], l) for hp, l in held)
+    return frozenset((ep_fold(path + hp, HELD_MAX), l) for hp, l in held)
 
 
 def captured_held(held):
@@ -413,7 +450,7 @@ def captured_held(held):
     out = set()
     for hp, l in held:
         for i, e in enumerate(hp):
-            if e.startswith("^") and e != "^f" and i < len(hp) - 1:
+            if e.startswith("^") and e not in CLO_BODY and i < len(hp) - 1:
                 out.add(((), l))
                 break
         else:
@@ -466,26 +503,57 @@ def held_tidy(held):
     return held if len(out) == len(held) else out
 
 
+# (the closures of a value are held in at most this many places)
+CLO_PLACES = 64
+
+
+def common(ps):
+    lcp = ps[0]
+    for p in ps[1:]:
+        n = 0
+        while n < len(lcp) and n < len(p) and lcp[n] == p[n]:
+            n += 1
+        lcp = lcp[:n]
+    return lcp
+
+
+def clos_widen(held):
+    """`held` with the closures in it at no more than CLO_PLACES places: where there are
+    more, those that other closures hold go to the outermost one's place, and if that is not
+    enough, all of them to the one place around them - each with all that it holds, or its
+    runs would not be known to change what it captured.  (nurlc's held_clos_widen)"""
+    for inner in (True, False):
+        places = {hp[:clo_step(hp, inner)] for hp, _ in held if clo_step(hp) >= 0}
+        if len(places) <= CLO_PLACES:
+            return held
+        around = common(sorted(places))
+        out = set()
+        for hp, l in held:
+            first, last = clo_step(hp), clo_step(hp, True)
+            if first < 0 or inner and first == last:
+                out.add((hp, l))
+            else:
+                out.add((fold_onto(hp[:first] if inner else around, hp[last:], HELD_MAX), l))
+        held = frozenset(out)
+    return held
+
+
 def widen_held(held):
-    if len(held) <= HELD_WIDEN:
+    if len({hp for hp, _ in held}) <= HELD_WIDEN:
         return held
+    held = clos_widen(held)
     by = {}
     for hp, l in held:
-        by.setdefault(l, []).append(hp)
+        if clo_step(hp) < 0:
+            by.setdefault(l, []).append(hp)
     if all(len(ps) <= HELD_WIDEN for ps in by.values()):
         return held
-    out = set()
+    out = {(hp, l) for hp, l in held if clo_step(hp) >= 0}
     for l, ps in by.items():
         if len(ps) <= HELD_WIDEN:
             out |= {(hp, l) for hp in ps}
             continue
-        lcp = ps[0]
-        for hp in ps[1:]:
-            n = 0
-            while n < len(lcp) and n < len(hp) and lcp[n] == hp[n]:
-                n += 1
-            lcp = lcp[:n]
-        out.add((lcp, ph_moved(l)))
+        out.add((common(ps), ph_moved(l)))
     return frozenset(out)
 
 
@@ -1382,7 +1450,7 @@ class FnCheck:
         for hp, l in held:
             if self.part_own_loan(st, l, part):
                 (v, p), kind = self.loans[l]
-                self.s_selfholds.add((tuple(hp)[:3], tuple(p)[np:][:PATH_MAX], kind))
+                self.s_selfholds.add((sum_held_path(hp), tuple(p)[np:][:PATH_MAX], kind))
             else:
                 out.add((hp, l))
         return out
@@ -2674,7 +2742,7 @@ class FnCheck:
                 if l not in st.dead:
                     self.ret_pself.add((tuple(self.loans[l][0][1]), self.pidx_of_pself(l)))
             elif l in own:
-                self.s_selfholds.add((hp[:3], self.loans[l][0][1][:PATH_MAX], self.loans[l][1]))
+                self.s_selfholds.add((sum_held_path(hp), self.loans[l][0][1][:PATH_MAX], self.loans[l][1]))
         self.moved_from = None
         return AV(av.own, av.loans, av.alias, {(hp, l) for hp, l in av.held if l not in own}, av.call)
 
@@ -4026,12 +4094,12 @@ class FnCheck:
                 if lid in st.dead:
                     continue
                 if isinstance(lid, tuple) and len(lid) == 2 and lid[0] == "clo":
-                    self.s_unw_sclos.add((j, clo_path(hp), lid[1]))
+                    self.s_unw_sclos.add((j, sum_held_path(hp, lid), lid[1]))
                     continue
                 pl = self.param_loan(lid)
                 if pl and not (pl[2] in ("held", "heldin") and pl[0] == j
                                and not self.moved_in(vid, hp, lid, pl)):
-                    self.s_unw_stores.add((j, hp[:3]) + self.store_said(j, lid, pl))
+                    self.s_unw_stores.add((j, sum_held_path(hp)) + self.store_said(j, lid, pl))
 
     def fe_part_viewed(self, st, x, path, line):
         """Part `path` of a walked loop's element `x` is taken out of it: the
@@ -4543,7 +4611,7 @@ class FnCheck:
                 for base, _ in self.closures_in(av):
                     n = len(base)
                     for hp, l in av.held:
-                        if (hp[:n] == base and len(hp) == n + 1 and hp[n].startswith("^") and hp[n] != "^f"
+                        if (hp[:n] == base and len(hp) == n + 1 and hp[n].startswith("^") and hp[n] not in CLO_BODY
                                 and l in self.loans):
                             q = self.loans[l][0]
                             if any(r[0] == q[0] and (prefix(q[1], r[1]) or prefix(r[1], q[1])) for r in roots):
@@ -5106,7 +5174,7 @@ class FnCheck:
                                        f"{self.pname(self.loans[l][0])}")
                         break
                 for hp, l in avs[k].held:
-                    if l in self.loans and hp and hp[-1].startswith("^") and hp[-1] != "^f":
+                    if l in self.loans and hp and hp[-1].startswith("^") and hp[-1] not in CLO_BODY:
                         place = self.loans[l][0]
                         if self.loans[l][1] == "ref":
                             self.err(line, f"{name}: the closure points into this frame through "
@@ -6313,7 +6381,7 @@ class FnCheck:
                 return None
             if e.startswith("^"):
                 body = self.prog.fns.get(clos.get(tuple(path[:i])))
-                k = int(e[1:]) if e != "^f" else -1
+                k = int(e[1:]) if e not in CLO_BODY else -1
                 ty = body.vars[body.params[k]].ty if body is not None and 0 <= k < len(body.params) else None
             else:
                 ty = self.ty_at(ty, (e,))
@@ -6376,7 +6444,7 @@ class FnCheck:
             return
         udrop = self.T.has_udrop(v.ty)
         clos = {hp[:-1]: l[1] for hp, l in (held if among is None else among)
-                if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] == "^f"}
+                if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] in CLO_BODY}
         if not udrop and not clos:
             return
         for hp, l in held:
@@ -6902,12 +6970,12 @@ class FnCheck:
         cannot copy: the binding it captured moves into its environment,
         and the frame no longer releases it (MEMORY.md §7.5, h240)."""
         bases = {hp[:-1]: l[1] for hp, l in av.held
-                 if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] == "^f"}
+                 if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] in CLO_BODY}
         if not bases:
             return av
         held = set(av.held)
         for hp, l in av.held:
-            if (not hp or hp[:-1] not in bases or not hp[-1].startswith("^") or hp[-1] == "^f"
+            if (not hp or hp[:-1] not in bases or not hp[-1].startswith("^") or hp[-1] in CLO_BODY
                     or l not in self.cap_loans or l not in self.loans or self.loans[l][1] != "handle"):
                 continue
             place = self.loans[l][0]
@@ -6997,7 +7065,7 @@ class FnCheck:
         capture. The arms of a join put theirs at one place, so each that
         captured the value is asked (AGORA-1954)."""
         bases = [(hp[:-1], l[1]) for hp, l in held
-                 if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] == "^f"]
+                 if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] in CLO_BODY]
         if not bases:
             return held
         # (a closure captured by another keeps the handles it holds as they
@@ -7015,7 +7083,7 @@ class FnCheck:
                 continue
             n = len(base)
             for hp, l in held:
-                if hp[:n] != base or len(hp) != n + 1 or not hp[n].startswith("^") or hp[n] == "^f":
+                if hp[:n] != base or len(hp) != n + 1 or not hp[n].startswith("^") or hp[n] in CLO_BODY:
                     continue
                 # (…or that its environment took over where it was made: the
                 # copy has one of its own, and running it leaves the other's)
@@ -7060,7 +7128,7 @@ class FnCheck:
     def closures_in(self, av):
         """The closure bodies a value may run, with where its captures sit."""
         return [(hp[:-1], l[1]) for hp, l in av.held
-                if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] == "^f"]
+                if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] in CLO_BODY]
 
     def run_closures(self, st, av, line, what, weak=False):
         """Running a closure reads every capture and does what its body does
@@ -7080,7 +7148,7 @@ class FnCheck:
             capdeep = {}
             caploans = {}
             for hp, l in av.held:
-                if hp[:n] == base and len(hp) == n + 1 and hp[n].startswith("^") and hp[n] != "^f" and l in self.loans:
+                if hp[:n] == base and len(hp) == n + 1 and hp[n].startswith("^") and hp[n] not in CLO_BODY and l in self.loans:
                     caps.setdefault(int(hp[n][1:]), []).append(self.loans[l][0])
                     caploans.setdefault(int(hp[n][1:]), []).append(l)
                     capdeep.setdefault(int(hp[n][1:]), []).append(self.deep.get(l, frozenset()))
@@ -7122,7 +7190,7 @@ class FnCheck:
                 for place in caps.get(k, ()):
                     ch = (place[0], (place[1] + tuple(path))[:PATH_MAX])
                     for hp, l in av.held:
-                        if (hp[:n] == base and len(hp) > n and hp[n].startswith("^") and hp[n] not in ("^f", f"^{k}")
+                        if (hp[:n] == base and len(hp) > n and hp[n].startswith("^") and hp[n] not in ("^f", "^g", f"^{k}")
                                 and l in self.loans and l not in st.dead and self.loans[l][1] in ("view", "handle")
                                 and self.kills(eff, ch, l)):
                             self.err(line, f"{what}: its body changes {self.pname(ch)}, which another of its "
@@ -7736,7 +7804,7 @@ class FnCheck:
             n = len(base)
             caps = {}
             for hp, l in cav.held:
-                if hp[:n] == base and len(hp) == n + 1 and hp[n].startswith("^") and hp[n] != "^f" and l in self.loans:
+                if hp[:n] == base and len(hp) == n + 1 and hp[n].startswith("^") and hp[n] not in CLO_BODY and l in self.loans:
                     # (…not what the env took over: the body changes its own,
                     # and the binding it came from holds a new value, unless
                     # both reach one shared payload)
@@ -8271,7 +8339,7 @@ class FnCheck:
                 if k < 0:
                     continue
                 for hp, l in held:
-                    if not (hp[:len(base)] == base and len(hp) == len(base) + 1 and hp[-1].startswith("^") and hp[-1] != "^f"
+                    if not (hp[:len(base)] == base and len(hp) == len(base) + 1 and hp[-1].startswith("^") and hp[-1] not in CLO_BODY
                             and l in self.loans):
                         continue
                     if (self.would_kill(st, place, eff, {l})
@@ -8337,7 +8405,7 @@ class FnCheck:
             if kind == "view" and (path or self.fn.vars[vid].ty is None or self.fn.vars[vid].ty[0] != "slice"):
                 return True
             ty = self.ty_of_place((vid, path))
-            if (kind == "handle" and hp and str(hp[-1]).startswith("^") and hp[-1] != "^f" and ty is not None
+            if (kind == "handle" and hp and str(hp[-1]).startswith("^") and hp[-1] not in CLO_BODY and ty is not None
                     and ty[0] not in VIEW_TYPES and ty[0] != "closure" and self.T.owning(ty)
                     and not self.cap_envown(av, hp, vid)):
                 return True
@@ -9382,58 +9450,92 @@ class FnCheck:
         `+d=` / `+dk=` notes, __bck_udrop_*)."""
         if not seen:
             self.dtor_unw(st, place, ty, line)
-        if not getattr(self.prog, "udrop", ()) or (ty is not None and ty in seen):
+        if not getattr(self.prog, "udrop", ()):
             return
-        k = ty[0] if ty is not None else None
-        if not seen:
-            # (a closure released with the value releases its environment:
-            # each value the environment took over runs its `% Drop` - a
-            # capture's place is the environment's own, so only what the
-            # destructor changes inside shared payloads reaches anything
-            # else; agora #919. Asked once, at the top of the walk, of every
-            # closure held at or under `place`: one in a struct's field is
-            # released with the struct, whatever the struct's own type runs)
-            av = st.vals.get(place[0])
-            if av is not None:
-                n = len(place[1])
-                for base, fname in self.closures_in(av):
-                    if tuple(base[:n]) != tuple(place[1]):
-                        continue
-                    body = self.prog.fns.get(fname)
-                    if body is None:
-                        continue
-                    for c in body.params[:getattr(body, "ncap", 0)]:
-                        cv = body.vars.get(c)
-                        if cv is not None and (getattr(cv, "taken", False) or getattr(cv, "given", False)):
-                            self.dtor_regions(st, cv.ty)
-        if ty is None or k == "closure":
+        # (a closure released with the value releases its environment: each value the
+        # environment took over runs its `% Drop` - a capture's place is the environment's
+        # own, so only what the destructor changes inside shared payloads reaches anything
+        # else; agora #919. Every closure held at or under `place`, whatever the value's type
+        # says: one in a struct's field is released with the struct.)
+        av = st.vals.get(place[0])
+        clos = self.closures_in(av) if av is not None else []
+        runs = [base for base, fname in clos if any(self.T.has_udrop(c) for c in self.own_captures(fname).values())]
+        # (Closures that are not at their own places, ep_fold: the order among them is not
+        # known. Released twice, each comes after each other one.)
+        folded = runs and any(hp and hp[-1] == "^g" for hp, _ in av.held)
+        for _ in range(2 if folded else 1):
+            self.release(st, place, ty, line, frozenset(), (clos, runs, set()))
+
+    def own_captures(self, fname):
+        """The types of the captures that the environment of closure body `fname` owns, by
+        their number."""
+        body = self.prog.fns.get(fname)
+        out = {}
+        for i, c in enumerate(body.params[:getattr(body, "ncap", 0)] if body is not None else ()):
+            cv = body.vars.get(c)
+            if cv is not None and cv.ty is not None and (getattr(cv, "taken", False) or getattr(cv, "given", False)):
+                out[i] = cv.ty
+        return out
+
+    def release(self, st, place, ty, line, seen, held):
+        """run_dtor's walk: the value's own destructor, then its parts', in their order, and
+        at each place the closures that are held there. `held`: the closures of the whole
+        value, the places of those that run a destructor, and the places done."""
+        clos, runs, done = held
+        v, path = place
+        under = any(b[:len(path)] == path for b in runs)
+        if under and path not in done:
+            done.add(path)
+            # (Each body releases its captures from the first to the last: gone through
+            # together, every order that one of them has is there.)
+            bodies = [self.own_captures(f) for b, f in clos if b == path]
+            n = len(path)
+            # (…and the closures that they hold, whatever takes them over: each has an
+            # environment of its own, or shares one that the last of them releases)
+            inner = {int(b[n][1:]) for b in runs if len(b) > n and b[:n] == path and b[n][1:].isdigit()
+                     and b[n].startswith("^")}
+            for i in sorted({i for caps in bodies for i in caps} | inner):
+                p2 = path + (f"^{i}",)
+                for cty in sorted({caps[i] for caps in bodies if i in caps and caps[i][0] != "closure"}, key=repr):
+                    self.release(st, (v, p2), cty, line, frozenset(), held)
+                if i in inner:
+                    self.release(st, (v, p2), ("closure",), line, frozenset(), held)
+        if ty is None or ty[0] == "closure" or not (under or self.T.has_udrop(ty)) or (ty in seen and not under):
             return
-        if not self.T.has_udrop(ty):
-            return
-        seen = seen | {ty}
+        k = ty[0]
+        inner = clo_step(path) >= 0
         if k == "named" and f"drop__{ty[1]}" in self.prog.fns:
+            # (what it reads of the value must still be there: what was released before it
+            # may have ended a view it holds. Of a whole binding, its release asks.)
+            av = st.vals.get(v)
+            reads = self.drop_reads(ty[1]) if path and av is not None else ()
+            for r in sorted(reads):
+                part = hsub(av.held, path if r == "*" else path + (r,))
+                if not self.check_live(st, AV("N", held=part), line, f"the drop of {self.pname((v, path))}", held=True):
+                    return
             sm = self.summary(f"drop__{ty[1]}")
             if sm is not None:
-                for (pk, path, eff) in sm["effects"]:
+                # (a capture's place is the environment's own)
+                for (pk, p, eff) in sm["effects"] if not inner else ():
                     if pk == 0 and eff in ("replace", "realloc", "drop", "take"):
-                        self.effect(st, (place[0], (place[1] + tuple(path))[:PATH_MAX]), eff, line)
+                        self.effect(st, (v, (path + tuple(p))[:PATH_MAX]), eff, line)
                 for (rty, tail, eff) in sm.get("regions", ()):
                     self.region_effect(st, rty, tuple(tail), eff)
         # (…but a field a literal names a binding at, its `lit` handle loan,
         # is still that binding's: a literal handed to a callee that only
         # borrows it leaves the binding the owner, and releasing the
         # literal releases the field nowhere - lit_named_fields)
-        lit = self.lit_named_fields(st, place[0])
+        lit = self.lit_named_fields(st, v)
         # (A part handed on - `st.gone` - still runs its destructor here:
         # gone is a union at joins, so a part taken on one path only is
         # still the owner's on the other, and skipping it there would miss
         # what its `% Drop` changes. On the path that took it, the effects
         # come early: a refusal, never a missed change.)
         for sub, pty in self.dtor_parts(ty):
-            p2 = (place[1] + sub)[:PATH_MAX]
-            if tuple(p2) in lit:
+            p2 = tuple(path) + tuple(sub)
+            if p2[:PATH_MAX] in lit:
                 continue
-            self.run_dtor(st, (place[0], p2), pty, line, seen)
+            self.release(st, (v, p2), pty, line, seen | {ty}, held)
 
     def dtor_regions(self, st, ty, seen=frozenset()):
         """What the `% Drop`s a value of type `ty` holds change inside shared
@@ -11025,12 +11127,12 @@ class FnCheck:
         """Does a closure in `held`, a value handed back, change what it is
         about to be given a copy of?  (nurlc's __clo_ret_changes)"""
         for hp, l in held:
-            if not (isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] == "^f"):
+            if not (isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] in CLO_BODY):
                 continue
             body = self.prog.fns.get(l[1])
             ch = {k for (k, _, _) in (self.summ.get(l[1]) or {}).get("effects", ())}
             for hq, m in held:
-                if (len(hq) == len(hp) and hq[:-1] == hp[:-1] and hq[-1] != "^f" and hq[-1].startswith("^")
+                if (len(hq) == len(hp) and hq[:-1] == hp[:-1] and hq[-1] not in CLO_BODY and hq[-1].startswith("^")
                         and m in self.loans and self.loans[m][1] == "handle" and int(hq[-1][1:]) in ch
                         and self.param_loan(m)):
                     # (…not of one its environment owns already, which is its
@@ -11072,7 +11174,7 @@ class FnCheck:
             for hp, l in av.held:
                 if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo":
                     # the closure bodies the result may run
-                    rclos.add((clo_path(hp), l[1]))
+                    rclos.add((sum_held_path(hp, l), l[1]))
             if av.own in ("O", "P"):
                 res = "own" if res in ("none", "own") else res
             elif av.own == "L":
@@ -11084,7 +11186,7 @@ class FnCheck:
             for hp, lid in av.held:
                 pl = self.param_loan(lid)
                 if pl:
-                    rholds.add((hp[:3],) + pl)
+                    rholds.add((sum_held_path(hp),) + pl)
         mixed = False
         if res == "own" and lends:
             # its own on some paths, a lend of an argument on others: the
@@ -11128,12 +11230,12 @@ class FnCheck:
                     self.s_consumes.add(j)
                 for hp, lid in av.held:
                     if isinstance(lid, tuple) and len(lid) == 2 and lid[0] == "clo":
-                        sclos.add((j, clo_path(hp), lid[1]))
+                        sclos.add((j, sum_held_path(hp, lid), lid[1]))
                         continue
                     pl = self.param_loan(lid)
                     if pl and not (pl[2] in ("held", "heldin") and pl[0] == j
                                    and not self.moved_in(vid, hp, lid, pl)):
-                        stores.add((j, hp[:3]) + self.store_said(j, lid, pl))
+                        stores.add((j, sum_held_path(hp)) + self.store_said(j, lid, pl))
         stores |= self.s_unw_stores
         sclos |= self.s_unw_sclos
         consumes = set(self.s_consumes) | {k for k, m in enumerate(self.fn.modes) if m == "sink"}
