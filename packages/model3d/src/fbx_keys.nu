@@ -6,27 +6,19 @@
 $ `stdlib/core/vec.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `deps/scene3d/src/scene3d.nu`
-
-// How many numbers the keys of a whole scene may still have. `over`: more was
-// asked for, so what was made is not all.
-: KeyRoom { i left b over }
-
-// Room for a file of `size` bytes: a quarter of a GB, and 64 bytes a byte.
-@ key_room i size → KeyRoom { ^ @ KeyRoom { + 33554432 * 8 size F } }
+$ `budget.nu`
 
 : s KEYS_OVER `its animation unfolds to far more keys than the file holds`
 
-@ key_may inout KeyRoom room i n → b {
-    ? | . room over > n . room left { = . room over T ^ F } {}
-    = . room left - . room left n
-    ^ T
-}
+// Room for `n` numbers of keys.
+@ key_may inout Budget room i n → b { ^ ( budget_may room n 8 ) }
 
 // Sorted, each moment once; those closer than a microsecond are one.
 @ key_times ( Vec f ) t → ( Vec f ) {
     // (a time that is no number has no place among the others)
     : ( Vec f ) v ( vec_filter [f] t \ f x → b { ^ < ( float_abs x ) 1.0e12 } )
     ( __sort v )
+    // bounded: the times that were asked for
     : ( Vec f ) out ( vec_with_cap [f] ( vec_len [f] v ) )
     ~ x v {
         : i n ( vec_len [f] out )
@@ -39,6 +31,7 @@ $ `deps/scene3d/src/scene3d.nu`
 @ __sort ( Vec f ) v → v {
     : i n ( vec_len [f] v )
     : ( Slice f ) a ( slice_from_vec [f] v )
+    // bounded: the times that were asked for, once more while they are sorted
     : ( Vec f ) spare ( vec_zeroed [f] n )
     : ( Slice f ) b ( slice_from_vec [f] spare )
     : ~ b going T
@@ -109,7 +102,7 @@ inline @ __turns i k → b { : i j % k 10 ^ & >= j 3 < j 7 }
 
 // Keys for `at` (which gives `width` numbers for a moment) at the times given
 // and between them. None where there is no room for those that are given.
-@ keys_make ( Vec f ) times i width b turn inout KeyRoom room ( @ ( Vec f ) f ) at → Keys {
+@ keys_make ( Vec f ) times i width b turn inout Budget room ( @ ( Vec f ) f ) at → Keys {
     : ( Vec f ) t ( key_times times )
     : ( Vec f ) ot ( vec_new [f] )
     : ( Vec f ) ov ( vec_new [f] )
@@ -131,7 +124,7 @@ inline @ __turns i k → b { : i j % k 10 ^ & >= j 3 < j 7 }
 @ __add ( Vec f ) t ( Vec f ) v f when ( Vec f ) x → v { ( vec_push [f] t when ) ( vec_extend [f] v x ) }
 
 // The keys that lie between two that are there already.
-@ __between ( Vec f ) t ( Vec f ) v f t0 ( Vec f ) a f t1 ( Vec f ) b i width b turn i deep inout KeyRoom room ( @ ( Vec f ) f ) at → v {
+@ __between ( Vec f ) t ( Vec f ) v f t0 ( Vec f ) a f t1 ( Vec f ) b i width b turn i deep inout Budget room ( @ ( Vec f ) f ) at → v {
     : f d - t1 t0
     ? | | < d 2.0e-3 >= deep 8 . room over { ^ } {}
     : ~ f size 0.0
@@ -149,6 +142,7 @@ inline @ __turns i k → b { : i j % k 10 ^ & >= j 3 < j 7 }
 }
 
 @ _trs_numbers Trs r → ( Vec f ) {
+    // bounded: ten
     : ( Vec f ) o ( vec_with_cap [f] 10 )
     ( vec_push [f] o . . r t x ) ( vec_push [f] o . . r t y ) ( vec_push [f] o . . r t z )
     ( vec_push [f] o . . r r x ) ( vec_push [f] o . . r r y ) ( vec_push [f] o . . r r z ) ( vec_push [f] o . . r r w )
@@ -182,7 +176,9 @@ inline @ __turns i k → b { : i j % k 10 ^ & >= j 3 < j 7 }
     }
     ? | there == n 0 { ^ } {}
     : i m ? still 1 n
+    // bounded: the keys that were asked for
     : ( Vec f ) t ( vec_with_cap [f] m )
+    // bounded: the keys that were asked for
     : ( Vec f ) v ( vec_with_cap [f] * m - to from )
     = j 0
     ~ < j m {
@@ -195,7 +191,7 @@ inline @ __turns i k → b { : i j % k 10 ^ & >= j 3 < j 7 }
 }
 
 // What moves a node whose place at a moment `at` gives, beside `rest`.
-@ keys_of_node i node Trs rest ( Vec f ) times inout KeyRoom room ( Vec Motion ) into ( @ Trs f ) at → v {
+@ keys_of_node i node Trs rest ( Vec f ) times inout Budget room ( Vec Motion ) into ( @ Trs f ) at → v {
     : Keys k ( keys_make times 10 T room \ f t → ( Vec f ) { ^ ( _trs_numbers ( at t ) ) } )
     : ( Vec f ) r ( _trs_numbers rest )
     ( __motion k 0 3 node @ Moves { Place } r into )
@@ -204,7 +200,7 @@ inline @ __turns i k → b { : i j % k 10 ^ & >= j 3 < j 7 }
 }
 
 // The weights of a node's morph targets, `n` of them at a moment.
-@ keys_of_weights i node i n ( Vec f ) times inout KeyRoom room ( Vec Motion ) into ( @ ( Vec f ) f ) at → v {
+@ keys_of_weights i node i n ( Vec f ) times inout Budget room ( Vec Motion ) into ( @ ( Vec f ) f ) at → v {
     : Keys k ( keys_make times n F room at )
     ? == 0 ( vec_len [f] . k t ) { ^ } {}
     ( vec_push [Motion] into @ Motion { node @ Moves { Shape } @ Between { Linear } . k t . k v } )
