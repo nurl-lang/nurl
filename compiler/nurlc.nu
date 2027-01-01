@@ -6948,18 +6948,21 @@ unsafe @ encode_str s val → s {
     ^ ( __cat2_int hint `_` n )
 }
 
+// The width of an integer type, 0 for any other: `i1`, and `i` or `u` (A1's unsigned
+// spelling, of the same widths) before 8, 16, 32 or 64. Asked of every operand, so it is
+// read off the bytes.
 @ int_width s ty → i {
-    ? ( seq ty `i1` ) 1
-    ? ( seq ty `i8` ) 8
-    ? ( seq ty `i16` ) 16
-    ? ( seq ty `i32` ) 32
-    ? ( seq ty `i64` ) 64
-    // Unsigned internal scalars (A1) have the same widths.
-    ? ( seq ty `u8` ) 8
-    ? ( seq ty `u16` ) 16
-    ? ( seq ty `u32` ) 32
-    ? ( seq ty `u64` ) 64
-    0
+    : ( Slice u ) tv ( slice_of_str ty )
+    : i n . tv len
+    ? | < n 2 > n 3 { ^ 0 } {}
+    : i c ( slice_byte tv 0 )
+    ? & != c 105 != c 117 { ^ 0 } {}
+    : i d ( slice_byte tv 1 )
+    ? == n 2 { ^ ? == d 56 8 ? & == d 49 == c 105 1 0 } {}
+    : i e ( slice_byte tv 2 )
+    ? & == d 54 == e 52 { ^ 64 } {}
+    ? & == d 51 == e 50 { ^ 32 } {}
+    ^ ? & == d 49 == e 54 16 0
 }
 
 // A mutable string global now owns its buffer: `= g_void_reason …` frees
@@ -35647,20 +35650,30 @@ inline @ st_nextv i st i v → i {
 // least, which the result may hold: they go on with it.
 @ __call_temps_lent i st i sm i ops → i {
     : ~ i out 0
-    : ~ i e 0
-    ~ < e ( sm_n sm SM_LENDS ) {
-        : i t ( sm_at sm SM_LENDS e )
-        : i k ( tp_at t 3 0 )
-        ? && && == ( tp_at t 3 2 ) LK_HANDLE < k ( wv_len ops ) ! ( sm_has sm SM_CONSUMES k ) {
-            : i op ( wv_at ops k )
-            ? && ( op_is_place op ) == ( pl_path op ) 0 {
-                : i v ( pl_var op )
-                ? && && == ( fv_kind v ) VK_TEMP ! ( fx_has v FX_LIT_EMPTY ) || == ( st_own st v ) OW_O ( fx_has v FX_CALL_MIXED ) { = out ( sq_add out v ) } {}
+    : ~ i k 0
+    ~ < k ( wv_len ops ) {
+        : i op ( wv_at ops k )
+        ? && ( op_is_place op ) == ( pl_path op ) 0 {
+            : i v ( pl_var op )
+            ? && && == ( fv_kind v ) VK_TEMP ! ( fx_has v FX_LIT_EMPTY ) || == ( st_own st v ) OW_O ( fx_has v FX_CALL_MIXED ) {
+                ? && ( __sm_lends_handle sm k ) ! ( sm_has sm SM_CONSUMES k ) { = out ( sq_add out v ) } {}
             } {}
         } {}
-        = e + e 1
+        = k + k 1
     }
     ^ out
+}
+
+// Does the result of a call by `sm` lend a handle of argument `k`, or of a part of it?
+@ __sm_lends_handle i sm i k → b {
+    : i n ( sm_n sm SM_LENDS )
+    : ~ i e 0
+    ~ < e n {
+        : i t ( sm_at sm SM_LENDS e )
+        ? && == ( tp_at t 3 0 ) k == ( tp_at t 3 2 ) LK_HANDLE { ^ T } {}
+        = e + e 1
+    }
+    ^ F
 }
 
 // The result `av` of a call took over `given`, the temporaries it was handed: does it
@@ -35761,7 +35774,7 @@ inline @ st_nextv i st i v → i {
         ? > g_ioq_n 0 { ( __eng_io_ask ) } {}
         // (Two arguments at least, and a result that no copy can be made of.)
         : ~ i given 0
-        ? && && > n 1 != dest_ty ET_NONE > ( sm_n sm SM_LENDS ) 1 { ? && ( et_owning dest_ty ) ! ( et_copyable dest_ty ) { = given ( __call_temps_lent st sm ops ) } {} } {}
+        ? && && > n 1 != dest_ty ET_NONE && ! ( et_copyable dest_ty ) ( et_owning dest_ty ) { = given ( __call_temps_lent st sm ops ) } {}
         : ~ i av ( eng_apply_call st name sm ops at line dest )
         ? != given 0 { ( __call_half_lent av given name line ) } {}
         ? > g_ioq_n 0 { ( __eng_io_answer + at 3 n ) } {}
@@ -35779,7 +35792,7 @@ inline @ st_nextv i st i v → i {
             ? & & != 0 & flags TF_CURSOR != 0 & flags TF_NAMED >= dest 0 { ^ av } {}
             ( eng_err_named_r line EG_ESCAPE ( nurl_str_cat ( eng_what wk wa ) ` views a value that is released before it leaves` ) ( eng_what wk wa ) ( eng_local_name ( av_loans av ) ) ( eng_local_var ( av_loans av ) ) )
         } {}
-        ? && >= dest 0 != dest_ty ET_NONE { ? ! ( et_copyable dest_ty ) { ( __note_twice ( av_held av ) line ) } {} } {}
+        ? && && >= dest 0 != dest_ty ET_NONE && != 0 ( av_held av ) ! ( et_copyable dest_ty ) { ( __note_twice ( av_held av ) line ) } {}
         ^ av
     } {}
     ? == k RV_AGG {
@@ -36173,7 +36186,7 @@ inline @ st_nextv i st i v → i {
         // fields is its own, not a loan: rep_own_ptr_loans)
         ? & rawrep != held 0 { = held ( rep_own_ptr_loans st held dest ty wholes ) } {}
         ? && && have_dest != 0 ( wv_at g_fx_nocopy dest ) || owned_fresh != lent 0 { ( wv_put g_fx_nocopy dest | ( wv_at g_fx_nocopy dest ) NC_MIXED ) } {}
-        ? && have_dest != ty ET_NONE { ? ! ( et_copyable ty ) { ( __note_twice held line ) } {} } {}
+        ? && && have_dest != held 0 && != ty ET_NONE ! ( et_copyable ty ) { ( __note_twice held line ) } {}
         ? != nc_loans 0 { ^ ( av_make OW_L nc_loans nc_alias held F ) } {}
         // (…a slice made from a pointer and a length, where the engine
         // reads raw bodies - `@ ( Slice u ) { # *u text n }`, not a literal
@@ -42018,7 +42031,8 @@ inline @ st_nextv i st i v → i {
 
 // How `callee` (`generic`: its generic) lends argument `k` back in its result, as
 // the engine has it: 0 not at all, 1 whole (eng_lends_whole), 2 in part, or it may
-// be another argument's value instead; -1 where the engine has no answer.
+// be another argument's value instead; -1 where the engine has no answer, or the
+// result holds no more than a view or a copy of it.
 @ eng_lends_how s callee s generic i k → i {
     : i f ( __eng_callee callee generic )
     : i sm ? < f 0 -1 ( eng_summary_of ( ef_at f EF_NAME ) )
@@ -42026,11 +42040,23 @@ inline @ st_nextv i st i v → i {
     : i pk + k ( ef_ncap f )
     ? || ( sm_has sm SM_CONSUMES pk ) == ( sm_mode sm pk ) PM_SINK { ^ 0 } {}
     : ~ b lent F
+    : ~ b viewed F
     : ~ i e 0
-    ~ < e ( sm_n sm SM_LENDS ) { ? == ( tp_at ( sm_at sm SM_LENDS e ) 3 0 ) pk { = lent T } {} = e + e 1 }
+    ~ < e ( sm_n sm SM_LENDS ) {
+        : i t ( sm_at sm SM_LENDS e )
+        ? == ( tp_at t 3 0 ) pk { ? == ( tp_at t 3 2 ) LK_HANDLE { = lent T } { = viewed T } } {}
+        = e + e 1
+    }
     = e 0
-    ~ < e ( sm_n sm SM_RHOLDS ) { ? == ( tp_at ( sm_at sm SM_RHOLDS e ) 4 1 ) pk { = lent T } {} = e + e 1 }
-    ^ ? ! lent 0 ? ( eng_lends_whole callee generic k ) 1 2
+    ~ < e ( sm_n sm SM_RHOLDS ) {
+        : i t ( sm_at sm SM_RHOLDS e )
+        // (Held and not lent, it is a copy, a closure's, or a view. What the argument
+        // itself held, LK_HELD, is no part of it.)
+        ? && == ( tp_at t 4 1 ) pk != ( tp_at t 4 3 ) LK_HELD { = viewed T } {}
+        = e + e 1
+    }
+    ? ! lent { ^ ? viewed -1 0 } {}
+    ^ ? ( eng_lends_whole callee generic k ) 1 2
 }
 
 // …and may its result be a value that another argument still owns, instead of this
@@ -140245,8 +140271,11 @@ unsafe @ __lazy_scan → v {
 }
 
 @ __is_handle_ty s ty → b {
+    // (Every type that owns begins with `%` or a brace: a number or a raw pointer is
+    // told by its first byte.)
+    : i c ( nurl_str_get ty 0 )
+    ? & != c 37 != c 123 { ^ F } {}
     : i n ( nurl_str_len ty )
-    ? == 0 n { ^ F } {}
     // A pointer TO a handle (`*( Vec T )`) is not one.
     ? == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
     ? ( __str_sp ty ) { ^ != 0 ( nurl_sym_len g_impl_name_syms `handle##%String` ) } {}
@@ -140257,7 +140286,7 @@ unsafe @ __lazy_scan → v {
     ? ( __is_libh ty ) { ^ T } {}
     // A slice `[T`: its buffer and the elements it owns are its own, as a
     // Vec's are (a view of somebody else's elements is a `( Slice T )`).
-    ? == ( nurl_str_get ty 0 ) 123 { ^ ( __owned_slice_ty ty ) } {}
+    ? == c 123 { ^ ( __owned_slice_ty ty ) } {}
     ? ( __is_slice_word ty ) { ^ T } {}
     ^ ( __is_owned_struct_ty ty )
 }
@@ -141943,7 +141972,9 @@ unsafe @ __lazy_scan → v {
 }
 
 @ __type_needs_drop s ty i syms → b {
-    ? == 0 ( nurl_str_len ty ) { ^ F } {}
+    // (By its first byte, as __is_handle_ty.)
+    : i c ( nurl_str_get ty 0 )
+    ? & != c 37 != c 123 { ^ F } {}
     // A pointer owns nothing it points at — `%Vec__u8*`, the data field of
     // a `( Slice ( Vec u ) )`, is no Vec: asked by its prefix below, it got
     // drop glue (`drop__Vec__u8*`) clang rejects (agora #355).
@@ -141955,8 +141986,7 @@ unsafe @ __lazy_scan → v {
     ? != 0 ( nurl_str_starts ty `%dyn.` ) { ^ T } {}
     // An option / result owning its payload (or error): __wrap_twin.
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ != 0 ( nurl_str_len ( __wrap_twin ty ) ) } {}
-    ? == ( nurl_str_get ty 0 ) 123 { ^ ( __owned_slice_ty ty ) } {}
-    ? != ( nurl_str_get ty 0 ) 37 { ^ F } {}
+    ? == c 123 { ^ ( __owned_slice_ty ty ) } {}
     ? ( __is_slice_word ty ) { ^ T } {}
     ? ( __is_libh ty ) { ^ T } {}
     // A `% Drop` of the program's own: whatever its fields, dropping the
