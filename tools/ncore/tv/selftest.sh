@@ -2520,6 +2520,13 @@ pnc1 a_frame_s_table_of_more_pairs_than_it_has "validated 0," 's/^  store ptr in
 "$NURLC" "$NUG" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUG" > "$TMP/pnc.core"
 pnc1 a_value_with_nothing_in_it_in_the_journal "$ONE" '' __nurl_fn.drop__Box__i64
 pnc1 a_value_in_the_journal_under_another_s_release "validated 0," 's/ptr @__jglue_Box__i64)/ptr @nurl_jdrop_cloenv)/' __nurl_fn.drop__Box__i64
+# (AGORA-2241) A name takes over what a field it looks at had, where the field is given another: it owns it
+# then, and the field's is not released
+TKO="$ROOT/tools/fuzz/holes/library_move_callback_panics_over_drop_elements_runs_clean.nu"
+"$NURLC" "$TKO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TKO" > "$TMP/pnc.core"
+pnc1 a_field_s_old_value_taken_over "$ONE" '' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_s_old_value_taken_over_and_released "validated 0," 's/^  \(%r[0-9]*\) = xor i1 \(%r[0-9]*\), true$/  \1 = or i1 \2, true/' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_s_old_value_taken_over_by_a_name_not_told "validated 0," 's/^  %r[0-9]* = call i1 @__nurl_view_take(ptr \(%r[0-9]*\), .*$/&\n  store i1 0, i1* \1/' __nurl_fn.btree_set__Res__i64
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

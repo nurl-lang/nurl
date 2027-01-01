@@ -6237,7 +6237,7 @@ $ `tv_take.nu`
         F → f000
     }
     : LlFn f02 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
-    // (AGORA-2239) a name that takes over what a field it looks at had
+    // (AGORA-2241) a name that takes over what a field it looks at had
     : LlFn f07 ?? ( tk_norm m f02 ) { T g → g F → f02 }
     : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f07 ) { T g → g F → f07 }
     // (AGORA-2238) the registration of what has nothing to release

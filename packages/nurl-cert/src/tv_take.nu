@@ -1,5 +1,5 @@
 // tv_take.nu — a name that looks at a field takes over what the field had, for the drop validator
-// (AGORA-2239)
+// (AGORA-2241)
 //
 // Where a field is given a new value, its old one is released, but where a name of the function still
 // looks at it: then that name has it from there on. nurlc asks each such name, one after the other:
