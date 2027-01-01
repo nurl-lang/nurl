@@ -25,16 +25,6 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
 
 ### Performance
 
-- **A large program built in parts is divided by its calls** (AGORA-1765). A function that
-  is reached only through another one is in that one's part, and is not copied there any
-  more. With four parts, all of them together have 27 % less code to compile than in
-  0.109.0 for `nurlbox`, 12 % for `nurldb` and 7 % for `nurlc.nu`, and the largest one,
-  which a build waits for, 26 to 31 % less. A build of `nurl-cert` takes 26.5 seconds on
-  four cores, not 29.8, and one of `nurlbox` after an edit of its own file 2.8, not 6.6.
-  A copy that a part names more than once is there to be inlined and leaves no code.
-  Programs run as fast as in 0.109.0: between 4 % fewer instructions (a measurement of
-  `packages/otel` with attributes) and 1 % more (`lua`).
-
 - **The Windows and FreeBSD archives' `nurlc` is optimised by a profile of its
   own work** (AGORA-2092), as the Linux ones' is. On Windows it takes 13 % less
   time to compile `nurlc.nu` and 6 to 10 % less on other programs, with the same
@@ -147,6 +137,9 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   literal of its argument back directly on one path and through a call on
   another, where the argument is a value of numbers with a `% Drop` and a
   temporary. Name the argument first.
+
+- **A large program of many small calls runs a few per cent slower built in parts**
+  than built whole (AGORA-2115, AGORA-1765); `NURL_SPLIT=0` builds it whole.
 
 ## [0.109.0] — 2026-12-31
 
