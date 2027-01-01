@@ -2511,6 +2511,8 @@ pnc1 a_part_of_memory_that_may_be_gone_by_a_call_with_a_tab "validated 0," 's/^ 
 pnc1 a_part_of_memory_that_may_be_gone_by_a_function_named_as_the_journal_s "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  call void @nurl_journal_gone(%Vec__H2CStream %r2)\n&/' "$HGS"
 pnc1 a_part_of_memory_emptied_before "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* \(%r[0-9]*\)$/  store %H2CStream zeroinitializer, ptr \1\n&/' "$HGS"
 pnc1 a_part_of_memory_that_is_a_global_s "validated 0," 's/^\(  %r[0-9]* = load %H2CStream, \)%H2CStream\* %r[0-9]*$/\1ptr @.str.0/' "$HGS"
+pnc1 a_part_of_memory_let_go_by_its_number "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  %zp = ptrtoint %H2ClientImpl* %.c to i64\n  call void @__nurl_fn.rcbox_release__H2ClientImpl(i64 %zp)\n&/' "$HGS"
+pnc1 a_part_of_memory_at_a_number "validated 0," 's/^\(  %r[0-9]* = load %H2CStream, %H2CStream\* \)%r[0-9]*$/  %zq = inttoptr i64 4096 to %H2CStream*\n\1%zq/' "$HGS"
 pnc1 a_part_of_memory_at_an_address_that_is_another_s_number "validated 0," 's/^  ret %H2CStream %r[0-9]*$/  %zq = inttoptr i64 %.idx to %H2CStream*\n  %zr = load %H2CStream, %H2CStream* %zq\n  ret %H2CStream %zr/' "$HGS"
 sed -i "s/^\(sum\t${HGS#__nurl_fn.}\t.*\tlkind=\)20/\102/" "$TMP/pnc.core"
 pnc1 a_part_of_another_than_the_one_that_is_lent "validated 0," '' "$HGS"

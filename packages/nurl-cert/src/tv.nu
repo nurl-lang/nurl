@@ -2076,12 +2076,24 @@ $ `tv_take.nu`
     ? < j 0 { ^ F } {}
     : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls j ) ) )
     ? || != . ld status 1 ( __tv_in_frame pi ( string_data . ld ptr ) ) { ^ F } {}
-    ^ && ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by 0 ) ( __tv_changes_nothing ctx m pi )
+    ^ && ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by 0 ) ( __tv_changes_nothing ctx m pi by )
 }
 
-// Does the function store nothing in memory, and call nothing that may change what a parameter of its own
-// holds, or take one over? (An address read before such a call may be of memory that is gone after.)
-@ __tv_changes_nothing TvCtx ctx LlMod m TvPtrInfo pi → b {
+// Is a number among what call `c` is given?
+@ __tv_given_number LlCall c → b {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . c raw_args ) {
+        ? ( tl_number ( __tv_typed_ty ( string_data ( vec_at [String] . c raw_args k ) ) ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Does the function store nothing in memory, and call nothing that changes what a parameter of its own holds,
+// or takes one over? (An address read before such a call may be of memory that is gone after.) A block may be
+// let go by its number, which no summary says: one that is given a number is to lead to the value (`by` has
+// its result), or to stop the program.
+@ __tv_changes_nothing TvCtx ctx LlMod m TvPtrInfo pi ( HashMap String i ) by → b {
     : ~ i k 0
     ~ < k ( vec_len [String] . pi all_lines ) {
         : s l ( string_data ( vec_at [String] . pi all_lines k ) )
@@ -2094,6 +2106,8 @@ $ `tv_take.nu`
             : String cn ( string_substr . c callee 1 - ( string_len . c callee ) 1 )
             // (the runtime's journal: no function of the module's that is named like it)
             ? ! && ( string_starts_with cn `nurl_journal_` ) ( __tv_runtime_has m ( string_data cn ) ) {
+                : b stops ( string_starts_with ( vec_at [String] . pi all_lines ? < + k 1 ( vec_len [String] . pi all_lines ) + k 1 k ) `  unreachable` )
+                ? && && ! stops || == 0 ( string_len . c res ) ! ( ll_map_has by ( string_data . c res ) ) ( __tv_given_number c ) { ^ F } {}
                 : i si ( ll_map_get . ctx sink_of ( string_data cn ) )
                 ? < si 0 { ^ F } {}
                 ? || > ( vec_len [i] ( vec_at [( Vec i )] . ctx chg_idxs si ) ) 0 > ( vec_len [i] ( vec_at [( Vec i )] . ctx sink_idxs si ) ) 0 { ^ F } {}
@@ -2162,7 +2176,10 @@ $ `tv_take.nu`
     // (an address kept as a number)
     ? ( string_starts_with d `inttoptr ` ) {
         : i to ( nurl_str_find ( string_data d ) ` to ` )
-        ^ && > to 0 ( __tv_number_way ctx m pi ( string_data ( ll_last_word ( string_data ( string_substr d 0 to ) ) ) ) by + deep 1 )
+        : String w ( ll_last_word ( string_data ( string_substr d 0 ? > to 0 to 0 ) ) )
+        // (a number written there is nobody's address)
+        ? ! ( ll_is_reg ( string_data w ) ) { ( ll_map_set by `@` 1 ) } {}
+        ^ && > to 0 ( __tv_number_way ctx m pi ( string_data w ) by + deep 1 )
     } {}
     : String root ( __tv_addr_root pi v )
     ? ! ( nc_is root v ) { ^ ( __tv_lent_way ctx m pi ( string_data root ) by + deep 1 ) } {}
@@ -2177,7 +2194,8 @@ $ `tv_take.nu`
 // What number `v` is worked out of, added to `by`: an address may be kept as one, and a handle's word is one.
 // Not known where a slot on the way is given more than one value.
 @ __tv_number_way TvCtx ctx LlMod m TvPtrInfo pi s v ( HashMap String i ) by i deep → b {
-    ? || ! ( ll_is_reg v ) ( ll_map_has by v ) { ^ T } {}
+    ? ! ( ll_is_reg v ) { ? >= ( nurl_str_find v `@` ) 0 { ( ll_map_set by `@` 1 ) } {} ^ T } {}
+    ? ( ll_map_has by v ) { ^ T } {}
     ? > deep 24 { ^ F } {}
     ( ll_map_set by v 1 )
     ? ( ll_map_has . pi params v ) { ^ T } {}
@@ -2189,6 +2207,8 @@ $ `tv_take.nu`
         : String one ( __tv_one_stored pi ( string_data ( __tv_addr_root pi ( string_data . ld ptr ) ) ) )
         ^ && > ( string_len one ) 0 ( __tv_number_way ctx m pi ( string_data one ) by + deep 1 )
     } {}
+    // (a global's address among them: nobody's)
+    ? && ! ( __tv_is_call_rhs ( vec_at [String] . pi def_rhs di ) ) ( string_contains ( vec_at [String] . pi def_rhs di ) `@` ) { ( ll_map_set by `@` 1 ) } {}
     // (every register that the line names: a type's or a label's name is none)
     : ( Vec String ) rs ( vec_new [String] )
     ( ll_find_regs ( string_data ( vec_at [String] . pi def_rhs di ) ) rs )
@@ -13083,18 +13103,17 @@ $ `tv_take.nu`
                                                 : ( HashMap String i ) by ( map_new [String i] )
                                                 : ~ b is_there && && < says 0 ( ll_map_has . ctx ret_brw fkey ) && ( ll_plain f ) ( __tv_out_of_lent ctx m pinfo . blk lines rr by )
                                                 // (where the summary says whose the result is, it is read out of theirs, and of
-                                                // no other's: a caller holds those, and no other, while it has the result)
+                                                // no other's: a caller holds those, and no other, while it has the result; or out
+                                                // of what the program keeps under a number, by a call that is given it, which
+                                                // lives as long as any. Not by a global's address, or one written as a number)
                                                 : b named ( ll_map_has . ctx lend_of fkey )
-                                                : ~ b theirs ! named
+                                                ? && named ( ll_map_has by `@` ) { = is_there F } {}
                                                 : ~ i pj 0
                                                 ~ && is_there < pj ( vec_len [String] . f params ) {
-                                                    : b reached ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) )
-                                                    ? && named ( tv_result_lends ctx fkey pj ) { ? reached { = theirs T } {} } { ? && named || reached ( ll_map_has by `?` ) { = is_there F } {} }
+                                                    : b reached || ( ll_map_has by `?` ) ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) )
+                                                    ? && && named reached ! ( tv_result_lends ctx fkey pj ) { = is_there F } {}
                                                     = pj + pj 1
                                                 }
-                                                // (…or out of none at all: what the program keeps under a number, by
-                                                // a call that is given it, lives as long as any)
-                                                = is_there && is_there || theirs ! ( ll_map_has by `@` )
                                                 = pj 0
                                                 ~ && is_there < pj ( vec_len [i] param_slots ) {
                                                     ? ( ll_map_has by ( string_data ( vec_at [String] . f params ( vec_at [i] param_index pj ) ) ) ) {
