@@ -45,6 +45,7 @@ world3d still  film.toml look.png --at 2 --quick    one picture, small and fast
 world3d view   film.toml                            go through it in the browser
 world3d check  film.toml                            what is wrong with it, and where
 world3d render film.toml film.mp4                   the film (a directory: one PNG a picture)
+world3d fly    --seed 7                             fly through a made world, in real time
 world3d guide                                       everything a script may say
 world3d convert in.fbx out.glb                      one model format into another
 world3d mcp                                         serve agents over stdin and stdout
@@ -66,6 +67,44 @@ at = [0.0, 0.0, -1.2]
 
 `examples/` has more: [lamps.toml](examples/lamps.toml),
 [skittles.toml](examples/skittles.toml), [camp.toml](examples/camp.toml).
+
+## In real time
+
+`world3d fly` makes a world of its own from a seed (any, without one) and opens it in the
+browser as a game would: eight kilometres by eight of mountains, rivers, lakes and well
+over a million trees, with more mountains beyond.
+
+| | |
+|---|---|
+| mouse | looks |
+| W A S D, arrows | fly |
+| Space, C; Page Up, Page Down | up, down |
+| Shift | fast |
+| wheel | sets the speed |
+| `[`, `]` | the time of day |
+| P | saves what is seen as a PNG, as sharp as the screen, with nothing over it |
+| F | shows and hides the numbers: what a picture takes, how long the way to the server and back is, how the world came |
+
+One goes through trees but not through the ground. A phone has two sticks on the glass: the
+left one flies where one looks, back and sideways, the faster the further it is pushed; the
+right one looks around, as a finger on the picture does. A game pad's sticks do the same, with
+R2 and L2 to go up and down and L1 or R1 fast.
+
+The name of a saved picture has the seed and the place; `?seed=…&at=…` in the address goes back
+there. "Distances" on the page sets how far trees are drawn in full, how far woods are whole, how
+far there is grass, and how sharp the picture is; a phone begins with less.
+
+The page needs WebGL 2 and draws all of it itself. The server makes a world once, sends it in one
+piece of some 22 MB and keeps the last three. A world takes some 18 s to make on an RTX 4090.
+
+On a GeForce GTX 970 at 1920 × 1080 a flight low through the woods and up over them
+(`?seed=7&bench=1500` in the address runs it and shows its numbers) takes the card 5.3 ms a
+picture, 8.9 ms at the 95th percentile. Where the card is slower the page draws fewer
+pixels.
+
+`fly_pack` in `src/fly.nu` gives the same world as bytes to a game with a page of its own,
+and `fly_wire` what this page is sent; in the page `land_at(x, z)` and `surface_at(x, z)` are the
+heights to stand on.
 
 ## From NURL
 
@@ -103,6 +142,8 @@ $ `deps/world3d/src/studio.nu`
 | `src/falls.nu` | things of a scene that fall, roll and knock each other over |
 | `src/sound.nu` | wind, leaves, streams, fire, birds, notes, a room's echo |
 | `src/script.nu` | scripts |
+| `src/fly.nu` | a made world as lists of numbers for a graphics card |
+| `src/fly_wire.nu` | the same, made small for a network |
 
 The packages under it stand on their own: `scene3d` (the scene), `pathtrace` (light),
 `model3d` (files), `worldgen` (land and plants), `physics3d`, `fluid3d`, `video`,
@@ -120,7 +161,8 @@ below it.
 
 `world3d view` answers pages of its own alone: a page of another site gets no picture.
 It serves this machine unless `--host` says otherwise, and asks nobody for a password;
-from another machine it is opened by its address in numbers.
+from another machine it is opened by its address in numbers, or by a name that
+`--name` tells it (as behind a proxy).
 
 ## The same again
 
@@ -136,6 +178,8 @@ the same film to the eye, not to the bit.
 - The view is for one page at a time: two that look at different places or moments take
   the picture from each other before it is fine.
 - The view begins a fire anew where time jumps: its flames there are not the film's.
+- `fly` has no weather, fire, or things of a script; without a graphics card a world
+  takes much longer to make.
 - Every place, size and time is at most 10,000,000.
 
 ## Tests

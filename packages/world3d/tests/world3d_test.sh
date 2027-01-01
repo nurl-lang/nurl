@@ -83,4 +83,29 @@ if command -v curl >/dev/null 2>&1; then
     [ "$(ask -H 'Host: other.example' "http://127.0.0.1:$port/picture?q=0")" = 403 ] || no "another name that leads here gets a picture"
     kill $viewer; wait $viewer 2>/dev/null
     echo "ok   the viewer, and who may look"
+    # the page that flies (a world for it takes long without a graphics card: tests/check.nu packs a small one)
+    ./world3d fly --port "$port" --seed 7 --name "worlds.example,b.example" >fly.out 2>&1 &
+    viewer=$!
+    for _ in $(seq 100); do curl -s -o fly.html "http://127.0.0.1:$port/" && break; sleep 0.2; done
+    grep -q 'const SEED = 7;' fly.html || no "the page that flies"
+    [ "$(ask "http://127.0.0.1:$port/world?seed=0")" = 400 ] || no "a world of no seed"
+    [ "$(ask -H 'Sec-Fetch-Site: cross-site' "http://127.0.0.1:$port/world?seed=7")" = 403 ] || no "a page of another site gets a world"
+    [ "$(curl -s -m 5 -w ' %{http_code}' "http://127.0.0.1:$port/world?seed=7")" = "none 202" ] || no "a world that nobody makes is said to be none"
+    [ "$(ask -H 'Sec-Fetch-Site: cross-site' "http://127.0.0.1:$port/make?seed=7")" = 403 ] || no "a page of another site has a world made"
+    # worlds are made one after the other, and the server answers meanwhile
+    [ "$(ask -m 5 "http://127.0.0.1:$port/make?seed=7")" = 202 ] || no "a world is asked for"
+    for k in 1 2 3 4 5 6 7 8 9 10; do last=$(ask -m 5 "http://127.0.0.1:$port/make?seed=10$k"); done
+    [ "$last" = 503 ] || no "more worlds wait than there is room for"
+    [ "$(ask -m 5 "http://127.0.0.1:$port/make?seed=7")" = 200 ] || no "a world that is being made is known"
+    curl -s -m 5 "http://127.0.0.1:$port/world?seed=7" | grep -q '^making ' || no "which world is being made"
+    [ "$(ask -m 5 "http://127.0.0.1:$port/")" = 200 ] || no "the page while a world is made"
+    [ "$(ask "http://127.0.0.1:$port/ping")" = 200 ] || no "the way there and back"
+    [ "$(ask -H 'Host: b.example' "http://127.0.0.1:$port/")" = 200 ] || no "a name that is told is not known"
+    [ "$(ask -H 'Host: example' "http://127.0.0.1:$port/")" = 403 ] || no "a name that is not told is known"
+    if command -v node >/dev/null 2>&1; then
+        sed -n '/^<script>$/,/^<\/script>/p' fly.html | sed '1d;s/^<\/script>.*//' >fly.js
+        node --check fly.js || no "the page's script does not parse"
+    fi
+    kill $viewer; wait $viewer 2>/dev/null
+    echo "ok   the page that flies"
 fi

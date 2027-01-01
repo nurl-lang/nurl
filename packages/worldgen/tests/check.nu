@@ -175,6 +175,12 @@ $ `src/worldgen.nu`
     ( stand_checks kit w )
     ( path_checks w )
     ( plant_checks )
+    : Part short ( log_part_in 1 0.5 0.16 8 1.0 )
+    : ~ f sum 0.0
+    ~ x . short pos { = sum + sum # f x }
+    // (one of eight sides has ten triangles more than one of three)
+    : Part none ( log_part_in 1 0.5 0.16 3 1.0 )
+    ( check & == sum sum == - ( part_triangles short ) ( part_triangles none ) 10 `a short log has a round trunk, too` )
     // land as flat as land can be: every way out of it rises above its highest place
     : Flow flat ( flow_of ( vec_zeroed [f32] 262144 ) 512 2.0 3 0.5 )
     : ~ i out 0
