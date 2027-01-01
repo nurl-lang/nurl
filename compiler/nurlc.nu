@@ -41606,6 +41606,16 @@ inline @ st_nextv i st i v → i {
     ^ ? < sm 0 0 ( eng_ret_whose f sm )
 }
 
+// Does `callee` (`generic`: its generic) take argument `k` over, as the engine
+// has it? What it takes over goes with it, and its result lends nothing of it.
+@ eng_callee_takes s callee s generic i k → b {
+    ? == 0 g_eng_ans { ^ F } {}
+    : ~ i f ( ef_find ( eng_intern callee ) )
+    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    ^ && >= sm 0 ( sm_has sm SM_CONSUMES k )
+}
+
 // The engine's answer for each `@.__nurl_retown` codegen asked for, where it
 // says the result lent: `eans#rl#<n>`. A result of a type that owns nothing
 // and holds a view of an argument the callee does not take over - a slice
@@ -86737,7 +86747,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
     : b __rb_val == 2 g_rpg_on
     // (A slice's length points at nothing: an offset summed up of lengths is no
     // address into the slices, and a write there changes none of them.)
-    ? && ( __rpg_live ) && | ! __rb_val ( __ty_holds_addr vt 0 ) ! & == rhs_tt TT_DOT g_member_len {
+    ? && ( __rpg_live ) && | ! __rb_val ( __ty_lendable vt ) ! & == rhs_tt TT_DOT g_member_len {
         // A fresh allocation (an owned string or slice the call returned)
         // reaches nothing of what its arguments did.
         // A call, or a cast of one (`# s ( nurl_strdup_n a 0 )`); where
@@ -86758,7 +86768,7 @@ inline @ __rpg_wide i w → b { ^ | < w -2147483648 > w 2147483647 }
         // …and neither does a value with no address in it an ordinary call
         // computed (a length, a count, a struct or option of numbers): only a
         // raw-memory primitive hands back an address as a number.
-        : b __rb_num & != 0 ( nurl_str_len cn ) ! ( __ty_holds_addr vt 0 )
+        : b __rb_num & != 0 ( nurl_str_len cn ) ! ( __ty_lendable vt )
         // (A view the call hands back owns nothing, whatever its result is
         // marked: it is derived through the callee's summary.)
         : b fresh | | | ( seq __rb_own `str` ) & ( seq __rb_own `1` ) != ( bck_bind_class vt ) 2 & __rb_num ! ( bck_raw_call cbase ) __rb_clo_own
@@ -114135,6 +114145,12 @@ inline @ gen_field_store i lex i syms i cg → v {
     ? == n 0 { ^ F } {}
     ^ == ( nurl_str_get ty - n 1 ) 42
 }
+
+// May a value of type `ty` be lent: does it hold an address, or is it one that
+// a destructor of the program's own ends? `: H { i n }` with a `% Drop` is a
+// number to every copy, but who holds it has to know whose it is: lent and not
+// told, both ran its destructor (AGORA-2220).
+@ __ty_lendable s ty → b { ^ || ( __ty_holds_addr ty 0 ) && != 0 g_user_drop_seen ( __holds_user_drop ty 0 ) }
 
 // Whether a value of LLVM type `ty` holds an address (a pointer, an `s`, a
 // closure, a handle) or a payload tag (an enum with payloads), anywhere in
@@ -145515,7 +145531,8 @@ unsafe @ __lazy_scan → v {
         ? && == ( mem_fn_lend_kind syms who ( nurl_str_to_int index ) ) 2 ! && ( seq retk `=` ) ( seq ( mem_fn_lent_params syms who ) index ) {
             // …and only a temporary that may be owned: one a call lent is
             // its owner's to drop.
-            ? ( __ncl_owned syms rec ) {
+            // (…nor one the callee takes over, AGORA-2039.)
+            ? && ! ( eng_callee_takes callee generic ( nurl_str_to_int index ) ) ( __ncl_owned syms rec ) {
                 ( bck_emit_error file ( nurl_str_to_int line ) ( nurl_str_cat4
                 ( nurl_str_cat3 `the result of '` ( bck_fn_show callee ) `' borrows part of its argument ` )
                 ( nurl_str_int + ( nurl_str_to_int index ) 1 )
@@ -150757,7 +150774,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
         ? & == tt TT_LPAREN ( __rpg_call_summarised syms ) { ^ ( __rprov_ret_bind syms r TT_LPAREN vt `` ) } {}
         ^ ( nurl_str_cat r `` )
     } {}
-    ? ! ( __ty_holds_addr vt 0 ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? ! ( __ty_lendable vt ) { ^ ( nurl_str_cat `` `` ) } {}
     ? join { ^ ( nurl_sym_get syms `__last_join_reads__` ) } {}
     ? == tt TT_LBRACE { ^ ( nurl_str_cat g_rpg_vreads `` ) } {}
     ? == tt TT_AT { ^ ( nurl_str_cat g_rpg_litv `` ) } {}
@@ -150870,7 +150887,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
 // fresh name, bound through the callee's summary — `?? ( vec_get p 0 ) {
 // T e → … }`, e an element of p.
 @ __rpg_scrut_src i syms i tt s v0 s vt → s {
-    ? | ! ( __rpg_live ) ! ( __ty_holds_addr vt 0 ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? | ! ( __rpg_live ) ! ( __ty_lendable vt ) { ^ ( nurl_str_cat `` `` ) } {}
     : s r ( nurl_sym_get g_bck `reads` )
     ? == tt TT_LPAREN { ^ ( __rprov_ret_bind syms r TT_LPAREN vt `` ) } {}
     ^ ( __rpg_demark ( __rpg_val_from syms tt v0 vt r `` ) )
