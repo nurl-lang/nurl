@@ -3675,7 +3675,10 @@ $ `marks.nu`
                 : b t0 & ( __eq ( __wd m p l 5 ) `0` ) | ( __eq vn `T` ) & ( __eq vn `F` ) ( __is_result ( __vtyd m p y `` ) )
                 ^ ! & & t0 >= y ( __np m p ) ( __payload_taken m p k )
             } {}
-            ^ & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __cursor m t k y )
+            // (as __rhs binds it: AGORA-2201, another name of a borrow with an
+            // owner beside it; and a value handed over for good is no borrow)
+            ? ! & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) { ^ F } {}
+            ^ | >= ( __own_var t y ) 0 & ( __cursor m t k y ) ! ( __moved_on m t k y )
         } {}
         = l ( __next_line m p k + l 1 )
     }

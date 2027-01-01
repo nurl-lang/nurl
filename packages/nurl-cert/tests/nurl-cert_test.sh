@@ -3194,6 +3194,36 @@ if [ "$enrc" = 0 ] && grep -q "M.safe assumed" "$NC/en.out" && [ "$enrrc" = 0 ] 
     && [ "$enbrc" = 3 ] && grep -q "the verified checker refuses through" "$NC/enb.out"; then
     ok "a name for an element's field: proved; a field beside its Vec changed under it: assumed; the Vec cleared: refused (AGORA-2252)"
 else bad "a name for an element's field (AGORA-2252, rc $enrc, $enrrc, $enbrc)"; head -2 "$NC/en.out" "$NC/enr.out" "$NC/enb.out"; fi
+# (AGORA-2252) A parameter's field changed through a name for it, where the summary
+# names no change of the parameter (its `thru`, or none for numbers stored): nurlc
+# accepts it, the term holds the parameter frozen, so the function is assumed and
+# not refused. A push through the name, which the summary does name, is proved.
+cat > "$NC/fn_push.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: Config { String name ( Vec i ) xs }
+
+@ change Config c → i {
+    : ( Vec i ) l . c xs
+    ( vec_push [i] l 2 )
+    ^ ( vec_len [i] l )
+}
+
+@ main → i {
+    : Config c @ Config { ( string_from `m` ) ( vec_new [i] ) }
+    ^ ? > ( change c ) 9 1 0
+}
+EOF3
+sed 's/( vec_push \[i\] l 2 )/( vec_clear [i] l )/' "$NC/fn_push.nu" > "$NC/fn_clear.nu"
+sed 's/( vec_push \[i\] l 2 )/( vec_put [i] l 0 2 )/' "$NC/fn_push.nu" > "$NC/fn_put.nu"
+fnbad=0
+"$C" certify "$NC/fn_push.nu" "${CA[@]}" > "$NC/fn_push.out" 2>&1 && grep -q "M.safe proved" "$NC/fn_push.out" || fnbad=1
+for v in clear put; do
+    "$C" certify "$NC/fn_$v.nu" "${CA[@]}" > "$NC/fn_$v.out" 2>&1 && grep -q "M.safe assumed" "$NC/fn_$v.out" || fnbad=1
+done
+if [ "$fnbad" = 0 ]; then ok "a parameter's field pushed into through a name: proved; cleared or stored into: assumed, not refused (AGORA-2252)"
+else bad "a parameter's field changed through a name (AGORA-2252)"; head -2 "$NC"/fn_{push,clear,put}.out; fi
 # (AGORA-1758) A cursor over a Vec, handed back by a function: the Vec grown,
 # or given away, before a read through the cursor is refused
 cat > "$NC/cur_ok.nu" <<'EOF3'
