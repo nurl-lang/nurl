@@ -10,6 +10,144 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.109.1] — 2027-01-01
+
+### Added
+
+- **nurl-cert 0.33.31 checks a name that is a borrow on one path and a value of
+  its own on another** (AGORA-2201): "the element, or a default in its place",
+  `?? ( vec_get [String] v n ) { T x → x F → ( string_from `none` ) }`. The
+  function was assumed.
+
+### Changed
+
+- **A program linked without CUDA can tell so** (AGORA-2229). `cuInit` of `stdlib/cuda_stubs.c` answers 34, the driver interface's code for a library that only stands in, where it answered 100 (no device). `packages/gpu` 0.19.13 uses it to say why `NURL_GPU=cuda` opens no device.
+
+### Performance
+
+- **A large program built in parts is divided by its calls** (AGORA-1765). A function that
+  is reached only through another one is in that one's part, and is not copied there any
+  more. With four parts, all of them together have 27 % less code to compile than in
+  0.109.0 for `nurlbox`, 12 % for `nurldb` and 7 % for `nurlc.nu`, and the largest one,
+  which a build waits for, 26 to 31 % less. A build of `nurl-cert` takes 26.5 seconds on
+  four cores, not 29.8, and one of `nurlbox` after an edit of its own file 2.8, not 6.6.
+  A copy that a part names more than once is there to be inlined and leaves no code.
+  Programs run as fast as in 0.109.0: between 4 % fewer instructions (a measurement of
+  `packages/otel` with attributes) and 1 % more (`lua`).
+
+- **The Windows and FreeBSD archives' `nurlc` is optimised by a profile of its
+  own work** (AGORA-2092), as the Linux ones' is. On Windows it takes 13 % less
+  time to compile `nurlc.nu` and 6 to 10 % less on other programs, with the same
+  output and the same memory. `tools/profile-nurlc.sh --install` does it for a
+  compiler built from source, on Windows too.
+
+- **`^ q` of a second name of a parameter compares nothing at run time** (AGORA-2213). It compared the two values field by field to tell whose they are, and copied by the answer.
+- **The compiler copies less text** (AGORA-2213): the check of what an aggregate literal's fields give away ends at once where they give nothing, and the calls kept for the end of a loop are read in place.
+
+- **A field read out of a result that a call only lends costs nothing at run time** (AGORA-2226). `( ask . ( arc_get [Table] t ) f k )` copied the closure's environment for the call; it is read in place. An owner made for a temporary that turns out to be another's is taken out of the code again, with its entry in the panic journal.
+
+### Fixed
+
+- **`wasmbuilder --threads` builds again** (AGORA-1977). The runtime did not compile for wasm32 with threads: the per-thread stash of empty containers took in `<pthread.h>`, whose functions the runtime defines for that target itself. A thread's end gives its stash back there, too. Continuous integration compiles the four forms of the wasm runtime now.
+- **`udp_close` wakes a thread that waits in a receive on the socket** (AGORA-2117). On Linux it slept on until a datagram came, on a descriptor that was closed. The receive now answers `NetClosed`.
+
+- **A closure that gives away a changeable name of a `sink` parameter runs** (AGORA-2071). `: ~ H b a  ? c { = b o } {}  : ( @ i ) g \ → i { ^ ( eat b ) }  ( g )`, H a type that cannot be copied: on the runs where the `=` did not happen the program ended with "a closure that gave away a value it captured was run again", though it had run once. What a call only lent, `: ~ H b ( id a )  ? c { = b o } {}`, is refused in such a closure at compile time, as `( eat b )` outside one was: it ended the same way.
+
+- The `.sha256` file of the Windows archive ends in a plain newline, so
+  `sha256sum -c` takes it (AGORA-2092).
+
+- **`fs_copy_acl` on Windows** (std/fs, AGORA-2133): it copied nothing there and said it had
+  succeeded. It copies the file's access list now, entries that came from the directory marked as
+  such, and a list that takes nothing over from its directory goes on taking nothing. So a file
+  that is written in a private place and then moved over another one is open to those the other
+  one was open to, and to nobody else.
+
+- **nurl-cert 0.33.27 certifies `nproxy`** (AGORA-2169): a closure that changes
+  what it is run on, written in a function that cannot be translated, is
+  checked with that change said.
+
+- **Soundness: nurl-cert 0.33.25 certifies no program that writes into a string
+  literal through a slice** (AGORA-2212). Since 0.33.13 it took such a write
+  for harmless. `nurlc` refuses these programs; `nurlc --emit-core` says so of
+  the function now: `textw=1`, core IR format 6. nurl-cert refuses an older
+  format, so it needs the `nurlc` of this release, and a bundle made before is
+  made again.
+
+- **A part of a temporary that another call hands on is refused, not leaked** (AGORA-2213). `( part ( whole ( mk 7 ) ) )`, where `part` lends a part that cannot be copied, leaked what `mk` made; a literal in its place did too. The message is the one that `( part ( mk 7 ) )` gives: bind the value to a name first.
+- **A second name of a parameter, handed back, is that parameter** (AGORA-2213). `@ named H h → H { : H q h ^ q }` counted as lending a part of `h`, so `( named ( mk 7 ) )` and `( part ( named x ) )` were refused for a type with no copy. In an `unsafe` function that takes `h` over on another path, the value handed back was released by nobody.
+
+- **A sanitized program that ends while fibers wait reports no leak for what they hold**
+  (AGORA-2214). A server that has answered its last request ends with `nurl_exit`, and its
+  loops are parked then. LeakSanitizer was told of a fiber's frames only when the runtime was
+  stopped, so `NURL_SAN=1` called what they held lost: 262 KB in `nproxy` with HTTP/3. It is
+  told at every end of the program now, and what a fiber that has ended lost is still reported.
+  Only builds with AddressSanitizer change.
+
+- **`fs_link` of a symlink names the symlink on macOS and FreeBSD, too** (std/fs,
+  AGORA-2216). The system's `link` follows it there, and the new name was one of the
+  file it leads to.
+
+- **Soundness: a value of numbers with a `% Drop` is ended once** (AGORA-2220). With
+  `: H { i n }` and a destructor of its own, `( use ( f ( mk 5 ) ) )`, where
+  `@ f H a → B { ^ ( hand @ B { a } ) }` puts its argument into a literal and hands that on
+  through a call, ran the destructor twice, or before the value was read. Nothing was freed
+  twice by it, as such a value owns no memory; what the destructor does was done twice. It is
+  refused now, as it was for a type with a String in it. Name the argument first:
+  `: H p ( mk 5 )  ( use ( f p ) )`. Refused with it, though it ran right: an `f` that hands
+  the literal back directly on one path and through a call on another.
+- **A temporary that a function takes over is no borrow of its result** (AGORA-2039).
+  `( use ( f ( mk 5 ) ) )` compiles where `f` puts its argument beside a value of its own,
+  `^ ( hand @ B2 { a ( mk 9 ) } )`, or into an enum, and hands that on through a call. It was
+  refused: "the result of 'f' borrows part of its argument 1, a temporary".
+
+- **A field read out of a call's result does not outlive what it views** (AGORA-2226). `( nurl_println . ( mk 3 ) v )`, where field `v` views another field of what `mk` made, read freed memory: the rest of the result was released at the read, before the call that was given the field. So did a `Vec` or a slice of such views, a struct with one, and a closure that had captured one, in an argument, a loop, a match and a condition. The result now lives to the end of its scope, and `: s x . ( mk 3 ) v` is accepted.
+- **A loop over a field of a call's result releases the result** (AGORA-2225). `~ q . ( mk 3 ) parts { … }` leaked the `Vec` and what it was read out of. They go when the loop ends, also by `break`, `^`, `\` or a panic.
+- **A field of a view of a temporary releases the temporary** (AGORA-2213). `( nurl_println . ( view ( mks 7 ) ) t )` leaked what `mks` made, and so did the same field read out of a `?` or a block, matched on or looped over.
+- **Named arguments in another order may view a temporary** (AGORA-2213). `( two b: ( mks 7 ) a: 1 )` was refused where the result views `b`, though the same call with its arguments in order was accepted.
+
+- **A returned literal is not copied because one of its fields owns nothing** (AGORA-2227).
+  `: String t ( mks n ) : ?s o @ ?s { F } ^ @ Q { o t }` handed back a copy of the whole
+  literal, and the String it was copied from was released by nobody. So did every option or
+  result of a raw string, a slice, or a struct of those, given by a name, and one of a number
+  read out of a field or chosen by a `?`. Nothing is copied now, and nothing leaks.
+
+- **A Windows program can use a path of more than 260 characters** (AGORA-2228), where the machine allows it (`LongPathsEnabled`). No program NURL linked said that it takes them, so Windows refused each one: making the directory, opening, listing, renaming, removing. nurlc and the other tools had the same limit.
+- **On Windows, a name of more than 259 bytes no longer ends a directory listing** (AGORA-2228). A name may have 255 characters, which is up to 765 bytes in UTF-8 (87 Japanese characters are enough to pass the limit). `dir_list` left out such a file and every entry after it and reported no error; `fs_glob` and `dir_remove_all` go by that list.
+
+### Security
+
+- **Safe code could read and write out of bounds with the vector loads and
+  stores** (AGORA-2236): `( nurl_v256_st ( string_data x ) v )` compiled outside
+  `unsafe` code and wrote 32 bytes wherever the text lay. `nurl_v128_ld`, `_ldn`,
+  `_st`, `_stn`, `nurl_v256_ld`, `_st`, `nurl_v512_ld` and `_st` are raw memory
+  now, which only an `unsafe` function may touch, as `nurl_memcpy` is. Use
+  `slice_v128`, `slice_put_v128` and their like, which check their range.
+- **A store of a word or a vector is a change** (AGORA-2236). `slice_put_u32_le`,
+  `slice_put_u64_le`, `slice_put_v128` and `slice_put_v256` with their variants
+  were taken for readers, so safe code could write into a string literal (a crash
+  at `-O0`, a lost write at `-O2`) and into what an `Arc` shares with other
+  threads. Both are refused, as they are for `slice_put`.
+
+- **The JavaScript dependency audit is green again: no package pulls a `ws`
+  older than 8.23.2** (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, denial of
+  service). `registry/`, `cloudflare/` and `webdocs/` take `ws` through
+  `wrangler`, a development tool; an `overrides` entry in each moves it to
+  8.23.4 until `miniflare` asks for a newer one itself.
+
+### Known issues
+
+- **No soundness hole is known open.** Closed in this release: AGORA-2212,
+  AGORA-2220, AGORA-2226, AGORA-2236.
+- **A right program is refused** (AGORA-1894): in an arm of a match on a
+  temporary, a payload counts as used up after an inner scope in which a
+  `: ~` name of a join only borrowed it (`: ~ H z ? c a ( mk )`). Until the
+  fix ships, give the temporary a name before the match
+  (`: E e ( mk )  ?? e { … }`).
+- **A right program is refused** (since AGORA-2220): a function that hands a
+  literal of its argument back directly on one path and through a call on
+  another, where the argument is a value of numbers with a `% Drop` and a
+  temporary. Name the argument first.
+
 ## [0.109.0] — 2026-12-31
 
 ### Added
