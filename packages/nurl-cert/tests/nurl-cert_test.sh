@@ -4050,7 +4050,7 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # (AGORA-1840) …and the closures of four programs that give captures away,
 # the same, and the three mains that move them into an environment: the 24th
 # (AGORA-2233) …and the functions of the borrow_or_a_value_… programs, whose
-# name has a drop flag that is a phi of its arms' constants (AGORA-2243): the 25th
+# name has a drop flag that is a phi of its arms' constants (AGORA-2243): eight, 25 in all
 assert own_unsup <= 25, f"expected <= 25 unsupported own functions, got {own_unsup}"
 # (AGORA-1573) slice_handed_back_joined_and_taken_over's pick hands over one of
 # two slices, each its own on every run: no drop is decided at run time
