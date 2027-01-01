@@ -29,21 +29,23 @@ $ `tv_path.nu`
 : TjEnv {
     // slot -> its bit
     ( HashMap String i ) bit
-    // the marks that the frame's table names, as bits
+    // the marks, as bits
     i marks
+    // those that the frame's table names
+    i table
     ( Vec ( Vec i ) ) succs
     // for each block the sets of slots that are registered where a run comes to it
     ( Vec ( Vec i ) ) regs
 }
 
-: i TJ_SLOTS 40
+: i TJ_SLOTS 60
 : i TJ_STATES 64
 
 // What is wrong with an environment of `f` where a call panics; empty for nothing found. (`mine`, of a call's
 // text: is its result the caller's? `stops`, of a line: may its call panic?)
 @ tj_env_panics TvCtx ctx LlFn f ( @ b s ) mine ( @ b s ) stops → s {
     ? ! ( __tj_any f mine ) { ^ `` } {}
-    : ~ TjEnv g @ TjEnv { ( map_new [String i] ) 0 ( tl_succs f ) ( vec_new [( Vec i )] ) }
+    : ~ TjEnv g @ TjEnv { ( map_new [String i] ) 0 0 ( tl_succs f ) ( vec_new [( Vec i )] ) }
     ? ! ( __tj_read f g ) { ^ `more slots in the panic journal than are followed` } {}
     : ( HashMap String i ) copies ( tj_copies f )
     : ~ i b 0
@@ -96,7 +98,16 @@ $ `tv_path.nu`
             : String l ( vec_at [String] ls j )
             ? && ( string_starts_with l `  call void @nurl_journal_push_drop2(ptr %` ) ( string_ends_with l `, ptr @nurl_jdrop_cloenv)` ) { ( __tj_add . g bit ( __tj_slot l ) ) } {}
             : String m ( __tj_mark l )
-            ? > ( string_len m ) 0 { = . g marks | . g marks ( __tj_add . g bit m ) } {}
+            ? > ( string_len m ) 0 { : i mb ( __tj_add . g bit m ) = . g marks | . g marks mb = . g table | . g table mb } {}
+            // (…and a slot of the frame's that an environment may be put in, in the journal or not; the mark
+            // beside a closure's slot is set by the line behind it)
+            ? ( string_starts_with l `  store i8* %` ) {
+                : LlStore st ( ll_parse_store ( string_data l ) )
+                ? && == . st status 1 ( tl_alloca f . st ptr ) {
+                    : i m ( __tj_add . g bit . st ptr )
+                    ? && > j 0 ( __tj_closure_put ( vec_at [String] ls - j 1 ) ) { = . g marks | . g marks m } {}
+                } {}
+            } {}
             = j + j 1
         }
         = b + b 1
@@ -168,7 +179,7 @@ $ `tv_path.nu`
     ? ! ( string_starts_with l `  call void @nurl_journal_` ) { ^ r } {}
     : String s ( __tj_slot l )
     : i k ( ll_map_get . g bit ( string_data s ) )
-    : i m ? ( nc_is s `%__jc` ) . g marks ? < k 0 0 << 1 k
+    : i m ? ( nc_is s `%__jc` ) . g table ? < k 0 0 << 1 k
     ? ( string_starts_with l `  call void @nurl_journal_push_drop2(` ) { ^ | r m } {}
     ? ( string_starts_with l `  call void @nurl_journal_forget_slot(` ) { ^ - r & r m } {}
     ^ r
@@ -202,6 +213,7 @@ $ `tv_path.nu`
         : ~ b on T
         ~ && on < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
+            ? && && own ( string_starts_with l `  ret ` ) ! ( ll_names_marked ( string_data l ) of marks ) { ^ `a closure's environment let go on no way, or not on each` } {}
             ? | && == b b0 == j j0 ( string_starts_with l `  ret ` ) { = on F } {
                 = r ( __tj_line g l r )
                 : LlStore st ( ll_parse_store ( string_data l ) )
@@ -217,7 +229,7 @@ $ `tv_path.nu`
                     ? && named own {
                         // (a value with the closure in it, put in a slot of its own: the slot's owner's)
                         ? && && == . st status 1 ( ll_map_has of ( string_data . st val ) ) && ! ( string_ends_with . st ty `)*,i8*}` ) ! ( string_eq . st ty ( string_from `i8*` ) ) { = own F } {}
-                        ? && own ! ( __tj_in_a_name ls j of ) {
+                        ? && own ! || ( __tj_in_a_name ls j of ) ( __tj_lent_to_a_name f ls j ) {
                             ? ! ( tl_env_stays ctx copies of l ) {
                                 = own F
                                 // (let go, or handed on, with the journal to let it go again)
@@ -265,6 +277,19 @@ $ `tv_path.nu`
 }
 
 @ __tj_releases String l → b { ^ ( string_starts_with l `  call void @nurl_closure_drop(i8* %` ) }
+
+@ __tj_closure_put String l → b {
+    : LlStore c ( ll_parse_store ( string_data l ) )
+    ^ && == . c status 1 ( string_ends_with . c ty `)*,i8*}` )
+}
+
+// …with `null` in the mark: the name does not own it?
+@ __tj_lent_to_a_name LlFn f ( Vec String ) ls i j → b {
+    ? || ! ( __tj_closure_put ( vec_at [String] ls j ) ) >= + j 1 ( vec_len [String] ls ) { ^ F } {}
+    : LlStore c ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+    : LlStore e ( ll_parse_store ( string_data ( vec_at [String] ls + j 1 ) ) )
+    ^ && && && == . e status 1 ( nc_is . e val `null` ) ( tl_alloca f . c ptr ) ( tl_alloca f . e ptr )
+}
 
 // Does line `j` put the closure in a name's slot, with the environment put in the mark beside it by the next?
 @ __tj_in_a_name ( Vec String ) ls i j ( HashMap String i ) of → b {

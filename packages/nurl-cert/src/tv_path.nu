@@ -407,7 +407,7 @@ $ `tv_copy.nu`
             ? ( string_starts_with l `  store i8* %` ) {
                 : LlStore st ( ll_parse_store ( string_data l ) )
                 : String cs ? == . st status 1 ( __tl_slot_of_mark f ls j . st val ) ( string_new )
-                ? && > ( string_len cs ) 0 && ( __tl_alloca f . st ptr ) ( __tl_alloca f cs ) {
+                ? && > ( string_len cs ) 0 && ( tl_alloca f . st ptr ) ( tl_alloca f cs ) {
                     ? ! read { = read T = succs ( tl_succs f ) } {}
                     ? ( __tl_mark_loses ctx f succs copies . st ptr cs b j ) { ^ T } {}
                 } {}
@@ -441,7 +441,7 @@ $ `tv_copy.nu`
     ^ ( string_new )
 }
 
-@ __tl_alloca LlFn f String p → b {
+@ tl_alloca LlFn f String p → b {
     ? == 0 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
     : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
     : ~ i j 0
