@@ -4230,7 +4230,9 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # (AGORA-2257): 34
 # (AGORA-2252) …and name_for_a_field's total, the same of a loop over a named
 # field (AGORA-2257): 35
-assert own_unsup <= 35, f"expected <= 35 unsupported own functions, got {own_unsup}"
+# (AGORA-2167) …and text_appended_to_a_matched_payload's grown, whose option is
+# matched in place, its slot without a drop flag (AGORA-2257): 36
+assert own_unsup <= 36, f"expected <= 36 unsupported own functions, got {own_unsup}"
 # (AGORA-1573) slice_handed_back_joined_and_taken_over's pick hands over one of
 # two slices, each its own on every run: no drop is decided at run time
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
@@ -4248,7 +4250,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=35 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=36 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
