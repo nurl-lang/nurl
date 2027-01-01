@@ -4676,6 +4676,38 @@ def anyNumsS : Ty → M (List (Nat × Rhs) × Nat)
 def numsFieldB (c : Ctx) (y : Nat) : Bool :=
   (match c.kind y with | some 0 | some 1 => true | _ => false) && ((c.vl y).mapK numsProdB) == some true
 
+/-- (AGORA-2259, the translator's `__loop_elem_of`) Is `y` the element a `foreach`
+    lends, or a name for one (`: String y x`), neither a cursor nor an owner? -/
+def loopElemOf (c : Ctx) : Nat → Nat → Bool
+  | 0, _ => false
+  | d + 1, y =>
+    match lastVar c.rvars y with
+    | some (_, 1, fl, _) =>
+      if bitB fl 0 || bitB fl 12 then false else
+      let yw := idW y
+      match c.body.findK? (fun l => match l with
+          | w0 :: w1 :: _ :: _ => w1 == yw && ((w0 == kForeach && l.length == 3) || w0 == kLet)
+          | _ => false) with
+      | some [_, _, _] => true
+      | some [_, _, w2, w3] => w2 == kUse && (match vref w3 with
+          | some z => loopElemOf c d z
+          | none => false)
+      | _ => false
+    | _ => false
+
+/-- (AGORA-2259, the translator's `__loop_elem`) The type of `y` where it is a
+    loop's element (`loopElemOf`) of a type that owns what it holds. The Vec
+    keeps its own: an owner it is given to (a `vec_push`, a literal's field) is
+    given a copy. Not of a number, of a struct of numbers or of raw text, which
+    are copied as they are. -/
+def loopElem (c : Ctx) (y : Nat) : Option Ty :=
+  if !loopElemOf c 8 y then none else
+  match c.ty y with
+  | some .int => none
+  | some (.slice _) => none
+  | some t => if numsProdB t then none else some t
+  | none => none
+
 /-- AGORA-1257: a type an owner declared before its value may have here: of
     numbers, `Vec`s, structs and enums alone, so it holds no view and no
     destructor value (what `StmtT.letu` asks); any other join stays a
@@ -4815,6 +4847,13 @@ def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × St
     let r ← M.fresh
     let (pre, x) ← anyNumsS ((c.vl y).getD .int)
     return (x, ((r, .fst (c.var y)) :: pre).mapK fun e => (e.1, e.2, .skip))
+  -- (AGORA-2259) a loop's element: the Vec keeps its own
+  if let some t := loopElem c y then
+    if !undefTy t then M.fail
+    let cv ← M.fresh
+    let d ← M.fresh
+    let st ← deepCopy d (c.var y) t (.assign cv (.var d))
+    return (cv, [(cv, .undef t, st)])
   if !copyNeed c dest y then
     -- (AGORA-1644) a struct or an enum the parameter lends: copied whole
     if fieldCopyB c dest y then (match c.ty y with
@@ -7142,6 +7181,12 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
       -- a value with a destructor)
       let own := fld && ((rootOf o0).mapK (ownRootB c)).getD false
       if fld && (((rootOf o0).mapK (cursorLetB c)).getD true || (el.mapK (·.holdsDtor)).getD false) then M.fail
+      -- (AGORA-2259) the element of a loop: the Vec it lies in keeps its own, and
+      -- the one it is pushed into is given a copy
+      if let some t := (vref o1).bind (loopElem c) then
+        if el.isNone then M.fail
+        let d ← M.fresh
+        return (fp0, ← deepCopy d y t (seqS (← pushAt fld own v d) rest))
       match el with
       | some .int => do pure (fp0, seqS (← pushAt fld own v y) rest)
       | some (.slice _) =>
