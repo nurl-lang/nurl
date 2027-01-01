@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """The engine in nurlc against the reference checker.
 
-`nurlc --emit-core --engine` prints, after the IR, what the engine built
+`nurlc --engine` prints, after the IR, what the engine built
 into the compiler says: `ety` lines (how it reads each type), `eng err`
 lines (a finding: function, line, message) and one `eng verdict` line
 (`runs-clean`, `rejected`, or `skip` with the reason).
@@ -42,7 +42,7 @@ TIMEOUT = int(os.environ.get("NCORE_ENGCMP_TIMEOUT") or "300")
 
 def emit(path):
     nurlc = os.environ.get("NURLC") or os.path.join(ROOT, "build", "nurlc")
-    r = subprocess.run([nurlc, "--emit-core", "--engine", path], cwd=ROOT, capture_output=True, text=True,
+    r = subprocess.run([nurlc, "--engine", path], cwd=ROOT, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=TIMEOUT)
     return r.returncode, r.stdout, r.stderr
 
