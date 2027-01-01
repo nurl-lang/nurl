@@ -260,7 +260,7 @@ vec3 rock(vec3 p, vec3 n, float d, out vec3 turned) {
 vec3 skin(float k, vec2 p, float across) { vec2 q = mat2(0.825, 0.565, -0.565, 0.825) * p / across; vec3 a = texture(t_skin, vec3(q, k)).rgb; vec3 b = texture(t_skin, vec3(q.yx * 0.137 + 0.37, k)).rgb; return mix(vec3(0.36), a, k < 0.5 ? 0.42 : 0.85) * (0.45 + 1.1 * b); }
 void main() {
     vec2 u = to_uv(v_at.xz); vec4 nm = texture(t_normal, u); vec3 n; n.xz = nm.xy * 2.0 - 1.0; n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz))); vec3 r = v_at - eye.xyz; float d = length(r);
-    vec4 k = texture(t_kinds, u); vec4 fine = texture(t_detail, v_at.xz / 7.3); vec4 mid = texture(t_detail, v_at.zx / 61.0); float w = (fine.b - 0.5) * 0.9 + (mid.b - 0.5) * 0.7;
+    vec4 k = texture(t_kinds, u); vec4 fine = d < 420.0 ? texture(t_detail, v_at.xz / 7.3) : vec4(0.494, 0.494, 0.459, 1.0); vec4 mid = texture(t_detail, v_at.zx / 61.0); float w = (fine.b - 0.5) * 0.9 + (mid.b - 0.5) * 0.7;
     // the layers meet by what stands higher, not by a wash of both
     k = max(k + vec4(w, -w, w * 0.5, -0.2 * w) * step(0.02, k) * 0.6, 0.0); k = k * k; k /= max(dot(k, vec4(1.0)), 1e-3);
     vec3 c = vec3(0.0); vec2 lean = vec2(0.0); float steep = smoothstep(0.80, 0.60, n.y);
@@ -269,7 +269,7 @@ void main() {
     // feather mosses on the common ones, peat moss in mires, litter and mould in groves
     if (k.y + k.z > 0.01) {
         vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; vec3 base = (k.y * u_layer[1].rgb * skin(1.0, v_at.xz, u_layer[1].w) + k.z * u_layer[2].rgb * skin(2.0, v_at.xz, u_layer[2].w)) / (k.y + k.z);
-        float p = texture(t_detail, v_at.xz / 3.1).b * 0.6 + fine.b * 0.4; float q = mid.b; float grainy = 0.55 + 0.9 * texture(t_detail, v_at.xz / 0.43).b;
+        float p = (d < 220.0 ? texture(t_detail, v_at.xz / 3.1).b : 0.459) * 0.6 + fine.b * 0.4; float q = mid.b; float grainy = d < 45.0 ? 0.55 + 0.9 * texture(t_detail, v_at.xz / 0.43).b : 0.963;
         float bog = smoothstep(0.70, 0.86, s.g) * (1.0 - 0.7 * smoothstep(0.75, 0.95, s.r)); float dry = 1.0 - smoothstep(0.35, 0.60, s.g);
         float lichen = dry * smoothstep(0.30, 0.06, s.r) * smoothstep(0.30, 0.52, p + 0.25 * (q - 0.5) + 0.25 * (0.15 - s.r));
         float moss = smoothstep(0.10, 0.34, s.r) * (1.0 - 0.72 * smoothstep(0.62, 0.84, s.r)) * smoothstep(0.26, 0.50, p + 0.30 * (q - 0.5) + 0.12) * (1.0 - bog);
@@ -286,8 +286,8 @@ void main() {
     }
     c += k.w * u_layer[3].rgb;
     // a path: bare earth, roots and needles, its edges ragged
-    float way = trodden(v_at.xz); way = smoothstep(0.30, 0.62, way + 0.35 * (fine.b - 0.5)); c = mix(c, mix(vec3(0.088, 0.062, 0.040), vec3(0.046, 0.033, 0.022), texture(t_detail, v_at.xz / 1.3).b), way * 0.9);
-    float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0) + lean * (1.0 - way * 0.8); n = normalize(n + vec3(g.x, 0.0, g.y) * (1.0 - 0.6 * k.x) + turned * k.x);
+    float way = trodden(v_at.xz); way = smoothstep(0.30, 0.62, way + 0.35 * (fine.b - 0.5)); if (way > 0.0) { c = mix(c, mix(vec3(0.088, 0.062, 0.040), vec3(0.046, 0.033, 0.022), texture(t_detail, v_at.xz / 1.3).b), way * 0.9); }
+    float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (d < 90.0 ? (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0) : vec2(0.0)) + lean * (1.0 - way * 0.8); n = normalize(n + vec3(g.x, 0.0, g.y) * (1.0 - 0.6 * k.x) + turned * k.x);
     // wet at the water's edge
     float over = v_at.y - grid(t_water, v_at.xz); c *= mix(0.45, 1.0, smoothstep(0.0, 0.5, over));
     float wood = nm.a; float near_wood = wood * smoothstep(900.0, 60.0, d); float far_wood = wood * smoothstep(500.0, 2600.0, d); c = mix(c, u_wood, far_wood * 0.85);
@@ -338,7 +338,7 @@ void main() {
     float f = 0.02 + 0.98 * pow(1.0 - sat(dot(-dir, n)), 5.0); vec3 m = reflect(dir, n); m.y = abs(m.y) + 0.004;
     // the land that mirrors in it
     float s = (4.0 + d * 0.02) * (0.75 + 0.5 * grain(gl_FragCoord.xy)); vec3 mirror = sky_at(normalize(m), 0.5); vec4 cl = clouds_at(normalize(m), 1.0); mirror = mirror * cl.a + cl.rgb; float hit = 0.0; vec3 q = v_at;
-    float on = 1.0; vec4 seen = vec4(0.0); if (u_mirrors > 0.5) { seen = seen_in(v_at, normalize(m), d, grain(gl_FragCoord.xy), on); } if (seen.a < 1.0 && on > 0.0) for (int i = 0; i < 26; i++) { q = v_at + m * s; if (q.y > u_highest) { break; } if (abs(q.x) > land.x * 0.499 || abs(q.z) > land.x * 0.499) { break; } float wood = textureLod(t_normal, to_uv(q.xz), 1.0).a; float h = grid(t_height, q.xz) + wood * 11.0; if (q.y < h) { hit = 1.0; break; } s *= 1.24; }
+    float on = 1.0; vec4 seen = vec4(0.0); if (u_mirrors > 0.5) { seen = seen_in(v_at, normalize(m), d, grain(gl_FragCoord.xy), on); } if (seen.a < 1.0 && on > 0.0) for (int i = 0; i < 26; i++) { q = v_at + m * s; if (q.y > u_highest) { break; } if (abs(q.x) > land.x * 0.499 || abs(q.z) > land.x * 0.499) { break; } float h = texelFetch(t_height, ivec2((q.xz / land.x + 0.5) * (land.y - 1.0) + 0.5), 0).r; if (q.y < h + 11.0 && (q.y < h || q.y < h + 11.0 * textureLod(t_normal, to_uv(q.xz), 1.0).a)) { hit = 1.0; break; } s *= 1.24; }
     if (hit > 0.0) { vec4 nm = textureLod(t_normal, to_uv(q.xz), 2.0); vec3 n2; n2.xz = nm.xy * 2.0 - 1.0; n2.y = sqrt(max(0.02, 1.0 - dot(n2.xz, n2.xz))); vec4 k = textureLod(t_kinds, to_uv(q.xz), 3.0); vec3 a = mix(k.x * vec3(0.12) + (k.y + k.z) * vec3(0.06, 0.06, 0.035) + k.w * vec3(0.7), u_wood, nm.a * 0.9); vec3 lit = a / PI * mix(1.0, 0.6, nm.a) * (sunlight.rgb * hill_shade(q.xz) * cloud_shade(q) * sat(dot(n2, sun.xyz) * 0.7 + 0.2) + dome(n2) * 0.7); vec3 thru = air_through(s, v_at.y, q.y); mirror = mix(mirror, lit * thru + air_light(m) * (1.0 - thru), hit); }
     mirror = mix(mirror, seen.rgb, seen.a);
     float shade = hill_shade(v_at.xz) * cloud_shade(v_at) * map_shade(v_at, vec3(0.0, 1.0, 0.0), wood_shade(v_at.xz, 0.0)); vec3 h = normalize(sun.xyz - dir); float nh = sat(dot(n, h)); float sharp = mix(900.0, 160.0, sat(d / 2500.0)); vec3 glint = sunlight.rgb * shade * f * (sharp + 8.0) / 25.0 * pow(nh, sharp) * 0.6;
