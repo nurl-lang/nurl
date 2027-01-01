@@ -17,7 +17,10 @@
 #  Linux with a C compiler; elsewhere it says so and passes.
 # ============================================================
 set -u
-cd "$(dirname "$0")/.."
+# (the caller's paths, before the script leaves the caller's directory)
+case "${1:-/}" in /*) ;; *) set -- "$PWD/$1" ;; esac
+case "${NURLC:-/}" in /*) ;; *) NURLC="$PWD/$NURLC" ;; esac
+cd "$(dirname "$0")/.." || exit 1
 REPO_ROOT="$(cd ../.. && pwd)"
 export NURL_STDLIB="${NURL_STDLIB:-$REPO_ROOT}"
 NURLC="${NURLC:-$REPO_ROOT/build/nurlc}"
@@ -118,7 +121,8 @@ count() {
     program "$2" "$3" > "$WORK/p.nu"
     "$NURLC" "$core" "$WORK/p.nu" > "$WORK/p.core" 2> "$WORK/out" || return 1
     rm -f "$WORK/counts"
-    LD_PRELOAD="$WORK/count.so" COUNT_TO="$WORK/counts" "$BIN" "$1" "$WORK/p.core" > "$WORK/term" 2> "$WORK/out" || return 1
+    # (each takes well under a second; a walk gone wrong is stopped, not waited for)
+    timeout 30 env LD_PRELOAD="$WORK/count.so" COUNT_TO="$WORK/counts" "$BIN" "$1" "$WORK/p.core" > "$WORK/term" 2> "$WORK/out" || return 1
     # (and the term must grow with the function: one that left it out would cost nothing)
     echo "$(cat "$WORK/counts") $(wc -c < "$WORK/term")"
 }
@@ -129,7 +133,7 @@ for cmd in translate fmodel; do
     [ "$cmd" = fmodel ] && kinds="structs fields vectors loops numbers calls owners"
     for kind in $kinds; do
         shapes=$((shapes + 1))
-        if ! { a=$(count "$cmd" "$kind" 200) && b=$(count "$cmd" "$kind" 400) && c=$(count "$cmd" "$kind" 800); }; then echo "FAIL $cmd, $kind: does not run"; head -3 "$WORK/out"; fails=$((fails + 1)); continue; fi
+        if ! { a=$(count "$cmd" "$kind" 200) && b=$(count "$cmd" "$kind" 400) && c=$(count "$cmd" "$kind" 800); }; then echo "FAIL $cmd, $kind: does not run, or takes more than 30 s"; head -3 "$WORK/out"; fails=$((fails + 1)); continue; fi
         read -r -a a <<< "$a"; read -r -a b <<< "$b"; read -r -a c <<< "$c"
         said="" bad=""
         [ "${b[3]:-0}" -gt $((${a[3]:-0} + 2000)) ] && [ "${c[3]:-0}" -gt $((${b[3]:-0} + 4000)) ] || bad="; the term does not grow: ${a[3]:-none}, ${b[3]:-none}, ${c[3]:-none} bytes"

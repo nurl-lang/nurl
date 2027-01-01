@@ -9863,21 +9863,22 @@ $ `marks.nu`
     ^ ( __lw m p ( __rl r li k ) j )
 }
 
-// Has function `p` a `drop k`?
-@ __dropped TlMod m i p i k → b {
+// Has function `p` a line `drop <num>`, `num` the text of variable `k`'s number?
+@ __dropped TlMod m i p i k s num → b {
     : ( Slice i ) ls ( __lines m p k )
     : ~ i q 0
     ~ < q ( slice_len [i] ls ) {
         : i l ( slice_at [i] ls q )
-        ? & & >= ( __nw m p l ) 2 ( __eq ( __wd m p l 0 ) `drop` ) == ( __nid ( __wd m p l 1 ) ) k { ^ T } {}
+        ? & & >= ( __nw m p l ) 2 ( __eq ( __wd m p l 0 ) `drop` ) ( __eq ( __wd m p l 1 ) num ) { ^ T } {}
         = q + q 1
     }
     ^ F
 }
 
-// Does a line of function `p` behind line `r` have `v<d>` for a word, or for a part of one
-// between slashes?
-@ __read_after TlMod m i p i r i d → b {
+// Does a line of function `p` behind line `r` have `name`, the text of a word that names
+// variable `d`, for a word, or for a part of one between slashes? (By its text, as C.Elab's
+// movedAt asks: `v02` is no `v2` here.)
+@ __read_after TlMod m i p i r i d s name → b {
     : ( Slice i ) ls ( __lines m p d )
     : ~ i q ( slice_len [i] ls )
     ~ & > q 0 > ( slice_at [i] ls - q 1 ) r {
@@ -9885,21 +9886,24 @@ $ `marks.nu`
         : i l ( slice_at [i] ls q )
         : ~ i j 0
         ~ < j ( __nw m p l ) {
-            ? ( __has_part ( __wd m p l j ) d ) { ^ T } {}
+            ? ( __has_part ( __wd m p l j ) name ) { ^ T } {}
             = j + j 1
         }
     }
     ^ F
 }
 
-@ __has_part s w i d → b {
+// Is `part` a part of word `w` between slashes?
+@ __has_part s w s part → b {
     : ( Slice u ) t ( slice_of_str w )
+    : ( Slice u ) a ( slice_of_str part )
     : i n ( slice_len [u] t )
+    : i na ( slice_len [u] a )
     : ~ i x 0
-    ~ < x n {
+    ~ <= x n {
         : ~ i z x
         ~ & < z n != ( slice_byte t z ) 47 { = z + z 1 }
-        ? & < x z == ( slice_byte t x ) 118 { ? ( __is_v ( string_data ( __sl w x z ) ) d ) { ^ T } {} } {}
+        ? & & > na 0 == - z x na == 0 ( slice_bytes_cmp ( slice_window [u] t x na ) a ) { ^ T } {}
         = x + z 1
     }
     ^ F
@@ -9960,7 +9964,7 @@ $ `marks.nu`
         ? | ! ( __eq ( string_data lt ) `.int` ) & ( __vhas m p k ) ( __eq ( __vtyd m p k `` ) `i8*` ) {
             : ( Vec i ) dead ( __views_of m t k )
             ? < r0 0 { ^ @ !b String { F ( __u m p `a drop whose place in the body is unknown` ) } } {}
-            ~ d dead { ? ( __read_after m p r0 d ) { ^ @ !b String { F ( __u m p `a temporary, or a view of it, read after its drop` ) } } {} }
+            ~ d dead { ? ( __read_after m p r0 d ( string_data ( __f1 `v%` ( string_data ( __ns d ) ) ) ) ) { ^ @ !b String { F ( __u m p `a temporary, or a view of it, read after its drop` ) } } {} }
         } {}
         ( __rcall r li + a 1 b ti )
         ^ @ !b String { T T }
@@ -13160,7 +13164,7 @@ $ `marks.nu`
                         : i kd ( __vkind m p ( __pint_from op 1 ) )
                         ? & | == kd 1 == kd 2 ! ( __eq ( __vtyd m p ( __pint_from op 1 ) `` ) `i8*` ) {
                             : i y ( __pint_from op 1 )
-                            : b gone | ( __dropped m p y ) ( __read_after m p li y )
+                            : b gone | ( __dropped m p y ( string_data ( __from op 1 ) ) ) ( __read_after m p li y op )
                             // (AGORA-1678: not one the function may hand
                             // back, where the IR does not say that the
                             // environment owns the capture: nurlc's holds
@@ -13757,9 +13761,9 @@ $ `marks.nu`
                     : ~ b go T
                     ~ & go < steps nl {
                         = steps + steps 1
-                        // the statement that binds it
-                        : i d ( __bound_at m p id )
-                        ? >= d nl { = go F } {
+                        // (the statement that binds it, by the text of its number)
+                        : i d ( __let_line m p id )
+                        ? < d 0 { = go F } {
                             ( vec_push [i] chain id )
                             ( vec_push [i] dl d )
                             : s h ( __wd m p d 2 )
