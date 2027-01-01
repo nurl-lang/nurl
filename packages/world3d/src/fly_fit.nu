@@ -13,7 +13,7 @@
 // q: the number asked for; at: where it is on its way there; best: what was found to fit; goal: how long a picture may
 // take, ms; every: how many of the screen's own pictures one of ours lasts; fine: with the large pictures of twigs,
 // the sharp shadows and the dense floor, or with those a small card has room for
-const fit = { on: true, q: 0.6, at: 0.6, best: 0.6, known: false, busy: false, goal: 16.7, every: 1, n: 0, late: 0, sum: 0, raw: [], period: 16.7, ms: 0, calm: 0, rose: -1e9, lid: 1, lid_to: 0 };
+const fit = { on: true, q: 0.6, at: 0.6, best: 0.6, known: false, busy: false, goal: 16.7, every: 1, n: 0, late: 0, sum: 0, raw: [], period: 16.7, still: 0, look: 0, ms: 0, calm: 0, rose: -1e9, lid: 1, lid_to: 0 };
 const MAYBE = ['trees', 'wood', 'grass', 'sharp', 'scale', 'bench', 'full'];
 // From nothing to all: each thing grows from its first to its last number while q goes from a to b.
 function levels(q) {
@@ -45,9 +45,11 @@ async function screen_pace() { const gaps = []; let t = await next_picture(); fo
 // How many of the screen's pictures one of ours lasts, so that there are sixty a second and they come evenly. Where
 // all there is fits into one of the screen's, there is one for each.
 const ROOM = 0.8; function set_pace(period) {
-    fit.period = clamp(period, 3, 17); fit.every = Math.max(1, Math.floor(17.2 / fit.period)); fit.goal = Math.min(16.7, fit.every * fit.period);
-    if (fit.best === 1) { if (fit.ms > 0 && fit.ms <= ROOM * fit.period) { fit.every = 1; fit.goal = fit.period; } else fit.goal = 16.7; }
+    fit.period = clamp(period, 3, 50); fit.every = Math.max(1, Math.floor(17.2 / fit.period)); fit.goal = Math.max(Math.min(16.7, fit.every * fit.period), fit.period);
+    if (fit.best === 1) { if (fit.ms > 0 && fit.ms <= ROOM * fit.period) { fit.every = 1; fit.goal = fit.period; } else fit.goal = Math.max(16.7, fit.period); }
 }
+// Some of the screen's pictures go by with nothing drawn, and tell its pace.
+function stood_still() { if (--fit.still) return; const raw = fit.raw.sort((a, b) => a - b); set_pace(raw[raw.length >> 1]); fit.raw = []; fit.n = fit.late = fit.sum = 0; }
 async function fit_now() {
     if (fit.busy) return; fit.busy = true; const was = { eye: eye.slice(), yaw, pitch, fade, under, title: $('title').textContent, note: $('note').textContent, sheet: $('sheet').className, bar: $('bar').hidden, shown: ['modes', 'keys', 'touch', 'more'].filter(k => !$(k).hidden) }; for (const k of was.shown) $(k).hidden = true; under = 0; fade = 1; eager = true;
     $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'Optimal settings'; $('bar').hidden = false; const show = part => { if (!stopped) far(part, 'Trying how much this machine can draw at 60 pictures a second'); }; show(0.05);
@@ -71,7 +73,7 @@ function keep_fit() { try { localStorage.setItem('world3d fit', JSON.stringify({
 // What was found here before; where it was another card or another screen, it has to be found anew.
 function had_fit() {
     let had = null, far_set = null; try { had = JSON.parse(localStorage.getItem('world3d fit')); far_set = localStorage.getItem('world3d far'); } catch (e) { } if (MAYBE.some(k => ask.has(k))) { fit.on = false; return; } if (!had) { fit.on = !far_set; return; } fit.on = had.on !== false; if (had.card !== card_name() || had.size !== screen_size() || !(had.best >= 0 && had.best <= 1)) return;
-    fit.best = fit.q = had.best; fit.ms = +had.ms || 0; set_pace(+had.period || 16.7); fit.known = true; if (fit.on && typeof had.fine === 'boolean') fine = had.fine;
+    fit.best = fit.q = had.best; fit.ms = +had.ms || 0; set_pace(+had.period || 16.7); fit.known = true; if (typeof had.fine === 'boolean') fine = had.fine;
 }
 
 // Every picture: nothing jumps, and what is too much for a while (a hot phone, a crowd of trees that the trial did not
@@ -79,10 +81,12 @@ function had_fit() {
 function fit_step(ms) {
     const d = fit.q - fit.at; if (d) fit_to(Math.abs(d) < 0.003 ? fit.q : fit.at + Math.sign(d) * Math.min(Math.abs(d), 0.0001 * Math.min(ms, 100)));
     if (ms > 250 || document.hidden || map_open()) { fit.n = fit.late = fit.sum = 0; fit.raw.length = 0; return; } if (ms > 1.4 * fit.goal) fit.late++; fit.sum += ms; if (++fit.n < 90) return;
-    // (the page may have been moved to another screen: its quickest pictures tell its pace. Where even those are slower
-    // than any screen is, it is the machine that cannot keep up, and that is for what follows)
+    // (the page may have been moved to another screen: its quickest pictures tell its pace. Where even those are slow,
+    // it is the machine that cannot keep up, or a screen that is slow itself, as to save power: without a clock on the
+    // card that is seen by drawing nothing for a moment, twice a minute at most)
     const raw = fit.raw.sort((a, b) => a - b)[fit.raw.length >> 3] || fit.period; fit.raw = []; const other = raw < 17.5 && (raw > 1.4 * fit.period || raw < fit.period / 1.4); if (other) set_pace(raw);
     const late = fit.late / fit.n, mean = fit.sum / fit.n / fit.goal, now = performance.now(), full = Math.max(gpu, cpu) / fit.goal; fit.n = fit.late = fit.sum = 0; if (other) return;
+    if (!clock && raw >= 17.5 && raw > 1.15 * fit.period && now > fit.look) { fit.look = now + 30000; fit.still = 9; return; }
     if ((late > 0.12 || mean > 1.1) && (!clock || full > 0.8) || clock && full > 0.98) { if (now - fit.rose < 9000) { fit.lid = fit.q - 0.04; fit.lid_to = now + 120000; } fit.q = Math.max(0, fit.q - (late > 0.5 || full > 1.3 ? 0.12 : 0.05)); fit.calm = 0; return; }
     if (now > fit.lid_to) fit.lid = 1; if (late < 0.03 && mean < 1.05 && (!clock || full < 0.8)) fit.calm++; else fit.calm = 0; if (fit.calm >= 6 && fit.q < Math.min(fit.best, fit.lid)) { fit.q = Math.min(fit.best, fit.lid, fit.q + 0.03); fit.rose = now; fit.calm = 3; }
 }
