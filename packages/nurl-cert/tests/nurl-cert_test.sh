@@ -205,7 +205,7 @@ esac
 # (the accepted ones among EXPECT_CERTIFY: a refused program gets no Elab.lean)
 have_elab=$(sed -n 's/^ok \(.*\) accepted (elab)$/\1/p' "$TMP/progs.txt" | sort | tr '\n' ' ')
 want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec \
-    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal simd_vectors borrow_or_a_value_of_its_own borrow_or_a_value_handed_on borrow_or_a_value_given_in_a_loop borrow_or_a_value_out_of_two_joins moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
+    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal number_stored_beside_a_viewed_field struct_captured_and_copied_into_a_literal simd_vectors borrow_or_a_value_of_its_own borrow_or_a_value_handed_on borrow_or_a_value_given_in_a_loop borrow_or_a_value_out_of_two_joins moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
@@ -7841,6 +7841,94 @@ if [ "$crc" = 2 ] && [ "$nrc" = 2 ] && [ "$nv" = 0 ] && grep -q "^unsupported: n
     && grep -q "FAIL.*nurlc compiles the accepted program" "$UR/nq.ver" && [ "$qw" = 0 ]; then
     ok "a program that nurlc refuses: unsupported, with nurlc's error; with --core-only its core IR is judged, and verify takes that bundle only when asked to"
 else bad "a program that nurlc refuses (certify $crc, verify $vrc; --core-only: $qrc, verify $qv, $qw)"; head -2 "$UR/np.out" "$UR/nq.out"; grep FAIL "$UR/np.ver" "$UR/nq.ver" "$UR/nr.ver" | head -4; fi
+
+echo "== 3z21. text out of a struct with a share in it, or the text handed in (AGORA-2258)"
+# The function's result views \`d\` on one path and the struct on the other. A
+# type with a share in it (a HashMap) was left out of what the result views, so
+# the checker refused a correct function. The body is checked against it, so a
+# caller that reads the text after the struct's end is still refused.
+cat > "$UR/tx.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/hashmap.nu`
+
+: Md { ( Vec String ) names ( HashMap String i ) of }
+
+@ name Md m i k s d → s {
+    ? < k 0 { ^ d } {}
+    ^ ( string_data ( vec_at [String] . m names k ) )
+}
+
+@ end sink Md m → i { ^ 0 }
+
+@ main → i {
+    : Md m @ Md { ( vec_new [String] ) ( map_new [String i] ) }
+    ( vec_push [String] . m names ( string_from `n` ) )
+    : s t ( name m 0 `d` )
+    : i n ( nurl_str_len t )
+    ^ + ( end m ) - n 1
+}
+NU
+sed 's/^    : i n ( nurl_str_len t )$//; s/- n 1/- ( nurl_str_len t ) 1/' "$UR/tx.nu" > "$UR/ty.nu"
+"$C" certify "$UR/tx.nu" "${CA[@]}" > "$UR/tx.out" 2>&1; crc=$?
+"$C" certify "$UR/ty.nu" --core-only "${CA[@]}" > "$UR/ty.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$UR/tx.out" && [ "$brc" = 3 ] && grep -q "^refused: the verified checker refuses main" "$UR/ty.out"; then
+    ok "text out of a struct with a share in it: checked, Cert.elab proved; read after the struct's end: refused"
+else bad "text out of a struct with a share in it (certify $crc, read after the end $brc)"; tail -n 3 "$UR/tx.out" "$UR/ty.out"; fi
+
+echo "== 3z20. a share whose end runs a destructor of the program's own (AGORA-2235)"
+# An Arc of a struct with a % Drop: a library handle whose state the term does
+# not show (`p` on its `ty` line), made and read by library functions that are
+# assumed. The destructor runs where the last share ends, at no step of the
+# term: a row of its own says so, and it is among what a run can enter.
+cat > "$UR/hd.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/std/arc.nu`
+
+: Res { i h String name }
+% Drop Res { @ drop Res r → v { ( nurl_println ( string_data . r name ) ) } }
+
+@ open i h → ( Arc Res ) { ^ ( arc_new [Res] @ Res { h ( string_from `res` ) } ) }
+
+@ use ( Arc Res ) a → i { : ( Arc Res ) b ( arc_clone [Res] a ) ^ . ( arc_get [Res] b ) h }
+
+@ again ( Arc Res ) a → i { : ( Arc Res ) b ( arc_clone [Res] a ) : ( Arc Res ) c ( arc_clone [Res] b ) ^ 0 }
+
+@ main → i { : ( Arc Res ) a ( open 7 ) ^ + ( again a ) - ( use a ) 7 }
+NU
+# (a closure in it: nurlc says nothing of what its end runs, so no type)
+sed 's/: Res { i h String name }/: Res { i h String name ( @ v ) f }/; s/( string_from `res` ) }/( string_from `res` ) \\ → v { } }/' "$UR/hd.nu" > "$UR/hc.nu"
+"$C" certify "$UR/hd.nu" "${CA[@]}" > "$UR/hd.out" 2>&1; crc=$?
+"$C" verify "$UR/hd.cert" --formal "$ROOT/formal" > "$UR/hd.ver" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$UR/hd.out" \
+    && [ "$("$NURLC" --emit-core "$UR/hd.nu" 2> /dev/null | awk -F'\t' '$1 == "ty" && $2 == "%Arc__Res" { print $4 }')" = "1c-ht--l-p" ] \
+    && [ "$("$NURLC" --emit-core "$UR/hc.nu" 2> /dev/null | awk -F'\t' '$1 == "ty" && $2 == "%Arc__Res" { print $4 }')" = "1cdht--l--" ] \
+    && python3 - "$UR/hd.cert/manifest.json" <<'EOF2'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+f = {x["name"]: x["status"] for x in m["coverage"]["functions"]}
+# (`again`: a new share is one count more of a state the term does not show)
+assert f["main"] == f["drop__Res"] == f["again"] == "conditional", f
+assert open(sys.argv[1].replace("manifest.json", "Program.lean"), encoding="utf-8").read().count(".lockClone ") == 2
+row = [r for r in m["ledger"] if r["id"] == "hidden-destructors"]
+assert len(row) == 1 and row[0]["what"].endswith(": drop__Res"), row
+assert all("hidden-destructors" in c["premises"] for c in m["claims"] if c["id"] in ("M.safe", "M.leak", "N.cap")), m["claims"]
+assert "drop__Res" in [x["name"] for x in m["capabilities"]["functions"]], m["capabilities"]
+EOF2
+then ok "a share whose end runs a destructor of the program's own: the row names it, N.cap counts it, Cert.elab proved, verifies; with a closure beside it, no such type"
+else bad "a share whose end runs a destructor of the program's own (certify $crc, verify $vrc)"; tail -n 4 "$UR/hd.out"; grep FAIL "$UR/hd.ver" | head -3; fi
+# (the row taken out of the ledger, and the premises with it)
+cp -r "$UR/hd.cert" "$UR/he.cert"
+python3 - "$UR/he.cert/manifest.json" <<'EOF2'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+m["ledger"] = [r for r in m["ledger"] if r["id"] != "hidden-destructors"]
+for c in m["claims"]: c["premises"] = [p for p in c["premises"] if p != "hidden-destructors"]
+json.dump(m, open(sys.argv[1], "w", encoding="utf-8"))
+EOF2
+"$C" verify "$UR/he.cert" --formal "$ROOT/formal" > "$UR/he.ver" 2>&1; vrc=$?
+if [ "$vrc" = 1 ] && grep -q "FAIL.*ledger" "$UR/he.ver"; then ok "...and the bundle without that row does not verify"
+else bad "a bundle without the row of its hidden destructors (verify $vrc)"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
@@ -8130,6 +8218,31 @@ else bad "left-out functions that change a field (AGORA-1644, certify $crc, veri
 if [ "$erc" = 0 ] && [ "$vrc" = 2 ] && grep -q "a push through a borrow (values)" "$MK/pv.out"; then
     ok "a push through a borrow is no term of the value layer: vterm says so (AGORA-1351)"
 else bad "a push through a borrow in values mode (emit $erc, vterm $vrc)"; head -3 "$MK/pv.out" | cut -c1-200 | sed 's/^/        /'; fi
+# (each form it lacks: a share made, a closure, a free)
+vx=""
+for x in "chan_int_sent_and_received lockNew" "arc_payload_read arcNew" "clo_called_in_a_loop pack" "joins_each_freeing_a_different_vec free"; do
+    "$NURLC" --emit-core=values "tools/ncore/certify/${x% *}.nu" > "$MK/px.core" 2> /dev/null
+    "$C" vterm "$MK/px.core" > "$MK/px.out" 2>&1; vrc=$?
+    [ "$vrc" = 2 ] && grep -q "a construct the value layer does not run: .${x#* }" "$MK/px.out" || vx="$vx ${x% *}:$vrc"
+done
+if [ -z "$vx" ]; then ok "a share, a closure and a free are no terms of the value layer: vterm names each"
+else bad "forms the value layer lacks, in vterm:$vx"; fi
+# (…and the list of them is A2's constructors less F's, read off the Lean)
+if python3 - "$ROOT" <<'EOF2'
+import glob, re, sys
+root = sys.argv[1]
+def read(p): return open(p, encoding="utf-8").read()
+def ctors(text, name):
+    m = re.search(r"^inductive " + name + r"\b.*?where\n(.*?)(?=^\S)", text, re.S | re.M)
+    return set(re.findall(r"^\s+\|\s*(\w+)", m[1], re.M))
+a2 = read(root + "/formal/A2/Syntax.lean")
+f = "\n".join(read(p) for p in sorted(glob.glob(root + "/formal/F/*.lean")))
+want = (ctors(a2, "Rhs") | ctors(a2, "Stmt")) - (ctors(f, "VRhs") | ctors(f, "VStmt"))
+have = set(re.search(r"slice_of_str `(borrow [^`]*)`", read(root + "/packages/nurl-cert/src/fmodel.nu"))[1].split())
+if len(want) < 30 or want != have: sys.exit("lacks %s, has beside them %s" % (sorted(want - have), sorted(have - want)))
+EOF2
+then ok "the forms the value layer lacks: the list is A2's constructors less F's"
+else bad "the list of the forms the value layer lacks (__fm_unrun)"; fi
 # (AGORA-1644: nor a struct of buffers copied into a literal, whose copy is
 # declared before it has a value)
 printf '%s\n' '$ `stdlib/core/string.nu`' ': Name { String text i id }' ': Pair { Name a i n }' \

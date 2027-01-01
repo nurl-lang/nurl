@@ -43936,7 +43936,8 @@ inline @ st_nextv i st i v → i {
         // (AGORA-1644: a library handle that holds values of the program's,
         // and still runs none of its code where it is copied or released,
         // __core_lib_opaque)
-        ( __core_o ? & ( __clone_supported ty syms ) ( __core_lib_opaque ty ) `o` `-` )
+        // (AGORA-2235: or runs none but `% Drop`s, __core_lib_opaque_drops)
+        ( __core_o ? ! ( __clone_supported ty syms ) `-` ? ( __core_lib_opaque ty ) `o` ? ( __core_lib_opaque_drops ty ) `p` `-` )
         : i c0 ( nurl_str_get ty 0 )
         : b ptr == ( nurl_str_get ty - n 1 ) 42
         ( __core_o `\t` )
@@ -142146,6 +142147,23 @@ unsafe @ __lazy_scan → v {
     ^ ( __own_state_closed ty F )
 }
 
+: ~ i g_osc_drops 0  // __own_state_closed lets a `% Drop` of the program's own in (__core_lib_opaque_drops)
+
+// (AGORA-2235) Is `ty` such a handle but for the `% Drop`s of the program's own
+// among what it holds - the `p` of its `ty` line (`( Arc S )`, S with a
+// destructor)? They run where its last share ends, at no call the core IR
+// shows, each on a value that nobody else has: a reader takes the handle as it
+// takes an `o`, and must count them among what a run enters.
+@ __core_lib_opaque_drops s ty → b {
+    ? ! ( __core_lib_ty ty ) { ^ F } {}
+    ? | ! ( __is_libh ty ) ( __core_lib_state ty ) { ^ F } {}
+    ? ! ( __core_raw_layout ty `` ) { ^ F } {}
+    = g_osc_drops 1
+    : b r ( __own_state_closed ty F )
+    = g_osc_drops 0
+    ^ r
+}
+
 // Does the layout of the library's type `ty` reach a raw pointer, through the
 // library's own structs and the elements of its `Vec`s? (A field that is one
 // of its type arguments is what the program gave it, asked of on its own.)
@@ -142203,7 +142221,7 @@ unsafe @ __lazy_scan → v {
     ? | == ( nurl_str_get ty 0 ) 123 == ( nurl_str_get ty 0 ) 91 { ^ F } {}
     // (A number.)
     ? != ( nurl_str_get ty 0 ) 37 { ^ T } {}
-    ? & ( __has_user_drop ty ) ! ( bck_trusted_file ( nurl_sym_get2 g_impl_name_syms `dropfile##` ty ) ) { ^ F } {}
+    ? & & == 0 g_osc_drops ( __has_user_drop ty ) ! ( bck_trusted_file ( nurl_sym_get2 g_impl_name_syms `dropfile##` ty ) ) { ^ F } {}
     ? ( __str_sp ty ) { ^ T } {}
     : s sname ( nurl_str_slice ty 1 - n 1 )
     ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
