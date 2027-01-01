@@ -48,6 +48,12 @@ function set_mode(on) {
     else { eye[1] = Math.max(eye[1], surface_at(eye[0], eye[2]) + 1.7); moved = [0, 0, 0]; stick.go = [0, 0, 0]; }
     document.body.classList.toggle('walks', on); shown_mode(); $('up').setAttribute('aria-label', on ? 'jump' : 'up'); $('down').setAttribute('aria-label', on ? 'dive' : 'down'); under = 0;
 }
+// Who begins on foot begins in front of the hut, and where there is none, on dry ground near by.
+function at_home() {
+    const h = houses.find(h => h.kind === 0) || houses.find(h => h.kind === 1); let x = eye[0], z = eye[2]; if (h) { x = h.x + 7 * Math.sin(h.turn) + 2 * Math.cos(h.turn); z = h.z + 7 * Math.cos(h.turn) - 2 * Math.sin(h.turn); yaw = Math.atan2(h.x - x, -(h.z - z)) + 0.35; }
+    else for (let k = 0; k < 4000; k++) { const a = k * 2.39996, r = 4 * Math.sqrt(k), u = eye[0] + Math.cos(a) * r, v = eye[2] + Math.sin(a) * r; if (Math.abs(u) < HALF - 50 && Math.abs(v) < HALF - 50 && land_at(u, v) > reads(Q, u, v) + 0.5 && level(u, v)[1] > 0.95 && room(u, v, 3) > 1.5) { x = u; z = v; break; } }
+    pitch = 0; eye = [x, land_at(x, z) + EYES, z]; set_mode(true); me.p = [x, footing(x, z)[0], z]; me.on = true;
+}
 function shown_mode() { $('m_fly').setAttribute('aria-pressed', !walking); $('m_run').setAttribute('aria-pressed', walking); $('k_fly').hidden = walking; $('k_run').hidden = !walking; $('t_fly').hidden = walking; $('t_run').hidden = !walking; if (!$('sheet').hidden && alive) $('note').textContent = (TOUCH ? 'Tap to ' : 'Click to ') + (walking ? 'run' : 'fly'); }
 
 // What the hands ask for: forward and sideways, 1 at most; up; fast.
@@ -97,7 +103,7 @@ function onward(p, v, h, was) {
 // In deep water one goes where one looks; with the head above it, along it, and it carries.
 function swim(h, w, go, water, ground) {
     const p = me.p, v = me.v, head = p[1] + EYES, out = head > water - 0.05, top = w.fast ? 1.9 : 1.1, a = ahead(), dive = !out || (a[1] < -0.35 && w.on > 0) ? a[1] * w.on : 0, flat = dive ? Math.sqrt(1 - a[1] * a[1]) : 1, run = current(p[0], p[2]), float = water + 0.12 + 0.02 * Math.sin(time * 1.7);
-    const t = [go[0] * top * (w.on ? flat : 1) + run[0], dive * top + w.up * 0.9, go[1] * top * (w.on ? flat : 1) + run[1]]; if (!dive && !w.up) t[1] = clamp((float - head) * 2, -0.6, 0.6); if (w.up > 0 || dive > 0) t[1] = Math.min(t[1], (float - head) * 6);
+    const t = [go[0] * top * (w.on ? flat : 1) + run[0], dive * top + w.up * 0.9, go[1] * top * (w.on ? flat : 1) + run[1]]; if (!dive && !w.up) t[1] = clamp((float - head) * 2, -0.6, 1.0); if (w.up > 0 || dive > 0) t[1] = Math.min(t[1], (float - head) * 6);
     const k = 1 - Math.exp(-3 * h); for (let i = 0; i < 3; i++) v[i] += (t[i] - v[i]) * k; if (head > float + 0.05 && v[1] > -3) v[1] -= FALL * h; me.leap = false;
     const was = [p[0], p[2]]; onward(p, v, h, water); const bank = land_at(p[0], p[2]); if (bank > reads(Q, p[0], p[2]) + 0.5) { p[0] = was[0]; p[2] = was[1]; v[0] = v[2] = 0; }
     p[1] += v[1] * h; const least = land_at(p[0], p[2]) + 0.35 - EYES; if (p[1] < least) { p[1] = least; v[1] = Math.max(0, v[1]); }
@@ -105,7 +111,7 @@ function swim(h, w, go, water, ground) {
 // (the right button jumps)
 canvas.addEventListener('mousedown', e => { if (e.button === 2 && walking && document.pointerLockElement === canvas) me.leap = true; }); canvas.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => { if (e.repeat || !alive || e.ctrlKey || e.metaKey || e.altKey || bench) return; if (e.code === 'KeyR') { set_mode(!walking); say(walking ? 'On foot' : 'Flying'); } });
-$('m_fly').onclick = () => set_mode(false); $('m_run').onclick = () => set_mode(true);
+$('m_fly').onclick = () => set_mode(false); $('m_run').onclick = () => { if (went || walking) set_mode(true); else at_home(); };
 </script>
 `
 }

@@ -88,7 +88,7 @@ over a million trees, with more mountains beyond.
 | F | shows and hides the numbers: what a picture takes, how long the way to the server and back is, how the world came |
 
 Flying, one goes through trees but not through the ground. On foot (`R`, or Run on the page;
-`?mode=run`) one is 1.70 m tall and has weight: W A S D walk, Shift runs, the right mouse button
+`?mode=run`; who begins so, begins in front of a hut) one is 1.70 m tall and has weight: W A S D walk, Shift runs, the right mouse button
 or Space jumps. Feet hold on slopes up to some 43 degrees; steeper ones one slides down, and off a
 cliff one falls. Trunks and stones are in the way. In water one wades, then swims; C, or swimming
 where one looks, dives.

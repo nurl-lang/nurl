@@ -535,7 +535,7 @@ function bench_step(gap) { const b = bench, u = b.k / b.n, turn = u * 6.2832; if
 
 // ── hands ──
 const sheet = () => { $('sheet').className = ''; $('sheet').hidden = false; $('title').textContent = 'Seed ' + W.seed; $('modes').hidden = false; shown_mode(); $('bar').hidden = true; $(TOUCH ? 'touch' : 'keys').hidden = false; $('more').hidden = false; $('pads').hidden = true; };
-const begin = () => { $('sheet').hidden = true; if (TOUCH) $('pads').hidden = false; canvas.focus(); };
+let went = false; const begin = () => { went = true; $('sheet').hidden = true; if (TOUCH) $('pads').hidden = false; canvas.focus(); };
 $('sheet').onclick = e => { if (!alive || e.target.closest('button,#set')) return; if (TOUCH) { begin(); const d = document.documentElement; if (d.requestFullscreen) d.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape')).catch(() => {}); return; } const p = canvas.requestPointerLock({ unadjustedMovement: true }); if (p && p.catch) p.catch(() => canvas.requestPointerLock()); };
 const shown_set = () => { for (const [k, unit] of [['trees', ' m'], ['wood', ' m'], ['grass', ' m'], ['sharp', ' %']]) { const s = $('s_' + k); s.value = dist[k]; s.parentNode.querySelector('b').textContent = k === 'sharp' && !dist[k] ? 'as fast as it goes' : dist[k] + unit; } };
 for (const k in FAR_0) $('s_' + k).oninput = e => { dist[k] = +e.target.value; if (k === 'sharp' && dist[k] < 30) dist[k] = 0; measured(); shown_set(); try { localStorage.setItem('world3d far', JSON.stringify(dist)); } catch (e) { } };
@@ -567,7 +567,7 @@ function pads(dt) {
 }
 addEventListener('wheel', e => { if (document.pointerLockElement === canvas) speed = clamp(speed * Math.exp(-e.deltaY * 0.0012), 1.5, 600); }, { passive: true });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); alive = false; stop('The graphics card was reset. Load the page again.'); });
-(async () => { await fetch_world(); for (const p of programs) p.done(); fixed(); plant(); place(); tree_at = tree_at.slice(); K = K.slice(); raw = null; alive = true; if (!ask.get('bench')) ping(); if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else { if (ask.get('mode') === 'run') set_mode(true); if (ask.get('at')) begin(); else sheet(); } requestAnimationFrame(loop); })();
+(async () => { await fetch_world(); for (const p of programs) p.done(); fixed(); plant(); place(); tree_at = tree_at.slice(); K = K.slice(); raw = null; alive = true; if (!ask.get('bench')) ping(); if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else { if (ask.get('mode') === 'run') { if (ask.get('at')) set_mode(true); else at_home(); } if (ask.get('at')) begin(); else sheet(); } requestAnimationFrame(loop); })();
 </script>
 `
 }
