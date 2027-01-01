@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.33.33] — 2027-01-01
+## [0.33.34] — 2027-01-01
 
 ### Fixed
 
@@ -9,7 +9,16 @@
 ### Added
 
 - **A value read out of a handle's memory and handed back as a borrow** (AGORA-2237), `@ mlkem_ek MlkemKeys h → ( Vec u ) { : *MlkemKeysImpl p ( __MlkemKeys_ptr h ) ^ . p ek }`, has an answer: the memory is reached through what the function is lent, and nothing is let go between the read and the return.
-- **The registration of what has nothing to release** (AGORA-2238), in the panic journal, has an answer: the environment of a closure that captures nothing, the owner slot of a name that only views its closure, and the parameter of a destructor whose type has nothing else in it. About 1,200 more functions of 323 programs are `validated`, and none less.
+- **The registration of what has nothing to release** (AGORA-2238), in the panic journal, has an answer: the environment of a closure that captures nothing, the owner slot of a name that only views its closure, and the parameter of a destructor whose type has nothing else in it.
+- **A name that takes over what a field it looks at had** (AGORA-2241), where the field is given another value: nurlc asks the name (`@__nurl_view_take`), and tv reads the question as the branches it stands for. TLS's handshake messages and `btree_set` are among them.
+
+About 1,300 more functions of 323 programs are `validated`, and none less.
+
+## [0.33.33] — 2027-01-01
+
+### Changed
+
+- **A long function is translated in time proportional to its length** (AGORA-2073); it was its square, and for raw text joined out of literals more than its cube. One function of 2,000 `String` bindings: `translate` 6.75 → 0.05 s. One of 2,000 structs: `fmodel` 52.5 → 0.26 s. Forty lines of ``: s x ? … `x` `y` ``: 15,575 → 20 million instructions. Each question about a variable read all lines of its function, and each binding's term held a copy of the term of all that follows it. Now the lines that name a variable are listed once, what is asked of it again and again is worked out once, and a long term is written once. Every term, model and refusal is the same to the byte over the repository's 2,816 programs. tests/scaling.sh holds it, by counts of bytes asked for and strings compared.
 
 ## [0.33.32] — 2027-01-01
 
