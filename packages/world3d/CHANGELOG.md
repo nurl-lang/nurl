@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0] — unreleased
+
+- "Optimal settings" on the page that flies: it finds out what the machine can draw at 60 pictures a
+  second and sets everything by it. What is far gives way first, the sharpness of the picture last, and
+  what is near not at all; where everything fits, there is everything (`src/fly_fit.nu`). It is on for
+  whoever has set nothing by hand, and takes the place of "As it was". Until now the page knew one way
+  to keep up, a less sharp picture.
+- A strong phone gets the same pictures of twigs, shadows and forest floor as a desk machine.
+- With the optimal settings pictures come evenly on quick screens: one for each that the screen shows where
+  that can be kept up, else one for every two, three or four of them, at least sixty a second.
+
 ## [0.3.0] — 2027-01-01
 
 - People have been there, but seldom: an open hut one can walk into, lean-tos with a fireplace,
