@@ -1828,8 +1828,9 @@ $ `tolean.nu`
 // A2's right-hand sides and statements the value layer does not run (A2's
 // `Rhs` and `Stmt` less F's `VRhs` and `VStmt`, formal/A2/Syntax.lean,
 // formal/F): a program whose term holds one has no model of F's.
+// (tests/nurl-cert_test.sh holds the list against those definitions.)
 @ __fm_unrun s w → b {
-    : ( Slice u ) t ( slice_of_str `borrow sat remove pack arcNew arcClone arcGet lockNew lockClone atomic chanSend chanRecv chanClose rwRead rwTryRead rwTryWrite cellNew cellClone glob lockTake lockRestore take free letrec catchR unpair callc letd scopeD edit withLock scopeL insert withElem callcE takeB give` )
+    : ( Slice u ) t ( slice_of_str `borrow sat remove pack arcNew arcClone arcGet lockNew lockClone atomic chanSend chanRecv chanClose rwRead rwTryRead rwTryWrite cellNew cellClone glob lockTake lockRestore take free letrec catchR unpair callc letd scopeD edit withLock scopeL insert withElem callcE takeB give dup fold lent splitOff undef` )
     : ( Slice u ) x ( slice_of_str w )
     : i n ( slice_len [u] t )
     : i nx ( slice_len [u] x )

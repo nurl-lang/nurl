@@ -8107,6 +8107,22 @@ for x in "chan_int_sent_and_received lockNew" "arc_payload_read arcNew" "clo_cal
 done
 if [ -z "$vx" ]; then ok "a share, a closure and a free are no terms of the value layer: vterm names each"
 else bad "forms the value layer lacks, in vterm:$vx"; fi
+# (…and the list of them is A2's constructors less F's, read off the Lean)
+if python3 - "$ROOT" <<'EOF2'
+import glob, re, sys
+root = sys.argv[1]
+def read(p): return open(p, encoding="utf-8").read()
+def ctors(text, name):
+    m = re.search(r"^inductive " + name + r"\b.*?where\n(.*?)(?=^\S)", text, re.S | re.M)
+    return set(re.findall(r"^\s+\|\s*(\w+)", m[1], re.M))
+a2 = read(root + "/formal/A2/Syntax.lean")
+f = "\n".join(read(p) for p in sorted(glob.glob(root + "/formal/F/*.lean")))
+want = (ctors(a2, "Rhs") | ctors(a2, "Stmt")) - (ctors(f, "VRhs") | ctors(f, "VStmt"))
+have = set(re.search(r"slice_of_str `(borrow [^`]*)`", read(root + "/packages/nurl-cert/src/fmodel.nu"))[1].split())
+if len(want) < 30 or want != have: sys.exit("lacks %s, has beside them %s" % (sorted(want - have), sorted(have - want)))
+EOF2
+then ok "the forms the value layer lacks: the list is A2's constructors less F's"
+else bad "the list of the forms the value layer lacks (__fm_unrun)"; fi
 # (AGORA-1644: nor a struct of buffers copied into a literal, whose copy is
 # declared before it has a value)
 printf '%s\n' '$ `stdlib/core/string.nu`' ': Name { String text i id }' ': Pair { Name a i n }' \
