@@ -1152,6 +1152,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_av_key -1  // av_make's key: an AV's four words, put in place
 : ~ i g_f_unw_h -1  // unw_any_holder's answer for the function being walked, -1 not asked yet
 : ~ i g_s_consumes 0  // …the parameters it takes over (a set)
+: ~ i g_f_litlent 0  // the loans of bindings that a literal shows, where a call was given the literal and lent them out of it (a set, per function)
 : ~ i g_f_twice 0  // the parameters a literal or a call put into two places of one value (a set; __held_twice)
 : ~ i g_f_twice_ln 0  // …and the line of the first
 : ~ i g_s_handkeeps 0  // …the parameters it keeps by hand (a set, SM_HANDKEEPS)
@@ -36428,6 +36429,8 @@ inline @ st_nextv i st i v → i {
         ? && && && > n 1 != dest_ty ET_NONE && ! ( et_copyable dest_ty ) ( et_owning dest_ty ) ( __sm_lends_two sm n ) { = given ( __call_temps_lent st sm ops ) } {}
         : ~ i av ( eng_apply_call st name sm ops at line dest )
         ? != given 0 { ( __call_half_lent av given name line ) } {}
+        ? && && != dest_ty ET_NONE ! ( et_copyable dest_ty ) != ( av_loans av ) 0 { ( __note_lit_lent ( av_loans av ) ) } {}
+        ? && && != dest_ty ET_NONE ! ( et_copyable dest_ty ) != ( av_held av ) 0 { ( __note_lit_lent ( held_loans ( av_held av ) ) ) } {}
         ? > g_ioq_n 0 { ( __eng_io_answer + at 3 n ) } {}
         ( wv_drop ops )
         ? & & == ( av_own av ) OW_L != dest_ty ET_NONE == ( et_kind dest_ty ) EK_CLOSURE {
@@ -38570,10 +38573,20 @@ inline @ st_nextv i st i v → i {
     ^ ( av_make OW_O 0 0 ( av_held av ) F )
 }
 
+// What a call lent: the loans among them that say what a literal shows.
+@ __note_lit_lent i loans → v {
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ? && ( el_is_loan l ) == ( el_tag l ) TG_LIT { = g_f_litlent ( sq_add g_f_litlent l ) } {}
+        = k + k 1
+    }
+}
+
 // Does `av`, handed back, still lend by a call a `sink` parameter, of a type with no
 // copy, that this function keeps? It is released on the way out, as a local is. (One
 // handed back itself, by an arm or in a literal, goes with the result. One in a literal
-// that only a call was given, `( first @ B { a } )`, has gone nowhere: TG_LIT.)
+// that only a call was given, `( first @ B { a } )`, has gone nowhere: g_f_litlent.)
 @ __ret_sink_lent i st i ov i av i ln → v {
     ? || || < ov 0 != 0 g_tr_copied || == g_f_ret ET_NONE ( ef_is_closure g_ec_f ) { ^ } {}
     ? | ! ( et_owning g_f_ret ) ( et_copyable g_f_ret ) { ^ } {}
@@ -38581,7 +38594,7 @@ inline @ st_nextv i st i v → i {
     : ~ i k 0
     ~ < k ( sq_len all ) {
         : i l ( sq_at all k )
-        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE || == ( el_tag l ) TG_L == ( el_tag l ) TG_LIT {
+        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE || == ( el_tag l ) TG_L ( sq_has g_f_litlent l ) {
             : i p ( pl_var ( el_place l ) )
             ? && && >= p 0 != p ov && >= ( fv_pidx p ) 0 ! ( fv_byref p ) {
                 ? && == ( fp_mode ( fv_pidx p ) ) PM_SINK == ( st_own st p ) OW_P {
@@ -40806,7 +40819,7 @@ inline @ st_nextv i st i v → i {
     = g_fc_loopseen ( im_new )
     ? != g_fc_cap_n 0 { ( wv_trunc g_el_cap 0 ) = g_fc_cap_n 0 } {}
     = g_fc_walking 0 = g_fc_wb_pairs 0 = g_fc_wbs 0
-    = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_arm_lends 0 = g_fc_twice 0 = g_f_twice 0 = g_f_twice_ln 0
+    = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_arm_lends 0 = g_fc_twice 0 = g_f_twice 0 = g_f_twice_ln 0 = g_f_litlent 0
     = g_fc_moved_vid -1 = g_fc_moved_own 0 = g_mo_vid -1
     = g_fc_line ( ef_at f EF_LINE )
     = g_s_handkeeps 0

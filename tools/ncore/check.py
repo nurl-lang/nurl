@@ -898,6 +898,7 @@ class FnCheck:
         self.rh_now = set()      # the views a move made in this statement, of a moved value's buffer where that went (rehome_views; nurlc's g_rh_now)
         self.dep_loans = set()   # what a taken-over capture borrows: the closure depends on it, a part taken ends it (agora #887)
         self.blk_parts = {}      # a value block's temporary -> the parts of the block's own locals it was given a copy of
+        self.lit_lent = set()    # the loans of bindings a literal shows, where a call was given it and lent them out of it
         self.lit_arm_params = set()  # (line, parameter, field) of the joins that select a parameter in a literal handed back
         self.lit_boxed = set()   # …of those, the ones a variant's box holds it in
         self.lit_beside = set()  # …and the ones that hold a value of their own beside it (AGORA-2005)
@@ -9170,6 +9171,9 @@ class FnCheck:
             av = self.apply_call(st, rv, line, dest_vid)
             if given:
                 self.call_half_lent(av, given, rv[1], line)
+            if dest_ty is not None and not self.T.copyable(dest_ty):
+                # (the loans of bindings a literal shows, that the call was given and lent out of)
+                self.lit_lent |= {l for l in av.loans | hloans(av.held) if isinstance(l[0], tuple) and l[0][2:3] == ("lit",)}
             if av.own == "L" and dest_ty is not None and dest_ty[0] == "closure":
                 # a closure a call hands back is its caller's own copy: it
                 # holds what the lent one holds, and is no borrow of where
@@ -9793,7 +9797,7 @@ class FnCheck:
                 or self.T.copyable(self.fn.ret)):
             return False
         for l in av.loans | hloans(av.held):
-            if l not in self.loans or self.loans[l][1] != "handle" or not isinstance(l[0], tuple) or l[0][1:2] != ("l",) and l[0][2:3] != ("lit",):
+            if l not in self.loans or self.loans[l][1] != "handle" or not isinstance(l[0], tuple) or l[0][1:2] != ("l",) and l not in self.lit_lent:
                 continue
             v = self.loans[l][0][0]
             k = self.pidx.get(v)
