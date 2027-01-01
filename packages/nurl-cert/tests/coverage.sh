@@ -9,15 +9,16 @@
 #   packages/nurl-cert/tests/coverage.sh CORPUS... [--readme]
 #
 # CORPUS: certify (tools/ncore/certify), holes (the hole sweep,
-# tools/fuzz/holes), examples (examples/*.nu and examples/*/main.nu), tests
+# tools/fuzz/holes), rejected (its probes that nurlc rejects, what the guard
+# below is asked of: a pull request's CI runs these), examples (examples/*.nu and examples/*/main.nu), tests
 # (compiler/tests' programs that compile and run: no should_fail_, diag_,
 # borrow_ or lint_ prefix, no `// fixture: module`), packages
 # (packages/*/src/main.nu, nurl-cert's own aside), or all (the last four).
 #
 # Prints the Markdown tables. --readme also writes them into
 # formal/README.md between its `coverage:begin` and `coverage:end` marks:
-# the table there is generated, not edited by hand. With the hole sweep, it
-# exits 1 when a probe nurlc rejects has M.safe or M.leak proved, or is
+# the table there is generated, not edited by hand. With the hole sweep, or
+# its rejected probes, it exits 1 when a probe nurlc rejects has M.safe or M.leak proved, or is
 # accepted with only library functions assumed, or with the line nurlc rejects
 # in a translated function, and names it (AGORA-1076, AGORA-1664, AGORA-1678).
 #
@@ -25,6 +26,7 @@
 #  Env:   NURL_CERT  a built nurl-cert (default: build/nurl-cert)
 #         JOBS       parallel certify runs (default: nproc, at most one per
 #                    3 GB of available memory, 10 GB for tests)
+#         COV_SHARD  `k/n`: the kth of n parts of `rejected`
 #         COV_OUT    keep the bundles in COV_OUT/<toolchain>/<corpus> (default:
 #                    a temporary directory); a program whose bundle is there
 #                    already is not certified again, so a corpus can be run in
@@ -36,6 +38,7 @@
 #                    library is certified again), and where the checkout is:
 #                    a package's root links into it
 set -u
+COV_SHARD="${COV_SHARD:-}"
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 export NURL_STDLIB="$ROOT"
@@ -61,7 +64,7 @@ for a in "$@"; do
     case "$a" in
         --readme) readme=1 ;;
         all) corpora+=(holes examples tests packages) ;;
-        certify|holes|examples|tests|packages) corpora+=("$a") ;;
+        certify|holes|rejected|examples|tests|packages) corpora+=("$a") ;;
         *) echo "coverage.sh: unknown corpus: $a" >&2; exit 2 ;;
     esac
 done
@@ -91,6 +94,13 @@ programs() {
             for f in tools/ncore/certify/*.nu; do echo "$(basename "$f" .nu) $f"; done ;;
         holes)
             for f in tools/fuzz/holes/*.nu; do echo "$(basename "$f" .nu) $f"; done ;;
+        rejected)
+            # (the third field of the first `// map:` line, as the guard below
+            # reads it)
+            awk -F'|' '!seen[FILENAME] && /^\/\/[ \t]*map:/ {
+                seen[FILENAME] = 1; t = $3; gsub(/^[ \t\r]+|[ \t\r]+$/, "", t)
+                if (t == "rejected") { b = FILENAME; sub(/.*\//, "", b); sub(/\.nu$/, "", b); print b, FILENAME }
+            }' tools/fuzz/holes/*.nu | awk -v k="${COV_SHARD%%/*}" -v n="${COV_SHARD##*/}" '!n || NR % n == k % n' ;;
         examples)
             for f in examples/*.nu; do echo "$(basename "$f" .nu) $f"; done
             for f in examples/*/main.nu; do [ -f "$f" ] && echo "$(basename "$(dirname "$f")") $f"; done ;;
@@ -169,8 +179,15 @@ printf 'Certified on %s.\n' "$host" >> "$table"
 # and names them.
 guard=0
 for c in "${corpora[@]}"; do
-    [ "$c" = holes ] || continue
-    proved_rejected="$(NURLC="$NURLC" python3 - "$OUT/holes" tools/fuzz/holes <<'EOF2'
+    case "$c" in holes|rejected) ;; *) continue ;; esac
+    # (a guard over no bundles would pass whatever they said)
+    n_probes="$(programs "$c" | wc -l)"
+    n_bundles="$(find "$OUT/$c" -name manifest.json | wc -l)"
+    if [ "$n_bundles" -lt $((n_probes * 9 / 10)) ] || [ "$n_probes" = 0 ]; then
+        guard=1
+        printf '\nOnly %d of the %d probes of %s have a bundle: nurl-cert did not run, and nothing is said of them.\n' "$n_bundles" "$n_probes" "$c" >> "$table"
+    fi
+    proved_rejected="$(NURLC="$NURLC" python3 - "$OUT/$c" tools/fuzz/holes <<'EOF2'
 import json, os, re, subprocess, sys
 out, src = sys.argv[1], sys.argv[2]
 # (AGORA-2016) A probe that is right to be accepted, though nurlc refuses it,
@@ -194,6 +211,9 @@ right = {
     # one it is a race that the model does not see: AGORA-2245, which takes this
     # line out again. (certify without --core-only accepts neither.)
     'arc_payload_changed_by_a_word_store_refused',
+    # The same by a foreign function, `read` into what an Arc shares, in a program
+    # of one thread (AGORA-2245, which takes this line out as well).
+    'foreign_write_into_a_frozen_view',
 }
 bad = []
 def error_line(path):
