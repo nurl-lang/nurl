@@ -14,15 +14,15 @@ that every row names one.
 
 | function | A2/A3 summary (`tolean.nu` / `C.Elab`) | Phase B theorem | status | certify | examples |
 |---|---|---|---|---:|---:|
-| `vec_new__*` | `(.letv x (.new T) rest)` | `B.vec_new_refines` | `proved` | 93 | 34 |
-| `vec_push__*` | `(seqS (.push v e) rest)` | `B.vec_push_refines` | `proved` | 86 | 32 |
+| `vec_new__*` | `(.letv x (.new T) rest)` | `B.vec_new_refines` | `proved` | 94 | 34 |
+| `vec_push__*` | `(seqS (.push v e) rest)` | `B.vec_push_refines` | `proved` | 87 | 32 |
 | `string_from` | `(.letv x (.new .int) rest)` | `B.string_from_refines` | `proved` | 86 | 18 |
 | `vec_len__*` | `(.letv x (.expr (.len v)) rest)` | `B.vec_len_refines` | `proved` | 55 | 39 |
 | `string_data` | `(.letv x (.view s) rest)` | `B.string_data_refines` | `proved` | 37 | 38 |
 | `nurl_print` | `(.letv x (.expr i) rest)` | `B.nurl_print_refines` | `proved` | 3 | 68 |
 | `string_len` | `(.letv x (.expr (.len s)) rest)` | `B.string_len_refines` | `proved` | 57 | 6 |
 | `nurl_str_len` | `(.letv x (.expr i) rest)` | `B.nurl_str_len_refines` | `proved` | 39 | 12 |
-| `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 29 | 17 |
+| `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 30 | 17 |
 | `nurl_str_int` | `(.letv x (.new .int) rest)` | `B.nurl_str_int_refines` | `proved` | 2 | 31 |
 | `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `proved` | 14 | 12 |
 | `nurl_println_int` | `(.letv x (.expr i) rest)` | `B.nurl_println_int_refines` | `proved` | 12 | 12 |

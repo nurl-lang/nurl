@@ -3319,8 +3319,10 @@ def viewEdges (body : List (List W)) (vs : VTab) (views : List Nat)
             ((lastVar vs jj).mapK (·.2.2.1) |>.getD 0) / 4096 % 2 == 0 &&
             (match more.head?.bind vref with
               | some y => (lastVar vs y).mapK (·.2.1) != some 2 && !lh.containsK y
-              -- (or a name for a field, AGORA-2252, whoever holds the struct)
-              | none => (more.head?.mapK fun w => (wordOf w).containsK 47).getD false)
+              -- (or a name for a field, AGORA-2252, whoever holds the struct; a
+              -- number copied out of one views nothing)
+              | none => (more.head?.mapK fun w => (wordOf w).containsK 47).getD false &&
+                  !intTy (((lastVar vs jj).mapK (·.2.2.2)).getD kEmpty))
           if cursor then some (jj, roots more, false)
           -- (AGORA-1101: any other copy is an edge through a member other
           -- than the root, below; a number copied holds no view)
@@ -10819,8 +10821,8 @@ def cuTab (tops : List (List W)) (prog : List CoreFn) (cc : List (W × W)) : Lis
       let sm := sumOf tops q.name
       -- (AGORA-2252: what moves through a cursor over a parameter, or a name
       -- for a field of it, is the parameter's own, as `modeOf` says)
-      let bits := (List.range q.np).mapK fun j => codeBits sm j |||
-        (if sumHasWord sm kIreallocs j && cursorOfB q.rvars [] q.body j then 8 else 0)
+      let bits := (paramIds q).zipIdx.mapK fun e => codeBits sm e.2 |||
+        (if sumHasWord sm kIreallocs e.2 && cursorOfB q.rvars [] q.body e.1 then 8 else 0)
       -- (AGORA-1319) …and the pairs of the program functions the code
       -- calls on its own parameters (`codeCallPairs`)
       let p0 := holdPairsOf sm q.np

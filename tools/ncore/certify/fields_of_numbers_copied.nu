@@ -1,7 +1,8 @@
 // AGORA-2252: a field of plain numbers given a name, a number, an enum of bare
 // variants or a struct of numbers, is a copy: the name outlives a change of the
-// struct.
+// struct, and a number out of a Vec's element outlives the element.
 $ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
 
 : | Mode { Fast Slow }
 
@@ -15,11 +16,21 @@ $ `stdlib/core/string.nu`
     ^ + ?? m { Fast → 0 Slow → 1 } + . p x . p y
 }
 
+@ tall ( Vec Point ) ps i k → i {
+    : i h . ( vec_at [Point] ps k ) y
+    : ~ i n 0
+    ~ < n h { = n + n 1 }
+    ^ + n h
+}
+
 @ main → i {
     : ~ Config c @ Config { ( string_from `a` ) @ Mode { Slow } @ Point { 1 2 } 3 }
     : i w ( weight c )
     : Point p . c at
     : Mode m . c mode
     = c @ Config { ( string_from `b` ) @ Mode { Fast } @ Point { 0 0 } 0 }
+    : ( Vec Point ) ps ( vec_new [Point] )
+    ( vec_push [Point] ps @ Point { 1 2 } )
+    ? != ( tall ps 0 ) 4 { ^ 2 } {}
     ^ ? == + w + . p y ?? m { Fast → 0 Slow → 1 } 7 0 1
 }

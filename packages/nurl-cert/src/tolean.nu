@@ -3476,8 +3476,9 @@ $ `marks.nu`
                         : i y ( __pint_from op 1 )
                         = cur & != 2 ( __vkind m p y ) ! ( __in . t lh y )
                     } {}
-                    // (…or a name for a field, AGORA-2252, whoever holds the struct)
-                    ? & & == ( __vkind m p j ) 1 == 0 & ( __vflags_raw m p j ) 4096 ( __has op `/` ) { = cur T } {}
+                    // (…or a name for a field, AGORA-2252, whoever holds the
+                    // struct; a number copied out of one views nothing)
+                    ? & & & == ( __vkind m p j ) 1 == 0 & ( __vflags_raw m p j ) 4096 ( __has op `/` ) ! ( __int_ty ( __vtyd m p j `` ) ) { = cur T } {}
                     ? & ( __eq w2 `use` ) | | & == ( __vkind m p j ) 2 ( __in . t views j ) lent cur {
                         ( vec_push [i] out j )
                     } {}
@@ -13219,7 +13220,7 @@ $ `marks.nu`
             // (AGORA-2252) through a cursor over the parameter, or a name for
             // a field of it: the parameter's own buffer moves, as __mode says
             // of a function's
-            ? ( __cursor_of_at m q ( vec_new [i] ) j ) { = b | b 8 } {}
+            ? ( __cursor_of_at m q ( vec_new [i] ) ( __param_id m q j ) ) { = b | b 8 } {}
         } {}
         ? ( __sum_has_word m ( string_data qn ) `mutates` j ) { = b | b 8 } {}
         ( vec_set [i] mk j | ( vec_at [i] mk j ) b )

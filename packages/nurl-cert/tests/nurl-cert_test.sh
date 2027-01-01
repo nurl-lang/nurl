@@ -1997,18 +1997,23 @@ if [ "$crc" = 0 ] && head -1 "$NC/cct.out" | grep -q "^accepted" \
 then ok "a closure whose code changes a buffer through a borrow: its interface may too, accepted (AGORA-1187)"
 else bad "a closure whose code changes a buffer through a borrow (AGORA-1187, certify rc $crc)"; head -3 "$NC/cct.out"; fi
 # A closure whose code changes a struct it is handed (AGORA-1553): its
-# type's interface takes the struct inout, as a function does. Read afresh
+# type's interface takes the struct inout, as a function does (AGORA-2252: its
+# field's own buffer moves, `.drop`; of a code with captures too, which are
+# numbered before its parameter). Read afresh
 # after the call, accepted; through a view held over it (nurlc refuses it),
 # refused, where the interface took the struct read only and the program
 # was accepted on an assumption its closure does not keep.
 cp packages/nurl-cert/tests/closure_changes_a_struct_it_is_handed.nu tools/fuzz/holes/closure_local_growing_a_field_of_its_parameter.nu "$NC/"
 "$C" certify "$NC/closure_changes_a_struct_it_is_handed.nu" "${CA[@]}" > "$NC/ccs.out" 2>&1; crc=$?
+sed 's/^    : ( @ v App ) g/    : i k ( nurl_str_len `abc` )\n&/; s/^        ( string_push_str nm `bcd` )/        ( string_push_str nm ? > k 9 `b` `bcd` )/' "$NC/closure_changes_a_struct_it_is_handed.nu" > "$NC/ccs_cap.nu"
+"$C" certify "$NC/ccs_cap.nu" "${CA[@]}" > "$NC/ccsc.out" 2>&1; cprc=$?
 "$C" certify "$NC/closure_local_growing_a_field_of_its_parameter.nu" "${CA[@]}" > "$NC/ccv.out" 2>&1; vrc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/ccs.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/ccs.out" \
-    && grep -q '(.inp, (.fn \[[0-9]*\] .any)), ((.inout .dropIn), (.prod (.vec .int) .int))\]' "$NC/closure_changes_a_struct_it_is_handed.cert/Program.lean" \
+    && grep -q '(.inp, (.fn \[[0-9]*\] .any)), ((.inout .drop), (.prod (.vec .int) .int))\]' "$NC/closure_changes_a_struct_it_is_handed.cert/Program.lean" \
+    && [ "$cprc" = 0 ] && grep -q '(.inp, (.fn \[[0-9]*\] .any)), ((.inout .drop), (.prod (.vec .int) .int))\]' "$NC/ccs_cap.cert/Program.lean" \
     && [ "$vrc" = 3 ] && head -1 "$NC/ccv.out" | grep -q "^refused"
 then ok "a closure whose code changes a struct it is handed: accepted, and refused with a view of it held over the call (AGORA-1553)"
-else bad "a closure whose code changes a struct it is handed (AGORA-1553, certify rc $crc, $vrc)"; head -2 "$NC/ccs.out" "$NC/ccv.out"; fi
+else bad "a closure whose code changes a struct it is handed (AGORA-1553, certify rc $crc, $cprc, $vrc)"; head -2 "$NC/ccs.out" "$NC/ccsc.out" "$NC/ccv.out"; fi
 # The standard library's Shared T is A3.5's cell share: a handle keeping
 # its state in an rcbox (dist/ring's Ring) is translated, the program
 # accepted with every own function conditional; one whose payload holds a
