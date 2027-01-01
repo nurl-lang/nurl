@@ -79,7 +79,7 @@ const P = { sky_make: program('screen_v', 'sky_make_f'), cloud_make: program('sc
 // time for it: to step over it takes time, too.
 const suits = {}; let dressed = false; function suited() { const k = fine ? '#define SMALL' : ''; if (!suits[k]) { suits[k] = { ground: program('patch_v', 'lit ground_f', k), mesh: program('mesh_v', 'needles lit mesh_f', k) }; if (dressed) for (const n in suits[k]) suits[k][n].done(); } Object.assign(P, suits[k]); if (dressed) dress(); }
 function dress() { dressed = true; for (const o of [P.ground, P.water]) { gl.useProgram(o.p); if (o.u.u_layer) gl.uniform4fv(o.u.u_layer, W.layers.slice(1).flatMap(l => [...l.base, l.across || 1])); if (o.u.u_wood) gl.uniform3fv(o.u.u_wood, W.autumn > 0.5 ? [0.085, 0.066, 0.022] : [0.040, 0.058, 0.021]); } }
-suited();
+// (begun once it is known what was found here before, at the end of fly_fit.nu)
 
 // ── pictures and buffers ──
 function picture(unit, kind, make, lin, mips, wrap) { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(kind, t); make(); gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, lin ? gl.LINEAR : gl.NEAREST); gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : lin ? gl.LINEAR : gl.NEAREST); for (const a of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(kind, a, wrap ? gl.REPEAT : gl.CLAMP_TO_EDGE); return t; }
@@ -131,7 +131,7 @@ async function laid_back(b) {
 }
 const list = (Kind, at, n) => new Kind(raw, W.start + at, n);
 
-let H, Q, K, N, SIZE, HALF, CELL, tree_from, tree_at, low_of, high_of, wet_of; const LEAF = 64, LOWS = 512, lows = new Float32Array(LOWS * LOWS); // (lows: the lowest land in each of 512 squares a side)
+let H, Q, K, N, SIZE, HALF, CELL, tree_from, tree_at, low_of, high_of, wet_of; const LEAF = 64;
 const reads = (g, x, z) => { const u = clamp((x / SIZE + 0.5) * (N - 1), 0, N - 1.001), v = clamp((z / SIZE + 0.5) * (N - 1), 0, N - 1.001), i = u | 0, j = v | 0, a = u - i, b = v - j, k = j * N + i; return (g[k] * (1 - a) + g[k + 1] * a) * (1 - b) + (g[k + N] * (1 - a) + g[k + N + 1] * a) * b; };
 // the height of the land at a place, and of what one sees from above: what a game stands on
 const land_at = (x, z) => reads(H, x, z), surface_at = (x, z) => Math.max(reads(H, x, z), reads(Q, x, z));
@@ -151,7 +151,7 @@ function plant() {
     const wide = W.layers[1].wide; skins = picture(UNIT.t_skin, gl.TEXTURE_2D_ARRAY, () => { gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 11, gl.SRGB8, wide, wide, 3); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); for (let l = 0; l < 3; l++) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, wide, wide, 1, gl.RGB, gl.UNSIGNED_BYTE, list(Uint8Array, W.layers[l + 1].skin, 3 * wide * wide)); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); }, true, true, true); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, 10);
     make_skin_mips(wide); if (aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     // squares of ground: how high, how low, any water
-    lows.fill(1e9); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const h = H[j * N + i], a = i / (N - 1) * LOWS, b = j / (N - 1) * LOWS; for (let v = Math.max(0, Math.ceil(b) - 1); v <= Math.min(LOWS - 1, b); v++) for (let u = Math.max(0, Math.ceil(a) - 1); u <= Math.min(LOWS - 1, a); u++) if (h < lows[v * LOWS + u]) lows[v * LOWS + u] = h; }
+    lay();
     const S = SIZE / LEAF; low_of = [new Float32Array(S * S).fill(1e9)]; high_of = [new Float32Array(S * S).fill(-1e9)]; wet_of = [new Uint8Array(S * S)];
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const h = H[j * N + i], q = Q[j * N + i], a = Math.min(S - 1, Math.floor(i * S / (N - 1))), b = Math.min(S - 1, Math.floor(j * S / (N - 1))), top = Math.max(h, q); for (let y = (j * S % (N - 1) < S ? Math.max(0, b - 1) : b); y <= b; y++) for (let x = (i * S % (N - 1) < S ? Math.max(0, a - 1) : a); x <= a; x++) { const c = y * S + x; if (h < low_of[0][c]) low_of[0][c] = h; if (top > high_of[0][c]) high_of[0][c] = top; if (q > h) wet_of[0][c] = 1; } }
     for (let n = S / 2, l = 1; n >= 1; n /= 2, l++) { const a = new Float32Array(n * n), b = new Float32Array(n * n), w = new Uint8Array(n * n); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const m = 2 * n, c = [2 * j * m + 2 * i, 2 * j * m + 2 * i + 1, (2 * j + 1) * m + 2 * i, (2 * j + 1) * m + 2 * i + 1]; a[j * n + i] = Math.min(...c.map(q => low_of[l - 1][q])); b[j * n + i] = Math.max(...c.map(q => high_of[l - 1][q])); w[j * n + i] = c.some(q => wet_of[l - 1][q]) ? 1 : 0; } low_of.push(a); high_of.push(b); wet_of.push(w); }
@@ -170,7 +170,7 @@ function plant() {
     // (five corners a blade; three triangles of it near by, and one further off: those come second)
     const gi = new Uint16Array(GRASS * GRASS * 84); for (let b = 0, n = GRASS * GRASS * 7; b < n; b++) { const k = 5 * b; gi.set([k, k + 1, k + 2, k, k + 2, k + 3, k + 3, k + 2, k + 4], 9 * b); gi.set([k, k + 1, k + 4], 9 * n + 3 * b); } const gib = buffer(gi, gl.ELEMENT_ARRAY_BUFFER);
     grass_buf = buffer(16 * 1024, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW); const gb = buffer(new Float32Array(g)); grass_vao = array(() => { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gib); attr(0, gb, 4, gl.FLOAT, false, 32, 0); attr(1, gb, 4, gl.FLOAT, false, 32, 16); attr(2, grass_buf, 4, gl.FLOAT, false, 0, 0, 1); });
-    dress(); gl.useProgram(P.grass.p); for (const c of ['grass', 'berry', 'heather']) gl.uniform3fv(P.grass.u['u_' + c], W[c]); stones.clear(); floors.clear(); shallows.clear(); shores_at = null; sun_moved = true; sky_age = 0;
+    dress(); gl.useProgram(P.grass.p); for (const c of ['grass', 'berry', 'heather']) gl.uniform3fv(P.grass.u['u_' + c], W[c]); stones.clear(); logs.clear(); stands.clear(); kept.clear(); gone.fill(1e9); floors.clear(); shallows.clear(); shores_at = null; sun_moved = true; sky_age = 0;
 }
 // sRGB8 has mipmaps made by the card only where it can be drawn to: made here, layer by layer
 function make_skin_mips(wide) { for (let l = 0; l < 3; l++) { let from = list(Uint8Array, W.layers[l + 1].skin, 3 * wide * wide), n = wide; for (let level = 1; n > 1; level++) { const m = n / 2, to = new Uint8Array(3 * m * m); for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) for (let c = 0; c < 3; c++) { const a = 3 * (2 * j * n + 2 * i) + c; to[3 * (j * m + i) + c] = Math.sqrt((from[a] ** 2 + from[a + 3] ** 2 + from[a + 3 * n] ** 2 + from[a + 3 * n + 3] ** 2) / 4) + 0.5; } gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, l, m, m, 1, gl.RGB, gl.UNSIGNED_BYTE, to); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); from = to; n = m; } } }
@@ -377,13 +377,27 @@ let planes = []; const seen = (x0, y0, z0, x1, y1, z1) => { for (const p of plan
 const long = (x, y, z) => Math.sqrt(x * x + y * y + z * z), beside = (a, b, at) => at < a ? a - at : at > b ? at - b : 0;
 const far_from = (x, y, z, s, y1) => long(beside(x, x + s, eye[0]), beside(y, y1, eye[1]), beside(z, z + s, eye[2]));
 const patches = new Float32Array(4 * 2048), wet_patches = new Float32Array(4 * 2048); let n_patches = 0, n_wet = 0;
+// The lowest land in each of 512 squares a side and round their rims, then in squares twice as large, and so on.
+const LOWS = 512, lows = [];
+function lay() {
+    const least = new Float32Array(LOWS * LOWS).fill(1e9), to = (k, n) => [Math.max(0, Math.ceil((k - 1.5) / (N - 1) * LOWS) - 1), Math.min(LOWS - 1, Math.floor((k + 1.5) / (N - 1) * LOWS))]; lows.length = 0; lows.push(least);
+    for (let j = 0; j < N; j++) { const [v0, v1] = to(j); for (let i = 0; i < N; i++) { const h = H[j * N + i], [u0, u1] = to(i); for (let v = v0; v <= v1; v++) for (let u = u0; u <= u1; u++) if (h < least[v * LOWS + u]) least[v * LOWS + u] = h; } }
+    for (let n = LOWS / 2, was = least; n >= 16; n /= 2) { const a = new Float32Array(n * n); for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { let low = 1e9; for (let v = Math.max(0, 2 * j - 1); v <= Math.min(2 * n - 1, 2 * j + 2); v++) for (let u = Math.max(0, 2 * i - 1); u <= Math.min(2 * n - 1, 2 * i + 2); u++) low = Math.min(low, was[v * 2 * n + u]); a[j * n + i] = low; } lows.push(a); was = a; }
+}
 // How high the land stands against the sky, as one sees it from the eye: for each of 256 ways round, the steepest rise up
-// to each of 80 distances, every one a twelfth further than the last. Only ways that are asked for are gone, and anew only
-// when one has come a metre on: so much lower the land is taken, for what it hides to be hidden from there, too.
+// to each of 80 distances, every one a twelfth further than the last. A way is as wide as it is there, and the lowest land
+// across it counts, so that an opening in a ridge is never lost between two of them: three places, in squares so large
+// that they cover it. Only ways that are asked for are gone, and anew only when one has come a metre on: so much lower the
+// land is taken, for what it hides to be hidden from there, too.
 const ROUND = 256, STEPS = 80, FURTHER = 1.085, rises = new Float32Array(ROUND * STEPS), gone = new Float32Array(4 * ROUND).fill(1e9), NEARBY = 1;
 const PER_STEP = 1 / Math.log(FURTHER), been = (at, k) => Math.abs(eye[0] - at[k]) + Math.abs(eye[1] - at[k + 1]) + Math.abs(eye[2] - at[k + 2]) < NEARBY;
 function rise_of(w) {
-    if (been(gone, 4 * w)) return; gone.set(eye, 4 * w); const a = (w + 0.5) / ROUND * 6.2831853, x = Math.sin(a), z = Math.cos(a); let most = -9, r = 10; for (let s = 0, k = w * STEPS; s < STEPS; s++, k++, r *= FURTHER) { const u = eye[0] + x * r, v = eye[2] + z * r; if (u > -HALF && u < HALF && v > -HALF && v < HALF) { const up = (lows[((v / SIZE + 0.5) * LOWS | 0) * LOWS + ((u / SIZE + 0.5) * LOWS | 0)] - eye[1] - 2.5 * NEARBY) / r; if (up > most) most = up; } rises[k] = most; }
+    if (been(gone, 4 * w)) return; gone.set(eye, 4 * w); const a = (w + 0.5) / ROUND * 6.2831853, third = 2.0943951 / ROUND, x = Math.sin(a), z = Math.cos(a), cell = SIZE / LOWS; let most = -9, r = 10, l = 0;
+    for (let s = 0, k = w * STEPS; s < STEPS; s++, k++, r *= FURTHER) {
+        while (4 * (third / 2 * r + NEARBY) > cell * (1 << l) && l < lows.length - 1) l++; const n = LOWS >> l, g = lows[l], one = l === 0 && 4 * (1.5 * third * r + NEARBY) <= cell; let low = 1e9;
+        for (let q = one ? 0 : -1, to = one ? 1 : 2; q < to; q++) { const u = ((eye[0] + (x + q * third * z) * r) / SIZE + 0.5) * n, v = ((eye[2] + (z - q * third * x) * r) / SIZE + 0.5) * n, h = u > 0 && u < n && v > 0 && v < n ? g[(v | 0) * n + (u | 0)] : -1e9; if (h < low) low = h; }
+        if (low < -1e8) { rises.fill(most, k, (w + 1) * STEPS); return; } // (the world ends there)
+        const up = (low - eye[1] - 2.5 * NEARBY) / r; if (up > most) most = up; rises[k] = most; }
 }
 // Whether the land hides all of a box, seen from the eye: that is not drawn. What is found is kept for a metre's way, too,
 // the k-th of a list of boxes.
