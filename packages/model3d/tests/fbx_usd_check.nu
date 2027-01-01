@@ -393,7 +393,7 @@ $ `src/usd_write.nu`
     : String t ( fbx_text ( string_data o ) `C: "OO", 100, 0\nC: "OO", 10, 100\nC: "OO", 501, 500\nC: "OO", 511, 501\nC: "OP", 511, 10, "s0"\nC: "OP", 512, 511, "d|s0"\n` )
     ( ok `FBX: keys times shapes, far more than the file` ?? ( fbx_read ( string_bytes t ) ( around_none ) ) { T _ → F F why → ( string_contains why `animation` ) } )
     // the same said by the maker of keys, and by a curve that starts over for ever
-    : ~ KeyRoom few @ KeyRoom { 100 F }
+    : ~ Budget few @ Budget { 800 F }
     : ( Vec f ) times ( vec_new [f] )
     ( vec_push [f] times 0.0 ) ( vec_push [f] times 1.0 ) ( vec_push [f] times 2.0 )
     : Keys q ( keys_make times 50 F few \ f x → ( Vec f ) { ^ ( vec_zeroed [f] 50 ) } )

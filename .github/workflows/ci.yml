@@ -2045,6 +2045,12 @@ jobs:
                    aarch64-linux-gnu.2.31 riscv64-linux-musl; do
             /opt/zig/zig cc -target "$t" -O2 -c stdlib/runtime.c -o /tmp/rt-gate.o
           done
+          # and in the four forms wasmbuilder asks for (wb_ensure_wasm_obj_feat):
+          # plain, --threads, with sockets, both
+          for f in "" "-matomics -mbulk-memory" "-DNURL_WASM_NET" "-matomics -mbulk-memory -DNURL_WASM_NET"; do
+            # shellcheck disable=SC2086
+            /opt/zig/zig cc -target wasm32-wasi $f -O2 -c stdlib/runtime.c -o /tmp/rt-gate.o
+          done
 
   unikernel-appliance:
     name: "unikernel: nurlc.wasm and the swarm appliance in the guest"

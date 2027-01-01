@@ -31,6 +31,8 @@
  (func (export "table") (result i32) (call $thread (i64.const 20000000000)))
  (func (export "stack") (result i32) (drop (call $thread (i64.const 20000000000)))
    (i32.add (i32.eq (i32.load (i32.const 12)) (i32.const 4000)) (i32.eq (i32.load (i32.const 16)) (i32.const 4000))))
- ;; the thread's instance is never made: its function does not run
- (func (export "trap") (result i32) (i32.store (i32.const 8) (i32.const 2)) (call $thread (i64.const 300000000)))
+ ;; the thread's instance is never made: that is a trap on a thread, which ends
+ ;; the program, and the thread's function does not run
+ (func (export "trap") (result i32) (i32.store (i32.const 8) (i32.const 2)) (call $thread (i64.const -1)))
+ (func (export "ran") (result i32) (i32.atomic.load (i32.const 4)))
 )

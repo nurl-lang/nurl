@@ -45,6 +45,7 @@ $ `fbx_nodes.nu`
     : ~ FbState e ( fb_state bytes )
     : ~ Scene sc ( scene_new `` )
     : FbDoc d ( fb_parse bytes e )
+    // bounded: where the model lies, once
     ? ( fb_bad e ) {} { ( __read ( fb_file d ) ( mem_dup around ) sc e ) }
     ? ( fb_bad e ) { ^ @ !Scene String { F ( model_error `FBX` ( string_data . e why ) ) } } {}
     ^ @ !Scene String { T sc }
@@ -89,6 +90,7 @@ $ `fbx_nodes.nu`
     }
     ? ( fb_bad e ) { ^ } {}
     // each model's place in the scene's list
+    // bounded: one for each model of the file
     : ( Vec b ) moves ( vec_with_cap [b] n )
     ~ x all {
         : ~ b m F
@@ -115,6 +117,7 @@ $ `fbx_nodes.nu`
         : String name ( fb_name w . x object )
         : i above ? < . x parent 0 -1 . ( vec_at [FbNode] all . x parent ) node
         ? >= . x helper 0 {
+            // bounded: one name of an object, which the file writes in more
             : ~ String hn ( string_clone name )
             ( string_push_str hn `.scale` )
             : i _h ( scene_node sc ( __node_of ( string_data hn ) above ( nothing ) ( fb_helper_at all k rest 0.0 . sp unit ) ) )
@@ -137,10 +140,9 @@ $ `fbx_nodes.nu`
         ( __attribute_of w . x object . x node sp . look blender sc )
         = k + k 1
     }
-    : ~ KeyRoom room ( key_room ( slice_len [u] . . w d src ) )
     ~ a takes {
-        ( __anim_of a all made . work made sp sc room )
-        ? . room over { ( fb_fail e KEYS_OVER ) ^ } {}
+        ( __anim_of a all made . work made sp sc . e ask )
+        ? . . e ask over { ( fb_fail e KEYS_OVER ) ^ } {}
     }
     ( tex_tell_missing . look pool sc )
 }
@@ -218,6 +220,7 @@ $ `fbx_nodes.nu`
     ? ( fb_bad e ) { ^ -1 } {}
     = . poly place place
     = . look uv_names ( __uv_names . w d rec )
+    // bounded: a slot is a connection of the file
     : ( Vec i ) numbers ( vec_with_cap [i] slots )
     ~ m mats { ( vec_push [i] numbers ( __material_of w m work look sc ) ) }
     : i np / ( vec_len [f32] . poly pos ) 3
@@ -287,6 +290,7 @@ $ `fbx_nodes.nu`
     : ( Vec i ) sets ( vec_new [i] )
     ~ q . look asked { ( vec_push [i] sets ( fb_set_of look q ) ) }
     : i k ( vec_len [FbWorn] . work worn )
+    // bounded: the names of sets that one material asks for
     ( vec_push [FbWorn] . work worn @ FbWorn { number ( vec_clone [String] . look asked ) sets -1 } )
     ? < first 0 { ( _fb_put . work materials material k ) } {
         : ~ FbWorn x ( vec_at [FbWorn] . work worn last )
@@ -310,6 +314,7 @@ $ `fbx_nodes.nu`
                 : ( Vec i32 ) point ( vec_at [( Vec i32 )] . from points j )
                 ? & ( fb_may e ( vec_len [i32] point ) 24 ) ( fb_may e ( _tx_name_room ( string_len ( vec_at [String] . c names k ) ) ) 1 ) {} { ^ }
                 : Morph m @ Morph {
+                    // bounded: asked for on the line above
                     ( _tx_name ( string_bytes ( vec_at [String] . c names k ) ) ) ( poly_deltas dp point place )
                     ? == ( vec_len [f32] dn ) 0 ( vec_new [f32] ) ( poly_normal_deltas dn point . ( vec_at [Part] . mesh parts j ) nrm place )
                 }
@@ -328,7 +333,9 @@ $ `fbx_nodes.nu`
     ? == n 0 { ^ } {}
     // (each mesh that is worn has a skeleton of its own)
     ? ( fb_may e + n 1 56 ) {} { ^ }
+    // bounded: asked for just now
     : ( Vec i ) joints ( vec_with_cap [i] + n 1 )
+    // bounded: asked for just now
     : ( Vec f32 ) bind ( vec_with_cap [f32] * 12 + n 1 )
     ~ c . m clusters {
         ( vec_push [i] joints . ( vec_at [FbNode] all ( vec_at [i] number . c bone ) ) node )
@@ -338,6 +345,7 @@ $ `fbx_nodes.nu`
     ( vec_push [i] joints node )
     ( __push_aff bind ( aff_one ) 1.0 )
     : ~ SceneNode nd ( vec_at [SceneNode] . sc nodes node )
+    // bounded: the name of a node of the file, once for each skin, which has asked for more
     = . nd skin ( scene_skin sc @ Skin { ( string_clone . nd name ) joints bind -1 } )
     ( vec_put [SceneNode] . sc nodes node nd )
 }
@@ -410,7 +418,7 @@ $ `fbx_nodes.nu`
 
 // ── animation ──
 
-@ __anim_of FbTake a ( Vec FbNode ) all ( Vec i ) made ( Vec FbMade ) meshes FbSpace sp inout Scene sc inout KeyRoom room → v {
+@ __anim_of FbTake a ( Vec FbNode ) all ( Vec i ) made ( Vec FbMade ) meshes FbSpace sp inout Scene sc inout Budget room → v {
     : ( Vec Motion ) out ( vec_new [Motion] )
     : ?FbTake take @ ?FbTake { T a }
     : f t0 . a start
@@ -420,6 +428,7 @@ $ `fbx_nodes.nu`
         : ( Vec f ) t ( vec_new [f] )
         ? ( fb_node_times all k a room t ) {
             // (what no curve moves stands in one place: one moment tells it)
+            // bounded: one moment
             : ( Vec f ) when ? > ( vec_len [f] t ) 0 ( __from_start t a ) ( vec_zeroed [f] 1 )
             : SceneNode nd ( vec_at [SceneNode] . sc nodes . x node )
             ( keys_of_node . x node @ Trs { . nd t . nd r . nd s } when room out \ f s → Trs { ^ ( fb_node_at all k take + s t0 sp ) } )
@@ -438,16 +447,19 @@ $ `fbx_nodes.nu`
             ? told {
                 // (a channel no curve moves stays as it is)
                 : ( Vec f ) rest . ( vec_at [Mesh] . sc meshes . ( vec_at [FbMade] meshes mk ) mesh ) weights
+                // bounded: one moment
                 ( keys_of_weights . x node targets ? > ( vec_len [f] tw ) 0 ( __from_start tw a ) ( vec_zeroed [f] 1 ) room out \ f s → ( Vec f ) { ^ ( __weights_at a ch rest + s t0 ) } )
             } {}
         } {}
         ? . room over { ^ } {}
         = k + k 1
     }
+    // bounded: the name of a take of the file
     ? > ( vec_len [Motion] out ) 0 { : i _a ( scene_anim sc @ Anim { ( string_clone . a name ) out } ) } {}
 }
 
 @ __weights_at FbTake a ( Vec FbChannel ) channels ( Vec f ) rest f t → ( Vec f ) {
+    // bounded: the weights at one moment, a temporary
     : ( Vec f ) out ( vec_with_cap [f] ( vec_len [f] rest ) )
     ~ c channels {
         ? < ( fb_track_of a . c channel . c prop ) 0 {
@@ -461,6 +473,7 @@ $ `fbx_nodes.nu`
 
 // Times counted from the take's start, its start and end among them.
 @ __from_start ( Vec f ) t FbTake a → ( Vec f ) {
+    // bounded: the times that were asked for, and two
     : ( Vec f ) out ( vec_with_cap [f] + 2 ( vec_len [f] t ) )
     ( vec_push [f] out 0.0 )
     ~ x t { ( vec_push [f] out - x . a start ) }

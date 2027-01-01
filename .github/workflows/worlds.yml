@@ -19,6 +19,9 @@ on:
       - 'packages/pathtrace/**'
       - 'packages/model3d/**'
       - 'packages/physics3d/**'
+      - 'packages/fluid3d/**'
+      - 'packages/worldgen/**'
+      - 'packages/world3d/**'
       - '!packages/**.md'
       - '.github/workflows/worlds.yml'
   pull_request:
@@ -31,6 +34,9 @@ on:
       - 'packages/pathtrace/**'
       - 'packages/model3d/**'
       - 'packages/physics3d/**'
+      - 'packages/fluid3d/**'
+      - 'packages/worldgen/**'
+      - 'packages/world3d/**'
       - '!packages/**.md'
       - '.github/workflows/worlds.yml'
   schedule:
@@ -62,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        packages: ['vmath scene3d bvh pathtrace', 'model3d physics3d']
+        packages: ['vmath scene3d bvh pathtrace', 'model3d physics3d', 'fluid3d worldgen', 'world3d']
     env:
       TOOLCHAIN: ${{ inputs.toolchain || (github.event_name == 'schedule' && 'main') || 'release' }}
       NURL_GPU: cpu

@@ -247,7 +247,15 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
 
 ### Known issues
 
-- **No soundness hole is known open.** Closed in this release: AGORA-1989,
+- **One soundness hole was found after the release** (AGORA-2236): the word and
+  vector stores of `core/slice.nu` (`slice_put_u32_le`, `slice_put_u64_le`,
+  `slice_put_v128…`, `slice_put_v256…`) are not refused on a string literal or on
+  what an `Arc` shares, as `slice_put` is. The write into a literal is lost or ends
+  the program with a signal. And the instructions under them (`nurl_v128_ld`,
+  `nurl_v128_st`, `nurl_v256_st` and their like) may be called in safe code, with no
+  check of the length: such a call reads or writes past the end of a text. Until the
+  fix ships, call none of those outside `unsafe`, and store into a slice of a
+  `( Vec u )` of your own. None other is known open. Closed in this release: AGORA-1989,
   AGORA-2149, AGORA-2155, AGORA-2198.
 - **`nurl-cert` accepts a program that writes into a string literal through a
   slice** (AGORA-2212), with `slice_put` as an assumption. `nurlc` refuses every

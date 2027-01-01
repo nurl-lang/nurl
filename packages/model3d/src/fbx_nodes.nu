@@ -169,7 +169,7 @@ $ `fbx_curves.nu`
 
 // The times of all keys that move node k or its helper. F where nothing says a
 // word about them.
-@ fb_node_times ( Vec FbNode ) all i k FbTake a inout KeyRoom room ( Vec f ) t → b {
+@ fb_node_times ( Vec FbNode ) all i k FbTake a inout Budget room ( Vec f ) t → b {
     : FbNode n ( vec_at [FbNode] all k )
     : ~ b told | | ( fb_is_told a . n object FB_MOVE ) ( fb_is_told a . n object FB_TURN ) ( fb_is_told a . n object FB_SIZE )
     ( fb_times_of a . n object FB_MOVE room t )

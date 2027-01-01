@@ -1,0 +1,86 @@
+#!/bin/sh
+# packages/world3d — tests/check.nu, then the command: a small film made twice, a still,
+# a script that is wrong, and the tools an agent sees.
+# Run from the package dir:  ./tests/world3d_test.sh
+set -u
+cd "$(dirname "$0")/.."
+REPO_ROOT="$(cd ../.. && pwd)"
+if [ -n "${NURL:-}" ]; then :;
+elif [ -x "$REPO_ROOT/nurl.sh" ]; then NURL="$REPO_ROOT/nurl.sh"; export NURL_STDLIB="${NURL_STDLIB:-$REPO_ROOT}";
+else NURL="nurl"; fi
+WORK="$(mktemp -d -t world3d.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p deps
+# (what a dependency needs stands beside it, as nurlpkg installs it)
+link() { for d in $(sed -n 's/^\([a-z0-9_-]*\) = { path = .*/\1/p' "$1/nurl.toml"); do [ -e "deps/$d" ] || ln -s "../../$d" "deps/$d"; [ -n "${seen##* $d *}" ] && { seen="$seen$d "; link "../$d"; }; done; }
+seen=" "
+link .
+no() { echo "FAIL $1"; exit 1; }
+$NURL tests/check.nu "$WORK/check" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; exit 1; }
+"$WORK/check" 2>"$WORK/log" || { tail -5 "$WORK/log"; exit 1; }
+$NURL src/main.nu "$WORK/world3d" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; exit 1; }
+$NURL examples/north/north.nu "$WORK/north" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; exit 1; }
+echo "ok   the command and the film's program are built"
+for f in examples/*.toml; do "$WORK/world3d" check "$f" || no "$f"; done
+echo "ok   the examples say nothing wrong"
+cat >"$WORK/a.toml" <<'EOF'
+[film]
+size = [96, 64]
+seconds = 0.5
+paths = 4
+[[things]]
+shape = "box"
+at = [0, 1, 0]
+moves = [{ t = 0, turn = [0, 0, 0] }, { t = 0.5, turn = [0, 90, 0] }]
+[sound]
+wind = 1.0
+EOF
+"$WORK/world3d" render "$WORK/a.toml" "$WORK/a.mp4" >"$WORK/out" 2>"$WORK/log"
+if grep -q 'no graphics card' "$WORK/log"; then echo "skip the film: no device"; exit 0; fi
+grep -q ': 12 pictures$' "$WORK/out" || { cat "$WORK/out" "$WORK/log"; no "a film of half a second"; }
+"$WORK/world3d" render "$WORK/a.toml" "$WORK/b.mp4" >/dev/null 2>&1
+cmp -s "$WORK/a.mp4" "$WORK/b.mp4" || no "the same script gives the same film"
+echo "ok   a film, and the same film again"
+mkdir "$WORK/many"
+"$WORK/world3d" render "$WORK/a.toml" "$WORK/many" >/dev/null 2>&1
+[ "$(ls "$WORK/many" | wc -l)" -eq 12 ] || no "one picture a file"
+"$WORK/world3d" still "$WORK/a.toml" "$WORK/a.png" --at 0.2 >/dev/null 2>&1 && [ -s "$WORK/a.png" ] || no "a still"
+echo "ok   pictures as files, and a still"
+printf '[film]\nsice = 3\n' >"$WORK/bad.toml"
+"$WORK/world3d" check "$WORK/bad.toml" 2>"$WORK/out" && no "a script that is wrong is accepted"
+grep -q "no 'sice' here" "$WORK/out" || no "a script that is wrong, without a reason"
+echo "ok   a script that is wrong has a reason and an exit code"
+cd "$WORK" || exit 1
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"world_check","arguments":{"script":{"film":{"fps":0}}}}}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"world_still","arguments":{"script":"[film]\nsize = [96, 64]","paths":2,"width":96}}}' \
+    '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"world_render","arguments":{"script":"[film]\nsize = [96, 64]","out":"../out.mp4"}}}' |
+    ./world3d mcp >mcp.out 2>/dev/null
+mkdir -p away; ln -sfn away escape.mp4
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"world_render","arguments":{"script":"[film]\nsize = [96, 64]\nseconds = 0.1","out":"escape.mp4"}}}' |
+    ./world3d mcp >link.out 2>/dev/null
+grep '"id":5' link.out | grep -q 'is a directory' && [ -z "$(ls -A away)" ] || no "a link leads an agent's pictures elsewhere"
+for k in 0 9 8.5 x; do "$WORK/north" shot $k none.mp4 2>/dev/null && no "shot $k, which is not there"; done
+[ ! -e none.mp4 ] || no "a file for a shot that is not there"
+grep '"id":2' mcp.out | grep -q 'film.fps' || no "an agent is told what is wrong"
+grep '"id":3' mcp.out | grep -q '"image/png"' || no "an agent gets a picture"
+grep '"id":4' mcp.out | grep -q 'own directory' || no "an agent writes outside the directory"
+echo "ok   what an agent sees"
+# the viewer: a picture for us, none for a page of somebody else's
+if command -v curl >/dev/null 2>&1; then
+    port=$((20000 + $$ % 20000))
+    ./world3d view a.toml --port "$port" >view.out 2>&1 &
+    viewer=$!
+    trap 'kill $viewer 2>/dev/null; rm -rf "$WORK"' EXIT
+    for _ in $(seq 100); do curl -s -o /dev/null "http://127.0.0.1:$port/" && break; sleep 0.2; done
+    ask() { curl -s -o /dev/null -m 60 -w '%{http_code}' "$@"; }
+    [ "$(ask "http://127.0.0.1:$port/picture?q=0")" = 200 ] || no "the viewer's picture"
+    [ "$(ask "http://127.0.0.1:$port/picture?q=86400")" = 200 ] || no "a moment after the film"
+    [ "$(ask -H 'Sec-Fetch-Site: cross-site' "http://127.0.0.1:$port/picture?q=0")" = 403 ] || no "a page of another site gets a picture"
+    [ "$(ask -H 'Host: other.example' "http://127.0.0.1:$port/picture?q=0")" = 403 ] || no "another name that leads here gets a picture"
+    kill $viewer; wait $viewer 2>/dev/null
+    echo "ok   the viewer, and who may look"
+fi
