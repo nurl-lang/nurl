@@ -13,7 +13,12 @@
   the time.
 - A picture saved with P is gathered from sixteen.
 - One slow moment while the optimal settings try the card no longer keeps them low: what is too much has to be
-  so twice, and where time is left over for long, they go up.
+  so twice. Where time is left over for long they go up, and a device whose browser does not say how long a
+  picture takes, as most phones, tries a little more now and then, and seldom where it was too much.
+- Where a browser gives two pictures one time, as those do that tell it in coarse steps, the optimal settings
+  could end with the least of everything.
+- On a quick screen pictures are given up before detail: all there is at sixty a second comes before more of
+  them.
 - No detail of the ground is asked for where it is finer than a pixel, and the mirror of the land in water,
   which cards without time for more draw, takes a quarter of the reads.
 

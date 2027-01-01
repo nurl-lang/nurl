@@ -13,7 +13,7 @@
 // q: the number asked for; at: where it is on its way there; best: what was found to fit; goal: how long a picture may
 // take, ms; every: how many of the screen's own pictures one of ours lasts; fine: with the large pictures of twigs,
 // the sharp shadows and the dense floor, or with those a small card has room for
-const fit = { on: true, q: 0.6, at: 0.6, best: 0.6, known: false, busy: false, goal: 16.7, every: 1, n: 0, late: 0, sum: 0, raw: [], period: 16.7, still: 0, look: 0, ms: 0, calm: 0, rose: -1e9, lid: 1, lid_to: 0 };
+const fit = { on: true, q: 0.6, at: 0.6, best: 0.6, known: false, busy: false, goal: 16.7, every: 1, n: 0, late: 0, sum: 0, raw: [], period: 16.7, still: 0, look: 0, from: -1, fails: 0, ms: 0, calm: 0, rose: -1e9, lid: 1, lid_to: 0 };
 const MAYBE = ['trees', 'wood', 'grass', 'sharp', 'scale', 'bench', 'full'];
 // From nothing to all: each thing grows from its first to its last number while q goes from a to b.
 function levels(q) {
@@ -40,8 +40,8 @@ function time_there(view, q, enough) {
     let t0 = done_drawing(); draw(0); let t1 = done_drawing(); if (t1 - t0 > 2.5 * enough) return t1 - t0; let n = 0; t0 = t1; do { for (let k = 0; k < 4; k++) draw(0); n += 4; t1 = done_drawing(); } while (t1 - t0 < 70 && n < 24); return (t1 - t0) / n;
 }
 const next_picture = () => new Promise(y => requestAnimationFrame(y));
-// The screen's own pace with nothing to do, ms.
-async function screen_pace() { const gaps = []; let t = await next_picture(); for (let k = 0; k < 14; k++) { const u = await next_picture(); gaps.push(u - t); t = u; } gaps.sort((a, b) => a - b); return gaps[7]; }
+// The screen's own pace with nothing to do, ms. (Some browsers tell the time in coarse steps, and two pictures at one.)
+async function screen_pace() { const gaps = []; let t = await next_picture(); for (let k = 0; k < 14; k++) { const u = await next_picture(); gaps.push(u - t); t = u; } const real = gaps.filter(g => g > 2).sort((a, b) => a - b); return real.length ? real[real.length >> 1] : 16.7; }
 // How many of the screen's pictures one of ours lasts, so that there are sixty a second and they come evenly. Where
 // all there is fits into one of the screen's, there is one for each.
 const ROOM = 0.8; function set_pace(period) {
@@ -49,14 +49,14 @@ const ROOM = 0.8; function set_pace(period) {
     if (fit.best === 1) { if (fit.ms > 0 && fit.ms <= ROOM * fit.period) { fit.every = 1; fit.goal = fit.period; } else fit.goal = Math.max(16.7, fit.period); }
 }
 // Some of the screen's pictures go by with nothing drawn, and tell its pace.
-function stood_still() { if (--fit.still) return; const raw = fit.raw.sort((a, b) => a - b); set_pace(raw[raw.length >> 1]); fit.raw = []; fit.n = fit.late = fit.sum = 0; }
+function stood_still() { if (--fit.still) return; const raw = fit.raw.sort((a, b) => a - b); if (raw.length) set_pace(raw[raw.length >> 1]); fit.raw = []; fit.n = fit.late = fit.sum = 0; }
 async function fit_now() {
     if (fit.busy) return; fit.busy = true; const was = { eye: eye.slice(), yaw, pitch, fade, under, title: $('title').textContent, note: $('note').textContent, sheet: $('sheet').className, bar: $('bar').hidden, shown: ['modes', 'keys', 'touch', 'more'].filter(k => !$(k).hidden) }; for (const k of was.shown) $(k).hidden = true; under = 0; fade = 1; eager = true;
     $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'Optimal settings'; $('bar').hidden = false; const show = part => { if (!stopped) far(part, 'Trying how much this machine can draw at 60 pictures a second'); }; show(0.05);
     try {
         const period = await screen_pace(), even = Math.max(1, Math.floor(17.2 / period)) * period, views = hard_views();
-        // (one slow moment says nothing: what is too much has to be so twice, half a second apart)
-        const most = async (q, enough) => { const ms = await once(q, enough); if (ms <= enough || stopped) return ms; await new Promise(r => setTimeout(r, sure++ ? 60 : 500)); return Math.min(ms, await once(q, enough)); }; let sure = 0;
+        // (one slow moment says nothing: what is too much has to be so twice, and where much hangs on it, half a second apart)
+        const most = async (q, enough) => { const ms = await once(q, enough); if (ms <= enough || stopped) return ms; await new Promise(r => setTimeout(r, q === 0.55 || q === 1 ? 500 : 60)); return Math.min(ms, await once(q, enough)); };
         const once = async (q, enough) => { let ms = 0; for (const v of views) { if (stopped) return Infinity; ms = Math.max(ms, time_there(v, q, enough)); await next_picture(); if (ms > 1.6 * enough) break; } return ms; };
         const search = async (lo, hi, room) => { for (let k = 0; k < 6; k++) { const q = (lo + hi) / 2; if (await most(q, room) <= room) lo = q; else hi = q; show(0.3 + 0.1 * k); } return lo; };
         // (a fifth is left over, for what moves and for what else the machine does)
@@ -65,7 +65,7 @@ async function fit_now() {
             if (!fine && (navigator.deviceMemory || 8) >= 4) { refine(true); if (await most(0.55, room) > room) refine(false); }
             ms = await most(1, all); q = ms <= all ? 1 : await search(0.55, 1, room);
         } else { q = await search(0, 0.55, room); if (q < 0.42 && fine) { refine(false); q = await search(q, 0.55, room); } }
-        fit.best = fit.q = q; fit.ms = q === 1 ? ms : 0; set_pace(period); fit.known = true; fit.lid = 1; fit.n = fit.late = fit.calm = fit.sum = 0; fit.raw.length = 0; gpu = cpu = 0;
+        fit.best = fit.q = q; fit.ms = q === 1 ? ms : 0; set_pace(period); fit.known = true; fit.from = -1; fit.fails = 0; fit.lid = 1; fit.n = fit.late = fit.calm = fit.sum = 0; fit.raw.length = 0; gpu = cpu = 0;
     } finally {
         eager = false; fit.busy = false; if (stopped) return; eye = was.eye; yaw = was.yaw; pitch = was.pitch; fade = was.fade; under = was.under; wide_map = near_map = false; coming = null; $('sheet').className = was.sheet; $('title').textContent = was.title; $('note').textContent = was.note; $('bar').hidden = was.bar; for (const k of was.shown) $(k).hidden = false; fit_to(fit.q); keep_fit();
     }
@@ -78,6 +78,8 @@ function had_fit() {
     fit.best = fit.q = had.best; fit.ms = +had.ms || 0; set_pace(+had.period || 16.7); fit.known = true; if (typeof had.fine === 'boolean') fine = had.fine;
 }
 
+// (before anything is taken away, a quick screen gives up some of its pictures: all there is at sixty a second comes
+// before more of them)
 // Every picture: nothing jumps, and what is too much for a while (a hot phone, a crowd of trees that the trial did not
 // find) is taken back, from afar first. It comes again after a calm time, and not where it was too much just now.
 function fit_step(ms) {
@@ -89,9 +91,12 @@ function fit_step(ms) {
     const raw = fit.raw.sort((a, b) => a - b)[fit.raw.length >> 3] || fit.period; fit.raw = []; const other = raw < 17.5 && (raw > 1.4 * fit.period || raw < fit.period / 1.4); if (other) set_pace(raw);
     const late = fit.late / fit.n, mean = fit.sum / fit.n / fit.goal, now = performance.now(), full = Math.max(gpu, cpu) / fit.goal; fit.n = fit.late = fit.sum = 0; if (other) return;
     if (!clock && raw >= 17.5 && raw > 1.15 * fit.period && now > fit.look) { fit.look = now + 30000; fit.still = 9; return; }
-    if ((late > 0.12 || mean > 1.1) && (!clock || full > 0.8) || clock && full > 0.98) { if (now - fit.rose < 9000) { fit.lid = fit.q - 0.04; fit.lid_to = now + 120000; } fit.q = Math.max(0, fit.q - (late > 0.5 || full > 1.3 ? 0.12 : 0.05)); fit.calm = 0; return; }
+    if ((late > 0.12 || mean > 1.1) && (!clock || full > 0.8) || clock && full > 0.98) { if (fit.goal < 15 && fit.every === 1 && fit.period < 15) { fit.ms = Math.max(fit.ms, gpu, cpu, fit.period); set_pace(fit.period); if (fit.every > 1) { fit.calm = 0; keep_fit(); return; } } if (fit.from >= 0) { fit.best = fit.from; fit.from = -1; fit.fails = Math.min(4, fit.fails + 1); } if (now - fit.rose < 9000) { fit.lid = fit.q - 0.04; fit.lid_to = now + 120000; } fit.q = Math.max(0, fit.q - (late > 0.5 || full > 1.3 ? 0.12 : 0.05)); fit.calm = 0; return; }
     // (and where the card has long had a good deal of time left over, the trial met it at a bad moment)
     if (clock && fit.q >= fit.best && fit.best < 1 && full < 0.62 && fit.calm >= 24) { fit.best = Math.min(1, fit.best + 0.03); fit.ms = 0; fit.calm = 12; keep_fit(); }
+    // (without a clock only trying tells: a little more after a calm minute, soon
+    // again where that went well, and after four minutes, sixteen … where it was too much)
+    if (!clock && fit.q >= fit.best) { if (fit.from >= 0 && fit.calm >= 8) { fit.from = -1; fit.fails = -1; fit.calm = 0; keep_fit(); } if (fit.from < 0 && fit.best < 1 && fit.calm >= 40 * Math.pow(4, fit.fails)) { fit.from = fit.best; fit.best = Math.min(1, fit.best + 0.05); fit.calm = 5; } }
     // (all of it is there now: what it takes is known, and with it how many pictures the screen can have)
     if (clock && fit.best === 1 && fit.at === 1 && !fit.ms && fit.calm >= 6) { fit.ms = Math.max(gpu, cpu); set_pace(fit.period); keep_fit(); }
     if (now > fit.lid_to) fit.lid = 1; if (late < 0.03 && mean < 1.05 && (!clock || full < 0.8)) fit.calm++; else fit.calm = 0; if (fit.calm >= 6 && fit.q < Math.min(fit.best, fit.lid)) { fit.q = Math.min(fit.best, fit.lid, fit.q + 0.03); fit.rose = now; fit.calm = 3; }
