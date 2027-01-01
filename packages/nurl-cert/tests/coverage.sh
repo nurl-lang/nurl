@@ -36,6 +36,7 @@
 #                    library is certified again), and where the checkout is:
 #                    a package's root links into it
 set -u
+COV_SHARD="${COV_SHARD:-}"
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$ROOT"
 export NURL_STDLIB="$ROOT"
@@ -61,7 +62,7 @@ for a in "$@"; do
     case "$a" in
         --readme) readme=1 ;;
         all) corpora+=(holes examples tests packages) ;;
-        certify|holes|examples|tests|packages) corpora+=("$a") ;;
+        certify|holes|rejected|examples|tests|packages) corpora+=("$a") ;;
         *) echo "coverage.sh: unknown corpus: $a" >&2; exit 2 ;;
     esac
 done
@@ -91,6 +92,13 @@ programs() {
             for f in tools/ncore/certify/*.nu; do echo "$(basename "$f" .nu) $f"; done ;;
         holes)
             for f in tools/fuzz/holes/*.nu; do echo "$(basename "$f" .nu) $f"; done ;;
+        rejected)
+            # (the third field of the first `// map:` line, as the guard below
+            # reads it)
+            awk -F'|' '!seen[FILENAME] && /^\/\/[ \t]*map:/ {
+                seen[FILENAME] = 1; t = $3; gsub(/^[ \t\r]+|[ \t\r]+$/, "", t)
+                if (t == "rejected") { b = FILENAME; sub(/.*\//, "", b); sub(/\.nu$/, "", b); print b, FILENAME }
+            }' tools/fuzz/holes/*.nu | awk -v k="${COV_SHARD%%/*}" -v n="${COV_SHARD##*/}" '!n || NR % n == k % n' ;;
         examples)
             for f in examples/*.nu; do echo "$(basename "$f" .nu) $f"; done
             for f in examples/*/main.nu; do [ -f "$f" ] && echo "$(basename "$(dirname "$f")") $f"; done ;;
@@ -169,8 +177,15 @@ printf 'Certified on %s.\n' "$host" >> "$table"
 # and names them.
 guard=0
 for c in "${corpora[@]}"; do
-    [ "$c" = holes ] || continue
-    proved_rejected="$(NURLC="$NURLC" python3 - "$OUT/holes" tools/fuzz/holes <<'EOF2'
+    case "$c" in holes|rejected) ;; *) continue ;; esac
+    # (a guard over no bundles would pass whatever they said)
+    n_probes="$(programs "$c" | wc -l)"
+    n_bundles="$(find "$OUT/$c" -name manifest.json | wc -l)"
+    if [ "$n_bundles" -lt $((n_probes * 9 / 10)) ] || [ "$n_probes" = 0 ]; then
+        guard=1
+        printf '\nOnly %d of the %d probes of %s have a bundle: nurl-cert did not run, and nothing is said of them.\n' "$n_bundles" "$n_probes" "$c" >> "$table"
+    fi
+    proved_rejected="$(NURLC="$NURLC" python3 - "$OUT/$c" tools/fuzz/holes <<'EOF2'
 import json, os, re, subprocess, sys
 out, src = sys.argv[1], sys.argv[2]
 # (AGORA-2016) A probe that is right to be accepted, though nurlc refuses it,

@@ -279,13 +279,15 @@ $ `coreir.nu`
     // beside each of `cut`, the function it calls or hands on that is cut
     // too; empty for one of `left`
     ( Vec String ) via
-    // …and whether it only reads a global that one makes at start
-    ( Vec b ) reads
+    // …and how it is above that one: 0 it calls it or hands it on, 1 it only
+    // reads a global that it makes at start, 2 it calls a closure that may be it
+    ( Vec i ) how
 }
 
 // Core IR `core` without the functions `left`, which have no term and no
 // stub, and without what is above them (AGORA-1644): every function that
-// calls one, makes a closure of one or can dispatch to one. What is above a
+// calls one, makes a closure of one or can dispatch to one, or calls a closure
+// that may be one and that changes what it is handed (AGORA-2264). What is above a
 // function with no term has none either. `main` stays, with `open` in the
 // place of its statements (`open threads` where `main`, a function that is
 // cut, or what they call can start a thread): its stub says nothing of what it calls. None
@@ -314,6 +316,7 @@ $ `coreir.nu`
     // (a function that reads a global set at start is above what makes it:
     // with no term for that, the global has no type to be read at)
     ( __rc_readers ir ix from )
+    ( __rc_closure_callers ir from )
     : ( Vec b ) gone ( vec_new [b] )
     : ( Vec i ) to ( vec_new [i] )
     : ( Vec i ) work ( vec_new [i] )
@@ -354,7 +357,7 @@ $ `coreir.nu`
     : ( Vec String ) cut ( vec_new [String] )
     : String o ( __rc_cut core what cut )
     : ( Vec String ) via ( vec_new [String] )
-    : ( Vec b ) reads ( vec_new [b] )
+    : ( Vec i ) how ( vec_new [i] )
     = k 0
     ~ < k ( vec_len [String] cut ) {
         : i ck ( reach_get . ix fns ( string_data ( vec_at [String] cut k ) ) 0 )
@@ -368,11 +371,115 @@ $ `coreir.nu`
             ? == ( vec_at [i] out q ) t { = calls T } {}
             = q + q 1
         }
-        ( vec_push [b] reads ! calls )
+        : b code & ! calls ( string_starts_with . ( vec_at [CoreFn] . ir fns t ) name `__closure_` )
+        ( vec_push [i] how ? calls 0 ? code 2 1 )
         ( vec_push [String] via ? < t 0 ( string_new ) ( string_clone . ( vec_at [CoreFn] . ir fns t ) name ) )
         = k + k 1
     }
-    ^ @ ?Opened { T @ Opened { o cut via reads } }
+    ^ @ ?Opened { T @ Opened { o cut via how } }
+}
+
+// Is a word of summary `sm` one of a change to a parameter, or of a view or a
+// value left in one, that the callers of a closure type read off its codes?
+@ __rc_acts CoreSum sm → b {
+    : [s ks [ s | `drops` `mutates` `reallocs` `ireallocs` `thru` `replaces` `sink` `keeps` `stores` `escapes` ]
+    ~ k ks { ? >= ( core_sum_key sm k ) 0 { ^ T } {} }
+    : i vk ( core_sum_key sm `vkeeps` )
+    : i vh ( core_sum_key sm `vholds` )
+    ^ | & >= vk 0 > ( string_len ( vec_at [String] . sm vals vk ) ) 1 & >= vh 0 > ( string_len ( vec_at [String] . sm vals vh ) ) 1
+}
+
+// The closure type of closure code `fn`, as nurlc writes the type its literal
+// is bound at (tolean.nu's __code_ty).
+@ __rc_code_ty CoreFn fn → String {
+    : String o ( string_from `{ ` )
+    ( string_push_str o ( string_data . fn ret ) )
+    ( string_push_str o ` (i8*` )
+    : ~ i k 0
+    ~ < k ( vec_len [i] . fn vids ) {
+        : CoreVar v ( vec_at [CoreVar] . fn vars ( vec_at [i] . fn vrec k ) )
+        ? == . v kind 0 {
+            ( string_push_str o `, ` )
+            ( string_push_str o ( string_data . v ty ) )
+            ? != 0 & . v flags 2 { ( string_push_str o ` addrspace(0)*` ) } {}
+        } {}
+        = k + k 1
+    }
+    ( string_push_str o `)*, i8* }` )
+    ^ o
+}
+
+// (AGORA-2264) Onto `from`, beside each closure code that changes what it is
+// handed, or leaves something in it (`__rc_acts`), every function that calls a
+// closure of its type. What such a type's codes do is read off their records: of
+// one that is left out nothing would be, and the call would pass for a read.
+@ __rc_closure_callers CoreIR ir ( Vec ( Vec i ) ) from → v {
+    // the codes of each such type
+    : ( HashMap String i ) of ( map_new [String i] )
+    : ( Vec ( Vec i ) ) codes ( vec_new [( Vec i )] )
+    : ~ i k 0
+    ~ < k ( vec_len [CoreFn] . ir fns ) {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        ? ( string_starts_with . fn name `__closure_` ) {
+            // (one without a record: nothing is known of it)
+            : i si ( core_sum_index ir ( string_data . fn name ) )
+            : b acts ? < si 0 T ( __rc_acts ( vec_at [CoreSum] . ir sums si ) )
+            ? acts {
+                : String ty ( __rc_code_ty fn )
+                : ~ i at ( reach_get of ( string_data ty ) -1 )
+                ? < at 0 {
+                    = at ( vec_len [( Vec i )] codes )
+                    ( vec_push [( Vec i )] codes ( vec_new [i] ) )
+                    ( reach_put of ( string_data ty ) at )
+                } {}
+                ( vec_push [i] ( vec_at [( Vec i )] codes at ) k )
+            } {}
+        } {}
+        = k + k 1
+    }
+    ? == 0 ( vec_len [( Vec i )] codes ) { ^ } {}
+    = k 0
+    ~ < k ( vec_len [CoreFn] . ir fns ) {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns k )
+        : i nw ( vec_len [String] . fn words )
+        : ~ i w 0
+        ~ < + w 2 nw {
+            ? ( string_eq ( vec_at [String] . fn words w ) ( string_from `callind` ) ) {
+                : i at ( reach_get of ( string_data ( __rc_ty_at fn ( string_data ( vec_at [String] . fn words + w 2 ) ) ) ) -1 )
+                ? >= at 0 {
+                    : ( Vec i ) cs ( vec_at [( Vec i )] codes at )
+                    : ~ i q 0
+                    ~ < q ( vec_len [i] cs ) {
+                        ( vec_push [i] ( vec_at [( Vec i )] from ( vec_at [i] cs q ) ) k )
+                        = q + q 1
+                    }
+                } {}
+            } {}
+            = w + w 1
+        }
+        = k + k 1
+    }
+}
+
+// The closure type of the variable that word `w` (`v<k>`) of `fn` names, without
+// the key of its interface; empty where it names none.
+@ __rc_ty_at CoreFn fn s w → String {
+    : ( Slice u ) t ( slice_of_str w )
+    : i n ( slice_len [u] t )
+    ? | < n 2 != ( slice_byte t 0 ) 118 { ^ ( string_new ) } {}
+    : ~ i id 0
+    : ~ i j 1
+    ~ < j n {
+        : i c ( slice_byte t j )
+        ? | < c 48 > c 57 { ^ ( string_new ) } {}
+        = id + * id 10 - c 48
+        = j + j 1
+    }
+    : i at ( core_var_pos fn id )
+    ? < at 0 { ^ ( string_new ) } {}
+    : String ty ( string_clone . ( vec_at [CoreVar] . fn vars ( vec_at [i] . fn vrec at ) ) ty )
+    : i from ? ( string_starts_with ty `send:take:` ) 10 ? | | ( string_starts_with ty `send:` ) ( string_starts_with ty `take:` ) ( string_starts_with ty `lent:` ) 5 0
+    ^ ( string_substr ty from - ( string_len ty ) from )
 }
 
 // Onto `from`, beside what makes each global set at start, every function that
