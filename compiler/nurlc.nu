@@ -48693,6 +48693,34 @@ unsafe @ core_flush i syms → v {
     ^ == 0 ( nurl_sym_len2 syms ( __lty_base_name ty ) `__field_count` )
 }
 
+// May the name at `lex` panic as it is handed on? A copy of its value does where that runs the
+// program's own code, and a closure's capture that an earlier run gave away is asked for first.
+// (AGORA-2255: the copy made for the argument before it was nobody's then.)
+@ __name_may_panic i lex i syms → b {
+    : s name ( nurl_lex_val lex )
+    : s ty ( nurl_sym_get syms name )
+    ? || < ( nurl_str_len ty ) 2 && == ( nurl_str_get ty 0 ) 105 != ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ F } {}
+    ? && && ( __is_clo_capture syms name ) ( __type_needs_drop ty syms ) != 0 ( nurl_sym_len2 syms ( nurl_sym_get2 syms name `__ptr` ) `__capk` ) { ^ T } {}
+    ^ && || ( __is_closure_ty ty ) ( __type_needs_drop ty syms ) ( __clone_runs_code ty syms )
+}
+
+// …and is there such a name in what is left of the call at `lex`? (Not in a closure, which
+// copies what it captures into an environment that the call has as it is made.)
+@ __name_ahead i lex i syms → b {
+    : i from ( nurl_lex_cur_start lex )
+    : ~ i depth 0
+    : ~ b found F
+    ~ && ! found >= depth 0 {
+        : i tt ( nurl_lex_type lex )
+        ? | | == tt TT_LPAREN == tt TT_LBRACE == tt TT_LBRACK { = depth + depth 1 } {}
+        ? | | | == tt TT_RPAREN == tt TT_RBRACE == tt TT_RBRACK == tt TT_EOF { = depth - depth ? == tt TT_EOF + depth 1 1 } {}
+        ? && ( is_ident_tok tt ) ( __name_may_panic lex syms ) { = found T } {}
+        ? && ! found >= depth 0 { ( nurl_lex_advance lex ) } {}
+    }
+    ( nurl_lex_set_pos lex from )
+    ^ found
+}
+
 // May what is left of the call or the literal at `lex` leave the function, or the
 // loop round it: is there a `^`, a `\` that may fail, a `break` or a `continue`
 // before its closing bracket, or, with `panics`, what may panic: a call, a division,
@@ -58462,7 +58490,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : ~ b __xa F
         : ~ s __xa_own ``
         ? && && != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RPAREN ( __hand_type ( nurl_get_last_type ) syms ) {
-            = __xa ( __exit_ahead lex syms T )
+            = __xa || ( __exit_ahead lex syms T ) ( __name_ahead lex syms )
             ? && __xa ! ( is_ident_tok origin_tt ) { = __xa_own ( __hand_own syms cg origin_tt av ) } {}
         } {}
         ( nurl_sym_def syms `__agg_arg_sink__` __kws_saved )
@@ -60331,6 +60359,7 @@ unsafe @ bck_list_len i which → i {
     : ~ s argstr ``
     = g_zq_seq + g_zq_seq 1
     : i __zq_at g_zq_seq
+    : ~ b __late_runs F  // a name read when the call runs may panic as it is (__name_may_panic)
     : ~ i first 1
     : ~ s first_arg_type ``
     : ~ s string_transfers ``
@@ -60885,7 +60914,7 @@ unsafe @ bck_list_len i which → i {
         // none of them calls, assigns or leaves, the place is what it is now.
         // (AGORA-1290, 1902, 1923, 1924)
         : b __late && ! is_inout_arg ( __arg_reads_late lex syms bck_arg_tt bck_arg_val )
-        ? __late { ( nurl_print_buf_start ) } {}
+        ? __late { ? ( __name_may_panic lex syms ) { = __late_runs T } {} ( nurl_print_buf_start ) } {}
         ? && is_inout_arg != 0 g_jpb_any {
             ( __jpb_settle syms cg ( mem_udrop_ptr_of syms ? && == bck_arg_tt TT_DOT ( is_ident_tok ( nurl_lex_peek_type lex ) ) ( nurl_lex_peek_val lex ) bck_arg_val ) )
         } {}
@@ -61272,8 +61301,8 @@ unsafe @ bck_list_len i which → i {
                 ( nurl_sym_def syms `__agg_blk_sink__` __ab_sink0 )
                 ( nurl_sym_def syms `__agg_blk_call__` __ab_call0 )
             } {}
-            ? && && != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RPAREN ( __hand_type ( nurl_get_last_type ) syms ) {
-                = __xa ( __exit_ahead lex syms T )
+            ? && && != 0 g_auto_drop_strings | __late_runs != ( nurl_lex_type lex ) TT_RPAREN ( __hand_type ( nurl_get_last_type ) syms ) {
+                = __xa || || __late_runs ( __exit_ahead lex syms T ) ( __name_ahead lex syms )
                 ? && __xa ! ( is_ident_tok bck_arg_tt ) { = __xa_own ( __hand_own syms cg bck_arg_tt av ) } {}
             } {}
             = g_ret_call_at __rca_saved
@@ -64230,7 +64259,17 @@ unsafe @ bck_list_len i which → i {
                 ( __hand_push ( nurl_str_cat ( __hand_forgets ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) ) ( __hand_viewed syms __hv ) ) )
             } {}
         } {}
-        ? __late { ( __arg_when_called ( nurl_print_buf_stop ) ) } {}
+        // (…and where another name behind it is read then, too, this one is in the journal while
+        // that one's copy is made, no more: a way out comes before either.)
+        ? __late {
+            : b held && && ! is_inout_arg != 0 g_auto_drop_strings && ( __hand_type at syms ) ( __name_ahead lex syms )
+            ? held {
+                : i from g_hand_n
+                ( __hand_arg syms cg call_name fname arg_idx __callee_shadowed at av `` `` __kept __xa_own `` `` __clo_sink `` )
+                ( __late_held __zq_at from )
+            } {}
+            ( __arg_when_called ( nurl_print_buf_stop ) )
+        } {}
         // (Nor is a place that the call reads when it runs in hand before that.)
         ? && && __xa ! is_inout_arg ! __late {
             ( __hand_arg syms cg call_name fname arg_idx __callee_shadowed at av
@@ -150475,7 +150514,20 @@ u` ) ( nurl_print q ) ( nurl_print `:
 }
 
 // …the arguments of the `n`-th call are made: the names among them are read, in order.
-@ __late_now i n → v { ( __queue_out ( __cat_int `late##` n ) ) }
+@ __late_now i n → v {
+    ( __queue_out ( __cat_int `late##` n ) )
+    ( __queue_out ( __cat_int `lateheld##` n ) )
+}
+
+// What was put in hand from `from` on is not in hand, but in the journal while the names of the
+// `n`-th call are read: the lines that end the registrations wait for the last of them.
+@ __late_held i n i from → v {
+    : s key ( __cat_int `lateheld##` n )
+    ( nurl_print_buf_start )
+    ( __hand_end from )
+    : s ends ( nurl_print_buf_stop )
+    ( nurl_sym_def g_impl_name_syms key ( nurl_str_cat ( nurl_sym_get g_impl_name_syms key ) ends ) )
+}
 
 // …the arguments of the `n`-th call are: it runs next.
 @ __zero_now i n → v { ( __queue_out ( __cat_int `zq##` n ) ) }
@@ -168168,6 +168220,53 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     ? g_jrnl_folded { ( __fold_reset ) = g_jrnl_folded F } {}
 }
 
+// `tail` promises LLVM that the callee reads nothing of the caller's frame, and it drops the stores
+// that nobody else reads. A callee that panics does read it: the journal's slots are in the frame.
+// So no call is marked so with a registration still to be ended after it: the slot's owner mark was
+// gone at -O2, and what it owned was lost (AGORA-2255).
+@ __jrnl_untail i fi → v {
+    : i st ( nt_get g_dce_start fi )
+    : i en ( nt_get g_dce_end fi )
+    ? < ( ir_find st - en st `  call void @nurl_journal_push_drop2(ptr ` ) 0 { ^ v } {}
+    : ~ i p st
+    ~ < p en {
+        : i rel ( ir_find p - en p ` = tail call ` )
+        ? < rel 0 { = p en } {
+            : i le ( __mp_eol + p rel en )
+            ? ( __jrnl_ends_after + le 1 st en ) {
+                // (`tail ` taken out, and the line filled up at its end)
+                : ~ i q + + p rel 3
+                ~ < q - le 5 { ( ir_put q ( __fold_byte + q 5 ) ) = q + q 1 }
+                ~ < q le { ( ir_put q 32 ) = q + q 1 }
+            } {}
+            = p le
+        }
+    }
+}
+
+// From the line at `p0` on, is a registration ended before the function is left? (By a branch that
+// has two ways: taken to be.)
+@ __jrnl_ends_after i p0 i st i en → b {
+    : ~ i p p0
+    : ~ i hops 0
+    ~ < p en {
+        : i le ( __mp_eol p en )
+        ? | ( ir_is p `  call void @nurl_journal_forget` ) ( ir_is p `  br i1 ` ) { ^ T } {}
+        ? | ( ir_is p `  ret ` ) ( ir_is p `  unreachable` ) { ^ F } {}
+        ? ( ir_is p `  switch ` ) { ^ T } {}
+        ? ( ir_is p `  br label %` ) {
+            : ~ i ne + p 12
+            ~ & < ne le ( __dce_ident_byte ( __fold_byte ne ) ) { = ne + ne 1 }
+            : s label ( nurl_str_cat3 `\n` ( ir_span + p 12 ne ) `:` )
+            : i at ( ir_find st - en st label )
+            = hops + hops 1
+            ? | < at 0 > hops 32 { ^ T } {}
+            = p + + st at 1
+        } { = p + le 1 }
+    }
+    ^ F
+}
+
 // Blank (as a comment) every elidable journal push of the live functions.
 @ __jrnl_elide i n b lib → v {
     ( __mp_compute n )
@@ -168195,6 +168294,7 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
         // meet.
         ? & & != 0 ( nt_get g_dce_live fi ) != 0 ( nt_get g_mp fi ) != 0 ( nt_get g_ext fi ) {
             ( __jrnl_slot_elide fi )
+            ( __jrnl_untail fi )
         } {}
         ? & != 0 ( nt_get g_dce_live fi ) != 0 ( nt_get g_ext fi ) {
             : i en ( nt_get g_dce_end fi )
