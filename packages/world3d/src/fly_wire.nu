@@ -187,7 +187,7 @@ $ `fly.nu`
             : ( Vec u ) laid ? == k 0 ( __slopes s places ) ? == k 1 {
                 : ( Vec u ) wet ( __wet all s places )
                 ( __slopes ( slice_from_vec [u] wet ) places )
-            } ? == k 2 ( __covers ( slice_window [u] s 0 * 4 * places places ) ) ? == late 5 ( __planes s 20 every ) ? == late 3 ( __planes s 16 corner ) ? == late 1 ( __woods ( slice_window [u] all ( vec_at [i] . w starts - k 1 ) - a ( vec_at [i] . w starts - k 1 ) ) s ) ( __planes s 4 every )
+            } ? == k 2 ( __covers ( slice_window [u] s 0 * 4 * places places ) ) ? == late 6 ( __planes s 2 every ) ? == late 5 ( __planes s 20 every ) ? == late 3 ( __planes s 16 corner ) ? == late 1 ( __woods ( slice_window [u] all ( vec_at [i] . w starts - k 1 ) - a ( vec_at [i] . w starts - k 1 ) ) s ) ( __planes s 4 every )
             ?? ( zlib_compress laid ) { T c → { ( vec_extend [u] data c ) } F _ → {} }
         }
         ? > k 0 { ( string_push_str head `,` ) } {}

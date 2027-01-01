@@ -42,6 +42,27 @@ $ `src/fly_wire.nu`
 // Two bytes, the lower one first.
 @ __two ( Vec u ) b i at → i { ^ + # i ( vec_at [u] b at ) * 256 # i ( vec_at [u] b + at 1 ) }
 
+// The list `name`, piece `k` of the wire, laid back in records of `wide` bytes as the page does
+// it: is it what it was?
+@ __comes_back FlyPack w ( Vec u ) b Json j ( Vec i ) long i from i k s name i wide → b {
+    : ~ i at from
+    : ~ i q 0
+    ~ < q k { = at + at ( vec_at [i] long q ) = q + q 1 }
+    ^ ?? ( zlib_decompress ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] b ) at ( vec_at [i] long k ) ) ) ) {
+        T s0 → {
+            : i n / ( vec_len [u] s0 ) wide
+            : i to ( __num j name )
+            = q 0
+            ~ < q * n wide {
+                ? != ( vec_at [u] s0 + * % q wide n / q wide ) ( vec_at [u] . w data + to q ) { ^ F } {}
+                = q + q 1
+            }
+            > n 0
+        }
+        F _ → F
+    }
+}
+
 // The same world made small: heights come back to the last bit, and trees are as many.
 @ __wired inout Tally t FlyPack w → v {
     : ( Vec u ) b ( fly_wire w )
@@ -55,6 +76,10 @@ $ `src/fly_wire.nu`
             ~ x long { = sum + sum x }
             ( __ok t & == 12 ( vec_len [i] long ) == sum ( vec_len [u] b ) `its lists fill it` )
             ( __ok t == ( __num j `whole` ) ( vec_len [u] . w data ) `it says how long it was` )
+            ( __ok t ( __comes_back w b j long + 4 head 6 `site` 2 ) `the soil comes back as the page lays it` )
+            ( __ok t ( __comes_back w b j long + 4 head 7 `beyond` 20 ) `and the mountains beyond` )
+            ( __ok t ( __comes_back w b j long + 4 head 8 `beyond_idx` 4 ) `and their corners` )
+            ( __ok t ( __comes_back w b j long + 4 head 10 `tree_from` 4 ) `and which trees a square has` )
             : i n . w n
             ?? ( zlib_decompress ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] b ) + 4 head ( vec_at [i] long 0 ) ) ) ) {
                 T s0 → {
