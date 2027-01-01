@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.32] — 2027-01-01
+
+### Changed
+
+- `tv` takes 1 % fewer instructions on the two largest programs: a word is looked for in a line where the line's kind, or a symbol in it, says that it can be there.
+
 ## [0.33.31] — 2026-12-31
 
 ### Added
