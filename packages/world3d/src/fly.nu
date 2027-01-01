@@ -518,6 +518,8 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         // (of what stands further off no stem is seen)
         : ~ Mesh few ( mesh_new `few` )
         ~ r . m parts { ? == . r material . c leaf { ( vec_push [Part] . few parts r ) } {} }
+        ( string_push_str . out head `,"mid":` )
+        = from ( __mesh out sc m size . t high 240 clad k from )
         ( string_push_str . out head `,"far":` )
         = from ( __mesh out sc few size . t high ?? . t build { Tuft → 150 Reedy → 150 _ → 84 } clad k from )
         ( string_push_str . out head `}` )

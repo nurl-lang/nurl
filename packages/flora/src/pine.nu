@@ -571,7 +571,7 @@ $ `species.nu`
             : ~ f r1 * 0.9 r0
             : ~ i q + k 1
             ~ < q ( min_i ( pine_segments p ) + k 4000 ) { ? & == k ( vec_at [i] . p parent q ) == 1 ( vec_at [i] . p order q ) { = r1 ( vec_at [f] . p r q ) = q 1000000000 } { = q + q 1 } }
-            : i n ( max_i 2 # i ( float_floor + 0.5 * rows len ) )
+            : i n ( max_i ? < rows 2.0 1 2 # i ( float_floor + 0.5 * rows len ) )
             : ~ i j 0
             ~ < j n {
                 : f t / # f j # f n
@@ -620,7 +620,7 @@ $ `species.nu`
 
 @ pine_look_game → PineLook { ^ @ PineLook { 10 4.0 F 0.0032 F 18000 } }
 
-@ pine_look_far → PineLook { ^ @ PineLook { 5 1.0 F 0.008 F 4400 } }
+@ pine_look_far → PineLook { ^ @ PineLook { 5 1.0 F 0.012 F 4400 } }
 
 @ pine_mesh PineTree p PinePaint c PineLook w → Mesh {
     : i seed . . p ways seed
@@ -660,7 +660,7 @@ $ `species.nu`
             // (near by a limb is drawn to its end, thin as that is)
             ? & > order 1 | >= r thin & & < . w least 0.01 == order 2 >= r * 0.3 thin {
                 : i v ( part_vertices wood )
-                ( stick wood a e r * ? dead 0.7 0.86 r ? > r 0.03 6 ? > r 0.008 4 3 )
+                ( stick wood a e r * ? dead 0.7 0.86 r ? >= . w least 0.005 ? > r 0.05 4 3 ? > r 0.03 6 ? > r 0.008 4 3 )
                 // young shoots are straw-coloured, limbs orange, dead ones grey
                 ( paint_from wood v ? dead ( v3 0.155 0.140 0.125 ) ( v3_scale ( v3_lerp ( v3 0.22 0.155 0.085 ) ( v3 0.27 0.135 0.065 ) ( f_smoothstep 2.0 14.0 # f age ) ) ( luck l 0.8 1.15 ) ) )
             } {}

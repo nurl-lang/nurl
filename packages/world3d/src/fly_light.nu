@@ -16,6 +16,7 @@ layout(std140) uniform Frame {
     vec4 land;              // side, places a side, squares a side, haze
     vec4 sky_mix;           // between the two cloud pictures; cover; wind
     vec4 under;             // how much water there is over the eye, m; 0: the eye is in the air; where the map of paths begins, and one over its side
+    vec4 ages;              // how old the two cloud pictures are, s
 };
 uniform sampler2D t_tread; uniform sampler2D t_height, t_water, t_normal, t_kinds, t_sky, t_cloud_a, t_cloud_b, t_shade, t_detail;
 uniform sampler3D t_noise;
@@ -34,10 +35,11 @@ float grid(sampler2D t, vec2 xz) {
 }
 vec2 sky_uv(vec3 d) { float e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI); return vec2(atan(d.z, d.x) / (2.0 * PI) + 0.5, 0.5 + 0.5 * sign(e) * sqrt(abs(e))); }
 vec3 sky_at(vec3 d, float soft) { return textureLod(t_sky, sky_uv(d), soft).rgb; }
+// where one finds, in a picture of the clouds painted so many seconds ago, what is now seen along d
+vec2 cloud_uv(vec3 d, float old) { float y = max(d.y, 0.0); float far = 1900.0 / (y + 0.10); vec3 q = normalize(d * far + vec3(9.0, 0.0, 5.0) * old); return vec2(atan(q.z, q.x) / (2.0 * PI) + 0.5, sqrt(asin(min(q.y, 1.0)) / (0.5 * PI))); }
 vec4 clouds_at(vec3 d, float soft) {
     if (d.y <= 0.0) { return vec4(0.0, 0.0, 0.0, 1.0); }
-    vec2 u = vec2(atan(d.z, d.x) / (2.0 * PI) + 0.5, sqrt(asin(min(d.y, 1.0)) / (0.5 * PI)));
-    return mix(textureLod(t_cloud_a, u, soft), textureLod(t_cloud_b, u, soft), sky_mix.x);
+    return mix(textureLod(t_cloud_a, cloud_uv(d, ages.x), soft), textureLod(t_cloud_b, cloud_uv(d, ages.y), soft), sky_mix.x);
 }
 // what the open sky gives a surface that looks along n
 vec3 dome(vec3 n) { return PI * 1.35 * mix(sky_at(vec3(0.0, 1.0, 0.0), 5.0) * 0.55 + sky_at(normalize(n * vec3(1.0, 0.3, 1.0) + vec3(0.0, 0.5, 0.0)), 6.0) * 0.45, vec3(0.055, 0.05, 0.04) * lum(sunlight.rgb) * max(sun.y, 0.05), 0.45 - 0.45 * n.y); }
@@ -165,7 +167,7 @@ void main() {
 // shadow maps near the eye, and how light falls on what grows and lies
 uniform sampler2DShadow t_shadow_near, t_shadow_wide;
 // (beyond: the light where the maps do not reach)
-float four(highp sampler2DShadow m, vec3 a) { const float k = 1.0 / 2048.0; return 0.25 * (texture(m, a + vec3(k, 0.4 * k, 0.0)) + texture(m, a + vec3(-0.4 * k, k, 0.0)) + texture(m, a + vec3(-k, -0.4 * k, 0.0)) + texture(m, a + vec3(0.4 * k, -k, 0.0))); }
+float four(highp sampler2DShadow m, vec3 a) { float k = 1.0 / float(textureSize(m, 0).x); return 0.25 * (texture(m, a + vec3(k, 0.4 * k, 0.0)) + texture(m, a + vec3(-0.4 * k, k, 0.0)) + texture(m, a + vec3(-k, -0.4 * k, 0.0)) + texture(m, a + vec3(0.4 * k, -k, 0.0))); }
 float map_shade(vec3 p, vec3 n, float beyond) {
     if (sunlight.w <= 0.0) { return beyond; }
     // (each map goes over into the next towards its edge)
