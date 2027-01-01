@@ -134,6 +134,39 @@ elif [ -s "$WORK/apart" ]; then bad "a part has what it must inline" "$(tr '\n' 
 else note "a part has what it must inline" ok; fi
 if [ "$own" -eq "$parts" ]; then note "what a part has to itself is internal" ok; else bad "what a part has to itself is internal" "in $own of $parts"; fi
 
+# A function that one other names is where that one is: a part with the only copy of
+# its caller does not just declare it, but for the large ones (AGORA-2207).
+cat > "$WORK/lone.py" <<'EOF'
+import glob, re, sys
+size, namers, declared, where = {}, {}, {}, {}
+for f in glob.glob(sys.argv[1] + '.[0-9].ll'):
+    fn = None
+    for line in open(f, errors='replace'):
+        names = re.findall(r'@([A-Za-z0-9_.]+)', line)
+        if line.startswith('define '):
+            fn = names[0]
+            size[fn] = 0
+            where.setdefault(fn, set()).add(f)
+        elif line.startswith('declare '):
+            declared.setdefault(names[0], set()).add(f)
+            continue
+        for x in names:
+            if x != fn: namers.setdefault(x, set()).add(fn or '')
+        if fn: size[fn] += len(line)
+        if line.startswith('}'): fn = None
+out = []
+for x, at in declared.items():
+    by = namers.get(x, set())
+    if 2400 < size.get(x, 0) < 20000 and len(by) == 1 and '' not in by:
+        home = where.get(min(by), set())
+        if len(home) == 1 and home <= at: out.append(x)
+print(' '.join(sorted(out)[:5]))
+EOF
+if command -v python3 > /dev/null; then
+    apart=$(python3 "$WORK/lone.py" "$WORK/p")
+    if [ -z "$apart" ]; then note "a part has what only one function in it names" ok; else bad "a part has what only one function in it names" "$apart"; fi
+fi
+
 if [ -x "$ROOT/nurl.sh" ] && [ -f "$ROOT/stdlib/runtime.hot.bc" ]; then
     for o in 0 3; do
         (cd "$ROOT" && NURL_CACHE=0 NURL_SPLIT=$o ./nurl.sh examples/find.nu "$WORK/find$o") > "$WORK/b$o" 2>&1 || { bad "a program in parts is built" "$(tail -3 "$WORK/b$o")"; }

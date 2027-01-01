@@ -87,6 +87,17 @@ $ `stdlib/std/hashmap.nu`
     // exactly what it read before.
     ( Vec String ) vwords
     ( Vec i ) vstart
+    // the lines that name each variable (core_lines): those of vids[q] are
+    // uline[ustart[q] .. ustart[q + 1]), and behind the last variable's those
+    // that name one `vids` has not. Empty until somebody makes them
+    // (core_index)
+    ( Vec i ) ustart
+    ( Vec i ) uline
+    // for a line that opens a block or a further arm of one (`else`, `arm`): the
+    // line that ends that arm, an `else`, `arm` or `end`; and for each line the
+    // one that opens the arm it lies in, -1 outside of all (core_index)
+    ( Vec i ) stop
+    ( Vec i ) within
 }
 
 // A type (`ty`): its columns, its fields and its variants.
@@ -428,7 +439,7 @@ $ `stdlib/std/hashmap.nu`
 
 @ __cr_empty_fn → CoreFn {
     ^ @ CoreFn { ( string_new ) ( string_new ) 0 0 ( string_new ) 0 ( string_new ) ( vec_new [CoreVar] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
 }
 
 @ __cr_new_fn ( Vec String ) f i line ( Vec String ) bad → !CoreFn String {
@@ -441,7 +452,7 @@ $ `stdlib/std/hashmap.nu`
     ? > n 6 { = fl ( __cr_info f 6 0 line `an fn line's flags` bad ) } {}
     ^ @ !CoreFn String { T @ CoreFn { ( string_from ( __cr_col f 1 ) ) ( string_from ( __cr_col f 2 ) ) np ln
             ( string_from ( __cr_col f 5 ) ) fl ( string_from ( __cr_col f 7 ) ) ( vec_new [CoreVar] ) ( vec_new [i] )
-            ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) } }
+            ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) } }
 }
 
 @ __cr_var ( Vec String ) f i line ( Vec String ) bad → !CoreVar String {
@@ -496,6 +507,20 @@ $ `stdlib/std/hashmap.nu`
             ( vec_push [i] out ( vec_at [i] b y ) )
             = y + y 1
         }
+    }
+    ^ out
+}
+
+// The numbers of `v` in order, each once.
+@ core_sorted ( Vec i ) v → ( Vec i ) {
+    : ( Vec i ) ix ( vec_new [i] )
+    ~ < ( vec_len [i] ix ) ( vec_len [i] v ) { ( vec_push [i] ix ( vec_len [i] ix ) ) }
+    : ( Vec i ) out ( vec_new [i] )
+    : ( Vec i ) ord ( __cr_msort v ix )
+    ~ k ord {
+        : i x ( vec_at [i] v k )
+        : i n ( vec_len [i] out )
+        ? | == n 0 != ( vec_at [i] out - n 1 ) x { ( vec_push [i] out x ) } {}
     }
     ^ out
 }
@@ -892,6 +917,111 @@ $ `stdlib/std/hashmap.nu`
 
 // The position of variable `id` in `vids` (and `vrec`), or -1.
 @ core_var_pos CoreFn fn i id → i { ^ ( core_bsearch . fn vids id ) }
+
+// The lines that name variable `id`, in order, each once: a word of theirs is `v<id>`,
+// or a part of it between slashes is (`v3/0/v5` names two), or their word 1 is `<id>`
+// (`let 3 …`, `drop 3`). Which it is, and with which digits (`v03`), is for who asks to
+// look at. Of an `id` that is none of `vids`: the lines that name any such.
+@ core_lines CoreFn fn i id → ( Slice i ) {
+    : i k ( core_var_pos fn id )
+    : i q ? < k 0 ( vec_len [i] . fn vids ) k
+    : i a ( vec_at [i] . fn ustart q )
+    ^ ( slice_window [i] ( slice_from_vec [i] . fn uline ) a - ( vec_at [i] . fn ustart + q 1 ) a )
+}
+
+// Does a statement of head `w` open a block?
+@ core_opener s w → b {
+    ^ | | | | | != 0 ( nurl_str_eq w `scope` ) != 0 ( nurl_str_eq w `if` ) != 0 ( nurl_str_eq w `loop` ) != 0 ( nurl_str_eq w `match` ) != 0 ( nurl_str_eq w `foreach` ) != 0 ( nurl_str_eq w `defer` )
+}
+
+// Makes the tables core_lines and `stop`'s readers need, of the function as it is now.
+// Reading a core IR does not: most of its functions are never asked. Without it every
+// question ends the run (`ustart` is empty).
+@ core_index inout CoreFn fn → v {
+    ( vec_clear [i] . fn ustart )
+    ( vec_clear [i] . fn uline )
+    ( vec_clear [i] . fn stop )
+    ( vec_clear [i] . fn within )
+    : i nv + ( vec_len [i] . fn vids ) 1
+    : i nl - ( vec_len [i] . fn wstart ) 1
+    // Each name met, its variable and its line, then in the order of the variables.
+    : ( Vec i ) who ( vec_new [i] )
+    : ( Vec i ) on ( vec_new [i] )
+    : ( Vec i ) last ( vec_zeroed [i] nv )
+    : ( Vec i ) fill ( vec_zeroed [i] + nv 1 )
+    // The arms open where the walk is, the innermost last.
+    : ( Vec i ) arms ( vec_new [i] )
+    : ~ i l 0
+    ~ < l nl {
+        : i w0 ( vec_at [i] . fn wstart l )
+        : i nw - ( vec_at [i] . fn wstart + l 1 ) w0
+        ( vec_push [i] . fn stop nl )
+        : s head ( core_word fn l 0 )
+        : b ends != 0 ( nurl_str_eq head `end` )
+        : b next | != 0 ( nurl_str_eq head `else` ) != 0 ( nurl_str_eq head `arm` )
+        ? | ends next { ?? ( vec_pop [i] arms ) { T o → { ( vec_put [i] . fn stop o l ) } F _ → {} } } {}
+        : i na ( vec_len [i] arms )
+        ( vec_push [i] . fn within ? > na 0 ( vec_at [i] arms - na 1 ) -1 )
+        ? | next ( core_opener head ) { ( vec_push [i] arms l ) } {}
+        : ~ i j 0
+        ~ < j nw {
+            : ( Slice u ) w ( string_bytes ( vec_at [String] . fn words + w0 j ) )
+            : i n ( slice_len [u] w )
+            : ~ i x 0
+            ~ < x n {
+                : ~ i z x
+                ~ & < z n != ( slice_byte w z ) 47 { = z + z 1 }
+                : b var & < x n == ( slice_byte w x ) 118
+                ? | var & == j 1 == x 0 {
+                    : ~ i id ( __core_id w ? var + x 1 x z )
+                    // (`+1` and `1_0` are numbers as well, to who parses the word)
+                    ? & & == id -1 ! var > n 1 { = id ?? ( core_parse_int ( core_word fn l j ) ) { T v → v F → -1 } } {}
+                    ? != id -1 {
+                        : i k ( core_var_pos fn id )
+                        : i q ? < k 0 - nv 1 k
+                        ? != ( vec_at [i] last q ) + l 1 {
+                            ( vec_put [i] last q + l 1 )
+                            ( vec_push [i] who q )
+                            ( vec_push [i] on l )
+                            ( vec_put [i] fill + q 1 + ( vec_at [i] fill + q 1 ) 1 )
+                        } {}
+                    } {}
+                } {}
+                = x + z 1
+            }
+            = j + j 1
+        }
+        = l + l 1
+    }
+    : ~ i q 1
+    ~ <= q nv { ( vec_put [i] fill q + ( vec_at [i] fill q ) ( vec_at [i] fill - q 1 ) ) = q + q 1 }
+    = q 0
+    ~ <= q nv { ( vec_push [i] . fn ustart ( vec_at [i] fill q ) ) = q + q 1 }
+    : i total ( vec_len [i] who )
+    ( vec_resize_zeroed [i] . fn uline total )
+    : ~ i e 0
+    ~ < e total {
+        = q ( vec_at [i] who e )
+        ( vec_put [i] . fn uline ( vec_at [i] fill q ) ( vec_at [i] on e ) )
+        ( vec_put [i] fill q + ( vec_at [i] fill q ) 1 )
+        = e + e 1
+    }
+}
+
+// The number that bytes [a, b) of `w` are, digits alone, as many as there are (`v003` is
+// variable 3): -1 for none, and -2 for one past core_id_max, which is no variable's.
+@ __core_id ( Slice u ) w i a i b → i {
+    ? >= a b { ^ -1 } {}
+    : ~ i v 0
+    : ~ i k a
+    ~ < k b {
+        : i d - ( slice_byte w k ) 48
+        ? | < d 0 > d 9 { ^ -1 } {}
+        ? | < v 0 > v / - ( core_id_max ) d 10 { = v -2 } { = v + * v 10 d }
+        = k + k 1
+    }
+    ^ v
+}
 
 // The record in `vars` of variable `id` (its last `v` line), or -1.
 @ core_var CoreFn fn i id → i {
