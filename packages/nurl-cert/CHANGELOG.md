@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.33.41] — 2027-01-01
+## [0.33.42] — 2027-01-01
 
 ### Fixed
 
@@ -18,6 +18,15 @@ A block of `nurl_alloc` that is never let go is still `validated`: raw memory is
 
 - **An environment in the panic journal that is the function's own** has an answer, where tv said that the model doesn't track the slot: about 60 more functions of 323 programs are `validated`.
 - **`nurl_closure_adopt_in`** (AGORA-2255), the runtime's adopt for an environment that has an owner already, is known.
+
+## [0.33.41] — 2027-01-01
+
+### Fixed
+
+- **What an assumed function changes through a slice is no longer lost** (AGORA-2264): `unsafe @ ch ( Slice ( Vec String ) ) ss → v { ( vec_clear [String] ( slice_at [( Vec String )] ss 0 ) ) }`. The slice is a view, and a signature that takes one says that nothing in it changes, so a caller could keep an element the call released. Such a function can not be assumed, as one that changes what an `Arc` shares can not. `slice_put` into a slice of Strings, Vecs or other owners is one: it releases the element it puts over.
+- **Nor what a closure without a term does** (AGORA-2264). A closure that can be neither translated nor assumed is left out of the term, and the type of its callers' parameter then said that no closure of the type changes anything. A function that calls a closure of that type is left out with it, where the closure changes an argument it does not take `inout`, or leaves a value in one.
+
+nurlc refuses the programs that show either, so no certificate was wrong by them; `certify --core-only` accepted some. CI now asks it of every hole probe nurlc rejects (`tests/coverage.sh rejected`).
 
 ## [0.33.40] — 2027-01-01
 
