@@ -3147,6 +3147,48 @@ sed 's/^    ^ n$/    ^ ( string_len e )/' "$NC/clo_inout.nu" > "$NC/clo_inout_ba
 if [ "$circ" = 0 ] && [ "$cibrc" = 3 ] && grep -q "the verified checker refuses fill" "$NC/cib.out"; then
     ok "a closure with no term that changes its inout argument: accepted; an element kept over the call: refused (AGORA-2264)"
 else bad "a closure with no term that changes its inout argument (AGORA-2264, rc $circ, $cibrc)"; head -2 "$NC/ci.out" "$NC/cib.out"; fi
+# (AGORA-2252) A name for a field of an element, and a field beside the Vec that
+# holds the element changed by a call under it: nurlc follows the path, the loan in
+# the term is of the whole struct, so the function is assumed and not refused. The
+# Vec itself cleared under the name is refused, and no change at all is proved.
+cat > "$NC/elem_name.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: Blk { ( Vec String ) lines i id }
+: G { ( Vec Blk ) blocks ( Vec i ) known }
+
+@ learn G g i x → v { ( vec_push [i] . g known x ) }
+
+@ through G g i b → i {
+    : ( Vec String ) ls . ( vec_at [Blk] . g blocks b ) lines
+    : ~ i n 0
+    : ~ i j 0
+    ~ < j ( vec_len [String] ls ) {
+        ( learn g j )
+        = n + n ( string_len ( vec_at [String] ls j ) )
+        = j + j 1
+    }
+    ^ n
+}
+
+@ main → i {
+    : G g @ G { ( vec_new [Blk] ) ( vec_new [i] ) }
+    : ( Vec String ) l ( vec_new [String] )
+    ( vec_push [String] l ( string_from `a` ) )
+    ( vec_push [Blk] . g blocks @ Blk { l 1 } )
+    ^ - ( through g 0 ) 1
+}
+EOF3
+sed '/^        ( learn g j )$/d' "$NC/elem_name.nu" > "$NC/elem_name_read.nu"
+sed 's/^        ( learn g j )$/        ( vec_clear [Blk] . g blocks )/' "$NC/elem_name.nu" > "$NC/elem_name_bad.nu"
+"$C" certify "$NC/elem_name.nu" "${CA[@]}" > "$NC/en.out" 2>&1; enrc=$?
+"$C" certify "$NC/elem_name_read.nu" "${CA[@]}" > "$NC/enr.out" 2>&1; enrrc=$?
+"$C" certify "$NC/elem_name_bad.nu" --core-only "${CA[@]}" > "$NC/enb.out" 2>&1; enbrc=$?
+if [ "$enrc" = 0 ] && grep -q "M.safe assumed" "$NC/en.out" && [ "$enrrc" = 0 ] && ! grep -q "M.safe assumed" "$NC/enr.out" \
+    && [ "$enbrc" = 3 ] && grep -q "the verified checker refuses through" "$NC/enb.out"; then
+    ok "a name for an element's field: proved; a field beside its Vec changed under it: assumed; the Vec cleared: refused (AGORA-2252)"
+else bad "a name for an element's field (AGORA-2252, rc $enrc, $enrrc, $enbrc)"; head -2 "$NC/en.out" "$NC/enr.out" "$NC/enb.out"; fi
 # (AGORA-1758) A cursor over a Vec, handed back by a function: the Vec grown,
 # or given away, before a read through the cursor is refused
 cat > "$NC/cur_ok.nu" <<'EOF3'

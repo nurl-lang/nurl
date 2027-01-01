@@ -5024,6 +5024,30 @@ def canonP (c : Ctx) : Nat → List Nat → List Nat
 /-- Is place `a` the place `b`, or one that holds it (`__above`)? -/
 def aboveB (a b : List Nat) : Bool := a == b || prefixN (a ++ [47]) b
 
+/-- (AGORA-2252, the translator's `__holders`) The places that the variables of
+    `todo` are elements of: what the call that hands one back is given, or what
+    a loop goes over; and the places those are elements of. -/
+def holdersB (c : Ctx) : Nat → List Nat → List Nat → List (List Nat) → List (List Nat)
+  | 0, _, _, out => out
+  | _, [], _, out => out
+  | n + 1, r :: todo, seen, out =>
+    let args : List W := match lastVar c.rvars r with
+      | none => []
+      | some (_, kd, fl, _) => c.body.flatMap fun l =>
+          if Nat.ble l.length 2 || idOf (l.getD 1 0) != some r then []
+          else if l.headD 0 == kLet && l.getD 2 0 == kCall then (if kd == 1 && bitB fl 12 then [] else l.drop 5)
+          else if l.length == 3 && l.headD 0 == kForeach then l.drop 2 else []
+    let ps := (args.filterK fun w => (rootOf w).isSome).mapK fun w => canonP c 16 (wordOf w)
+    let new := ps.foldlK (fun (acc : List Nat) p => match rootOf (encB p) with
+      | some x => if (seen ++ acc).containsK x then acc else acc ++ [x]
+      | none => acc) []
+    holdersB c n (todo ++ new) (seen ++ new) (out ++ ps)
+
+/-- Is place `p` one of `hs`, or under one; with `up`, or above one
+    (`__meets`)? -/
+def meetsB (hs : List (List Nat)) (p : List Nat) (up : Bool) : Bool :=
+  hs.anyK fun h => aboveB h p || (up && aboveB p h)
+
 /-- (AGORA-2252, the translator's `__undisturbed`) After the name `k` for a
     field is bound, does nothing but what it names change in the struct that
     holds the field? A loan in the term is of the whole struct (AGORA-2256). -/
@@ -5034,9 +5058,13 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
   let frozen := match kr.bind (lastVar c.rvars) with
     | some (_, kd, _, ty) => kd == 0 && (c.cl.dtorF ty).isSome
     | none => false
+  -- (where the struct is an element: what holds it)
+  let hs := match kr with
+    | some r => holdersB c 16 [r] [r] []
+    | none => []
   -- (the places the name changes, and every place of the struct that is lent)
-  let rec go (after each : Bool) (chs lts : List (List Nat)) : List (List W) → Bool
-    | [] => (chs.isEmpty || !(each || frozen)) && chs.allK fun x => lts.allK fun y => aboveB x y || aboveB y x
+  let rec go (after each apart : Bool) (chs lts : List (List Nat)) : List (List W) → Bool
+    | [] => (chs.isEmpty || !(each || frozen || apart)) && chs.allK fun x => lts.allK fun y => aboveB x y || aboveB y x
     | l :: r =>
       let w0 := l.headD 0
       let w1 := l.getD 1 0
@@ -5048,21 +5076,24 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
       let lends := isLet && match idOf w1 with
         | some y => !intTy (tyD c.rvars y kEmpty)
         | none => true
-      if !(after || lends) then go after' each chs lts r else
+      if !(after || lends) then go after' each apart chs lts r else
       let ci := if isLet && n ≥ 4 && w2 == kCall then some 3
         else if w0 == kEval && n ≥ 3 && w1 == kCall then some 2 else none
       let ind := (isLet && n ≥ 4 && w2 == kCallind) || (w0 == kEval && n ≥ 3 && w1 == kCallind)
       let first : Nat := if isLet then 2 else 1
-      match l.zipIdx.foldlK (fun (acc : Option (List (List Nat) × List (List Nat))) (wq : W × Nat) =>
+      match l.zipIdx.foldlK (fun (acc : Option (Bool × List (List Nat) × List (List Nat))) (wq : W × Nat) =>
           let wk := wq.1; let q := wq.2
           match acc with
           | none => none
-          | some (chs, lts) =>
+          | some (apart, chs, lts) =>
             if Nat.blt q first || (rootOf wk).isNone then acc else
             let p := canonP c 16 (wordOf wk)
-            if rootOf (encB p) != kr then acc else
-            let lts := if lends then p :: lts else lts
-            if !after then some (chs, lts) else
+            let pr := rootOf (encB p)
+            let own := pr == kr
+            if !own && !(pr.isSome && hs.anyK fun h => rootOf (encB h) == pr) then acc else
+            let lts := if lends && own then p :: lts else lts
+            let apart := apart || (lends && !own && !meetsB hs p true)
+            if !after then some (apart, chs, lts) else
             let same := aboveB kp p
             let chg := ind || (match ci with
               | some ci => Nat.ble (ci + 2) q && (changedB (sumOf c.tops (l.getD ci 0)) (q - (ci + 2)) ||
@@ -5072,12 +5103,15 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
                         | none => false)
                     | none => false))
               | none => false)
-            if chg && !same then none
+            if !own then
+              (if (chg && !meetsB hs p false) || (q == 1 && w0 == kAssign && !meetsB hs p true) then none
+               else some (apart, chs, lts))
+            else if chg && !same then none
             else if q == 1 && w0 == kAssign && !aboveB p kp && !same then none
-            else some (if chg then p :: chs else chs, lts)) (some (chs, lts)) with
+            else some (apart, if chg then p :: chs else chs, lts)) (some (apart, chs, lts)) with
       | none => false
-      | some (chs, lts) => go after' each chs lts r
-  go false false [] [] c.body
+      | some (apart, chs, lts) => go after' each apart chs lts r
+  go false false false [] [] c.body
 
 /-- (AGORA-2252, the translator's `__field_name`) Is variable `k` a name of the
     program's own, bound by `let y use vZ/f`, that owns nothing (no owning

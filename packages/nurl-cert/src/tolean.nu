@@ -10284,13 +10284,58 @@ $ `marks.nu`
 // Is place `a` the place `b`, or one that holds it? (C.Elab's aboveB.)
 @ __above s a s b → b { ^ | ( __eq a b ) ( __sw b ( string_data ( __f1 `%/` a ) ) ) }
 
+// (AGORA-2252) The places that `kr` is an element of: what the call that hands
+// it back is given (`let kr call vec_at__T 2 v0/blocks v2`), or what a loop goes
+// over; and the places those are elements of. (C.Elab's holdersB.)
+@ __holders TlMod m i p i kr → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : ( Vec i ) todo ( __vec1 kr )
+    : i nl ( __nl m p )
+    : ~ i h 0
+    ~ & < h ( vec_len [i] todo ) < h 16 {
+        : i r ( vec_at [i] todo h )
+        : ~ i l ? ( __vhas m p r ) ( __next_line m p r 0 ) nl
+        ~ < l nl {
+            : i lw ( __nw m p l )
+            : ~ i q lw
+            ? & > lw 2 == ( __nid ( __wd m p l 1 ) ) r {
+                ? & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `call` ) {
+                    ? & == 1 ( __vkind m p r ) != 0 & ( __vflags_raw m p r ) 4096 {} { = q 5 }
+                } {}
+                ? & == lw 3 ( __eq ( __wd m p l 0 ) `foreach` ) { = q 2 } {}
+            } {}
+            ~ < q lw {
+                ? >= ( __root_id ( __wd m p l q ) ) 0 {
+                    : String c ( __canon m p ( __wd m p l q ) )
+                    : i cr ( __root_id ( string_data c ) )
+                    ? ! ( __in todo cr ) { ( vec_push [i] todo cr ) } {}
+                    ( vec_push [String] out c )
+                } {}
+                = q + q 1
+            }
+            = l ( __next_line m p r + l 1 )
+        }
+        = h + h 1
+    }
+    ^ out
+}
+
+// Is place `c` one of `hs`, or under one; with `up`, or above one? (C.Elab's
+// underB, meetsB.)
+@ __meets ( Vec String ) hs s c b up → b {
+    ~ h hs { ? | ( __above ( string_data h ) c ) & up ( __above c ( string_data h ) ) { ^ T } {} }
+    ^ F
+}
+
 // (AGORA-2252) After the name `k` for a field is bound, does nothing but what
 // it names change in the struct that holds the field? A loan in the term is of
 // the whole struct (AGORA-2256): a change of a sibling field, or of the struct
 // by a function that is handed it, would end the name, and a change through the
 // name would end what views a sibling. nurlc follows the path and accepts such
 // a program, so the function is assumed, not refused. A value given to the
-// struct whole, or to the field itself, does end the name.
+// struct whole, or to the field itself, does end the name. Where the struct is an
+// element, the same is asked of what holds it (`__holders`): a change of the Vec
+// it is in ends the name, one of a field beside that Vec does in the term only.
 // (C.Elab's undisturbedB.)
 @ __undisturbed TlMod m i p i k → b {
     : i nl ( __nl m p )
@@ -10301,6 +10346,10 @@ $ `marks.nu`
     // (the places the name changes, and every place of the struct that is lent)
     : ( Vec String ) changed ( vec_new [String] )
     : ( Vec String ) lent ( vec_new [String] )
+    : ( Vec String ) hs ( __holders m p kr )
+    : ( Vec i ) hr ( vec_new [i] )
+    ~ h hs { ( vec_push [i] hr ( __root_id ( string_data h ) ) ) }
+    : ~ b apart F
     : ~ i l 0
     ~ < l nl {
         : i lw ( __nw m p l )
@@ -10316,19 +10365,27 @@ $ `marks.nu`
                 : s wk ( __wd m p l q )
                 ? >= ( __root_id wk ) 0 {
                     : String c ( __canon m p wk )
-                    ? == ( __root_id ( string_data c ) ) kr {
-                        ? lends { ( vec_push [String] lent ( string_clone c ) ) } {}
-                        ? after {
+                    : i cr ( __root_id ( string_data c ) )
+                    : b own == cr kr
+                    ? | own ( __in hr cr ) {
+                        ? lends {
+                            ? own { ( vec_push [String] lent ( string_clone c ) ) } { ? ! ( __meets hs ( string_data c ) T ) { = apart T } {} }
+                        } {}
+                        : ~ b chg & after ind
+                        ? & & after >= ci 0 >= q + ci 2 {
+                            : s cf ( __wd m p l ci )
+                            : i aj - q + ci 2
+                            : i cfi ( __mget . m names cf )
+                            ? ( __changed_by m cf aj ) { = chg T } {}
+                            ? >= cfi 0 { ? != 0 & ( __vflags m cfi aj ) 2 { = chg T } {} } {}
+                        } {}
+                        ? & after ! own {
+                            ? & chg ! ( __meets hs ( string_data c ) F ) { ^ F } {}
+                            ? & & == q 1 ( __eq w0 `assign` ) ! ( __meets hs ( string_data c ) T ) { ^ F } {}
+                        } {}
+                        ? & after own {
                             : b up ( __above ( string_data c ) ( string_data kp ) )
                             : b same ( __above ( string_data kp ) ( string_data c ) )
-                            : ~ b chg ind
-                            ? & >= ci 0 >= q + ci 2 {
-                                : s cf ( __wd m p l ci )
-                                : i aj - q + ci 2
-                                : i cfi ( __mget . m names cf )
-                                ? ( __changed_by m cf aj ) { = chg T } {}
-                                ? >= cfi 0 { ? != 0 & ( __vflags m cfi aj ) 2 { = chg T } {} } {}
-                            } {}
                             ? chg { ? same { ( vec_push [String] changed ( string_clone c ) ) } { ^ F } } {}
                             ? & & & == q 1 ( __eq w0 `assign` ) ! up ! same { ^ F } {}
                         } {}
@@ -10341,8 +10398,9 @@ $ `marks.nu`
         = l + l 1
     }
     ? > ( vec_len [String] changed ) 0 {
-        // (a parameter of a type with a destructor is frozen in the model)
-        ? | each & == ( __vkind m p kr ) 0 ( __is_dtor m ( __vtyd m p kr `` ) ) { ^ F } {}
+        // (a parameter of a type with a destructor is frozen in the model; and a
+        // change through the name would end what is lent beside what holds it)
+        ? | | apart each & == ( __vkind m p kr ) 0 ( __is_dtor m ( __vtyd m p kr `` ) ) { ^ F } {}
     } {}
     : ~ i x 0
     ~ < x ( vec_len [String] changed ) {
