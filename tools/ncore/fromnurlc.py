@@ -149,6 +149,7 @@ class Reader:
         self.prog.zmove = set()        # named types a returned literal takes whole out of a local's field, zeroing it (h264)
         self.prog.udrop = set()        # named types whose drop is a use of the views they hold (§2.14)
         self.prog.handle_elem = {}     # a one-payload handle type -> its payload's type
+        self.prog.containers = {}      # any other generic type of the library's -> its type arguments (a HashMap)
         self.prog.shared = set()       # …the ones whose copies share the payload
         self.prog.share_handles = set()  # library handles whose copy is a share of one object (`h`)
         self.prog.thread_share = set() # handles a thread's closure captures as a share of its own (§6.5)
@@ -338,6 +339,8 @@ class Reader:
                 if info.base == "Arc":
                     self.prog.arcs.add(name)
                 return ("named", name, ())
+            if info.targs and self.librarys(info):
+                self.prog.containers[name] = [self.conv(a) for a in info.targs]
             if info.variants:
                 self.prog.enums[name] = [(v, list(pts)) for v, pts in info.variants]
                 self.prog.enums[name] = [(v, [self.conv(p) for p in pts]) for v, pts in info.variants]
