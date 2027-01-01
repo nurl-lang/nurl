@@ -6,6 +6,7 @@
 // bytes a place, trees eight bytes each, sorted into squares and shuffled within them, so
 // that the first tenth of a square is a thinner wood of the same kind.
 
+$ `stdlib/std/par.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -350,24 +351,29 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 }
 
 @ __pines i seed f autumn ( Vec TreeForm ) forms → ( Vec PineTree ) {
-    : ( Vec PineTree ) out ( vec_new [PineTree] )
-    : ~ Habitat h ( habitat_new )
-    = . h rich 0.35
-    = . h year autumn
+    : i n 14
+    // (each on a thread of its own: an old one takes a second to grow)
+    : ( Vec PineTree ) out ( par_map_index [PineTree] n n \ i k → PineTree { ^ ( __pine_of seed autumn k ) } )
     : ~ i k 0
-    // (the last two died long ago)
-    ~ < k 14 {
-        : i years ?? k { 0 → 7 1 → 12 2 → 16 3 → 24 4 → 40 5 → 40 6 → 66 7 → 66 8 → 95 9 → 115 10 → 52 11 → 150 12 → 120 _ → 60 }
-        : i closed ?? k { 0 → 0 1 → 10 2 → 0 3 → 40 4 → 45 5 → 8 6 → 50 7 → 8 8 → 50 9 → 12 10 → 26 11 → 30 12 → 10 _ → 20 }
-        : ~ PineWays w ( pine_ways h # f years / # f closed 100.0 + seed * 31 k )
-        = . w browsed ? == k 2 3 0
-        : ~ PineTree p ( pine_grow w )
-        ? >= k 12 { = p ( pine_dead p ? == k 12 13 9 ) } {}
-        ( vec_push [TreeForm] forms @ TreeForm { PINE ( pine_height p ) F years closed . w browsed >= k 12 } )
-        ( vec_push [PineTree] out p )
+    ~ < k n {
+        : PineTree p ( vec_at [PineTree] out k )
+        ( vec_push [TreeForm] forms @ TreeForm { PINE ( pine_height p ) F # i . . p ways years # i ( float_floor + 0.5 * 100.0 . . p ways closed ) . . p ways browsed >= k 12 } )
         = k + k 1
     }
     ^ out
+}
+
+@ __pine_of i seed f autumn i k → PineTree {
+    : ~ Habitat h ( habitat_new )
+    = . h rich 0.35
+    = . h year autumn
+    : i years ?? k { 0 → 7 1 → 12 2 → 16 3 → 24 4 → 40 5 → 40 6 → 66 7 → 66 8 → 95 9 → 115 10 → 52 11 → 150 12 → 120 _ → 60 }
+    : i closed ?? k { 0 → 0 1 → 10 2 → 0 3 → 40 4 → 45 5 → 8 6 → 50 7 → 8 8 → 50 9 → 12 10 → 26 11 → 30 12 → 10 _ → 20 }
+    : ~ PineWays w ( pine_ways h # f years / # f closed 100.0 + seed * 31 k )
+    = . w browsed ? == k 2 3 0
+    : PineTree p ( pine_grow w )
+    // (the last two died long ago)
+    ^ ? >= k 12 ( pine_dead p ? == k 12 13 9 ) p
 }
 
 // Every form near by and further off, and stones.
