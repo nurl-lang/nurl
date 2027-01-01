@@ -71,7 +71,7 @@ $ `tv_core.nu`
             : b names ( ll_names_marked ( string_data ( vec_at [String] ls j ) ) slot marks )
             : b of_jc ( string_contains ( vec_at [String] ls j ) `%__jc` )
             : String l ( __tz_word ( vec_at [String] ls j ) || names of_jc )
-            ? && names ! ( __tz_leaves_null l ) {
+            ? && names || ! ( __tz_leaves_null l ) && == 2 ( __tz_entry l ) ( ll_map_has slot ( string_data ( ll_last_word ( string_data l ) ) ) ) {
                 : ( Vec String ) rs ( vec_new [String] )
                 ( ll_find_regs ( string_data l ) rs )
                 : ~ i k 0
@@ -85,6 +85,25 @@ $ `tv_core.nu`
         }
         = b + b 1
     }
+    // (…and `null` is in it where it is registered: a slot of the frame's own, given `null` in the entry, above
+    // the registration)
+    : ( HashMap String i ) init ( __tz_given_null . ( vec_at [LlBlock] . f blocks 0 ) lines )
+    : ~ i frame_at -1
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( __tz_word ( vec_at [String] ls j ) F )
+            ? ( __tz_pushes l `nurl_jdrop_cloenv` ) {
+                : String s ( __tz_slot l )
+                ? ! ( __tz_null_by init s ? == b 0 j -1 ) { ( ll_map_set slot ( string_data s ) 0 ) } {}
+            } {}
+            ? && == b 0 ( __tz_pushes l `nurl_jframe_clo_drop` ) { = frame_at j } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
     // (the table: each owner slot it names)
     = b 0
     ~ && && frame table < b ( vec_len [LlBlock] . f blocks ) {
@@ -92,7 +111,7 @@ $ `tv_core.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             : String l ( __tz_word ( vec_at [String] ls j ) F )
-            ? && == 2 ( __tz_entry l ) != 1 ( ll_map_get slot ( string_data ( __tz_stored l ) ) ) { = table F } {}
+            ? && == 2 ( __tz_entry l ) || != 1 ( ll_map_get slot ( string_data ( __tz_stored l ) ) ) ! ( __tz_null_by init ( __tz_stored l ) frame_at ) { = table F } {}
             = j + j 1
         }
         = b + b 1
@@ -150,10 +169,34 @@ $ `tv_core.nu`
 
 @ __tz_stored String l → String { ^ ( string_substr l 10 - ( nurl_str_find ( string_data l ) `, ptr %__jc` ) 10 ) }
 
+// The slots `%s = alloca i8*` of the entry `ls` that are given `null` there, each with the line that gives it.
+@ __tz_given_null ( Vec String ) ls → ( HashMap String i ) {
+    : ( HashMap String i ) made ( map_new [String i] )
+    : ( HashMap String i ) given ( map_new [String i] )
+    : ~ i j 0
+    ~ < j ( vec_len [String] ls ) {
+        : String l ( vec_at [String] ls j )
+        ? ( string_ends_with l ` = alloca i8*` ) { ( ll_map_set made ( string_data ( ll_first_word ( string_data l ) ) ) 1 ) } {}
+        ? ( string_starts_with l `  store i8* null, ` ) {
+            : String s ( ll_last_word ( string_data l ) )
+            ? && ( ll_map_has made ( string_data s ) ) ! ( ll_map_has given ( string_data s ) ) { ( ll_map_set given ( string_data s ) j ) } {}
+        } {}
+        = j + j 1
+    }
+    ^ given
+}
+
+// Is `s` given `null` above line `at` of the entry (-1: in the entry at all)?
+@ __tz_null_by ( HashMap String i ) init String s i at → b {
+    : i k ( ll_map_get init ( string_data s ) )
+    ^ && >= k 0 | < at 0 < k at
+}
+
 // Does line `l`, which names a slot of an environment, leave `null` in it?
 @ __tz_leaves_null String l → b {
     ? ( string_starts_with l `store i8* null, ` ) { ^ T } {}
-    ? == 2 ( __tz_entry l ) { ^ T } {}
+    // (its address in the frame's table, whose own places are no such slots)
+    ? == 2 ( __tz_entry l ) { ^ ! ( string_starts_with ( __tz_stored l ) `%__jc` ) } {}
     ? ( string_ends_with l ` = alloca i8*` ) { ^ T } {}
     ? ( __tz_pushes l `nurl_jdrop_cloenv` ) { ^ ! ( string_contains l `, ptr %` ) } {}
     ? ( string_starts_with l `call void @nurl_journal_forget_slot(ptr %` ) { ^ T } {}
@@ -241,10 +284,19 @@ $ `tv_core.nu`
     ? ! && == ( vec_len [String] gl ) 1 ( string_eq ( vec_at [String] gl 0 ) ( string_from `ret void` ) ) { ^ F } {}
     : ( Vec String ) jl ( __tz_body ( vec_at [LlFn] . m fns ji ) )
     ? != ( vec_len [String] jl ) 3 { ^ F } {}
-    : String call ( string_from `call void @` )
-    ( string_push_str call ( string_data gn ) )
-    ( string_push_str call `(%` )
-    ^ && && ( string_starts_with ( vec_at [String] jl 0 ) `%v = load %` ) ( string_starts_with ( vec_at [String] jl 1 ) ( string_data call ) ) ( string_eq ( vec_at [String] jl 2 ) ( string_from `ret void` ) )
+    // (`%v = load %T, ptr %p`, %p its parameter, and %v handed on)
+    : LlFn jf ( vec_at [LlFn] . m fns ji )
+    : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] jl 0 ) ) )
+    : LlCall c ( ll_parse_call ( string_data ( vec_at [String] jl 1 ) ) )
+    ? || || != 1 ( vec_len [String] . jf params ) != . ld status 1 != 1 ( vec_len [String] . c raw_args ) { ^ F } {}
+    : String want ( string_from `%` )
+    ( string_push_str want ty )
+    ? || ! ( string_eq . ld ptr ( vec_at [String] . jf params 0 ) ) ! ( string_eq . ld ty want ) { ^ F } {}
+    ( string_push_str want ` ` )
+    ( string_push_str want ( string_data . ld reg ) )
+    : String callee ( string_from `@` )
+    ( string_push_str callee ( string_data gn ) )
+    ^ && && ( string_eq . c callee callee ) ( string_eq ( string_trim ( vec_at [String] . c raw_args 0 ) ) want ) ( string_eq ( vec_at [String] jl 2 ) ( string_from `ret void` ) )
 }
 
 // The lines of a function of one block.

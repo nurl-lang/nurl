@@ -181,6 +181,11 @@ $ `llvm_ir.nu`
     ~ < b nb { ( vec_push [( Vec String )] held ( __ts_nothing ns ) ) ( vec_push [b] met == b 0 ) = b + b 1 }
     // (every block is gone through until nothing changes: what is read last is then so for all paths)
     : ( Vec i ) from ( __ts_from succs nb )
+    // (a block is gone through again only where what it starts from has changed: __ts_root)
+    : ( Vec i ) root ( vec_new [i] )
+    : ( Vec b ) todo ( vec_new [b] )
+    = b 0
+    ~ < b nb { ( vec_push [i] root ( __ts_root from b ) ) ( vec_push [b] todo T ) = b + b 1 }
     : ~ b more T
     : ~ i round 0
     ~ more {
@@ -189,7 +194,8 @@ $ `llvm_ir.nu`
         ? > round 60 { ^ F } {}
         = b 0
         ~ < b nb {
-            ? ( vec_at [b] met b ) {
+            ? && ( vec_at [b] met b ) ( vec_at [b] todo b ) {
+                ( vec_set [b] todo b F )
                 : ~ ( HashMap String i ) at ( map_new [String i] )
                 : ~ ( Vec String ) txt ( vec_new [String] )
                 : ~ ( Vec String ) st ( __ts_seed g held from b at txt )
@@ -203,8 +209,8 @@ $ `llvm_ir.nu`
                         ( vec_set [( Vec String )] held x ( vec_clone [String] st ) )
                         = more T
                     } {
+                        : ( Vec String ) hx ( vec_at [( Vec String )] held x )
                         : ~ b changed F
-                        : ~ ( Vec String ) hx ( vec_clone [String] ( vec_at [( Vec String )] held x ) )
                         : ~ i q 0
                         ~ < q ns {
                             ? && > ( string_len ( vec_at [String] hx q ) ) 0 ! ( string_eq ( vec_at [String] hx q ) ( vec_at [String] st q ) ) {
@@ -213,7 +219,11 @@ $ `llvm_ir.nu`
                             } {}
                             = q + q 1
                         }
-                        ? changed { ( vec_set [( Vec String )] held x hx ) = more T } {}
+                        ? changed {
+                            = more T
+                            = q 0
+                            ~ < q nb { ? == x ( vec_at [i] root q ) { ( vec_set [b] todo q T ) } {} = q + q 1 }
+                        } {}
                     }
                     = k + k 1
                 }
@@ -491,6 +501,18 @@ $ `llvm_ir.nu`
     : String z ( string_from `=0 ` )
     ( string_push_str z ( string_data x ) )
     ^ ? ( ll_map_has at ( string_data z ) ) 0 -1
+}
+
+// The block whose state __ts_seed begins from for block `b`; -1 where it begins from nothing.
+@ __ts_root ( Vec i ) from i b → i {
+    : ( Vec i ) way ( vec_new [i] )
+    : ~ i x b
+    ~ && < ( vec_len [i] way ) 12 >= ( vec_at [i] from x ) 0 {
+        = x ( vec_at [i] from x )
+        ? | == x b ( __ts_has way x ) { ^ -1 } {}
+        ( vec_push [i] way x )
+    }
+    ^ x
 }
 
 // What the slots hold where block `b` begins, and in `at` and `txt` what the one way there told, from

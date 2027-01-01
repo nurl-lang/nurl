@@ -2051,10 +2051,10 @@ $ `tv_take.nu`
 
 // Is what register `r` has, handed back by the last line of `ls`, read out of memory that the
 // function only looks into, by the last of its lines that does anything? The memory is reached
-// through what the function is lent, by numbers and globals alone; the parameters that lead to it
-// are added to `by`. A value of the function's own is in no such memory, and nothing that is let go
+// through what the function is lent, by numbers and globals alone; the registers that lead to it,
+// parameters among them, are added to `by`. A value of the function's own is in no such memory, and nothing that is let go
 // after the read can take it away.
-@ __tv_out_of_lent TvCtx ctx LlMod m TvPtrInfo pi ( Vec String ) ls s r inout ( Vec String ) by → b {
+@ __tv_out_of_lent TvCtx ctx LlMod m TvPtrInfo pi ( Vec String ) ls s r ( HashMap String i ) by → b {
     : String def ( string_from `  ` )
     ( string_push_str def r )
     ( string_push_str def ` = load ` )
@@ -2084,12 +2084,14 @@ $ `tv_take.nu`
 // Is address `p` one in the function's own frame?
 @ __tv_in_frame TvPtrInfo pi s p → b { ^ ( ll_map_has . pi local ( string_data ( __tv_addr_root pi p ) ) ) }
 
-// Does value `v` come of parameters (added to `by`), numbers and globals alone: read out of memory,
+// Does value `v` come of parameters, numbers and globals alone: read out of memory,
 // a part of one, or handed back by a call as an address or a borrow?
-@ __tv_lent_way TvCtx ctx LlMod m TvPtrInfo pi s v inout ( Vec String ) by i deep → b {
-    ? ! ( ll_is_reg v ) { ^ T } {}
+@ __tv_lent_way TvCtx ctx LlMod m TvPtrInfo pi s v ( HashMap String i ) by i deep → b {
+    // (each asked once: where one is another's, it is so for all)
+    ? || ! ( ll_is_reg v ) ( ll_map_has by v ) { ^ T } {}
     ? > deep 24 { ^ F } {}
-    ? ( ll_map_has . pi params v ) { ( vec_push [String] by ( string_from v ) ) ^ T } {}
+    ( ll_map_set by v 1 )
+    ? ( ll_map_has . pi params v ) { ^ T } {}
     : i di ( ll_map_get . pi def_idx v )
     ? < di 0 { ^ F } {}
     : String d ( string_trim ( vec_at [String] . pi def_rhs di ) )
@@ -8229,7 +8231,6 @@ $ `tv_take.nu`
     }
     : ( HashMap String i ) def_idx ( map_new [String i] )
     : ( Vec String ) def_rhs ( vec_new [String] )
-    : ( Vec String ) def_op ( vec_new [String] )
     : ( Vec String ) all_lines ( vec_new [String] )
     // What the lines load and store, taken up as each is read below: the loads of a flag
     // (%r = load i1, %f), those of any type, and the stores
@@ -8364,21 +8365,15 @@ $ `tv_take.nu`
                     } {}
                 } {}
             } {}
-            // def_idx / def_rhs / def_op
+            // def_idx / def_rhs
             : ( Slice u ) lt ( slice_of_str ls )
             : ~ i rhs_st 0
             ?? ( ll_lhs_reg lt rhs_st ) {
                 T lr → {
                     : String rhs ( ll_cut lt rhs_st - ( slice_len [u] lt ) rhs_st )
                     ( ll_map_set def_idx ( string_data lr ) ( vec_len [String] def_rhs ) )
-                    : ~ String fw ( ll_first_word ( string_data rhs ) )
-                    ? | | ( nc_is fw `tail` ) ( nc_is fw `musttail` ) ( nc_is fw `notail` ) {
-                        : String rest_w ( string_trim ( string_substr rhs ( string_len fw ) - ( string_len rhs ) ( string_len fw ) ) )
-                        = fw ( ll_first_word ( string_data rest_w ) )
-                    } {}
                     ? ! raw_made { = raw_made ( __tv_may_make_raw ( string_data rhs ) ) } {}
                     ( vec_push [String] def_rhs rhs )
-                    ( vec_push [String] def_op fw )
                 }
                 F → {}
             }
@@ -8456,8 +8451,9 @@ $ `tv_take.nu`
     = li 0
     ~ & < li nall > ( map_len [String i] i1_alloca ) 0 {
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
-        // a line naming no i1 alloca is not read further
-        ? ( ll_names_marked ls i1_alloca i1_marks ) {
+        // a line naming no i1 alloca is not read further, nor a load: the one register it names is where it
+        // reads (it has been read as one above)
+        ? && != 1 ( vec_at [i] lkind li ) ( ll_names_marked ls i1_alloca i1_marks ) {
             : ( Slice u ) lt ( slice_of_str ls )
             : ~ i rhs_st 0
             : String lhs_e ?? ( ll_lhs_reg lt rhs_st ) { T r → r F → ( string_new ) }
@@ -11738,8 +11734,8 @@ $ `tv_take.nu`
                                     : ~ b is_view F
                                     ? sv_reg {
                                         : i di ( ll_map_get . pinfo def_idx sv )
-                                        ? & >= di 0 ( nc_is ( vec_at [String] def_op di ) `call` ) { = is_call T } {}
-                                        ? & & & >= di 0 ( nc_is ( vec_at [String] def_op di ) `load` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) {
+                                        ? & >= di 0 ( __tv_is_call_rhs ( vec_at [String] . pinfo def_rhs di ) ) { = is_call T } {}
+                                        ? & & & >= di 0 ( string_starts_with ( vec_at [String] . pinfo def_rhs di ) `load ` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) {
                                             // (only a load from memory rooted outside the
                                             // frame, a pointer parameter's or a global's: a
                                             // field of a tracked local is that local's, and
@@ -12568,7 +12564,7 @@ $ `tv_take.nu`
                                     // the outer result is that value by a second name)
                                     : i wd ( ll_map_get . pinfo def_idx ( string_data wa ) )
                                     : i wvs ( ll_map_get . meta reg_slot ( string_data wa ) )
-                                    ? && && >= wd 0 >= wvs 0 && ( nc_is ( vec_at [String] def_op wd ) `call` ) == ( vec_at [i] . abs sk wvs ) SS_LIVE {
+                                    ? && && >= wd 0 >= wvs 0 && ( __tv_is_call_rhs ( vec_at [String] . pinfo def_rhs wd ) ) == ( vec_at [i] . abs sk wvs ) SS_LIVE {
                                         ( ll_map_set . meta reg_slot cres wvs )
                                         ? ( ll_map_has . meta reg_maybe ( string_data wa ) ) { ( ll_map_set . meta reg_maybe cres 1 ) } {}
                                     } {}
@@ -13000,24 +12996,26 @@ $ `tv_take.nu`
                                                 // (said to be lent on every call, and read out of memory that
                                                 // is reached through what the function is lent: each
                                                 // parameter it is reached through is there still)
-                                                : ~ ( Vec String ) by ( vec_new [String] )
-                                                : b out_of && && < says 0 ( ll_map_has . ctx ret_brw fkey ) ( __tv_out_of_lent ctx m pinfo . blk lines rr by )
-                                                : ~ b is_there out_of
-                                                : ~ i bk 0
-                                                ~ < bk ( vec_len [String] by ) {
-                                                    : ~ i pj 0
-                                                    ~ < pj ( vec_len [i] param_slots ) {
-                                                        ? ( nc_is ( vec_at [String] . f params ( vec_at [i] param_index pj ) ) ( string_data ( vec_at [String] by bk ) ) ) {
-                                                            : i bvs ( vec_at [i] param_slots pj )
-                                                            ? == ( vec_at [i] . abs sk bvs ) SS_LENT {
-                                                                : TvOp bro @ TvOp { OP_READ bvs 0 }
-                                                                ( vec_push [TvOp] ops bro )
-                                                                : b _br ( tv_step_abs abs bro )
-                                                            } { = is_there F }
-                                                        } {}
-                                                        = pj + pj 1
-                                                    }
-                                                    = bk + bk 1
+                                                : ( HashMap String i ) by ( map_new [String i] )
+                                                : ~ b is_there && && < says 0 ( ll_map_has . ctx ret_brw fkey ) ( __tv_out_of_lent ctx m pinfo . blk lines rr by )
+                                                // (where the summary says whose the result is, it is one of theirs: a caller
+                                                // holds those, and no other, while it has the result)
+                                                : ~ i pj 0
+                                                ~ && is_there < pj ( vec_len [String] . f params ) {
+                                                    ? && && ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) ) ( ll_map_has . ctx lend_of fkey ) ! ( tv_result_lends ctx fkey pj ) { = is_there F } {}
+                                                    = pj + pj 1
+                                                }
+                                                = pj 0
+                                                ~ && is_there < pj ( vec_len [i] param_slots ) {
+                                                    ? ( ll_map_has by ( string_data ( vec_at [String] . f params ( vec_at [i] param_index pj ) ) ) ) {
+                                                        : i bvs ( vec_at [i] param_slots pj )
+                                                        ? == ( vec_at [i] . abs sk bvs ) SS_LENT {
+                                                            : TvOp bro @ TvOp { OP_READ bvs 0 }
+                                                            ( vec_push [TvOp] ops bro )
+                                                            : b _br ( tv_step_abs abs bro )
+                                                        } { = is_there F }
+                                                    } {}
+                                                    = pj + pj 1
                                                 }
                                                 ? is_there { = ret_lent T } {
                                                     : i ts ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta rr )

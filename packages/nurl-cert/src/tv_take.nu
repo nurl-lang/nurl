@@ -120,7 +120,13 @@ $ `tv_own.nu`
 @ __tk_next ( Vec String ) ls i at → i {
     : ~ i j at
     ~ < j ( vec_len [String] ls ) {
-        ? ( string_contains ( vec_at [String] ls j ) ` = call i1 @__nurl_view_take(` ) { ^ j } {}
+        // (`  %r12 = call …`: asked of every line, past the register alone)
+        : String l ( vec_at [String] ls j )
+        ? && > ( string_len l ) 40 == ( string_get l 2 ) 37 {
+            : ~ i k 3
+            ~ && < k 24 != ( string_get l k ) 32 { = k + k 1 }
+            ? && == ( string_get l + k 11 ) 64 ( ll_at ( slice_of_str ( string_data l ) ) k ` = call i1 @__nurl_view_take(` ) { ^ j } {}
+        } {}
         = j + j 1
     }
     ^ -1
