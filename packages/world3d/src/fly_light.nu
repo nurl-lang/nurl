@@ -231,7 +231,8 @@ void main() {
         float bog = smoothstep(0.70, 0.86, s.g) * (1.0 - 0.7 * smoothstep(0.75, 0.95, s.r)); float dry = 1.0 - smoothstep(0.35, 0.60, s.g);
         float lichen = dry * smoothstep(0.30, 0.06, s.r) * smoothstep(0.30, 0.52, p + 0.25 * (q - 0.5) + 0.25 * (0.15 - s.r));
         float moss = smoothstep(0.10, 0.34, s.r) * (1.0 - 0.72 * smoothstep(0.62, 0.84, s.r)) * smoothstep(0.26, 0.50, p + 0.30 * (q - 0.5) + 0.12) * (1.0 - bog);
-        vec3 moss_c = mix(vec3(0.062, 0.082, 0.016), vec3(0.105, 0.112, 0.022), smoothstep(0.40, 0.62, fine.b)); vec3 peat = mix(vec3(0.120, 0.140, 0.028), vec3(0.150, 0.060, 0.030), smoothstep(0.52, 0.66, texture(t_detail, v_at.zx / 11.0).b));
+        vec3 moss_c = mix(vec3(0.062, 0.082, 0.016), vec3(0.105, 0.112, 0.022), smoothstep(0.40, 0.62, fine.b)); // (green peat moss, yellow where it is wettest, brown and red on the tussocks)
+        float t1 = texture(t_detail, v_at.zx / 11.0).b * 0.55 + texture(t_detail, (v_at.xz + v_at.zx * 0.4) / 47.0).b * 0.45; float t2 = texture(t_detail, v_at.xz / 173.0 + 0.3).b; vec3 peat = mix(vec3(0.098, 0.122, 0.030), vec3(0.150, 0.146, 0.042), smoothstep(0.40, 0.62, t2)); peat = mix(peat, vec3(0.128, 0.074, 0.036), smoothstep(0.50, 0.64, t1) * (0.35 + 0.45 * smoothstep(0.58, 0.40, t2)) * exp(-d / 900.0));
         base = mix(base, base * vec3(0.72, 0.62, 0.50), smoothstep(0.78, 0.95, s.r)); base = mix(base, moss_c * grainy, moss * 0.88); base = mix(base, vec3(0.118, 0.124, 0.098) * grainy, lichen * 0.80); base = mix(base, peat * grainy, bog * 0.9);
         c += (k.y + k.z) * base;
     }

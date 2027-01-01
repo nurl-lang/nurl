@@ -7,6 +7,7 @@
   each where its soil, water and latitude let it grow, with dwarf shrubs, ferns, grasses, herbs
   and mosses under them, and reeds and water lilies in the shallows. P saves what is seen as a
   PNG. `fly_pack` (`src/fly.nu`) gives such a world as bytes.
+- A tenth of the land is mire: open bogs with pools, strings and islands of wood.
 - On foot (`R`, or Run on the page): somebody of 1.70 m walks, runs, jumps, falls, wades, swims
   and dives there. Feet hold on slopes up to some 43 degrees and slide on steeper ones; trunks
   and stones are in the way.

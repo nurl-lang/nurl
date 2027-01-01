@@ -8,6 +8,9 @@
 - `sites.nu`: what each place is to a plant. `habitat_at` gives soil, water, light and slope,
   in the shares forest types have in Finland; `tree_odds` says which species stand there and
   `wood_years` how old the wood is.
+- Mires (`mires.nu`, `Plan.mires`, 0 … 1; 0, as `plan_new` has it, leaves the land as it was):
+  small waters grown over, and plains of some hundred metres round them with a net of strings,
+  wet hollows, pools and wooded islands. Peat feeds plants little (`habitat_at`).
 - `log_part_in`: a fallen trunk of as many sides and rings as asked for.
 - Trees stand straight, as most do; one in two hundred is bent for good (`BENT_SHARE`,
   `growth_bent`). Until now each species had a few forms, some of them bent, so a wood was

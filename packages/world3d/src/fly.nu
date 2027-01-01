@@ -32,6 +32,7 @@ $ `deps/flora/src/pine.nu`
     = . p trees + 260.0 * 0.16 . p relief
     = . p snow * . p relief ( rand_between seed 5 0.62 1.05 )
     = . p autumn ( f_smoothstep 0.35 0.75 ( rand_u01 seed 6 ) )
+    = . p mires 1.0
     ^ p
 }
 

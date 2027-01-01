@@ -161,6 +161,34 @@ $ `src/worldgen.nu`
     ( check flies `a flock stays together, in the air` )
 }
 
+// Mires: level, wet, dry enough to stand on, and no water has moved for them.
+@ mire_checks GpuKit kit Plan p0 World dry → v {
+    : ~ Plan p p0
+    = . p mires 1.0
+    : World w ( world_new kit p )
+    : i n . p n
+    : ~ i peat 0
+    : ~ i wet 0
+    : ~ i level 0
+    : ~ i higher 0
+    : ~ i k + n 1
+    ~ < k - * n n + n 1 {
+        : f y # f ( vec_at [f32] . w land k )
+        : f o # f ( vec_at [f32] . w water k )
+        ? & > y + o 0.01 < y + o 0.45 {
+            = peat + peat 1
+            ? > # f ( vec_at [f32] . w moist k ) 0.6 { = wet + wet 1 } {}
+            ? < ( float_abs - # f ( vec_at [f32] . w land + k 1 ) y ) 0.5 { = level + level 1 } {}
+        } {}
+        ? > o + # f ( vec_at [f32] . dry water k ) 0.05 { ? > o y { ? <= # f ( vec_at [f32] . dry water k ) # f ( vec_at [f32] . dry land k ) { = higher + higher 1 } {} } {} } {}
+        = k + k 1
+    }
+    : f all # f * n n
+    ( check > / # f peat all 0.01 `a hundredth of the land and more is mire` )
+    ( check & > * 10 wet * 8 peat > * 10 level * 9 peat `mires are wet and level` )
+    ( check < / # f higher all 0.01 `and hardly anything but their pools is flooded for them` )
+}
+
 @ main → i {
     : GpuKit kit ( gk_open_best )
     ? ( gk_ok kit ) {} { ( nurl_println `no device` ) ^ 1 }
@@ -173,6 +201,7 @@ $ `src/worldgen.nu`
     : World v ( world_new kit p )
     ( check & & ( same . w land . v land ) ( same . w water . v water ) ( same . w moist . v moist ) `the same seed, the same world` )
     ( stand_checks kit w )
+    ( mire_checks kit p w )
     ( path_checks w )
     ( plant_checks )
     : Part short ( log_part_in 1 0.5 0.16 8 1.0 )

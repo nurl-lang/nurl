@@ -18,11 +18,11 @@ void main() {
     vec4 k = textureLod(t_kinds, to_uv(p), 1.0); vec4 nm = textureLod(t_normal, to_uv(p), 1.0); vec2 s = texture(t_site, p / land.x + 0.5).rg; float wood = smoothstep(0.25, 0.42, nm.a);
     vec3 c = mix(vec3(1.0, 0.965, 0.80), vec3(1.0), wood); c = mix(c, vec3(0.86, 0.855, 0.84), smoothstep(0.45, 0.7, k.x) * (1.0 - 0.7 * wood)); c = mix(c, vec3(0.94, 0.97, 1.0), smoothstep(0.4, 0.7, k.w));
     // mires: blue lines from west to east, broken where trees stand
-    float mire = smoothstep(0.76, 0.82, s.g) * smoothstep(0.10, 0.05, steep) * step(k.x, 0.4); float row = p.y / 28.0; float dash = step(fract(p.x / 90.0 + 0.5 * mod(floor(row), 2.0)), mix(1.0, 0.55, wood)); c = mix(c, vec3(0.25, 0.60, 0.86), mire * dash * line(row, 0.9) * 0.85);
+    float mire = smoothstep(0.76, 0.82, s.g) * (1.0 - smoothstep(0.05, 0.10, steep)) * step(k.x, 0.4); float row = p.y / 28.0; float dash = step(fract(p.x / 90.0 + 0.5 * mod(floor(row), 2.0)), mix(1.0, 0.55, wood)); c = mix(c, vec3(0.25, 0.60, 0.86), mire * dash * line(row, 0.9) * 0.85);
     // cliffs: short strokes down the slope
     float cliff = smoothstep(1.35, 1.6, steep); vec2 along = vec2(-up.y, up.x) / max(steep, 1e-4); c = mix(c, vec3(0.12), cliff * 0.75 * smoothstep(0.35, 0.65, abs(fract(dot(p, floor(along * 4.0 + 0.5) / 4.0) / 11.0) - 0.5) * 2.0));
     vec3 brown = vec3(0.74, 0.42, 0.17); float room = 5.0 / max(steep, 1e-4) / m; c = mix(c, brown, line(h / 5.0, 0.5) * 0.85 * smoothstep(3.2, 6.0, room)); c = mix(c, brown, line(h / 25.0, mix(0.6, 1.15, smoothstep(1.5, 5.0, room))) * mix(0.75, 1.0, smoothstep(1.5, 5.0, room)) * smoothstep(0.5, 1.0, room));
-    float over = grid(t_water, p) - grid(t_height, p); float g = max(length(vec2(dFdx(over), dFdy(over))), 1e-5); float in_water = smoothstep(-0.5, 0.5, over / g); c = mix(c, vec3(0.72, 0.89, 1.0), in_water); c = mix(c, vec3(0.0, 0.47, 0.78), (1.0 - smoothstep(0.5, 1.5, abs(over) / g)) * step(-0.3, over) * step(over, 0.6));
+    float over = grid(t_water, p) - grid(t_height, p) - 0.2; float g = max(length(vec2(dFdx(over), dFdy(over))), 1e-5); float in_water = smoothstep(-0.5, 0.5, over / g); c = mix(c, vec3(0.72, 0.89, 1.0), in_water); c = mix(c, vec3(0.0, 0.47, 0.78), (1.0 - smoothstep(0.5, 1.5, abs(over) / g)) * step(-0.12, over) * step(over, 0.6));
     o = vec4(c, 1.0);
 }
 </script>

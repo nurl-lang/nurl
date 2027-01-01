@@ -211,7 +211,7 @@ if (o < -1e8f) { o = c - 4.0f; }
 ST(out, gid, c); ST(wat, gid, o);
 ` ) n )
     : GkBuf area ( grid_up kit . w area )
-    : ~ GkBuf open ( __near_water kit out wat n cell )
+    : ~ GkBuf open ( _near_within kit out wat n cell 130.0 )
     : GkBuf moist ( grid_buf kit n )
     : ~ GkCall m ( gk_call_new )
     ( gk_call_dev_in m `h` out ) ( gk_call_dev_in m `area` ( grid_blur kit area n 6 1.0 ) ) ( gk_call_dev_in m `open` open ) ( gk_call_dev m `out` moist ) ( gk_call_f64 m `cell` cell )
@@ -225,14 +225,14 @@ ST(out, gid, clamp(m, 0.0f, 1.0f));
     ^ @ Waters { ( grid_down kit out ) ( grid_down kit wat ) . lk lake . lk levels . lk sizes l ( grid_down kit ( grid_blur kit moist n 3 1.0 ) ) ( grid_down kit open ) }
 }
 
-// The distance to the nearest place under water, m; 130 where there is none near.
-@ __near_water GpuKit kit GkBuf land GkBuf wat i n f cell → GkBuf {
+// The distance to the nearest place under water, m; `most` where there is none near.
+@ _near_within GpuKit kit GkBuf land GkBuf wat i n f cell f most → GkBuf {
     : ~ GkBuf a ( grid_buf kit n )
     : ~ GkBuf b ( grid_buf kit n )
     : ~ GkCall c ( gk_call_new )
-    ( gk_call_dev_in c `h` land ) ( gk_call_dev_in c `wat` wat ) ( gk_call_dev c `out` a )
-    : b _r ( grid_run kit c `wg_wet` ( grid_src_h `ST(out, gid, LD(wat, gid) > at(x, z) ? 0.0f : 130.0f);` ) n )
-    : i rounds # i / 120.0 cell
+    ( gk_call_dev_in c `h` land ) ( gk_call_dev_in c `wat` wat ) ( gk_call_dev c `out` a ) ( gk_call_f64 c `most` most )
+    : b _r ( grid_run kit c `wg_wet` ( grid_src_h `ST(out, gid, LD(wat, gid) > at(x, z) ? 0.0f : (float)most);` ) n )
+    : i rounds # i / - most 10.0 cell
     : ~ i t 0
     ~ < t rounds {
         : ~ GkCall e ( gk_call_new )

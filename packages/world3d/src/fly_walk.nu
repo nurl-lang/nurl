@@ -34,6 +34,8 @@ function level(x, z) { const e = 0.5; return unit([land_at(x - e, z) - land_at(x
 // which way a river runs there, m/s
 function current(x, z) { const e = 4, a = [(reads(Q, x - e, z) - reads(Q, x + e, z)) / (2 * e), (reads(Q, x, z - e) - reads(Q, x, z + e)) / (2 * e)], l = Math.hypot(...a); if (l < 0.002) return [0, 0]; const fast = Math.min(2.2, 9 * Math.sqrt(l)) / l; return [a[0] * fast, a[1] * fast]; }
 
+// Peat gives way under the feet: how fast one gets on there, as a share.
+function soggy(x, z, ground, water) { return ground > water + 0.6 ? 1 : 1 - 0.38 * step(0.72, 0.9, soil_at(x, z)[1]); }
 // From flying to one's feet: one falls from where one is.
 function set_mode(on) {
     if (on === walking) return; walking = on; me.near = null;
@@ -66,7 +68,7 @@ function pace(h, w) {
     if (me.swim) { swim(h, w, go, water, ground); return; }
     const [n, , slope] = me.on ? (() => { const on = footing(p[0], p[2])[1], n = on ? [0, 1, 0] : level(p[0], p[2]); return [n, 0, Math.sqrt(1 - n[1] * n[1]) / n[1]]; })() : [[0, 1, 0], 0, 0];
     if (me.on) {
-        const rise = -(n[0] * go[0] + n[2] * go[1]) / n[1], wade = 1 - 0.74 * clamp(deep / DEEP, 0, 1), top = (w.fast ? RUN : WALK) * Math.exp(rise > 0 ? -1.6 * rise : 0.6 * rise) * wade * (me.down > 0 ? 0.15 : 1), drift = deep > 0.3 ? current(p[0], p[2]).map(c => c * clamp(deep / DEEP, 0, 1) * 0.5) : [0, 0];
+        const rise = -(n[0] * go[0] + n[2] * go[1]) / n[1], wade = 1 - 0.74 * clamp(deep / DEEP, 0, 1), top = (w.fast ? RUN : WALK) * Math.exp(rise > 0 ? -1.6 * rise : 0.6 * rise) * wade * soggy(p[0], p[2], ground, water) * (me.down > 0 ? 0.15 : 1), drift = deep > 0.3 ? current(p[0], p[2]).map(c => c * clamp(deep / DEEP, 0, 1) * 0.5) : [0, 0];
         // gravity along the slope, and what the feet do against it as far as they hold
         const t = [go[0] * top + drift[0], rise * top, go[1] * top + drift[1]], g = [FALL * n[1] * n[0], FALL * (n[1] * n[1] - 1), FALL * n[1] * n[2]], a = [0, 1, 2].map(i => (t[i] - v[i]) * 10 - g[i]), need = Math.hypot(...a);
         if (me.slip && Math.hypot(...v) < 0.7 && slope < GRIP * 0.92) me.slip = false; const hold = FALL * n[1] * (me.slip ? SLIDE : GRIP); if (need > hold && slope > 0.75) me.slip = true;
