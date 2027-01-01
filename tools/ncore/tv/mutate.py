@@ -137,6 +137,8 @@ def main():
         for l in open(o.known):
             # (`p.nu: …` is of the program p.nu alone: another may have a type of that name)
             m = re.match(r'(\S+\.nu): (.*)', l)
+            if m and not o.of:
+                sys.exit(f'mutate.py: {o.known} has lines of one program alone: name yours with --of')
             if l.strip() and l[0] != '#' and (not m or m[1] == o.of):
                 known.add(m[2] if m else l.rstrip('\n'))
     new = [s for s in out if s not in known]

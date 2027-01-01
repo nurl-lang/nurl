@@ -230,7 +230,7 @@ $ `tv_core.nu`
                 ? ( tv_vec_has_i put k ) { ^ F } {}
                 ( vec_push [i] put k )
             } {}
-            ? ( string_starts_with l `%__jc = alloca [` ) { = len ( __tz_num l 16 ) } { ? ( string_starts_with l `%__jc` ) {
+            ? ( string_starts_with l `%__jc = alloca [` ) { = len ? ( string_ends_with l ` x ptr]` ) ( __tz_num l 16 ) -1 } { ? ( string_starts_with l `%__jc` ) {
                     // (`%__jcK` is the address of entry K)
                     : i k ( __tz_num l 5 )
                     : String want ( string_from `%__jc` )

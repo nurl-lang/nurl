@@ -2506,6 +2506,7 @@ pnc1 a_part_used_after_its_slot_is_let_go "validated 0," '{/^  call void @__drop
 # …one of the parameter that the summary names (its `lkind` made to name the other)
 HGS="$(sed -n 's/^define .*@\(__nurl_fn\.__h2c_get_stream[a-z0-9_]*\)(.*/\1/p' "$TMP/pnc.ll" | head -1)"
 pnc1 a_part_of_the_parameter_that_is_lent "$ONE" '' "$HGS"
+pnc1 a_part_of_memory_at_an_address_that_is_another_s_number "validated 0," 's/^  ret %H2CStream %r[0-9]*$/  %zq = inttoptr i64 %.idx to %H2CStream*\n  %zr = load %H2CStream, %H2CStream* %zq\n  ret %H2CStream %zr/' "$HGS"
 sed -i "s/^\(sum\t${HGS#__nurl_fn.}\t.*\tlkind=\)20/\102/" "$TMP/pnc.core"
 pnc1 a_part_of_another_than_the_one_that_is_lent "validated 0," '' "$HGS"
 UAM="$ROOT/compiler/tests/mlkem_vectors.nu"
@@ -2526,6 +2527,7 @@ pnc1 no_owner_in_the_frame_s_table "$ONE" '' __nurl_fn.run_job
 pnc1 an_owner_in_the_frame_s_table_that_may_be_one "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr %__jc,.*$/&\n  %zq = call i8* @nurl_closure_clone(i8* null)\n  store i8* %zq, i8** %r10/' __nurl_fn.run_job
 pnc1 a_frame_s_table_of_more_pairs_than_it_has "validated 0," 's/^  store ptr inttoptr (i64 1 to ptr), ptr %__jc$/  store ptr inttoptr (i64 2 to ptr), ptr %__jc/' __nurl_fn.run_job
 pnc1 a_frame_s_table_of_a_long_number_of_pairs "validated 0," 's/^  store ptr inttoptr (i64 1 to ptr), ptr %__jc$/  store ptr inttoptr (i64 0000000010 to ptr), ptr %__jc/' __nurl_fn.run_job
+pnc1 a_frame_s_table_of_bytes "validated 0," 's/^  %__jc = alloca \[3 x ptr\]$/  %__jc = alloca [3 x i8]/' __nurl_fn.run_job
 "$NURLC" "$NUG" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUG" > "$TMP/pnc.core"
 pnc1 a_value_with_nothing_in_it_in_the_journal "$ONE" '' __nurl_fn.drop__Box__i64
 pnc1 a_value_in_the_journal_under_another_s_release "validated 0," 's/ptr @__jglue_Box__i64)/ptr @nurl_jdrop_cloenv)/' __nurl_fn.drop__Box__i64

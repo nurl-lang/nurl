@@ -2107,7 +2107,7 @@ $ `tv_take.nu`
     : String l ( __tv_as_line d )
     : LlLoad ld ( ll_parse_load ( string_data l ) )
     ? == . ld status 1 {
-        ? ( tl_number . ld ty ) { ^ T } {}
+        ? ( tl_number . ld ty ) { ( ll_map_del by v ) ^ ( __tv_number_way ctx m pi v by + deep 1 ) } {}
         ? ! ( __tv_in_frame pi ( string_data . ld ptr ) ) { ^ ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by + deep 1 ) } {}
         // (a slot that is given one value and no other)
         : String one ( __tv_one_stored pi ( string_data ( __tv_addr_root pi ( string_data . ld ptr ) ) ) )
@@ -2123,14 +2123,20 @@ $ `tv_take.nu`
         : ~ i k 0
         ~ < k ( vec_len [String] . c raw_args ) {
             : s a ( string_data ( vec_at [String] . c raw_args k ) )
-            ? ! ( tl_number ( __tv_typed_ty a ) ) {
-                ? ! ( __tv_lent_way ctx m pi ( string_data ( ll_last_word a ) ) by + deep 1 ) { ^ F } {}
-            } {}
+            : String w ( ll_last_word a )
+            // (a number may be a handle's word: whose it is counts, too)
+            ? ( tl_number ( __tv_typed_ty a ) ) {
+                ? ! ( __tv_number_way ctx m pi ( string_data w ) by + deep 1 ) { ( ll_map_set by `?` 1 ) } {}
+            } { ? ! ( __tv_lent_way ctx m pi ( string_data w ) by + deep 1 ) { ^ F } {} }
             = k + k 1
         }
         ^ T
     } {}
-    ? ( string_starts_with d `inttoptr ` ) { ^ T } {}
+    // (an address kept as a number)
+    ? ( string_starts_with d `inttoptr ` ) {
+        : i to ( nurl_str_find ( string_data d ) ` to ` )
+        ^ && > to 0 ( __tv_number_way ctx m pi ( string_data ( ll_last_word ( string_data ( string_substr d 0 to ) ) ) ) by + deep 1 )
+    } {}
     : String root ( __tv_addr_root pi v )
     ? ! ( nc_is root v ) { ^ ( __tv_lent_way ctx m pi ( string_data root ) by + deep 1 ) } {}
     ? ( string_starts_with d `extractvalue ` ) {
@@ -2139,6 +2145,35 @@ $ `tv_take.nu`
         ^ && == ( vec_len [String] rs ) 1 ( __tv_lent_way ctx m pi ( string_data ( vec_at [String] rs 0 ) ) by + deep 1 )
     } {}
     ^ F
+}
+
+// What number `v` is worked out of, added to `by`: an address may be kept as one, and a handle's word is one.
+// Not known where a slot on the way is given more than one value.
+@ __tv_number_way TvCtx ctx LlMod m TvPtrInfo pi s v ( HashMap String i ) by i deep → b {
+    ? || ! ( ll_is_reg v ) ( ll_map_has by v ) { ^ T } {}
+    ? > deep 24 { ^ F } {}
+    ( ll_map_set by v 1 )
+    ? ( ll_map_has . pi params v ) { ^ T } {}
+    : i di ( ll_map_get . pi def_idx v )
+    ? < di 0 { ^ F } {}
+    : LlLoad ld ( ll_parse_load ( string_data ( __tv_as_line ( vec_at [String] . pi def_rhs di ) ) ) )
+    ? == . ld status 1 {
+        ? ! ( __tv_in_frame pi ( string_data . ld ptr ) ) { ^ ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by + deep 1 ) } {}
+        : String one ( __tv_one_stored pi ( string_data ( __tv_addr_root pi ( string_data . ld ptr ) ) ) )
+        ^ && > ( string_len one ) 0 ( __tv_number_way ctx m pi ( string_data one ) by + deep 1 )
+    } {}
+    // (every register that the line names: a type's or a label's name is none)
+    : ( Vec String ) rs ( vec_new [String] )
+    ( ll_find_regs ( string_data ( vec_at [String] . pi def_rhs di ) ) rs )
+    : ~ i k 0
+    ~ < k ( vec_len [String] rs ) {
+        : s r ( string_data ( vec_at [String] rs k ) )
+        ? || ( ll_map_has . pi params r ) >= ( ll_map_get . pi def_idx r ) 0 {
+            ? || ( ll_map_has . pi local r ) ! ( __tv_number_way ctx m pi r by + deep 1 ) { ^ F } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
 }
 
 // (AGORA-2006) The registers that hold what a function owns, 1: its owning parameters, its
@@ -13024,7 +13059,7 @@ $ `tv_take.nu`
                                                 // holds those, and no other, while it has the result)
                                                 : ~ i pj 0
                                                 ~ && is_there < pj ( vec_len [String] . f params ) {
-                                                    ? && && ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) ) ( ll_map_has . ctx lend_of fkey ) ! ( tv_result_lends ctx fkey pj ) { = is_there F } {}
+                                                    ? && && || ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) ) ( ll_map_has by `?` ) ( ll_map_has . ctx lend_of fkey ) ! ( tv_result_lends ctx fkey pj ) { = is_there F } {}
                                                     = pj + pj 1
                                                 }
                                                 = pj 0
@@ -13082,7 +13117,7 @@ $ `tv_take.nu`
                         ^ ( __tv_res_unsup fname `returns a value other than a block its summary says the result lends` )
                     } {}
                     // (nor does a caller let go what it is told is a borrow on every call)
-                    ? && && ! ret_lent < says 0 && ( ll_map_has . ctx ret_brw fkey ) && > ( string_len . mr val_reg ) 0 ! ( __tv_around_number pinfo ( string_data . mr val_reg ) ) {
+                    ? && && ! ret_lent < says 0 && ( ll_map_has . ctx ret_brw fkey ) && > ( string_len . mr val_reg ) 0 || ( ll_map_has . ctx lend_of fkey ) ! ( __tv_around_number pinfo ( string_data . mr val_reg ) ) {
                         : String brl ( string_trim l )
                         ? ( tv_owns ctx m ( string_data ( __tv_typed_ty ( string_data ( string_substr brl 4 - ( string_len brl ) 4 ) ) ) ) ) {
                             ^ ( __tv_res_unsup fname `returns a value of its own where its summary says a borrow` )
