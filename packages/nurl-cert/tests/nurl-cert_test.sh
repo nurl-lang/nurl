@@ -7268,7 +7268,9 @@ $ `stdlib/core/slice.nu`
 NU
 "$C" certify "$UR/spf.nu" "${CA[@]}" > "$UR/spf.out" 2>&1; frc=$?
 # (an element of a slice `[T` read as the model holds it: the stub says the
-# change, as before; and so does that of a slice of owners)
+# change. One of a slice of owners releases what it puts over, which no signature
+# of a view says: it is not assumed, or an element kept across it would be
+# accepted, which nurlc refuses (AGORA-2264))
 cat > "$UR/spe.nu" <<'NU'
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -7309,12 +7311,15 @@ $ `stdlib/core/string.nu`
 }
 NU
 "$C" certify "$UR/spo.nu" "${CA[@]}" > "$UR/spo.out" 2>&1; orc=$?
+sed 's/^    ( put ( slice_from_vec/    : String e ( vec_at [String] v 0 )\n&/; s/( string_len ( vec_at \[String\] v 0 ) )/( string_len e )/' "$UR/spo.nu" > "$UR/spk.nu"
+"$C" certify "$UR/spk.nu" --core-only "${CA[@]}" > "$UR/spk.out" 2>&1; krc=$?
 if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/spu.out" && grep -q "term: Cert.elab" "$UR/spu.out" && [ "$(hasthru "$UR/spu.cert/manifest.json")" = "hasThru false" ] \
     && [ "$frc" = 0 ] && grep -q "term: Cert.elab" "$UR/spf.out" && grep -qE '\(\.sat [0-9]+ \(\.var [0-9]+\)\) \(\.seq \(\.seq \(\.assign [0-9]+ \(\.expr \.any\)\)' "$UR/spf.cert/Program.lean" \
     && [ "$erc" = 3 ] && [ "$(hasthru "$UR/spe.cert/manifest.json")" = "hasThru true" ] \
-    && [ "$orc" = 0 ] && [ "$(hasthru "$UR/spo.cert/manifest.json")" = "hasThru true" ]; then
-    ok "a value that holds a slice beside slice_put: accepted, a loop's element any number; a slice of owners and one read by its elements as before"
-else bad "a value that holds a slice beside slice_put (certify rc $crc, loop $frc, element $erc, owners $orc)"; tail -n 3 "$UR/spu.out" "$UR/spf.out" "$UR/spe.out" "$UR/spo.out"; fi
+    && [ "$orc" = 2 ] && grep -q "what a slice it is handed views, changed" "$UR/spo.out" \
+    && grep -q "string_len e" "$UR/spk.nu" && [ "$krc" = 2 ]; then
+    ok "a value that holds a slice beside slice_put: accepted, a loop's element any number; one read by its elements refused; a slice of owners not assumed"
+else bad "a value that holds a slice beside slice_put (certify rc $crc, loop $frc, element $erc, owners $orc, kept $krc)"; tail -n 3 "$UR/spu.out" "$UR/spf.out" "$UR/spe.out" "$UR/spo.out" "$UR/spk.out"; fi
 
 echo "== 3z11. a Vec of numbers handed twice to a function that only writes numbers in it (AGORA-2151)"
 cat > "$UR/two.nu" <<'NU'

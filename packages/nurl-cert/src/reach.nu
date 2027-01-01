@@ -382,7 +382,7 @@ $ `coreir.nu`
 // Is a word of summary `sm` one of a change to a parameter, or of a view or a
 // value left in one, that the callers of a closure type read off its codes?
 @ __rc_acts CoreSum sm → b {
-    : [s ks [ s | `drops` `mutates` `reallocs` `ireallocs` `thru` `replaces` `sink` `keeps` `stores` `escapes` ]
+    : [s ks [s | `drops` `mutates` `reallocs` `ireallocs` `thru` `replaces` `sink` `keeps` `stores` `escapes`]
     ~ k ks { ? >= ( core_sum_key sm k ) 0 { ^ T } {} }
     : i vk ( core_sum_key sm `vkeeps` )
     : i vh ( core_sum_key sm `vholds` )
