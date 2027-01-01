@@ -8,8 +8,8 @@
   whoever has set nothing by hand, and takes the place of "As it was". Until now the page knew one way
   to keep up, a less sharp picture.
 - A strong phone gets the same pictures of twigs, shadows and forest floor as a desk machine.
-- On a screen of more than 100 Hz the optimal settings draw even pictures: every one the screen shows, or
-  every second.
+- With the optimal settings pictures come evenly on quick screens: one for each that the screen shows where
+  that can be kept up, else one for every two, three or four of them, so that there are sixty a second.
 
 ## [0.3.0] — 2027-01-01
 

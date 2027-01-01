@@ -40,7 +40,7 @@ button{margin-top:18px;background:#e8ecef;color:#10151b;border:0;border-radius:7
 'use strict';
 const $ = id => document.getElementById(id), ask = new URLSearchParams(location.search), canvas = $('c');
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
-const stop = why => { if ($('map')) $('map').hidden = true; $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'No world'; $('note').textContent = why; $('bar').hidden = true; throw new Error(why); };
+let stopped = false; const stop = why => { stopped = true; if ($('map')) $('map').hidden = true; $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'No world'; $('note').textContent = why; $('bar').hidden = true; throw new Error(why); };
 if (!gl) stop('This browser has no WebGL 2.');
 // (phones may have the smaller of the two only)
 const floats = gl.getExtension('EXT_color_buffer_float'); if (!floats && !gl.getExtension('EXT_color_buffer_half_float')) stop('This graphics card cannot draw to float pictures.');
@@ -423,7 +423,7 @@ const shallows = new Map(); function shallow(i, j) { const key = i * 65536 + j; 
 // Of a plot those that stand in water, each with a rank between 0 and 1, by which it is among the first that stay.
 function wet_of_plot(all) { const on = []; for (let q = 0; q < all.length; q += 7) if (W.floor[all[q + 6]].deep > 0) on.push([q / 7 * 0.61803 % 1, q]); on.sort((a, b) => a[0] - b[0]); const out = new Float32Array(8 * on.length); on.forEach(([rank, q], k) => { for (let c = 0; c < 7; c++) out[8 * k + c] = all[q + c]; out[8 * k + 7] = rank; }); return out; }
 // the shallow plots round the eye, looked for anew when it has gone some metres
-let shores = [], shores_at = null; function shores_near(far) { if (shores_at && Math.hypot(eye[0] - shores_at[0], eye[2] - shores_at[1]) < 6) return shores; shores_at = [eye[0], eye[2]]; shores = []; const most = far + 8; for (let j = Math.floor((eye[2] - most) / PLOT); j <= (eye[2] + most) / PLOT; j++) for (let i = Math.floor((eye[0] - most) / PLOT); i <= (eye[0] + most) / PLOT; i++) if (Math.hypot((i + 0.5) * PLOT - eye[0], (j + 0.5) * PLOT - eye[2]) < most && shallow(i, j)) shores.push([i, j, surface_at((i + 0.5) * PLOT, (j + 0.5) * PLOT)]); return shores; }
+let shores = [], shores_at = null; function shores_near(far) { if (shores_at && far <= shores_at[2] && Math.hypot(eye[0] - shores_at[0], eye[2] - shores_at[1]) < 6) return shores; shores_at = [eye[0], eye[2], far]; shores = []; const most = far + 8; for (let j = Math.floor((eye[2] - most) / PLOT); j <= (eye[2] + most) / PLOT; j++) for (let i = Math.floor((eye[0] - most) / PLOT); i <= (eye[0] + most) / PLOT; i++) if (Math.hypot((i + 0.5) * PLOT - eye[0], (j + 0.5) * PLOT - eye[2]) < most && shallow(i, j)) shores.push([i, j, surface_at((i + 0.5) * PLOT, (j + 0.5) * PLOT)]); return shores; }
 // (what is low is seen less far: to where it is some three pixels high)
 function seen_to() { for (const f of W.floor) f.seen = Math.max(9, 135 * f.high); }
 function gather_floor(high, first) {
@@ -443,8 +443,8 @@ const LOG = 24; function log_of(i, j) { const l = log_at(i, j); return l && near
 const FAR_0 = { trees: LITE ? 46 : 58, wood: 650, grass: LITE ? 38 : 72, sharp: 0 }, dist = { ...FAR_0 }; try { Object.assign(dist, JSON.parse(localStorage.getItem('world3d far') || '{}')); } catch (e) { }
 for (const k in FAR_0) { const v = parseFloat(ask.get(k)); if (isFinite(v)) dist[k] = v; if (!isFinite(dist[k])) dist[k] = FAR_0[k]; }
 // (what is set by hand, or what fits the machine: fly_fit.nu; eager: what stands near is made at once, whatever it takes)
-let NEAR, FAR, GRASS_R, FLOOR_R, WATER_R, WOOD_R, DOTS = 1.5, eager = false; const by_hand = () => ({ ...dist, floor: LITE ? 20 : 34, water: LITE ? 100 : 190, dots: 1.5 });
-const measured = (v = by_hand()) => { FAR = clamp(v.trees, 20, 300); NEAR = FAR * 0.36; GRASS_R = clamp(v.grass, 0, 160); FLOOR_R = Math.min(GRASS_R, v.floor); WATER_R = v.water; WOOD_R = v.wood; DOTS = v.dots; }; measured(); let shown = 0;
+let NEAR, FAR, GRASS_R, FLOOR_R, WATER_R, WOOD_R, DOTS = 1.5, eager = false; const by_hand = () => ({ floor: LITE ? 20 : 34, water: LITE ? 100 : 190, dots: 1.5, ...dist });
+const measured = (v = by_hand()) => { FAR = clamp(v.trees, 20, 300); NEAR = FAR * 0.36; GRASS_R = clamp(v.grass, 0, 160); FLOOR_R = Math.min(GRASS_R, clamp(v.floor, 0, 60)); WATER_R = clamp(v.water, 0, 300); WOOD_R = v.wood; DOTS = clamp(v.dots, 1, 3); }; measured(); let shown = 0;
 function put(m, x, y, z, s, turn, light, there) { if (m.n === m.room) { m.room *= 2; const l = new Float32Array(8 * m.room); l.set(m.list); m.list = l; m.grown = true; } const l = m.list, k = 8 * m.n++; l[k] = x; l[k + 1] = y; l[k + 2] = z; l[k + 3] = s; l[k + 4] = turn; l[k + 5] = light; l[k + 6] = there; }
 // Does a tree throw its shadow on the near map, which is drawn this time? (seen from the sun, its height and width)
 const NEAR_MAP = 34; let shade_near = false, near_map = false, from_sun = null;
@@ -544,7 +544,7 @@ function save_picture() {
 }
 let said = 0; const say = text => { $('said').textContent = text; $('said').className = 'on'; clearTimeout(said); said = setTimeout(() => { $('said').className = ''; }, 1800); };
 function loop(now) {
-    if (!alive) return; requestAnimationFrame(loop); beat_of(now - seen_last); seen_last = now; if (fit.busy) { last = now; return; }
+    if (!alive) return; requestAnimationFrame(loop); beat_of(now - seen_last); if (fit.raw.length < 900) fit.raw.push(now - seen_last); seen_last = now; if (fit.busy) { last = now; return; }
     // (sixty even pictures a second are better than some that come now sooner, now later)
     if (fit.on && !bench && fit.every > 1 && ++turns % fit.every) return; const gap = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; const dt = bench ? 1 / 60 : gap; wait_ms += (gap * 1000 - wait_ms) * 0.05; fps = 1000 / wait_ms; time += dt; const t0 = performance.now(); if (bench) bench_step(gap); else if (walking) walk(dt); else if (!map_open()) fly(dt); else { pads(dt); moved = [0, 0, 0]; stick.go = [0, 0, 0]; } if (!bench && !map_open()) hours(dt);
     const was = scale, taken = snap; if (taken) { snap = false; taking = true; scale = Math.max(1, scale); fade = 1; } let q = null; if (clock) { clock_read(); if (asked.length < 4) { q = idle.pop() || gl.createQuery(); gl.beginQuery(clock.TIME_ELAPSED_EXT, q); } } draw(dt); if (q) { gl.endQuery(clock.TIME_ELAPSED_EXT); asked.push(q); } if (taken) { save_picture(); scale = was; taking = false; } tune(gap * 1000); const c = performance.now() - t0; cpu += (c - cpu) * 0.05; if (bench) bench.cpu.push(c);
@@ -560,7 +560,7 @@ $('sheet').onclick = e => { if (!alive || e.target.closest('button,#set')) retur
 // (what is set; with the optimal settings on, what they are now)
 const set_now = () => { if (!fit.on) return dist; const v = levels(fit.q); return { trees: 2 * Math.round(v.trees / 2), wood: 50 * Math.round(v.wood / 50), grass: 2 * Math.round(v.grass / 2), sharp: Math.round(100 * v.scale) }; };
 const shown_set = () => { const v = set_now(); $('fit').setAttribute('aria-pressed', fit.on); $('fit_says').textContent = fit.on ? fit_words() : 'Set by hand'; for (const [k, unit] of [['trees', ' m'], ['wood', ' m'], ['grass', ' m'], ['sharp', ' %']]) { const s = $('s_' + k); s.value = v[k]; s.parentNode.querySelector('b').textContent = k === 'sharp' && !v[k] ? 'as fast as it goes' : v[k] + unit; } };
-for (const k in FAR_0) $('s_' + k).oninput = e => { if (fit.on) { Object.assign(dist, set_now()); fit.on = false; keep_fit(); tuned = 0; } dist[k] = +e.target.value; if (k === 'sharp' && dist[k] < 30) dist[k] = 0; measured(); shown_set(); try { localStorage.setItem('world3d far', JSON.stringify(dist)); } catch (e) { } };
+for (const k in FAR_0) $('s_' + k).oninput = e => { if (fit.on) { const { floor, water, dots } = levels(fit.q); Object.assign(dist, set_now(), { floor, water, dots }); fit.on = false; keep_fit(); tuned = 0; } dist[k] = +e.target.value; if (k === 'sharp' && dist[k] < 30) dist[k] = 0; measured(); shown_set(); try { localStorage.setItem('world3d far', JSON.stringify(dist)); } catch (e) { } };
 $('how').onclick = () => { $('set').hidden = !$('set').hidden; $(TOUCH ? 'touch' : 'keys').hidden = !$('set').hidden; $('how').setAttribute('aria-expanded', !$('set').hidden); shown_set(); };
 $('new').onclick = () => { seed = wild(); history.replaceState(null, '', '?seed=' + seed); location.reload(); };
 document.addEventListener('pointerlockchange', () => { const on = document.pointerLockElement === canvas; keys = {}; if (on) begin(); else if (alive) sheet(); });
@@ -592,7 +592,7 @@ function pads(dt) {
 }
 addEventListener('wheel', e => { if (document.pointerLockElement === canvas) speed = clamp(speed * Math.exp(-e.deltaY * 0.0012), 1.5, 600); }, { passive: true });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); alive = false; stop('The graphics card was reset. Load the page again.'); });
-(async () => { await fetch_world(); for (const p of programs) p.done(); fixed(); plant(); place(); tree_at = tree_at.slice(); K = K.slice(); raw = null; seen_last = last = performance.now(); if (fit.on && !fit.known) await fit_now(); alive = true; if (!ask.get('bench')) ping(); if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else { if (ask.get('mode') === 'run') { if (ask.get('at')) set_mode(true); else at_home(); } if (ask.get('at')) begin(); else sheet(); } requestAnimationFrame(loop); })();
+(async () => { await fetch_world(); if (stopped) return; for (const p of programs) p.done(); fixed(); plant(); place(); tree_at = tree_at.slice(); K = K.slice(); raw = null; seen_last = last = performance.now(); if (fit.on) { if (fit.known) set_pace(await pace()); else await fit_now(); } if (stopped) return; alive = true; if (!ask.get('bench')) ping(); if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else { if (ask.get('mode') === 'run') { if (ask.get('at')) set_mode(true); else at_home(); } if (ask.get('at')) begin(); else sheet(); } requestAnimationFrame(loop); })();
 </script>
 `
 }
