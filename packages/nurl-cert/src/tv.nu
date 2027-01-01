@@ -6465,6 +6465,8 @@ $ `tv_envj.nu`
     // (AGORA-2251) …nor where a call panics
     : s envj_why ? journal ( tj_env_panics ctx f000 \ s c → b { ^ ( __tv_ret_strict ctx c ) } \ s l → b { ^ ( __tv_line_panics ctx l ) } ) ``
     ? != 0 ( nurl_str_len envj_why ) { ^ ( __tv_res_unsup ( string_data . f00 name ) envj_why ) } {}
+    // (AGORA-2255) …and what the journal reads of the frame is there as a call runs
+    ? && journal ( tj_tail_reads f000 \ s l → b { ^ ( __tv_line_panics ctx l ) } ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a call that LLVM is told reads nothing of the frame, with a slot of it in the panic journal` ) } {}
     // (AGORA-2217) nor is what was let go in its place let go once more
     ? && == 1 % / has 2 2 ( tp_gone_twice f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a value let go in its place twice, or read there after` ) } {}
     // (AGORA-2251) nor is one value in two places

@@ -437,3 +437,59 @@ $ `tv_path.nu`
         = b + b 1
     }
 }
+
+// Is a call of `f` marked `tail` that may panic while the journal has a slot of the frame's? The mark promises
+// LLVM that the callee reads nothing of the frame, and the stores that only the journal reads are dropped. (A
+// registration is ended before the function is left: one that is ended after the call is there as it runs.)
+@ tj_tail_reads LlFn f ( @ b s ) stops → b {
+    : ~ b has F
+    : ~ b b_tail F
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? ( string_contains l `tail call ` ) { = b_tail T } {}
+            ? ( string_starts_with l `  call void @nurl_journal_push_drop2(ptr %` ) { = has T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ? ! && has b_tail { ^ F } {}
+    : ( Vec ( Vec i ) ) succs ( tl_succs f )
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && && ( string_contains l `tail call ` ) ( stops ( string_data l ) ) ( __tj_forgets_after f succs b + j 1 ) { ^ T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+@ __tj_forgets_after LlFn f ( Vec ( Vec i ) ) succs i b0 i j0 → b {
+    : ( Vec b ) seen ( vec_zeroed [b] ( vec_len [LlBlock] . f blocks ) )
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work b0 )
+    : ~ b first T
+    ~ > ( vec_len [i] work ) 0 {
+        : i b ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first j0 0
+        = first F
+        ~ < j ( vec_len [String] ls ) { ? ( string_contains ( vec_at [String] ls j ) ` @nurl_journal_forget_slot(` ) { ^ T } {} = j + j 1 }
+        : ( Vec i ) to ( vec_at [( Vec i )] succs b )
+        : ~ i k 0
+        ~ < k ( vec_len [i] to ) {
+            : i x ( vec_at [i] to k )
+            ? < x 0 {} { ? ! ( vec_at [b] seen x ) { ( vec_set [b] seen x T ) ( vec_push [i] work x ) } {} }
+            = k + k 1
+        }
+    }
+    ^ F
+}
