@@ -2138,7 +2138,8 @@ $ `tv_take.nu`
     // (each asked once: where one is another's, it is so for all)
     // (a global's address, or `null`: nobody's, which is told by `@`)
     ? ! ( ll_is_reg v ) { ( ll_map_set by `@` 1 ) ^ T } {}
-    ? ( ll_map_has by v ) { ^ T } {}
+    // (met before: known, where no way failed that was let pass, `?`)
+    ? ( ll_map_has by v ) { ^ ! ( ll_map_has by `?` ) } {}
     ? > deep 24 { ^ F } {}
     ( ll_map_set by v 1 )
     ? ( ll_map_has . pi params v ) { ^ T } {}
@@ -2201,7 +2202,7 @@ $ `tv_take.nu`
     // (asked as an address, it is asked again, and so is what it is made of: `&` tells that it was)
     : String key ( string_from ? addr `&` `` )
     ( string_push_str key v )
-    ? ( ll_map_has by ( string_data key ) ) { ^ T } {}
+    ? ( ll_map_has by ( string_data key ) ) { ^ ! ( ll_map_has by `?` ) } {}
     ( ll_map_set by ( string_data key ) 1 )
     ? > deep 24 { ^ F } {}
     ( ll_map_set by v 1 )
