@@ -64,7 +64,7 @@ let luck = 1; const rnd = () => { luck = (Math.imul(luck, 1664525) + 1013904223)
 const mixed = (a, b) => { let h = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return (h ^ h >>> 16) >>> 0; };
 
 // ── programs ──
-const UNIT = { t_height: 0, t_water: 1, t_normal: 2, t_kinds: 3, t_skin: 4, t_sky: 5, t_cloud_a: 6, t_cloud_b: 7, t_shade: 8, t_noise: 9, t_detail: 10, t_cards: 11, t_cards_n: 12, t_shadow_near: 13, t_shadow_wide: 14, u_from: 15, u_glow: 4, u_wood_map: 15, t_site: 16, t_spray: 17, t_trees: 18, t_tread: 19 };
+const UNIT = { t_height: 0, t_water: 1, t_normal: 2, t_kinds: 3, t_skin: 4, t_sky: 5, t_cloud_a: 6, t_cloud_b: 7, t_shade: 8, t_noise: 9, t_detail: 10, t_cards: 11, t_cards_n: 12, t_shadow_near: 13, t_shadow_wide: 14, u_from: 15, u_glow: 4, u_wood_map: 15, t_site: 16, t_spray: 17, t_trees: 18, t_tread: 19, t_seen: 20, t_deep: 21 };
 const frame = new Float32Array(16 * 4 + 7 * 4), frame_buf = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, frame_buf); gl.bufferData(gl.UNIFORM_BUFFER, frame.byteLength, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, frame_buf);
 const programs = [];
 function program(vs, fs, how = '') {
@@ -314,11 +314,11 @@ function refine(on) { if (fine === on) return; fine = on; make_sprays(); make_sh
 
 // ── the picture's own targets ──
 // (taking: a picture is being saved, as sharp as the screen is)
-let taking = false; let scale = LITE ? 0.7 : 1, wide = 0, tall = 0, msaa, flat_tex, flat_fbo, glow = [], held = [];
+let taking = false; let scale = LITE ? 0.7 : 1, wide = 0, tall = 0, msaa, flat_tex, flat_fbo, deep_tex, glow = [], held = [];
 function targets() {
     const dots = taking ? devicePixelRatio : Math.min(devicePixelRatio, DOTS), w = Math.max(320, Math.round(canvas.clientWidth * dots * scale)), h = Math.max(200, Math.round(canvas.clientHeight * dots * scale)); if (w === wide && h === tall) return; wide = w; tall = h; canvas.width = w; canvas.height = h; for (const [kind, x] of held) gl['delete' + kind](x); held = []; glow = [];
     msaa = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, msaa); [HDR, gl.DEPTH_COMPONENT24].forEach((f, k) => { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, SAMPLES, f, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, k ? gl.DEPTH_ATTACHMENT : gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, r); held.push(['Renderbuffer', r]); }); held.push(['Framebuffer', msaa]); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) stop('This graphics card cannot draw the picture.');
-    const pic = (a, b) => { const t = picture(UNIT.u_from, gl.TEXTURE_2D, () => gl.texStorage2D(gl.TEXTURE_2D, 1, HDR, a, b), true, false), f = target(t); held.push(['Texture', t], ['Framebuffer', f]); return { t, f, w: a, h: b }; }; const m = pic(w, h); flat_tex = m.t; flat_fbo = m.f; for (let k = 0, a = w >> 1, b = h >> 1; k < 5; k++, a >>= 1, b >>= 1) glow.push(pic(Math.max(1, a), Math.max(1, b)));
+    const pic = (a, b) => { const t = picture(UNIT.u_from, gl.TEXTURE_2D, () => gl.texStorage2D(gl.TEXTURE_2D, 1, HDR, a, b), true, false), f = target(t); held.push(['Texture', t], ['Framebuffer', f]); return { t, f, w: a, h: b }; }; const m = pic(w, h); flat_tex = m.t; flat_fbo = m.f; deep_tex = picture(UNIT.t_deep, gl.TEXTURE_2D, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h), false, false); gl.bindFramebuffer(gl.FRAMEBUFFER, flat_fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, deep_tex, 0); held.push(['Texture', deep_tex]); for (let k = 0, a = w >> 1, b = h >> 1; k < 5; k++, a >>= 1, b >>= 1) glow.push(pic(Math.max(1, a), Math.max(1, b)));
 }
 
 // ── where one is ──
@@ -534,8 +534,10 @@ function draw(dt) {
     gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); cards(P.card, clip, 7000, false); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     land();
     gl.useProgram(P.beyond.p); gl.bindVertexArray(beyond_vao); gl.drawElements(gl.TRIANGLES, W.beyond_corners, gl.UNSIGNED_INT, 0); drew(W.beyond_corners / 3); gl.depthMask(false); full(P.sky);
-    if (n_wet) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); ground(P.water, UNIT.t_water, wet_patches, n_wet); gl.disable(gl.BLEND); }
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaa); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flat_fbo); gl.blitFramebuffer(0, 0, wide, tall, 0, 0, wide, tall, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.disable(gl.DEPTH_TEST);
+    const resolve = what => { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaa); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, flat_fbo); gl.blitFramebuffer(0, 0, wide, tall, 0, 0, wide, tall, what, gl.NEAREST); };
+    // (water mirrors what has been drawn so far, and has to know how far off that is)
+    if (n_wet) { resolve(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.bindFramebuffer(gl.FRAMEBUFFER, msaa); for (const [u, t] of [[UNIT.t_seen, flat_tex], [UNIT.t_deep, deep_tex]]) { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t); } gl.useProgram(P.water.p); gl.uniform2f(P.water.u.u_lens, pr[10], pr[14]); gl.uniform1f(P.water.u.u_highest, high_of[high_of.length - 1][0] + 26); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); ground(P.water, UNIT.t_water, wet_patches, n_wet); gl.disable(gl.BLEND); }
+    resolve(gl.COLOR_BUFFER_BIT); gl.disable(gl.DEPTH_TEST);
     const read = (u, t) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t); }; gl.useProgram(P.less.p); let from = { t: flat_tex, w: wide, h: tall }; glow.forEach((g, k) => { read(UNIT.u_from, from.t); gl.uniform2f(P.less.u.u_step, 0.75 / from.w, 0.75 / from.h); gl.uniform1f(P.less.u.u_first, k ? 0 : 1); gl.bindFramebuffer(gl.FRAMEBUFFER, g.f); gl.viewport(0, 0, g.w, g.h); full(P.less); from = g; });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, wide, tall); read(UNIT.u_from, flat_tex); gl.activeTexture(gl.TEXTURE0 + UNIT.u_glow); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); read(UNIT.u_glow, glow[3].t); gl.useProgram(P.tone.p); fade = Math.min(1, fade + dt * 1.5); gl.uniform1f(P.tone.u.u_fade, fade); full(P.tone); gl.bindTexture(gl.TEXTURE_2D, null);
 }

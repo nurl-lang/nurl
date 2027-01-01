@@ -268,7 +268,20 @@ void main() { vec3 n = normalize(v_n); vec4 mid = texture(t_detail, v_at.xz / 90
 </script>
 
 <script type="x-shader" id="water_f">
-in vec3 v_at; out vec4 o; uniform vec3 u_wood;
+in vec3 v_at; out vec4 o; uniform vec3 u_wood; uniform sampler2D t_seen; uniform highp sampler2D t_deep; uniform vec2 u_lens; uniform float u_highest;
+// What of the picture itself mirrors: the way goes on from the water until something that is seen stands in it. How
+// much the answer is worth, too; on ends where the way leaves the picture or goes behind what is seen, for the land to
+// answer from there, or at -1 where nothing is left to ask. (A little beside the picture its edge still serves.)
+float ahead_of(vec3 q, out vec2 at) { vec4 c = view_to_clip * vec4(q, 1.0); at = c.xy / c.w * 0.5 + 0.5; if (c.w <= 0.0 || abs(at.x - 0.5) > 0.62 || at.y <= 0.0 || at.y >= 1.0) { return -1e9; } return c.w - u_lens.y / (textureLod(t_deep, vec2(clamp(at.x, 0.002, 0.998), at.y), 0.0).r * 2.0 - 1.0 + u_lens.x); }
+vec4 seen_in(vec3 from, vec3 way, float d, float jitter, out float on) {
+    float s = (0.5 + d * 0.008) * (0.75 + 0.5 * jitter); float was = 0.0; vec2 at; on = -1.0; float hid = -1.0;
+    for (int i = 0; i < 24; i++) { float over = ahead_of(from + way * s, at); if (over < -1e8) { on = s; break; }
+        if (over > 0.0 && over < 1.5 + 1.1 * (s - was)) {
+            float a = was; float b = s; for (int k = 0; k < 4; k++) { float c = 0.5 * (a + b); if (ahead_of(from + way * c, at) > 0.0) { b = c; } else { a = c; } } ahead_of(from + way * b, at); on = s;
+            return vec4(min(textureLod(t_seen, vec2(clamp(at.x, 0.002, 0.998), at.y), 0.0).rgb, vec3(60.0)), smoothstep(0.62, 0.52, abs(at.x - 0.5)) * smoothstep(1.0, 0.93, at.y));
+        } if (over > 0.0 && hid < 0.0) { hid = s; } was = s; s *= 1.42; if (from.y + way.y * s > u_highest) { break; } }
+    if (hid > 0.0) { on = hid; } return vec4(0.0);
+}
 void main() {
     float deep = v_at.y - grid(t_height, v_at.xz); if (deep < 0.0) { discard; }
     vec3 r = v_at - eye.xyz; float d = length(r); vec3 dir = r / d; float t = eye.w; float c = 4.0;
@@ -284,10 +297,11 @@ void main() {
     float f = 0.02 + 0.98 * pow(1.0 - sat(dot(-dir, n)), 5.0); vec3 m = reflect(dir, n); m.y = abs(m.y) + 0.004;
     // the land that mirrors in it
     float s = (4.0 + d * 0.02) * (0.75 + 0.5 * grain(gl_FragCoord.xy)); vec3 mirror = sky_at(normalize(m), 0.5); vec4 cl = clouds_at(normalize(m), 1.0); mirror = mirror * cl.a + cl.rgb; float hit = 0.0; vec3 q = v_at;
-    for (int i = 0; i < 26; i++) { q = v_at + m * s; if (abs(q.x) > land.x * 0.499 || abs(q.z) > land.x * 0.499) { break; } float wood = textureLod(t_normal, to_uv(q.xz), 1.0).a; float h = grid(t_height, q.xz) + wood * 11.0; if (q.y < h) { hit = 1.0; break; } s *= 1.24; }
+    float on; vec4 seen = seen_in(v_at, normalize(m), d, grain(gl_FragCoord.xy), on); if (seen.a < 1.0 && on > 0.0) for (int i = 0; i < 26; i++) { q = v_at + m * s; if (q.y > u_highest) { break; } if (abs(q.x) > land.x * 0.499 || abs(q.z) > land.x * 0.499) { break; } float wood = textureLod(t_normal, to_uv(q.xz), 1.0).a; float h = grid(t_height, q.xz) + wood * 11.0; if (q.y < h) { hit = 1.0; break; } s *= 1.24; }
     if (hit > 0.0) { vec4 nm = textureLod(t_normal, to_uv(q.xz), 2.0); vec3 n2; n2.xz = nm.xy * 2.0 - 1.0; n2.y = sqrt(max(0.02, 1.0 - dot(n2.xz, n2.xz))); vec4 k = textureLod(t_kinds, to_uv(q.xz), 3.0); vec3 a = mix(k.x * vec3(0.12) + (k.y + k.z) * vec3(0.06, 0.06, 0.035) + k.w * vec3(0.7), u_wood, nm.a * 0.9); vec3 lit = a / PI * mix(1.0, 0.6, nm.a) * (sunlight.rgb * hill_shade(q.xz) * cloud_shade(q) * sat(dot(n2, sun.xyz) * 0.7 + 0.2) + dome(n2) * 0.7); vec3 thru = air_through(s, v_at.y, q.y); mirror = mix(mirror, lit * thru + air_light(m) * (1.0 - thru), hit); }
+    mirror = mix(mirror, seen.rgb, seen.a);
     float shade = hill_shade(v_at.xz) * cloud_shade(v_at) * map_shade(v_at, vec3(0.0, 1.0, 0.0), wood_shade(v_at.xz, 0.0)); vec3 h = normalize(sun.xyz - dir); float nh = sat(dot(n, h)); float sharp = mix(900.0, 160.0, sat(d / 2500.0)); vec3 glint = sunlight.rgb * shade * f * (sharp + 8.0) / 25.0 * pow(nh, sharp) * 0.6;
-    float path = deep / max(0.25, -dir.y * 0.75 + 0.35); vec3 thru = exp(-path * vec3(0.62, 0.55, 0.85)); float left = lum(thru); vec3 body = vec3(0.010, 0.020, 0.016) * (sunlight.rgb * shade * max(sun.y, 0.0) + dome(vec3(0.0, 1.0, 0.0))) * 0.9;
+    float path = deep / max(0.25, -dir.y * 0.75 + 0.35); vec3 thru = exp(-path * vec3(0.62, 0.55, 0.85)); float left = lum(thru); vec3 body = vec3(0.0085, 0.0110, 0.0070) * (sunlight.rgb * shade * max(sun.y, 0.0) + dome(vec3(0.0, 1.0, 0.0))) * 0.9;
     float foam = smoothstep(0.05, 0.30, fast) * smoothstep(0.44, 0.62, texture(t_detail, v_at.xz / 2.9 - run * 0.34).b * 0.6 + texture(t_detail, v_at.zx / 0.9 - run.yx * 1.1).b * 0.4 + fast * 0.12);
     vec3 col = f * mirror + glint + (1.0 - f) * (1.0 - left) * body; float a = 1.0 - (1.0 - f) * left; vec3 white = vec3(0.75) / PI * (sunlight.rgb * shade * sat(sun.y) + dome(vec3(0.0, 1.0, 0.0))); col = mix(col, white, foam * 0.85); a = mix(a, 1.0, foam * 0.85);
     float edge = smoothstep(0.0, 0.07, deep); col *= edge; a *= edge; vec3 tr = air_through(d, eye.y, v_at.y); o = vec4(col * tr + air_light(dir) * (1.0 - tr) * a, a);
