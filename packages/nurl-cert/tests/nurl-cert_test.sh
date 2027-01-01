@@ -205,7 +205,7 @@ esac
 # (the accepted ones among EXPECT_CERTIFY: a refused program gets no Elab.lean)
 have_elab=$(sed -n 's/^ok \(.*\) accepted (elab)$/\1/p' "$TMP/progs.txt" | sort | tr '\n' ' ')
 want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec \
-    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal borrow_or_a_value_of_its_own moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
+    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal borrow_or_a_value_of_its_own borrow_or_a_value_handed_on borrow_or_a_value_given_in_a_loop borrow_or_a_value_out_of_two_joins moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
@@ -7441,9 +7441,7 @@ $ `stdlib/core/vec.nu`
     ^ - + + ( name_at v 0 ) ( name_at v 5 ) + ( total v 3 ) + ( name_or v d 0 ) ( name_or v d 5 ) 30
 }
 NU
-# (ho: the name handed on, for which there is no term yet: the function assumed,
-# by name, and the rest of the program checked. lo: given a value of its own in
-# a loop, the same.)
+# (ho: the name handed back. lo: given a value of its own in a loop.)
 sed 's/→ i {$/→ String {/; s/^    ^ ( string_len body )/    ^ body/; s/^@ main → String/@ main → i/; s/( clean s ) 2/( string_len ( clean s ) ) 2/' "$UR/cb.nu" > "$UR/ho.nu"
 cat > "$UR/lo.nu" <<'NU'
 $ `stdlib/core/string.nu`
@@ -7461,8 +7459,64 @@ $ `stdlib/core/string.nu`
     ^ - ( clean s ) 4
 }
 NU
+# (AGORA-2233: what nurlc takes and the term has no step for. The function is
+# assumed, by name, and the rest of the program checked. ch: the value is changed
+# through the name. ol: a second name of a value, read after the first got its
+# next one. pu: read after it went into a Vec.)
+cat > "$UR/ch.nu" <<'NU'
+$ `stdlib/core/string.nu`
+
+@ clean ?String o → i {
+    : String r ?? o { T x → x F → ( string_from `none` ) }
+    ( string_push_str r `abc` )
+    ^ ( string_len r )
+}
+
+@ main → i {
+    : ?String o @ ?String { F }
+    ^ - ( clean o ) 7
+}
+NU
+cat > "$UR/ol.nu" <<'NU'
+$ `stdlib/core/string.nu`
+
+@ clean String t → i {
+    : String d ( string_trim t )
+    : ~ String body d
+    : ~ i k 0
+    : ~ i s 0
+    ~ < k 2 {
+        : String old body
+        = body ( string_from `abcd` )
+        = s + s ( string_len old )
+        = k + k 1
+    }
+    ^ s
+}
+
+@ main → i {
+    : String d ( string_from `abc` )
+    ^ - ( clean d ) 7
+}
+NU
+cat > "$UR/pu.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+
+@ clean ?String o → i {
+    : ( Vec String ) w ( vec_new [String] )
+    : String r ?? o { T x → x F → ( string_from `none` ) }
+    ( vec_push [String] w r )
+    ^ ( string_len r )
+}
+
+@ main → i {
+    : ?String o @ ?String { F }
+    ^ - ( clean o ) 4
+}
+NU
 bo=""
-for x in "jo f conditional" "jb named conditional" "cb clean proved" "vg name_at conditional" "vg total conditional" "vg name_or conditional" "ho clean unsupported" "lo clean unsupported"; do
+for x in "jo f conditional" "jb named conditional" "cb clean proved" "vg name_at conditional" "vg total conditional" "vg name_or conditional" "ho clean proved" "lo clean proved" "ch clean unsupported" "ol clean unsupported" "pu clean unsupported"; do
     set -- $x
     "$C" certify "$UR/$1.nu" "${CA[@]}" > "$UR/$1.out" 2>&1 || bo="$bo $1:exit"
     grep -q "^accepted" "$UR/$1.out" || bo="$bo $1:verdict"
@@ -7472,7 +7526,7 @@ f = {f["name"]: f for f in json.load(open(sys.argv[1], encoding="utf-8"))["cover
 sys.exit(0 if f[sys.argv[2]]["status"] == sys.argv[3] and f["main"]["status"] == ("proved" if sys.argv[3] == "proved" else "conditional") else 1)
 EOF2
 done
-if [ -z "$bo" ]; then ok "a name that is a borrow on one path and an owner on another: checked where it is only read (4 programs), its function assumed, by name, where it is handed on or given in a loop (2)"
+if [ -z "$bo" ]; then ok "a name that is a borrow on one path and an owner on another: checked where it is read, handed on or given in a loop (6 programs), its function assumed, by name, where the term has no step for what is done with it (3)"
 else bad "a name that is a borrow on one path and an owner on another:$bo"; fi
 
 echo "== 3z15. text of its own or a literal, and a parameter's beside them (AGORA-2170)"

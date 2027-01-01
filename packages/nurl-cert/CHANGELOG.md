@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.33.34] — 2027-01-01
+
+### Added
+
+- **A name that is a borrow on one path and a value of its own on another may be handed on** (AGORA-2233), where the function was assumed: back to the caller, to a `sink` parameter, into a Vec or a struct. The term hands on the owner beside the name where that holds a value, and a copy of what the name borrows where not, as nurlc does. The name may be given a value in a loop, and may be joined out of another such name, whose owner it shares.
+
+### Fixed
+
+- **A correct program was refused** (AGORA-2233) where such a name's value is changed through the name (`( string_push_str r … )`), or where the name is a parameter's payload or a value of its own in two joins, one in the other. The first is assumed now, by name, and the second checked.
+
 ## [0.33.33] — 2027-01-01
 
 ### Changed
