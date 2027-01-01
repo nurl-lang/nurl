@@ -63,6 +63,9 @@ vec3 air_light(vec3 dir) {
     vec3 h = normalize(vec3(dir.x, max(dir.y, 0.0) * 0.5 + 0.035, dir.z)); float t = max(dot(dir, sun.xyz), 0.0);
     return sky_at(h, 2.0) * 0.92 + sunlight.rgb * 0.018 * pow(t, 10.0);
 }
+// No two trees are alike: from how one is turned (a byte) come its girth, which way and how far it leans, and its tint.
+vec4 own_ways(float turn) { float k = floor(turn / 6.2831853 * 255.0 + 0.5); vec3 h = fract(k * vec3(0.37137, 0.71933, 0.17731)); float a = h.y * 6.2831853; float lean = 0.010 + 0.075 * h.z * h.z * h.z * h.z; return vec4(mix(0.84, 1.17, h.x), cos(a) * lean, sin(a) * lean, fract(k * 0.5393)); }
+vec3 own_tint(float k) { return mix(vec3(0.86, 0.96, 0.98), vec3(1.17, 1.04, 0.84), k); }
 vec3 in_air(vec3 c, vec3 p) { vec3 r = p - eye.xyz; float d = length(r); vec3 t = air_through(d, eye.y, p.y); return c * t + air_light(r / d) * (1.0 - t); }
 </script>
 
@@ -290,16 +293,26 @@ layout(location = 0) in vec4 a_at; layout(location = 1) in vec4 a_nrm; layout(lo
 out vec3 v_twig; layout(location = 3) in vec4 a_inst; layout(location = 4) in vec4 a_more; // place, size; turn, lightness, how much of it is there, lean
 uniform mat4 u_clip; uniform float u_size; uniform float u_wind; out vec3 v_at; out vec3 v_n; out vec4 v_c; out vec2 v_open; out vec4 v_sky; out vec3 v_thru; out vec3 v_air;
 void main() {
-    vec3 p = a_at.xyz * u_size; float s = sin(a_more.x); float c = cos(a_more.x); mat3 m = mat3(c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c); p = m * p * a_inst.w; v_n = m * a_nrm.xyz;
+    vec3 p = a_at.xyz * u_size; float s = sin(a_more.x); float c = cos(a_more.x); mat3 m = mat3(c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c); p = m * p * a_inst.w; v_n = m * a_nrm.xyz; vec3 tint = vec3(1.0);
+    if (u_wind > 0.9) { vec4 w = own_ways(a_more.x); p.xz = p.xz * mix(1.0, w.x, smoothstep(0.0, 1.0, abs(p.y))) + w.yz * p.y; if (a_col.a > 0.0) { tint = own_tint(w.w); } }
     if (u_wind > 0.0) { float y = p.y; float t = eye.w; float g = 0.5 + 0.5 * sin(t * 0.6 + dot(a_inst.xz, vec2(0.021, 0.017))); p.xz += vec2(0.8, 0.45) * y * y * 0.0011 * u_wind * (g + 0.35 * sin(t * 2.1 + a_more.x * 9.0)); p += step(0.001, a_col.a) * 0.018 * u_wind * vec3(sin(t * 4.3 + p.y * 3.0 + p.x * 5.0), 0.6 * sin(t * 3.7 + p.z * 5.0), sin(t * 5.1 + p.y * 4.0)) * (0.4 + g); }
-    v_twig = vec3(a_col.a * 1.275, a_nrm.w, a_col.a); v_at = a_inst.xyz + p; v_c = vec4(a_col.rgb * a_col.rgb * a_more.y, step(0.001, a_col.a)); v_open = vec2(a_at.w, a_more.z); gl_Position = u_clip * vec4(v_at, 1.0);
+    v_twig = vec3(a_col.a * 1.275, a_nrm.w, a_col.a); v_at = a_inst.xyz + p; v_c = vec4(a_col.rgb * a_col.rgb * a_more.y * tint, step(0.001, a_col.a)); v_open = vec2(a_at.w, a_more.z); gl_Position = u_clip * vec4(v_at, 1.0);
 #ifndef SHADOW
     v_sky = vec4(dome(normalize(v_n)), hill_shade(a_inst.xz) * cloud_shade(a_inst.xyz)); vec3 r = v_at - eye.xyz; float d = length(r); v_thru = air_through(d, eye.y, v_at.y); v_air = air_light(r / d) * (1.0 - v_thru);
 #endif
 }
 </script>
 <script type="x-shader" id="mesh_f">
-uniform float u_through; uniform sampler2D t_site; in vec3 v_at; in vec3 v_n; in vec4 v_c; in vec2 v_open; in vec3 v_twig; in vec4 v_sky; in vec3 v_thru; in vec3 v_air; out vec4 o;
+uniform float u_through; uniform float u_tree; uniform sampler2D t_site; in vec3 v_at;
+// what grows on a trunk: moss at its foot where the ground is fresh, more on the side away from the sun, and grey
+// and yellow-green lichens above, where the air is clean and some light comes
+vec3 grown_over(vec3 own, vec3 n, float d) {
+    if (u_tree < 0.5 || d > 34.0) { return own; } float h = v_at.y - grid(t_height, v_at.xz); vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; float turn = atan(n.z, n.x); float l = max(0.0, log2(d * 0.5));
+    float a = textureLod(t_detail, vec2(turn * 0.31, v_at.y * 0.50) + v_at.xz * 0.013, l).b; float b = textureLod(t_detail, vec2(turn * 1.1, v_at.y * 1.7), l).b; float north = 0.5 - 0.5 * n.z;
+    float moss = smoothstep(0.52, 0.66, a * 0.5 + b * 0.2 + 0.42 * exp(-max(h, 0.0) * 1.6) + 0.10 * north) * smoothstep(0.22, 0.5, s.g); moss *= smoothstep(34.0, 22.0, d); own = mix(own, vec3(0.055, 0.078, 0.016) * (0.5 + 1.1 * b), moss * 0.9);
+    float grey = smoothstep(0.50, 0.60, a * 0.55 + b * 0.45 + 0.05 * north) * smoothstep(0.3, 1.6, h) * (1.0 - 0.6 * smoothstep(9.0, 18.0, h)); return mix(own, mix(vec3(0.165, 0.185, 0.150), vec3(0.190, 0.200, 0.070), step(0.62, b) * 0.6) * (0.7 + 0.6 * b), grey * 0.62 * (1.0 - moss) * smoothstep(34.0, 22.0, d));
+}
+in vec3 v_n; in vec4 v_c; in vec2 v_open; in vec3 v_twig; in vec4 v_sky; in vec3 v_thru; in vec3 v_air; out vec4 o;
 void main() {
     if (v_open.y < 1.0 && grain(gl_FragCoord.xy) >= v_open.y) { discard; }
     vec3 s = spray(v_twig); float a = s.b < 0.0 ? cover(v_twig) : s.r;
@@ -308,10 +321,10 @@ void main() {
     if (a < 0.04) { discard; }
     vec3 n = normalize(v_n); vec3 dir = normalize(v_at - eye.xyz); if (v_c.a < 0.5 && dot(n, dir) > 0.0) { n = -n; }
     // stones are green with moss from above, more so in the shade of a wood that is not dry
-    vec3 own = v_c.rgb; if (u_through <= 0.0) { vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; float wood = textureLod(t_normal, to_uv(v_at.xz), 0.0).a; float p = texture(t_detail, v_at.xz / 1.9 + v_at.y * 0.21).b; own = mix(own, vec3(0.066, 0.086, 0.016) * (0.55 + 0.9 * texture(t_detail, v_at.xz / 0.37).b), smoothstep(0.0, 0.5, n.y + 1.6 * (p - 0.5) - 0.5 + 0.7 * wood * smoothstep(0.1, 0.5, s.g)) * wood); }
+    vec3 own = v_c.rgb; if (u_through <= 0.0) { float c1 = texture(t_detail, v_at.xz / 0.83 + v_at.y * 0.9).b; float c2 = texture(t_detail, v_at.zx / 0.31 + v_at.y * 1.7).b; own = mix(own, vec3(0.21, 0.215, 0.195), smoothstep(0.50, 0.58, c1) * 0.75); own = mix(own, vec3(0.185, 0.200, 0.040), smoothstep(0.60, 0.66, c2 * 0.6 + c1 * 0.4) * 0.8); own = mix(own, vec3(0.035), smoothstep(0.34, 0.28, c2) * 0.5);  vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; float wood = textureLod(t_normal, to_uv(v_at.xz), 0.0).a; float p = texture(t_detail, v_at.xz / 1.9 + v_at.y * 0.21).b; own = mix(own, vec3(0.066, 0.086, 0.016) * (0.55 + 0.9 * texture(t_detail, v_at.xz / 0.37).b), smoothstep(0.0, 0.5, n.y + 1.6 * (p - 0.5) - 0.5 + 0.7 * wood * smoothstep(0.1, 0.5, s.g)) * wood); }
     // bark is furrowed along the trunk; a birch's has dark scars across it
     else if (v_c.a < 0.5) {
-        float d = distance(v_at, eye.xyz); float near = 1.0 - smoothstep(18.0, 45.0, d); if (near > 0.0) {
+        float d = distance(v_at, eye.xyz); own = grown_over(own, n, d); float near = 1.0 - smoothstep(18.0, 45.0, d); if (near > 0.0) {
             float turn = atan(n.z, n.x); float l = max(0.0, log2(d * 0.45)); float white = smoothstep(0.16, 0.30, own.g); float a = textureLod(t_detail, vec2(turn * 0.42, v_at.y * 0.16), l).b; float b = textureLod(t_detail, vec2(turn * 0.95 + 0.3, v_at.y * 0.55), l).b;
             float rough = 0.42 + 1.15 * smoothstep(0.30, 0.66, a * 0.6 + b * 0.4); float scar = smoothstep(0.56, 0.66, 0.70 * textureLod(t_detail, vec2(turn * 0.045, v_at.y * 3.4), l).b + 0.30 * textureLod(t_detail, vec2(turn * 0.15 + 0.6, v_at.y * 11.0), l).b); own *= mix(1.0, mix(rough, 1.0 - 0.78 * scar, white), near);
         }
@@ -346,8 +359,8 @@ void tree() {
     int v = gl_VertexID % u_which.y; a_number = gl_VertexID / u_which.y; int k = u_which.x + a_number; uvec2 w = texelFetch(t_trees, ivec2(k & 2047, k >> 11), 0).xy;
     a_edge = vec2((v & 1) * 2 - 1, u_which.z + (v >> 1)); a_at = vec2(w.x & 65535u, w.x >> 16) / 65535.0; a_tree = uvec4(w.y & 255u, (w.y >> 8) & 255u, (w.y >> 16) & 255u, w.y >> 24);
 }
-uniform mat4 u_clip; uniform vec4 u_square; uniform vec4 u_near; uniform vec4 u_form[48]; uniform highp uvec4 u_hull[96]; uniform vec3 u_look; // corner, side, count; where cards begin, share, shadow
-out vec3 v_at; out vec2 v_uv; flat out vec4 v_cell; flat out vec3 v_turn; flat out float v_layer; out float v_light; flat out float v_there; flat out float v_through; flat out float v_far; flat out float v_tall; flat out vec4 v_sky; flat out vec3 v_thru; flat out vec3 v_air;
+uniform mat4 u_clip; uniform vec4 u_square; uniform vec4 u_near; uniform vec4 u_form[64]; uniform highp uvec4 u_hull[128]; uniform vec3 u_look; // corner, side, count; where cards begin, share, shadow
+out vec3 v_at; out vec2 v_uv; flat out vec4 v_cell; flat out vec3 v_turn; flat out float v_layer; flat out vec3 v_light; flat out float v_there; flat out float v_through; flat out float v_far; flat out float v_tall; flat out vec4 v_sky; flat out vec3 v_thru; flat out vec3 v_air;
 // a card is cut to its tree: from the foot up to a height it is one trapezoid, above it another
 // (4 and 5: the foot and the top of the whole card, for trees too far off to be worth it)
 vec2 hull(uint form, float row) {
@@ -362,11 +375,11 @@ void main() {
     vec4 c = u_clip * vec4(at + vec3(0.0, 0.5 * f.y * k, 0.0), 1.0); float m = 2.2 * (f.x + 0.6 * f.y) * k * (u_near.z > 0.0 ? 0.01 : 1.0) * few; if (abs(c.x) > c.w + m || abs(c.y) > c.w + m) { v_there = 0.0; }
     if (v_there <= 0.0 || k <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
     vec3 mid = at + vec3(0.0, 0.5 * f.y * k, 0.0); vec3 to = u_near.z > 0.0 ? sun.xyz : normalize(eye.xyz - mid); float e = clamp(asin(clamp(to.y, 0.0, 1.0)), 0.0, 1.5707); float a = atan(to.x, to.z); vec3 x = vec3(cos(a), 0.0, -sin(a)); vec3 up = cross(to, x);
-    float turn = float(a_tree.z) / 255.0 * 6.2831853;
+    float turn = float(a_tree.z) / 255.0 * 6.2831853; vec4 w = own_ways(turn);
     float col = (a + turn) / 0.78539816; float row = e / 0.52359878; float snap = d > 350.0 ? 1.0 : 0.0; if (snap > 0.0) { float r = hash(a_at * 913.0); col = floor(col + r); row = floor(row + r); }
     // (from there on one does not see from how high a tree is looked at: one row of pictures does)
     else if (d > 180.0) { row = floor(row + hash(a_at * 577.0)); }
-    float c0 = floor(col); float r0 = min(floor(row), 3.0); vec2 q = hull(a_tree.x, r0); float hh = 0.5 * f.y * cos(e) + f.x * sin(e); vec3 p = mid + (x * q.x * f.x * wide + up * q.y * hh) * k; v_cell = vec4(mod(c0, 8.0), mod(c0 + 1.0, 8.0), r0, min(r0 + 1.0, 3.0)); v_turn = vec3(col - c0, row - r0, turn); v_uv = q * 0.5 + 0.5; v_layer = float(a_tree.x); v_light = 0.78 + 0.44 * float(a_tree.w) / 255.0; v_at = p + to * f.x * 0.4 * k; gl_Position = u_clip * vec4(p, 1.0);
+    float c0 = floor(col); float r0 = min(floor(row), 3.0); vec2 q = hull(a_tree.x, r0); float hh = 0.5 * f.y * cos(e) + f.x * sin(e); vec3 p = mid + (x * q.x * f.x * wide + up * q.y * hh) * k; v_cell = vec4(mod(c0, 8.0), mod(c0 + 1.0, 8.0), r0, min(r0 + 1.0, 3.0)); v_turn = vec3(col - c0, row - r0, turn); { p = mid + (x * q.x * f.x * wide * w.x + up * q.y * hh) * k; p.xz += w.yz * max(0.0, p.y - at.y); } v_uv = q * 0.5 + 0.5; v_layer = float(a_tree.x); v_light = (0.78 + 0.44 * float(a_tree.w) / 255.0) * own_tint(w.w); v_at = p + to * f.x * 0.4 * k; gl_Position = u_clip * vec4(p, 1.0);
 #ifndef SHADOW
     // (what is the same all over a card is taken from the last corner of each triangle: the first two corners say nothing)
     if (gl_VertexID % u_which.y < 2) { return; }
@@ -375,7 +388,7 @@ void main() {
 }
 </script>
 <script type="x-shader" id="card_f">
-in vec3 v_at; in vec2 v_uv; flat in vec4 v_cell; flat in vec3 v_turn; flat in float v_layer; in float v_light; flat in float v_through; flat in float v_far; flat in float v_tall; flat in float v_there; flat in vec4 v_sky; flat in vec3 v_thru; flat in vec3 v_air; out vec4 o; uniform sampler2DArray t_cards, t_cards_n;
+in vec3 v_at; in vec2 v_uv; flat in vec4 v_cell; flat in vec3 v_turn; flat in float v_layer; flat in vec3 v_light; flat in float v_through; flat in float v_far; flat in float v_tall; flat in float v_there; flat in vec4 v_sky; flat in vec3 v_thru; flat in vec3 v_air; out vec4 o; uniform sampler2DArray t_cards, t_cards_n;
 vec4 tap(float c, float r, float l) { return textureLod(t_cards, vec3((v_uv.x + c) / 8.0, (v_uv.y + r) / 4.0, v_layer), l); }
 void main() {
     vec2 px = fwidth(v_uv) * vec2(textureSize(t_cards, 0).xy) / vec2(8.0, 4.0); float l = clamp(log2(max(max(px.x, px.y), 1.0)), 0.0, 5.0); vec4 c;

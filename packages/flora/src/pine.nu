@@ -475,6 +475,29 @@ $ `species.nu`
     ^ p
 }
 
+// The same pine `since` years after it died: needles and thin limbs are gone, the trunk stands.
+@ pine_dead PineTree p0 i since → PineTree {
+    : ~ PineTree p ( mem_dup p0 )
+    : ~ i k 0
+    ~ < k ( pine_segments p ) { ? < ( vec_at [i] . p died k ) 0 { ( vec_put [i] . p died k . p year ) } {} = k + k 1 }
+    = . p year + . p year since
+    ^ p
+}
+
+// A trunk that has lost its bark and stood in the sun for a hundred years: silver, with dark
+// cracks that wind up along it.
+@ pine_weathered Part o i seed → v {
+    : ~ i k 0
+    ~ < k ( part_vertices o ) {
+        : V3 at ( at3 . o pos k )
+        : f turn ( float_atan2 . at z . at x )
+        : f crack ( f_smoothstep 0.10 0.34 ( fbm3 seed ( v3 * 2.6 ( float_cos + turn * 0.35 . at y ) * 0.55 . at y * 2.6 ( float_sin + turn * 0.35 . at y ) ) 3 2.1 0.55 ) )
+        : V3 c ( v3_scale ( v3_lerp ( v3 0.34 0.325 0.30 ) ( v3 0.115 0.098 0.082 ) * 0.8 crack ) + 1.0 * 0.25 ( fbm3 + seed 5 ( v3_mul at ( v3 9.0 2.0 9.0 ) ) 2 2.0 0.5 ) )
+        ( vec_put [f32] . o col * 4 k # f32 . c x ) ( vec_put [f32] . o col + * 4 k 1 # f32 . c y ) ( vec_put [f32] . o col + * 4 k 2 # f32 . c z )
+        = k + k 1
+    }
+}
+
 // ── how it looks ──
 
 // Limbs sink as they grow old and heavy: by how much, in radians, the one that begins with
@@ -532,12 +555,15 @@ $ `species.nu`
     : f years # f . p year
     : i seed . . p ways seed
     : f high ( pine_height p )
+    // (a dead one stands as it was)
+    : ~ b gone T
+    ~ d . p died { ? < d 0 { = gone F } {} }
     : ~ f y0 0.0
     : i v0 ( part_vertices o )
     : ~ i row 0
     : ~ i k 0
     ~ < k ( pine_segments p ) {
-        ? & == 1 ( vec_at [i] . p order k ) < ( vec_at [i] . p died k ) 0 {
+        ? & == 1 ( vec_at [i] . p order k ) | gone < ( vec_at [i] . p died k ) 0 {
             : V3 a ( vec_at [V3] . p from k )
             : V3 d ( vec_at [V3] . p dir k )
             : f len ( vec_at [f] . p len k )
