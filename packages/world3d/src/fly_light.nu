@@ -24,6 +24,14 @@ const float PI = 3.14159265;
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+// Small things that lie side by side, one to a place: how far off the middle of the nearest is, how far its edge, which
+// it is, and where its middle lies. (round: after how many places across it comes again, or 0)
+vec2 strewn(vec2 p, float round) { if (round > 0.0) { p.x = mod(p.x, round); } vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 strewing(vec2 p, float round, out vec2 to) {
+    vec2 at = floor(p); vec2 f = p - at; float a = 9.0; float b = 9.0; float id = 0.0;
+    for (int j = -1; j < 2; j++) for (int i = -1; i < 2; i++) { vec2 k = vec2(i, j); vec2 h = strewn(at + k, round); vec2 r = k + 0.15 + 0.7 * h - f; float d = dot(r, r); if (d < a) { b = a; a = d; to = r; id = fract(h.x * 7.31 + h.y * 3.17); } else if (d < b) { b = d; } }
+    a = sqrt(a); return vec3(a, sqrt(b) - a, id);
+}
 // noise that is even on the screen
 float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 // how trodden the ground is, 0 … 1
@@ -230,7 +238,7 @@ void main() {
     vec4 k = texture(t_kinds, u); vec4 fine = texture(t_detail, v_at.xz / 7.3); vec4 mid = texture(t_detail, v_at.zx / 61.0); float w = (fine.b - 0.5) * 0.9 + (mid.b - 0.5) * 0.7;
     // the layers meet by what stands higher, not by a wash of both
     k = max(k + vec4(w, -w, w * 0.5, -0.2 * w) * step(0.02, k) * 0.6, 0.0); k = k * k; k /= max(dot(k, vec4(1.0)), 1e-3);
-    vec3 c = vec3(0.0); float steep = smoothstep(0.80, 0.60, n.y);
+    vec3 c = vec3(0.0); vec2 lean = vec2(0.0); float steep = smoothstep(0.80, 0.60, n.y);
     if (k.x > 0.01) { vec3 s = skin(0.0, v_at.xz, u_layer[0].w); if (steep > 0.01) { vec2 side = abs(n.x) > abs(n.z) ? v_at.zy : v_at.xy; s = mix(s, skin(0.0, side, u_layer[0].w), steep); } c += k.x * u_layer[0].rgb * s; }
     // what lies on the soil follows from how it feeds and how wet it is: lichen on barren heaths,
     // feather mosses on the common ones, peat moss in mires, litter and mould in groves
@@ -242,13 +250,17 @@ void main() {
         float moss = smoothstep(0.10, 0.34, s.r) * (1.0 - 0.72 * smoothstep(0.62, 0.84, s.r)) * smoothstep(0.26, 0.50, p + 0.30 * (q - 0.5) + 0.12) * (1.0 - bog);
         vec3 moss_c = mix(vec3(0.062, 0.082, 0.016), vec3(0.105, 0.112, 0.022), smoothstep(0.40, 0.62, fine.b)); // (green peat moss, yellow where it is wettest, brown and red on the tussocks)
         float t1 = texture(t_detail, v_at.zx / 11.0).b * 0.55 + texture(t_detail, (v_at.xz + v_at.zx * 0.4) / 47.0).b * 0.45; float t2 = texture(t_detail, v_at.xz / 173.0 + 0.3).b; vec3 peat = mix(vec3(0.098, 0.122, 0.030), vec3(0.150, 0.146, 0.042), smoothstep(0.40, 0.62, t2)); peat = mix(peat, vec3(0.128, 0.074, 0.036), smoothstep(0.50, 0.64, t1) * (0.35 + 0.45 * smoothstep(0.58, 0.40, t2)) * exp(-d / 900.0));
+        // near by: the shoots of moss, each with light on its tip and shade round its foot
+        float close = smoothstep(8.0, 2.2, d); if (close > 0.0) {
+            vec2 to; vec2 p2 = v_at.xz * 84.0 + (texture(t_detail, v_at.xz / 0.9).xy - 0.5) * 7.0; vec3 m = strewing(p2, 0.0, to); float star = m.x * (1.0 + 0.45 * cos(6.0 * atan(to.y, to.x) + 6.28 * m.z)); float tip = 1.0 - smoothstep(0.05, 0.85, star);
+            float clump = texture(t_detail, v_at.xz / 0.62).b; float deep = (0.52 + 0.85 * tip) * (0.80 + 0.40 * m.z) * (0.62 + 0.76 * clump); float soft = min(moss + bog * 0.8 + 0.3, 1.0) * close; grainy = mix(grainy, deep * 1.05, soft); lean = -to * 0.5 * soft; base *= mix(1.0, deep * 1.05, close * 0.7); }
         base = mix(base, base * vec3(0.72, 0.62, 0.50), smoothstep(0.78, 0.95, s.r)); base = mix(base, moss_c * grainy, moss * 0.88); base = mix(base, vec3(0.118, 0.124, 0.098) * grainy, lichen * 0.80); base = mix(base, peat * grainy, bog * 0.9);
         c += (k.y + k.z) * base;
     }
     c += k.w * u_layer[3].rgb;
     // a path: bare earth, roots and needles, its edges ragged
     float way = trodden(v_at.xz); way = smoothstep(0.30, 0.62, way + 0.35 * (fine.b - 0.5)); c = mix(c, mix(vec3(0.088, 0.062, 0.040), vec3(0.046, 0.033, 0.022), texture(t_detail, v_at.xz / 1.3).b), way * 0.9);
-    float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0); n = normalize(n + vec3(g.x, 0.0, g.y));
+    float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0) + lean * (1.0 - way * 0.8); n = normalize(n + vec3(g.x, 0.0, g.y));
     // wet at the water's edge
     float over = v_at.y - grid(t_water, v_at.xz); c *= mix(0.45, 1.0, smoothstep(0.0, 0.5, over));
     float wood = nm.a; float near_wood = wood * smoothstep(900.0, 60.0, d); float far_wood = wood * smoothstep(500.0, 2600.0, d); c = mix(c, u_wood, far_wood * 0.85);
@@ -352,6 +364,8 @@ void main() {
         float d = distance(v_at, eye.xyz); own = grown_over(own, n, d); float near = 1.0 - smoothstep(18.0, 45.0, d); if (near > 0.0) {
             float turn = atan(n.z, n.x); float l = max(0.0, log2(d * 0.45)); float white = smoothstep(0.16, 0.30, own.g); float a = textureLod(t_detail, vec2(turn * 0.42, v_at.y * 0.16), l).b; float b = textureLod(t_detail, vec2(turn * 0.95 + 0.3, v_at.y * 0.55), l).b;
             float rough = 0.42 + 1.15 * smoothstep(0.30, 0.66, a * 0.6 + b * 0.4); float scar = smoothstep(0.56, 0.66, 0.70 * textureLod(t_detail, vec2(turn * 0.045, v_at.y * 3.4), l).b + 0.30 * textureLod(t_detail, vec2(turn * 0.15 + 0.6, v_at.y * 11.0), l).b); own *= mix(1.0, mix(rough, 1.0 - 0.78 * scar, white), near);
+            // (from a few steps off its plates are seen, and the cracks between them; less so up where a pine's bark is thin and red)
+            float close = smoothstep(9.0, 2.5, d) * (1.0 - white) * (1.0 - smoothstep(0.35, 0.8, abs(n.y))); if (close > 0.0) { vec2 to; vec3 m = strewing(vec2((turn / 6.2831853 + 0.5) * 30.0 + 0.9 * (a - 0.5), v_at.y * 7.0 + 1.6 * (b - 0.5)), 30.0, to); float thin = smoothstep(1.9, 2.8, own.r / max(own.b, 0.004)) * 0.5; own *= mix(1.0, mix(0.34, 1.0, smoothstep(0.02, 0.22, m.y)) * (0.80 + 0.45 * m.z), close * (1.0 - thin)); }
         }
     }
     float shade = v_sky.a * map_shade(v_at, n * 2.0 + sun.xyz * 3.0, 1.0);
@@ -442,7 +456,7 @@ void main() {
 
 <script type="x-shader" id="grass_v">
 layout(location = 0) in vec4 a_blade; layout(location = 1) in vec4 a_root; layout(location = 2) in vec4 a_block; // side, up, bend, which; root in the block, turn, chance
-uniform vec3 u_grass, u_berry, u_heather; uniform float u_plants; uniform sampler2D t_site; out vec3 v_at; out vec3 v_c; out vec3 v_n; out float v_up;
+uniform vec3 u_grass, u_berry, u_heather; uniform float u_plants, u_plain; uniform sampler2D t_site; out vec3 v_at; out vec3 v_c; out vec3 v_n; out float v_up;
 void main() {
     vec2 r = a_block.xy + a_root.xy * a_block.z; vec2 u = to_uv(r); vec4 k = textureLod(t_kinds, u, 0.0); vec4 nm = textureLod(t_normal, u, 0.0); float d = distance(r, eye.xz); float y = grid(t_height, r); float over = y - grid(t_water, r);
     float n1 = textureLod(t_detail, r / 17.0, 0.0).b; float n2 = textureLod(t_detail, r.yx / 53.0, 0.0).b; float soil = k.y + k.z; float there = soil * step(a_root.w, soil * 1.25 - 0.2) * step(0.12, over) * smoothstep(a_block.w, a_block.w * 0.7, d + 9.0 * a_root.w);
@@ -451,7 +465,7 @@ void main() {
     // (near by the shrubs of the floor stand there themselves; barren and boggy ground has less grass)
     vec2 s = textureLod(t_site, r / land.x + 0.5, 0.0).rg; if (berry + heath > 0.5) { there *= smoothstep(0.55, 0.95, d / max(u_plants, 1.0) + 0.25 * (a_root.w - 0.5)); } there *= step(a_root.w * 0.9, smoothstep(-0.12, 0.42, s.r)); there *= 1.0 - smoothstep(0.25, 0.55, trodden(r));
     float high = berry > 0.5 ? 0.20 : (heath > 0.5 ? 0.26 : 0.30 + 0.35 * smoothstep(0.45, 0.62, n2)); float wide = berry > 0.5 ? 0.035 : (heath > 0.5 ? 0.013 : 0.0065); high *= (0.6 + 0.8 * fract(a_root.w * 7.31)) * there; wide *= 1.0 + d * 0.045;
-    float t = eye.w; float up = a_blade.y; float a = a_root.z; vec2 along = vec2(cos(a), sin(a)); vec2 side = vec2(-along.y, along.x); float w = berry > 0.5 ? sin(up * 2.9 + 0.25) : 1.0 - up * 0.85; float g = 0.5 + 0.5 * sin(t * 1.3 + dot(r, vec2(0.31, 0.22))); vec2 blow = vec2(0.8, 0.45) * (0.09 + 0.08 * g + 0.012 * sin(t * 3.1 + a_root.w * 40.0));
+    float t = eye.w; float up = a_blade.y; float a = a_root.z; vec2 along = vec2(cos(a), sin(a)); vec2 side = vec2(-along.y, along.x); float w = u_plain > 0.5 ? (1.0 - up) * 1.15 : berry > 0.5 ? sin(up * 2.9 + 0.25) : 1.0 - up * 0.85; float g = 0.5 + 0.5 * sin(t * 1.3 + dot(r, vec2(0.31, 0.22))); vec2 blow = vec2(0.8, 0.45) * (0.09 + 0.08 * g + 0.012 * sin(t * 3.1 + a_root.w * 40.0));
     vec2 off = side * a_blade.x * wide * w + along * a_blade.z * up * up * high * 0.9 + blow * up * up * high; vec3 p = vec3(r.x + off.x, y - 0.02 + up * high * (1.0 - 0.25 * a_blade.z * up), r.y + off.y); v_at = p; v_up = up;
     vec3 n; n.xz = nm.xy * 2.0 - 1.0; n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz))); v_n = normalize(n + 0.45 * vec3(along.x, 0.0, along.y)); v_c = (berry > 0.5 ? u_berry : (heath > 0.5 ? u_heather : u_grass)) * (0.65 + 0.7 * fract(a_root.w * 13.7)) * mix(0.45, 1.25, up);
     gl_Position = there > 0.0 ? view_to_clip * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
