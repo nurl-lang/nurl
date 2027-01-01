@@ -2161,6 +2161,28 @@ $ `marks.nu`
     ^ F
 }
 
+// (AGORA-2244) Is variable `k`, no number, a payload, at any depth, of what a
+// call lends (__enum_lent)? (C.Elab's partLentB.)
+@ __part_lent TlMod m inout TlSt t i k → b {
+    ?? ( __vlean m t k ) { T ty → { ? ( __eq ( string_data ty ) `.int` ) { ^ F } {} } F _ → {} }
+    : i p . t p
+    : ~ i x k
+    : ~ i hops 0
+    : i nl ( __nl m p )
+    ~ <= hops nl {
+        : ~ i y -1
+        : ~ i l ( __next_line m p x 0 )
+        ~ & < y 0 < l nl {
+            ? & & > ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) & ( __is_id ( __wd m p l 1 ) x ) ( __eq ( __wd m p l 2 ) `payload` ) { = y ( __var_id ( __wd m p l 3 ) ) } {}
+            = l ( __next_line m p x + l 1 )
+        }
+        ? < y 0 { ^ & > hops 0 ( __enum_lent m p x 8 ) } {}
+        = x y
+        = hops + hops 1
+    }
+    ^ T
+}
+
 // (AGORA-1304) Is variable `k` of function `p`, of a type that has
 // something to release (its `ty` line's drops start `1`), taken over whole
 // by the last statement naming it: a move (__moves_whole), or (AGORA-1326) a
@@ -2576,7 +2598,7 @@ $ `marks.nu`
     // (AGORA-1299) the standard library's `Box T` (stdlib/core/box.nu): a
     // block of one `T`, A2's `Vec` of one element (B.box_new_refines)
     ? | ( __sw t2 `%Vec__` ) ( __std_box m t2 ) {
-        : String inner ( __from t2 6 )
+        : String inner ( __elem_name m ( string_data ( __from t2 6 ) ) )
         \ ( __no_clo ( string_data inner ) )
         // (AGORA-1187: a data enum met again below holds its own type
         // under a Vec, `__enum_rv`)
@@ -2716,9 +2738,32 @@ $ `marks.nu`
     ^ ( string_new )
 }
 
+// (AGORA-2244) The element type that the last part of an instance's name names
+// (`%Vec__String`, `vec_push__String`). An option or a result has no type of its
+// mangled name (`%opt_String`): the type's own line says what it is, its one
+// type argument (`{ i1, %String }`). (C.Elab's elemW.)
+@ __elem_name TlMod m s name → String {
+    ? ! | ( __sw name `opt_` ) ( __sw name `rs_` ) { ^ ( string_from name ) } {}
+    : ~ i h 0
+    ~ < h 2 {
+        : String of ( string_from ? == h 0 `%Vec__` `%Box__` )
+        ( string_push_str of name )
+        : i k ( core_ty_index . m ir ( string_data of ) )
+        ? >= k 0 {
+            : CoreTy ct ( vec_at [CoreTy] . . m ir tys k )
+            ? == ( vec_len [String] . ct targs ) 1 {
+                : s a ( string_data ( vec_at [String] . ct targs 0 ) )
+                ? ( __sw a `{ i1, ` ) { ^ ( string_from a ) } {}
+            } {}
+        } {}
+        = h + h 1
+    }
+    ^ ( string_from name )
+}
+
 // vec_elem: `vec_push__i64` → the element type of the instance.
 @ __vec_elem TlMod m inout TlSt t s f s prefix → !String String {
-    ^ ( __lean_ty m t ( string_data ( __from f ( nurl_str_len prefix ) ) ) )
+    ^ ( __lean_ty m t ( string_data ( __elem_name m ( string_data ( __from f ( nurl_str_len prefix ) ) ) ) ) )
 }
 
 // AGORA-1054: each closure code's lending captures (TlMod.lendcap): a
@@ -6345,6 +6390,13 @@ $ `marks.nu`
     ( vec_push [String] . t cps lp )
 }
 
+// Is core variable `y` a `: ~` cursor over a local owner, which a store may
+// move the owner through (__mv_operand)? (C.Elab's `cur` of a store.)
+@ __store_cursor TlMod m inout TlSt t i y → b {
+    : s irty ( __vtyd m . t p y `` )
+    ^ & | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) >= ( __mv_root m t y ) 0
+}
+
 // Operand `op` of the store at line `cur` (a literal's field, a
 // `vec_push`'s element): where it is a `: ~` cursor over a local owner,
 // what nurlc stores (check.py's "cm" hand-over). Its first store by value
@@ -6601,6 +6653,10 @@ $ `marks.nu`
 @ __deep_copy TlMod m inout TlSt t i x i y s ty s rest → !String String {
     ? ( __eq ty `.int` ) {
         ^ @ !String String { T ( __f3 `(.letv % (.expr (.var %)) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) }
+    } {}
+    // (AGORA-2246: of a handle, one more share of what it shares)
+    ? ( __lib_share ty ) {
+        ^ @ !String String { T ( __f3 ( __share_clone ty ) ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) }
     } {}
     ? ( __sw ty `(.vec ` ) {
         : String el ( __sl ty 6 -1 )
@@ -7553,10 +7609,11 @@ $ `marks.nu`
     } {}
     ? & & ( __eq f `nurl_strdup` ) == n 1 ( __vref ( __opw m t r off 3 n 0 ) ) {
         // (AGORA-1187) nurlc's value clone of a struct, or of a `Vec` of
-        // other than numbers: a deep copy (__deep_copy)
+        // other than numbers: a deep copy (__deep_copy). (AGORA-2246: and of
+        // a handle, or an enum with no payload, a number)
         : s sop ( __opw m t r off 3 n 0 )
         : String sty \ ( __vlean m t ( __pint_from sop 1 ) )
-        ? | | ( __sw ( string_data sty ) `(.prod ` ) ( __sw ( string_data sty ) `(.sum ` ) & ( __sw ( string_data sty ) `(.vec ` ) ! ( __eq ( string_data sty ) `(.vec .int)` ) {
+        ? | | | | ( __sw ( string_data sty ) `(.prod ` ) ( __sw ( string_data sty ) `(.sum ` ) ( __eq ( string_data sty ) `.int` ) ( __lib_share ( string_data sty ) ) & ( __sw ( string_data sty ) `(.vec ` ) ! ( __eq ( string_data sty ) `(.vec .int)` ) {
             = x ( __xf t x )
             : i y \ ( __pvar m t sop )
             ^ ( __deep_copy m t x y ( string_data sty ) rest )
@@ -7898,18 +7955,40 @@ $ `marks.nu`
         // before anything changes (B.vec_put_refines), and gives no value
         : b put ( __sw f `vec_put__` )
         : String el \ ( __vec_elem m t f ? put `vec_put__` `vec_set__` )
-        ? | ! ( __eq ( string_data el ) `.int` ) & put != x ( __nil ) {
-            ^ @ !String String { F ( __u m p ( string_data ( __f1 `% of a non-scalar element` ? put `vec_put` `vec_set` ) ) ) }
+        : s eop ( __opw m t r off 3 n 2 )
+        // (AGORA-2244) an element that owns something moves in as `vec_push`'s
+        // does, and the one it replaces is dropped; out of range `vec_set`
+        // drops the one it was handed (A2's `editSetOOB`). Left out: one with
+        // a destructor, which A2 takes out and drops by itself; a raw text,
+        // which the Vec keeps a view of; a literal; a cursor, which an
+        // earlier or a later store may move its owner through (__mv_sites);
+        // and a payload a match lends, which nurlc copies, but a share, whose
+        // copy is one of its own, as `vec_push`'s rule has it.
+        : b num ( __eq ( string_data el ) `.int` )
+        : b lent & & ! num ( __vref eop ) ( __payload_lent m p ( __pint_from eop 1 ) )
+        : ~ b left & put != x ( __nil )
+        ? ! num {
+            = left | | | left ( __has ( string_data el ) `.dtor` ) ( __sw ( string_data el ) `(.slice ` ) ( __eq eop `c` )
+            = left | left & lent ! ( __lib_share ( string_data el ) )
+            ? ( __vref eop ) { = left | left ( __store_cursor m t ( __pint_from eop 1 ) ) } {}
+        } {}
+        ? left {
+            ^ @ !String String { F ( __u m p ( string_data ( __f2 `% of an element (%) the term has no store of` ? put `vec_put` `vec_set` ( string_data el ) ) ) ) }
         } {}
         : Pre pre ( __pre_new )
         : String i \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
-        : i e \ ( __argvar m t ( __opw m t r off 3 n 2 ) )
+        : i e \ ( __argvar m t eop )
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
         // (AGORA-2151: into a parameter only so changed, `m.nsp`, a read of
         // it: the buffer is live)
         : s vw ( __opw m t r off 3 n 0 )
         : b only & ( __vref vw ) >= ( __mget . m nsp ( string_data ( __kio_key p ( __root_id vw ) ) ) ) 0
         : ~ String st ? only ( __f2 `(.letv % (.at % .any) .skip)` ( string_data ( __ns ( __fresh t ) ) ) ( string_data ( __ns y ) ) ) ( __edit_through t y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns e ) ) ) ) ( __own_place m p vw ) )
+        ? lent {
+            : i cv ( __fresh t )
+            = st ( __edit_through t y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns cv ) ) ) ) ( __own_place m p vw ) )
+            = st ( __f3 ( __share_clone ( string_data el ) ) ( string_data ( __ns cv ) ) ( string_data ( __ns e ) ) ( string_data st ) )
+        } {}
         ? put { = st ( __f1 `(.ite .any % .panic)` ( string_data st ) ) } {}
         : ~ String rs ( string_from rest )
         ? != x ( __nil ) { = rs ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) } {}
@@ -9001,6 +9080,10 @@ $ `marks.nu`
 //   a store replacing the owner hands the binding nothing; the binding asks at run time whether the value is its own,
 //   and the callee answers no. A field of it is read where the callee reads
 //   it, and what a `match` binds of it as it is.
+// - (AGORA-2244) a `match` takes an element apart where it lies: what it binds
+//   of it, but a number, is lent as the element is, under the same rules. An
+//   element of a parameter that the result is lent from inside of is handed
+//   back (__lent_inside).
 @ __lent_taken TlMod m inout TlSt t i r i off s f i x b unl → String {
     : i p . t p
     : b lit & & ! unl ( __eq ( __sval m f `ret_borrow` `` ) `1` ) & ! ( __shas m f `ret_alias` ) ! ( __eq ( __sval m f `retdyn` `` ) `1` )
@@ -9059,8 +9142,9 @@ $ `marks.nu`
                     ? ! ( __in hold y ) { ( vec_push [i] hold y ) } {}
                 } {}
             } {}
-            // (what a `match` binds of a literal of lent parts, but a number)
-            ? & & lit >= ( __nw m p l ) 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `payload` ) {
+            // (what a `match` binds of a literal of lent parts, or of an
+            // element, but a number)
+            ? & & | unl lit >= ( __nw m p l ) 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `payload` ) {
                 : s op ( __wd m p l 3 )
                 : i y ( __nid ( __wd m p l 1 ) )
                 ? & & ( __vref op ) ( __in hold ( __pint_from op 1 ) ) & ! ( __in hold y ) ! ( __int_ty ( __vtyd m p y `` ) ) {
@@ -9092,14 +9176,17 @@ $ `marks.nu`
                 ? & & == k 3 ( __eq w0 `let` ) & >= lw 4 ( __eq ( __wd m p l 2 ) `use` ) {
                     = ok | | ! unl < sl 0 ( __int_ty ( __vtyd m p ( __nid ( __wd m p l 1 ) ) `` ) )
                 } {}
-                // (…or read by an operator)
-                ? & & lit < sl 0 | & == k 1 ( __eq w0 `match` ) & & == k 3 ( __eq w0 `let` ) ( __eq ( __wd m p l 2 ) `payload` ) { = ok T } {}
+                // (…or taken apart by a `match`, or read by an operator)
+                ? & & | unl lit < sl 0 | & == k 1 ( __eq w0 `match` ) & & == k 3 ( __eq w0 `let` ) ( __eq ( __wd m p l 2 ) `payload` ) { = ok T } {}
                 ? & & | unl lit >= sl 0 | & ( __eq w0 `eval` ) ( __eq ( __wd m p l 1 ) `scalar` ) & ( __eq w0 `let` ) & >= lw 4 ( __eq ( __wd m p l 2 ) `scalar` ) { = ok T } {}
                 ? & == k 1 ( __eq w0 `drop` ) { = ok T } {}
                 // (`vec_at`'s element handed back, `unl`: the function's
                 // result lends its parameter's handle and buffer, `.view` and
                 // `.self` (__fn_sig_init), which an element's lend, through
-                // the buffer it lies in, is not; left out - AGORA-1301)
+                // the buffer it lies in, is not; left out - AGORA-1301. But
+                // one of a parameter that the result is lent from inside of,
+                // `.inner`, by its type: __elem_lent, AGORA-2244)
+                ? & & & unl < sl 0 == k 1 ( __eq w0 `ret` ) { = ok ( __lent_inside m t ( __rw m t r off 3 ) ) } {}
                 // (a number field of it, handed back, is a number: AGORA-1738)
                 ? & & & unl >= sl 0 == k 1 & ( __eq w0 `ret` ) ( __num_place m t wk ) { = ok T } {}
                 // (AGORA-1644: a struct of numbers alone is copied where it is
@@ -10052,6 +10139,25 @@ $ `marks.nu`
     ^ F
 }
 
+// (AGORA-2250) Does temporary `k` hold what a call lends on every call: raw text
+// (`string_data`'s, a `__borrowed` function's), or a value lent whole
+// (`vec_at`'s element, __lends_whole)? Its drop releases nothing: what it views
+// is held to its owner by the borrow. (C.Elab's lentTempB.)
+@ __lent_temp TlMod m i p i k → b {
+    : b text & ( __vhas m p k ) ( __eq ( __vtyd m p k `` ) `i8*` )
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p k 0 )
+    ~ < l nl {
+        ? & & >= ( __nw m p l ) 3 ( __eq ( __wd m p l 0 ) `let` ) ( __is_id ( __wd m p l 1 ) k ) {
+            ? ! & >= ( __nw m p l ) 4 ( __eq ( __wd m p l 2 ) `call` ) { ^ F } {}
+            : s f ( __wd m p l 3 )
+            ^ | & text ( __borrowed m f ) ( __lends_whole m f )
+        } {}
+        = l ( __next_line m p k + l 1 )
+    }
+    ^ F
+}
+
 // Does a line of function `p` behind line `r` have `name`, the text of a word that names
 // variable `d`, for a word, or for a part of one between slashes? (By its text, as C.Elab's
 // movedAt asks: `v02` is no `v2` here.)
@@ -10138,7 +10244,7 @@ $ `marks.nu`
         : i k ( __pint h1 )
         : ~ String lt ( string_new )
         ? | ( __in . t slo k ) ( __in . t slp k ) { = lt \ ( __vlean m t k ) } { = lt \ ( __lean_ty m t ( __vtyd m p k `i64` ) ) }
-        ? | ! ( __eq ( string_data lt ) `.int` ) & ( __vhas m p k ) ( __eq ( __vtyd m p k `` ) `i8*` ) {
+        ? & ! ( __lent_temp m p k ) | ! ( __eq ( string_data lt ) `.int` ) & ( __vhas m p k ) ( __eq ( __vtyd m p k `` ) `i8*` ) {
             : ( Vec i ) dead ( __views_of m t k )
             ? < r0 0 { ^ @ !b String { F ( __u m p `a drop whose place in the body is unknown` ) } } {}
             ~ d dead { ? ( __read_after m p r0 d ( string_data ( __f1 `v%` ( string_data ( __ns d ) ) ) ) ) { ^ @ !b String { F ( __u m p `a temporary, or a view of it, read after its drop` ) } } {} }
@@ -10646,6 +10752,11 @@ $ `marks.nu`
                         = asg ( __wrap cpre ( string_data ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data asg ) ) ) )
                         = cp T
                     }
+                } {}
+                // (AGORA-2244) a part of what a call lent, as the function's own:
+                // nurlc copied it, and its core IR does not say so
+                ? & & & ! cp ! int_ . t res_own & ( __vref h1 ) ( __part_lent m t ( __pint_from h1 1 ) ) {
+                    ^ @ !b String { F ( __u m p `a payload of an option a call lent, handed on as the function's own` ) }
                 } {}
                 ? cp {} { ? & & ! ( __eq h1 `-` ) ! ( __eq h1 `c` ) ! int_ {
                         : i v \ ( __pvar m t h1 )
@@ -12187,7 +12298,7 @@ $ `marks.nu`
             // whatever digit nurlc gives a window's length)
             ? & lent ( __int_ty ( __vtyd m p j `` ) ) { = lent F } {}
             // (AGORA-2101: of the type of an element of it: inside them)
-            : b elem && && lent ! . t dcell && ! ( __raw_lent m name ) ( __elem_lent m t j )
+            : b elem && lent && ! ( __raw_lent m name ) ( __elem_lent m t j )
             ? elem { ( vec_push [String] . t lends ( __f1 `(%, .inner)` ( string_data ( __ns j ) ) ) ) } {}
             ? & lent ! elem {
                 ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data ( __ns j ) ) ) )
@@ -13032,6 +13143,21 @@ $ `marks.nu`
     ~ & < j ( slice_len [u] b ) < j ( __np m p ) {
         ? & != ( slice_byte b j ) 48 ! ( __int_ty ( __vtyd m p j `` ) ) { ^ T } {}
         = j + j 1
+    }
+    ^ F
+}
+
+// (AGORA-2244) Is the place `op` a parameter that the function's result is lent
+// from inside of (`.inner`, __elem_lent), or a field of one? (C.Elab's
+// lentInsideB.)
+@ __lent_inside TlMod m TlSt t s op → b {
+    : i j ( __root_id op )
+    ? | . t res_own | < j 0 >= j ( __np m . t p ) { ^ F } {}
+    : String w ( __f1 `(%, .inner)` ( string_data ( __ns j ) ) )
+    : ~ i k 0
+    ~ < k ( vec_len [String] . t lends ) {
+        ? ( __eq ( string_data ( vec_at [String] . t lends k ) ) ( string_data w ) ) { ^ T } {}
+        = k + k 1
     }
     ^ F
 }
@@ -14399,6 +14525,8 @@ $ `marks.nu`
     ? | | | | ( __eq f `string_len` ) ( __eq f `string_data` ) ( __eq f `nurl_str_len` ) ( __eq f `nurl_print` ) ( __eq f `nurl_println` ) { ^ T } {}
     ? | | | | ( __eq f `nurl_eprint` ) ( __eq f `nurl_eprintln` ) ( __eq f `nurl_str_eq` ) ( __eq f `nurl_str_cmp` ) ( __eq f `nurl_str_find` ) { ^ T } {}
     ? | | ( __eq f `nurl_str_starts` ) ( __eq f `nurl_str_ends` ) ( __eq f `nurl_str_to_int` ) { ^ T } {}
+    // (AGORA-2246: a copy reads, and its answer has nothing of the value's)
+    ? ( __eq f `nurl_strdup` ) { ^ T } {}
     ^ | | | ( __sw f `vec_len__` ) ( __sw f `vec_at__` ) ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` )
 }
 
@@ -16073,12 +16201,13 @@ $ `marks.nu`
 // 2) for that argument. Where g's own summary (body_done: its own, not its
 // generic's) has no `lkind` other than 0, every one of them is false, the
 // copy is never made, and the line hands g's answer back as it is: a
-// `use` of it (core_copyif_dead). Any other copy stays a call, outside
-// the subset. (C.Elab's copyifUse.)
+// `use` of it (core_copyif_dead). Any other copy of a whole value, `mem_dup`'s too,
+// is the one `nurl_strdup` is, which has a term (core_copy_made,
+// AGORA-2246). (C.Elab's copyifUse.)
 @ __copyif_any CoreIR ir CoreFn fn → b {
     : i nl - ( vec_len [i] . fn wstart ) 1
     : ~ i l 0
-    ~ < l nl { ? ( core_copyif_dead ir fn l ) { ^ T } {} = l + l 1 }
+    ~ < l nl { ? | ( core_copyif_dead ir fn l ) ( core_copy_made fn l ) { ^ T } {} = l + l 1 }
     ^ F
 }
 
@@ -16103,7 +16232,12 @@ $ `marks.nu`
                 ~ < j ( vec_at [i] . fn vstart + l 1 ) { ( vec_push [String] . out vwords ( string_clone ( vec_at [String] . fn vwords j ) ) ) = j + j 1 }
             } {}
             ( vec_push [i] . out vstart ( vec_len [String] . out vwords ) )
-        } { ( __dx_copy fn l out ) }
+        } {
+            : i cw + ( vec_len [String] . out words ) - ( core_nwords fn l ) 3
+            ( __dx_copy fn l out )
+            // (AGORA-2246: any other copy of a whole value is the one that has a term)
+            ? ( core_copy_made fn l ) { ( vec_put [String] . out words cw ( string_from `nurl_strdup` ) ) } {}
+        }
         = l + l 1
     }
     ^ out

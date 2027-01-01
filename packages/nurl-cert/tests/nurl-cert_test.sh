@@ -209,7 +209,8 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
-    vec_numbers_stored_by_index \
+    vec_numbers_stored_by_index vec_of_options vec_of_options_read vec_of_enums_matched vec_put_of_an_owner element_handed_back element_or_a_value_handed_back element_looked_up_then_its_vec_grown \
+    copies_of_every_kind copy_outlives_its_source lookup_of_numbers_handed_on bytes_of_lent_text \
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
@@ -311,6 +312,18 @@ EOF
     then ok "$what: assumed, its reason named"
     else bad "$what: expected assumed with its reason (certify rc $rc)"; fi
 done
+# (AGORA-2250) a slice of text that the temporary of its statement owns
+d="$TMP/lent/bytes"; mkdir -p "$d"; cp packages/nurl-cert/tests/bytes_of_text_its_temporary_owns.nu "$d/p.nu"
+"$C" certify "$d/p.nu" "${CA[@]}" > "$d/certify.out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && fn_why "$d/p.cert" "read after its drop" read
+then ok "a slice of text its temporary owns, read after it: assumed, its reason named"
+else bad "a slice of text its temporary owns, read after it: expected assumed with its reason (certify rc $rc)"; fi
+# (AGORA-2246) `mem_dup` of raw text is the text itself, and no copy
+d="$TMP/lent/dup"; mkdir -p "$d"; cp packages/nurl-cert/tests/mem_dup_of_raw_text.nu "$d/p.nu"
+"$C" certify "$d/p.nu" "${CA[@]}" > "$d/certify.out" 2>&1; rc=$?
+if [ "$rc" = 0 ] && fn_why "$d/p.cert" "call of mem_dup" width
+then ok "mem_dup of raw text: assumed, no copy of it"
+else bad "mem_dup of raw text: expected assumed with its reason (certify rc $rc)"; fi
 
 echo "== 1b. one Lean file, and the module way"
 # certify and verify check a bundle in one Lean file (Program.lean's

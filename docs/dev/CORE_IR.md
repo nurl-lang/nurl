@@ -280,7 +280,8 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   result views, or holds a view of, that no other word of the line names.
   Of a result that the engine says is the caller's own on every call,
   viewing and holding nothing of a parameter, the line has no `ret_alias`,
-  `retlend`, `retpart`, `ret_borrow`, `lsrc` or `lkind`. `pfields` names, for a body that may
+  `retlend`, `retpart`, `ret_borrow`, `lsrc` or `lkind`; nor has one whose
+  result is of numbers alone, which lends nothing. `pfields` names, for a body that may
   use raw memory, the fields it reads a parameter by (`pfields=0.in.name`),
   or the parameter whole (`0`): an effect the walk says of the parameter
   is one on what those fields hold.
