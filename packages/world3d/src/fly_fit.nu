@@ -92,6 +92,8 @@ function fit_step(ms) {
     if ((late > 0.12 || mean > 1.1) && (!clock || full > 0.8) || clock && full > 0.98) { if (now - fit.rose < 9000) { fit.lid = fit.q - 0.04; fit.lid_to = now + 120000; } fit.q = Math.max(0, fit.q - (late > 0.5 || full > 1.3 ? 0.12 : 0.05)); fit.calm = 0; return; }
     // (and where the card has long had a good deal of time left over, the trial met it at a bad moment)
     if (clock && fit.q >= fit.best && fit.best < 1 && full < 0.62 && fit.calm >= 24) { fit.best = Math.min(1, fit.best + 0.03); fit.ms = 0; fit.calm = 12; keep_fit(); }
+    // (all of it is there now: what it takes is known, and with it how many pictures the screen can have)
+    if (clock && fit.best === 1 && fit.at === 1 && !fit.ms && fit.calm >= 6) { fit.ms = Math.max(gpu, cpu); set_pace(fit.period); keep_fit(); }
     if (now > fit.lid_to) fit.lid = 1; if (late < 0.03 && mean < 1.05 && (!clock || full < 0.8)) fit.calm++; else fit.calm = 0; if (fit.calm >= 6 && fit.q < Math.min(fit.best, fit.lid)) { fit.q = Math.min(fit.best, fit.lid, fit.q + 0.03); fit.rose = now; fit.calm = 3; }
 }
 const fit_words = () => { const v = levels(fit.q); return fit.q >= 1 ? 'Full graphics, ' + (fit.every === 1 && fit.goal < 15 ? Math.round(1000 / fit.goal) : 60) + ' pictures a second' : 'Trees in full to ' + Math.round(v.trees) + ' m, whole woods to ' + Math.round(v.wood / 10) * 10 + ' m, grass to ' + Math.round(v.grass) + ' m, ' + Math.round(v.scale * 100) + ' % sharp'; };
