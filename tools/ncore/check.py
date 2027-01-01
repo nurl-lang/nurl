@@ -769,6 +769,7 @@ class FnCheck:
         self.s_unw_sclos = set()  # ...and the closure bodies it holds there (CodeRabbit on github#2569)
         self.s_consumes = set()
         self.s_twice = set()     # parameters a returned literal names more than once
+        self.twice_seen = {}     # …and those a literal or a call put into two places of one value -> its line
         self.call_twice = {}     # a call's result: the parameters of this function its callee names twice
         self.in_defer = False
         self.s_elems = set()
@@ -8811,7 +8812,11 @@ class FnCheck:
                                  lend_owner=lend_owner, dest_vid=dest_vid, named=named, keep_lend=keep_lend,
                                  cursor=cursor)
         if k == "call":
+            given = self.call_temps_lent(st, rv) if (
+                dest_ty is not None and len(rv[2]) > 1 and self.T.owning(dest_ty) and not self.T.copyable(dest_ty)) else ()
             av = self.apply_call(st, rv, line, dest_vid)
+            if given:
+                self.call_half_lent(av, given, rv[1], line)
             if av.own == "L" and dest_ty is not None and dest_ty[0] == "closure":
                 # a closure a call hands back is its caller's own copy: it
                 # holds what the lent one holds, and is no borrow of where
@@ -8825,6 +8830,7 @@ class FnCheck:
                     # use after that ended is the error - transfer's rule)
                     return av
                 self.err(line, f"{what}: a view of a value released before its holder escapes")
+            self.note_twice(dest_vid, dest_ty, av.held, line)
             return av
         if k == "agg":
             _, ty, variant, ops, site = rv
@@ -8837,6 +8843,7 @@ class FnCheck:
                     tbl.pop(dest_vid, None)
                 self.lit_boxed.discard(dest_vid)
                 self.lit_beside.discard(dest_vid)
+                self.lit_joined.discard(dest_vid)
             names = self.agg_paths(ty, variant, len(ops))
             held = set()
             lent = {}
@@ -9070,6 +9077,10 @@ class FnCheck:
                             nc_loans |= av.loans
                             nc_alias |= av.alias
                             self.lit_nocopy[dest_vid] = i + 1
+                            # (A part is taken out of the literal by whoever it is
+                            # given to, `( f @ B { ? c . a f . b f } )`.)
+                            if not keeps and all(a[0] in self.pidx and a[1] for a in av.alias):
+                                self.lit_joined.add(dest_vid)
                             if (variant is not None and ty[0] == "named" and not self.in_slot(fty)
                                     and not all(a[0] in self.pidx and a[1] for a in av.alias)):
                                 self.lit_boxed.add(dest_vid)
@@ -9152,6 +9163,7 @@ class FnCheck:
                 self.err(line, "a literal holds a value of its own beside one it only borrows, which cannot be copied")
             if dest_vid is not None and dest_vid in self.lit_nocopy and (owned_fresh or lent or sunk_in):
                 self.lit_beside.add(dest_vid)
+            self.note_twice(dest_vid, ty, held, line)
             if nc_loans:
                 return AV("L", nc_loans, nc_alias, held)
             return AV("O", (), (), held)
@@ -9312,8 +9324,99 @@ class FnCheck:
         there is none for the other."""
         for p in sorted(params):
             if self.lit_mixed.get(dest) and not self.T.copyable(self.fn.vars[p].ty):
-                self.err(line, f"a literal takes over '{self.fn.vars[p].name}' for one of its fields and names it in "
-                               f"another: that one would have to be given a copy, and it cannot be copied")
+                self.lit_twice_err(line, self.fn.vars[p].name)
+
+    def lit_twice_err(self, line, name):
+        self.err(line, f"a literal takes over '{name}' for one of its fields and names it in "
+                       f"another: that one would have to be given a copy, and it cannot be copied")
+
+    def held_twice(self, held):
+        """The parameter with no copy that the value holding `held` holds in two
+        of its places, itself or one part of it, by whatever name, block, arm or
+        call each came: None if there is none (nurlc's __held_twice)."""
+        hs = []
+        for hp, l in held:
+            if l not in self.loans or self.loans[l][1] != "handle":
+                continue
+            v, path = self.loans[l][0]
+            if v in self.pidx and self.fn.vars[v].ty is not None and not self.T.copyable(self.fn.vars[v].ty):
+                hs.append((hp, v, path))
+        hs.sort(key=repr)
+        for i, (hp, v, path) in enumerate(hs):
+            # (A place further in may stand for several: a path is cut short, and
+            # there the literal that put it in both says so.)
+            if len(hp) >= HELD_MAX and v in self.twice_seen:
+                return v
+            for hq, w, q in hs[i + 1:]:
+                if v == w and (prefix(path, q) or prefix(q, path)) and not (prefix(hp, hq) or prefix(hq, hp)):
+                    return v
+        return None
+
+    def note_twice(self, dest_vid, ty, held, line):
+        """A literal or a call made a value that holds a parameter twice: noted
+        for the `^` that may hand it back."""
+        if dest_vid is None or ty is None or len(held) < 2 or self.T.copyable(ty):
+            return
+        v = self.held_twice(held)
+        if v is not None:
+            self.twice_seen.setdefault(v, line)
+
+    def ret_twice(self, held):
+        """Handed back so, it is a lend in part. A function that takes the
+        parameter over, on this path or on another, would end it in both places."""
+        v = self.held_twice(held) if self.twice_seen else None
+        if v is None:
+            return
+        self.s_twice.add(self.pidx[v])
+        if self.pidx[v] in set(self.s_consumes) | set(self.summ.get(self.fn.name, {}).get("consumes", ())):
+            self.lit_twice_err(min(self.twice_seen.values()), self.fn.vars[v].name)
+
+    def call_temps_lent(self, st, rv):
+        """The arguments of call `rv` that are temporaries of their own, on some
+        run at least, which the result may hold: they go on with it."""
+        _, name, ops, _site = rv
+        sm, out = self.summary(name), set()
+        for k, _path, kind in sm["lends"]:
+            if kind == "handle" and k < len(ops) and k not in sm["consumes"] and ops[k][0] == "v" and not ops[k][2]:
+                v = ops[k][1]
+                if self.fn.vars[v].kind == "temp" and st.vals.get(v) is not None and (
+                        st.vals[v].own == "O" or v in self.call_mixed):
+                    out.add(v)
+        return out
+
+    def call_half_lent(self, av, given, name, line):
+        """The result `av` of a call took over `given`, the temporaries it was
+        handed: does it also hold what an owner here keeps? Its destructor would
+        end that as well, and left alone the temporaries would be released by no
+        one (nurlc's __call_half_lent)."""
+        for l in sorted(av.loans | hloans(av.held), key=repr):
+            if l not in self.loans or self.loans[l][1] != "handle":
+                continue
+            v, path = self.loans[l][0]
+            if v < 0 or v in given or self.fn.vars[v].kind == "temp":
+                continue
+            ty = self.ty_of_place((v, path))
+            if ty is not None and self.T.owning(ty):
+                self.err(line, f"the result of '{name}' takes over a temporary and only borrows "
+                               f"{self.vname(v)} beside it")
+                return
+
+    def ret_sink_lent(self, st, av):
+        """Does `av`, handed back, still lend by a call a `sink` parameter, of a
+        type with no copy, that this function keeps? It is released on the way
+        out, as a local is."""
+        if (self.fn.ret is None or getattr(self.fn, "is_closure", False) or not self.T.owning(self.fn.ret)
+                or self.T.copyable(self.fn.ret)):
+            return False
+        for l in av.loans | hloans(av.held):
+            if l not in self.loans or self.loans[l][1] != "handle" or not isinstance(l[0], tuple) or l[0][1:2] != ("l",):
+                continue
+            v = self.loans[l][0][0]
+            k = self.pidx.get(v)
+            if (k is not None and getattr(self.fn, "ncap", 0) <= k < len(self.fn.modes) and self.fn.modes[k] == "sink"
+                    and st.vals.get(v) is not None and st.vals[v].own == "P"):
+                return True
+        return False
 
     def ty_of_field(self, ty, variant, i):
         if ty is None:
@@ -10653,6 +10756,9 @@ class FnCheck:
                 av = self.transfer(st, op, ln, ("ret", id(s)), 0, self.fn.ret, "the returned value",
                                    copy_ok=True, is_ret=True)
                 self.moved_from = None
+                self.ret_twice(av.held)
+                if self.ret_sink_lent(st, av):
+                    self.err(ln, "the returned value: a view of a value released before its holder escapes")
                 if op[0] == "v" and not op[2]:
                     # (a call's result whose callee names a parameter twice:
                     # this function names it twice as well, nurlc's SM_TWICE)

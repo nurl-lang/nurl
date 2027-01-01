@@ -1145,6 +1145,8 @@ unsafe @ lx_give i h → v {
 : ~ i g_av_key -1  // av_make's key: an AV's four words, put in place
 : ~ i g_f_unw_h -1  // unw_any_holder's answer for the function being walked, -1 not asked yet
 : ~ i g_s_consumes 0  // …the parameters it takes over (a set)
+: ~ i g_f_twice 0  // the parameters a literal or a call put into two places of one value (a set; __held_twice)
+: ~ i g_f_twice_ln 0  // …and the line of the first
 : ~ i g_s_handkeeps 0  // …the parameters it keeps by hand (a set, SM_HANDKEEPS)
 : ~ i g_s_elems 0
 : ~ i g_s_invokes 0
@@ -9129,6 +9131,14 @@ unsafe @ encode_str s val → s {
         ^ acc
     } {}
     ^ ? | ( seq ( nurl_sym_get2 syms slot `__sborrow` ) `dyn` ) != 0 ( nurl_sym_len2 syms slot `__tmpdyn` ) ( mem_udrop_flag_get syms cg slot ) ( nurl_str_cat `1` `` )
+}
+
+// Is the binding a value block ends in, `__tail_first_val__`, still the one of that
+// name here? One of a block further in (`{ { : T z ( mk ) z } }`) may be another's.
+@ __tail_named i syms → b {
+    ? == 0 ( nurl_sym_len syms `__tail_first_deep__` ) { ^ T } {}
+    : s ptr ( nurl_sym_get syms `__tail_ptr__` )
+    ^ && != 0 ( nurl_str_len ptr ) ( seq ptr ( nurl_sym_get2 syms ( nurl_sym_get syms `__tail_first_val__` ) `__ptr` ) )
 }
 
 // The stand-in for a call argument that is a `?` / `??`, or a value block that
@@ -35450,9 +35460,69 @@ inline @ st_nextv i st i v → i {
 }
 
 // A literal that takes over the parameters it names whole names `par` in two of its
-// fields: the value goes into one, and with no copy there is none for the other.
+// fields: the value goes into one, and with no copy there is none for the other. It
+// does so beside a value of its own, or handed back by a function that takes `par`
+// over on another path (the summary of the round before says so): the caller gives
+// the value up then whichever way the function goes.
 @ __lit_twice_nc i dest i par i line → v {
-    ? || ! ( fx_has dest FX_LIT_MIXED ) ( et_copyable ( fv_ty par ) ) { ^ v } {}
+    ? ( et_copyable ( fv_ty par ) ) { ^ v } {}
+    ? ! || ( fx_has dest FX_LIT_MIXED ) && ( fx_has dest FX_RET_AGG ) || ( sq_has g_s_consumes ( fv_pidx par ) ) && ( sm_have g_ec_f ) ( sm_has g_ec_f SM_CONSUMES ( fv_pidx par ) ) { ^ v } {}
+    ( __lit_twice_err par line )
+}
+
+// The parameter with no copy that the value holding `held` holds in two of its
+// places, itself or one part of it: -1 none. By the loans, so whatever name, block,
+// arm or call each came by. (A place further in may stand for several: a path is
+// cut short at HELD_MAX, and there the literal that put it in both says so.)
+@ __held_twice i held → i {
+    : i n ( sq_len held )
+    : ~ i a 0
+    ~ < a n {
+        : i ha ( sq_at held a )
+        : i la ( he_loan ha )
+        ? && ( el_is_loan la ) == ( el_kind la ) LK_HANDLE {
+            : i pa ( el_place la )
+            : i v ( pl_var pa )
+            ? && && >= v 0 >= ( fv_pidx v ) 0 ! ( et_copyable ( fv_ty v ) ) {
+                ? && >= ( ep_len ( he_path ha ) ) HELD_MAX ( sq_has g_f_twice v ) { ^ v } {}
+                : ~ i b + a 1
+                ~ < b n {
+                    : i hb ( sq_at held b )
+                    : i lb ( he_loan hb )
+                    ? && && ( el_is_loan lb ) == ( el_kind lb ) LK_HANDLE ( pl_overlap pa ( el_place lb ) ) {
+                        ? ! ( __paths_meet ( he_path ha ) ( he_path hb ) ) { ^ v } {}
+                    } {}
+                    = b + b 1
+                }
+            } {}
+        } {}
+        = a + a 1
+    }
+    ^ -1
+}
+
+// A literal or a call made a value that holds a parameter twice: noted for the
+// `^` that may hand it back.
+@ __note_twice i held i line → v {
+    ? < ( sq_len held ) 2 { ^ } {}
+    : i tw ( __held_twice held )
+    ? < tw 0 { ^ } {}
+    = g_f_twice ( sq_add g_f_twice tw )
+    ? == g_f_twice_ln 0 { = g_f_twice_ln line } {}
+}
+
+// Handed back so, it is a lend in part. A function that takes the parameter over,
+// on this path or on another, would end it in both places.
+@ __ret_twice i held → v {
+    ? == g_f_twice 0 { ^ } {}
+    : i tw ( __held_twice held )
+    ? < tw 0 { ^ } {}
+    = g_fc_twice 1
+    ? ! || ( sq_has g_s_consumes ( fv_pidx tw ) ) && ( sm_have g_ec_f ) ( sm_has g_ec_f SM_CONSUMES ( fv_pidx tw ) ) { ^ } {}
+    ( __lit_twice_err tw g_f_twice_ln )
+}
+
+@ __lit_twice_err i par i line → v {
     ( eng_err_named line EG_NOCOPY ( nurl_str_cat3 `a literal takes over ` ( eng_vname par ) ` for one of its fields and names it in another: that one would have to be given a copy, and it cannot be copied` ) `` `` )
 }
 
@@ -35544,6 +35614,49 @@ inline @ st_nextv i st i v → i {
     ^ F
 }
 
+// The arguments of a call by `sm` that are temporaries of their own, on some run at
+// least, which the result may hold: they go on with it.
+@ __call_temps_lent i st i sm i ops → i {
+    : ~ i out 0
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_LENDS ) {
+        : i t ( sm_at sm SM_LENDS e )
+        : i k ( tp_at t 3 0 )
+        ? && && == ( tp_at t 3 2 ) LK_HANDLE < k ( wv_len ops ) ! ( sm_has sm SM_CONSUMES k ) {
+            : i op ( wv_at ops k )
+            ? && ( op_is_place op ) == ( pl_path op ) 0 {
+                : i v ( pl_var op )
+                ? && == ( fv_kind v ) VK_TEMP || == ( st_own st v ) OW_O ( fx_has v FX_CALL_MIXED ) { = out ( sq_add out v ) } {}
+            } {}
+        } {}
+        = e + e 1
+    }
+    ^ out
+}
+
+// The result `av` of a call took over `given`, the temporaries it was handed: does it
+// also hold what an owner here keeps? Its destructor would end that as
+// well, and left alone the temporaries would be released by no one.
+@ __call_half_lent i av i given i name i line → v {
+    : i all ( sq_union ( av_loans av ) ( held_loans ( av_held av ) ) )
+    : ~ i k 0
+    ~ < k ( sq_len all ) {
+        : i l ( sq_at all k )
+        ? && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE {
+            : i at ( el_place l )
+            : i v ( pl_var at )
+            ? && && >= v 0 != ( fv_kind v ) VK_TEMP ! ( sq_has given v ) {
+                : i ty ( eng_ty_of at )
+                ? && != ty ET_NONE ( et_owning ty ) {
+                    ( eng_err line + EG_NOCOPY EG_ADVISED ( nurl_str_cat4 `the result of '` ( bck_fn_show ( eng_str name ) ) `' takes over a temporary and only borrows ` ( nurl_str_cat3 ( eng_vname v ) ` beside it: it could be neither released nor left alone. ` `Bind the temporary to a name first (': T x ( … )'), and the result borrows both.` ) ) )
+                    ^
+                } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+}
+
 // The value of the rvalue at `at`, for a holder at `dest_depth` of type
 // `dest_ty`. `flags`: TF_COPY_OK, TF_LEND_OWNER, TF_NAMED. `dest`: the
 // variable that takes it, -1 none.
@@ -35617,7 +35730,11 @@ inline @ st_nextv i st i v → i {
             ^ g_av_none
         } {}
         ? > g_ioq_n 0 { ( __eng_io_ask ) } {}
+        // (Two arguments at least, and a result that no copy can be made of.)
+        : ~ i given 0
+        ? && && > n 1 != dest_ty ET_NONE > ( sm_n sm SM_LENDS ) 1 { ? && ( et_owning dest_ty ) ! ( et_copyable dest_ty ) { = given ( __call_temps_lent st sm ops ) } {} } {}
         : ~ i av ( eng_apply_call st name sm ops at line dest )
+        ? != given 0 { ( __call_half_lent av given name line ) } {}
         ? > g_ioq_n 0 { ( __eng_io_answer + at 3 n ) } {}
         ( wv_drop ops )
         ? & & == ( av_own av ) OW_L != dest_ty ET_NONE == ( et_kind dest_ty ) EK_CLOSURE {
@@ -35633,6 +35750,7 @@ inline @ st_nextv i st i v → i {
             ? & & != 0 & flags TF_CURSOR != 0 & flags TF_NAMED >= dest 0 { ^ av } {}
             ( eng_err_named_r line EG_ESCAPE ( nurl_str_cat ( eng_what wk wa ) ` views a value that is released before it leaves` ) ( eng_what wk wa ) ( eng_local_name ( av_loans av ) ) ( eng_local_var ( av_loans av ) ) )
         } {}
+        ? && >= dest 0 != dest_ty ET_NONE { ? ! ( et_copyable dest_ty ) { ( __note_twice ( av_held av ) line ) } {} } {}
         ^ av
     } {}
     ? == k RV_AGG {
@@ -35809,11 +35927,9 @@ inline @ st_nextv i st i v → i {
                             // (a name it shares with this literal, or one the nested
                             // literal names twice, is named twice here too)
                             ? | ( fx_has ov FX_LIT_TWICE ) ( __sq_meets ( wv_at g_fx_litp dest ) up ) { ( fx_set dest FX_LIT_TWICE ) } {}
-                            ? ( fx_has ov FX_LIT_MIXED ) {
-                                ( fx_set dest FX_LIT_MIXED )
-                                : ~ i u 0
-                                ~ < u ( sq_len up ) { ? ( sq_has ( wv_at g_fx_litp dest ) ( sq_at up u ) ) { ( __lit_twice_nc dest ( sq_at up u ) line ) } {} = u + u 1 }
-                            } {}
+                            ? ( fx_has ov FX_LIT_MIXED ) { ( fx_set dest FX_LIT_MIXED ) } {}
+                            : ~ i u 0
+                            ~ < u ( sq_len up ) { ? ( sq_has ( wv_at g_fx_litp dest ) ( sq_at up u ) ) { ( __lit_twice_nc dest ( sq_at up u ) line ) } {} = u + u 1 }
                             ( wv_put g_fx_litp dest ( sq_union ( wv_at g_fx_litp dest ) up ) )
                             ? ( fx_has ov FX_LIT_MIXED ) { ( fx_set dest FX_LIT_MIXED ) } {}
                         } {}
@@ -35932,8 +36048,10 @@ inline @ st_nextv i st i v → i {
                             // of a block, it takes the parameter over - `ret`. Whatever
                             // name it has there, that of a join too: the block that was
                             // lent with it was released by no one, AGORA-2005.)
+                            // (A part is taken out of the literal by whoever it is given
+                            // to, `( f @ B { ? c . a f . b f } )`: NC_JOINED.)
                             : i boxed ? && ! param_parts && != ty ET_NONE && == ( et_kind ty ) EK_NAMED && ( et_flag ty ETF_ENUM ) ! ( et_in_slot fty ) NC_BOXED & ( wv_at g_fx_nocopy dest ) | NC_BOXED NC_MIXED
-                            ( wv_put g_fx_nocopy dest | boxed + i 1 )
+                            ( wv_put g_fx_nocopy dest | | boxed ? && param_parts ! keeps_param NC_JOINED & ( wv_at g_fx_nocopy dest ) NC_JOINED + i 1 )
                             // (a PART of a parameter: one named whole is the
                             // caller's argument, moved into the result)
                             // (…or a `: ~` name of one, `: ~ H m p  ^ @ B { m ( mk ) }`:
@@ -36024,6 +36142,7 @@ inline @ st_nextv i st i v → i {
         // fields is its own, not a loan: rep_own_ptr_loans)
         ? & rawrep != held 0 { = held ( rep_own_ptr_loans st held dest ty wholes ) } {}
         ? && && have_dest != 0 ( wv_at g_fx_nocopy dest ) || owned_fresh != lent 0 { ( wv_put g_fx_nocopy dest | ( wv_at g_fx_nocopy dest ) NC_MIXED ) } {}
+        ? && have_dest != ty ET_NONE { ? ! ( et_copyable ty ) { ( __note_twice held line ) } {} } {}
         ? != nc_loans 0 { ^ ( av_make OW_L nc_loans nc_alias held F ) } {}
         // (…a slice made from a pointer and a length, where the engine
         // reads raw bodies - `@ ( Slice u ) { # *u text n }`, not a literal
@@ -37746,6 +37865,29 @@ inline @ st_nextv i st i v → i {
     ^ ( av_make OW_O 0 0 ( av_held av ) F )
 }
 
+// Does `av`, handed back, still lend by a call a `sink` parameter, of a type with no
+// copy, that this function keeps? It is released on the way out, as a local is. (One
+// handed back itself, by an arm or in a literal, goes with the result.)
+@ __ret_sink_lent i st i ov i av i ln → v {
+    ? || || < ov 0 != 0 g_tr_copied || == g_f_ret ET_NONE ( ef_is_closure g_ec_f ) { ^ } {}
+    ? | ! ( et_owning g_f_ret ) ( et_copyable g_f_ret ) { ^ } {}
+    : i all ( sq_union ( av_loans av ) ( held_loans ( av_held av ) ) )
+    : ~ i k 0
+    ~ < k ( sq_len all ) {
+        : i l ( sq_at all k )
+        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE == ( el_tag l ) TG_L {
+            : i p ( pl_var ( el_place l ) )
+            ? && && >= p 0 != p ov && >= ( fv_pidx p ) 0 ! ( fv_byref p ) {
+                ? && == ( fp_mode ( fv_pidx p ) ) PM_SINK == ( st_own st p ) OW_P {
+                    ( eng_err_named_r ln EG_ESCAPE `the returned value views a value that is released before it leaves` `the returned value` ( eng_vname p ) p )
+                    ^
+                } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+}
+
 // The `ret` at `at`.
 @ stmt_ret i st i at i ln → v {
     : i op ( eng_op ( ec + at 1 ) )
@@ -37819,6 +37961,8 @@ inline @ st_nextv i st i v → i {
     } {}
     : i copied ? & & == 0 g_tr_copied whole ( fx_has ov FX_TEMP_COPY ) RS_COPYIF g_tr_copied
     : b selected g_tr_selected
+    ( __ret_twice ( av_held av ) )
+    ( __ret_sink_lent st ov av ln )
     = g_fc_moved_vid -1
     ? whole {
         // a literal handed back as it is lends the parameters it names
@@ -39943,7 +40087,7 @@ inline @ st_nextv i st i v → i {
     = g_fc_loopseen ( im_new )
     ? != g_fc_cap_n 0 { ( wv_trunc g_el_cap 0 ) = g_fc_cap_n 0 } {}
     = g_fc_walking 0 = g_fc_wb_pairs 0 = g_fc_wbs 0
-    = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_arm_lends 0 = g_fc_twice 0
+    = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_arm_lends 0 = g_fc_twice 0 = g_f_twice 0 = g_f_twice_ln 0
     = g_fc_moved_vid -1 = g_fc_moved_own 0 = g_mo_vid -1
     = g_fc_line ( ef_at f EF_LINE )
     = g_s_handkeeps 0
@@ -41602,6 +41746,7 @@ inline @ st_nextv i st i v → i {
     ( __eng_answer_retown ( nurl_sym_get g_pending_impl `retownflags` ) )
     ( __eng_answer_ret_sites )
     ( __eng_answer_lends ( nurl_sym_get g_pending_impl `lends` ) )
+    ( __eng_answer_hdrops ( nurl_sym_get g_pending_impl `hdrops` ) )
     ( __eng_answer_held )
     ( __eng_answer_view ( nurl_sym_get g_pending_impl `viewflags` ) )
 }
@@ -41641,10 +41786,15 @@ inline @ st_nextv i st i v → i {
         : i e2 ( __word_end list_v lp ) : s callee ( __span_dup list_v lp e2 ) = lp + e2 1
         : i e3 ( __word_end list_v lp ) : s generic ( __span_dup list_v lp e3 ) = lp + e3 1
         : i e4 ( __word_end list_v lp ) : s index ( __span_dup list_v lp e4 ) = lp + e4 1
-        // (…and of a result with no copy, whether what it is lent is the whole.)
-        : b whole && != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `ncwhole##` callee `##` index ) ) ( eng_lends_whole callee generic ( nurl_str_to_int index ) )
-        ? whole { ( nurl_sym_def g_pending_impl ( nurl_str_cat4 `eans#@.__nurl_lend` kind `.` number ) ? ( seq kind `part` ) `0` `1` ) } {}
-        ? && ! whole ( seq kind `part` ) {
+        // (Of a result with no copy the engine says all of it: lent whole, in part, or
+        // not at all. The walk's tables take whatever the callee read for lent.)
+        : b nc != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `ncwhole##` callee `##` index ) )
+        : i how ? nc ( eng_lends_how callee generic ( nurl_str_to_int index ) ) -1
+        ? >= how 0 {
+            : b v ? ( seq kind `part` ) == how 2 ? == how 2 && ( seq kind `goes` ) != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `goeswhole##` callee `##` index ) ) == how 1
+            ( nurl_sym_def g_pending_impl ( nurl_str_cat4 `eans#@.__nurl_lend` kind `.` number ) ? v `1` `0` )
+        } {}
+        ? && < how 0 ( seq kind `part` ) {
             : ~ i f ( ef_find ( eng_intern callee ) )
             ? < f 0 { = f ( ef_find ( eng_intern generic ) ) } {}
             : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
@@ -41661,6 +41811,36 @@ inline @ st_nextv i st i v → i {
             } {}
         } {}
     }
+}
+
+// The engine's answer for each `@.__nurl_hdrop` left to it, a temporary given to a
+// call whose result has no copy: released after the call where the callee has no hold
+// on it - lends nothing of it, keeps it nowhere, and the result views nothing of it.
+@ __eng_answer_hdrops s list → v {
+    : ( Slice u ) list_v ( slice_of_str list )
+    : i ln . list_v len
+    : ~ i lp 0
+    ~ < lp ln {
+        : i e0 ( __word_end list_v lp ) : s number ( __span_dup list_v lp e0 ) = lp + e0 1
+        : i e1 ( __word_end list_v lp ) : s callee ( __span_dup list_v lp e1 ) = lp + e1 1
+        : i e2 ( __word_end list_v lp ) : s generic ( __span_dup list_v lp e2 ) = lp + e2 1
+        : i e3 ( __word_end list_v lp ) : s index ( __span_dup list_v lp e3 ) = lp + e3 1
+        ? != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `ncwhole##` callee `##` index ) ) {
+            : i k ( nurl_str_to_int index )
+            : b free ( eng_no_hold callee generic k )
+            ? || free > ( eng_lends_how callee generic k ) 0 { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#@.__nurl_hdrop.` number ) ? free `1` `0` ) } {}
+        } {}
+    }
+}
+
+// Has `callee` no hold on argument `k` once it has returned, as the engine has it?
+@ eng_no_hold s callee s generic i k → b {
+    ? != 0 ( eng_lends_how callee generic k ) { ^ F } {}
+    : ~ i f ( ef_find ( eng_intern callee ) )
+    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+    : i sm ( eng_summary_of ( ef_at f EF_NAME ) )
+    : i pk + k ( ef_ncap f )
+    ^ ! || ( sm_has sm SM_CONSUMES pk ) || ( sm_has sm SM_HANDKEEPS pk ) ( sm_may_share sm pk T )
 }
 
 // The engine's answer for each `@.__nurl_view` codegen asked for: may the
@@ -41807,10 +41987,125 @@ inline @ st_nextv i st i v → i {
     ^ && >= sm 0 ( sm_has sm SM_CONSUMES k )
 }
 
+// How `callee` (`generic`: its generic) lends argument `k` back in its result, as
+// the engine has it: 0 not at all, 1 whole (eng_lends_whole), 2 in part, or it may
+// be another argument's value instead; -1 where the engine has no answer.
+@ eng_lends_how s callee s generic i k → i {
+    ? == 0 g_eng_ans { ^ -1 } {}
+    : ~ i f ( ef_find ( eng_intern callee ) )
+    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    ? < sm 0 { ^ -1 } {}
+    : i pk + k ( ef_ncap f )
+    ? || ( sm_has sm SM_CONSUMES pk ) == ( sm_mode sm pk ) PM_SINK { ^ 0 } {}
+    : ~ b lent F
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_LENDS ) { ? == ( tp_at ( sm_at sm SM_LENDS e ) 3 0 ) pk { = lent T } {} = e + e 1 }
+    = e 0
+    ~ < e ( sm_n sm SM_RHOLDS ) { ? == ( tp_at ( sm_at sm SM_RHOLDS e ) 4 1 ) pk { = lent T } {} = e + e 1 }
+    ^ ? ! lent 0 ? ( eng_lends_whole callee generic k ) 1 2
+}
+
+// …and may its result be a value that another argument still owns, instead of this
+// one? (Beside it, `@ P { a b }`, it is not: each holds a field of its own, which a
+// struct has on every path.)
+@ eng_lends_another s callee s generic i k → b {
+    ? == 0 g_eng_ans { ^ F } {}
+    : ~ i f ( ef_find ( eng_intern callee ) )
+    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    ? < sm 0 { ^ F } {}
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_LENDS ) {
+        : i q ( tp_at ( sm_at sm SM_LENDS e ) 3 0 )
+        ? && && != q + k ( ef_ncap f ) ! ( sm_has sm SM_CONSUMES q ) == ( tp_at ( sm_at sm SM_LENDS e ) 3 2 ) LK_HANDLE {
+            ? ! ( __sm_fields_apart sm + k ( ef_ncap f ) q ) { ^ T } {}
+        } {}
+        = e + e 1
+    }
+    ^ F
+}
+
+// Does the result hold the parameters `a` and `b` in fields of a struct, in no case in
+// the same one?
+@ __sm_fields_apart i sm i a i b → b {
+    : i n ( sm_n sm SM_RHOLDS )
+    : ~ b has_a F
+    : ~ b has_b F
+    : ~ i x 0
+    ~ < x n {
+        : i tx ( sm_at sm SM_RHOLDS x )
+        : i p ( tp_at tx 4 1 )
+        ? && | == p a == p b == ( tp_at tx 4 3 ) LK_HANDLE {
+            : i loc ( tp_at tx 4 0 )
+            ? || || == loc 0 > ( ep_len loc ) 2 ! ( eng_path_fields loc ) { ^ F } {}
+            ? == p a { = has_a T } { = has_b T }
+            : ~ i y + x 1
+            ~ < y n {
+                : i ty ( sm_at sm SM_RHOLDS y )
+                ? && && == ( tp_at ty 4 3 ) LK_HANDLE == ( tp_at ty 4 1 ) ? == p a b a ( __paths_meet loc ( tp_at ty 4 0 ) ) { ^ F } {}
+                = y + y 1
+            }
+        } {}
+        = x + x 1
+    }
+    ^ && has_a has_b
+}
+
+// Does `callee` (`generic`: its generic) lend a part of argument `k`, by its path?
+@ eng_lends_field s callee s generic i k → b {
+    ? == 0 g_eng_ans { ^ F } {}
+    : ~ i f ( ef_find ( eng_intern callee ) )
+    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    ? < sm 0 { ^ F } {}
+    : ~ i e 0
+    ~ < e ( sm_n sm SM_LENDS ) {
+        : i t ( sm_at sm SM_LENDS e )
+        ? && && == ( tp_at t 3 0 ) + k ( ef_ncap f ) != ( tp_at t 3 1 ) 0 == ( tp_at t 3 2 ) LK_HANDLE { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
+// …and does its result hold argument `k`, or one part of it, in two places?
+@ eng_lends_twice s callee s generic i k → b {
+    ? == 0 g_eng_ans { ^ F } {}
+    : ~ i f ( ef_find ( eng_intern callee ) )
+    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    ? || < sm 0 == 0 ( sm_word sm SM_TWICE ) { ^ F } {}
+    : i pk + k ( ef_ncap f )
+    : i n ( sm_n sm SM_RHOLDS )
+    : ~ i a 0
+    ~ < a n {
+        : i ta ( sm_at sm SM_RHOLDS a )
+        ? && == ( tp_at ta 4 1 ) pk == ( tp_at ta 4 3 ) LK_HANDLE {
+            // (A place cut short may stand for two.)
+            ? > ( ep_len ( tp_at ta 4 0 ) ) 2 { ^ T } {}
+            : ~ i b + a 1
+            ~ < b n {
+                : i tb ( sm_at sm SM_RHOLDS b )
+                ? && && == ( tp_at tb 4 1 ) pk == ( tp_at tb 4 3 ) LK_HANDLE ( __paths_meet ( tp_at ta 4 2 ) ( tp_at tb 4 2 ) ) {
+                    ? ! ( __paths_meet ( tp_at ta 4 0 ) ( tp_at tb 4 0 ) ) { ^ T } {}
+                } {}
+                = b + b 1
+            }
+        } {}
+        = a + a 1
+    }
+    ^ F
+}
+
+// Is one of the two places the other, or a part of it?
+@ __paths_meet i p i q → b { ^ | ( ep_prefix p q ) ( ep_prefix q p ) }
+
 // Is what `callee` (`generic`: its generic) hands back, where it is lent, argument
-// `k` itself and all of it: every lend of its summary a handle of that parameter,
-// at no field of it? So it is through a literal that holds nothing else, and
-// through the calls the value is handed on by.
+// `k` itself, all of it and once: every lend of its summary a handle of that
+// parameter at no field of it, one place of the result that holds it, and no other
+// argument that may be there instead? So it is through a literal that holds nothing else, and
+// through the calls the value is handed on by. Named twice, `@ P { a a }`, it is
+// whole in both places, and both would end it.
 @ eng_lends_whole s callee s generic i k → b {
     ? == 0 g_eng_ans { ^ F } {}
     : ~ i f ( ef_find ( eng_intern callee ) )
@@ -41819,11 +42114,33 @@ inline @ st_nextv i st i v → i {
     ? < sm 0 { ^ F } {}
     : i pk + k ( ef_ncap f )
     : i n ( sm_n sm SM_LENDS )
-    ? || || == n 0 ( sm_has sm SM_CONSUMES pk ) == ( sm_mode sm pk ) PM_SINK { ^ F } {}
+    ? || || || == n 0 != 0 ( sm_word sm SM_TWICE ) ( sm_has sm SM_CONSUMES pk ) == ( sm_mode sm pk ) PM_SINK { ^ F } {}
     : ~ i e 0
     ~ < e n {
         : i t ( sm_at sm SM_LENDS e )
-        ? || || != ( tp_at t 3 0 ) pk != ( tp_at t 3 1 ) 0 != ( tp_at t 3 2 ) LK_HANDLE { ^ F } {}
+        // (Another argument is held beside it, `@ P { a b }`, not in its place.)
+        ? != ( tp_at t 3 0 ) pk { ? ! ( __sm_fields_apart sm pk ( tp_at t 3 0 ) ) { ^ F } {} } {
+            ? || != ( tp_at t 3 1 ) 0 != ( tp_at t 3 2 ) LK_HANDLE { ^ F } {}
+        }
+        = e + e 1
+    }
+    : ~ i at -1
+    = e 0
+    ~ < e ( sm_n sm SM_RHOLDS ) {
+        : i t ( sm_at sm SM_RHOLDS e )
+        // (…what the argument holds itself is where it was in it.)
+        ? && == ( tp_at t 4 1 ) pk != ( tp_at t 4 3 ) LK_HELD {
+            : i loc ( tp_at t 4 0 )
+            // (A place further in may stand for several: a summary cuts it short.)
+            ? || || != ( tp_at t 4 2 ) 0 != ( tp_at t 4 3 ) LK_HANDLE || > ( ep_len loc ) 2 ( ep_under_star loc ) { ^ F } {}
+            ? && >= at 0 != at loc { ^ F } {}
+            = at loc
+        } {}
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n sm SM_STORES ) {
+        ? == ( tp_at ( sm_at sm SM_STORES e ) 5 2 ) pk { ^ F } {}
         = e + e 1
     }
     ^ T
@@ -51658,7 +51975,13 @@ unsafe @ core_flush i syms → v {
         : i hdrops_e3 ( __word_end hdrops_v hdrops_p ) : s index ( __span_dup hdrops_v hdrops_p hdrops_e3 ) = hdrops_p + hdrops_e3 1
         ( nurl_print `@.__nurl_hdrop.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` )
-        ( nurl_print ? ( mem_handle_temp_drop_safe syms callee ( nurl_str_to_int index ) ) `true` `false` )
+        // (Of a result with no copy the engine's answer: what the callee only read
+        // counts as lent in the walk's tables, and what it lends by a name that ended
+        // in a block is in none of them.)
+        : b safe ( mem_handle_temp_drop_safe syms callee ( nurl_str_to_int index ) )
+        ? && != 0 g_eng_ans != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `ncwhole##` callee `##` index ) ) { ( nurl_print ( nurl_str_cat3 `#EA#S@.__nurl_hdrop.` number ? safe `#1#` `#0#` ) ) } {
+            ( nurl_print ? safe `true` `false` )
+        }
         ( nurl_print `\n` )
     }
 }
@@ -51989,8 +52312,9 @@ unsafe @ core_flush i syms → v {
         : i k ( mem_fn_lend_kind syms who ( nurl_str_to_int index ) )
         : b yes ? ( seq kind `goes` ) | == k 1 & == k 2 != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `goeswhole##` callee `##` index ) ) == k ? ( seq kind `one` ) 1 2
         // (Lent in part by the walk's tables, which call every lend that is handed on
-        // one of a part: of a result with no copy the engine says whether it is the whole.)
-        : b ask && && != 0 g_eng_ans == k 2 != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `ncwhole##` callee `##` index ) )
+        // one of a part, or by none of them: of a result with no copy the engine says
+        // whether it is the whole.)
+        : b ask && && != 0 g_eng_ans != k 1 != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `ncwhole##` callee `##` index ) )
         ? && && ncf yes ! ask { ( __nc_flag_true ( nurl_str_cat4 `@.__nurl_lend` kind `.` number ) ) } {}
         ( nurl_print `@.__nurl_lend` ) ( nurl_print kind ) ( nurl_print `.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` )
@@ -62593,7 +62917,7 @@ unsafe @ bck_list_len i which → i {
                 } {}
             }
         } {}
-        : s __arg_onm ? & & == bck_arg_tt TT_LBRACE ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) == 0 ( nurl_sym_len syms `__tail_first_deep__` ) ( nurl_sym_get syms `__tail_first_val__` ) bck_arg_nm
+        : s __arg_onm ? & & == bck_arg_tt TT_LBRACE ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) ( __tail_named syms ) ( nurl_sym_get syms `__tail_first_val__` ) bck_arg_nm
         = arg_onames ? == 0 ( nurl_str_len arg_onames ) ( nurl_str_cat __arg_onm `` ) ( nurl_str_cat3 arg_onames ` ` __arg_onm )
         ? __want_effr {
             : s __aer ( __effr_entry syms bck_arg_tt bck_arg_val arg_froot arg_eff_tt arg_sx )
@@ -78274,7 +78598,11 @@ unsafe @ __src_drop_comment_lines s text → s {
             // AGORA-1921.)
             ? & ! ( __clone_supported __crt syms ) | | | ( seq __crt at ) != 0 ( nurl_str_starts __crt ( nurl_str_cat `{ i1, ` at ) ) ( __has_user_drop at ) | ( __nc_enum at ) >= ( nurl_str_find __lo `;` ) 0 {
                 ( __park_nocopy_lend lex syms call_name fname arg_idx ? | ( __ty_reaches_self at syms ) ! | ( seq __crt at ) != 0 ( nurl_str_starts __crt ( nurl_str_cat `{ i1, ` at ) ) `-` `=` __crt __llb )
-            } {}
+            } {
+                // (Any other literal goes with the result where a part of it is
+                // lent. Not where the result may be another argument's: `~`.)
+                ? ! ( __clone_supported __crt syms ) { ( __park_nocopy_lend lex syms call_name fname arg_idx `~` __crt `` ) } {}
+            }
             // (…handed back whole on some runs only — the callee answers per
             // call, `^ p` beside `^ ( mk )`: on the runs its answer says the
             // result is its own, the literal was not handed back and goes
@@ -145756,15 +146084,21 @@ unsafe @ __lazy_scan → v {
         : s line ( str_first_word r ) = r ( str_skip_word r )
         : s file ( str_first_word r ) = r ( str_skip_word r )
         : s who ( __ncl_who syms rec )
-        // (`@ named D m → D { : D q m ^ q }`: of the only parameter lent, by a
-        // name of it, the result is the whole.)
-        ? && == ( mem_fn_lend_kind syms who ( nurl_str_to_int index ) ) 2 ! && ( seq retk `=` ) ( seq ( mem_fn_lent_params syms who ) index ) {
-            // …and only a temporary that may be owned: one a call lent is
-            // its owner's to drop.
-            // (…nor one the callee takes over, AGORA-2039, or hands back whole:
-            // the temporary goes on with the result.)
-            : i ix ( nurl_str_to_int index )
-            ? && && ! ( eng_callee_takes callee generic ix ) ! ( eng_lends_whole callee generic ix ) ( __ncl_owned syms rec ) {
+        // What the callee lends of it the engine says, whatever block, arm or call
+        // the callee put it through; the walk, where it has no answer. Refused where
+        // that is a part. (`@ named D m → D { : D q m ^ q }`: of the only parameter
+        // lent, by a name of it, the result is the whole.)
+        : i ix ( nurl_str_to_int index )
+        : i walked ( mem_fn_lend_kind syms who ix )
+        : i how ( eng_lends_how callee generic ix )
+        : b part && ? == walked 2 && != how 0 != how 1 && == how 2 || == walked 0 ( eng_lends_field callee generic ix ) ! && ( seq retk `=` ) ( seq ( mem_fn_lent_params syms who ) index )
+        // (…but a result that holds a part of it twice, `@ C { . c f . c f }`, is not.)
+        : b twice && ! part && == how 2 ( eng_lends_twice callee generic ix )
+        ? | part twice {
+            // …and only a temporary that may be owned: one a call lent is its
+            // owner's to drop. (`~`: a literal goes with its parts, if nothing else
+            // is lent beside it and the result holds them once.)
+            ? ? ( seq retk `~` ) | ( eng_lends_another callee generic ix ) ( eng_lends_twice callee generic ix ) ( __ncl_owned syms rec ) {
                 ( bck_emit_error file ( nurl_str_to_int line ) ( nurl_str_cat4
                 ( nurl_str_cat3 `the result of '` ( bck_fn_show callee ) `' borrows part of its argument ` )
                 ( nurl_str_int + ( nurl_str_to_int index ) 1 )
