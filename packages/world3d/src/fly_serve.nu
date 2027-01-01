@@ -9,6 +9,10 @@ $ `asked.nu`
 $ `fly_wire.nu`
 $ `fly_page.nu`
 $ `fly_walk.nu`
+$ `fly_fallen.nu`
+$ `fly_sound.nu`
+$ `fly_beasts.nu`
+$ `fly_kept.nu`
 $ `fly_map.nu`
 $ `fly_fit.nu`
 
@@ -36,8 +40,12 @@ $ `fly_fit.nu`
     ( string_push_int o seed )
     ( string_push_str o `;</script>` )
     ( string_push_str o ( fly_engine ) )
+    ( string_push_str o ( fly_fallen ) )
     ( string_push_str o ( fly_map ) )
     ( string_push_str o ( fly_walker ) )
+    ( string_push_str o ( fly_sounding ) )
+    ( string_push_str o ( fly_beasts ) )
+    ( string_push_str o ( fly_keeping ) )
     ( string_push_str o ( fly_fitting ) )
     ( string_push_str o `</body></html>` )
     ^ o

@@ -12,7 +12,10 @@ $ `deps/vmath/src/vmath.nu`
 // same two, each leaf cut into leaflets. Bushy: a shrub as high as a man, more or less.
 // Pad: a leaf that floats. Cushion: a low mat of small upright shoots.
 // Coral: a round cushion of fine stems that fork again and again, as reindeer lichens are.
-: | Build { Shrub Scale Trail Trefoil Broad Tuft Reedy Frond Whorled Leaved Rosette Feathery Bushy Pad Cushion Coral }
+// Twin: a runner with round leaves in pairs and, on a forked stalk, two bells. Polypody: single leathery leaves, cut to
+// the midrib into broad fingers, out of a creeping stem. Feather: moss in small flat fronds, one over the other.
+// Star: moss of upright shoots with their leaves spread like a star's rays. Cup: a lichen of small goblets.
+: | Build { Shrub Scale Trail Trefoil Broad Tuft Reedy Frond Whorled Leaved Rosette Feathery Bushy Pad Cushion Coral Twin Polypody Feather Star Cup }
 
 // How flowers stand: one on a stalk, along the stem's end, on stalks of one length, in a
 // loose tuft, in a dense head, hanging like bells, or as a club.
