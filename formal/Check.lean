@@ -43,16 +43,18 @@ fails here until the document says so too. `rules` is the change rows
 -- library call of the subset, and the table holds no stale row. (AGORA-1307: the exact names
 -- are the intrinsics' and the foreign functions of numbers alone, `C.Elab.ffiNumB`, and of a
 -- text and numbers, `C.Elab.ffiTextB`; AGORA-1644: and the compiler's scalar instructions,
--- `C.Elab.scalarPrimB`.)
+-- `C.Elab.scalarPrimB`; AGORA-2234: the prefixes are the intrinsics' and those of the
+-- compiler's operations on SIMD vectors, `C.Elab.vecPrefixB`.)
 example :
     (let rows := B.summaryTable.map fun r => (r.isPrefix, C.Elab.bytesOf r.name)
      let ex := (rows.filter (!·.1)).map (·.2)
      let pre := (rows.filter (·.1)).map (·.2)
      let exact := C.Elab.intrinsicExact ++ C.Elab.ffiNumB.map (·.1) ++ C.Elab.ffiTextB.map (·.1) ++ C.Elab.scalarPrimB.map (·.1)
-     exact.all ex.contains && C.Elab.intrinsicPrefix.all pre.contains &&
-     ex.length == exact.length && pre.length == C.Elab.intrinsicPrefix.length &&
+     let prefixes := C.Elab.intrinsicPrefix ++ C.Elab.vecPrefixB
+     exact.all ex.contains && prefixes.all pre.contains &&
+     ex.length == exact.length && pre.length == prefixes.length &&
      exact.eraseDups.length == exact.length &&
-     C.Elab.intrinsicPrefix.eraseDups.length == C.Elab.intrinsicPrefix.length &&
+     prefixes.eraseDups.length == prefixes.length &&
      (ex ++ pre).eraseDups.length == rows.length) = true := by
   decide +kernel
 
