@@ -492,7 +492,7 @@ $ `tv_glue.nu`
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
             ? && && != 0 & asks 1 ( string_starts_with l `  call void @__nurl_rawdrop.` ) ( __tp_let_go_new f in l ) { ^ `a value put into memory and let go` } {}
-            ? && && != 0 & asks 2 ( string_starts_with l `  store %` ) ( __tp_left_there m ctx f in succs b j ) { ^ `a field's value that a slot owns, and the field still` } {}
+            ? && && != 0 & asks 2 || ( string_starts_with l `  store %` ) ( string_starts_with l `  store {` ) ( __tp_left_there m ctx f in succs b j ) { ^ `a field's value that a slot owns, and the field still` } {}
             = j + j 1
         }
         = b + b 1
@@ -504,18 +504,18 @@ $ `tv_glue.nu`
 // flag is put up. (Few functions have either.)
 @ __tp_two_asked LlFn f → i {
     : ~ i out 0
+    : ~ b loaded F
     : ~ b held F
     : ~ b up F
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
-        : ~ b loaded F
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
-            ? ( string_starts_with l `  %` ) { ? ( string_contains l ` = load %` ) { = loaded T } {} } {
+            ? ( string_starts_with l `  %` ) { ? && ! loaded || ( string_contains l ` = load %` ) ( string_contains l ` = load {` ) { = loaded T } {} } {
                 ? ( string_starts_with l `  store i1 ` ) { ? || ( string_starts_with l `  store i1 1,` ) ( string_starts_with l `  store i1 true,` ) { = up T } {} } {
-                    ? && loaded ( string_starts_with l `  store %` ) { = held T } {}
+                    ? && loaded || ( string_starts_with l `  store %` ) ( string_starts_with l `  store {` ) { = held T } {}
                     ? ( string_starts_with l `  call void @__nurl_rawdrop.` ) { = out | out 1 } {}
                 }
             }
@@ -523,7 +523,39 @@ $ `tv_glue.nu`
         }
         = b + b 1
     }
-    ^ ? && held up | out 2 out
+    ^ ? && && held up ( __tp_field_held f ) | out 2 out
+}
+
+// Is a value loaded from a struct's field put anywhere by its register?
+@ __tp_field_held LlFn f → b {
+    : ( HashMap String i ) field ( map_new [String i] )
+    : ( HashMap String i ) of ( map_new [String i] )
+    : ~ i pass 0
+    ~ < pass 3 {
+        : ~ i b 0
+        ~ < b ( vec_len [LlBlock] . f blocks ) {
+            : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+            : ~ i j 0
+            ~ < j ( vec_len [String] ls ) {
+                : String l ( vec_at [String] ls j )
+                ? && && == pass 0 ( string_starts_with l `  %` ) && ( string_contains l ` = getelementptr %` ) ( string_contains l `, i32 0, i32 ` ) { ( ll_map_set field ( string_data ( ll_first_word ( string_data l ) ) ) 1 ) } {}
+                ? && && == pass 1 ( string_starts_with l `  %` ) || ( string_contains l ` = load %` ) ( string_contains l ` = load {` ) {
+                    : LlLoad ld ( ll_parse_load ( string_data l ) )
+                    ? | != . ld status 1 ( ll_map_has field ( string_data . ld ptr ) ) { ( ll_map_set of ( string_data ( ll_first_word ( string_data l ) ) ) 1 ) } {}
+                } {}
+                ? && == pass 2 || ( string_starts_with l `  store %` ) ( string_starts_with l `  store {` ) {
+                    : LlStore st ( ll_parse_store ( string_data l ) )
+                    ? | != . st status 1 ( ll_map_has of ( string_data . st val ) ) { ^ T } {}
+                } {}
+                = j + j 1
+            }
+            = b + b 1
+        }
+        ? && == pass 0 == 0 ( map_len [String i] field ) { ^ F } {}
+        ? && == pass 1 == 0 ( map_len [String i] of ) { ^ F } {}
+        = pass + pass 1
+    }
+    ^ F
 }
 
 // `call void @__nurl_rawdrop.<n>(i1 …, ptr %s)`: is a value that is put in `%s`, by whatever name, put in

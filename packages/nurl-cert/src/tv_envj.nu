@@ -42,9 +42,8 @@ $ `tv_path.nu`
 : i TJ_STATES 64
 
 // What is wrong with an environment of `f` where a call panics; empty for nothing found. (`mine`, of a call's
-// text: is its result the caller's? `stops`, of a line: may its call panic?)
+// text: is its result the caller's? Asked where tl_env says that the function has one. `stops`, of a line: may its call panic?)
 @ tj_env_panics TvCtx ctx LlFn f ( @ b s ) mine ( @ b s ) stops → s {
-    ? ! ( __tj_any f mine ) { ^ `` } {}
     : ~ TjEnv g @ TjEnv { ( map_new [String i] ) 0 0 ( tl_succs f ) ( vec_new [( Vec i )] ) }
     ? ! ( __tj_read f g ) { ^ `more slots in the panic journal than are followed` } {}
     : ( HashMap String i ) copies ( tj_copies f )
@@ -72,21 +71,6 @@ $ `tv_path.nu`
         = b + b 1
     }
     ^ ``
-}
-
-@ __tj_any LlFn f ( @ b s ) mine → b {
-    : ~ i b 0
-    ~ < b ( vec_len [LlBlock] . f blocks ) {
-        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
-        : ~ i j 0
-        ~ < j ( vec_len [String] ls ) {
-            : String l ( vec_at [String] ls j )
-            ? || && ( string_starts_with l `  store i64 ptrtoint (` ) ( string_contains l ` @__cenv_vt.` ) ( tl_gives_env l mine ) { ^ T } {}
-            = j + j 1
-        }
-        = b + b 1
-    }
-    ^ F
 }
 
 @ __tj_read LlFn f inout TjEnv g → b {
@@ -443,23 +427,11 @@ $ `tv_path.nu`
 // registration is ended before the function is left: one that is ended after the call is there as it runs. And
 // where the function is not left at all, by a call that ends in the panic, none is ended.)
 @ tj_tail_reads LlFn f ( @ b s ) stops → b {
-    : ~ b has F
-    : ~ b b_tail F
+    // (few functions have a registration, and fewer such a call beside it)
+    ? ! ( __tj_has_line f \ String l → b { ^ ( string_starts_with l `  call void @nurl_journal_push_drop2(ptr %` ) } ) { ^ F } {}
+    ? ! ( __tj_has_line f \ String l → b { ^ ( string_contains l `tail call ` ) } ) { ^ F } {}
     : ~ i b 0
-    ~ < b ( vec_len [LlBlock] . f blocks ) {
-        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
-        : ~ i j 0
-        ~ < j ( vec_len [String] ls ) {
-            : String l ( vec_at [String] ls j )
-            ? ( string_contains l `tail call ` ) { = b_tail T } {}
-            ? ( string_starts_with l `  call void @nurl_journal_push_drop2(ptr %` ) { = has T } {}
-            = j + j 1
-        }
-        = b + b 1
-    }
-    ? ! && has b_tail { ^ F } {}
     : ( Vec ( Vec i ) ) succs ( tl_succs f )
-    = b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
         : ~ i j 0
@@ -468,6 +440,17 @@ $ `tv_path.nu`
             ? && && ( string_contains l `tail call ` ) ( stops ( string_data l ) ) ( __tj_forgets_after f succs b + j 1 ) { ^ T } {}
             = j + j 1
         }
+        = b + b 1
+    }
+    ^ F
+}
+
+@ __tj_has_line LlFn f ( @ b String ) is → b {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) { ? ( is ( vec_at [String] ls j ) ) { ^ T } {} = j + j 1 }
         = b + b 1
     }
     ^ F

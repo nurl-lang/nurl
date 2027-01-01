@@ -167,7 +167,7 @@ $ `tv_copy.nu`
 
 // What `f` does wrong with an environment; empty for nothing found. (`mine`, of a call: is its result the
 // caller's on every one?)
-@ tl_env TvCtx ctx LlFn f ( @ b s ) mine → s {
+@ tl_env TvCtx ctx LlFn f ( @ b s ) mine inout b has → s {
     // (the registers let go so, and those of a block that is given an environment's first word)
     : ( HashMap String i ) let_go ( map_new [String i] )
     : ~ b makes F
@@ -184,6 +184,7 @@ $ `tv_copy.nu`
         }
         = b + b 1
     }
+    = has makes
     ? && ! makes == 0 ( map_len [String i] let_go ) { ^ `` } {}
     : ( HashMap String i ) copies ( tj_copies f )
     : ( Vec ( Vec i ) ) succs ( tl_succs f )
@@ -267,6 +268,9 @@ $ `tv_copy.nu`
 // Is `l` a call that gives an environment, or a closure with one, that is the caller's?
 @ tl_gives_env String l ( @ b s ) mine → b {
     ? ! ( string_starts_with l `  %` ) { ^ F } {}
+    // (most lines that make a register are no call: told by one look)
+    : i cl ( nurl_str_find ( string_data l ) ` = call ` )
+    ? || < cl 0 && != ( string_get l + cl 8 ) 105 != ( string_get l + cl 8 ) 123 { ^ F } {}
     ? >= ( nurl_str_find ( string_data l ) ` = call i8* @` ) 0 {
         ^ | ( string_contains l ` = call i8* @nurl_closure_own_copy(` ) | ( string_contains l ` = call i8* @nurl_closure_clone(` ) ( string_contains l ` = call i8* @__nurl_clo_cloneif(` )
     } {}

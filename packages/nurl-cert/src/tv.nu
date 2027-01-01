@@ -6460,10 +6460,11 @@ $ `tv_envj.nu`
     // (AGORA-2219) nor does what takes a share off a counted block leave the block, or what is in it
     ? ( tb_keeps m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a share of a counted block let go in a form that is not read` ) } {}
     // (AGORA-2218) nor a closure's environment let go twice, or lost
-    : s env_why ( tl_env ctx f000 \ s c → b { ^ ( __tv_ret_strict ctx c ) } )
+    : ~ b has_env F
+    : s env_why ( tl_env ctx f000 \ s c → b { ^ ( __tv_ret_strict ctx c ) } has_env )
     ? != 0 ( nurl_str_len env_why ) { ^ ( __tv_res_unsup ( string_data . f00 name ) env_why ) } {}
     // (AGORA-2251) …nor where a call panics
-    : s envj_why ? journal ( tj_env_panics ctx f000 \ s c → b { ^ ( __tv_ret_strict ctx c ) } \ s l → b { ^ ( __tv_line_panics ctx l ) } ) ``
+    : s envj_why ? && journal has_env ( tj_env_panics ctx f000 \ s c → b { ^ ( __tv_ret_strict ctx c ) } \ s l → b { ^ ( __tv_line_panics ctx l ) } ) ``
     ? != 0 ( nurl_str_len envj_why ) { ^ ( __tv_res_unsup ( string_data . f00 name ) envj_why ) } {}
     // (AGORA-2255) …and what the journal reads of the frame is there as a call runs
     ? && journal ( tj_tail_reads f000 \ s l → b { ^ ( __tv_line_panics ctx l ) } ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a call that LLVM is told reads nothing of the frame, with a slot of it in the panic journal` ) } {}
