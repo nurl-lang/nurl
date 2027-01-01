@@ -44496,6 +44496,15 @@ unsafe @ __core_o s x → v {
     ^ && && >= sm 0 == ( sm_word sm SM_RES ) RES_OWN && == 0 ( sm_n sm SM_LENDS ) == 0 ( sm_n sm SM_RHOLDS )
 }
 
+// Is `f`'s result of numbers alone? It lends nothing then, whoever hands it on:
+// `@ pick ( Vec P ) v i k → ?P { ^ ( vec_get [P] v k ) }`, P of numbers, said
+// that it lends a part of `v`, where `vec_get` itself says that it lends
+// nothing. (AGORA-2244)
+@ __core_ret_numbers i syms s f → b {
+    : s rt ( nurl_sym_get syms f )
+    ^ && != 0 ( nurl_str_len rt ) ! ( __ty_lendable rt )
+}
+
 // Is `f`'s result a borrow of its caller's on every call by the engine's
 // answer, the one its callers are compiled by (eng_ret_whose)? The walk has
 // no table that says it of a field read out of a second name (`: G g ( get h )
@@ -44597,7 +44606,7 @@ unsafe @ __core_o s x → v {
     ( __core_sum_kv `rviews` __crv )
     ( __core_sum_kv `vcopies` ( __core_tab g_fn_vcopies f ) )
     // (…nor of what a result may lend, where it is the caller's own: __own)
-    : b __own & ! ( __core_ret_dyn syms f ) ( __core_eng_owned f )
+    : b __own & ! ( __core_ret_dyn syms f ) | ( __core_eng_owned f ) ( __core_ret_numbers syms f )
     ( __core_sum_kv `ret_alias` ? __own `` ( __core_tab g_fn_ret_alias f ) )
     ( __core_sum_kv `unverified` ( __core_tab g_fn_unverified f ) )
     ( __core_sum_kv `invoke_only` ( __core_only_runs f np ) )
