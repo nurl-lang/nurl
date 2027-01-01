@@ -379,11 +379,55 @@ $ `coreir.nu`
     ^ @ ?Opened { T @ Opened { o cut via how } }
 }
 
-// Is a word of summary `sm` one of a change to a parameter, or of a view or a
-// value left in one, that the callers of a closure type read off its codes?
-@ __rc_acts CoreSum sm → b {
-    : [s ks [s | `drops` `mutates` `reallocs` `ireallocs` `thru` `replaces` `sink` `keeps` `stores` `escapes`]
-    ~ k ks { ? >= ( core_sum_key sm k ) 0 { ^ T } {} }
+// Is a number of a summary's word `v` (`0 2`, `1.b`) one of `lo` to `hi` - 1?
+@ __rc_names_one s v i lo i hi → b {
+    : ( Slice u ) t ( slice_of_str v )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ < k n {
+        : ~ i d -1
+        ~ & < k n & >= ( slice_byte t k ) 48 <= ( slice_byte t k ) 57 {
+            = d + * ? < d 0 0 d 10 - ( slice_byte t k ) 48
+            = k + k 1
+        }
+        ? & >= d lo < d hi { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Is a word of summary `sm` of closure code `fn` one of a change to one of its
+// parameters, or of a view or a value left in one, that the callers of its type
+// read off its codes? A change to one it takes `inout` the type says itself
+// (`.inout .replace`); what it does to a capture, its own value says. The words
+// count the parameters from 0; `escapes` has the number of the variable too,
+// and the captures are numbered first.
+@ __rc_acts CoreFn fn CoreSum sm → b {
+    : ~ i np 0
+    : ~ i nc 0
+    : [s chs [s | `drops` `mutates` `reallocs` `ireallocs` `replaces`]
+    ~ v . fn vars {
+        ? == . v kind 3 { = nc + nc 1 } {}
+        ? == . v kind 0 {
+            ? == 0 & . v flags 2 {
+                ~ k chs {
+                    : i w ( core_sum_key sm k )
+                    ? & >= w 0 ( __rc_names_one ( string_data ( vec_at [String] . sm vals w ) ) np + np 1 ) { ^ T } {}
+                }
+            } {}
+            = np + np 1
+        } {}
+    }
+    ? == np 0 { ^ F } {}
+    : [s ks [s | `thru` `sink` `keeps` `stores` `escapes`]
+    ~ k ks {
+        : i w ( core_sum_key sm k )
+        ? >= w 0 {
+            : s val ( string_data ( vec_at [String] . sm vals w ) )
+            ? ( __rc_names_one val 0 np ) { ^ T } {}
+            ? & ( string_eq ( string_from k ) ( string_from `escapes` ) ) ( __rc_names_one val nc + nc np ) { ^ T } {}
+        } {}
+    }
     : i vk ( core_sum_key sm `vkeeps` )
     : i vh ( core_sum_key sm `vholds` )
     ^ | & >= vk 0 > ( string_len ( vec_at [String] . sm vals vk ) ) 1 & >= vh 0 > ( string_len ( vec_at [String] . sm vals vh ) ) 1
@@ -423,7 +467,7 @@ $ `coreir.nu`
         ? ( string_starts_with . fn name `__closure_` ) {
             // (one without a record: nothing is known of it)
             : i si ( core_sum_index ir ( string_data . fn name ) )
-            : b acts ? < si 0 T ( __rc_acts ( vec_at [CoreSum] . ir sums si ) )
+            : b acts ? < si 0 T ( __rc_acts fn ( vec_at [CoreSum] . ir sums si ) )
             ? acts {
                 : String ty ( __rc_code_ty fn )
                 : ~ i at ( reach_get of ( string_data ty ) -1 )

@@ -3122,6 +3122,31 @@ assert fns['twice']['status'] in ('proved', 'conditional'), fns['twice']
 EOF2
 then ok "a closure with no term that changes its argument: the callers of its type have none, the others do (AGORA-2264)"
 else bad "a closure with no term that changes its argument (AGORA-2264, rc $ccrc)"; head -3 "$NC/cc.out"; fi
+# …but where it takes its argument `inout`, its type says the change: the caller
+# keeps its term, and an element kept across the call is refused.
+cat > "$NC/clo_inout.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: G { ( Vec String ) v ( Vec s ) b }
+
+@ fill ( @ v inout G ) f → i {
+    : ~ G h @ G { ( vec_new [String] ) ( vec_new [s] ) }
+    ( vec_push [String] . h v ( string_from `a` ) )
+    : String e ( vec_at [String] . h v 0 )
+    : i n ( string_len e )
+    ( f h )
+    ^ n
+}
+
+@ main → i { ^ - ( fill \ inout G x → v { ( vec_push [s] . x b `t` ) ( vec_clear [String] . x v ) } ) 1 }
+EOF3
+sed 's/^    ^ n$/    ^ ( string_len e )/' "$NC/clo_inout.nu" > "$NC/clo_inout_bad.nu"
+"$C" certify "$NC/clo_inout.nu" "${CA[@]}" > "$NC/ci.out" 2>&1; circ=$?
+"$C" certify "$NC/clo_inout_bad.nu" --core-only "${CA[@]}" > "$NC/cib.out" 2>&1; cibrc=$?
+if [ "$circ" = 0 ] && [ "$cibrc" = 3 ] && grep -q "the verified checker refuses fill" "$NC/cib.out"; then
+    ok "a closure with no term that changes its inout argument: accepted; an element kept over the call: refused (AGORA-2264)"
+else bad "a closure with no term that changes its inout argument (AGORA-2264, rc $circ, $cibrc)"; head -2 "$NC/ci.out" "$NC/cib.out"; fi
 # (AGORA-1758) A cursor over a Vec, handed back by a function: the Vec grown,
 # or given away, before a read through the cursor is refused
 cat > "$NC/cur_ok.nu" <<'EOF3'
