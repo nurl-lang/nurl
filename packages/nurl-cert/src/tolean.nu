@@ -14856,8 +14856,10 @@ $ `marks.nu`
 // buffer, and is handed at each parameter it changes a buffer of the frame's
 // own (`__own_fresh`)? (C.Elab's leftOutNoThruB.)
 @ __left_out_nothru TlMod m i p i l i off s f b ffi → b {
-    ? ( __runtime_reader f ) { ^ T } {}
+    // (a foreign one first: a program may declare one of any name, and what its
+    // `&` line says it writes is so whatever it is called)
     ? ffi { ^ ! ( __shas m f `ffi_writes` ) } {}
+    ? ( __runtime_reader f ) { ^ T } {}
     ? | | ! ( __eq ( __sval m f `body_done` `` ) `1` ) ( __shas m f `ireallocs` ) ( __shas m f `thru` ) { ^ F } {}
     : i na ( __pcount ( __wd m p l + off 2 ) )
     : ( Vec String ) keys ( string_split ( string_from `mutates reallocs drops inout` ) ` ` )

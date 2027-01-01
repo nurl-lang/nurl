@@ -7680,6 +7680,13 @@ def vecPrimB (cs : List Nat) : Bool :=
     | 49 :: 50 :: 56 :: 95 :: _ | 50 :: 53 :: 54 :: 95 :: _ | 53 :: 49 :: 50 :: 95 :: _ => !vecMemB.containsK cs
     | _ => false)
 
+/-- How those names begin: the prefix rows of `B.summaryTable` beside
+    `intrinsicPrefix`'s (`Check.lean`). No intrinsic: a call of one is a number
+    of numbers (`ffiLeafB`). -/
+def vecPrefixB : List (List Nat) := ["nurl_v128_", "nurl_v256_", "nurl_v512_"].map bytesOf
+
+example : vecPrefixB.all vecPrimB = true := by decide +kernel
+
 example : ["nurl_v128_add8", "nurl_v256_xor", "nurl_v512_zero", "nurl_v128_ld", "nurl_v128_stn", "nurl_vctl_get", "nurl_v64_x"].map
     (fun s => vecPrimB (bytesOf s)) = [true, true, true, false, false, false, false] := by decide +kernel
 
@@ -11249,8 +11256,9 @@ example : [83, 116, 114, 105, 110, 103] = bytesOf "String" := by decide +kernel
     (`ireallocs`) and is handed, at each parameter it changes, a buffer of
     the frame's own (`own`)? -/
 def leftOutNoThruB (sm : Summary) (f : W) (own : W → Bool) (ops : List W) : Bool :=
-  if runtimeReader f then true
-  else if sm.val kFfi == some [49] then (sm.val kFfiWrites).isNone
+  -- (a foreign one first: a program may declare one of any name)
+  if sm.val kFfi == some [49] then (sm.val kFfiWrites).isNone
+  else if runtimeReader f then true
   else (sm.val kIreallocs).isNone && (sm.val kThruP).isNone &&
     [kMutates, kReallocs, kDrops, kInout].allK fun key =>
       wordsBelow (sm.val key) ops.length &&

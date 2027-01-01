@@ -7706,6 +7706,17 @@ EOF2
 then ok "a row of pixels by vectors: checked, the library's loads and stores assumed"
 else bad "a row of pixels by vectors (certify rc $crc)"; tail -n 4 "$UR/sv.out"; fi
 
+# (A foreign function a program declares under such a name is none of the
+# compiler's: what its `&` line says it writes, it writes.)
+for n in nurl_v128_custom other_custom; do
+    printf '$ `stdlib/core/vec.nu`\n& `c` @ %s *u p i n → i\nunsafe @ w ( Vec u ) v → i { ^ ( %s ( vec_data [u] v ) 1 ) }\n@ main → i { : ( Vec u ) v ( vec_new [u] ) ( vec_push [u] v # u 1 ) ^ ( w v ) }\n' $n $n > "$UR/$n.nu"
+    "$C" certify "$UR/$n.nu" --core-only --out "$UR/$n.cert" "${CA[@]}" > "$UR/$n.out" 2>&1
+    grep -q "term: Cert.elab" "$UR/$n.out" && grep "body := (.seq .* .panic)" "$UR/$n.cert/Program.lean" > "$UR/$n.stub"
+done
+if [ -s "$UR/nurl_v128_custom.stub" ] && grep -q "\.edit true 0" "$UR/nurl_v128_custom.stub" && cmp -s "$UR/nurl_v128_custom.stub" "$UR/other_custom.stub"; then
+    ok "a foreign function named as a vector operation is: its stub writes what its declaration says"
+else bad "a foreign function named as a vector operation is"; cat "$UR/nurl_v128_custom.stub" "$UR/other_custom.stub"; tail -n 2 "$UR/nurl_v128_custom.out"; fi
+
 echo "== 3z19. a program that nurlc refuses is not accepted (AGORA-1983)"
 # The checker accepts the term of this one: a number written over a number, by
 # one thread. nurlc refuses it, since what an Arc shares may not be written.
