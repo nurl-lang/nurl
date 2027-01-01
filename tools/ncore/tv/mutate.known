@@ -1,5 +1,5 @@
 # Changes to the compiled functions of the selftest's programs that `nurl-cert tv` still
-# calls `validated` (mutate.py, selftest.sh). A new one is a gap to close, or an edit that
+# calls `validated` (mutate.py, selftest.sh). `p.nu: …` is of the program p.nu alone. A new one is a gap to close, or an edit that
 # means the same: say which. (Registers are numbered as they come in their function.)
 
 # The same value read again, or a type's destructor by its other name.
@@ -140,8 +140,15 @@ register __nurl_fn.kept | store i1 %r21, ptr %r1 => store i1 %r11, ptr %r1
 register __nurl_fn.given | ret %String %r5 => ret %String %.b
 register __nurl_fn.whole | ret %String %r5 => ret %String %.s
 
-# (AGORA-2137) The destructor that may panic: it calls itself in place of its glue, as drop__Own.
-callee __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) => call void @__nurl_fn.drop__Bomb(%Bomb %r6)
+# (AGORA-2238) The destructor that may panic, of a type with nothing else in it: its glue, which only
+# returns, and the registration that runs the glue do nothing, left out or done twice.
+destructors_nurlc_writes.nu: del __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) =>
+destructors_nurlc_writes.nu: del __nurl_fn.drop__Bomb | call void @nurl_journal_push_drop2(ptr %r1, ptr null, ptr @__jglue_Bomb) =>
+destructors_nurlc_writes.nu: dup __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) => call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) /   call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6)
+destructors_nurlc_writes.nu: dup __nurl_fn.drop__Bomb | call void @nurl_journal_push_drop2(ptr %r1, ptr null, ptr @__jglue_Bomb) => call void @nurl_journal_push_drop2(ptr %r1, ptr null, ptr @__jglue_Bomb) /   call void @nurl_journal_push_drop2(ptr %r1, ptr null, ptr @__jglue_Bomb)
+
+# (AGORA-2137) …and where it holds a text: it calls itself in place of its glue, as drop__Own.
+enum_and_trait_object_destructors.nu: callee __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) => call void @__nurl_fn.drop__Bomb(%Bomb %r6)
 
 # When it panics, and what it says; the panic twice (the second is never reached).
 dup __nurl_fn.drop__Bomb | call void @nurl_panic(i8* %r5) => call void @nurl_panic(i8* %r5) /   call void @nurl_panic(i8* %r5)
@@ -164,6 +171,7 @@ dup __nurl_fn.drop__Bomb | call void @nurl_journal_forget_slot(ptr %r1) => call 
 # A type's name where a register should stand: LLVM does not read it.
 register __nurl_fn.drop__Bomb | %r2 = getelementptr %Bomb, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %Bomb, ptr %Bomb, i32 0, i32 0
 register __nurl_fn.drop__Bomb | %r3 = load i64, ptr %r2 => %r3 = load i64, ptr %Bomb
+destructors_nurlc_writes.nu: register __nurl_fn.drop__Bomb | %r6 = load %Bomb, ptr %r1 => %r6 = load %Bomb, ptr %Bomb
 
 # The parameter by the register it came in.
 register __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) => call void @__nurl_fn.drop_glue__Bomb(%Bomb %.b)

@@ -1728,7 +1728,7 @@ ed1 a_literal_of_fresh_values_whose_flag_stays_down "$SOM" __nurl_fn.second_name
 # `validated` is listed in mutate.known
 mut1() {  # mut1 <program> <functions> [<lines>]
   "$NURLC" "$1" > "$TMP/mu.ll" && "$NURLC" --emit-core "$1" > "$TMP/mu.core" || { echo "FAIL: mutants of $(basename "$1"): not compiled"; fail=1; return; }
-  if python3 "$D/mutate.py" "$NURL_CERT" "$TMP/mu.ll" "$TMP/mu.core" "$2" --lines "${3:-}" --known "$D/mutate.known" > "$TMP/mu.out" 2> "$TMP/mu.err"; then echo "ok: mutants of $(basename "$1") ($(tail -1 "$TMP/mu.err"))"
+  if python3 "$D/mutate.py" "$NURL_CERT" "$TMP/mu.ll" "$TMP/mu.core" "$2" --lines "${3:-}" --known "$D/mutate.known" --of "$(basename "$1")" > "$TMP/mu.out" 2> "$TMP/mu.err"; then echo "ok: mutants of $(basename "$1") ($(tail -1 "$TMP/mu.err"))"
   else echo "FAIL: mutants of $(basename "$1"): $(tail -1 "$TMP/mu.err")"; head -20 "$TMP/mu.out"; fail=1; fi
 }
 mut1 "$D/destructors_nurlc_writes.nu" 'drop|glue|elem'

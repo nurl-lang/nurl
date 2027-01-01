@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Changes compiled functions one line at a time and asks `nurl-cert tv` about each.
 
-    mutate.py NURL_CERT PROGRAM.ll PROGRAM.core FUNCTIONS [--lines RE] [--known FILE]
+    mutate.py NURL_CERT PROGRAM.ll PROGRAM.core FUNCTIONS [--lines RE] [--known FILE [--of NAME]]
 
 FUNCTIONS and RE are regular expressions: which functions to change, and which of their
 lines (all of them if left out). A line is deleted, doubled, given another number, another
@@ -76,6 +76,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('cert'), p.add_argument('ll'), p.add_argument('core'), p.add_argument('fns')
     p.add_argument('--lines', default=''), p.add_argument('--known')
+    p.add_argument('--of', default='', help="the program's file name: FILE's lines `NAME: …` are of that program alone")
     o = p.parse_args()
     lines = open(o.ll, errors='replace').read().split('\n')
     # the destructors called somewhere, each with the types it is called with
@@ -133,7 +134,11 @@ def main():
     out = sorted({f'{why} {f}{nth[f, k]} | {plain(f, lines[k])} => {plain(f, new or "")}'.rstrip() for f, k, new, why in left})
     known = set()
     if o.known:
-        known = {l.rstrip('\n') for l in open(o.known) if l.strip() and l[0] != '#'}
+        for l in open(o.known):
+            # (`p.nu: …` is of the program p.nu alone: another may have a type of that name)
+            m = re.match(r'(\S+\.nu): (.*)', l)
+            if l.strip() and l[0] != '#' and (not m or m[1] == o.of):
+                known.add(m[2] if m else l.rstrip('\n'))
     new = [s for s in out if s not in known]
     # (one listed that is refused now is no longer one)
     # (of the lines asked for: a function's text is its own, registers renamed)
