@@ -10284,6 +10284,7 @@ unsafe @ encode_str s val → s {
         // (…a closure by its env's place in the slot.)
         ? & __rclo != 0 g_auto_drop_strings { ( __ret_guard_clo cg lt val ( __ret_slot syms cg ) ) } {}
         = g_ret_hold T
+        ( mem_literals_end syms cg )
         ( mem_own_closure_ret_release syms ret_ident )
         ( mem_drop_exit_all syms cg skip_str_ptr skip_struct_ptr skip_user_ptr )
         = g_ret_hold F
@@ -10312,6 +10313,7 @@ unsafe @ encode_str s val → s {
         // (Asked in this order: most returns are neither, and the walk of
         // the locals is the cost.)
         : s __rgx ? | & __rg_ok __rraw __rclo ? ( mem_exit_drops_run_code syms `` ) ( mem_ret_guard_raw cg lt val __rraw ) ( nurl_str_cat `` `` ) ( nurl_str_cat `` `` )
+        ( mem_literals_end syms cg )
         ( mem_own_closure_ret_release syms ret_ident )
         ( mem_drop_exit_all syms cg skip_str_ptr skip_struct_ptr skip_user_ptr )
         ? != 0 g_auto_drop_strings
@@ -13729,7 +13731,6 @@ unsafe @ encode_str s val → s {
         ( core_ret T )
     } {}
     = g_ret_gate 0
-    ( mem_literals_end syms cg )
     ( __ret_raw_begin val skip_str_ptr syms )
     ( gen_ret_term lex syms cg lt val `` skip_str_ptr skip_user_ptr skip_struct_ptr ret_ident __rg_hbit )
     ( nurl_sym_set g_fn_escapes `__ret_raw_val__` `` )
@@ -19137,6 +19138,43 @@ inline @ st_nextv i st i v → i {
     ^ ? && == j k == at path ( held_mixed of 0 ) of
 }
 
+// The type of what function `f` hands back, ET_NONE if it is not known.
+@ ef_ret_ty i f → i {
+    : i rt ( ef_at f EF_RET )
+    ^ ? == rt 0 ET_NONE ( et_of rt )
+}
+
+// What a part holds `held`, where it is not known in which of its own parts: any of it
+// anywhere in it, and a closure with all that it holds somewhere in it - the part itself, if
+// that is a closure (`clo`). (check.py's held_somewhere)
+@ held_somewhere i held b clo → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        : i hp ( he_path he )
+        : i in ( ep_in_at hp F )
+        ? ! ( el_pself ( he_loan he ) ) {
+            = out ( sq_add out ? < in 0 ( he_make 0 ( ph_moved ( he_loan he ) 0 ) ) ( he_make ? clo ( ep_drop hp in ) ( ep_fold_onto 0 EE_AROUND hp ( ep_in_at hp T ) HELD_MAX ) ( he_loan he ) ) )
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// What `held` - what argument `k` of a call to function `f` holds at its part `path` - is for
+// the part `dpath` of the result, or of argument `j` (-1: of the result), that the callee says
+// holds it. The two are of one type: then it is held in the same parts of both. Else the
+// callee put there some part of a part, or some whole around it, and where in it what is held,
+// is not known. (check.py's held_at_part)
+@ held_at_part i held i f i k i path i j i dpath → i {
+    ? || || == held 0 < f 0 || != ( sm_word f SM_STATE ) 1 || >= k ( ef_nparams f ) >= j ( ef_nparams f ) { ^ held } {}
+    : i src ( eng_ty_at ( efp_ty f k ) path )
+    : i dst ( eng_ty_at ? < j 0 ( ef_ret_ty f ) ( efp_ty f j ) dpath )
+    ? || || < src 0 < dst 0 == src dst { ^ held } {}
+    ^ ( held_somewhere held == ( et_kind dst ) EK_CLOSURE )
+}
+
 @ ph_moved_by_clo → i { ^ ( ep_child ( ep_child 0 EE_STAR ) EE_STAR ) }
 
 @ ph_in_place i l → b {
@@ -21249,7 +21287,7 @@ inline @ st_nextv i st i v → i {
     : ~ i e 0
     ~ < e ( sm_n sm SM_RHOLDS ) {
         : i t ( sm_at sm SM_RHOLDS e )
-        ? & == ( tp_at t 4 1 ) k | cap ! ( ep_under_star ( tp_at t 4 2 ) ) { ^ T } {}
+        ? & == ( tp_at t 4 1 ) k | | cap == ( tp_at t 4 3 ) LK_HELD ! ( ep_under_star ( tp_at t 4 2 ) ) { ^ T } {}
         = e + e 1
     }
     = e 0
@@ -21261,7 +21299,7 @@ inline @ st_nextv i st i v → i {
     = e 0
     ~ < e ( sm_n sm SM_STORES ) {
         : i t ( sm_at sm SM_STORES e )
-        ? & == ( tp_at t 5 2 ) k | cap ! ( ep_under_star ( tp_at t 5 3 ) ) { ^ T } {}
+        ? & == ( tp_at t 5 2 ) k | | cap == ( tp_at t 5 4 ) LK_HELD ! ( ep_under_star ( tp_at t 5 3 ) ) { ^ T } {}
         ? & == ( tp_at t 5 0 ) k ! ( ep_under_star ( tp_at t 5 1 ) ) { ^ T } {}
         = e + e 1
     }
@@ -28662,7 +28700,7 @@ inline @ st_nextv i st i v → i {
                     : ~ i add 0
                     ? ! loan {
                         : i sav ( st_av st ( pl_var src ) )
-                        ? != sav 0 { = add ( held_root ( held_stored ( held_sub ( av_held sav ) ( pl_path ps ) ) ( tp_at t 5 3 ) cj cs dpath ) dpath ) } {}
+                        ? != sav 0 { = add ( held_root ( held_at_part ( held_stored ( held_sub ( av_held sav ) ( pl_path ps ) ) ( tp_at t 5 3 ) cj cs dpath ) f cs ( tp_at t 5 3 ) cj dpath ) dpath ) } {}
                     } {}
                     ( wv_push snap add )
                 } {
@@ -28691,13 +28729,22 @@ inline @ st_nextv i st i v → i {
 // the body hands them of its captures (SM_CLOARGS); or, where those are a
 // parameter's, this function's summary says it runs them, and its callers
 // run them (AGORA-869).
+// Does body `f` read capture `k` as its run finds it: one by value, or one by pointer before it
+// gave that another value (SM_STALE)?
+@ __reads_as_found i f i k → b {
+    ? == 0 & ( efp_flags f k ) 8 { ^ T } {}
+    : ~ i e 0
+    ~ < e ( sm_n f SM_STALE ) { ? == ( tp_at ( sm_at f SM_STALE e ) 2 0 ) k { ^ T } {} = e + e 1 }
+    ^ F
+}
+
 : ~ i g_rc_depth 0  // the runs under way, one in the other (run_begin)
 : ~ i g_rc_met -1  // …the places whose closures ran in the run under way, each with what it held: once
 : ~ i g_rc_ran -1  // …what each closure that ran in it holds, …
 : ~ i g_rc_dead 0  // …the loans that had ended before it, …
 : ~ b g_rc_said F  // …and whether it was refused (run_end)
 : ~ i g_rc_stk -1  // the runs around it: those words of each
-@ run_cap_invokes i st i f i caps i ncap i wk i wa i line → v {
+@ run_cap_invokes i st i f i caps i ncap b found i wk i wa i line → v {
     ? ! ( sm_have f ) { ^ } {}
     : i ni ( sm_n f SM_INVOKES )
     : i cl ( wv_new )
@@ -28705,9 +28752,10 @@ inline @ st_nextv i st i v → i {
     : ~ i e 0
     ~ < e ni {
         : i ik ( sm_at f SM_INVOKES e )
+        : b asked || ! found ( __reads_as_found f ik )
         : ~ i k 0
         ~ & < ik ncap < k ( wv_len caps ) {
-            ? == ( wv_at caps k ) ik {
+            ? && asked == ( wv_at caps k ) ik {
                 : i place ( wv_at caps + k 1 )
                 : i pv ( pl_var place )
                 : i vid ? < pv 0 - -1 pv pv
@@ -28900,10 +28948,14 @@ inline @ st_nextv i st i v → i {
 // What ran since there were `from` words in g_rc_ran is a closure that function `f` runs, its
 // parameter or capture `k`: after another, it may be, or before any.
 @ __ran_as i from i f i k → v {
-    : i when ? || ! ( sm_have f ) ( sm_has f SM_AFTER k ) RAN_LATE RAN_FIRST
+    : i when ? ( __reads_after f k ) RAN_LATE RAN_FIRST
     : ~ i r + from 1
     ~ < r ( wv_len g_rc_ran ) { ( wv_put g_rc_ran r when ) = r + r 2 }
 }
+
+// May function `f` read its parameter or capture `k` after a closure of its caller's has run? Only
+// one whose body the engine walked says that it does not.
+@ __reads_after i f i k → b { ^ || ! ( sm_have f ) || != ( sm_word f SM_STATE ) 1 ( sm_has f SM_AFTER k ) }
 
 // Is what is held at `hp` read after another closure has run, by one of the bodies on the way
 // to it: the closure that holds it, or one that holds that?
@@ -28915,7 +28967,7 @@ inline @ st_nextv i st i v → i {
         ? ( ee_is_in e ) {
             : i f ( ee_in_body e )
             : i c ? < + k 1 n ( ee_cap_no ( ep_at hp + k 1 ) ) -1
-            ? || || != ( ee_in_how e ) EE_AT < c 0 || ! ( sm_have f ) ( sm_has f SM_AFTER c ) { ^ T } {}
+            ? || || != ( ee_in_how e ) EE_AT < c 0 ( __reads_after f c ) { ^ T } {}
         } {}
         = k + k 1
     }
@@ -28980,7 +29032,7 @@ inline @ st_nextv i st i v → i {
             ( run_cap_stores st f caps ncap snap -1 line wk wa )
             // (…and what a capture by pointer runs as it finds it: the body may run that
             // before it gives the binding another closure, on some runs or all)
-            ( run_cap_invokes st f caps ncap wk wa line )
+            ( run_cap_invokes st f caps ncap T wk wa line )
             // (…and the closures that the body releases, of what it captured)
             = k 0
             ~ && != 0 ( sm_n f SM_RELEASES ) < k ( wv_len caps ) {
@@ -29223,7 +29275,7 @@ inline @ st_nextv i st i v → i {
                     = k + k 2
                 }
             } {}
-            ( run_cap_invokes st f caps ncap wk wa line )
+            ( run_cap_invokes st f caps ncap F wk wa line )
             ( wv_drop caps ) ( wv_drop capl )
         } {}
         = c + c 2
@@ -29599,7 +29651,7 @@ inline @ st_nextv i st i v → i {
             : i pb ( wv_at places b )
             : i sav ( st_av st ( pl_var pb ) )
             : i dpath ( tp_at t 5 1 )
-            ? != sav 0 { = add ( held_root ( held_stored ( held_sub ( av_held sav ) ( pl_path pb ) ) ( tp_at t 5 3 ) a b dpath ) dpath ) } {}
+            ? != sav 0 { = add ( held_root ( held_at_part ( held_stored ( held_sub ( av_held sav ) ( pl_path pb ) ) ( tp_at t 5 3 ) a b dpath ) f + b ncap ( tp_at t 5 3 ) + a ncap dpath ) dpath ) } {}
         } {}
         ( wv_push was add )
         = e + e 1
@@ -32599,7 +32651,7 @@ inline @ st_nextv i st i v → i {
                 }
             } {
                 ? == kind LK_HELDIN { = add ( held_root ( captured_held ( av_held src ) ) dpath ) } {
-                    ? == kind LK_HELD { = add ( held_root ( held_stored ( held_of_copy ( av_held src ) ( smb sb SM_STATE ) ) spath j sk dpath ) dpath ) } {
+                    ? == kind LK_HELD { = add ( held_root ( held_at_part ( held_stored ( held_of_copy ( av_held src ) ( smb sb SM_STATE ) ) spath j sk dpath ) sm sk spath j dpath ) dpath ) } {
                         = add ( held_from ( av_loans src ) dpath )
                         : i al ( av_alias src )
                         : ~ i a 0
@@ -32719,7 +32771,7 @@ inline @ st_nextv i st i v → i {
                     // argument holds - vec_pop's `#T0 0 * held` of a Vec of
                     // Trees, AGORA-1364)
                     : b roomless & have_dest ( et_held_roomless ( eng_ty_at ( fv_ty dest ) dpath ) )
-                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_stored ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) rpath 0 ? ( sum_path_cut dpath ) 0 1 dpath ) dpath F F ) dpath ) ) } {}
+                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_at_part ( held_stored ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) rpath 0 ? ( sum_path_cut dpath ) 0 1 dpath ) sm rk rpath -1 dpath ) dpath F F ) dpath ) ) } {}
                     ? & & & == rpath 0 == dpath 0 == ( av_own av ) OW_L have_dest {
                         ? ( et_is_view ( fv_ty dest ) ) {
                             // a copy of a view is that view
@@ -34687,7 +34739,7 @@ inline @ st_nextv i st i v → i {
         : ~ i c 0
         ~ && ! late < c ( wv_len known ) {
             : i f ( wv_at known + c 1 )
-            = late || ! ( sm_have f ) ( sm_has f SM_AFTER + i ( ef_ncap f ) )
+            = late ( __reads_after f + i ( ef_ncap f ) )
             = c + c 2
         }
         ? && late ( sq_has ( st_dead st ) - g_f_ran 1 ) { ( __note_after ( wv_at avs i ) ? ( op_is_place ( wv_at ops + i 1 ) ) ( pl_var ( wv_at ops + i 1 ) ) -1 ) } {}
@@ -34919,7 +34971,7 @@ inline @ st_nextv i st i v → i {
                         // where the closure value holds them)
                         // (below the capture: not the closure's own handle of
                         // the binding it captured)
-                        : i cbase ( ep_cat ( ep_child ( wv_at known c ) ( ee_cap ( tp_at t 4 1 ) ) ) rpath )
+                        : i cbase ( ep_child ( wv_at known c ) ( ee_cap ( tp_at t 4 1 ) ) )
                         : i chs ( av_held cav )
                         : ~ i below 0
                         : ~ i hq 0
@@ -34933,11 +34985,11 @@ inline @ st_nextv i st i v → i {
                             ? | > ( ep_len ( he_path he ) ) ( ep_len cbase ) & == ( he_path he ) cbase | == hk LK_HELD == hk LK_HELDIN { = below ( sq_add below he ) } {}
                             = hq + hq 1
                         }
-                        = out ( sq_union out ( held_root ( held_sub below cbase ) dpath ) )
+                        = out ( sq_union out ( held_root ( held_at_part ( held_sub below ( ep_cat cbase rpath ) ) f ( tp_at t 4 1 ) rpath -1 dpath ) dpath ) )
                     } {}
                     ? & >= ai 0 < ai n {
                         : i av ( wv_at avs ai )
-                        ? == kind LK_HELD { = out ( sq_union out ( held_root ( held_sub ( held_of_copy ( av_held av ) ( sm_word f SM_STATE ) ) rpath ) dpath ) ) } {
+                        ? == kind LK_HELD { = out ( sq_union out ( held_root ( held_at_part ( held_sub ( held_of_copy ( av_held av ) ( sm_word f SM_STATE ) ) rpath ) f ( tp_at t 4 1 ) rpath -1 dpath ) dpath ) ) } {
                             ? | == kind LK_VIEW == kind LK_HANDLE {
                                 : i op ( wv_at ops + ai 1 )
                                 = out ( sq_union out ( held_from ( av_loans av ) dpath ) )
@@ -35328,7 +35380,7 @@ inline @ st_nextv i st i v → i {
             : i hp ( he_path he )
             : ~ b lent F
             : ~ i j 0
-            ~ && && ! lent < j n >= hp EPF_IN {
+            ~ && && ! lent < j n >= ( ep_flags hp ) EPF_IN {
                 : i h2 ( sq_at held j )
                 = lent && && == ( el_kind ( he_loan h2 ) ) LK_HANDLE ( ep_prefix ( he_path h2 ) hp ) >= ( ee_cap_no ( ep_last ( he_path h2 ) ) ) 0
                 = j + j 1
@@ -40402,7 +40454,9 @@ inline @ st_nextv i st i v → i {
         // what a parameter holds, the caller's to say
         : i pi ( fv_pidx - -1 v )
         ? < pi 0 { ^ -1 } {}
-        ^ ( tp3 pi 0 ? == kind LK_HELDIN LK_HELDIN LK_HELD )
+        // (…of the part that it was read at, where it is known: ph_moved)
+        ? == kind LK_HELDIN { ^ ( tp3 pi 0 LK_HELDIN ) } {}
+        ^ ( tp3 pi ( ph_part_said ( pl_path place ) ) LK_HELD )
     } {}
     : i pi ( fv_pidx v )
     ? < pi 0 { ^ -1 } {}
@@ -40998,7 +41052,8 @@ inline @ st_nextv i st i v → i {
         ~ < k ( sq_len loans ) {
             : i pl ( param_loan ( sq_at loans k ) )
             ? >= pl 0 {
-                = lends ( sq_add lends pl )
+                // (what the value itself is: it has no place in the result to name a part for)
+                = lends ( sq_add lends ? == ( tp_at pl 3 2 ) LK_HELD ( tp3 ( tp_at pl 3 0 ) 0 LK_HELD ) pl )
                 : i lkey + * + f 1 1048576 ( tp_at pl 3 0 )
                 ? == 0 ( im_get g_sm_lend_at lkey 0 ) { ( im_put g_sm_lend_at lkey ( wv_at g_fc_rets_ln r ) ) } {}
             } {}
@@ -79544,7 +79599,8 @@ unsafe @ __src_drop_comment_lines s text → s {
             : s k ( str_first_word rest ) = rest ( str_skip_word rest )
             ? ( __is_literal_note k ) { ( mem_view_temps_eaten k `1` ) } {}
         }
-        ( mem_drop_arg_temps syms cg words )
+        // (One's destructor may panic: the others are the journal's until their turn.)
+        ( mem_drop_arg_temps syms cg ? ( __temps_run_code words `` ) ( mem_journal_deferred cg words ) words )
         ( nurl_set_last_type lt )
     } {}
 }
@@ -84203,6 +84259,8 @@ unsafe @ __src_drop_comment_lines s text → s {
 // dropped (__drop_runs_code)? Then a panic can start between the result's
 // evaluation and the `ret`.
 @ mem_exit_drops_run_code i syms s skip_ptr → b {
+    // (…and what a literal in the value's statement owned: mem_literals_end.)
+    ? ( __temps_run_code ( nurl_sym_get syms `__deferred_temps__` ) `` ) { ^ T } {}
     : s snap ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` )
     : s rest ( nurl_sym_get syms `__user_drops__` )
     : ( Slice u ) rest_v ( slice_of_str rest )

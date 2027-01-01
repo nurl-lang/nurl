@@ -325,7 +325,7 @@ jobs:
         run: |
           touched=true
           if [ -n "$BASE" ]; then
-            touched="$(python3 tools/ci_touches.py --base "$BASE" compiler/nurlc.nu 'stdlib/**' tools/fuzz/ownmatrix.py tools/fuzz/clofuzz.py \
+            touched="$(python3 tools/ci_touches.py --base "$BASE" compiler/nurlc.nu 'stdlib/**' tools/fuzz/ownmatrix.py tools/fuzz/clofuzz.py tools/fuzz/partfuzz.py \
               tools/ci_touches.py .github/workflows/ci.yml)"
           fi
           echo "touched=$touched" | tee -a "$GITHUB_OUTPUT"
@@ -974,7 +974,7 @@ jobs:
             git fetch -q --no-tags --depth=2 origin "$GITHUB_SHA"
             base="$(git rev-parse "$GITHUB_SHA^1")"
           fi
-          if git diff --quiet "$base" "$GITHUB_SHA" -- compiler/nurlc.nu stdlib tools/fuzz/ownmatrix.py tools/fuzz/clofuzz.py; then
+          if git diff --quiet "$base" "$GITHUB_SHA" -- compiler/nurlc.nu stdlib tools/fuzz/ownmatrix.py tools/fuzz/clofuzz.py tools/fuzz/partfuzz.py; then
             echo "The compiler and the library are those of $base."
             exit 0
           fi
@@ -983,6 +983,9 @@ jobs:
           # Closures that hold closures, which the matrix does not make: 3,000
           # programs, a minute or two with the base's compiler built again.
           python3 tools/fuzz/clofuzz.py --count 3000 --seed "$SEED" --base "$base"
+          # Views in the parts of structs that functions take apart. Nothing is
+          # run, and what each program has to get is known: under a minute.
+          python3 tools/fuzz/partfuzz.py --count 2000 --seed "$SEED"
 
   build-gates:
     name: "build gates: controls, input and output, runtime units"

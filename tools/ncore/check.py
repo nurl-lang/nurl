@@ -448,6 +448,24 @@ def held_stored(held, path, j, k, at):
     return held_mixed(of) if j == k and tuple(at) == tuple(path) else of
 
 
+def held_somewhere(held, clo):
+    """What a part holds `held`, where it is not known in which of its own parts: any of it
+    anywhere in it, and a closure with all that it holds somewhere in it - the part itself, if
+    that is a closure (`clo`).  (nurlc's held_somewhere)"""
+    out = set()
+    for hp, l in held:
+        if l in PSELF:
+            continue
+        at = clo_step(hp)
+        if at < 0:
+            out.add(((), ph_moved(l)))
+        elif clo:
+            out.add((hp[at:], l))
+        else:
+            out.add((fold_onto((), AROUND, hp, clo_step(hp, True), HELD_MAX), l))
+    return frozenset(out)
+
+
 def held_moved(held):
     return frozenset((hp, ph_moved(l)) for hp, l in held)
 
@@ -2294,6 +2312,21 @@ class FnCheck:
         """The element type of `ty` for value_aliases: every number is one."""
         e = ("u",) if ty[0] == "s" else self.T.elem(ty)
         return ("num",) if e is not None and e[0] in SCALARS else e
+
+    def held_at_part(self, held, name, k, path, j, dpath):
+        """What `held` - what argument `k` of a call to `name` holds at its part `path` - is
+        for the part `dpath` of its result, or of its argument `j`, that the callee says holds
+        it.  The two are of one type: then it is held in the same parts of both.  Else the
+        callee put there some part of a part, or some whole around it, and where in it what is
+        held, is not known.  (nurlc's held_at_part)"""
+        fn = self.prog.fns.get(name) if name in self.summ else None
+        if not held or fn is None or k >= len(fn.params) or (j is not None and j >= len(fn.params)):
+            return held
+        src = self.T.at(fn.vars[fn.params[k]].ty, tuple(path))
+        dst = self.T.at(fn.ret if j is None else fn.vars[fn.params[j]].ty, tuple(dpath))
+        if src is None or dst is None or src == dst:
+            return held
+        return held_somewhere(held, dst[0] == "closure")
 
     def held_of_copy(self, held, name):
         """What a copy of an argument holds, one with `held`, made by
@@ -5521,7 +5554,8 @@ class FnCheck:
             elif kind == "heldin":
                 add = hroot(captured_held(src.held), dpath)
             elif kind == "held":
-                add = hroot(held_stored(self.held_of_copy(src.held, name), tuple(path), j, k, dpath), dpath)
+                add = hroot(self.held_at_part(held_stored(self.held_of_copy(src.held, name), tuple(path), j, k, dpath),
+                                              name, k, path, j, dpath), dpath)
             else:
                 add = set(hfrom(src.loans, dpath))
                 for a in src.alias:
@@ -5602,6 +5636,7 @@ class FnCheck:
                              and self.fn.vars[ops[k][1]].ty is not None
                              and self.fn.vars[ops[k][1]].ty[0] == "closure")
                 sub = held_stored(self.held_of_copy(avs[k].held, name), tuple(path), 0, 0 if sum_path_cut(dpath) else 1, dpath)
+                sub = self.held_at_part(sub, name, k, path, None, dpath)
                 held |= hroot(sub if whole_clo else self.closure_owned(sub), dpath)
                 if not path and not dpath and avs[k].own == "L" and dest_vid is not None:
                     ty = self.fn.vars[dest_vid].ty
@@ -7408,12 +7443,13 @@ class FnCheck:
                             cap_stores.append((pj, None, (j, k, src, kind, tuple(dpath))))
                         else:
                             sav = st.vals.get(src[0])
-                            add = (hroot(held_stored(hsub(sav.held, tuple(ps[1])), tuple(path), j, k, dpath), tuple(dpath))
+                            add = (hroot(self.held_at_part(held_stored(hsub(sav.held, tuple(ps[1])), tuple(path), j, k, dpath),
+                                                           fname, k, path, j, dpath), tuple(dpath))
                                    if sav is not None else frozenset())
                             cap_stores.append((pj, add, None))
             # (…and what a capture by pointer runs as it finds it: the body may run that
             # before it gives the binding another closure, on some runs or all)
-            self.run_cap_invokes(st, fname, sm, ncap, caps, line, what, weak)
+            self.run_cap_invokes(st, fname, sm, ncap, caps, line, what, weak, found=True)
             # (…and the closures that the body releases, of what it captured)
             for k in sm.get("releases", ()):
                 for place in caps.get(k, ()):
@@ -8325,15 +8361,17 @@ class FnCheck:
                     # capture itself - a closure-typed capture, `\ → ( @ v ) {
                     # ^ f }` with f a parameter - is what it holds: kept, as
                     # captured_held keeps it; agora #838)
-                    cb = base + (f"^{k}",) + tuple(path)
-                    out |= hroot(hsub({(hp, l) for hp, l in cav.held if len(hp) > len(cb) or (
-                        hp == cb and isinstance(l, tuple) and len(l) == 3 and l[2] in ("held", "heldin"))}, cb), tuple(dpath))
+                    cb = base + (f"^{k}",)
+                    below = {(hp, l) for hp, l in cav.held if len(hp) > len(cb) or (
+                        hp == cb and isinstance(l, tuple) and len(l) == 3 and l[2] in ("held", "heldin"))}
+                    out |= hroot(self.held_at_part(hsub(below, cb + tuple(path)), fname, k, path, None, dpath), tuple(dpath))
                     continue
                 if not (0 <= i < len(avs)):
                     continue
                 dpath = tuple(dpath)
                 if kind == "held":
-                    out |= hroot(hsub(self.held_of_copy(avs[i].held, fname), tuple(path)), dpath)
+                    out |= hroot(self.held_at_part(hsub(self.held_of_copy(avs[i].held, fname), tuple(path)),
+                                                   fname, k, path, None, dpath), dpath)
                 elif kind in ("view", "handle"):
                     op = ops[1 + i]
                     out |= hfrom(avs[i].loans, dpath)
@@ -8445,7 +8483,7 @@ class FnCheck:
             if not said:
                 self.s_effects = se
 
-    def run_cap_invokes(self, st, fname, sm, ncap, caps, line, what, weak):
+    def run_cap_invokes(self, st, fname, sm, ncap, caps, line, what, weak, found=False):
         """What a closure body runs of what its capture holds - a closure in
         a struct, an element, one a call handed back (`: qq . s q ( qq )`:
         the summary's invokes names the capture) - runs where the closure
@@ -8454,8 +8492,14 @@ class FnCheck:
         where those are a parameter's, this function's summary says it runs
         them, and its callers run them (the engine's run_cap_invokes,
         AGORA-869)."""
+        fn = self.prog.fns.get(fname)
         for ik in sm.get("invokes", ()):
             if ik >= ncap:
+                continue
+            # (`found`: only what the body runs as it finds it, by value or before it gave the
+            # binding another)
+            if (found and fn is not None and getattr(fn.vars[fn.params[ik]], "byref", False)
+                    and not any(x[0] == ik for x in sm.get("stale", ()))):
                 continue
             for place in caps.get(ik, ()):
                 pv = place[0]
@@ -8629,7 +8673,8 @@ class FnCheck:
             if kind not in ("view", "handle") and 0 <= a < len(places) and 0 <= b < len(places) and None not in (places[a], places[b]):
                 av = st.vals.get(places[b][0])
                 was[j, dpath, k, path, kind] = (
-                    hroot(held_stored(hsub(av.held, tuple(places[b][1])), tuple(path), a, b, dpath), tuple(dpath))
+                    hroot(self.held_at_part(held_stored(hsub(av.held, tuple(places[b][1])), tuple(path), a, b, dpath),
+                                            fname, k, path, j, dpath), tuple(dpath))
                     if av is not None else frozenset())
         for (k, path, eff) in sm["effects"]:
             i = k - ncap
@@ -9827,6 +9872,24 @@ class FnCheck:
                 out[i] = cv.ty
         return out
 
+    def copied_in(self, st, v, path, fname, i):
+        """The type of capture `i` of closure body `fname`, held at `path` of variable `v`, if it
+        is a value with parts that the environment was given a copy of: no handle of what its
+        lender still has is there.  (nurlc's __dtor_lent)"""
+        fn = self.prog.fns.get(fname)
+        cv = fn.vars.get(fn.params[i]) if fn is not None else None
+        av = st.vals.get(v)
+        if cv is None or av is None or cv.ty is None or cv.ty[0] in SCALARS or cv.ty[0] in ("closure",) + tuple(VIEW_TYPES):
+            return None
+        if getattr(cv, "byref", False) or getattr(cv, "flagcap", False):
+            return None
+        for hp, l in av.held:
+            if hp == path and l in self.loans and self.loans[l][1] in ("handle", "ref"):
+                own = st.vals.get(self.loans[l][0][0])
+                if own is None or own.own not in ("M", "X", "D"):
+                    return None
+        return cv.ty
+
     def clo_in(self, path, base, ty):
         """Is the closure at `base` in the part at `path`, of type `ty`: there, or at a place
         around that part, for any closure there (ep_fold)?"""
@@ -9870,6 +9933,8 @@ class FnCheck:
                 if cty is not None and cty[0] != "closure":
                     # (what it holds by value is its own, whatever is released around it)
                     self.release(st, (v, p2), cty, line, frozenset(), held[:5] + (False,))
+                elif i < ncap[b] and self.copied_in(st, v, p2, b[-1][3:], i) is not None:
+                    self.release(st, (v, p2), self.copied_in(st, v, p2, b[-1][3:], i), line, frozenset(), held[:5] + (False,))
                 elif i < ncap[b]:
                     # (…and the closures that they hold, whatever takes them over: each has an
                     # environment of its own, or shares one that the last of them releases)
@@ -11461,7 +11526,9 @@ class FnCheck:
         if kind in ("stale", "pself"):
             return None
         if place[0] in self.hvid:
-            return self.hvid[place[0]], (), "heldin" if kind == "heldin" else "held"
+            # (…of the part that it was read at, where it is known: ph_moved)
+            part = place[1] if kind != "heldin" and place[1] not in ((), ("*",), BY_CLO) else ()
+            return self.hvid[place[0]], tuple(part[:3]), "heldin" if kind == "heldin" else "held"
         if place[0] in self.pidx:
             pi, p3 = self.pidx[place[0]], tuple(place[1][:3])
             # (…and what its cut there leaves out - and what the cut of the
@@ -11599,7 +11666,8 @@ class FnCheck:
             for lid in av.loans:
                 pl = self.param_loan(lid)
                 if pl:
-                    lends.add(pl)
+                    # (what the value itself is: it has no place in the result to name a part for)
+                    lends.add((pl[0], (), "held") if pl[2] == "held" else pl)
             for hp, lid in av.held:
                 pl = self.param_loan(lid)
                 if pl:
