@@ -5,7 +5,7 @@ $ `stdlib/std/float.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `world.nu`
 $ `scatter.nu`
-$ `tree.nu`
+$ `deps/flora/src/tree.nu`
 $ `grass.nu`
 $ `plants.nu`
 $ `rocks.nu`
@@ -45,6 +45,19 @@ $ `rocks.nu`
             ( vec_push [Form] out @ Form { sp ( vec_at [f] hs / k 3 ) g tr first mi fa } )
             = k + k 1
         }
+        = s + s 1
+    }
+    // behind them the bent ones, one of each species
+    = s 0
+    ~ < s 3 {
+        : Form like ( mem_dup ( vec_at [Form] out ? == s 0 6 ? == s 1 15 24 ) )
+        : i seed + + * . p seed 100 * s 40 39
+        : Growth g ( growth_bent . like species . like height seed BENT_CROOK )
+        : TreeMats tm ( tree_materials sc . like species . p autumn 1 )
+        : i tr ( scene_mesh sc ( trunk_mesh g tm seed ) )
+        : i mi ( scene_mesh sc ( tree_mesh g tm 1 seed ) )
+        : i fa ( scene_mesh sc ( tree_mesh g tm 2 seed ) )
+        ( vec_push [Form] out @ Form { . like species . like height g tr . like limbs mi fa } )
         = s + s 1
     }
     ^ out
@@ -197,7 +210,8 @@ $ `rocks.nu`
             ? < ( float_abs ( float_log / high . ( vec_at [Form] forms + lo * 3 j ) height ) ) ( float_abs ( float_log / high . ( vec_at [Form] forms + lo * 3 best ) height ) ) { = best j } {}
             = j + j 1
         }
-        : Form fo ( vec_at [Form] forms + lo + * 3 best # i * 2.9999 u2 )
+        : b bent & != kind 4 < ( hash_u01 ( hash_mix + h0 2 ) ) BENT_SHARE
+        : Form fo ( vec_at [Form] forms ? bent + 30 ? == kind 1 0 ? == kind 3 2 1 + lo + * 3 best # i * 2.9999 u2 )
         : f d ( __way_distance way x z )
         // (nothing grows into the camera)
         ? | < d . wild clear & > . wild trees 0.0 > d . wild trees { = k + k 1 continue } {}

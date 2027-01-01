@@ -5,7 +5,7 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/std/time.nu`
 $ `deps/image/src/image.nu`
 $ `deps/pathtrace/src/pathtrace.nu`
-$ `src/tree.nu`
+$ `deps/flora/src/tree.nu`
 
 @ arg i k s none → s { ^ ? > ( nurl_argv_count ) k ( nurl_argv_get k ) none }
 
