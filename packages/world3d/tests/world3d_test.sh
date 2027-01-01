@@ -121,7 +121,7 @@ JS
         # somebody on made-up land: what falls comes to rest, and what runs can jump
         { cat <<'JS'
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
-const HALF = 5000, Q = 0, houses = [], stick = { x: 0, y: 0, rise: 0, go: [0, 0, 0] }, pads = () => {}, map_open = () => false, reads = () => -1000, soil_at = () => [0, 0]; let land = () => 0, land_at = (x, z) => land(x, z), eye = [0, 0, 0], yaw = Math.PI / 2, pitch = 0, keys = {}, time = 0, under = 0, walking = true; const ahead = () => [1, 0, 0];
+const HALF = 5000, Q = 0, houses = [], stick = { x: 0, y: 0, rise: 0, go: [0, 0, 0] }, pads = () => {}, map_open = () => false, reads = (q, x, z) => wet(x, z), soil_at = () => [0, 0]; let wet = () => -1000, land = () => 0, land_at = (x, z) => land(x, z), eye = [0, 0, 0], yaw = Math.PI / 2, pitch = 0, keys = {}, time = 0, under = 0, walking = true; const ahead = () => [1, 0, 0];
 JS
           sed -n '/^const TALL = /,/^\/\/ (the right button jumps)/p' fly.js; cat <<'JS'
 let stems = []; around = () => ({ x: 0, z: 0, trunks: stems, rocks: [], logs: [], boards: [] });
@@ -141,6 +141,9 @@ go(0, {}); me.p[1] = 0.25; me.on = false; run(0.15); me.leap = true; walk(1 / 60
 go(0, {}); me.p[1] = 1; me.on = false; run(1); sure(me.down === 0 && !me.fell, 'one metre throws one over'); go(0, {}); me.p[1] = 6; me.on = false; run(1.3); sure(me.down > 0 || me.fell, 'six metres are nothing');
 // whom a trunk stops on a steep slope gets up there, too, and can go round it
 for (const steep of [0.85, 0.9, 1.3]) { land = x => -steep * x; stems = [[10, 0, 0.3, 1e4]]; go(0, {}); me.p[1] = 6; me.on = false; me.v = [2, 0, 0]; run(30); sure(!me.fell && me.down === 0, 'one lies against a trunk for ever on a slope of ' + steep); const z = me.p[2]; keys = { KeyD: 1 }; run(10); sure(Math.abs(me.p[2] - z) > 1, 'one cannot get away from a trunk on a slope of ' + steep); } stems = [];
+// nor does a stream that carries one keep one down, and who swims into a trunk does not fall over
+land = x => -0.2 * x; wet = x => 1 - 0.2 * x; go(0, {}); me.p[1] = 20; me.on = false; me.v = [5.4, 0, 0]; run(20); sure(!me.fell && me.down === 0, 'one lies in a stream for ever'); keys = { KeyD: 1 }; const side = me.p[2]; run(10); sure(Math.abs(me.p[2] - side) > 2, 'one cannot get out of a stream');
+land = () => -5; wet = () => 0; stems = [[3, 0, 0.3, 1e4]]; go(0, {}); me.p[1] = -1.5; me.on = false; me.swim = true; me.v = [20, 0, 0]; run(1); sure(me.swim && !me.fell, 'one lies while swimming'); stems = []; wet = () => -1000;
 // and rolling land is run over without falling
 land = x => 1.2 * Math.sin(x / 4); go(0, { KeyW: 1, ShiftLeft: 1 }); run(40, () => { sure(!me.fell, 'one falls over on rolling land'); }); sure(me.p[0] > 120, 'rolling land holds one back');
 JS
