@@ -98,7 +98,11 @@ $ `llvm_ir.nu`
 // Is one written where the other is: the same type, by either's name, or both a pointer's?
 @ __ti_same LlMod m String a String b → b {
     ? | ( string_eq a b ) & ( __ti_pointer a ) ( __ti_pointer b ) { ^ T } {}
-    ^ & > ( string_len a ) 0 ( string_eq ( __ti_body m a ) ( __ti_body m b ) )
+    : String x ( __ti_body m a )
+    : String y ( __ti_body m b )
+    // (…or a pointer and a struct of one: all that it has)
+    ? || && ( __ti_pointer a ) ( nc_is y `{i8*}` ) && ( __ti_pointer b ) ( nc_is x `{i8*}` ) { ^ T } {}
+    ^ & > ( string_len a ) 0 ( string_eq x y )
 }
 
 // The type of the part of a `ty` that the numbers `ops`, from the `from`-th, name; none

@@ -32,6 +32,7 @@ $ `tv_says.nu`
 $ `tv_dead.nu`
 $ `tv_init.nu`
 $ `tv_null.nu`
+$ `tv_take.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
@@ -6236,7 +6237,9 @@ $ `tv_null.nu`
         F → f000
     }
     : LlFn f02 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
-    : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f02 ) { T g → g F → f02 }
+    // (AGORA-2239) a name that takes over what a field it looks at had
+    : LlFn f07 ?? ( tk_norm m f02 ) { T g → g F → f02 }
+    : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f07 ) { T g → g F → f07 }
     // (AGORA-2238) the registration of what has nothing to release
     : LlFn f06 ?? ? journal ( tz_norm ctx m f03 F ) @ ?LlFn { F } { T g → g F → f03 }
     : LlFn f05 ?? ( tow_same_flag m f06 ) { T g → g F → f06 }
