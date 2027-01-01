@@ -13,6 +13,7 @@ $ `deps/scene3d/src/scene3d.nu`
 $ `grid.nu`
 $ `terrain.nu`
 $ `water.nu`
+$ `mires.nu`
 $ `cover.nu`
 
 // All grids are n × n places of the plan's square, whose middle is the origin.
@@ -20,7 +21,8 @@ $ `cover.nu`
 
 @ world_new GpuKit kit Plan p → World {
     : GkBuf h ( land_make kit p )
-    : Waters w ( water_make kit h . p n ( plan_cell p ) . p rivers )
+    : ~ Waters w ( water_make kit h . p n ( plan_cell p ) . p rivers )
+    ? > . p mires 0.0 { = w ( mires_into kit p w ) } {}
     : ( Vec u ) kinds ( cover_make kit p w )
     ^ @ World { p . w land . w water . w moist . w near kinds . w lake . w levels . w sizes . w rivers }
 }

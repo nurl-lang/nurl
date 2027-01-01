@@ -1,0 +1,118 @@
+// world3d/fly_walk.nu — the page that flies through a made world: going there on foot.
+//
+// Somebody of 1.70 m who walks, runs, jumps, falls, wades, swims and dives. Feet have so much
+// grip and no more: what is too steep for it is not forbidden, one slides down.
+
+@ fly_walker → s {
+    ^ `
+<script>
+'use strict';
+// ── on foot ──
+// p: the feet; v: m/s; on: stands on something; slip: the feet have lost their hold
+const TALL = 1.70, EYES = 1.60, WIDE = 0.28, FALL = 9.81, WALK = 1.6, RUN = 5.4, GRIP = 0.95, SLIDE = 0.42, STEP = 0.45, JUMP = 3.3, DEEP = 1.25;
+const me = { p: [0, 0, 0], v: [0, 0, 0], on: false, slip: false, swim: false, leap: false, dip: 0, low: 0, ease: 0, stride: 0, down: 0, near: null };
+
+// What stands within a few metres: trunks as [x, z, radius, top], stones and logs to step on.
+function around(x, z) {
+    const had = me.near; if (had && Math.hypot(x - had.x, z - had.z) < 1.5) return had;
+    const R = 5, side = SIZE / W.squares, k = side / 65535, at16 = new Uint16Array(tree_at.buffer, tree_at.byteOffset, W.trees * 4), trunks = [], rocks = [], logs = [];
+    for (let j = Math.floor((z + HALF - R) / side); j <= (z + HALF + R) / side; j++) for (let i = Math.floor((x + HALF - R) / side); i <= (x + HALF + R) / side; i++) { if (i < 0 || j < 0 || i >= W.squares || j >= W.squares) continue; const s = j * W.squares + i, x0 = i * side - HALF, z0 = j * side - HALF;
+        for (let t = tree_from[s]; t < tree_from[s + 1]; t++) { const a = x0 + at16[4 * t] * k, b = z0 + at16[4 * t + 1] * k; if (Math.abs(a - x) > R || Math.abs(b - z) > R) continue; const high = W.forms[tree_at[8 * t + 4]].high * tree_at[8 * t + 5] / 100; if (high > 2.5) trunks.push([a, b, clamp(high * 0.0075, 0.02, 0.5), land_at(a, b) + high]); } }
+    for (let j = Math.floor((z - R) / STONE); j <= (z + R) / STONE; j++) for (let i = Math.floor((x - R) / STONE); i <= (x + R) / STONE; i++) for (const s of stones_of(i, j)) if (Math.hypot(s[0] - x, s[2] - z) < R + s[3]) rocks.push(s);
+    for (let j = Math.floor((z - R) / LOG); j <= (z + R) / LOG; j++) for (let i = Math.floor((x - R) / LOG); i <= (x + R) / LOG; i++) { const l = log_of(i, j); if (l && Math.hypot(l[0] - x, l[2] - z) < R + 4) logs.push(l); }
+    return me.near = { x, z, trunks, rocks, logs, boards: boards.filter(b => Math.abs(b[0] - x) < 6 && Math.abs(b[2] - z) < 6) };
+}
+// Walls and floors of what people built, in the frame of each: x0, z0, x1, z1, how high.
+const WALLS = [[[-2.35, -2.75, -2.05, 2.75], [2.05, -2.75, 2.35, 2.75], [-2.35, -2.75, 2.35, -2.45], [-2.35, 2.45, -0.47, 2.75], [0.47, 2.45, 2.35, 2.75], [1.22, 0.52, 1.88, 1.28], [-1.95, 0.15, -1.10, 1.55], [2.35, -2.2, 2.85, -0.5], [-2.05, 3.75, -1.85, 3.95], [1.85, 3.75, 2.05, 3.95]], [[-2.02, -1.45, -1.78, 1.25], [1.78, -1.45, 2.02, 1.25], [-2.1, -1.45, 2.1, -1.2]], []], FLOORS = [[[-2.1, -2.6, 2.1, 3.95, 0.16], [-2, -2.45, 2, -0.75, 0.56], [-0.75, 4, 0.75, 4.5, 0.05]], [[-1.9, -1.2, 1.9, 1.3, 0.31], [-2, 2.5, -1.45, 4.4, 0.34], [1.45, 2.5, 2, 4.4, 0.34]], [[-0.75, -2.2, 0.75, 2.3, 0.5]]];
+const house_by = (x, z) => houses.find(h => Math.abs(h.x - x) < 6 && Math.abs(h.z - z) < 6), into = (h, x, z) => { const s = Math.sin(h.turn), c = Math.cos(h.turn), a = x - h.x, b = z - h.z; return [a * c - b * s, a * s + b * c]; };
+// How high one stands at a place, and whether on a stone or a log rather than on the ground.
+function footing(x, z) {
+    let y = land_at(x, z), on = false; const a = around(x, z);
+    for (const [sx, sy, sz, s, turn, , which] of a.rocks) { const c = Math.cos(turn), n = Math.sin(turn), dx = (x - sx) / s, dz = (z - sz) / s, top = sy + s * stone_top(which, c * dx + n * dz, c * dz - n * dx); if (top > y) { y = top; on = true; } }
+    for (const [lx, ly, lz, , turn, , which] of a.logs) { const c = Math.cos(turn), n = Math.sin(turn), dx = x - lx, dz = z - lz; if (Math.abs(c * dx + n * dz) > 2 + 0.8 * which) continue; const off = (c * dz - n * dx) / 0.24; if (Math.abs(off) < 1 && ly + 0.16 * Math.sqrt(1 - off * off) > y) { y = ly + 0.16 * Math.sqrt(1 - off * off); on = true; } }
+    const h = house_by(x, z); if (h) { const [u, v] = into(h, x, z); for (const [a, b, c, d, t] of FLOORS[h.kind]) if (u > a && u < c && v > b && v < d && h.y + t > y) { y = h.y + t; on = true; } }
+    for (const [bx, by, bz, turn] of a.boards) { const s = Math.sin(turn), c = Math.cos(turn), u = (x - bx) * c - (z - bz) * s, v = (x - bx) * s + (z - bz) * c; if (Math.abs(u) < 0.3 && Math.abs(v) < 1.55 && by + 0.17 > y) { y = by + 0.17; on = true; } }
+    return [y, on];
+}
+// which way the ground looks, over about a step
+function level(x, z) { const e = 0.5; return unit([land_at(x - e, z) - land_at(x + e, z), 2 * e, land_at(x, z - e) - land_at(x, z + e)]); }
+// which way a river runs there, m/s
+function current(x, z) { const e = 4, a = [(reads(Q, x - e, z) - reads(Q, x + e, z)) / (2 * e), (reads(Q, x, z - e) - reads(Q, x, z + e)) / (2 * e)], l = Math.hypot(...a); if (l < 0.002) return [0, 0]; const fast = Math.min(2.2, 9 * Math.sqrt(l)) / l; return [a[0] * fast, a[1] * fast]; }
+
+// Peat gives way under the feet: how fast one gets on there, as a share.
+function soggy(x, z, ground, water) { return ground > water + 0.6 ? 1 : (me.near && me.near.boards.length && footing(x, z)[1]) ? 1 : 1 - 0.38 * step(0.72, 0.9, soil_at(x, z)[1]); }
+// From flying to one's feet: one falls from where one is.
+function set_mode(on) {
+    if (on === walking) return; walking = on; me.near = null;
+    if (on) { eye[0] = clamp(eye[0], 30 - HALF, HALF - 30); eye[2] = clamp(eye[2], 30 - HALF, HALF - 30); me.p = [eye[0], Math.max(eye[1] - EYES, land_at(eye[0], eye[2])), eye[2]]; me.v = [0, 0, 0]; me.on = me.slip = me.swim = me.leap = false; me.dip = me.low = me.ease = me.down = 0; }
+    else { eye[1] = Math.max(eye[1], surface_at(eye[0], eye[2]) + 1.7); moved = [0, 0, 0]; stick.go = [0, 0, 0]; }
+    document.body.classList.toggle('walks', on); shown_mode(); $('up').setAttribute('aria-label', on ? 'jump' : 'up'); $('down').setAttribute('aria-label', on ? 'dive' : 'down'); under = 0;
+}
+// Who begins on foot begins in front of the hut, and where there is none, on dry ground near by.
+function at_home() {
+    const h = houses.find(h => h.kind === 0) || houses.find(h => h.kind === 1); let x = eye[0], z = eye[2]; if (h) { x = h.x + 7 * Math.sin(h.turn) + 2 * Math.cos(h.turn); z = h.z + 7 * Math.cos(h.turn) - 2 * Math.sin(h.turn); yaw = Math.atan2(h.x - x, -(h.z - z)) + 0.35; }
+    else for (let k = 0; k < 4000; k++) { const a = k * 2.39996, r = 4 * Math.sqrt(k), u = eye[0] + Math.cos(a) * r, v = eye[2] + Math.sin(a) * r; if (Math.abs(u) < HALF - 50 && Math.abs(v) < HALF - 50 && land_at(u, v) > reads(Q, u, v) + 0.5 && level(u, v)[1] > 0.95 && room(u, v, 3) > 1.5) { x = u; z = v; break; } }
+    pitch = 0; eye = [x, land_at(x, z) + EYES, z]; set_mode(true); me.p = [x, footing(x, z)[0], z]; me.on = true;
+}
+function shown_mode() { $('m_fly').setAttribute('aria-pressed', !walking); $('m_run').setAttribute('aria-pressed', walking); $('k_fly').hidden = walking; $('k_run').hidden = !walking; $('t_fly').hidden = walking; $('t_run').hidden = !walking; if (!$('sheet').hidden && alive) $('note').textContent = (TOUCH ? 'Tap to ' : 'Click to ') + (walking ? 'run' : 'fly'); }
+
+// What the hands ask for: forward and sideways, 1 at most; up; fast.
+function wish() {
+    let on = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0); on -= stick.y; side += stick.x; const l = Math.hypot(on, side); if (l > 1) { on /= l; side /= l; }
+    const up = (held_up || keys.Space || keys.PageUp || keys.KeyE || keys.Numpad0 ? 1 : 0) - (keys.KeyC || keys.KeyQ || keys.PageDown || keys.ControlRight ? 1 : 0) + stick.rise;
+    return { on, side, up: clamp(up, -1, 1), fast: !!(keys.ShiftLeft || keys.ShiftRight || stick.fast) };
+}
+// (the right button, while it is held)
+let up_was = false, held_up = false;
+function walk(dt) {
+    pads(dt); stick.go = [0, 0, 0]; const w = wish(); if (w.up > 0.5 && !up_was) me.leap = true; up_was = w.up > 0.5; if (map_open()) { w.on = w.side = w.up = 0; me.leap = false; }
+    const was = me.p[1] + me.ease, n = Math.max(1, Math.ceil(dt * 120)); for (let i = 0; i < n; i++) pace(dt / n, w); me.leap = false;
+    // (the eye comes after the feet: over stones and out of the water there is no jolt)
+    if (Math.abs(was - me.p[1] - me.ease) > 0.02 && me.on) me.ease = clamp(was - me.p[1], -0.7, 0.7); me.ease *= Math.exp(-dt * 9); me.dip += me.low * dt; me.low += (-90 * me.dip - 14 * me.low) * dt; me.down = Math.max(0, me.down - dt);
+    const pace_now = me.on && !me.slip ? Math.hypot(me.v[0], me.v[2]) : 0; me.stride += dt * (pace_now > 0.2 ? 0.9 + pace_now * 0.42 : 0); const bob = Math.min(1, pace_now / 2) * (0.014 + 0.005 * pace_now) * Math.sin(me.stride * 12.566);
+    eye = [me.p[0], me.p[1] + EYES + me.ease + bob - clamp(me.dip, -0.2, 1.1) - 0.75 * step(0, 0.5, me.down), me.p[2]]; if (!me.swim) eye[1] = Math.max(eye[1], land_at(eye[0], eye[2]) + 0.25);
+    const water = reads(Q, eye[0], eye[2]), ground = land_at(eye[0], eye[2]); under = water > ground + 0.1 && water > eye[1] ? water - eye[1] : 0;
+}
+function pace(h, w) {
+    const p = me.p, v = me.v, f = [Math.sin(yaw), -Math.cos(yaw)], r = [Math.cos(yaw), Math.sin(yaw)], go = [f[0] * w.on + r[0] * w.side, f[1] * w.on + r[1] * w.side], water = reads(Q, p[0], p[2]), ground = land_at(p[0], p[2]), deep = water - ground, sunk = clamp(water - p[1], 0, Math.max(deep, 0)); // (sunk: how far the legs are in it; on boards one is dry)
+    if (!me.swim && deep > DEEP && p[1] < water - DEEP) { me.swim = true; me.on = false; }
+    if (me.swim && deep < DEEP - 0.1) { me.swim = false; me.ease += p[1] - Math.max(p[1], ground); p[1] = Math.max(p[1], ground); v[1] = Math.min(v[1], 0); }
+    if (me.swim) { swim(h, w, go, water, ground); return; }
+    const [n, , slope] = me.on ? (() => { const on = footing(p[0], p[2])[1], n = on ? [0, 1, 0] : level(p[0], p[2]); return [n, 0, Math.sqrt(1 - n[1] * n[1]) / n[1]]; })() : [[0, 1, 0], 0, 0];
+    if (me.on) {
+        const rise = -(n[0] * go[0] + n[2] * go[1]) / n[1], wade = 1 - 0.74 * clamp(sunk / DEEP, 0, 1), top = (w.fast ? RUN : WALK) * Math.exp(rise > 0 ? -1.6 * rise : 0.6 * rise) * wade * soggy(p[0], p[2], ground, water) * (me.down > 0 ? 0.15 : 1), drift = sunk > 0.3 ? current(p[0], p[2]).map(c => c * clamp(sunk / DEEP, 0, 1) * 0.5) : [0, 0];
+        // gravity along the slope, and what the feet do against it as far as they hold
+        const t = [go[0] * top + drift[0], rise * top, go[1] * top + drift[1]], g = [FALL * n[1] * n[0], FALL * (n[1] * n[1] - 1), FALL * n[1] * n[2]], a = [0, 1, 2].map(i => (t[i] - v[i]) * 10 - g[i]), need = Math.hypot(...a);
+        if (me.slip && Math.hypot(...v) < 0.7 && slope < GRIP * 0.92) me.slip = false; const hold = FALL * n[1] * (me.slip ? SLIDE : GRIP); if (need > hold && slope > 0.75) me.slip = true;
+        const k = need > hold ? hold / need : 1; for (let i = 0; i < 3; i++) v[i] += (g[i] + a[i] * k) * h;
+        if (me.leap && !me.slip && me.down === 0) { v[1] = Math.max(0, v[1]) + JUMP * (1 - 0.5 * clamp(sunk / DEEP, 0, 1)); me.on = false; } me.leap = false;
+    } else { v[1] -= FALL * h; const drag = Math.max(0, 1 - 0.0035 * Math.hypot(...v) * h); for (let i = 0; i < 3; i++) v[i] *= drag; v[0] += go[0] * 1.6 * h; v[2] += go[1] * 1.6 * h; if (p[1] < water && deep > 0.3) { const slow = Math.exp(-2.5 * h); v[0] *= slow; v[1] *= slow; v[2] *= slow; } }
+    const was = footing(p[0], p[2])[0]; onward(p, v, h, was); const now = footing(p[0], p[2])[0], free = p[1] + v[1] * h, far = Math.hypot(v[0], v[2]) * h;
+    if (me.on) { if (now < free - 0.02 - 0.9 * far) { me.on = false; p[1] = free; } else p[1] = now; }
+    else if (free <= now) { const m = footing(p[0], p[2])[1] ? [0, 1, 0] : level(p[0], p[2]), hit = -dot(v, m); p[1] = now; if (hit > 0) { for (let i = 0; i < 3; i++) v[i] += m[i] * hit; me.low += Math.min(7, hit * 0.55); if (hit > 9) me.down = Math.min(3, 0.6 + (hit - 9) * 0.25); } me.on = true; me.slip = false; }
+    else p[1] = free;
+}
+// One step sideways: trunks turn one aside, and so does a stone that is higher than a step.
+function onward(p, v, h, was) {
+    const E = HALF - 20, tries = [[v[0], v[2]], [v[0], 0], [0, v[2]]]; let x = p[0], z = p[2]; const high = a => me.on ? a - was > STEP : a > p[1] + STEP;
+    for (const [a, b] of tries) { const nx = clamp(p[0] + a * h, -E, E), nz = clamp(p[2] + b * h, -E, E), [y, stone] = footing(nx, nz); if (stone && high(y)) continue; x = nx; z = nz; if (a !== v[0]) v[0] = 0; if (b !== v[2]) v[2] = 0; break; }
+    if (x === p[0] && z === p[2] && footing(x, z)[1] === false) { const [y, stone] = footing(p[0] + v[0] * h, p[2] + v[2] * h); if (stone && high(y)) v[0] = v[2] = 0; }
+    for (const [a, b, r, top] of around(x, z).trunks) { const dx = x - a, dz = z - b, d = Math.hypot(dx, dz), want = r + WIDE; if (d >= want || p[1] > top) continue; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0, into = v[0] * ux + v[2] * uz; x = a + ux * want; z = b + uz * want; if (into < 0) { v[0] -= into * ux; v[2] -= into * uz; } }
+    const home = house_by(x, z); if (home && p[1] < home.y + 2.2) { const s = Math.sin(home.turn), c = Math.cos(home.turn); for (const [a, b, e, d] of WALLS[home.kind]) { const [u, w] = into(home, x, z), nu = clamp(u, a, e), nw = clamp(w, b, d); let du = u - nu, dw = w - nw, l = Math.hypot(du, dw); if (l >= WIDE) continue; if (l < 1e-6) { const out = [u - a, e - u, w - b, d - w], k = out.indexOf(Math.min(...out)); du = k === 0 ? -1 : k === 1 ? 1 : 0; dw = k === 2 ? -1 : k === 3 ? 1 : 0; l = -out[k]; } else { du /= l; dw /= l; } const go = WIDE - l, wx = du * c + dw * s, wz = dw * c - du * s, in_to = v[0] * wx + v[2] * wz; x += wx * go; z += wz * go; if (in_to < 0) { v[0] -= in_to * wx; v[2] -= in_to * wz; } } }
+    p[0] = x; p[2] = z;
+}
+// In deep water one goes where one looks; with the head above it, along it, and it carries.
+function swim(h, w, go, water, ground) {
+    const p = me.p, v = me.v, head = p[1] + EYES, out = head > water - 0.05, top = w.fast ? 1.9 : 1.1, a = ahead(), dive = !out || (a[1] < -0.35 && w.on > 0) ? a[1] * w.on : 0, flat = dive ? Math.sqrt(1 - a[1] * a[1]) : 1, run = current(p[0], p[2]), float = water + 0.12 + 0.02 * Math.sin(time * 1.7);
+    const t = [go[0] * top * (w.on ? flat : 1) + run[0], dive * top + w.up * 1.6, go[1] * top * (w.on ? flat : 1) + run[1]]; if (!dive && !w.up) t[1] = clamp((float - head) * 2, -0.6, 0.6); if (w.up > 0 || dive > 0) t[1] = Math.min(t[1], (float - head) * 6);
+    const k = 1 - Math.exp(-3 * h); for (let i = 0; i < 3; i++) v[i] += (t[i] - v[i]) * k; if (head > float + 0.05 && v[1] > -3) v[1] -= FALL * h; me.leap = false;
+    const was = [p[0], p[2]]; onward(p, v, h, water); const bank = land_at(p[0], p[2]); if (bank > reads(Q, p[0], p[2]) + 0.5) { p[0] = was[0]; p[2] = was[1]; v[0] = v[2] = 0; }
+    p[1] += v[1] * h; const least = land_at(p[0], p[2]) + 0.35 - EYES; if (p[1] < least) { p[1] = least; v[1] = Math.max(0, v[1]); }
+}
+// (the right button jumps)
+canvas.addEventListener('mousedown', e => { if (e.button === 2 && walking && document.pointerLockElement === canvas) me.leap = held_up = true; }); addEventListener('mouseup', e => { if (e.button === 2) held_up = false; }); addEventListener('blur', () => { held_up = false; }); document.addEventListener('pointerlockchange', () => { held_up = false; }); canvas.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('keydown', e => { if (typed(e) || e.repeat || !alive || e.ctrlKey || e.metaKey || e.altKey || bench) return; if (e.code === 'KeyR') { set_mode(!walking); say(walking ? 'On foot' : 'Flying'); } });
+$('m_fly').onclick = () => set_mode(false); $('m_run').onclick = () => { if (went || walking) set_mode(true); else at_home(); };
+</script>
+`
+}
