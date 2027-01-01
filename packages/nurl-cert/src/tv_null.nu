@@ -46,7 +46,7 @@ $ `tv_core.nu`
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
-            : String l ( string_trim ( vec_at [String] ls j ) )
+            : String l ( __tz_word ( vec_at [String] ls j ) F )
             ? ( __tz_pushes l `nurl_jdrop_cloenv` ) { ( ll_map_set slot ( string_data ( __tz_slot l ) ) 1 ) } {}
             : i gl ( nurl_str_find ( string_data l ) `, ptr @__jglue_` )
             ? && ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) > gl 0 {
@@ -68,8 +68,10 @@ $ `tv_core.nu`
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
-            : String l ( string_trim ( vec_at [String] ls j ) )
-            ? && ( ll_names_marked ( string_data l ) slot marks ) ! ( __tz_leaves_null l ) {
+            : b names ( ll_names_marked ( string_data ( vec_at [String] ls j ) ) slot marks )
+            : b of_jc ( string_contains ( vec_at [String] ls j ) `%__jc` )
+            : String l ( __tz_word ( vec_at [String] ls j ) || names of_jc )
+            ? && names ! ( __tz_leaves_null l ) {
                 : ( Vec String ) rs ( vec_new [String] )
                 ( ll_find_regs ( string_data l ) rs )
                 : ~ i k 0
@@ -78,7 +80,7 @@ $ `tv_core.nu`
                     = k + k 1
                 }
             } {}
-            ? && ( string_contains l `%__jc` ) ! ( __tz_of_table l ) { = table F } {}
+            ? && of_jc ! ( __tz_of_table l ) { = table F } {}
             = j + j 1
         }
         = b + b 1
@@ -89,7 +91,7 @@ $ `tv_core.nu`
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
-            : String l ( string_trim ( vec_at [String] ls j ) )
+            : String l ( __tz_word ( vec_at [String] ls j ) F )
             ? && == 2 ( __tz_entry l ) != 1 ( ll_map_get slot ( string_data ( __tz_stored l ) ) ) { = table F } {}
             = j + j 1
         }
@@ -104,7 +106,7 @@ $ `tv_core.nu`
         : ( Vec String ) out ( vec_new [String] )
         : ~ i j 0
         ~ < j ( vec_len [String] . blk lines ) {
-            : String l ( string_trim ( vec_at [String] . blk lines j ) )
+            : String l ( __tz_word ( vec_at [String] . blk lines j ) && table ( string_contains ( vec_at [String] . blk lines j ) `%__jc` ) )
             : b reg || ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) ( string_starts_with l `call void @nurl_journal_forget_slot(ptr %` )
             ? || && reg || == 1 ( ll_map_get slot ( string_data ( __tz_slot l ) ) ) == 1 ( ll_map_get glued ( string_data ( __tz_slot l ) ) ) && table ( string_contains l `%__jc` ) { = any T } {
                 ( vec_push [String] out ( string_clone ( vec_at [String] . blk lines j ) ) )
@@ -214,4 +216,11 @@ $ `tv_core.nu`
         = b + b 1
     }
     ^ F
+}
+
+// Line `l` without what is before it, where it is one of the journal's, or an entry of the frame's table, or
+// where each is asked for (`all`) one that may name a slot; empty for any other.
+@ __tz_word String l b all → String {
+    ? || || all ( string_starts_with l `  call void @nurl_journal_` ) ( string_starts_with l `  store ptr %` ) { ^ ( string_trim l ) } {}
+    ^ ( string_new )
 }

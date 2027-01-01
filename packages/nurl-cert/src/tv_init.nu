@@ -385,8 +385,10 @@ $ `llvm_ir.nu`
     : TiTypes ty @ TiTypes { ( vec_new [String] ) ( map_new [String i] ) ( vec_new [String] ) }
     // of each slot, the last block seen to store it; -1 for none
     : ( Vec i ) last ( vec_new [i] )
-    // the stores and the loads left to answer, as slot and block
-    : ( Vec i ) st_s ( vec_new [i] )
+    // the stores and the loads left to answer: a store as its block and the one before it of the same
+    // slot, `of` each slot the last (1 + its place, 0 for none), a load as slot and block
+    : ( Vec i ) of ( vec_new [i] )
+    : ( Vec i ) st_up ( vec_new [i] )
     : ( Vec i ) st_b ( vec_new [i] )
     : ( Vec i ) ld_s ( vec_new [i] )
     : ( Vec i ) ld_b ( vec_new [i] )
@@ -413,6 +415,7 @@ $ `llvm_ir.nu`
                         : ~ i te 0
                         ( vec_push [String] . ty slot ?? ( ll_take_type t + rhs 7 te ) { T q → q F → ( string_new ) } )
                         ( vec_push [i] last -1 )
+                        ( vec_push [i] of 0 )
                         ( __ti_put rs t a ( __ti_end t a rhs ) * 2 ( vec_len [i] last ) )
                     } {}
                 } {
@@ -428,7 +431,7 @@ $ `llvm_ir.nu`
                         ? & != at 0 != at bi {
                             ? ! load { ? == % got 2 0 {
                                     ( vec_set [i] last s bi )
-                                    ? != bi 0 { ( vec_push [i] st_s s ) ( vec_push [i] st_b bi ) } {}
+                                    ? != bi 0 { ( vec_push [i] st_up ( vec_at [i] of s ) ) ( vec_push [i] st_b bi ) ( vec_set [i] of s ( vec_len [i] st_b ) ) } {}
                                 } {} } {
                                 ? == bi 0 { ^ unset } {}
                                 ( vec_push [i] ld_s s )
@@ -451,14 +454,13 @@ $ `llvm_ir.nu`
     ~ < bi nb { ( vec_push [i] . tags at -1 ) = bi + bi 1 }
     // (a block's mark: that of the load it was last seen for)
     : ( Vec i ) seen ( vec_zeroed [i] nb )
-    : i ns ( vec_len [i] st_s )
+    : ( Vec i ) work ( vec_new [i] )
     : ~ i q 0
     ~ < q nl {
         : i s ( vec_at [i] ld_s q )
         : i g + q 1
-        : ~ i k 0
-        ~ < k ns { ? == s ( vec_at [i] st_s k ) { ( vec_set [i] seen ( vec_at [i] st_b k ) g ) } {} = k + k 1 }
-        : ( Vec i ) work ( vec_new [i] )
+        : ~ i k ( vec_at [i] of s )
+        ~ > k 0 { ( vec_set [i] seen ( vec_at [i] st_b - k 1 ) g ) = k ( vec_at [i] st_up - k 1 ) }
         ( vec_push [i] work ( vec_at [i] ld_b q ) )
         ~ > ( vec_len [i] work ) 0 {
             : i w ?? ( vec_pop [i] work ) { T y → y F → 0 }
