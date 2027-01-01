@@ -162,6 +162,45 @@ $ `src/places.nu`
     ( check flies `a flock stays together, in the air` )
 }
 
+// The deepest water between two points, looked at every half a metre.
+@ deepest_between World w V3 a V3 b2 → f {
+    : i n + 1 # i * 2.0 ( v3_dist a b2 )
+    : ~ f deep 0.0
+    : ~ i k 0
+    ~ <= k n { : V3 q ( v3_lerp a b2 / # f k # f n ) = deep ( f_max deep ( world_depth w . q x . q z ) ) = k + k 1 }
+    ^ deep
+}
+
+// A ridge a step wide with a sharp bend in it, and five metres of water on both sides: the path
+// keeps to it round the corner, where a curve through the same points would cut into the water.
+@ bend_checks GpuKit kit Plan p0 → v {
+    : ~ Plan p p0
+    = . p n 512
+    // (so that the world's places are four metres apart, and a row of them runs along the ridge)
+    = . p size 2044.0
+    : World w ( world_new kit p )
+    : i n 512
+    : ~ i k 0
+    ~ < k * n n {
+        : f x - * 4.0 # f % k n 1022.0
+        : f z - * 4.0 # f / k n 1022.0
+        : b ridge | & & < ( float_abs - z 10.0 ) 2.0 > x -402.0 < x 12.0 & & < ( float_abs - x 10.0 ) 2.0 > z 8.0 < z 402.0
+        ( vec_put [f32] . w land k # f32 ? ridge 5.2 0.0 )
+        ( vec_put [f32] . w water k # f32 5.0 )
+        ( vec_put [f32] . w near k # f32 ? ridge 4.0 0.0 )
+        ( vec_put [f32] . w moist k # f32 0.3 )
+        = k + k 1
+    }
+    : ( Vec V3 ) way ( path_between w ( v3 -390.0 0.0 10.0 ) ( v3 10.0 0.0 390.0 ) )
+    : ~ f deep 0.0
+    = k 1
+    ~ < k ( vec_len [V3] way ) { = deep ( f_max deep ( deepest_between w ( vec_at [V3] way - k 1 ) ( vec_at [V3] way k ) ) ) = k + k 1 }
+    ( check & > ( vec_len [V3] way ) 20 < deep 0.71 `a path goes round a sharp bend between two waters` )
+    ( check == 0 ( vec_len [V3] ( path_between w ( v3 -390.0 0.0 10.0 ) ( v3 300.0 0.0 -300.0 ) ) ) `and there is none to a place in deep water` )
+    // from beside the ridge, in deep water, there is none either, near as it is
+    ( check == 0 ( vec_len [V3] ( path_between w ( v3 -390.0 0.0 16.5 ) ( v3 10.0 0.0 390.0 ) ) ) `nor from one` )
+}
+
 // Huts stand dry and apart, and every path can be walked from one end to the other.
 @ people_checks World w → v {
     : Places s ( places_of w 4.0 )
@@ -178,7 +217,7 @@ $ `src/places.nu`
         ~ < k ( vec_len [V3] way ) {
             : V3 q ( vec_at [V3] way k )
             ? > ( v3_dist q ( vec_at [V3] way - k 1 ) ) 12.0 { = whole F } {}
-            ? > ( world_depth w . q x . q z ) 1.0 { = fords F } {}
+            ? > ( deepest_between w ( vec_at [V3] way - k 1 ) q ) 1.0 { = fords F } {}
             = k + k 1
         }
     }
@@ -248,6 +287,7 @@ $ `src/places.nu`
     ( stand_checks kit w )
     ( mire_checks kit p w )
     ( people_checks w )
+    ( bend_checks kit p )
     // places far apart: the ground under a house is level all the same
     : ~ Plan coarse p
     = . coarse n 512

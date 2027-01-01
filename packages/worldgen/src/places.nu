@@ -190,8 +190,13 @@ $ `world.nu`
     }
     // from the goal back to the beginning, every second cell, and a little off the middle
     : ( Vec V3 ) knots ( vec_new [V3] )
+    : V3 first ( __middle from cell half n )
+    : V3 last ( __middle goal cell half n )
+    // (the ends are joined to the squares they lie in, if one can go there)
+    ? | > ( __deepest w . a x . a z . first x . first z ) FORD > ( __deepest w . last x . last z . b2 x . b2 z ) FORD { ^ out } {}
     ( vec_push [V3] knots b2 )
-    : ~ i q ( vec_at [i] came goal )
+    ( vec_push [V3] knots last )
+    : ~ i q ? == goal from from ( vec_at [i] came goal )
     : ~ i step 1
     ~ & >= q 0 != q from {
         : V3 c ( v3 - * cell + 0.5 # f % q n half 0.0 - * cell + 0.5 # f / q n half )
@@ -206,6 +211,7 @@ $ `world.nu`
         = step + step 1
         = q ( vec_at [i] came q )
     }
+    ? != goal from { ( vec_push [V3] knots first ) } {}
     ( vec_push [V3] knots a )
     : i m ( vec_len [V3] knots )
     : ~ i k 0
@@ -214,11 +220,20 @@ $ `world.nu`
         : V3 p1 ( vec_at [V3] knots k )
         : V3 p2 ( vec_at [V3] knots + k 1 )
         : V3 p3 ( vec_at [V3] knots ? < + k 2 m + k 2 - m 1 )
-        : i parts ( _max_one # i / ( v3_dist p1 p2 ) 4.0 )
+        : f long ( v3_dist p1 p2 )
+        // (an end that is the middle of its square)
+        ? < long 0.01 { = k + k 1 continue } {}
+        : i parts ( _max_one # i / long 4.0 )
         : ~ i j 0
         // (where the curve would leave what was looked at and go through water, it goes straight)
         : ~ b dry T
-        ~ <= j parts { : V3 q ( __between p0 p1 p2 p3 / # f j # f parts ) ? > ( world_depth w . q x . q z ) FORD { = dry F } {} = j + j 1 }
+        : ~ V3 was p1
+        ~ <= j parts {
+            : V3 q ( __between p0 p1 p2 p3 / # f j # f parts )
+            ? > ( __deepest w . was x . was z . q x . q z ) FORD { = dry F } {}
+            = was q
+            = j + j 1
+        }
         = j 0
         ~ < j parts { : f t / # f j # f parts ( vec_push [V3] out ? dry ( __between p0 p1 p2 p3 t ) ( v3_lerp p1 p2 t ) ) = j + j 1 }
         = k + k 1
@@ -241,6 +256,9 @@ $ `world.nu`
     : i z # i ( f_clamp / + . p z half cell 2.0 # f - n 3 )
     ^ + * z n x
 }
+
+// The middle of square q.
+@ __middle i q f cell f half i n → V3 { ^ ( v3 - * cell + 0.5 # f % q n half 0.0 - * cell + 0.5 # f / q n half ) }
 
 @ __at_cell World w i q i n f cell f half → f { ^ ( world_height w - * cell + 0.5 # f % q n half - * cell + 0.5 # f / q n half ) }
 
