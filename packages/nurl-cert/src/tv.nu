@@ -82,7 +82,7 @@ $ `tv_envj.nu`
     ? ! . c is_call { ^ F } {}
     // (told not to, a copy or a release runs nothing)
     : b told && > ( vec_len [String] . c raw_args ) 0 | ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 false` ) ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 0` )
-    ? && told | ( string_starts_with . c callee `@__nurl_cloneif_` ) ( string_starts_with . c callee `@__dropifv_` ) { ^ F } {}
+    ? && told | ( string_starts_with . c callee `@__nurl_cloneif_` ) | ( string_starts_with . c callee `@__dropifv_` ) ( string_starts_with . c callee `@__dropif_` ) { ^ F } {}
     // (nurlc's release by value, `@__dropifv_T(i1 …, T %v)`, runs the destructor as the other does)
     ? | ( ll_names_drop l ) ( string_starts_with . c callee `@__dropifv_` ) { ^ ( __tv_dropif_can_panic ctx l )
     } {}

@@ -491,7 +491,7 @@ $ `tv_glue.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
-            ? && && != 0 & asks 1 ( string_starts_with l `  call void @__nurl_rawdrop.` ) ( __tp_let_go_new f in l ) { ^ `a value put into memory and let go` } {}
+            ? && && != 0 & asks 1 ( string_starts_with l `  call void @__nurl_rawdrop.` ) ( __tp_let_go_new f in succs b j l ) { ^ `a value put into memory and let go` } {}
             ? && && != 0 & asks 2 || ( string_starts_with l `  store %` ) ( string_starts_with l `  store {` ) ( __tp_left_there m ctx f in succs b j ) { ^ `a field's value that a slot owns, and the field still` } {}
             = j + j 1
         }
@@ -558,9 +558,40 @@ $ `tv_glue.nu`
     ^ F
 }
 
-// `call void @__nurl_rawdrop.<n>(i1 …, ptr %s)`: is a value that is put in `%s`, by whatever name, put in
-// memory, too?
-@ __tp_let_go_new LlFn f TpIn in String l → b {
+// Does what is put in slot `s` on line `j0` of block `b0` lie there yet where a run comes to line `j1` of `b1`?
+@ __tp_reaches LlFn f ( Vec ( Vec i ) ) succs String s i b0 i j0 i b1 i j1 → b {
+    : ( Vec b ) seen ( vec_zeroed [b] ( vec_len [LlBlock] . f blocks ) )
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work b0 )
+    : ~ b first T
+    ~ > ( vec_len [i] work ) 0 {
+        : i b ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first + j0 1 0
+        = first F
+        : ~ b on T
+        ~ && on < j ( vec_len [String] ls ) {
+            ? && == b b1 == j j1 { ^ T } {}
+            : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+            ? && == . st status 1 ( string_eq . st ptr s ) { = on F } {}
+            = j + j 1
+        }
+        ? on {
+            : ( Vec i ) to ( vec_at [( Vec i )] succs b )
+            : ~ i k 0
+            ~ < k ( vec_len [i] to ) {
+                : i x ( vec_at [i] to k )
+                ? < x 0 {} { ? ! ( vec_at [b] seen x ) { ( vec_set [b] seen x T ) ( vec_push [i] work x ) } {} }
+                = k + k 1
+            }
+        } {}
+    }
+    ^ F
+}
+
+// `call void @__nurl_rawdrop.<n>(i1 …, ptr %s)`, line `j1` of block `b1`: is the value that lies in `%s` then, by
+// whatever name, put in memory, too?
+@ __tp_let_go_new LlFn f TpIn in ( Vec ( Vec i ) ) succs i b1 i j1 String l → b {
     : LlCall c ( ll_parse_call ( string_data l ) )
     ? != 2 ( vec_len [String] . c raw_args ) { ^ F } {}
     // (told not to: it lets nothing go)
@@ -575,7 +606,7 @@ $ `tv_glue.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
-            ? && && == . st status 1 ( string_eq . st ptr s ) ( ll_is_reg ( string_data . st val ) ) { ( __tp_named_so in . st val names ) } {}
+            ? && && == . st status 1 && ( string_eq . st ptr s ) ( __tp_reaches f succs s b j b1 j1 ) ( ll_is_reg ( string_data . st val ) ) { ( __tp_named_so in . st val names ) } {}
             = j + j 1
         }
         = b + b 1

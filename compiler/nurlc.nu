@@ -122323,11 +122323,19 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     : ~ s vals ``
     : ~ s held ``
     : ~ s vars ( nurl_str_cat captured_vars `` )
+    // (how many copies are still to come that may run the program's own code)
+    : ~ i runs 0
+    ~ != 0 ( nurl_str_len vars ) {
+        ? ( __env_cap_runs ( str_first_word vars ) syms ) { = runs + runs 1 } {}
+        = vars ( str_skip_word vars )
+    }
+    = vars ( nurl_str_cat captured_vars `` )
     ~ != 0 ( nurl_str_len vars ) {
         : s var ( str_first_word vars ) = vars ( str_skip_word vars )
         : s v ( __env_cap_value syms cg var )
         = vals ( __words_join vals v )
-        ? && != 0 g_cap_held ( __env_caps_run vars syms ) {
+        ? ( __env_cap_runs var syms ) { = runs - runs 1 } {}
+        ? && != 0 g_cap_held > runs 0 {
             : s ty ( nurl_sym_get syms var )
             ? ( __is_closure_ty ty ) {
                 : s env ( nurl_cg_reg cg )

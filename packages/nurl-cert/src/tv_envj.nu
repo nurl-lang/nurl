@@ -432,7 +432,7 @@ $ `tv_path.nu`
 @ tj_tail_reads LlFn f ( @ b s ) stops → b {
     // (few functions have a registration, and fewer such a call beside it)
     ? ! ( __tj_has_line f \ String l → b { ^ ( string_starts_with l `  call void @nurl_journal_push_drop2(ptr %` ) } ) { ^ F } {}
-    ? ! ( __tj_has_line f \ String l → b { ^ ( string_contains l `tail call ` ) } ) { ^ F } {}
+    ? ! ( __tj_has_line f \ String l → b { ^ ( __tj_tail l ) } ) { ^ F } {}
     : ~ i b 0
     : ( Vec ( Vec i ) ) succs ( tl_succs f )
     ~ < b ( vec_len [LlBlock] . f blocks ) {
@@ -440,13 +440,16 @@ $ `tv_path.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
-            ? && && ( string_contains l `tail call ` ) ( stops ( string_data l ) ) ( __tj_forgets_after f succs b + j 1 ) { ^ T } {}
+            ? && && ( __tj_tail l ) ( stops ( string_data l ) ) ( __tj_forgets_after f succs b + j 1 ) { ^ T } {}
             = j + j 1
         }
         = b + b 1
     }
     ^ F
 }
+
+// A call marked `tail` or `musttail`? (`notail` is another word.)
+@ __tj_tail String l → b { ^ | ( string_contains l ` tail call ` ) ( string_contains l ` musttail call ` ) }
 
 @ __tj_has_line LlFn f ( @ b String ) is → b {
     : ~ i b 0
