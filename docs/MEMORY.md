@@ -188,6 +188,13 @@ $ `stdlib/core/string.nu`
 ( nurl_println ( string_data ( mk ) ) )    // the String is released after the println
 ```
 
+What the fields of a literal own, where the literal is written as the
+argument, is kept and released the same way:
+`( first ( view @ Shelf { ( load ) } ) )` releases the loaded value once
+`first` has returned. Where no call uses the result, they go at the end of
+the statement: `: s t ( title @ Page { ( load ) 3 } )` is fine where the
+title is none of the loaded value, and rejected where it may view it.
+
 ### Explicit early release
 
 A release call on an owned binding is allowed and moves the value: the

@@ -11,7 +11,8 @@ $ `deps/vmath/src/vmath.nu`
 // upright stem with leaves all along it. Rosette: leaves around the foot. Feathery: the
 // same two, each leaf cut into leaflets. Bushy: a shrub as high as a man, more or less.
 // Pad: a leaf that floats. Cushion: a low mat of small upright shoots.
-: | Build { Shrub Scale Trail Trefoil Broad Tuft Reedy Frond Whorled Leaved Rosette Feathery Bushy Pad Cushion }
+// Coral: a round cushion of fine stems that fork again and again, as reindeer lichens are.
+: | Build { Shrub Scale Trail Trefoil Broad Tuft Reedy Frond Whorled Leaved Rosette Feathery Bushy Pad Cushion Coral }
 
 // How flowers stand: one on a stalk, along the stem's end, on stalks of one length, in a
 // loose tuft, in a dense head, hanging like bells, or as a club.

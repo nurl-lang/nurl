@@ -15476,6 +15476,54 @@ $ `marks.nu`
     ^ F
 }
 
+// The variable that is parameter `j` of function `q`, the inverse of
+// __param_pos: `j` itself, and in a closure's code, whose captures are numbered
+// first, the `j`th of its `kind 0` variables; -1 where there is none. (C.Elab's
+// paramIds.)
+@ __param_id TlMod m i q i j → i {
+    ? ! ( __sw ( __name m q ) `__closure_` ) { ^ j } {}
+    : CoreFn fn ( vec_at [CoreFn] . . m ir fns ( __cf m q ) )
+    : i nv ( vec_len [CoreVar] . fn vars )
+    : ~ i n 0
+    : ~ i z 0
+    ~ < z nv {
+        : CoreVar v ( vec_at [CoreVar] . fn vars z )
+        ? == . v kind 0 {
+            ? == n j { ^ . v id } {}
+            = n + n 1
+        } {}
+        = z + z 1
+    }
+    ^ -1
+}
+
+// (AGORA-2264) Does closure code `p` leave in what its parameter `h` is handed
+// a view of a part of it (`vkeeps`, a word `h>.^v`), which no pair of
+// parameters says, nor its type's interface? Not where `h`'s type holds no
+// view: what it is given is a copy. (C.Elab's codeKeepsPartB.)
+@ __code_keeps_part TlMod m inout TlSt t i p → b {
+    : String v ( string_from ( __sval m ( __name m p ) `vkeeps` `` ) )
+    ? < ( string_len v ) 2 { ^ F } {}
+    : ( Vec String ) ws ( string_split ( string_substr v 1 - ( string_len v ) 1 ) ` ` )
+    : ~ i j 0
+    ~ < j ( vec_len [String] ws ) {
+        : s w ( string_data ( vec_at [String] ws j ) )
+        : i g ( nurl_str_find w `>` )
+        ? >= g 0 {
+            : String h ( __sl w 0 g )
+            : ~ String k ( __from w + g 1 )
+            ? ( __sw ( string_data k ) `%` ) { = k ( __from w + g 2 ) } {}
+            ? & ( __digits ( string_data h ) ) ! ( __digits ( string_data k ) ) {
+                : String hx ( __lean_ty_try m t ( __vtyd m p ( __param_id m p ( __pint ( string_data h ) ) ) `` ) )
+                : s hs ( string_data hx )
+                ? | | | == ( string_len hx ) 0 ( __has hs `.slice` ) ( __has hs `] .any)` ) ( __has hs `] .lent)` ) { ^ T } {}
+            } {}
+        } {}
+        = j + j 1
+    }
+    ^ F
+}
+
 @ __fn_stub TlMod m inout TlSt t i p s why ( Vec TlStub ) stubs → !String String {
     ? ( __text_written m p ) { ^ @ !String String { F ( __u m p `stub: a write into a text, which nurlc refuses` ) } } {}
     ? ( __is_open m p ) {
@@ -15510,6 +15558,16 @@ $ `marks.nu`
         ? & & ( __changed_by m snm sj ) ! & ( __sum_has_word m snm `syncd` sj ) == 0 & . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) flags 1 ! & ( __eq ( __file m p ) `stdlib/std/arc.nu` ) != 0 & ( __vflags m p sj ) 4 {
             : String aty ( __lean_ty_try m t ( __vtyd m p sj `` ) )
             ? ( __sw ( string_data aty ) `(.arc ` ) { ^ @ !String String { F ( __u m p `stub: what an Arc shares, changed in place` ) } } {}
+        } {}
+        // (AGORA-2264) what a slice views, changed or released through it
+        // (`( vec_clear [String] ( slice_at … ss 0 ) )`): the slice is a view
+        // (`.inp`, frozen), so no body that meets the signature does it, and
+        // the caller would keep what it ends. Not where it views numbers.
+        ? | ( __changed_by m snm sj ) ( __sum_drops m snm sj ) {
+            : String sty ( __lean_ty_try m t ( __vtyd m p ( __param_id m p sj ) `` ) )
+            ? ( __sw ( string_data sty ) `(.slice ` ) {
+                ? ! ( __nums_only ( string_data ( __sl ( string_data sty ) 8 -1 ) ) ) { ^ @ !String String { F ( __u m p `stub: what a slice it is handed views, changed` ) } } {}
+            } {}
         } {}
         = sj + sj 1
     }
@@ -15736,6 +15794,8 @@ $ `marks.nu`
         ? ! ( __keeps_said m t ( __name m p ) ( string_data oh ) ) { ^ @ !String String { F ( __u m p `stub: a view the function leaves in a parameter, which its signature does not say` ) } } {}
         ? ( __shas m ( __name m p ) `retclomut` ) { ^ @ !String String { F ( __u m p `stub: a closure handed back that changes what the function was handed` ) } } {}
     } {
+        // (AGORA-2264: as of a function above)
+        ? ( __code_keeps_part m t p ) { ^ @ !String String { F ( __u m p `stub: a view the function leaves in a parameter, which its signature does not say` ) } } {}
         : i ci ( vec_at [i] . m code_cu p )
         ? >= ci 0 {
             : ( Vec String ) cms \ ( __code_modes m t )

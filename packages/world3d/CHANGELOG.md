@@ -1,6 +1,28 @@
 # Changelog
 
-## [0.4.0] — unreleased
+## [0.4.1] — 2027-01-01
+
+- Bare rock is split along long straight joints, each block a little lighter or darker than the next and
+  turned a little its own way, as large as one sees them best from where one is. Water has left dark ways
+  down the faces, lichens sit in patches, and near by the stone is grained. It had one pattern of veins,
+  the same all over.
+- Paths are trodden earth with needles, bare roots and stones, and their edges are ragged.
+- On the highest steps of the optimal settings each picture is laid over those before it, each of them drawn a
+  part of a pixel beside the last. Thin twigs are whole and flicker less: measured against an exact picture,
+  the error is a fifth smaller. It takes a GeForce GTX 970 one ms at 1920 × 1080, so a card does it that has
+  the time.
+- A picture saved with P is gathered from sixteen.
+- One slow moment while the optimal settings try the card no longer keeps them low: what is too much has to be
+  so twice. Where time is left over for long they go up, and a device whose browser does not say how long a
+  picture takes, as most phones, tries a little more now and then, and seldom where it was too much.
+- Where a browser gives two pictures one time, as those do that tell it in coarse steps, the optimal settings
+  could end with the least of everything.
+- On a quick screen pictures are given up before detail: all there is at sixty a second comes before more of
+  them.
+- No detail of the ground is asked for where it is finer than a pixel, and the mirror of the land in water,
+  which cards without time for more draw, takes a quarter of the reads.
+
+## [0.4.0] — 2027-01-01
 
 - "Optimal settings" on the page that flies: it finds out what the machine can draw at 60 pictures a
   second and sets everything by it. What is far gives way first, the sharpness of the picture last, and
@@ -17,6 +39,20 @@
 - On a phone the right thumb looks around by drawing over the picture, from anywhere on it and from the
   buttons for up and down as well, and the camera turns the way the thumb goes. The right stick on the
   glass is gone, and those buttons are where it was.
+- Water mirrors what stands on its shores: trees, trunks, reeds and hills as they are seen, in place of a
+  plain hump of land. Lakes are as dark as those of a land of woods.
+- The eye gets used to the shade of a wood, in about a second, and light from above is green and gold
+  there. One sees where one goes under the trees; open land is as bright as it was.
+- Near by moss has shoots, and bark has plates with cracks between them, where the card has time for it.
+- Nothing is drawn that hills hide, and of the land beyond the world only what lies where one looks. On a
+  path in the woods that leaves a fifth of the calls to the card, and with a weak card's settings half the
+  triangles.
+- Trees further off have fewer and larger twigs, made when the world is loaded; grass shares its corners.
+  With the same detail a GeForce GTX 970 takes 9.3 ms a picture where it took 11.3, and at 60 pictures a
+  second it shows trees in full to 128 m, not 90, and whole woods to 1.5 km, not 650 m.
+- Plants of the floor keep whole leaves where they get coarser. Halves of leaves, enlarged, looked like
+  shards.
+- The eye keeps off the rock beside it: who falls along a cliff no longer looks into it.
 - A strong phone gets the same pictures of twigs, shadows and forest floor as a desk machine.
 - With the optimal settings pictures come evenly on quick screens: one for each that the screen shows where
   that can be kept up, else one for every two, three or four of them, at least sixty a second.
