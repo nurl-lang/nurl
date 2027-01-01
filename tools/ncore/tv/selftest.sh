@@ -2458,7 +2458,8 @@ pnc1 an_environment_let_go_once "$ONE" '' $CLF
 pnc1 an_environment_let_go_twice "validated 0," "{s/$CLD/&\n&/}" $CLF
 pnc1 an_environment_never_let_go "validated 0," "{/$CLD/d}" $CLF
 pnc1 an_environment_let_go_and_used_after "validated 0," "{s/$CLD/&\n  %zz = load i64, ptr \1/}" $CLF
-pnc1 an_environment_let_go_again_in_an_arm "validated 0," '{s/^arm_5:/&\n  call void @nurl_closure_drop(i8* %r10)/}' $CLF
+pnc1 an_environment_let_go_again_in_an_arm "validated 0," '{s/^arm_5:/&\n  call void @nurl_closure_drop(i8* %r14)/}' $CLF
+pnc1 an_environment_in_another_let_go_by_its_own_name "validated 0," '{s/^arm_5:/&\n  call void @nurl_closure_drop(i8* %r10)/}' $CLF
 # (AGORA-2219) What takes a share off a counted block lets the block go, and what is in it, where it was the
 # last, once, and nothing where it was not
 RBS="$ROOT/compiler/tests/front_basic.nu"; RBF=__nurl_fn.rcbox_release__CondImpl
@@ -2586,7 +2587,10 @@ pnc1 an_argument_s_environment_journaled_by_a_flag "validated 0," 's/^  call voi
 pnc1 a_tail_call_over_the_journal "validated 0," 's/ = call i64 @__nurl_fn.call1(/ = tail call i64 @__nurl_fn.call1(/' __nurl_fn.fresh_arg
 "$NURLC" "$TKO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TKO" > "$TMP/pnc.core"
 pnc1 a_new_value_let_go_by_another_name "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/store %Box__BtNode %r[0-9]*\(, ptr %r[0-9]*\n  store %Box__BtNode \(%r[0-9]*\),\)/%zn = select i1 true, %Box__BtNode \2, %Box__BtNode \2\n  store %Box__BtNode %zn\1/;n;s/(i1 %r[0-9]*,/(i1 true,/}}' __nurl_fn.btree_set__Res__i64
+pnc1 a_release_told_not_to_run "$ONE" '{s/^entry:$/&\n  %zs = alloca %Box__BtNode/; /^  store %Box__BtNode %r35, %Box__BtNode\* /s/$/\n  store %Box__BtNode %r35, ptr %zs\n  call void @__nurl_rawdrop.0(i1 false, ptr %zs)/}' __nurl_fn.btree_set__Res__i64
+pnc1 the_same_release_told_to_run "validated 0," '{s/^entry:$/&\n  %zs = alloca %Box__BtNode/; /^  store %Box__BtNode %r35, %Box__BtNode\* /s/$/\n  store %Box__BtNode %r35, ptr %zs\n  call void @__nurl_rawdrop.0(i1 true, ptr %zs)/}' __nurl_fn.btree_set__Res__i64
 pnc1 a_field_not_emptied_past_another_line "validated 0," '{/^  store %Box__BtNode zeroinitializer, ptr %r[0-9]*$/s/.*/  %zz = add i64 0, 0/}' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_given_its_own_value_again "validated 0," '{/^  %r65 = load/h; s/^  store %Box__BtNode zeroinitializer, ptr \(%r[0-9]*\)$/  store %Box__BtNode %r65, ptr \1/}' __nurl_fn.btree_set__Res__i64
 pnc1 another_field_emptied "validated 0," '{/^  store %Box__BtNode zeroinitializer, ptr %r[0-9]*$/s/^  store %Box__BtNode zeroinitializer, ptr \(%r[0-9]*\)$/  %zg = getelementptr %Box__BtNode, ptr \1, i32 1\n  store i64 0, ptr %zg/}' __nurl_fn.btree_set__Res__i64
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"

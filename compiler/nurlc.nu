@@ -168276,14 +168276,15 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
 }
 
 // From the line at `p0` on, is a registration ended before the function is left? (By a branch that
-// has two ways: taken to be.)
+// has two ways: taken to be. And where the function is not left, none was ended.)
 @ __jrnl_ends_after i p0 i st i en → b {
     : ~ i p p0
     : ~ i hops 0
     ~ < p en {
         : i le ( __mp_eol p en )
         ? | ( ir_is p `  call void @nurl_journal_forget` ) ( ir_is p `  br i1 ` ) { ^ T } {}
-        ? | ( ir_is p `  ret ` ) ( ir_is p `  unreachable` ) { ^ F } {}
+        ? ( ir_is p `  unreachable` ) { ^ T } {}
+        ? ( ir_is p `  ret ` ) { ^ F } {}
         ? ( ir_is p `  switch ` ) { ^ T } {}
         ? ( ir_is p `  br label %` ) {
             : ~ i ne + p 12

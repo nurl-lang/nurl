@@ -580,10 +580,33 @@ $ `tv_glue.nu`
             : i di ( ll_map_get . in at ( string_data r ) )
             ? >= di 0 {
                 : String d ( string_trim ( vec_at [String] . in defs di ) )
-                ? | | ( string_starts_with d `select ` ) ( string_starts_with d `phi ` ) | ( string_starts_with d `freeze ` ) ( string_starts_with d `bitcast ` ) { ( ll_find_regs ( string_data d ) work ) } {}
+                ? | | ( string_starts_with d `select ` ) ( string_starts_with d `phi ` ) | ( string_starts_with d `freeze ` ) ( string_starts_with d `bitcast ` ) { ( __tp_values_of d work ) } {}
             } {}
         } {}
     }
+}
+
+// The values that `select i1 %c, T %a, T %b`, `phi T [ %a, %l ], …`, `freeze T %a` or `bitcast T %a to U` is made
+// of, into `out`: not the condition, nor a label.
+@ __tp_values_of String d ( Vec String ) out → v {
+    : ( Slice u ) t ( slice_of_str ( string_data d ) )
+    : i n ( slice_len [u] t )
+    ? ( string_starts_with d `phi ` ) {
+        : ~ i k 0
+        ~ < k n {
+            ? && == ( slice_byte t k ) 91 && < + k 2 n && == ( slice_byte t + k 1 ) 32 == ( slice_byte t + k 2 ) 37 {
+                : ( Vec String ) rs ( vec_new [String] )
+                ( ll_find_regs_from t + k 1 rs )
+                ? > ( vec_len [String] rs ) 0 { ( vec_push [String] out ( string_clone ( vec_at [String] rs 0 ) ) ) } {}
+            } {}
+            = k + k 1
+        }
+        ^ v
+    } {}
+    ? ! ( string_starts_with d `select ` ) { ( ll_find_regs ( string_data d ) out ) ^ v } {}
+    : ( Vec String ) ps ( ll_split_top t 7 n )
+    : ~ i k 1
+    ~ < k ( vec_len [String] ps ) { ( ll_find_regs ( string_data ( vec_at [String] ps k ) ) out ) = k + k 1 }
 }
 
 // A field's value, loaded whole, is put in a slot of the frame's on line `j0` of block `b0`. Does a run come from
@@ -620,7 +643,7 @@ $ `tv_glue.nu`
             : LlFlagStore up ( ll_store_flag l )
             ? && && == . up kind 1 . up val_bool ( ll_map_has flags ( string_data . up ptr ) ) { ^ T } {}
             : LlStore o ( ll_parse_store l )
-            ? && == . o status 1 || ( string_eq . o ptr . st ptr ) ( __tp_same_place in . o ptr place ) { = on F } {}
+            ? && == . o status 1 || ( string_eq . o ptr . st ptr ) && ( __tp_same_place in . o ptr place ) ! ( __tp_same_value in . o val . ld reg ) { = on F } {}
             = j + j 1
         }
         ? on {
@@ -634,6 +657,18 @@ $ `tv_glue.nu`
         } {}
     }
     ^ F
+}
+
+// Is `v` the value `r`, by whatever name, or read out of where it lies?
+@ __tp_same_value TpIn in String v String r → b {
+    ? ! ( ll_is_reg ( string_data v ) ) { ^ F } {}
+    : ( HashMap String i ) names ( map_new [String i] )
+    ( __tp_named_so in v names )
+    ? ( ll_map_has names ( string_data r ) ) { ^ T } {}
+    : i a ( ll_map_get . in at ( string_data v ) )
+    : i b ( ll_map_get . in at ( string_data r ) )
+    ? | < a 0 < b 0 { ^ F } {}
+    ^ && ( string_starts_with ( vec_at [String] . in defs a ) `load ` ) ( string_eq ( ll_last_word ( string_data ( vec_at [String] . in defs a ) ) ) ( ll_last_word ( string_data ( vec_at [String] . in defs b ) ) ) )
 }
 
 @ __tp_same_place TpIn in String p String place → b {
@@ -650,7 +685,7 @@ $ `tv_glue.nu`
         : String l ( vec_at [String] ls j )
         ? && ( string_starts_with l `  %` ) ( string_eq ( ll_first_word ( string_data l ) ) r ) { ^ F } {}
         : LlStore o ( ll_parse_store ( string_data l ) )
-        ? && == . o status 1 ( __tp_same_place in . o ptr place ) { ^ T } {}
+        ? && && == . o status 1 ( __tp_same_place in . o ptr place ) ! ( __tp_same_value in . o val r ) { ^ T } {}
         = j - j 1
     }
     ^ F

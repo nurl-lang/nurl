@@ -440,7 +440,8 @@ $ `tv_path.nu`
 
 // Is a call of `f` marked `tail` that may panic while the journal has a slot of the frame's? The mark promises
 // LLVM that the callee reads nothing of the frame, and the stores that only the journal reads are dropped. (A
-// registration is ended before the function is left: one that is ended after the call is there as it runs.)
+// registration is ended before the function is left: one that is ended after the call is there as it runs. And
+// where the function is not left at all, by a call that ends in the panic, none is ended.)
 @ tj_tail_reads LlFn f ( @ b s ) stops → b {
     : ~ b has F
     : ~ b b_tail F
@@ -482,7 +483,7 @@ $ `tv_path.nu`
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
         : ~ i j ? first j0 0
         = first F
-        ~ < j ( vec_len [String] ls ) { ? ( string_contains ( vec_at [String] ls j ) ` @nurl_journal_forget_slot(` ) { ^ T } {} = j + j 1 }
+        ~ < j ( vec_len [String] ls ) { ? || ( string_contains ( vec_at [String] ls j ) ` @nurl_journal_forget_slot(` ) ( string_starts_with ( vec_at [String] ls j ) `  unreachable` ) { ^ T } {} = j + j 1 }
         : ( Vec i ) to ( vec_at [( Vec i )] succs b )
         : ~ i k 0
         ~ < k ( vec_len [i] to ) {

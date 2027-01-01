@@ -202,12 +202,66 @@ $ `tv_copy.nu`
                 : String e ( ll_first_word ( string_data l ) )
                 : ( HashMap String i ) of ( tl_made_of f e )
                 ? && | gives ( tl_is_env f of ) ( __tl_env_lost ctx f succs copies of b j ) { ^ `a closure's environment let go on no way, or not on each` } {}
+                ? && && > ( map_len [String i] let_go ) 0 | gives ( tl_is_env f of ) ( __tl_let_go_again ctx f succs copies of e ) { ^ `a closure's environment let go twice, or used after` } {}
             } {}
             = j + j 1
         }
         = b + b 1
     }
     ^ ``
+}
+
+// Is the environment `e` let go by its name on a way from a line that put it into memory that is
+// not the frame's: an environment that holds it, a container? (A call that is given it may hand it back.)
+@ __tl_let_go_again TvCtx ctx LlFn f ( Vec ( Vec i ) ) succs ( HashMap String i ) copies ( HashMap String i ) of String e → b {
+    : ( Vec b ) marks ( ll_marks of )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && && ( ll_names_marked ( string_data l ) of marks ) ! ( __tl_lets_env_go l ) ! ( tl_env_stays ctx copies of l ) {
+                : LlStore st ( ll_parse_store ( string_data l ) )
+                ? && == . st status 1 ! ( tl_alloca f . st ptr ) { ? ( __tl_lets_go_past f succs of e b j ) { ^ T } {} } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// Past line `j0` of block `b0`, does a run come to a line that lets go what is of `of`, before one that makes
+// `e` anew?
+@ __tl_lets_go_past LlFn f ( Vec ( Vec i ) ) succs ( HashMap String i ) of String e i b0 i j0 → b {
+    : ( Vec b ) seen ( vec_zeroed [b] ( vec_len [LlBlock] . f blocks ) )
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work b0 )
+    : ~ b first T
+    ~ > ( vec_len [i] work ) 0 {
+        : i b ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first + j0 1 0
+        = first F
+        : ~ b on T
+        ~ && on < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( __tl_lets_env_go l ) ( ll_map_has of ( string_data ( __tl_env_of l ) ) ) { ^ T } {}
+            ? && ( string_starts_with l `  %` ) ( string_eq ( ll_first_word ( string_data l ) ) e ) { = on F } {}
+            = j + j 1
+        }
+        ? on {
+            : ( Vec i ) to ( vec_at [( Vec i )] succs b )
+            : ~ i k 0
+            ~ < k ( vec_len [i] to ) {
+                : i x ( vec_at [i] to k )
+                ? < x 0 {} { ? ! ( vec_at [b] seen x ) { ( vec_set [b] seen x T ) ( vec_push [i] work x ) } {} }
+                = k + k 1
+            }
+        } {}
+    }
+    ^ F
 }
 
 // Is `l` a call that gives an environment, or a closure with one, that is the caller's?
