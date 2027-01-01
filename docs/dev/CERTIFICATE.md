@@ -252,6 +252,15 @@ function, vouched for by the program and not proved"), and the bundle is a
 conditional certificate assuming it (next section). `M.unsafe` is `open`
 only when nurlc compiled no LLVM IR.
 
+A program that nurlc refuses to compile has a core IR all the same, and the
+checker may take its term: the model does not say, for one, that what an `Arc`
+shares may not be written, which nurlc's own rules do. Such a program is
+`unsupported`, with nurlc's first error for the reason: there is no binary that
+a certificate could be of (AGORA-1983). Where the checker refuses it too, it is
+`refused`. `certify --core-only` judges the core IR alone, for who tests the
+checker; `verify` takes an accepted bundle without `hashes.llvm_ir` only with
+the same option.
+
 ### Conditional certificates
 
 A program with functions the translation does not cover still gets claims,

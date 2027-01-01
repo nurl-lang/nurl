@@ -6860,12 +6860,12 @@ else bad "a lent slice read after its owner was taken over (certify rc $crc)"; t
 # a struct of the function's own holds a copy, good after its source went…
 printf '%s\n' ': Own { [ i items i n }' '@ eat sink [i a → i { ^ . a 0 }' \
     '@ main → i { : [i x [ i | 1 2 3 ] : Own o @ Own { x 1 } : i k ( eat x ) ^ - + k . . o items 2 4 }' > "$UR/sl_copy.nu"
-"$C" certify "$UR/sl_copy.nu" "${CA[@]}" > "$UR/sl_copy.out" 2>&1; crc=$?
+"$C" certify "$UR/sl_copy.nu" --core-only "${CA[@]}" > "$UR/sl_copy.out" 2>&1; crc=$?
 # …and one handed back as it is holds the lender's slice itself (nurlc copies
 # nothing there): never proved
 printf '%s\n' ': Own { [ i items i n }' '@ keep [i a → Own { ^ @ Own { a 1 } }' '@ eat sink [i a → i { ^ . a 0 }' \
     '@ main → i { : [i x [ i | 1 2 3 ] : Own o ( keep x ) : i k ( eat x ) ^ - + k . . o items 2 4 }' > "$UR/sl_held.nu"
-"$C" certify "$UR/sl_held.nu" "${CA[@]}" > "$UR/sl_held.out" 2>&1; hrc=$?
+"$C" certify "$UR/sl_held.nu" --core-only "${CA[@]}" > "$UR/sl_held.out" 2>&1; hrc=$?
 if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/sl_copy.out" && ! grep -q "M.safe proved" "$UR/sl_held.out" \
     && { [ "$hrc" = 0 ] || [ "$hrc" = 2 ] || [ "$hrc" = 3 ]; } \
     && python3 -c 'import json, sys
@@ -7657,6 +7657,26 @@ if [ -z "$bt" ] && [ "$crc" = 2 ] && grep -q "a write into a text" "$UR/txw.out"
     && ! "$NURLC" --emit-core "$UR/txb.nu" 2> /dev/null | grep -q "textw"; then
     ok "a text written through a slice of it: said (textw), no certificate; the same writer over a Vec's numbers: accepted"
 else bad "a text written through a slice of it:$bt (certify rc $crc, over a Vec's numbers $brc)"; tail -n 3 "$UR/txw.out" "$UR/txb.out"; fi
+
+echo "== 3z19. a program that nurlc refuses is not accepted (AGORA-1983)"
+# The checker accepts the term of this one: a number written over a number, by
+# one thread. nurlc refuses it, since what an Arc shares may not be written.
+NP=tools/fuzz/holes/arc_payload_changed_by_a_word_store_refused.nu
+"$C" certify "$NP" --out "$UR/np.cert" "${CA[@]}" > "$UR/np.out" 2>&1; crc=$?
+"$C" verify "$UR/np.cert" --formal "$ROOT/formal" > "$UR/np.ver" 2>&1; vrc=$?
+"$C" certify "$NP" --core-only --out "$UR/nq.cert" "${CA[@]}" > "$UR/nq.out" 2>&1; qrc=$?
+"$C" verify "$UR/nq.cert" --formal "$ROOT/formal" > "$UR/nq.ver" 2>&1; qv=$?
+"$C" verify "$UR/nq.cert" --core-only --formal "$ROOT/formal" > "$UR/nr.ver" 2>&1; qw=$?
+# (nurlc prints the sources, too: a comment that reads like an error is none.)
+{ echo '// see x.nu:1:1: error: /tmp/nothing'; cat "$NP"; } > "$UR/ne.nu"
+"$C" certify "$UR/ne.nu" --out "$UR/ne.cert" "${CA[@]}" > "$UR/ne.out" 2>&1; nrc=$?
+"$C" verify "$UR/ne.cert" --formal "$ROOT/formal" > /dev/null 2>&1; nv=$?
+"$C" report "$UR/nq.cert" > "$UR/nq.rep" 2>&1
+if [ "$crc" = 2 ] && [ "$nrc" = 2 ] && [ "$nv" = 0 ] && grep -q "^unsupported: nurlc refuses the program: .*ne.nu:13:5: error: an element" "$UR/ne.out" && grep -rqs -e "nurl verify <bundle> --core-only" "$UR/nq.rep" "$UR/nq.cert" && grep -q "^unsupported: nurlc refuses the program: $NP:12:5: error: an element of an element of 'a' is inside what an Arc shares" "$UR/np.out" && [ "$vrc" = 0 ] \
+    && [ ! -e "$UR/np.cert/Claims.lean" ] && [ "$qrc" = 0 ] && grep -q "^accepted" "$UR/nq.out" && [ "$qv" = 1 ] \
+    && grep -q "FAIL.*nurlc compiles the accepted program" "$UR/nq.ver" && [ "$qw" = 0 ]; then
+    ok "a program that nurlc refuses: unsupported, with nurlc's error; with --core-only its core IR is judged, and verify takes that bundle only when asked to"
+else bad "a program that nurlc refuses (certify $crc, verify $vrc; --core-only: $qrc, verify $qv, $qw)"; head -2 "$UR/np.out" "$UR/nq.out"; grep FAIL "$UR/np.ver" "$UR/nq.ver" "$UR/nr.ver" | head -4; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
@@ -7886,7 +7906,7 @@ else bad "a part handed on twice, and an owner lent to the same function (certif
 # (AGORA-1351) A function the translation leaves out that pushes into a
 # payload a match lends: its stub changes elements through a borrow, as its
 # body does (C.Completes asks the two the same).
-"$C" certify tools/fuzz/holes/option_field_payload_view_kept_past_a_growing_callee.nu "${CA[@]}" --out "$MK/stub.cert" > "$MK/stub.out" 2>&1; crc=$?
+"$C" certify tools/fuzz/holes/option_field_payload_view_kept_past_a_growing_callee.nu --core-only "${CA[@]}" --out "$MK/stub.cert" > "$MK/stub.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$MK/stub.out" && grep -q '^def assumed : List Nat := \[1, 2\]' "$MK/stub.cert/Program.lean" \
     && grep -A2 '^def fn1 ' "$MK/stub.cert/Program.lean" | grep -q '(.edit true 0 (.trunc (.lit 0)))'; then
     ok "a left-out function that pushes into a payload: its stub says so, Cert.elab proved (AGORA-1351)"
