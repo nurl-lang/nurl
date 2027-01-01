@@ -210,7 +210,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
     vec_numbers_stored_by_index vec_of_options vec_of_options_read vec_of_enums_matched vec_put_of_an_owner element_handed_back element_or_a_value_handed_back element_looked_up_then_its_vec_grown \
-    copies_of_every_kind copy_outlives_its_source bytes_of_lent_text loop_element_kept name_for_a_field fields_of_numbers_copied \
+    copies_of_every_kind copy_outlives_its_source bytes_of_lent_text loop_element_kept name_for_a_field text_appended_to_a_matched_payload fields_of_numbers_copied \
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
@@ -2010,7 +2010,7 @@ sed 's/^    : ( @ v App ) g/    : i k ( nurl_str_len `abc` )\n&/; s/^        ( s
 "$C" certify "$NC/closure_local_growing_a_field_of_its_parameter.nu" "${CA[@]}" > "$NC/ccv.out" 2>&1; vrc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/ccs.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/ccs.out" \
     && grep -q '(.inp, (.fn \[[0-9]*\] .any)), ((.inout .drop), (.prod (.vec .int) .int))\]' "$NC/closure_changes_a_struct_it_is_handed.cert/Program.lean" \
-    && [ "$cprc" = 0 ] && grep -q '(.inp, (.fn \[[0-9]*\] .any)), ((.inout .drop), (.prod (.vec .int) .int))\]' "$NC/ccs_cap.cert/Program.lean" \
+    && [ "$cprc" = 0 ] && grep -q "term: Cert.elab" "$NC/ccsc.out" && grep -q '(.inp, (.fn \[[0-9]*\] .any)), ((.inout .drop), (.prod (.vec .int) .int))\]' "$NC/ccs_cap.cert/Program.lean" \
     && [ "$vrc" = 3 ] && head -1 "$NC/ccv.out" | grep -q "^refused"
 then ok "a closure whose code changes a struct it is handed: accepted, and refused with a view of it held over the call (AGORA-1553)"
 else bad "a closure whose code changes a struct it is handed (AGORA-1553, certify rc $crc, $cprc, $vrc)"; head -2 "$NC/ccs.out" "$NC/ccsc.out" "$NC/ccv.out"; fi

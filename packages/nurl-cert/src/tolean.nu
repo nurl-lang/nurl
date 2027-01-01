@@ -2313,6 +2313,25 @@ $ `marks.nu`
     ^ >= ( __result_split ( string_data inner ) ) 0
 }
 
+// (AGORA-2252) Is a value of type `ty` numbers alone, so that a copy of one holds
+// nothing of where it was read: a number, an enum of numbers, or a struct of such,
+// `n` deep? (C.Elab's plainB.)
+@ __nums_copy TlMod m s ty i n → b {
+    ? == n 0 { ^ F } {}
+    ? | ( __int_ty ty ) ( __scalar_enum m ty ) { ^ T } {}
+    : i k ( core_ty_index . m ir ty )
+    ? < k 0 { ^ F } {}
+    : ( Vec String ) ftys . ( vec_at [CoreTy] . . m ir tys k ) ftys
+    : i nf ( vec_len [String] ftys )
+    ? | == nf 0 ! ( __sw ty `%` ) { ^ F } {}
+    : ~ i j 0
+    ~ < j nf {
+        ? ! ( __nums_copy m ( string_data ( vec_at [String] ftys j ) ) - n 1 ) { ^ F } {}
+        = j + j 1
+    }
+    ^ T
+}
+
 // %ThreadErr (A3): an enum whose variants carry only numbers, an integer.
 @ __scalar_enum TlMod m s ty → b {
     : i k ( core_ty_index . m ir ty )
@@ -3477,8 +3496,8 @@ $ `marks.nu`
                         = cur & != 2 ( __vkind m p y ) ! ( __in . t lh y )
                     } {}
                     // (…or a name for a field, AGORA-2252, whoever holds the
-                    // struct; a number copied out of one views nothing)
-                    ? & & & == ( __vkind m p j ) 1 == 0 & ( __vflags_raw m p j ) 4096 ( __has op `/` ) ! ( __int_ty ( __vtyd m p j `` ) ) { = cur T } {}
+                    // struct; numbers copied out of one view nothing)
+                    ? & & & == ( __vkind m p j ) 1 == 0 & ( __vflags_raw m p j ) 4096 ( __has op `/` ) ! ( __nums_copy m ( __vtyd m p j `` ) 8 ) { = cur T } {}
                     ? & ( __eq w2 `use` ) | | & == ( __vkind m p j ) 2 ( __in . t views j ) lent cur {
                         ( vec_push [i] out j )
                     } {}
@@ -3813,6 +3832,26 @@ $ `marks.nu`
     : i b ( __fresh t )
     : String bs ( __ns b )
     ^ ( __f5 `(.letv % (.borrow %) (.edit % % %))` ( string_data bs ) ( string_data ( __ns y ) ) ? fr `false` `true` ( string_data bs ) op )
+}
+
+// edit_at: a change of the elements of what the operand `op` names, read into
+// `y`: through the name itself where that is a borrow (__bound_lent), as a push
+// into it is, so that the name is read on after it (AGORA-2167, AGORA-2252).
+// (C.Elab's pushThru, which takes the borrow's number before it puts the name in
+// its place.)
+@ __edit_at TlMod m inout TlSt t s op i y s e → String {
+    ? ( __edit_self m t op ) {
+        : i _b ( __fresh t )
+        ^ ( __f2 `(.edit true % %)` ( string_data ( __ns y ) ) e )
+    } {}
+    ^ ( __edit_through t y e ( __own_place m . t p op ) )
+}
+
+// (the value layer has no change through a borrow)
+@ __edit_self TlMod m TlSt t s op → b {
+    ? | g_tl_vals ! ( __vref op ) { ^ F } {}
+    : s ty ( __vtyd m . t p ( __pint_from op 1 ) `` )
+    ^ & | ( __sw ty `%Vec__` ) ( __eq ty `%String` ) ( __bound_lent m t op )
 }
 
 // (AGORA-1644) Is the place `op` of the function being translated its frame's
@@ -4832,10 +4871,11 @@ $ `marks.nu`
         : !String String ptr ( __vty_place m t ( string_data place ) )
         : String pty ?? ptr { T y → y F _ → ( string_new ) }
         // (AGORA-2252: and so is a struct of one number, or an enum of bare
-        // variants; a struct of more is read and its copy's numbers are any)
+        // variants; a struct of more is read and its copy's numbers are any,
+        // which the values mode, that computes them, can not say)
         : ~ String plt ( string_new )
         ? & has_pre ! islen { ?? ( __lean_ty m t ( string_data pty ) ) { T y → { = plt y } F _ → {} } } {}
-        ? ( __nums_prod ( string_data plt ) ) {
+        ? & ! g_tl_vals ( __nums_prod ( string_data plt ) ) {
             : i x \ ( __field_temp m t w1 pre )
             ( __pre_add pre ( __fresh t ) ( string_data ( __f1 `.fst %` ( string_data ( __ns x ) ) ) ) )
             : i nx \ ( __any_nums m t ( string_data plt ) pre )
@@ -7072,7 +7112,7 @@ $ `marks.nu`
     ? == kd 119 {
         : i c ( __lit_temp t )
         : i y \ ( __rd m t o fpre )
-        : String ed ( __edit_through t y ( string_data ( __f1 `(.set .any %)` ( string_data ( __ns c ) ) ) ) ( __own_place m . t p o ) )
+        : String ed ( __edit_at m t o y ( string_data ( __f1 `(.set .any %)` ( string_data ( __ns c ) ) ) ) )
         : String st \ ( __host_args m t f kinds r off n + j 1 rest fpre )
         ^ ( __ok ( __seq ( string_data ed ) ( string_data st ) ) )
     } {}
@@ -8067,10 +8107,10 @@ $ `marks.nu`
         // it: the buffer is live)
         : s vw ( __opw m t r off 3 n 0 )
         : b only & ( __vref vw ) >= ( __mget . m nsp ( string_data ( __kio_key p ( __root_id vw ) ) ) ) 0
-        : ~ String st ? only ( __f2 `(.letv % (.at % .any) .skip)` ( string_data ( __ns ( __fresh t ) ) ) ( string_data ( __ns y ) ) ) ( __edit_through t y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns e ) ) ) ) ( __own_place m p vw ) )
+        : ~ String st ? only ( __f2 `(.letv % (.at % .any) .skip)` ( string_data ( __ns ( __fresh t ) ) ) ( string_data ( __ns y ) ) ) ( __edit_at m t vw y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns e ) ) ) ) )
         ? lent {
             : i cv ( __fresh t )
-            = st ( __edit_through t y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns cv ) ) ) ) ( __own_place m p vw ) )
+            = st ( __edit_at m t vw y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns cv ) ) ) ) )
             = st ( __f3 ( __share_clone ( string_data el ) ) ( string_data ( __ns cv ) ) ( string_data ( __ns e ) ) ( string_data st ) )
         } {}
         ? put { = st ( __f1 `(.ite .any % .panic)` ( string_data st ) ) } {}
@@ -8085,7 +8125,7 @@ $ `marks.nu`
         : ~ String i ( string_from `(.lit 0)` )
         ? != n 1 { = i \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre ) } {}
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        : String st ( __edit_through t y ( string_data ( __f1 `(.trunc %)` ( string_data i ) ) ) ( __own_place m p ( __opw m t r off 3 n 0 ) ) )
+        : String st ( __edit_at m t ( __opw m t r off 3 n 0 ) y ( string_data ( __f1 `(.trunc %)` ( string_data i ) ) ) )
         : ~ String rs ( string_from rest )
         ? != x ( __nil ) { = rs ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) } {}
         ^ ( __ok ( __wrap pre ( string_data ( __seq ( string_data st ) ( string_data rs ) ) ) ) )
@@ -8100,16 +8140,19 @@ $ `marks.nu`
         } {}
         : Pre pre ( __pre_new )
         ? == n 2 { : String _o \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre ) } {}
-        : i b ( __fresh t )
+        : b self ( __edit_self m t ( __opw m t r off 3 n 0 ) )
+        : ~ i b ( __fresh t )
         : i c ( __lit_temp t )
         : i k ( __fresh t )
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
+        ? self { = b y } {}
         : String bs ( __ns b )
         : String ks ( __ns k )
         // (AGORA-1298: through a fresh borrow of the frame's own, `edit false`)
         : s eb ? ( __own_place m p ( __opw m t r off 3 n 0 ) ) `false` `true`
-        : String a ( __f6 `(.letv % (.borrow %) (.letv % (.expr (.len %)) (.seq (.edit % % ` ( string_data bs ) ( string_data ( __ns y ) ) ( string_data ks ) ( string_data bs ) eb ( string_data bs ) )
-        : ~ String st ( __f5 `%(.push %)) (.edit % % (.trunc (.var %))))))` ( string_data a ) ( string_data ( __ns c ) ) eb ( string_data bs ) ( string_data ks ) )
+        : String a ( __f4 `(.letv % (.expr (.len %)) (.seq (.edit % % ` ( string_data ks ) ( string_data bs ) eb ( string_data bs ) )
+        : ~ String st ( __f5 `%(.push %)) (.edit % % (.trunc (.var %)))))` ( string_data a ) ( string_data ( __ns c ) ) eb ( string_data bs ) ( string_data ks ) )
+        ? ! self { = st ( __f3 `(.letv % (.borrow %) %)` ( string_data bs ) ( string_data ( __ns y ) ) ( string_data st ) ) } {}
         // a reserve's size checks may panic, before anything changes
         // (B.vec_reserve_refines): which one runs is a number A2 does not track
         ? ( __sw f `vec_reserve__` ) { = st ( __f1 `(.ite .any % .panic)` ( string_data st ) ) } {}
@@ -8120,7 +8163,7 @@ $ `marks.nu`
         // are the bytes of the text copied in
         : i c ( __lit_temp t )
         : i y0 \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        : ~ String st ( __edit_through t y0 ( string_data ( __f1 `(.push %)` ( string_data ( __ns c ) ) ) ) ( __own_place m p ( __opw m t r off 3 n 0 ) ) )
+        : ~ String st ( __edit_at m t ( __opw m t r off 3 n 0 ) y0 ( string_data ( __f1 `(.push %)` ( string_data ( __ns c ) ) ) ) )
         ? ! ( __eq ( __opw m t r off 3 n 1 ) `c` ) {
             : i y \ ( __rd m t ( __opw m t r off 3 n 1 ) fpre )
             : String ty \ ( __rd_ty m t ( __opw m t r off 3 n 1 ) )
@@ -8148,7 +8191,7 @@ $ `marks.nu`
         : String _o \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         : i c ( __lit_temp t )
         : i y0 \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        : String st ( __edit_through t y0 ( string_data ( __f1 `(.push %)` ( string_data ( __ns c ) ) ) ) ( __own_place m p ( __opw m t r off 3 n 0 ) ) )
+        : String st ( __edit_at m t ( __opw m t r off 3 n 0 ) y0 ( string_data ( __f1 `(.push %)` ( string_data ( __ns c ) ) ) ) )
         ^ ( __ok ( __wrap pre ( string_data ( __seq ( string_data st ) rest ) ) ) )
     } {}
     ? & & & | ( __sw f `vec_free__` ) ( __eq f `string_free` ) == n 1 == x ( __nil ) ! ( __isc ( __opw m t r off 3 n 0 ) ) {
@@ -10328,6 +10371,16 @@ $ `marks.nu`
     ^ F
 }
 
+// (AGORA-2252) Is variable `k` a parameter that the model holds frozen: of a type
+// with a destructor, or one that the function neither takes over nor says it
+// changes (`.inp`, __mode: the summary's `thru` alone, or numbers stored through a
+// name, are no change to it)? (C.Elab's frozenB.)
+@ __frozen TlMod m i p i k → b {
+    ? != ( __vkind m p k ) 0 { ^ F } {}
+    ? ( __is_dtor m ( __vtyd m p k `` ) ) { ^ T } {}
+    ^ & == 0 & ( __vflags m p k ) 6 == 0 ( string_len ( __summary_change m ( __name m p ) ( __param_pos m p k ) ) )
+}
+
 // (AGORA-2252) After the name `k` for a field is bound, does nothing but what
 // it names change in the struct that holds the field? A loan in the term is of
 // the whole struct (AGORA-2256): a change of a sibling field, or of the struct
@@ -10357,7 +10410,7 @@ $ `marks.nu`
         : s w0 ( __wd m p l 0 )
         : b let ( __eq w0 `let` )
         ? & & == lw 3 ( __eq w0 `foreach` ) == ( __nid ( __wd m p l 1 ) ) kr { = each T } {}
-        : b lends & let ! ( __int_ty ( __vtyd m p ( __nid ( __wd m p l 1 ) ) `` ) )
+        : b lends & let ! ( __nums_copy m ( __vtyd m p ( __nid ( __wd m p l 1 ) ) `` ) 8 )
         ? | after lends {
             : i ci ? & let & >= lw 4 ( __eq ( __wd m p l 2 ) `call` ) 3 ? & & ( __eq w0 `eval` ) >= lw 3 ( __eq ( __wd m p l 1 ) `call` ) 2 -1
             : b ind | & let & >= lw 4 ( __eq ( __wd m p l 2 ) `callind` ) & & ( __eq w0 `eval` ) >= lw 3 ( __eq ( __wd m p l 1 ) `callind` )
@@ -10399,9 +10452,9 @@ $ `marks.nu`
         = l + l 1
     }
     ? > ( vec_len [String] changed ) 0 {
-        // (a parameter of a type with a destructor is frozen in the model; and a
-        // change through the name would end what is lent beside what holds it)
-        ? | | apart each & == ( __vkind m p kr ) 0 ( __is_dtor m ( __vtyd m p kr `` ) ) { ^ F } {}
+        // (a parameter the model holds frozen; and a change through the name
+        // would end what is lent beside what holds it)
+        ? | | apart each ( __frozen m p kr ) { ^ F } {}
     } {}
     : ~ i x 0
     ~ < x ( vec_len [String] changed ) {
@@ -10444,7 +10497,7 @@ $ `marks.nu`
                     : ~ b ok F
                     ? & & == q 3 ( __eq w0 `let` ) | ( __eq w2 `use` ) ( __eq w2 `payload` ) {
                         : i y ( __nid ( __wd m p l 1 ) )
-                        ? ( __int_ty ( __vtyd m p y `` ) ) { = ok T } {
+                        ? ( __nums_copy m ( __vtyd m p y `` ) 8 ) { = ok T } {
                             = ok == 0 & ( __vflags_raw m p y ) 4096
                             ? & & ok whole ! ( __in hold y ) { ( vec_push [i] hold y ) } {}
                         }

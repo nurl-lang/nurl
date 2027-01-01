@@ -23,6 +23,23 @@ $ `stdlib/core/vec.nu`
     ^ + n h
 }
 
+// (the copies outlive the temporary, and do not stand in the way of a change
+// of the field beside them)
+@ shifted → i {
+    : Point p . ( made 3 ) at
+    : Mode m . ( made 4 ) mode
+    ^ + . p x ?? m { Fast → 0 Slow → 1 }
+}
+
+@ made i k → Config { ^ @ Config { ( string_from `m` ) @ Mode { Fast } @ Point { k 1 } k } }
+
+@ renamed Config c → i {
+    : Point p . c at
+    : String n . c name
+    ( string_push_str n `bc` )
+    ^ + . p x ( string_len n )
+}
+
 @ main → i {
     : ~ Config c @ Config { ( string_from `a` ) @ Mode { Slow } @ Point { 1 2 } 3 }
     : i w ( weight c )
@@ -32,5 +49,6 @@ $ `stdlib/core/vec.nu`
     : ( Vec Point ) ps ( vec_new [Point] )
     ( vec_push [Point] ps @ Point { 1 2 } )
     ? != ( tall ps 0 ) 4 { ^ 2 } {}
+    ? != + ( shifted ) ( renamed ( made 2 ) ) 8 { ^ 3 } {}
     ^ ? == + w + . p y ?? m { Fast → 0 Slow → 1 } 7 0 1
 }
