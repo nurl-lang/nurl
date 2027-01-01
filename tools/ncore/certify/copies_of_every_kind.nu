@@ -2,7 +2,7 @@
 // an enum, an option and a share. Each is a value of its own.
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
-$ `stdlib/std/rc.nu`
+$ `stdlib/std/arc.nu`
 
 : | Value { Nil Number i Text String }
 
@@ -18,13 +18,13 @@ $ `stdlib/std/rc.nu`
 
 @ some ? String o → i { : ?String c ( mem_dup o ) ^ ?? c { T t → ( string_len t ) F → 0 } }
 
-@ share ( Rc String ) r → ( Rc String ) { ^ ( mem_dup r ) }
+@ share ( Arc String ) r → ( Arc String ) { ^ ( mem_dup r ) }
 
 @ main → i {
     : ( Vec String ) v ( vec_new [String] )
     ( vec_push [String] v ( string_from `a` ) )
     : Row r @ Row { @ Value { Number 2 } ( vec_new [i] ) }
-    : ( Rc String ) h ( share ( rc_new [String] ( string_from `b` ) ) )
+    : ( Arc String ) h ( share ( arc_new [String] ( string_from `b` ) ) )
     : i a + ( text_len ( string_from `cd` ) ) ( count v )
     : i b + ( sum r ) ( some @ ?String { T ( string_from `efg` ) } )
     ^ ? == 8 + a b 0 1
