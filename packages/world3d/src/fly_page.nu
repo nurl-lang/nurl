@@ -64,7 +64,7 @@ let luck = 1; const rnd = () => { luck = (Math.imul(luck, 1664525) + 1013904223)
 const mixed = (a, b) => { let h = Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) | 0; h = Math.imul(h ^ h >>> 13, 1274126177); return (h ^ h >>> 16) >>> 0; };
 
 // ── programs ──
-const UNIT = { t_height: 0, t_water: 1, t_normal: 2, t_kinds: 3, t_skin: 4, t_sky: 5, t_cloud_a: 6, t_cloud_b: 7, t_shade: 8, t_noise: 9, t_detail: 10, t_cards: 11, t_cards_n: 12, t_shadow_near: 13, t_shadow_wide: 14, u_from: 15, u_glow: 4, u_wood_map: 15, t_site: 16, t_spray: 17, t_trees: 18, t_tread: 19, t_seen: 20, t_deep: 21 };
+const UNIT = { t_height: 0, t_water: 1, t_normal: 2, t_kinds: 3, t_skin: 4, t_sky: 5, t_cloud_a: 6, t_cloud_b: 7, t_shade: 8, t_noise: 9, t_detail: 10, t_cards: 11, t_cards_n: 12, t_shadow_near: 13, t_shadow_wide: 14, u_from: 15, u_glow: 4, u_wood_map: 15, t_site: 16, t_spray: 17, t_trees: 18, t_tread: 19, t_seen: 20, t_deep: 21, u_bright: 22 };
 const frame = new Float32Array(16 * 4 + 7 * 4), frame_buf = gl.createBuffer(); gl.bindBuffer(gl.UNIFORM_BUFFER, frame_buf); gl.bufferData(gl.UNIFORM_BUFFER, frame.byteLength, gl.DYNAMIC_DRAW); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, frame_buf);
 const programs = [];
 function program(vs, fs, how = '') {
@@ -74,7 +74,7 @@ function program(vs, fs, how = '') {
         gl.useProgram(p); const i = gl.getUniformBlockIndex(p, 'Frame'); if (i !== gl.INVALID_INDEX) gl.uniformBlockBinding(p, i, 0); const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); for (let k = 0; k < n; k++) { const w = gl.getActiveUniform(p, k), name = w.name.replace('[0]', ''), at = gl.getUniformLocation(p, w.name); if (at) { o.u[name] = at; if (name in UNIT) gl.uniform1i(at, UNIT[name]); } } } };
     programs.push(o); return o;
 }
-const P = { sky_make: program('screen_v', 'sky_make_f'), cloud_make: program('screen_v', 'cloud_make_f'), sky: program('screen_v', 'sky_f'), normal_make: program('screen_v', 'normal_make_f'), shade_make: program('screen_v', 'shade_make_f'), ground: program('patch_v', 'lit ground_f'), beyond: program('beyond_v', 'beyond_f'), water: program('patch_v', 'lit water_f'), mesh: program('mesh_v', 'needles lit mesh_f'), mesh_shadow: program('mesh_v', 'mesh_shadow_f', '#define SHADOW'), card_make: program('card_make_v', 'needles card_make_f'), card: program('card_v', 'lit card_f'), card_shadow: program('card_v', 'card_f', '#define SHADOW'), grass: program('grass_v', 'lit grass_f'), less: program('screen_v', 'less_f'), tone: program('screen_v', 'tone_f') };
+const P = { sky_make: program('screen_v', 'sky_make_f'), cloud_make: program('screen_v', 'cloud_make_f'), sky: program('screen_v', 'sky_f'), normal_make: program('screen_v', 'normal_make_f'), shade_make: program('screen_v', 'shade_make_f'), ground: program('patch_v', 'lit ground_f'), beyond: program('beyond_v', 'beyond_f'), water: program('patch_v', 'lit water_f'), mesh: program('mesh_v', 'needles lit mesh_f'), mesh_shadow: program('mesh_v', 'mesh_shadow_f', '#define SHADOW'), card_make: program('card_make_v', 'needles card_make_f'), card: program('card_v', 'lit card_f'), card_shadow: program('card_v', 'card_f', '#define SHADOW'), grass: program('grass_v', 'lit grass_f'), less: program('screen_v', 'less_f'), bright: program('screen_v', 'bright_f'), tone: program('screen_v', 'tone_f') };
 
 // ── pictures and buffers ──
 function picture(unit, kind, make, lin, mips, wrap) { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(kind, t); make(); gl.texParameteri(kind, gl.TEXTURE_MAG_FILTER, lin ? gl.LINEAR : gl.NEAREST); gl.texParameteri(kind, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : lin ? gl.LINEAR : gl.NEAREST); for (const a of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(kind, a, wrap ? gl.REPEAT : gl.CLAMP_TO_EDGE); return t; }
@@ -521,6 +521,12 @@ function shadows(high) {
     gl.disable(gl.POLYGON_OFFSET_FILL);
 }
 
+// How bright the picture is, 64 by 36 places and less of them: what is new is laid over what was there before.
+let bright = null; function bright_work(dt) {
+    const first = !bright; if (first) { const t = picture(UNIT.u_bright, gl.TEXTURE_2D, () => gl.texStorage2D(gl.TEXTURE_2D, 7, gl.RGBA16F, 64, 36), true, true); bright = { t, f: target(t), n: 0 }; }
+    gl.useProgram(P.bright.p); gl.activeTexture(gl.TEXTURE0 + UNIT.u_from); gl.bindTexture(gl.TEXTURE_2D, flat_tex); gl.activeTexture(gl.TEXTURE0 + UNIT.u_bright); gl.bindTexture(gl.TEXTURE_2D, bright.t); gl.uniform3f(P.bright.u.u_now, bright.n++ % 64, 1 / 64, 1 / 36); gl.bindFramebuffer(gl.FRAMEBUFFER, bright.f); gl.viewport(0, 0, 64, 36);
+    if (!first) { gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, 1 - Math.exp(-Math.max(dt, 0.008) * 2.5)); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); } full(P.bright); gl.disable(gl.BLEND); gl.generateMipmap(gl.TEXTURE_2D);
+}
 function draw(dt) {
     targets(); const b = rolled(basis(ahead()), walking ? me.roll : 0), near = walking ? 0.16 : 0.35, asp = wide / tall, fov = 1.08, pr = lens(fov, asp, near, 60000); clip = mul(pr, looking(b, eye)); const t = Math.tan(fov / 2); dirs = new Float32Array([b[0][0] * t * asp, b[0][1] * t * asp, b[0][2] * t * asp, 0, b[1][0] * t, b[1][1] * t, b[1][2] * t, 0, 0, 0, 0, 0, -b[2][0], -b[2][1], -b[2][2], 1]);
     planes = []; for (let k = 0; k < 5; k++) { const i = k >> 1, s = k & 1 ? -1 : 1, p = [0, 1, 2, 3].map(c => clip[c * 4 + 3] + s * clip[c * 4 + i]); planes.push(p); } triangles = calls = 0; const high = eye[1] - surface_at(eye[0], eye[2]); sky_work(); gather(high); shadows(high); words();
@@ -539,7 +545,7 @@ function draw(dt) {
     if (n_wet) { resolve(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.bindFramebuffer(gl.FRAMEBUFFER, msaa); for (const [u, t] of [[UNIT.t_seen, flat_tex], [UNIT.t_deep, deep_tex]]) { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t); } gl.useProgram(P.water.p); gl.uniform2f(P.water.u.u_lens, pr[10], pr[14]); gl.uniform1f(P.water.u.u_highest, high_of[high_of.length - 1][0] + 26); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); ground(P.water, UNIT.t_water, wet_patches, n_wet); gl.disable(gl.BLEND); }
     resolve(gl.COLOR_BUFFER_BIT); gl.disable(gl.DEPTH_TEST);
     const read = (u, t) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t); }; gl.useProgram(P.less.p); let from = { t: flat_tex, w: wide, h: tall }; glow.forEach((g, k) => { read(UNIT.u_from, from.t); gl.uniform2f(P.less.u.u_step, 0.75 / from.w, 0.75 / from.h); gl.uniform1f(P.less.u.u_first, k ? 0 : 1); gl.bindFramebuffer(gl.FRAMEBUFFER, g.f); gl.viewport(0, 0, g.w, g.h); full(P.less); from = g; });
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, wide, tall); read(UNIT.u_from, flat_tex); gl.activeTexture(gl.TEXTURE0 + UNIT.u_glow); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); read(UNIT.u_glow, glow[3].t); gl.useProgram(P.tone.p); fade = Math.min(1, fade + dt * 1.5); gl.uniform1f(P.tone.u.u_fade, fade); full(P.tone); gl.bindTexture(gl.TEXTURE_2D, null);
+    bright_work(dt); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, wide, tall); read(UNIT.u_bright, bright.t); read(UNIT.u_from, flat_tex); gl.activeTexture(gl.TEXTURE0 + UNIT.u_glow); gl.bindTexture(gl.TEXTURE_2D_ARRAY, null); read(UNIT.u_glow, glow[3].t); gl.useProgram(P.tone.p); fade = Math.min(1, fade + dt * 1.5); gl.uniform1f(P.tone.u.u_fade, fade); full(P.tone); gl.bindTexture(gl.TEXTURE_2D, null);
 }
 let fade = 0; function attr_grass(k) { gl.bindBuffer(gl.ARRAY_BUFFER, grass_buf); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 16 * k); }
 

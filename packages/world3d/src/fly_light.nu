@@ -43,6 +43,8 @@ vec4 clouds_at(vec3 d, float soft) {
 }
 // what the open sky gives a surface that looks along n
 vec3 dome(vec3 n) { return PI * 1.35 * mix(sky_at(vec3(0.0, 1.0, 0.0), 5.0) * 0.55 + sky_at(normalize(n * vec3(1.0, 0.3, 1.0) + vec3(0.0, 0.5, 0.0)), 6.0) * 0.45, vec3(0.055, 0.05, 0.04) * lum(sunlight.rgb) * max(sun.y, 0.05), 0.45 - 0.45 * n.y); }
+// light from above that has come through leaves is green and gold, not blue
+vec3 under_leaves(float wood) { return mix(vec3(1.0), vec3(1.10, 1.06, 0.62), sat(wood)); }
 // a cloud between here and the sun
 float cloud_shade(vec3 p) {
     vec3 q = p + sun.xyz * ((1700.0 - p.y) / max(sun.y, 0.08));
@@ -252,7 +254,7 @@ void main() {
     float wood = nm.a; float near_wood = wood * smoothstep(900.0, 60.0, d); float far_wood = wood * smoothstep(500.0, 2600.0, d); c = mix(c, u_wood, far_wood * 0.85);
     float shade = hill_shade(v_at.xz) * cloud_shade(v_at) * map_shade(v_at, n, dappled(v_at.xz, d));
     float open = mix(1.0, nm.b, 0.9) * mix(1.0, 0.55, wood); float l = sat(dot(n, sun.xyz));
-    vec3 lit = c / PI * (sunlight.rgb * shade * l + dome(n) * open);
+    vec3 lit = c / PI * (sunlight.rgb * shade * l + dome(n) * open * under_leaves(near_wood));
     if (k.w > 0.01) { vec3 h = normalize(sun.xyz - r / d); lit += k.w * sunlight.rgb * shade * l * 0.02 * pow(sat(dot(n, h)), 40.0); }
     o = vec4(in_air(lit, v_at), 1.0);
 }
@@ -318,7 +320,7 @@ void main() {
     if (u_wind > 0.0) { float y = p.y; float t = eye.w; float g = 0.5 + 0.5 * sin(t * 0.6 + dot(a_inst.xz, vec2(0.021, 0.017))); p.xz += vec2(0.8, 0.45) * y * y * 0.0011 * u_wind * (g + 0.35 * sin(t * 2.1 + a_more.x * 9.0)); p += step(0.001, a_col.a) * 0.018 * u_wind * vec3(sin(t * 4.3 + p.y * 3.0 + p.x * 5.0), 0.6 * sin(t * 3.7 + p.z * 5.0), sin(t * 5.1 + p.y * 4.0)) * (0.4 + g); }
     v_twig = vec3(a_col.a * 1.275, a_nrm.w, a_col.a); v_at = a_inst.xyz + p; v_c = vec4(a_col.rgb * a_col.rgb * a_more.y * tint, step(0.001, a_col.a)); v_open = vec2(a_at.w, a_more.z); gl_Position = u_clip * vec4(v_at, 1.0);
 #ifndef SHADOW
-    v_sky = vec4(dome(normalize(v_n)), hill_shade(a_inst.xz) * cloud_shade(a_inst.xyz)); vec3 r = v_at - eye.xyz; float d = length(r); v_thru = air_through(d, eye.y, v_at.y); v_air = air_light(r / d) * (1.0 - v_thru);
+    v_sky = vec4(dome(normalize(v_n)) * under_leaves(textureLod(t_normal, to_uv(a_inst.xz), 0.0).a * exp(-0.12 * max(p.y, 0.0))), hill_shade(a_inst.xz) * cloud_shade(a_inst.xyz)); vec3 r = v_at - eye.xyz; float d = length(r); v_thru = air_through(d, eye.y, v_at.y); v_air = air_light(r / d) * (1.0 - v_thru);
 #endif
 }
 </script>
@@ -464,10 +466,24 @@ void main() { float shade = hill_shade(v_at.xz) * cloud_shade(v_at) * map_shade(
 in vec2 uv; out vec4 o; uniform sampler2D u_from; uniform vec2 u_step; uniform float u_first;
 void main() { vec3 c = vec3(0.0); for (int i = 0; i < 4; i++) { vec2 q = vec2((i & 1) == 0 ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0); vec3 s = min(texture(u_from, uv + q * u_step).rgb, vec3(60.0)); if (u_first > 0.0) { s *= smoothstep(0.8, 4.0, lum(s) * sun.w); } c += s; } o = vec4(c * 0.25, 1.0); }
 </script>
-<script type="x-shader" id="tone_f">
-in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow; uniform float u_fade;
+<script type="x-shader" id="bright_f">
+// how bright it is where one looks, as the eye has got used to it: a small picture of logarithms, followed slowly
+in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow; uniform vec3 u_now;
 void main() {
-    vec3 c = texture(u_from, uv).rgb + textureLod(u_glow, uv, 0.0).rgb * 0.10; c *= sun.w; vec2 q = uv - 0.5; c *= 1.0 - 0.45 * dot(q, q);
+    float s = 0.0; for (int k = 0; k < 16; k++) { vec2 q = fract(vec2(0.7548777, 0.5698403) * (float(k) + 16.0 * u_now.x) + grain(gl_FragCoord.xy)) - 0.5; s += log2(clamp(lum(textureLod(u_from, uv + q * u_now.yz, 0.0).rgb) * sun.w, 0.004, 8.0)); }
+    o = vec4(s / 16.0, 0.0, 0.0, 1.0);
+}
+</script>
+<script type="x-shader" id="tone_f">
+in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow, u_bright; uniform float u_fade;
+// The eye gets used to the shade of a wood, about half the way; and a little of it in each part of what one sees, so
+// that there is something to see under the trees and in the sky over them at once.
+float used_to() {
+    vec2 e = vec2(1.6 / 64.0, 1.6 / 36.0); float near = 0.0; for (int k = 0; k < 9; k++) { vec2 q = vec2(k % 3, k / 3) - 1.0; near += textureLod(u_bright, uv + q * e, 1.0).r * (q.x == 0.0 ? 0.5 : 0.25) * (q.y == 0.0 ? 0.5 : 0.25); }
+    float all = textureLod(u_bright, vec2(0.5), 9.0).r; return exp2(clamp((-1.9 - all) * 0.42, -0.35, 1.15) + clamp((all - near) * 0.18, -0.4, 0.55));
+}
+void main() {
+    vec3 c = texture(u_from, uv).rgb + textureLod(u_glow, uv, 0.0).rgb * 0.10; c *= sun.w * used_to(); vec2 q = uv - 0.5; c *= 1.0 - 0.45 * dot(q, q);
     // a film's curve (Hable's fit of ACES, as Narkowicz has it), the colours kept apart
     c = mat3(0.84, 0.08, 0.08, 0.07, 0.86, 0.07, 0.05, 0.07, 0.88) * c; c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); c = mix(vec3(lum(c)), c, 1.14);
     c = mix(12.92 * c, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); o = vec4((c + (grain(gl_FragCoord.xy) - 0.5) / 255.0) * u_fade, 1.0);
