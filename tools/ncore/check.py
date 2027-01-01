@@ -9164,7 +9164,9 @@ class FnCheck:
                                  cursor=cursor)
         if k == "call":
             given = self.call_temps_lent(st, rv) if (
-                dest_ty is not None and len(rv[2]) > 1 and self.T.owning(dest_ty) and not self.T.copyable(dest_ty)) else ()
+                dest_ty is not None and len(rv[2]) > 1 and self.T.owning(dest_ty) and not self.T.copyable(dest_ty)
+                # (…that the result may hold two of: one alone is taken over or lent, per run)
+                and len({k for k, _p, kind in self.summary(rv[1])["lends"] if kind == "handle"}) > 1) else ()
             av = self.apply_call(st, rv, line, dest_vid)
             if given:
                 self.call_half_lent(av, given, rv[1], line)
@@ -9200,7 +9202,8 @@ class FnCheck:
             held = set()
             lent = {}
             nc_loans, nc_alias = set(), set()
-            uncopy_lent = owned_fresh = False
+            uncopy_lent = owned_fresh = copied = False
+            own_lit = dest_vid is not None and dest_vid not in self.ret_aggs and ty is not None and not self.T.copyable(ty)
             for i, op in enumerate(ops):
                 fty = self.ty_of_field(ty, variant, i)
                 op = self.named_param(st, op, fty)
@@ -9216,6 +9219,11 @@ class FnCheck:
                         and not self.temp_none.get(op[1])
                         and not (op[1] in self.lit_params and not self.lit_mixed.get(op[1]))):
                     owned_fresh = True
+                # (…and a borrowed value with a copy, in a literal that a call takes: code
+                # generation copied it in there, AGORA-2263)
+                if (own_lit and cur is not None and cur.own in ("P", "L") and fty is not None and fty[0] not in VIEW_TYPES
+                        and self.T.owning(fty) and self.T.copyable(fty)):
+                    copied = True
                 if (is_slc(ty) and cur is not None and cur.own in ("O", "P")
                         and self.fn.vars[op[1]].kind != "temp" and fty is not None and fty[0] not in VIEW_TYPES
                         and fty[0] != "closure" and self.T.owning(fty)):
@@ -9479,6 +9487,8 @@ class FnCheck:
                     if fty is not None and self.T.owning(fty) and fty[0] not in VIEW_TYPES and self.T.copyable(fty):
                         dv = self.fn.vars[dest_vid] if dest_vid is not None else None
                         if (dv is not None
+                                # (…at once, in a literal that has no copy itself)
+                                and not own_lit
                                 and ((dv.kind == "temp" or dv.name.startswith("%t")) and not av.call and not getattr(dv, "aggcopy", False)
                                      and av.alias and all(a[0] in self.pidx and a[1] for a in av.alias)
                                      # (…not, in a literal handed back, one
@@ -9495,6 +9505,7 @@ class FnCheck:
                             nc_loans |= av.loans
                             nc_alias |= av.alias
                             self.lit_lendcopy.add(dest_vid)
+                        copied = copied or own_lit
                         # a lend stored into an owning field is copied: the
                         # copy holds the views the value holds (§2.13) -
                         # those into a shared payload, of the copy's own share
@@ -9516,7 +9527,7 @@ class FnCheck:
                           for i, op in enumerate(ops))
             # (…as does a copy codegen made of a field it was given lent, AGORA-1577)
             copied_in = dest_vid in self.ret_aggs and getattr(self.fn.vars[dest_vid], "aggcopy", False)
-            if dest_vid is not None and (owned_fresh or lent or sunk_in or copied_in):
+            if dest_vid is not None and (owned_fresh or copied or lent or sunk_in or copied_in):
                 # a value of its own beside the parameters it names whole: a
                 # struct is dropped whole, so handed back it takes them over
                 # (`ret`)
@@ -9527,7 +9538,7 @@ class FnCheck:
                 # own field is released by no one; owned whole, the borrowed
                 # one is released twice (agora #635)
                 self.err(line, "a literal holds a value of its own beside one it only borrows, which cannot be copied")
-            if dest_vid is not None and dest_vid in self.lit_nocopy and (owned_fresh or lent or sunk_in):
+            if dest_vid is not None and dest_vid in self.lit_nocopy and (owned_fresh or copied or lent or sunk_in):
                 self.lit_beside.add(dest_vid)
             self.note_twice(dest_vid, ty, held, line)
             if nc_loans:

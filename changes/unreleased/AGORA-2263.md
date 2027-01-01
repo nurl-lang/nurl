@@ -18,9 +18,15 @@
   - a literal handed back whose field is a parameter on one arm and a call's result on
     another, where the call makes a new value on some runs, `^ @ B { ? c a ( pick d a ) }`, or
     where the function takes the parameter over on another path;
-  - what a call lends out of a literal around a `sink` parameter, `^ ( first @ B { a } )`.
+  - what a call lends out of a literal around a `sink` parameter, `^ ( first @ B { a } )`;
+  - a part that a call lends of a choice of two temporaries, behind another argument that is a
+    call: `( second ( id [H] h ) ? c ( two ) ( two ) )`.
 
   A program that is refused hands back the owner itself, makes the second value anew, binds the
   temporary to a name first, or hands back a literal of its own on each arm.
   A temporary that a function hands back by a name that ended in a block goes on with the result;
   its destructor ran before the result was read.
+  A literal given to a call, `( id [R] @ R { b h } )`, with a borrowed String or Vec `b` and a
+  parameter `h` with no copy, takes `h` over: `b` is copied into it, and it is released whole. The
+  copy leaked, or `h` was released twice. A caller that reads `h` after such a function is told
+  that it was moved.
