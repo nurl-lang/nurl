@@ -405,10 +405,11 @@ const kept = new Map(); function hidden(list, k, x0, z0, x1, z1, y1) {
     let l = kept.get(list); if (!l) kept.set(list, l = []); let had = l[k]; if (!had) had = l[k] = [1e9, 1e9, 1e9, false]; if (been(had, 0)) return had[3]; had[0] = eye[0]; had[1] = eye[1]; had[2] = eye[2]; return had[3] = behind_land(x0, z0, x1, z1, y1 + 2);
 }
 function behind_land(x0, z0, x1, z1, y1) {
-    const near = long(beside(x0, x1, eye[0]), 0, beside(z0, z1, eye[2])) - 2 * NEARBY; if (near < 120) return false; const x = (x0 + x1) / 2 - eye[0], z = (z0 + z1) / 2 - eye[2], d = long(x, 0, z), wide = 0.5 * long(x1 - x0, 0, z1 - z0), top = y1 + 2 * NEARBY - eye[1], up = top / (top > 0 ? near : d + wide) + 0.002, s = Math.min(STEPS, Math.floor(Math.log(near / 10) * PER_STEP)) - 1;
+    const near = long(beside(x0, x1, eye[0]), 0, beside(z0, z1, eye[2])) - 2 * NEARBY; if (near < 120) return false; const x = (x0 + x1) / 2 - eye[0], z = (z0 + z1) / 2 - eye[2], d = long(x, 0, z), wide = 0.5 * long(x1 - x0, 0, z1 - z0); if (wide >= d) return false; const top = y1 + 2 * NEARBY - eye[1], up = top / (top > 0 ? near : d + wide) + 0.002, s = Math.min(STEPS, Math.floor(Math.log(near / 10) * PER_STEP)) - 1;
     // (the way to its middle first: where that is free, and mostly it is, nothing more has to be asked)
     const mid = Math.atan2(x, z) / 6.2831853 * ROUND - 0.5, hides = w => { const k = (w + 2 * ROUND) % ROUND; rise_of(k); return rises[k * STEPS + s] >= up; }; if (!hides(Math.round(mid))) return false;
-    const aside = Math.min(1.5, 1.05 * wide / d) / 6.2831853 * ROUND; for (let w = Math.floor(mid - aside), to = Math.ceil(mid + aside); w <= to; w++) if (!hides(w)) return false; return true;
+    // (all ways into the circle round the box, and so into the box)
+    const aside = Math.asin(wide / d) / 6.2831853 * ROUND; for (let w = Math.floor(mid - aside), to = Math.ceil(mid + aside); w <= to; w++) if (!hides(w)) return false; return true;
 }
 function cut(l, i, j) { const n = SIZE / LEAF >> l, s = LEAF << l, x = i * s - HALF, z = j * s - HALF, k = j * n + i, y0 = low_of[l][k], y1 = high_of[l][k]; if (!seen(x, y0, z, x + s, y1, z + s) || hidden(l, k, x, z, x + s, z + s, y1)) return; const reach = s * 2.6, d = far_from(x, y0, z, s, y1); if (l > 0 && d < reach * 0.5) { for (let q = 0; q < 4; q++) cut(l - 1, 2 * i + (q & 1), 2 * j + (q >> 1)); return; } if (n_patches < 2048) { patches.set([x, z, s, reach], 4 * n_patches++); if (wet_of[l][k]) wet_patches.set([x, z, s, reach], 4 * n_wet++); } }
 

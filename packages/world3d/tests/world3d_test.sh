@@ -132,6 +132,10 @@ if (hid < asked * 0.1) throw new Error('hardly anything is hidden: ' + hid + ' o
 for (const turn of [0, 0.012, 0.3, 0.78, 1.9]) { const s = Math.sin(turn), c = Math.cos(turn); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i / (N - 1) - 0.5) * SIZE, z = (j / (N - 1) - 0.5) * SIZE, r = Math.hypot(x, z), beside = Math.abs(x * c - z * s); H[j * N + i] = Math.min(100, Math.max(0, Math.min(100 - Math.max(0, 1100 - r, r - 1500), (beside - 6) * 6))); }
     lay(); eye = [0, 1.7, 0]; kept.clear(); gone.fill(1e9); const X = s * 1800, Z = c * 1800; for (const w of [64, 128, 256]) { const x0 = Math.floor(X / w) * w, z0 = Math.floor(Z / w) * w; if (hidden('gap', w, x0, z0, x0 + w, z0 + w, 0)) throw new Error('an opening in a ridge is not seen, at ' + turn + ', ' + w + ' m'); }
     let behind = 0; for (let k = 0; k < 64; k++) { const a = turn + 0.15 + k * 0.045, x = Math.sin(a) * 1800, z = Math.cos(a) * 1800; if (hidden('ridge', k, x - 32, z - 32, x + 32, z + 32, 0)) behind++; } if (behind < 50) throw new Error('a ridge hides only ' + behind + ' of 64'); }
+// …and out of the corner of an eye that stands near a large square: a ridge close round it, open towards one place in the square
+for (const [ex, ez, size] of [[200, -260, 1024], [-300, 180, 1024], [-230, 300, 1024], [700, -250, 1024]]) for (const [gx, gz] of [[1, 1], [size - 1, 1], [1, size - 1], [size / 2, 3]]) { const r1 = Math.hypot(gx - ex, gz - ez); if (r1 < 230) continue; const s = (gx - ex) / r1, c = (gz - ez) / r1;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i / (N - 1) - 0.5) * SIZE - ex, z = (j / (N - 1) - 0.5) * SIZE - ez, r = Math.hypot(x, z), beside = x * s + z * c > 0 ? Math.abs(x * c - z * s) : 1e9; H[j * N + i] = Math.min(60, Math.max(0, Math.min(60 - 2 * Math.max(0, 100 - r, r - 180), (beside - 6) * 6))); }
+    lay(); eye = [ex, 1.7, ez]; kept.clear(); gone.fill(1e9); if (hidden('near', 0, 0, 0, size, size, 0)) throw new Error('a place at the rim of a large square is not seen: ' + [ex, ez, size, gx, gz]); }
 JS
         } >hides.js
         node hides.js 2>hides.err || { grep '^[A-Za-z]*Error' hides.err; no "what hills hide"; }
