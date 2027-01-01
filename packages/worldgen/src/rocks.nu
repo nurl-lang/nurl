@@ -4,7 +4,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/float.nu`
 $ `deps/scene3d/src/scene3d.nu`
-$ `sprig.nu`
+$ `deps/flora/src/sprig.nu`
 
 // About one metre across, `depth` times cut in four from twenty faces. `worn`: 0 sharp
 // from the mountain, 1 round from the river; `moss`: how much grows on top.
