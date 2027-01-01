@@ -1113,6 +1113,7 @@ unsafe @ lx_give i h → v {
 : i FX_OWN_NAME 70368744177664  // …given, on some path, any other borrow (check.py's own_names)
 : i FX_READ_CLO 549755813888  // a temporary that is a closure read for an argument or a field, `let t use f`: a lend of f, and stored a copy (check.py's read_clos, AGORA-1926)
 : i FX_CLO_BARE 140737488355328  // a temporary: a closure literal that captures nothing, which has no environment to own
+: i FX_LIT_EMPTY 281474976710656  // a literal temporary that owns nothing: no field holds what is released, and no destructor ends it
 : i FX_FE_MOVED 67108864  // a `~` loop's element its loop moves out, whole or a part (check.py's fe_moved, AGORA-1073)
 : ~ i g_fc_cap_n 0  // how many loans closures captured: g_el_cap's marks
 : ~ i g_fc_wb_pairs 0  // (the loan a place holds of a reader's value, the struct cursor whose field store handed it over: eng_cursor_handover), a set
@@ -35614,6 +35615,23 @@ inline @ st_nextv i st i v → i {
     ^ F
 }
 
+// Does the literal at `at`, of `n` fields, own nothing: `@ ?H { F }`, `@ E { W 3 }`?
+@ __lit_empty i at i ty i variant i n → b {
+    ? || == ty ET_NONE ( eng_own_dtor ty ) { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        : i fty ( agg_field_ty ty variant k )
+        : i op ( eng_op ( ec + + at 4 k ) )
+        ? ( op_is_place op ) {
+            ? || == fty ET_NONE ( et_owning fty ) {
+                ? ! && && == ( pl_path op ) 0 == ( fv_kind ( pl_var op ) ) VK_TEMP ( fx_has ( pl_var op ) FX_LIT_EMPTY ) { ^ F } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // The arguments of a call by `sm` that are temporaries of their own, on some run at
 // least, which the result may hold: they go on with it.
 @ __call_temps_lent i st i sm i ops → i {
@@ -35626,7 +35644,7 @@ inline @ st_nextv i st i v → i {
             : i op ( wv_at ops k )
             ? && ( op_is_place op ) == ( pl_path op ) 0 {
                 : i v ( pl_var op )
-                ? && == ( fv_kind v ) VK_TEMP || == ( st_own st v ) OW_O ( fx_has v FX_CALL_MIXED ) { = out ( sq_add out v ) } {}
+                ? && && == ( fv_kind v ) VK_TEMP ! ( fx_has v FX_LIT_EMPTY ) || == ( st_own st v ) OW_O ( fx_has v FX_CALL_MIXED ) { = out ( sq_add out v ) } {}
             } {}
         } {}
         = e + e 1
@@ -35770,6 +35788,7 @@ inline @ st_nextv i st i v → i {
         : b dest_temp & have_dest == ( fv_kind dest ) VK_TEMP
         ? have_dest {
             ? & & == variant g_etn_F != ty ET_NONE == ( et_kind ty ) EK_OPT { ( fx_set dest FX_TEMP_NONE ) } { ( fx_clear dest FX_TEMP_NONE ) }
+            ? ( __lit_empty at ty variant n ) { ( fx_set dest FX_LIT_EMPTY ) } { ( fx_clear dest FX_LIT_EMPTY ) }
             // (What it names is this evaluation's: a loop's second round does not
             // find its first round's parameters, which would read as named twice.)
             ? != ( wv_at g_fx_litp dest ) 0 { ( wv_put g_fx_litp dest 0 ) ( fx_clear dest FX_LIT_TWICE ) } {}
@@ -36048,10 +36067,11 @@ inline @ st_nextv i st i v → i {
                             // of a block, it takes the parameter over - `ret`. Whatever
                             // name it has there, that of a join too: the block that was
                             // lent with it was released by no one, AGORA-2005.)
-                            // (A part is taken out of the literal by whoever it is given
-                            // to, `( f @ B { ? c . a f . b f } )`: NC_JOINED.)
+                            // (A part that an arm chose is taken out of the literal by
+                            // whoever it is given to, `( f @ B { ? c . a f . b f } )`:
+                            // NC_JOINED. A second name of one is not.)
                             : i boxed ? && ! param_parts && != ty ET_NONE && == ( et_kind ty ) EK_NAMED && ( et_flag ty ETF_ENUM ) ! ( et_in_slot fty ) NC_BOXED & ( wv_at g_fx_nocopy dest ) | NC_BOXED NC_MIXED
-                            ( wv_put g_fx_nocopy dest | | boxed ? && param_parts ! keeps_param NC_JOINED & ( wv_at g_fx_nocopy dest ) NC_JOINED + i 1 )
+                            ( wv_put g_fx_nocopy dest | | boxed ? && && param_parts ! keeps_param && whole == ( fv_kind ov ) VK_TEMP NC_JOINED & ( wv_at g_fx_nocopy dest ) NC_JOINED + i 1 )
                             // (a PART of a parameter: one named whole is the
                             // caller's argument, moved into the result)
                             // (…or a `: ~` name of one, `: ~ H m p  ^ @ B { m ( mk ) }`:

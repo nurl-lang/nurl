@@ -812,6 +812,7 @@ class FnCheck:
         self.call_mixed = set()  # the temporaries of calls whose result is the caller's own on some calls
         self.ret_fresh = False   # some return hands back a value of the function's own that holds something
         self.temp_none = {}      # a literal temporary -> it is an option's `None`
+        self.lit_empty = {}      # a literal temporary -> it owns nothing (nurlc's FX_LIT_EMPTY)
         self.turned = set()      # the `: ~` bindings an `=` gave a borrow since they were bound
         self.call_given = set()  # the variables given, under any name, the result of a call that may lend it
         self.var_fresh = set()   # the variables given a value of their own that is no `None`
@@ -8836,6 +8837,7 @@ class FnCheck:
             _, ty, variant, ops, site = rv
             if dest_vid is not None:
                 self.temp_none[dest_vid] = variant == "F" and ty is not None and ty[0] == "opt"
+                self.lit_empty[dest_vid] = self.is_lit_empty(ty, variant, ops)
                 # (what this literal names is this evaluation's: a loop's
                 # second round does not find its first round's parameters,
                 # which would read as named twice - review of github#2280)
@@ -9077,9 +9079,10 @@ class FnCheck:
                             nc_loans |= av.loans
                             nc_alias |= av.alias
                             self.lit_nocopy[dest_vid] = i + 1
-                            # (A part is taken out of the literal by whoever it is
-                            # given to, `( f @ B { ? c . a f . b f } )`.)
-                            if not keeps and all(a[0] in self.pidx and a[1] for a in av.alias):
+                            # (A part that an arm chose is taken out of the literal
+                            # by whoever it is given to, `( f @ B { ? c . a f . b f } )`.
+                            # A second name of one is not.)
+                            if not keeps and op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "temp" and all(a[0] in self.pidx and a[1] for a in av.alias):
                                 self.lit_joined.add(dest_vid)
                             if (variant is not None and ty[0] == "named" and not self.in_slot(fty)
                                     and not all(a[0] in self.pidx and a[1] for a in av.alias)):
@@ -9371,6 +9374,16 @@ class FnCheck:
         if self.pidx[v] in set(self.s_consumes) | set(self.summ.get(self.fn.name, {}).get("consumes", ())):
             self.lit_twice_err(min(self.twice_seen.values()), self.fn.vars[v].name)
 
+    def is_lit_empty(self, ty, variant, ops):
+        """Does a literal own nothing: `@ ?H { F }`, `@ E { W 3 }`?"""
+        if ty is None or ty[0] == "named" and ("drop__" + ty[1]) in getattr(self.prog, "fn_flags", ()):
+            return False
+        for i, op in enumerate(ops):
+            fty = self.ty_of_field(ty, variant, i)
+            if op[0] == "v" and (fty is None or self.T.owning(fty)) and not (not op[2] and self.lit_empty.get(op[1])):
+                return False
+        return True
+
     def call_temps_lent(self, st, rv):
         """The arguments of call `rv` that are temporaries of their own, on some
         run at least, which the result may hold: they go on with it."""
@@ -9379,7 +9392,7 @@ class FnCheck:
         for k, _path, kind in sm["lends"]:
             if kind == "handle" and k < len(ops) and k not in sm["consumes"] and ops[k][0] == "v" and not ops[k][2]:
                 v = ops[k][1]
-                if self.fn.vars[v].kind == "temp" and st.vals.get(v) is not None and (
+                if self.fn.vars[v].kind == "temp" and not self.lit_empty.get(v) and st.vals.get(v) is not None and (
                         st.vals[v].own == "O" or v in self.call_mixed):
                     out.add(v)
         return out
