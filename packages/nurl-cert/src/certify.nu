@@ -482,14 +482,15 @@ open A2 C
     ^ out
 }
 
-// Does the core IR say it is of format 6 or later (`version <n>`)? Format
+// Does the core IR say it is of format 7 or later (`version <n>`)? Format
 // 2 has the `init` and `unsafe` records and seven flags on a `ty` line
 // (AGORA-1068): without the version line, an IR without them cannot be
 // told from one whose program has none. Format 5 has the ownership engine's
 // answers in its `sum` lines (AGORA-1830): in an older one a function that
 // takes a parameter over may read as one that only reads it. Format 6 says
 // which function writes a text (`textw`, AGORA-2212): an older one is silent,
-// and its silence would be read as no such write.
+// and its silence would be read as no such write. Format 7 says so of a
+// function that changes what an `Arc` shares (`sharew`, AGORA-2245).
 @ cert_core_version_ok s core → b {
     : ( Vec String ) ls ( nc_lines core )
     : i n ( vec_len [String] ls )
@@ -499,7 +500,7 @@ open A2 C
             T l → {
                 ? ( string_starts_with l `version	` ) {
                     ?? ( string_to_int ( string_substr l 8 - ( string_len l ) 8 ) ) {
-                        T v → { ^ >= v 6 }
+                        T v → { ^ >= v 7 }
                         F _ → { ^ F }
                     }
                 } {}
@@ -1942,7 +1943,7 @@ open A2 C
     // a function takes over or changes; a nurlc from before, given by
     // --nurlc, leaves some out, and the function would read as a reader)
     ? ! ( cert_core_version_ok ( string_data . r1 out ) ) {
-        ^ ( __ct_fail `nurlc's core IR is of a format older than 6 (it does not say which function writes into a text, AGORA-2212): use the nurlc this nurl-cert is built with; nothing is certified` )
+        ^ ( __ct_fail `nurlc's core IR is of a format older than 7 (it does not say which function writes into what threads share, AGORA-2245): use the nurlc this nurl-cert is built with; nothing is certified` )
     } {}
     // The hashes are of the bytes the core IR was made from: nurlc prints
     // each snapshot it compiled, and certify hashes those bytes. Each file

@@ -208,6 +208,7 @@ def kKeeps : List Nat := [107, 101, 101, 112, 115]
 def kRetOwned : List Nat := [114, 101, 116, 95, 111, 119, 110, 101, 100]
 /-- `textw` (AGORA-2212). -/
 def kTextw : List Nat := [116, 101, 120, 116, 119]
+def kSharew : List Nat := [115, 104, 97, 114, 101, 119]
 /-- `ret_text` (AGORA-2170). -/
 def kRetText : List Nat := [114, 101, 116, 95, 116, 101, 120, 116]
 def kRetUnowned : List Nat := [114, 101, 116, 95, 117, 110, 111, 119, 110, 101, 100]
@@ -5256,6 +5257,14 @@ def leavesFnB : List (List W) → Nat → Bool
       else leavesFnB r d
     | [] => leavesFnB r d
 
+/-- (AGORA-2267, the translator's `__text_cell`) Does `fn` answer with raw text
+    of its own on some calls and with its parameters' on others, through an
+    owner cell (`dynCellB`)? Its result is a view, of the cell's buffer or of
+    them. -/
+def textCellB (sm : Summary) (fn : CoreFn) : Bool :=
+  fn.ret == kI8p && !startsB fn.name closureB && sm.val kRetdyn == some [49] && (sm.val kRetost).isSome &&
+    (sm.val kLkind).isSome && !borrowedB sm && !dynOwnedB sm
+
 /-- (AGORA-1625) Is the result of `fn`, a function of the program's own, a slice
     of numbers (`__dc_slice`)? Through an owner cell the fresh answer's buffer
     goes into the cell, and the result is a view. -/
@@ -5342,7 +5351,10 @@ def dcLentGo (tops : List (List W)) (vs : VTab) (np : Nat) (body : List (List W)
               !((vref o).any fun y => intTy (tyD vs y kEmpty)))) else none
           else if w2 == kCall && !rest.isEmpty then
             let sm := sumOf tops w3
-            if (sm.val kLkind).isSome && (sm.val kRetost).isNone &&
+            -- (AGORA-2267: raw text that no call of it hands over; of
+            -- `nurl_str_cat` nurlc says both that and `ret_owned=str`)
+            if sm.val kRetUnowned == some [49] && (sm.val kRetOwned).isNone && tyD vs k kEmpty == kI8p then some (.inr true)
+            else if (sm.val kLkind).isSome && (sm.val kRetost).isNone &&
                 (sm.val kRetdyn == some [49] || sm.val kRetBorrow == some [49] || (sm.val kRetlend).isSome)
             then some (.inl (lkArgs vs sm (aggOps rest))) else some (.inr false)
           else none
@@ -9323,10 +9335,11 @@ def optNoneS (c : Ctx) : M Stmt := do
 /-- (AGORA-1286) An answer through an owner cell (`__stmts_`'s `ret`): a
     parameter's, or one passed on from a call that got the function's own cell,
     is lent as it is; a fresh one goes into the cell, and the result lends its
-    payload (of a slice, a view of it); any other has no term. -/
+    payload (of a slice or raw text, a view of it); a literal, where the answer
+    is raw text, is its static text (AGORA-2267); any other has no term. -/
 def dcRetS (c : Ctx) (h : W) : M Stmt :=
   match vref h with
-  | none => M.fail
+  | none => if h == kC && c.resSlit then pure (.assign c.rslot (.slit [])) else M.fail
   | some k =>
     let n := c.body.length + 1
     let asg := Stmt.assign c.rslot (.var (c.var k))
@@ -9338,7 +9351,7 @@ def dcRetS (c : Ctx) (h : W) : M Stmt :=
     else if !dcFresh c.tops c.rvars c.np c.body n k then M.fail
     else
       let put := Stmt.assign c.np (.inr .int (c.var k))
-      if c.slo.containsK k then do
+      if c.slo.containsK k || c.resSlit then do
         let g ← M.fresh
         pure (.seq put (.letv g (.getr c.np) (.assign c.rslot (.view g))))
       else pure (.seq put (.assign c.rslot (.getr c.np)))
@@ -10826,7 +10839,7 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) (n
         -- (AGORA-1676: a number is no storage, nothing is lent from it)
         -- (AGORA-1644: raw text may point as deep in it as its type goes)
         |>.flatMap fun j => (j, .view) :: (j, .self) ::
-          (if rawLentB sm fn then [(j, .inner), (j, .share), (j, .own)]
+          (if rawLentB sm fn || textCellB sm fn then [(j, .inner), (j, .share), (j, .own)]
            -- (AGORA-2030: a part of it, answered per call: of an element, maybe)
            else if dc && lk[j]? == some 50 then [(j, .inner)] else [])
     else []
@@ -10975,7 +10988,7 @@ def ptrLendTyB : Ty → Bool
     program? -/
 def rawLentCalleeB (tops : List (List W)) (prog : List CoreFn) (f : W) : Bool :=
   match prog.findK? (·.name == f) with
-  | some cf => rawLentB (sumOf tops f) cf
+  | some cf => let sm := sumOf tops f; rawLentB sm cf || textCellB sm cf
   | none => false
 
 /-- (AGORA-1644, the translator's `__vcopy_ptrs`) Raw text handed back that
@@ -10997,6 +11010,30 @@ def vcopyPtrs (cl : CloTab) (sm : Summary) (fn : CoreFn) (vcl : List Nat) : List
           | none => [])
     else []
 
+/-- Does a summary's `rviews` name no parameter? -/
+def rvNoneB (sm : Summary) : Bool :=
+  match sm.val kRviews with
+  | none => true
+  | some v => v == [58] || v == []
+
+/-- (AGORA-2267, the translator's `__rptr_lends` of a body) The parameters a
+    checked body's raw text points into: one nurlc marks pointing into
+    parameters (`retptr`, one at least, none past them), aliasing none on
+    every call (no `ret_alias`, no `retdyn`), each of a type A2 has. None
+    otherwise. (A stub's, which nothing holds against a body, are fewer:
+    `rptrLends`.) -/
+def rptrBody (cl : CloTab) (sm : Summary) (fn : CoreFn) : List Nat :=
+  if fn.ret != kI8p || startsB fn.name closureB || (sm.val kRetAlias).isSome || sm.val kRetdyn == some [49] ||
+      (sm.val kRetptr).isNone || !wordsBelow (sm.val kRetptr) fn.np then []
+  else
+    let js := (List.range fn.np).filterK (numIn (sm.val kRetptr))
+    if js.allK fun j => (tyOf cl (tyD fn.rvars j kEmpty)).isSome then js else []
+
+/-- (AGORA-2267) What such a text lends of each: a view of it, its handle,
+    buffer and insides, and of what it shares. -/
+def rptrBodyLends (js : List Nat) : List (Nat × Kind) :=
+  js.flatMap fun j => [(j, .view), (j, .self), (j, .inner), (j, .share), (j, .own)]
+
 /-- (AGORA-1187) Is `f` a function of the program whose borrowed result
     the subset takes: a copy of view parameters handed back (`vcopyLends` of
     its summary, its view parameters `viewParamsOf`), or a closure handed
@@ -11007,6 +11044,7 @@ def vcopyCalleeB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (f : 
   match prog.findK? (·.name == f) with
   | some cf => let sm := sumOf tops f
     !(vcopyLends sm cf (viewParamsOf cl sm cf none)).isEmpty ||
+      (borrowedB sm && rvNoneB sm && !(rptrBody cl sm cf).isEmpty) ||
       (borrowedB sm && (cloSigB (wordOf cf.ret)).isSome && cloRetViewsB sm cf.np)
   | none => false
 
@@ -11079,18 +11117,25 @@ where
     "nurl_str_ends", "nurl_str_to_int", "nurl_strdup"].mapK bytesOf
   dcReadPfx : List (List Nat) := ["vec_len__", "vec_at__", "slice_from_vec__", "slice_len__"].mapK bytesOf
 
+/-- (AGORA-2267, the translator's `__text_read`) Does library function `f`, by
+    its summary, only read the raw text it is handed at place `j`: its body was
+    walked, and it neither takes it over nor keeps it, nor a view of it? -/
+def textReadB (sm : Summary) (j : Nat) : Bool :=
+  sm.val kBodyDone == some [49] && !sumHasWord sm kSink j && !sumHasWord sm kKeeps j && !sumHasWord sm kEscapes j &&
+    sm.val kVkeeps == some [58] && sm.val kVholds == some [58]
+
 /-- (AGORA-1286, the translator's `__dc_moved`) Does the function move variable
     `x`, the answer of a call that goes through an owner cell: hand it back,
     bind or give it to another that is moved, or hand it to one that may take it
     over? -/
-def dcMoved (tops : List (List W)) (prog : List CoreFn) (body : List (List W)) : Nat → Nat → Bool
+def dcMoved (tops : List (List W)) (prog : List CoreFn) (vs : VTab) (body : List (List W)) : Nat → Nat → Bool
   | 0, _ => true
   | f + 1, x => body.anyK fun l => (idxFrom 0 l).anyK fun (q, w) => w == varW x && (
       let w0 := l.headD 0
       (w0 == kRet || w0 == kRetnx) ||
       (decide (q > 0) && l.getD (q - 1) 0 == kUse &&
         (match q == 3 && w0 == kLet, idOf (l.getD 1 0) with
-          | true, some y => y == x || dcMoved tops prog body f y
+          | true, some y => y == x || dcMoved tops prog vs body f y
           | _, _ => true)) ||
       (w0 == kAssign && q == 1) ||
       (match (idxFrom 0 l).findK? (·.2 == kCall) with
@@ -11100,7 +11145,7 @@ def dcMoved (tops : List (List W)) (prog : List CoreFn) (body : List (List W)) :
             | some cf => let j := q - cp - 3
               let fl := baseFlags cf.rvars j
               bitB fl 1 || bitB fl 2 || (decide (j < cf.np) && sinkP (sumOf tops g) j)
-            | none => !dcReadsB g)
+            | none => !(dcReadsB g || (tyD vs x kEmpty == kI8p && textReadB (sumOf tops g) (q - cp - 3))))
         | none => false))
 
 /-- (AGORA-1286) `l`, the `let` of a call: if of such an answer, it is not
@@ -11109,7 +11154,7 @@ def dcCallOk (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (dc : Boo
     (l : List W) : Bool :=
   match l with
   | _ :: w1 :: _ :: g :: _ => !dynCellCall cl prog tops g || (match idOf w1 with
-      | some x => (dc && dcPassedB tops fn.rvars fn.np fn.body x) || !dcMoved tops prog fn.body (fn.body.length + 1) x
+      | some x => (dc && dcPassedB tops fn.rvars fn.np fn.body x) || !dcMoved tops prog fn.rvars fn.body (fn.body.length + 1) x
       | none => false)
   | _ => true
 
@@ -11227,6 +11272,15 @@ def textWrittenB (tops : List (List W)) (name : W) : Bool := (sumOf tops name).v
 
 example : kTextw = bytesOf "textw" := by decide +kernel
 
+/-- (AGORA-2245, the translator's `__share_written`) Does `fn` change in place
+    what an `Arc` shares or a `% Frozen` handle lends (`sharew=1`, which
+    nurlc's engine refuses, through any calls)? Another thread may read it at
+    that moment, and a stub that changes nothing through a borrow
+    (`libNoThruB`) does not say that it writes: no term, and no stub. -/
+def shareWrittenB (tops : List (List W)) (name : W) : Bool := (sumOf tops name).val kSharew == some [49]
+
+example : kSharew = bytesOf "sharew" := by decide +kernel
+
 /-- A function of the subset as A2's `Fn` (`__fn_init`, `__lean`): its
     variables, parameters and result numbers, buffers, views or closures
     (`tyOf`); a closure's code by `cloFnElab`. -/
@@ -11234,6 +11288,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     (tv : List Nat := []) : Option (Fn × List (Nat × Nat)) := do
   let fn := fn.nf
   if textWrittenB tops fn.name then none
+  if shareWrittenB tops fn.name then none
   let lets := headNF (letLines fn.body)
   -- (AGORA-1187: a slice literal's temporary and binding, an owned buffer)
   let slo := headNF (slicesOf cl prog tops fn lets)
@@ -11278,15 +11333,15 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   -- `lit_only`). Any other borrowed result is refused (stricter: the
   -- translator takes one lent from the parameters `rviews` names). A
   -- closure's code is left to the rule below (stricter).
-  let rvNone := match sm.val kRviews with
-    | none => true
-    | some v => v == [58] || v == []
+  let rvNone := rvNoneB sm
   let lit := fn.ret == kI8p && borrowedB sm && rvNone && !startsB fn.name closureB && litOnlyB fn.rvars fn.body
   let views := headNF <| viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog cl f || rawLentCalleeB tops prog f || vecAtNumB tops cl f) (fn.body.length + 1)
     (viewParamsOf cl sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   -- (AGORA-1187) or a copy of the view parameters it names (`vcopyLends`):
   -- a view of what each of them views
   let vcl := if borrowedB sm && rvNone && !lit then vcopyLends sm fn views else []
+  -- (AGORA-2267) or text out of the parameters `retptr` names (`rptrBody`)
+  let rpl := if borrowedB sm && rvNone && !lit && vcl.isEmpty then rptrBody cl sm fn else []
   -- (AGORA-1187) a closure handed back holding views of parameters it was
   -- handed (`cloRetViewsB`): an owned closure whose result holds them
   -- (`retHolds`), not a borrowed result
@@ -11297,8 +11352,8 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   -- (AGORA-1187) a struct handed back holding views of raw-text parameters
   -- it keeps only there (`svrKs`): an owned result that holds them
   let svr := svrKs sm fn
-  if borrowedB sm && !lit && vcl.isEmpty && !rawc && !clov && !clol && svr.isEmpty && !lentSliceB sm fn then none
-  let (rt, slice) := if lit || !vcl.isEmpty || rawc then (Ty.slice .int, true) else (rt, slice)
+  if borrowedB sm && !lit && vcl.isEmpty && rpl.isEmpty && !rawc && !clov && !clol && svr.isEmpty && !lentSliceB sm fn then none
+  let (rt, slice) := if lit || !vcl.isEmpty || !rpl.isEmpty || rawc then (Ty.slice .int, true) else (rt, slice)
   let prmIds := (fn.vars.filterK (·.2.1 == 0)).mapK (·.1)
   let (own, lends) ← if lit then pure (false, [])
     else if rawc then
@@ -11307,12 +11362,13 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
          fun e => (e.2 + 1, Kind.view))))
     else if !vcl.isEmpty then
       pure (false, (vcl.mapK fun j => (j, Kind.view)) ++ vcopyPtrs cl sm fn vcl)
+    else if !rpl.isEmpty then pure (false, rptrBodyLends rpl)
     else (lentSig sm fn own slice (numsProdB rt) dc).mapK fun q =>
-      if q.2.isEmpty || rawLentB sm fn then q else (q.1, elemLends1 cl fn rt q.2)
+      if q.2.isEmpty || rawLentB sm fn || textCellB sm fn then q else (q.1, elemLends1 cl fn rt q.2)
   if (slice || dc) && own then none
   let lends := if dc then lends ++ [(fn.np, Kind.inner)] else lends
   -- (AGORA-1644) raw text lent on every call: a view
-  let rt := if !own && rawLentB sm fn then Ty.slice .int else rt
+  let rt := if !own && (rawLentB sm fn || textCellB sm fn) then Ty.slice .int else rt
   if !(fn.body.allK opsOk) then none
   if !(lets.allK fun l => match l with
       | _ :: _ :: w2 :: _ => !(w2 == kCall) || (letCallOk tops prog cl l && dcCallOk tops prog cl dc fn l)
@@ -11326,7 +11382,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | _ => none
   let lh := headNF <| lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, headNF (eachIds fn.body), headNF (viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f)), cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], lit || rawc || !vcl.isEmpty || rawLentB sm fn, [], [], false, false, [], false, [], false, [], [], []⟩
+    fn.np, none, tops, sv, tv, [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], lit || rawc || !vcl.isEmpty || !rpl.isEmpty || rawLentB sm fn || textCellB sm fn, [], [], false, false, [], false, [], false, [], [], []⟩
   -- (the temporaries are A2 numbers, which an owner cell shifts by one)
   let c := { c with inl := lends.foldrK (fun e acc => if e.2 == .inner then e.1 :: acc else acc) [],
                       mv := headNF (mvOf { c with dc := dc } fn.body), slo := slo, slp := slp, dc := dc,
@@ -11963,6 +12019,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- (AGORA-1299) a null or zeroed Box: no stub (`boxUnvaluedB`)
   if boxUnvaluedB fn.name then none
   if textWrittenB tops fn.name then none
+  if shareWrittenB tops fn.name then none
   -- (AGORA-1091) a raw-text parameter the function keeps (`keeps`, not a
   -- `sink`): a stub's signature cannot say what it keeps (`__fn_stub`)
   let sk := sumOf tops fn.name
@@ -12022,10 +12079,10 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- (AGORA-1193) a slice handed back is assumed only as nurlc marks it
   -- lent (`lentSig`): a borrow of the parameters `lkind` names
   let (own, lends) ← if rpl.isEmpty then (lentSig sm fn own slice (numsProdB rt) dc).mapK (fun q =>
-      if q.2.isEmpty || rawLentB sm fn then q else (q.1, elemLends1 cl fn rt q.2))
+      if q.2.isEmpty || rawLentB sm fn || textCellB sm fn then q else (q.1, elemLends1 cl fn rt q.2))
     else pure (false, rpl.flatMap fun j => [(j, Kind.view), (j, .self), (j, .inner)])
   if stat && !lends.isEmpty then none
-  let (rt, own) := if stat || !rpl.isEmpty || (!own && rawLentB sm fn) then (Ty.slice .int, false) else (rt, own)
+  let (rt, own) := if stat || !rpl.isEmpty || (!own && (rawLentB sm fn || textCellB sm fn)) then (Ty.slice .int, false) else (rt, own)
   if (slice || dc) && own then none
   let lends := if dc then lends ++ [(fn.np, Kind.inner)] else lends
   let views := headNF <| viewVars fn.rvars fn.body (fun f => staticViewB (sumOf tops f) || vcopyCalleeB tops prog cl f || rawLentCalleeB tops prog f || vecAtNumB tops cl f) (fn.body.length + 1)
