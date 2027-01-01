@@ -6369,7 +6369,7 @@ $ `tv_envj.nu`
     : LlFn f07 ?? asked { T g → g F → f02 }
     : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f07 ) { T g → g F → f07 }
     // (AGORA-2238) the registration of what has nothing to release
-    : LlFn f06 ?? ? journal ( tz_norm ctx m f03 F ( tj_own_envs f03 \ s c → b { ^ ( __tv_ret_strict ctx c ) } ) ) @ ?LlFn { F } { T g → g F → f03 }
+    : LlFn f06 ?? ? && journal ( tz_any f03 F ) ( tz_norm ctx m f03 F ( tj_own_envs f03 \ s c → b { ^ ( __tv_ret_strict ctx c ) } ) ) @ ?LlFn { F } { T g → g F → f03 }
     : LlFn f05 ?? ( tow_same_flag m f06 ) { T g → g F → f06 }
     // (AGORA-2156) a handle's destructor that lets its block go takes the handle over
     : LlFn f04 ?? ( tb_norm f05 m ctx ) { T g → g F → f05 }
@@ -6387,7 +6387,7 @@ $ `tv_envj.nu`
     : ~ LlFn cur f00
     // (AGORA-2238) a destructor's parameter with nothing in it to release
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a journal registration of a slot the model does not track` ) {
-        ?? ( tz_norm ctx m cur T ( map_new [String i] ) ) {
+        ?? ? ! ( tz_any cur T ) @ ?LlFn { F } ( tz_norm ctx m cur T ( map_new [String i] ) ) {
             T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }

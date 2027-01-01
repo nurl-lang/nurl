@@ -2563,6 +2563,21 @@ pnc1 a_field_s_old_value_taken_over_by_another_helper "validated 0," '' __nurl_f
 # (…what goes wrong on a way that no run may come to is no fault shown: no answer, and no mismatch)
 "$NURLC" "$ROOT/compiler/tests/vec_ctl_param.nu" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$ROOT/compiler/tests/vec_ctl_param.nu" > "$TMP/pnc.core"
 pnc1 a_field_s_old_value_taken_over_and_handed_on "validated 0, unsupported 1, mismatch 0" '' __nurl_fn.take
+# (AGORA-2251) One value is not in two places: what is released for the old one is not the new one, and a field whose
+# value a slot took is emptied
+"$NURLC" "$TKO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TKO" > "$TMP/pnc.core"
+pnc1 a_new_value_let_go_for_the_old_one "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/\(store %Box__BtNode \)%r[0-9]*\(, ptr %r[0-9]*\n  store %Box__BtNode \(%r[0-9]*\),\)/\1\3\2/;n;s/(i1 %r[0-9]*,/(i1 true,/}}' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_not_emptied_whose_value_is_taken "validated 0," '{/^  store %Box__BtNode zeroinitializer, ptr %r[0-9]*$/d}' __nurl_fn.btree_set__Res__i64
+# …and where a call panics, a closure's environment is in the journal once while it is the function's
+NVP="$D/an_environment_where_a_call_panics.nu"
+"$NURLC" "$NVP" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NVP" > "$TMP/pnc.core"
+pnc1 an_argument_s_environment_in_the_journal "$ONE" '' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_in_no_journal "validated 0," '{/@nurl_journal_/d}' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_journaled_as_none "validated 0," 's/^  store i8\* %r1, ptr \(%j[0-9]*\)$/  store i8* null, ptr \1/' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_journaled_twice "validated 0," 's/^  store i8\* %r1, ptr \(%j[0-9]*\)$/&\n  %jz = alloca i8*\n  store i8* %r1, ptr %jz\n  call void @nurl_journal_push_drop2(ptr %jz, ptr null, ptr @nurl_jdrop_cloenv)/' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_journaled_once_it_is_gone "validated 0," '{/@nurl_journal_forget_slot/d; s/^  call void @nurl_closure_drop(i8\* %r1)$/&\n  %zz = call i64 @__nurl_fn.risky(i64 1)\n  call void @nurl_journal_forget_slot(ptr %j2)/}' __nurl_fn.fresh_arg
+pnc1 a_name_s_environment "$ONE" '' __nurl_fn.held
+pnc1 a_name_s_environment_that_its_mark_does_not_say "validated 0," 's/^  store i8\* %r1, i8\*\* \(%r[0-9]*\)$/  store i8* null, i8** \1/' __nurl_fn.held
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

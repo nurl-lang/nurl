@@ -480,6 +480,7 @@ $ `tv_glue.nu`
 // and what is put in memory (`store T %n, T* %p`) is not in the slot that `@__nurl_rawdrop.<n>` lets go next:
 // that one is for the old value.
 @ tp_in_two LlMod m TvCtx ctx LlFn f → s {
+    ? ! ( __tp_two_asked f ) { ^ `` } {}
     : TpIn in ( __tp_in f )
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
@@ -495,6 +496,33 @@ $ `tv_glue.nu`
         = b + b 1
     }
     ^ ``
+}
+
+// Is there a line that tp_in_two asks of: such a release, or a flag put up behind the store of a value that the
+// line above loads? (Few functions have one.)
+@ __tp_two_asked LlFn f → b {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ b loaded F
+        : ~ b held F
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? ( string_starts_with l `  %` ) { = loaded ( string_contains l ` = load %` ) = held F } {
+                ? ( string_starts_with l `  store i1 ` ) { ? && held || ( string_starts_with l `  store i1 1,` ) ( string_starts_with l `  store i1 true,` ) { ^ T } {} } {
+                    ? ( string_starts_with l `  store ` ) { ? && loaded ( string_starts_with l `  store %` ) { = held T } { ? ! ( string_contains l ` zeroinitializer, ` ) { = held F } {} } } {
+                        ? ( string_starts_with l `  call void @__nurl_rawdrop.` ) { ^ T } {}
+                        ? ! ( string_starts_with l `  call void @nurl_journal_` ) { = held F } {}
+                    }
+                    = loaded F
+                }
+            }
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
 }
 
 // `call void @__nurl_rawdrop.<n>(i1 …, ptr %s)` on line `j`: is what the block put in `%s` last put in memory,

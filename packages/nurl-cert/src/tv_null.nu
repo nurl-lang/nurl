@@ -37,7 +37,7 @@ $ `tv_path.nu`
 // value with nothing in it (asked of a function whose walk does not follow its parameter: one that
 // does reads the registration as the owner's). None where it has no such.
 @ tz_norm TvCtx ctx LlMod m LlFn f b glue ( HashMap String i ) envs → ?LlFn {
-    ? || ! ( __tz_any f glue ) ! ( ll_plain f ) { ^ @ ?LlFn { F } } {}
+    ? ! ( ll_plain f ) { ^ @ ?LlFn { F } } {}
     // (slot -> 1: every line met leaves `null` in it; 0: one may not)
     : ( HashMap String i ) slot ( map_new [String i] )
     : ( HashMap String i ) glued ( map_new [String i] )
@@ -410,8 +410,8 @@ $ `tv_path.nu`
     ^ out
 }
 
-// Does `f` register a closure's environment, a frame's table of them, or a destructor's parameter?
-@ __tz_any LlFn f b glue → b {
+// Does `f` have what tz_norm asks of? Does it register a closure's environment, a frame's table of them, or a destructor's parameter?
+@ tz_any LlFn f b glue → b {
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
