@@ -2198,7 +2198,11 @@ $ `tv_take.nu`
 // several it is.
 @ __tv_number_way TvCtx ctx LlMod m TvPtrInfo pi s v ( HashMap String i ) by i deep b addr → b {
     ? ! ( ll_is_reg v ) { ? >= ( nurl_str_find v `@` ) 0 { ( ll_map_set by `@` 1 ) } {} ^ T } {}
-    ? ( ll_map_has by v ) { ^ T } {}
+    // (asked as an address, it is asked again, and so is what it is made of: `&` tells that it was)
+    : String key ( string_from ? addr `&` `` )
+    ( string_push_str key v )
+    ? ( ll_map_has by ( string_data key ) ) { ^ T } {}
+    ( ll_map_set by ( string_data key ) 1 )
     ? > deep 24 { ^ F } {}
     ( ll_map_set by v 1 )
     ? ( ll_map_has . pi params v ) { ^ T } {}
