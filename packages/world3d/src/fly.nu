@@ -202,14 +202,16 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 
 // The corners of a part, sixteen bytes each and three to a triangle: place (within
 // `size`), how open it lies to the sky, normal, how far across its blade, colour, and
-// `__clad_byte`. Of leaves no more than `most` triangles: a share of them, each so much
-// larger.
+// `__clad_byte`. Of leaves no more than `most` triangles: a share of the blades, each as a
+// whole and so much larger.
 @ __corners inout FlyPack out Scene sc Part p f size f high i most Clad clad Crown crown i seed → i {
     : Material m ( vec_at [Material] . sc materials . p material )
     : b leaf > . m through 0.0
     : b twig & leaf ?? clad { Whole → F _ → T }
     : b spray ?? clad { Spray → T _ → F }
     : i nt ( part_triangles p )
+    // (blades: four corners and two triangles each, and nothing else)
+    : b blades & leaf == * 2 nt ( part_vertices p )
     : f share ? & leaf > nt most / # f most # f nt 1.0
 
     : f grow ( f_min 2.4 / 1.0 ( float_sqrt share ) )
@@ -218,11 +220,13 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     : ~ i made 0
     : ~ i t 0
     ~ < t nt {
-        ? & < share 1.0 >= ( rand_u01 seed t ) share { = t + t 1 continue } {}
         : i a # i ( vec_at [u32] . p idx * 3 t )
+        ? & < share 1.0 >= ( rand_u01 seed ? blades / a 4 t ) share { = t + t 1 continue } {}
         : i b2 # i ( vec_at [u32] . p idx + * 3 t 1 )
         : i c # i ( vec_at [u32] . p idx + * 3 t 2 )
-        : V3 mid ( v3_scale ( v3_add ( v3_add ( at3 . p pos a ) ( at3 . p pos b2 ) ) ( at3 . p pos c ) ) 0.3333333333 )
+        : V3 mid ? blades
+        ( v3_lerp ( at3 . p pos * 4 / a 4 ) ( at3 . p pos + * 4 / a 4 2 ) 0.5 )
+        ( v3_scale ( v3_add ( v3_add ( at3 . p pos a ) ( at3 . p pos b2 ) ) ( at3 . p pos c ) ) 0.3333333333 )
         : ~ i j 0
         ~ < j 3 {
             : i k ? == j 0 a ? == j 1 b2 c

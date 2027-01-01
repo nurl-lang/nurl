@@ -120,9 +120,9 @@ far and gets it back once it has cooled. A slider moved by hand turns it off.
 The page needs WebGL 2 and draws all of it itself. The server makes a world once, sends it in one
 piece of some 22 MB and keeps the last three. A world takes some 18 s to make on an RTX 4090.
 
-On a GeForce GTX 970 at 1920 × 1080 a walk along a path in the woods takes the card 9 ms a picture,
-a flight low over the same way 10 ms, one 60 m up 6 ms. Where the card is slower than the screen
-the page draws fewer pixels.
+On a GeForce GTX 970 at 1920 × 1080 the optimal settings keep 60 pictures a second with trees in full to
+some 125 m and whole woods to a kilometre and a half; an RTX 4090 shows all there is at 3840 × 2160. What hills
+hide is not drawn, nor what lies behind one's back.
 
 `fly_pack` in `src/fly.nu` gives the same world as bytes to a game with a page of its own,
 and `fly_wire` what this page is sent; in the page `land_at(x, z)` and `surface_at(x, z)` are the

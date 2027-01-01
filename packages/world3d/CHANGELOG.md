@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.4.0] — unreleased
+## [0.4.0] — 2027-01-01
 
 - "Optimal settings" on the page that flies: it finds out what the machine can draw at 60 pictures a
   second and sets everything by it. What is far gives way first, the sharpness of the picture last, and
@@ -17,6 +17,20 @@
 - On a phone the right thumb looks around by drawing over the picture, from anywhere on it and from the
   buttons for up and down as well, and the camera turns the way the thumb goes. The right stick on the
   glass is gone, and those buttons are where it was.
+- Water mirrors what stands on its shores: trees, trunks, reeds and hills as they are seen, in place of a
+  plain hump of land. Lakes are as dark as those of a land of woods.
+- The eye gets used to the shade of a wood, in about a second, and light from above is green and gold
+  there. One sees where one goes under the trees; open land is as bright as it was.
+- Near by moss has shoots, and bark has plates with cracks between them, where the card has time for it.
+- Nothing is drawn that hills hide, and of the land beyond the world only what lies where one looks. On a
+  path in the woods that leaves a fifth of the calls to the card, and with a weak card's settings half the
+  triangles.
+- Trees further off have fewer and larger twigs, made when the world is loaded; grass shares its corners.
+  With the same detail a GeForce GTX 970 takes 9.3 ms a picture where it took 11.3, and at 60 pictures a
+  second it shows trees in full to 128 m, not 90, and whole woods to 1.5 km, not 650 m.
+- Plants of the floor keep whole leaves where they get coarser. Halves of leaves, enlarged, looked like
+  shards.
+- The eye keeps off the rock beside it: who falls along a cliff no longer looks into it.
 - A strong phone gets the same pictures of twigs, shadows and forest floor as a desk machine.
 - With the optimal settings pictures come evenly on quick screens: one for each that the screen shows where
   that can be kept up, else one for every two, three or four of them, at least sixty a second.

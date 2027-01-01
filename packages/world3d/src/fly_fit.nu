@@ -92,7 +92,7 @@ function fit_step(ms) {
 }
 const fit_words = () => { const v = levels(fit.q); return fit.q >= 1 ? 'Full graphics, ' + (fit.every === 1 && fit.goal < 15 ? Math.round(1000 / fit.goal) : 60) + ' pictures a second' : 'Trees in full to ' + Math.round(v.trees) + ' m, whole woods to ' + Math.round(v.wood / 10) * 10 + ' m, grass to ' + Math.round(v.grass) + ' m, ' + Math.round(v.scale * 100) + ' % sharp'; };
 $('fit').onclick = async () => { if (fit.busy || !alive) return; fit.on = true; $('fit').disabled = true; await fit_now(); $('fit').disabled = false; shown_set(); say(fit_words()); };
-had_fit(); if (fit.on) fit_to(fit.q); else measured();
+had_fit(); suited(); if (fit.on) fit_to(fit.q); else measured();
 </script>
 `
 }
