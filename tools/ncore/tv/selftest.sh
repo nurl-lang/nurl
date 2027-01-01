@@ -2513,6 +2513,7 @@ pnc1 a_part_of_memory_emptied_before "validated 0," 's/^  %r[0-9]* = load %H2CSt
 pnc1 a_part_of_memory_that_is_a_global_s "validated 0," 's/^\(  %r[0-9]* = load %H2CStream, \)%H2CStream\* %r[0-9]*$/\1ptr @.str.0/' "$HGS"
 pnc1 a_part_of_memory_let_go_by_its_number "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  %zp = ptrtoint %H2ClientImpl* %.c to i64\n  call void @__nurl_fn.rcbox_release__H2ClientImpl(i64 %zp)\n&/' "$HGS"
 pnc1 a_part_of_memory_at_a_number "validated 0," 's/^\(  %r[0-9]* = load %H2CStream, %H2CStream\* \)%r[0-9]*$/  %zq = inttoptr i64 4096 to %H2CStream*\n\1%zq/' "$HGS"
+pnc1 a_part_of_memory_at_a_number_worked_out "validated 0," 's/^\(  %r[0-9]* = load %H2CStream, %H2CStream\* \)%r[0-9]*$/  %za = add i64 4000, 96\n  %zq = inttoptr i64 %za to %H2CStream*\n\1%zq/' "$HGS"
 pnc1 a_part_of_memory_at_an_address_that_is_another_s_number "validated 0," 's/^  ret %H2CStream %r[0-9]*$/  %zq = inttoptr i64 %.idx to %H2CStream*\n  %zr = load %H2CStream, %H2CStream* %zq\n  ret %H2CStream %zr/' "$HGS"
 sed -i "s/^\(sum\t${HGS#__nurl_fn.}\t.*\tlkind=\)20/\102/" "$TMP/pnc.core"
 pnc1 a_part_of_another_than_the_one_that_is_lent "validated 0," '' "$HGS"
@@ -2530,6 +2531,7 @@ pnc1 an_environment_in_the_journal_not_known_to_be_none "validated 0," '{/^  sto
 pnc1 an_environment_in_the_journal_known_to_be_none_too_late "validated 0," '{/^  store i8\* null, /d; s/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), ptr null, ptr @nurl_jdrop_cloenv)$/&\n  store i8* null, ptr \1/}' __nurl_fn.take
 pnc1 an_environment_in_a_slot_written_to_by_way_of_a_table "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), ptr null, ptr @nurl_jdrop_cloenv)$/  %__jc2 = alloca ptr\n  store ptr \1, ptr %__jc2\n  %zp = load ptr, ptr %__jc2\n  %zq = call i8* @nurl_closure_clone(i8* null)\n  store ptr %zq, ptr %zp\n&/' __nurl_fn.take
 pnc1 an_environment_in_the_journal_twice_and_taken_out_once "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr %j[0-9]*, ptr null, ptr @nurl_jdrop_cloenv)$/&\n&/' __nurl_fn.take
+pnc1 a_registration_of_another_release_and_one_word_more "validated 0," 's/^\(  call void @nurl_journal_push_drop2(ptr %j[0-9]*, ptr null, \)ptr @nurl_jdrop_cloenv)$/\1ptr @nurl_closure_drop, ptr @nurl_jdrop_cloenv)/' __nurl_fn.take
 pnc1 an_environment_in_a_slot_of_a_name_with_a_dash "validated 0," '{s/%j\([0-9][0-9]*\)/%j-\1/g; s/^  store i8\* null, ptr \(%j-[0-9]*\)$/  %zq = call i8* @nurl_closure_clone(i8* null)\n  store i8* %zq, ptr \1/}' __nurl_fn.take
 pnc1 an_environment_in_a_slot_named_as_the_frame_s_table "validated 0," '{s/%j\([0-9][0-9]*\)/%__jc2/g; s/^  call void @nurl_journal_push_drop2(ptr %__jc2, .*$/  %zq = call i8* @nurl_closure_clone(i8* null)\n  store ptr %zq, ptr %__jc2\n&/}' __nurl_fn.take
 "$NURLC" "$NUF" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUF" > "$TMP/pnc.core"

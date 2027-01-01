@@ -2148,7 +2148,7 @@ $ `tv_take.nu`
     : String l ( __tv_as_line d )
     : LlLoad ld ( ll_parse_load ( string_data l ) )
     ? == . ld status 1 {
-        ? ( tl_number . ld ty ) { ( ll_map_del by v ) ^ ( __tv_number_way ctx m pi v by + deep 1 ) } {}
+        ? ( tl_number . ld ty ) { ( ll_map_del by v ) ^ ( __tv_number_way ctx m pi v by + deep 1 F ) } {}
         ? ! ( __tv_in_frame pi ( string_data . ld ptr ) ) { ^ ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by + deep 1 ) } {}
         // (a slot that is given one value and no other)
         : String one ( __tv_one_stored pi ( string_data ( __tv_addr_root pi ( string_data . ld ptr ) ) ) )
@@ -2167,10 +2167,12 @@ $ `tv_take.nu`
             : String w ( ll_last_word a )
             // (a number may be a handle's word: whose it is counts, too)
             ? ( tl_number ( __tv_typed_ty a ) ) {
-                ? ! ( __tv_number_way ctx m pi ( string_data w ) by + deep 1 ) { ( ll_map_set by `?` 1 ) } {}
+                ? ! ( __tv_number_way ctx m pi ( string_data w ) by + deep 1 F ) { ( ll_map_set by `?` 1 ) } {}
             } { ? ! ( __tv_lent_way ctx m pi ( string_data w ) by + deep 1 ) { ^ F } {} }
             = k + k 1
         }
+        // (a source, if of no parameter's: what the program keeps under a number)
+        ( ll_map_set by `#` 1 )
         ^ T
     } {}
     // (an address kept as a number)
@@ -2179,7 +2181,7 @@ $ `tv_take.nu`
         : String w ( ll_last_word ( string_data ( string_substr d 0 ? > to 0 to 0 ) ) )
         // (a number written there is nobody's address)
         ? ! ( ll_is_reg ( string_data w ) ) { ( ll_map_set by `@` 1 ) } {}
-        ^ && > to 0 ( __tv_number_way ctx m pi ( string_data w ) by + deep 1 )
+        ^ && > to 0 ( __tv_number_way ctx m pi ( string_data w ) by + deep 1 T )
     } {}
     : String root ( __tv_addr_root pi v )
     ? ! ( nc_is root v ) { ^ ( __tv_lent_way ctx m pi ( string_data root ) by + deep 1 ) } {}
@@ -2192,8 +2194,9 @@ $ `tv_take.nu`
 }
 
 // What number `v` is worked out of, added to `by`: an address may be kept as one, and a handle's word is one.
-// Not known where a slot on the way is given more than one value.
-@ __tv_number_way TvCtx ctx LlMod m TvPtrInfo pi s v ( HashMap String i ) by i deep → b {
+// Not known where a slot on the way is given more than one value, nor, where it is an address (`addr`), which of
+// several it is.
+@ __tv_number_way TvCtx ctx LlMod m TvPtrInfo pi s v ( HashMap String i ) by i deep b addr → b {
     ? ! ( ll_is_reg v ) { ? >= ( nurl_str_find v `@` ) 0 { ( ll_map_set by `@` 1 ) } {} ^ T } {}
     ? ( ll_map_has by v ) { ^ T } {}
     ? > deep 24 { ^ F } {}
@@ -2205,8 +2208,11 @@ $ `tv_take.nu`
     ? == . ld status 1 {
         ? ! ( __tv_in_frame pi ( string_data . ld ptr ) ) { ^ ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by + deep 1 ) } {}
         : String one ( __tv_one_stored pi ( string_data ( __tv_addr_root pi ( string_data . ld ptr ) ) ) )
-        ^ && > ( string_len one ) 0 ( __tv_number_way ctx m pi ( string_data one ) by + deep 1 )
+        ^ && > ( string_len one ) 0 ( __tv_number_way ctx m pi ( string_data one ) by + deep 1 addr )
     } {}
+    // (an address that is one of several: a number written beside is nobody's)
+    : String nd ( string_trim ( vec_at [String] . pi def_rhs di ) )
+    ? && addr || ( string_starts_with nd `phi ` ) ( string_starts_with nd `select ` ) { ^ F } {}
     // (a global's address among them: nobody's)
     ? && ! ( __tv_is_call_rhs ( vec_at [String] . pi def_rhs di ) ) ( string_contains ( vec_at [String] . pi def_rhs di ) `@` ) { ( ll_map_set by `@` 1 ) } {}
     // (every register that the line names: a type's or a label's name is none)
@@ -2216,7 +2222,7 @@ $ `tv_take.nu`
     ~ < k ( vec_len [String] rs ) {
         : s r ( string_data ( vec_at [String] rs k ) )
         ? || ( ll_map_has . pi params r ) >= ( ll_map_get . pi def_idx r ) 0 {
-            ? || ( ll_map_has . pi local r ) ! ( __tv_number_way ctx m pi r by + deep 1 ) { ^ F } {}
+            ? || ( ll_map_has . pi local r ) ! ( __tv_number_way ctx m pi r by + deep 1 addr ) { ^ F } {}
         } {}
         = k + k 1
     }
@@ -13108,12 +13114,14 @@ $ `tv_take.nu`
                                                 // lives as long as any. Not by a global's address, or one written as a number)
                                                 : b named ( ll_map_has . ctx lend_of fkey )
                                                 ? && named ( ll_map_has by `@` ) { = is_there F } {}
+                                                : ~ b theirs || ! named ( ll_map_has by `#` )
                                                 : ~ i pj 0
                                                 ~ && is_there < pj ( vec_len [String] . f params ) {
                                                     : b reached || ( ll_map_has by `?` ) ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) )
-                                                    ? && && named reached ! ( tv_result_lends ctx fkey pj ) { = is_there F } {}
+                                                    ? && named ( tv_result_lends ctx fkey pj ) { ? ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) ) { = theirs T } {} } { ? && named reached { = is_there F } {} }
                                                     = pj + pj 1
                                                 }
+                                                = is_there && is_there theirs
                                                 = pj 0
                                                 ~ && is_there < pj ( vec_len [i] param_slots ) {
                                                     ? ( ll_map_has by ( string_data ( vec_at [String] . f params ( vec_at [i] param_index pj ) ) ) ) {

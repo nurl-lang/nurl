@@ -49,9 +49,9 @@ $ `tv_path.nu`
         ~ < j ( vec_len [String] ls ) {
             : String l ( __tz_word ( vec_at [String] ls j ) F )
             ? ( __tz_pushes l `nurl_jdrop_cloenv` ) { ( ll_map_set slot ( string_data ( __tz_slot l ) ) 1 ) } {}
-            : i gl ( nurl_str_find ( string_data l ) `, ptr @__jglue_` )
-            ? && ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) > gl 0 {
-                : String ty ( string_substr l + gl 15 - ( string_len l ) + gl 16 )
+            : String rel ( __tz_release l )
+            ? ( string_starts_with rel `ptr @__jglue_` ) {
+                : String ty ( string_substr rel 13 - ( string_len rel ) 13 )
                 : String s ( __tz_slot l )
                 ? && && glue ( __tz_glue_empty ctx m ( string_data ty ) ) != 0 ( ll_map_get glued ( string_data s ) ) { ( ll_map_set glued ( string_data s ) 1 ) } { ( ll_map_set glued ( string_data s ) 0 ) }
             } { ? ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) { ( ll_map_set glued ( string_data ( __tz_slot l ) ) 0 ) } {} }
@@ -152,7 +152,7 @@ $ `tv_path.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] . blk lines ) {
             : String l ( __tz_word ( vec_at [String] . blk lines j ) && table ( string_contains ( vec_at [String] . blk lines j ) `%__jc` ) )
-            : b reg || ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) ( __tz_forgets l )
+            : b reg || > ( string_len ( __tz_release l ) ) 0 ( __tz_forgets l )
             ? || && reg || == 1 ( ll_map_get slot ( string_data ( __tz_slot l ) ) ) == 1 ( ll_map_get glued ( string_data ( __tz_slot l ) ) ) && table ( string_contains l `%__jc` ) { = any T } {
                 ( vec_push [String] out ( string_clone ( vec_at [String] . blk lines j ) ) )
             }
@@ -167,10 +167,27 @@ $ `tv_path.nu`
 
 // Is `l` a registration of a slot whose release is `@glue`?
 @ __tz_pushes String l s glue → b {
-    : String end ( string_from `, ptr @` )
-    ( string_push_str end glue )
-    ( string_push_str end `)` )
-    ^ && ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) ( string_ends_with l ( string_data end ) )
+    : String want ( string_from `ptr @` )
+    ( string_push_str want glue )
+    ^ ( string_eq ( __tz_release l ) want )
+}
+
+// What a registration names as its release, `ptr @…`, where the line is one and nothing more: the slot, its
+// flag or `null`, and the release. Empty else.
+@ __tz_release String l → String {
+    ? ! ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) { ^ ( string_new ) } {}
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ? != 3 ( vec_len [String] . c raw_args ) { ^ ( string_new ) } {}
+    : String flag ( string_trim ( vec_at [String] . c raw_args 1 ) )
+    : String rel ( string_trim ( vec_at [String] . c raw_args 2 ) )
+    : String whole ( string_from `call void @nurl_journal_push_drop2(ptr ` )
+    ( string_push_str whole ( string_data ( __tz_slot l ) ) )
+    ( string_push_str whole `, ` )
+    ( string_push_str whole ( string_data flag ) )
+    ( string_push_str whole `, ` )
+    ( string_push_str whole ( string_data rel ) )
+    ( string_push_str whole `)` )
+    ^ ? && && ( string_eq l whole ) ( string_starts_with rel `ptr @` ) || ( nc_is flag `ptr null` ) ( string_starts_with flag `ptr %` ) rel ( string_new )
 }
 
 // On every way through `f`: is slot `s` registered only where it is not, its registration ended only where it
