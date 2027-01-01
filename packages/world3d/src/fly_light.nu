@@ -16,7 +16,7 @@ layout(std140) uniform Frame {
     vec4 land;              // side, places a side, squares a side, haze
     vec4 sky_mix;           // between the two cloud pictures; cover; wind
     vec4 under;             // how much water there is over the eye, m; 0: the eye is in the air; where the map of paths begins, and one over its side
-    vec4 ages;              // how old the two cloud pictures are, s; z: 1 where the card has time for what is small and near
+    vec4 ages;              // how old the two cloud pictures are, s
 };
 uniform sampler2D t_tread; uniform sampler2D t_height, t_water, t_normal, t_kinds, t_sky, t_cloud_a, t_cloud_b, t_shade, t_detail;
 uniform sampler3D t_noise;
@@ -250,10 +250,12 @@ void main() {
         float moss = smoothstep(0.10, 0.34, s.r) * (1.0 - 0.72 * smoothstep(0.62, 0.84, s.r)) * smoothstep(0.26, 0.50, p + 0.30 * (q - 0.5) + 0.12) * (1.0 - bog);
         vec3 moss_c = mix(vec3(0.062, 0.082, 0.016), vec3(0.105, 0.112, 0.022), smoothstep(0.40, 0.62, fine.b)); // (green peat moss, yellow where it is wettest, brown and red on the tussocks)
         vec3 peat = moss_c; if (bog > 0.005) { float t1 = texture(t_detail, v_at.zx / 11.0).b * 0.55 + texture(t_detail, (v_at.xz + v_at.zx * 0.4) / 47.0).b * 0.45; float t2 = texture(t_detail, v_at.xz / 173.0 + 0.3).b; peat = mix(vec3(0.098, 0.122, 0.030), vec3(0.150, 0.146, 0.042), smoothstep(0.40, 0.62, t2)); peat = mix(peat, vec3(0.128, 0.074, 0.036), smoothstep(0.50, 0.64, t1) * (0.35 + 0.45 * smoothstep(0.58, 0.40, t2)) * exp(-d / 900.0)); }
+#ifdef SMALL
         // near by: the shoots of moss, each with light on its tip and shade round its foot
-        float close = smoothstep(8.0, 2.2, d) * ages.z; if (close > 0.0) {
+        float close = smoothstep(8.0, 2.2, d); if (close > 0.0) {
             vec2 to; vec2 p2 = v_at.xz * 84.0 + (texture(t_detail, v_at.xz / 0.9).xy - 0.5) * 7.0; vec3 m = strewing(p2, 0.0, to); float star = m.x * (1.0 + 0.45 * cos(6.0 * atan(to.y, to.x) + 6.28 * m.z)); float tip = 1.0 - smoothstep(0.05, 0.85, star);
             float clump = texture(t_detail, v_at.xz / 0.62).b; float deep = (0.52 + 0.85 * tip) * (0.80 + 0.40 * m.z) * (0.62 + 0.76 * clump); float soft = min(moss + bog * 0.8 + 0.3, 1.0) * close; grainy = mix(grainy, deep * 1.05, soft); lean = -to * 0.5 * soft; base *= mix(1.0, deep * 1.05, close * 0.7); }
+#endif
         base = mix(base, base * vec3(0.72, 0.62, 0.50), smoothstep(0.78, 0.95, s.r)); base = mix(base, moss_c * grainy, moss * 0.88); base = mix(base, vec3(0.118, 0.124, 0.098) * grainy, lichen * 0.80); base = mix(base, peat * grainy, bog * 0.9);
         c += (k.y + k.z) * base;
     }
@@ -364,8 +366,10 @@ void main() {
         float d = distance(v_at, eye.xyz); own = grown_over(own, n, d); float near = 1.0 - smoothstep(18.0, 45.0, d); if (near > 0.0) {
             float turn = atan(n.z, n.x); float l = max(0.0, log2(d * 0.45)); float white = smoothstep(0.16, 0.30, own.g); float a = textureLod(t_detail, vec2(turn * 0.42, v_at.y * 0.16), l).b; float b = textureLod(t_detail, vec2(turn * 0.95 + 0.3, v_at.y * 0.55), l).b;
             float rough = 0.42 + 1.15 * smoothstep(0.30, 0.66, a * 0.6 + b * 0.4); float scar = smoothstep(0.56, 0.66, 0.70 * textureLod(t_detail, vec2(turn * 0.045, v_at.y * 3.4), l).b + 0.30 * textureLod(t_detail, vec2(turn * 0.15 + 0.6, v_at.y * 11.0), l).b); own *= mix(1.0, mix(rough, 1.0 - 0.78 * scar, white), near);
+#ifdef SMALL
             // (from a few steps off its plates are seen, and the cracks between them; less so up where a pine's bark is thin and red)
-            float close = ages.z * smoothstep(9.0, 2.5, d) * (1.0 - white) * (1.0 - smoothstep(0.35, 0.8, abs(n.y))); if (close > 0.0) { vec2 to; vec3 m = strewing(vec2((turn / 6.2831853 + 0.5) * 30.0 + 0.9 * (a - 0.5), v_at.y * 7.0 + 1.6 * (b - 0.5)), 30.0, to); float thin = smoothstep(1.9, 2.8, own.r / max(own.b, 0.004)) * 0.5; own *= mix(1.0, mix(0.34, 1.0, smoothstep(0.02, 0.22, m.y)) * (0.80 + 0.45 * m.z), close * (1.0 - thin)); }
+            float close = smoothstep(9.0, 2.5, d) * (1.0 - white) * (1.0 - smoothstep(0.35, 0.8, abs(n.y))); if (close > 0.0) { vec2 to; vec3 m = strewing(vec2((turn / 6.2831853 + 0.5) * 30.0 + 0.9 * (a - 0.5), v_at.y * 7.0 + 1.6 * (b - 0.5)), 30.0, to); float thin = smoothstep(1.9, 2.8, own.r / max(own.b, 0.004)) * 0.5; own *= mix(1.0, mix(0.34, 1.0, smoothstep(0.02, 0.22, m.y)) * (0.80 + 0.45 * m.z), close * (1.0 - thin)); }
+#endif
         }
     }
     float shade = v_sky.a * map_shade(v_at, n * 2.0 + sun.xyz * 3.0, 1.0);

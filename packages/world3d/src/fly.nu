@@ -225,8 +225,8 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         : i b2 # i ( vec_at [u32] . p idx + * 3 t 1 )
         : i c # i ( vec_at [u32] . p idx + * 3 t 2 )
         : V3 mid ? blades
-            ( v3_lerp ( at3 . p pos * 4 / a 4 ) ( at3 . p pos + * 4 / a 4 2 ) 0.5 )
-            ( v3_scale ( v3_add ( v3_add ( at3 . p pos a ) ( at3 . p pos b2 ) ) ( at3 . p pos c ) ) 0.3333333333 )
+        ( v3_lerp ( at3 . p pos * 4 / a 4 ) ( at3 . p pos + * 4 / a 4 2 ) 0.5 )
+        ( v3_scale ( v3_add ( v3_add ( at3 . p pos a ) ( at3 . p pos b2 ) ) ( at3 . p pos c ) ) 0.3333333333 )
         : ~ i j 0
         ~ < j 3 {
             : i k ? == j 0 a ? == j 1 b2 c

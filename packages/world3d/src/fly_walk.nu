@@ -41,6 +41,8 @@ function footing(x, z) {
 function level(x, z) { const e = 0.5; return unit([land_at(x - e, z) - land_at(x + e, z), 2 * e, land_at(x, z - e) - land_at(x, z + e)]); }
 // What the feet stand on: where the land bends away in front of them, still what is under the heel.
 function foothold(p, v) { const here = level(p[0], p[2]), fast = Math.hypot(v[0], v[2]); if (me.slip || fast < 0.1) return here; const heel = level(p[0] - v[0] / fast * 0.6, p[2] - v[2] / fast * 0.6); return heel[1] > here[1] ? heel : here; }
+// The eye keeps off the rock beside it, too, not only off the ground under it: nobody looks through a cliff.
+function off_the_rock(least) { for (let k = 0; k < 2; k++) { const n = level(eye[0], eye[2]), gap = (eye[1] - land_at(eye[0], eye[2])) * n[1]; if (gap >= least) return; for (let i = 0; i < 3; i++) eye[i] += n[i] * (least - gap); } }
 // which way a river runs there, m/s
 function current(x, z) { const e = 4, a = [(reads(Q, x - e, z) - reads(Q, x + e, z)) / (2 * e), (reads(Q, x, z - e) - reads(Q, x, z + e)) / (2 * e)], l = Math.hypot(...a); if (l < 0.002) return [0, 0]; const fast = Math.min(2.2, 9 * Math.sqrt(l)) / l; return [a[0] * fast, a[1] * fast]; }
 
@@ -77,7 +79,7 @@ function walk(dt) {
     const pace_now = me.on && !me.slip ? Math.hypot(me.v[0], me.v[2]) : 0; me.stride += dt * (pace_now > 0.2 ? 0.9 + pace_now * 0.42 : 0); const bob = Math.min(1, pace_now / 2) * (0.014 + 0.005 * pace_now) * Math.sin(me.stride * 12.566);
     // (who falls sees the ground come near and lies on a side; up again it goes slowly)
     const lie = me.fell ? 1 : 0.8 * step(0, 0.9, me.down); me.lie += (lie - me.lie) * (1 - Math.exp(-dt * (lie > me.lie ? 7 : 3.5))); if (me.fell) me.slid += Math.hypot(...me.v) * dt; me.roll = me.lie * (0.3 + 0.14 * Math.sin(me.slid * 1.1));
-    eye = [me.p[0], me.p[1] + EYES + me.ease + bob - Math.max(clamp(me.dip, -0.2, 1.1), 1.1 * me.lie), me.p[2]]; if (!me.swim) eye[1] = Math.max(eye[1], land_at(eye[0], eye[2]) + 0.25);
+    eye = [me.p[0], me.p[1] + EYES + me.ease + bob - Math.max(clamp(me.dip, -0.2, 1.1), 1.1 * me.lie), me.p[2]]; if (!me.swim) { eye[1] = Math.max(eye[1], land_at(eye[0], eye[2]) + 0.25); off_the_rock(0.32); }
     const water = reads(Q, eye[0], eye[2]), ground = land_at(eye[0], eye[2]); under = water > ground + 0.1 && water > eye[1] ? water - eye[1] : 0;
 }
 // The ground takes what of the speed goes into it. Legs take so much of a landing; what is more, and all of it where one
