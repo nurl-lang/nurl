@@ -55,7 +55,8 @@ $ `tv_own.nu`
 
 // `f` with each such question written out; none where it has none, or one of another form.
 @ tk_norm LlMod m LlFn f → ?LlFn {
-    ? ! ( __tk_any f ) { ^ @ ?LlFn { F } } {}
+    // (one that has names of this reading's own is left as it is)
+    ? || ! ( __tk_any f ) ( ll_fn_has f `.tk.` ) { ^ @ ?LlFn { F } } {}
     : ( HashMap String i ) alloc ( map_new [String i] )
     : ( Vec String ) alloc_ty ( vec_new [String] )
     : ( Vec String ) entry . ( vec_at [LlBlock] . f blocks 0 ) lines
