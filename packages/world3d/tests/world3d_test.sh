@@ -96,7 +96,7 @@ if command -v curl >/dev/null 2>&1; then
     [ "$(ask -H 'Host: b.example' "http://127.0.0.1:$port/")" = 200 ] || no "a name that is told is not known"
     [ "$(ask -H 'Host: example' "http://127.0.0.1:$port/")" = 403 ] || no "a name that is not told is known"
     if command -v node >/dev/null 2>&1; then
-        sed -n '/^<script>$/,/^<\/script>/p' fly.html | sed '1d;s/^<\/script>.*//' >fly.js
+        sed -n '/^<script>$/,/^<\/script>/p' fly.html | sed 's/^<\/*script>.*//' >fly.js
         node --check fly.js || no "the page's script does not parse"
     fi
     kill $viewer; wait $viewer 2>/dev/null

@@ -15,6 +15,7 @@ layout(std140) uniform Frame {
     vec4 sunlight;          // w: how much of the ground near by has shadow maps
     vec4 land;              // side, places a side, squares a side, haze
     vec4 sky_mix;           // between the two cloud pictures; cover; wind
+    vec4 under;             // how much water there is over the eye, m; 0: the eye is in the air
 };
 uniform sampler2D t_height, t_water, t_normal, t_kinds, t_sky, t_cloud_a, t_cloud_b, t_shade, t_detail;
 uniform sampler3D t_noise;
@@ -49,11 +50,16 @@ float hill_shade(vec2 xz) { return textureLod(t_shade, xz / land.x + 0.5, 0.0).r
 // …and what the wood leaves of it at a height over the ground: no trees are drawn for that
 float wood_shade(vec2 xz, float high) { return pow(textureLod(t_shade, xz / land.x + 0.5, 0.0).g, sat(1.0 - (high - 4.0) / 13.0)); }
 // the air between: what comes through it, and what it adds
+// (a lake of the north is brown as tea: blue goes first)
+const vec3 MURK = vec3(0.21, 0.19, 0.33);
 vec3 air_through(float d, float y0, float y1) {
+    // (water: as far as it reaches, and what light lost on its way down to there)
+    if (under.x > 0.0) { float up = y1 - eye.y; float l = up > under.x ? d * under.x / up : d; return exp(-MURK * (l + 0.8 * max(under.x - up, 0.0))); }
     float a = max(min(y0, y1), 0.0); float thick = exp(-0.5 * (max(y0, 0.0) + max(y1, 0.0)) / 1400.0); float low = exp(-a / 260.0);
     return exp(-d * (vec3(6.5e-6, 1.35e-5, 3.1e-5) * 1.5 * thick + vec3(2.2e-5) * land.w * thick + vec3(1.0e-4) * max(land.w - 1.0, 0.0) * low));
 }
 vec3 air_light(vec3 dir) {
+    if (under.x > 0.0) { return vec3(0.026, 0.036, 0.018) * (sunlight.rgb * max(sun.y, 0.0) * 0.6 + dome(vec3(0.0, 1.0, 0.0))) * exp(-MURK * under.x) * (0.55 + 0.45 * dir.y); }
     vec3 h = normalize(vec3(dir.x, max(dir.y, 0.0) * 0.5 + 0.035, dir.z)); float t = max(dot(dir, sun.xyz), 0.0);
     return sky_at(h, 2.0) * 0.92 + sunlight.rgb * 0.018 * pow(t, 10.0);
 }
@@ -119,7 +125,7 @@ void main() {
 <script type="x-shader" id="sky_f">
 in vec2 uv; out vec4 o;
 void main() {
-    vec4 q = clip_to_dir * vec4(uv * 2.0 - 1.0, 1.0, 1.0); vec3 d = normalize(q.xyz); vec3 c = sky_at(d, 0.0);
+    vec4 q = clip_to_dir * vec4(uv * 2.0 - 1.0, 1.0, 1.0); vec3 d = normalize(q.xyz); if (under.x > 0.0) { o = vec4(air_light(d), 1.0); return; } vec3 c = sky_at(d, 0.0);
     float m = dot(d, sun.xyz); vec4 w = clouds_at(d, 0.0); float disc = smoothstep(0.99995, 0.99998, m);
     c += sunlight.rgb * disc * 90.0 * smoothstep(-0.01, 0.0, d.y);
     // stars, once it is dark
@@ -259,6 +265,12 @@ void main() {
     vec2 fall = vec2(grid(t_water, v_at.xz - vec2(c, 0.0)) - grid(t_water, v_at.xz + vec2(c, 0.0)), grid(t_water, v_at.xz - vec2(0.0, c)) - grid(t_water, v_at.xz + vec2(0.0, c))) / (2.0 * c); float fast = clamp(length(fall) - 0.03, 0.0, 1.0); fall *= fast / (fast + 0.03); if (deep < 0.25) { fast *= deep * 4.0; }
     vec2 run = fall * t * 9.0; float calm = smoothstep(0.0, 1.6, deep); vec2 g = (texture(t_detail, v_at.xz / 9.0 + vec2(t * 0.021, t * 0.013) - run * 0.11).xy - 0.5) * exp(-d / 260.0) + (texture(t_detail, v_at.zx / 31.0 - vec2(t * 0.012, -t * 0.009)).xy - 0.5) * exp(-d / 1100.0) + (texture(t_detail, v_at.xz / 2.3 + vec2(-t * 0.05, t * 0.04) - run * 0.43).xy - 0.5) * 0.6 * exp(-d / 45.0);
     float gust = texture(t_detail, v_at.xz / 830.0 + t * 0.0021).b; g *= (0.045 + 0.16 * smoothstep(0.42, 0.68, gust)) * mix(0.35, 1.0, calm) + fast * 0.9; vec3 n = normalize(vec3(g.x, 1.0, g.y));
+    if (under.x > 0.0) {
+        // from beneath: the sky in a round window, and around that the water's own light
+        vec3 w = refract(dir, -n, 1.333); vec3 own = air_light(vec3(0.0, -0.2, 0.0)) * 1.6; vec3 c0 = own;
+        if (dot(w, w) > 0.0) { w = normalize(vec3(w.x, max(w.y, 0.01), w.z)); vec4 cl = clouds_at(w, 1.0); c0 = mix(own, sky_at(w, 1.0) * cl.a + cl.rgb + sunlight.rgb * 4.0 * pow(sat(dot(w, sun.xyz)), 700.0), 0.95 * smoothstep(0.0, 0.25, w.y)); }
+        o = vec4(c0 * exp(-MURK * d) + air_light(dir) * (1.0 - exp(-MURK * d)), 1.0); return;
+    }
     float f = 0.02 + 0.98 * pow(1.0 - sat(dot(-dir, n)), 5.0); vec3 m = reflect(dir, n); m.y = abs(m.y) + 0.004;
     // the land that mirrors in it
     float s = (4.0 + d * 0.02) * (0.75 + 0.5 * grain(gl_FragCoord.xy)); vec3 mirror = sky_at(normalize(m), 0.5); vec4 cl = clouds_at(normalize(m), 1.0); mirror = mirror * cl.a + cl.rgb; float hit = 0.0; vec3 q = v_at;

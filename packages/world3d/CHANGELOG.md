@@ -7,6 +7,10 @@
   each where its soil, water and latitude let it grow, with dwarf shrubs, ferns, grasses, herbs
   and mosses under them, and reeds and water lilies in the shallows. P saves what is seen as a
   PNG. `fly_pack` (`src/fly.nu`) gives such a world as bytes.
+- On foot (`R`, or Run on the page): somebody of 1.70 m walks, runs, jumps, falls, wades, swims
+  and dives there. Feet hold on slopes up to some 43 degrees and slide on steeper ones; trunks
+  and stones are in the way.
+- `M` unfolds a topographic map of the world at 1:25 000, without the place where one stands.
 - `--name`: other names that `view` and `fly` are asked for by, as behind a proxy.
 - **Breaking:** `view_serve` takes those names as its last argument; write `` `` `` for none.
 

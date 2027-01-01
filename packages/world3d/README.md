@@ -82,10 +82,22 @@ over a million trees, with more mountains beyond.
 | Shift | fast |
 | wheel | sets the speed |
 | `[`, `]` | the time of day |
+| R | goes on foot, and back to flying |
+| M | the map |
 | P | saves what is seen as a PNG, as sharp as the screen, with nothing over it |
 | F | shows and hides the numbers: what a picture takes, how long the way to the server and back is, how the world came |
 
-One goes through trees but not through the ground. A phone has two sticks on the glass: the
+Flying, one goes through trees but not through the ground. On foot (`R`, or Run on the page;
+`?mode=run`) one is 1.70 m tall and has weight: W A S D walk, Shift runs, the right mouse button
+or Space jumps. Feet hold on slopes up to some 43 degrees; steeper ones one slides down, and off a
+cliff one falls. Trunks and stones are in the way. In water one wades, then swims; C, or swimming
+where one looks, dives.
+
+The map is a topographic one at 1:25 000 (four centimetres of the screen are a kilometre): contours
+every 5 m, water, woods, mires, cliffs, and names for the larger hills and lakes. Where one
+stands is not on it.
+
+A phone has two sticks on the glass: the
 left one flies where one looks, back and sideways, the faster the further it is pushed; the
 right one looks around, as a finger on the picture does. A game pad's sticks do the same, with
 R2 and L2 to go up and down and L1 or R1 fast.
@@ -144,6 +156,9 @@ $ `deps/world3d/src/studio.nu`
 | `src/script.nu` | scripts |
 | `src/fly.nu` | a made world as lists of numbers for a graphics card |
 | `src/fly_wire.nu` | the same, made small for a network |
+| `src/fly_page.nu`, `src/fly_light.nu` | the page that draws it, and its shaders |
+| `src/fly_walk.nu` | going there on foot |
+| `src/fly_map.nu` | its map |
 
 The packages under it stand on their own: `scene3d` (the scene), `pathtrace` (light),
 `model3d` (files), `worldgen` (land and plants), `physics3d`, `fluid3d`, `video`,
