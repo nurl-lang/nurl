@@ -534,7 +534,7 @@ function save_picture() {
 }
 let said = 0; const say = text => { $('said').textContent = text; $('said').className = 'on'; clearTimeout(said); said = setTimeout(() => { $('said').className = ''; }, 1800); };
 function loop(now) {
-    if (!alive) return; requestAnimationFrame(loop); const gap = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; const dt = bench ? 1 / 60 : gap; wait_ms += (gap * 1000 - wait_ms) * 0.05; beat_of(gap * 1000); fps = 1000 / wait_ms; time += dt; const t0 = performance.now(); if (bench) bench_step(gap); else if (walking) walk(dt); else if (!map_open()) fly(dt); else { const at = [yaw, pitch]; pads(dt); [yaw, pitch] = at; moved = [0, 0, 0]; stick.go = [0, 0, 0]; stick.turn = stick.tilt = 0; } if (!bench && !map_open()) hours(dt);
+    if (!alive) return; requestAnimationFrame(loop); const gap = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; const dt = bench ? 1 / 60 : gap; wait_ms += (gap * 1000 - wait_ms) * 0.05; beat_of(gap * 1000); fps = 1000 / wait_ms; time += dt; const t0 = performance.now(); if (bench) bench_step(gap); else if (walking) walk(dt); else if (!map_open()) fly(dt); else { pads(dt); moved = [0, 0, 0]; stick.go = [0, 0, 0]; } if (!bench && !map_open()) hours(dt);
     const was = scale, taken = snap; if (taken) { snap = false; taking = true; scale = Math.max(1, scale); fade = 1; } let q = null; if (clock) { clock_read(); if (asked.length < 4) { q = idle.pop() || gl.createQuery(); gl.beginQuery(clock.TIME_ELAPSED_EXT, q); } } draw(dt); if (q) { gl.endQuery(clock.TIME_ELAPSED_EXT); asked.push(q); } if (taken) { save_picture(); scale = was; taking = false; } tune(); const c = performance.now() - t0; cpu += (c - cpu) * 0.05; if (bench) bench.cpu.push(c);
     if (stats && (sky_turn & 15) === 0) $('stats').textContent = [fps.toFixed(0) + ' pictures/s', (gpu ? 'graphics ' + gpu.toFixed(1) + ' ms   ' : '') + 'script ' + cpu.toFixed(1) + ' ms', wide + ' × ' + tall + '   ' + (triangles / 1e6).toFixed(2) + ' M triangles   ' + calls + ' draws', 'seed ' + W.seed + '   ' + speed.toFixed(0) + ' m/s   ' + (eye[1] - surface_at(eye[0], eye[2])).toFixed(0) + ' m up', network(), came + (lost_cards ? '   ' + lost_cards + ' cards by hand' : '')].join(String.fromCharCode(10)); else if (!stats && !window.result) $('stats').textContent = '';
 }
@@ -572,6 +572,8 @@ function pads(dt) {
     if (!$('sheet').hidden) { x = y = lx = ly = rise = 0; } const soft = a => { a = clamp(a, -1, 1); return a * (0.35 + 0.65 * Math.abs(a)); }, near = (a, b, k) => a + (b - a) * (1 - Math.exp(-dt * k)), top = speed * (fast ? 6 : 1);
     const f = ahead(), on = -soft(y) * top, side = soft(x) * top, to = [f[0] * on + Math.cos(yaw) * side, f[1] * on + clamp(rise, -1, 1) * top * 0.6, f[2] * on + Math.sin(yaw) * side]; stick.fast = fast; stick.x = soft(x); stick.y = soft(y); stick.rise = clamp(rise, -1, 1);
     for (let i = 0; i < 3; i++) stick.go[i] = near(stick.go[i], to[i], 4.5); stick.turn = near(stick.turn, soft(lx) * 2.0, 12); stick.tilt = near(stick.tilt, -soft(ly) * 1.4, 12);
+    // (behind an open map one looks where one looked)
+    if (map_open()) stick.turn = stick.tilt = 0;
     yaw += stick.turn * dt; pitch = clamp(pitch + stick.tilt * dt, -1.55, 1.55);
 }
 addEventListener('wheel', e => { if (document.pointerLockElement === canvas) speed = clamp(speed * Math.exp(-e.deltaY * 0.0012), 1.5, 600); }, { passive: true });
