@@ -16,7 +16,7 @@ layout(std140) uniform Frame {
     vec4 land;              // side, places a side, squares a side, haze
     vec4 sky_mix;           // between the two cloud pictures; cover; wind
     vec4 under;             // how much water there is over the eye, m; 0: the eye is in the air; where the map of paths begins, and one over its side
-    vec4 ages;              // how old the two cloud pictures are, s
+    vec4 ages;              // how old the two cloud pictures are, s; z: 1 where the card has time for what is small and near
 };
 uniform sampler2D t_tread; uniform sampler2D t_height, t_water, t_normal, t_kinds, t_sky, t_cloud_a, t_cloud_b, t_shade, t_detail;
 uniform sampler3D t_noise;
@@ -249,9 +249,9 @@ void main() {
         float lichen = dry * smoothstep(0.30, 0.06, s.r) * smoothstep(0.30, 0.52, p + 0.25 * (q - 0.5) + 0.25 * (0.15 - s.r));
         float moss = smoothstep(0.10, 0.34, s.r) * (1.0 - 0.72 * smoothstep(0.62, 0.84, s.r)) * smoothstep(0.26, 0.50, p + 0.30 * (q - 0.5) + 0.12) * (1.0 - bog);
         vec3 moss_c = mix(vec3(0.062, 0.082, 0.016), vec3(0.105, 0.112, 0.022), smoothstep(0.40, 0.62, fine.b)); // (green peat moss, yellow where it is wettest, brown and red on the tussocks)
-        float t1 = texture(t_detail, v_at.zx / 11.0).b * 0.55 + texture(t_detail, (v_at.xz + v_at.zx * 0.4) / 47.0).b * 0.45; float t2 = texture(t_detail, v_at.xz / 173.0 + 0.3).b; vec3 peat = mix(vec3(0.098, 0.122, 0.030), vec3(0.150, 0.146, 0.042), smoothstep(0.40, 0.62, t2)); peat = mix(peat, vec3(0.128, 0.074, 0.036), smoothstep(0.50, 0.64, t1) * (0.35 + 0.45 * smoothstep(0.58, 0.40, t2)) * exp(-d / 900.0));
+        vec3 peat = moss_c; if (bog > 0.005) { float t1 = texture(t_detail, v_at.zx / 11.0).b * 0.55 + texture(t_detail, (v_at.xz + v_at.zx * 0.4) / 47.0).b * 0.45; float t2 = texture(t_detail, v_at.xz / 173.0 + 0.3).b; peat = mix(vec3(0.098, 0.122, 0.030), vec3(0.150, 0.146, 0.042), smoothstep(0.40, 0.62, t2)); peat = mix(peat, vec3(0.128, 0.074, 0.036), smoothstep(0.50, 0.64, t1) * (0.35 + 0.45 * smoothstep(0.58, 0.40, t2)) * exp(-d / 900.0)); }
         // near by: the shoots of moss, each with light on its tip and shade round its foot
-        float close = smoothstep(8.0, 2.2, d); if (close > 0.0) {
+        float close = smoothstep(8.0, 2.2, d) * ages.z; if (close > 0.0) {
             vec2 to; vec2 p2 = v_at.xz * 84.0 + (texture(t_detail, v_at.xz / 0.9).xy - 0.5) * 7.0; vec3 m = strewing(p2, 0.0, to); float star = m.x * (1.0 + 0.45 * cos(6.0 * atan(to.y, to.x) + 6.28 * m.z)); float tip = 1.0 - smoothstep(0.05, 0.85, star);
             float clump = texture(t_detail, v_at.xz / 0.62).b; float deep = (0.52 + 0.85 * tip) * (0.80 + 0.40 * m.z) * (0.62 + 0.76 * clump); float soft = min(moss + bog * 0.8 + 0.3, 1.0) * close; grainy = mix(grainy, deep * 1.05, soft); lean = -to * 0.5 * soft; base *= mix(1.0, deep * 1.05, close * 0.7); }
         base = mix(base, base * vec3(0.72, 0.62, 0.50), smoothstep(0.78, 0.95, s.r)); base = mix(base, moss_c * grainy, moss * 0.88); base = mix(base, vec3(0.118, 0.124, 0.098) * grainy, lichen * 0.80); base = mix(base, peat * grainy, bog * 0.9);
@@ -282,7 +282,7 @@ void main() { vec3 n = normalize(v_n); vec4 mid = texture(t_detail, v_at.xz / 90
 </script>
 
 <script type="x-shader" id="water_f">
-in vec3 v_at; out vec4 o; uniform vec3 u_wood; uniform sampler2D t_seen; uniform highp sampler2D t_deep; uniform vec2 u_lens; uniform float u_highest;
+in vec3 v_at; out vec4 o; uniform vec3 u_wood; uniform sampler2D t_seen; uniform highp sampler2D t_deep; uniform vec2 u_lens; uniform float u_highest, u_mirrors;
 // What of the picture itself mirrors: the way goes on from the water until something that is seen stands in it. How
 // much the answer is worth, too; on ends where the way leaves the picture or goes behind what is seen, for the land to
 // answer from there, or at -1 where nothing is left to ask. (A little beside the picture its edge still serves.)
@@ -311,7 +311,7 @@ void main() {
     float f = 0.02 + 0.98 * pow(1.0 - sat(dot(-dir, n)), 5.0); vec3 m = reflect(dir, n); m.y = abs(m.y) + 0.004;
     // the land that mirrors in it
     float s = (4.0 + d * 0.02) * (0.75 + 0.5 * grain(gl_FragCoord.xy)); vec3 mirror = sky_at(normalize(m), 0.5); vec4 cl = clouds_at(normalize(m), 1.0); mirror = mirror * cl.a + cl.rgb; float hit = 0.0; vec3 q = v_at;
-    float on; vec4 seen = seen_in(v_at, normalize(m), d, grain(gl_FragCoord.xy), on); if (seen.a < 1.0 && on > 0.0) for (int i = 0; i < 26; i++) { q = v_at + m * s; if (q.y > u_highest) { break; } if (abs(q.x) > land.x * 0.499 || abs(q.z) > land.x * 0.499) { break; } float wood = textureLod(t_normal, to_uv(q.xz), 1.0).a; float h = grid(t_height, q.xz) + wood * 11.0; if (q.y < h) { hit = 1.0; break; } s *= 1.24; }
+    float on = 1.0; vec4 seen = vec4(0.0); if (u_mirrors > 0.5) { seen = seen_in(v_at, normalize(m), d, grain(gl_FragCoord.xy), on); } if (seen.a < 1.0 && on > 0.0) for (int i = 0; i < 26; i++) { q = v_at + m * s; if (q.y > u_highest) { break; } if (abs(q.x) > land.x * 0.499 || abs(q.z) > land.x * 0.499) { break; } float wood = textureLod(t_normal, to_uv(q.xz), 1.0).a; float h = grid(t_height, q.xz) + wood * 11.0; if (q.y < h) { hit = 1.0; break; } s *= 1.24; }
     if (hit > 0.0) { vec4 nm = textureLod(t_normal, to_uv(q.xz), 2.0); vec3 n2; n2.xz = nm.xy * 2.0 - 1.0; n2.y = sqrt(max(0.02, 1.0 - dot(n2.xz, n2.xz))); vec4 k = textureLod(t_kinds, to_uv(q.xz), 3.0); vec3 a = mix(k.x * vec3(0.12) + (k.y + k.z) * vec3(0.06, 0.06, 0.035) + k.w * vec3(0.7), u_wood, nm.a * 0.9); vec3 lit = a / PI * mix(1.0, 0.6, nm.a) * (sunlight.rgb * hill_shade(q.xz) * cloud_shade(q) * sat(dot(n2, sun.xyz) * 0.7 + 0.2) + dome(n2) * 0.7); vec3 thru = air_through(s, v_at.y, q.y); mirror = mix(mirror, lit * thru + air_light(m) * (1.0 - thru), hit); }
     mirror = mix(mirror, seen.rgb, seen.a);
     float shade = hill_shade(v_at.xz) * cloud_shade(v_at) * map_shade(v_at, vec3(0.0, 1.0, 0.0), wood_shade(v_at.xz, 0.0)); vec3 h = normalize(sun.xyz - dir); float nh = sat(dot(n, h)); float sharp = mix(900.0, 160.0, sat(d / 2500.0)); vec3 glint = sunlight.rgb * shade * f * (sharp + 8.0) / 25.0 * pow(nh, sharp) * 0.6;
@@ -365,7 +365,7 @@ void main() {
             float turn = atan(n.z, n.x); float l = max(0.0, log2(d * 0.45)); float white = smoothstep(0.16, 0.30, own.g); float a = textureLod(t_detail, vec2(turn * 0.42, v_at.y * 0.16), l).b; float b = textureLod(t_detail, vec2(turn * 0.95 + 0.3, v_at.y * 0.55), l).b;
             float rough = 0.42 + 1.15 * smoothstep(0.30, 0.66, a * 0.6 + b * 0.4); float scar = smoothstep(0.56, 0.66, 0.70 * textureLod(t_detail, vec2(turn * 0.045, v_at.y * 3.4), l).b + 0.30 * textureLod(t_detail, vec2(turn * 0.15 + 0.6, v_at.y * 11.0), l).b); own *= mix(1.0, mix(rough, 1.0 - 0.78 * scar, white), near);
             // (from a few steps off its plates are seen, and the cracks between them; less so up where a pine's bark is thin and red)
-            float close = smoothstep(9.0, 2.5, d) * (1.0 - white) * (1.0 - smoothstep(0.35, 0.8, abs(n.y))); if (close > 0.0) { vec2 to; vec3 m = strewing(vec2((turn / 6.2831853 + 0.5) * 30.0 + 0.9 * (a - 0.5), v_at.y * 7.0 + 1.6 * (b - 0.5)), 30.0, to); float thin = smoothstep(1.9, 2.8, own.r / max(own.b, 0.004)) * 0.5; own *= mix(1.0, mix(0.34, 1.0, smoothstep(0.02, 0.22, m.y)) * (0.80 + 0.45 * m.z), close * (1.0 - thin)); }
+            float close = ages.z * smoothstep(9.0, 2.5, d) * (1.0 - white) * (1.0 - smoothstep(0.35, 0.8, abs(n.y))); if (close > 0.0) { vec2 to; vec3 m = strewing(vec2((turn / 6.2831853 + 0.5) * 30.0 + 0.9 * (a - 0.5), v_at.y * 7.0 + 1.6 * (b - 0.5)), 30.0, to); float thin = smoothstep(1.9, 2.8, own.r / max(own.b, 0.004)) * 0.5; own *= mix(1.0, mix(0.34, 1.0, smoothstep(0.02, 0.22, m.y)) * (0.80 + 0.45 * m.z), close * (1.0 - thin)); }
         }
     }
     float shade = v_sky.a * map_shade(v_at, n * 2.0 + sun.xyz * 3.0, 1.0);
@@ -494,7 +494,7 @@ in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow, u_bright; uniform floa
 // that there is something to see under the trees and in the sky over them at once.
 float used_to() {
     vec2 e = vec2(1.6 / 64.0, 1.6 / 36.0); float near = 0.0; for (int k = 0; k < 9; k++) { vec2 q = vec2(k % 3, k / 3) - 1.0; near += textureLod(u_bright, uv + q * e, 1.0).r * (q.x == 0.0 ? 0.5 : 0.25) * (q.y == 0.0 ? 0.5 : 0.25); }
-    float all = textureLod(u_bright, vec2(0.5), 9.0).r; return exp2(clamp((-1.9 - all) * 0.42, -0.35, 1.15) + clamp((all - near) * 0.18, -0.4, 0.55));
+    float all = textureLod(u_bright, vec2(0.5), 9.0).r; return exp2(clamp((-2.7 - all) * 0.60, 0.0, 1.15) + clamp((all - near) * 0.18, -0.4, 0.55));
 }
 void main() {
     vec3 c = texture(u_from, uv).rgb + textureLod(u_glow, uv, 0.0).rgb * 0.10; c *= sun.w * used_to(); vec2 q = uv - 0.5; c *= 1.0 - 0.45 * dot(q, q);
