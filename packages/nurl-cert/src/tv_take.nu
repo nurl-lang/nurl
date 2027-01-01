@@ -56,7 +56,7 @@ $ `tv_own.nu`
 // `f` with each such question written out; none where it has none, or one of another form.
 @ tk_norm LlMod m LlFn f → ?LlFn {
     // (one that has names of this reading's own is left as it is)
-    ? ( ll_fn_has f `.tk.` ) { ^ @ ?LlFn { F } } {}
+    ? || ( ll_fn_has f `.tk.` ) ! ( ll_plain f ) { ^ @ ?LlFn { F } } {}
     : ( HashMap String i ) alloc ( map_new [String i] )
     : ( Vec String ) alloc_ty ( vec_new [String] )
     : ( Vec String ) entry . ( vec_at [LlBlock] . f blocks 0 ) lines
@@ -268,7 +268,7 @@ $ `tv_own.nu`
         ? ( string_starts_with l ( string_data def ) ) { ^ ( string_trim ( string_substr l ( string_len def ) - ( string_len l ) ( string_len def ) ) ) } {}
         ? ! ( string_starts_with l `  %` ) { ^ ( string_new ) } {}
         ? && ( string_contains l `call ` ) ! ( string_contains l ` = call i1 @__nurl_view_take(` ) { ^ ( string_new ) } {}
-        ? || || ( string_contains l `invoke ` ) ( string_contains l `atomicrmw ` ) ( string_contains l `cmpxchg ` ) { ^ ( string_new ) } {}
+        ? || || ( string_contains l ` = invoke ` ) ( string_contains l ` = atomicrmw ` ) ( string_contains l ` = cmpxchg ` ) { ^ ( string_new ) } {}
         = k - k 1
     }
     ^ ( string_new )

@@ -36,7 +36,7 @@ $ `tv_core.nu`
 // value with nothing in it (asked of a function whose walk does not follow its parameter: one that
 // does reads the registration as the owner's). None where it has no such.
 @ tz_norm TvCtx ctx LlMod m LlFn f b glue → ?LlFn {
-    ? ! ( __tz_any f glue ) { ^ @ ?LlFn { F } } {}
+    ? || ! ( __tz_any f glue ) ! ( ll_plain f ) { ^ @ ?LlFn { F } } {}
     // (slot -> 1: every line met leaves `null` in it; 0: one may not)
     : ( HashMap String i ) slot ( map_new [String i] )
     : ( HashMap String i ) glued ( map_new [String i] )

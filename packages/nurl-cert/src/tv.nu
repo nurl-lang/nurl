@@ -2085,8 +2085,8 @@ $ `tv_take.nu`
     : ~ i k 0
     ~ < k ( vec_len [String] . pi all_lines ) {
         : s l ( string_data ( vec_at [String] . pi all_lines k ) )
-        ? || || >= ( nurl_str_find l `atomicrmw ` ) 0 >= ( nurl_str_find l `cmpxchg ` ) 0 >= ( nurl_str_find l `invoke ` ) 0 { ^ F } {}
-        ? >= ( nurl_str_find l `call ` ) 0 {
+        ? || || >= ( nurl_str_find l ` = atomicrmw ` ) 0 >= ( nurl_str_find l ` = cmpxchg ` ) 0 >= ( nurl_str_find l ` invoke ` ) 0 { ^ F } {}
+        ? == 3 ( __tv_line_kind l ) {
             : LlCall c ( ll_parse_call l )
             ? ! . c has_callee { ^ F } {}
             ? ! ( string_starts_with . c callee `@nurl_journal_` ) {
@@ -13075,7 +13075,7 @@ $ `tv_take.nu`
                                                 // is reached through what the function is lent: each
                                                 // parameter it is reached through is there still)
                                                 : ( HashMap String i ) by ( map_new [String i] )
-                                                : ~ b is_there && && < says 0 ( ll_map_has . ctx ret_brw fkey ) ( __tv_out_of_lent ctx m pinfo . blk lines rr by )
+                                                : ~ b is_there && && < says 0 ( ll_map_has . ctx ret_brw fkey ) && ( ll_plain f ) ( __tv_out_of_lent ctx m pinfo . blk lines rr by )
                                                 // (where the summary says whose the result is, it is one of theirs: a caller
                                                 // holds those, and no other, while it has the result)
                                                 : ~ i pj 0
