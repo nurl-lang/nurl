@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.33.41] — 2027-01-01
+
+### Fixed
+
+Broken LLVM of four kinds was `validated` (AGORA-2251):
+
+- **A closure's environment that nobody lets go where a call panics**: one that a call made for an argument, or a name's, in no slot of the panic journal, or in one that says `null`, or there twice, or after its release. tv follows each environment that is the function's own, on every way from where it is made.
+- **A name's closure whose mark does not say that it is the name's.**
+- **A new value released in place of the old one it was put over.**
+- **A field whose value a slot took, left as it was**: both had it.
+
+A block of `nurl_alloc` that is never let go is still `validated`: raw memory is outside what tv says.
+
+### Added
+
+- **An environment in the panic journal that is the function's own** has an answer, where tv said that the model doesn't track the slot: about 60 more functions of 323 programs are `validated`.
+- **`nurl_closure_adopt_in`** (AGORA-2255), the runtime's adopt for an environment that has an owner already, is known.
+
 ## [0.33.39] — 2027-01-01
 
 ### Added
