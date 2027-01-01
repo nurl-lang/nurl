@@ -9003,6 +9003,8 @@ $ `tv_null.nu`
         ( ll_map_set lab_idx ( string_data . ( vec_at [LlBlock] . f blocks bi ) label ) bi )
         = bi + bi 1
     }
+    // (one list of registers, emptied for each line)
+    : ( Vec String ) rgs ( vec_new [String] )
     = bi 0
     ~ < bi nb {
         : ( Vec i ) sc ( vec_new [i] )
@@ -9055,7 +9057,7 @@ $ `tv_null.nu`
                         : ~ i pz + pa 1
                         ~ & < pz ptn != ( slice_byte pt pz ) 93 { = pz + pz 1 }
                         : String grp ( ll_cut pt + pa 1 - pz + pa 1 )
-                        : ( Vec String ) rgs ( vec_new [String] )
+                        ( vec_clear [String] rgs )
                         ( ll_find_regs ( string_data grp ) rgs )
                         : i ngr ( vec_len [String] rgs )
                         // the value is a register only when the group opens
@@ -9079,7 +9081,7 @@ $ `tv_null.nu`
                     = pa + pa 1
                 }
             } {
-                : ( Vec String ) rgs ( vec_new [String] )
+                ( vec_clear [String] rgs )
                 ( ll_find_regs_from lt rhs_st rgs )
                 : i nrg ( vec_len [String] rgs )
                 : ~ i ri 0
@@ -9739,24 +9741,21 @@ $ `tv_null.nu`
 
         : LlBlock blk ( vec_at [LlBlock] . f blocks cur )
         : i nl ( vec_len [String] . blk lines )
-        : ( Vec i ) pend_agg ( vec_new [i] )
+        : ( Vec i ) pend_agg ( vec_zeroed [i] n_alloca )
         // (AGORA-1106) the slot's pending value a load of memory the walk does
         // not track: a view of a value something else owns (a closure's
         // environment), unless the slot comes to own it
-        : ( Vec b ) pend_view ( vec_new [b] )
+        : ( Vec b ) pend_view ( vec_zeroed [b] n_alloca )
         // (AGORA-1969) …is it a call's result that is this function's own on every call?
-        : ( Vec b ) pend_own ( vec_new [b] )
+        : ( Vec b ) pend_own ( vec_zeroed [b] n_alloca )
         // (AGORA-1261) the slot's pending value a call's named temporary
         // (its register's place in `treg_names`, or -1)
-        : ( Vec i ) pend_tk ( vec_new [i] )
-        : ( Vec b ) def_off ( vec_new [b] )
+        : ( Vec i ) pend_tk ( vec_zeroed [i] n_alloca )
+        : ( Vec b ) def_off ( vec_zeroed [b] n_alloca )
         : ~ i pdi 0
         ~ < pdi n_alloca {
-            ( vec_push [b] pend_view F )
-            ( vec_push [b] pend_own F )
-            ( vec_push [i] pend_tk -1 )
-            ( vec_push [i] pend_agg -1 )
-            ( vec_push [b] def_off F )
+            ( vec_set [i] pend_tk pdi -1 )
+            ( vec_set [i] pend_agg pdi -1 )
             = pdi + pdi 1
         }
         : ~ b term_hit F
@@ -13266,7 +13265,7 @@ $ `tv_null.nu`
                 : i rp0 ( ll_rhs_pos lt )
                 : i rhs_st ? < rp0 0 0 rp0
                 : b joins ( ll_at lt ( ll_skip_ws lt rhs_st ( slice_len [u] lt ) ) `phi ` )
-                : ( Vec String ) rgs ( vec_new [String] )
+                ( vec_clear [String] rgs )
                 ( ll_find_regs_from lt rhs_st rgs )
                 : i nrg ( vec_len [String] rgs )
                 : ~ i ri 0
