@@ -72,7 +72,10 @@ $ `world.nu`
     : f bog * ( f_smoothstep 0.56 0.72 moist ) - 1.0 ( f_smoothstep 0.06 0.16 slope )
     : f shore - 1.0 ( f_smoothstep 4.0 16.0 near )
     : f wet ( f_max ( f_max ( f_lerp 0.08 0.66 ( f_smoothstep 0.12 0.62 moist ) ) bog ) * 0.88 shore )
-    : f rich ( f_max ( __rich_of ( __rank s ( __soil w x z ) ) ) * 0.78 * shore ( f_smoothstep 0.1 0.4 moist ) )
+    : f soil ( f_max ( __rich_of ( __rank s ( __soil w x z ) ) ) * 0.78 * shore ( f_smoothstep 0.1 0.4 moist ) )
+    // (peat feeds little, but where water comes through it from the ground some more)
+    : f peat + 0.24 * 0.55 ( fbm3 + . . w plan seed 930 @ V3 { * 0.006 x 0.0 * 0.006 z } 3 2.0 0.5 )
+    : f rich ( f_lerp soil ( f_clamp peat 0.04 0.60 ) * bog - 1.0 shore )
     : f up ( f_smoothstep - . . w plan trees 190.0 . . w plan trees y )
     ^ @ Habitat { rich wet ( f_max 0.22 * 0.6 ( f_max bog shore ) ) slope ? > slope 0.02 / . n z ( f_max 0.02 ( float_sqrt + * . n x . n x * . n z . n z ) ) 0.0 + 0.30 * 0.62 up . . w plan autumn }
 }

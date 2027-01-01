@@ -21,9 +21,10 @@ $ `lines.nu`
     f snow  // height above which snow stays; above `relief`: none
     f trees  // height of the tree line
     f autumn  // 0: summer, 1: the birches are yellow and the ground is red
+    f mires  // 0: none, 1: as many as in the north, where small waters grew over
 }
 
-@ plan_new i seed → Plan { ^ @ Plan { seed 4096 8192.0 900.0 0.45 0.75 9.0 5.0 760.0 420.0 0.0 } }
+@ plan_new i seed → Plan { ^ @ Plan { seed 4096 8192.0 900.0 0.45 0.75 9.0 5.0 760.0 420.0 0.0 0.0 } }
 
 @ plan_cell Plan p → f { ^ / . p size # f - . p n 1 }
 

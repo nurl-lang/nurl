@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0] — unreleased
+
+- Mires (`mires.nu`, `Plan.mires`, 0 … 1; 0, as `plan_new` has it, leaves the land as it was):
+  small waters grown over, and plains of some hundred metres round them with a net of strings,
+  wet hollows, pools and wooded islands. Peat feeds plants little (`habitat_at`).
+- `places.nu`: what people left in the land: open huts, lean-tos, old boats on the shore, and the
+  paths between them (`places_of`, `path_between`, `places_level`).
+- **Breaking:** `Plan` has a field `mires`; who writes the struct out adds it at the end.
+
 ## [0.2.0] — unreleased
 
 - **Breaking:** `tree.nu` and `sprig.nu` are in the package `flora`. Write

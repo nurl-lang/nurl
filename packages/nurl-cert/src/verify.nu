@@ -28,6 +28,8 @@ $ `summaries.nu`
     String nurlc
     String stdlib
     String root
+    // `--core-only`: a bundle of a program that nurlc refuses is one, too
+    b core_only
 }
 
 : Tally {
@@ -245,6 +247,10 @@ $ `summaries.nu`
     : b model ( __vf_has m `hashes.model_lean` )
     : b has_ll ( __vf_has m `hashes.llvm_ir` )
     : b has_build ( __vf_has m `build` )
+    // (AGORA-1983) an accepted program is one nurlc compiles
+    ? ( nc_is ( mj_get_str m `program.verdict` ) `accepted` ) {
+        ( __vf_check t | has_ll . o core_only `nurlc compiles the accepted program: the bundle has its LLVM IR` `no hashes.llvm_ir: nurlc refused the program, and there is no binary (--core-only lets that be)` )
+    } {}
     : b has_obj ( __vf_has m `hashes.object` )
     // The unsafe rows a bundle must have: Program.core's `unsafe` records,
     // not the ledger's own rows, which a bundle can lose together with

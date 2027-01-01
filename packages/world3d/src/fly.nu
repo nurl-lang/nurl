@@ -6,6 +6,7 @@
 // bytes a place, trees eight bytes each, sorted into squares and shuffled within them, so
 // that the first tenth of a square is a thinner wood of the same kind.
 
+$ `stdlib/std/par.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -14,6 +15,8 @@ $ `stdlib/std/float.nu`
 $ `stdlib/std/floatbits.nu`
 $ `deps/gpukit/src/checked.nu`
 $ `deps/scene3d/src/scene3d.nu`
+$ `deps/worldgen/src/places.nu`
+$ `built.nu`
 $ `deps/worldgen/src/worldgen.nu`
 $ `deps/worldgen/src/sites.nu`
 $ `deps/flora/src/grow.nu`
@@ -32,6 +35,7 @@ $ `deps/flora/src/pine.nu`
     = . p trees + 260.0 * 0.16 . p relief
     = . p snow * . p relief ( rand_between seed 5 0.62 1.05 )
     = . p autumn ( f_smoothstep 0.35 0.75 ( rand_u01 seed 6 ) )
+    = . p mires 1.0
     ^ p
 }
 
@@ -277,9 +281,9 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 // One form of tree: its species, how high it is, whether it is one of the bent. A pine has
 // lived `years` where the wood is so much `closed` (100: a dense one), and elk ate it for
 // some winters.
-: TreeForm { i kind f high b bent i years i closed i browsed }
+: TreeForm { i kind f high b bent i years i closed i browsed b dead }
 
-@ __form i kind f high b bent → TreeForm { ^ @ TreeForm { kind high bent 0 0 0 } }
+@ __form i kind f high b bent → TreeForm { ^ @ TreeForm { kind high bent 0 0 0 F } }
 
 // How long a tree's sprays are, on the average.
 @ __spray_long Mesh m i leaf → f {
@@ -320,6 +324,9 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ( vec_push [TreeForm] v ( __form LINDEN 14.0 F ) ) ( vec_push [TreeForm] v ( __form MAPLE 11.0 F ) ) ( vec_push [TreeForm] v ( __form OAK 12.0 F ) )
     ( vec_push [TreeForm] v ( __form WYCH_ELM 15.0 F ) ) ( vec_push [TreeForm] v ( __form ASH 15.0 F ) )
     ( vec_push [TreeForm] v ( __form SILVER_BIRCH 11.0 T ) )
+    // (a second of those one meets most)
+    ( vec_push [TreeForm] v ( __form SILVER_BIRCH 14.5 F ) ) ( vec_push [TreeForm] v ( __form DOWNY_BIRCH 5.0 F ) ) ( vec_push [TreeForm] v ( __form DOWNY_BIRCH 9.5 F ) )
+    ( vec_push [TreeForm] v ( __form ASPEN 11.0 F ) ) ( vec_push [TreeForm] v ( __form ROWAN 4.2 F ) )
     ^ v
 }
 
@@ -332,11 +339,11 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     = . h rich 0.72
     = . h year autumn
     : ~ i k 0
-    ~ < k 10 {
-        : i years ?? k { 0 → 6 1 → 11 2 → 20 3 → 22 4 → 36 5 → 40 6 → 60 7 → 62 8 → 95 _ → 105 }
-        : i closed ?? k { 0 → 5 1 → 10 2 → 5 3 → 45 4 → 5 5 → 50 6 → 8 7 → 50 8 → 10 _ → 50 }
+    ~ < k 12 {
+        : i years ?? k { 0 → 6 1 → 11 2 → 20 3 → 22 4 → 36 5 → 40 6 → 60 7 → 62 8 → 95 9 → 105 10 → 48 _ → 150 }
+        : i closed ?? k { 0 → 5 1 → 10 2 → 5 3 → 45 4 → 5 5 → 50 6 → 8 7 → 50 8 → 10 9 → 50 10 → 28 _ → 34 }
         : ~ SpruceTree p ( spruce_grow ( spruce_ways h # f years / # f closed 60.0 + seed * 37 k ) )
-        ( vec_push [TreeForm] forms @ TreeForm { SPRUCE ( spruce_height p ) F years closed 0 } )
+        ( vec_push [TreeForm] forms @ TreeForm { SPRUCE ( spruce_height p ) F years closed 0 F } )
         ( vec_push [SpruceTree] out p )
         = k + k 1
     }
@@ -344,22 +351,29 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 }
 
 @ __pines i seed f autumn ( Vec TreeForm ) forms → ( Vec PineTree ) {
-    : ( Vec PineTree ) out ( vec_new [PineTree] )
-    : ~ Habitat h ( habitat_new )
-    = . h rich 0.35
-    = . h year autumn
+    : i n 14
+    // (each on a thread of its own: an old one takes a second to grow)
+    : ( Vec PineTree ) out ( par_map_index [PineTree] n n \ i k → PineTree { ^ ( __pine_of seed autumn k ) } )
     : ~ i k 0
-    ~ < k 10 {
-        : i years ?? k { 0 → 7 1 → 12 2 → 16 3 → 24 4 → 40 5 → 40 6 → 66 7 → 66 8 → 95 _ → 115 }
-        : i closed ?? k { 0 → 0 1 → 10 2 → 0 3 → 40 4 → 45 5 → 8 6 → 50 7 → 8 8 → 50 _ → 12 }
-        : ~ PineWays w ( pine_ways h # f years / # f closed 100.0 + seed * 31 k )
-        = . w browsed ? == k 2 3 0
-        : PineTree p ( pine_grow w )
-        ( vec_push [TreeForm] forms @ TreeForm { PINE ( pine_height p ) F years closed . w browsed } )
-        ( vec_push [PineTree] out p )
+    ~ < k n {
+        : PineTree p ( vec_at [PineTree] out k )
+        ( vec_push [TreeForm] forms @ TreeForm { PINE ( pine_height p ) F # i . . p ways years # i ( float_floor + 0.5 * 100.0 . . p ways closed ) . . p ways browsed >= k 12 } )
         = k + k 1
     }
     ^ out
+}
+
+@ __pine_of i seed f autumn i k → PineTree {
+    : ~ Habitat h ( habitat_new )
+    = . h rich 0.35
+    = . h year autumn
+    : i years ?? k { 0 → 7 1 → 12 2 → 16 3 → 24 4 → 40 5 → 40 6 → 66 7 → 66 8 → 95 9 → 115 10 → 52 11 → 150 12 → 120 _ → 60 }
+    : i closed ?? k { 0 → 0 1 → 10 2 → 0 3 → 40 4 → 45 5 → 8 6 → 50 7 → 8 8 → 50 9 → 12 10 → 26 11 → 30 12 → 10 _ → 20 }
+    : ~ PineWays w ( pine_ways h # f years / # f closed 100.0 + seed * 31 k )
+    = . w browsed ? == k 2 3 0
+    : PineTree p ( pine_grow w )
+    // (the last two died long ago)
+    ^ ? >= k 12 ( pine_dead p ? == k 12 13 9 ) p
 }
 
 // Every form near by and further off, and stones.
@@ -387,9 +401,12 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
             : PineTree pine ( vec_at [PineTree] pines - k - - ( vec_len [TreeForm] forms ) ( vec_len [SpruceTree] spruces ) ( vec_len [PineTree] pines ) )
             : PinePaint c ( pine_paint sc )
             : Clad clad @ Clad { Brush }
-            = from ( __mesh_tree out sc ( pine_mesh pine c ( pine_look_game ) ) size . fo high 100000 clad seed from )
+            : Mesh close ( pine_mesh pine c ( pine_look_game ) )
+            : Mesh afar ( pine_mesh pine c ( pine_look_far ) )
+            ? . fo dead { ~ r . close parts { ( pine_weathered r seed ) } ~ r . afar parts { ( pine_weathered r seed ) } } {}
+            = from ( __mesh_tree out sc close size . fo high 100000 clad seed from )
             ( string_push_str . out head `,"far":` )
-            = from ( __mesh_tree out sc ( pine_mesh pine c ( pine_look_far ) ) size . fo high 100000 clad seed from )
+            = from ( __mesh_tree out sc afar size . fo high 100000 clad seed from )
         } ? == . fo kind SPRUCE {
             : SpruceTree spruce ( vec_at [SpruceTree] spruces - k - ( vec_len [TreeForm] forms ) ( vec_len [SpruceTree] spruces ) )
             : SprucePaint c ( spruce_paint sc )
@@ -451,6 +468,18 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         = k + k 1
     }
     ( string_push_str . out head `]` )
+    // what people built
+    ( __key out `built` )
+    ( string_push_str . out head `[` )
+    = k 0
+    ~ < k 4 {
+        : ~ Scene sc ( scene_new `built` )
+        : i _m ( scene_material sc ( material_new `old wood` ( v3_all 1.0 ) 0.0 0.9 ) )
+        ? > k 0 { ( string_push_str . out head `,` ) } {}
+        = from ( __mesh out sc ?? k { 0 → ( built_hut . p seed ) 1 → ( built_lean_to . p seed ) 2 → ( built_boat . p seed ) _ → ( built_boards . p seed ) } 6.0 1.0 1000000 @ Clad { Whole } k from )
+        = k + k 1
+    }
+    ( string_push_str . out head `]` )
     ( __floor out p from )
 }
 
@@ -489,6 +518,8 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         // (of what stands further off no stem is seen)
         : ~ Mesh few ( mesh_new `few` )
         ~ r . m parts { ? == . r material . c leaf { ( vec_push [Part] . few parts r ) } {} }
+        ( string_push_str . out head `,"mid":` )
+        = from ( __mesh out sc m size . t high 240 clad k from )
         ( string_push_str . out head `,"far":` )
         = from ( __mesh out sc few size . t high ?? . t build { Tuft → 150 Reedy → 150 _ → 84 } clad k from )
         ( string_push_str . out head `}` )
@@ -538,13 +569,14 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 
 // The form nearest to that height.
 // …and to how close the wood stands (`closed`, 0 … 1); `eaten`: elk have been at it.
-@ __form_for ( Vec TreeForm ) forms i kind f high b bent f closed b eaten → i {
+// (`any`, 0 … 1: trees of one height are not all of one form)
+@ __form_for ( Vec TreeForm ) forms i kind f high b bent f closed b eaten b dead i any → i {
     : ~ i best -1
     : ~ f off 1.0e9
     : ~ i k 0
     ~ fo forms {
-        ? & == . fo kind kind == . fo bent bent {
-            : f d + + ( float_abs ( float_log / high . fo high ) ) ? > . fo years 0 * 0.5 ( float_abs - closed / # f . fo closed 50.0 ) 0.0 ? == eaten > . fo browsed 0 0.0 9.0
+        ? & & == . fo kind kind == . fo bent bent == . fo dead dead {
+            : f d + + + * 0.30 ( rand_u01 any k ) ( float_abs ( float_log / high . fo high ) ) ? > . fo years 0 * 0.5 ( float_abs - closed / # f . fo closed 50.0 ) 0.0 ? == eaten > . fo browsed 0 0.0 9.0
             ? < d off { = off d = best k } {}
         } {}
         = k + k 1
@@ -553,7 +585,71 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 }
 
 // Eight bytes a tree: where it stands in its square, its form, how large, how turned, how light.
-@ __trees inout FlyPack out GpuKit kit World w ( Vec TreeForm ) forms WoodMap wood → v {
+@ __clear_cell Plan p f a → i { ^ # i ( f_clamp / + a * 0.5 . p size 2.0 0.0 - / . p size 2.0 1.0 ) }
+
+// Where no tree stands because people do: squares of two metres, 1 round dwellings and on paths.
+@ __cleared World w Places s → ( Vec u ) {
+    : Plan p . w plan
+    : i n # i / . p size 2.0
+    : ( Vec u ) o ( vec_zeroed [u] * n n )
+    ~ a . s at { ( __clear o p n . a x . a z ?? . a kind { Hut → 8.0 LeanTo → 7.0 OldBoat → 3.0 } ) }
+    // (all along a path, not only at its points)
+    ~ way . s paths {
+        : ~ i k 1
+        ~ < k ( vec_len [V3] way ) {
+            : V3 a ( vec_at [V3] way - k 1 )
+            : V3 b2 ( vec_at [V3] way k )
+            : i parts + 1 # i ( v3_dist a b2 )
+            : ~ i j 0
+            ~ <= j parts { : V3 q ( v3_lerp a b2 / # f j # f parts ) ( __clear o p n . q x . q z 1.2 ) = j + j 1 }
+            = k + k 1
+        }
+    }
+    ^ o
+}
+
+@ __clear ( Vec u ) o Plan p i n f x f z f r → v {
+    : i x1 ( __clear_cell p + x r )
+    : i z1 ( __clear_cell p + z r )
+    : ~ i j ( __clear_cell p - z r )
+    ~ <= j z1 {
+        : ~ i i0 ( __clear_cell p - x r )
+        ~ <= i0 x1 { ( vec_put [u] o + * j n i0 # u 1 ) = i0 + i0 1 }
+        = j + j 1
+    }
+}
+
+// What people left, and where: paths as pairs of decimetres.
+@ __people inout FlyPack out Places s → v {
+    ( __key out `people` )
+    ( string_push_str . out head `[` )
+    : ~ i k 0
+    ~ a . s at {
+        ? > k 0 { ( string_push_str . out head `,` ) } {}
+        ( string_push_str . out head ?? . a kind { Hut → `{"kind":0` LeanTo → `{"kind":1` OldBoat → `{"kind":2` } )
+        ( __number out `x` . a x ) ( __number out `z` . a z ) ( __number out `turn` . a turn )
+        ( string_push_str . out head `}` )
+        = k + k 1
+    }
+    ( string_push_str . out head `]` )
+    ( __key out `paths` )
+    ( string_push_str . out head `[` )
+    = k 0
+    ~ way . s paths {
+        ( string_push_str . out head ? > k 0 `,[` `[` )
+        : ~ i j 0
+        ~ q way {
+            ? > j 0 { ( string_push_str . out head `,` ) } {}
+            ( string_push_int . out head # i ( float_floor + 0.5 * 10.0 . q x ) ) ( string_push_str . out head `,` ) ( string_push_int . out head # i ( float_floor + 0.5 * 10.0 . q z ) )
+            = j + j 1
+        }
+        ( string_push_str . out head `]` )
+        = k + k 1
+    }
+    ( string_push_str . out head `]` )
+}
+
+@ __trees inout FlyPack out GpuKit kit World w ( Vec TreeForm ) forms WoodMap wood ( Vec u ) cleared → v {
     : Plan p . w plan
     : ( Vec TreeKind ) all ( vec_new [TreeKind] )
     : ~ i k 0
@@ -588,17 +684,18 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         : i c # i ( f_clamp / + + x half * 14.0 - u2 0.5 . wood cell 0.0 # f - . wood n 1 )
         : i r # i ( f_clamp / + + z half * 14.0 - u3 0.5 . wood cell 0.0 # f - . wood n 1 )
         : i cellq + * r . wood n c
-        : i kind ? == 4 # i ( stand_num standing k 2 ) -1 ( __who wood cellq ( hash_u01 ( hash_mix + h 3 ) ) )
+        : b dead == 4 # i ( stand_num standing k 2 )
+        : i kind ? dead PINE ( __who wood cellq ( hash_u01 ( hash_mix + h 3 ) ) )
         : ~ i q -1
         : ~ i look 0
-        ? >= kind 0 {
+        ? & >= kind 0 == # u 0 ( vec_at [u] cleared + * ( __clear_cell p z ) # i / . p size 2.0 ( __clear_cell p x ) ) {
             : Habitat at @ Habitat { # f ( vec_at [f32] . wood more * 4 cellq ) # f ( vec_at [f32] . wood more + * 4 cellq 1 ) 0.3 0.0 0.0 # f ( vec_at [f32] . wood more + * 4 cellq 2 ) 0.0 }
             : f years * # f ( vec_at [f32] . wood more + * 4 cellq 3 ) + 0.30 * 0.85 ( stand_num standing k 3 )
-            : f high ( f_max 0.6 * ( tree_high ( vec_at [TreeKind] all kind ) at years ) + 0.86 * 0.28 u1 )
+            : f high ( f_max ? dead + 9.0 * 11.0 u3 0.6 * ( tree_high ( vec_at [TreeKind] all kind ) at years ) + 0.86 * 0.28 u1 )
             : b bent & == kind SILVER_BIRCH < ( hash_u01 ( hash_mix + h 2 ) ) * 1.6 BENT_SHARE
             : f close ( f_smoothstep 3.0 12.0 # f ( vec_at [i] crowd cellq ) )
             : b eaten & & == kind PINE & > high 2.5 < high 8.0 < ( hash_u01 ( hash_mix + h 5 ) ) 0.06
-            : i form ( __form_for forms kind high bent close eaten )
+            : i form ( __form_for forms kind high bent close & eaten ! dead dead + h 6 )
             = look + * 256 form # i ( f_clamp * 100.0 / high . ( vec_at [TreeForm] forms form ) high 25.0 250.0 )
             = q + * ( __square / + z half wide ) SQUARES ( __square / + x half wide )
             ( vec_put [i] from + q 1 + 1 ( vec_at [i] from + q 1 ) )
@@ -658,6 +755,8 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 // The world of a plan as lists.
 @ fly_world GpuKit kit Plan p → FlyPack {
     : World w ( world_new kit p )
+    : Places people ( places_of w 1.0 )
+    ( places_level w people )
     : ~ Scene sc ( scene_new `land` )
     ( world_ground_into sc kit w )
     : Ground g ( vec_at [Ground] . sc grounds 0 )
@@ -752,7 +851,8 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     : ( Vec PineTree ) pines ( __pines + * . p seed 100 900 . p autumn forms )
     : ( Vec SpruceTree ) spruces ( __spruces + * . p seed 100 500 . p autumn forms )
     ( __forms out p forms pines spruces )
-    ( __trees out kit w forms wood )
+    ( __trees out kit w forms wood ( __cleared w people ) )
+    ( __people out people )
 
     ^ out
 }

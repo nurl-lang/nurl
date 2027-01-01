@@ -8,6 +8,8 @@ $ `deps/http/src/http.nu`
 $ `asked.nu`
 $ `fly_wire.nu`
 $ `fly_page.nu`
+$ `fly_walk.nu`
+$ `fly_map.nu`
 
 // The worlds that were made last, the newest at the end, and the seeds of those that wait to be
 // made, the next one first. `now`: the one that is being made (0: none), since `begun`;
@@ -33,6 +35,9 @@ $ `fly_page.nu`
     ( string_push_int o seed )
     ( string_push_str o `;</script>` )
     ( string_push_str o ( fly_engine ) )
+    ( string_push_str o ( fly_map ) )
+    ( string_push_str o ( fly_walker ) )
+    ( string_push_str o `</body></html>` )
     ^ o
 }
 

@@ -289,6 +289,12 @@ $ `src/spruce.nu`
         = k + k 1
     }
     ( say t single `elk or none, a pine has one trunk` )
+    : Mesh stood ( pine_mesh ( pine_dead ( pine_grow ( pine_ways heath 80.0 0.0 7 ) ) 30 ) c ( pine_look_game ) )
+    : ~ f top 0.0
+    ~ q . stood parts { : ~ i j 0 ~ < j ( part_vertices q ) { = top ( f_max top . ( at3 . q pos j ) y ) = j + j 1 } }
+    : Mesh sprout ( pine_mesh ( pine_grow ( pine_ways heath 0.0 0.0 5 ) ) c ( pine_look_far ) )
+    ( say t > ( part_triangles ( vec_at [Part] . sprout parts 0 ) ) 0 `a seedling has a trunk from afar, too` )
+    ( say t & & > top 14.0 == 0 ( foliage stood . c green ) ( all_finite stood ) `a dead pine stands, and has no needles` )
     ( say t true_top `and is as high as its highest living shoot` )
     ( say t ( same_mesh m ( pine_mesh ( pine_grow ( pine_ways heath 15.0 0.0 5 ) ) c ( pine_look_game ) ) ) `and the same again` )
 }

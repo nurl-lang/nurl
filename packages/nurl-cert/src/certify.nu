@@ -59,6 +59,9 @@ $ `stdlib/std/pfile.nu`
     // `--model`: state F.model too (AGORA-1022): its Lean run costs what
     // the program's run of main costs the kernel, so only when asked
     b model
+    // `--core-only`: judge the core IR of a program that nurlc refuses to
+    // compile, too (AGORA-1983): for who tests the checker, not a program
+    b core_only
 }
 
 // ── The translation (one interface) ──────────────────────────────────
@@ -683,6 +686,30 @@ open A2 C
 @ __ct_first_line String s → String {
     : ( Vec String ) ls ( nc_lines ( string_data s ) )
     ^ ?? ( vec_get [String] ls 0 ) { T l → ( string_trim l ) F → ( string_new ) }
+}
+
+// The first error among the lines `ls` that nurlc printed besides the sources
+// (`f.nu:3:5: error: …`; a source's own line may read so): what it found,
+// without the advice that follows in the same line.
+@ __ct_nurlc_err ( Vec String ) ls → String {
+    : i n ( vec_len [String] ls )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] ls k ) {
+            T l → {
+                ? ( string_contains l `: error: ` ) {
+                    : String t ( string_trim l )
+                    : i e ( nurl_str_find ( string_data t ) `: error: ` )
+                    : String said ( string_substr t + e 9 - - ( string_len t ) e 9 )
+                    : i dot ( nurl_str_find ( string_data said ) `. ` )
+                    ^ ? < dot 0 t ( string_substr t 0 + + e 9 dot )
+                } {}
+            }
+            F _ → {}
+        }
+        = k + k 1
+    }
+    ^ ( string_from `it did not say why` )
 }
 
 // The first line of `s` that is one of Lean's errors, else its first line.
@@ -2183,6 +2210,15 @@ open A2 C
                 ( nurl_eprint ( string_data . lr log ) )
             } {}
         }
+        // (AGORA-1983) The checker accepts the term, and nurlc refuses the
+        // program: there is no binary that a certificate could be of, and
+        // what nurlc's rules know and the model does not (that a text, or
+        // what an Arc shares, may not be written) is what it refuses for.
+        ? & & ( nc_is verdict `accepted` ) ! compiled ! . o core_only {
+            = verdict ( string_from `unsupported` )
+            = reason ( string_from `nurlc refuses the program: ` )
+            ( string_push_str reason ( string_data ( __ct_nurlc_err rest2 ) ) )
+        } {}
         // The bundle keeps Elab.lean only for a program the checker accepts
         // and a run that proved Cert.elab on the standard axioms; otherwise
         // it is as before, its term the translator's (the translation row).

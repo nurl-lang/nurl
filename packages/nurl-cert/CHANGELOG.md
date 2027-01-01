@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.33.38] — 2027-01-01
+## [0.33.37] — 2027-01-01
 
 ### Fixed
 
@@ -13,6 +13,12 @@
 - **A name that takes over what a field it looks at had** (AGORA-2241), where the field is given another value: nurlc asks the name (`@__nurl_view_take`), and tv reads the question as the branches it stands for. TLS's handshake messages and `btree_set` are among them.
 
 About 1,300 more functions of 323 programs are `validated`, and none less.
+
+## [0.33.36] — 2027-01-01
+
+### Changed
+
+- **A program that nurlc refuses is not `accepted`** (AGORA-1983). certify judges the core IR, which a program has that nurlc refuses to compile, too, and said `accepted` of it where the checker takes its term, with no word that there is no binary. It is `unsupported` now, with nurlc's first error (exit 2). What the memory model does not say is thereby no hole in a certificate: that what an `Arc` shares may not be written, for one. verify refuses an accepted bundle without LLVM IR. `--core-only` judges the core IR alone, as before, for tests of the checker.
 
 ## [0.33.35] — 2027-01-01
 

@@ -9,7 +9,7 @@ on an NVIDIA card, or on the CPU where there is a C++ compiler.
 
 ```toml
 [dependencies]
-worldgen = "^0.1"
+worldgen = "^0.3"
 ```
 
 ```nurl
@@ -46,6 +46,7 @@ world on the same device, bit for bit.
 | `ice` | how much glaciers dug, 0 … 1 | 0.75 |
 | `hills` | height of the lowland's hills and hollows | 9 |
 | `rivers` | width of a river that drains a square kilometre | 5 |
+| `mires` | 0: none; 1: as many as in the north, where small waters grew over | 0 |
 | `snow` | height above which snow stays; above `relief` there is none, and shores have sand | 760 |
 | `trees` | the tree line | 420 |
 | `autumn` | 0: summer, 1: yellow birches and red ground | 0 |
