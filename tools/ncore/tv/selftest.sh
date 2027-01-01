@@ -2502,6 +2502,12 @@ pnc1 a_slot_let_go_before_its_address_is_given "validated 0," '{s/^  \(%r[0-9]*\
 UAF="$(sed -n 's/^define .*@\(__nurl_fn\.__h2c_settings_ack[a-z0-9_]*\)(.*/\1/p' "$TMP/pnc.ll" | head -1)"
 pnc1 a_part_used_before_its_slot_is_let_go "$ONE" '' "$UAF"
 pnc1 a_part_used_after_its_slot_is_let_go "validated 0," '{/^  call void @__dropif_Vec__u8(i1 true, ptr %r2)$/d; s/^  %r[0-9]* = call .* @__nurl_fn\.__h2c_write_frame/  call void @__dropif_Vec__u8(i1 true, ptr %r2)\n&/}' "$UAF"
+# A value read out of a handle's memory and handed back is a borrow, as the summary says; the function's own is not
+UAM="$ROOT/compiler/tests/mlkem_vectors.nu"
+"$NURLC" "$UAM" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$UAM" > "$TMP/pnc.core"
+pnc1 a_part_of_a_handle_lent "$ONE" '' __nurl_fn.mlkem_ek
+pnc1 a_new_value_where_a_part_of_a_handle_is_lent "validated 0," 's/^  ret %Vec__u8 \(%r[0-9]*\)$/  %zq = call %Vec__u8 @__nurl_clone_Vec__u8(%Vec__u8 \1)\n  ret %Vec__u8 %zq/' __nurl_fn.mlkem_ek
+pnc1 a_part_of_a_handle_lent_that_is_let_go "validated 0," 's/^  ret %Vec__u8 \(%r[0-9]*\)$/  call void @__nurl_fn.drop__Vec__u8(%Vec__u8 \1)\n&/' __nurl_fn.mlkem_ek
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

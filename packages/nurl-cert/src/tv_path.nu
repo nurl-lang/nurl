@@ -720,7 +720,7 @@ $ `tv_copy.nu`
     ? == . pa status 1 { ( ll_map_set slot ( string_data . pa reg ) 1 ) ^ ( string_new ) } {}
     : LlLoad ld ( ll_parse_load lp )
     ? == . ld status 1 {
-        ? ( __tl_number . ld ty ) { ^ ( string_new ) } {}
+        ? ( tl_number . ld ty ) { ^ ( string_new ) } {}
         : String at ( __tl_address . ld ptr slot of from )
         ^ ? > ( string_len at ) 0 ( string_substr at 1 - ( string_len at ) 1 ) at
     } {}
@@ -774,7 +774,7 @@ $ `tv_copy.nu`
     ^ F
 }
 
-@ __tl_number String ty → b { ^ || ( string_eq ty ( string_from `double` ) ) || ( string_eq ty ( string_from `float` ) ) && ( string_starts_with ty `i` ) ! ( string_ends_with ty `*` ) }
+@ tl_number String ty → b { ^ || ( string_eq ty ( string_from `double` ) ) || ( string_eq ty ( string_from `float` ) ) && ( string_starts_with ty `i` ) ! ( string_ends_with ty `*` ) }
 
 // Past line `j0` of block `b0`, does a run come to a call, a store or a `ret` that is given what slot `s`
 // had, before another value is put there?
