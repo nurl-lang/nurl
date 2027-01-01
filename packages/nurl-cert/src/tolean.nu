@@ -6855,12 +6855,13 @@ $ `marks.nu`
 
 // (AGORA-2259) Is `y` a loop's element of a type that owns what it holds? The Vec keeps its own: an owner it is given to (a `vec_push`, a
 // literal's field) is given a copy (nurlc's mem_emit_cloneif). Not of a
-// number, of a struct of numbers or of raw text, which are copied as they are.
+// number, of a struct of numbers or of raw text, which are copied as they are, nor
+// of a type with a destructor, which has no copy (nurlc refuses the program).
 // (C.Elab's loopElemB.)
 @ __loop_elem TlMod m inout TlSt t i y → b {
     ? ! ( __loop_elem_of m . t p y 8 ) { ^ F } {}
     ^ ?? ( __vlean m t y ) {
-        T ty → ! | | ( __eq ( string_data ty ) `.int` ) ( __sw ( string_data ty ) `(.slice ` ) ( __nums_prod ( string_data ty ) )
+        T ty → ! | | ( __eq ( string_data ty ) `.int` ) | ( __sw ( string_data ty ) `(.slice ` ) ( __has ( string_data ty ) `(.dtor ` ) ( __nums_prod ( string_data ty ) )
         F _ → F
     }
 }
