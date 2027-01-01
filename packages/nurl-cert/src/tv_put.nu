@@ -470,6 +470,89 @@ $ `tv_glue.nu`
     ^ n
 }
 
+// What `f` does wrong with one value in two places; empty for nothing found (AGORA-2251). A value is the one
+// place's, or the other's:
+//
+//     %o = load T, T* %p            a field's value
+//     store T %o, T* %s             put in a slot,
+//     store i1 1, i1* %flag         which owns it: then the field is emptied, or given another, before
+//
+// and what is put in memory (`store T %n, T* %p`) is not in the slot that `@__nurl_rawdrop.<n>` lets go next:
+// that one is for the old value.
+@ tp_in_two LlMod m TvCtx ctx LlFn f → s {
+    : TpIn in ( __tp_in f )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 1
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( string_starts_with l `  call void @__nurl_rawdrop.` ) ( __tp_let_go_new in ls j ) { ^ `a value put into memory and let go` } {}
+            : LlFlagStore up ( ll_store_flag ( string_data l ) )
+            ? && && == . up kind 1 . up val_bool ( __tp_left_there m ctx in ls j ) { ^ `a field's value that a slot owns, and the field still` } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ ``
+}
+
+// `call void @__nurl_rawdrop.<n>(i1 …, ptr %s)` on line `j`: is what the block put in `%s` last put in memory,
+// too?
+@ __tp_let_go_new TpIn in ( Vec String ) ls i j → b {
+    : LlCall c ( ll_parse_call ( string_data ( vec_at [String] ls j ) ) )
+    ? != 2 ( vec_len [String] . c raw_args ) { ^ F } {}
+    : String s ( ll_last_word ( string_data ( string_trim ( vec_at [String] . c raw_args 1 ) ) ) )
+    ? ! ( ll_map_has . in slot ( string_data s ) ) { ^ F } {}
+    : ~ i k - j 1
+    : ~ i at -1
+    ~ && >= k 0 < at 0 {
+        : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls k ) ) )
+        ? && == . st status 1 ( string_eq . st ptr s ) { = at k } {}
+        = k - k 1
+    }
+    ? < at 0 { ^ F } {}
+    : LlStore put ( ll_parse_store ( string_data ( vec_at [String] ls at ) ) )
+    ? ! ( ll_is_reg ( string_data . put val ) ) { ^ F } {}
+    = k 0
+    ~ < k j {
+        : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls k ) ) )
+        ? && && == . st status 1 ( string_eq . st val . put val ) ( __tp_elsewhere in . st ptr ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// A flag is put up on line `j`: is it over a field's value, loaded whole above and put in a slot, with the field
+// left as it was?
+@ __tp_left_there LlMod m TvCtx ctx TpIn in ( Vec String ) ls i j → b {
+    // (the store of it is the last to a slot above, but for flags)
+    : ~ i k - j 1
+    : ~ b look T
+    : ~ i put -1
+    ~ && look >= k 0 {
+        : String l ( vec_at [String] ls k )
+        : LlStore st ( ll_parse_store ( string_data l ) )
+        ? == . st status 1 {
+            ? ! ( nc_is . st ty `i1` ) {
+                ? ( __tp_elsewhere in . st ptr ) { ^ F } {}
+                = put k
+                = look F
+            } {}
+        } { ? ! ( string_contains l `@nurl_journal_` ) { = look F } {} }
+        = k - k 1
+    }
+    ? < put 1 { ^ F } {}
+    : LlStore st ( ll_parse_store ( string_data ( vec_at [String] ls put ) ) )
+    : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls - put 1 ) ) )
+    ? || || != . ld status 1 ! ( string_eq . ld reg . st val ) ! ( tv_owns ctx m ( string_data . ld ty ) ) { ^ F } {}
+    : i di ( ll_map_get . in at ( string_data . ld ptr ) )
+    ? < di 0 { ^ F } {}
+    // (a field of a struct, not an element by its number: whose that is its container's count says)
+    : String d ( vec_at [String] . in defs di )
+    ^ && && ( string_starts_with d `getelementptr %` ) ( string_contains d `, i32 0, i32 ` ) ( __tp_elsewhere in . ld ptr )
+}
+
 // Is a value that `@__nurl_rawdrop.<n>` let go where it lies let go there again, or read whole, in the same
 // block of code and before another is put there? (AGORA-2217: the put asks for one release above it, and
 // one more was not seen.)

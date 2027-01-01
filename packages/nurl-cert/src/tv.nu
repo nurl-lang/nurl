@@ -6464,6 +6464,9 @@ $ `tv_envj.nu`
     ? != 0 ( nurl_str_len envj_why ) { ^ ( __tv_res_unsup ( string_data . f00 name ) envj_why ) } {}
     // (AGORA-2217) nor is what was let go in its place let go once more
     ? && == 1 % / has 2 2 ( tp_gone_twice f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a value let go in its place twice, or read there after` ) } {}
+    // (AGORA-2251) nor is one value in two places
+    : s two ( tp_in_two m ctx f000 )
+    ? != 0 ( nurl_str_len two ) { ^ ( __tv_res_unsup ( string_data . f00 name ) two ) } {}
     // (AGORA-2173) nor is a value put over one that was not taken out
     ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) && == 1 % has 2 > ( tp_puts_over m ctx f00 ) 0 {
         ^ ( __tv_res_unsup ( string_data . f00 name ) `a value put into memory where none was taken out, in checked code` )
