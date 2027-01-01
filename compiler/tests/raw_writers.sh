@@ -14,5 +14,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export NURLC="${NURLC:-$ROOT/build/nurlc}"
 
 [ -x "$NURLC" ] || { echo "raw_writers: $NURLC not found — run ./build.sh" >&2; exit 2; }
+# (what nurlc knows of its own functions is the same on every platform: where
+# there is no python3, as in the FreeBSD VM, the other platforms ask it)
+command -v python3 > /dev/null 2>&1 || { echo "raw_writers: skipped, no python3"; exit 0; }
 python3 "$ROOT/tools/tests/test_raw_writers.py" 2>&1 || { echo "raw_writers: a function that is handed a pointer is not known for what it is"; exit 1; }
 echo "raw_writers: all checks passed"
