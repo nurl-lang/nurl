@@ -1,0 +1,143 @@
+# world3d
+
+Worlds, and films of them: from a script of a few lines, from a NURL program, or by
+an agent over MCP. Land, woods, water, weather, fire, things that fall, and the
+sound of it all come from numbers; models come from files. Light is followed path by
+path, and the film is written as H.264 with AAC sound in MP4.
+
+**Requires:** NURL 0.109.0 or later. An NVIDIA card draws; without one the CPU does,
+much slower, and needs a C++ compiler.
+
+## From a script
+
+```toml
+[film]
+seconds = 6
+
+[sky]
+sun = [28.0, -50.0]             # height and direction, degrees
+clouds = { cover = 0.3 }
+
+[materials.brass]
+base = [0.9, 0.68, 0.32]
+metallic = 1.0
+rough = 0.22
+
+[[things]]
+shape = "box"
+size = [40.0, 0.2, 40.0]
+at = [0.0, -0.1, 0.0]
+stands = true
+
+[[things]]
+shape = "sphere"
+at = [0.0, 3.0, 0.0]
+material = "brass"
+falls = true
+
+[camera]
+from = [3.5, 1.7, 7.5]
+to = [0.0, 0.7, 0.0]
+```
+
+```
+world3d still  film.toml look.png --at 2 --quick    one picture, small and fast
+world3d view   film.toml                            go through it in the browser
+world3d check  film.toml                            what is wrong with it, and where
+world3d render film.toml film.mp4                   the film (a directory: one PNG a picture)
+world3d guide                                       everything a script may say
+world3d convert in.fbx out.glb                      one model format into another
+world3d mcp                                         serve agents over stdin and stdout
+```
+
+`world3d guide` is the whole language on one page. A key that is not known is an
+error that says where it stands and what could stand there. JSON of the same shape
+works too. With `[world]` a script has a land of its own:
+
+```toml
+[world]
+seed = 7
+view = "lake"
+autumn = 0.8
+
+[[fires]]
+at = [0.0, 0.0, -1.2]
+```
+
+`examples/` has more: [lamps.toml](examples/lamps.toml),
+[skittles.toml](examples/skittles.toml), [camp.toml](examples/camp.toml).
+
+## From NURL
+
+```toml
+[dependencies]
+world3d = "^0.1"
+scene3d = "^0.1"
+```
+
+```nurl
+$ `stdlib/core/io.nu`
+$ `deps/world3d/src/studio.nu`
+
+@ main → i {
+    : ~ Scene sc ( scene_new `ball` )
+    : i gold ( scene_material sc ( material_new `gold` ( v3 1.0 0.71 0.29 ) 1.0 0.2 ) )
+    : i ball ( scene_put sc `ball` ( mesh_at ( scene_mesh sc ( mesh_of_part `ball` ( shape_sphere 1.0 96 ) gold ) ) ) ( v3_zero ) )
+    : i cam ( scene_put sc `camera` ( camera_at ( scene_camera sc ( camera_new `camera` 0.7 ) ) ) ( v3 0.0 0.0 6.0 ) )
+    = . sc sky ( sky_physical ( v3 1.0 0.5 0.6 ) 2.0 )
+    : ~ Studio st ?? ( studio_open `ball.mp4` ( shot_new ) 0 ) { T v → v F why → { ( nurl_eprintln ( string_data why ) ) ^ 1 } }
+    : !v String done ( studio_shot st sc 4.0 \ inout Scene s inout Look l f t → i {
+        ( scene_place s ball ( aff_move ( v3 0.0 ( float_abs ( float_sin * 3.0 t ) ) 0.0 ) ) )
+        ^ cam
+    } )
+    ?? done { T _ → {} F why → { ( nurl_eprintln ( string_data why ) ) ^ 1 } }
+    ^ ?? ( studio_close st ) { T _ → 0 F _ → 1 }
+}
+```
+
+| | |
+|---|---|
+| `src/studio.nu` | a film shot by shot: the scene is asked for anew at every moment the shutter is open |
+| `src/land.nu` | a place in a made world: lake, ridge, river or clearing |
+| `src/living.nu` | a camp fire with sparks; snow, rain and leaves |
+| `src/falls.nu` | things of a scene that fall, roll and knock each other over |
+| `src/sound.nu` | wind, leaves, streams, fire, birds, notes, a room's echo |
+| `src/script.nu` | scripts |
+
+The packages under it stand on their own: `scene3d` (the scene), `pathtrace` (light),
+`model3d` (files), `worldgen` (land and plants), `physics3d`, `fluid3d`, `video`,
+`audio`.
+
+[examples/north](examples/north/north.nu) is a film of 68 seconds in one file: a day in
+the north, from northern lights to northern lights.
+
+## For agents
+
+`world3d mcp` has four tools: `world_guide`, `world_check`, `world_still` (the picture
+comes back in the answer) and `world_render`. Films are written, and pictures, models
+and sounds that a script names are read, only in the directory the server runs in and
+below it.
+
+`world3d view` answers pages of its own alone: a page of another site gets no picture.
+It serves this machine unless `--host` says otherwise, and asks nobody for a password;
+from another machine it is opened by its address in numbers.
+
+## The same again
+
+One script gives one film, byte for byte, on one kind of device. Another device gives
+the same film to the eye, not to the bit.
+
+## Limits
+
+- A film with sound is at most half an hour long; its sound is made in memory.
+- At most two million flakes, drops and leaves in one film.
+- Land stops things that fall within 50 m of the place `[world]` found.
+- Things fall for the first hour of a film.
+- The view is for one page at a time: two that look at different places or moments take
+  the picture from each other before it is fine.
+- The view begins a fire anew where time jumps: its flames there are not the film's.
+- Every place, size and time is at most 10,000,000.
+
+## Tests
+
+`./tests/world3d_test.sh`

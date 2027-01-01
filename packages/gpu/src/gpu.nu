@@ -87,8 +87,8 @@ unsafe @ __gpu_choose i be → b {
 @ gpu_is_cpu → b { ^ != ( gpu_backend ) 0 }
 
 // Force the CPU backend with NURL_GPU=cpu (so a model runs with no GPU, or to
-// compare backends). NURL_GPU=cuda insists on CUDA. Any other value / unset →
-// try CUDA first.
+// compare backends). NURL_GPU=cuda insists on CUDA: without it gpu_open gives
+// no device. Any other value / unset → try CUDA first.
 @ __force_cpu → b {
     : s v ( getenv `NURL_GPU` )
     ? == # i v 0 { ^ F } {}
@@ -104,15 +104,30 @@ unsafe @ __gpu_choose i be → b {
 // Which backend gpu_open takes once it has looked: CUDA (0) when there is a
 // device and kernels can be compiled for it, else the CPU backend (1). A
 // device with no NVRTC (a driver-only host: WSL, a box with the NVIDIA
-// driver and no CUDA toolkit) is the CPU backend, unless NURL_GPU=cuda
-// insists, which keeps the old behaviour of every compile failing loudly.
+// driver and no CUDA toolkit) is the CPU backend. NURL_GPU=cuda insists: with
+// no NVRTC every compile fails, with no device the open does.
 @ gpu_pick_backend b device b nvrtc b insist_cuda → i {
-    ? ! device { ^ 1 } {}
-    ? | nvrtc insist_cuda { ^ 0 } {}
+    ? | insist_cuda & device nvrtc { ^ 0 } {}
     ^ 1
 }
 
 : ~ b __gpu_nvrtc_told F
+
+: ~ b __gpu_cuda_told F
+
+// No CUDA for device `ordinal`: the CPU backend, or no device at all, and why
+// (told once), where NURL_GPU=cuda insists.
+@ __gpu_no_cuda i ordinal → Gpu {
+    ? ! ( __force_cuda ) { ^ ( __gpu_open_host ordinal 1 ) } {}
+    ? ! __gpu_cuda_told {
+        : i rc ( cuda_init )
+        ( nurl_eprint `[gpu/cuda] NURL_GPU=cuda, and ` )
+        ( nurl_eprint ? == rc CUDA_STUB_LIBRARY `this program is linked without CUDA (its driver calls are stubs)` ? != rc 0 `there is no CUDA driver or device here` `the driver has no such device, or gives no context on it` )
+        ( nurl_eprintln `: no device is opened. Unset NURL_GPU to compute on the CPU then.` )
+        = __gpu_cuda_told T
+    } {}
+    ^ ( __gpu_failed ordinal )
+}
 
 // Backend 2: STATIC — precompiled kernels linked into the binary (a
 // generated kernels_static.c provides the strong nurl_static_kernel;
@@ -346,13 +361,17 @@ raw @ __gpu_noctx i ordinal i dev i ctx → Gpu {
 // SAFETY: no context.
 unsafe @ __gpu_open_host i ordinal i be → Gpu { ^ ( __gpu_noctx ordinal - -1 be ? ( __gpu_choose be ) 1 0 ) }
 
+// A device that could not be opened (gpu_ok F).
+// SAFETY: no context.
+unsafe @ __gpu_failed i ordinal → Gpu { ^ ( __gpu_noctx ordinal - 0 1 0 ) }
+
 // Initialise the driver, bind device `ordinal`, and retain its primary
 // context — or select another backend: WebGPU or static when forced, the
 // CPU backend under NURL_GPU=cpu, without a CUDA device, or without NVRTC
 // (unless NURL_GPU=cuda). The returned Gpu is "ok" (ctx != 0) on CUDA and
-// on the CPU backend (dev = -2, ctx = 1 is its marker); a forced static
-// backend with no linked kernels, or a forced WebGPU backend with no host
-// or adapter, returns one that is not ok. So does an open that would need
+// on the CPU backend (dev = -2, ctx = 1 is its marker); a forced backend that
+// is not here (static with no linked kernels, WebGPU with no host or adapter,
+// CUDA with no device) returns one that is not ok. So does an open that would need
 // another backend than the one this process computes on: a device that is not
 // there, beside one that is open.
 // SAFETY: the retain cuda_ctx_create took goes into the GpuCtxImpl that gives
@@ -378,7 +397,7 @@ unsafe @ gpu_open i ordinal → Gpu {
     ? ( __force_cpu ) { ^ ( __gpu_open_host ordinal 1 ) } {}
     ( cuda_init )
     : i dev ( cuda_device ordinal )
-    ? < dev 0 { ^ ( __gpu_open_host ordinal 1 ) } {}
+    ? < dev 0 { ^ ( __gpu_no_cuda ordinal ) } {}
     ? == 1 ( gpu_pick_backend T ( cuda_nvrtc_ok ) ( __force_cuda ) ) {
         ? ! __gpu_nvrtc_told {
             ( nurl_eprint `[gpu] a CUDA device is here, but NVRTC is not (install the CUDA toolkit's libnvrtc, or set NURL_GPU=cpu to silence this): using the CPU backend\n` )
@@ -388,7 +407,7 @@ unsafe @ gpu_open i ordinal → Gpu {
     } {}
     // (a process that computes on the CPU already goes on there)
     : i ctx ( cuda_ctx_create dev )
-    ? == ctx 0 { ^ ( __gpu_open_host ordinal 1 ) } {}
+    ? == ctx 0 { ^ ( __gpu_no_cuda ordinal ) } {}
     ? ( __gpu_choose 0 ) {} {
         : i _r ( cuda_ctx_destroy_dev dev ctx )
         ^ ( __gpu_open_host ordinal 1 )
@@ -402,8 +421,7 @@ unsafe @ gpu_open i ordinal → Gpu {
 
 // A device that is not there (gpu_ok F) — opens nothing, probes no driver.
 // For a holder that must carry a Gpu but never launches on it.
-// SAFETY: no context.
-unsafe @ gpu_none → Gpu { ^ ( __gpu_noctx 0 - 0 1 0 ) }
+@ gpu_none → Gpu { ^ ( __gpu_failed 0 ) }
 
 // Human-readable device name (e.g. "NVIDIA GeForce RTX 4090", or "CPU").
 // Borrowed: valid while `g` is alive.

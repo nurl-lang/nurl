@@ -94,14 +94,18 @@ $ `tv_init.nu`
 }
 
 @ __tv_has_jraw String l → b {
+    // (nearly all name none of the journal's: asked once)
+    ? ! ( string_contains l `@nurl_journal_` ) { ^ F } {}
     ^ | | | ( string_contains l `@nurl_journal_push(` ) ( string_contains l `@nurl_journal_push_drop(` )
     | ( string_contains l `@nurl_journal_push_slice(` ) ( string_contains l `@nurl_journal_forget(` )
     ( string_contains l `@nurl_journal_disown(` )
 }
 
-@ __tv_has_untracked String l → b {
-    // (asked of every line, and nearly always no: the helpers by what they share, first)
-    ? && ( string_contains l `__nurl_` ) || || ( string_contains l `__nurl_clear_if` ) ( string_contains l `__nurl_hown` ) ( string_contains l `__nurl_set_if` ) { ^ T } {}
+@ __tv_has_untracked String l b sym i kind → b {
+    // (asked of every line, and nearly always no: the helpers by what they share, first, of a line that
+    // names a symbol; the three instructions of one that is of no kind known, 0)
+    ? && && sym ( string_contains l `__nurl_` ) || || ( string_contains l `__nurl_clear_if` ) ( string_contains l `__nurl_hown` ) ( string_contains l `__nurl_set_if` ) { ^ T } {}
+    ? != kind 0 { ^ F } {}
     ^ || || ( string_contains l `invoke ` ) ( string_contains l `indirectbr` ) ( string_contains l `resume ` )
 }
 
@@ -6222,6 +6226,10 @@ $ `tv_init.nu`
         ( string_push_str w ( string_data lost ) )
         ^ ( __tv_res_unsup ( string_data . f00 name ) ( string_data w ) )
     } {}
+    // (AGORA-2221) nor is a slot that was let go given to a call after
+    ? > ( string_len ( tl_given_after f000 ) ) 0 { ^ ( __tv_res_unsup ( string_data . f00 name ) `a slot given to a call after what was in it was let go` ) } {}
+    // (AGORA-2221) nor what was read out of it used
+    ? ( tl_used_after f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a value read out of a slot and used after what was in it was let go` ) } {}
     // (AGORA-2221) nor a name's own environment, whose mark is cleared with nothing let go
     ? ( tl_mark_lost ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a closure whose owner mark is cleared, and its environment not let go` ) } {}
     // (AGORA-2219) nor does what takes a share off a counted block leave the block, or what is in it
@@ -8155,6 +8163,8 @@ $ `tv_init.nu`
     // has its mark read already: tv_env.nu)
     : ~ b takes_env F
 
+    // each line's kind (__tv_line_kind), as `all_lines` has them
+    : ( Vec i ) lkind ( vec_new [i] )
     // Static pre-checks (exact parity with tvdrops.py)
     // (the reader leaves a function unread for a parameter list whose
     // types it does not read, a Vec block crossing not as nurlc writes one,
@@ -8174,7 +8184,7 @@ $ `tv_init.nu`
             // (a line that names no symbol is asked for none)
             : b sym >= ( nurl_str_find ls `@` ) 0
             ? && && && sym ! takes_env == 0 ( map_len [String i] env_caps ) ( string_contains l `@__nurl_taken_check(` ) { = takes_env T } {}
-            ? && journal ( __tv_has_jraw l ) {
+            ? && && sym journal ( __tv_has_jraw l ) {
                 ^ ( __tv_res_unsup fname `a raw-pointer journal registration` )
             } {}
             ? && && && sym journal ( string_contains l `@nurl_journal_push_drop2` ) == . ( ll_jpush2 ls ) status -1 {
@@ -8182,7 +8192,9 @@ $ `tv_init.nu`
             } {}
             // (a clear whose key is a constant is decided; asked of the few lines that name one)
             : ~ b const_cif F
-            : b untracked ( __tv_has_untracked l )
+            : i plk ( __tv_line_kind ls )
+            ( vec_push [i] lkind plk )
+            : b untracked ( __tv_has_untracked l sym plk )
             ? untracked {
                 : LlPair mcif ( ll_clearif ls )
                 = const_cif & == . mcif status 1 ( ll_map_has . m consts ( string_data . mcif a ) )
@@ -8193,7 +8205,7 @@ $ `tv_init.nu`
             ? ( __tv_is_switch ls ) {
                 ^ ( __tv_res_unsup fname `a switch` )
             } {}
-            ? ( __tv_is_drop_but l ) {
+            ? && sym ( __tv_is_drop_but l ) {
                 ^ ( __tv_res_unsup fname `a call's result released but for the field read out of it` )
             } {}
             // Fail-closed parse checks
@@ -8201,7 +8213,6 @@ $ `tv_init.nu`
             // is of kind 0, a store `__tv_is_store`'s, a release or a clone
             // a call - so each is asked of such a line alone: the others
             // would answer `status 0`, each with empty texts made and freed)
-            : i plk ( __tv_line_kind ls )
             ? && && ! has_ret_own_get == plk 3 >= ( nurl_str_find ls `@nurl_ret_owned_get(` ) 0 { = has_ret_own_get T } {}
             ? && == plk 3 ! has_ret_own_get {
                 ? >= ( nurl_str_find ls `= call i8* %` ) 0 { = ind_raw T } {}
@@ -8475,7 +8486,7 @@ $ `tv_init.nu`
     = li 0
     ~ < li nall {
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
-        ? ( ll_names_drop ls ) {
+        ? && == 3 ( vec_at [i] lkind li ) ( ll_names_drop ls ) {
             : LlPair pd ( ll_dropif ls )
             ? == . pd status 1 {
                 : s fv ( string_data . pd a )
@@ -8561,7 +8572,7 @@ $ `tv_init.nu`
         = li 0
         ~ < li nall {
             // (a record is made only of a line that is one)
-            ~ && < li nall ! ( string_contains ( vec_at [String] . pinfo all_lines li ) `@nurl_journal_push_drop2` ) { = li + li 1 }
+            ~ && < li nall ! && == 3 ( vec_at [i] lkind li ) ( string_contains ( vec_at [String] . pinfo all_lines li ) `@nurl_journal_push_drop2` ) { = li + li 1 }
             : LlPair jp ( ll_jpush2 ? < li nall ( string_data ( vec_at [String] . pinfo all_lines li ) ) `` )
             ? == . jp status 1 {
                 : s sl ( string_data . jp a )
@@ -8863,7 +8874,7 @@ $ `tv_init.nu`
     } {}
     = li 0
     ~ < li nall {
-        ~ && < li nall ! ( string_contains ( vec_at [String] . pinfo all_lines li ) ` = insertvalue ` ) { = li + li 1 }
+        ~ && < li nall != 4 ( vec_at [i] lkind li ) { = li + li 1 }
         : LlInsert mi ( ll_insertvalue ? < li nall ( string_data ( vec_at [String] . pinfo all_lines li ) ) `` )
         ? . mi ok {
             ( ll_map_set ins_of ( string_data . mi res ) ( vec_len [String] ins_res ) )

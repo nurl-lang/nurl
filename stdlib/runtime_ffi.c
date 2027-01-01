@@ -4691,6 +4691,14 @@ NURL_TLS_FN long long nurl_udp_send_to(long long handle, const char *buf, long l
     return (long long)sent;
 }
 
+/* Was the socket stopped (nurl_udp_shutdown) while a receive waited on it?
+ * What the call then says is no datagram: Linux ends it with 0 bytes. */
+static int nurl__udp_stopped(NurlUdp *h) {
+    if (__atomic_load_n(&h->fd, __ATOMIC_ACQUIRE) != NURL_INVALID_SOCK) return 0;
+    h->err_kind = NURL_NET_ERR_CLOSED;
+    return 1;
+}
+
 long long nurl_udp_recv_from(long long handle, char *buf, long long n) {
     NurlUdp *h = (NurlUdp*)(uintptr_t)handle;
     if (!h) return -1;
@@ -4716,6 +4724,7 @@ long long nurl_udp_recv_from(long long handle, char *buf, long long n) {
                       (struct sockaddr*)&src, &srclen);
     } while (rd < 0 && errno == EINTR);
 #endif
+    if (rd <= 0 && nurl__udp_stopped(h)) return -1;
     if (rd < 0) {
 #ifdef _WIN32
         h->err_kind = nurl__net_map_wsa(WSAGetLastError(), NURL_NET_ERR_READ);
@@ -4786,6 +4795,7 @@ long long nurl_udp_recv(long long handle, char *buf, long long n) {
     do { rd = recv(h->fd, buf, (size_t)n, 0); }
     while (rd < 0 && errno == EINTR);
 #endif
+    if (rd <= 0 && nurl__udp_stopped(h)) return -1;
     if (rd < 0) {
 #ifdef _WIN32
         h->err_kind = nurl__net_map_wsa(WSAGetLastError(), NURL_NET_ERR_READ);
@@ -4905,9 +4915,15 @@ void nurl_udp_close(long long handle) {
 void nurl_udp_shutdown(long long handle) {
     NurlUdp *h = (NurlUdp*)(uintptr_t)handle;
     if (!h) return;
-    if (h->fd != NURL_INVALID_SOCK) {
-        nurl_close_sock(h->fd);
-        h->fd = NURL_INVALID_SOCK;
+    nurl_sockfd_t fd = __atomic_exchange_n(&h->fd, NURL_INVALID_SOCK, __ATOMIC_SEQ_CST);
+    if (fd != NURL_INVALID_SOCK) {
+#ifndef _WIN32
+        /* Linux leaves a thread that is blocked in a receive asleep when the
+         * descriptor is closed under it. This wakes it, on a socket with no
+         * peer too, though the call answers ENOTCONN there. */
+        (void)shutdown(fd, SHUT_RDWR);
+#endif
+        nurl_close_sock(fd);
     }
     h->err_kind = NURL_NET_ERR_CLOSED;
 }
@@ -5388,6 +5404,7 @@ long long nurl_udp_recv_into(long long handle, char *buf, long long cap,
                       (struct sockaddr*)&src, &srclen);
     } while (rd < 0 && errno == EINTR);
 #endif
+    if (rd <= 0 && nurl__udp_stopped(h)) return -1;
     if (rd < 0) {
 #ifdef _WIN32
         h->err_kind = nurl__net_map_wsa(WSAGetLastError(), NURL_NET_ERR_READ);
@@ -6407,6 +6424,7 @@ void wasi_thread_start(int32_t tid, void *start_arg) {
     }
     void (*entry)(void*) = (void (*)(void*))(uintptr_t)ts->fn;
     entry((void*)(uintptr_t)ts->arg);
+    nurl__stash_thread_flush(NULL);
     nurl_cc_context_end();
     {
         const unsigned char *guard = (const unsigned char*)(uintptr_t)ts->stack_base;
@@ -9036,7 +9054,10 @@ static void *nurl__stack_map(size_t total, size_t guard) {
  * mapping LSan does not read, and nothing need point at the fiber. So a
  * sanitized build keeps a list of the fibers there are, by addresses LSan
  * does not take for any - one that is lost is still a leak - and at a stop
- * those that are over go on a plain list, their stacks named as roots. */
+ * those that are over go on a plain list, their stacks named as roots. The
+ * process's own end is a stop of that kind for every fiber that has not
+ * ended, whoever ends it: exit's functions run before LSan looks, last
+ * registered first, and ASan registered its own before main. */
 void __lsan_register_root_region(const void *p, size_t size) __attribute__((weak));
 void __lsan_unregister_root_region(const void *p, size_t size) __attribute__((weak));
 static pthread_mutex_t nurl__san_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -9045,12 +9066,36 @@ static NurlFiber      *nurl__san_abandoned;
 #define NURL_SAN_HIDE(f) (~(uintptr_t)(f))
 #define NURL_SAN_SHOW(u) ((NurlFiber *)~(u))
 
-static void nurl__san_fiber_born(NurlFiber *f) {
+static int             nurl__san_ending;   /* the process ends: 1 */
+
+/* `f` stays where it stands. nurl__san_lock held. */
+static void nurl__san_keep(NurlFiber *f) {
+    f->san_over = 1;
+    f->san_kept = nurl__san_abandoned;
+    nurl__san_abandoned = f;
+    if (__lsan_register_root_region) __lsan_register_root_region(f->stack_lo, f->stack_usable);
+}
+
+static void nurl__san_process_ends(void) {
     pthread_mutex_lock(&nurl__san_lock);
+    nurl__san_ending = 1;
+    for (NurlFiber *f = NURL_SAN_SHOW(nurl__san_fibers); f; f = NURL_SAN_SHOW(f->san_next)) {
+        /* (The workers still run: one may be ending this fiber now.) */
+        if (f->san_over || __atomic_load_n(&f->state, __ATOMIC_RELAXED) == NF_DONE) continue;
+        nurl__san_keep(f);
+    }
+    pthread_mutex_unlock(&nurl__san_lock);
+}
+
+static void nurl__san_fiber_born(NurlFiber *f) {
+    static int at_end;
+    pthread_mutex_lock(&nurl__san_lock);
+    if (!at_end) at_end = atexit(nurl__san_process_ends) == 0;
     f->san_prev = NURL_SAN_HIDE(NULL);
     f->san_next = nurl__san_fibers;
     if (NURL_SAN_SHOW(nurl__san_fibers)) NURL_SAN_SHOW(nurl__san_fibers)->san_prev = NURL_SAN_HIDE(f);
     nurl__san_fibers = NURL_SAN_HIDE(f);
+    if (nurl__san_ending) nurl__san_keep(f);
     pthread_mutex_unlock(&nurl__san_lock);
 }
 
@@ -9075,10 +9120,7 @@ static void nurl__san_run_over(unsigned long long run) {
     pthread_mutex_lock(&nurl__san_lock);
     for (NurlFiber *f = NURL_SAN_SHOW(nurl__san_fibers); f; f = NURL_SAN_SHOW(f->san_next)) {
         if (f->run != run || f->san_over || f->state == NF_DONE) continue;
-        f->san_over = 1;
-        f->san_kept = nurl__san_abandoned;
-        nurl__san_abandoned = f;
-        if (__lsan_register_root_region) __lsan_register_root_region(f->stack_lo, f->stack_usable);
+        nurl__san_keep(f);
     }
     pthread_mutex_unlock(&nurl__san_lock);
 }

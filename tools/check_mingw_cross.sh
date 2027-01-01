@@ -82,7 +82,8 @@ if ! "$CC" "$TMP/main.c" "$TMP/runtime.o" -o "$TMP/a.exe" \
     exit 1
 fi
 
-# The runtime object carries the image's UTF-8 activeCodePage manifest
+# The runtime object carries the image's manifest (the UTF-8 activeCodePage,
+# paths of more than 260 characters: AGORA-2228)
 # as .rsrc$01/.rsrc$02 sections (AGORA-1135): GNU ld must merge them into
 # the image's resource section, or argv, the environment and file names
 # come in the ANSI code page in every program the playground builds.
@@ -92,6 +93,10 @@ if command -v "$OBJCOPY" >/dev/null 2>&1; then
     if ! grep -q ">UTF-8</activeCodePage>" "$TMP/rsrc.bin" 2>/dev/null; then
         say "FAIL: the linked image has no UTF-8 activeCodePage manifest in .rsrc"
         say "      (stdlib/runtime_core.c emits it as .rsrc\$01/.rsrc\$02; see AGORA-1135)"
+        exit 1
+    fi
+    if ! grep -q ">true</longPathAware>" "$TMP/rsrc.bin" 2>/dev/null; then
+        say "FAIL: the linked image's manifest does not say longPathAware (AGORA-2228)"
         exit 1
     fi
 else

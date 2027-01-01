@@ -5,6 +5,7 @@ rounds (compiler/tests/runtime_stop_against_spawns.nu); here the runtime's own
 steps are called in the losing order, so a runtime that loses them hangs."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -108,16 +109,65 @@ int main(void) { puts("ok"); return 0; }
 #endif
 '''
 
+# The process ends while fibers have not. What a waiting one's frame holds is
+# held; what one that has ended let go of is lost, and LeakSanitizer says so.
+ALIVE = r'''
+#include "stdlib/runtime.c"
+#include <assert.h>
+static int up;
+static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+__attribute__((noinline)) static void use(void *p) { __asm__ volatile("" : : "r"(p) : "memory"); }
+static void waits(void *env) {
+    (void)env;
+    char *held = malloc(1111);
+    use(held);
+    pthread_mutex_lock(&m);
+    __atomic_add_fetch(&up, 1, __ATOMIC_SEQ_CST);
+    nurl_fiber_park_with_mutex((long long)(uintptr_t)&m);
+    use(held);
+    free(held);
+}
+static void loses(void *env) {
+    (void)env;
+    use(malloc(777));
+    __atomic_add_fetch(&up, 1, __ATOMIC_SEQ_CST);
+}
+int main(int argc, char **argv) {
+    (void)argv;
+    alarm(20);
+    nurl_runtime_init(1);
+    for (int k = 0; k < 3; k++) nurl_fiber_spawn((void *)waits, NULL);
+    if (argc > 1) nurl_fiber_spawn((void *)loses, NULL);
+    while (__atomic_load_n(&up, __ATOMIC_SEQ_CST) < 3 + (argc > 1)) sched_yield();
+    usleep(50000);   /* the last one's switch away */
+    puts("ok");
+    fflush(stdout);  /* (LeakSanitizer ends the process its own way) */
+    nurl_exit(0);
+}
+'''
+
+
+def lost(exe, env, *args):
+    """The sizes of the blocks LeakSanitizer calls lost."""
+    run = subprocess.run([str(exe), *args], capture_output=True, text=True, timeout=60, env=env)
+    if run.stdout != 'ok\n':
+        sys.exit('test_runtime_stop_order: ALIVE: exit %d\n%s' % (run.returncode, run.stderr[-3000:]))
+    return sorted(set(re.findall(r'leak of (\d+) byte', run.stderr)))
+
+
 with tempfile.TemporaryDirectory(prefix='stoporder.') as tmp:
     src, exe = Path(tmp, 'probe.c'), Path(tmp, 'probe')
     ASAN = ['-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
-    for probe, flags in ((PROBE, ['-O2']), (PROBE, ['-O1', *ASAN]), (MOVED, ['-O2', *ASAN])):
+    for probe, flags in ((PROBE, ['-O2']), (PROBE, ['-O1', *ASAN]), (MOVED, ['-O2', *ASAN]), (ALIVE, ['-O2', *ASAN])):
         src.write_text(probe)
         built = subprocess.run([os.environ.get('CC', 'clang'), *flags, '-w', '-I', str(ROOT), str(src), '-o', str(exe),
                                 '-lm', '-lpthread', '-ldl'], capture_output=True, text=True)
         if built.returncode:
             sys.exit('test_runtime_stop_order: does not build:\n' + built.stderr[-3000:])
         env = dict(os.environ, LSAN_OPTIONS='use_stacks=0:use_registers=0')
+        if probe is ALIVE and (lost(exe, env), lost(exe, env, 'lose')) != ([], ['777']):
+            sys.exit('test_runtime_stop_order: lost at the end: %s, and with a fiber that loses 777 bytes: %s'
+                     % (lost(exe, env), lost(exe, env, 'lose')))
         for _ in range(3):
             run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60, env=env)
             if run.returncode or run.stdout != 'ok\n':

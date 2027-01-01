@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.33.32] — 2027-01-01
+
+### Changed
+
+- `tv` takes 1 % fewer instructions on the two largest programs: a word is looked for in a line where the line's kind, or a symbol in it, says that it can be there.
+
+## [0.33.31] — 2026-12-31
+
+### Added
+
+- **A name that is a borrow on one path and a value of its own on another is checked** (AGORA-2201), where the function was assumed: `: String r ?? ( vec_get [String] v n ) { T x → x F → ( string_from `none` ) }`, the element or a value in its place, in a loop too; the element or a parameter; a JSON member or a default; and a `: ~` name given a value of its own in a block. The name has an owner beside it in the term, made fresh, and is a borrow always. It must be only read: one that is handed on, changed, or given an owner in a loop is assumed as before.
+
+## [0.33.30] — 2026-12-31
+
+### Fixed
+
+- **What a slot had, used after it was let go** (AGORA-2221), could be `validated` in two forms: the slot's address given to a call after its release, and a value that has what was read out of the slot (`insertvalue`) given to one. On each way from a release, neither comes before another value is put in the slot.
+- **Closures' environments that are never let go** (AGORA-2221): also one that a call or a closure gives, and one that a name takes out of memory.
+
 ## [0.33.28] — 2026-12-31
 
 ### Fixed

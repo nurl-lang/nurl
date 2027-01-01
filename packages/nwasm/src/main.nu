@@ -180,6 +180,7 @@ $ `validate.nu`
                     : i ne ( vec_len [String] envs )
                     : ~ i e 0
                     ~ < e ne { ?? ( vec_get [String] envs e ) { T es → ( interp_push_env it ( string_data es ) ) F → {} } = e + e 1 }
+                    ( interp_own_process it )
                     ( interp_push_arg it path )
                     : ~ i k prog_start
                     ~ < k argc { : String a ( env_arg k ) ( interp_push_arg it ( string_data a ) ) = k + k 1 }

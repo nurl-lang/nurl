@@ -1,0 +1,77 @@
+# Three things on a table at dusk; the camera goes round them.
+
+[film]
+size = [1280, 720]
+fps = 24
+seconds = 6
+paths = 96
+
+[sky]
+sun = [4.0, -60.0]      # height and direction, degrees; 0 is ahead (-Z), 90 right
+haze = 3.0
+clouds = { cover = 0.45, wind = [30.0, 0.0, 12.0] }
+
+[materials.table]
+base = "#6b5a48"
+rough = 0.35
+
+[materials.gold]
+base = [1.0, 0.71, 0.29]
+metallic = 1.0
+rough = 0.18
+
+[materials.glass]
+glass = [0.85, 0.96, 0.92]
+
+[materials.lacquer]
+base = "#8a1020"
+rough = 0.5
+coat = 1.0
+
+[materials.bulb]
+emit = [22.0, 14.0, 7.0]
+
+[[things]]
+name = "table"
+shape = "cylinder"
+size = [9.0, 0.3, 9.0]
+at = [0.0, -0.3, 0.0]
+material = "table"
+
+[[things]]
+name = "ring"
+shape = "torus"
+size = [2.4, 0.6, 0.6]
+detail = 128
+at = [0.0, 1.5, 0.0]
+material = "gold"
+moves = [{ t = 0.0, turn = [90.0, 0.0, 0.0] }, { t = 6.0, turn = [90.0, 360.0, 0.0] }]
+
+[[things]]
+name = "ball"
+shape = "sphere"
+size = 1.4
+at = [0.0, 1.5, 0.0]
+detail = 128
+material = "glass"
+
+[[things]]
+name = "box"
+shape = "box"
+size = 1.0
+at = [2.4, 0.5, 0.6]
+turn = [0.0, 30.0, 0.0]
+material = "lacquer"
+
+[[things]]
+name = "bulb"
+shape = "sphere"
+size = 0.35
+at = [-2.2, 0.175, 0.9]
+material = "bulb"
+
+[camera]
+fov = 38.0
+lens = 0.03
+to = [0.0, 1.0, 0.0]
+moves = [{ t = 0.0, from = [-4.0, 2.2, 7.0] }, { t = 6.0, from = [4.5, 1.6, 6.5] }]

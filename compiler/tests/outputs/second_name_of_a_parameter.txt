@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+named 1 part 1 of the part 1 ~2 temporary 2 ~1
+kept 3 ~90 new 90 turned 3 ~92 new 92 ~3
+back 4 other 91 in the Vec 1 ~91 ~4 ~5
+one another three another in the Vec 2
