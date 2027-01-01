@@ -4,12 +4,13 @@
 
 ### Fixed
 
-Broken LLVM of four kinds was `validated` (AGORA-2251):
+Broken LLVM of five kinds was `validated` (AGORA-2251, AGORA-2255):
 
 - **A closure's environment that nobody lets go where a call panics**: one that a call made for an argument, or a name's, in no slot of the panic journal, or in one that says `null`, or there twice, or after its release. tv follows each environment that is the function's own, on every way from where it is made.
 - **A name's closure whose mark does not say that it is the name's.**
 - **A new value released in place of the old one it was put over.**
 - **A field whose value a slot took, left as it was**: both had it.
+- **A call marked `tail` while the panic journal has a slot of the frame's**: LLVM drops the stores that only the journal reads.
 
 A block of `nurl_alloc` that is never let go is still `validated`: raw memory is outside what tv says.
 
