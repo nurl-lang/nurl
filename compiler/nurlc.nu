@@ -5528,6 +5528,7 @@ unsafe @ emit_coverage_modules s module → b {
 : ~ i g_zq 0  // the call whose argument is being handed over: what empties a place waits for it (__zero_when_called)
 : ~ i g_share_gen 0  // questions __holds_share and __enum_share asked: `shareq##<enum>` holds the last that met it
 : ~ i g_lend_arm 0  // 1 while what an arm of a join names is handed over (__join_sel_goes): lent back in part, __rec_lent_back
+: ~ i g_queued 0  // how many texts wait for their call (__queue_in)
 : ~ i g_zq_seq 0  // calls so far; `zq##<n>` in g_impl_name_syms holds what waits for the n-th
 : ~ i g_lc_byflag 0  // the last mem_lent_cond answered by the binding's own drop flag (__lent_by_flag)
 : ~ i g_mlent_n 0  // `=` marks __mlent_note recorded in the function compiled now (mlent##<f>); 0: none, and __mlent_of builds no key
@@ -150499,7 +150500,7 @@ u` ) ( nurl_print q ) ( nurl_print `:
 @ __zero_when_called s text → v {
     ? == g_zq 0 { ( nurl_print text ) ( nurl_print `\n` ) ^ v } {}
     : s key ( __cat_int `zq##` g_zq )
-    ( nurl_sym_def g_impl_name_syms key ( nurl_str_cat3 ( nurl_sym_get g_impl_name_syms key ) text `\n` ) )
+    ( __queue_in key ( nurl_str_cat text `\n` ) )
 }
 
 // Is the argument at `lex` (its first token `tt`, `name`) a name that the call reads
@@ -150530,11 +150531,12 @@ u` ) ( nurl_print q ) ( nurl_print `:
         = made slot
     }
     : s key ( __cat_int `late##` g_zq )
-    ( nurl_sym_def g_impl_name_syms key ( nurl_str_cat ( nurl_sym_get g_impl_name_syms key ) late ) )
+    ( __queue_in key late )
 }
 
 // …the arguments of the `n`-th call are made: the names among them are read, in order.
 @ __late_now i n → v {
+    ? == g_queued 0 { ^ v } {}
     ( __queue_out ( __cat_int `late##` n ) )
     ( __queue_out ( __cat_int `lateheld##` n ) )
 }
@@ -150546,16 +150548,26 @@ u` ) ( nurl_print q ) ( nurl_print `:
     ( nurl_print_buf_start )
     ( __hand_end from )
     : s ends ( nurl_print_buf_stop )
-    ( nurl_sym_def g_impl_name_syms key ( nurl_str_cat ( nurl_sym_get g_impl_name_syms key ) ends ) )
+    ( __queue_in key ends )
 }
 
 // …the arguments of the `n`-th call are: it runs next.
-@ __zero_now i n → v { ( __queue_out ( __cat_int `zq##` n ) ) }
+@ __zero_now i n → v { ? == g_queued 0 { ^ v } {} ( __queue_out ( __cat_int `zq##` n ) ) }
+
+// What waits under `key`, with `text` behind it. (g_queued: how many wait. Nearly every call has
+// nothing waiting, and does not look.)
+@ __queue_in s key s text → v {
+    ? == 0 ( nurl_str_len text ) { ^ v } {}
+    : s all ( nurl_sym_get g_impl_name_syms key )
+    ? == 0 ( nurl_str_len all ) { = g_queued + g_queued 1 } {}
+    ( nurl_sym_def g_impl_name_syms key ( nurl_str_cat all text ) )
+}
 
 @ __queue_out s key → v {
     : s all ( nurl_sym_get g_impl_name_syms key )
     ? == 0 ( nurl_str_len all ) { ^ v } {}
     ( nurl_print all )
+    = g_queued - g_queued 1
     ( nurl_sym_def g_impl_name_syms key `` )
 }
 
