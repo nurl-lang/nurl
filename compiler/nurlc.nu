@@ -121476,7 +121476,7 @@ inline @ gen_slice_literal i lex i syms i cg → s {
 
 @ __env_cap_runs s var i syms → b {
     : s ty ( nurl_sym_get syms var )
-    ^ && ! ( __is_capture_byref var syms ) && ( __env_handle_ty ty syms ) ( __clone_runs_code ty syms )
+    ^ && ! ( __is_capture_byref var syms ) && || ( __is_closure_ty ty ) ( __env_handle_ty ty syms ) ( __clone_runs_code ty syms )
 }
 
 // (AGORA-2255) The captures' values, made before the environment is: the copy of one may

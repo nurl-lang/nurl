@@ -63,11 +63,12 @@ $ `stdlib/core/vec.nu`
 }
 
 // …one that only holds a closure which owns what it captures
-@ owning ( Vec Tok ) a → ( @ i ) { ^ \ → i { ^ ( vec_len [Tok] a ) } }
+@ owning sink ( Vec Tok ) a → ( @ i ) { ^ \ → i { ^ ( vec_len [Tok] a ) } }
 
-@ holds ( Vec Tok ) a → i {
-    : ( @ i ) inner ( owning a )
-    ^ ( twice \ → i { ^ ( inner ) } )
+@ holds → i {
+    : ( @ i ) inner ( owning ( toks 2 ) )
+    : i n ( twice \ → i { ^ ( inner ) } )
+    ^ + n ( inner )
 }
 
 // …and one handed to a thread, which copies in what it views, with the spawner's hold of it in the journal
@@ -106,7 +107,7 @@ $ `stdlib/core/vec.nu`
     ( sweep `nested` \ → i { ^ ( nested a b ) } )
     ( sweep `handed back` \ → i { ^ ( handed_back a b ) } )
     ( sweep `made and moved` \ → i { ^ ( made_and_moved a b ) } )
-    ( sweep `holds` \ → i { ^ ( holds a ) } )
+    ( sweep `holds` \ → i { ^ ( holds ) } )
     ( sweep `to a thread` \ → i { ^ ( to_a_thread a b ) } )
     : ~ i q 0
     ~ < q 4 {
