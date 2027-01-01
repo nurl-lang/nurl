@@ -6774,12 +6774,15 @@ $ `marks.nu`
         }
         ^ @ !i String { T nx }
     } {}
-    ? ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) {
+    // (AGORA-2259) a loop's element: the Vec keeps its own
+    : b each ( __loop_elem m t y )
+    ? | each ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) {
         // (AGORA-1644) a struct or an enum the parameter lends: copied whole
-        ? ! ( __copied_field m t y dest ) { ^ @ !i String { T x } } {}
+        ? ! | each ( __copied_field m t y dest ) { ^ @ !i String { T x } } {}
         // (the value layer has no place given its value later, `.undef`)
         ? g_tl_vals { ^ @ !i String { F ( __u m p `a struct or an enum copied into a literal (values)` ) } } {}
         : String dty \ ( __lean_ty m t irty )
+        ? & each ! ( __undef_ty ( string_data dty ) ) { ^ @ !i String { F ( __u m p `a loop's element of a type that holds a view or a handle, copied into a literal` ) } } {}
         : i c ( __fresh t )
         : i d ( __fresh t )
         : String st \ ( __deep_copy m t d x ( string_data dty ) ( string_data ( __f2 `(.assign % (.var %))` ( string_data ( __ns c ) ) ( string_data ( __ns d ) ) ) ) )
@@ -6826,6 +6829,39 @@ $ `marks.nu`
     ? & != 0 & ( __vflags m p dest ) 1024 ! ( __agg_taken_by_call m t dest ) { ^ F } {}
     ^ ?? ( __lean_ty m t ( __vtyd m p y `` ) ) {
         T ty → & ( __undef_ty ( string_data ty ) ) ! | ( __eq ( string_data ty ) `.int` ) ( __sw ( string_data ty ) `(.vec ` )
+        F _ → F
+    }
+}
+
+// (AGORA-2259) Is `y` the element a `foreach` of function `p` lends, or a name
+// for one (`: String y x`, through at most `d` names), neither a cursor nor an
+// owner? (C.Elab's loopElemOf.)
+@ __loop_elem_of TlMod m i p i y i d → b {
+    ? | | <= d 0 != ( __vkind m p y ) 1 != 0 & ( __vflags m p y ) 4097 { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p y 0 )
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        ? & > nw 2 ( __is_id ( __wd m p l 1 ) y ) {
+            ? & == nw 3 ( __eq ( __wd m p l 0 ) `foreach` ) { ^ T } {}
+            ? ( __eq ( __wd m p l 0 ) `let` ) {
+                ^ & & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) ( __loop_elem_of m p ( __pint_from ( __wd m p l 3 ) 1 ) - d 1 )
+            } {}
+        } {}
+        = l ( __next_line m p y + l 1 )
+    }
+    ^ F
+}
+
+// (AGORA-2259) Is `y` a loop's element of a type that owns what it holds? The Vec keeps its own: an owner it is given to (a `vec_push`, a
+// literal's field) is given a copy (nurlc's mem_emit_cloneif). Not of a
+// number, of a struct of numbers or of raw text, which are copied as they are, nor
+// of a type with a destructor, which has no copy (nurlc refuses the program).
+// (C.Elab's loopElemB.)
+@ __loop_elem TlMod m inout TlSt t i y → b {
+    ? ! ( __loop_elem_of m . t p y 8 ) { ^ F } {}
+    ^ ?? ( __vlean m t y ) {
+        T ty → ! | | ( __eq ( string_data ty ) `.int` ) | ( __sw ( string_data ty ) `(.slice ` ) ( __has ( string_data ty ) `(.dtor ` ) ( __nums_prod ( string_data ty ) )
         F _ → F
     }
 }
@@ -7833,7 +7869,17 @@ $ `marks.nu`
                 = y \ ( __any_nums m t ( string_data nty ) fpre )
             } {}
         }
-        ? fld { ^ ( __push_field m t f ( __root_id vop ) v y yop rest ) } {}
+        // (AGORA-2259) the element of a loop: the Vec it lies in keeps its own,
+        // and the one it is pushed into is given a copy
+        : b each & ( __vref yop ) ( __loop_elem m t ( __pint_from yop 1 ) )
+        : i src y
+        ? each { = y ( __fresh t ) } {}
+        ? & fld ! each { ^ ( __push_field m t f ( __root_id vop ) v y yop rest ) } {}
+        ? fld {
+            : String cty \ ( __vlean m t ( __pint_from yop 1 ) )
+            : String ps \ ( __push_field m t f ( __root_id vop ) v y yop rest )
+            ^ ( __deep_copy m t y src ( string_data cty ) ( string_data ps ) )
+        } {}
         : String vs ( __ns v )
         // (AGORA-1351: through the borrow it is, if it is one; the value
         // layer has no change through a borrow)
@@ -7841,6 +7887,10 @@ $ `marks.nu`
         ? & thru g_tl_vals { ^ @ !String String { F ( __u m p `a push through a borrow (values)` ) } } {}
         : s pfm ? thru `(.edit true % (.push %))` `(.push % %)`
         : ~ String st ( __seq ( string_data ( __f2 pfm ( string_data vs ) ( string_data ( __ns y ) ) ) ) rest )
+        ? each {
+            : String cty \ ( __vlean m t ( __pint_from yop 1 ) )
+            ^ ( __deep_copy m t y src ( string_data cty ) ( string_data st ) )
+        } {}
         : String el \ ( __vec_elem m t f `vec_push__` )
         // (AGORA-1187) a library handle's share a match lends (its payload
         // read `.getr`, not taken), kept by the Vec: a share of its own, as

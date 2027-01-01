@@ -4677,6 +4677,38 @@ def anyNumsS : Ty → M (List (Nat × Rhs) × Nat)
 def numsFieldB (c : Ctx) (y : Nat) : Bool :=
   (match c.kind y with | some 0 | some 1 => true | _ => false) && ((c.vl y).mapK numsProdB) == some true
 
+/-- (AGORA-2259, the translator's `__loop_elem_of`) Is `y` the element a `foreach`
+    lends, or a name for one (`: String y x`), neither a cursor nor an owner? -/
+def loopElemOf (c : Ctx) : Nat → Nat → Bool
+  | 0, _ => false
+  | d + 1, y =>
+    match lastVar c.rvars y with
+    | some (_, 1, fl, _) =>
+      if bitB fl 0 || bitB fl 12 then false else
+      let yw := idW y
+      match c.body.findK? (fun l => match l with
+          | w0 :: w1 :: _ :: _ => w1 == yw && ((w0 == kForeach && l.length == 3) || w0 == kLet)
+          | _ => false) with
+      | some [_, _, _] => true
+      | some [_, _, w2, w3] => w2 == kUse && (match vref w3 with
+          | some z => loopElemOf c d z
+          | none => false)
+      | _ => false
+    | _ => false
+
+/-- (AGORA-2259, the translator's `__loop_elem`) The type of `y` where it is a
+    loop's element (`loopElemOf`) of a type that owns what it holds. The Vec
+    keeps its own: an owner it is given to (a `vec_push`, a literal's field) is
+    given a copy. Not of a number, of a struct of numbers or of raw text, which
+    are copied as they are, nor of a type with a destructor, which has no copy. -/
+def loopElem (c : Ctx) (y : Nat) : Option Ty :=
+  if !loopElemOf c 8 y then none else
+  match c.ty y with
+  | some .int => none
+  | some (.slice _) => none
+  | some t => if numsProdB t || t.holdsDtor then none else some t
+  | none => none
+
 /-- AGORA-1257: a type an owner declared before its value may have here: of
     numbers, `Vec`s, structs and enums alone, so it holds no view and no
     destructor value (what `StmtT.letu` asks); any other join stays a
@@ -4816,6 +4848,13 @@ def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × St
     let r ← M.fresh
     let (pre, x) ← anyNumsS ((c.vl y).getD .int)
     return (x, ((r, .fst (c.var y)) :: pre).mapK fun e => (e.1, e.2, .skip))
+  -- (AGORA-2259) a loop's element: the Vec keeps its own
+  if let some t := loopElem c y then
+    if !undefTy t then M.fail
+    let cv ← M.fresh
+    let d ← M.fresh
+    let st ← deepCopy d (c.var y) t (.assign cv (.var d))
+    return (cv, [(cv, .undef t, st)])
   if !copyNeed c dest y then
     -- (AGORA-1644) a struct or an enum the parameter lends: copied whole
     if fieldCopyB c dest y then (match c.ty y with
@@ -7143,6 +7182,12 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
       -- a value with a destructor)
       let own := fld && ((rootOf o0).mapK (ownRootB c)).getD false
       if fld && (((rootOf o0).mapK (cursorLetB c)).getD true || (el.mapK (·.holdsDtor)).getD false) then M.fail
+      -- (AGORA-2259) the element of a loop: the Vec it lies in keeps its own, and
+      -- the one it is pushed into is given a copy
+      if let some t := (vref o1).bind (loopElem c) then
+        if el.isNone then M.fail
+        let d ← M.fresh
+        return (fp0, ← deepCopy d y t (seqS (← pushAt fld own v d) rest))
       match el with
       | some .int => do pure (fp0, seqS (← pushAt fld own v y) rest)
       | some (.slice _) =>
@@ -10072,7 +10117,24 @@ def numWritesB (cl : CloTab) (tops : List (List W)) (prog : List CoreFn) : Bool 
         | none => false
     at_ kMutates || at_ kDrops
 
-/-- `foreach x v` over a Vec of numbers: the loop holds a view of the Vec
+/-- (AGORA-2259) May `foreach` lend the elements of `xv`, a Vec of a type that is
+    no number? Not one that holds a view. And not where the translator may hand
+    each element over to the body and take it back after it (`__we_ok`,
+    `withElem`): a String or a Vec, of a Vec that is the function's own
+    (stricter: the translator does so only where the body changes it). The
+    element of an outer loop is lent, and so are its own. -/
+def eachLentB (c : Ctx) (xv : Nat) : Bool :=
+  match c.ty xv with
+  | some (.vec el) => !el.holdsView &&
+      (match lastVar c.rvars xv with
+       | some (_, k, fl, irty) =>
+         startsW irty vecTyB &&
+           (!(startsW (elemW c.cl.tyls ((wordOf irty).drop 6)) vecTyB || elemW c.cl.tyls ((wordOf irty).drop 6) == kString) ||
+             (k == 0 && (!bitB (flagsOf c xv fl) 2 || bitB fl 1)) || loopElemOf c 1 xv)
+       | none => false)
+  | _ => false
+
+/-- `foreach x v` over a Vec: the loop holds a view of the Vec
     for its whole run and lends each element through it (`.sat`); the
     index is stepped before the body, so `continue` keeps it; the blocks as
     a loop's. -/
@@ -10080,8 +10142,9 @@ def goEach (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (xw vw : W) (b :
   let xv ← M.lift (vref vw)
   -- (AGORA-1187: or a slice literal's buffer, `sliceLits`)
   -- (AGORA-1573: or a slice parameter, the view it is)
-  if !(c.slo.containsK xv || c.slp.containsK xv || let cs := wordOf (tyD c.rvars xv kEmpty)
-       prefixN vecTyB cs && intTyB (cs.drop 6)) then M.fail
+  let num := c.slo.containsK xv || c.slp.containsK xv || let cs := wordOf (tyD c.rvars xv kEmpty)
+       prefixN vecTyB cs && intTyB (cs.drop 6)
+  if !(num || eachLentB c xv) then M.fail
   let v := c.var xv
   let x ← M.lift ((idOf xw).mapK c.var)
   let i ← M.fresh
@@ -10093,7 +10156,7 @@ def goEach (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (xw vw : W) (b :
   M.setLd l0
   M.subDepth 2
   let step : Stmt := .assign i (.expr (.add (.var i) (.lit 1)))
-  let step : Stmt := if c.cl.nwr then .seq (.assign x (.expr .any)) step else step
+  let step : Stmt := if num && c.cl.nwr then .seq (.assign x (.expr .any)) step else step
   let each : Stmt := .letv x (.sat wv (.var i)) (.seq step inner)
   let lp : Stmt := .loop (.ite (.lt (.var i) (.slen wv)) (.block each) (.exit 0))
   let r ← g c false rest tail
