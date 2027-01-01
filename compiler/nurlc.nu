@@ -141752,6 +141752,7 @@ unsafe @ __lazy_scan → v {
 : ~ i g_hud_ring 0  // 1 once the question being answered met a type in progress, or one with no layout yet: a no from then on is exact for the question only
 : ~ i g_hud_gen 0  // g_drop_gen + g_reg_gen when the question being answered was asked
 : ~ i g_hud_below 0  // the exact answers of the types a question passed: 2 * (g_drop_gen + g_reg_gen) + the answer
+: ~ i g_drop_ensured 0  // type -> g_drop_gen + g_reg_gen + 1 when __handle_drop_ensure was done with it
 : ~ i g_reg_gen 0  // how many types have been registered as dropped by the compiler field by field (`synthdrop##`) or as an enum (`autodrop##`): __hud_walk reads both
 // A visited set per question without a table per question: each walk takes
 // a fresh stamp (__seen_begin), and a key is in its set when g_seen_tab
@@ -142337,6 +142338,14 @@ unsafe @ __lazy_scan → v {
 @ __handle_drop_ensure s ty → v {
     // A closure (an option's payload): its `drop__<slug>` at module end.
     ? ( __is_closure_llty ty ) { ( queue_drop_for_type ty ) ^ v } {}
+    // (Asked for of every value in hand, and done once: again only where a drop was registered
+    // since, which may change what the type needs, as for g_hud_memo.)
+    ? == ( nurl_sym_int g_drop_ensured ty ) + + g_drop_gen g_reg_gen 1 { ^ v } {}
+    ( __handle_drop_ensure_now ty )
+    ( nurl_sym_set g_drop_ensured ty ( nurl_str_int + + g_drop_gen g_reg_gen 1 ) )
+}
+
+@ __handle_drop_ensure_now s ty → v {
     ? ( __needs_synth_drop ty ) {
         // A struct holding a value with its own `% Drop` cannot be copied,
         // so it is not a handle: it is dropped like a `% Drop` value —
@@ -173338,6 +173347,7 @@ unsafe @ __stdout_done → b { ^ == ( fflush # *u 0 ) # i32 0 }
     ( nurl_sym_def g_generic_syms `__deferred_count__` `0` )
     = g_impl_ret_syms ( nurl_sym_new )
     = g_impl_name_syms ( nurl_sym_new )
+    = g_drop_ensured ( nurl_sym_new )
     = g_bcls_memo ( nurl_sym_new )
     = g_rbv_memo ( nurl_sym_new )
     = g_thv_final ( nurl_sym_new )
