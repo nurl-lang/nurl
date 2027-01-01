@@ -7192,6 +7192,12 @@ NURL_TLS_FN void nurl_free_nonnull(void *ptr) {
 #if defined(__wasi__) && !defined(__wasm_atomics__)
 #  define NURL__STASH_ENABLED 1
 #  define NURL__STASH_TLS
+#elif defined(__wasi__)
+/* wasi-threads: the pthread surface is runtime_ffi.c's own, with no thread
+ * keys and types that are not <pthread.h>'s. A thread's end is there as well
+ * (wasi_thread_start), and flushes the stash itself. */
+#  define NURL__STASH_ENABLED 1
+#  define NURL__STASH_TLS __thread
 #else
 /* Every hosted target has the thread-exit hook (pthread_key; on Windows
  * winpthreads or the FLS-backed shim at the top of this file). */
@@ -7218,15 +7224,17 @@ static void nurl__stash_release(void *ctl) {
     if (data && data != (void *)((char *)ctl + 24)) free(data);
     free(ctl);
 }
-#  ifdef NURL__STASH_PTHREAD
-static pthread_key_t  nurl__stash_key;
-static pthread_once_t nurl__stash_once = PTHREAD_ONCE_INIT;
+#  if defined(NURL__STASH_PTHREAD) || defined(__wasm_atomics__)
 static void nurl__stash_thread_flush(void *unused) {
     (void)unused;
     for (int k = 0; k < NURL__STASH_KINDS; k++) {
         while (nurl__stash_n[k] > 0) nurl__stash_release(nurl__stash[k][--nurl__stash_n[k]]);
     }
 }
+#  endif
+#  ifdef NURL__STASH_PTHREAD
+static pthread_key_t  nurl__stash_key;
+static pthread_once_t nurl__stash_once = PTHREAD_ONCE_INIT;
 static void nurl__stash_make_key(void) {
     pthread_key_create(&nurl__stash_key, nurl__stash_thread_flush);
 }

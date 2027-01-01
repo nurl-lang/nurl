@@ -105,7 +105,9 @@ $ `fbx_tree.nu`
         = c ( fb_named d ( fb_next d c ) `C` )
     }
     : i n ( vec_len [FbObj] objs )
+    // bounded: one for each object of the file
     : ( Vec i ) to_at ( vec_zeroed [i] + n 1 )
+    // bounded: one for each object of the file
     : ( Vec i ) from_at ( vec_zeroed [i] + n 1 )
     : ( Vec i ) to ( __sorted conns to_at n T )
     : ( Vec i ) from ( __sorted conns from_at n F )
@@ -126,7 +128,9 @@ $ `fbx_tree.nu`
     }
     = k 0
     ~ < k n { ( vec_put [i] at + k 1 + ( vec_at [i] at k ) ( vec_at [i] at + k 1 ) ) = k + k 1 }
+    // bounded: one for each object of the file
     : ( Vec i ) fill ( vec_clone [i] at )
+    // bounded: one for each connection of the file
     : ( Vec i ) out ( vec_zeroed [i] m )
     = k 0
     ~ < k m {
@@ -186,6 +190,7 @@ $ `fbx_tree.nu`
 // An object's class, its third property: "Mesh", "LimbNode", "Skin", ….
 @ fb_class_is FbFile w i o s class → b { ^ ( fb_is . w d . ( fb_obj w o ) rec 2 class ) }
 
+// bounded: one name of the file
 @ fb_name FbFile w i o → String { ^ ( _tx_name ( string_bytes ( fb_object_name . w d . ( fb_obj w o ) rec ) ) ) }
 
 // ── properties ──

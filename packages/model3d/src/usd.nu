@@ -21,6 +21,7 @@ $ `deps/scene3d/src/scene3d.nu`
 $ `files.nu`
 $ `fbx_poly.nu`
 $ `fbx_keys.nu`
+$ `budget.nu`
 $ `fbx_textures.nu`
 $ `usd_names.nu`
 $ `usd_layer.nu`
@@ -74,7 +75,7 @@ $ `usd_skel.nu`
     ( Vec UsBoth ) both
     ( Vec UsShaped ) shaped
     ( Vec UsCoarse ) coarse  // the surfaces that are still to be made
-    KeyRoom keys
+    Budget keys
     i prims  // how many may still be visited
     i steps  // of subdivision, at most
 }
@@ -99,7 +100,7 @@ $ `usd_skel.nu`
     : ~ UsBuild b @ UsBuild {
         st ( us_looks ) @ UsClock { start ( us_rate st 0 ) unit } axes != up US_T_Z
         ( vec_new [i] ) 0 ( map_new [String i] ) ( vec_new [UsMade] ) ( vec_new [UsBones] ) ( vec_new [UsBound] ) ( vec_new [Motion] )
-        ( vec_new [b] ) ( vec_new [UsBoth] ) ( vec_new [UsShaped] ) ( vec_new [UsCoarse] ) ( key_room ( slice_len [u] ( us_layer_bytes st 0 ) ) ) US_PRIMS_MOST steps
+        ( vec_new [b] ) ( vec_new [UsBoth] ) ( vec_new [UsShaped] ) ( vec_new [UsCoarse] ) ( budget_from PACKED_LEAST ( slice_len [u] ( us_layer_bytes st 0 ) ) ) US_PRIMS_MOST steps
     }
     = . . b s start start
     : UsPrim root ( us_prim_at . b s US_ROOT )
@@ -224,16 +225,16 @@ $ `usd_skel.nu`
     : SceneNode nd ( vec_at [SceneNode] . sc nodes node )
     : Trs rest @ Trs { . nd t . nd r . nd s }
     : UsClock c . b clock
-    : ~ KeyRoom room @ KeyRoom { . . b keys left F }
+    : ~ Budget room @ Budget { . . b keys left F }
     : ( Vec Motion ) out ( vec_new [Motion] )
     ( keys_of_node node rest when room out \ f sec → Trs { ^ ( aff_split ( __stands b x top + . c start * sec . c rate ) ) } )
     ( __keys_left b room )
     ( vec_extend [Motion] . b motions out )
 }
 
-@ __keys_left inout UsBuild b KeyRoom room → v {
+@ __keys_left inout UsBuild b Budget room → v {
     ? . room over { ( us_stage_fail . b s KEYS_OVER ) } {}
-    = . b keys @ KeyRoom { . room left F }
+    = . b keys @ Budget { . room left F }
 }
 
 // ── meshes ──
@@ -637,7 +638,7 @@ $ `usd_skel.nu`
         : ( Vec f ) when ( vec_new [f] )
         ~ c . w t { ( vec_push [f] when ( us_seconds . b clock c ) ) }
         : UsClock c . b clock
-        : ~ KeyRoom room @ KeyRoom { . . b keys left F }
+        : ~ Budget room @ Budget { . . b keys left F }
         : ( Vec Motion ) out ( vec_new [Motion] )
         ( keys_of_weights node steps when room out \ f sec → ( Vec f ) { ^ ( us_blend_weights . made blends at ( us_nums_at . b s w + . c start * sec . c rate ) ) } )
         ( __keys_left b room )

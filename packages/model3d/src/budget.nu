@@ -20,8 +20,14 @@ $ `textscan.nu`
 
 : i BUDGET_TIMES 64
 
+// Where a file's arrays or movements are packed, a small one may unfold to a quarter of a GB.
+: i PACKED_LEAST 268435456
+
 // `left` bytes may still be made; `over`: more was asked for, so what was made is not all.
 : Budget { i left b over }
+
+// …`least` bytes, and as many for each of the file's.
+@ budget_from i least i bytes → Budget { ^ @ Budget { + least * BUDGET_TIMES bytes F } }
 
 @ budget_new i bytes → Budget { ^ @ Budget { + BUDGET_LEAST * BUDGET_TIMES bytes F } }
 

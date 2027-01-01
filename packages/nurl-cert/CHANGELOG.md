@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.33.33] — 2027-01-01
+
+### Fixed
+
+- **A value of the function's own handed back where its summary says a borrow** (AGORA-2237) was `validated`: each caller is told that the result is not its own to release, so it is lost.
+
+### Added
+
+- **A value read out of a handle's memory and handed back as a borrow** (AGORA-2237), `@ mlkem_ek MlkemKeys h → ( Vec u ) { : *MlkemKeysImpl p ( __MlkemKeys_ptr h ) ^ . p ek }`, has an answer: the memory is reached through what the function is lent, and nothing is let go between the read and the return.
+- **The registration of what has nothing to release** (AGORA-2238), in the panic journal, has an answer: the environment of a closure that captures nothing, the owner slot of a name that only views its closure, and the parameter of a destructor whose type has nothing else in it. About 1,200 more functions of 323 programs are `validated`, and none less.
+
 ## [0.33.32] — 2027-01-01
 
 ### Changed
