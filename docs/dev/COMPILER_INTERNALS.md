@@ -535,8 +535,8 @@ generated from.
 | `g_alr_n` | :5486 | `__arg_lend_root`, `__lend_standin` |  |
 | `g_am_cond` | :3460 | `gen_cond`, `gen_fn_decl_concrete` |  |
 | `g_am_exited` | :3459 | `__rp_exit`, `gen_fn_decl_concrete` | For a raw string parameter the function may take over (its entry registration, __journal_sink_str_params): … |
-| `g_amv_cur` | :89093 | `amv_close`, `amv_open` | Phase 2: an immutable `: T b a` whose RHS is a bare identifier naming a non-parameter heap binding moves `a` … |
-| `g_amv_src` | :89094 | `amv_open` |  |
+| `g_amv_cur` | :89108 | `amv_close`, `amv_open` | Phase 2: an immutable `: T b a` whose RHS is a bare identifier naming a non-parameter heap binding moves `a` … |
+| `g_amv_src` | :89109 | `amv_open` |  |
 | `g_ao_names` | :6048 | `__gen_agg_lit_body` | How many fields of literals built as arguments hold a binding's own value: not the literal's to release. |
 | `g_arcp_any` | :4285 | `__arcp_note` | Whether any callee takes an Arc (`arcp##`, §6.5), and whether the function being compiled has handled one … |
 | `g_arg_at` | :59484 | `__arg_at` |  |
@@ -562,7 +562,7 @@ generated from.
 | `g_arm_try` | :3421 | `__gen_match` | The arm whose value mem_arm_hown judges is that of a `\` (__try_arms). |
 | `g_arm_val` | :4361 | `__gen_match`, `gen_block_expr`, `gen_cond` | Whether the arm about to be generated hands its value on (gen_cond / gen_match set it before each arm; the … |
 | `g_arm_valu` | :6053 | `__gen_match`, `gen_cond` | 1 while mem_arm_hown asks about an arm of a join whose value is taken (gen_cond's c_valu, gen_match's m_val): … |
-| `g_at` | :167959 | `__ext_compute` | i64[n]: 1 when function n's address is taken |
+| `g_at` | :167974 | `__ext_compute` | i64[n]: 1 when function n's address is taken |
 | `g_auto_drop_strings` | :5253 | `__main_run` | Phase 2B auto-drop-strings feature flag. Default ON. Compiler's own source uses patterns (strings stored via … |
 | `g_av_all` | :1443 | `eng_fn_begin` | an AV → the loans it is or holds + 1 (a set), for this function |
 | `g_av_key` | :1151 | `av_make` | av_make's key: an AV's four words, put in place |
@@ -575,11 +575,11 @@ generated from.
 | `g_bck_ajn` | :3967 | `__bck_arm_join` | The value `?`s whose arms' stores are kept apart (__bck_arm_join): a counter for their ids, and how many … |
 | `g_bck_ajp` | :3971 | `__bck_arm_join`, `__bck_flush_arm_joins`, `bck_fn_begin` |  |
 | `g_bck_ans_union` | :572 | `__bck_walk_scc` | 1 while a walk's answers add to the ones published (a component's fixed point) |
-| `g_bck_bind_owns` | :85748 | `__rp_apply`, `bck_record_binding`, `gen_let_or_struct` | …and 1 while gen_let records a binding that owns its value — not one a call lent it (g_bck_rhs_lend), whose … |
-| `g_bck_bind_scalar` | :85734 | `bck_record_binding` | Set by bck_record_binding for its row: 1 when the binding holds no heap value and no address (a scalar), so … |
-| `g_bck_bind_sown` | :85765 | `bck_record_binding`, `gen_assign`, `gen_let_or_struct` | …and 1 when it is an `s` that owns the buffer it points at (field 5 `o`): a tracked owned string, every … |
-| `g_bck_bind_udrop` | :85741 | `bck_record_binding` | …and 1 when an owner that may hold views (class 3) holds a value with a `% Drop` of the program's own that … |
-| `g_bck_bind_wview` | :85736 | `bck_record_binding` | …and 1 when that view owns nothing (field 5 `w`, bck_record_binding). |
+| `g_bck_bind_owns` | :85763 | `__rp_apply`, `bck_record_binding`, `gen_let_or_struct` | …and 1 while gen_let records a binding that owns its value — not one a call lent it (g_bck_rhs_lend), whose … |
+| `g_bck_bind_scalar` | :85749 | `bck_record_binding` | Set by bck_record_binding for its row: 1 when the binding holds no heap value and no address (a scalar), so … |
+| `g_bck_bind_sown` | :85780 | `bck_record_binding`, `gen_assign`, `gen_let_or_struct` | …and 1 when it is an `s` that owns the buffer it points at (field 5 `o`): a tracked owned string, every … |
+| `g_bck_bind_udrop` | :85756 | `bck_record_binding` | …and 1 when an owner that may hold views (class 3) holds a value with a `% Drop` of the program's own that … |
+| `g_bck_bind_wview` | :85751 | `bck_record_binding` | …and 1 when that view owns nothing (field 5 `w`, bck_record_binding). |
 | `g_bck_br_next` | :5705 | `bck_walk_seq` | What the borrow a borrow row begins is a copy of (bck_byte_root), handed to bck_borrow_begin; -1 for none … |
 | `g_bck_brev_id` | :5709 | `bck_analyze`, `bck_br_event` | The binding whose `let` / `=` row the walk is in, and what it was a copy of before that row (bck_br_event): … |
 | `g_bck_brev_prev` | :5711 | `bck_br_event`, `bck_br_set` | (-2: not read yet — read at the event's first mark, bck_br_set.) |
@@ -589,11 +589,11 @@ generated from.
 | `g_bck_bxf_any` | :5605 | `bck_analyze`, `bck_borrow_transfer`, `bck_walk_seq` | …and whether it has moved a borrow onto a field path (`bxf_`, bck_borrow_transfer's direct mode): its owner's … |
 | `g_bck_cap_names` | :3326 | `__gen_closure_expr`, `bck_add_cap_name`, `bck_fn_begin` | Names of `:`-bound closures in the CURRENT function whose capture list is non-empty — the allocation-free … |
 | `g_bck_cap_via` | :3337 | `__bck_walk_one`, `__cap_via_note`, `__gen_closure_expr`, `bck_fn_begin` | For the current function, which closure binding made a captured handle reachable at a use site: a map from … |
-| `g_bck_close` | :92604 | `bck_index_closes` | i64[n]: close index + 1; 0 = unmatched |
+| `g_bck_close` | :92619 | `bck_index_closes` | i64[n]: close index + 1; 0 = unmatched |
 | `g_bck_closure_depth` | :3644 | `__gen_closure_expr`, `parse_program` | >0 while parsing a closure body — the bck |
 | `g_bck_cuo_any` | :6171 | `bck_analyze`, `bck_handle_match` | 1 once this walk recorded the owner of a `??` payload cursor (`cuo_`): bck_sx_name asks a name past its arm … |
 | `g_bck_cuo_sweep` | :6173 | `bck_borrow_sweep` | 1 while a sweep goes on through a part's owner (bck_borrow_sweep). |
-| `g_bck_cv_leaf` | :85787 | `bck_walk_seq` | Set while the walk asks what a value stored into a closure's capture views (bck_sx_name's `cv_` leaves), and … |
+| `g_bck_cv_leaf` | :85802 | `bck_walk_seq` | Set while the walk asks what a value stored into a closure's capture views (bck_sx_name's `cv_` leaves), and … |
 | `g_bck_cw0` | :5641 | `bck_cursor_watch` |  |
 | `g_bck_cw1` | :5642 | `bck_cursor_watch` |  |
 | `g_bck_cw2` | :5643 | `bck_cursor_watch` |  |
@@ -610,15 +610,15 @@ generated from.
 | `g_bck_end_eonly` | :5648 | `__bck_fe_moved_out`, `bck_borrow_sweep0`, `bck_cursor_edit` | Set while a borrow end comes from elements dropped or replaced (not the value itself): an owner holding a … |
 | `g_bck_end_fcx` | :5672 | `bck_borrow_sweep0` | …and the cursor of the `~` loop whose own element's buffer moves (`fcx_` of the element the change went … |
 | `g_bck_end_hc` | :6156 | `bck_borrow_sweep0` | 1 while a copy of an owner's own handle grown ends the views through its elements: a `~` loop's cursor over … |
-| `g_bck_end_predefer` | :85759 | `bck_end_post_defer` | While bck_end_post_defer ends what an exit releases before its defers: whether the caller's storage is left … |
+| `g_bck_end_predefer` | :85774 | `bck_end_post_defer` | While bck_end_post_defer ends what an exit releases before its defers: whether the caller's storage is left … |
 | `g_bck_end_thru` | :5668 | `bck_borrow_sweep0` | 1 while bck_borrow_end ends the borrows of an owner for a change made THROUGH a borrow of one of its elements … |
 | `g_bck_end_views` | :568 | `bck_root_end` | 1 while bck_root_end ends a field path's borrows: only its views |
 | `g_bck_end_wid` | :5674 | `bck_borrow_sweep0` | …and that borrow itself (bck_br_survives): -1 for none. |
 | `g_bck_end_wroot` | :5652 | `__bck_fe_moved_out`, `bck_borrow_sweep0` | …and, when the elements changed through a borrow, what that borrow's bytes are a copy of (bck_byte_root): a … |
 | `g_bck_end_wroot_id` | :6168 | `bck_borrow_sweep0` | The binding a growth sweep went through, `wroot`. |
-| `g_bck_ending` | :85751 | `bck_end_post_defer`, `bck_scope_drop` | The ids a scope's end has released so far, as it releases them (bck_scope_drop): dropped already, not after … |
+| `g_bck_ending` | :85766 | `bck_end_post_defer`, `bck_scope_drop` | The ids a scope's end has released so far, as it releases them (bck_scope_drop): dropped already, not after … |
 | `g_bck_epy_any` | :5617 | `bck_handle_match` | A `??` arm's payload read in place out of a program enum's binding (`epy_` + owner: the payloads, … |
-| `g_bck_err_note` | :85755 | `bck_check_moved_reads`, `bck_defers_release_ret`, `bck_emit_error_at`, `bck_walk_seq` | A sentence the next borrow-check error ends with (bck_emit_error): what the read it names is, where that is … |
+| `g_bck_err_note` | :85770 | `bck_check_moved_reads`, `bck_defers_release_ret`, `bck_emit_error_at`, `bck_walk_seq` | A sentence the next borrow-check error ends with (bck_emit_error): what the read it names is, where that is … |
 | `g_bck_errors` | :3649 | `__ptr_stale_warn`, `__ptr_stale_warn_at`, `bck_emit_error_at` | count of borrow errors emitted so far. Errors |
 | `g_bck_fall_sx` | :6062 | `__gen_match`, `gen_block_expr`, `gen_block_ret`, `gen_cond` | Set from a returning block (gen_block_ret / gen_block_expr) or a join arm to a statement-form `?` / `??` / `{ … |
 | `g_bck_fdo_any` | :6153 | `__bck_fe_take_begin`, `__bck_fe_take_end`, `bck_analyze` | …and how many of those loops hold what they iterate now: g_bck's `fdo`, which no row of their bodies may read … |
@@ -632,15 +632,15 @@ generated from.
 | `g_bck_fv_any` | :5949 | `bck_analyze`, `bck_walk_seq` | Was a field viewer (`fb_`) bound in this function at all? |
 | `g_bck_gen` | :3581 | `bck_analyze` | analyzed-function generation for the binding-name |
 | `g_bck_gen_pfx` | :3580 | `bck_analyze` | …as a key spells it |
-| `g_bck_has_borrow` | :91353 | `__bck_fe_cursor_bind`, `__fe_owner_note`, `bck_analyze`, `bck_borrow_begin` +2 | Set once a function records a borrow: only then does the walk compare states row by row to end borrows whose … |
+| `g_bck_has_borrow` | :91368 | `__bck_fe_cursor_bind`, `__fe_owner_note`, `bck_analyze`, `bck_borrow_begin` +2 | Set once a function records a borrow: only then does the walk compare states row by row to end borrows whose … |
 | `g_bck_has_cursor` | :5591 | `bck_analyze`, `bck_handle_match` | …and whether it has bound a `??` arm's payload as a cursor over the option binding it matched … |
-| `g_bck_has_cv` | :85788 | `bck_analyze`, `bck_walk_seq` |  |
+| `g_bck_has_cv` | :85803 | `bck_analyze`, `bck_walk_seq` |  |
 | `g_bck_has_defers` | :3587 | `bck_analyze` | the function being walked has a `;` defer site (defer_blocks non-empty) |
 | `g_bck_has_deps` | :5553 | `bck_analyze`, `bck_dep_add` | Whether this function's walk has recorded any view dependency (bck_dep_add), and statement `vpass` rows … |
-| `g_bck_has_paths` | :91355 | `bck_analyze`, `bck_intern` | Set once a function interns a field path (`s.items`, bck_intern). |
+| `g_bck_has_paths` | :91370 | `bck_analyze`, `bck_intern` | Set once a function interns a field path (`s.items`, bck_intern). |
 | `g_bck_hc_any` | :5594 | `bck_analyze`, `bck_walk_seq` | …and whether it has marked a borrow a copy of an owner's own handle (`hc_`, bck_view_end_via): a `let` clears … |
-| `g_bck_held_any` | :93503 | `__bck_seed_held`, `bck_analyze` | 1 once the function walked has a parameter's pseudo (__bck_seed_held): only then can a holder hold a copy of … |
-| `g_bck_hn_any` | :93507 | `bck_analyze`, `bck_sx_handle_mark` | 1 once the function walked has a copy of an element's handle among its sources (`~^id`, bck_sx_handle_mark): … |
+| `g_bck_held_any` | :93518 | `__bck_seed_held`, `bck_analyze` | 1 once the function walked has a parameter's pseudo (__bck_seed_held): only then can a holder hold a copy of … |
+| `g_bck_hn_any` | :93522 | `bck_analyze`, `bck_sx_handle_mark` | 1 once the function walked has a copy of an element's handle among its sources (`~^id`, bck_sx_handle_mark): … |
 | `g_bck_ho_any` | :5598 | `bck_analyze`, `bck_xlate_row1` | …and whether codegen handed an owner's old value to a borrower for certain (`pendho` rows, bck_note_handover; … |
 | `g_bck_hr_any` | :5614 | `__bck_hr_set`, `bck_analyze` | …and once a binding was marked a copy of another's handle or a part of one (`hr_`, __bck_hr_set): a `let` … |
 | `g_bck_inew` | :6234 | `bck_intern` |  |
@@ -653,21 +653,21 @@ generated from.
 | `g_bck_loop_defers` | :3588 | `bck_analyze` | …and one of them inside a `~` loop's body |
 | `g_bck_lpa_any` | :6166 | `bck_analyze`, `bck_take_plend` | 1 once a binding was bound to what a borrow lent (`lpa_`). |
 | `g_bck_match_sx` | :4341 | `__gen_match`, `bck_record` | The source expression of the call a `match` row matches (gen_match). |
-| `g_bck_nch_any` | :93468 | `__src_mark_nc`, `bck_analyze` | …and whether any handle copy was marked one an owner cannot copy in (`nch_`, __src_mark_nc) — none: … |
+| `g_bck_nch_any` | :93483 | `__src_mark_nc`, `bck_analyze` | …and whether any handle copy was marked one an owner cannot copy in (`nch_`, __src_mark_nc) — none: … |
 | `g_bck_nosib` | :5583 | `bck_borrow_transfer` | …and whether bck_borrow_transfer is re-pointing a dependency this very row made at the value moved in (a … |
-| `g_bck_nrows` | :91360 | `__bck_rows_drop`, `bck_row_put` |  |
+| `g_bck_nrows` | :91375 | `__bck_rows_drop`, `bck_row_put` |  |
 | `g_bck_own_params` | :565 | `__bck_walk_one`, `__gen_closure_expr`, `borrowck_fn_end` | the parameters the function being walked owns (a safe `sink s`) |
 | `g_bck_ownerless` | :3577 | `__bck_flush_ppends`, `bck_stash_store`, `bck_take_owner_stores` | owner-less `store` rows pending in this statement (bck_take_owner_stores) |
 | `g_bck_pbo_any` | :6182 | `bck_analyze`, `bck_borrow_sweep0` | 1 once a walk saw a field of a borrowed copy taken by its reader (`pbo_`, bck_fview_take): its write-back is … |
-| `g_bck_pcap` | :91366 | `bck_intern` |  |
+| `g_bck_pcap` | :91381 | `bck_intern` |  |
 | `g_bck_pm_slot` | :59940 | `bck_list_len` |  |
-| `g_bck_pn` | :91365 | `bck_intern` |  |
-| `g_bck_pr` | :91364 | `bck_intern` | Per id of the function analysed now: the binding it belongs to (itself unless a field path) and a path's … |
+| `g_bck_pn` | :91380 | `bck_intern` |  |
+| `g_bck_pr` | :91379 | `bck_intern` | Per id of the function analysed now: the binding it belongs to (itself unless a field path) and a path's … |
 | `g_bck_pt_gen` | :3579 | `bck_partner_link` | g_bck_gen of the last function that linked two bindings (bck_partner_link) |
 | `g_bck_pvpass_n` | :5712 | `__vself_place`, `bck_flush_vpass`, `bck_side_lists_put`, `bck_side_lists_take` +6 |  |
 | `g_bck_pvt_any` | :5619 | `__pvt_note` | (`pvt_<name>@<line>` → `pvar_<id>`: a program enum payload's variant, gen_match.) |
 | `g_bck_quiet` | :571 | `__bck_try_exit_after_call`, `__bck_walk_scc`, `resolve_unw_refills` | 1 while a walk only makes its answers: no diagnostic (__bck_walk_scc) |
-| `g_bck_rcap` | :91361 | `bck_row_put` |  |
+| `g_bck_rcap` | :91376 | `bck_row_put` |  |
 | `g_bck_rcf_any` | :5624 | `__bck_rcf_link`, `bck_analyze` | Some binding of this function is an `rc_clone` of another: their Rc is one value, a family (`rcr_` the … |
 | `g_bck_rcf_busy` | :5629 | `bck_dep_add` |  |
 | `g_bck_rcix` | :4319 | `__bck_rcix_sync`, `walk_release` | g_bck_rcty by key — `name=`, `name~=`, `name+=` — each the bar list of what was noted under it … |
@@ -680,26 +680,26 @@ generated from.
 | `g_bck_ret_line` | :3591 | `bck_walk_seq` | …and that return's line |
 | `g_bck_ret_sx` | :6121 | `__bck_fall_ret_record`, `__gen_ret` | The source expression of a returned view (field 8 of its `ret` row), and 1 when it is an owner returned by … |
 | `g_bck_ret_whole` | :6142 | `__bck_fall_ret_record`, `__gen_ret` | The bare binding a `^` hands back whole (`^ h`, not `^ . h f`): the ret row's name field, so the walk can ask … |
-| `g_bck_rhs_callee` | :85771 | `__rp_apply`, `gen_assign`, `gen_let_or_struct` | The call a `let` / `assign` binds the result of (field 6 of its row): a lend the walk learns from the … |
+| `g_bck_rhs_callee` | :85786 | `__rp_apply`, `gen_assign`, `gen_let_or_struct` | The call a `let` / `assign` binds the result of (field 6 of its row): a lend the walk learns from the … |
 | `g_bck_rhs_fview` | :5942 | `__mem_udrop_bind_flag` | A field viewer's path a binding bound from it inherits. |
-| `g_bck_rhs_ident` | :87210 | `__rp_apply`, `gen_assign`, `gen_let_or_struct` | …or whether it is a binding's name: a copy of that binding's own value (`= cur nxt`, a cursor pair swapped — … |
-| `g_bck_rhs_lend` | :87199 | `__rp_apply`, `gen_assign`, `gen_let_or_struct` | Set by a binding whose right-hand side is a call: the sources a borrow of its result has … |
+| `g_bck_rhs_ident` | :87225 | `__rp_apply`, `gen_assign`, `gen_let_or_struct` | …or whether it is a binding's name: a copy of that binding's own value (`= cur nxt`, a cursor pair swapped — … |
+| `g_bck_rhs_lend` | :87214 | `__rp_apply`, `gen_assign`, `gen_let_or_struct` | Set by a binding whose right-hand side is a call: the sources a borrow of its result has … |
 | `g_bck_rhs_path` | :5940 | `bck_note_borrow`, `gen_assign`, `gen_let_or_struct` | …and the path a binding's field-read right-hand side named (`: T n . h name` → `h.name`): what a borrow … |
-| `g_bck_rhs_sx` | :85774 | `__rp_apply`, `gen_assign`, `gen_let_or_struct` | The source expression of a `let` / `assign`'s right-hand side (field 8 of a view's row, g_srcx_on): its … |
-| `g_bck_rhs_whole` | :87207 | `__rp_apply`, `gen_assign`, `gen_let_or_struct` | …and whether that call hands back an argument whole, nothing read through it (mem_fn_lends_params): a borrow … |
-| `g_bck_rk` | :91359 | `bck_row_put` | …and each row's kind code (bck_kind_code). |
+| `g_bck_rhs_sx` | :85789 | `__rp_apply`, `gen_assign`, `gen_let_or_struct` | The source expression of a `let` / `assign`'s right-hand side (field 8 of a view's row, g_srcx_on): its … |
+| `g_bck_rhs_whole` | :87222 | `__rp_apply`, `gen_assign`, `gen_let_or_struct` | …and whether that call hands back an argument whole, nothing read through it (mem_fn_lends_params): a borrow … |
+| `g_bck_rk` | :91374 | `bck_row_put` | …and each row's kind code (bck_kind_code). |
 | `g_bck_row_at` | :5560 | `bck_analyze`, `bck_walk_seq` | …and its index: whether a statement there runs on every path through the function — a row of the body's own … |
 | `g_bck_row_ln` | :5556 | `bck_walk_seq` | The line of the row the walk is at, for a check that only one row's own events may make: bck_diag_self_view's. |
-| `g_bck_rows` | :91357 | `bck_row_put` | The rows of the function being walked (bck_explode / bck_rec): copies. |
+| `g_bck_rows` | :91372 | `bck_row_put` | The rows of the function being walked (bck_explode / bck_rec): copies. |
 | `g_bck_rows_ix` | :569 | `__bck_walk_one`, `bck_analyze` | a parked function whose rows its walk reads in place, in g_deferred_bck (__bck_rows); `` = g_bck's own `stmts` |
-| `g_bck_rva_any` | :93497 | `__bck_rva_add`, `__bck_rva_set`, `bck_analyze` | Whether a binding of this function's walk was bound to such an answer (`rva_`). |
+| `g_bck_rva_any` | :93512 | `__bck_rva_add`, `__bck_rva_set`, `bck_analyze` | Whether a binding of this function's walk was bound to such an answer (`rva_`). |
 | `g_bck_rvs_any` | :5628 | `bck_ret_view_check` | Some walk has answered that its function hands back a value viewing its own fields (`.rel` in g_fn_rviews): … |
 | `g_bck_sc` | :6239 | `bck_scope_push` |  |
 | `g_bck_sc_cap` | :6238 | `bck_scope_push` |  |
 | `g_bck_sc_n` | :6237 | `bck_scope_push`, `bck_walk_seq` | The blocks the walk is in, innermost last (bck_scope_push): rows [lo, hi) of each, and whether it is a loop's … |
 | `g_bck_self_asn` | :3499 | `gen_assign` | Set while gen_assign records `= j j`, a binding given its own value: no `assign` row (bck_record_binding). |
 | `g_bck_sfo_any` | :5573 | `bck_analyze`, `bck_walk_seq` | Some store has put an owner into a field path whose id it knows (`sfo_`, bck_sx_name). |
-| `g_bck_stmt_line` | :90660 | `gen_stmt` | The line of the statement being compiled, innermost — kept apart from g_stmt_line, which the diagnostics … |
+| `g_bck_stmt_line` | :90675 | `gen_stmt` | The line of the statement being compiled, innermost — kept apart from g_stmt_line, which the diagnostics … |
 | `g_bck_sva_root` | :5570 | `bck_borrow_sweep0` | The call row being swept now (bck_borrow_sweep0: a `pendcall`, `pendkeep` or `pendfield` row): its argument's … |
 | `g_bck_sva_wid` | :5584 | `bck_borrow_sweep0` |  |
 | `g_bck_svr_any` | :5579 | `__bck_sv_carry`, `bck_analyze` | …and one put a value that views its own fields into a container's element (`svr_`, __bck_sv_carry / … |
@@ -709,7 +709,7 @@ generated from.
 | `g_bck_sx_part` | :5681 | `bck_borrow_sweep`, `bck_sx_row_sweep` |  |
 | `g_bck_sx_wid` | :5680 | `bck_borrow_sweep`, `bck_sx_row_sweep` | While a row named by a source expression (`@sx`) is swept for one storage it is (bck_sx_row_sweep): that … |
 | `g_bck_sxl_on` | :5695 | `bck_analyze`, `bck_xlate_row1` | …and whether the function walked has a pending row named by a source expression (`@sx`, set as its rows are … |
-| `g_bck_udrop_any` | :85744 | `bck_analyze`, `bck_explode`, `bck_xlate_row1` | …and 1 once a row of the function being walked marks one (bck_xlate_row): only then does a return ask its … |
+| `g_bck_udrop_any` | :85759 | `bck_analyze`, `bck_explode`, `bck_xlate_row1` | …and 1 once a row of the function being walked marks one (bck_xlate_row): only then does a return ask its … |
 | `g_bck_unw_dtor` | :6195 | `__bck_dtor_unw_close`, `__bck_dtor_unw_open` | …T while that row is a release that runs a destructor of the program (its callee `drop__T`): every report … |
 | `g_bck_unw_exit` | :6189 | `__bck_dtor_unw_state`, `__bck_unw_row`, `__bck_unw_takes` | T while a `unw` row (a call that may panic) asks the inout exit check: its report names the unwind. (The … |
 | `g_bck_unw_only` | :6202 | `__bck_dtor_unw_close`, `__bck_dtor_unw_open`, `__bck_unw_row`, `__bck_unw_takes` | …and T while it asks of those paths alone: their report waits for the module's answer to whether the call may … |
@@ -717,7 +717,7 @@ generated from.
 | `g_bck_unw_take` | :6198 | `__bck_unw_takes` | …T when those paths are the fields the call itself takes (its report's words, bck_diag_inout_exit)… |
 | `g_bck_vbk_any` | :5689 | `bck_analyze`, `bck_view_bind` | 1 once a view of a binding's own block alone was bound (`vbk_`). |
 | `g_bck_vex_any` | :5700 | `bck_analyze`, `bck_view_bind` | …and once a view of one element of a binding, by a number literal, was (`vex_`, `R:K`; the ids in `vexids`), … |
-| `g_bck_view_reads` | :85767 | `bck_record_binding` | What a view binding's right-hand side read (bck_record_binding). |
+| `g_bck_view_reads` | :85782 | `bck_record_binding` | What a view binding's right-hand side read (bck_record_binding). |
 | `g_bck_vs_any` | :5563 | `__vk_note_self`, `__vk_note_self_panic`, `bck_analyze` | Whether this walk has noted a parameter left viewing its own storage (`vscand`, __vk_note_self). |
 | `g_bck_vs_pend` | :5588 | `__gen_closure_expr`, `__vself_place`, `bck_flush_moves` | …and whether a call's `sK` rows wait, unflushed, on the statement's lists (__vself_place): a `?`'s condition, … |
 | `g_bck_watch` | :3431 | `bck_analyze`, `bck_loop` | Loops being walked, nesting included; g_bck_dg follows writes only while > 0. |
@@ -738,13 +738,13 @@ generated from.
 | `g_body_ends` | :55873 | `body_ends_reset` | Where each brace block ends: "<text identity> <offset of a '{'>" → the offset just past its matching '}'. … |
 | `g_body_pos` | :3642 | `__gen_closure_expr`, `gen_fn_decl_concrete` | where the body being compiled, a function's or a closure literal's, starts in its file |
 | `g_borrowck` | :3354 | `__main_run` | 0 when --debug-no-borrowck passed on the CLI |
-| `g_bsv_big` | :133501 | `__bsv_prepare` | the large types, name (no `%`) → `1` |
-| `g_bsv_ext` | :133500 | `__bsv_prepare` | the module's declared functions |
-| `g_bsv_hash` | :133503 | `__bsv_prepare` | the large types' name hashes (as text) → `1` |
-| `g_bsv_in` | :133506 | `__ir_write_function` | a rewritten function is being written |
-| `g_bsv_leaf` | :133499 | `__bsv_prepare` | type → its leaf count (memo) |
-| `g_bsv_nbig` | :133502 | `__bsv_prepare`, `__bsv_types` |  |
-| `g_bsv_on` | :133505 | `__bsv_prepare` | the module has a large type: each function is rewritten as it is written (__ir_write_function) |
+| `g_bsv_big` | :133516 | `__bsv_prepare` | the large types, name (no `%`) → `1` |
+| `g_bsv_ext` | :133515 | `__bsv_prepare` | the module's declared functions |
+| `g_bsv_hash` | :133518 | `__bsv_prepare` | the large types' name hashes (as text) → `1` |
+| `g_bsv_in` | :133521 | `__ir_write_function` | a rewritten function is being written |
+| `g_bsv_leaf` | :133514 | `__bsv_prepare` | type → its leaf count (memo) |
+| `g_bsv_nbig` | :133517 | `__bsv_prepare`, `__bsv_types` |  |
+| `g_bsv_on` | :133520 | `__bsv_prepare` | the module has a large type: each function is rewritten as it is written (__ir_write_function) |
 | `g_call_backs` | :50437 | `__call_backs_note` | Which arguments of the call just emitted are strings made for it that the callee may hand back … |
 | `g_call_cp` | :567 | `__main_run`, `walk_release` | `res` / `own`: the call just emitted copied its result `res`, owned by bit `own` (mem_own_lendback); `bind`: … |
 | `g_call_hold_set` | :1534 | `__kw_call_facts`, `gen_call_body`, `gen_dyn_construct` | 1 while `__last_call_hold_ms__` holds the last call's holder members (what its result may hold of what its … |
@@ -764,31 +764,31 @@ generated from.
 | `g_call_roots` | :5479 | `__kw_call_facts`, `gen_call_body`, `gen_mem_dup` | The call just generated, when one of its arguments was a field path (`. b items`): its arguments with that … |
 | `g_call_sealed` | :3549 | `gen_call` |  |
 | `g_calls_total` | :4151 | `gen_call` | …and every call completed so far, never reset: a call completed while a lent binding's own arguments were … |
-| `g_canon_memo` | :159677 | `__canon_import_key` | path as written → its key |
+| `g_canon_memo` | :159692 | `__canon_import_key` | path as written → its key |
 | `g_cap_clos` | :3339 | `__cap_via_note` | (the names, interned, of the closures the maps of the compile name) |
 | `g_cap_outer` | :5992 | `__pderiv_alias`, `gen_fn_decl_concrete`, `walk_release` | The enclosing binding's slot of each closure body capture slot made in the function compiling now … |
 | `g_capty` | :1382 | `__eng_release`, `self_view_order` | While a value is released (eng_dtor_release): a closure's captures `^k` are typed from its body's own … |
 | `g_cast_fresh_in` | :3626 | `__gen_cast_body`, `gen_cast` |  |
-| `g_cc_seen` | :143792 | `__cc_walk` | The edges of a value of type `ty`: each type the walk reaches is asked once — g_cc_seen, the set of those … |
+| `g_cc_seen` | :143807 | `__cc_walk` | The edges of a value of type `ty`: each type the walk reaches is asked once — g_cc_seen, the set of those … |
 | `g_cedges` | :6025 | `__main_run`, `walk_release` | The summary edges such a read conditions, per function (g_rpg_me_self): `B:k:c` the elements of parameter k … |
-| `g_cfx_any` | :123024 | `__cfx_drop_index`, `__cfx_use_index` |  |
-| `g_cfx_br` | :123027 | `__cfx_walk_begin` | the brackets opened since the walk began and still open, their opening characters |
-| `g_cfx_end` | :123021 | `__cfx_reset`, `__cfx_use_index` |  |
-| `g_cfx_esc` | :123025 | `__cfx_drop_index`, `__cfx_use_index` |  |
-| `g_cfx_flds` | :123028 | `__cfx_names`, `__cfx_past_type`, `__cfx_walk_begin` | the names still to come that `.`s read a field or an element by |
-| `g_cfx_from` | :123023 | `__cfx_drop_index`, `__cfx_use_index` |  |
-| `g_cfx_hp` | :123020 | `__cfx_reset`, `__cfx_use_index` |  |
-| `g_cfx_lex` | :123019 | `__cfx_reset`, `__cfx_use_index` | __clo_bind_escapes and __clo_detach_moves ask, for each closure literal, what the rest of the function names … |
-| `g_cfx_root` | :123029 | `__cfx_names`, `__cfx_past_type`, `__cfx_walk_begin` | …after the one they read it of |
-| `g_cfx_spawn` | :123026 | `__cfx_drop_index`, `__cfx_use_index` |  |
-| `g_cfx_walked` | :123022 | `__cfx_reset`, `__cfx_use_index` |  |
+| `g_cfx_any` | :123039 | `__cfx_drop_index`, `__cfx_use_index` |  |
+| `g_cfx_br` | :123042 | `__cfx_walk_begin` | the brackets opened since the walk began and still open, their opening characters |
+| `g_cfx_end` | :123036 | `__cfx_reset`, `__cfx_use_index` |  |
+| `g_cfx_esc` | :123040 | `__cfx_drop_index`, `__cfx_use_index` |  |
+| `g_cfx_flds` | :123043 | `__cfx_names`, `__cfx_past_type`, `__cfx_walk_begin` | the names still to come that `.`s read a field or an element by |
+| `g_cfx_from` | :123038 | `__cfx_drop_index`, `__cfx_use_index` |  |
+| `g_cfx_hp` | :123035 | `__cfx_reset`, `__cfx_use_index` |  |
+| `g_cfx_lex` | :123034 | `__cfx_reset`, `__cfx_use_index` | __clo_bind_escapes and __clo_detach_moves ask, for each closure literal, what the rest of the function names … |
+| `g_cfx_root` | :123044 | `__cfx_names`, `__cfx_past_type`, `__cfx_walk_begin` | …after the one they read it of |
+| `g_cfx_spawn` | :123041 | `__cfx_drop_index`, `__cfx_use_index` |  |
+| `g_cfx_walked` | :123037 | `__cfx_reset`, `__cfx_use_index` |  |
 | `g_cg_blk_depth` | :3436 | `__gen_match`, `bck_block_enter`, `bck_block_exit`, `gen_block_expr` | …and the same as code generation sees it, whether or not the borrow walk records (bck_block_enter / exit): an … |
 | `g_chain_kept` | :913 | `run_defers` | …the bindings kept, released after the chain |
 | `g_chain_on` | :911 | `run_defers` | 1 while the `;` chain runs (run_defers): its blocks' bindings outlive the blocks |
 | `g_chain_scopes` | :912 | `run_defers` | …the offsets their scopes start at (scope_end's `from`) |
-| `g_cj_depth` | :85778 | `__bck_try_exit_after_call`, `__bck_try_exit_check`, `bck_analyze`, `bck_exit_maybe_defers` +2 | While a `?` / `??` join's arms are walked: how deep, and the borrow facts the arm walked now has changed, … |
-| `g_cj_entry` | :85783 | `__bck_try_exit_after_call`, `__bck_try_exit_check`, `bck_analyze`, `bck_exit_maybe_defers` +2 | …and the state the innermost such join started from, by address — the join's own `state`, alive while its … |
-| `g_cj_log` | :85779 | `__bck_try_exit_after_call`, `__bck_try_exit_check`, `__cj_note`, `__cj_set` +4 |  |
+| `g_cj_depth` | :85793 | `__bck_try_exit_after_call`, `__bck_try_exit_check`, `bck_analyze`, `bck_exit_maybe_defers` +2 | While a `?` / `??` join's arms are walked: how deep, and the borrow facts the arm walked now has changed, … |
+| `g_cj_entry` | :85798 | `__bck_try_exit_after_call`, `__bck_try_exit_check`, `bck_analyze`, `bck_exit_maybe_defers` +2 | …and the state the innermost such join started from, by address — the join's own `state`, alive while its … |
+| `g_cj_log` | :85794 | `__bck_try_exit_after_call`, `__bck_try_exit_check`, `__cj_note`, `__cj_set` +4 |  |
 | `g_clo_adopts` | :1525 | `__clo_rets_own` | the closures (an im_ map: function → 1) whose results are given copies of what they only viewed: … |
 | `g_clo_all_params` | :1528 | `__gen_closure_expr` | …and those of every closure it is nested in |
 | `g_clo_assigned` | :3883 | `__gen_closure_expr` | The `: ~` scalars the closure being built assigns (simple_capture_analysis finds them; __gen_closure_expr … |
@@ -869,7 +869,7 @@ generated from.
 | `g_core_flushed` | :746 | `core_flush` | 1 once core_flush has run |
 | `g_core_fn_n` | :721 | `core_flush`, `core_note_fn` |  |
 | `g_core_fname` | :655 | `core_fn_begin`, `core_fn_end` | the function's name, interned |
-| `g_core_fname_memo` | :86281 | `bck_core_file_name` | path → its name |
+| `g_core_fname_memo` | :86296 | `bck_core_file_name` | path → its name |
 | `g_core_fret` | :656 | `core_fn_begin`, `core_fn_end`, `core_fn_ret` | its return type, interned |
 | `g_core_ftmpl` | :678 | `core_fn_begin`, `core_fn_end` | …and the generic it is an instance of, interned (`` none) |
 | `g_core_guard_b` | :674 | `core_fn_begin`, `core_fn_end` | …where the function being built's own begin in it: a closure built inside a function reads none of its … |
@@ -970,30 +970,30 @@ generated from.
 | `g_dbg_placeholder_ty` | :4498 | `dbg_init` | shared !DIBasicType id (i64-signed) used as |
 | `g_dbg_subroutine_ty` | :4495 | `dbg_init` | shared !DISubroutineType id; allocated by |
 | `g_dbg_type_syms` | :4553 | `dbg_init` | Phase 6 type-id cache: LLVM type string |
-| `g_dce` | :163930 | `__main_run` | 0 after --no-dce |
-| `g_dce_at` | :164076 | `__dce_emit_module`, `dce_free` | i64[n]: 1 when the scan saw function n's address taken |
-| `g_dce_defer_jrnl` | :164071 | `__dce_emit_module` | 1 while the reachability scan defers a journal push's thunk edge (__dce_scan, __dce_journal_edges). |
-| `g_dce_dotfn` | :164078 | `__dce_emit_module`, `__dce_record_name` | some function's name starts with a `.` |
-| `g_dce_end` | :164065 | `__dce_index`, `dce_free` | i64[n]: byte offset just past its closing `}` |
-| `g_dce_idb` | :164079 | `__idb_drop`, `__idb_make` | u8[256]: 1 for each byte __dce_ident_byte accepts |
-| `g_dce_jat` | :164072 | `__dce_jat_add`, `__dce_journal_edges` | i64[]: where each deferred journal thunk is named (its `@`) |
-| `g_dce_jcap` | :164074 | `__dce_jat_add`, `__dce_journal_edges` |  |
-| `g_dce_jn` | :164073 | `__dce_jat_add`, `__dce_journal_edges` |  |
-| `g_dce_keep` | :163941 | `__main_run` | `--keep=a,b,c` — extra DCE roots. The pass's root set is `main` plus whatever module-scope constants name. … |
-| `g_dce_live` | :164066 | `__dce_emit_module`, `dce_free` | i64[n]: 1 once reached |
-| `g_dce_map` | :164077 | `__dce_emit_module`, `dce_free` | symtab: function name → its index, as decimal text |
-| `g_dce_mod` | :164014 | `__bsv_fn_at`, `__import_src` | The module text, as an integer cast of a BORROWED `s`. Deliberately not a `: ~ s` global: a mutable string … |
-| `g_dce_mod_len` | :164015 | `__bsv_fn_at`, `__import_src` | its length: no probe reads past the end |
-| `g_dce_n` | :164075 | `__dce_emit_module` | how many `define`s there are |
-| `g_dce_qn` | :164068 | `__dce_emit_module`, `__dce_mark` | worklist length |
-| `g_dce_queue` | :164067 | `__dce_emit_module`, `dce_free` | i64[n]: worklist of reached-but-unscanned indices |
-| `g_dce_start` | :164064 | `__dce_index`, `dce_free` | i64[n]: byte offset of each `define` |
+| `g_dce` | :163945 | `__main_run` | 0 after --no-dce |
+| `g_dce_at` | :164091 | `__dce_emit_module`, `dce_free` | i64[n]: 1 when the scan saw function n's address taken |
+| `g_dce_defer_jrnl` | :164086 | `__dce_emit_module` | 1 while the reachability scan defers a journal push's thunk edge (__dce_scan, __dce_journal_edges). |
+| `g_dce_dotfn` | :164093 | `__dce_emit_module`, `__dce_record_name` | some function's name starts with a `.` |
+| `g_dce_end` | :164080 | `__dce_index`, `dce_free` | i64[n]: byte offset just past its closing `}` |
+| `g_dce_idb` | :164094 | `__idb_drop`, `__idb_make` | u8[256]: 1 for each byte __dce_ident_byte accepts |
+| `g_dce_jat` | :164087 | `__dce_jat_add`, `__dce_journal_edges` | i64[]: where each deferred journal thunk is named (its `@`) |
+| `g_dce_jcap` | :164089 | `__dce_jat_add`, `__dce_journal_edges` |  |
+| `g_dce_jn` | :164088 | `__dce_jat_add`, `__dce_journal_edges` |  |
+| `g_dce_keep` | :163956 | `__main_run` | `--keep=a,b,c` — extra DCE roots. The pass's root set is `main` plus whatever module-scope constants name. … |
+| `g_dce_live` | :164081 | `__dce_emit_module`, `dce_free` | i64[n]: 1 once reached |
+| `g_dce_map` | :164092 | `__dce_emit_module`, `dce_free` | symtab: function name → its index, as decimal text |
+| `g_dce_mod` | :164029 | `__bsv_fn_at`, `__import_src` | The module text, as an integer cast of a BORROWED `s`. Deliberately not a `: ~ s` global: a mutable string … |
+| `g_dce_mod_len` | :164030 | `__bsv_fn_at`, `__import_src` | its length: no probe reads past the end |
+| `g_dce_n` | :164090 | `__dce_emit_module` | how many `define`s there are |
+| `g_dce_qn` | :164083 | `__dce_emit_module`, `__dce_mark` | worklist length |
+| `g_dce_queue` | :164082 | `__dce_emit_module`, `dce_free` | i64[n]: worklist of reached-but-unscanned indices |
+| `g_dce_start` | :164079 | `__dce_index`, `dce_free` | i64[n]: byte offset of each `define` |
 | `g_dce_unw_pass` | :6191 | `dce_unw_resolve` | T while __dce_emit_module only answers resolve_unw_refills. |
 | `g_dd_hold` | :1454 | `exit_drops` | the effect applied now leaves what it ends in the batch (exit_drops) |
 | `g_dd_n` | :1453 | `__dd_add`, `__dd_flush` | how many loans the batch holds |
 | `g_dd_new` | :1452 | `__dd_add` | the loans an effect ended, not yet in its state's set of ended loans (__dd_add) |
 | `g_dead_arm` | :5343 | `gen_cond`, `parse_program` | `--unsafe-report`: what the program asks to be trusted (outside the standard library), one `file:line what` … |
-| `g_dead_payload` | :115137 | `__gen_agg_lit_body`, `__gen_cast_body` | Set while the payload of a None literal is generated, when that payload is a cast (gen_agg_lit): the one cast … |
+| `g_dead_payload` | :115152 | `__gen_agg_lit_body`, `__gen_cast_body` | Set while the payload of a None literal is generated, when that payload is a cast (gen_agg_lit): the one cast … |
 | `g_decl_ident` | :3190 | `emit_one_instantiation`, `gen_fn_decl` | The identity of the instance gen_fn_decl is about to read, where that is no word of the source it is read … |
 | `g_defer_body_depth` | :3944 | `gen_defer`, `parse_program` | …and how many `;` defer bodies enclose the code being generated: an owner bound there may never be bound at … |
 | `g_defer_count` | :3132 | `gen_defer`, `gen_fn_decl_concrete` | number of active defers in the current function |
@@ -1014,11 +1014,11 @@ generated from.
 | `g_dkr_n` | :3508 | `__dkr_expand`, `__dkr_expand_closure`, `__dkr_expand_fields`, `__dkr_expand_text` | registers the late releases of kept loop bindings (`;dkr` markers) take |
 | `g_dloop` | :3504 | `__dloop_close`, `__dloop_open`, `__gen_closure_expr`, `gen_fn_decl_concrete` | 1 inside the outermost loop whose body registers a `;` defer (a "defer loop") |
 | `g_dloop_exit` | :3505 | `__dexit_top`, `__dloop_close`, `__dloop_open` | 1 once a way out inside the defer loop branched to its label (__dexit_top) |
-| `g_dmrv_fin` | :141364 | `__type_questions_final`, `walk_release` | The answers that are kept past their question (type → 1, 0): from __type_questions_final on, once no fact … |
-| `g_dmrv_memo` | :141357 | `__drop_may_read_view` | Does dropping a value of `ty` run a destructor that may read a view — a value somewhere inside it (as … |
-| `g_dmrv_ofin` | :141369 | `__type_questions_final`, `walk_release` |  |
-| `g_dmrv_own` | :141368 | `__own_drop_may_read_view` | …and the same question of the destructors a program wrote only: one of the library's reads nothing but what … |
-| `g_dmrv_ring` | :141365 | `__drop_may_read_view` |  |
+| `g_dmrv_fin` | :141379 | `__type_questions_final`, `walk_release` | The answers that are kept past their question (type → 1, 0): from __type_questions_final on, once no fact … |
+| `g_dmrv_memo` | :141372 | `__drop_may_read_view` | Does dropping a value of `ty` run a destructor that may read a view — a value somewhere inside it (as … |
+| `g_dmrv_ofin` | :141384 | `__type_questions_final`, `walk_release` |  |
+| `g_dmrv_own` | :141383 | `__own_drop_may_read_view` | …and the same question of the destructors a program wrote only: one of the library's reads nothing but what … |
+| `g_dmrv_ring` | :141380 | `__drop_may_read_view` |  |
 | `g_dr_bases` | :35063 | `__eng_release` | where in the value the closures are, and … |
 | `g_dr_clos` | :35067 | `__dtor_capture`, `__eng_release` | only the closures of the value are released here (eng_closures_release): its type's destructors are another's … |
 | `g_dr_met` | :35068 | `__eng_release` | the closures that are released, or about to be: each once, whatever ways there are to it |
@@ -1026,11 +1026,11 @@ generated from.
 | `g_dr_runs` | :35064 | `__eng_release` | …of those, the ones whose environment runs a destructor |
 | `g_dr_types` | :35065 | `__eng_release` | the values released more than six steps in, by type and by what they hold: each once |
 | `g_drain_n` | :5760 | `mem_drain_deferred` | How many function exits have emitted the deferred-drop list (mem_drain_deferred) so far: a slot parked after … |
-| `g_drc_gen` | :141505 | `__drop_runs_code` | g_drop_gen when the question being answered was asked |
-| `g_drc_kept` | :141502 | `__drop_runs_code`, `walk_release` | The answers kept past their question, 2 * g_drop_gen + the answer: good until a type is declared or a `% … |
-| `g_drc_memo` | :141497 | `__drop_runs_code` | May dropping a value of `ty` run code of the program's own — and so panic? A `% Drop` impl anywhere inside … |
-| `g_drc_ring` | :141503 | `__drop_runs_code` |  |
-| `g_drc_unk` | :141504 | `__drc_walk`, `__drop_runs_code` |  |
+| `g_drc_gen` | :141520 | `__drop_runs_code` | g_drop_gen when the question being answered was asked |
+| `g_drc_kept` | :141517 | `__drop_runs_code`, `walk_release` | The answers kept past their question, 2 * g_drop_gen + the answer: good until a type is declared or a `% … |
+| `g_drc_memo` | :141512 | `__drop_runs_code` | May dropping a value of `ty` run code of the program's own — and so panic? A `% Drop` impl anywhere inside … |
+| `g_drc_ring` | :141518 | `__drop_runs_code` |  |
+| `g_drc_unk` | :141519 | `__drc_walk`, `__drop_runs_code` |  |
 | `g_drop_base` | :5969 | `__main_run` | Which parameters each safe function may drop or replace the elements of (bck_callee_drops_elems): witnessed … |
 | `g_drop_edges` | :5971 | `__main_run` |  |
 | `g_drop_gen` | :3472 | `__type_facts_changed`, `emit_dyn_drop_fn`, `scan_impl_decl` |  |
@@ -1179,15 +1179,15 @@ generated from.
 | `g_etn_u8` | :804 | `__et_names` |  |
 | `g_etn_void` | :801 | `__et_names` |  |
 | `g_ewl_memo` | :916 | `eng_ready`, `eng_walk_lends` | callee name → eng_walk_lends' answer + 1, for the module (the walk's tables are final) |
-| `g_ext` | :167956 | `__ext_compute`, `__jrnl_elide` | i64[n]: 1 when function n may run inside a recover extent |
-| `g_ext_all` | :167962 | `__ext_compute`, `__ext_mark_all` | every address-taken function already queued |
-| `g_ext_cc` | :168175 | `__ext_compute`, `__ext_scan_fn` | Every collector table's functions (`@__nurl_ccops_<m> = … { trace, drop }`) are extent roots then: marked … |
-| `g_ext_env` | :168178 | `__ext_compute`, `__ext_mark_env` | The kinds of env method (`__mp_fn_clo_kind`) already roots: a bit each. |
-| `g_ext_glob` | :167964 | `__ext_compute` | symtab: module global → its line offset (`-` once scanned) |
-| `g_ext_mlen` | :167965 | `__ext_compute` | module length |
-| `g_ext_q` | :167960 | `__ext_compute` | worklist of g_ext functions |
-| `g_ext_qn` | :167961 | `__ext_compute`, `__ext_mark` |  |
-| `g_ext_sig` | :167963 | `__ext_by_sig`, `__ext_compute` | symtab: normalized signature → address-taken indices |
+| `g_ext` | :167971 | `__ext_compute`, `__jrnl_elide` | i64[n]: 1 when function n may run inside a recover extent |
+| `g_ext_all` | :167977 | `__ext_compute`, `__ext_mark_all` | every address-taken function already queued |
+| `g_ext_cc` | :168190 | `__ext_compute`, `__ext_scan_fn` | Every collector table's functions (`@__nurl_ccops_<m> = … { trace, drop }`) are extent roots then: marked … |
+| `g_ext_env` | :168193 | `__ext_compute`, `__ext_mark_env` | The kinds of env method (`__mp_fn_clo_kind`) already roots: a bit each. |
+| `g_ext_glob` | :167979 | `__ext_compute` | symtab: module global → its line offset (`-` once scanned) |
+| `g_ext_mlen` | :167980 | `__ext_compute` | module length |
+| `g_ext_q` | :167975 | `__ext_compute` | worklist of g_ext functions |
+| `g_ext_qn` | :167976 | `__ext_compute`, `__ext_mark` |  |
+| `g_ext_sig` | :167978 | `__ext_by_sig`, `__ext_compute` | symtab: normalized signature → address-taken indices |
 | `g_f_alias_over` | :1456 | `__av_note_alias`, `eng_fn_begin` | 1: a place's variable was out of that range - every variable counts as aliased |
 | `g_f_aliased` | :1445 | `eng_fn_begin` | per variable (+ g_f_nv + 1): 1 if a place of it is in one of them (eng_handover) |
 | `g_f_did` | :1013 | `eng_apply_call_do`, `eng_fn_begin`, `stmt_assign` | 1: a path of this function recorded something in ST_DID: the joins meet the sets |
@@ -1292,7 +1292,7 @@ generated from.
 | `g_fn_eparams` | :4054 | `__main_run`, `walk_release` | `g_fn_eparams[fname]`: the parameters that are views of a container — a Slice, a struct of views, not an `s` … |
 | `g_fn_escapes` | :4077 | `__main_run` | Per-function escaping-parameter map. `g_fn_escapes[fname]` is the space-separated list of 0-based indices of … |
 | `g_fn_handkeeps` | :4031 | `__main_run` | The kept parameters whose value this function keeps ONLY in a struct the program manages by hand through a … |
-| `g_fn_hparams` | :87396 | `gen_fn_decl_concrete` | fn → `k:lty` words: its by-value parameters of a named struct type (__fn_sync_params) |
+| `g_fn_hparams` | :87411 | `gen_fn_decl_concrete` | fn → `k:lty` words: its by-value parameters of a named struct type (__fn_sync_params) |
 | `g_fn_ifreallocs` | :5981 | `__main_run`, `walk_release` |  |
 | `g_fn_inout` | :3668 | `__main_run` | Per-function inout-parameter map. `g_fn_inout[fname]` is the space-separated list of 0-based indices of … |
 | `g_fn_invoke_only` | :4104 | `__main_run` | Per-function *invoke-only* parameter map (closure-env reclamation, docs/MEMORY.md §7.4). … |
@@ -1336,47 +1336,47 @@ generated from.
 | `g_fn_vholds` | :3753 | `__main_run` | Per-function HOLDER map of the values it keeps: `:` then `h>k` pairs, parameter h may be left holding (a view … |
 | `g_fn_vkeeps` | :3712 | `__main_run` | Per-function BUFFER-VIEW map: indices of the parameters whose own storage — a String's buffer, a Vec's … |
 | `g_fn_vkpend` | :3713 | `__main_run` |  |
-| `g_fold_adirty` | :167499 | `__fold_commit_all`, `__fold_flag_line`, `__fold_know` | any flag may hold one (__fold_commit_all) |
-| `g_fold_cap` | :167451 | `__fold_touch` |  |
-| `g_fold_dep` | :167477 | `__fold_operand`, `__fold_scan_line` | the line being evaluated read an unknown register |
-| `g_fold_dscap` | :167483 | `__fold_rec_dstore` |  |
-| `g_fold_dstores` | :167481 | `__fold_rec_dstore` | i[3 * n]: flag (-1 while the store may be dead), value range of each store of an unknown value |
-| `g_fold_end` | :167490 | `__fold_flag`, `__fold_reg` |  |
-| `g_fold_eolcap` | :167502 | `__fold_rec_eol` |  |
-| `g_fold_eols` | :167500 | `__fold_rec_eol` | i[n]: the line ends pass 1 found, for pass 2 |
-| `g_fold_fcap` | :167460 | `__fold_add_flag` |  |
-| `g_fold_flags` | :167439 | `__dce_emit_module`, `dce_free` | Whether a callee takes a parameter over (sink / store / keep), whether a call result is owned (retown), … |
-| `g_fold_flist` | :167458 | `__fold_add_flag` |  |
-| `g_fold_fn_end` | :167491 | `__fold_know` |  |
-| `g_fold_fsave` | :167487 | `__fold_settle_flags` | i[2 * nf]: each flag's state and settled-from bits after the first round |
-| `g_fold_fscap` | :167488 | `__fold_settle_flags` |  |
-| `g_fold_grown` | :167489 | `__fold_rec2` | __fold_rec2's new capacity |
-| `g_fold_jcap` | :167466 | `__fold_add_jflag` |  |
-| `g_fold_jdirty` | :167498 | `__fold_add_jflag`, `__fold_commit_jflags`, `__fold_flag_line`, `__fold_know` | a registered flag may hold a pending store |
-| `g_fold_jlist` | :167464 | `__fold_add_jflag` | The flags a journal registration reads (nurl_journal_push_drop2), this round: a call made while one is … |
-| `g_fold_k` | :167492 | `__fold_operand` |  |
-| `g_fold_ldcap` | :167486 | `__fold_rec_load` |  |
-| `g_fold_loads` | :167484 | `__fold_rec_load` | i[2 * n]: register, flag of each load of a flag |
-| `g_fold_map` | :167450 | `__fold_touch` | Six words per register: 0 kind (0 none, 1 i1 constant, 2 text alias), 1-2 the constant or the alias's byte … |
-| `g_fold_nds` | :167482 | `__fold_know`, `__fold_rec_dstore`, `__fold_reset` |  |
-| `g_fold_neol` | :167501 | `__fold_know`, `__fold_rec_eol` |  |
-| `g_fold_nf` | :167459 | `__fold_add_flag`, `__fold_know`, `__fold_reset` |  |
-| `g_fold_nj` | :167465 | `__fold_add_jflag`, `__fold_know`, `__fold_reset` |  |
-| `g_fold_nld` | :167485 | `__fold_know`, `__fold_rec_load`, `__fold_reset` |  |
-| `g_fold_noq` | :167495 | `__fold_know` | the function being folded has no `"` (__fold_next_pct) |
-| `g_fold_nrl` | :167479 | `__fold_know`, `__fold_rec_line`, `__fold_reset` |  |
-| `g_fold_nt` | :167453 | `__fold_reset`, `__fold_touch` |  |
-| `g_fold_pc` | :167497 | `__fold_know`, `__fold_next_pct` |  |
-| `g_fold_pc0` | :167496 | `__fold_next_pct` | no `%` in [g_fold_pc0, g_fold_pc) of that function |
-| `g_fold_rec` | :167476 | `__fold_know` | recording: the first round |
-| `g_fold_rlcap` | :167480 | `__fold_rec_line` |  |
-| `g_fold_rlines` | :167478 | `__fold_rec_line` | i[2 * n]: [ls, le) of each line to re-evaluate |
-| `g_fold_tcap` | :167457 | `__fold_touch` |  |
-| `g_fold_touched` | :167452 | `__fold_touch` |  |
-| `g_fold_wa` | :167503 | `__fold_flush`, `__fold_write` | [g_fold_wa, g_fold_wb): written, not yet printed (__fold_write) |
-| `g_fold_wb` | :167504 | `__fold_flush`, `__fold_write` |  |
-| `g_fold_x` | :167493 | `__fold_jrnl_regs`, `__fold_jt_at`, `__fold_last_arg`, `__fold_operand` +1 |  |
-| `g_fold_y` | :167494 | `__fold_last_arg`, `__fold_operand`, `__fold_store_flag` |  |
+| `g_fold_adirty` | :167514 | `__fold_commit_all`, `__fold_flag_line`, `__fold_know` | any flag may hold one (__fold_commit_all) |
+| `g_fold_cap` | :167466 | `__fold_touch` |  |
+| `g_fold_dep` | :167492 | `__fold_operand`, `__fold_scan_line` | the line being evaluated read an unknown register |
+| `g_fold_dscap` | :167498 | `__fold_rec_dstore` |  |
+| `g_fold_dstores` | :167496 | `__fold_rec_dstore` | i[3 * n]: flag (-1 while the store may be dead), value range of each store of an unknown value |
+| `g_fold_end` | :167505 | `__fold_flag`, `__fold_reg` |  |
+| `g_fold_eolcap` | :167517 | `__fold_rec_eol` |  |
+| `g_fold_eols` | :167515 | `__fold_rec_eol` | i[n]: the line ends pass 1 found, for pass 2 |
+| `g_fold_fcap` | :167475 | `__fold_add_flag` |  |
+| `g_fold_flags` | :167454 | `__dce_emit_module`, `dce_free` | Whether a callee takes a parameter over (sink / store / keep), whether a call result is owned (retown), … |
+| `g_fold_flist` | :167473 | `__fold_add_flag` |  |
+| `g_fold_fn_end` | :167506 | `__fold_know` |  |
+| `g_fold_fsave` | :167502 | `__fold_settle_flags` | i[2 * nf]: each flag's state and settled-from bits after the first round |
+| `g_fold_fscap` | :167503 | `__fold_settle_flags` |  |
+| `g_fold_grown` | :167504 | `__fold_rec2` | __fold_rec2's new capacity |
+| `g_fold_jcap` | :167481 | `__fold_add_jflag` |  |
+| `g_fold_jdirty` | :167513 | `__fold_add_jflag`, `__fold_commit_jflags`, `__fold_flag_line`, `__fold_know` | a registered flag may hold a pending store |
+| `g_fold_jlist` | :167479 | `__fold_add_jflag` | The flags a journal registration reads (nurl_journal_push_drop2), this round: a call made while one is … |
+| `g_fold_k` | :167507 | `__fold_operand` |  |
+| `g_fold_ldcap` | :167501 | `__fold_rec_load` |  |
+| `g_fold_loads` | :167499 | `__fold_rec_load` | i[2 * n]: register, flag of each load of a flag |
+| `g_fold_map` | :167465 | `__fold_touch` | Six words per register: 0 kind (0 none, 1 i1 constant, 2 text alias), 1-2 the constant or the alias's byte … |
+| `g_fold_nds` | :167497 | `__fold_know`, `__fold_rec_dstore`, `__fold_reset` |  |
+| `g_fold_neol` | :167516 | `__fold_know`, `__fold_rec_eol` |  |
+| `g_fold_nf` | :167474 | `__fold_add_flag`, `__fold_know`, `__fold_reset` |  |
+| `g_fold_nj` | :167480 | `__fold_add_jflag`, `__fold_know`, `__fold_reset` |  |
+| `g_fold_nld` | :167500 | `__fold_know`, `__fold_rec_load`, `__fold_reset` |  |
+| `g_fold_noq` | :167510 | `__fold_know` | the function being folded has no `"` (__fold_next_pct) |
+| `g_fold_nrl` | :167494 | `__fold_know`, `__fold_rec_line`, `__fold_reset` |  |
+| `g_fold_nt` | :167468 | `__fold_reset`, `__fold_touch` |  |
+| `g_fold_pc` | :167512 | `__fold_know`, `__fold_next_pct` |  |
+| `g_fold_pc0` | :167511 | `__fold_next_pct` | no `%` in [g_fold_pc0, g_fold_pc) of that function |
+| `g_fold_rec` | :167491 | `__fold_know` | recording: the first round |
+| `g_fold_rlcap` | :167495 | `__fold_rec_line` |  |
+| `g_fold_rlines` | :167493 | `__fold_rec_line` | i[2 * n]: [ls, le) of each line to re-evaluate |
+| `g_fold_tcap` | :167472 | `__fold_touch` |  |
+| `g_fold_touched` | :167467 | `__fold_touch` |  |
+| `g_fold_wa` | :167518 | `__fold_flush`, `__fold_write` | [g_fold_wa, g_fold_wb): written, not yet printed (__fold_write) |
+| `g_fold_wb` | :167519 | `__fold_flush`, `__fold_write` |  |
+| `g_fold_x` | :167508 | `__fold_jrnl_regs`, `__fold_jt_at`, `__fold_last_arg`, `__fold_operand` +1 |  |
+| `g_fold_y` | :167509 | `__fold_last_arg`, `__fold_operand`, `__fold_store_flag` |  |
 | `g_fp` | :920 | `eng_fn_read` | …the parameters (captures first): the variable |
 | `g_fp_mode` | :921 | `eng_fn_read` | …and how it is passed (PM_*) |
 | `g_fr_arity` | :45116 | `__fr_args`, `__fr_read` | 1: a call on the line has not its callee's number of arguments |
@@ -1389,7 +1389,7 @@ generated from.
 | `g_frozen_impls` | :4290 | `scan_impl_decl` | Whether the program declares any `% Frozen` impl (gen_call asks only then). |
 | `g_frz_memo` | :4292 | `__ty_lend_frozen`, `walk_release` | __ty_lend_frozen's answers, per lowered type (`0` / `1` / `2`). |
 | `g_frzp_any` | :4288 | `__arcp_note` | Whether any callee takes a `% Frozen` handle (`frzp##`): what it lends is frozen as an Arc's payload is, and … |
-| `g_fs_late_n` | :114698 | `__fs_late_add`, `__fs_late_emit` | A field's old value whose drop runs code of the program's own leaves the field before that code runs, as a … |
+| `g_fs_late_n` | :114713 | `__fs_late_add`, `__fs_late_emit` | A field's old value whose drop runs code of the program's own leaves the field before that code runs, as a … |
 | `g_func_count` | :3343 | `__gen_call_kwargs_body`, `__gen_closure_expr`, `__main_run`, `store_closure_func` | Count of closure functions stored |
 | `g_fv_pidx` | :919 | `eng_fn_read` | …its number among the parameters, -1 if it is none |
 | `g_fv_ty` | :918 | `eng_fn_read` | the function being read: each variable's type |
@@ -1414,29 +1414,29 @@ generated from.
 | `g_hand_n` | :3390 | `__gen_agg_lit_body`, `__gen_closure_expr`, `__gen_slice_literal_body`, `__hand_end` +2 | What an unfinished expression holds already: the arguments of a call and the fields of a literal made before … |
 | `g_hand_tab` | :3392 | `__hand_push` |  |
 | `g_hd_vis` | :52065 | `__hown_dyn_walk` | (The functions the last walk met, for __hown_dyn's memo.) |
-| `g_hfb_memo` | :93500 | `resolve_deferred_borrowck`, `walk_release` | __held_fallback's answers while the parked walks run (every summary is final then); 0 otherwise. |
-| `g_hmemo_depth` | :141010 | `__hmemo_close`, `__hmemo_open` |  |
-| `g_hmemo_log` | :141009 | `__hmemo_open` | those answers' keys, interned (a wv; -1: not made yet) |
+| `g_hfb_memo` | :93515 | `resolve_deferred_borrowck`, `walk_release` | __held_fallback's answers while the parked walks run (every summary is final then); 0 otherwise. |
+| `g_hmemo_depth` | :141025 | `__hmemo_close`, `__hmemo_open` |  |
+| `g_hmemo_log` | :141024 | `__hmemo_open` | those answers' keys, interned (a wv; -1: not made yet) |
 | `g_ho_bits` | :10208 | `eng_held_answer` |  |
 | `g_ho_n` | :10206 | `__ho_ask` | How many answers codegen asked for on a binding that a store may hand the old value to (`@.__nurl_ho.<n>`: … |
 | `g_ho_pend` | :10207 | `__ho_ask`, `core_held_flush` |  |
 | `g_hrp_n` | :1535 | `__hroute_park` | parked holder routes (`hrp#n`), asked once every function's summary is final |
 | `g_ht_memo` | :1332 | `eng_fn_read` | the function's: a set of held entries → what held_tidy makes of it, + 1 |
-| `g_hud_below` | :141510 | `__holds_user_drop`, `walk_release` | the exact answers of the types a question passed: 2 * (g_drop_gen + g_reg_gen) + the answer |
-| `g_hud_gen` | :141509 | `__holds_user_drop` | g_drop_gen + g_reg_gen when the question being answered was asked |
-| `g_hud_memo` | :141507 | `__holds_user_drop` | …and __holds_user_drop's, the same way. |
+| `g_hud_below` | :141525 | `__holds_user_drop`, `walk_release` | the exact answers of the types a question passed: 2 * (g_drop_gen + g_reg_gen) + the answer |
+| `g_hud_gen` | :141524 | `__holds_user_drop` | g_drop_gen + g_reg_gen when the question being answered was asked |
+| `g_hud_memo` | :141522 | `__holds_user_drop` | …and __holds_user_drop's, the same way. |
 | `g_hud_pmemo` | :3471 | `__holds_user_drop` | __holds_user_drop's answers across questions, `<generation>:<0\|1>` per type: a `% Drop` impl registered … |
-| `g_hud_ring` | :141508 | `__holds_user_drop`, `__hud_walk` | 1 once the question being answered met a type in progress, or one with no layout yet: a no from then on is … |
-| `g_hv_memo` | :104645 | `__hv_ty`, `walk_release` | Does a value of LLVM type `lty` hold views in its own storage that are no view of it itself - a `Vec` of … |
+| `g_hud_ring` | :141523 | `__holds_user_drop`, `__hud_walk` | 1 once the question being answered met a type in progress, or one with no layout yet: a no from then on is … |
+| `g_hv_memo` | :104660 | `__hv_ty`, `walk_release` | Does a value of LLVM type `lty` hold views in its own storage that are no view of it itself - a `Vec` of … |
 | `g_hw_memo` | :914 | `eng_fn_read` | held set → its widened form + 1, for the function being read (held_widen) |
-| `g_ic_cap` | :129012 | `__ic_begin`, `__ic_free` |  |
-| `g_ic_hi` | :129015 | `__ic_begin`, `__ic_free` | i[4]: one past its last |
-| `g_ic_idx` | :129013 | `__ic_begin`, `__ic_free`, `walk_release` | symbol table: a callee name → its records' numbers |
-| `g_ic_lo` | :129014 | `__ic_begin`, `__ic_free` | i[4]: the first record of list `s` `k` `e` `r` |
-| `g_ic_n` | :129011 | `__ic_begin`, `__ic_free` |  |
-| `g_ic_next` | :129016 | `__ic_word` | __ic_word: where the word after it starts |
-| `g_ic_off` | :129010 | `__ic_begin`, `__ic_free` | i[g_ic_n]: where record k starts in its list, << 8, \| its marks: bit r set while rule r has it to read |
-| `g_ic_rec` | :129009 | `__ic_begin`, `__ic_free` | i[3 * g_ic_n]: cn fn aidx, interned words |
+| `g_ic_cap` | :129027 | `__ic_begin`, `__ic_free` |  |
+| `g_ic_hi` | :129030 | `__ic_begin`, `__ic_free` | i[4]: one past its last |
+| `g_ic_idx` | :129028 | `__ic_begin`, `__ic_free`, `walk_release` | symbol table: a callee name → its records' numbers |
+| `g_ic_lo` | :129029 | `__ic_begin`, `__ic_free` | i[4]: the first record of list `s` `k` `e` `r` |
+| `g_ic_n` | :129026 | `__ic_begin`, `__ic_free` |  |
+| `g_ic_next` | :129031 | `__ic_word` | __ic_word: where the word after it starts |
+| `g_ic_off` | :129025 | `__ic_begin`, `__ic_free` | i[g_ic_n]: where record k starts in its list, << 8, \| its marks: bit r set while rule r has it to read |
+| `g_ic_rec` | :129024 | `__ic_begin`, `__ic_free` | i[3 * g_ic_n]: cn fn aidx, interned words |
 | `g_ifr_edges` | :5980 | `__main_run`, `walk_release` | …those of the edges whose handle may be a field path of the parameter — not an element read out of a … |
 | `g_imp_edges` | :5433 | `__imp_note` |  |
 | `g_imp_files` | :5431 | `__imp_note` | which file imports which (__imp_note) |
@@ -1446,8 +1446,8 @@ generated from.
 | `g_impl_ret_syms` | :3138 | `__main_run`, `walk_release` | Group F: method##llvm_type → ret_type string |
 | `g_impl_trait_syms` | :3140 | `__main_run` | coherence: method##llvm_type → owning trait name |
 | `g_impl_unsafe` | :5401 | `scan_fn_sigs`, `scan_impl_decl` | 1 while scan_impl_decl reads an impl written `unsafe % Trait Type { }`. |
-| `g_impls_final` | :144109 | `__compile_pipeline` | 1 once every impl of the program is registered (after the signature scan, verify_super_obligations): a `% … |
-| `g_import_aliases` | :122379 | `__import_alias_check` | Generates a function pointer value that captures local variables NOTE: Expects backslash to already be … |
+| `g_impls_final` | :144124 | `__compile_pipeline` | 1 once every impl of the program is registered (after the signature scan, verify_super_obligations): a `% … |
+| `g_import_aliases` | :122394 | `__import_alias_check` | Generates a function pointer value that captures local variables NOTE: Expects backslash to already be … |
 | `g_import_roots` | :4483 | `__import_root_add` | The directories an import may resolve into (--import-root=DIR, repeatable, else NURL_IMPORT_ROOTS=DIR:DIR…), … |
 | `g_in_bases` | :54005 | `__sym_fold`, `__sym_lit_head` | the chunks' addresses in the order they were made: a slot names its chunk by its place here |
 | `g_in_cap` | :54004 | `__in_grow`, `__sym_lit_head` |  |
@@ -1464,7 +1464,7 @@ generated from.
 | `g_init_terminated` | :6361 | `gen_let_or_struct` | g_init_terminated — 1 while a `:` binding's own INITIALISER terminated the block and the statement's … |
 | `g_inl_wrap` | :6276 | `__main_run` | Inline-wanting functions that use no crypto primitive themselves, by emission order (emit_fn_ir): the … |
 | `g_inl_wrap_n` | :6277 | `__emit_fn_ir`, `__main_run`, `flush_simd_deferred` |  |
-| `g_inst_done` | :155967 | `flush_deferred_instantiations` | flush_deferred_instantiations: emit all queued generic instantiations. Re-reads count each iteration so … |
+| `g_inst_done` | :155982 | `flush_deferred_instantiations` | flush_deferred_instantiations: emit all queued generic instantiations. Re-reads count each iteration so … |
 | `g_inst_fields` | :527 | `compute_generic_inout_sink`, `compute_generic_ret_ty`, `ensure_struct_instantiated`, `parse_toplevel_decl` | The fields of a generic struct's instance are being read: the template's lines, with the type arguments in … |
 | `g_inst_tmpl` | :5473 | `emit_one_instantiation` | The template a generic instance is being compiled from (its unsafe-ness). |
 | `g_io_copy_dst` | :3992 | `gen_let_or_struct` |  |
@@ -1492,7 +1492,7 @@ generated from.
 | `g_ip_out` | :1423 | `__ip_begin` | the loans in play that loans_in_play found |
 | `g_ip_seen` | :1421 | `__ip_begin` | per loan: the last question (g_ip_asked) it was an answer to |
 | `g_ip_vars` | :1424 | `__ip_begin` | the variables ip_live_holders found |
-| `g_ir_local` | :163968 | `__wp_write_function`, `split_emit_module` | …the function that is being written is `internal` |
+| `g_ir_local` | :163983 | `__wp_write_function`, `split_emit_module` | …the function that is being written is `internal` |
 | `g_irealloc_any` | :5996 | `resolve_irealloc_summaries` |  |
 | `g_irealloc_edges` | :5973 | `__main_run` | g_fn_ireallocs and its call edges (resolve_irealloc_summaries). |
 | `g_irealloc_fns` | :5995 | `__irealloc_fn_add` | …and the functions that have such an edge, and whether any function has such a summary (the walks ask … |
@@ -1501,8 +1501,8 @@ generated from.
 | `g_iter_refused` | :71573 | `__iter_refused_note`, `walk_release` | Where a closure that changes a container a `~` loop iterates was refused, run inside that loop … |
 | `g_iter_resolved` | :71589 | `resolve_pending_iter_mut` | 1 once resolve_pending_iter_mut has run: the by-name answers are known, and a walk parked until the summaries … |
 | `g_jlent_any` | :5827 | `__jlent_attach` | …or that its join lends its value on some path (__jlent_attach). |
-| `g_jlit_at` | :120930 | `__num_join_note` |  |
-| `g_jlit_reg` | :120929 | `__num_join_note` | its register; the numbers are in g_pending_impl, `jlit##` |
+| `g_jlit_at` | :120945 | `__num_join_note` |  |
+| `g_jlit_reg` | :120944 | `__num_join_note` | its register; the numbers are in g_pending_impl, `jlit##` |
 | `g_jmv_n` | :5851 | `__jpb_ask` | how many answers on a join's binding codegen asked of the engine (`@.__nurl_jmv.<n>`: __jpb_ask) |
 | `g_jn_head` | :915 | `fe_round`, `stmt_loop` | 1: the join being made is a loop head's with a round (av_join, held_new) |
 | `g_join_aat` | :5804 | `__join_arm_enter` | …where that join starts, when only its text says whether its value is taken (it heads a statement: … |
@@ -1530,9 +1530,9 @@ generated from.
 | `g_jpb_list` | :5841 | `__jpb_begin`, `__jpb_note`, `gen_assign`, `gen_let_or_struct` |  |
 | `g_jpb_on` | :5820 | `__jpb_begin`, `gen_let_or_struct`, `parse_program` | A `:` binding of a `?` / `??` (docs/MEMORY.md §2.2): the owner an arm selects moves into the binding on that … |
 | `g_jpb_open` | :5840 | `__arm_hown1`, `__jpb_attach_cur`, `__jpb_begin`, `__jpb_lend` +2 | an arm of such a join named a parameter that has no slot |
-| `g_jrnl_fn_end` | :168538 | `__jrnl_slot_elide` |  |
-| `g_jrnl_fn_start` | :168537 | `__jrnl_slot_elide` | The function __jrnl_slot_elide is at, and whether its values are folded. |
-| `g_jrnl_folded` | :168539 | `__jrnl_call_unmade`, `__jrnl_slot_elide` |  |
+| `g_jrnl_fn_end` | :168553 | `__jrnl_slot_elide` |  |
+| `g_jrnl_fn_start` | :168552 | `__jrnl_slot_elide` | The function __jrnl_slot_elide is at, and whether its values are folded. |
+| `g_jrnl_folded` | :168554 | `__jrnl_call_unmade`, `__jrnl_slot_elide` |  |
 | `g_jsel_any` | :5822 | `__jsel_attach` | Whether a binding remembers which second name its join selected (__jsel_attach). |
 | `g_jsel_final` | :5913 | `__jsel_settle`, `parse_program` | What a join's name `j` selected is stored where `j` was to go (__jsel_settle), so a name that only lends what … |
 | `g_jsel_unless` | :5830 | `gen_call_body` | …and an argument of a type with a copy hands that one over, save on the runs this i1 says the callee is given … |
@@ -1560,16 +1560,16 @@ generated from.
 | `g_layout_line` | :626 | `compute_generic_inout_sink`, `compute_generic_ret_ty`, `ensure_struct_instantiated`, `read_type_layouts` | The line of the declaration read_type_layouts reparses: on it the reconstructed body starts at the … |
 | `g_layout_reading` | :616 | `__compile_pipeline` | 1 while read_type_layouts reparses the layouts' reconstructed bodies: a type error found there is reported by … |
 | `g_layouts_final` | :630 | `__compile_pipeline` | 1 once every named layout is read (read_type_layouts): an answer about a type's fields may be kept from then … |
-| `g_lazy` | :136186 | `__compile_pipeline`, `walk_release` | symtab: name → its stored source (0: lazy compilation off) |
-| `g_lazy_edges` | :136222 | `__compile_pipeline`, `lazy_reach`, `walk_release` | The program's reference graph, collected while scan_fn_sigs walks every file (0 when lazy compilation cannot … |
-| `g_lazy_force` | :136188 | `__lazy_emit`, `emit_missing_defaults`, `emit_one_instantiation` | compiling one now: no laziness inside |
-| `g_lazy_live` | :136224 | `lazy_reach`, `walk_release` | The functions lazy_reach found reachable from the roots: compiled in place. |
-| `g_lazy_queue` | :136192 | `__lazy_scan_text`, `lazy_flush` | demanded, not yet compiled |
-| `g_lazy_root` | :136187 | `__compile_pipeline` | the root file's current-src-file spelling |
-| `g_lazy_scan` | :136189 | `__lazy_scan` | module bytes already scanned for references |
-| `g_lazy_scan_simd` | :136190 | `__lazy_scan` | …and held-back bodies: of g_simd_defer |
-| `g_lazy_scan_tier` | :136191 | `__lazy_scan` | …of g_crypto_defer |
-| `g_lazy_trace` | :136193 | `__compile_pipeline` | NURL_LAZY_TRACE: report a late compile (a gap in lazy_reach) |
+| `g_lazy` | :136201 | `__compile_pipeline`, `walk_release` | symtab: name → its stored source (0: lazy compilation off) |
+| `g_lazy_edges` | :136237 | `__compile_pipeline`, `lazy_reach`, `walk_release` | The program's reference graph, collected while scan_fn_sigs walks every file (0 when lazy compilation cannot … |
+| `g_lazy_force` | :136203 | `__lazy_emit`, `emit_missing_defaults`, `emit_one_instantiation` | compiling one now: no laziness inside |
+| `g_lazy_live` | :136239 | `lazy_reach`, `walk_release` | The functions lazy_reach found reachable from the roots: compiled in place. |
+| `g_lazy_queue` | :136207 | `__lazy_scan_text`, `lazy_flush` | demanded, not yet compiled |
+| `g_lazy_root` | :136202 | `__compile_pipeline` | the root file's current-src-file spelling |
+| `g_lazy_scan` | :136204 | `__lazy_scan` | module bytes already scanned for references |
+| `g_lazy_scan_simd` | :136205 | `__lazy_scan` | …and held-back bodies: of g_simd_defer |
+| `g_lazy_scan_tier` | :136206 | `__lazy_scan` | …of g_crypto_defer |
+| `g_lazy_trace` | :136208 | `__compile_pipeline` | NURL_LAZY_TRACE: report a late compile (a gap in lazy_reach) |
 | `g_lc_at` | :5526 | `mem_lent_cond` |  |
 | `g_lc_byflag` | :5536 | `mem_lent_cond` | the last mem_lent_cond answered by the binding's own drop flag (__lent_by_flag) |
 | `g_lc_seq` | :5525 | `mem_lent_cond` | mem_lent_cond's calls, counted (`g_lc_seq`), and the one that last published which call its bit answers for … |
@@ -1580,7 +1580,7 @@ generated from.
 | `g_lend_arm` | :5534 | `__join_sel_goes` | 1 while what an arm of a join names is handed over (__join_sel_goes): lent back in part, __rec_lent_back |
 | `g_lend_glob` | :687 | `mem_ret_local_lend` | mem_local_lend_of counts a global set at start too: asked for a return (mem_ret_local_lend) |
 | `g_lend_np` | :3804 | `mem_note_assign_lend`, `mem_note_bound_lend` | 1: what the binding just made or assigned may be a lend of is not the caller's alone (mem_lent_state). |
-| `g_lendcopy_any` | :87203 | `__lendcopy_note` | 1 once a `:` has bound a struct copy of a lend in this module (__lendcopy_note): only then do `:`, `=` and … |
+| `g_lendcopy_any` | :87218 | `__lendcopy_note` | 1 once a `:` has bound a struct copy of a lend in this module (__lendcopy_note): only then do `:`, `=` and … |
 | `g_lentvia_n` | :5767 | `__lentvia_note`, `gen_fn_decl_concrete` | How many cursors reach an owner through a binding that borrows from it (`__lentvia`, __lent_via). |
 | `g_let_of_blk` | :5944 | `gen_let_or_struct` | the `:` binding being given its flag is one of a value block (__nc_cursor_slot) |
 | `g_let_self_src` | :5945 | `gen_let_or_struct` |  |
@@ -1588,10 +1588,10 @@ generated from.
 | `g_lib_classes` | :5360 | `__main_run` | `--lib-classes` (tools/stdlib_eager.sh): 1 while each library function's class, safe code or raw … |
 | `g_lib_fields` | :5430 | `__lib_gen_fields`, `gen_struct_decl` | The field names of the structs the standard library declares: field → the structs that have one so named … |
 | `g_lib_kind_memo` | :5970 | `__main_run` |  |
-| `g_lib_root` | :85876 | `__lib_root` | `` = the working directory, else the root as $NURL_STDLIB gave it |
-| `g_lib_root_done` | :85875 | `__lib_root` | The library is one tree: `stdlib/` under one selected root. The root is $NURL_STDLIB when it is set and not … |
+| `g_lib_root` | :85891 | `__lib_root` | `` = the working directory, else the root as $NURL_STDLIB gave it |
+| `g_lib_root_done` | :85890 | `__lib_root` | The library is one tree: `stdlib/` under one selected root. The root is $NURL_STDLIB when it is set and not … |
 | `g_lib_safe` | :5418 | `gen_fn_decl_concrete` | 1 while a standard-library function whose body uses no raw memory is being compiled (__lib_body_raw): it is … |
-| `g_lib_vec_get` | :87613 | `__is_vec_get`, `walk_release` | Is `cn` the standard library's `vec_get`, or an instance of it: the one call whose option is a lend of an … |
+| `g_lib_vec_get` | :87628 | `__is_vec_get`, `walk_release` | Is `cn` the standard library's `vec_get`, or an instance of it: the one call whose option is a lend of an … |
 | `g_libraw_early` | :5425 | `__priv_helper_safe` | 1 while __priv_helper_safe reads a helper's body off its source, ahead of its compilation |
 | `g_libraw_memo` | :5419 | `__priv_helper_safe`, `gen_fn_decl_concrete` | a standard-library function's raw answer, by its name: `0` safe code, `1` raw memory (__priv_helper_safe) |
 | `g_lint` | :6346 | `__main_run` | Unused-symbol lint (opt-in via `--lint`). Default OFF so ordinary builds — and the compiler's own bootstrap, … |
@@ -1601,8 +1601,8 @@ generated from.
 | `g_lint_recording` | :6370 | `__compile_pipeline` | 1 only during the main parse_program pass. Cleared before flush_deferred_instantiations so synthetic generic … |
 | `g_lint_syms` | :6347 | `lint_init` |  |
 | `g_lint_used` | :6348 | `lint_init` |  |
-| `g_list_sources` | :164310 | `__main_run` | `--list-sources=TAG`: each source file the compile reads, once, on stderr, as a record source:TAG <length> … |
-| `g_list_tag` | :164311 | `__main_run` |  |
+| `g_list_sources` | :164325 | `__main_run` | `--list-sources=TAG`: each source file the compile reads, once, on stderr, as a record source:TAG <length> … |
+| `g_list_tag` | :164326 | `__main_run` |  |
 | `g_lit_at` | :54238 | `__sym_lit_head`, `nurl_sym_new` |  |
 | `g_lit_at_own` | :54239 | `__sym_lit_head`, `nurl_sym_new` |  |
 | `g_lit_boxed` | :705 | `__gen_agg_lit_body` | The literal parsed next is a payload that a returned enum literal keeps in a box: the box is that enum's own, … |
@@ -1631,7 +1631,7 @@ generated from.
 | `g_loop_nest` | :3501 | `gen_foreach`, `gen_loop`, `parse_program` | loops open around the statement being compiled (gen_while / gen_for) |
 | `g_loop_serial` | :3926 | `gen_foreach`, `gen_loop` |  |
 | `g_lost_k` | :3643 | `__lost_note`, `__lost_store_check`, `gen_assign` | __fs_borrowed_copy_kind of the copy the field store just emitted went into (__lost_note), 0 none |
-| `g_lsc_memo` | :141752 | `__lib_state_closed` | Does everything a value of `ty` holds belong to the standard library (`__core_lib_state`)? `lib`: the type … |
+| `g_lsc_memo` | :141767 | `__lib_state_closed` | Does everything a value of `ty` holds belong to the standard library (`__core_lib_state`)? `lib`: the type … |
 | `g_lsrc_imemo` | :5510 | `resolve_deferred_borrowck`, `walk_release` | …and as bits per callee (mem_fn_lends_arg). |
 | `g_lsrc_memo` | :5508 | `resolve_deferred_borrowck` | What each callee lends (mem_fn_lend_sources), once every summary is final: the deferred walks' memo, 0 … |
 | `g_lt_cache` | :54022 | `__pkg_version_for`, `__sym_lit_head` | The line indexes of interned texts, one per text: a list of [next, text, index, count] nodes. An interned … |
@@ -1641,8 +1641,8 @@ generated from.
 | `g_lx_n` | :406 | `lx_take` |  |
 | `g_m_heldcol` | :4327 | `__gen_match` |  |
 | `g_m_heldtys` | :4326 | `__gen_match`, `gen_call_body` | The holders (lowered types, each ended by `\n`) that the calls of the `??` scrutinee being generated took as … |
-| `g_mask_eq` | :170665 | `__mask_find` | Where in the module the text ends of the two masks of byte comparisons that every module has (__mask_ret), if … |
-| `g_mask_lt` | :170666 | `__mask_find` |  |
+| `g_mask_eq` | :170680 | `__mask_find` | Where in the module the text ends of the two masks of byte comparisons that every module has (__mask_ret), if … |
+| `g_mask_lt` | :170681 | `__mask_find` |  |
 | `g_mask_n` | :5871 | `__mask_lower`, `__mask_note` | the masks over an even step marked in functions not emitted yet (`;mask`, __mask_lower) |
 | `g_mask_step` | :5872 | `__mask_note`, `gen_fn_decl_concrete` | the register the last even step went to |
 | `g_match_ser` | :3500 | `__gen_match` | matches compiled so far (keys a match's payload provenance, mem_note_plend) |
@@ -1664,11 +1664,11 @@ generated from.
 | `g_mode_set` | :3619 | `__main_run` | 1: a flag on the command line chose how ownership is decided (--walk-decides, --emit-core, --engine…, … |
 | `g_mono_tparam_tys` | :4536 | `emit_one_instantiation` | Space-separated list of the concrete type-arguments substituted for a generic function's type parameters in … |
 | `g_most_n` | :5915 | `__most_init`, `gen_fn_decl_concrete` | The `: ~` bindings of the function being compiled whose `__most` is kept. |
-| `g_mp` | :167567 | `__dce_emit_module`, `__jrnl_elide`, `__mp_compute` | i64[n]: 1 when function n may panic |
-| `g_mp_cclone` | :167579 | `__mp_compute` |  |
-| `g_mp_cdrop` | :167578 | `__mp_compute` | The runtime's closure-environment entries run a method of the env they are handed — its drop, its copy, its … |
-| `g_mp_csend` | :167580 | `__mp_compute` |  |
-| `g_mp_rt` | :167568 | `__dce_emit_module`, `__jrnl_elide`, `__mp_compute` | symtab: a runtime callee's name → 2 when it may panic, else 1 |
+| `g_mp` | :167582 | `__dce_emit_module`, `__jrnl_elide`, `__mp_compute` | i64[n]: 1 when function n may panic |
+| `g_mp_cclone` | :167594 | `__mp_compute` |  |
+| `g_mp_cdrop` | :167593 | `__mp_compute` | The runtime's closure-environment entries run a method of the env they are handed — its drop, its copy, its … |
+| `g_mp_csend` | :167595 | `__mp_compute` |  |
+| `g_mp_rt` | :167583 | `__dce_emit_module`, `__jrnl_elide`, `__mp_compute` | symtab: a runtime callee's name → 2 when it may panic, else 1 |
 | `g_msealed` | :3540 | `__gen_member_body` | The last field read (gen_member) was out of a sealed representation, at any depth of its chain, or out of a … |
 | `g_msealed_ty` | :3541 | `__gen_member_body` |  |
 | `g_mv_end` | :949 | `eng_fn_begin` | where and why each variable lost its value, 3 words a variable: the line * 64 + MV_* (0: none recorded), and … |
@@ -1689,7 +1689,7 @@ generated from.
 | `g_need_swk` | :5874 | `__swk_call` | 1 once a marked call was rewritten: `@__nurl_str_walk` is due |
 | `g_nest_abort` | :505 | `__nest_die` | 1 once a program passed the nesting limit: every parse_program walk stops at the declaration it is in, … |
 | `g_nest_depth` | :496 | `__nest_enter`, `gen_expr`, `gen_stmt`, `parse_program` +1 | The nesting limit (see `── Nesting limit` above gen_expr): the gen_expr / gen_stmt / parse_type levels open … |
-| `g_nl_buf` | :131175 | `__tb_pad` | Newlines, copied out of one buffer that only ever grows (doubling): a stored body's line breaks … |
+| `g_nl_buf` | :131190 | `__tb_pad` | Newlines, copied out of one buffer that only ever grows (doubling): a stored body's line breaks … |
 | `g_noaddr_depth` | :3473 | `__ty_no_address` | how deep __ty_no_address is in the named types of one question |
 | `g_noaddr_stamp` | :3474 | `__ty_no_address` | that question's visited set (__seen_begin) |
 | `g_noaddr_vis` | :3475 | `__ty_no_address` | the named types it met, kept as yes when its answer is yes |
@@ -1706,37 +1706,37 @@ generated from.
 | `g_open_op_tt` | :552 | `gen_expr`, `parse_program` | The innermost construct still reading its operands (gen_expr): its token, the byte where it starts, and its … |
 | `g_opens_new` | :4407 | `__opens_call`, `gen_expr`, `gen_ident` | (A handle just made, `( rc_new [K] x )`, or a `:` name of one, shares nothing that was there: it is none in … |
 | `g_origin_arg_str` | :561 | `__gen_call_kwargs_body`, `gen_call_body` | the argument origin_call_arg records is one whose slot is emptied where it is handed over: a raw string the … |
-| `g_origin_cap` | :127548 | `__origin_room`, `origin_free` |  |
-| `g_origin_functions` | :127555 | `__main_run`, `walk_release` |  |
-| `g_origin_last` | :127552 | `origin_edge` | The edge origin_edge made last, 0 where it made none. |
-| `g_origin_n` | :127547 | `__origin_room`, `origin_free` | the first free place |
-| `g_origin_named` | :127553 | `__origin_summary_node`, `origin_free` |  |
-| `g_origin_names` | :127549 | `__origin_summary_node` | the summary nodes' names, a vector of word keys (word_at) |
-| `g_origin_returns` | :127556 | `__main_run`, `walk_release` |  |
-| `g_origin_tab` | :127546 | `__origin_room`, `origin_free` | Return-escape inference (docs/MEMORY.md §2.8): record that the enclosing function may RETURN this … |
-| `g_origin_words` | :127550 | `__origin_summary_node`, `origin_free` | …which there is one of |
-| `g_origin_work` | :127554 | `origin_free`, `origin_queue`, `origin_resolve` |  |
-| `g_osc_memo` | :141660 | `__own_state_closed` |  |
+| `g_origin_cap` | :127563 | `__origin_room`, `origin_free` |  |
+| `g_origin_functions` | :127570 | `__main_run`, `walk_release` |  |
+| `g_origin_last` | :127567 | `origin_edge` | The edge origin_edge made last, 0 where it made none. |
+| `g_origin_n` | :127562 | `__origin_room`, `origin_free` | the first free place |
+| `g_origin_named` | :127568 | `__origin_summary_node`, `origin_free` |  |
+| `g_origin_names` | :127564 | `__origin_summary_node` | the summary nodes' names, a vector of word keys (word_at) |
+| `g_origin_returns` | :127571 | `__main_run`, `walk_release` |  |
+| `g_origin_tab` | :127561 | `__origin_room`, `origin_free` | Return-escape inference (docs/MEMORY.md §2.8): record that the enclosing function may RETURN this … |
+| `g_origin_words` | :127565 | `__origin_summary_node`, `origin_free` | …which there is one of |
+| `g_origin_work` | :127569 | `origin_free`, `origin_queue`, `origin_resolve` |  |
+| `g_osc_memo` | :141675 | `__own_state_closed` |  |
 | `g_ost` | :5864 | `__main_run`, `walk_release` | What the function being compiled hands back when it answers "owned" (mem_ost_note) — per function, … |
 | `g_outer_params` | :1529 | `gen_fn_decl_concrete` | the parameter names of the named function compiling now |
 | `g_own_el` | :1337 | `eng_owned_elements`, `eng_sq_reset` | (a type, how many steps) → 1 + the places in it of elements that own memory (eng_owned_elements); a sequence … |
 | `g_own_file` | :3198 | `__compile_pipeline` | the program's own file, which its imports are not |
 | `g_own_first` | :3199 | `gen_fn_decl_concrete` | …and the first function in it, as the module names it (__sp_own) |
-| `g_own_fresh` | :86036 | `__own_fresh_fill` | The functions of the compiler's own source that hand back a fresh string on every path, where a caller would … |
+| `g_own_fresh` | :86051 | `__own_fresh_fill` | The functions of the compiler's own source that hand back a fresh string on every path, where a caller would … |
 | `g_own_ret` | :1070 | `__owners_given_whole` | eng_param_names is asked for a value that is handed back |
 | `g_own_string` | :5550 | `__note_own_string` | 1 when the program declares a type of its own named `String`, outside the library's core/string.nu … |
 | `g_own_vec` | :5545 | `scan_type_names` | 1 when the program declares a generic struct of its own named `Vec`, outside the standard library's … |
 | `g_owned_globals` | :3109 | `gen_const_decl` | Names of the mutable string globals that own their buffer (each has a compiler-emitted `<name>__nurlown` … |
 | `g_ownflag_n` | :5530 | `__mark_ownflag` | How many owners __mark_ownflag has recorded in this module: none, and __is_ownflag answers without building a … |
 | `g_part_n` | :5764 | `__llocal_note`, `__mem_udrop_bind_flag`, `gen_fn_decl_concrete` | How many bindings of the function being compiled are cursors over part of a value (`__alias_part`) or may … |
-| `g_pay_full` | :88251 | `__pay_tree` |  |
-| `g_pay_gen` | :88253 | `__pay_tree` |  |
-| `g_pay_libopq` | :88249 | `__pay_tree`, `__pay_walk` |  |
-| `g_pay_memo` | :88254 | `__pay_tree`, `walk_release` |  |
-| `g_pay_nodes` | :88247 | `__pay_tree`, `__pay_walk` | A `??` payload lent by a call over a value that HOLDS an Arc — a struct with an Arc field, a Vec of such … |
-| `g_pay_opq` | :88248 | `__pay_tree`, `__pay_walk` |  |
-| `g_pay_seen` | :88252 | `__pay_tree`, `walk_release` |  |
-| `g_pay_wv` | :88250 | `__pay_tree`, `__pay_walk` |  |
+| `g_pay_full` | :88266 | `__pay_tree` |  |
+| `g_pay_gen` | :88268 | `__pay_tree` |  |
+| `g_pay_libopq` | :88264 | `__pay_tree`, `__pay_walk` |  |
+| `g_pay_memo` | :88269 | `__pay_tree`, `walk_release` |  |
+| `g_pay_nodes` | :88262 | `__pay_tree`, `__pay_walk` | A `??` payload lent by a call over a value that HOLDS an Arc — a struct with an Arc field, a Vec of such … |
+| `g_pay_opq` | :88263 | `__pay_tree`, `__pay_walk` |  |
+| `g_pay_seen` | :88267 | `__pay_tree`, `walk_release` |  |
+| `g_pay_wv` | :88265 | `__pay_tree`, `__pay_walk` |  |
 | `g_pd_ek` | :5989 | `__pd_ek_note`, `gen_fn_decl_concrete`, `walk_release` |  |
 | `g_pd_let_mut` | :5984 | `gen_let_or_struct` | Whether the binding __pderiv_note is told of is being declared `: ~` (its `__mutable` is written after; … |
 | `g_pd_loop_elem` | :5988 | `gen_foreach` | The function compiling now's slots read out of a parameter as an element (`e`: a `vec_at` / `slice_at` … |
@@ -1792,11 +1792,11 @@ generated from.
 | `g_raw_fns` | :5287 | `scan_fn_sigs` | `raw @ f …` (grammar v2.9): f's body may use raw memory, as an `unsafe` one's may, and f's CALLER must vouch … |
 | `g_raw_probe` | :718 | `__lib_body_raw`, `__raw_call_die`, `bck_check_raw_call` | 1 while the core IR asks whether a call crosses the raw boundary, 2 once a rule said yes (bck_check_raw_call) |
 | `g_raw_view_set` | :50362 | `mem_arg_temps`, `mem_raw_view_defer` | A raw string temporary the result may view without being it: a struct over its bytes (`( slice_of_str ( mk ) … |
-| `g_rawl_memo` | :86815 | `__rawl_bits`, `walk_release` | The raw-memory primitives: what they hand out or take is memory the checker cannot follow. The standard … |
+| `g_rawl_memo` | :86830 | `__rawl_bits`, `walk_release` | The raw-memory primitives: what they hand out or take is memory the checker cannot follow. The standard … |
 | `g_rawlit_n` | :3525 | `gen_fn_decl_concrete`, `mem_note_rawlit` | bindings that recorded a `__rawlit` (gen_ident skips the lookup while 0) |
 | `g_rawlit_pending` | :3524 | `__gen_agg_lit_body`, `gen_fn_decl_concrete`, `mem_note_rawlit`, `mem_rawlit_unclaimed` | 1 while `__lit_rawparams__` may be non-empty (gen_agg_lit parked a parameter) |
-| `g_rawret_memo` | :86872 | `__fn_raw_ret`, `walk_release` | callee name → `1` / `0`: __fn_raw_ret's answer |
-| `g_rbv_memo` | :97922 | `__main_run`, `walk_release` | __rv_bare_params' answers, per callee: a callee's declared parameter types do not change once known (one … |
+| `g_rawret_memo` | :86887 | `__fn_raw_ret`, `walk_release` | callee name → `1` / `0`: __fn_raw_ret's answer |
+| `g_rbv_memo` | :97937 | `__main_run`, `walk_release` | __rv_bare_params' answers, per callee: a callee's declared parameter types do not change once known (one … |
 | `g_rc_below` | :4296 | `__rc_reach`, `walk_release` | …and its answers a walk that meets the type may use, made at g_drop_gen g_rc_below_gen |
 | `g_rc_below_gen` | :4297 | `__rc_reach` |  |
 | `g_rc_dead` | :28697 | `run_begin`, `run_end` | …the loans that had ended before it, … |
@@ -1820,11 +1820,11 @@ generated from.
 | `g_rck_pend` | :3698 | `__main_run`, `__rck_publish` |  |
 | `g_rcp_fall` | :3742 | `__main_run` | …and the functions a value of which falls off with no row (__bck_fall_ret_record). |
 | `g_rcp_on` | :3740 | `gen_call_body` | …asked only once the module has read an Rc's payload (`rc_get`, gen_call): with none read, no value is read … |
-| `g_rcv_n` | :90602 | `__udrop_release_tmp_at`, `bck_stash_rc_value` | …and a value no binding names, handed to `callee` — a call's result, a literal, a join or a block of such: … |
+| `g_rcv_n` | :90617 | `__udrop_release_tmp_at`, `bck_stash_rc_value` | …and a value no binding names, handed to `callee` — a call's result, a literal, a join or a block of such: … |
 | `g_rd_at` | :1343 | `eng_select` | per function: where the paths of its first parameter its body names begin in g_rd_w + 1, 0 none |
 | `g_rd_given_new` | :1215 | `eng_apply_call_do` | the argument eng_read reads is an `inout` one the callee gives a new value before it reads it … |
 | `g_rd_w` | :1344 | `eng_select` | …a count, then the paths (0: the parameter whole) |
-| `g_reg_gen` | :141511 | `__handle_drop_ensure`, `gen_enum_decl`, `read_type_layouts` | how many types have been registered as dropped by the compiler field by field (`synthdrop##`) or as an enum … |
+| `g_reg_gen` | :141526 | `__handle_drop_ensure`, `gen_enum_decl`, `read_type_layouts` | how many types have been registered as dropped by the compiler field by field (`synthdrop##`) or as an enum … |
 | `g_res_type_syms` | :2192 | `__main_run` | g_res_type_syms is initialized to a new sym handle in main(). parse_type_res stores "__last_res_nurl__" and … |
 | `g_ret_at` | :3157 | `__gen_ret` | Where the value of the `^` being compiled starts (ret_ty_agree), or -1: the value a body falls off its end … |
 | `g_ret_bare_arm` | :3130 | `__gen_match`, `__gen_ret`, `gen_cond` | Set where an arm of a `?` or `??` with no braces starts with `^`: what follows its value on the line is the … |
@@ -1880,42 +1880,42 @@ generated from.
 | `g_rp_rhs_lit` | :3446 | `__rp_rhs_set` | …and whether the right-hand side of the `=` being compiled is a literal of literals only (__rp_literal_only), … |
 | `g_rp_sc` | :3451 | `gen_logical_and`, `gen_logical_or` | …and how many `&` / `\|` right operands enclose the code being compiled (__rp_apply), and how many statements … |
 | `g_rpg_bw` | :5463 | `__gen_match`, `gen_block_expr`, `gen_block_stmts`, `gen_fn_decl_concrete` |  |
-| `g_rpg_cur` | :87360 | `__rpg_enter` | the function recording now, its number and slot-key prefix |
-| `g_rpg_cur_id` | :87361 | `__rpg_enter` |  |
-| `g_rpg_cur_pfx` | :87362 | `__rpg_enter` |  |
+| `g_rpg_cur` | :87375 | `__rpg_enter` | the function recording now, its number and slot-key prefix |
+| `g_rpg_cur_id` | :87376 | `__rpg_enter` |  |
+| `g_rpg_cur_pfx` | :87377 | `__rpg_enter` |  |
 | `g_rpg_dup_param` | :558 | `__gen_ret` | The parameter a returned value is a `( mem_dup … )` copy of (gen_ret → __rprov_bind_x), `` otherwise. |
-| `g_rpg_e` | :87351 | `__rpg_push_fn`, `__rpg_slot` | …and what a slot reaches only through what it holds: a copy of a parameter (`( mem_dup p )`, record `11`) … |
-| `g_rpg_ecap` | :87383 | `__rpg_edge_push` |  |
-| `g_rpg_edge` | :87381 | `__rpg_edge_push` | i64[4 * g_rpg_nedge]: f, k, c, j |
-| `g_rpg_f` | :87378 | `__rpg_fn_id` | A function's row, RPG_FW words: 0 its name (a copy), 1 1 when it has records, 2 what its other summaries say … |
-| `g_rpg_fcap` | :87380 | `__rpg_fn_id` |  |
-| `g_rpg_fid` | :87363 | `__rpg_fn_id` | function name → number |
-| `g_rpg_list` | :129320 | `resolve_raw_provenance` | The records of function `f`, in order: g_rpg_list[ row 11 .. next ). |
+| `g_rpg_e` | :87366 | `__rpg_push_fn`, `__rpg_slot` | …and what a slot reaches only through what it holds: a copy of a parameter (`( mem_dup p )`, record `11`) … |
+| `g_rpg_ecap` | :87398 | `__rpg_edge_push` |  |
+| `g_rpg_edge` | :87396 | `__rpg_edge_push` | i64[4 * g_rpg_nedge]: f, k, c, j |
+| `g_rpg_f` | :87393 | `__rpg_fn_id` | A function's row, RPG_FW words: 0 its name (a copy), 1 1 when it has records, 2 what its other summaries say … |
+| `g_rpg_fcap` | :87395 | `__rpg_fn_id` |  |
+| `g_rpg_fid` | :87378 | `__rpg_fn_id` | function name → number |
+| `g_rpg_list` | :129335 | `resolve_raw_provenance` | The records of function `f`, in order: g_rpg_list[ row 11 .. next ). |
 | `g_rpg_litv` | :5464 | `__gen_agg_lit_body`, `gen_fn_decl_concrete` |  |
-| `g_rpg_me_id` | :87398 | `__mut_edge_note`, `gen_fn_decl_concrete` |  |
-| `g_rpg_me_self` | :87397 | `gen_fn_decl_concrete` | the function compiling now and its number (-1: not asked yet) |
-| `g_rpg_names` | :87359 | `__rpg_enter`, `walk_release` | `<function>\|<name>` → slot |
-| `g_rpg_nedge` | :87382 | `__rpg_edge_push` |  |
-| `g_rpg_nfn` | :87379 | `__rpg_fn_id` |  |
-| `g_rpg_nown` | :87391 | `resolve_mutation_summaries` |  |
-| `g_rpg_nrec` | :87341 | `__rpg_push_fn` |  |
-| `g_rpg_nslot` | :87357 | `__rpg_slot` |  |
-| `g_rpg_nuns` | :87393 | `__unsync_close` |  |
+| `g_rpg_me_id` | :87413 | `__mut_edge_note`, `gen_fn_decl_concrete` |  |
+| `g_rpg_me_self` | :87412 | `gen_fn_decl_concrete` | the function compiling now and its number (-1: not asked yet) |
+| `g_rpg_names` | :87374 | `__rpg_enter`, `walk_release` | `<function>\|<name>` → slot |
+| `g_rpg_nedge` | :87397 | `__rpg_edge_push` |  |
+| `g_rpg_nfn` | :87394 | `__rpg_fn_id` |  |
+| `g_rpg_nown` | :87406 | `resolve_mutation_summaries` |  |
+| `g_rpg_nrec` | :87356 | `__rpg_push_fn` |  |
+| `g_rpg_nslot` | :87372 | `__rpg_slot` |  |
+| `g_rpg_nuns` | :87408 | `__unsync_close` |  |
 | `g_rpg_on` | :5446 | `gen_fn_decl_concrete` | …and its graph is recorded (g_rpg): raw code with a parameter that can hold storage. Without one, nothing the … |
 | `g_rpg_oret` | :5471 | `gen_fn_decl_concrete` | g_rpg_oret: the function compiling is raw code that hands back such a value — the only place what its values … |
 | `g_rpg_ovreads` | :5468 | `__gen_ret`, `__rpg_ovreads_set`, `gen_block_expr`, `gen_fn_decl_concrete` | g_rpg_ovreads: g_rpg_vreads' twin where raw code is compiled, for a value that owns something — what it IS … |
-| `g_rpg_own` | :87390 | `resolve_mutation_summaries` | i64[g_rpg_nown] |
-| `g_rpg_r16` | :87404 | `__rpg_fn_id`, `__rpg_fset` | Row 16 — the pointer result's reach held only through what a copy holds — is kept apart from the 16-word … |
-| `g_rpg_rcap` | :87342 | `__rpg_push_fn` |  |
-| `g_rpg_rec` | :87340 | `__rpg_push_fn` | i[3 * g_rpg_nrec]: two 32-bit words of a record in each; every one is a kind, a number (function, slot) or an … |
-| `g_rpg_scap` | :87358 | `__rpg_slot` |  |
-| `g_rpg_sname` | :87352 | `__rpg_slot` | i64[g_rpg_nslot]: the slot's name (a copy), for NURL_RPG_TRACE |
+| `g_rpg_own` | :87405 | `resolve_mutation_summaries` | i64[g_rpg_nown] |
+| `g_rpg_r16` | :87419 | `__rpg_fn_id`, `__rpg_fset` | Row 16 — the pointer result's reach held only through what a copy holds — is kept apart from the 16-word … |
+| `g_rpg_rcap` | :87357 | `__rpg_push_fn` |  |
+| `g_rpg_rec` | :87355 | `__rpg_push_fn` | i[3 * g_rpg_nrec]: two 32-bit words of a record in each; every one is a kind, a number (function, slot) or an … |
+| `g_rpg_scap` | :87373 | `__rpg_slot` |  |
+| `g_rpg_sname` | :87367 | `__rpg_slot` | i64[g_rpg_nslot]: the slot's name (a copy), for NURL_RPG_TRACE |
 | `g_rpg_swant` | :5462 | `__gen_stmt_level`, `gen_fn_decl_concrete` |  |
-| `g_rpg_tmp` | :87771 | `__rpg_tmp_next`, `__rprov_lend_expr`, `__rprov_ret_bind` | A returned pointer (or a returned literal's pointer field) whose expression read `reads`: bound to a name of … |
-| `g_rpg_tracing` | :87356 | `__rpg_slot` | …kept only when NURL_RPG_TRACE is set (1; 0 not, -1 not asked yet): the trace is all that reads them, and … |
-| `g_rpg_u` | :87344 | `__rpg_slot` | …loosely, also through foreign calls (a write or a free counts) |
-| `g_rpg_unsync` | :87392 | `__unsync_close` | i64[g_rpg_nuns]: the rows there were when it was built |
-| `g_rpg_v` | :87343 | `__rpg_slot` | i64[g_rpg_nslot]: what a slot reaches strictly (a lend may name it) |
+| `g_rpg_tmp` | :87786 | `__rpg_tmp_next`, `__rprov_lend_expr`, `__rprov_ret_bind` | A returned pointer (or a returned literal's pointer field) whose expression read `reads`: bound to a name of … |
+| `g_rpg_tracing` | :87371 | `__rpg_slot` | …kept only when NURL_RPG_TRACE is set (1; 0 not, -1 not asked yet): the trace is all that reads them, and … |
+| `g_rpg_u` | :87359 | `__rpg_slot` | …loosely, also through foreign calls (a write or a free counts) |
+| `g_rpg_unsync` | :87407 | `__unsync_close` | i64[g_rpg_nuns]: the rows there were when it was built |
+| `g_rpg_v` | :87358 | `__rpg_slot` | i64[g_rpg_nslot]: what a slot reaches strictly (a lend may name it) |
 | `g_rpg_vreads` | :5460 | `__gen_ret`, `__gen_stmt_level`, `__rpg_vreads_set`, `gen_block_expr` +1 | What the value of the statement just compiled reaches, where the graph is recorded: noted when its consumer … |
 | `g_rpg_want` | :5461 | `__gen_match`, `__gen_ret`, `__gen_stmt_level`, `gen_block_expr` +4 |  |
 | `g_rprov_on` | :5437 | `gen_fn_decl_concrete` | Raw provenance is followed in this body (__rprov_note): it is raw code, an `unsafe` function or the trusted … |
@@ -1927,28 +1927,28 @@ generated from.
 | `g_rs_stamp` | :10201 | `eng_check_fn` | …that walk's number, in the bits above RS_ALL |
 | `g_rs_told` | :10212 | `mem_ret_settle` | the sites whose answer codegen has per run, from a join's arms or a drop flag (an im_ map) |
 | `g_rs_used` | :10176 | `__ret_site_flag` | __ret_site_key → 1: that answer is read by the code emitted |
-| `g_rv_acc` | :164609 | `__rv_conj`, `__rv_fn`, `__rv_loop`, `__rv_tabs_new` | the guard's test so far, `%rN`'s N (-1: none yet) |
-| `g_rv_al` | :164608 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: an access's line → its Vec's length ahead of the loop |
-| `g_rv_ax` | :164607 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: an access's line → its index register |
-| `g_rv_be` | :164594 | `__rv_loop` | its back edge |
-| `g_rv_blk` | :164606 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: a body block's label → its index |
-| `g_rv_bs` | :164593 | `__rv_loop` | its body's first line (the body's label) |
-| `g_rv_cap` | :164610 | `__ir_write_function` | a function is being written into the buffer __rv_print reads |
-| `g_rv_fc` | :164600 | `__rv_iv_phi`, `__rv_loop` | symtab: an access's facts, `#l` / `#h` + a key → a bound |
-| `g_rv_fon` | :164601 | `__rv_iv_ctr`, `__rv_ivpoint`, `__rv_loop` | __rv_iv narrows by g_rv_fc |
-| `g_rv_full` | :164612 | `__rv_nx_build` | the names do not fit the index (__rv_nx_build) |
-| `g_rv_ic` | :164599 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: an invariant → its value ahead of the loop |
-| `g_rv_inner` | :164602 | `__rv_loop` | the loop has loops inside it |
-| `g_rv_ivd` | :164595 | `__rv_loop` | the line defining its counter's slot |
-| `g_rv_k` | :164592 | `__rv_loop` | the loop's head line |
-| `g_rv_lc` | :164603 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: a Vec → its length ahead of the loop |
-| `g_rv_leaf` | :166777 | `__rv_leaf_note` | The leaves, by the name their callers call (`@__nurl_fn.NAME(`, whose `.ctl` the text is): name → the … |
-| `g_rv_need` | :164611 | `__rv_fn`, `__rv_loop` | __rv_loop stopped where it needs the function's names |
-| `g_rv_nr` | :164596 | `__rv_cmp`, `__rv_conj`, `__rv_fresh`, `__rv_inrange` +2 | the next fresh register number |
-| `g_rv_rn` | :164604 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: a loop register or label → its copy's name |
-| `g_rv_rsl` | :164598 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: a slot → the loop line storing it (its last) |
-| `g_rv_rst` | :164597 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: a slot → its stores in the loop (the step's not counted) |
-| `g_rv_tyn` | :164605 | `__types_first` | symtab: the module's named types (`%T = type`), by name without `%` (__types_first) |
+| `g_rv_acc` | :164624 | `__rv_conj`, `__rv_fn`, `__rv_loop`, `__rv_tabs_new` | the guard's test so far, `%rN`'s N (-1: none yet) |
+| `g_rv_al` | :164623 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: an access's line → its Vec's length ahead of the loop |
+| `g_rv_ax` | :164622 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: an access's line → its index register |
+| `g_rv_be` | :164609 | `__rv_loop` | its back edge |
+| `g_rv_blk` | :164621 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: a body block's label → its index |
+| `g_rv_bs` | :164608 | `__rv_loop` | its body's first line (the body's label) |
+| `g_rv_cap` | :164625 | `__ir_write_function` | a function is being written into the buffer __rv_print reads |
+| `g_rv_fc` | :164615 | `__rv_iv_phi`, `__rv_loop` | symtab: an access's facts, `#l` / `#h` + a key → a bound |
+| `g_rv_fon` | :164616 | `__rv_iv_ctr`, `__rv_ivpoint`, `__rv_loop` | __rv_iv narrows by g_rv_fc |
+| `g_rv_full` | :164627 | `__rv_nx_build` | the names do not fit the index (__rv_nx_build) |
+| `g_rv_ic` | :164614 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: an invariant → its value ahead of the loop |
+| `g_rv_inner` | :164617 | `__rv_loop` | the loop has loops inside it |
+| `g_rv_ivd` | :164610 | `__rv_loop` | the line defining its counter's slot |
+| `g_rv_k` | :164607 | `__rv_loop` | the loop's head line |
+| `g_rv_lc` | :164618 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: a Vec → its length ahead of the loop |
+| `g_rv_leaf` | :166792 | `__rv_leaf_note` | The leaves, by the name their callers call (`@__nurl_fn.NAME(`, whose `.ctl` the text is): name → the … |
+| `g_rv_need` | :164626 | `__rv_fn`, `__rv_loop` | __rv_loop stopped where it needs the function's names |
+| `g_rv_nr` | :164611 | `__rv_cmp`, `__rv_conj`, `__rv_fresh`, `__rv_inrange` +2 | the next fresh register number |
+| `g_rv_rn` | :164619 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: a loop register or label → its copy's name |
+| `g_rv_rsl` | :164613 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: a slot → the loop line storing it (its last) |
+| `g_rv_rst` | :164612 | `__rv_tabs_free`, `__rv_tabs_new` | symtab: a slot → its stores in the loop (the step's not counted) |
+| `g_rv_tyn` | :164620 | `__types_first` | symtab: the module's named types (`%T = type`), by name without `%` (__types_first) |
 | `g_s3_on` | :3611 | `__main_run` | NURL_S3CMP set: the walk's module-end answers a call's result is compiled by (`@.__nurl_retown` / … |
 | `g_s_after` | :1388 | `__loan_after`, `__note_after`, `eng_check_fn` | …the parameters it reads after a closure of its caller's has run (SM_AFTER) |
 | `g_s_catches` | :1386 | `eng_apply_call_do`, `eng_check_fn` |  |
@@ -1971,7 +1971,7 @@ generated from.
 | `g_s_stale` | :1159 | `eng_check_fn`, `eng_read`, `stale_capture_check` | …(capture * 2^32 + path): read before the body gave it a value |
 | `g_s_unw_sclos` | :1146 | `eng_check_fn`, `eng_unw_note` | …and the closure bodies it holds there (SM_SCLOS; CodeRabbit on) |
 | `g_s_unw_stores` | :1148 | `eng_check_fn`, `eng_unw_note` | …what an `inout` parameter or a capture by pointer holds where the body may unwind: a `recover` caller reads … |
-| `g_sanitize_address` | :164285 | `__main_run` | Emission policy, set by main's --sanitize-address (1) and --sanitize-thread (2) flags: which sanitizer every … |
+| `g_sanitize_address` | :164300 | `__main_run` | Emission policy, set by main's --sanitize-address (1) and --sanitize-thread (2) flags: which sanitizer every … |
 | `g_sc_base` | :1035 | `__st_leaf`, `__st_set` | …its first variable |
 | `g_sc_ep` | :1034 | `__st_leaf`, `__st_set` | …g_st_ep when it was found |
 | `g_sc_leaf` | :1036 | `__st_leaf`, `__st_set` | …its node |
@@ -1981,9 +1981,9 @@ generated from.
 | `g_scrut_depth` | :3383 | `__gen_match`, `parse_program` | …and of what a `??` matches: `?? ? c a b { … }`, whose `{` opens the arms. |
 | `g_sealed_arg` | :3548 | `gen_call`, `gen_call_body` | The sealed type whose field a library function was handed in the call being compiled and may lend back a part … |
 | `g_sealed_views` | :3536 | `__sealed_part`, `__sealed_view_bind`, `gen_assign` | bindings marked `__sealed_view` so far: none, no lookup |
-| `g_seen_par` | :141520 | `__seen_parent` | …and who first queued a key in its walk (__seen_parent): the path back to the question a yes was found on. |
-| `g_seen_stamp` | :141517 | `__seen_begin` |  |
-| `g_seen_tab` | :141516 | `__seen_begin` | A visited set per question without a table per question: each walk takes a fresh stamp (__seen_begin), and a … |
+| `g_seen_par` | :141535 | `__seen_parent` | …and who first queued a key in its walk (__seen_parent): the path back to the question a yes was found on. |
+| `g_seen_stamp` | :141532 | `__seen_begin` |  |
+| `g_seen_tab` | :141531 | `__seen_begin` | A visited set per question without a table per question: each walk takes a fresh stamp (__seen_begin), and a … |
 | `g_sh_id` | :5754 | `__shadow_alias` |  |
 | `g_sh_n` | :5753 | `__shadow_alias`, `gen_fn_decl_concrete` | Bindings of a name already bound made in the function being compiled, and the last number given to one … |
 | `g_sh_pend` | :4217 | `__handed_pend`, `walk_release` | A sealed representation's field handed to a function of the program not compiled yet: whether it changes that … |
@@ -1993,7 +1993,7 @@ generated from.
 | `g_simd_defer_n` | :6264 | `__main_run`, `defer_multiversion`, `flush_simd_deferred` |  |
 | `g_simd_fns` | :6245 | `emit_multiversion` | Every `simd` function emit_multiversion has written, by its IR name (`__nurl_fn.f`), space-separated. The … |
 | `g_simd_plain` | :6255 | `__simd_plain_note` | The `simd` functions that choose between their clones by the CPU's level alone, no crypto tier and no wide … |
-| `g_sk_seen` | :147151 | `__sk_needed` | Does a value of type `ty` reach such a handle, or a closure (whose captures its type does not name)? … |
+| `g_sk_seen` | :147166 | `__sk_needed` | Does a value of type `ty` reach such a handle, or a closure (whose captures its type does not name)? … |
 | `g_skip_dead_block` | :5355 | `gen_block_expr`, `gen_cond` |  |
 | `g_slicedrop_n` | :74287 | `emit_pending_slice_drops` | (Each emitted once: asked again — the drop glue walked to a fixpoint asks for more, a struct's slice field … |
 | `g_slices_told` | :6265 | `__simd_slice_facts`, `flush_simd_deferred` | one of them says of its slices that they can be read (__simd_slice_facts) |
@@ -2018,29 +2018,29 @@ generated from.
 | `g_snv_ep` | :1041 | `__st_nextv`, `st_nextv` | …g_st_ep then |
 | `g_snv_st` | :1038 | `__st_nextv`, `__st_set`, `st_nextv` | the state st_nextv answered last (st_nav): -1 none, or a value of it given since |
 | `g_snv_v` | :1039 | `__st_nextv`, `st_nextv` | …the variable it answered |
-| `g_source_snapshots` | :164297 | `__main_run`, `__source_snapshots` | Every source read (including deferred diagnostic excerpts and import replay) sees one snapshot of each file … |
-| `g_sp_bsvh` | :171409 | `__sp_declare_fn`, `split_emit_module` | symtab: a function's index → its declaration's header as the byval pass writes it |
-| `g_sp_bsvk` | :171408 | `split_emit_module` | i64[n]: 0 not yet asked, 1 declared as its `define` line, 2 from g_sp_bsvh (__sp_declare_fn) |
-| `g_sp_buf` | :131170 | `__tb_pad` | The spaces that put the first token of a re-lexed template line at its SOURCE column (__tb_pad). Tokens are … |
-| `g_sp_own` | :163980 | `__sp_own_free`, `__sp_own_set` | i64[n]: 1 a function of the program's own part, 2 one it has a copy of (__sp_own_set); 0 no such part |
-| `g_sp_pin` | :171686 | `__sp_pin_free`, `__sp_pin_simd` | i64[n]: 1 when a simd function reaches the function |
-| `g_sp_pq` | :171687 | `__sp_pin_free`, `__sp_pin_simd` | i64[n]: worklist of pinned-but-unscanned indices |
-| `g_sp_pqn` | :171688 | `__sp_pin_at`, `__sp_pin_free`, `__sp_pin_simd` | worklist length |
-| `g_split_callers` | :164008 | `__sp_find_callers`, `split_emit_module` | i64[n]: how many other functions name it (__sp_find_callers); 0 no such count |
-| `g_split_cost` | :163986 | `__sp_find_cuts`, `split_emit_module` | i64[n + 1]: what a cut before each function costs (__sp_find_cuts) |
-| `g_split_ext` | :163984 | `__sp_find_ext`, `split_emit_module` | i64[n]: 1 when another part than its own names the function (--whole-program) |
-| `g_split_fh` | :164010 | `__sp_close`, `__sp_open` | FILE* of the part being written, as an integer |
-| `g_split_fill` | :163981 | `split_emit_module` | i64[parts]: bytes assigned to each part so far |
-| `g_split_max` | :163973 | `__main_run` | --split=N, the CEILING on the part count |
-| `g_split_min` | :163975 | `__main_run` | --split-min=, the floor on a part's size |
-| `g_split_n` | :163972 | `__dce_emit_module`, `__sp_compact`, `__sp_whole`, `split_emit_module` | parts requested; 0 = one module on stdout |
-| `g_split_name` | :163977 | `__sp_open` | the part being written (for a write error) |
-| `g_split_out` | :163976 | `__main_run` | --split-out= path prefix |
-| `g_split_part` | :163979 | `split_emit_module` | i64[n]: which part each function went to |
-| `g_split_rep` | :163982 | `split_emit_module` | i64[n]: 1 when a small function may be copied into other parts |
-| `g_split_repmask` | :163983 | `split_emit_module` | i64[n]: bit k set when part k calls the small function (its copy goes there) |
-| `g_split_size` | :163985 | `split_emit_module` | i64[n]: the bytes of its code (__sp_code_bytes) |
-| `g_split_werr` | :163978 | `__sp_open`, `__sp_puts` | a write to it fell short |
+| `g_source_snapshots` | :164312 | `__main_run`, `__source_snapshots` | Every source read (including deferred diagnostic excerpts and import replay) sees one snapshot of each file … |
+| `g_sp_bsvh` | :171424 | `__sp_declare_fn`, `split_emit_module` | symtab: a function's index → its declaration's header as the byval pass writes it |
+| `g_sp_bsvk` | :171423 | `split_emit_module` | i64[n]: 0 not yet asked, 1 declared as its `define` line, 2 from g_sp_bsvh (__sp_declare_fn) |
+| `g_sp_buf` | :131185 | `__tb_pad` | The spaces that put the first token of a re-lexed template line at its SOURCE column (__tb_pad). Tokens are … |
+| `g_sp_own` | :163995 | `__sp_own_free`, `__sp_own_set` | i64[n]: 1 a function of the program's own part, 2 one it has a copy of (__sp_own_set); 0 no such part |
+| `g_sp_pin` | :171701 | `__sp_pin_free`, `__sp_pin_simd` | i64[n]: 1 when a simd function reaches the function |
+| `g_sp_pq` | :171702 | `__sp_pin_free`, `__sp_pin_simd` | i64[n]: worklist of pinned-but-unscanned indices |
+| `g_sp_pqn` | :171703 | `__sp_pin_at`, `__sp_pin_free`, `__sp_pin_simd` | worklist length |
+| `g_split_callers` | :164023 | `__sp_find_callers`, `split_emit_module` | i64[n]: how many other functions name it (__sp_find_callers); 0 no such count |
+| `g_split_cost` | :164001 | `__sp_find_cuts`, `split_emit_module` | i64[n + 1]: what a cut before each function costs (__sp_find_cuts) |
+| `g_split_ext` | :163999 | `__sp_find_ext`, `split_emit_module` | i64[n]: 1 when another part than its own names the function (--whole-program) |
+| `g_split_fh` | :164025 | `__sp_close`, `__sp_open` | FILE* of the part being written, as an integer |
+| `g_split_fill` | :163996 | `split_emit_module` | i64[parts]: bytes assigned to each part so far |
+| `g_split_max` | :163988 | `__main_run` | --split=N, the CEILING on the part count |
+| `g_split_min` | :163990 | `__main_run` | --split-min=, the floor on a part's size |
+| `g_split_n` | :163987 | `__dce_emit_module`, `__sp_compact`, `__sp_whole`, `split_emit_module` | parts requested; 0 = one module on stdout |
+| `g_split_name` | :163992 | `__sp_open` | the part being written (for a write error) |
+| `g_split_out` | :163991 | `__main_run` | --split-out= path prefix |
+| `g_split_part` | :163994 | `split_emit_module` | i64[n]: which part each function went to |
+| `g_split_rep` | :163997 | `split_emit_module` | i64[n]: 1 when a small function may be copied into other parts |
+| `g_split_repmask` | :163998 | `split_emit_module` | i64[n]: bit k set when part k calls the small function (its copy goes there) |
+| `g_split_size` | :164000 | `split_emit_module` | i64[n]: the bytes of its code (__sp_code_bytes) |
+| `g_split_werr` | :163993 | `__sp_open`, `__sp_puts` | a write to it fell short |
 | `g_sq` | :728 | `eng_sq_reset` | the sequences (this and the three below are nt_* tables), end to end: a length word, then the words (the id … |
 | `g_sq_cap` | :730 | `__sq_intern`, `eng_sq_reset` |  |
 | `g_sq_epoch` | :737 | `eng_sq_reset` | eng_sq_reset's count: a memo entry of an earlier one is stale |
@@ -2063,7 +2063,7 @@ generated from.
 | `g_stmt_dead_line` | :14005 | `__gen_stmt_level` | Where the statement either flag speaks of starts. |
 | `g_stmt_lex` | :13791 | `__gen_match`, `__gen_stmt_level`, `nurl_lex_free` | g_stmt_lex — the lexer that statement came from, so a check deep in codegen that has no lexer of its own … |
 | `g_stmt_line` | :13778 | `__bck_fall_ret_record`, `__gen_match`, `__gen_stmt_level`, `gen_block_ret` +1 | g_stmt_line — source line of the statement gen_stmt is currently parsing. Read by gen_ident's "unexpected … |
-| `g_stmt_line_done` | :90663 | `gen_stmt` | The line of the statement gen_stmt finished last: where what it discards is released (__udrop_release_tmp). |
+| `g_stmt_line_done` | :90678 | `gen_stmt` | The line of the statement gen_stmt finished last: where what it discards is released (__udrop_release_tmp). |
 | `g_stn_gen` | :1028 | `__exit_trees_reset` | counts the forgettings of the sequences (eng_sq_reset) |
 | `g_stn_lm` | :1029 | `__stn_init` | per node, a bit a word, while g_stn_lmg says it is so: a leaf's values that are followed (__av_followed), an … |
 | `g_stn_lmg` | :1030 | `__stn_init` | per node: the g_stn_gen its g_stn_lm was made in; -1 none |
@@ -2095,37 +2095,37 @@ generated from.
 | `g_sx_virt` | :1371 | `sx_new` | a `dyn` method's virtual callee → the record of its impls' merged summaries + 1 … |
 | `g_sx_virt_at` | :1372 | `sx_new` | …and the version it was merged at |
 | `g_sxe_arc` | :4333 | `__ah_raise`, `__match_arc_mark`, `bck_arc_frozen_check`, `bck_borrow_begin` +4 | At the borrow walk: whether the value of the source expression being evaluated is a view of an Arc's payload … |
-| `g_sxe_handover` | :93465 | `bck_ret_view_check` | …and whether the value is handed over (a return, bck_ret_view_check): an `s` that owns its buffer, handed … |
-| `g_sxe_hctn` | :93481 | `__sx_elem_at`, `bck_sx_ev`, `bck_sx_held_sources` | …of a value known to be an owner of views (`%k` of an owner parameter, `mem_dup`'s operand, a `%K.H` row, a … |
-| `g_sxe_held` | :93475 | `__sx_elem_at`, `bck_sx_ev`, `bck_sx_held_sources`, `bck_sx_held_view_sources` | …and whether it asks what a copy of the value holds (bck_sx_held_name): the views inside it, not the storage … |
-| `g_sxe_hpaths` | :93485 | `bck_sx_hpaths` | …and whether __sx_hroots answers the leaves themselves, by their paths, leaving out what a call lends … |
+| `g_sxe_handover` | :93480 | `bck_ret_view_check` | …and whether the value is handed over (a return, bck_ret_view_check): an `s` that owns its buffer, handed … |
+| `g_sxe_hctn` | :93496 | `__sx_elem_at`, `bck_sx_ev`, `bck_sx_held_sources` | …of a value known to be an owner of views (`%k` of an owner parameter, `mem_dup`'s operand, a `%K.H` row, a … |
+| `g_sxe_held` | :93490 | `__sx_elem_at`, `bck_sx_ev`, `bck_sx_held_sources`, `bck_sx_held_view_sources` | …and whether it asks what a copy of the value holds (bck_sx_held_name): the views inside it, not the storage … |
+| `g_sxe_hpaths` | :93500 | `bck_sx_hpaths` | …and whether __sx_hroots answers the leaves themselves, by their paths, leaving out what a call lends … |
 | `g_sxe_inv_hit` | :6179 | `__bck_sxr_begin`, `bck_sx_name` | …and T once one was noted since __bck_sxr_begin began (nothing is written to g_bck on the rows that meet … |
 | `g_sxe_inv_on` | :6176 | `__bck_sxr_begin` | 1 while __bck_sxr_begin evaluates a source expression: the released bindings (BCK_INVALID) it meets are … |
-| `g_sxe_pos` | :93460 | `__sx_hroots`, `__sx_mut_roots`, `__sx_name_roots`, `__sx_nroots` +11 | The cursor of the evaluation in progress (bck_sx_sources), and whether it met something not modelled (`*`). |
-| `g_sxe_rvn` | :93493 | `__rvsrc_add`, `bck_ret_view_check`, `bck_walk_seq` | …and the sources a callee's walk answered its result views only through their elements (`2`, __rv_ask) in the … |
-| `g_sxe_rvtab` | :93494 | `__rvsrc_add`, `walk_release` |  |
-| `g_sxe_unk` | :93461 | `__sx_mut_roots`, `bck_sx_arg_sources`, `bck_sx_elem_sources`, `bck_sx_ev` +4 |  |
-| `g_sxe_vonly` | :93471 | `bck_sx_ev` | …and whether the leaf is an argument a callee stores (bck_sx_ev): only what a view points into, or the views … |
-| `g_sxr_n` | :90777 | `__bck_sxr_note` | The lent arguments a call's walk reads where it runs: the arguments of `( two ( string_data s ) ( cz fs ) )` … |
+| `g_sxe_pos` | :93475 | `__sx_hroots`, `__sx_mut_roots`, `__sx_name_roots`, `__sx_nroots` +11 | The cursor of the evaluation in progress (bck_sx_sources), and whether it met something not modelled (`*`). |
+| `g_sxe_rvn` | :93508 | `__rvsrc_add`, `bck_ret_view_check`, `bck_walk_seq` | …and the sources a callee's walk answered its result views only through their elements (`2`, __rv_ask) in the … |
+| `g_sxe_rvtab` | :93509 | `__rvsrc_add`, `walk_release` |  |
+| `g_sxe_unk` | :93476 | `__sx_mut_roots`, `bck_sx_arg_sources`, `bck_sx_elem_sources`, `bck_sx_ev` +4 |  |
+| `g_sxe_vonly` | :93486 | `bck_sx_ev` | …and whether the leaf is an argument a callee stores (bck_sx_ev): only what a view points into, or the views … |
+| `g_sxr_n` | :90792 | `__bck_sxr_note` | The lent arguments a call's walk reads where it runs: the arguments of `( two ( string_data s ) ( cz fs ) )` … |
 | `g_sy` | :402 | `sy_take` | A symbol table or a lexer is known by a number: its place, in bytes, in one block that holds all of its kind. … |
 | `g_sy_idle` | :404 | `sy_give`, `sy_take` |  |
 | `g_sy_n` | :403 | `sy_take` |  |
-| `g_sync_params_memo` | :87395 | `__fn_sync_params` |  |
+| `g_sync_params_memo` | :87410 | `__fn_sync_params` |  |
 | `g_syncrun_any` | :4344 | `__sync_req_params`, `resolve_send_checks` | Whether any parameter is run on several threads at once (`syncrun##`, resolve_send_checks): until one is, its … |
 | `g_tail_inner` | :6363 | `gen_block_expr` | Is the binding the value block just made ends in (`__tail_ptr__`) its own? |
 | `g_tail_reg` | :3091 | `__gen_closure_expr`, `emit_ret_value`, `gen_call_body`, `gen_fn_decl_concrete` | The register the last `tail call` put its result in (gen_call): a return of exactly that value keeps its own … |
 | `g_target_x86` | :6321 | `__main_run` | Is the module for x86-64? The native default is the host's architecture, `--target=` names another, … |
-| `g_tb_buf` | :131197 | `__tb_more` | A function body kept for later (a generic template, a lazily compiled function) is stored as its tokens' … |
-| `g_tb_cap` | :131198 | `__tb_more` |  |
-| `g_tb_top` | :131199 | `__tb_put`, `__tb_take`, `__tb_tok` |  |
+| `g_tb_buf` | :131212 | `__tb_more` | A function body kept for later (a generic template, a lazily compiled function) is stored as its tokens' … |
+| `g_tb_cap` | :131213 | `__tb_more` |  |
+| `g_tb_top` | :131214 | `__tb_put`, `__tb_take`, `__tb_tok` |  |
 | `g_text_fe` | :1403 | `eng_text_err` | --emit-core: the findings (g_fe_cur) of each function that writes a text, or hands one to what writes it … |
 | `g_texts_n` | :995 | `clo_marker` | the markers of a text made so far in the module: none, nothing asked |
-| `g_tf_body` | :170812 | `__types_first` | i64[n]: offset of its body (past ` = type `) |
-| `g_tf_done` | :133504 | `__main_run` | main put the types first |
-| `g_tf_en` | :170811 | `__types_first` | i64[n]: offset just past its newline |
-| `g_tf_map` | :170814 | `__types_first` | symtab: type name → k |
-| `g_tf_st` | :170810 | `__types_first` | i64[n]: offset of type line k |
-| `g_tf_state` | :170813 | `__types_first` | i64[n]: 0 not yet written, 1 being written, 2 written |
+| `g_tf_body` | :170827 | `__types_first` | i64[n]: offset of its body (past ` = type `) |
+| `g_tf_done` | :133519 | `__main_run` | main put the types first |
+| `g_tf_en` | :170826 | `__types_first` | i64[n]: offset just past its newline |
+| `g_tf_map` | :170829 | `__types_first` | symtab: type name → k |
+| `g_tf_st` | :170825 | `__types_first` | i64[n]: offset of type line k |
+| `g_tf_state` | :170828 | `__types_first` | i64[n]: 0 not yet written, 1 being written, 2 written |
 | `g_thv_final` | :3532 | `__main_run` | …and its answers that are final: a named type's, asked once its layout and every layout it reaches are known … |
 | `g_thv_memo` | :3531 | `__ty_holds_view` | __ty_holds_view's per-question memo of named types (2 in progress, 1 holds a view, 0 none); 0 between … |
 | `g_thv_own` | :3530 | `__ty_own_view_p` | 1 while __ty_holds_view answers for a value's own storage: an Arc's or a shared cell's payload is no part of … |
@@ -2140,18 +2140,18 @@ generated from.
 | `g_tr_taken` | :10214 | `ret_of_taken` | the value handed back is, on some path, a parameter this function takes over |
 | `g_trait_pending` | :3261 | `__main_run` | <Trait>__tparam → trait's generic type-var name (e.g. "T") <Trait>__defaults → space-separated method names … |
 | `g_trait_syms` | :3247 | `__main_run` | Trait default implementations. |
-| `g_trust_memo` | :85973 | `bck_trusted_file` | source path → `1` / `0`: bck_trusted_file's answer |
-| `g_trust_roots` | :85974 | `bck_trusted_file` | the canonical stdlib root, ending in `/` and `\n` (none when it holds no core/vec.nu) |
+| `g_trust_memo` | :85988 | `bck_trusted_file` | source path → `1` / `0`: bck_trusted_file's answer |
+| `g_trust_roots` | :85989 | `bck_trusted_file` | the canonical stdlib root, ending in `/` and `\n` (none when it holds no core/vec.nu) |
 | `g_try_col` | :1647 | `__gen_match`, `__try_arms` |  |
 | `g_try_lex` | :1643 | `__gen_match`, `__try_arms`, `nurl_lex_free` | The arms of the `\` being compiled (__try_arms): their lexer, the type the function returns, and the `\` they … |
 | `g_try_line` | :1646 | `__gen_match`, `__try_arms` |  |
 | `g_try_out` | :1645 | `__gen_match`, `__try_arms` |  |
 | `g_try_rt` | :1644 | `__try_arms` |  |
-| `g_ts_all` | :144101 | `__may_hold_clo` | 1 while __may_hold_clo asks: every library handle's payload is followed, an Rc's and a Weak's too, as what a … |
+| `g_ts_all` | :144116 | `__may_hold_clo` | 1 while __may_hold_clo asks: every library handle's payload is followed, an Rc's and a Weak's too, as what a … |
 | `g_ts_ix` | :879 | `eng_store_tshared` | a type + 3 → 2 if a value of it may hold a handle two threads share, 1 if not (eng_store_tshared) |
-| `g_ts_seen` | :144097 | `__ts_walk` | The thread-shared nodes a value of type `ty` holds (`\|` list; `*` for a closure). (A question's walk: each … |
-| `g_ts_taken` | :144102 | `__may_hold_clo` | …the types that walk took, interned (a wv; -1: not made yet) |
-| `g_ts_unk` | :144103 | `__may_hold_clo`, `__ts_walk_r` | …1 once it met one whose answer may change: a library handle, whose state is registered as it is met, or a … |
+| `g_ts_seen` | :144112 | `__ts_walk` | The thread-shared nodes a value of type `ty` holds (`\|` list; `*` for a closure). (A question's walk: each … |
+| `g_ts_taken` | :144117 | `__may_hold_clo` | …the types that walk took, interned (a wv; -1: not made yet) |
+| `g_ts_unk` | :144118 | `__may_hold_clo`, `__ts_walk_r` | …1 once it met one whose answer may change: a library handle, whose state is registered as it is met, or a … |
 | `g_ty_ix` | :884 | `__ep_init` | (type, path) → the type there + 3 (eng_ty_at) |
 | `g_tyalign_unknown` | :6292 | `__ty_align`, `__ty_align_walk`, `gen_mem_align_at_most` | __ty_align's answers by LLVM type (`tyal##<type>` in g_impl_name_syms), kept only for a type whose every name … |
 | `g_type_count` | :3342 | `__main_run`, `store_closure_type` | Count of closure types stored |
@@ -2170,7 +2170,7 @@ generated from.
 | `g_unsafe_need` | :5412 | `__unsafe_ask_of`, `__unsafe_foreign`, `__unsafe_needed`, `__unsafe_note` | The program's `unsafe` functions that were compiled, by name (a generic's instances by the generic's): … |
 | `g_unsafe_report` | :5356 | `__main_run` |  |
 | `g_unsafe_seen` | :5363 | `note_unsafe_item` | The report's lines so far, as keys - one asked twice is listed once - and under `` all of them, a line each. … |
-| `g_unsync_want_td` | :87394 | `__unsync_round` | a handle went to a callee that drops: __unsync_close closes the drops with it |
+| `g_unsync_want_td` | :87409 | `__unsync_round` | a handle went to a callee that drops: __unsync_close closes the drops with it |
 | `g_unw_cn` | :6209 | `gen_call_body` | The callee gen_call_body resolved (`` for a closure value), and which call it was: the lexer and where the … |
 | `g_unw_memo` | :1149 | `eng_check_fn` | per parameter, 2 words: the value and the ended loans eng_unw_note last read it with (the same twice: nothing … |
 | `g_unw_rt` | :1150 | `__eng_unw` | a function with no body → whether it may start a panic + 1 (__eng_unw) |
@@ -2204,7 +2204,7 @@ generated from.
 | `g_vcall` | :6283 | `__main_run` |  |
 | `g_vcall_n` | :6284 | `__main_run`, `__vcall_thunk` |  |
 | `g_vcall_site` | :6285 | `__vabi_wcall_line`, `__vcall_line` |  |
-| `g_vctl_as` | :167456 | `__ir_write_function` | The line `F.ctl`'s body writes ahead of each branch into a loop, stating its blocks there (__vctl_assume); `` … |
+| `g_vctl_as` | :167471 | `__ir_write_function` | The line `F.ctl`'s body writes ahead of each branch into a loop, stating its blocks there (__vctl_assume); `` … |
 | `g_vctl_seen` | :5311 | `gen_call_body`, `gen_fn_decl_concrete`, `mem_note_velem` | Set by a call to nurl_vctl_data; the let that binds its result marks the pointer `__velem` (its element … |
 | `g_vis_file_gen` | :5515 | `vis_set_current_src_file` |  |
 | `g_vis_inst_targs` | :4539 | `compute_generic_ret_ty`, `ensure_struct_instantiated` | The type arguments of the generic struct being instantiated (its field types are parsed in a pseudo-file); … |
@@ -2213,10 +2213,10 @@ generated from.
 | `g_vk_assume_on` | :1549 | `__compile_pipeline`, `__vk_assumptions_check` | While the parked walks run (resolve_deferred_borrowck), a `dyn` impl whose walk has not answered yet is taken … |
 | `g_vk_assumed` | :1550 | `__vk_assume_note`, `__vk_assume_reset`, `__vk_union_of` |  |
 | `g_vk_assumptions` | :1551 | `__vk_assume_note`, `__vk_assumptions_check` | 1 once __clo_nodes_close has given every node its members: a node's answers are final |
-| `g_void_insts` | :131926 | `__note_void_field`, `walk_release` | The instances of generic structs with such a field, `( Pair v i )`: each with the field's name. Refused where … |
+| `g_void_insts` | :131941 | `__note_void_field`, `walk_release` | The instances of generic structs with such a field, `( Pair v i )`: each with the field's name. Refused where … |
 | `g_void_reason` | :3160 | `__gen_match`, `__void_reason_clear`, `gen_cond` | why the last expression degraded to void (mixed-type |
 | `g_vp_active` | :5720 | `gen_call_body` | …and the call whose arguments are being compiled now (0: none): a call nested in another's arguments keeps … |
-| `g_vp_narrow` | :150979 | `__value_parts`, `__value_parts_request` | `g_vp_narrow`: one of them may be narrower than eight bytes, so there may be padding, and the table is … |
+| `g_vp_narrow` | :150994 | `__value_parts`, `__value_parts_request` | `g_vp_narrow`: one of them may be narrower than eight bytes, so there may be padding, and the table is … |
 | `g_vp_seq` | :5717 | `gen_call_body` |  |
 | `g_vp_tag` | :5716 | `gen_call_body` | The call whose own `vpass` rows are being stashed (0: none). Their line field is `LINE.SEQ` then: atoll reads … |
 | `g_vw_as` | :1339 | `eng_sq_reset`, `et_viewed_as` | (those types, a type, how many steps) → 1 + where in it a view of one of them may be of (et_viewed_as) |
@@ -2229,20 +2229,20 @@ generated from.
 | `g_walk_owns` | :722 | `__main_run`, `resolve_owned_strings_kept`, `resolve_unw_refills` | 1: the fused walk makes its ownership refusals (own_die, bck_emit_error); 0 under --emit-core, where the IR's … |
 | `g_walk_raw_only` | :3605 | `__main_run` | 1 (`--walk-raw-only`): g_bck_rec_off is set per function, rows recorded only in a body that may use raw … |
 | `g_whole` | :3205 | `__main_run` | --whole-program: the module is compiled by itself to machine code and linked with objects that name nothing … |
-| `g_whole_on` | :163967 | `__dce_emit_module`, `split_emit_module` | …and that is how it is being written |
+| `g_whole_on` | :163982 | `__dce_emit_module`, `split_emit_module` | …and that is how it is being written |
 | `g_wide_struct` | :6288 | `__note_struct_field`, `__udrop_regty` | Set once a struct field is itself a wide vector: from then on a type's name may stand for one (__ty_has_wide, … |
 | `g_win_done` | :4145 | `__gen_closure_expr`, `bck_flush_moves`, `gen_call`, `gen_fn_decl_concrete` | Calls completed since the walk last recorded a statement's effects. |
 | `g_wk_seen` | :1430 | `would_kill` | the places would_kill has asked, each with how many names it came by |
-| `g_wl_n` | :130394 | `__wl_open` |  |
-| `g_wl_syms` | :130393 | `__wl_open` | A list built in place: a scope of g_wl_syms whose one entry `l` grows in its own buffer, where a list rebuilt … |
-| `g_word_sets` | :130356 | `sym_word_set` | The words of the value `base suffix` has in table `h` (a space-separated list: an enum's `__variants`) as a … |
-| `g_wp_apart` | :163969 | `__dce_emit_module`, `split_emit_module` | …the function that is being written stays by itself (__wp_find_big) |
-| `g_wp_big` | :170553 | `__dce_emit_module`, `__wp_find_big`, `split_emit_module` | i64[n]: 1 for each of those |
+| `g_wl_n` | :130409 | `__wl_open` |  |
+| `g_wl_syms` | :130408 | `__wl_open` | A list built in place: a scope of g_wl_syms whose one entry `l` grows in its own buffer, where a list rebuilt … |
+| `g_word_sets` | :130371 | `sym_word_set` | The words of the value `base suffix` has in table `h` (a space-separated list: an enum's `__variants`) as a … |
+| `g_wp_apart` | :163984 | `__dce_emit_module`, `split_emit_module` | …the function that is being written stays by itself (__wp_find_big) |
+| `g_wp_big` | :170568 | `__dce_emit_module`, `__wp_find_big`, `split_emit_module` | i64[n]: 1 for each of those |
 | `g_ws_syms` | :1374 | `eng_ready` |  |
 | `g_xa_from` | :3404 | `__exit_ahead` |  |
 | `g_xa_lex` | :3403 | `__exit_ahead` | Where no way out was found last, nor anything that may panic: from this position of that lexer to this. |
 | `g_xa_to` | :3405 | `__exit_ahead` |  |
-| `g_xd_in` | :170340 | `__ir_write_function` | main's marked text is being written |
+| `g_xd_in` | :170355 | `__ir_write_function` | main's marked text is being written |
 | `g_xe_cuts` | :3411 | `__exit_ahead` | The closures that such a walk passed over, where each begins and ends. |
 | `g_xe_groups` | :3414 | `__exit_ahead` | The brackets it went into and the closures, where each begins and ends, but for what is inside one that was … |
 | `g_xe_known` | :3409 | `__exit_ahead` | The stretches of the source where it is known for a literal whether a way out follows, the nearest last: the … |

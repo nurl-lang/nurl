@@ -79042,7 +79042,9 @@ unsafe @ __src_drop_comment_lines s text → s {
                 ( mem_view_temps_eaten __dti ( __cat2_int call_name ` ` arg_idx ) )
                 // (…but where this one hands its argument back: then it is the
                 // call further out that uses it. AGORA-1833.)
-                ? ! ( __ret_holds_no_address __crt ) { = __dtl ( mem_gate_drop_words cg __dtw ( __not_i1 cg __dtk ) ) } {}
+                // (…and what a literal owned waits for the end of the statement
+                // where the callee takes over what views it: mem_literals_end.)
+                ? || ! ( __ret_holds_no_address __crt ) ( __literal_among __dti ) { = __dtl ( mem_gate_drop_words cg __dtw ( __not_i1 cg __dtk ) ) } {}
             }
             ( nurl_sym_def syms `__deferred_temps__` __dtl )
             ? == 0 ( nurl_str_len __dtl ) { ( nurl_sym_def syms `__deferred_ids__` `` ) } {}
@@ -79510,6 +79512,21 @@ unsafe @ __src_drop_comment_lines s text → s {
     ^ ? < ( nurl_str_find w `|` ) 0 0 -1
 }
 
+// Is the temporary noted as `k` a literal (VT_LITERAL)?
+@ __is_literal_note s k → b {
+    ^ ( seq ( str_first_word ( str_skip_word ( str_skip_word ( str_skip_word ( str_skip_word ( str_skip_word ( nurl_sym_get g_pending_impl ( nurl_str_cat `viewtmp#` k ) ) ) ) ) ) ) ) `2` )
+}
+
+// …is one of those?
+@ __literal_among s ids → b {
+    : ~ s rest ( nurl_str_cat ids `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        ? ( __is_literal_note ( str_first_word rest ) ) { ^ T } {}
+        = rest ( str_skip_word rest )
+    }
+    ^ F
+}
+
 // A statement ends - a `:` or an `=` whose value is stored, a `^` whose value is ready, a value
 // that is thrown away - and what a literal argument in it owned goes, where no call further out
 // did drop it. That is where the ownership engine ends such a literal, which has asked whether
@@ -79521,14 +79538,12 @@ unsafe @ __src_drop_comment_lines s text → s {
     ( nurl_sym_def syms `__deferred_temps__` `` )
     ( nurl_sym_def syms `__deferred_ids__` `` )
     : s lt ( nurl_str_cat ( nurl_get_last_type ) `` )
-    : ~ s rest ( nurl_str_cat ids `` )
-    : ~ b any F
-    ~ != 0 ( nurl_str_len rest ) {
-        : s k ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s how ( str_first_word ( str_skip_word ( str_skip_word ( str_skip_word ( str_skip_word ( str_skip_word ( nurl_sym_get g_pending_impl ( nurl_str_cat `viewtmp#` k ) ) ) ) ) ) ) )
-        ? ( seq how `2` ) { ( mem_view_temps_eaten k `1` ) = any T } {}
-    }
-    ? any {
+    ? ( __literal_among ids ) {
+        : ~ s rest ( nurl_str_cat ids `` )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s k ( str_first_word rest ) = rest ( str_skip_word rest )
+            ? ( __is_literal_note k ) { ( mem_view_temps_eaten k `1` ) } {}
+        }
         ( mem_drop_arg_temps syms cg words )
         ( nurl_set_last_type lt )
     } {}
