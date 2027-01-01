@@ -3305,7 +3305,8 @@ def viewEdges (body : List (List W)) (vs : VTab) (views : List Nat)
             ((lastVar vs jj).mapK (·.2.2.1) |>.getD 0) / 4096 % 2 == 0 &&
             (match more.head?.bind vref with
               | some y => (lastVar vs y).mapK (·.2.1) != some 2 && !lh.containsK y
-              | none => false)
+              -- (or a name for a field, AGORA-2252, whoever holds the struct)
+              | none => (more.head?.mapK fun w => (wordOf w).containsK 47).getD false)
           if cursor then some (jj, roots more, false)
           -- (AGORA-1101: any other copy is an edge through a member other
           -- than the root, below; a number copied holds no view)
@@ -4882,6 +4883,80 @@ def movedOnB (c : Ctx) (k y : Nat) : Bool :=
     if l.head? == some kDrop then n
     else n + ((l.drop (if l.head? == some kLet then 2 else 1)).filterK (fun w => rootOf w == some y)).length) 0 == 1
 
+/-- (AGORA-2252) Word `q` of line `l`, `wk`, which names a variable that holds a
+    borrow (`hold`): is it a read, or a change in place? -/
+def readInPlaceW (c : Ctx) (hold : List Nat) (l : List W) (q : Nat) (wk : W) : Bool :=
+  let w0 := l.headD 0
+  let w1 := l.getD 1 0
+  let w2 := l.getD 2 0
+  let whole := (vref wk).isSome
+  let own (y : Nat) : Bool := match lastVar c.rvars y with
+    | some (_, _, fl, _) => bitB fl 12
+    | none => false
+  if q == 3 && w0 == kLet && (w2 == kUse || w2 == kPayload) then
+    match idOf w1 with
+    | some y => intTy (tyD c.rvars y kEmpty) || (!own y && (!whole || hold.containsK y))
+    | none => false
+  else if q == 1 && whole && w0 == kMatch then true
+  else if q == 2 && w0 == kForeach then true
+  else if !whole && ((w0 == kEval && w1 == kScalar) || (w0 == kLet && w2 == kScalar)) then true
+  else if !whole && q == 1 && w0 == kRet then (sliceNumR c wk).isNone && (((placeTy c wk).bind (tyOf c.cl)).mapK (· == .int)).getD false
+  else
+    let ci := if w0 == kLet && l.length ≥ 4 && w2 == kCall then some 3
+      else if w0 == kEval && l.length ≥ 3 && w1 == kCall then some 2
+      else none
+    match ci with
+    | none => false
+    | some ci =>
+      if q < ci + 2 then false else
+      let cf := l.getD ci 0
+      let aj := q - (ci + 2)
+      let sm := sumOf c.tops cf
+      (match c.prog.findK? (·.name == cf) with
+        | some fn =>
+          let base := match lastVar fn.rvars aj with
+            | some (_, _, fl, _) => fl
+            | none => 0
+          !bitB base 1 && !bitB base 2 && !(aj < fn.np && sinkP sm aj)
+        | none => true) &&
+        !sumHasWord sm kSink aj && !sumHasWord sm kKeeps aj && !sumHasWord sm kStores aj && !sumHasWord sm kEscapes aj
+
+/-- (AGORA-2252, the translator's `__read_in_place`) Is every use of the borrow
+    `k`, and of what binds it on or is matched out of it, a read or a change in
+    place: taken apart, looped over, read by an operator, or an argument of a
+    call that neither takes, keeps, stores nor replaces it? nurlc copies one
+    that is handed back, put into a literal or given to an owner, and its core
+    IR does not say so. -/
+def readInPlaceB (c : Ctx) (k : Nat) : Bool :=
+  let hold := grow (c.body.length + 1) [k]
+  c.body.allK fun l => l.zipIdx.allK fun (wk, q) =>
+    q == 0 || (q == 1 && (l.headD 0 == kLet || l.headD 0 == kDrop)) ||
+      !((rootOf wk).mapK hold.containsK).getD false || readInPlaceW c hold l q wk
+where
+  grow : Nat → List Nat → List Nat
+    | 0, h => h
+    | n + 1, h =>
+      let h' := c.body.foldlK (fun h l => match l with
+        | w0 :: yw :: h2 :: op :: _ =>
+          if w0 == kLet && (h2 == kUse || h2 == kPayload) then
+            match vref op, idOf yw with
+            | some src, some y => if h.containsK src && !h.containsK y && !intTy (tyD c.rvars y kEmpty) then h ++ [y] else h
+            | _, _ => h
+          else h
+        | _ => h) h
+      if h'.length == h.length then h else grow n h'
+
+/-- (AGORA-2252, the translator's `__field_name`) Is variable `k` a name of the
+    program's own, bound by `let y use vZ/f`, that owns nothing (no owning
+    flag), for a field of type `ty` that owns: no number, no raw text, no
+    slice, no closure, nothing with a destructor? -/
+def fieldNameB (c : Ctx) (k : Nat) (ty : W) : Bool :=
+  match lastVar c.rvars k with
+  | some (_, kd, fl, kty) =>
+    kd == 1 && !bitB fl 12 && kty == ty && !c.views.containsK k && !c.slo.containsK k && !c.slp.containsK k &&
+      (wordOf ty).head? == some 37 && !prefixN sliceTyB (wordOf ty) && (c.cl.dtorF ty).isNone && readInPlaceB c k
+  | none => false
+
 /-- `use w …` (`rhsS`). -/
 def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × Rhs) × Rhs) :=
   if w == kC then
@@ -4917,6 +4992,9 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
       if intTy ft then do
         let (pre, x) ← fieldTemp c w
         pure (pre, .expr (.var x))
+      else if !asg && (match dest with | some d => fieldNameB c d ft | none => false) then do
+        let (pre, x) ← fieldTemp c w
+        pure (pre, .borrow x)
       else M.fail
     | none =>
     match placeTy c place with
@@ -7954,7 +8032,8 @@ def holdsUnowned (c : Ctx) : Nat → Nat → Bool
         | some (_ :: _ :: h2 :: w3 :: _) =>
           if h2 == kUse then match vref w3 with
             | some y => holdsUnowned c y d
-            | none => false
+            -- (AGORA-2252: a name for a field)
+            | none => hasSlash w3 && c.kind z == some 1 && !bitB (baseFlags c.rvars z) 12
           else if h2 == kCall then lendsWholeB (sumOf c.tops w3)
           else false
         | _ => false
@@ -8070,6 +8149,11 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
                 if !unl && !lit && bitB (baseFlags c.rvars y) 12 then none
                 else if h.containsK y then some h else some (h ++ [y])
               else some h
+            -- (AGORA-2252: a field of it under a name, `fieldNameB`'s)
+            | none, some y =>
+              if (unl || lit) && ((rootOf op).mapK h.containsK).getD false && c.kind y == some 1 &&
+                  !bitB (baseFlags c.rvars y) 12 && !intTy (tyD c.rvars y kEmpty) && !h.containsK y then some (h ++ [y])
+              else some h
             | _, _ => some h
           -- (what a `match` binds of a literal of lent parts, or of an
           -- element, but a number)
@@ -8111,7 +8195,7 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
                     sliceReadLine c.cl (sliceArgOk c.cl c.prog c.tops) c.rvars b true l then true
                 -- (AGORA-1716: a field of an element, bound: a number only)
                 else if k == 3 && w0 == kLet && lw ≥ 4 && w2 == kUse then
-                  !unl || !slash || ((idOf w1).mapK fun y => intTy (tyD c.rvars y kEmpty)).getD false
+                  !unl || !slash || ((idOf w1).mapK fun y => intTy (tyD c.rvars y kEmpty) || hold.containsK y).getD false
                 -- (…or taken apart by a `match`, or read by an operator)
                 else if (unl || lit) && !slash && ((k == 1 && w0 == kMatch) || (k == 3 && w0 == kLet && w2 == kPayload)) then true
                 else if (unl || lit) && slash && ((w0 == kEval && w1 == kScalar) || (w0 == kLet && lw ≥ 4 && w2 == kScalar)) then true
@@ -10116,6 +10200,10 @@ def cursorOfB (vs : VTab) (views : List Nat) (body : List (List W)) (y : Nat) : 
   body.anyK fun l => match l with
     | [kLet, kw, kUse, yw] => yw == varW y && (match idOf kw with
         | some k => cursorB vs views k y
+        | none => false)
+      -- (AGORA-2252: or a name for a field of it)
+      || hasSlash yw && rootOf yw == some y && (match (idOf kw).bind (lastVar vs) with
+        | some (_, kd, fd, ty) => kd == 1 && !bitB fd 12 && !intTy ty
         | none => false)
     | _ => false
 
