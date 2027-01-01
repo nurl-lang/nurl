@@ -10306,7 +10306,8 @@ def goEach (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (xw vw : W) (b :
   M.setLd l0
   M.subDepth 2
   let step : Stmt := .assign i (.expr (.add (.var i) (.lit 1)))
-  let step : Stmt := if num && c.cl.nwr then .seq (.assign x (.expr .any)) step else step
+  -- (a number by its type in the term: an enum of bare variants is one)
+  let step : Stmt := if (num || c.ty xv == some (.vec .int)) && c.cl.nwr then .seq (.assign x (.expr .any)) step else step
   let each : Stmt := .letv x (.sat wv (.var i)) (.seq step inner)
   let lp : Stmt := .loop (.ite (.lt (.var i) (.slen wv)) (.block each) (.exit 0))
   let r ← g c false rest tail
