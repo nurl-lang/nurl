@@ -142,6 +142,9 @@ $ `shape.nu`
     // (AGORA-1969, --sums) llvm fn whose result is owned on some calls (ret_dyn) ->
     // the parameters it lends its result out of on the others, as lend_of
     ( HashMap String i ) dyn_lend
+    // (--sums) llvm fn -> 1 where its result is a borrow on every call (`ret_borrow=1`, neither
+    // owned nor told at run time)
+    ( HashMap String i ) ret_brw
     // (AGORA-1973, --sums) llvm fn whose result is an address in memory its parameters
     // hold (`retptr=`, `string_data`'s) -> which ones, as lend_of
     ( HashMap String i ) ret_in
@@ -204,6 +207,7 @@ $ `shape.nu`
         ( map_new [String i] )
         ( vec_new [( Vec String )] )
         ( vec_new [( Vec TvPay )] )
+        ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
         ( map_new [String i] )
@@ -768,6 +772,8 @@ $ `shape.nu`
                     ? & != pmask 0 ! rdyn { ( ll_map_set . ctx ret_in ( string_data lln ) pmask ) } {}
                     : i fkind ? | | rdyn h_rlend | | h_alias h_tied != lmask 0 1 ? h_borrow 3 2
                     ? fresh { ( ll_map_set . ctx ret_fresh ( string_data lln ) fkind ) } {}
+                    : b brw && h_borrow ! || rdyn h_rown
+                    ? brw { ( ll_map_set . ctx ret_brw ( string_data lln ) 1 ) } {}
                     // (AGORA-1218) register the mangled NURL symbol as 1, and
                     // the bare C runtime name (e.g. `nurl_str_int`) as 2 only
                     // when distinct: value 2 matches only a declared external
@@ -788,6 +794,7 @@ $ `shape.nu`
                         ( string_push_str tn ( tv_tier_suffix ti ) )
                         ( ll_map_set . ctx sink_of ( string_data tn ) slot_i )
                         ? fresh { ( ll_map_set . ctx ret_fresh ( string_data tn ) fkind ) } {}
+                        ? brw { ( ll_map_set . ctx ret_brw ( string_data tn ) 1 ) } {}
                         ? & != pmask 0 ! rdyn { ( ll_map_set . ctx ret_in ( string_data tn ) pmask ) } {}
                         ? h_rstr { ( ll_map_set . ctx raw_fresh ( string_data tn ) 1 ) } {}
                         = ti + ti 1

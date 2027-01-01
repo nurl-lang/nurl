@@ -1728,7 +1728,7 @@ ed1 a_literal_of_fresh_values_whose_flag_stays_down "$SOM" __nurl_fn.second_name
 # `validated` is listed in mutate.known
 mut1() {  # mut1 <program> <functions> [<lines>]
   "$NURLC" "$1" > "$TMP/mu.ll" && "$NURLC" --emit-core "$1" > "$TMP/mu.core" || { echo "FAIL: mutants of $(basename "$1"): not compiled"; fail=1; return; }
-  if python3 "$D/mutate.py" "$NURL_CERT" "$TMP/mu.ll" "$TMP/mu.core" "$2" --lines "${3:-}" --known "$D/mutate.known" > "$TMP/mu.out" 2> "$TMP/mu.err"; then echo "ok: mutants of $(basename "$1") ($(tail -1 "$TMP/mu.err"))"
+  if python3 "$D/mutate.py" "$NURL_CERT" "$TMP/mu.ll" "$TMP/mu.core" "$2" --lines "${3:-}" --known "$D/mutate.known" --of "$(basename "$1")" > "$TMP/mu.out" 2> "$TMP/mu.err"; then echo "ok: mutants of $(basename "$1") ($(tail -1 "$TMP/mu.err"))"
   else echo "FAIL: mutants of $(basename "$1"): $(tail -1 "$TMP/mu.err")"; head -20 "$TMP/mu.out"; fail=1; fi
 }
 mut1 "$D/destructors_nurlc_writes.nu" 'drop|glue|elem'
@@ -2502,6 +2502,67 @@ pnc1 a_slot_let_go_before_its_address_is_given "validated 0," '{s/^  \(%r[0-9]*\
 UAF="$(sed -n 's/^define .*@\(__nurl_fn\.__h2c_settings_ack[a-z0-9_]*\)(.*/\1/p' "$TMP/pnc.ll" | head -1)"
 pnc1 a_part_used_before_its_slot_is_let_go "$ONE" '' "$UAF"
 pnc1 a_part_used_after_its_slot_is_let_go "validated 0," '{/^  call void @__dropif_Vec__u8(i1 true, ptr %r2)$/d; s/^  %r[0-9]* = call .* @__nurl_fn\.__h2c_write_frame/  call void @__dropif_Vec__u8(i1 true, ptr %r2)\n&/}' "$UAF"
+# (AGORA-2237) A value read out of a handle's memory and handed back is a borrow, as the summary says; the function's own is not
+# …one of the parameter that the summary names (its `lkind` made to name the other)
+HGS="$(sed -n 's/^define .*@\(__nurl_fn\.__h2c_get_stream[a-z0-9_]*\)(.*/\1/p' "$TMP/pnc.ll" | head -1)"
+pnc1 a_part_of_the_parameter_that_is_lent "$ONE" '' "$HGS"
+pnc1 a_part_of_memory_that_may_be_gone "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  call void @__nurl_fn.vec_put_back__H2CStream(%Vec__H2CStream %r2, i64 0, %H2CStream zeroinitializer)\n&/' "$HGS"
+pnc1 a_part_of_memory_that_may_be_gone_by_a_call_with_a_tab "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  call\tvoid @__nurl_fn.vec_put_back__H2CStream(%Vec__H2CStream %r2, i64 0, %H2CStream zeroinitializer)\n&/' "$HGS"
+pnc1 a_part_of_memory_that_may_be_gone_by_a_function_named_as_the_journal_s "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  call void @nurl_journal_gone(%Vec__H2CStream %r2)\n&/' "$HGS"
+pnc1 a_part_of_memory_emptied_before "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* \(%r[0-9]*\)$/  store %H2CStream zeroinitializer, ptr \1\n&/' "$HGS"
+pnc1 a_part_of_memory_that_is_a_global_s "validated 0," 's/^\(  %r[0-9]* = load %H2CStream, \)%H2CStream\* %r[0-9]*$/\1ptr @.str.0/' "$HGS"
+pnc1 a_part_of_memory_let_go_by_its_number "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  %zp = ptrtoint %H2ClientImpl* %.c to i64\n  call void @__nurl_fn.rcbox_release__H2ClientImpl(i64 %zp)\n&/' "$HGS"
+pnc1 a_part_of_memory_at_a_number "validated 0," 's/^\(  %r[0-9]* = load %H2CStream, %H2CStream\* \)%r[0-9]*$/  %zq = inttoptr i64 4096 to %H2CStream*\n\1%zq/' "$HGS"
+pnc1 a_part_of_memory_at_a_number_worked_out "validated 0," 's/^\(  %r[0-9]* = load %H2CStream, %H2CStream\* \)%r[0-9]*$/  %za = add i64 4000, 96\n  %zq = inttoptr i64 %za to %H2CStream*\n\1%zq/' "$HGS"
+pnc1 a_part_of_memory_at_an_address_that_is_another_s_number "validated 0," 's/^  ret %H2CStream %r[0-9]*$/  %zq = inttoptr i64 %.idx to %H2CStream*\n  %zr = load %H2CStream, %H2CStream* %zq\n  ret %H2CStream %zr/' "$HGS"
+sed -i "s/^\(sum\t${HGS#__nurl_fn.}\t.*\tlkind=\)20/\102/" "$TMP/pnc.core"
+pnc1 a_part_of_another_than_the_one_that_is_lent "validated 0," '' "$HGS"
+UAM="$ROOT/compiler/tests/mlkem_vectors.nu"
+"$NURLC" "$UAM" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$UAM" > "$TMP/pnc.core"
+pnc1 a_part_of_a_handle_lent "$ONE" '' __nurl_fn.mlkem_ek
+pnc1 a_new_value_where_a_part_of_a_handle_is_lent "validated 0," 's/^  ret %Vec__u8 \(%r[0-9]*\)$/  %zq = call %Vec__u8 @__nurl_clone_Vec__u8(%Vec__u8 \1)\n  ret %Vec__u8 %zq/' __nurl_fn.mlkem_ek
+pnc1 a_part_of_a_handle_lent_that_is_let_go "validated 0," 's/^  ret %Vec__u8 \(%r[0-9]*\)$/  call void @__nurl_fn.drop__Vec__u8(%Vec__u8 \1)\n&/' __nurl_fn.mlkem_ek
+# (AGORA-2238) The registration of an environment that is not there, or of a value with nothing in it, does nothing
+NUR="$ROOT/compiler/tests/ordmap_remove_key_destructor_panics.nu"; NUF="$ROOT/compiler/tests/panic_reclaims_closure_envs.nu"; NUG="$ROOT/compiler/tests/own_type_named_box.nu"
+"$NURLC" "$NUR" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUR" > "$TMP/pnc.core"
+pnc1 no_environment_in_the_journal "$ONE" '' __nurl_fn.take
+pnc1 an_environment_in_the_journal_that_may_be_one "validated 0," 's/^  store i8\* null, ptr \(%j[0-9]*\)$/  %zq = call i8* @nurl_closure_clone(i8* null)\n  store i8* %zq, ptr \1/' __nurl_fn.take
+pnc1 an_environment_in_the_journal_not_known_to_be_none "validated 0," '{/^  store i8\* null, /d}' __nurl_fn.take
+pnc1 an_environment_in_the_journal_known_to_be_none_too_late "validated 0," '{/^  store i8\* null, /d; s/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), ptr null, ptr @nurl_jdrop_cloenv)$/&\n  store i8* null, ptr \1/}' __nurl_fn.take
+pnc1 an_environment_in_a_slot_written_to_by_way_of_a_table "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), ptr null, ptr @nurl_jdrop_cloenv)$/  %__jc2 = alloca ptr\n  store ptr \1, ptr %__jc2\n  %zp = load ptr, ptr %__jc2\n  %zq = call i8* @nurl_closure_clone(i8* null)\n  store ptr %zq, ptr %zp\n&/' __nurl_fn.take
+pnc1 an_environment_in_the_journal_twice_and_taken_out_once "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr %j[0-9]*, ptr null, ptr @nurl_jdrop_cloenv)$/&\n&/' __nurl_fn.take
+pnc1 a_registration_of_another_release_and_one_word_more "validated 0," 's/^\(  call void @nurl_journal_push_drop2(ptr %j[0-9]*, ptr null, \)ptr @nurl_jdrop_cloenv)$/\1ptr @nurl_closure_drop, ptr @nurl_jdrop_cloenv)/' __nurl_fn.take
+pnc1 an_environment_in_a_slot_of_a_name_with_a_dash "validated 0," '{s/%j\([0-9][0-9]*\)/%j-\1/g; s/^  store i8\* null, ptr \(%j-[0-9]*\)$/  %zq = call i8* @nurl_closure_clone(i8* null)\n  store i8* %zq, ptr \1/}' __nurl_fn.take
+pnc1 an_environment_in_a_slot_named_as_the_frame_s_table "validated 0," '{s/%j\([0-9][0-9]*\)/%__jc2/g; s/^  call void @nurl_journal_push_drop2(ptr %__jc2, .*$/  %zq = call i8* @nurl_closure_clone(i8* null)\n  store ptr %zq, ptr %__jc2\n&/}' __nurl_fn.take
+"$NURLC" "$NUF" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUF" > "$TMP/pnc.core"
+pnc1 no_owner_in_the_frame_s_table "$ONE" '' __nurl_fn.run_job
+pnc1 an_owner_in_the_frame_s_table_that_may_be_one "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr %__jc,.*$/&\n  %zq = call i8* @nurl_closure_clone(i8* null)\n  store i8* %zq, i8** %r10/' __nurl_fn.run_job
+pnc1 a_frame_s_table_of_more_pairs_than_it_has "validated 0," 's/^  store ptr inttoptr (i64 1 to ptr), ptr %__jc$/  store ptr inttoptr (i64 2 to ptr), ptr %__jc/' __nurl_fn.run_job
+pnc1 a_frame_s_table_of_a_long_number_of_pairs "validated 0," 's/^  store ptr inttoptr (i64 1 to ptr), ptr %__jc$/  store ptr inttoptr (i64 0000000010 to ptr), ptr %__jc/' __nurl_fn.run_job
+pnc1 a_frame_s_table_of_bytes "validated 0," 's/^  %__jc = alloca \[3 x ptr\]$/  %__jc = alloca [3 x i8]/' __nurl_fn.run_job
+"$NURLC" "$NUG" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUG" > "$TMP/pnc.core"
+pnc1 a_value_with_nothing_in_it_in_the_journal "$ONE" '' __nurl_fn.drop__Box__i64
+pnc1 a_value_in_the_journal_under_another_s_release "validated 0," 's/ptr @__jglue_Box__i64)/ptr @nurl_jdrop_cloenv)/' __nurl_fn.drop__Box__i64
+# (…whose release, by the journal, reads something else than the slot)
+sed -i '/^define .*@__jglue_Box__i64(/,/^}/s/ = load %Box__i64, .*$/ = load %Box__i64, ptr null/' "$TMP/pnc.ll"
+grep -q " = load %Box__i64, ptr null" "$TMP/pnc.ll" || { echo "FAIL: the edit of __jglue_Box__i64 did not apply"; fail=1; }
+pnc1 a_value_with_nothing_in_it_whose_release_reads_elsewhere "validated 0," '' __nurl_fn.drop__Box__i64
+# (AGORA-2241) A name takes over what a field it looks at had, where the field is given another: it owns it
+# then, and the field's is not released
+TKO="$ROOT/tools/fuzz/holes/library_move_callback_panics_over_drop_elements_runs_clean.nu"
+"$NURLC" "$TKO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TKO" > "$TMP/pnc.core"
+pnc1 a_field_s_old_value_taken_over "$ONE" '' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_s_old_value_taken_over_and_released "validated 0," 's/^  \(%r[0-9]*\) = xor i1 \(%r[0-9]*\), true$/  \1 = or i1 \2, true/' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_s_old_value_taken_over_by_a_name_not_told "validated 0," 's/^  %r[0-9]* = call i1 @__nurl_view_take(ptr \(%r[0-9]*\), .*$/&\n  store i1 0, i1* \1/' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_s_old_value_released_whoever_took_it "validated 0," 's/^  call void @__nurl_rawdrop\.\([0-9]*\)(i1 \(%r[0-9]*\), ptr \(%r[0-9]*\))$/  call void @__nurl_rawdrop.\1(i1 true, ptr \3) [ "note"(i1 \2, i64 0) ]/' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_s_new_value_released_for_the_old "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/\(store %Box__BtNode \)%r[0-9]*\(, ptr %r[0-9]*\n  store %Box__BtNode \(%r[0-9]*\),\)/\1\3\2/}}' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_s_old_value_put_back_over_itself "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/\(store %Box__BtNode \(%r[0-9]*\), ptr %r[0-9]*\n  store %Box__BtNode \)%r[0-9]*,/\1\2,/}}' __nurl_fn.btree_set__Res__i64
+sed -i '/^define .*@__nurl_view_take(/,/^}/s/^  store i1 %g, ptr %f$/  store i1 false, ptr %f/' "$TMP/pnc.ll"
+grep -q "^  store i1 false, ptr %f$" "$TMP/pnc.ll" || { echo "FAIL: the edit of __nurl_view_take did not apply"; fail=1; }
+pnc1 a_field_s_old_value_taken_over_by_another_helper "validated 0," '' __nurl_fn.btree_set__Res__i64
+# (…what goes wrong on a way that no run may come to is no fault shown: no answer, and no mismatch)
+"$NURLC" "$ROOT/compiler/tests/vec_ctl_param.nu" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$ROOT/compiler/tests/vec_ctl_param.nu" > "$TMP/pnc.core"
+pnc1 a_field_s_old_value_taken_over_and_handed_on "validated 0, unsupported 1, mismatch 0" '' __nurl_fn.take
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
