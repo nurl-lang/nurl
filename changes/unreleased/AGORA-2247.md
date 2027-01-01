@@ -1,0 +1,3 @@
+### Performance
+
+- **Long functions compile in time closer to their length** (AGORA-2247). A function that may hand back one of 96 closures, given to itself three times: 16.8 → 0.04 s. Many `defer`s, handlers handed to one router, closures read out of a `Vec`, texts walked by index and numbers of nineteen digits cost the square or the cube of a function's length, and now much less: of the 3,758 functions of the corpus that can be repeated within themselves, 4 take more than a second over linear at 192 times their length. Everyday programs compile in 1 to 4 % less time. nurlc's output is the same to the byte. `tools/repeat_scaling.py` finds such cases.
