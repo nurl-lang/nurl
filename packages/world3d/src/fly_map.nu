@@ -31,7 +31,8 @@ void main() {
 'use strict';
 // ── the map ──
 const PER_KM = 96 / 2.54 * 4, EDGE = 74, FOOT = 190; let paper_at = null, drawn_for = 0; const map_open = () => !$('map').hidden;
-function map_show(on) { if (!alive || bench) return; if (on && drawn_for !== W.seed) { say('Unfolding the map'); setTimeout(() => { draw_map(); drawn_for = W.seed; map_show(true); }, 30); return; } $('map').hidden = !on; if (on) map_pan(0, 0); }
+// (drawing it takes a moment: whoever changes their mind meanwhile, or opens the menu, does not get it)
+let unfolding = 0; function map_show(on) { clearTimeout(unfolding); unfolding = 0; if (!alive || bench) return; if (on && drawn_for !== W.seed) { say('Unfolding the map'); unfolding = setTimeout(() => { draw_map(); drawn_for = W.seed; map_show(true); }, 30); return; } $('map').hidden = !on; if (on) map_pan(0, 0); }
 // (it begins at the middle of the land, later where it was left)
 function map_pan(dx, dy) { const c = $('paper'), w = c.clientWidth, h = c.clientHeight, W0 = innerWidth, H0 = innerHeight; if (!paper_at) paper_at = [(W0 - w) / 2, (H0 - h + FOOT) / 2]; const fit = (a, size, room) => size < room ? (room - size) / 2 : clamp(a, room - size - 40, 40); paper_at = [fit(paper_at[0] + dx, w, W0), fit(paper_at[1] + dy, h, H0)]; c.style.transform = 'translate(' + Math.round(paper_at[0]) + 'px,' + Math.round(paper_at[1]) + 'px)'; }
 
@@ -76,9 +77,9 @@ function map_path(g, line, sharp) { g.strokeStyle = '#111'; g.lineWidth = 1.1 * 
 function map_hut(g, x, y, sharp) { g.fillStyle = '#111'; g.fillRect(x - 3 * sharp, y - 3 * sharp, 6 * sharp, 6 * sharp); }
 function map_lean(g, x, y, sharp) { g.strokeStyle = '#111'; g.lineWidth = 1.5 * sharp; g.beginPath(); g.moveTo(x - 4.5 * sharp, y + 3.5 * sharp); g.lineTo(x, y - 3.5 * sharp); g.lineTo(x + 4.5 * sharp, y + 3.5 * sharp); g.stroke(); }
 function map_things(g, at, sharp, text) { for (const t of W.things || []) { const [x, y] = at(t.at[0], t.at[1]); if (t.line) map_path(g, t.line.map(p => at(p[0], p[1])), sharp); else if (t.kind === 'hut') map_hut(g, x, y, sharp); else if (t.kind === 'lean') map_lean(g, x, y, sharp); } }
-addEventListener('keydown', e => { if (e.code === 'KeyM' && !typed(e) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && ($('sheet').hidden || map_open())) map_show(!map_open()); });
+addEventListener('keydown', e => { if (e.code === 'KeyM' && !typed(e) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && ($('sheet').hidden || map_open())) map_show(!map_open() && !unfolding); });
 { let held = null; const m = $('map'); m.addEventListener('pointerdown', e => { held = [e.clientX, e.clientY, 0]; m.setPointerCapture(e.pointerId); }); m.addEventListener('pointermove', e => { if (!held || document.pointerLockElement) return; const dx = e.clientX - held[0], dy = e.clientY - held[1]; held = [e.clientX, e.clientY, held[2] + Math.abs(dx) + Math.abs(dy)]; map_pan(dx, dy); }); m.addEventListener('pointerup', () => { if (TOUCH && held && held[2] < 8) map_show(false); held = null; }); }
-$('chart').onclick = () => map_show(!map_open());
+$('chart').onclick = () => map_show(!map_open() && !unfolding);
 </script>
 `
 }

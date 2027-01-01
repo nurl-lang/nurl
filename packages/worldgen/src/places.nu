@@ -28,6 +28,16 @@ $ `world.nu`
     ^ most
 }
 
+// Is there no water within r m?
+@ __dry_round World w f x f z f r → b {
+    : ~ i k 0
+    ~ < k 25 {
+        ? > ( world_depth w + x * r - * 0.5 # f % k 5 1.0 + z * r - * 0.5 # f / k 5 1.0 ) 0.0 { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 @ __far_from ( Vec Homestead ) had f x f z f room → b {
     ~ p had { ? < ( v3_len ( v3 - . p x x 0.0 - . p z z ) ) room { ^ F } {} }
     ^ T
@@ -63,7 +73,7 @@ $ `world.nu`
         : f near ( world_to_water w x z )
         : b hut < ( vec_len [Homestead] . o at ) ( _max_one / dwellings 3 )
         ? & & & & > near ? hut 24.0 12.0 < near ? hut 90.0 45.0 < ( world_wetness w x z ) 0.62 < ( world_height w x z ) - . . w plan trees 20.0 < ( __uneven w x z 7.0 ) 0.13 {
-            ? ( __far_from . o at x z 900.0 ) { ( vec_push [Homestead] . o at @ Homestead { ? hut @ PlaceKind { Hut } @ PlaceKind { LeanTo } x z ( __to_water w x z ) } ) } {}
+            ? & ( __far_from . o at x z 900.0 ) ( __dry_round w x z 8.0 ) { ( vec_push [Homestead] . o at @ Homestead { ? hut @ PlaceKind { Hut } @ PlaceKind { LeanTo } x z ( __to_water w x z ) } ) } {}
         } {}
         = k + k 1
     }
@@ -123,6 +133,9 @@ $ `world.nu`
     : i n # i / size cell
     : f half * 0.5 size
     : ( Vec V3 ) out ( vec_new [V3] )
+    // (further from the water than this there is none on the way to the next square: the distance is known at the
+    // world's own places, and is between them as uneven as they are wide apart)
+    : f inland + 30.0 * 3.0 ( plan_cell . w plan )
     : i from ( __cell_of a cell half n )
     : i goal ( __cell_of b2 cell half n )
     : ( Vec f ) cost ( vec_zeroed [f] * n n )
@@ -154,7 +167,7 @@ $ `world.nu`
                             : f px - * cell + 0.5 # f x half
                             : f pz - * cell + 0.5 # f z half
                             // (what lies between two squares counts, too)
-                            : f deep ? > ( world_to_water w px pz ) 30.0 0.0 ( __deepest w - px * cell # f dx - pz * cell # f dz px pz )
+                            : f deep ? > ( world_to_water w px pz ) inland 0.0 ( __deepest w - px * cell # f dx - pz * cell # f dz px pz )
                             : f far * cell ? < k 4 1.0 1.4142135624
                             : f steep / ( float_abs - ( __at_cell w to n cell half ) y ) far
                             : f hard + + 1.0 * 30.0 * steep steep * 3.0 ( f_smoothstep 0.6 0.8 ( world_wetness w px pz ) )
@@ -183,7 +196,7 @@ $ `world.nu`
     ~ & >= q 0 != q from {
         : V3 c ( v3 - * cell + 0.5 # f % q n half 0.0 - * cell + 0.5 # f / q n half )
         // (by the water it keeps to the way that was found)
-        : b shore < ( world_to_water w . c x . c z ) 30.0
+        : b shore < ( world_to_water w . c x . c z ) inland
         ? | shore == % step 2 0 {
             : f ox ( rand_between + . . w plan seed 7400 q -5.0 5.0 )
             : f oz ( rand_between + . . w plan seed 7500 q -5.0 5.0 )
