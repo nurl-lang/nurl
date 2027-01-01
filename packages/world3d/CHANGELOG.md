@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1] — unreleased
+
+- Bare rock is split along long straight joints, each block a little lighter or darker than the next and
+  turned a little its own way, as large as one sees them best from where one is. Water has left dark ways
+  down the faces, lichens sit in patches, and near by the stone is grained. It had one pattern of veins,
+  the same all over.
+
 ## [0.4.0] — 2027-01-01
 
 - "Optimal settings" on the page that flies: it finds out what the machine can draw at 60 pictures a
