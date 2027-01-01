@@ -3288,6 +3288,15 @@ def lendsWholeB (sm : Summary) : Bool :=
   ((sm.val kRetAlias).isSome || sm.val kRetBorrow == some [49]) && !borrowedB sm && sm.val kRetdyn != some [49] &&
     ((sm.val kRetlend).isSome || sm.val kRetBorrow == some [49]) && !((sm.val kLkind).getD []).isEmpty
 
+/-- (AGORA-2267, the translator's `__lends_dyn`) Is variable `x`, the result of
+    a call of a function with summary `sm`, raw text that is out of an argument
+    on some calls (`retdyn`, with `lkind`), whoever owns it on the others? It
+    views what `lkind` names, as where the function lends on every call
+    (`lendsWholeB`): text takes nothing over. (A `String`, a `Vec`, … takes the
+    argument over on the calls that lend, where nurlc does not release it.) -/
+def lendsDynB (vs : VTab) (x : Nat) (sm : Summary) : Bool :=
+  (match lastVar vs x with | some (_, _, _, t) => t == kI8p | none => false) && sm.val kRetdyn == some [49] && !borrowedB sm && !((sm.val kLkind).getD []).isEmpty
+
 /-- The lines of the body that may add a variable to `__views_of`'s set,
     in order, each as the variable it adds and the variables its words name
     by their roots (from the fourth word on): a `let j call f …` whose `f`
@@ -3370,7 +3379,7 @@ def lhStep (tops : List (List W)) (vs : VTab) (acc : List Nat) (l : List W) : Li
     match idOf j with
     | some jj =>
       if acc.containsK jj then acc
-      else if h2 == kCall && (lendsWholeB (sumOf tops op) ||
+      else if h2 == kCall && (lendsWholeB (sumOf tops op) || lendsDynB vs jj (sumOf tops op) ||
           !(sliceLent vs jj (sumOf tops op) (l.drop 5).length).isEmpty) then acc ++ [jj]
       else if h2 == kUse && (match vref op with | some y => acc.containsK y | none => false) then acc ++ [jj]
       else acc
@@ -3429,7 +3438,7 @@ def lentEdges (tops : List (List W)) (vs : VTab) (lh : List Nat)
         -- the arguments lent whole (`lkind`), and (AGORA-1193) those a
         -- `Slice` handed back borrows as the signature reads them
         -- (`sliceLent`: `retptr` too): every lender, both ways at once
-        let wh := if lendsWholeB sm then (List.range args.length).filterK (fun i => lk.getD i 48 != 48) else []
+        let wh := if lendsWholeB sm || lendsDynB vs jj sm then (List.range args.length).filterK (fun i => lk.getD i 48 != 48) else []
         let ix := wh ++ sliceLent vs jj sm args.length
         if ix.isEmpty then none
         else some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if ix.containsK i then some a else none), false)

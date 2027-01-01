@@ -8011,6 +8011,33 @@ if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/td.out" && grep -q "M.leak pro
     ok "raw text owned or lent per call: read through an owner cell, proved, the term the kernel's"
 else bad "raw text owned or lent per call (certify $crc, nurlc says: $tw)"; tail -n 4 "$UR/td.out"; fi
 
+# …and a temporary that the answer may be out of is released before the answer
+# is read: nurlc does not write that, and a core IR that says it is refused
+# (CodeRabbit on github#4531). The name of a `String` answered so takes the
+# temporary over, and its `drop` stands before the read: proved.
+cat > "$UR/te.nu" <<'NU'
+$ `stdlib/core/string.nu`
+@ g String x i k → s { ? > k 3 { ^ ( nurl_str_int k ) } {} ^ ( string_data x ) }
+@ main → i { ^ - ( nurl_str_len ( g ( string_from `ab` ) 0 ) ) 2 }
+NU
+"$NURLC" --emit-core "$UR/te.nu" > "$UR/te.core" 2> /dev/null
+python3 - "$UR/te.core" "$UR/te2.core" <<'EOF2'
+import re, sys
+s = open(sys.argv[1], encoding="utf-8").read()
+i = s.index("\nfn\tmain\t"); j = s.index("\nendfn", i); m = s[i:j]
+t = re.search(r"\nlet (\d+) call string_from .*", m)[1]
+g = re.search(r"\nlet \d+ call g .*", m)
+assert m.count("\ndrop %s\n" % t) == 1 and m.index("\ndrop %s\n" % t) > g.end()
+m = m.replace("\ndrop %s\n" % t, "\n", 1); m = m[:g.end()] + "\ndrop %s" % t + m[g.end():]
+open(sys.argv[2], "w", encoding="utf-8").write(s[:i] + m + s[j:])
+EOF2
+"$C" translate "$UR/te.core" > "$UR/te.out" 2>&1; erc=$?
+"$C" translate "$UR/te2.core" > "$UR/te2.out" 2>&1; e2rc=$?
+"$C" certify tools/fuzz/holes/string_of_a_call_or_the_temporary_it_was_handed_runs_clean.nu "${CA[@]}" --out "$UR/ts.cert" > "$UR/ts.out" 2>&1; src=$?
+if [ "$erc" = 0 ] && [ "$e2rc" = 2 ] && grep -q "read after its drop" "$UR/te2.out" && [ "$src" = 0 ] && grep -q "M.safe proved" "$UR/ts.out"; then
+    ok "a temporary released before the text that may be out of it is read: refused; a String's, which the name takes over: proved"
+else bad "a temporary released before the text that may be out of it is read ($erc, $e2rc; a String's $src)"; head -3 "$UR/te2.out" "$UR/ts.out" | cut -c1-200; fi
+
 echo "== 3z20. a share whose end runs a destructor of the program's own (AGORA-2235)"
 # An Arc of a struct with a % Drop: a library handle whose state the term does
 # not show (`p` on its `ty` line), made and read by library functions that are

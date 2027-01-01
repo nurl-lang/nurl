@@ -3309,7 +3309,7 @@ $ `marks.nu`
                     : s op ( __wd m p l 3 )
                     : ~ b add F
                     ? ( __eq w2 `call` ) {
-                        = add | ( __lends_whole m op ) ( __slice_lent_hit m p l op T ( vec_new [i] ) )
+                        = add | | ( __lends_whole m op ) ( __lends_dyn m p j op ) ( __slice_lent_hit m p l op T ( vec_new [i] ) )
                     } {}
                     ? & ( __eq w2 `use` ) ( __vref op ) { = add ( __in out ( __pint_from op 1 ) ) } {}
                     ? add { ( vec_push [i] out j ) = changed T } {}
@@ -3459,7 +3459,7 @@ $ `marks.nu`
                         // whole, __lends_whole: a borrow of the ones
                         // its `lkind` names - unless what is dropped
                         // is a lent binding itself, AGORA-1129)
-                        ? & & ( __lends_whole m f ) ! ( __in . t lh k ) ( __lent_hit m p l f out ) {
+                        ? & & | ( __lends_whole m f ) ( __lends_dyn m p j f ) ! ( __in . t lh k ) ( __lent_hit m p l f out ) {
                             ( vec_push [i] out j )
                         } {
                             // (…or a `Slice` handed back that
@@ -9096,6 +9096,18 @@ $ `marks.nu`
     // is not lent)
     ? ! | ( __shas m f `retlend` ) ( __eq ( __sval m f `ret_borrow` `` ) `1` ) { ^ F } {}
     ^ > ( nurl_str_len ( __sval m f `lkind` `` ) ) 0
+}
+
+// (AGORA-2267) Is `x`, the result of a call of `f`, raw text that is out of an
+// argument on some calls (`retdyn`, with `lkind`), whoever owns it on the
+// others? It views what `lkind` names, as where `f` lends on every call
+// (__lends_whole): text takes nothing over, so a release of one of them before
+// it is read is too early on the calls that lend. (A `String`, a `Vec`, … does:
+// nurlc releases a temporary only on the calls that answered with a value of
+// their own, `__dropifv_…`, and what is bound takes it over on the others. So
+// its `drop` may stand before the read.) (C.Elab's lendsDynB.)
+@ __lends_dyn TlMod m i p i x s f → b {
+    ^ & & & ( __eq ( __vtyd m p x `` ) `i8*` ) ( __eq ( __sval m f `retdyn` `` ) `1` ) ! ( __borrowed m f ) > ( nurl_str_len ( __sval m f `lkind` `` ) ) 0
 }
 
 // (AGORA-1716) Is place `a` (`v3`, `v3/items/0`) the place `b` or a part of
