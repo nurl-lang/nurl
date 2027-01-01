@@ -2578,6 +2578,16 @@ pnc1 an_argument_s_environment_journaled_twice "validated 0," 's/^  store i8\* %
 pnc1 an_argument_s_environment_journaled_once_it_is_gone "validated 0," '{/@nurl_journal_forget_slot/d; s/^  call void @nurl_closure_drop(i8\* %r1)$/&\n  %zz = call i64 @__nurl_fn.risky(i64 1)\n  call void @nurl_journal_forget_slot(ptr %j2)/}' __nurl_fn.fresh_arg
 pnc1 a_name_s_environment "$ONE" '' __nurl_fn.held
 pnc1 a_name_s_environment_that_its_mark_does_not_say "validated 0," 's/^  store i8\* %r1, i8\*\* \(%r[0-9]*\)$/  store i8* null, i8** \1/' __nurl_fn.held
+# (…nor does a line that says nothing of it hide the environment, a flag switch its slot off, or `tail` what the
+# journal reads)
+pnc1 an_argument_s_environment_behind_a_comparison "validated 0," '{/@nurl_journal_/d; s/^  %r1 = .*$/&\n  %z = icmp eq i8* %r1, null/}' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_in_a_slot_nobody_reads "validated 0," '{/@nurl_journal_/d; s/^  %r1 = .*$/&\n  %zs = alloca { i64 (i8*)*, i8* }\n  store { i64 (i8*)*, i8* } %r0, { i64 (i8*)*, i8* }* %zs/}' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_journaled_by_a_flag "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), ptr null,/  %zf = alloca i1\n  store i1 0, i1* %zf\n  call void @nurl_journal_push_drop2(ptr \1, ptr %zf,/' __nurl_fn.fresh_arg
+pnc1 a_tail_call_over_the_journal "validated 0," 's/ = call i64 @__nurl_fn.call1(/ = tail call i64 @__nurl_fn.call1(/' __nurl_fn.fresh_arg
+"$NURLC" "$TKO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TKO" > "$TMP/pnc.core"
+pnc1 a_new_value_let_go_by_another_name "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/store %Box__BtNode %r[0-9]*\(, ptr %r[0-9]*\n  store %Box__BtNode \(%r[0-9]*\),\)/%zn = select i1 true, %Box__BtNode \2, %Box__BtNode \2\n  store %Box__BtNode %zn\1/;n;s/(i1 %r[0-9]*,/(i1 true,/}}' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_not_emptied_past_another_line "validated 0," '{/^  store %Box__BtNode zeroinitializer, ptr %r[0-9]*$/s/.*/  %zz = add i64 0, 0/}' __nurl_fn.btree_set__Res__i64
+pnc1 another_field_emptied "validated 0," '{/^  store %Box__BtNode zeroinitializer, ptr %r[0-9]*$/s/^  store %Box__BtNode zeroinitializer, ptr \(%r[0-9]*\)$/  %zg = getelementptr %Box__BtNode, ptr \1, i32 1\n  store i64 0, ptr %zg/}' __nurl_fn.btree_set__Res__i64
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
