@@ -10,6 +10,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.109.2] — 2027-01-01
+
+### Added
+
+- **nurl-cert 0.33.35 checks a name that is a borrow on one path and a value of
+  its own on another where it is handed on** (AGORA-2233): back to the caller,
+  to a `sink` parameter, into a Vec or a struct; where it is given a value in a
+  loop; and where it is joined out of another such name. The function was
+  assumed.
+
+- **nurl-cert 0.33.38 checks code that uses SIMD vectors** (AGORA-2234): `v128`,
+  `v256` and `v512` are values of numbers. Some 630 functions of ten packages
+  had no term for that type alone.
+
+- **nurl-cert 0.33.39 checks a Vec's elements that are not numbers in more
+  places** (AGORA-2244): a Vec or a Box of options or results, an element that
+  a `match` takes apart where it lies, one that a function hands back, and an
+  owning value that `vec_set` or `vec_put` stores over another. The functions
+  were assumed.
+
+- **nurl-cert 0.33.39 checks a function that copies a value** (AGORA-2246):
+  `( mem_dup x )` of text, a Vec, a struct, an enum, an option, a handle or a
+  number. Each such function was assumed, and a certificate that reached one
+  was conditional.
+
+- **nurl-cert 0.33.39 checks a function that reads lent text through a slice
+  without naming the text first** (AGORA-2250): `( slice_of_str
+  ( string_data t ) )`, `( string_data ( vec_at [String] v k ) )`. It was the
+  most common reason to assume a function in packages/ and examples/.
+
+### Changed
+
+- **nurl-cert 0.33.36 accepts no program that `nurlc` refuses** (AGORA-1983).
+  `certify` said `accepted` of a program whose core IR the checker takes, though
+  there was no binary. It is `unsupported` now, with `nurlc`'s error;
+  `--core-only` judges the core IR alone.
+
+### Fixed
+
+- **nurl-cert 0.33.35 no longer refuses a correct program that changes such a
+  name's value** (AGORA-2233), `( string_push_str r … )` after
+  ``: String r ?? o { T x → x F → ( string_from `none` ) }``: the function is
+  assumed, by name.
+- **nurl-cert 0.33.35 says at once that enums of enums are too large to write
+  out** (AGORA-2240): ten enums of eight variants in one another kept `certify`
+  busy for hours.
+
+- **Ending one value does not refuse the views of others in a struct that a function put together** (AGORA-2254): the compiler knows which part of its argument each came from.
+
+- **A closure that may be one of several releases each capture once** (AGORA-2254). One after the other, the drop of a capture they share was refused for what its own first release had changed.
+- **A closure parameter that a function keeps in a field, an element or a payload of its result may outlive what it captured** (AGORA-2254). Whoever stores a closure copies in what it captured, and what the closures in it captured, all the way down; the compiler knew it of the outermost one only and refused `@ Device { base \ → i { ^ ( send ) } }` handed back, once what `send` had captured was gone.
+
+- **nurl-cert 0.33.40 no longer refuses a loop that keeps its elements**
+  (AGORA-2259): `~ x a { ( vec_push [String] u x ) }` and a struct made of `x`
+  there. nurlc copies the element, and the term the checker reads has the copy
+  now.
+
+- **nurl-cert assumes no function whose signature would leave out a change**
+  (AGORA-2264): one that changes a Vec or a String through a slice it is
+  handed, and a caller of a closure that changes its argument and has no term.
+
+### Security
+
+- **What a closure does when it runs is known however deep it is held, and in however many places** (AGORA-2254). A program in safe code could read freed memory: a closure that grows a `Vec` or replaces an `Rc`'s payload, wrapped by other closures (three times in a function that hands it back, eight times in one expression, or in a loop, as a chain of middleware is), was run while a view of the same value was still in use, and the compiler no longer knew of the change. The same for closures of one maker in more than eight places of a value: ten handlers in a struct. Refused now, as the same closure without a wrapper always was. Take the view after the run, or a copy that owns its data.
+- **…and whoever runs it** (AGORA-2254): a function that reads a closure out of the `Rc` or the struct it was handed and runs the copy, or runs one of two, its own or the caller's; a closure that gives a captured binding another closure on some runs only; a closure that runs the ones it is handed, `( vec_each handlers \ ( @ v ) h → v { ( h ) } )`; a `% Drop` that runs the closure in its field, as a scope guard does. What these change was not known to the caller. Nor was it asked whether a closure that runs another reads, after that, a view of what the other changed: refused now. What it reads before, a token that is compared and then the handler is run, may change.
+- **A `% Drop` value that a closure captured is seen wherever the closure is released** (AGORA-2254): in a struct's field, a `Vec`, an option, an `Rc` or a `HashMap`, any number of closures or structs deep, and by whichever function lets go of it: one that takes the closure as a `sink`, gives an `inout` value another, or frees the container. And what such a value views is no longer forgotten once the closure has run. Its destructor could read what was released before it, or end what was still in use. Refused now: end the closure, or what holds it, first.
+- **What a literal holds stays until the views of it are done** (AGORA-2254). The fields of a literal that was written as a call's argument were released right after that call, whatever its result viewed: `( first ( view @ Shelf { ( load ) } ) )` read freed memory. They go now when the call that uses the view is done, or at the end of the statement. A view that is kept longer, bound or handed back, is refused: bind the literal first.
+- **A view in a struct field is known when a function hands that field on in another struct** (AGORA-2254). `@ pick O o → P { ^ @ P { . o w 2 } }` says that the result holds `. o w`; the caller knew only that it held something of `o`, looked for the views a field too deep, and accepted a read of one after its value had been released or given another. The same for a field stored into another argument, and for a closure in such a field. Refused now: read the view before its value goes, or hand back a copy that owns its data.
+- **A struct replaced through a second name of a part holds what was put into it** (AGORA-2254). `: ~ Shelf s ( shelf_of r )` is a copy of the part that it names; a view that a function put into it, through an `inout` parameter that it gave a whole new value, was held by `r` alone, and a read of it through `s` after its value had gone was accepted.
+
+### Known issues
+
+- **Rare shapes of safe code can still read or release a value wrongly.** All are
+  in earlier releases too, and the next release is for them;
+  `docs/LIMITATIONS.md` says how to stay clear of each:
+  - a value of a type with a destructor and no copy, handed back through several
+    calls, blocks or literals, can be released twice or too early (AGORA-2263);
+  - a closure or a `% Drop` value released inside a function, a container or a
+    trait object, a closure run by another one that was handed it, and a view
+    kept inside a handle: in some forms a view can be read after what it views
+    has changed or gone (AGORA-2270).
+- **Leaks where a panic is caught by `recover`** (AGORA-2255): what a closure, or an
+  argument made for the same call, holds can be lost. Nothing is read or freed wrongly.
+- **Right programs that are refused**: AGORA-1894 and the form of AGORA-2220, as in
+  0.109.1; and some closures whose capture has a `% Drop`, where the compiler
+  cannot tell that what the drop changes is not viewed (AGORA-2254).
+- **A large program of many small calls runs a few per cent slower built in parts**
+  than built whole (AGORA-2115, AGORA-1765); `NURL_SPLIT=0` builds it whole.
+
 ## [0.109.1] — 2027-01-01
 
 ### Added
@@ -126,8 +215,10 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
 
 ### Known issues
 
-- **No soundness hole is known open.** Closed in this release: AGORA-2212,
-  AGORA-2220, AGORA-2226, AGORA-2236.
+- **Holes found after this release** (AGORA-2254, AGORA-2263): safe code can read
+  or release a value too late or twice through closures, and through a struct's
+  field that a function hands on in another struct. Use 0.109.2. Closed in this
+  release: AGORA-2212, AGORA-2220, AGORA-2226, AGORA-2236.
 - **A right program is refused** (AGORA-1894): in an arm of a match on a
   temporary, a payload counts as used up after an inner scope in which a
   `: ~` name of a join only borrowed it (`: ~ H z ? c a ( mk )`). Until the
@@ -136,7 +227,8 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
 - **A right program is refused** (since AGORA-2220): a function that hands a
   literal of its argument back directly on one path and through a call on
   another, where the argument is a value of numbers with a `% Drop` and a
-  temporary. Name the argument first.
+  temporary. Name the argument first, or declare the parameter `sink`; where the
+  result goes on to a `sink` parameter only the latter helps.
 
 - **A large program of many small calls runs a few per cent slower built in parts**
   than built whole (AGORA-2115, AGORA-1765); `NURL_SPLIT=0` builds it whole.

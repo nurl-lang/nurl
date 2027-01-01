@@ -17,8 +17,12 @@
 #   UNCHECKED  no verdict: the build failed with no compile error, or the
 #              program did not run to its end (status 0) and no sanitizer
 #              says why;
-#   UNPAIRED   a note with no program, or a program with no note.
-# Exit status 1 on any verdict but OPEN, 2 on a setting it cannot use.
+#   WITHHELD   a note that says "The program is withheld until the fix ships."
+#              and has none: a way to corrupt memory in a release that people
+#              run is not published before its mend. Whoever mends it has the
+#              program, in the task; nothing here can tell that it is closed;
+#   UNPAIRED   another note with no program, or a program with no note.
+# Exit status 1 on any verdict but OPEN and WITHHELD, 2 on a setting it cannot use.
 #
 #   tools/fuzz/holes/open_check.sh             # every open hole
 #   tools/fuzz/holes/open_check.sh 1503 1508   # some tasks'
@@ -74,6 +78,7 @@ else
     for f in "$OPEN"/t*.md; do
         [ -f "$f" ] || continue
         compgen -G "${f%.md}.nu" >/dev/null || compgen -G "${f%.md}_*.nu" >/dev/null \
+            || { grep -qF "The program is withheld until the fix ships." "$f" && echo "WITHHELD  $(basename "$f")"; } \
             || { echo "UNPAIRED  $(basename "$f"): no program $(basename "${f%.md}.nu") beside it"; bad=$((bad+1)); }
     done
     for f in "$OPEN"/t*.nu; do
