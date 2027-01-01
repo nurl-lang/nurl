@@ -2502,12 +2502,23 @@ pnc1 a_slot_let_go_before_its_address_is_given "validated 0," '{s/^  \(%r[0-9]*\
 UAF="$(sed -n 's/^define .*@\(__nurl_fn\.__h2c_settings_ack[a-z0-9_]*\)(.*/\1/p' "$TMP/pnc.ll" | head -1)"
 pnc1 a_part_used_before_its_slot_is_let_go "$ONE" '' "$UAF"
 pnc1 a_part_used_after_its_slot_is_let_go "validated 0," '{/^  call void @__dropif_Vec__u8(i1 true, ptr %r2)$/d; s/^  %r[0-9]* = call .* @__nurl_fn\.__h2c_write_frame/  call void @__dropif_Vec__u8(i1 true, ptr %r2)\n&/}' "$UAF"
-# A value read out of a handle's memory and handed back is a borrow, as the summary says; the function's own is not
+# (AGORA-2237) A value read out of a handle's memory and handed back is a borrow, as the summary says; the function's own is not
 UAM="$ROOT/compiler/tests/mlkem_vectors.nu"
 "$NURLC" "$UAM" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$UAM" > "$TMP/pnc.core"
 pnc1 a_part_of_a_handle_lent "$ONE" '' __nurl_fn.mlkem_ek
 pnc1 a_new_value_where_a_part_of_a_handle_is_lent "validated 0," 's/^  ret %Vec__u8 \(%r[0-9]*\)$/  %zq = call %Vec__u8 @__nurl_clone_Vec__u8(%Vec__u8 \1)\n  ret %Vec__u8 %zq/' __nurl_fn.mlkem_ek
 pnc1 a_part_of_a_handle_lent_that_is_let_go "validated 0," 's/^  ret %Vec__u8 \(%r[0-9]*\)$/  call void @__nurl_fn.drop__Vec__u8(%Vec__u8 \1)\n&/' __nurl_fn.mlkem_ek
+# (AGORA-2238) The registration of an environment that is not there, or of a value with nothing in it, does nothing
+NUR="$ROOT/compiler/tests/ordmap_remove_key_destructor_panics.nu"; NUF="$ROOT/compiler/tests/panic_reclaims_closure_envs.nu"; NUG="$ROOT/compiler/tests/own_type_named_box.nu"
+"$NURLC" "$NUR" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUR" > "$TMP/pnc.core"
+pnc1 no_environment_in_the_journal "$ONE" '' __nurl_fn.take
+pnc1 an_environment_in_the_journal_that_may_be_one "validated 0," 's/^  store i8\* null, ptr \(%j[0-9]*\)$/  %zq = call i8* @nurl_closure_clone(i8* null)\n  store i8* %zq, ptr \1/' __nurl_fn.take
+"$NURLC" "$NUF" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUF" > "$TMP/pnc.core"
+pnc1 no_owner_in_the_frame_s_table "$ONE" '' __nurl_fn.run_job
+pnc1 an_owner_in_the_frame_s_table_that_may_be_one "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr %__jc,.*$/&\n  %zq = call i8* @nurl_closure_clone(i8* null)\n  store i8* %zq, i8** %r10/' __nurl_fn.run_job
+"$NURLC" "$NUG" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUG" > "$TMP/pnc.core"
+pnc1 a_value_with_nothing_in_it_in_the_journal "$ONE" '' __nurl_fn.drop__Box__i64
+pnc1 a_value_in_the_journal_under_another_s_release "validated 0," 's/ptr @__jglue_Box__i64)/ptr @nurl_jdrop_cloenv)/' __nurl_fn.drop__Box__i64
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

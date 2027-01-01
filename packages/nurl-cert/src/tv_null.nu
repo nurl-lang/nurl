@@ -1,0 +1,217 @@
+// tv_null.nu — closures' environments that are not there, for the drop validator (AGORA-2238)
+//
+// A closure that captures nothing has no environment: nurlc gives `null` for it. Where the
+// closure is an argument of a call, the slot it journals for the call holds that `null`:
+//
+//     store i8* null, ptr %j
+//     call void @nurl_journal_push_drop2(ptr %j, ptr null, ptr @nurl_jdrop_cloenv)
+//     … the call …
+//     call void @nurl_journal_forget_slot(ptr %j)
+//
+// and where a name has a closure that it only views, its owner slot does (`%own`), which the
+// frame's table names beside the closure's own:
+//
+//     store ptr %val, ptr %__jc1
+//     store ptr %own, ptr %__jc2
+//     call void @nurl_journal_push_drop2(ptr %__jc, ptr null, ptr @nurl_jframe_clo_drop)
+//
+// On a panic the runtime looks into the slot, finds `null` and lets nothing go (`nurl_jdrop_cloenv`
+// and `nurl_jframe_clo_drop`, runtime_core.c). So such a slot's registration does nothing on any
+// run, if no line of the function can put anything else in the slot. Each line that names it is
+// asked for that here; the registrations are left out of what the walk reads.
+//
+// The same holds of a value with nothing in it to release, whose type has a destructor that the
+// program's author wrote: `drop__T` journals its parameter while that code runs, under
+// `@__jglue_T`, which calls `@__nurl_fn.drop_glue__T`, which does nothing but return. The bodies of
+// both are read.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/hashmap.nu`
+$ `util.nu`
+$ `llvm_ir.nu`
+$ `tv_core.nu`
+
+// `f` without the registrations of slots that hold `null` on every run, or, for `glue`, of those of a
+// value with nothing in it (asked of a function whose walk does not follow its parameter: one that
+// does reads the registration as the owner's). None where it has no such.
+@ tz_norm TvCtx ctx LlMod m LlFn f b glue → ?LlFn {
+    ? ! ( __tz_any f glue ) { ^ @ ?LlFn { F } } {}
+    // (slot -> 1: every line met leaves `null` in it; 0: one may not)
+    : ( HashMap String i ) slot ( map_new [String i] )
+    : ( HashMap String i ) glued ( map_new [String i] )
+    : ~ b frame F
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( string_trim ( vec_at [String] ls j ) )
+            ? ( __tz_pushes l `nurl_jdrop_cloenv` ) { ( ll_map_set slot ( string_data ( __tz_slot l ) ) 1 ) } {}
+            : i gl ( nurl_str_find ( string_data l ) `, ptr @__jglue_` )
+            ? && ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) > gl 0 {
+                : String ty ( string_substr l + gl 15 - ( string_len l ) + gl 16 )
+                : String s ( __tz_slot l )
+                ? && && glue ( __tz_glue_empty ctx m ( string_data ty ) ) != 0 ( ll_map_get glued ( string_data s ) ) { ( ll_map_set glued ( string_data s ) 1 ) } { ( ll_map_set glued ( string_data s ) 0 ) }
+            } { ? ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) { ( ll_map_set glued ( string_data ( __tz_slot l ) ) 0 ) } {} }
+            ? && ( __tz_pushes l `nurl_jframe_clo_drop` ) ( string_eq ( __tz_slot l ) ( string_from `%__jc` ) ) { = frame T } {}
+            ? == 2 ( __tz_entry l ) { ( ll_map_set slot ( string_data ( __tz_stored l ) ) 1 ) } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ? && == 0 ( map_len [String i] slot ) == 0 ( map_len [String i] glued ) { ^ @ ?LlFn { F } } {}
+    : ( Vec b ) marks ( ll_marks slot )
+    : ~ b table T
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( string_trim ( vec_at [String] ls j ) )
+            ? && ( ll_names_marked ( string_data l ) slot marks ) ! ( __tz_leaves_null l ) {
+                : ( Vec String ) rs ( vec_new [String] )
+                ( ll_find_regs ( string_data l ) rs )
+                : ~ i k 0
+                ~ < k ( vec_len [String] rs ) {
+                    ? ( ll_map_has slot ( string_data ( vec_at [String] rs k ) ) ) { ( ll_map_set slot ( string_data ( vec_at [String] rs k ) ) 0 ) } {}
+                    = k + k 1
+                }
+            } {}
+            ? && ( string_contains l `%__jc` ) ! ( __tz_of_table l ) { = table F } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    // (the table: each owner slot it names)
+    = b 0
+    ~ && && frame table < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( string_trim ( vec_at [String] ls j ) )
+            ? && == 2 ( __tz_entry l ) != 1 ( ll_map_get slot ( string_data ( __tz_stored l ) ) ) { = table F } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    = table && frame table
+    : ~ b any F
+    : ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
+    = b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : LlBlock blk ( vec_at [LlBlock] . f blocks b )
+        : ( Vec String ) out ( vec_new [String] )
+        : ~ i j 0
+        ~ < j ( vec_len [String] . blk lines ) {
+            : String l ( string_trim ( vec_at [String] . blk lines j ) )
+            : b reg || ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) ( string_starts_with l `call void @nurl_journal_forget_slot(ptr %` )
+            ? || && reg || == 1 ( ll_map_get slot ( string_data ( __tz_slot l ) ) ) == 1 ( ll_map_get glued ( string_data ( __tz_slot l ) ) ) && table ( string_contains l `%__jc` ) { = any T } {
+                ( vec_push [String] out ( string_clone ( vec_at [String] . blk lines j ) ) )
+            }
+            = j + j 1
+        }
+        ( vec_push [LlBlock] nbs @ LlBlock { ( string_clone . blk label ) out } )
+        = b + b 1
+    }
+    ? ! any { ^ @ ?LlFn { F } } {}
+    ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread nbs ( vec_clone [String] . f slots ) } }
+}
+
+// Is `l` a registration of a slot whose release is `@glue`?
+@ __tz_pushes String l s glue → b {
+    : String end ( string_from `, ptr @` )
+    ( string_push_str end glue )
+    ( string_push_str end `)` )
+    ^ && ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) ( string_ends_with l ( string_data end ) )
+}
+
+// The slot that a registration, or its end, names.
+@ __tz_slot String l → String {
+    : i at ( nurl_str_find ( string_data l ) `(ptr %` )
+    ? < at 0 { ^ ( string_new ) } {}
+    : ~ i e + at 5
+    ~ && < e ( string_len l ) && != ( string_get l e ) 44 != ( string_get l e ) 41 { = e + e 1 }
+    ^ ( string_substr l + at 5 - e + at 5 )
+}
+
+// Of `store ptr %x, ptr %__jcK`, an entry of the frame's table: 1 where it names a closure's slot
+// (K odd), 2 where its owner's; 0 of any other line.
+@ __tz_entry String l → i {
+    ? ! ( string_starts_with l `store ptr %` ) { ^ 0 } {}
+    : i at ( nurl_str_find ( string_data l ) `, ptr %__jc` )
+    ? || < at 0 <= ( string_len l ) + at 11 { ^ 0 } {}
+    : ~ i e + at 11
+    ~ < e ( string_len l ) { ? || < ( string_get l e ) 48 > ( string_get l e ) 57 { ^ 0 } {} = e + e 1 }
+    ^ ? == 0 % ( string_get l - ( string_len l ) 1 ) 2 2 1
+}
+
+@ __tz_stored String l → String { ^ ( string_substr l 10 - ( nurl_str_find ( string_data l ) `, ptr %__jc` ) 10 ) }
+
+// Does line `l`, which names a slot of an environment, leave `null` in it?
+@ __tz_leaves_null String l → b {
+    ? ( string_starts_with l `store i8* null, ` ) { ^ T } {}
+    ? == 2 ( __tz_entry l ) { ^ T } {}
+    ? ( string_ends_with l ` = alloca i8*` ) { ^ T } {}
+    ? ( __tz_pushes l `nurl_jdrop_cloenv` ) { ^ ! ( string_contains l `, ptr %` ) } {}
+    ? ( string_starts_with l `call void @nurl_journal_forget_slot(ptr %` ) { ^ T } {}
+    ^ && ( string_starts_with l `%` ) ( string_contains l ` = load i8*, ` )
+}
+
+// Is `l`, which names the frame's table, one of the lines that nurlc writes of it?
+@ __tz_of_table String l → b {
+    ? || ( string_starts_with l `%__jc = alloca [` ) != 0 ( __tz_entry l ) { ^ T } {}
+    ? && ( string_starts_with l `store ptr inttoptr (i64 ` ) ( string_ends_with l ` to ptr), ptr %__jc` ) { ^ T } {}
+    ? && ( string_starts_with l `%__jc` ) ( string_contains l ` x ptr], ptr %__jc, i64 0, i64 ` ) { ^ ( string_contains l ` = getelementptr inbounds [` ) } {}
+    ^ || ( __tz_pushes l `nurl_jframe_clo_drop` ) ( string_starts_with l `call void @nurl_journal_forget_slot(ptr %__jc)` )
+}
+
+// Does `@__jglue_T`, `ty` being T, release nothing: is it the load and the call that nurlc writes, and
+// what it calls a function that returns?
+@ __tz_glue_empty TvCtx ctx LlMod m s ty → b {
+    : String jn ( string_from `__jglue_` )
+    ( string_push_str jn ty )
+    : String gn ( string_from `__nurl_fn.drop_glue__` )
+    ( string_push_str gn ty )
+    : i gi ( ll_map_get . ctx fn_ix ( string_data gn ) )
+    : i ji ( ll_map_get . ctx fn_ix ( string_data jn ) )
+    ? || < gi 0 < ji 0 { ^ F } {}
+    : ( Vec String ) gl ( __tz_body ( vec_at [LlFn] . m fns gi ) )
+    ? ! && == ( vec_len [String] gl ) 1 ( string_eq ( vec_at [String] gl 0 ) ( string_from `ret void` ) ) { ^ F } {}
+    : ( Vec String ) jl ( __tz_body ( vec_at [LlFn] . m fns ji ) )
+    ? != ( vec_len [String] jl ) 3 { ^ F } {}
+    : String call ( string_from `call void @` )
+    ( string_push_str call ( string_data gn ) )
+    ( string_push_str call `(%` )
+    ^ && && ( string_starts_with ( vec_at [String] jl 0 ) `%v = load %` ) ( string_starts_with ( vec_at [String] jl 1 ) ( string_data call ) ) ( string_eq ( vec_at [String] jl 2 ) ( string_from `ret void` ) )
+}
+
+// The lines of a function of one block.
+@ __tz_body LlFn f → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    ? != ( vec_len [LlBlock] . f blocks ) 1 { ^ out } {}
+    : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
+    : ~ i j 0
+    ~ < j ( vec_len [String] ls ) {
+        : String l ( string_trim ( vec_at [String] ls j ) )
+        ? > ( string_len l ) 0 { ( vec_push [String] out l ) } {}
+        = j + j 1
+    }
+    ^ out
+}
+
+// Does `f` register a closure's environment, a frame's table of them, or a destructor's parameter?
+@ __tz_any LlFn f b glue → b {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( string_starts_with l `  call void @nurl_journal_push_drop2(` ) || || ( string_ends_with l `@nurl_jdrop_cloenv)` ) ( string_ends_with l `@nurl_jframe_clo_drop)` ) && glue ( string_contains l `, ptr @__jglue_` ) { ^ T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}

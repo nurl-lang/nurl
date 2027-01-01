@@ -31,6 +31,7 @@ $ `tv_own.nu`
 $ `tv_says.nu`
 $ `tv_dead.nu`
 $ `tv_init.nu`
+$ `tv_null.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
@@ -6236,7 +6237,9 @@ $ `tv_init.nu`
     }
     : LlFn f02 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
     : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f02 ) { T g → g F → f02 }
-    : LlFn f05 ?? ( tow_same_flag m f03 ) { T g → g F → f03 }
+    // (AGORA-2238) the registration of what has nothing to release
+    : LlFn f06 ?? ? journal ( tz_norm ctx m f03 F ) @ ?LlFn { F } { T g → g F → f03 }
+    : LlFn f05 ?? ( tow_same_flag m f06 ) { T g → g F → f06 }
     // (AGORA-2156) a handle's destructor that lets its block go takes the handle over
     : LlFn f04 ?? ( tb_norm f05 m ctx ) { T g → g F → f05 }
     // (AGORA-2172) a value put into memory where another was taken out goes with the place
@@ -6251,6 +6254,13 @@ $ `tv_init.nu`
     : ~ TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
     // (what has no answer is read again as what follows says, one after the other)
     : ~ LlFn cur f00
+    // (AGORA-2238) a destructor's parameter with nothing in it to release
+    ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a journal registration of a slot the model does not track` ) {
+        ?? ( tz_norm ctx m cur T ) {
+            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            F → {}
+        }
+    } {}
     // (AGORA-2208) a value taken out of memory, whose place is left empty
     ? && == . r status 1 ! env_held {
         ?? ( tp_takes m ctx cur has ) {
