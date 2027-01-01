@@ -325,18 +325,6 @@ d="$TMP/lent/dup"; mkdir -p "$d"; cp packages/nurl-cert/tests/mem_dup_of_raw_tex
 if [ "$rc" = 0 ] && fn_why "$d/p.cert" "call of mem_dup" width
 then ok "mem_dup of raw text: assumed, no copy of it"
 else bad "mem_dup of raw text: expected assumed with its reason (certify rc $rc)"; fi
-# (AGORA-2244) what vec_get answers of numbers alone is no borrow: handed on,
-# and read after the Vec changed. vec_get of a struct has an assumed summary,
-# so the two functions are proved under it.
-d="$TMP/lent/lookup"; mkdir -p "$d"; cp packages/nurl-cert/tests/lookup_of_numbers_handed_on.nu "$d/p.nu"
-"$C" certify "$d/p.nu" "${CA[@]}" > "$d/certify.out" 2>&1; rc=$?
-if [ "$rc" = 0 ] && python3 - "$d/p.cert/manifest.json" <<'EOF'
-import json, sys
-fs = {f["name"]: f["status"] for f in json.load(open(sys.argv[1]))["coverage"]["functions"]}
-sys.exit(0 if fs["point_at"] == fs["main"] == "conditional" else 1)
-EOF
-then ok "a lookup of numbers handed on: accepted, each function under vec_get's summary"
-else bad "a lookup of numbers handed on: expected accepted (certify rc $rc)"; fi
 
 echo "== 1b. one Lean file, and the module way"
 # certify and verify check a bundle in one Lean file (Program.lean's

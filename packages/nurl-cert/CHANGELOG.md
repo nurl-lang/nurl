@@ -11,7 +11,6 @@
 - **An element of a Vec is handed back** (AGORA-2244): `@ at ( Vec Cell ) v i k → Cell { ^ ( vec_at [Cell] v k ) }`, of a Vec in a field of a parameter too, and on one path where the others hand back a value of the function's own. In packages/lua one such function, `slot`, kept 140 others out of the term; 418 of its 735 functions are assumed now, of 500.
 - **An element that owns something is stored over another** (AGORA-2244): `vec_set` and `vec_put` of a String, a struct, an enum, an option or a share, where only numbers had a term. Of a type with a destructor, of raw text, and of a payload that a match lends, they are assumed as before.
 - **A lookup's element outlives a push** (AGORA-2244): what `@ get ( Vec V ) v i k → V { ? >= k ( vec_len [V] v ) { ^ @ V { Nil } } {} ^ ( vec_at [V] v k ) }` hands back was refused after a `vec_push` onto `v`. A push moves the buffer, and not what an element owns. A function that hands back an element on every path had this already.
-- **What a lookup of numbers answers may be handed on** (AGORA-2244): `@ at ( Vec Point ) v i k → ?Point { ^ ( vec_get [Point] v k ) }`, Point of numbers, was refused. nurlc's summary said that the result is a borrow of `v`; of numbers alone it lends nothing, and the summary says so now. It needs a `nurlc` newer than v0.109.2.
 - **A part of an option that a call lent, handed back from a match two deep, is assumed and not refused** (AGORA-2244), as it is from the first match. nurlc copies it there, and its core IR does not say so yet (AGORA-2249).
 
 ## [0.33.38] — 2027-01-01

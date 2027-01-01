@@ -352,16 +352,6 @@ else
     bad "a keyword call takes no closure of the call before it" "$(cat "$WORK/kc.core")"
 fi
 
-# A lookup's answer handed on, of numbers alone, lends nothing (AGORA-2244);
-# of a text it is a borrow of the Vec.
-(cd "$ROOT" && "$NURLC" --emit-core compiler/tests/lookup_of_numbers_handed_on.nu) 2> /dev/null | grep -E '^sum	(point_at|text_at)	' > "$WORK/ln.core"
-if grep -qE '^sum	text_at	.*	ret_borrow=1' "$WORK/ln.core" && grep -qE '^sum	point_at	' "$WORK/ln.core" \
-    && ! grep -qE '^sum	point_at	.*	(ret_borrow|lkind|lsrc|retpart)=' "$WORK/ln.core"; then
-    note "a lookup of numbers handed on is no borrow" "ok"
-else
-    bad "a lookup of numbers handed on is no borrow" "$(cat "$WORK/ln.core")"
-fi
-
 # Two calls through closure values in one statement: the answer does not
 # depend on their order. Each call's pending rows join the statement's list
 # as words; glued onto the word before, the second call's were read a word
