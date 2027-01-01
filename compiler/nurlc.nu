@@ -1152,6 +1152,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_av_key -1  // av_make's key: an AV's four words, put in place
 : ~ i g_f_unw_h -1  // unw_any_holder's answer for the function being walked, -1 not asked yet
 : ~ i g_s_consumes 0  // …the parameters it takes over (a set)
+: ~ i g_f_copylits 0  // the literals with no copy that hold a copy of a borrowed value, and nothing that was made for them (a set, per function)
 : ~ i g_f_litlent 0  // the loans of bindings that a literal shows, where a call was given the literal and lent them out of it (a set, per function)
 : ~ i g_f_twice 0  // the parameters a literal or a call put into two places of one value (a set; __held_twice)
 : ~ i g_f_twice_ln 0  // …and the line of the first
@@ -16030,7 +16031,10 @@ inline @ __ek_word ( Vec i ) plain i w → i {
     ? & != 0 g_frozen_impls ( __thr_marked `Frozen##` ty ( __lty_base_name ty ) ) { = flags | flags ETF_FROZEN } {}
     : b shared & lib | | == base g_etn_Rc == base g_etn_Arc == base g_etn_Shared
     : b of_one | shared & lib | | | | == base g_etn_Channel == base g_etn_Locked == base g_etn_RwLocked == base g_etn_Deque == base g_etn_Set
-    ? & == ac 1 | of_one & == 0 ( et_at t ET_CLS ) ! ( __et_plain_pair t ty ) {
+    // (A program's own struct is one only where it has its `S_drop`: any other is its
+    // fields, `: Pr [A] { A a H h }`. Read as a handle, `h` was in none of its places, and
+    // `^ ( id @ ( Pr i ) { 3 h } )` handed the caller's value back as a new one. AGORA-2263)
+    ? & == ac 1 | of_one && == 0 ( et_at t ET_CLS ) && ! ( __et_plain_pair t ty ) || ( __ty_std_named ty ( __lty_base_name ty ) ) ( __is_libh ty ) {
         // a handle over one payload: `*` is the payload
         ( wv_put g_et + * t ET_W ET_E1 a0 )
         = flags | flags ETF_HANDLE
@@ -24152,6 +24156,7 @@ inline @ st_nextv i st i v → i {
     ? < src 0 { ^ } {}
     ? != 0 ( wv_at g_fx_lent src ) { ( wv_put g_fx_lent vid ( wv_at g_fx_lent src ) ) } {}
     ? ( fx_has src FX_CALL_MIXED ) { ( fx_set vid FX_CALL_MIXED ) } {}
+    ? && != g_f_copylits 0 ( sq_has g_f_copylits src ) { = g_f_copylits ( sq_add g_f_copylits vid ) } {}
     // (…and its callee's twice-named parameters: a join's arms add up)
     ? ( fx_has src FX_CALL_TWICE ) { ( fx_set vid FX_CALL_TWICE ) } {}
     // (…a block's tail alone: codegen copies the text such a call lent out of
@@ -36350,6 +36355,41 @@ inline @ st_nextv i st i v → i {
     }
 }
 
+// …or hand on a literal that holds a copy of a borrowed value (g_f_copylits) beside one
+// with no copy that it only borrows, `( id @ R { b h } )`? The copy is the literal's own, and
+// released with the result `h` would end as well; left alone, the copy is released by
+// no one. (Read there, `( see @ R { b h } )`, the literal ends with its statement.)
+@ __copied_lit_lent i av i sm i ops i name i line → v {
+    : ~ i k 0
+    ~ < k ( wv_len ops ) {
+        : i op ( wv_at ops k )
+        ? && && ( op_is_place op ) == ( pl_path op ) 0 && ( sq_has g_f_copylits ( pl_var op ) ) ( __sm_lends_handle sm k ) {
+            : i v ( __owner_lent av )
+            ? >= v 0 {
+                ( eng_err line + EG_NOCOPY EG_ADVISED ( nurl_str_cat4 `the result of '` ( bck_fn_show ( eng_str name ) ) `' is a literal that holds a copy of a borrowed value beside ` ( nurl_str_cat4 ( eng_vname v ) `, which it only borrows and which cannot be copied: released whole it would end ` ( eng_vname v ) ` too, and left alone the copy is released by no one. Hand the literal back itself, '^ @ T { … }', or take the parameter as 'sink'.` ) ) )
+                ^
+            } {}
+        } {}
+        = k + k 1
+    }
+}
+
+// An owner here, no temporary, of which `av` still lends a handle with no copy: -1 none.
+@ __owner_lent i av → i {
+    : i all ( sq_union ( av_loans av ) ( held_loans ( av_held av ) ) )
+    : ~ i k 0
+    ~ < k ( sq_len all ) {
+        : i l ( sq_at all k )
+        ? && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE {
+            : i v ( pl_var ( el_place l ) )
+            : i ty ( eng_ty_of ( el_place l ) )
+            ? && && >= v 0 != ( fv_kind v ) VK_TEMP && != ty ET_NONE && ( et_owning ty ) ! ( et_copyable ty ) { ^ v } {}
+        } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
 // The value of the rvalue at `at`, for a holder at `dest_depth` of type
 // `dest_ty`. `flags`: TF_COPY_OK, TF_LEND_OWNER, TF_NAMED. `dest`: the
 // variable that takes it, -1 none.
@@ -36429,6 +36469,7 @@ inline @ st_nextv i st i v → i {
         ? && && && > n 1 != dest_ty ET_NONE && ! ( et_copyable dest_ty ) ( et_owning dest_ty ) ( __sm_lends_two sm n ) { = given ( __call_temps_lent st sm ops ) } {}
         : ~ i av ( eng_apply_call st name sm ops at line dest )
         ? != given 0 { ( __call_half_lent av given name line ) } {}
+        ? && && != g_f_copylits 0 != dest_ty ET_NONE && ! ( et_copyable dest_ty ) ( et_owning dest_ty ) { ( __copied_lit_lent av sm ops name line ) } {}
         ? && && != dest_ty ET_NONE ! ( et_copyable dest_ty ) != ( av_loans av ) 0 { ( __note_lit_lent ( av_loans av ) ) } {}
         ? && && != dest_ty ET_NONE ! ( et_copyable dest_ty ) != ( av_held av ) 0 { ( __note_lit_lent ( held_loans ( av_held av ) ) ) } {}
         ? > g_ioq_n 0 { ( __eng_io_answer + at 3 n ) } {}
@@ -36527,6 +36568,7 @@ inline @ st_nextv i st i v → i {
             // (…and a borrowed value with a copy, in a literal that a call takes: codegen copied
             // it in there. AGORA-2263)
             ? && && && own_lit || == cown OW_P == cown OW_L != fty ET_NONE && && ( et_owning fty ) ! ( et_is_view fty ) ( et_copyable fty ) { = copied_in T } {}
+            ? && != g_f_copylits 0 && whole ( sq_has g_f_copylits ov ) { = copied_in T } {}
             : ~ b next F
             ? & & & & & != ty ET_NONE ( et_is_slc ty ) | == cown OW_O == cown OW_P != ( fv_kind ov ) VK_TEMP fplain ( et_owning fty ) {
                 // a slice literal owns its elements: one that names a
@@ -36812,12 +36854,11 @@ inline @ st_nextv i st i v → i {
                     } {}
                     ? & & ! next fown ( et_copyable fty ) {
                         ? own_lit { = copied_in T } {}
-                        ? && ! own_lit | param_parts agglend {
+                        ? | param_parts agglend {
                             // a part of a parameter, read in place: handed back
                             // as it is, the literal is a lend of the caller's
                             // value (no copy is made); taken by anything else,
-                            // it is copied there (at once, `own_lit`, in a literal
-                            // that has no copy itself)
+                            // it is copied there
                             = nc_loans ( sq_union nc_loans ( av_loans av ) )
                             = nc_alias ( sq_union nc_alias al )
                             ( fx_set dest FX_LENDCOPY )
@@ -36839,7 +36880,8 @@ inline @ st_nextv i st i v → i {
         // a value of its own beside the parameters it names whole: a struct
         // is dropped whole, so handed back it takes them over (`ret`)
         // (…as does a copy codegen made of a field it was given lent)
-        ? & have_dest | | & aggcopy ( fx_has dest FX_RET_AGG ) | owned_fresh copied_in != lent 0 { ( fx_set dest FX_LIT_MIXED ) } {}
+        ? & have_dest | | & aggcopy ( fx_has dest FX_RET_AGG ) owned_fresh != lent 0 { ( fx_set dest FX_LIT_MIXED ) } {}
+        ? && && copied_in ! owned_fresh == lent 0 { = g_f_copylits ( sq_add g_f_copylits dest ) } {}
         ? & uncopy_lent || owned_fresh != lent 0 {
             // a field of its own beside a part of a parameter it only borrows,
             // which cannot be copied: lent whole, the literal's own field is
@@ -36849,7 +36891,7 @@ inline @ st_nextv i st i v → i {
         // (a sealed representation's raw pointer into one of its own other
         // fields is its own, not a loan: rep_own_ptr_loans)
         ? & rawrep != held 0 { = held ( rep_own_ptr_loans st held dest ty wholes ) } {}
-        ? && && have_dest != 0 ( wv_at g_fx_nocopy dest ) || || owned_fresh copied_in != lent 0 { ( wv_put g_fx_nocopy dest | ( wv_at g_fx_nocopy dest ) NC_MIXED ) } {}
+        ? && && have_dest != 0 ( wv_at g_fx_nocopy dest ) || owned_fresh != lent 0 { ( wv_put g_fx_nocopy dest | ( wv_at g_fx_nocopy dest ) NC_MIXED ) } {}
         ? && && have_dest != held 0 && != ty ET_NONE ! ( et_copyable ty ) { ( __note_twice held line ) } {}
         ? != nc_loans 0 { ^ ( av_make OW_L nc_loans nc_alias held F ) } {}
         // (…a slice made from a pointer and a length, where the engine
@@ -40819,7 +40861,7 @@ inline @ st_nextv i st i v → i {
     = g_fc_loopseen ( im_new )
     ? != g_fc_cap_n 0 { ( wv_trunc g_el_cap 0 ) = g_fc_cap_n 0 } {}
     = g_fc_walking 0 = g_fc_wb_pairs 0 = g_fc_wbs 0
-    = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_arm_lends 0 = g_fc_twice 0 = g_f_twice 0 = g_f_twice_ln 0 = g_f_litlent 0
+    = g_fc_ret_watch -1 = g_fc_ret_changed 0 = g_fc_ret_fresh 0 = g_fc_arm_lends 0 = g_fc_twice 0 = g_f_twice 0 = g_f_twice_ln 0 = g_f_litlent 0 = g_f_copylits 0
     = g_fc_moved_vid -1 = g_fc_moved_own 0 = g_mo_vid -1
     = g_fc_line ( ef_at f EF_LINE )
     = g_s_handkeeps 0

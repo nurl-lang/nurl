@@ -898,6 +898,7 @@ class FnCheck:
         self.rh_now = set()      # the views a move made in this statement, of a moved value's buffer where that went (rehome_views; nurlc's g_rh_now)
         self.dep_loans = set()   # what a taken-over capture borrows: the closure depends on it, a part taken ends it (agora #887)
         self.blk_parts = {}      # a value block's temporary -> the parts of the block's own locals it was given a copy of
+        self.copy_lits = set()   # the literals with no copy that hold a copy of a borrowed value, and nothing made for them
         self.lit_lent = set()    # the loans of bindings a literal shows, where a call was given it and lent them out of it
         self.lit_arm_params = set()  # (line, parameter, field) of the joins that select a parameter in a literal handed back
         self.lit_boxed = set()   # …of those, the ones a variant's box holds it in
@@ -9032,6 +9033,8 @@ class FnCheck:
             self.call_lent[vid] = list(self.call_lent[src])
         if src in self.call_mixed:
             self.call_mixed.add(vid)
+        if src in self.copy_lits:
+            self.copy_lits.add(vid)
 
     def hands_back(self, st, op, vid):
         """Is `op` the result of a call that hands the binding `vid` back
@@ -9171,6 +9174,8 @@ class FnCheck:
             av = self.apply_call(st, rv, line, dest_vid)
             if given:
                 self.call_half_lent(av, given, rv[1], line)
+            if self.copy_lits and dest_ty is not None and self.T.owning(dest_ty) and not self.T.copyable(dest_ty):
+                self.copied_lit_lent(av, rv, line)
             if dest_ty is not None and not self.T.copyable(dest_ty):
                 # (the loans of bindings a literal shows, that the call was given and lent out of)
                 self.lit_lent |= {l for l in av.loans | hloans(av.held) if isinstance(l[0], tuple) and l[0][2:3] == ("lit",)}
@@ -9227,6 +9232,8 @@ class FnCheck:
                 # generation copied it in there, AGORA-2263)
                 if (own_lit and cur is not None and cur.own in ("P", "L") and fty is not None and fty[0] not in VIEW_TYPES
                         and self.T.owning(fty) and self.T.copyable(fty)):
+                    copied = True
+                if op[0] == "v" and not op[2] and op[1] in self.copy_lits:
                     copied = True
                 if (is_slc(ty) and cur is not None and cur.own in ("O", "P")
                         and self.fn.vars[op[1]].kind != "temp" and fty is not None and fty[0] not in VIEW_TYPES
@@ -9491,8 +9498,6 @@ class FnCheck:
                     if fty is not None and self.T.owning(fty) and fty[0] not in VIEW_TYPES and self.T.copyable(fty):
                         dv = self.fn.vars[dest_vid] if dest_vid is not None else None
                         if (dv is not None
-                                # (…at once, in a literal that has no copy itself)
-                                and not own_lit
                                 and ((dv.kind == "temp" or dv.name.startswith("%t")) and not av.call and not getattr(dv, "aggcopy", False)
                                      and av.alias and all(a[0] in self.pidx and a[1] for a in av.alias)
                                      # (…not, in a literal handed back, one
@@ -9531,7 +9536,9 @@ class FnCheck:
                           for i, op in enumerate(ops))
             # (…as does a copy codegen made of a field it was given lent, AGORA-1577)
             copied_in = dest_vid in self.ret_aggs and getattr(self.fn.vars[dest_vid], "aggcopy", False)
-            if dest_vid is not None and (owned_fresh or copied or lent or sunk_in or copied_in):
+            if dest_vid is not None and copied and not (owned_fresh or lent or sunk_in):
+                self.copy_lits.add(dest_vid)
+            if dest_vid is not None and (owned_fresh or lent or sunk_in or copied_in):
                 # a value of its own beside the parameters it names whole: a
                 # struct is dropped whole, so handed back it takes them over
                 # (`ret`)
@@ -9542,7 +9549,7 @@ class FnCheck:
                 # own field is released by no one; owned whole, the borrowed
                 # one is released twice (agora #635)
                 self.err(line, "a literal holds a value of its own beside one it only borrows, which cannot be copied")
-            if dest_vid is not None and dest_vid in self.lit_nocopy and (owned_fresh or copied or lent or sunk_in):
+            if dest_vid is not None and dest_vid in self.lit_nocopy and (owned_fresh or lent or sunk_in):
                 self.lit_beside.add(dest_vid)
             self.note_twice(dest_vid, ty, held, line)
             if nc_loans:
@@ -9787,6 +9794,25 @@ class FnCheck:
             if ty is not None and self.T.owning(ty):
                 self.err(line, f"the result of '{name}' takes over a temporary and only borrows "
                                f"{self.vname(v)} beside it")
+                return
+
+    def copied_lit_lent(self, av, rv, line):
+        """Is the result `av` of a call a literal it was given, that holds a copy of a
+        borrowed value beside one with no copy it only borrows?  Released whole it
+        would end that one as well, and left alone the copy would be released by
+        no one (nurlc's __copied_lit_lent)."""
+        _, name, ops, _site = rv
+        if not any(kind == "handle" and k < len(ops) and ops[k][0] == "v" and not ops[k][2] and ops[k][1] in self.copy_lits
+                   for k, _path, kind in self.summary(name)["lends"]):
+            return
+        for l in sorted(av.loans | hloans(av.held), key=repr):
+            if l not in self.loans or self.loans[l][1] != "handle":
+                continue
+            v, path = self.loans[l][0]
+            ty = self.ty_of_place((v, path)) if v >= 0 and self.fn.vars[v].kind != "temp" else None
+            if ty is not None and self.T.owning(ty) and not self.T.copyable(ty):
+                self.err(line, f"the result of '{name}' is a literal that holds a copy of a borrowed value beside "
+                               f"{self.vname(v)}, which it only borrows and which cannot be copied")
                 return
 
     def ret_sink_lent(self, st, av):
