@@ -73,7 +73,8 @@ PYTHONUTF8=1 python diagcmp.py --jobs 8 --tsv out.tsv # is the engine's first fi
 the repository root (`tools/fuzz/holes/<name>`).
 
 `--all` ends by comparing with `disagree.tsv`: a probe that agrees now is
-progress, and one that joined the list is named and fails the run.
+progress, and one that joined the list, or disagrees in another way than
+listed, is named and fails the run.
 `--write-list` rewrites the whole list from that run, new disagreements
 included, without reporting them: read a run without it first. A false
 accept there is not always a rule that is missing here: nurlc refuses some

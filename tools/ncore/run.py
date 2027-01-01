@@ -304,7 +304,8 @@ def disagreements(done, write):
     """The probes whose verdict the rules do not give yet are a list in the
     repository (disagree.tsv: probe, what is wrong): the work left, and the
     line a change to the rules is held to.  A probe that left the list is
-    progress; one that joined it is named, and the run fails."""
+    progress; one that joined it, or is wrong in another way than it was, is
+    named, and the run fails."""
     now = {n: st for n, st, _, _ in done if st != "agree"}
     path = os.path.join(HERE, LIST)
     if write:
@@ -327,7 +328,7 @@ def disagreements(done, write):
         print("    was", was[n], "now", now[n], n)
     if left:
         print("    (run with --write-list to take the", len(left), "that agree now off the list)")
-    return 1 if joined else 0
+    return 1 if joined or changed else 0
 
 
 if __name__ == "__main__":

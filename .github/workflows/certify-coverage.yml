@@ -93,10 +93,10 @@ jobs:
       - name: The reference checker's verdicts are the ones listed (AGORA-1450)
         if: ${{ matrix.part == 'rest' && !cancelled() }}
         run: python3 tools/ncore/run.py --all --jobs 4
-      # (1: some verdicts differ, which it prints. 2: a program got none.)
+      # (3: every one got its verdict, and some differ, which it prints.)
       - name: The ownership engine gives every probe a verdict (AGORA-1450)
         if: ${{ matrix.part == 'rest' && !cancelled() }}
-        run: python3 tools/ncore/engcmp.py --verdicts --jobs 4 || [ $? -eq 1 ]
+        run: python3 tools/ncore/engcmp.py --verdicts --jobs 4 || [ $? -eq 3 ]
       - name: Coverage
         if: ${{ !cancelled() }}
         env:
