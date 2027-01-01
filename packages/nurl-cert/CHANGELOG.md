@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.33.45] — 2027-01-01
+## [0.33.47] — 2027-01-01
 
 ### Fixed
 
@@ -19,6 +19,19 @@ A block of `nurl_alloc` that is never let go is still `validated`: raw memory is
 
 - **An environment in the panic journal that is the function's own** has an answer, where tv said that the model doesn't track the slot: about 60 more functions of 323 programs are `validated`.
 - **`nurl_closure_adopt_in`** (AGORA-2255), the runtime's adopt for an environment that has an owner already, is known.
+
+## [0.33.45] — 2027-01-01
+
+### Changed
+
+- Refuses a core IR of a format older than 7: it needs a nurlc that says `sharew`.
+- **The kernel builds the term of a program with a function that hands back raw text out of a parameter** (AGORA-2267). The translator took such a function and `C.Elab` did not, so the whole term rested on the translator.
+
+### Fixed
+
+- **A number written where an `Arc` shares it** (AGORA-2245). The stub of `slice_put` changes nothing through a borrow, so a program that writes a number into an `Arc`'s payload while another thread reads it was accepted with `--core-only`, M.race assumed. nurlc says of such a function that it changes what threads share (`sharew=1`), through any calls, and it has neither a term nor a stub now. No certificate without `--core-only` was wrong by it: nurlc refuses the program.
+- **A correct program was refused** (AGORA-2267) for a function whose raw text is its own on one path and a parameter's on another (`? > k 9 { ^ ( nurl_str_int k ) } {} ^ ( string_data … )`). Its callers hand it an owner cell now, as for a `String` answered so; nurlc says of such a function `retdyn=1`, `retost=1` and `lkind`.
+- **A function that hands on lent text was refused if the one that lends it is defined below** (AGORA-2266): nurlc says `ret_unowned=1` of it in either order now.
 
 ## [0.33.44] — 2027-01-01
 

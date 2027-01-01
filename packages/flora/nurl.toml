@@ -1,6 +1,6 @@
 [package]
 name = "flora"
-version = "0.3.0"
+version = "0.4.0"
 nurl-version = "0.108.0"
 license = "MIT OR Apache-2.0"
 description = "Plants of the north as real geometry, in pure NURL: species with what they need and how they look, grown for their age, their site, the light they stand in and the year. Meshes for a path tracer and light ones for a game."

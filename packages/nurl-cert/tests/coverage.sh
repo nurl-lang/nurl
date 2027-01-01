@@ -205,15 +205,6 @@ right = {
     # same loop, sorting the table in each round, runs clean under
     # AddressSanitizer; one that shortens it stops at the bounds check.
     'csv_filter_predicate_frees_the_rows_it_walks',
-    # One thread writes a number over a number, in memory that is there: nothing
-    # is released, lost or read late. nurlc's rule, that what an Arc shares is
-    # not written, is for the other threads, of which this program has none. With
-    # one it is a race that the model does not see: AGORA-2245, which takes this
-    # line out again. (certify without --core-only accepts neither.)
-    'arc_payload_changed_by_a_word_store_refused',
-    # The same by a foreign function, `read` into what an Arc shares, in a program
-    # of one thread (AGORA-2245, which takes this line out as well).
-    'foreign_write_into_a_frozen_view',
 }
 bad = []
 def error_line(path):

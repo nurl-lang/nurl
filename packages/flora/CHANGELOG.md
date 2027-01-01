@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0] — 2027-01-01
+
+- `fallen.nu`: what lies in a wood. `fallen_log` is a trunk of any age, from one in its bark to a low ridge
+  under moss, and `log_bend` says where its middle is, for what is to be met with; `root_plate` what a tree tears up when it goes over; `broken_stump` what stays when one breaks.
+- Twinflower creeps with round leaves in pairs and lifts two pink bells on a forked stalk; polypody has single
+  leathery leaves cut into fingers, and keeps to rock.
+- Feather mosses are small flat fronds one over the other, haircap and rose mosses stars on upright shoots. New:
+  the cup lichen Cladonia coccifera with its red rims, so there is one floor kind more.
+- **Breaking:** `Build` has the variants `Twin`, `Polypody`, `Feather`, `Star` and `Cup`; a match over all of its
+  variants takes them up.
+
 ## [0.3.0] — 2027-01-01
 
 - Reindeer lichens and Iceland moss are round cushions of fine stems that fork again and again, darker
