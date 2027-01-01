@@ -21,7 +21,7 @@ function levels(q) {
     return { scale: Math.round(20 * grows(0, 0.25, 0.35, 1)) / 20, dots: dots > plain ? plain + Math.round(4 * (dots - plain) * clamp((q - 0.62) / 0.08, 0, 1)) / 4 : dots,
         grass: q < 0.66 ? grows(0.25, 0.42, 14, 72) : grows(0.70, 0.85, 72, 160), floor: q < 0.66 ? grows(0.25, 0.42, 9, 34) : grows(0.70, 0.85, 34, 52),
         trees: q < 0.66 ? grows(0.35, 0.52, 22, 58) : grows(0.76, 0.93, 58, 150), water: q < 0.66 ? grows(0.35, 0.52, 45, 190) : grows(0.76, 0.93, 190, 300),
-        wood: q < 0.66 ? grows(0.45, 0.62, 120, 650) : grows(0.84, 1, 650, 6000) };
+        wood: q < 0.66 ? grows(0.45, 0.62, 120, 650) : grows(0.84, 1, 650, 6000), steady: q > 0.9 };
 }
 function fit_to(q) { fit.at = q; const v = levels(q); scale = v.scale; measured(v); }
 

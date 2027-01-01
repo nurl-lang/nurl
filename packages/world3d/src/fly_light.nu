@@ -16,7 +16,7 @@ layout(std140) uniform Frame {
     vec4 land;              // side, places a side, squares a side, haze
     vec4 sky_mix;           // between the two cloud pictures; cover; wind
     vec4 under;             // how much water there is over the eye, m; 0: the eye is in the air; where the map of paths begins, and one over its side
-    vec4 ages;              // how old the two cloud pictures are, s
+    vec4 ages;              // how old the two cloud pictures are, s; z: which picture of a round this is, for noise that is new in each
 };
 uniform sampler2D t_tread; uniform sampler2D t_height, t_water, t_normal, t_kinds, t_sky, t_cloud_a, t_cloud_b, t_shade, t_detail;
 uniform sampler3D t_noise;
@@ -33,7 +33,7 @@ vec3 strewing(vec2 p, float round, out vec2 to) {
     a = sqrt(a); return vec3(a, sqrt(b) - a, id);
 }
 // noise that is even on the screen
-float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+float grain(vec2 p) { return fract(52.9829189 * fract(dot(p + 5.588238 * ages.z, vec2(0.06711056, 0.00583715)))); }
 // how trodden the ground is, 0 … 1
 float trodden(vec2 xz) { vec2 q = (xz - under.yz) * under.w; return min(q.x, q.y) <= 0.0 || max(q.x, q.y) >= 1.0 ? 0.0 : textureLod(t_tread, q, 0.0).r; }
 vec2 to_uv(vec2 xz) { return (xz / land.x + 0.5) * ((land.y - 1.0) / land.y) + 0.5 / land.y; }
@@ -509,6 +509,28 @@ void main() { float shade = hill_shade(v_at.xz) * cloud_shade(v_at) * map_shade(
 in vec2 uv; out vec4 o; uniform sampler2D u_from; uniform vec2 u_step; uniform float u_first;
 void main() { vec3 c = vec3(0.0); for (int i = 0; i < 4; i++) { vec2 q = vec2((i & 1) == 0 ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0); vec3 s = min(texture(u_from, uv + q * u_step).rgb, vec3(60.0)); if (u_first > 0.0) { s *= smoothstep(0.8, 4.0, lum(s) * sun.w); } c += s; } o = vec4(c * 0.25, 1.0); }
 </script>
+<script type="x-shader" id="steady_f">
+// One picture out of several. Each is drawn a part of a pixel beside the last; here they are laid one over the other, each
+// place where it was then, so that there is more in the whole than in any of them: thin twigs are whole and flicker less.
+// What was there before and does not go with what is there now is left behind. (u_share: how much the new one counts;
+// u_loose: nothing moves meanwhile, a picture is being saved, and all of them are kept)
+in vec2 uv; out vec4 o; uniform sampler2D u_from, u_past; uniform highp sampler2D t_deep; uniform mat4 u_then; uniform vec4 u_size; uniform vec2 u_lens; uniform float u_share, u_loose;
+vec3 squeeze(vec3 c) { return c / (1.0 + lum(c) * sun.w); }
+vec3 release(vec3 c) { return c / max(1.0 - lum(c) * sun.w, 0.004); }
+// (between its places, along a curve that keeps edges)
+vec3 past(vec2 at) {
+    vec2 n = vec2(textureSize(u_past, 0)); vec2 p = at * n; vec2 c = floor(p - 0.5) + 0.5; vec2 f = p - c; vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f); vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)); vec2 w3 = f * f * (-0.5 + 0.5 * f); vec2 w12 = w1 + w2; vec2 t0 = (c - 1.0) / n; vec2 t3 = (c + 2.0) / n; vec2 t12 = (c + w2 / w12) / n;
+    vec4 s = vec4(textureLod(u_past, vec2(t12.x, t0.y), 0.0).rgb, 1.0) * w12.x * w0.y + vec4(textureLod(u_past, vec2(t0.x, t12.y), 0.0).rgb, 1.0) * w0.x * w12.y + vec4(textureLod(u_past, t12, 0.0).rgb, 1.0) * w12.x * w12.y + vec4(textureLod(u_past, vec2(t3.x, t12.y), 0.0).rgb, 1.0) * w3.x * w12.y + vec4(textureLod(u_past, vec2(t12.x, t3.y), 0.0).rgb, 1.0) * w12.x * w3.y; return max(s.rgb / s.a, 0.0);
+}
+void main() {
+    vec2 at = uv * u_size.xy + u_size.zw; ivec2 mid = ivec2(floor(at)); ivec2 top = ivec2(u_size.xy) - 1; vec4 sum = vec4(0.0); vec3 m1 = vec3(0.0); vec3 m2 = vec3(0.0); float z = 1.0;
+    for (int k = 0; k < 5; k++) { ivec2 q = mid + ivec2(k == 1 ? 1 : k == 2 ? -1 : 0, k == 3 ? 1 : k == 4 ? -1 : 0); vec2 r = vec2(q) + 0.5 - at; q = clamp(q, ivec2(0), top); vec3 c = squeeze(min(texelFetch(u_from, q, 0).rgb, vec3(90.0))); sum += vec4(c, 1.0) * (exp(-6.0 * dot(r, r)) + 1e-5); m1 += c; m2 += c * c; z = min(z, texelFetch(t_deep, q, 0).r); }
+    vec3 now = sum.rgb / sum.a; if (u_share >= 1.0) { o = vec4(release(now), 1.0); return; }
+    float far = u_lens.y / (z * 2.0 - 1.0 + u_lens.x); vec3 dir = (clip_to_dir * vec4(at / u_size.xy * 2.0 - 1.0, 0.0, 1.0)).xyz; vec4 was = u_then * vec4(eye.xyz + dir * far, 1.0); vec2 then = was.xy / was.w * 0.5 + 0.5; if (was.w <= 0.0 || min(then.x, then.y) < 0.0 || max(then.x, then.y) > 1.0) { o = vec4(release(now), 1.0); return; }
+    vec3 h = u_loose > 0.5 ? squeeze(texelFetch(u_past, ivec2(gl_FragCoord.xy), 0).rgb) : squeeze(past(then)); if (u_loose < 0.5) { m1 /= 5.0; vec3 wide = sqrt(max(m2 / 5.0 - m1 * m1, 0.0)) * 1.1 + 0.002; vec3 v = h - m1; vec3 a = abs(v) / wide; float over = max(a.x, max(a.y, a.z)); if (over > 1.0) { h = m1 + v / over; } }
+    o = vec4(release(mix(h, now, u_share)), 1.0);
+}
+</script>
 <script type="x-shader" id="bright_f">
 // how bright it is where one looks, as the eye has got used to it: a small picture of logarithms, followed slowly
 in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow; uniform vec3 u_now;
@@ -518,7 +540,12 @@ void main() {
 }
 </script>
 <script type="x-shader" id="tone_f">
-in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow, u_bright; uniform float u_fade;
+in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow, u_bright; uniform float u_fade, u_edge;
+// What several pictures together have lost of an edge is given back, and no more than lies beside it.
+vec3 edged() {
+    vec3 c = texture(u_from, uv).rgb; if (u_edge <= 0.0) { return c; } vec2 e = 1.0 / vec2(textureSize(u_from, 0)); vec3 a = texture(u_from, uv + vec2(e.x, 0.0)).rgb; vec3 b = texture(u_from, uv - vec2(e.x, 0.0)).rgb; vec3 d = texture(u_from, uv + vec2(0.0, e.y)).rgb; vec3 f = texture(u_from, uv - vec2(0.0, e.y)).rgb;
+    vec3 low = min(c, min(min(a, b), min(d, f))); vec3 top = max(c, max(max(a, b), max(d, f))); return clamp(c + (c - 0.25 * (a + b + d + f)) * u_edge, low, top);
+}
 // The eye gets used to the shade of a wood, about half the way; and a little of it in each part of what one sees, so
 // that there is something to see under the trees and in the sky over them at once.
 float used_to() {
@@ -526,7 +553,7 @@ float used_to() {
     float all = textureLod(u_bright, vec2(0.5), 9.0).r; return exp2(clamp((-2.7 - all) * 0.60, 0.0, 1.15) + clamp((all - near) * 0.18, -0.4, 0.55));
 }
 void main() {
-    vec3 c = texture(u_from, uv).rgb + textureLod(u_glow, uv, 0.0).rgb * 0.10; c *= sun.w * used_to(); vec2 q = uv - 0.5; c *= 1.0 - 0.45 * dot(q, q);
+    vec3 c = edged() + textureLod(u_glow, uv, 0.0).rgb * 0.10; c *= sun.w * used_to(); vec2 q = uv - 0.5; c *= 1.0 - 0.45 * dot(q, q);
     // a film's curve (Hable's fit of ACES, as Narkowicz has it), the colours kept apart
     c = mat3(0.84, 0.08, 0.08, 0.07, 0.86, 0.07, 0.05, 0.07, 0.88) * c; c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); c = mix(vec3(lum(c)), c, 1.14);
     c = mix(12.92 * c, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); o = vec4((c + (grain(gl_FragCoord.xy) - 0.5) / 255.0) * u_fade, 1.0);
