@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.33.34] — 2027-01-01
+## [0.33.35] — 2027-01-01
 
 ### Added
 
@@ -9,6 +9,7 @@
 ### Fixed
 
 - **A correct program was refused** (AGORA-2233) where such a name's value is changed through the name (`( string_push_str r … )`), or where the name is a parameter's payload or a value of its own in two joins, one in the other. The first is assumed now, by name, and the second checked.
+- **`certify` took hours on enums of enums** (AGORA-2240). The translator writes a type in full and walked each way down for every variable of the type: a program of 43 lines, ten enums of eight variants in one another, did not come to an end. A struct or an enum of more than a million bytes is `unsupported` now, by name, which takes under a second there. Nothing is lost by it: at six such levels (5 MB) Lean gave up after 11 minutes, and five (0.7 MB) are checked as before.
 
 ## [0.33.33] — 2027-01-01
 

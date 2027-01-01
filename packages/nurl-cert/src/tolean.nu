@@ -1867,6 +1867,12 @@ $ `marks.nu`
     ^ F
 }
 
+// (AGORA-2240) A type is written out in full: eight variants of the level below
+// at each of nine levels are 8^9 parts, each of them walked. So a struct or an
+// enum of over a million bytes has no type, and no type above it is built.
+// (Of a type of 700 kB Lean still checks the program, in half a minute.)
+@ __too_long String x → b { ^ > ( string_len x ) 1048576 }
+
 // _struct_ty: a struct, its fields nested in pairs to the right; `dt`:
 // a destructor struct's fields (dtor_field_ty), else lean_ty's. A raw
 // string field (`i8*`) is a view of the text it was made from in a
@@ -1896,6 +1902,7 @@ $ `marks.nu`
         = acc ( __f2 `(.prod % %)` ( string_data x ) ( string_data acc ) )
         = k - k 1
     }
+    ? ( __too_long acc ) { ^ @ !String String { F ( __f1 `type %: too large to write out` ( string_data . ( vec_at [CoreTy] . . m ir tys fs ) name ) ) } } {}
     ^ @ !String String { T acc }
 }
 
@@ -2454,6 +2461,7 @@ $ `marks.nu`
         = acc ( __f2 `(.sum % %)` ( string_data ( vec_at [String] ps q ) ) ( string_data acc ) )
         = q - q 1
     }
+    ? ( __too_long acc ) { ^ @ !String String { F ( __f1 `type %: too large to write out` t2 ) } } {}
     : ?b hit ( vec_pop [b] . t rvhit )
     ( __exp_pop t )
     : b rec ?? hit { T h → h F → F }
@@ -2464,7 +2472,6 @@ $ `marks.nu`
     ^ @ !String String { T acc }
 }
 
-// lean_ty: an IR type as an A2 type.
 // (AGORA-1625) The type of an option's or a result's payload: `__lean_ty`'s,
 // or, of a slice of numbers, the buffer that the enum owns (a literal moves
 // into it, and its drop releases it). (C.Elab's payR.)
@@ -2473,6 +2480,7 @@ $ `marks.nu`
     ^ ( __lean_ty m t ty )
 }
 
+// lean_ty: an IR type as an A2 type.
 @ __lean_ty TlMod m inout TlSt t s ty → !String String {
     : String ls ( __lstrip_pct ty )
     ? | ( __int_ty ( string_data ls ) ) ( __sc ty ) {
