@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.0] — unreleased
+## [0.3.0] — 2027-01-01
 
 - Mires (`mires.nu`, `Plan.mires`, 0 … 1; 0, as `plan_new` has it, leaves the land as it was):
   small waters grown over, and plains of some hundred metres round them with a net of strings,
@@ -9,7 +9,7 @@
   paths between them (`places_of`, `path_between`, `places_level`).
 - **Breaking:** `Plan` has a field `mires`; who writes the struct out adds it at the end.
 
-## [0.2.0] — unreleased
+## [0.2.0] — 2027-01-01
 
 - **Breaking:** `tree.nu` and `sprig.nu` are in the package `flora`. Write
   `deps/flora/src/tree.nu` for `deps/worldgen/src/tree.nu`, likewise `sprig.nu`, and add
