@@ -268,6 +268,7 @@ $ `tv_own.nu`
         ? ( string_starts_with l ( string_data def ) ) { ^ ( string_trim ( string_substr l ( string_len def ) - ( string_len l ) ( string_len def ) ) ) } {}
         ? ! ( string_starts_with l `  %` ) { ^ ( string_new ) } {}
         ? && ( string_contains l `call ` ) ! ( string_contains l ` = call i1 @__nurl_view_take(` ) { ^ ( string_new ) } {}
+        ? || || ( string_contains l `invoke ` ) ( string_contains l `atomicrmw ` ) ( string_contains l `cmpxchg ` ) { ^ ( string_new ) } {}
         = k - k 1
     }
     ^ ( string_new )

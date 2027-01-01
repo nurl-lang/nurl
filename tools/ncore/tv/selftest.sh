@@ -2506,6 +2506,7 @@ pnc1 a_part_used_after_its_slot_is_let_go "validated 0," '{/^  call void @__drop
 # …one of the parameter that the summary names (its `lkind` made to name the other)
 HGS="$(sed -n 's/^define .*@\(__nurl_fn\.__h2c_get_stream[a-z0-9_]*\)(.*/\1/p' "$TMP/pnc.ll" | head -1)"
 pnc1 a_part_of_the_parameter_that_is_lent "$ONE" '' "$HGS"
+pnc1 a_part_of_memory_that_may_be_gone "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  call void @__nurl_fn.vec_put_back__H2CStream(%Vec__H2CStream %r2, i64 0, %H2CStream zeroinitializer)\n&/' "$HGS"
 pnc1 a_part_of_memory_at_an_address_that_is_another_s_number "validated 0," 's/^  ret %H2CStream %r[0-9]*$/  %zq = inttoptr i64 %.idx to %H2CStream*\n  %zr = load %H2CStream, %H2CStream* %zq\n  ret %H2CStream %zr/' "$HGS"
 sed -i "s/^\(sum\t${HGS#__nurl_fn.}\t.*\tlkind=\)20/\102/" "$TMP/pnc.core"
 pnc1 a_part_of_another_than_the_one_that_is_lent "validated 0," '' "$HGS"

@@ -2076,7 +2076,28 @@ $ `tv_take.nu`
     ? < j 0 { ^ F } {}
     : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls j ) ) )
     ? || != . ld status 1 ( __tv_in_frame pi ( string_data . ld ptr ) ) { ^ F } {}
-    ^ ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by 0 )
+    ^ && ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by 0 ) ( __tv_changes_nothing ctx pi )
+}
+
+// Does the function call nothing that may change what a parameter of its own holds, or take one over? (An
+// address read before such a call may be of memory that is gone after.)
+@ __tv_changes_nothing TvCtx ctx TvPtrInfo pi → b {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . pi all_lines ) {
+        : s l ( string_data ( vec_at [String] . pi all_lines k ) )
+        ? || || >= ( nurl_str_find l `atomicrmw ` ) 0 >= ( nurl_str_find l `cmpxchg ` ) 0 >= ( nurl_str_find l `invoke ` ) 0 { ^ F } {}
+        ? >= ( nurl_str_find l `call ` ) 0 {
+            : LlCall c ( ll_parse_call l )
+            ? ! . c has_callee { ^ F } {}
+            ? ! ( string_starts_with . c callee `@nurl_journal_` ) {
+                : i si ( ll_map_get . ctx sink_of ( string_data ( string_substr . c callee 1 - ( string_len . c callee ) 1 ) ) )
+                ? < si 0 { ^ F } {}
+                ? || > ( vec_len [i] ( vec_at [( Vec i )] . ctx chg_idxs si ) ) 0 > ( vec_len [i] ( vec_at [( Vec i )] . ctx sink_idxs si ) ) 0 { ^ F } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
 }
 
 // Is `r` a handle made around an address that is kept as a number, and of nothing else
@@ -3572,7 +3593,7 @@ $ `tv_take.nu`
     ? || || ( ll_map_has d `nurl_slice_drop_dtor` ) ( ll_map_has d `nurl_closure_slice_drop` ) ( ll_map_has d `nurl_journal_push` ) { ^ T } {}
     ? || || ( ll_map_has d `nurl_journal_push_drop2` ) ( ll_map_has d `nurl_journal_forget` ) ( ll_map_has d `nurl_journal_forget_slot` ) { ^ T } {}
     ? || || ( ll_map_has d `nurl_ret_owned_set` ) ( ll_map_has d `nurl_ret_owned_get` ) ( ll_map_has d `memcpy` ) { ^ T } {}
-    ? ( ll_map_has d `nurl_free_nonnull` ) { ^ T } {}
+    ? || || ( ll_map_has d `nurl_free_nonnull` ) ( ll_map_has d `nurl_jdrop_cloenv` ) ( ll_map_has d `nurl_jframe_clo_drop` ) { ^ T } {}
     ^ F
 }
 
