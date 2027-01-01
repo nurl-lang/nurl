@@ -67,6 +67,8 @@ $ `panics.nu`
     ( nurl_print `  --model          certify: state F.model too, the program's functional model\n` )
     ( nurl_print `                   (Model.lean: what main computes and prints; its check costs what\n` )
     ( nurl_print `                   the kernel's run of main costs)\n` )
+    ( nurl_print `  --core-only      certify, verify: judge the core IR of a program that nurlc refuses to\n` )
+    ( nurl_print `                   compile, too. Such a bundle is of no binary; for tests of the checker\n` )
     ( nurl_print `  --foreign        panics: print the callee names outside the IR to ask nurlc about\n` )
     ( nurl_print `  --rebuild        verify: make Program.core, Program.lean (and Model.core) from the\n` )
     ( nurl_print `                   sources again with nurlc and the translator, and compare them\n` )
@@ -88,6 +90,7 @@ $ `panics.nu`
     ( args_flag p `journal` 0 `tv: check panic journal registrations (D1)` )
     ( args_flag p `verbose` 0 `tv: print unsupported functions` )
     ( args_flag p `model` 0 `certify: state F.model too, the program's functional model (Model.lean)` )
+    ( args_flag p `core-only` 0 `certify, verify: judge a program that nurlc refuses to compile, too` )
     ( args_flag p `foreign` 0 `panics: print the callee names outside the IR to ask nurlc --may-panic= about` )
     ( args_opt p `out` 111 `DIR` `the bundle` )
     ( args_opt p `graph` 0 `FILE` `report: write graph.json, the architecture map's data (needs the bundle's Program.core)` )
@@ -179,7 +182,7 @@ $ `panics.nu`
     : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
     : String root ( __opt_abs p `root` `` ( string_data cwd ) )
     : b model ( args_present p `model` )
-    : CertOpts o @ CertOpts { src out prof nurlc formal lean binary stdlib root llvm_ir obj cc cc_flags nurlc_target model }
+    : CertOpts o @ CertOpts { src out prof nurlc formal lean binary stdlib root llvm_ir obj cc cc_flags nurlc_target model ( args_present p `core-only` ) }
     ^ ( cert_certify o )
 }
 
@@ -194,7 +197,7 @@ $ `panics.nu`
     : String stdlib ( __opt_abs p `stdlib` `NURL_STDLIB` ( string_data sl_dflt ) )
     : String cwd ?? ( env_cwd ) { T c → c F _ → ( string_from `.` ) }
     : String root ( __opt_abs p `root` `` ( string_data cwd ) )
-    : VerOpts o @ VerOpts { bundle binary formal lean rebuild nurlc stdlib root }
+    : VerOpts o @ VerOpts { bundle binary formal lean rebuild nurlc stdlib root ( args_present p `core-only` ) }
     ^ ( cert_verify o )
 }
 

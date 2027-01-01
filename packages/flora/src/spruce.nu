@@ -41,9 +41,9 @@ $ `species.nu`
 // Where and how it grows. `closed`: 0 alone, 1 in a dense wood. `comb`: how its twigs hang,
 // 0 level like a plate, 1 straight down like a comb; spruces differ in that from birth. The
 // light is from +x, by `lit`: 0 the same from all sides, 1 all of it from there.
-: SpruceWays { Habitat site f years f closed f comb f lit i seed }
+: SpruceWays { Habitat site f years f closed f comb f lit f beard i seed }
 
-@ spruce_ways Habitat site f years f closed i seed → SpruceWays { ^ @ SpruceWays { site years closed ( rand_between seed 61 0.35 1.0 ) + 0.22 * 0.45 closed seed } }
+@ spruce_ways Habitat site f years f closed i seed → SpruceWays { ^ @ SpruceWays { site years closed ( rand_between seed 61 0.35 1.0 ) + 0.22 * 0.45 closed * ( f_smoothstep 40.0 130.0 years ) + 0.35 * 0.65 closed seed } }
 
 : SpruceTree {
     SpruceWays ways
@@ -434,6 +434,25 @@ $ `species.nu`
                 } {}
                 = s + s 1
             }
+        } {}
+        = k + k 1
+    }
+    // ── beards of lichen, from limbs that are old or dead: grey-green ones and dark ones ──
+    : i beards # i * . . t ways beard ? . w needles 260.0 # f / . w most 90
+    = k 0
+    ~ & < k beards > ( spruce_limbs t ) 0 {
+        : i limb # i ( luck l 0.0 * 0.72 # f ( spruce_limbs t ) )
+        : i s0 ( vec_at [i] . t first limb )
+        : i n1 - ( vec_at [i] . t first + limb 1 ) s0
+        : i s + s0 # i * # f n1 ? ( vec_at [b] . t alive limb ) ( luck l 0.10 0.85 ) ( luck l 0.0 0.14 )
+        : f long ( luck l 0.10 0.42 )
+        : f turn ( luck l 0.0 6.28 )
+        : f dark ( luck l 0.0 1.0 )
+        ? & > n1 0 >= * 2.0 ( spruce_limb_radius ( vec_at [f] . t long limb ) ) thin {
+            : V3 a ( v3_mad ( vec_at [V3] . t from s ) ( vec_at [V3] . t dir s ) * ( luck l 0.0 1.0 ) ( vec_at [f] . t len s ) )
+            : i v ( part_vertices shoot )
+            ( blade shoot a ( v3_add a ( v3 * 0.10 * long ( float_cos turn ) - 0.0 long * 0.10 * long ( float_sin turn ) ) ) ( v3 ( float_cos turn ) 0.0 ( float_sin turn ) ) ( v3 - 0.0 ( float_sin turn ) 0.0 ( float_cos turn ) ) * long 0.30 0.35 0.0 )
+            ( paint_from shoot v ? < dark 0.3 ( v3 0.060 0.048 0.032 ) ( v3_scale ( v3 0.205 0.235 0.150 ) ( luck l 0.8 1.15 ) ) )
         } {}
         = k + k 1
     }

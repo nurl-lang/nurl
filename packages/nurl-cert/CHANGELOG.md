@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.36] — 2027-01-01
+
+### Changed
+
+- **A program that nurlc refuses is not `accepted`** (AGORA-1983). certify judges the core IR, which a program has that nurlc refuses to compile, too, and said `accepted` of it where the checker takes its term, with no word that there is no binary. It is `unsupported` now, with nurlc's first error (exit 2). What the memory model does not say is thereby no hole in a certificate: that what an `Arc` shares may not be written, for one. verify refuses an accepted bundle without LLVM IR. `--core-only` judges the core IR alone, as before, for tests of the checker.
+
 ## [0.33.35] — 2027-01-01
 
 ### Added

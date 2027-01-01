@@ -1,6 +1,19 @@
 # Changelog
 
-## [0.2.0] — unreleased
+## [0.3.0] — 2027-01-01
+
+- People have been there, but seldom: an open hut one can walk into, lean-tos with a fireplace,
+  boats rotting on the shore, paths between them, and boards over wet ground. Huts, lean-tos and
+  paths are on the map (`src/built.nu`).
+- No two trees are alike: each has its own girth, lean and tint. Dead pines stand silver among the
+  living, old spruces have beards of lichen, and moss and lichens grow on trunks and stones.
+- A tenth of the land is mire: open bogs with pools, strings and islands of wood.
+- On foot (`R`, or Run on the page): somebody of 1.70 m walks, runs, jumps, falls, wades, swims
+  and dives there. Feet hold on slopes up to some 43 degrees and slide on steeper ones; trunks
+  and stones are in the way.
+- `M` unfolds a topographic map of the world at 1:25 000, without the place where one stands.
+
+## [0.2.0] — 2027-01-01
 
 - `world3d fly`: a made world in real time in the browser, flown through with mouse and keys,
   two sticks on a phone's glass, or a game pad. Its woods are of the sixteen species of `flora`,
@@ -10,7 +23,7 @@
 - `--name`: other names that `view` and `fly` are asked for by, as behind a proxy.
 - **Breaking:** `view_serve` takes those names as its last argument; write `` `` `` for none.
 
-## [0.1.1] — unreleased
+## [0.1.1] — 2027-01-01
 
 - Woods come from worldgen 0.2: trees stand straight, as most do, and only one in two hundred is
   bent. The same seed gives the same land and waters as before.

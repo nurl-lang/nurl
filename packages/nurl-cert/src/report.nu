@@ -192,6 +192,11 @@ $ `coverage.nu`
 
 // When the manifest records a binary, its hash is checked too — against
 // the path the reader gives with --binary (verify checks it only then).
+@ rp_t_check_core_only b fi → s {
+    ^ ? fi `  nurlc ei käännä tätä ohjelmaa: todistus koskee vain sen ydinkoodia, eikä binääriä ole. Siksi --core-only.`
+    `  nurlc refuses to compile this program: the certificate is of its core IR alone, and there is no binary. Hence --core-only.`
+}
+
 @ rp_t_check_bin b fi → s {
     ^ ? fi `  Myös tallennetun binäärin tiiviste tarkistetaan --binary-valinnalla annettua polkua vasten.`
     `  The recorded binary's hash is checked too, against the path given with --binary.`
@@ -953,6 +958,10 @@ $ `coverage.nu`
     ( string_push_char o 96 )
     ( string_push_str o `nurl verify <bundle>` )
     ? hasbin { ( string_push_str o ` --binary <binary>` ) } {}
+    // (AGORA-1983) an accepted bundle of a program nurlc refuses: verify takes
+    // it only when told that there is no binary
+    : b coreonly & ( nc_is ( mj_get_str m `program.verdict` ) `accepted` ) == 0 ( string_len ( mj_get_str m `hashes.llvm_ir` ) )
+    ? coreonly { ( string_push_str o ` --core-only` ) } {}
     ( string_push_char o 96 )
     ( string_push_str o ( rp_t_check1a fi ) )
     ( string_push_char o 96 )
@@ -967,6 +976,10 @@ $ `coverage.nu`
     ( string_push_str o `- ` )
     ( string_push_str o ( rp_t_check_root fi ) )
     ( string_push_str o `\n` )
+    ? coreonly {
+        ( string_push_str o ( rp_t_check_core_only fi ) )
+        ( string_push_str o `\n` )
+    } {}
     ? hasbin {
         ( string_push_str o ( rp_t_check_bin fi ) )
         ( string_push_str o `\n` )

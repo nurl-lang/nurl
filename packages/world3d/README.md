@@ -82,10 +82,22 @@ over a million trees, with more mountains beyond.
 | Shift | fast |
 | wheel | sets the speed |
 | `[`, `]` | the time of day |
+| R | goes on foot, and back to flying |
+| M | the map |
 | P | saves what is seen as a PNG, as sharp as the screen, with nothing over it |
 | F | shows and hides the numbers: what a picture takes, how long the way to the server and back is, how the world came |
 
-One goes through trees but not through the ground. A phone has two sticks on the glass: the
+Flying, one goes through trees but not through the ground. On foot (`R`, or Run on the page;
+`?mode=run`; who begins so, begins in front of a hut) one is 1.70 m tall and has weight: W A S D walk, Shift runs, the right mouse button
+or Space jumps. Feet hold on slopes up to some 43 degrees; steeper ones one slides down, and off a
+cliff one falls. Trunks and stones are in the way. In water one wades, then swims; C, or swimming
+where one looks, dives.
+
+The map is a topographic one at 1:25 000 (four centimetres of the screen are a kilometre): contours
+every 5 m, water, woods, mires, cliffs, and names for the larger hills and lakes. Where one
+stands is not on it.
+
+A phone has two sticks on the glass: the
 left one flies where one looks, back and sideways, the faster the further it is pushed; the
 right one looks around, as a finger on the picture does. A game pad's sticks do the same, with
 R2 and L2 to go up and down and L1 or R1 fast.
@@ -97,10 +109,9 @@ far there is grass, and how sharp the picture is; a phone begins with less.
 The page needs WebGL 2 and draws all of it itself. The server makes a world once, sends it in one
 piece of some 22 MB and keeps the last three. A world takes some 18 s to make on an RTX 4090.
 
-On a GeForce GTX 970 at 1920 × 1080 a flight low through the woods and up over them
-(`?seed=7&bench=1500` in the address runs it and shows its numbers) takes the card 5.3 ms a
-picture, 8.9 ms at the 95th percentile. Where the card is slower the page draws fewer
-pixels.
+On a GeForce GTX 970 at 1920 × 1080 a walk along a path in the woods takes the card 9 ms a picture,
+a flight low over the same way 10 ms, one 60 m up 6 ms. Where the card is slower than the screen
+the page draws fewer pixels.
 
 `fly_pack` in `src/fly.nu` gives the same world as bytes to a game with a page of its own,
 and `fly_wire` what this page is sent; in the page `land_at(x, z)` and `surface_at(x, z)` are the
@@ -110,7 +121,7 @@ heights to stand on.
 
 ```toml
 [dependencies]
-world3d = "^0.1"
+world3d = "^0.3"
 scene3d = "^0.1"
 ```
 
@@ -144,6 +155,10 @@ $ `deps/world3d/src/studio.nu`
 | `src/script.nu` | scripts |
 | `src/fly.nu` | a made world as lists of numbers for a graphics card |
 | `src/fly_wire.nu` | the same, made small for a network |
+| `src/fly_page.nu`, `src/fly_light.nu` | the page that draws it, and its shaders |
+| `src/built.nu` | the hut, the lean-to, the boat, the boards |
+| `src/fly_walk.nu` | going there on foot |
+| `src/fly_map.nu` | its map |
 
 The packages under it stand on their own: `scene3d` (the scene), `pathtrace` (light),
 `model3d` (files), `worldgen` (land and plants), `physics3d`, `fluid3d`, `video`,

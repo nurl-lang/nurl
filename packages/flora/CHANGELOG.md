@@ -1,6 +1,14 @@
 # Changelog
 
-## [0.1.0] — unreleased
+## [0.2.0] — 2027-01-01
+
+- Dead pines that still stand: `pine_dead`, and `pine_weathered` for their silver wood.
+- Beards of lichen on old spruces.
+- Pines seen from afar take half the triangles for trunk and limbs.
+- **Breaking:** `SpruceWays` has a field `beard`, how much lichen hangs from its limbs.
+  `spruce_ways` sets it by age; who writes the struct out adds it before `seed`.
+
+## [0.1.0] — 2027-01-01
 
 Requires NURL 0.108.0.
 
