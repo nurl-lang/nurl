@@ -279,10 +279,19 @@ $ `sprig.nu`
     ( vec_push [Limb] . g limbs @ Limb { kind @ Aff { ( v3_scale x s ) ( v3_scale yy s ) ( v3_scale z s ) ( __trunk_at g y ) } len } )
 }
 
-@ growth_new Species sp f height i seed → Growth {
+// A tree as most are: its trunk straight but for a hand's breadth.
+@ growth_new Species sp f height i seed → Growth { ^ ( growth_bent sp height seed 1.0 ) }
+
+// How many trees of a wood are bent for good, by snow, wind or a slope that crept.
+: f BENT_SHARE 0.005
+
+// …and what they look like: `crook` times as far from straight as others.
+: f BENT_CROOK 9.0
+
+@ growth_bent Species sp f height i seed f crook → Growth {
     : ~ Luck l ( luck_new + seed 5000 )
     : ~ Growth g @ Growth { sp height 0.0 ( vec_new [V3] ) ( vec_new [f] ) ( vec_new [Limb] ) ( vec_new [f] ) }
-    : f bend ?? sp { Spruce → 0.004 Pine → 0.016 Birch → 0.022 }
+    : f bend * crook ?? sp { Spruce → 0.0006 Pine → 0.0018 Birch → 0.0026 }
     : f girth * height ?? sp { Spruce → 0.0105 Pine → 0.0105 Birch → 0.0082 }
     : i n 25
     : ~ i k 0

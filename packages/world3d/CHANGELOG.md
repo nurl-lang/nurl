@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0] — unreleased
+
+- `world3d fly`: a made world in real time in the browser, flown through with mouse and keys,
+  two sticks on a phone's glass, or a game pad. Its woods are of the sixteen species of `flora`,
+  each where its soil, water and latitude let it grow, with dwarf shrubs, ferns, grasses, herbs
+  and mosses under them, and reeds and water lilies in the shallows. P saves what is seen as a
+  PNG. `fly_pack` (`src/fly.nu`) gives such a world as bytes.
+- `--name`: other names that `view` and `fly` are asked for by, as behind a proxy.
+- **Breaking:** `view_serve` takes those names as its last argument; write `` `` `` for none.
+
+## [0.1.1] — unreleased
+
+- Woods come from worldgen 0.2: trees stand straight, as most do, and only one in two hundred is
+  bent. The same seed gives the same land and waters as before.
+
 ## [0.1.0] — 2026-12-30
 
 Requires NURL 0.109.0.

@@ -9,7 +9,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/float.nu`
 $ `deps/scene3d/src/scene3d.nu`
-$ `sprig.nu`
+$ `deps/flora/src/sprig.nu`
 $ `world.nu`
 
 : Bird { V3 at V3 go f beat f pace }
