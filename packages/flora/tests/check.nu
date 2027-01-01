@@ -345,6 +345,7 @@ $ `src/fallen.nu`
     : ~ b whole T
     : ~ b fits T
     : ~ b again T
+    : ~ b closed T
     : ~ i k 0
     ~ <= k 10 {
         : f age / # f k 10.0
@@ -355,6 +356,9 @@ $ `src/fallen.nu`
         : V3 far ( reach ( vec_at [Part] . m parts 0 ) )
         ? & > . far x 2.9 < . far x 3.4 {} { = fits F }
         ? ( same_mesh m ( mesh_of_part `log` ( fallen_log 5 6.0 0.2 age around rows ) 0 ) ) {} { = again F }
+        // (round each torn end the last corner is the first one again)
+        : ( Vec f32 ) pos . ( vec_at [Part] . m parts 0 ) pos
+        ? == k 0 {} { ? < ( v3_len ( v3_sub ( at3 pos 0 ) ( at3 pos around ) ) ) 0.000001 {} { = closed F } }
         = k + k 1
     }
     : Mesh plate ( mesh_of_part `plate` ( root_plate 3 2.4 ) 0 )
@@ -367,6 +371,7 @@ $ `src/fallen.nu`
     ( say t whole `trunks that fell are whole at every age, and so are plates of roots and stumps` )
     ( say t fits `they are as large as they were asked for` )
     ( say t again `and the same ones again` )
+    ( say t closed `and there is no crack along them` )
     : V3 young ( reach ( fallen_log 5 6.0 0.2 0.3 14 5.0 ) )
     : V3 old ( reach ( fallen_log 5 6.0 0.2 1.0 14 5.0 ) )
     ( say t < . old y . young y `a trunk sinks as it rots` )

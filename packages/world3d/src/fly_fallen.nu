@@ -10,7 +10,7 @@
 'use strict';
 // ── what has fallen ──
 // (the way the wind comes from, as for what sways: trees go over along it, more or less)
-const LOG = 16, logs = new Map(), WINDWARD = Math.atan2(0.45, 0.8);
+const LOG = 16, TALLEST = 22, logs = new Map(), WINDWARD = Math.atan2(0.45, 0.8);
 // Trunks of ten years and of a hundred: where the middle is, size, turn, lightness, which, and how steep it lies.
 function log_of(i, j) { const key = i * 65536 + j; let l = logs.get(key); if (l === undefined) { l = log_at(i, j); if (l) { const w = W.log_ways[l[6]][0], c = Math.cos(l[4]), s = Math.sin(l[4]); if ([-1, -0.5, 0, 0.5, 1].some(k => near_people(l[0] + c * w * k, l[2] + s * w * k) < 0.6)) l = null; } logs.set(key, l); } return l; }
 function log_at(i, j) {
@@ -29,12 +29,12 @@ const fallen = new Map(); function fallen_of(s) {
     const about = (x, z, R) => { const o = []; for (let q = 0; q < T.length; q += 9) if (T[q + 7] > 2.5 && Math.abs(T[q] - x) < R && Math.abs(T[q + 2] - z) < R) o.push(q); return o; };
     const met = (near, x, z, c, d, long_, but) => { let n = 0; for (const q of near) { if (q === but) continue; const u = T[q] - x, v = T[q + 2] - z, on = u * c + v * d; if (on > -0.8 && on < long_ && Math.abs(v * c - u * d) < 0.42) n++; } return n; }, floor_at = (x, z) => Math.max(land_at(x, z), reads(Q, x, z) - 0.25);
     // (what fell: a tree such as stand there, neither a small one nor the largest)
-    const who = h => { for (let k = 0; k < 9; k++) { const q = 9 * (mixed(h, k) % many); if (T[q + 7] > 8 && T[q + 7] < 22 && !W.forms[T[q + 3]].dead) return q; } return -1; }, clear = (x, z) => Math.abs(x) < HALF - 45 && Math.abs(z) < HALF - 45 && near_people(x, z) > 1.2;
+    const who = h => { for (let k = 0; k < 9; k++) { const q = 9 * (mixed(h, k) % many); if (T[q + 7] > 8 && T[q + 7] < TALLEST && !W.forms[T[q + 3]].dead) return q; } return -1; }, clear = (x, z) => Math.abs(x) < HALF - 45 && Math.abs(z) < HALF - 45 && near_people(x, z) > 1.2;
     for (let c = 0; c < 52; c++) { const h = mixed(s * 64 + c, 977), g = mixed(h, 5), a = (h & 1023) / 1024, b = (h >>> 10 & 1023) / 1024, q = who(h); if (q < 0) continue;
         if (c < 11) { // a stump of one that broke
             const t = h >>> 21 & 1023, x = T[q] + 2.2 * Math.cos(t), z = T[q + 2] + 2.2 * Math.sin(t); if (clear(x, z) && land_at(x, z) > reads(Q, x, z) + 0.1) out.push({ wreck: 1 + (g & 1), x, y: land_at(x, z) - 0.06, z, size: 0.75 + 0.6 * b, turn: 6.28 * a, lean: 0, light: 0.85 + 0.3 * b, mid: [x, z], trunk: 0.19 * (0.75 + 0.6 * b), high: (g & 1 ? 2.1 : 0.9) * (0.75 + 0.6 * b) }); continue; }
         // green, bare, silver
-        let f = T[q + 3], size = T[q + 4], bare = c % 3 !== 0; if (c % 5 === 0 && dead.length && W.forms[f].kind === alike) { f = dead[g % dead.length]; size = clamp(T[q + 7] / W.forms[f].high, 0.6, 1.1); bare = false; } const high = W.forms[f].high * size, thick = clamp(high * 0.0075, 0.05, 0.3); if (high < 7) continue;
+        let f = T[q + 3], size = T[q + 4], bare = c % 3 !== 0; if (c % 5 === 0 && dead.length && W.forms[f].kind === alike) { f = dead[g % dead.length]; size = clamp(T[q + 7] / W.forms[f].high, 0.6, 1.1); bare = false; } const high = W.forms[f].high * size, thick = clamp(high * 0.0075, 0.05, 0.3); if (high < 7 || high > TALLEST) continue;
         const green = !bare && !W.forms[f].dead, light = bare ? 1.0 + 0.25 * a : 0.85 + 0.2 * a;
         if (c < 47) { // it came down
             const t = 6.28 * b, x = T[q] + 2.4 * Math.cos(t), z = T[q + 2] + 2.4 * Math.sin(t); if (!clear(x, z) || land_at(x, z) < reads(Q, x, z) + 0.15) continue; const near = about(x, z, high + 1), L = high * 0.95; let best = null;
@@ -46,7 +46,8 @@ const fallen = new Map(); function fallen_of(s) {
     }
     return out;
 }
-function near_fallen(x, z, R, what) { const side = SIZE / W.squares, r = R + 12; for (let j = Math.max(0, Math.floor((z + HALF - r) / side)); j <= Math.min(W.squares - 1, (z + HALF + r) / side); j++) for (let i = Math.max(0, Math.floor((x + HALF - r) / side)); i <= Math.min(W.squares - 1, (x + HALF + r) / side); i++) for (const t of fallen_of(j * W.squares + i)) what(t); }
+// (one is kept with the square of the tree it was, and reaches out of that by its height at most, and the 2.4 m its foot is off)
+function near_fallen(x, z, R, what) { const side = SIZE / W.squares, r = R + TALLEST + 2.4; for (let j = Math.max(0, Math.floor((z + HALF - r) / side)); j <= Math.min(W.squares - 1, (z + HALF + r) / side); j++) for (let i = Math.max(0, Math.floor((x + HALF - r) / side)); i <= Math.min(W.squares - 1, (x + HALF + r) / side); i++) for (const t of fallen_of(j * W.squares + i)) what(t); }
 function gather_fallen(high) {
     const n = W.forms.length, BARE = THIN + 2 * n, L = Math.max(60, Math.min(120, FAR)); if (high > FAR + 40) return;
     if (high < L) for (let j = Math.floor((eye[2] - L) / LOG); j <= (eye[2] + L) / LOG; j++) for (let i = Math.floor((eye[0] - L) / LOG); i <= (eye[0] + L) / LOG; i++) { const l = log_of(i, j); if (!l) continue; const d = long(l[0] - eye[0], l[1] - eye[1], l[2] - eye[2]); if (d < L && seen(l[0] - 5, l[1] - 3, l[2] - 5, l[0] + 5, l[1] + 3, l[2] + 5)) put(mesh_near[2 * n + W.stones.length + l[6]], l[0], l[1], l[2], l[3], l[4], l[5], clamp((L - d) / 8, 0, 1), l[7]); }

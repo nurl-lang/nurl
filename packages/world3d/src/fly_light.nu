@@ -371,8 +371,9 @@ layout(location = 0) in vec4 a_at; layout(location = 1) in vec4 a_nrm; layout(lo
 out vec3 v_twig; layout(location = 3) in vec4 a_inst; layout(location = 4) in vec4 a_more; // place, size; turn, lightness, how much of it is there, lean
 uniform mat4 u_clip; uniform float u_size; uniform float u_wind; out vec3 v_at; out vec3 v_n; out vec4 v_c; out vec2 v_open; out vec4 v_sky; out vec3 v_thru; out vec3 v_air; out vec3 v_own;
 void main() {
-    vec3 p = a_at.xyz * u_size; v_own = p; vec3 pn = a_nrm.xyz; float s = sin(a_more.x); float c = cos(a_more.x); mat3 m = mat3(c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c); bool lies = a_more.w > 0.35;
-    // (what leans or lies: its top goes over to where it is turned to, and a tree lies on any of its sides)
+    vec3 p = a_at.xyz * u_size; v_own = p; vec3 pn = a_nrm.xyz; float s = sin(a_more.x); float c = cos(a_more.x); mat3 m = mat3(c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c); bool lies = a_more.w > 0.525;
+    // (what leans or lies: its top goes over to where it is turned to, and a tree lies on any of its sides;
+    // trees lean by 0.55 or more, and old trunks, which are made lying, follow slopes of up to 0.503)
     if (a_more.w != 0.0) { if (lies) { float r = fract(a_inst.x * 0.37 + a_inst.z * 0.19) * 6.2831853; mat3 own = mat3(cos(r), 0.0, sin(r), 0.0, 1.0, 0.0, -sin(r), 0.0, cos(r)); p = own * p; pn = own * pn; } float sl = sin(a_more.w); float cl = cos(a_more.w); p = vec3(p.x * cl + p.y * sl, p.y * cl - p.x * sl, p.z); pn = vec3(pn.x * cl + pn.y * sl, pn.y * cl - pn.x * sl, pn.z); }
     p = m * p * a_inst.w; v_n = m * pn; vec3 tint = vec3(1.0);
     if (u_wind > 0.9 && !lies) { vec4 w = own_ways(a_more.x); p.xz = p.xz * mix(1.0, w.x, smoothstep(0.0, 1.0, abs(p.y))) + w.yz * p.y; if (a_col.a > 0.0) { tint = own_tint(w.w); } }

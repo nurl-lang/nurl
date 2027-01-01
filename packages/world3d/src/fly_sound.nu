@@ -61,6 +61,7 @@ function sounds(dt) {
     ear.wind.g.gain.setTargetAtTime(deaf * (0.010 + 0.030 * step(5, 120, high) + 0.05 * Math.min(1, go / 90)) * gust, a.currentTime, 0.3); ear.wind.b.frequency.setTargetAtTime(under > 0 ? 140 : 240 + 3 * go, a.currentTime, 0.3); ear.leaves.g.gain.setTargetAtTime(deaf * 0.016 * wood * gust * step(60, 15, high), a.currentTime, 0.4);
     ear.next -= dt; if (ear.next > 0) return; ear.next = 3 + 9 * Math.random(); if (sun[1] < 0.02 || high > 60 || wood < 0.08) return; const r = 14 + 60 * Math.random(), t = Math.random() * 6.28, x = eye[0] + Math.cos(t) * r, z = eye[2] + Math.sin(t) * r; if (wood_at(x, z) > 0.1) sing(x, land_at(x, z) + 9, z, Math.floor(Math.random() * SONGS.length));
 }
+document.addEventListener('visibilitychange', () => { if (!ear.a) return; if (document.hidden) ear.a.suspend(); else if (ear.on) ear.a.resume(); });
 $('hear').setAttribute('aria-pressed', ear.on); $('hear').onclick = () => hush(!ear.on);
 addEventListener('keydown', e => { if (e.code === 'KeyN' && !typed(e) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && alive) { hush(!ear.on); say(ear.on ? 'Sound on' : 'Sound off'); } });
 </script>

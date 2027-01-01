@@ -38,6 +38,7 @@ $ `sprig.nu`
         : f near / ( float_abs - t gap ) 0.030
         : f open * broken ( f_max 0.0 - 1.0 near )
         : f bend * * 0.05 len ( float_sin + phase * 2.6 t )
+        : ~ f first 0.0
         : ~ i k 0
         ~ <= k n {
             : f a * 6.283185307179586 / # f % k n # f n
@@ -48,7 +49,9 @@ $ `sprig.nu`
             // it sinks as it rots: the underside is in the ground, the back flattens
             : f flat - 1.0 * 0.50 ( f_smoothstep 0.55 1.0 age )
             : f r * * * thick - 1.0 * 0.42 t + 1.0 + * 0.13 grain * * 0.50 age lump - 1.0 * 0.85 open
-            : f torn ? | == j 0 == j up ( luck l -0.30 0.10 ) 0.0
+            // (the last corner of a ring is the first one again)
+            : f torn ? | == j 0 == j up ? == k n first ( luck l -0.30 0.10 ) 0.0
+            ? == k 0 { = first torn } {}
             ( push3 . p pos ( v3 + * len - t 0.5 * thick torn * r * flat . o y + * r . o z bend ) )
             : f moss * ( f_smoothstep 0.10 0.75 + . o y + * 1.5 - age 0.52 * 1.3 ( fbm3 + seed 4 ( v3_scale at 3.1 ) 3 2.0 0.5 ) ) ( f_smoothstep 0.25 0.60 age )
             : f peeled ( f_smoothstep -0.10 0.15 + - * 2.6 age 0.55 ( fbm3 + seed 5 ( v3_mul at ( v3 0.9 3.0 3.0 ) ) 3 2.0 0.5 ) )

@@ -92,7 +92,7 @@ const none = gl.createVertexArray(), full = p => { gl.useProgram(p.p); gl.bindVe
 // ── the world as it comes ──
 const wild = () => 1 + Math.floor(Math.random() * 999999);
 // (who comes back goes on in the world they were in; a seed in the address, or one the server was told, comes first)
-const KEEP = 'world3d game', kept_games = () => { try { const k = JSON.parse(localStorage.getItem(KEEP)); if (k && k.worlds && typeof k.worlds === 'object') return k; } catch (e) { } return { last: 0, worlds: {} }; };
+const KEEP = 'world3d game', is_in = (v, most) => Number.isFinite(v) && Math.abs(v) <= most, is_place = a => Array.isArray(a) && a.length === 3 && a.every(v => is_in(v, 1e4)), kept_games = () => { const worlds = {}; let last = 0; try { const k = JSON.parse(localStorage.getItem(KEEP)); for (const [s, g] of Object.entries(k.worlds)) if (g && is_place(g.at) && is_in(g.yaw, 10) && is_in(g.pitch, 1.56)) worlds[s] = { at: g.at, feet: is_place(g.feet) ? g.feet : null, yaw: g.yaw, pitch: g.pitch, sun: is_in(g.sun, 1.2) ? g.sun : null, steps: is_in(g.steps, 1e9) ? g.steps : 0, far: is_in(g.far, 1e9) ? g.far : 0, when: is_in(g.when, 1e15) ? g.when : 0 }; last = parseInt(k.last) || 0; } catch (e) { } return { last, worlds }; };
 let seed = parseInt(ask.get('seed')) || SEED || parseInt(kept_games().last) || wild(), W = null, raw = null;
 let came = '';
 // how far it is, 0 … 1, and what is said of it

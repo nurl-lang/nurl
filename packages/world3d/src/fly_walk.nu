@@ -28,12 +28,15 @@ function around(x, z) {
 // Walls and floors of what people built, in the frame of each: x0, z0, x1, z1, how high.
 const WALLS = [[[-2.35, -2.75, -2.05, 2.75], [2.05, -2.75, 2.35, 2.75], [-2.35, -2.75, 2.35, -2.45], [-2.35, 2.45, -0.47, 2.75], [0.47, 2.45, 2.35, 2.75], [1.22, 0.52, 1.88, 1.28], [-1.95, 0.15, -1.10, 1.55], [2.35, -2.2, 2.85, -0.5], [-2.05, 3.75, -1.85, 3.95], [1.85, 3.75, 2.05, 3.95]], [[-2.02, -1.45, -1.78, 1.25], [1.78, -1.45, 2.02, 1.25], [-2.1, -1.45, 2.1, -1.2]], []], FLOORS = [[[-2.1, -2.6, 2.1, 3.95, 0.16], [-2, -2.45, 2, -0.75, 0.56], [-0.75, 4, 0.75, 4.5, 0.05]], [[-1.9, -1.2, 1.9, 1.3, 0.31], [-2, 2.5, -1.45, 4.4, 0.34], [1.45, 2.5, 2, 4.4, 0.34]], [[-0.75, -2.2, 0.75, 2.3, 0.5]]];
 const house_by = (x, z) => houses.find(h => Math.abs(h.x - x) < 6 && Math.abs(h.z - z) < 6), into = (h, x, z) => { const s = Math.sin(h.turn), c = Math.cos(h.turn), a = x - h.x, b = z - h.z; return [a * c - b * s, a * s + b * c]; };
+// A trunk over a place: how high its back is there, and its underside. One that hangs higher than one's breast is gone under.
+const BREAST = 1.05, across = ([lx, ly, lz, u, v, far, rise, r0, r1, flat], x, z) => { const dx = x - lx, dz = z - lz, on_it = dx * u + dz * v; if (on_it < 0 || on_it > far) return null; const r = r0 + (r1 - r0) * on_it / far, off = (dz * u - dx * v) / (r + 0.06), axis = ly + rise * on_it; return Math.abs(off) >= 1 ? null : [axis + r * flat * Math.sqrt(1 - off * off), axis - r]; };
+// How high feet get at a place before one knocks against a trunk that one is under.
+const headroom = (x, z) => { let most = Infinity; for (const l of around(x, z).logs) { const t = across(l, x, z); if (t && t[1] > me.p[1] + BREAST) most = Math.min(most, t[1] - BREAST - 0.01); } return most; };
 // How high one stands at a place, and whether on a stone or a log rather than on the ground.
 function footing(x, z) {
     let y = land_at(x, z), on = false; const a = around(x, z);
     for (const [sx, sy, sz, s, turn, , which] of a.rocks) { const c = Math.cos(turn), n = Math.sin(turn), dx = (x - sx) / s, dz = (z - sz) / s, top = sy + s * stone_top(which, c * dx + n * dz, c * dz - n * dx); if (top > y) { y = top; on = true; } }
-    // (a trunk that hangs higher than one's breast is gone under)
-    for (const [lx, ly, lz, u, v, far, rise, r0, r1, flat] of a.logs) { const dx = x - lx, dz = z - lz, on_it = dx * u + dz * v; if (on_it < 0 || on_it > far) continue; const r = r0 + (r1 - r0) * on_it / far, off = (dz * u - dx * v) / (r + 0.06), axis = ly + rise * on_it; if (Math.abs(off) >= 1 || axis - r > me.p[1] + 1.05) continue; const top = axis + r * flat * Math.sqrt(1 - off * off); if (top > y) { y = top; on = true; } }
+    for (const l of a.logs) { const t = across(l, x, z); if (t && t[1] <= me.p[1] + BREAST && t[0] > y) { y = t[0]; on = true; } }
     const h = house_by(x, z); if (h) { const [u, v] = into(h, x, z); for (const [a, b, c, d, t] of FLOORS[h.kind]) if (u > a && u < c && v > b && v < d && h.y + t > y) { y = h.y + t; on = true; } }
     for (const [bx, by, bz, turn] of a.boards) { const s = Math.sin(turn), c = Math.cos(turn), u = (x - bx) * c - (z - bz) * s, v = (x - bx) * s + (z - bz) * c; if (Math.abs(u) < 0.3 && Math.abs(v) < 1.55 && by + 0.17 > y) { y = by + 0.17; on = true; } }
     return [y, on];
@@ -117,7 +120,7 @@ function pace(h, w) {
         const k = need > hold ? hold / need : 1; for (let i = 0; i < 3; i++) v[i] += (g[i] + a[i] * k - (me.slip ? 0.03 * fast * v[i] : 0)) * h;
         me.off = 0; if (me.asked > 0 && !me.slip && me.down === 0) leap(clamp(sunk / DEEP, 0, 1));
     } else { me.off += h; if (me.asked > 0 && me.off < 0.12 && !me.slip && me.down === 0) leap(0); v[1] -= FALL * h; const drag = Math.max(0, 1 - 0.0035 * Math.hypot(...v) * h); for (let i = 0; i < 3; i++) v[i] *= drag; v[0] += go[0] * 1.6 * h; v[2] += go[1] * 1.6 * h; if (p[1] < water && deep > 0.3) { const slow = Math.exp(-2.5 * h); v[0] *= slow; v[1] *= slow; v[2] *= slow; } }
-    const was = footing(p[0], p[2])[0]; onward(p, v, h, was); const now = footing(p[0], p[2])[0], free = p[1] + v[1] * h, far = Math.hypot(v[0], v[2]) * h;
+    const was = footing(p[0], p[2])[0]; onward(p, v, h, was); if (!me.on && v[1] > 0) { const most = headroom(p[0], p[2]); if (p[1] + v[1] * h > most) { if (v[1] > 1.5) { grunt(0.35); me.heard = Math.max(me.heard, 22); } v[1] = Math.max(0, most - p[1]) / h; } } const now = footing(p[0], p[2])[0], free = p[1] + v[1] * h, far = Math.hypot(v[0], v[2]) * h;
     const m = () => footing(p[0], p[2])[1] ? [0, 1, 0] : level(p[0], p[2]);
     // (off an edge, where the ground bends away faster than one falls: feet reach down some way, who slides does not)
     if (me.on) { const T = 0.15; if (now < free - 0.02 - 0.9 * far) { me.on = false; p[1] = free; } else { p[1] = now; const n = m(), out = dot(v, n); if (out <= 0) struck(n); else if (land_at(p[0] + v[0] * T, p[2] + v[2] * T) < now + v[1] * T - 0.5 * FALL * T * T - (me.slip ? 0.05 : 0.25)) me.on = false; else for (let i = 0; i < 3; i++) v[i] -= n[i] * out; } }
