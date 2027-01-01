@@ -272,7 +272,11 @@ $ `marks.nu`
     ? | | | ( __eq t `i64` ) ( __eq t `i1` ) ( __eq t `i32` ) ( __eq t `i16` ) { ^ T } {}
     ? | | | ( __eq t `i8` ) ( __eq t `void` ) ( __eq t `u64` ) ( __eq t `u32` ) { ^ T } {}
     ? | | | ( __eq t `u16` ) ( __eq t `u8` ) ( __eq t `f64` ) ( __eq t `f32` ) { ^ T } {}
-    ^ | ( __eq t `double` ) ( __eq t `float` )
+    ? | ( __eq t `double` ) ( __eq t `float` ) { ^ T } {}
+    // (AGORA-2234) a SIMD vector: a value of numbers, by the language's name
+    // and by LLVM's
+    ? | | ( __eq t `v128` ) ( __eq t `v256` ) ( __eq t `v512` ) { ^ T } {}
+    ^ | | ( __eq t `<4 x i32>` ) ( __eq t `<4 x i64>` ) ( __eq t `<8 x i64>` )
 }
 
 @ __sc s t → b { ^ | | ( __eq t `i` ) ( __eq t `u` ) ( __eq t `b` ) }
@@ -7483,7 +7487,7 @@ $ `marks.nu`
         }
         ^ ( __ok st )
     } {}
-    ? | & ( __ffi_of . m ir f ) == n ( __ffi_num_ar f ) & ( __scalar_prim . m ir f ) == n ( __scalar_prim_ar f ) {
+    ? | & ( __ffi_of . m ir f ) == n ( __ffi_num_ar f ) & ( __scalar_prim . m ir f ) | == n ( __scalar_prim_ar f ) ( __vec_prim f ) {
         // (AGORA-1307) a foreign function of numbers alone (`__ffi_num_ar`),
         // or (AGORA-1644) a scalar instruction of the compiler's:
         // as a host call, the reads of its numbers, in order, then a
@@ -14817,10 +14821,11 @@ $ `marks.nu`
 
 // (AGORA-1644) Is `f` one of the runtime's own functions, declared by no
 // `&` line, that calls nothing back and writes to none of its arguments: the
-// command line, a bit count, a panic, a byte read, a copy of a buffer?
+// command line, a bit count, an operation on SIMD vectors or a load of one, a
+// panic, a byte read, a copy of a buffer?
 // (C.Elab's runtimeReaders.)
 @ __runtime_reader s f → b {
-    ^ | | ( __eq f `nurl_argc` ) ( __eq f `nurl_argv` ) | | ( __eq f `nurl_panic` ) >= ( __scalar_prim_ar f ) 0 | ( __eq f `mem_dup` ) ( __eq f `nurl_peek` )
+    ^ | | ( __eq f `nurl_argc` ) ( __eq f `nurl_argv` ) | | ( __eq f `nurl_panic` ) | >= ( __scalar_prim_ar f ) 0 ( __vec_prim f ) | | ( __eq f `mem_dup` ) ( __eq f `nurl_peek` ) & ( __vec_mem f ) ( __has f `_ld` )
 }
 
 // (AGORA-1644) Is `f`, no function of the program's (`si`: its summary's
@@ -14851,8 +14856,10 @@ $ `marks.nu`
 // buffer, and is handed at each parameter it changes a buffer of the frame's
 // own (`__own_fresh`)? (C.Elab's leftOutNoThruB.)
 @ __left_out_nothru TlMod m i p i l i off s f b ffi → b {
-    ? ( __runtime_reader f ) { ^ T } {}
+    // (a foreign one first: a program may declare one of any name, and what its
+    // `&` line says it writes is so whatever it is called)
     ? ffi { ^ ! ( __shas m f `ffi_writes` ) } {}
+    ? ( __runtime_reader f ) { ^ T } {}
     ? | | ! ( __eq ( __sval m f `body_done` `` ) `1` ) ( __shas m f `ireallocs` ) ( __shas m f `thru` ) { ^ F } {}
     : i na ( __pcount ( __wd m p l + off 2 ) )
     : ( Vec String ) keys ( string_split ( string_from `mutates reallocs drops inout` ) ` ` )
@@ -15901,11 +15908,29 @@ $ `marks.nu`
     ^ -1
 }
 
+// (AGORA-2234) Is `f` named as one of the compiler's own operations on SIMD
+// vectors is, but those that take a pointer, the loads and the stores (raw
+// memory, which only `unsafe` code calls)? Every other takes vectors and
+// numbers and answers one (tools/tests/test_raw_writers.py knows each that is
+// handed a pointer). (B.summaryTable's `assumed` rows of them; C.Elab's
+// `vecPrimB`.)
+@ __vec_prim s f → b {
+    ? ! | | ( __sw f `nurl_v128_` ) ( __sw f `nurl_v256_` ) ( __sw f `nurl_v512_` ) { ^ F } {}
+    ^ ! ( __vec_mem f )
+}
+
+// …and one of the loads and stores.
+@ __vec_mem s f → b {
+    ? ! ( __sw f `nurl_v` ) { ^ F } {}
+    ? | | | ( __eq f `nurl_v128_ld` ) ( __eq f `nurl_v128_ldn` ) ( __eq f `nurl_v256_ld` ) ( __eq f `nurl_v512_ld` ) { ^ T } {}
+    ^ | | | ( __eq f `nurl_v128_st` ) ( __eq f `nurl_v128_stn` ) ( __eq f `nurl_v256_st` ) ( __eq f `nurl_v512_st` )
+}
+
 // Is `f` one of them in this module: its summary has no arity and nothing to
 // say (`sum nurl_ctz 0`: a function of the program of that name has a body,
 // and one it declares an `ffi`)? (C.Elab's `scalarPrimOfB`.)
 @ __scalar_prim CoreIR ir s f → b {
-    ? < ( __scalar_prim_ar f ) 0 { ^ F } {}
+    ? & < ( __scalar_prim_ar f ) 0 ! ( __vec_prim f ) { ^ F } {}
     : i si ( core_sum_index ir f )
     ? < si 0 { ^ F } {}
     ^ == 0 ( vec_len [String] . ( vec_at [CoreSum] . ir sums si ) keys )
