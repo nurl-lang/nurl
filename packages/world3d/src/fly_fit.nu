@@ -71,10 +71,11 @@ async function fit_now() {
     }
 }
 const card_name = () => { const w = gl.getExtension('WEBGL_debug_renderer_info'); return w ? gl.getParameter(w.UNMASKED_RENDERER_WEBGL) : ''; }, screen_size = () => [screen.width, screen.height, devicePixelRatio].join(' ');
-function keep_fit() { try { localStorage.setItem('world3d fit', JSON.stringify({ on: fit.on, best: fit.best, ms: fit.ms, period: fit.period, fine, card: card_name(), size: screen_size() })); } catch (e) { } }
+// (TRIAL goes up by one when the trial, or what a picture takes, has changed so much that what was found before is stale)
+const TRIAL = 2; function keep_fit() { try { localStorage.setItem('world3d fit', JSON.stringify({ by: TRIAL, on: fit.on, best: fit.best, ms: fit.ms, period: fit.period, fine, card: card_name(), size: screen_size() })); } catch (e) { } }
 // What was found here before; where it was another card or another screen, it has to be found anew.
 function had_fit() {
-    let had = null, far_set = null; try { had = JSON.parse(localStorage.getItem('world3d fit')); far_set = localStorage.getItem('world3d far'); } catch (e) { } if (MAYBE.some(k => ask.has(k))) { fit.on = false; return; } if (!had) { fit.on = !far_set; return; } fit.on = had.on !== false; if (had.card !== card_name() || had.size !== screen_size() || !(had.best >= 0 && had.best <= 1)) return;
+    let had = null, far_set = null; try { had = JSON.parse(localStorage.getItem('world3d fit')); far_set = localStorage.getItem('world3d far'); } catch (e) { } if (MAYBE.some(k => ask.has(k))) { fit.on = false; return; } if (!had) { fit.on = !far_set; return; } fit.on = had.on !== false; if (had.by !== TRIAL || had.card !== card_name() || had.size !== screen_size() || !(had.best >= 0 && had.best <= 1)) return;
     fit.best = fit.q = had.best; fit.ms = +had.ms || 0; set_pace(+had.period || 16.7); fit.known = true; if (typeof had.fine === 'boolean') fine = had.fine;
 }
 
