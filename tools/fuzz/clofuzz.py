@@ -20,7 +20,8 @@ read it before you believe it).
 
 --base takes a commit, a branch or a tag, whose compiler is built first, or the
 root of a checkout or an installed toolchain. Exit 1 when an accepted program is
-wrong; with --base, when one is that the base refuses.
+wrong; with --base, when one is that the base refuses or has
+right.
 """
 import argparse, os, random, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -267,18 +268,29 @@ def main():
     jobs = [(ROOT, sorted(here)[i:i + 40]) for i in range(0, len(here), 40)]
     only = sorted((base or set()) - here)
     if a.base: jobs += [(a.base, only[i:i + 40]) for i in range(0, len(only), 40)]
-    with ThreadPoolExecutor(a.jobs) as ex: how = dict(x for r in ex.map(batch, jobs) for x in r)
-    unbuilt = sorted(k for k in how if (how[k] or "").startswith("unbuilt"))
-    if unbuilt: sys.exit(f"clofuzz: {len(unbuilt)} programs did not build, such as p{unbuilt[0]}: {how[unbuilt[0]]}")
+
+    def run(jobs):
+        with ThreadPoolExecutor(a.jobs) as ex: how = dict(x for r in ex.map(batch, jobs) for x in r)
+        unbuilt = sorted(k for k in how if (how[k] or "").startswith("unbuilt"))
+        if unbuilt: sys.exit(f"clofuzz: {len(unbuilt)} programs did not build, such as p{unbuilt[0]}: {how[unbuilt[0]]}")
+        return how
+
+    how = run(jobs)
     wrong = [k for k in sorted(here) if how[k]]
+    # What both accept and this one has wrong: has the base it right?
+    shared = [k for k in wrong if base and k in base]
+    there = run([(a.base, shared[i:i + 40]) for i in range(0, len(shared), 40)])
+    fault = {k: "the base refuses it" if k not in base else "it runs clean with the base" for k in wrong if k not in base or not there[k]} \
+        if base is not None else dict.fromkeys(wrong, "")
     print(f"clofuzz: {a.count} programs, seed {a.seed}: {len(here)} accepted, {len(wrong)} of them wrong")
-    if base is not None: wrong.sort(key=lambda k: k in base)
-    for k in wrong[:20]: print(f"  p{k}: {how[k]}" + ("" if base is None else "" if k in base else "  (the base refuses it)"))
+    if base is not None: wrong.sort(key=lambda k: k not in fault)
+    for k in wrong[:20]: print(f"  p{k}: {how[k]}" + (f"  ({fault[k]})" if fault.get(k) else ""))
     if ill: print(f"  {len(ill)} ill-formed (the generator's fault), such as p{ill[0][0]}: {ill[0][1][:200]}")
     if base is not None:
         new = [k for k in only if not how[k]]
-        print(f"against the base: {len(base)} accepted there, {sum(1 for k in base & here if how[k])} wrong in both, "
-              f"{sum(1 for k in wrong if k not in base)} newly accepted and wrong, {len(only) - len(new)} wrong there and refused now, "
+        print(f"against the base: {len(base)} accepted there, {len(wrong) - len(fault)} wrong in both, "
+              f"{sum(1 for k in wrong if k not in base)} newly accepted and wrong, "
+              f"{sum(1 for k in fault if k in base)} right there and wrong here, {len(only) - len(new)} wrong there and refused now, "
               f"{len(new)} newly refused and clean in their one run")
         if new: print("  such as " + ", ".join(f"p{k}" for k in new[:12]))
     if a.keep:
@@ -287,7 +299,7 @@ def main():
             shutil.copy(f"{work}/p{k}.nu", f"{a.keep}/{a.seed}_{'wrong' if k in wrong else 'refused'}_p{k}.nu")
     shutil.rmtree(work)
     if a.base: subprocess.run(["git", "-C", ROOT, "worktree", "prune"])
-    return 1 if (wrong if base is None else [k for k in wrong if k not in base]) else 0
+    return 1 if fault else 0
 
 
 if __name__ == "__main__":

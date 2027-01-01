@@ -370,7 +370,7 @@ python3 tools/fuzz/clofuzz.py --count 5000 --seed 4                  # a sample
 python3 tools/fuzz/clofuzz.py --base v0.109.1 --keep /tmp/programs   # …and what v0.109.1 does with it
 ```
 
-With `--base` it fails only for a program that the base refuses, which is how CI
+With `--base` it fails only for a program that the base refuses or has right, which is how CI
 runs it on a change of the compiler or the library.
 
 ## Ownership matrix (`ownmatrix.py`)
