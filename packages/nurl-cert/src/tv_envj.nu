@@ -305,3 +305,45 @@ $ `tv_path.nu`
     ~ != y 0 { = y & y - y 1 = n + n 1 }
     ^ n
 }
+
+// The registers of `f` that are an environment which is its own: one it makes, copies, or takes out of a
+// closure that a call gave it for its own. tj_env_panics follows each.
+@ tj_own_envs LlFn f ( @ b s ) mine → ( HashMap String i ) {
+    : ( HashMap String i ) out ( map_new [String i] )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            : b gives ( tl_gives_env l mine )
+            ? | gives ( string_contains l ` = call i8* @nurl_malloc(` ) {
+                : String e ( ll_first_word ( string_data l ) )
+                ? ( string_contains l ` = call i8* @` ) {
+                    ? || gives ( tl_is_env f ( tl_made_of f e ) ) { ( ll_map_set out ( string_data e ) 1 ) } {}
+                } { ( __tj_taken_out f e out ) }
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ out
+}
+
+// `%x = extractvalue C %e, 1`, each: into `out`.
+@ __tj_taken_out LlFn f String e ( HashMap String i ) out → v {
+    : String end ( string_from ` ` )
+    ( string_push_str end ( string_data e ) )
+    ( string_push_str end `, 1` )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( string_contains l ` = extractvalue { ` ) ( string_ends_with l ( string_data end ) ) { ( ll_map_set out ( string_data ( ll_first_word ( string_data l ) ) ) 1 ) } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+}
