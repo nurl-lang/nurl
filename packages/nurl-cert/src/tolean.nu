@@ -1763,7 +1763,7 @@ $ `marks.nu`
     ^ ( __lib_opaque_drops ( string_data . ( vec_at [CoreTy] . . m ir tys k ) drops ) )
 }
 
-@ __lib_opaque_drops s d → b { ^ & & ( __has d `o` ) ( __has d `l` ) ! ( __has d `k` ) }
+@ __lib_opaque_drops s d → b { ^ & & | ( __has d `o` ) ( __has d `p` ) ( __has d `l` ) ! ( __has d `k` ) }
 
 // Its A2 type: a share, as a library state's (`__lib_share_ty`), where a
 // copy of it is one (`h`); else an owned buffer of such shares, `.vec (.cell
@@ -7926,9 +7926,13 @@ $ `marks.nu`
         // (AGORA-1738) A3.1's `Arc`: the value moves into a fresh block
         // (`arcNew`), a new share (`arcClone`), the payload lent (`arcGet`),
         // read only where nurlc reads it in place (`__lent_taken`, as an
-        // element of a Vec). Of a payload the term cannot show: refused.
+        // element of a Vec). Of a payload the term cannot show: refused, but
+        // for a new share of a library handle the term has as a share whose
+        // state it does not show (AGORA-2235, `__lib_opaque_ty`): one count
+        // more of the same block, whatever that holds.
         : String at \ ( __lean_ty m t ( string_data ( __f1 `%%` ( string_data ( __f1 `Arc__%` ( string_data ( __from f ? ( __sw f `arc_clone__` ) 11 9 ) ) ) ) ) ) )
-        ? ! ( __sw ( string_data at ) `(.arc ` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `% of a payload the term cannot show` f ) ) ) } } {}
+        : b hid & ( __sw f `arc_clone__` ) ( __eq ( string_data at ) `(.lk .int)` )
+        ? & ! hid ! ( __sw ( string_data at ) `(.arc ` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `% of a payload the term cannot show` f ) ) ) } } {}
         ? ( __sw f `arc_new__` ) {
             = x ( __xf t x )
             : i y \ ( __argvar m t ( __opw m t r off 3 n 0 ) )
@@ -7941,7 +7945,7 @@ $ `marks.nu`
         } {}
         = x ( __xf t x )
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        : s fm ? ( __sw f `arc_get__` ) `(.letv % (.arcGet %) %)` `(.letv % (.arcClone %) %)`
+        : s fm ? ( __sw f `arc_get__` ) `(.letv % (.arcGet %) %)` ( __share_clone ( string_data at ) )
         ^ ( __ok ( __f3 fm ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
     } {}
     ? & ( __sw f `chan_new__` ) == n 0 {

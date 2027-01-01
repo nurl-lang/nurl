@@ -118,6 +118,12 @@ if (all.trees < 2 * levels(0.55).trees || none.trees > 30) throw new Error('not 
 JS
         } >levels.js
         node levels.js || no "the optimal settings"
+        # the screen's pace, where the browser tells the time in coarse steps, or gives two pictures one time
+        { echo 'let times = [], at = 0; const next_picture = async () => times[at++ % times.length] + 1e5 * Math.floor((at - 1) / times.length);'; grep '^async function screen_pace' fly.js; cat <<'JS'
+(async () => { for (const [name, step, real, least, most] of [['a fine clock', 0.01, 1000 / 60, 16, 17.4], ['120 Hz', 0.01, 1000 / 120, 8, 8.7], ['steps of 16.7 ms', 16.667, 1000 / 60, 16, 17.4], ['two at one time', 16.667, 1000 / 120, 8, 17.4], ['a clock that stands', 1e9, 1000 / 60, 16, 17.4]]) { times = Array.from({ length: 400 }, (_, k) => Math.floor(k * real / step + 1e-6) * step); at = 0; for (let k = 0; k < 20; k++) { const p = await screen_pace(); if (!(p >= least && p <= most)) { console.error('Error: ' + name + ': a pace of ' + p); process.exit(1); } } } })();
+JS
+        } >pace.js
+        node pace.js 2>pace.err || { grep '^Error' pace.err; no "the screen's pace"; }
         # what the land is said to hide has no free way to the eye, from where it was asked nor a little beside it
         { cat <<'JS'
 const N = 1025, SIZE = 4096, HALF = SIZE / 2, H = new Float32Array(N * N); let luck = 3; const rnd = () => { luck = (Math.imul(luck, 1664525) + 1013904223) >>> 0; return luck / 4294967296; }; const clamp = (x, a, b) => Math.min(b, Math.max(a, x));

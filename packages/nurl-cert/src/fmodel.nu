@@ -1792,6 +1792,12 @@ $ `tolean.nu`
     ? | | >= ( nurl_str_find ( string_data vals ) `(.borrow ` ) 0 >= ( nurl_str_find ( string_data vals ) `(.undef ` ) 0 >= ( nurl_str_find ( string_data vals ) `(.sat ` ) 0 {
         ^ @ !String String { F ( string_from `a borrow, an element read through a view, or a place given its value later, which the value layer has no form for (values)` ) }
     } {}
+    // (every other such form, by the list a model is held against: fmodel_gen
+    // asks it of the modes that make one)
+    ? == mode 0 {
+        : String un ( __fm_vp_unrun ( string_data vals ) )
+        ? > ( string_len un ) 0 { ^ @ !String String { F ( __fm_err `a construct the value layer does not run: .` ( string_data un ) ) } } {}
+    } {}
     : ~ String v ( string_replace vals `def fn` `def vfn` )
     = v ( string_replace v `: Fn :=` `: F.VFn :=` )
     = v ( string_replace v `def P : Prog := [fn` `def VP : F.VProg := [vfn` )
@@ -1822,8 +1828,9 @@ $ `tolean.nu`
 // A2's right-hand sides and statements the value layer does not run (A2's
 // `Rhs` and `Stmt` less F's `VRhs` and `VStmt`, formal/A2/Syntax.lean,
 // formal/F): a program whose term holds one has no model of F's.
+// (tests/nurl-cert_test.sh holds the list against those definitions.)
 @ __fm_unrun s w → b {
-    : ( Slice u ) t ( slice_of_str `borrow sat remove pack arcNew arcClone arcGet lockNew lockClone atomic chanSend chanRecv chanClose rwRead rwTryRead rwTryWrite cellNew cellClone glob lockTake lockRestore take free letrec catchR unpair callc letd scopeD edit withLock scopeL insert withElem callcE takeB give` )
+    : ( Slice u ) t ( slice_of_str `borrow sat remove pack arcNew arcClone arcGet lockNew lockClone atomic chanSend chanRecv chanClose rwRead rwTryRead rwTryWrite cellNew cellClone glob lockTake lockRestore take free letrec catchR unpair callc letd scopeD edit withLock scopeL insert withElem callcE takeB give dup fold lent splitOff undef` )
     : ( Slice u ) x ( slice_of_str w )
     : i n ( slice_len [u] t )
     : i nx ( slice_len [u] x )

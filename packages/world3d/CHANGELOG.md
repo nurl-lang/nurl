@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.4.1] — 2027-01-01
+
+- Bare rock is split along long straight joints, each block a little lighter or darker than the next and
+  turned a little its own way, as large as one sees them best from where one is. Water has left dark ways
+  down the faces, lichens sit in patches, and near by the stone is grained. It had one pattern of veins,
+  the same all over.
+- Paths are trodden earth with needles, bare roots and stones, and their edges are ragged.
+- On the highest steps of the optimal settings each picture is laid over those before it, each of them drawn a
+  part of a pixel beside the last. Thin twigs are whole and flicker less: measured against an exact picture,
+  the error is a fifth smaller. It takes a GeForce GTX 970 one ms at 1920 × 1080, so a card does it that has
+  the time.
+- A picture saved with P is gathered from sixteen.
+- One slow moment while the optimal settings try the card no longer keeps them low: what is too much has to be
+  so twice. Where time is left over for long they go up, and a device whose browser does not say how long a
+  picture takes, as most phones, tries a little more now and then, and seldom where it was too much.
+- Where a browser gives two pictures one time, as those do that tell it in coarse steps, the optimal settings
+  could end with the least of everything.
+- On a quick screen pictures are given up before detail: all there is at sixty a second comes before more of
+  them.
+- No detail of the ground is asked for where it is finer than a pixel, and the mirror of the land in water,
+  which cards without time for more draw, takes a quarter of the reads.
+
 ## [0.4.0] — 2027-01-01
 
 - "Optimal settings" on the page that flies: it finds out what the machine can draw at 60 pictures a
