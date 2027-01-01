@@ -20,6 +20,13 @@ $ `sprig.nu`
 
 @ __earth → V3 { ^ ( v3 0.062 0.044 0.030 ) }
 
+// How far to the side of x the middle of a fallen trunk is, at `t` of its length: 0 its foot, 1 its top. What is met
+// with has to bend as what is seen does.
+@ log_bend i seed f len f t → f {
+    : ~ Luck l ( luck_new + seed 9150 )
+    ^ * * 0.05 len ( float_sin + ( luck l 0.0 6.283 ) * 2.6 t )
+}
+
 // A trunk that lies along x, its middle at 0, `len` long and `thick` in radius at its foot. `age` 0: in its bark; about
 // 0.35: bare and grey, splinters of bark on it; 0.7: moss over its back, its wood gone soft; 1: sunk into a low ridge under
 // the moss. `around` corners a ring, 5 or more, and `rows` rings a metre.
@@ -30,14 +37,13 @@ $ `sprig.nu`
     : i n ? > around 5 around 5
     // (an old one has come apart where it lay over a stone or another trunk)
     : f gap ( luck l 0.3 0.7 )
-    : f phase ( luck l 0.0 6.283 )
     : f broken ( f_smoothstep 0.45 0.75 age )
     : ~ i j 0
     ~ <= j up {
         : f t / # f j # f up
         : f near / ( float_abs - t gap ) 0.030
         : f open * broken ( f_max 0.0 - 1.0 near )
-        : f bend * * 0.05 len ( float_sin + phase * 2.6 t )
+        : f bend ( log_bend seed len t )
         : ~ f first 0.0
         : ~ i k 0
         ~ <= k n {
@@ -71,7 +77,7 @@ $ `sprig.nu`
         : i v ( part_vertices p )
         : i row ? == e 0 0 * up + n 1
         : f s ? == e 0 -1.0 1.0
-        ( push3 . p pos ( v3 * s * 0.5 - len thick 0.0 0.0 ) )
+        ( push3 . p pos ( v3 * s * 0.5 - len thick 0.0 ( log_bend seed len # f e ) ) )
         ( push3 . p nrm ( v3 s 0.0 0.0 ) )
         : ~ i k 0
         ~ <= k n { : V3 q ( at3 . p pos + row k ) ( push3 . p pos q ) ( push3 . p nrm ( v3 s 0.0 0.0 ) ) ? > k 0 { ? == e 0 { ( part_tri p v + + v k 1 + v k ) } { ( part_tri p v + v k + + v k 1 ) } } {} = k + k 1 }
@@ -85,7 +91,7 @@ $ `sprig.nu`
         : i v ( part_vertices p )
         : f t ( luck l 0.25 0.97 )
         : f a ( luck l -0.9 4.0 )
-        : V3 c ( v3 * len - t 0.5 0.0 * * 0.05 len ( float_sin + phase * 2.6 t ) )
+        : V3 c ( v3 * len - t 0.5 0.0 ( log_bend seed len t ) )
         : V3 d ( v3_unit @ V3 { ( luck l 0.1 0.8 ) ( float_sin a ) ( float_cos a ) } )
         ( stick p c ( v3_mad c d + thick ( luck l 0.05 * 1.1 - 1.0 age ) ) * 0.10 thick 0.005 5 )
         ( paint_from p v ( v3_scale ( __bare_wood ) ( luck l 0.55 0.95 ) ) )

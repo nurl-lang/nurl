@@ -59,9 +59,9 @@ function gather_fallen(high) {
     });
 }
 // For feet: trunks that lie within a few metres, each from its one end: where, which way, how far, how it rises, how thick
-// at both ends, and how flat its back is.
+// at both ends, how flat its back is, and for an old one how it bends.
 function lying(x, z, R) {
-    const o = []; for (let j = Math.floor((z - R) / LOG) - 1; j <= (z + R) / LOG + 1; j++) for (let i = Math.floor((x - R) / LOG) - 1; i <= (x + R) / LOG + 1; i++) { const l = log_of(i, j); if (!l) continue; const [half, thick, age] = W.log_ways[l[6]], w = half * l[3], u = Math.cos(l[4]), v = Math.sin(l[4]), rise = Math.tan(-l[7]), n = w / Math.hypot(1, rise); if (Math.abs(l[0] - x) < R + n && Math.abs(l[2] - z) < R + n) o.push([l[0] - u * n, l[1] - rise * n, l[2] - v * n, u, v, 2 * n, rise, thick * l[3], thick * l[3] * 0.6, 1 - 0.5 * step(0.55, 1, age)]); }
+    const o = []; for (let j = Math.floor((z - R) / LOG) - 1; j <= (z + R) / LOG + 1; j++) for (let i = Math.floor((x - R) / LOG) - 1; i <= (x + R) / LOG + 1; i++) { const l = log_of(i, j); if (!l) continue; const [half, thick, age, bends] = W.log_ways[l[6]], w = half * l[3], u = Math.cos(l[4]), v = Math.sin(l[4]), rise = Math.tan(-l[7]), n = w / Math.hypot(1, rise); if (Math.abs(l[0] - x) < R + n && Math.abs(l[2] - z) < R + n) o.push([l[0] - u * n, l[1] - rise * n, l[2] - v * n, u, v, 2 * n, rise, thick * l[3], thick * l[3] * 0.6, 1 - 0.5 * step(0.55, 1, age), bends.map(b => b * l[3])]); }
     near_fallen(x, z, R, t => { if (!t.wreck && Math.abs(t.mid[0] - x) < R + t.reach / 2 && Math.abs(t.mid[1] - z) < R + t.reach / 2) o.push([t.x, t.y, t.z, Math.cos(t.turn), Math.sin(t.turn), t.reach * 0.86, t.rise, t.thick, t.thick * 0.35, 1]); }); return o;
 }
 // …and what stands in the way as a trunk does: stumps, and plates of roots on their edge.

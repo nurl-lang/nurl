@@ -196,7 +196,9 @@ land = () => 0; for (const [name, k, fast, slow, quick] of [['a walk', { KeyW: 1
 go(0, {}); run(1); heard = []; stems = [[3, 0, 0.3, 1e4]]; go(0, { KeyW: 1, ShiftLeft: 1 }); run(2); sure(heard.some(h => h[0] === 'grunt'), 'one runs into a trunk without a sound'); stems = [];
 // a trunk that hangs is gone under, and who jumps beneath it knocks against it; one that lies is stepped over
 for (const over of [1.3, 1.5, 1.62, 1.9]) { beams = [[-9, over, 0, 1, 0, 18, 0, 0.13, 0.13, 1]]; go(0, {}); me.leap = true; let top = 0, jerk = 0; for (let k = 0; k < 90; k++) { const y = me.p[1]; walk(1 / 60); top = Math.max(top, me.p[1]); jerk = Math.max(jerk, Math.abs(me.p[1] - y)); } sure(top < over - 0.13 - 1.0 && jerk < 0.12 && me.p[1] < 0.01 && me.on, 'who jumps under a trunk ' + over + ' m up gets to ' + top + ' m, by ' + jerk + ' m in one picture'); }
-beams = [[3, 0.15, -9, 0, 1, 18, 0, 0.2, 0.2, 1]]; go(0, { KeyW: 1 }); let step_ = 0; for (let k = 0; k < 300; k++) { walk(1 / 60); step_ = Math.max(step_, me.p[1]); } sure(me.p[0] > 4 && step_ > 0.25 && step_ < 0.45, 'a trunk that lies is not stepped over: ' + [me.p[0], step_]); beams = [];
+beams = [[3, 0.15, -9, 0, 1, 18, 0, 0.2, 0.2, 1]]; go(0, { KeyW: 1 }); let step_ = 0; for (let k = 0; k < 300; k++) { walk(1 / 60); step_ = Math.max(step_, me.p[1]); } sure(me.p[0] > 4 && step_ > 0.25 && step_ < 0.45, 'a trunk that lies is not stepped over: ' + [me.p[0], step_]);
+// one that is bent is met where it is seen
+beams = [[-4, 0.15, 0, 1, 0, 8, 0, 0.13, 0.13, 1, [0, 0.2, 0.4, 0.2, 0]]]; go(0, {}); for (const [x, z, met] of [[0, 0.4, true], [0, 0, false], [-2, 0.2, true], [-2, 0.45, false], [-3.9, 0, true], [1, 0.3, true]]) sure(footing(x, z)[1] === met, 'a bent trunk is ' + (met ? 'not ' : '') + 'met at ' + [x, z]); beams = [];
 // and rolling land is run over without falling
 land = x => 1.2 * Math.sin(x / 4); go(0, { KeyW: 1, ShiftLeft: 1 }); run(40, () => { sure(!me.fell, 'one falls over on rolling land'); }); sure(me.p[0] > 120, 'rolling land holds one back');
 JS

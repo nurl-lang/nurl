@@ -486,7 +486,11 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ~ < k ( __logs ) {
         : V3 w ( __log_ways k )
         ? > k 0 { ( string_push_str . out head `,` ) } {}
-        ( string_push_str . out head `[` ) ( string_push_float . out head * 0.5 . w x ) ( string_push_str . out head `,` ) ( string_push_float . out head . w y ) ( string_push_str . out head `,` ) ( string_push_float . out head . w z ) ( string_push_str . out head `]` )
+        ( string_push_str . out head `[` ) ( string_push_float . out head * 0.5 . w x ) ( string_push_str . out head `,` ) ( string_push_float . out head . w y ) ( string_push_str . out head `,` ) ( string_push_float . out head . w z ) ( string_push_str . out head `,[` )
+        // (and how it bends: how far its middle is to the side, at five places from its foot to its top)
+        : ~ i q 0
+        ~ < q 5 { ? > q 0 { ( string_push_str . out head `,` ) } {} ( string_push_float . out head ( log_bend + + * . p seed 1000 90 k . w x * 0.25 # f q ) ) = q + q 1 }
+        ( string_push_str . out head `]]` )
         = k + k 1
     }
     ( string_push_str . out head `]` )

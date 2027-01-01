@@ -346,6 +346,7 @@ $ `src/fallen.nu`
     : ~ b fits T
     : ~ b again T
     : ~ b closed T
+    : ~ b bends T
     : ~ i k 0
     ~ <= k 10 {
         : f age / # f k 10.0
@@ -358,7 +359,21 @@ $ `src/fallen.nu`
         ? ( same_mesh m ( mesh_of_part `log` ( fallen_log 5 6.0 0.2 age around rows ) 0 ) ) {} { = again F }
         // (round each torn end the last corner is the first one again)
         : ( Vec f32 ) pos . ( vec_at [Part] . m parts 0 ) pos
-        ? == k 0 {} { ? < ( v3_len ( v3_sub ( at3 pos 0 ) ( at3 pos around ) ) ) 0.000001 {} { = closed F } }
+        : i n ? > around 5 around 5
+        : i up ? > # i * 6.0 rows 2 # i * 6.0 rows 2
+        : ~ i e 0
+        ~ < e 2 {
+            : i row * * e up + n 1
+            ? < ( v3_len ( v3_sub ( at3 pos row ) ( at3 pos + row n ) ) ) 0.000001 {} { = closed F }
+            // (and the end's middle is in the middle of its ring, where the trunk is said to be)
+            : ~ f side 0.0
+            : ~ i c 0
+            ~ < c n { = side + side / . ( at3 pos + row c ) z # f n = c + c 1 }
+            : f said ( log_bend 5 6.0 # f e )
+            : V3 middle ( at3 pos + * + up 1 + n 1 * e + n 2 )
+            ? & < ( float_abs - side said ) 0.05 < ( float_abs - . middle z said ) 0.00001 {} { = bends F }
+            = e + e 1
+        }
         = k + k 1
     }
     : Mesh plate ( mesh_of_part `plate` ( root_plate 3 2.4 ) 0 )
@@ -372,6 +387,7 @@ $ `src/fallen.nu`
     ( say t fits `they are as large as they were asked for` )
     ( say t again `and the same ones again` )
     ( say t closed `and there is no crack along them` )
+    ( say t bends `they bend as they are said to, and so do their ends` )
     : V3 young ( reach ( fallen_log 5 6.0 0.2 0.3 14 5.0 ) )
     : V3 old ( reach ( fallen_log 5 6.0 0.2 1.0 14 5.0 ) )
     ( say t < . old y . young y `a trunk sinks as it rots` )
