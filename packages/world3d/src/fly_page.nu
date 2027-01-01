@@ -40,7 +40,7 @@ button{margin-top:18px;background:#e8ecef;color:#10151b;border:0;border-radius:7
 'use strict';
 const $ = id => document.getElementById(id), ask = new URLSearchParams(location.search), canvas = $('c');
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
-const stop = why => { $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'No world'; $('note').textContent = why; $('bar').hidden = true; throw new Error(why); };
+const stop = why => { if ($('map')) $('map').hidden = true; $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'No world'; $('note').textContent = why; $('bar').hidden = true; throw new Error(why); };
 if (!gl) stop('This browser has no WebGL 2.');
 // (phones may have the smaller of the two only)
 const floats = gl.getExtension('EXT_color_buffer_float'); if (!floats && !gl.getExtension('EXT_color_buffer_half_float')) stop('This graphics card cannot draw to float pictures.');
@@ -567,13 +567,13 @@ $('fast').addEventListener('pointerdown', e => { e.preventDefault(); glass.fast 
 let finger = null; canvas.addEventListener('pointerdown', e => { if (TOUCH && finger === null) { finger = { id: e.pointerId, x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); } }); canvas.addEventListener('pointermove', e => { if (!finger || finger.id !== e.pointerId) return; yaw -= (e.clientX - finger.x) * 0.0035; pitch = clamp(pitch + (e.clientY - finger.y) * 0.0035, -1.55, 1.55); finger.x = e.clientX; finger.y = e.clientY; }); for (const w of ['pointerup', 'pointercancel']) canvas.addEventListener(w, e => { if (finger && finger.id === e.pointerId) finger = null; });
 let pad_was = false;
 function pads(dt) {
-    let { x, y, lx, ly, fast } = glass, rise = glass.up - glass.down; const dead = a => Math.abs(a) < 0.12 ? 0 : (a - Math.sign(a) * 0.12) / 0.88;
+    const still = map_open(); let { x, y, lx, ly, fast } = glass, rise = glass.up - glass.down; const dead = a => Math.abs(a) < 0.12 ? 0 : (a - Math.sign(a) * 0.12) / 0.88;
     for (const p of navigator.getGamepads ? navigator.getGamepads() : []) { if (!p || !p.connected || p.axes.length < 4) continue; const b = k => p.buttons[k] ? p.buttons[k].value : 0; if (!$('sheet').hidden) { if (b(0) && !pad_was) begin(); } else if (b(9) && !pad_was) { sheet(); if (document.pointerLockElement) document.exitPointerLock(); } pad_was = b(0) > 0 || b(9) > 0; x += dead(p.axes[0]); y += dead(p.axes[1]); lx += dead(p.axes[2]); ly += dead(p.axes[3]); rise += b(7) - b(6) + (walking ? b(0) - b(1) : 0); fast = fast || b(4) > 0 || b(5) > 0 || b(10) > 0; }
     if (!$('sheet').hidden) { x = y = lx = ly = rise = 0; } const soft = a => { a = clamp(a, -1, 1); return a * (0.35 + 0.65 * Math.abs(a)); }, near = (a, b, k) => a + (b - a) * (1 - Math.exp(-dt * k)), top = speed * (fast ? 6 : 1);
     const f = ahead(), on = -soft(y) * top, side = soft(x) * top, to = [f[0] * on + Math.cos(yaw) * side, f[1] * on + clamp(rise, -1, 1) * top * 0.6, f[2] * on + Math.sin(yaw) * side]; stick.fast = fast; stick.x = soft(x); stick.y = soft(y); stick.rise = clamp(rise, -1, 1);
     for (let i = 0; i < 3; i++) stick.go[i] = near(stick.go[i], to[i], 4.5); stick.turn = near(stick.turn, soft(lx) * 2.0, 12); stick.tilt = near(stick.tilt, -soft(ly) * 1.4, 12);
     // (behind an open map one looks where one looked)
-    if (map_open()) stick.turn = stick.tilt = 0;
+    if (still) stick.turn = stick.tilt = 0;
     yaw += stick.turn * dt; pitch = clamp(pitch + stick.tilt * dt, -1.55, 1.55);
 }
 addEventListener('wheel', e => { if (document.pointerLockElement === canvas) speed = clamp(speed * Math.exp(-e.deltaY * 0.0012), 1.5, 600); }, { passive: true });
