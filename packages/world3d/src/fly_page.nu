@@ -392,7 +392,7 @@ function lay() {
 const ROUND = 256, STEPS = 80, FURTHER = 1.085, rises = new Float32Array(ROUND * STEPS), gone = new Float32Array(4 * ROUND).fill(1e9), NEARBY = 1;
 const PER_STEP = 1 / Math.log(FURTHER), been = (at, k) => Math.abs(eye[0] - at[k]) + Math.abs(eye[1] - at[k + 1]) + Math.abs(eye[2] - at[k + 2]) < NEARBY;
 function rise_of(w) {
-    if (been(gone, 4 * w)) return; gone.set(eye, 4 * w); const a = (w + 0.5) / ROUND * 6.2831853, third = 2.0943951 / ROUND, x = Math.sin(a), z = Math.cos(a), cell = SIZE / LOWS; let most = -9, r = 10, l = 0;
+    if (been(gone, 4 * w)) return; gone.set(eye, 4 * w); const a = (w + 0.5) / ROUND * 6.2831853, third = 2.0943951 / ROUND, x = Math.sin(a), z = Math.cos(a), cell = SIZE / LOWS; let most = -Infinity, r = 10, l = 0;
     for (let s = 0, k = w * STEPS; s < STEPS; s++, k++, r *= FURTHER) {
         while (4 * (third / 2 * r + NEARBY) > cell * (1 << l) && l < lows.length - 1) l++; const n = LOWS >> l, g = lows[l], one = l === 0 && 4 * (1.5 * third * r + NEARBY) <= cell; let low = 1e9;
         for (let q = one ? 0 : -1, to = one ? 1 : 2; q < to; q++) { const u = ((eye[0] + (x + q * third * z) * r) / SIZE + 0.5) * n, v = ((eye[2] + (z - q * third * x) * r) / SIZE + 0.5) * n, h = u > 0 && u < n && v > 0 && v < n ? g[(v | 0) * n + (u | 0)] : -1e9; if (h < low) low = h; }
