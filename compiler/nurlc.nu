@@ -7318,6 +7318,7 @@ unsafe @ encode_str s val → s {
 // temporary may be one of them, handed through (`( part ( idh ( mkh 7 ) ) )`).
 // `whole`: the bit that says that the result is this argument (mem_own_lendback).
 @ __park_nocopy_lend i lex i syms s cn s gn i idx s retk s crt s whole → v {
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat4 `ncwhole##` cn `##` ( nurl_str_int idx ) ) `1` )
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `nocopylend_n` ) )
     ? != 0 ( nurl_str_len whole ) { ( nurl_sym_def g_call_cp ( nurl_str_cat `thru#` whole ) ( nurl_str_int n ) ) = g_ncl_thru T } {}
     ( nurl_sym_def g_pending_impl `nocopylend_n` ( nurl_str_int + n 1 ) )
@@ -41640,7 +41641,10 @@ inline @ st_nextv i st i v → i {
         : i e2 ( __word_end list_v lp ) : s callee ( __span_dup list_v lp e2 ) = lp + e2 1
         : i e3 ( __word_end list_v lp ) : s generic ( __span_dup list_v lp e3 ) = lp + e3 1
         : i e4 ( __word_end list_v lp ) : s index ( __span_dup list_v lp e4 ) = lp + e4 1
-        ? ( seq kind `part` ) {
+        // (…and of a result with no copy, whether what it is lent is the whole.)
+        : b whole && != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `ncwhole##` callee `##` index ) ) ( eng_lends_whole callee generic ( nurl_str_to_int index ) )
+        ? whole { ( nurl_sym_def g_pending_impl ( nurl_str_cat4 `eans#@.__nurl_lend` kind `.` number ) ? ( seq kind `part` ) `0` `1` ) } {}
+        ? && ! whole ( seq kind `part` ) {
             : ~ i f ( ef_find ( eng_intern callee ) )
             ? < f 0 { = f ( ef_find ( eng_intern generic ) ) } {}
             : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
@@ -41801,6 +41805,28 @@ inline @ st_nextv i st i v → i {
     ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
     : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
     ^ && >= sm 0 ( sm_has sm SM_CONSUMES k )
+}
+
+// Is what `callee` (`generic`: its generic) hands back, where it is lent, argument
+// `k` itself and all of it: every lend of its summary a handle of that parameter,
+// at no field of it? So it is through a literal that holds nothing else, and
+// through the calls the value is handed on by.
+@ eng_lends_whole s callee s generic i k → b {
+    ? == 0 g_eng_ans { ^ F } {}
+    : ~ i f ( ef_find ( eng_intern callee ) )
+    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    ? < sm 0 { ^ F } {}
+    : i pk + k ( ef_ncap f )
+    : i n ( sm_n sm SM_LENDS )
+    ? || || == n 0 ( sm_has sm SM_CONSUMES pk ) == ( sm_mode sm pk ) PM_SINK { ^ F } {}
+    : ~ i e 0
+    ~ < e n {
+        : i t ( sm_at sm SM_LENDS e )
+        ? || || != ( tp_at t 3 0 ) pk != ( tp_at t 3 1 ) 0 != ( tp_at t 3 2 ) LK_HANDLE { ^ F } {}
+        = e + e 1
+    }
+    ^ T
 }
 
 // The engine's answer for each `@.__nurl_retown` codegen asked for, where it
@@ -51962,11 +51988,15 @@ unsafe @ core_flush i syms → v {
         : s who ? != 0 ( nurl_sym_len2 syms callee `__body_done` ) callee generic
         : i k ( mem_fn_lend_kind syms who ( nurl_str_to_int index ) )
         : b yes ? ( seq kind `goes` ) | == k 1 & == k 2 != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `goeswhole##` callee `##` index ) ) == k ? ( seq kind `one` ) 1 2
-        ? && ncf yes { ( __nc_flag_true ( nurl_str_cat4 `@.__nurl_lend` kind `.` number ) ) } {}
+        // (Lent in part by the walk's tables, which call every lend that is handed on
+        // one of a part: of a result with no copy the engine says whether it is the whole.)
+        : b ask && && != 0 g_eng_ans == k 2 != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat4 `ncwhole##` callee `##` index ) )
+        ? && && ncf yes ! ask { ( __nc_flag_true ( nurl_str_cat4 `@.__nurl_lend` kind `.` number ) ) } {}
         ( nurl_print `@.__nurl_lend` ) ( nurl_print kind ) ( nurl_print `.` ) ( nurl_print number )
         ( nurl_print ` = private constant i1 ` )
         // (Lent by no table of the walk's, and lent by the engine: that one's answer.)
-        ( nurl_print ? yes `true` ? && != 0 g_eng_ans && == k 0 ( seq kind `part` ) ( nurl_str_cat3 `#EA#S@.__nurl_lendpart.` number `#0#` ) `false` )
+        ( nurl_print ? ask ( nurl_str_cat ( nurl_str_cat4 `#EA#S@.__nurl_lend` kind `.` number ) ? yes `#1#` `#0#` )
+        ? yes `true` ? && != 0 g_eng_ans && == k 0 ( seq kind `part` ) ( nurl_str_cat3 `#EA#S@.__nurl_lendpart.` number `#0#` ) `false` )
         ( nurl_print `\n` )
     }
     // One entry per raw string parameter of every function (each one's own
@@ -145731,8 +145761,10 @@ unsafe @ __lazy_scan → v {
         ? && == ( mem_fn_lend_kind syms who ( nurl_str_to_int index ) ) 2 ! && ( seq retk `=` ) ( seq ( mem_fn_lent_params syms who ) index ) {
             // …and only a temporary that may be owned: one a call lent is
             // its owner's to drop.
-            // (…nor one the callee takes over, AGORA-2039.)
-            ? && ! ( eng_callee_takes callee generic ( nurl_str_to_int index ) ) ( __ncl_owned syms rec ) {
+            // (…nor one the callee takes over, AGORA-2039, or hands back whole:
+            // the temporary goes on with the result.)
+            : i ix ( nurl_str_to_int index )
+            ? && && ! ( eng_callee_takes callee generic ix ) ! ( eng_lends_whole callee generic ix ) ( __ncl_owned syms rec ) {
                 ( bck_emit_error file ( nurl_str_to_int line ) ( nurl_str_cat4
                 ( nurl_str_cat3 `the result of '` ( bck_fn_show callee ) `' borrows part of its argument ` )
                 ( nurl_str_int + ( nurl_str_to_int index ) 1 )

@@ -82,8 +82,9 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   `@ f H a → B { ^ ( hand @ B { a } ) }` puts its argument into a literal and hands that on
   through a call, ran the destructor twice, or before the value was read. Nothing was freed
   twice by it, as such a value owns no memory; what the destructor does was done twice. It is
-  refused now, as it was for a type with a String in it. Name the argument first:
-  `: H p ( mk 5 )  ( use ( f p ) )`. Refused with it, though it ran right: an `f` that hands
+  refused now, as it was for a type with a String in it. Declare the parameter `sink`,
+  `@ f sink H a → B`, and `f` takes it over; where the result is only read, naming the
+  argument first is enough, `: H p ( mk 5 )  ( rd ( f p ) )`. Refused with it, though it ran right: an `f` that hands
   the literal back directly on one path and through a call on another.
 - **A temporary that a function takes over is no borrow of its result** (AGORA-2039).
   `( use ( f ( mk 5 ) ) )` compiles where `f` puts its argument beside a value of its own,
@@ -136,7 +137,7 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
 - **A right program is refused** (since AGORA-2220): a function that hands a
   literal of its argument back directly on one path and through a call on
   another, where the argument is a value of numbers with a `% Drop` and a
-  temporary. Name the argument first.
+  temporary. Declare the parameter `sink`.
 
 - **A large program of many small calls runs a few per cent slower built in parts**
   than built whole (AGORA-2115, AGORA-1765); `NURL_SPLIT=0` builds it whole.
