@@ -471,25 +471,26 @@ $ `herbs.nu`
                 = top p
             }
             Pad → {
-                // eight corners around a slit, flat on the water
+                // eight sectors around a slit, flat on the water
+                : V3 mid @ V3 { . at x 0.002 . at z }
                 : i v ( part_vertices leaf )
                 : f a0 ( luck l 0.0 6.28 )
                 : f r * * 0.5 . t leaf ( luck l 0.7 1.1 )
                 : ~ i j 0
                 ~ < j 8 {
-                    : f a + a0 * 0.80 # f j
-                    : f b2 + a 0.80
+                    : f a + a0 * 0.755 # f j
+                    : f b2 + a 0.755
                     : V3 e @ V3 { * r ( float_cos a ) 0.004 * * r . t slim ( float_sin a ) }
                     : V3 g @ V3 { * r ( float_cos b2 ) 0.004 * * r . t slim ( float_sin b2 ) }
                     // (a blade's four corners, so that every leaf is made of them)
-                    ( push3 . leaf pos ( v3_add at ( v3 0.0 0.004 0.0 ) ) ) ( push3 . leaf pos ( v3_add at g ) ) ( push3 . leaf pos ( v3_add at ( v3_scale ( v3_add e g ) 0.53 ) ) ) ( push3 . leaf pos ( v3_add at e ) )
+                    ( push3 . leaf pos ( v3_add mid ( v3 0.0 0.004 0.0 ) ) ) ( push3 . leaf pos ( v3_add mid g ) ) ( push3 . leaf pos ( v3_add mid ( v3_scale ( v3_add e g ) 0.53 ) ) ) ( push3 . leaf pos ( v3_add mid e ) )
                     : ~ i q 0
                     ~ < q 4 { ( push3 . leaf nrm ( v3 0.0 1.0 0.0 ) ) = q + q 1 }
                     : i f0 + v * 4 j
                     ( part_tri leaf f0 + f0 1 + f0 2 ) ( part_tri leaf f0 + f0 2 + f0 3 )
                     = j + j 1
                 }
-                = top ( v3_add at ( v3 * 0.8 r 0.05 0.0 ) )
+                = top ( v3_add mid ( v3 * 0.8 r 0.05 0.0 ) )
             }
             Cushion → {
                 : V3 d ( __away l 0.8 3.0 )

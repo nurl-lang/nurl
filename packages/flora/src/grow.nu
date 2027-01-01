@@ -178,6 +178,7 @@ $ `species.nu`
 }
 
 @ __bent_at V3 p f high f by i seed → V3 {
+    ? <= high 0.0 { ^ p } {}
     : f t ( f_clamp / . p y high 0.0 1.1 )
     : f a * 6.28 ( rand_u01 seed 41 )
     : f w * * high by * ( f_smoothstep 0.0 0.5 t ) ( float_sin + * 4.2 t ( rand_u01 seed 42 ) )

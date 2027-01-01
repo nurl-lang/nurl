@@ -129,7 +129,47 @@ $ `src/spruce.nu`
     ~ p . game parts { = near + near ( part_triangles p ) }
     ~ p . afar parts { = far + far ( part_triangles p ) }
     ( say t & < near 22000 & < * 2 far near > far 2000 `no more triangles than a game has room for` )
+    : ~ b held T
+    : ~ i m 0
+    ~ < m 6 {
+        : ~ SpruceLook few ( spruce_look_game )
+        = . few most ?? m { 0 → 1 1 → 4 2 → 40 3 → 301 4 → 2000 _ → 8200 }
+        ? > ( foliage ( spruce_mesh wood c few ) . c shoot ) . few most { = held F } {}
+        = m + m 1
+    }
+    ( say t held `and never more needles than asked for` )
     ( say t ( same_mesh game ( spruce_mesh ( spruce_grow ( spruce_ways rich 80.0 0.8 7 ) ) c ( spruce_look_game ) ) ) `the same spruce again` )
+}
+
+// Triangles of needles and shoots: all that a look's `most` bounds.
+@ foliage Mesh m i from → i {
+    : ~ i n 0
+    : ~ i k 0
+    ~ < k ( vec_len [Part] . m parts ) { ? >= . ( vec_at [Part] . m parts k ) material from { = n + n ( part_triangles ( vec_at [Part] . m parts k ) ) } {} = k + k 1 }
+    ^ n
+}
+
+// Does every piece of the trunk stand on the one below it, and no two on the same?
+@ one_trunk PineTree p → b {
+    : ( Vec b ) taken ( vec_zeroed [b] ( pine_segments p ) )
+    : ~ i k 0
+    ~ < k ( pine_segments p ) {
+        : i up ( vec_at [i] . p parent k )
+        ? & == 1 ( vec_at [i] . p order k ) >= up 0 {
+            ? | ( vec_at [b] taken up ) != 1 ( vec_at [i] . p order up ) { ^ F } {}
+            ( vec_put [b] taken up T )
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// The highest shoot of a pine that lives, m.
+@ living_top PineTree p → f {
+    : ~ f top 0.0
+    : ~ i k 0
+    ~ < k ( pine_segments p ) { ? < ( vec_at [i] . p died k ) 0 { = top ( f_max top . ( pine_end p k ) y ) } {} = k + k 1 }
+    ^ top
 }
 
 // The pine: against the figures of the paper it grows by, and against pines.
@@ -228,6 +268,28 @@ $ `src/spruce.nu`
         ? & > far * 0.5 near < far * 2.0 near {} { = green F }
     }
     ( say t green `from afar it is as green as near by` )
+    : ~ b held T
+    = k 0
+    ~ < k 6 {
+        : ~ PineLook few ( pine_look_game )
+        = . few most ?? k { 0 → 1 1 → 4 2 → 40 3 → 301 4 → 2000 _ → 18000 }
+        ? | > ( foliage ( pine_mesh wood c few ) . c green ) . few most > ( foliage ( pine_mesh ( pine_grow ( pine_ways heath 0.0 0.0 5 ) ) c few ) . c green ) . few most { = held F } {}
+        = k + k 1
+    }
+    ( say t held `never more needles than asked for` )
+    : ~ b single T
+    : ~ b true_top T
+    = k 0
+    ~ < k 60 {
+        : ~ PineWays bitten ( pine_ways heath + 6.0 # f % k 9 0.0 + 500 k )
+        = . bitten browsed + 1 % k 5
+        : PineTree p ( pine_grow bitten )
+        ? ( one_trunk p ) {} { = single F }
+        ? > ( float_abs - ( pine_height p ) ( living_top p ) ) 1.0e-9 { = true_top F } {}
+        = k + k 1
+    }
+    ( say t single `elk or none, a pine has one trunk` )
+    ( say t true_top `and is as high as its highest living shoot` )
     ( say t ( same_mesh m ( pine_mesh ( pine_grow ( pine_ways heath 15.0 0.0 5 ) ) c ( pine_look_game ) ) ) `and the same again` )
 }
 
@@ -241,6 +303,7 @@ $ `src/spruce.nu`
     ( say t < ( floor_suits ( floor_kind LABRADOR_TEA ) ( place 0.25 0.3 0.5 0.3 ) ) 0.01 `and on no dry heath` )
     : ~ b whole T
     : ~ b low T
+    : ~ b floats T
     : ~ b again T
     : ~ i k 0
     ~ < k ( floor_kinds ) {
@@ -251,10 +314,14 @@ $ `src/spruce.nu`
         ? ( all_finite m ) {} { = whole F }
         ~ p . m parts { : ~ i j 0 ~ < j ( part_vertices p ) { ? > . ( at3 . p pos j ) y + 0.05 * 1.6 . fk high { = low F } {} = j + j 1 } }
         ? ( same_mesh m ( floor_mesh fk c 0.5 7 ) ) {} { = again F }
+        ? ?? . fk build { Pad → T _ → F } {
+            ~ p . m parts { ? == . p material . c leaf { : ~ i j 0 ~ < j ( part_vertices p ) { ? <= . ( at3 . p pos j ) y 0.0 { = floats F } {} = j + j 1 } } {} }
+        } {}
         = k + k 1
     }
     ( say t whole `every floor plant is whole` )
     ( say t low `none is much higher than its kind` )
+    ( say t floats `water lilies lie on the water` )
     ( say t again `and the same plant again` )
 }
 
@@ -306,7 +373,7 @@ $ `src/spruce.nu`
             ? ( all_finite light ) {} { = whole F }
             ~ p . light parts { ? & == . p material . c leaf > ( part_triangles p ) 2100 { = few F } {} }
             ? & <= . sp stems 1 > ( stray g ) 0.04 { = straight F } {}
-            ? & <= . sp stems 1 < ( stray ( tree_bent g 0.08 3 ) ) ( stray g ) { = crooked F } {}
+            ? & <= . sp stems 1 < ( stray ( tree_bent g 0.08 3 ) ) + ( stray g ) 0.01 { = crooked F } {}
             ? ( same_mesh m ( tree_mesh_of ( tree_raised sp h * 0.5 . sp life + 3 k ) c 6000 0.004 5 ) ) {} { = again F }
             ? < . ( tree_raised sp h 6.0 3 ) reach . ( tree_raised sp h . sp life 3 ) reach {} { = aged F }
         } {}
@@ -318,6 +385,10 @@ $ `src/spruce.nu`
     ( say t few `leaves keep to the triangles they may have` )
     ( say t straight `trunks are straight` )
     ( say t crooked `those that are bent are bent` )
+    : Grown seedling ( tree_bent ( tree_raised ( tree_species ROWAN ) ( place 0.5 0.5 0.5 0.1 ) 0.0 3 ) 0.08 3 )
+    : ~ b finite T
+    ~ s . seedling trunks { ~ q . s line { : f sum + + . q x . q y . q z ? != sum sum { = finite F } {} } }
+    ( say t finite `and one of no height stays where it is` )
     ( say t aged `old crowns are wider than young ones` )
     ( say t again `the same tree again` )
     ( floor_checks t )

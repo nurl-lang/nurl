@@ -309,9 +309,9 @@ $ `species.nu`
 
 @ spruce_look_near → SpruceLook { ^ @ SpruceLook { 48 30.0 T 0.0 T 0 } }
 
-@ spruce_look_game → SpruceLook { ^ @ SpruceLook { 9 1.2 F 0.0050 F 7000 } }
+@ spruce_look_game → SpruceLook { ^ @ SpruceLook { 9 1.2 F 0.0050 F 8200 } }
 
-@ spruce_look_far → SpruceLook { ^ @ SpruceLook { 5 0.4 F 0.013 F 3400 } }
+@ spruce_look_far → SpruceLook { ^ @ SpruceLook { 5 0.4 F 0.013 F 3800 } }
 
 // The two halves of a twig: it leaves its limb one way and hangs another.
 @ __spruce_knee V3 foot V3 way f reach f hangs → V3 { ^ ( v3_mad foot ( v3_unit ( v3_add way ( v3 0.0 * -0.5 hangs 0.0 ) ) ) * 0.42 reach ) }
@@ -338,6 +338,13 @@ $ `species.nu`
     }
 }
 
+// Is piece s of limb k a new shoot, whose needles are drawn by themselves?
+@ __spruce_new SpruceTree t SpruceLook w i k i s f keeps → b {
+    : i years - ( vec_len [f] . t highs ) 1
+    : i age - years ( vec_at [i] . t year s )
+    ^ | & . w needles < # f age keeps & < age 5 < - years ( vec_at [i] . t born k ) ? < . w least 0.006 12 7
+}
+
 @ spruce_mesh SpruceTree t SprucePaint c SpruceLook w → Mesh {
     : i seed . . t ways seed
     : ~ Luck l ( luck_new + seed 7900 )
@@ -351,8 +358,20 @@ $ `species.nu`
     : f keeps ( __spruce_keeps . . t ways site )
     : V3 young ( v3 0.070 0.118 0.030 )
     : V3 full ( v3 0.030 0.058 0.022 )
+    // brushes, four triangles each, have half of what may be drawn at most; twigs have the rest
+    : ~ i rest 0
+    : ~ i k 0
+    ~ < k ( spruce_limbs t ) {
+        ? ( vec_at [b] . t alive k ) {
+            : ~ i s ( vec_at [i] . t first k )
+            ~ < s ( vec_at [i] . t first + k 1 ) { ? ( __spruce_new t w k s keeps ) { = rest + rest 1 } {} = s + s 1 }
+        } {}
+        = k + k 1
+    }
+    : ~ i room ? . w needles rest / . w most 8
     // ── the leader: its last shoots have needles, too ──
-    : ~ i g ( max_i 1 - years 4 )
+    : i tops ? . w needles 5 ( min_i 5 room )
+    : ~ i g ( max_i 1 - years - tops 1 )
     ~ <= g years {
         : V3 a ( v3 0.0 ( vec_at [f] . t highs - g 1 ) 0.0 )
         : V3 e ( v3 0.0 ( vec_at [f] . t highs g ) 0.0 )
@@ -361,9 +380,10 @@ $ `species.nu`
         ( paint_from shoot v ? == g years young full )
         = g + g 1
     }
+    ? . w needles {} { = room - room / ( part_triangles shoot ) 4 }
     // ── limbs ──
     : f thin * . w least ( f_clamp / high 10.0 1.0 2.0 )
-    : ~ i k 0
+    = k 0
     ~ < k ( spruce_limbs t ) {
         : f long ( vec_at [f] . t long k )
         : f r ( spruce_limb_radius long )
@@ -400,7 +420,12 @@ $ `species.nu`
             : ~ i s s0
             ~ < s s1 {
                 : i age - years ( vec_at [i] . t year s )
-                ? | & . w needles < # f age keeps & < age 5 < - years ( vec_at [i] . t born k ) ? < . w least 0.006 12 7 {
+                : b new ( __spruce_new t w k s keeps )
+                // (where there is no room for all, as large a share of them all the way up)
+                : b drawn & new | >= room rest < * # f rest ( luck l 0.0 1.0 ) # f room
+                ? new { = rest - rest 1 } {}
+                ? drawn {
+                    = room - room 1
                     : V3 a ( vec_at [V3] . t from s )
                     : V3 e ( v3_mad a ( vec_at [V3] . t dir s ) ( vec_at [f] . t len s ) )
                     : i v ( part_vertices shoot )
@@ -418,7 +443,8 @@ $ `species.nu`
     = k 0
     ~ < k n { = all + all ( __spruce_worth t k ) = k + k 1 }
     // (longer ones are likelier to be drawn; each stands for those that are not)
-    : f each ? . w needles 1.0e9 / / # f . w most 2.0 ( f_max 1.0e-6 all )
+    : ~ f blades * 0.5 # f ( max_i 0 - . w most ( part_triangles shoot ) )
+    : f each ? . w needles 1.0e9 / blades ( f_max 1.0e-6 all )
     = k 0
     ~ < k n {
         : f worth ( __spruce_worth t k )
@@ -430,7 +456,9 @@ $ `species.nu`
         : f p ( luck l 0.0 1.0 )
         : f lit ( luck l 0.80 1.20 )
         : f skew ( luck l -0.7 0.7 )
-        ? & > worth 0.0 < p odds {
+        : b drawn & > worth 0.0 & < p odds | . w needles >= blades 1.0
+        ? drawn {
+            = blades - blades 1.0
             : f grow ? >= odds 1.0 1.0 ( f_min 1.7 ( float_pow / 1.0 odds 0.30 ) )
             : f reach * grow ( vec_at [f] . t reach k )
             : V3 knee ( __spruce_knee foot way reach hangs )
