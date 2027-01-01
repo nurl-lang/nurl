@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.38] — 2027-01-01
+
+### Added
+
+- **SIMD vectors** (AGORA-2234). `v128`, `v256` and `v512` are values of numbers: made, joined, given to a name that changes, handed on and read out of, by any of the compiler's own operations on them but the loads and stores, which take a pointer. Of 24 packages some 630 functions had no term for that type alone, and the functions that call them none for theirs. A function that uses `slice_v128` and `slice_put_v128` is checked with those two assumed.
+
 ## [0.33.36] — 2027-01-01
 
 ### Changed

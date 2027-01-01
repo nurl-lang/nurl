@@ -663,19 +663,33 @@ def vref (w : W) : Option Nat :=
 def intNamesB : List (List Nat) := [
   [105, 54, 52], [105, 49], [105, 51, 50], [105, 49, 54], [105, 56], [118, 111, 105, 100],
   [117, 54, 52], [117, 51, 50], [117, 49, 54], [117, 56], [102, 54, 52], [102, 51, 50],
-  [100, 111, 117, 98, 108, 101], [102, 108, 111, 97, 116]]
+  [100, 111, 117, 98, 108, 101], [102, 108, 111, 97, 116],
+  -- (AGORA-2234) a SIMD vector, a value of numbers, by the language's name and
+  -- by LLVM's
+  [118, 49, 50, 56], [118, 50, 53, 54], [118, 53, 49, 50],
+  [60, 52, 32, 120, 32, 105, 51, 50, 62], [60, 52, 32, 120, 32, 105, 54, 52, 62],
+  [60, 56, 32, 120, 32, 105, 54, 52, 62]]
 
 def intTyB (cs : List Nat) : Bool := intNamesB.anyK (· == cs)
 
 /-- The number types as words, compared at once. -/
 def intCodes : List W := [0x1343669, 0x13169, 0x1323369, 0x1363169, 0x13869, 0x164696f76, 0x1343675, 0x1323375, 0x1363175, 0x13875, 0x1343666, 0x1323366, 0x1656c62756f64, 0x174616f6c66]
-example : intCodes = intNamesB.map encB := by decide +kernel
 
-/-- The IR's number types (`__int_ty`): each is A2's `int`. -/
-def intTy (t : W) : Bool := intCodes.containsK t
+/-- …a SIMD vector's (AGORA-2234), apart: few programs have one. -/
+def vecCodes : List W := [0x138323176, 0x136353276, 0x132313576, 0x13e323369207820343c, 0x13e343669207820343c, 0x13e343669207820383c]
+
+example : intCodes ++ vecCodes = intNamesB.map encB := by decide +kernel
+
+/-- The IR's number types (`__int_ty`): each is A2's `int`. (A word of more than
+    six bytes, as most types that are none are, is asked of the vectors' names
+    alone: one comparison the kernel makes at once for the list's fourteen.) -/
+def intTy (t : W) : Bool :=
+  if Nat.ble t 0x1ffffffffffff then intCodes.containsK t || vecCodes.containsK t else vecCodes.containsK t
+
+example : intCodes.all (Nat.ble · 0x1ffffffffffff) = true := by decide +kernel
 
 example : intNamesB = ["i64", "i1", "i32", "i16", "i8", "void", "u64", "u32", "u16", "u8",
-    "f64", "f32", "double", "float"].map bytesOf := by decide +kernel
+    "f64", "f32", "double", "float", "v128", "v256", "v512", "<4 x i32>", "<4 x i64>", "<8 x i64>"].map bytesOf := by decide +kernel
 
 def vecTyB : List Nat := [37, 86, 101, 99, 95, 95]
 example : vecTyB = bytesOf "%Vec__" := by decide +kernel
@@ -7652,11 +7666,28 @@ def scalarPrimB : List (List Nat × Nat) :=
     ("nurl_addc_hi", 3), ("nurl_subb_lo", 3), ("nurl_subb_hi", 3), ("nurl_mac_lo", 4),
     ("nurl_mac_hi", 4)] : List (String × Nat)).mapK fun p => (bytesOf p.1, p.2)
 
+/-- (AGORA-2234) The loads and stores of SIMD vectors (`__vec_mem`), raw
+    memory. -/
+def vecMemB : List (List Nat) :=
+  ["nurl_v128_ld", "nurl_v128_ldn", "nurl_v256_ld", "nurl_v512_ld",
+    "nurl_v128_st", "nurl_v128_stn", "nurl_v256_st", "nurl_v512_st"].map bytesOf
+
+/-- (AGORA-2234, `__vec_prim`) Is `f` named as one of the compiler's own
+    operations on SIMD vectors is, but the loads and stores? Every other takes
+    vectors and numbers and answers one. -/
+def vecPrimB (cs : List Nat) : Bool :=
+  prefixN [110, 117, 114, 108, 95, 118] cs && (match cs.drop 6 with
+    | 49 :: 50 :: 56 :: 95 :: _ | 50 :: 53 :: 54 :: 95 :: _ | 53 :: 49 :: 50 :: 95 :: _ => !vecMemB.containsK cs
+    | _ => false)
+
+example : ["nurl_v128_add8", "nurl_v256_xor", "nurl_v512_zero", "nurl_v128_ld", "nurl_v128_stn", "nurl_vctl_get", "nurl_v64_x"].map
+    (fun s => vecPrimB (bytesOf s)) = [true, true, true, false, false, false, false] := by decide +kernel
+
 /-- Is `f` one of them in this module: its `sum` line has no arity and
     nothing to say (`__scalar_prim`)? A function of the program of that name
     has a body, and one it declares an `ffi`. -/
 def scalarPrimOfB (tops : List (List W)) (f : W) : Bool :=
-  (scalarPrimB.anyK fun p => p.1 == wordOf f) &&
+  ((scalarPrimB.anyK fun p => p.1 == wordOf f) || vecPrimB (wordOf f)) &&
     tops.anyK fun l => match l with | [k, g, z] => k == kSum && g == f && z == kZero | _ => false
 
 /-- (AGORA-1310) The foreign functions of a text and numbers alone and their
@@ -7671,7 +7702,7 @@ def ffiTextB : List (List Nat × Nat) :=
 def ffiLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
   (ffiOfB tops f && ffiNumB.containsK (wordOf f, n)) ||
     -- (AGORA-1644: or a scalar instruction of the compiler's)
-    (scalarPrimOfB tops f && scalarPrimB.containsK (wordOf f, n))
+    (scalarPrimOfB tops f && (scalarPrimB.containsK (wordOf f, n) || vecPrimB (wordOf f)))
 
 /-- …of one of a text and numbers alone (`__ffi_text_leaf`)? -/
 def ffiTextLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
@@ -11196,7 +11227,8 @@ example : runtimeReaders = ["nurl_argc", "nurl_argv", "nurl_panic", "mem_dup", "
 
 /-- One of them, or a scalar instruction of the compiler's (`scalarPrimB`,
     `__runtime_reader`). -/
-def runtimeReader (f : W) : Bool := runtimeReaders.containsK f || scalarPrimB.anyK fun p => p.1 == wordOf f
+def runtimeReader (f : W) : Bool := runtimeReaders.containsK f || (scalarPrimB.anyK fun p => p.1 == wordOf f) ||
+  vecPrimB (wordOf f) || (vecMemB.take 4).containsK (wordOf f)
 
 /-- (AGORA-1644, the translator's `__plain_callee`) Is `f`, no function of
     the program's (`sm`: its summary), one that calls the program back only

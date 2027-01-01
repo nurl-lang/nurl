@@ -205,7 +205,7 @@ esac
 # (the accepted ones among EXPECT_CERTIFY: a refused program gets no Elab.lean)
 have_elab=$(sed -n 's/^ok \(.*\) accepted (elab)$/\1/p' "$TMP/progs.txt" | sort | tr '\n' ' ')
 want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec \
-    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal borrow_or_a_value_of_its_own borrow_or_a_value_handed_on borrow_or_a_value_given_in_a_loop borrow_or_a_value_out_of_two_joins moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
+    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal simd_vectors borrow_or_a_value_of_its_own borrow_or_a_value_handed_on borrow_or_a_value_given_in_a_loop borrow_or_a_value_out_of_two_joins moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
@@ -7657,6 +7657,54 @@ if [ -z "$bt" ] && [ "$crc" = 2 ] && grep -q "a write into a text" "$UR/txw.out"
     && ! "$NURLC" --emit-core "$UR/txb.nu" 2> /dev/null | grep -q "textw"; then
     ok "a text written through a slice of it: said (textw), no certificate; the same writer over a Vec's numbers: accepted"
 else bad "a text written through a slice of it:$bt (certify rc $crc, over a Vec's numbers $brc)"; tail -n 3 "$UR/txw.out" "$UR/txb.out"; fi
+
+echo "== 3z18. a row of pixels by vectors (AGORA-2234)"
+# __png_up's loop (packages/image): windows of three slices, two vectors read
+# of each, added and stored. Checked, with the library's loads and stores
+# (slice_v128, slice_put_v128) assumed by name.
+cat > "$UR/sv.nu" <<'NU'
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/vec.nu`
+
+@ up ( Slice u ) row ( Slice u ) src ( Slice u ) above → i {
+    : i last - ( slice_len [u] row ) 32
+    : ~ i x 0
+    ~ <= x last {
+        : ( Slice u ) s ( slice_window [u] src x 32 )
+        : ( Slice u ) u2 ( slice_window [u] above x 32 )
+        : v128 a ( nurl_v128_add8 ( slice_v128 s 0 ) ( slice_v128 u2 0 ) )
+        : v128 b2 ( nurl_v128_add8 ( slice_v128 s 16 ) ( slice_v128 u2 16 ) )
+        : ( Slice u ) r ( slice_window [u] row x 32 )
+        ( slice_put_v128 r 0 a )
+        ( slice_put_v128 r 16 b2 )
+        = x + x 32
+    }
+    ^ x
+}
+
+@ bytes i n u v → ( Vec u ) {
+    : ( Vec u ) b ( vec_new [u] )
+    : ~ i k 0
+    ~ < k n { ( vec_push [u] b v ) = k + k 1 }
+    ^ b
+}
+
+@ main → i {
+    : ( Vec u ) a ( bytes 64 # u 1 )
+    : ( Vec u ) b ( bytes 64 # u 2 )
+    : ( Vec u ) c ( bytes 64 # u 0 )
+    : i n ( up ( slice_from_vec [u] c ) ( slice_from_vec [u] a ) ( slice_from_vec [u] b ) )
+    ^ - + n # i ( vec_at [u] c 40 ) 67
+}
+NU
+"$C" certify "$UR/sv.nu" "${CA[@]}" > "$UR/sv.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/sv.out" && grep -q "term: Cert.elab" "$UR/sv.out" && python3 - "$UR/sv.cert/manifest.json" <<'EOF2'
+import json, sys
+f = {f["name"]: f["status"] for f in json.load(open(sys.argv[1], encoding="utf-8"))["coverage"]["functions"]}
+sys.exit(0 if f == {"up": "conditional", "bytes": "conditional", "main": "conditional"} else 1)
+EOF2
+then ok "a row of pixels by vectors: checked, the library's loads and stores assumed"
+else bad "a row of pixels by vectors (certify rc $crc)"; tail -n 4 "$UR/sv.out"; fi
 
 echo "== 3z19. a program that nurlc refuses is not accepted (AGORA-1983)"
 # The checker accepts the term of this one: a number written over a number, by
