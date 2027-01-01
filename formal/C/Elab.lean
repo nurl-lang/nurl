@@ -12170,13 +12170,13 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- frozen (`__fn_stub`); not, in safe code, through a handle in it that
   -- locks for itself (an `unsafe` function's `arc_set` says `syncd` too), nor
   -- where the Arc module's own release takes a share over
-  if (List.range fn.np).anyK (fun j => changedB sk j && !(sumHasWord sk kSyncd j && (natOf fn.flags).any (· % 2 == 0)) &&
-      !(fn.file == kArcFile && (sinkP sk j || bitB (baseFlags fn.rvars j) 2)) &&
-      match tyOf cl (tyD fn.rvars j kEmpty) with | some (.arc _) => true | _ => false) then none
+  if (paramIds fn).zipIdx.anyK (fun e => changedB sk e.2 && !(sumHasWord sk kSyncd e.2 && (natOf fn.flags).any (· % 2 == 0)) &&
+      !(fn.file == kArcFile && (sinkP sk e.2 || bitB (baseFlags fn.rvars e.1) 2)) &&
+      match tyOf cl (tyD fn.rvars e.1 kEmpty) with | some (.arc _) => true | _ => false) then none
   -- (AGORA-2264) what a slice views, changed or released through it: the
   -- slice is a view (`.inp`, frozen), so no body that meets the signature
   -- does it, and the caller would keep what it ends (`__fn_stub`)
-  if (paramIds fn).zipIdx.anyK (fun e => (changedB sk e.2 || dropsB sk e.2) &&
+  if (paramIds fn).zipIdx.anyK (fun e => changedB sk e.2 &&
       match tyOf cl (tyD fn.rvars e.1 kEmpty) with | some (.slice t) => !numsOnlyB t | _ => false) then none
   -- (AGORA-1573: the slices of numbers it owns, `sliceOwned`)
   let lets := letLines fn.body

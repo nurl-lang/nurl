@@ -15822,6 +15822,8 @@ $ `marks.nu`
     // past its end, but a stub's signature cannot say what it keeps: no stub
     : s snm ( __name m p )
     : i snp ( __np m p )
+    // (most functions change nothing they are handed: asked of the summary once)
+    : b chg | | | | ( __shas m snm `drops` ) ( __shas m snm `mutates` ) ( __shas m snm `reallocs` ) ( __shas m snm `ireallocs` ) ( __shas m snm `thru` )
     : ~ i sj 0
     ~ < sj snp {
         ? & & & ( __eq ( __vtyd m p sj `` ) `i8*` ) ( __sum_has_word m snm `keeps` sj ) ! ( __sum_has_word m snm `sink` sj ) ! ( __svr_keep_m m snm sj ) {
@@ -15839,18 +15841,20 @@ $ `marks.nu`
         // Arc module's own release takes a share over, which changes a
         // count: any other function that takes one over leaves the payload
         // to the other shares.)
-        ? & & ( __changed_by m snm sj ) ! & ( __sum_has_word m snm `syncd` sj ) == 0 & . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) flags 1 ! & ( __eq ( __file m p ) `stdlib/std/arc.nu` ) != 0 & ( __vflags m p sj ) 4 {
-            : String aty ( __lean_ty_try m t ( __vtyd m p sj `` ) )
-            ? ( __sw ( string_data aty ) `(.arc ` ) { ^ @ !String String { F ( __u m p `stub: what an Arc shares, changed in place` ) } } {}
-        } {}
-        // (AGORA-2264) what a slice views, changed or released through it
+        // (AGORA-2264) Nor what a slice views, changed or released through it
         // (`( vec_clear [String] ( slice_at … ss 0 ) )`): the slice is a view
         // (`.inp`, frozen), so no body that meets the signature does it, and
         // the caller would keep what it ends. Not where it views numbers.
-        ? | ( __changed_by m snm sj ) ( __sum_drops m snm sj ) {
-            : String sty ( __lean_ty_try m t ( __vtyd m p ( __param_id m p sj ) `` ) )
-            ? ( __sw ( string_data sty ) `(.slice ` ) {
-                ? ! ( __nums_only ( string_data ( __sl ( string_data sty ) 8 -1 ) ) ) { ^ @ !String String { F ( __u m p `stub: what a slice it is handed views, changed` ) } } {}
+        ? & chg ( __changed_by m snm sj ) {
+            : i sid ( __param_id m p sj )
+            : String aty ( __lean_ty_try m t ( __vtyd m p sid `` ) )
+            ? ( __sw ( string_data aty ) `(.arc ` ) {
+                ? & ! & ( __sum_has_word m snm `syncd` sj ) == 0 & . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) flags 1 ! & ( __eq ( __file m p ) `stdlib/std/arc.nu` ) != 0 & ( __vflags m p sid ) 4 {
+                    ^ @ !String String { F ( __u m p `stub: what an Arc shares, changed in place` ) }
+                } {}
+            } {}
+            ? ( __sw ( string_data aty ) `(.slice ` ) {
+                ? ! ( __nums_only ( string_data ( __sl ( string_data aty ) 8 -1 ) ) ) { ^ @ !String String { F ( __u m p `stub: what a slice it is handed views, changed` ) } } {}
             } {}
         } {}
         = sj + sj 1
