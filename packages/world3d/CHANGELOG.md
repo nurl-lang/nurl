@@ -1,12 +1,7 @@
 # Changelog
 
-## [0.2.0] — unreleased
+## [0.3.0] — unreleased
 
-- `world3d fly`: a made world in real time in the browser, flown through with mouse and keys,
-  two sticks on a phone's glass, or a game pad. Its woods are of the sixteen species of `flora`,
-  each where its soil, water and latitude let it grow, with dwarf shrubs, ferns, grasses, herbs
-  and mosses under them, and reeds and water lilies in the shallows. P saves what is seen as a
-  PNG. `fly_pack` (`src/fly.nu`) gives such a world as bytes.
 - People have been there, but seldom: an open hut one can walk into, lean-tos with a fireplace,
   boats rotting on the shore, paths between them, and boards over wet ground. Huts, lean-tos and
   paths are on the map (`src/built.nu`).
@@ -17,6 +12,14 @@
   and dives there. Feet hold on slopes up to some 43 degrees and slide on steeper ones; trunks
   and stones are in the way.
 - `M` unfolds a topographic map of the world at 1:25 000, without the place where one stands.
+
+## [0.2.0] — unreleased
+
+- `world3d fly`: a made world in real time in the browser, flown through with mouse and keys,
+  two sticks on a phone's glass, or a game pad. Its woods are of the sixteen species of `flora`,
+  each where its soil, water and latitude let it grow, with dwarf shrubs, ferns, grasses, herbs
+  and mosses under them, and reeds and water lilies in the shallows. P saves what is seen as a
+  PNG. `fly_pack` (`src/fly.nu`) gives such a world as bytes.
 - `--name`: other names that `view` and `fly` are asked for by, as behind a proxy.
 - **Breaking:** `view_serve` takes those names as its last argument; write `` `` `` for none.
 
