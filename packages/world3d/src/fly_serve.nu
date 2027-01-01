@@ -9,13 +9,16 @@ $ `asked.nu`
 $ `fly_wire.nu`
 $ `fly_page.nu`
 
-// The worlds that were made last, the newest at the end, and the seeds of those that are
-// being made or wait for it. `now`: the one that is being made (0: none), since `begun`;
+// The worlds that were made last, the newest at the end, and the seeds of those that wait to be
+// made, the next one first. `now`: the one that is being made (0: none), since `begun`;
 // `took`: how long the last one took, ms (0: none was made yet).
 : _Shelf { ( Vec i ) seeds ( Vec ( Vec u ) ) worlds ( Vec i ) awaited i now i begun i took }
 
 // So many worlds are kept, of some 20 MB each.
 : i KEPT 3
+
+// So many may wait to be made.
+: i LINE 8
 
 @ __index_of ( Vec i ) all i x → i {
     : ~ i k 0
@@ -41,6 +44,29 @@ $ `fly_page.nu`
     }
 }
 
+// Makes what is waited for, one world after the other, for ever.
+@ __make_worlds GpuKit kit ( Locked _Shelf ) shelf → v {
+    : b _b ( gk_bind_thread kit )
+    ~ T {
+        : i want ( locked_await [_Shelf i] shelf \ inout _Shelf m → ?i {
+            ? == ( vec_len [i] . m awaited ) 0 { ^ @ ?i { F } } {}
+            : ?i next ( vec_remove [i] . m awaited 0 )
+            = . m now ?? next { T s → s F → 0 }
+            = . m begun ( monotonic_ns )
+            ^ next
+        } )
+        : ( Vec u ) made ( fly_wire ( fly_world kit ( fly_plan want ) ) )
+        // (it is on the shelf before the next one begins)
+        ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
+            = . m took / - ( monotonic_ns ) . m begun 1000000
+            = . m now 0
+            ( vec_push [i] . m seeds want )
+            ( vec_push [( Vec u )] . m worlds made )
+            ? > ( vec_len [i] . m seeds ) KEPT { : ?i _s ( vec_remove [i] . m seeds 0 ) : ?( Vec u ) _w ( vec_remove [( Vec u )] . m worlds 0 ) } {}
+        } )
+    }
+}
+
 // Serve worlds on `host` and `port` until interrupted; the page begins with the world
 // of `seed`, or with any where that is 0. `names`: other names it is asked for by, with
 // commas between them.
@@ -50,8 +76,13 @@ $ `fly_page.nu`
     : String page ( __page seed )
     : String here ( asked_names host names )
     : ( Locked _Shelf ) shelf ( locked_new [_Shelf] @ _Shelf { ( vec_new [i] ) ( vec_new [( Vec u )] ) ( vec_new [i] ) 0 0 0 } )
-    // (one world at a time is made)
-    : ( Locked GpuKit ) card ( locked_new [GpuKit] kit )
+    // (one world at a time is made, on a thread that does nothing else: who asks for a page, or for a
+    // world that is there, is answered meanwhile)
+    : ( Locked _Shelf ) shelf2 ( Locked_share [_Shelf] shelf )
+    ?? ( thread_spawn_owned \ → v { ( __make_worlds kit shelf2 ) } ) {
+        T t → { ( thread_detach t ) }
+        F _ → { ( nurl_eprintln `world3d: there is no thread to make worlds on` ) ^ 1 }
+    }
     : HttpApp a ( http_app_new )
     ( http_app_get a `/` \ HttpRequest rq Params _p → HttpResponse {
         ? ( from_us rq ( string_data here ) T ) {} { ^ ( response_text 403 `not from here` ) }
@@ -86,32 +117,21 @@ $ `fly_page.nu`
         ( response_set_header r `Cache-Control` `no-store` )
         ^ r
     } )
-    // makes it, however long that takes; who asks need not wait for the answer
+    // has it made when its turn comes, and answers at once
     ( http_app_get a `/make` \ HttpRequest rq Params _p → HttpResponse {
         ? ( from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
         : i want ( __seed_of rq )
         ? == want 0 { ^ ( response_text 400 `a world has a seed from 1 to 999999999` ) } {}
-        : ~ b mine F
-        ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
-            ? & < ( __index_of . m seeds want ) 0 < ( __index_of . m awaited want ) 0 { ( vec_push [i] . m awaited want ) = mine T } {}
-        } )
-        ? mine {} { ^ ( response_text 200 `known` ) }
-        : ~ ( Vec u ) made ( vec_new [u] )
-        ( locked_update [GpuKit] card \ inout GpuKit g → v {
-            : b _b ( gk_bind_thread g )
-            ( locked_update [_Shelf] shelf \ inout _Shelf m → v { = . m now want = . m begun ( monotonic_ns ) } )
-            = made ( fly_wire ( fly_world g ( fly_plan want ) ) )
-        } )
-        ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
-            = . m took / - ( monotonic_ns ) . m begun 1000000
-            = . m now 0
-            ( vec_push [i] . m seeds want )
-            ( vec_push [( Vec u )] . m worlds made )
-            ? > ( vec_len [i] . m seeds ) KEPT { : ?i _s ( vec_remove [i] . m seeds 0 ) : ?( Vec u ) _w ( vec_remove [( Vec u )] . m worlds 0 ) } {}
-            : i k ( __index_of . m awaited want )
-            ? >= k 0 { : ?i _a ( vec_remove [i] . m awaited k ) } {}
-        } )
-        ^ ( response_text 200 `made` )
+        ^ ?? ( locked_apply [_Shelf i] shelf \ inout _Shelf m → i {
+            ? | | >= ( __index_of . m seeds want ) 0 >= ( __index_of . m awaited want ) 0 == . m now want { ^ 0 } {}
+            ? >= ( vec_len [i] . m awaited ) LINE { ^ 2 } {}
+            ( vec_push [i] . m awaited want )
+            ^ 1
+        } ) {
+            0 → ( response_text 200 `known` )
+            1 → ( response_text 202 `it will be made` )
+            _ → ( response_text 503 `so many worlds wait to be made that there is no room for one more` )
+        }
     } )
     // (nothing but the way there and back, for the page to time)
     ( http_app_get a `/ping` \ HttpRequest rq Params _p → HttpResponse {
@@ -121,7 +141,8 @@ $ `fly_page.nu`
         ^ r
     } )
     ( http_app_quiet a )
-    ( http_app_workers a 4 )
+    // (a slow network holds one of these for as long as a world takes to go over it)
+    ( http_app_workers a 16 )
     ( nurl_print `http://` ) ( nurl_print host ) ( nurl_print `:` ) ( nurl_println ( nurl_str_int port ) )
     ( nurl_println `click to fly: mouse to look, W A S D or arrows to go, Space and C or Page Up and Page Down up and down, Shift fast` )
     ^ ( http_app_listen a host port )
