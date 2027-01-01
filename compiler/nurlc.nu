@@ -35471,11 +35471,11 @@ inline @ st_nextv i st i v → i {
     ( __lit_twice_err par line )
 }
 
-// The parameter with no copy that the value holding `held` holds in two of its
-// places, itself or one part of it: -1 none. By the loans, so whatever name, block,
+// A parameter with no copy, not one of `known`, that the value holding `held` holds in
+// two of its places, itself or one part of it: -1 none. By the loans, so whatever name, block,
 // arm or call each came by. (A place further in may stand for several: a path is
 // cut short at HELD_MAX, and there the literal that put it in both says so.)
-@ __held_twice i held → i {
+@ __held_twice i held i known → i {
     : i n ( sq_len held )
     : ~ i a 0
     ~ < a n {
@@ -35484,7 +35484,7 @@ inline @ st_nextv i st i v → i {
         ? && ( el_is_loan la ) == ( el_kind la ) LK_HANDLE {
             : i pa ( el_place la )
             : i v ( pl_var pa )
-            ? && && >= v 0 >= ( fv_pidx v ) 0 ! ( et_copyable ( fv_ty v ) ) {
+            ? && && && >= v 0 >= ( fv_pidx v ) 0 ! ( et_copyable ( fv_ty v ) ) ! ( sq_has known v ) {
                 ? && >= ( ep_len ( he_path ha ) ) HELD_MAX ( sq_has g_f_twice v ) { ^ v } {}
                 : ~ i b + a 1
                 ~ < b n {
@@ -35506,9 +35506,14 @@ inline @ st_nextv i st i v → i {
 // `^` that may hand it back.
 @ __note_twice i held i line → v {
     ? < ( sq_len held ) 2 { ^ } {}
-    : i tw ( __held_twice held )
-    ? < tw 0 { ^ } {}
-    = g_f_twice ( sq_add g_f_twice tw )
+    : ~ i known 0
+    : ~ i tw ( __held_twice held 0 )
+    ~ >= tw 0 {
+        = known ( sq_add known tw )
+        = tw ( __held_twice held known )
+    }
+    ? == known 0 { ^ } {}
+    = g_f_twice ( sq_union g_f_twice known )
     ? == g_f_twice_ln 0 { = g_f_twice_ln line } {}
 }
 
@@ -35516,11 +35521,17 @@ inline @ st_nextv i st i v → i {
 // on this path or on another, would end it in both places.
 @ __ret_twice i held → v {
     ? == g_f_twice 0 { ^ } {}
-    : i tw ( __held_twice held )
-    ? < tw 0 { ^ } {}
-    = g_fc_twice 1
-    ? ! || ( sq_has g_s_consumes ( fv_pidx tw ) ) && ( sm_have g_ec_f ) ( sm_has g_ec_f SM_CONSUMES ( fv_pidx tw ) ) { ^ } {}
-    ( __lit_twice_err tw g_f_twice_ln )
+    : ~ i known 0
+    : ~ i tw ( __held_twice held 0 )
+    ~ >= tw 0 {
+        = g_fc_twice 1
+        ? || ( sq_has g_s_consumes ( fv_pidx tw ) ) && ( sm_have g_ec_f ) ( sm_has g_ec_f SM_CONSUMES ( fv_pidx tw ) ) {
+            ( __lit_twice_err tw g_f_twice_ln )
+            ^
+        } {}
+        = known ( sq_add known tw )
+        = tw ( __held_twice held known )
+    }
 }
 
 @ __lit_twice_err i par i line → v {
@@ -41856,8 +41867,7 @@ inline @ st_nextv i st i v → i {
 // Has `callee` no hold on argument `k` once it has returned, as the engine has it?
 @ eng_no_hold s callee s generic i k → b {
     ? != 0 ( eng_lends_how callee generic k ) { ^ F } {}
-    : ~ i f ( ef_find ( eng_intern callee ) )
-    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+    : i f ( __eng_callee callee generic )
     : i sm ( eng_summary_of ( ef_at f EF_NAME ) )
     : i pk + k ( ef_ncap f )
     ^ ! || ( sm_has sm SM_CONSUMES pk ) || ( sm_has sm SM_HANDKEEPS pk ) ( sm_may_share sm pk T )
@@ -41997,24 +42007,21 @@ inline @ st_nextv i st i v → i {
     ^ ? < sm 0 0 ( eng_ret_whose f sm )
 }
 
-// Does `callee` (`generic`: its generic) take argument `k` over, as the engine
-// has it? What it takes over goes with it, and its result lends nothing of it.
-@ eng_callee_takes s callee s generic i k → b {
-    ? == 0 g_eng_ans { ^ F } {}
+// The function whose summary answers for a call of `callee` (`generic`: its generic):
+// -1 where the engine has no answer.
+@ __eng_callee s callee s generic → i {
+    ? == 0 g_eng_ans { ^ -1 } {}
     : ~ i f ( ef_find ( eng_intern callee ) )
     ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
-    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
-    ^ && >= sm 0 ( sm_has sm SM_CONSUMES k )
+    ^ ? ( __eng_answers_for f ) f -1
 }
 
 // How `callee` (`generic`: its generic) lends argument `k` back in its result, as
 // the engine has it: 0 not at all, 1 whole (eng_lends_whole), 2 in part, or it may
 // be another argument's value instead; -1 where the engine has no answer.
 @ eng_lends_how s callee s generic i k → i {
-    ? == 0 g_eng_ans { ^ -1 } {}
-    : ~ i f ( ef_find ( eng_intern callee ) )
-    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
-    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    : i f ( __eng_callee callee generic )
+    : i sm ? < f 0 -1 ( eng_summary_of ( ef_at f EF_NAME ) )
     ? < sm 0 { ^ -1 } {}
     : i pk + k ( ef_ncap f )
     ? || ( sm_has sm SM_CONSUMES pk ) == ( sm_mode sm pk ) PM_SINK { ^ 0 } {}
@@ -42030,10 +42037,8 @@ inline @ st_nextv i st i v → i {
 // one? (Beside it, `@ P { a b }`, it is not: each holds a field of its own, which a
 // struct has on every path.)
 @ eng_lends_another s callee s generic i k → b {
-    ? == 0 g_eng_ans { ^ F } {}
-    : ~ i f ( ef_find ( eng_intern callee ) )
-    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
-    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    : i f ( __eng_callee callee generic )
+    : i sm ? < f 0 -1 ( eng_summary_of ( ef_at f EF_NAME ) )
     ? < sm 0 { ^ F } {}
     : ~ i e 0
     ~ < e ( sm_n sm SM_LENDS ) {
@@ -42074,10 +42079,8 @@ inline @ st_nextv i st i v → i {
 
 // Does `callee` (`generic`: its generic) lend a part of argument `k`, by its path?
 @ eng_lends_field s callee s generic i k → b {
-    ? == 0 g_eng_ans { ^ F } {}
-    : ~ i f ( ef_find ( eng_intern callee ) )
-    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
-    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    : i f ( __eng_callee callee generic )
+    : i sm ? < f 0 -1 ( eng_summary_of ( ef_at f EF_NAME ) )
     ? < sm 0 { ^ F } {}
     : ~ i e 0
     ~ < e ( sm_n sm SM_LENDS ) {
@@ -42090,10 +42093,8 @@ inline @ st_nextv i st i v → i {
 
 // …and does its result hold argument `k`, or one part of it, in two places?
 @ eng_lends_twice s callee s generic i k → b {
-    ? == 0 g_eng_ans { ^ F } {}
-    : ~ i f ( ef_find ( eng_intern callee ) )
-    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
-    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    : i f ( __eng_callee callee generic )
+    : i sm ? < f 0 -1 ( eng_summary_of ( ef_at f EF_NAME ) )
     ? || < sm 0 == 0 ( sm_word sm SM_TWICE ) { ^ F } {}
     : i pk + k ( ef_ncap f )
     : i n ( sm_n sm SM_RHOLDS )
@@ -42123,14 +42124,12 @@ inline @ st_nextv i st i v → i {
 // Is what `callee` (`generic`: its generic) hands back, where it is lent, argument
 // `k` itself, all of it and once: every lend of its summary a handle of that
 // parameter at no field of it, one place of the result that holds it, and no other
-// argument that may be there instead? So it is through a literal that holds nothing else, and
-// through the calls the value is handed on by. Named twice, `@ P { a a }`, it is
-// whole in both places, and both would end it.
+// argument that may be there instead? So it is through a literal, and through the calls
+// the value is handed on by. Named twice, `@ P { a a }`, it is whole in both places, and
+// both would end it.
 @ eng_lends_whole s callee s generic i k → b {
-    ? == 0 g_eng_ans { ^ F } {}
-    : ~ i f ( ef_find ( eng_intern callee ) )
-    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
-    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    : i f ( __eng_callee callee generic )
+    : i sm ? < f 0 -1 ( eng_summary_of ( ef_at f EF_NAME ) )
     ? < sm 0 { ^ F } {}
     : i pk + k ( ef_ncap f )
     : i n ( sm_n sm SM_LENDS )

@@ -9334,45 +9334,42 @@ class FnCheck:
                        f"another: that one would have to be given a copy, and it cannot be copied")
 
     def held_twice(self, held):
-        """The parameter with no copy that the value holding `held` holds in two
+        """The parameters with no copy that the value holding `held` holds in two
         of its places, itself or one part of it, by whatever name, block, arm or
-        call each came: None if there is none (nurlc's __held_twice)."""
-        hs = []
+        call each came (nurlc's __held_twice)."""
+        hs, out = [], set()
         for hp, l in held:
             if l not in self.loans or self.loans[l][1] != "handle":
                 continue
             v, path = self.loans[l][0]
             if v in self.pidx and self.fn.vars[v].ty is not None and not self.T.copyable(self.fn.vars[v].ty):
                 hs.append((hp, v, path))
-        hs.sort(key=repr)
         for i, (hp, v, path) in enumerate(hs):
             # (A place further in may stand for several: a path is cut short, and
             # there the literal that put it in both says so.)
             if len(hp) >= HELD_MAX and v in self.twice_seen:
-                return v
+                out.add(v)
             for hq, w, q in hs[i + 1:]:
                 if v == w and (prefix(path, q) or prefix(q, path)) and not (prefix(hp, hq) or prefix(hq, hp)):
-                    return v
-        return None
+                    out.add(v)
+        return sorted(out)
 
     def note_twice(self, dest_vid, ty, held, line):
         """A literal or a call made a value that holds a parameter twice: noted
         for the `^` that may hand it back."""
         if dest_vid is None or ty is None or len(held) < 2 or self.T.copyable(ty):
             return
-        v = self.held_twice(held)
-        if v is not None:
+        for v in self.held_twice(held):
             self.twice_seen.setdefault(v, line)
 
     def ret_twice(self, held):
         """Handed back so, it is a lend in part. A function that takes the
         parameter over, on this path or on another, would end it in both places."""
-        v = self.held_twice(held) if self.twice_seen else None
-        if v is None:
-            return
-        self.s_twice.add(self.pidx[v])
-        if self.pidx[v] in set(self.s_consumes) | set(self.summ.get(self.fn.name, {}).get("consumes", ())):
-            self.lit_twice_err(min(self.twice_seen.values()), self.fn.vars[v].name)
+        for v in self.held_twice(held) if self.twice_seen else ():
+            self.s_twice.add(self.pidx[v])
+            if self.pidx[v] in set(self.s_consumes) | set(self.summ.get(self.fn.name, {}).get("consumes", ())):
+                self.lit_twice_err(min(self.twice_seen.values()), self.fn.vars[v].name)
+                return
 
     def is_lit_empty(self, ty, variant, ops):
         """Does a literal own nothing: `@ ?H { F }`, `@ E { W 3 }`?"""
