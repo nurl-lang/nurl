@@ -110,7 +110,7 @@ function swim(h, w, go, water, ground) {
 }
 // (the right button jumps)
 canvas.addEventListener('mousedown', e => { if (e.button === 2 && walking && document.pointerLockElement === canvas) me.leap = true; }); canvas.addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('keydown', e => { if (e.repeat || !alive || e.ctrlKey || e.metaKey || e.altKey || bench) return; if (e.code === 'KeyR') { set_mode(!walking); say(walking ? 'On foot' : 'Flying'); } });
+addEventListener('keydown', e => { if (typed(e) || e.repeat || !alive || e.ctrlKey || e.metaKey || e.altKey || bench) return; if (e.code === 'KeyR') { set_mode(!walking); say(walking ? 'On foot' : 'Flying'); } });
 $('m_fly').onclick = () => set_mode(false); $('m_run').onclick = () => { if (went || walking) set_mode(true); else at_home(); };
 </script>
 `

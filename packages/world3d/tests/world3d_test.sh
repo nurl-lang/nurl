@@ -92,6 +92,13 @@ if command -v curl >/dev/null 2>&1; then
     [ "$(ask -H 'Sec-Fetch-Site: cross-site' "http://127.0.0.1:$port/world?seed=7")" = 403 ] || no "a page of another site gets a world"
     [ "$(curl -s -m 5 -w ' %{http_code}' "http://127.0.0.1:$port/world?seed=7")" = "none 202" ] || no "a world that nobody makes is said to be none"
     [ "$(ask -H 'Sec-Fetch-Site: cross-site' "http://127.0.0.1:$port/make?seed=7")" = 403 ] || no "a page of another site has a world made"
+    # worlds are made one after the other, and the server answers meanwhile
+    [ "$(ask -m 5 "http://127.0.0.1:$port/make?seed=7")" = 202 ] || no "a world is asked for"
+    for k in 1 2 3 4 5 6 7 8 9 10; do last=$(ask -m 5 "http://127.0.0.1:$port/make?seed=10$k"); done
+    [ "$last" = 503 ] || no "more worlds wait than there is room for"
+    [ "$(ask -m 5 "http://127.0.0.1:$port/make?seed=7")" = 200 ] || no "a world that is being made is known"
+    curl -s -m 5 "http://127.0.0.1:$port/world?seed=7" | grep -q '^making ' || no "which world is being made"
+    [ "$(ask -m 5 "http://127.0.0.1:$port/")" = 200 ] || no "the page while a world is made"
     [ "$(ask "http://127.0.0.1:$port/ping")" = 200 ] || no "the way there and back"
     [ "$(ask -H 'Host: b.example' "http://127.0.0.1:$port/")" = 200 ] || no "a name that is told is not known"
     [ "$(ask -H 'Host: example' "http://127.0.0.1:$port/")" = 403 ] || no "a name that is not told is known"

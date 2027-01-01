@@ -325,6 +325,9 @@ void main() {
     // (twigs before each other have to hide different parts of a pixel, or many hide no more than one)
     if (s.b >= 0.0 && a < 0.98) { a = sat(a + 0.85 * a * (1.0 - a) * 4.0 * (grain(gl_FragCoord.xy + 31.0 * floor(6.0 * distance(v_at, eye.xyz))) - 0.5)); }
     if (a < 0.04) { discard; }
+#ifdef HARD
+    if (a < 0.5) { discard; }
+#endif
     vec3 n = normalize(v_n); vec3 dir = normalize(v_at - eye.xyz); if (v_c.a < 0.5 && dot(n, dir) > 0.0) { n = -n; }
     // stones are green with moss from above, more so in the shade of a wood that is not dry
     vec3 own = v_c.rgb; if (u_tree > 1.5) { own *= 0.80 + 0.40 * texture(t_detail, vec2(v_at.y * 1.9 + v_at.x * 0.13, (v_at.x + v_at.z) * 0.31)).b; } else if (u_through <= 0.0) { float c1 = texture(t_detail, v_at.xz / 0.83 + v_at.y * 0.9).b; float c2 = texture(t_detail, v_at.zx / 0.31 + v_at.y * 1.7).b; own = mix(own, vec3(0.21, 0.215, 0.195), smoothstep(0.50, 0.58, c1) * 0.75); own = mix(own, vec3(0.185, 0.200, 0.040), smoothstep(0.60, 0.66, c2 * 0.6 + c1 * 0.4) * 0.8); own = mix(own, vec3(0.035), smoothstep(0.34, 0.28, c2) * 0.5);  vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; float wood = textureLod(t_normal, to_uv(v_at.xz), 0.0).a; float p = texture(t_detail, v_at.xz / 1.9 + v_at.y * 0.21).b; own = mix(own, vec3(0.066, 0.086, 0.016) * (0.55 + 0.9 * texture(t_detail, v_at.xz / 0.37).b), smoothstep(0.0, 0.5, n.y + 1.6 * (p - 0.5) - 0.5 + 0.7 * wood * smoothstep(0.1, 0.5, s.g)) * wood); }
@@ -401,6 +404,9 @@ void main() {
     float whole; bool next = v_turn.x > 0.5; if (v_turn.y <= 0.0 && v_turn.x > 0.0) { vec4 c0 = tap(v_cell.x, v_cell.z, l); vec4 c1 = tap(v_cell.y, v_cell.z, l); c = mix(c0, c1, v_turn.x); whole = next ? c1.a : c0.a; }
     else if (v_turn.x + v_turn.y > 0.0) { vec4 c0 = tap(v_cell.x, v_cell.z, l); vec4 c1 = tap(v_cell.y, v_cell.z, l); vec4 c2 = tap(v_cell.x, v_cell.w, l); vec4 c3 = tap(v_cell.y, v_cell.w, l); c = mix(mix(c0, c1, v_turn.x), mix(c2, c3, v_turn.x), v_turn.y); whole = next ? mix(c1.a, c3.a, v_turn.y) : mix(c0.a, c2.a, v_turn.y); } else { c = tap(v_cell.x, v_cell.z, l); whole = c.a; }
     float a = c.a * (1.0 + 0.10 * l); a = sat((a - 0.40) / max(fwidth(a) * 0.9, 0.34) + 0.5); if (v_there < 1.0 && grain(gl_FragCoord.xy) < 1.0 - v_there) { discard; } if (a < 0.03) { discard; }
+#ifdef HARD
+    if (a < 0.5) { discard; }
+#endif
 #ifdef SHADOW
     if (a < 0.5) { discard; }
 #else

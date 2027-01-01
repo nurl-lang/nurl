@@ -51,6 +51,8 @@ $ `src/fly_wire.nu`
     ^ ?? ( zlib_decompress ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] b ) at ( vec_at [i] long k ) ) ) ) {
         T s0 → {
             : i n / ( vec_len [u] s0 ) wide
+            // (whole, too: a list ends where the next one begins)
+            ? != n / - ( vec_at [i] . w starts + k 1 ) ( vec_at [i] . w starts k ) wide { ^ F } {}
             : i to ( __num j name )
             = q 0
             ~ < q * n wide {
