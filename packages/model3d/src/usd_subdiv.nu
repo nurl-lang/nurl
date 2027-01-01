@@ -304,13 +304,13 @@ inline @ __p3 ( Slice f32 ) v i k → V3 {
     ?? . a by {
         ByPoint → { ^ ( __woven_attr a width m w ) }
         ByNone → { ^ ( poly_none ) }
-        // bounded: one value
+        // bounded: the values and places that were read from the file
         ByAll → { ^ ( poly_attr . a by ( vec_clone [f32] . a val ) ( vec_clone [i32] . a ix ) ) }
         ByFace → {
             // bounded: the finer mesh, which __refine has found room for
             : ( Vec i32 ) ix ( vec_with_cap [i32] ( vec_len [i32] parent ) )
             ~ x parent { ( vec_push [i32] ix ? == 0 ( vec_len [i32] . a ix ) x ?? ( vec_get [i32] . a ix # i x ) { T y → y F → # i32 -1 } ) }
-            // bounded: one a face, as many as were read
+            // bounded: the values that were read from the file
             ^ ( poly_attr . a by ( vec_clone [f32] . a val ) ix )
         }
         _ → {}

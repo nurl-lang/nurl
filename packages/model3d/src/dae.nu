@@ -1221,8 +1221,8 @@ inline @ __pick DaeSource s i k i c f or → f {
     // bounded: asked for just below
     ? == 0 ( string_len name ) { = name ( _tx_name ( _xd_attr d k `id` ) ) } {}
     : ( Vec i ) all ( _xd_children d k `` )
-    // (a node that others stand for is gone through each time; it, and each mesh it shows, has its name)
-    ? ( __take e * + 64 ( _tx_name_room ( string_len name ) ) + 1 ( vec_len [i] all ) ) {} { ^ }
+    // (a node that others stand for is gone through each time, and has its name each time)
+    ? ( __take e + ( _tx_name_room ( string_len name ) ) * 64 ( vec_len [i] all ) ) {} { ^ }
     // where it is
     : ~ Aff m ( aff_one )
     : ~ i steps 0
@@ -1277,6 +1277,7 @@ inline @ __pick DaeSource s i k i c f or → f {
         = . also mesh . s0 mesh
         = . also skin . s0 skin
         ? > ( vec_len [SceneNode] . sc nodes ) DAE_MOST { ( __wrong e DAE_TOO_MANY ) ^ } {}
+        ? ( __take e ( _tx_name_room ( string_len name ) ) ) {} { ^ }
         : i _n ( scene_node sc ( scene_node_new ( string_data name ) me also ) )
     }
     ~ q all {

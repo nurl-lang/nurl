@@ -12,6 +12,7 @@
 // that many instances show is in the scene once.
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/cmp.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/hashmap.nu`
@@ -499,12 +500,16 @@ $ `usd_skel.nu`
     }
 }
 
-// The corners that all surfaces have after up to `most` steps.
+// The corners that all surfaces have after up to `most` steps. (A point that no corner is at
+// costs as much as eight of them: it goes along at every step.)
 @ __fine_corners UsBuild b i most → i {
     : ~ i n 0
     ~ c . b coarse {
         : i steps ? < . c steps most . c steps most
-        ? > steps 0 { ~ q . c cages { = n + n << ( vec_len [i32] . q corner ) * 2 steps } } {}
+        ? > steps 0 { ~ q . c cages {
+                : i nc ( vec_len [i32] . q corner )
+                = n + + n << nc * 2 steps * 8 ( max_i 0 - / ( vec_len [f32] . q pos ) 3 nc )
+            } } {}
     }
     ^ n
 }
