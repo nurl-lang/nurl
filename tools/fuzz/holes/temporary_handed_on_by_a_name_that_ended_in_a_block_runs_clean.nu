@@ -43,8 +43,8 @@ $ `stdlib/core/io.nu`
     : ~ i r 0
     { : ?H y ( deep ( mk 5 ) 3 ) = r + * 100 g_gone ( rdO y ) }
     ( want `a temporary through a block, a call and an option` r 505 )
-    { : ?H y ( deep ( mk 5 ) 1 ) = r ( rdO y ) }
-    ( want `a fresh value beside it` r 757 )
+    { : ?H y ( deep ( mk 5 ) 1 ) = r + * 100 g_gone ( rdO y ) }
+    ( want `a fresh value beside it` r 50757 )
     { : H y ( named ( mk 5 ) 3 ) = r + * 100 g_gone . y n }
     ( want `a second name in an arm` r 505 )
     { : B y ( inlit ( mk 5 ) 3 ) = r + * 100 g_gone . . y f n }

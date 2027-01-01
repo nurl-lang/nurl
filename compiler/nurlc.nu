@@ -36275,7 +36275,8 @@ inline @ st_nextv i st i v → i {
         : i fty ( agg_field_ty ty variant k )
         : i op ( eng_op ( ec + + at 4 k ) )
         ? ( op_is_place op ) {
-            ? || == fty ET_NONE ( et_owning fty ) {
+            // (…a closure too: its environment is the value's that holds it)
+            ? || || == fty ET_NONE ( et_owning fty ) == ( et_kind fty ) EK_CLOSURE {
                 ? ! && && == ( pl_path op ) 0 == ( fv_kind ( pl_var op ) ) VK_TEMP ( fx_has ( pl_var op ) FX_LIT_EMPTY ) { ^ F } {}
             } {}
         } {}

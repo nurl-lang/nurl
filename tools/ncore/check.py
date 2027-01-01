@@ -9740,7 +9740,7 @@ class FnCheck:
             return False
         for i, op in enumerate(ops):
             fty = self.ty_of_field(ty, variant, i)
-            if op[0] == "v" and (fty is None or self.T.owning(fty)) and not (not op[2] and self.lit_empty.get(op[1])):
+            if op[0] == "v" and (fty is None or self.T.owning_part(fty)) and not (not op[2] and self.lit_empty.get(op[1])):
                 return False
         return True
 
