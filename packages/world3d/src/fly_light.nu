@@ -232,6 +232,31 @@ float dappled(vec2 xz, float d) {
     float a = texture(t_detail, xz / 83.0).b * 0.6 + texture(t_detail, xz.yx / 29.0).b * 0.4; return mix(smoothstep(1.02 - t, 1.10 - t + 0.10, a + 0.26), t, sat(d / 2200.0) * 0.8);
 }
 in vec3 v_at; out vec4 o; uniform sampler2DArray t_skin; uniform sampler2D t_site; uniform vec4 u_layer[4]; uniform vec3 u_wood; uniform float u_leaves;
+// Bare rock. It is split along two ways that cross, in long straight joints, some open and some hardly to be seen, and
+// what lies between two of them is a little lighter or darker than the next and turned a little its own way. Rock looks
+// alike from near and far, so the blocks are as large as one sees them best, and a size gives way to the next as one
+// comes nearer. xy: how a block leans, z: how light it is, w: how far its joint is open.
+vec4 blocks(vec2 q, float size) {
+    vec2 p = q / size + (texture(t_detail, q / size / 9.0).xy - 0.5) * 0.35; float row = floor(p.y); vec2 h = strewn(vec2(row, 3.0), 0.0); float x = p.x * (0.28 + 0.45 * h.x) + 9.0 * h.y; float col = floor(x); vec2 k = strewn(vec2(col, row), 0.0); vec2 k2 = strewn(vec2(row, col + 31.0), 0.0);
+    vec2 f = vec2(x - col, p.y - row); float across = min(f.x, 1.0 - f.x) / (0.28 + 0.45 * h.x); float along = min(f.y, 1.0 - f.y); float joint = min(mix(1.0, smoothstep(0.0, 0.035, across), 0.35 + 0.65 * step(0.45, k.y)), mix(1.0, smoothstep(0.0, 0.030, along), 0.25 + 0.75 * h.y)); return vec4(k - 0.5, k2.x - 0.5, joint);
+}
+vec3 rock(vec3 p, vec3 n, float d, out vec3 turned) {
+    float g1 = grain(gl_FragCoord.xy + 17.0); float g2 = grain(gl_FragCoord.yx + 5.0); float face = smoothstep(0.88, 0.62, n.y); bool side = n.y < 0.75 + 0.05 * (g1 - 0.5); bool along_x = side && abs(n.x) > abs(n.z) * (1.0 + 0.10 * (g2 - 0.5)); vec2 q = along_x ? p.zy : side ? p.xy : mat2(0.825, 0.565, -0.565, 0.825) * p.xz;
+    float o = log2(max(d, 2.5) / 11.0) / 1.585; float f = smoothstep(0.15, 0.85, fract(o)); float s = 2.3 * pow(3.0, floor(o));
+#ifdef SMALL
+    vec4 b = mix(blocks(q, s), blocks(q + 7.3, s * 3.0), f);
+#else
+    bool large = f > 0.4 + 0.2 * grain(gl_FragCoord.xy + 41.0); vec4 b = blocks(large ? q + 7.3 : q, large ? s * 3.0 : s);
+#endif
+    // (ice has ground smooth what lies flat; a face has broken along its joints)
+    turned = (along_x ? vec3(0.0, b.y, b.x) : side ? vec3(b.x, b.y, 0.0) : vec3(b.x, 0.0, b.y)) * mix(0.10, 0.60, face); vec3 c = vec3((1.0 + b.z * mix(0.12, 0.42, face)) * mix(0.45, 1.0, b.w));
+    // water runs down a face and leaves dark ways; lichens, grey, dark and yellow-green, sit in patches; near by it is grained
+    float far = smoothstep(260.0, 60.0, d); float wide = texture(t_detail, q / 173.0).b; float mid = texture(t_detail, q.yx / 37.0).b; c *= 0.78 + 0.22 * wide + 0.24 * mid;
+    if (side) { float run = texture(t_detail, vec2(q.x / 67.0 + 0.13 * mid, q.y / 900.0)).b * 0.62 + texture(t_detail, vec2(q.x / 17.0 + 0.2 * wide, q.y / 400.0)).b * 0.38; c *= 1.0 - 0.48 * smoothstep(0.48, 0.66, run); }
+    float patchy = texture(t_detail, q / 4.7).b * 0.5 + texture(t_detail, q.yx / 13.1 + 0.3).b * 0.5; c = mix(c, vec3(0.94, 1.02, 0.88) * 1.15, far * 0.50 * smoothstep(0.53, 0.60, patchy)); c = mix(c, vec3(0.36, 0.36, 0.35), far * 0.55 * smoothstep(0.43, 0.35, patchy));
+    float near = smoothstep(16.0, 3.0, d); if (near > 0.0) { float fleck = texture(t_detail, mat2(0.8, 0.6, -0.6, 0.8) * q / 0.23).b * 0.55 + texture(t_detail, mat2(0.28, 0.96, -0.96, 0.28) * q / 0.71).b * 0.45; c *= mix(1.0, 0.45 + 1.10 * fleck, near); float crust = texture(t_detail, q / 1.7 + 0.4).b; c = mix(c, vec3(0.92, 1.00, 0.44), near * 0.55 * smoothstep(0.60, 0.65, crust) * step(0.35, fleck)); }
+    return c * vec3(1.03, 1.0, 0.95);
+}
 vec3 skin(float k, vec2 p, float across) { vec2 q = mat2(0.825, 0.565, -0.565, 0.825) * p / across; vec3 a = texture(t_skin, vec3(q, k)).rgb; vec3 b = texture(t_skin, vec3(q.yx * 0.137 + 0.37, k)).rgb; return mix(vec3(0.36), a, k < 0.5 ? 0.42 : 0.85) * (0.45 + 1.1 * b); }
 void main() {
     vec2 u = to_uv(v_at.xz); vec4 nm = texture(t_normal, u); vec3 n; n.xz = nm.xy * 2.0 - 1.0; n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz))); vec3 r = v_at - eye.xyz; float d = length(r);
@@ -239,7 +264,7 @@ void main() {
     // the layers meet by what stands higher, not by a wash of both
     k = max(k + vec4(w, -w, w * 0.5, -0.2 * w) * step(0.02, k) * 0.6, 0.0); k = k * k; k /= max(dot(k, vec4(1.0)), 1e-3);
     vec3 c = vec3(0.0); vec2 lean = vec2(0.0); float steep = smoothstep(0.80, 0.60, n.y);
-    if (k.x > 0.01) { vec3 s = skin(0.0, v_at.xz, u_layer[0].w); if (steep > 0.01) { vec2 side = abs(n.x) > abs(n.z) ? v_at.zy : v_at.xy; s = mix(s, skin(0.0, side, u_layer[0].w), steep); } c += k.x * u_layer[0].rgb * s; }
+    vec3 turned = vec3(0.0); if (k.x > 0.01) { c += k.x * u_layer[0].rgb * 0.62 * rock(v_at, n, d, turned); }
     // what lies on the soil follows from how it feeds and how wet it is: lichen on barren heaths,
     // feather mosses on the common ones, peat moss in mires, litter and mould in groves
     if (k.y + k.z > 0.01) {
@@ -262,7 +287,7 @@ void main() {
     c += k.w * u_layer[3].rgb;
     // a path: bare earth, roots and needles, its edges ragged
     float way = trodden(v_at.xz); way = smoothstep(0.30, 0.62, way + 0.35 * (fine.b - 0.5)); c = mix(c, mix(vec3(0.088, 0.062, 0.040), vec3(0.046, 0.033, 0.022), texture(t_detail, v_at.xz / 1.3).b), way * 0.9);
-    float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0) + lean * (1.0 - way * 0.8); n = normalize(n + vec3(g.x, 0.0, g.y));
+    float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0) + lean * (1.0 - way * 0.8); n = normalize(n + vec3(g.x, 0.0, g.y) * (1.0 - 0.6 * k.x) + turned * k.x);
     // wet at the water's edge
     float over = v_at.y - grid(t_water, v_at.xz); c *= mix(0.45, 1.0, smoothstep(0.0, 0.5, over));
     float wood = nm.a; float near_wood = wood * smoothstep(900.0, 60.0, d); float far_wood = wood * smoothstep(500.0, 2600.0, d); c = mix(c, u_wood, far_wood * 0.85);
