@@ -15,9 +15,9 @@ Counted: the bytes asked of malloc, the strings compared, the bytes read to meas
 string, by a library loaded before the C library's. They depend on no clock. The step from
 2K to 4K copies is twice the one from K to 2K where the cost is linear; a function above R
 (2.3) in the strings compared or the bytes measured is listed, the steepest first, with the
-seconds of processor time and the peak memory. (The bytes asked for are shown and not
-judged: a vector that doubles makes them jump. The library's strlen is slow, so the seconds
-are for comparison among themselves.)
+seconds of processor time. (The bytes asked for are shown and not judged: a vector that
+doubles makes them jump. The library's strlen is slow, so the seconds are for comparison
+among themselves.)
 
 Most functions take it; one whose copies do not compile (a parameter moved twice, a label)
 is counted and passed over. Linux with a C compiler. It is a probe to read, no gate: it
@@ -27,6 +27,9 @@ import argparse, glob, os, re, resource, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+HEAD = re.compile(r'(?:(?:unsafe|inline|raw|pub|simd) )*@ (\S+) .*→')
 
 
 def functions(text):
@@ -44,8 +47,8 @@ def functions(text):
             continue
         elif c == '{':
             if depth == 0:
-                head = text[text.rfind('\n', 0, i) + 1:i]
-                cur = (head.split()[1], i + 1) if head.startswith('@ ') and '→' in head else None
+                head = HEAD.match(text[text.rfind('\n', 0, i) + 1:i])
+                cur = (head[1], i + 1) if head else None
             depth += 1
         elif c == '}':
             depth -= 1
@@ -93,19 +96,23 @@ def main():
     work = tempfile.mkdtemp(prefix='repeat-scaling.')
     so = counter(work)
 
-    def compiled(d, src):
-        path, count = d + '/p.nu', d + '/count'
+    def compiled(d, beside, src):
+        # (Beside the program, whose imports may name its neighbours.)
+        path, count = '%s/.repeat-%d-%s.nu' % (beside, os.getpid(), os.path.basename(d)), d + '/count'
         open(path, 'w', encoding='utf8', errors='surrogateescape').write(src)
         env = dict(os.environ, NURL_STDLIB=ROOT, LD_PRELOAD=so, COUNT_TO=count)
-        proc = subprocess.Popen([nurlc, path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, cwd=ROOT,
-                                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CPU, (60, 60)))
-        _, st, ru = os.wait4(proc.pid, 0)
-        proc.returncode = st
+        try:
+            proc = subprocess.Popen([nurlc, path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, cwd=ROOT,
+                                    preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CPU, (60, 60)))
+            _, st, ru = os.wait4(proc.pid, 0)
+            proc.returncode = st
+        finally:
+            os.unlink(path)
         if os.WIFSIGNALED(st):
             return 'stopped by signal %d' % os.WTERMSIG(st)
         if st:
             return None
-        return [int(x) for x in open(count).read().split()] + [ru.ru_utime, ru.ru_maxrss // 1024]
+        return [int(x) for x in open(count).read().split()] + [ru.ru_utime]
 
     def one(f):
         text = open(f, encoding='utf8', errors='surrogateescape').read()
@@ -117,7 +124,7 @@ def main():
                 continue
             r = []
             for k in (o.k, 2 * o.k, 4 * o.k):
-                r.append(compiled(d, repeated(text, a, b, k)))
+                r.append(compiled(d, os.path.dirname(f), repeated(text, a, b, k)))
                 if not isinstance(r[-1], list):
                     break
             out.append((os.path.relpath(f, ROOT), name, b - a, r))
@@ -140,8 +147,8 @@ def main():
                     x, y, z = r
                     # (a step of a few thousand is the noise of what a compile does once)
                     step = [(z[i] - y[i]) / (y[i] - x[i]) if y[i] - x[i] > m else 0.0 for i, m in ((0, 20000), (1, 2000), (2, 20000))]
-                    rows.append((max(step[1:]), '%s: compared x%.2f, measured x%.2f, asked for x%.2f; %.2f, %.2f, %.2f s, %d MB'
-                                 % (what, step[1], step[2], step[0], x[3], y[3], z[3], z[4])))
+                    rows.append((max(step[1:]), '%s: compared x%.2f, measured x%.2f, asked for x%.2f; %.2f, %.2f, %.2f s'
+                                 % (what, step[1], step[2], step[0], x[3], y[3], z[3])))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     rows.sort(reverse=True)
