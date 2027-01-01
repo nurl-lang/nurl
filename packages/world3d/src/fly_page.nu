@@ -481,8 +481,9 @@ function shadows(high) {
     else if (shade_near) { near_map = true; shadow[0] = shadow_view(b, NEAR_MAP, 20).m; gl.bindFramebuffer(gl.FRAMEBUFFER, shadow_fbo[0]); gl.clear(gl.DEPTH_BUFFER_BIT); gl.useProgram(P.mesh_shadow.p); gl.uniformMatrix4fv(P.mesh_shadow.u.u_clip, false, shadow[0]); meshes(P.mesh_shadow, own, own + n); meshes(P.mesh_shadow, 2 * n, own); meshes(P.mesh_shadow, mesh_near.length - W.built.length, mesh_near.length);
         // (trees that are too far to stand there in full throw their shadows on it, too: the low sun's map reaches far)
         cards(P.card_shadow, shadow[0], 400, true, -1, FAR); }
+    // (one strip in four pictures, but one in two where one has gone on a good way since it was begun)
     const view = shadow_view(b, 230, 130), far_off = !wide_map || Math.hypot(...sub(view.c, wide_map.c)) > 18 || dot(wide_map.sun, sun) < 0.9999995; if (!coming && far_off) coming = { ...view, sun: sun.slice(), from: eye.slice(), strip: 0 };
-    if (coming && (!wide_map || sky_turn % 4 === 3 || speed > 60 && !shade_near || bench && !shade_near)) {
+    if (coming && (!wide_map || sky_turn % 4 === 3 || !shade_near && Math.hypot(...sub(view.c, coming.c)) > 12)) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, shadow_fbo[2]); gl.enable(gl.SCISSOR_TEST);
         do { gl.scissor(0, coming.strip * SHADE / STRIPS, SHADE, SHADE / STRIPS); gl.clear(gl.DEPTH_BUFFER_BIT); cards(P.card_shadow, coming.m, 360, true, coming.strip++); } while (!wide_map && coming.strip < STRIPS);
         gl.disable(gl.SCISSOR_TEST); if (coming.strip === STRIPS) { shadow_fbo.splice(1, 2, shadow_fbo[2], shadow_fbo[1]); shadow_tex.splice(1, 2, shadow_tex[2], shadow_tex[1]); gl.activeTexture(gl.TEXTURE0 + UNIT.t_shadow_wide); gl.bindTexture(gl.TEXTURE_2D, shadow_tex[1]); shadow[1] = coming.m; wide_map = coming; coming = null; }

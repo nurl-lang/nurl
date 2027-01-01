@@ -32,7 +32,7 @@ void main() {
 // ── the map ──
 const PER_KM = 96 / 2.54 * 4, EDGE = 74, FOOT = 190; let paper_at = null, drawn_for = 0; const map_open = () => !$('map').hidden;
 // (drawing it takes a moment: whoever changes their mind meanwhile, or opens the menu, does not get it)
-let unfolding = 0; function map_show(on) { clearTimeout(unfolding); unfolding = 0; if (!on) { $('map').hidden = true; return; } if (!alive || bench) return; if (on && drawn_for !== W.seed) { say('Unfolding the map'); unfolding = setTimeout(() => { unfolding = 0; if (!draw_map()) { say('The map could not be drawn'); return; } drawn_for = W.seed; map_show(true); }, 30); return; } $('map').hidden = !on; if (on) map_pan(0, 0); }
+let unfolding = 0; function map_show(on) { clearTimeout(unfolding); unfolding = 0; if (!on) { $('map').hidden = true; return; } if (!alive || bench) return; if (on && drawn_for !== W.seed) { say('Unfolding the map'); unfolding = setTimeout(() => { unfolding = 0; if (!alive) return; if (!draw_map()) { say('The map could not be drawn'); return; } drawn_for = W.seed; map_show(true); }, 30); return; } $('map').hidden = !on; if (on) map_pan(0, 0); }
 // (it begins at the middle of the land, later where it was left)
 function map_pan(dx, dy) { const c = $('paper'), w = c.clientWidth, h = c.clientHeight, W0 = innerWidth, H0 = innerHeight; if (!paper_at) paper_at = [(W0 - w) / 2, (H0 - h + FOOT) / 2]; const fit = (a, size, room) => size < room ? (room - size) / 2 : clamp(a, room - size - 40, 40); paper_at = [fit(paper_at[0] + dx, w, W0), fit(paper_at[1] + dy, h, H0)]; c.style.transform = 'translate(' + Math.round(paper_at[0]) + 'px,' + Math.round(paper_at[1]) + 'px)'; }
 
