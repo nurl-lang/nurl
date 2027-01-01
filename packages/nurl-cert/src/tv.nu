@@ -13218,7 +13218,7 @@ $ `tv_null.nu`
                 }
             } {}
             ? & ! handled == lk 6 {
-                ? ( string_starts_with ( string_trim l ) `unreachable` ) {
+                ? || ( string_starts_with l `  unreachable` ) ( string_starts_with ( string_trim l ) `unreachable` ) {
                     = is_ret F
                     = term_hit T
                     = handled T
