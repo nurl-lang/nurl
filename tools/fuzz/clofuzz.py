@@ -235,7 +235,12 @@ def main():
     with ThreadPoolExecutor(a.jobs) as ex: said = list(ex.map(ask, range(a.count)))
     here = {k for k, ok, _ in said if ok}
     base = {k for k, _, ok in said if ok} if a.base else None
-    todo = sorted(here | (base or set()))
+    # (About half of them are accepted. Next to none is a fault of the generator or
+    # of the compiler, and a run that ran nothing is not a clean one.)
+    for who, got in [("this nurlc", here)] + ([("the base", base)] if a.base else []):
+        if len(got) * 10 < a.count:
+            sys.exit(f"clofuzz: {who} accepts {len(got)} of {a.count} programs, where about half are right"
+                     + (f"; p{ill[0][0]}: {ill[0][1][:200]}" if ill else ""))
 
     # Built many at once by this nurlc, where it takes them; the rest by the base's.
     def batch(job):
