@@ -1303,6 +1303,34 @@ def indexOfW : List W → W → Option Nat
   | [], _ => none
   | y :: ys, x => if y == x then some 0 else (indexOfW ys x).mapK (· + 1)
 
+/-- The type a `ty` line is of, and its one type argument. -/
+def tyArgLine : List W → Option (W × W)
+  | kTy :: name :: _ :: _ :: _ :: kA :: na :: a :: _ => if natOf na == some 1 then some (name, a) else none
+  | _ => none
+
+/-- `%Vec__`'s and `%Box__`'s elements that have no type of their mangled
+    name: an option's (`opt_`) and a result's (`rs_`). -/
+def sumNameB (nm : List Nat) : Bool := prefixN (bytesOf "opt_") nm || prefixN (bytesOf "rs_") nm
+
+/-- (AGORA-2244, the translator's `__elem_name`) The element type that the
+    last part `nm` of an instance's name names: the type of that name, and of
+    an option or a result what the `ty` line of `%Vec__nm`, else of
+    `%Box__nm`, has for its type argument. -/
+def elemW (tyls : List (List W)) (nm : List Nat) : W :=
+  if sumNameB nm then
+    let arg (pfx : List Nat) := (lastOfName tyArgLine tyls (encB (pfx ++ nm))).bind fun a =>
+      if prefixN optHeadB (wordOf a) then some a else none
+    match arg vecTyB with
+    | some a => a
+    | none => (arg boxPfxB).getD (encB (37 :: nm))
+  else encB (37 :: nm)
+
+example :
+    let ls := [["ty", "%Vec__opt_String", "0", "1c-----l--", "Vec", "A", "1", "{ i1, %String }", "F", "1", "ctl", "i8*", "V", "0"],
+      ["ty", "%Vec__String", "0", "1c-----l--", "Vec", "A", "1", "%String", "F", "1", "ctl", "i8*", "V", "0"]].map (·.map enc)
+    elemW ls (bytesOf "opt_String") = enc "{ i1, %String }" ∧ elemW ls (bytesOf "String") = enc "%String" ∧
+      elemW ls (bytesOf "opt_i64") = enc "%opt_i64" := by decide +kernel
+
 /-- How deep `tyR` follows types inside types (an option's payload, a
     struct's field): deeper is refused (stricter than the translator, which
     follows any depth; fail closed). Every type `tyR` reads counts, the
@@ -1374,7 +1402,7 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
           -- before it (`__lean_ty` of the type argument: `%Vec__String`'s
           -- `.vec (.vec .int)`, a `Vec` of structs)
           if (cs.drop 6).isEmpty then none
-          else (tyR tyls dts f exp (encB (37 :: cs.drop 6))).mapK .vec
+          else (tyR tyls dts f exp (elemW tyls (cs.drop 6))).mapK .vec
       -- (AGORA-1299) the standard library's `Box T`: a block of one `T`,
       -- A2's `Vec` of one element (`B.box_new_refines`), its element read
       -- as a `Vec`'s
@@ -1383,7 +1411,7 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
         | some e => some (.vec e)
         | none =>
           if (cs.drop 6).isEmpty then none
-          else (tyR tyls dts f exp (encB (37 :: cs.drop 6))).mapK .vec
+          else (tyR tyls dts f exp (elemW tyls (cs.drop 6))).mapK .vec
       else if prefixN sliceTyB cs && intTyB (cs.drop 8) then some (.slice .int)
       else match cs with
         | 123 :: _ =>
@@ -3517,6 +3545,9 @@ structure Ctx where
       their own on others (`ownNames`): each with the A2 variable of the owner
       beside it, which the name is a borrow of there. -/
   ow : List (Nat × Nat) := []
+  /-- (AGORA-2244) The parameters that the function's result is lent from
+      inside of (`.inner`, `elemLends`). -/
+  inl : List Nat := []
 
 /-- Variable `k`'s type, or `d` where it has no `v` line (`__vtyd`). -/
 def tyD (vs : VTab) (k : Nat) (d : W) : W :=
@@ -4363,11 +4394,15 @@ def copyFrame (ix e y : Nat) (body : Stmt) : Stmt :=
     value of type `t` that `y` owns or lends (`__deep_copy`): a number
     read, a `Vec` copied element by element (`copyLoop`'s frame: a number
     or a view pushed as it is, any other element copied in its turn), a
-    struct part by part through the lends of its pairs, the copies paired.
-    nurlc's value clone of a struct (`nurl_strdup`) is this copy. Another
+    struct part by part through the lends of its pairs, the copies paired,
+    a handle one more share (AGORA-2246). nurlc's value clone of a struct (`nurl_strdup`) is this copy. Another
     type (a view, an enum, a recursive type): none. -/
 def deepCopy (x y : Nat) : Ty → Stmt → M Stmt
   | .int, rest => pure (.letv x (.expr (.var y)) rest)
+  -- (AGORA-2246) of a handle, one more share of what it shares
+  | .arc _, rest => pure (.letv x (.arcClone y) rest)
+  | .cell .int, rest => pure (.letv x (.cellClone y) rest)
+  | .lk .int, rest => pure (.letv x (.lockClone y) rest)
   | .vec el, rest => do
     let ix ← M.fresh
     let e ← M.fresh
@@ -6873,6 +6908,32 @@ def pushAt (fld own : Bool) (v y : Nat) : M Stmt :=
     pure (.letv b (.borrow v) (.edit (!own) b (.push y)))
   else pure (.push v y)
 
+/-- Is `op` a payload a match lends (`payloadLentB`)? -/
+def lentPayB (c : Ctx) (op : W) : Bool :=
+  match vref op with
+  | some k => payloadLentB c.np c.prog c.tops c.cl.tyls c.rvars c.body k
+  | none => false
+
+/-- (AGORA-2244) Does the term have a store of `op` over an element of type
+    `el` that is no number (`vec_set`, `vec_put`)? The value moves in as a
+    push's does, and the one it replaces is dropped. None of a type with a
+    destructor (A2 takes it out and drops it by itself), of raw text (the Vec
+    keeps a view of it), of a literal, of a cursor, which an earlier or a
+    later store may move its owner through (the translator's
+    `__store_cursor`), nor of a payload a match lends (`lentPayB`), which
+    nurlc copies, but a share, whose copy is one of its own. -/
+def storedElB (c : Ctx) (el : Option Ty) (op : W) : Bool :=
+  (match el with
+    | none => false
+    | some (.slice _) => false
+    | some (.cell .int) | some (.lk .int) | some (.arc _) => true
+    | some e => !e.holdsDtor && !lentPayB c op) && op != kC &&
+  !(match vref op with
+    | some k => (match lastVar c.rvars k with
+        | some (_, _, _, irty) => (startsW irty vecTyB || irty == kString) && (mvRoot c 64 k).isSome
+        | none => false)
+    | none => false)
+
 /-- A change of the elements of the buffer `y` (the A2 variable the
     argument `op` is read into, `rdF`) through a borrow of it
     (`__edit_through`): `(.letv b (.borrow y) (.edit true b e))`. The
@@ -6934,8 +6995,16 @@ def freshCopyP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     readWrap c o0 (newS c x .int rest)
   | _ => M.fail
 
+/-- Is a copy of a value of type `t` the one `deepCopy` makes: of all but
+    text and a buffer of numbers, which is fresh of any content? -/
+def byPartsB : Ty → Bool
+  | .vec .int => false
+  | .prod _ _ | .sum _ _ | .vec _ | .int | .arc _ | .cell .int | .lk .int => true
+  | _ => false
+
 /-- (AGORA-1187) `nurl_strdup` of a variable holding a struct, or a `Vec`
-    of other than numbers: nurlc's value clone, a deep copy (`deepCopy`);
+    of other than numbers (AGORA-2246: or a handle, or an enum with no
+    payload): nurlc's value clone, a deep copy (`deepCopy`);
     of anything else, a fresh buffer (`freshCopyP`). -/
 def strdupP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
@@ -6943,7 +7012,7 @@ def strdupP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   | [o0] =>
     match vref o0, rdTy c o0 with
     | some _, some ty =>
-      if (match ty with | .prod _ _ => true | .sum _ _ => true | .vec .int => false | .vec _ => true | _ => false) then do
+      if byPartsB ty then do
         let x ← xfS x0
         let y ← rdS c o0
         let st ← deepCopy x y ty rest
@@ -7003,7 +7072,7 @@ def viewP (ok : Bool) (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
 def atElemTy (c : Ctx) (fb : List Nat) : Option Ty :=
   match elemTy (fb.drop 8) with
   | some e => some e
-  | none => if (fb.drop 8).isEmpty then none else tyOf c.cl (encB (37 :: fb.drop 8))
+  | none => if (fb.drop 8).isEmpty then none else tyOf c.cl (elemW c.cl.tyls (fb.drop 8))
 
 /-- (AGORA-1716) Is `f` a `vec_at` of an element that is lent: neither a
     number nor a view, read out as it is? -/
@@ -7025,7 +7094,7 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
     -- (`__vec_elem`: a `String`, a struct)
     match ops, (match elemTy (fb.drop 9) with
         | some e => some e
-        | none => if (fb.drop 9).isEmpty then none else tyOf c.cl (encB (37 :: fb.drop 9))) with
+        | none => if (fb.drop 9).isEmpty then none else tyOf c.cl (elemW c.cl.tyls (fb.drop 9))) with
     | [], some el => do
         let x ← xfS x0
         pure ([], newS c x el rest)
@@ -7064,7 +7133,7 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
       -- (`__mv_operand`, which reads the push's line), refused (stricter)
       let el := match elemTy (fb.drop 10) with
         | some e => some e
-        | none => if (fb.drop 10).isEmpty then none else tyOf c.cl (encB (37 :: fb.drop 10))
+        | none => if (fb.drop 10).isEmpty then none else tyOf c.cl (elemW c.cl.tyls (fb.drop 10))
       let cur := match vref o1 with
         | some k => (match lastVar c.rvars k with
             | some (_, _, _, irty) => (startsW irty vecTyB || irty == kString) && (mvRoot c 64 k).isSome
@@ -7168,16 +7237,32 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
     let put := prefixN vecPutB fb
     match ops with
     | [o0, o1, o2] =>
-      if o0 == kC || !intTyB (fb.drop 9) || (put && x0.isSome) then M.fail else do
+      let num := intTyB (fb.drop 9)
+      let el := if num then some Ty.int else match elemTy (fb.drop 9) with
+        | some e => some e
+        | none => if (fb.drop 9).isEmpty then none else tyOf c.cl (elemW c.cl.tyls (fb.drop 9))
+      if o0 == kC || (put && x0.isSome) || !(num || storedElB c el o2) then M.fail else do
         let (pre, i) ← operandP c o1
         let e ← argvarS c o2
         let (fp, y) ← rdF c o0
+        -- (AGORA-2244) a share a match lends: one of its own
+        let shr := !num && lentPayB c o2
         -- (AGORA-2151: into a parameter only so changed, a read of it: the
         -- buffer is live)
         let st ← (if (vref o0).any (c.nw.containsK ·) then do
             let b ← M.fresh
             pure (.letv b (.at y .any) .skip)
-          else editS c o0 y (.set i e))
+          else match (if shr then el else none) with
+          | some (.cell .int) => do
+            let cv ← M.fresh
+            pure (.letv cv (.cellClone e) (← editS c o0 y (.set i cv)))
+          | some (.lk .int) => do
+            let cv ← M.fresh
+            pure (.letv cv (.lockClone e) (← editS c o0 y (.set i cv)))
+          | some (.arc _) => do
+            let cv ← M.fresh
+            pure (.letv cv (.arcClone e) (← editS c o0 y (.set i cv)))
+          | _ => editS c o0 y (.set i e))
         let rs := match x0 with
           | none => rest
           | some x => .letv x (.expr .any) rest
@@ -7794,7 +7879,7 @@ def intrBoxP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
   else if prefixN boxNewB fb then
     match ops, (match elemTy (fb.drop 9) with
         | some e => some e
-        | none => if (fb.drop 9).isEmpty then none else tyOf c.cl (encB (37 :: fb.drop 9))) with
+        | none => if (fb.drop 9).isEmpty then none else tyOf c.cl (elemW c.cl.tyls (fb.drop 9))) with
     | [o], some el =>
       let cur := match vref o with
         | some k => (match lastVar c.rvars k with
@@ -7971,6 +8056,12 @@ def unlinkedB (c : Ctx) (x : Option Nat) : Bool :=
       | some (_ :: y :: _) => ((idOf y).mapK fun y => bitB (baseFlags c.rvars y) 12).getD false
       | _ => false)
 
+/-- (AGORA-2244, the translator's `__lent_inside`) Is the place `op` a parameter
+    that the function's result is lent from inside of (`.inner`, `elemLends`),
+    or a field of one? -/
+def lentInsideB (c : Ctx) (op : W) : Bool :=
+  c.resLent && ((rootOf op).mapK (c.inl.containsK ·)).getD false
+
 /-- (the translator's `__lent_taken`) A call of `f`, whose result lends an
     argument whole (`lendsWholeB`), with arguments `args`, binding core
     variable `x` (none: an `eval`): is it one where A2's reading - a view of
@@ -7981,11 +8072,14 @@ def unlinkedB (c : Ctx) (x : Option Nat) : Bool :=
     callee that neither takes nor changes it, dropped, or handed back where
     the function's own result is lent. With `unl` (`vec_at`'s element,
     AGORA-1301) a binding is a view whatever its flag, the element is not
-    handed back (AGORA-1644: but a struct of numbers alone, copied), and
+    handed back (AGORA-1644: but a struct of numbers alone, copied; AGORA-2244:
+    and one of a parameter the result is lent from inside of, `lentInsideB`), and
     (AGORA-1716) an argument may be a field of a variable, or of an element
     lent so. (AGORA-1644) The result of a function that lends on every call
     (`lit`) is a view whatever its binding's flag, too: a field of it is read
-    where the callee reads it, and what a `match` binds of it as it is. -/
+    where the callee reads it, and what a `match` binds of it as it is.
+    (AGORA-2244) So is what a `match` binds of an element, but a number: lent
+    as the element is, under the same rules. -/
 def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool := false) : Bool :=
   let sm := sumOf c.tops f
   let lit := !unl && sm.val kRetBorrow == some [49] && (sm.val kRetAlias).isNone && sm.val kRetdyn != some [49]
@@ -8022,8 +8116,9 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
                 else if h.containsK y then some h else some (h ++ [y])
               else some h
             | _, _ => some h
-          -- (what a `match` binds of a literal of lent parts, but a number)
-          else if lit && w0 == kLet && h2 == kPayload then
+          -- (what a `match` binds of a literal of lent parts, or of an
+          -- element, but a number)
+          else if (unl || lit) && w0 == kLet && h2 == kPayload then
             match vref op, idOf yw with
             | some src, some y =>
               if h.containsK src && !h.containsK y && !intTy (tyD c.rvars y kEmpty) then some (h ++ [y]) else some h
@@ -8062,11 +8157,14 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
                 -- (AGORA-1716: a field of an element, bound: a number only)
                 else if k == 3 && w0 == kLet && lw ≥ 4 && w2 == kUse then
                   !unl || !slash || ((idOf w1).mapK fun y => intTy (tyD c.rvars y kEmpty)).getD false
-                -- (…or read by an operator)
-                else if lit && !slash && ((k == 1 && w0 == kMatch) || (k == 3 && w0 == kLet && w2 == kPayload)) then true
+                -- (…or taken apart by a `match`, or read by an operator)
+                else if (unl || lit) && !slash && ((k == 1 && w0 == kMatch) || (k == 3 && w0 == kLet && w2 == kPayload)) then true
                 else if (unl || lit) && slash && ((w0 == kEval && w1 == kScalar) || (w0 == kLet && lw ≥ 4 && w2 == kScalar)) then true
                 else if k == 1 && w0 == kDrop then true
                 else if k == 1 && w0 == kRet && !unl && c.resLent then true
+                -- (AGORA-2244: an element of a parameter that the result is
+                -- lent from inside of)
+                else if unl && !slash && k == 1 && w0 == kRet && lentInsideB c (args.headD 0) then true
                 -- (a number field of it, handed back, is a number: AGORA-1738)
                 else if unl && slash && k == 1 && w0 == kRet && numPlaceB c wk then true
                 -- (AGORA-1644: a struct of numbers alone is copied where it is
@@ -8895,6 +8993,24 @@ def retCopyB (c : Ctx) (h : W) : Bool :=
 
 example : [115, 116, 114] = bytesOf "str" := by decide +kernel
 
+/-- (AGORA-2244, the translator's `__part_lent`) Is `h`, no number and not
+    copied (`retCopyB`), a payload, at any depth, of what a call lends? As the
+    function's own it is a copy of nurlc's that its core IR does not name. -/
+def partLentB (c : Ctx) (h : W) : Bool :=
+  match vref h with
+  | some k => !retCopyB c h && c.vl k != some .int && go (c.body.length + 1) k
+  | none => false
+where
+  up (x : Nat) : Option Nat :=
+    (c.body.findK? fun l => match l with
+      | w0 :: w1 :: w2 :: w3 :: _ => w0 == kLet && w2 == kPayload && idOf w1 == some x && (vref w3).isSome
+      | _ => false).bind fun l => vref (l.getD 3 0)
+  go : Nat → Nat → Bool
+    | 0, _ => true
+    | n + 1, x => match up x with
+      | some y => (up y).isSome && go n y || (up y).isNone && enumLentB c.tops c.body 8 y
+      | none => false
+
 /-- (AGORA-1669) That copy: a fresh buffer after a read of the view. -/
 def retCopyS (c : Ctx) (h : W) : M Stmt :=
   match (vref h).bind fun k => (ownHand c k).mapK (k, ·) with
@@ -9110,7 +9226,21 @@ def evalRest (c : Ctx) (h1 : W) (more : List W) (r : Stmt) : M Stmt :=
     when it unfolds it. -/
 abbrev GoR := Ctx → Bool → List Item → Stmt → M Stmt
 
-/-- `drop h …`: a number's drop is nothing; a buffer's or a view's is its
+/-- (AGORA-2250, the translator's `__lent_temp`) Does the temporary `k` hold
+    what a call lends on every call: raw text (`string_data`'s, a `borrowedB`
+    function's), or a value lent whole (`vec_at`'s element, `lendsWholeB`)? Its
+    drop releases nothing: what it views is held to its owner by the borrow. -/
+def lentTempB (c : Ctx) (k : Nat) : Bool :=
+  match c.body.findK? (fun l => match l with
+      | w0 :: w1 :: _ :: _ => w0 == kLet && w1 == idW k
+      | _ => false) with
+  | some (_ :: _ :: w2 :: f :: _) => w2 == kCall &&
+      (let sm : Summary := headNF (sumOf c.tops f)
+       (tyD c.rvars k kEmpty == kI8p && borrowedB sm) || lendsWholeB sm)
+  | _ => false
+
+/-- `drop h …`: a number's drop is nothing, nor is that of what a call
+    lends (`lentTempB`); a buffer's or a view's is its
     scope's end, the same only if no line after it names it, or a view of
     it (`__views_of`): every word of every line after it (as bits,
     `maskAfter`, for variables up to `maskB`). -/
@@ -9118,6 +9248,7 @@ def goDrop (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) (after :
   let k ← M.lift (idOf h)
   if c.int k || c.ty k == some .int then g c false rest tail
   else if c.obj k then
+    if lentTempB c k then g c false rest tail else
     let es := if c.lh.containsK k then c.edges else c.edges ++ c.ledges
     let dead := viewsOf k es (es.length + 1) [k]
     if (if dead.allK (· ≤ maskB) then maskAfter after &&& dead.foldlK (fun m d => m ||| 2 ^ d) 0 != 0
@@ -9176,6 +9307,7 @@ def goRet (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) : M Stmt 
     let d ← M.depth
     let r ← g c false rest tail
     return seqS (.seq (wrapPre fp (.assign c.rslot (.expr (.var x)))) (.exit d)) r
+  if !c.resLent && partLentB c h then M.fail
   if retCopyB c h then
     let st ← retCopyS c h
     let d ← M.depth
@@ -9200,6 +9332,7 @@ def goRetnx (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) : M Stm
     let (fp, x) ← numFieldS c h
     let r ← g c false rest tail
     return seqS (wrapPre fp (.assign c.rslot (.expr (.var x)))) r
+  if !c.resLent && partLentB c h then M.fail
   if retCopyB c h then
     let st ← retCopyS c h
     let r ← g c false rest tail
@@ -10671,6 +10804,17 @@ def elemLends (cl : CloTab) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) → Lis
   | e :: r => e :: elemLends cl fn rt r
   | [] => []
 
+/-- `elemLends`, each way once: `lentSig` names the insides of a parameter
+    after its two ways, where an answer per call is a part of it
+    (AGORA-2030), and they may be what those two became (AGORA-2244). -/
+def elemLends1 (cl : CloTab) (fn : CoreFn) (rt : Ty) (ls : List (Nat × Kind)) : List (Nat × Kind) :=
+  let rec go : List (Nat × Kind) → List (Nat × Kind)
+    | (i, .inner) :: (j, .inner) :: r =>
+      if i == j then go ((j, .inner) :: r) else (i, .inner) :: go ((j, .inner) :: r)
+    | e :: r => e :: go r
+    | [] => []
+  go (elemLends cl fn rt ls)
+
 /-- (AGORA-1319, the translator's `__clo_ret_lent`) The `%j` words of
     `rviews` after its `:`, space-separated, as parameter indices; none
     where a word is no `%` and digits. -/
@@ -10804,7 +10948,7 @@ def vecAtNumB (tops : List (List W)) (cl : CloTab) (f : W) : Bool :=
   prefixN vecAtB fb && borrowedB (sumOf tops f) && !(fb.drop 8).isEmpty &&
     (match elemTy (fb.drop 8) with
       | some e => e == .int
-      | none => tyOf cl (encB (37 :: fb.drop 8)) == some .int)
+      | none => tyOf cl (elemW cl.tyls (fb.drop 8)) == some .int)
 
 /-- A `let x call f …` the subset takes: `string_data`, whose result is a
     view of the text (its summary says so, `ret_unowned=1`), and
@@ -10851,7 +10995,7 @@ def dcReadsB (f : W) : Bool :=
 where
   dcReadNames : List (List Nat) := ["string_len", "string_data", "nurl_str_len", "nurl_print", "nurl_println",
     "nurl_eprint", "nurl_eprintln", "nurl_str_eq", "nurl_str_cmp", "nurl_str_find", "nurl_str_starts",
-    "nurl_str_ends", "nurl_str_to_int"].mapK bytesOf
+    "nurl_str_ends", "nurl_str_to_int", "nurl_strdup"].mapK bytesOf
   dcReadPfx : List (List Nat) := ["vec_len__", "vec_at__", "slice_from_vec__", "slice_len__"].mapK bytesOf
 
 /-- (AGORA-1286, the translator's `__dc_moved`) Does the function move variable
@@ -11084,7 +11228,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
       pure (false, (vcl.mapK fun j => (j, Kind.view)) ++
         (vcopyPtrs cl sm fn vcl).flatMap fun j => [(j, Kind.view), (j, .self), (j, .inner)])
     else (lentSig sm fn own slice (numsProdB rt) dc).mapK fun q =>
-      if dc || q.2.isEmpty || rawLentB sm fn then q else (q.1, elemLends cl fn rt q.2)
+      if q.2.isEmpty || rawLentB sm fn then q else (q.1, elemLends1 cl fn rt q.2)
   if (slice || dc) && own then none
   let lends := if dc then lends ++ [(fn.np, Kind.inner)] else lends
   -- (AGORA-1644) raw text lent on every call: a view
@@ -11102,9 +11246,10 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     | _ => none
   let lh := headNF <| lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, headNF (eachIds fn.body), headNF (viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f)), cl,
-    fn.np, none, tops, sv, tv, [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], lit || rawc || !vcl.isEmpty || rawLentB sm fn, [], [], false, false, [], false, [], false, [], []⟩
+    fn.np, none, tops, sv, tv, [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], lit || rawc || !vcl.isEmpty || rawLentB sm fn, [], [], false, false, [], false, [], false, [], [], []⟩
   -- (the temporaries are A2 numbers, which an owner cell shifts by one)
-  let c := { c with mv := headNF (mvOf { c with dc := dc } fn.body), slo := slo, slp := slp, dc := dc,
+  let c := { c with inl := lends.foldrK (fun e acc => if e.2 == .inner then e.1 :: acc else acc) [],
+                      mv := headNF (mvOf { c with dc := dc } fn.body), slo := slo, slp := slp, dc := dc,
                       nw := cl.nsp.foldrK (fun e acc => if e.1 == fn.name then e.2 :: acc else acc) [],
                       tj := textJoinB fn.rvars lets, dv := if cl.tys.isEmpty then [] else headNF (directVals prog cl.tk fn.body lets),
                       rslot := if dc then fn.np + 1 else fn.np }
@@ -11770,7 +11915,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- (AGORA-1193) a slice handed back is assumed only as nurlc marks it
   -- lent (`lentSig`): a borrow of the parameters `lkind` names
   let (own, lends) ← if rpl.isEmpty then (lentSig sm fn own slice (numsProdB rt) dc).mapK (fun q =>
-      if dc || q.2.isEmpty || rawLentB sm fn then q else (q.1, elemLends cl fn rt q.2))
+      if q.2.isEmpty || rawLentB sm fn then q else (q.1, elemLends1 cl fn rt q.2))
     else pure (false, rpl.flatMap fun j => [(j, Kind.view), (j, .self), (j, .inner)])
   if stat && !lends.isEmpty then none
   let (rt, own) := if stat || !rpl.isEmpty || (!own && rawLentB sm fn) then (Ty.slice .int, false) else (rt, own)
@@ -11780,7 +11925,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     (viewParamsOf cl sm fn (cloArgsN cl fn.name) ++ statCapsOf cl.sc fn.name) (statAt prog cl)
   let lh := headNF <| lentHolds tops fn.rvars fn.body (fn.body.length + 1) []
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, headNF (eachIds fn.body), headNF (viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f)), cl,
-    fn.np, none, tops, [], [], [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], false, [], [], false, false, [], false, [], false, [], []⟩
+    fn.np, none, tops, [], [], [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], false, [], [], false, false, [], false, [], false, [], [], []⟩
   let c := { c with mv := headNF (mvOf { c with dc := dc } fn.body), slo := slo, dc := dc,
                       rslot := if dc then fn.np + 1 else fn.np }
   if (List.range fn.np).anyK (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
@@ -13095,7 +13240,34 @@ def copyifDead (tops : List (List W)) (rvs : VTab) (prev l : List W) : Bool :=
           ((sm.val kRetlend).getD []).isEmpty && ((sm.val kRetdyn).getD []).isEmpty))
   | _, _ => false
 
-/-- The lines, each such copy a `use` of the answer it takes. -/
+/-- `mem_dup`, a program's own copy of a value (AGORA-2246). -/
+def kMemdup : W := 0x17075645f6d656d
+example : kMemdup = enc "mem_dup" := by decide +kernel
+
+/-- (AGORA-2246, the translator's `core_copy_made`) Is line `l` a copy of a
+    whole value: `let y call mem_dup 1 vx`, or one of gen_ret's where the
+    answer before it may lend (not `copyifDead`)? It is then the copy that
+    `nurl_strdup` is (`strdupP`). Of a variable (gen_ret's of raw text: of a
+    literal, too). Not `mem_dup` of raw text, or of any pointer, nor a slice's:
+    each is the value itself, another name of what it points to (MEMORY.md
+    §7.6). A number's copy may have no name: `eval call mem_dup 1 vx`. -/
+def copyMade (rvs : VTab) (l : List W) : Bool :=
+  let cp := fun c => c == kMemdup || c == kCopyif || c == kCopyv
+  match l with
+  | [a, y, k, c, n, o] =>
+    a == kLet && k == kCall && n == kOne && cp c &&
+      (idOf y).any fun i =>
+        let t := tyD rvs i kEmpty
+        t != kEmpty && !startsB t sliceTyB && !(c == kMemdup && (wordOf t).getLastD 0 == 42) && ((vref o).isSome || (t == kI8p && o == kC))
+  | [a, k, c, n, o] =>
+    a == kEval && k == kCall && n == kOne && cp c &&
+      (vref o).any fun i =>
+        let t := wordOf (tyD rvs i kEmpty)
+        [105, 102, 100].containsK (t.headD 0) && t.getLastD 0 != 42
+  | _ => false
+
+/-- The lines, each such copy a `use` of the answer it takes. (AGORA-2246:
+    any other copy of a whole value the one that has a term.) -/
 def copyifGo (tops : List (List W)) (rvs : VTab) : List W → List (List W) → List (List W)
   | _, [] => []
   | prev, l :: r =>
@@ -13103,13 +13275,19 @@ def copyifGo (tops : List (List W)) (rvs : VTab) : List W → List (List W) → 
         (match l with
           | [_, y, _, _, _, o] => [kLet, y, kUse, o]
           | _ => l)
+      else if copyMade rvs l then
+        (match l with
+          | [a, y, k, _, n, o] => [a, y, k, kStrdup, n, o]
+          | [a, k, _, n, o] => [a, k, kStrdup, n, o]
+          | _ => l)
       else l
     l' :: copyifGo tops rvs l r
 
 /-- A function's body with every copy nurlc never makes a `use`
     (`__copyif_use`); the same body where it has none. -/
 def copyifUse (tops : List (List W)) (fn : CoreFn) : CoreFn :=
-  if fn.body.anyK (fun l => l[3]? == some kCopyif || l[3]? == some kStrdup || l[3]? == some kCopyv) then
+  if fn.body.anyK (fun l => l[3]? == some kCopyif || l[3]? == some kStrdup || l[3]? == some kCopyv || l[3]? == some kMemdup ||
+      l[2]? == some kMemdup) then
     { fn with body := copyifGo tops fn.rvars [] fn.body } else fn
 
 -- g lends no argument: the copy is never made, a use of g's answer
