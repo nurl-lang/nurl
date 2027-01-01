@@ -42152,8 +42152,9 @@ inline @ st_nextv i st i v → i {
             : i loc ( tp_at t 4 0 )
             // (A place further in may stand for several: a summary cuts it short.)
             ? || || != ( tp_at t 4 2 ) 0 != ( tp_at t 4 3 ) LK_HANDLE || > ( ep_len loc ) 2 ( ep_under_star loc ) { ^ F } {}
-            ? && >= at 0 != at loc { ^ F } {}
-            = at loc
+            // (`b` and `b.f`, a literal in a literal, are one place: the inner one.)
+            ? && >= at 0 ! ( __paths_meet at loc ) { ^ F } {}
+            ? || < at 0 > ( ep_len loc ) ( ep_len at ) { = at loc } {}
         } {}
         = e + e 1
     }
