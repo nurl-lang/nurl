@@ -2584,6 +2584,11 @@ pnc1 a_name_s_environment_that_its_mark_does_not_say "validated 0," 's/^  store 
 pnc1 an_argument_s_environment_behind_a_comparison "validated 0," '{/@nurl_journal_/d; s/^  %r1 = .*$/&\n  %z = icmp eq i8* %r1, null/}' __nurl_fn.fresh_arg
 pnc1 an_argument_s_environment_in_a_slot_nobody_reads "validated 0," '{/@nurl_journal_/d; s/^  %r1 = .*$/&\n  %zs = alloca { i64 (i8*)*, i8* }\n  store { i64 (i8*)*, i8* } %r0, { i64 (i8*)*, i8* }* %zs/}' __nurl_fn.fresh_arg
 pnc1 an_argument_s_environment_journaled_by_a_flag "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), ptr null,/  %zf = alloca i1\n  store i1 0, i1* %zf\n  call void @nurl_journal_push_drop2(ptr \1, ptr %zf,/' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_written_into "validated 0," '{/@nurl_journal_/d; s/^  %r1 = .*$/&\n  %zf = load i8, ptr %r1\n  store i8 %zf, ptr %r1/}' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_written_into_by_another_name "validated 0," '{/@nurl_journal_/d; s/^  %r1 = .*$/&\n  %zs = alloca { i64 (i8*)*, i8* }\n  store { i64 (i8*)*, i8* } %r0, { i64 (i8*)*, i8* }* %zs\n  %zc = load { i64 (i8*)*, i8* }, { i64 (i8*)*, i8* }* %zs\n  %ze = extractvalue { i64 (i8*)*, i8* } %zc, 1\n  %zb = bitcast i8* %ze to i64*\n  %zf = load i64, i64* %zb\n  store i64 %zf, i64* %zb/}' __nurl_fn.fresh_arg
+ZCL='%zc = call %Vec__Tok @__nurl_cloneif_Vec__Tok'
+pnc1 an_environment_past_a_copy_told_not_to_run "$ONE" "{s/^  %r1 = .*\$/&\n  $ZCL(i1 false, %Vec__Tok zeroinitializer)/}" __nurl_fn.fresh_arg
+pnc1 an_environment_past_a_copy_that_runs "validated 0," "{s/^  %r1 = .*\$/&\n  $ZCL(i1 true, %Vec__Tok zeroinitializer)/}" __nurl_fn.fresh_arg
 pnc1 a_tail_call_over_the_journal "validated 0," 's/ = call i64 @__nurl_fn.call1(/ = tail call i64 @__nurl_fn.call1(/' __nurl_fn.fresh_arg
 "$NURLC" "$TKO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TKO" > "$TMP/pnc.core"
 pnc1 a_new_value_let_go_by_another_name "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/store %Box__BtNode %r[0-9]*\(, ptr %r[0-9]*\n  store %Box__BtNode \(%r[0-9]*\),\)/%zn = select i1 true, %Box__BtNode \2, %Box__BtNode \2\n  store %Box__BtNode %zn\1/;n;s/(i1 %r[0-9]*,/(i1 true,/}}' __nurl_fn.btree_set__Res__i64

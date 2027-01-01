@@ -422,7 +422,7 @@ $ `tv_copy.nu`
     : LlStore st ( ll_parse_store ( string_data l ) )
     ? == . st status 1 {
         // (put in it, or a copy for the journal; else it goes)
-        ^ ? ( ll_map_has of ( string_data . st val ) ) ( ll_map_has copies ( string_data . st ptr ) ) == 1 ( ll_map_get of ( string_data . st ptr ) )
+        ^ ? ( ll_map_has of ( string_data . st val ) ) ( ll_map_has copies ( string_data . st ptr ) ) ( ll_map_has of ( string_data . st ptr ) )
     } {}
     // (a store of a type that is not read, a pointer to a number: put in it, where it is named last alone)
     ? ( string_starts_with l `  store ` ) {
@@ -431,7 +431,7 @@ $ `tv_copy.nu`
         : ~ i n 0
         : ~ i k 0
         ~ < k ( vec_len [String] rs ) { ? ( ll_map_has of ( string_data ( vec_at [String] rs k ) ) ) { = n + n 1 } {} = k + k 1 }
-        ^ && == n 1 == 1 ( ll_map_get of ( string_data ( ll_last_word ( string_data l ) ) ) )
+        ^ && == n 1 ( ll_map_has of ( string_data ( ll_last_word ( string_data l ) ) ) )
     } {}
     ? || ( string_contains l ` @nurl_journal_` ) | ( string_contains l ` @nurl_closure_adopt(` ) ( string_contains l ` @nurl_closure_adopt_in(` ) { ^ T } {}
     // (a member of it read, or a load out of it)

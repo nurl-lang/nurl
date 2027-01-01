@@ -80,9 +80,11 @@ $ `tv_envj.nu`
     ? < ( nurl_str_find l `call ` ) 0 { ^ F } {}
     : LlCall c ( ll_parse_call l )
     ? ! . c is_call { ^ F } {}
+    // (told not to, a copy or a release runs nothing)
+    : b told && > ( vec_len [String] . c raw_args ) 0 | ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 false` ) ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 0` )
+    ? && told | ( string_starts_with . c callee `@__nurl_cloneif_` ) ( string_starts_with . c callee `@__dropifv_` ) { ^ F } {}
     // (nurlc's release by value, `@__dropifv_T(i1 …, T %v)`, runs the destructor as the other does)
-    ? | ( ll_names_drop l ) ( string_starts_with . c callee `@__dropifv_` ) {
-        ^ && ! && > ( vec_len [String] . c raw_args ) 0 ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 false` ) ( __tv_dropif_can_panic ctx l )
+    ? | ( ll_names_drop l ) ( string_starts_with . c callee `@__dropifv_` ) { ^ ( __tv_dropif_can_panic ctx l )
     } {}
     ^ && ( __tv_can_panic ctx ( string_data . c callee ) ) ! ( __tv_call_args_nopanic c )
 }
@@ -6470,8 +6472,9 @@ $ `tv_envj.nu`
     ? && journal ( tj_tail_reads f000 \ s l → b { ^ ( __tv_line_panics ctx l ) } ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a call that LLVM is told reads nothing of the frame, with a slot of it in the panic journal` ) } {}
     // (AGORA-2217) nor is what was let go in its place let go once more
     ? && == 1 % / has 2 2 ( tp_gone_twice f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a value let go in its place twice, or read there after` ) } {}
-    // (AGORA-2251) nor is one value in two places
-    : s two ( tp_in_two m ctx f000 )
+    // (AGORA-2251) nor is one value in two places (in the blocks that a run may come to)
+    : s two0 ( tp_in_two m ctx f000 )
+    : s two ? == 0 ( nurl_str_len two0 ) `` ?? ( tv_live f000 ) { T g → ( tp_in_two m ctx g ) F → two0 }
     ? != 0 ( nurl_str_len two ) { ^ ( __tv_res_unsup ( string_data . f00 name ) two ) } {}
     // (AGORA-2173) nor is a value put over one that was not taken out
     ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) && == 1 % has 2 > ( tp_puts_over m ctx f00 ) 0 {

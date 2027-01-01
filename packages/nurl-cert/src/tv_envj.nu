@@ -371,7 +371,10 @@ $ `tv_path.nu`
                 : ( HashMap String i ) made ( tl_made_of f . ld reg )
                 : ( Vec String ) ks ( map_keys [String i] made )
                 : ~ i k 0
-                ~ < k ( vec_len [String] ks ) { ( ll_map_set of ( string_data ( vec_at [String] ks k ) ) 2 ) = k + k 1 }
+                ~ < k ( vec_len [String] ks ) {
+                    ( ll_map_set of ( string_data ( vec_at [String] ks k ) ) ? ( string_eq ( vec_at [String] ks k ) . ld reg ) 2 ( ll_map_get made ( string_data ( vec_at [String] ks k ) ) ) )
+                    = k + k 1
+                }
             } {}
             = j + j 1
         }

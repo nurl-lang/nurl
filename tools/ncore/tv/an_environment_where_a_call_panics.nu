@@ -2,6 +2,7 @@
 // each over a call that may panic under `recover` (AGORA-2251, selftest.sh).
 $ `stdlib/std/panic.nu`
 $ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
 
 @ risky i k → i { ? == k 2 { ( nurl_panic `boom` ) } {} ^ + k 1 }
 
@@ -17,6 +18,16 @@ $ `stdlib/core/string.nu`
 
 @ held i k → i { : ( @ i ) g ( mk k ) ^ + 1 ( call1 g ) }
 
+// (…and a copy that may panic, for what is asked of one that is told not to run)
+: Tok { String tag }
+
+@ Tok_clone Tok t → Tok {
+    ? == ( string_len . t tag ) 99 { ( panic `boom` ) } {}
+    ^ @ Tok { ( string_clone . t tag ) }
+}
+
+@ keeps ( Vec Tok ) v → ( @ i ) { ^ \ → i { ^ ( vec_len [Tok] v ) } }
+
 @ main → i {
     : ~ i got 0
     : ~ i q 0
@@ -25,6 +36,9 @@ $ `stdlib/core/string.nu`
         : !v PanicInfo r2 ( recover \ → v { = got + got ( held -4 ) } )
         = q + q 1
     }
-    ( nurl_println_int got )
+    : ( Vec Tok ) a ( vec_new [Tok] )
+    ( vec_push [Tok] a @ Tok { ( text ) } )
+    : ( @ i ) kept ( keeps a )
+    ( nurl_println_int + got + ( kept ) ( vec_len [Tok] a ) )
     ^ 0
 }
