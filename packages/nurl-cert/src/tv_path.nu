@@ -179,7 +179,7 @@ $ `tv_copy.nu`
             : String l ( vec_at [String] ls j )
             ? ( __tl_lets_env_go l ) { ( ll_map_set let_go ( string_data ( __tl_env_of l ) ) 1 ) } {}
             ? && ! makes && ( string_starts_with l `  store i64 ptrtoint (` ) ( string_contains l ` @__cenv_vt.` ) { = makes T } {}
-            ? && ! makes ( __tl_gives_env l mine ) { = makes T } {}
+            ? && ! makes ( tl_gives_env l mine ) { = makes T } {}
             = j + j 1
         }
         = b + b 1
@@ -195,13 +195,13 @@ $ `tv_copy.nu`
             : String l ( vec_at [String] ls j )
             ? ( __tl_lets_env_go l ) {
                 : String e ( __tl_env_of l )
-                ? ( __tl_named_after f succs ( __tl_made_of f e ) e b j ) { ^ `a closure's environment let go twice, or used after` } {}
+                ? ( __tl_named_after f succs ( tl_made_of f e ) e b j ) { ^ `a closure's environment let go twice, or used after` } {}
             } {}
-            : b gives && makes ( __tl_gives_env l mine )
+            : b gives && makes ( tl_gives_env l mine )
             ? && makes | gives ( string_contains l ` = call i8* @nurl_malloc(` ) {
                 : String e ( ll_first_word ( string_data l ) )
-                : ( HashMap String i ) of ( __tl_made_of f e )
-                ? && | gives ( __tl_is_env f of ) ( __tl_env_lost ctx f succs copies of b j ) { ^ `a closure's environment let go on no way, or not on each` } {}
+                : ( HashMap String i ) of ( tl_made_of f e )
+                ? && | gives ( tl_is_env f of ) ( __tl_env_lost ctx f succs copies of b j ) { ^ `a closure's environment let go on no way, or not on each` } {}
             } {}
             = j + j 1
         }
@@ -211,7 +211,7 @@ $ `tv_copy.nu`
 }
 
 // Is `l` a call that gives an environment, or a closure with one, that is the caller's?
-@ __tl_gives_env String l ( @ b s ) mine → b {
+@ tl_gives_env String l ( @ b s ) mine → b {
     ? ! ( string_starts_with l `  %` ) { ^ F } {}
     ? >= ( nurl_str_find ( string_data l ) ` = call i8* @` ) 0 {
         ^ | ( string_contains l ` = call i8* @nurl_closure_own_copy(` ) | ( string_contains l ` = call i8* @nurl_closure_clone(` ) ( string_contains l ` = call i8* @__nurl_clo_cloneif(` )
@@ -233,7 +233,7 @@ $ `tv_copy.nu`
 }
 
 // The registers made of `e`: 1, itself or an address in its block; 2, a closure that has it.
-@ __tl_made_of LlFn f String e → ( HashMap String i ) {
+@ tl_made_of LlFn f String e → ( HashMap String i ) {
     : ( HashMap String i ) of ( map_new [String i] )
     ( ll_map_set of ( string_data e ) 1 )
     : ~ b more T
@@ -260,7 +260,7 @@ $ `tv_copy.nu`
 }
 
 // Is the block an environment: is `@__cenv_vt.<closure>` stored in it?
-@ __tl_is_env LlFn f ( HashMap String i ) of → b {
+@ tl_is_env LlFn f ( HashMap String i ) of → b {
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
@@ -331,7 +331,7 @@ $ `tv_copy.nu`
             ? && == b b0 == j j0 { ^ T } {}
             : b named ( ll_names_marked ( string_data l ) of marks )
             ? ( string_starts_with l `  ret ` ) { ^ ! named } {}
-            ? named { = held ( __tl_env_stays ctx copies of l ) } {}
+            ? named { = held ( tl_env_stays ctx copies of l ) } {}
             = j + j 1
         }
         ? held {
@@ -348,7 +348,7 @@ $ `tv_copy.nu`
 }
 
 // Does line `l`, which names the environment or what was made of it, leave it with `f`?
-@ __tl_env_stays TvCtx ctx ( HashMap String i ) copies ( HashMap String i ) of String l → b {
+@ tl_env_stays TvCtx ctx ( HashMap String i ) copies ( HashMap String i ) of String l → b {
     ? && ( string_starts_with l `  %` ) ( ll_map_has of ( string_data ( ll_first_word ( string_data l ) ) ) ) { ^ T } {}
     : LlStore st ( ll_parse_store ( string_data l ) )
     ? == . st status 1 {

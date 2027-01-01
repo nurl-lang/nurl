@@ -1,0 +1,282 @@
+// tv_envj.nu — whose a closure's environment is where a call panics, for the drop validator (AGORA-2251)
+//
+// tl_env (tv_path.nu) asks that each environment a function has for its own is let go, or goes somewhere,
+// on each way to its end. A call that panics ends the function, too: then the panic journal lets it go, by a
+// slot that holds it,
+//
+//     store i8* %e, ptr %j
+//     call void @nurl_journal_push_drop2(ptr %j, ptr null, ptr @nurl_jdrop_cloenv)
+//
+// or by the frame's table, which names a closure's slot and the mark beside it that says whose its
+// environment is:
+//
+//     store C %c, C* %slot
+//     store i8* %e, i8** %mark
+//
+// So at each call that may panic, while the function has the environment: one registered slot holds it, and
+// no more than one. And none does once it was let go or handed on.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/hashmap.nu`
+$ `util.nu`
+$ `llvm_ir.nu`
+$ `tv_core.nu`
+$ `tv_copy.nu`
+$ `tv_path.nu`
+
+// The slots that the journal looks into, and what a run comes to each block with.
+: TjEnv {
+    // slot -> its bit
+    ( HashMap String i ) bit
+    // the marks that the frame's table names, as bits
+    i marks
+    ( Vec ( Vec i ) ) succs
+    // for each block the sets of slots that are registered where a run comes to it
+    ( Vec ( Vec i ) ) regs
+}
+
+: i TJ_SLOTS 40
+: i TJ_STATES 64
+
+// What is wrong with an environment of `f` where a call panics; empty for nothing found. (`mine`, of a call's
+// text: is its result the caller's? `stops`, of a line: may its call panic?)
+@ tj_env_panics TvCtx ctx LlFn f ( @ b s ) mine ( @ b s ) stops → s {
+    ? ! ( __tj_any f mine ) { ^ `` } {}
+    : ~ TjEnv g @ TjEnv { ( map_new [String i] ) 0 ( tl_succs f ) ( vec_new [( Vec i )] ) }
+    ? ! ( __tj_read f g ) { ^ `more slots in the panic journal than are followed` } {}
+    : ( HashMap String i ) copies ( tj_copies f )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            : b gives ( tl_gives_env l mine )
+            ? | gives ( string_contains l ` = call i8* @nurl_malloc(` ) {
+                : ( HashMap String i ) of ( tl_made_of f ( ll_first_word ( string_data l ) ) )
+                ? | gives ( tl_is_env f of ) {
+                    : ( Vec i ) rs ( vec_at [( Vec i )] . g regs b )
+                    : ~ i k 0
+                    ~ < k ( vec_len [i] rs ) {
+                        : s why ( __tj_follow ctx f g copies of b j ( __tj_regs_at g ls j ( vec_at [i] rs k ) ) stops )
+                        ? != 0 ( nurl_str_len why ) { ^ why } {}
+                        = k + k 1
+                    }
+                } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ ``
+}
+
+@ __tj_any LlFn f ( @ b s ) mine → b {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? || && ( string_starts_with l `  store i64 ptrtoint (` ) ( string_contains l ` @__cenv_vt.` ) ( tl_gives_env l mine ) { ^ T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+@ __tj_read LlFn f inout TjEnv g → b {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( string_starts_with l `  call void @nurl_journal_push_drop2(ptr %` ) ( string_ends_with l `, ptr @nurl_jdrop_cloenv)` ) { ( __tj_add . g bit ( __tj_slot l ) ) } {}
+            : String m ( __tj_mark l )
+            ? > ( string_len m ) 0 { = . g marks | . g marks ( __tj_add . g bit m ) } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ? > ( map_len [String i] . g bit ) TJ_SLOTS { ^ F } {}
+    : i nb ( vec_len [LlBlock] . f blocks )
+    = b 0
+    ~ < b nb { ( vec_push [( Vec i )] . g regs ( vec_new [i] ) ) = b + b 1 }
+    : ( Vec i ) work ( vec_new [i] )
+    : ( Vec i ) at ( vec_new [i] )
+    ( vec_push [i] work 0 )
+    ( vec_push [i] at 0 )
+    ( vec_push [i] ( vec_at [( Vec i )] . g regs 0 ) 0 )
+    ~ > ( vec_len [i] work ) 0 {
+        : i x ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : i r0 ?? ( vec_pop [i] at ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks x ) lines
+        : i r ( __tj_regs_at g ls ( vec_len [String] ls ) r0 )
+        : ( Vec i ) to ( vec_at [( Vec i )] . g succs x )
+        : ~ i k 0
+        ~ < k ( vec_len [i] to ) {
+            : i y ( vec_at [i] to k )
+            ? && >= y 0 ! ( tv_vec_has_i ( vec_at [( Vec i )] . g regs ? < y 0 0 y ) r ) {
+                ( vec_push [i] ( vec_at [( Vec i )] . g regs y ) r )
+                ? > ( vec_len [i] ( vec_at [( Vec i )] . g regs y ) ) TJ_STATES { ^ F } {}
+                ( vec_push [i] work y )
+                ( vec_push [i] at r )
+            } {}
+            = k + k 1
+        }
+    }
+    ^ T
+}
+
+// The bit of `slot`, made where it has none.
+@ __tj_add ( HashMap String i ) bit String slot → i {
+    ? ! ( ll_map_has bit ( string_data slot ) ) { ( ll_map_set bit ( string_data slot ) ( map_len [String i] bit ) ) } {}
+    : i k ( ll_map_get bit ( string_data slot ) )
+    ^ ? > k TJ_SLOTS 0 << 1 k
+}
+
+// The slot that a line of the journal's names.
+@ __tj_slot String l → String {
+    : i a ( nurl_str_find ( string_data l ) `(ptr %` )
+    ? < a 0 { ^ ( string_new ) } {}
+    : ~ i e + a 5
+    ~ && < e ( string_len l ) && != ( string_get l e ) 44 != ( string_get l e ) 41 { = e + e 1 }
+    ^ ( string_substr l + a 5 - e + a 5 )
+}
+
+// `store ptr %mark, ptr %__jc<2k>`: the mark; empty for any other line.
+@ __tj_mark String l → String {
+    ? ! ( string_starts_with l `  store ptr %` ) { ^ ( string_new ) } {}
+    : i a ( nurl_str_find ( string_data l ) `, ptr %__jc` )
+    : i last ( string_get l - ( string_len l ) 1 )
+    ? || < a 0 || || < last 48 > last 57 == 1 % last 2 { ^ ( string_new ) } {}
+    ^ ( string_substr l 12 - a 12 )
+}
+
+// The slots registered past line `j` of `ls`, which a run comes to the block of with `r`.
+@ __tj_regs_at TjEnv g ( Vec String ) ls i j i r → i {
+    : ~ i out r
+    : ~ i k 0
+    ~ < k j { = out ( __tj_line g ( vec_at [String] ls k ) out ) = k + k 1 }
+    ^ out
+}
+
+@ __tj_line TjEnv g String l i r → i {
+    ? ! ( string_starts_with l `  call void @nurl_journal_` ) { ^ r } {}
+    : String s ( __tj_slot l )
+    : i k ( ll_map_get . g bit ( string_data s ) )
+    : i m ? ( nc_is s `%__jc` ) . g marks ? < k 0 0 << 1 k
+    ? ( string_starts_with l `  call void @nurl_journal_push_drop2(` ) { ^ | r m } {}
+    ? ( string_starts_with l `  call void @nurl_journal_forget_slot(` ) { ^ - r & r m } {}
+    ^ r
+}
+
+// From line `j0` of block `b0`, which makes the environment, with the slots `r0` registered: what goes wrong on
+// some way.
+@ __tj_follow TvCtx ctx LlFn f TjEnv g ( HashMap String i ) copies ( HashMap String i ) of i b0 i j0 i r0 ( @ b s ) stops → s {
+    : s lost `a closure's environment that nobody lets go where a call panics`
+    : s twice `a closure's environment that the panic journal has twice, or once it is gone`
+    : ( Vec b ) marks ( ll_marks of )
+    : ( HashMap String i ) seen ( map_new [String i] )
+    // (a way: its block, the slots registered, those that hold the environment, and is it the function's still?)
+    : ( Vec i ) wb ( vec_new [i] )
+    : ( Vec i ) wr ( vec_new [i] )
+    : ( Vec i ) wh ( vec_new [i] )
+    : ( Vec b ) wo ( vec_new [b] )
+    ( vec_push [i] wb b0 )
+    ( vec_push [i] wr r0 )
+    ( vec_push [i] wh 0 )
+    ( vec_push [b] wo T )
+    : ~ b first T
+    ~ > ( vec_len [i] wb ) 0 {
+        : i b ?? ( vec_pop [i] wb ) { T y → y F → 0 }
+        : ~ i r ?? ( vec_pop [i] wr ) { T y → y F → 0 }
+        : ~ i h ?? ( vec_pop [i] wh ) { T y → y F → 0 }
+        : ~ b own ?? ( vec_pop [b] wo ) { T y → y F → F }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first + j0 1 0
+        = first F
+        : ~ b on T
+        ~ && on < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? | && == b b0 == j j0 ( string_starts_with l `  ret ` ) { = on F } {
+                = r ( __tj_line g l r )
+                : LlStore st ( ll_parse_store ( string_data l ) )
+                : b named ( ll_names_marked ( string_data l ) of marks )
+                : i k ? == . st status 1 ( ll_map_get . g bit ( string_data . st ptr ) ) -1
+                ? >= k 0 {
+                    : i bit << 1 k
+                    : b mark != 0 & bit . g marks
+                    // (a name's mark is cleared as the closure goes, or is released)
+                    ? && && mark != 0 & h bit ! ( ll_map_has of ( string_data . st val ) ) { = own F } {}
+                    = h ? ( ll_map_has of ( string_data . st val ) ) | h bit - h & h bit
+                } {
+                    ? && named own {
+                        // (a value with the closure in it, put in a slot of its own: the slot's owner's)
+                        ? && && == . st status 1 ( ll_map_has of ( string_data . st val ) ) && ! ( string_ends_with . st ty `)*,i8*}` ) ! ( string_eq . st ty ( string_from `i8*` ) ) { = own F } {}
+                        ? && own ! ( __tj_in_a_name ls j of ) {
+                            ? ! ( tl_env_stays ctx copies of l ) {
+                                = own F
+                                // (let go, or handed on, with the journal to let it go again)
+                                ? && != 0 & h r ( __tj_releases l ) { ^ twice } {}
+                            } {}
+                        } {}
+                    } {}
+                    // (the runtime has it in the journal while it copies in what the environment views)
+                    : b kept && own && named ( string_starts_with l `  call void @nurl_closure_adopt(i8* %` )
+                    ? && kept != 0 & h r { ^ twice } {}
+                    ? && ! kept ( stops ( string_data l ) ) {
+                        : i n ( __tj_count & h r )
+                        ? && own == n 0 { ^ lost } {}
+                        ? > n ? own 1 0 { ^ twice } {}
+                    } {}
+                }
+                ? && ! own == h 0 { = on F } {}
+            }
+            = j + j 1
+        }
+        ? on {
+            : ( Vec i ) to ( vec_at [( Vec i )] . g succs b )
+            : ~ i k 0
+            ~ < k ( vec_len [i] to ) {
+                : i x ( vec_at [i] to k )
+                : String key ( string_new )
+                ( string_push_int key x )
+                ( string_push_char key 32 )
+                ( string_push_int key r )
+                ( string_push_char key 32 )
+                ( string_push_int key h )
+                ( string_push_str key ? own `o` `` )
+                ? && >= x 0 ! ( ll_map_has seen ( string_data key ) ) {
+                    ( ll_map_set seen ( string_data key ) 1 )
+                    ( vec_push [i] wb x )
+                    ( vec_push [i] wr r )
+                    ( vec_push [i] wh h )
+                    ( vec_push [b] wo own )
+                } {}
+                = k + k 1
+            }
+        } {}
+    }
+    ^ ``
+}
+
+@ __tj_releases String l → b { ^ ( string_starts_with l `  call void @nurl_closure_drop(i8* %` ) }
+
+// Does line `j` put the closure in a name's slot, with the environment put in the mark beside it by the next?
+@ __tj_in_a_name ( Vec String ) ls i j ( HashMap String i ) of → b {
+    : LlStore c ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) )
+    ? || != . c status 1 || ! ( string_ends_with . c ty `)*,i8*}` ) >= + j 1 ( vec_len [String] ls ) { ^ F } {}
+    : LlStore e ( ll_parse_store ( string_data ( vec_at [String] ls + j 1 ) ) )
+    ^ && == . e status 1 ( ll_map_has of ( string_data . e val ) )
+}
+
+@ __tj_count i x → i {
+    : ~ i n 0
+    : ~ i y x
+    ~ != y 0 { = y & y - y 1 = n + n 1 }
+    ^ n
+}

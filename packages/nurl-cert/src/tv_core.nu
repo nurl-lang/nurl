@@ -1927,7 +1927,7 @@ $ `shape.nu`
 // value across a copy that cannot panic. (An env's crossing check is held to may
 // panic always.)
 @ __tv_env_copies s nm → b {
-    ^ || || || != 0 ( nurl_str_eq nm `nurl_closure_clone` ) != 0 ( nurl_str_eq nm `nurl_closure_adopt` ) != 0 ( nurl_str_eq nm `nurl_closure_own_copy` ) != 0 ( nurl_str_eq nm `nurl_closure_own` )
+    ^ || || || || != 0 ( nurl_str_eq nm `nurl_closure_clone` ) != 0 ( nurl_str_eq nm `nurl_closure_adopt` ) != 0 ( nurl_str_eq nm `nurl_closure_adopt_in` ) != 0 ( nurl_str_eq nm `nurl_closure_own_copy` ) != 0 ( nurl_str_eq nm `nurl_closure_own` )
 }
 
 @ tv_env_copier s nm → b {
@@ -1975,11 +1975,12 @@ $ `shape.nu`
     // __mp_walk_name answers; review of github#2697.)
     ? | | != 0 ( nurl_str_starts nm `nurl_vec_drop` ) != 0 ( nurl_str_starts nm `nurl_vec_clone` ) != 0 ( nurl_str_eq nm `nurl_slice_drop_dtor` ) { ^ -1 } {}
     ? != 0 ( nurl_str_starts nm `nurl_closure_` ) {
-        ? | | | | | | | != 0 ( nurl_str_eq nm `nurl_closure_drop` )
+        ? | | | | | | | | != 0 ( nurl_str_eq nm `nurl_closure_drop` )
         != 0 ( nurl_str_eq nm `nurl_closure_drop_nonnull` )
         != 0 ( nurl_str_eq nm `nurl_closure_slice_drop` )
         != 0 ( nurl_str_eq nm `nurl_closure_clone` )
         != 0 ( nurl_str_eq nm `nurl_closure_adopt` )
+        != 0 ( nurl_str_eq nm `nurl_closure_adopt_in` )
         != 0 ( nurl_str_eq nm `nurl_closure_own_copy` )
         != 0 ( nurl_str_eq nm `nurl_closure_own` )
         != 0 ( nurl_str_eq nm `nurl_closure_send_check` ) { ^ -1 } {}
