@@ -6202,6 +6202,16 @@ $ `tv_take.nu`
     ^ F
 }
 
+// `f`'s answer. Where a name's question was written out (`took`, tv_take.nu), a run may not come to each of its
+// ways: what goes wrong on one is no fault shown, and the function has no answer.
+@ __tv_told_twice LlFn f LlMod m TvCtx ctx b journal b took → TvFnRes {
+    : TvFnRes r ( __tv_check_cases f m ctx journal )
+    ? || ! took != . r status 2 { ^ r } {}
+    : String why ( string_from `a field's old value taken over, or not: ` )
+    ( string_push_str why ( string_data . r reason ) )
+    ^ ( __tv_res_unsup ( string_data . f name ) ( string_data why ) )
+}
+
 @ tv_check_fn LlFn f000 LlMod m TvCtx ctx b journal → TvFnRes {
     ? ( __tv_own_runtime m ) { ^ ( __tv_res_unsup ( string_data . f000 name ) `a module that defines a function of the runtime's` ) } {}
     ? ( __tv_names_own f000 ) { ^ ( __tv_res_unsup ( string_data . f000 name ) `a call of a name that is the checker's own` ) } {}
@@ -6240,7 +6250,9 @@ $ `tv_take.nu`
     }
     : LlFn f02 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
     // (AGORA-2241) a name that takes over what a field it looks at had
-    : LlFn f07 ?? ( tk_norm m f02 ) { T g → g F → f02 }
+    : ?LlFn asked ( tk_norm m f02 )
+    : b took ?? asked { T _g → T F → F }
+    : LlFn f07 ?? asked { T g → g F → f02 }
     : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f07 ) { T g → g F → f07 }
     // (AGORA-2238) the registration of what has nothing to release
     : LlFn f06 ?? ? journal ( tz_norm ctx m f03 F ) @ ?LlFn { F } { T g → g F → f03 }
@@ -6256,20 +6268,20 @@ $ `tv_take.nu`
     // (AGORA-2055: first what a copy that stops leaves, then the copy itself)
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
-    : ~ TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
+    : ~ TvFnRes r ( __tv_told_twice ? env_held ( __tv_env_plain f00 ) f00 m ctx journal took )
     // (what has no answer is read again as what follows says, one after the other)
     : ~ LlFn cur f00
     // (AGORA-2238) a destructor's parameter with nothing in it to release
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a journal registration of a slot the model does not track` ) {
         ?? ( tz_norm ctx m cur T ) {
-            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }
     } {}
     // (AGORA-2208) a value taken out of memory, whose place is left empty
     ? && == . r status 1 ! env_held {
         ?? ( tp_takes m ctx cur has ) {
-            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }
     } {}
@@ -6286,7 +6298,7 @@ $ `tv_take.nu`
     // (AGORA-2206) a value put in a new block that a counted handle is made of
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `an owned value stored into local or untraced memory` ) {
         ?? ( tn_norm m cur ) {
-            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }
     } {}
@@ -6294,14 +6306,14 @@ $ `tv_take.nu`
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a drop flag given a computed value` ) {
         // (AGORA-992: a protection of the core IR's is found by how many calls or `if`s there are)
         ?? ( tf_norm cur ! ( __td_unprotected m ctx ( string_data . f000 name ) ) ) {
-            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }
     } {}
     // (AGORA-2199) …and paths that meet only to return, each to its own return
     ? && && == . r status 1 ! env_held | ( string_ends_with . r reason `incompatible drop states at control-flow join` ) ( string_ends_with . r reason `with drop states the model cannot join` ) {
         ?? ( tf_returns cur ) {
-            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }
     } {}

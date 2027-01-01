@@ -2539,6 +2539,9 @@ TKO="$ROOT/tools/fuzz/holes/library_move_callback_panics_over_drop_elements_runs
 pnc1 a_field_s_old_value_taken_over "$ONE" '' __nurl_fn.btree_set__Res__i64
 pnc1 a_field_s_old_value_taken_over_and_released "validated 0," 's/^  \(%r[0-9]*\) = xor i1 \(%r[0-9]*\), true$/  \1 = or i1 \2, true/' __nurl_fn.btree_set__Res__i64
 pnc1 a_field_s_old_value_taken_over_by_a_name_not_told "validated 0," 's/^  %r[0-9]* = call i1 @__nurl_view_take(ptr \(%r[0-9]*\), .*$/&\n  store i1 0, i1* \1/' __nurl_fn.btree_set__Res__i64
+# (…what goes wrong on a way that no run may come to is no fault shown: no answer, and no mismatch)
+"$NURLC" "$ROOT/compiler/tests/vec_ctl_param.nu" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$ROOT/compiler/tests/vec_ctl_param.nu" > "$TMP/pnc.core"
+pnc1 a_field_s_old_value_taken_over_and_handed_on "validated 0, unsupported 1, mismatch 0" '' __nurl_fn.take
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"
