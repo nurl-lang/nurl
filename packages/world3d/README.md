@@ -121,7 +121,7 @@ heights to stand on.
 
 ```toml
 [dependencies]
-world3d = "^0.1"
+world3d = "^0.3"
 scene3d = "^0.1"
 ```
 

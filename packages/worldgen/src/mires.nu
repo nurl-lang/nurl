@@ -14,6 +14,7 @@ $ `deps/vmath/src/vmath.nu`
 $ `grid.nu`
 $ `terrain.nu`
 $ `water.nu`
+$ `lines.nu`
 
 // How deep water moss grows over in a lake of that size, m: small ones close, large ones get
 // a soft shore here and there.
@@ -98,9 +99,42 @@ ST(out, gid, c); ST(wat, gid, o); ST(moist, gid, m); ST(broad, gid, open);
     : ~ Waters o w
     = . o land ( grid_down kit out )
     = . o water ( grid_down kit wat )
+    ( __downhill . w rivers . o land . o water n cell )
     = . o moist ( grid_down kit ( grid_blur kit moist n 2 1.0 ) )
     = . o near ( grid_down kit ( _near_within kit out broad n cell 130.0 ) )
     ^ o
+}
+
+// Where the plain pressed a river down less than what flows into it, the river is taken down, bed
+// and all: no water stands higher than it did upstream.
+@ __downhill Lines l ( Vec f32 ) land ( Vec f32 ) water i n f cell → v {
+    : ~ f last 1.0e9
+    : ~ i k 0
+    ~ < k ( lines_len l ) {
+        ? & > k 0 == ( vec_at [i] . l line k ) ( vec_at [i] . l line - k 1 ) {} { = last 1.0e9 }
+        : i x # i ( f_clamp + 0.5 ( line_get l k 0 ) 0.0 # f - n 1 )
+        : i z # i ( f_clamp + 0.5 ( line_get l k 2 ) 0.0 # f - n 1 )
+        : f here # f ( vec_at [f32] water + * z n x )
+        // (on dry land there is nothing to lower: a mire grew over the brook)
+        ? > here # f ( vec_at [f32] land + * z n x ) {
+            ? > here + last 0.001 {
+                : i r + 1 # i / ( line_get l k 3 ) cell
+                : ~ i j 0
+                ~ < j * + 1 * 2 r + 1 * 2 r {
+                    : i a + x - % j + 1 * 2 r r
+                    : i c + z - / j + 1 * 2 r r
+                    ? & & & >= a 0 >= c 0 < a n < c n {
+                        : i q + * c n a
+                        : f high # f ( vec_at [f32] water q )
+                        : f bed # f ( vec_at [f32] land q )
+                        ? & > high bed > high last { ( vec_put [f32] land q # f32 - bed - high last ) ( vec_put [f32] water q # f32 last ) } {}
+                    } {}
+                    = j + j 1
+                }
+            } { = last here }
+        } {}
+        = k + k 1
+    }
 }
 
 // So many numbers as they are, for a kernel to look up by lake.

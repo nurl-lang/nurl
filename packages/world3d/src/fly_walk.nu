@@ -59,10 +59,11 @@ function shown_mode() { $('m_fly').setAttribute('aria-pressed', !walking); $('m_
 // What the hands ask for: forward and sideways, 1 at most; up; fast.
 function wish() {
     let on = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), side = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0); on -= stick.y; side += stick.x; const l = Math.hypot(on, side); if (l > 1) { on /= l; side /= l; }
-    const up = (keys.Space || keys.PageUp || keys.KeyE || keys.Numpad0 ? 1 : 0) - (keys.KeyC || keys.KeyQ || keys.PageDown || keys.ControlRight ? 1 : 0) + stick.rise;
+    const up = (held_up || keys.Space || keys.PageUp || keys.KeyE || keys.Numpad0 ? 1 : 0) - (keys.KeyC || keys.KeyQ || keys.PageDown || keys.ControlRight ? 1 : 0) + stick.rise;
     return { on, side, up: clamp(up, -1, 1), fast: !!(keys.ShiftLeft || keys.ShiftRight || stick.fast) };
 }
-let up_was = false;
+// (the right button, while it is held)
+let up_was = false, held_up = false;
 function walk(dt) {
     pads(dt); stick.go = [0, 0, 0]; const w = wish(); if (w.up > 0.5 && !up_was) me.leap = true; up_was = w.up > 0.5; if (map_open()) { w.on = w.side = w.up = 0; me.leap = false; }
     const was = me.p[1] + me.ease, n = Math.max(1, Math.ceil(dt * 120)); for (let i = 0; i < n; i++) pace(dt / n, w); me.leap = false;
@@ -73,18 +74,18 @@ function walk(dt) {
     const water = reads(Q, eye[0], eye[2]), ground = land_at(eye[0], eye[2]); under = water > ground + 0.1 && water > eye[1] ? water - eye[1] : 0;
 }
 function pace(h, w) {
-    const p = me.p, v = me.v, f = [Math.sin(yaw), -Math.cos(yaw)], r = [Math.cos(yaw), Math.sin(yaw)], go = [f[0] * w.on + r[0] * w.side, f[1] * w.on + r[1] * w.side], water = reads(Q, p[0], p[2]), ground = land_at(p[0], p[2]), deep = water - ground;
+    const p = me.p, v = me.v, f = [Math.sin(yaw), -Math.cos(yaw)], r = [Math.cos(yaw), Math.sin(yaw)], go = [f[0] * w.on + r[0] * w.side, f[1] * w.on + r[1] * w.side], water = reads(Q, p[0], p[2]), ground = land_at(p[0], p[2]), deep = water - ground, sunk = clamp(water - p[1], 0, Math.max(deep, 0)); // (sunk: how far the legs are in it; on boards one is dry)
     if (!me.swim && deep > DEEP && p[1] < water - DEEP) { me.swim = true; me.on = false; }
     if (me.swim && deep < DEEP - 0.1) { me.swim = false; me.ease += p[1] - Math.max(p[1], ground); p[1] = Math.max(p[1], ground); v[1] = Math.min(v[1], 0); }
     if (me.swim) { swim(h, w, go, water, ground); return; }
     const [n, , slope] = me.on ? (() => { const on = footing(p[0], p[2])[1], n = on ? [0, 1, 0] : level(p[0], p[2]); return [n, 0, Math.sqrt(1 - n[1] * n[1]) / n[1]]; })() : [[0, 1, 0], 0, 0];
     if (me.on) {
-        const rise = -(n[0] * go[0] + n[2] * go[1]) / n[1], wade = 1 - 0.74 * clamp(deep / DEEP, 0, 1), top = (w.fast ? RUN : WALK) * Math.exp(rise > 0 ? -1.6 * rise : 0.6 * rise) * wade * soggy(p[0], p[2], ground, water) * (me.down > 0 ? 0.15 : 1), drift = deep > 0.3 ? current(p[0], p[2]).map(c => c * clamp(deep / DEEP, 0, 1) * 0.5) : [0, 0];
+        const rise = -(n[0] * go[0] + n[2] * go[1]) / n[1], wade = 1 - 0.74 * clamp(sunk / DEEP, 0, 1), top = (w.fast ? RUN : WALK) * Math.exp(rise > 0 ? -1.6 * rise : 0.6 * rise) * wade * soggy(p[0], p[2], ground, water) * (me.down > 0 ? 0.15 : 1), drift = sunk > 0.3 ? current(p[0], p[2]).map(c => c * clamp(sunk / DEEP, 0, 1) * 0.5) : [0, 0];
         // gravity along the slope, and what the feet do against it as far as they hold
         const t = [go[0] * top + drift[0], rise * top, go[1] * top + drift[1]], g = [FALL * n[1] * n[0], FALL * (n[1] * n[1] - 1), FALL * n[1] * n[2]], a = [0, 1, 2].map(i => (t[i] - v[i]) * 10 - g[i]), need = Math.hypot(...a);
         if (me.slip && Math.hypot(...v) < 0.7 && slope < GRIP * 0.92) me.slip = false; const hold = FALL * n[1] * (me.slip ? SLIDE : GRIP); if (need > hold && slope > 0.75) me.slip = true;
         const k = need > hold ? hold / need : 1; for (let i = 0; i < 3; i++) v[i] += (g[i] + a[i] * k) * h;
-        if (me.leap && !me.slip && me.down === 0) { v[1] = Math.max(0, v[1]) + JUMP * (1 - 0.5 * clamp(deep / DEEP, 0, 1)); me.on = false; } me.leap = false;
+        if (me.leap && !me.slip && me.down === 0) { v[1] = Math.max(0, v[1]) + JUMP * (1 - 0.5 * clamp(sunk / DEEP, 0, 1)); me.on = false; } me.leap = false;
     } else { v[1] -= FALL * h; const drag = Math.max(0, 1 - 0.0035 * Math.hypot(...v) * h); for (let i = 0; i < 3; i++) v[i] *= drag; v[0] += go[0] * 1.6 * h; v[2] += go[1] * 1.6 * h; if (p[1] < water && deep > 0.3) { const slow = Math.exp(-2.5 * h); v[0] *= slow; v[1] *= slow; v[2] *= slow; } }
     const was = footing(p[0], p[2])[0]; onward(p, v, h, was); const now = footing(p[0], p[2])[0], free = p[1] + v[1] * h, far = Math.hypot(v[0], v[2]) * h;
     if (me.on) { if (now < free - 0.02 - 0.9 * far) { me.on = false; p[1] = free; } else p[1] = now; }
@@ -103,13 +104,13 @@ function onward(p, v, h, was) {
 // In deep water one goes where one looks; with the head above it, along it, and it carries.
 function swim(h, w, go, water, ground) {
     const p = me.p, v = me.v, head = p[1] + EYES, out = head > water - 0.05, top = w.fast ? 1.9 : 1.1, a = ahead(), dive = !out || (a[1] < -0.35 && w.on > 0) ? a[1] * w.on : 0, flat = dive ? Math.sqrt(1 - a[1] * a[1]) : 1, run = current(p[0], p[2]), float = water + 0.12 + 0.02 * Math.sin(time * 1.7);
-    const t = [go[0] * top * (w.on ? flat : 1) + run[0], dive * top + w.up * 0.9, go[1] * top * (w.on ? flat : 1) + run[1]]; if (!dive && !w.up) t[1] = clamp((float - head) * 2, -0.6, 1.0); if (w.up > 0 || dive > 0) t[1] = Math.min(t[1], (float - head) * 6);
+    const t = [go[0] * top * (w.on ? flat : 1) + run[0], dive * top + w.up * 1.6, go[1] * top * (w.on ? flat : 1) + run[1]]; if (!dive && !w.up) t[1] = clamp((float - head) * 2, -0.6, 0.6); if (w.up > 0 || dive > 0) t[1] = Math.min(t[1], (float - head) * 6);
     const k = 1 - Math.exp(-3 * h); for (let i = 0; i < 3; i++) v[i] += (t[i] - v[i]) * k; if (head > float + 0.05 && v[1] > -3) v[1] -= FALL * h; me.leap = false;
     const was = [p[0], p[2]]; onward(p, v, h, water); const bank = land_at(p[0], p[2]); if (bank > reads(Q, p[0], p[2]) + 0.5) { p[0] = was[0]; p[2] = was[1]; v[0] = v[2] = 0; }
     p[1] += v[1] * h; const least = land_at(p[0], p[2]) + 0.35 - EYES; if (p[1] < least) { p[1] = least; v[1] = Math.max(0, v[1]); }
 }
 // (the right button jumps)
-canvas.addEventListener('mousedown', e => { if (e.button === 2 && walking && document.pointerLockElement === canvas) me.leap = true; }); canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('mousedown', e => { if (e.button === 2 && walking && document.pointerLockElement === canvas) me.leap = held_up = true; }); addEventListener('mouseup', e => { if (e.button === 2) held_up = false; }); addEventListener('blur', () => { held_up = false; }); document.addEventListener('pointerlockchange', () => { held_up = false; }); canvas.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => { if (typed(e) || e.repeat || !alive || e.ctrlKey || e.metaKey || e.altKey || bench) return; if (e.code === 'KeyR') { set_mode(!walking); say(walking ? 'On foot' : 'Flying'); } });
 $('m_fly').onclick = () => set_mode(false); $('m_run').onclick = () => { if (went || walking) set_mode(true); else at_home(); };
 </script>

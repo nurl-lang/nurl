@@ -9,7 +9,7 @@ on an NVIDIA card, or on the CPU where there is a C++ compiler.
 
 ```toml
 [dependencies]
-worldgen = "^0.1"
+worldgen = "^0.3"
 ```
 
 ```nurl

@@ -178,7 +178,7 @@ $ `src/places.nu`
         ~ < k ( vec_len [V3] way ) {
             : V3 q ( vec_at [V3] way k )
             ? > ( v3_dist q ( vec_at [V3] way - k 1 ) ) 12.0 { = whole F } {}
-            ? > ( world_depth w . q x . q z ) 1.6 { = fords F } {}
+            ? > ( world_depth w . q x . q z ) 1.0 { = fords F } {}
             = k + k 1
         }
     }
@@ -214,9 +214,23 @@ $ `src/places.nu`
         ? > o + # f ( vec_at [f32] . dry water k ) 0.05 { ? > o y { ? <= # f ( vec_at [f32] . dry water k ) # f ( vec_at [f32] . dry land k ) { = higher + higher 1 } {} } {} } {}
         = k + k 1
     }
+    // along each river, where it is open water
+    : Lines l . w rivers
+    : ~ f last 1.0e9
+    : ~ i rises 0
+    = k 0
+    ~ < k ( lines_len l ) {
+        ? & > k 0 == ( vec_at [i] . l line k ) ( vec_at [i] . l line - k 1 ) {} { = last 1.0e9 }
+        : i q + * # i ( f_clamp + 0.5 ( line_get l k 2 ) 0.0 # f - n 1 ) n # i ( f_clamp + 0.5 ( line_get l k 0 ) 0.0 # f - n 1 )
+        : f o # f ( vec_at [f32] . w water q )
+        ? > o # f ( vec_at [f32] . w land q ) { ? > o + last 0.03 { = rises + rises 1 } {} = last ( f_min last o ) } {}
+        = k + k 1
+    }
+    ( check == rises 0 `no river runs uphill through a mire` )
     : f all # f * n n
     ( check > / # f peat all 0.01 `a hundredth of the land and more is mire` )
-    ( check & > * 10 wet * 8 peat > * 10 level * 9 peat `mires are wet and level` )
+    // (the shores of other waters are counted with them)
+    ( check & > * 10 wet * 8 peat > * 10 level * 8 peat `mires are wet and level` )
     ( check < / # f higher all 0.01 `and hardly anything but their pools is flooded for them` )
 }
 
@@ -234,6 +248,11 @@ $ `src/places.nu`
     ( stand_checks kit w )
     ( mire_checks kit p w )
     ( people_checks w )
+    // places far apart: the ground under a house is level all the same
+    : ~ Plan coarse p
+    = . coarse n 512
+    = . coarse size 8192.0
+    ( people_checks ( world_new kit coarse ) )
     ( path_checks w )
     ( plant_checks )
     : Part short ( log_part_in 1 0.5 0.16 8 1.0 )

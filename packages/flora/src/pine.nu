@@ -571,7 +571,7 @@ $ `species.nu`
             : ~ f r1 * 0.9 r0
             : ~ i q + k 1
             ~ < q ( min_i ( pine_segments p ) + k 4000 ) { ? & == k ( vec_at [i] . p parent q ) == 1 ( vec_at [i] . p order q ) { = r1 ( vec_at [f] . p r q ) = q 1000000000 } { = q + q 1 } }
-            : i n ( max_i ? < rows 2.0 1 2 # i ( float_floor + 0.5 * rows len ) )
+            : i n ( max_i ? & < rows 2.0 > . p year 2 1 2 # i ( float_floor + 0.5 * rows len ) )
             : ~ i j 0
             ~ < j n {
                 : f t / # f j # f n

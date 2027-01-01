@@ -20,7 +20,9 @@ $ `deps/flora/src/sprig.nu`
 }
 
 // A box: its middle, half its sides along x, y and z of a frame that is turned to (x, y).
-@ __slab inout Part o V3 at V3 x V3 y V3 z V3 col → v {
+@ __slab inout Part o V3 at V3 x V3 y V3 z0 V3 col → v {
+    // (the frame is right-handed, so that every side looks out)
+    : V3 z ? < ( v3_dot ( v3_cross x y ) z0 ) 0.0 ( v3_scale z0 -1.0 ) z0
     : ~ i k 0
     ~ < k 6 {
         : V3 n ?? k { 0 → x 1 → ( v3_scale x -1.0 ) 2 → y 3 → ( v3_scale y -1.0 ) 4 → z _ → ( v3_scale z -1.0 ) }

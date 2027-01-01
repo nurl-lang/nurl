@@ -110,6 +110,9 @@ $ `world.nu`
 // A path begins in front of the door.
 @ __door Homestead p → V3 { ^ @ V3 { + . p x * 4.5 ( float_sin . p turn ) 0.0 + . p z * 4.5 ( float_cos . p turn ) } }
 
+// The deepest water one wades through on a path, m.
+: f FORD 0.7
+
 : _Reached { f guess i at }
 
 // The way somebody would walk from a to b: round hills rather than over them, round water, and
@@ -151,11 +154,11 @@ $ `world.nu`
                             : f px - * cell + 0.5 # f x half
                             : f pz - * cell + 0.5 # f z half
                             // (what lies between two squares counts, too)
-                            : f deep ( f_max ( world_depth w px pz ) ( world_depth w - px * * 0.5 cell # f dx - pz * * 0.5 cell # f dz ) )
+                            : f deep ? > ( world_to_water w px pz ) 30.0 0.0 ( __deepest w - px * cell # f dx - pz * cell # f dz px pz )
                             : f far * cell ? < k 4 1.0 1.4142135624
                             : f steep / ( float_abs - ( __at_cell w to n cell half ) y ) far
                             : f hard + + 1.0 * 30.0 * steep steep * 3.0 ( f_smoothstep 0.6 0.8 ( world_wetness w px pz ) )
-                            ? & < deep 0.7 < steep 0.9 {
+                            ? & < deep FORD < steep 0.9 {
                                 : f c + here * far ? > deep 0.02 * 9.0 hard hard
                                 : f was ( vec_at [f] cost to )
                                 ? | == was 0.0 < c was {
@@ -200,11 +203,24 @@ $ `world.nu`
         : V3 p3 ( vec_at [V3] knots ? < + k 2 m + k 2 - m 1 )
         : i parts ( _max_one # i / ( v3_dist p1 p2 ) 4.0 )
         : ~ i j 0
-        ~ < j parts { ( vec_push [V3] out ( __between p0 p1 p2 p3 / # f j # f parts ) ) = j + j 1 }
+        // (where the curve would leave what was looked at and go through water, it goes straight)
+        : ~ b dry T
+        ~ <= j parts { : V3 q ( __between p0 p1 p2 p3 / # f j # f parts ) ? > ( world_depth w . q x . q z ) FORD { = dry F } {} = j + j 1 }
+        = j 0
+        ~ < j parts { : f t / # f j # f parts ( vec_push [V3] out ? dry ( __between p0 p1 p2 p3 t ) ( v3_lerp p1 p2 t ) ) = j + j 1 }
         = k + k 1
     }
     ( vec_push [V3] out a )
     ^ out
+}
+
+// The deepest water on the straight way from one place to another, looked at every two metres.
+@ __deepest World w f x0 f z0 f x1 f z1 → f {
+    : i n ( _max_one # i / ( v3_len ( v3 - x1 x0 0.0 - z1 z0 ) ) 2.0 )
+    : ~ f deep 0.0
+    : ~ i k 1
+    ~ <= k n { : f t / # f k # f n = deep ( f_max deep ( world_depth w ( f_lerp x0 x1 t ) ( f_lerp z0 z1 t ) ) ) = k + k 1 }
+    ^ deep
 }
 
 @ __cell_of V3 p f cell f half i n → i {
@@ -236,7 +252,10 @@ $ `world.nu`
             : f y ( world_height w . p x . p z )
             : i cx # i / + . p x half cell
             : i cz # i / + . p z half cell
-            : i r + 2 # i / 12.0 cell
+            // (so far that every place of the grid that bears the floor is level, however wide the grid)
+            : f flat ( f_max 7.0 + 4.0 * 1.5 cell )
+            : f out + flat ( f_max 5.0 cell )
+            : i r + 2 # i / out cell
             : ~ i k 0
             ~ < k * + 1 * 2 r + 1 * 2 r {
                 : i x + cx - % k + 1 * 2 r r
@@ -244,7 +263,7 @@ $ `world.nu`
                 ? & & & >= x 0 >= z 0 < x n < z n {
                     : f far ( v3_len ( v3 - - * cell # f x half . p x 0.0 - - * cell # f z half . p z ) )
                     : f was # f ( vec_at [f32] . w land + * z n x )
-                    ( vec_put [f32] . w land + * z n x # f32 ( f_lerp y was ( f_smoothstep 7.0 12.0 far ) ) )
+                    ( vec_put [f32] . w land + * z n x # f32 ( f_lerp y was ( f_smoothstep flat out far ) ) )
                 } {}
                 = k + k 1
             }

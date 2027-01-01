@@ -593,7 +593,18 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     : i n # i / . p size 2.0
     : ( Vec u ) o ( vec_zeroed [u] * n n )
     ~ a . s at { ( __clear o p n . a x . a z ?? . a kind { Hut → 8.0 LeanTo → 7.0 OldBoat → 3.0 } ) }
-    ~ way . s paths { ~ q way { ( __clear o p n . q x . q z 1.2 ) } }
+    // (all along a path, not only at its points)
+    ~ way . s paths {
+        : ~ i k 1
+        ~ < k ( vec_len [V3] way ) {
+            : V3 a ( vec_at [V3] way - k 1 )
+            : V3 b2 ( vec_at [V3] way k )
+            : i parts + 1 # i ( v3_dist a b2 )
+            : ~ i j 0
+            ~ <= j parts { : V3 q ( v3_lerp a b2 / # f j # f parts ) ( __clear o p n . q x . q z 1.2 ) = j + j 1 }
+            = k + k 1
+        }
+    }
     ^ o
 }
 

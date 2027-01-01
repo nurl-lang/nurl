@@ -76,7 +76,7 @@ function map_path(g, line, sharp) { g.strokeStyle = '#111'; g.lineWidth = 1.1 * 
 function map_hut(g, x, y, sharp) { g.fillStyle = '#111'; g.fillRect(x - 3 * sharp, y - 3 * sharp, 6 * sharp, 6 * sharp); }
 function map_lean(g, x, y, sharp) { g.strokeStyle = '#111'; g.lineWidth = 1.5 * sharp; g.beginPath(); g.moveTo(x - 4.5 * sharp, y + 3.5 * sharp); g.lineTo(x, y - 3.5 * sharp); g.lineTo(x + 4.5 * sharp, y + 3.5 * sharp); g.stroke(); }
 function map_things(g, at, sharp, text) { for (const t of W.things || []) { const [x, y] = at(t.at[0], t.at[1]); if (t.line) map_path(g, t.line.map(p => at(p[0], p[1])), sharp); else if (t.kind === 'hut') map_hut(g, x, y, sharp); else if (t.kind === 'lean') map_lean(g, x, y, sharp); } }
-addEventListener('keydown', e => { if (e.code === 'KeyM' && !typed(e) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && $('sheet').hidden) map_show(!map_open()); });
+addEventListener('keydown', e => { if (e.code === 'KeyM' && !typed(e) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && ($('sheet').hidden || map_open())) map_show(!map_open()); });
 { let held = null; const m = $('map'); m.addEventListener('pointerdown', e => { held = [e.clientX, e.clientY, 0]; m.setPointerCapture(e.pointerId); }); m.addEventListener('pointermove', e => { if (!held || document.pointerLockElement) return; const dx = e.clientX - held[0], dy = e.clientY - held[1]; held = [e.clientX, e.clientY, held[2] + Math.abs(dx) + Math.abs(dy)]; map_pan(dx, dy); }); m.addEventListener('pointerup', () => { if (TOUCH && held && held[2] < 8) map_show(false); held = null; }); }
 $('chart').onclick = () => map_show(!map_open());
 </script>
