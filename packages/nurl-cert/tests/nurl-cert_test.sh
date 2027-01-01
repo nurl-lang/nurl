@@ -205,7 +205,7 @@ esac
 # (the accepted ones among EXPECT_CERTIFY: a refused program gets no Elab.lean)
 have_elab=$(sed -n 's/^ok \(.*\) accepted (elab)$/\1/p' "$TMP/progs.txt" | sort | tr '\n' ' ')
 want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec \
-    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal simd_vectors borrow_or_a_value_of_its_own borrow_or_a_value_handed_on borrow_or_a_value_given_in_a_loop borrow_or_a_value_out_of_two_joins moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
+    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal text_of_its_own_or_out_of_a_parameter text_out_of_a_parameter number_stored_beside_a_viewed_field struct_captured_and_copied_into_a_literal simd_vectors borrow_or_a_value_of_its_own borrow_or_a_value_handed_on borrow_or_a_value_given_in_a_loop borrow_or_a_value_out_of_two_joins moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
@@ -3364,10 +3364,10 @@ EOF3
 sed 's|    // later|    ( nurl_println_int ( vec_len [i] t ) )|' "$NC/took.nu" > "$NC/tookx.nu"
 "$C" certify "$NC/took.nu" "${CA[@]}" > "$NC/took.out" 2>&1; tkrc=$?
 "$C" certify "$NC/tookx.nu" "${CA[@]}" > "$NC/tookx.out" 2>&1; tkx=$?
-sed 's/^version	6$/version	5/' "$NC/took.cert/Program.core" > "$NC/took5.core"
+sed 's/^version	7$/version	6/' "$NC/took.cert/Program.core" > "$NC/took5.core"
 "$C" translate "$NC/took5.core" > "$NC/took5.out" 2>&1; tk4=$?
 if [ "$tkrc" = 0 ] && [ "$tkx" != 0 ] && grep -q "^refused: the verified checker" "$NC/tookx.out" \
-    && grep -q "^sum	serve	1	sink=0" "$NC/took.cert/Program.core" && [ "$tk4" = 1 ] && grep -q "format older than 6" "$NC/took5.out"; then
+    && grep -q "^sum	serve	1	sink=0" "$NC/took.cert/Program.core" && [ "$tk4" = 1 ] && grep -q "format older than 7" "$NC/took5.out"; then
     ok "a parameter handed to a thread in a closure is taken over: a read of it after the call refused (AGORA-1830)"
 else bad "a parameter handed to a thread in a closure (AGORA-1830, rc $tkrc, $tkx, $tk4)"; head -2 "$NC/took.out" "$NC/tookx.out" "$NC/took5.out"; fi
 # (AGORA-1830) A closure handed back over the payload of an option its function
@@ -5592,13 +5592,13 @@ if grep -q "^fn${T}peek${T}" "$RB/peek_flags.core" && [ "$pfrc" = 1 ] \
 else bad "a non-integer fn flags column is refused (rc=$pfrc)"; head -3 "$RB/peek_flags.out"; fi
 
 # ... and translate, as certify and verify, refuses a core IR of a format
-# older than 6: without its init records a start-up initialiser would be
+# older than 7: without its init records a start-up initialiser would be
 # left out of the term unsaid, and its summaries leave out what a function
 # takes over
 grep -v "^version${T}" "$RB/peek.cert/Program.core" > "$RB/peek_v1.core"
 "$C" translate "$RB/peek_v1.core" > "$RB/peek_v1.out" 2>&1; pvrc1=$?
-if [ "$pvrc1" = 1 ] && grep -q "format older than 6" "$RB/peek_v1.out"; then
-    ok "translate refuses a core IR of a format older than 6"
+if [ "$pvrc1" = 1 ] && grep -q "format older than 7" "$RB/peek_v1.out"; then
+    ok "translate refuses a core IR of a format older than 7"
 else bad "translate refuses a pre-format-5 core IR (rc=$pvrc1)"; head -3 "$RB/peek_v1.out"; fi
 
 # ... and the premise cannot be taken off the claim
@@ -5782,7 +5782,7 @@ exec "$REAL_NURLC" "$@"
 EOF3
 chmod +x "$RB/oldernurlc.sh"
 v1out="$(REAL_NURLC="$NURLC" "$C" certify "$RB/init.nu" --nurlc "$RB/oldernurlc.sh" --formal "$ROOT/formal" --out "$RB/init_old.cert" 2>&1)"; v1rc=$?
-if [ "$v1rc" != 0 ] && printf '%s\n' "$v1out" | grep -q "core IR is of a format older than 6"; then
+if [ "$v1rc" != 0 ] && printf '%s\n' "$v1out" | grep -q "core IR is of a format older than 7"; then
     ok "a nurlc whose core IR has no format version (no init records) is refused, not read as no initialiser"
 else bad "a nurlc of an older core IR format is refused (rc=$v1rc)"; printf '%s\n' "$v1out" | tail -3; fi
 
@@ -7720,7 +7720,8 @@ else bad "a name that is a borrow on one path and an owner on another:$bo"; fi
 echo "== 3z15. text of its own or a literal, and a parameter's beside them (AGORA-2170)"
 # nurlc says ret_text=1 of a function whose every answer is its own or a
 # literal (certify text_of_its_own_or_a_literal). One path that hands back a
-# parameter's text, and it does not: the answer is somebody else's there.
+# parameter's text, and it does not: the answer is somebody else's there, and
+# nurlc says that each call tells (retdyn=1; AGORA-2267).
 cat > "$UR/rtx.nu" <<'NU'
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
@@ -7736,8 +7737,9 @@ NU
 "$NURLC" --emit-core tools/ncore/certify/text_of_its_own_or_a_literal.nu 2> /dev/null | grep -P "^sum\t" > "$UR/rta.sum"
 "$NURLC" --emit-core "$UR/rtx.nu" 2> /dev/null | grep -P "^sum\t" > "$UR/rtx.sum"
 "$C" certify "$UR/rtx.nu" "${CA[@]}" > "$UR/rtx.out" 2>&1; crc=$?
-if [ "$(grep -c "ret_text=1" "$UR/rta.sum")" = 2 ] && grep -qP "^sum\th\t" "$UR/rtx.sum" && ! grep -q "ret_text" "$UR/rtx.sum" && [ "$crc" != 0 ] && ! grep -q "^accepted" "$UR/rtx.out"; then
-    ok "text of its own or a literal is said (ret_text), and not where a parameter's text is handed back beside them: that one gets no certificate"
+if [ "$(grep -c "ret_text=1" "$UR/rta.sum")" = 2 ] && grep -qP "^sum\th\t" "$UR/rtx.sum" && ! grep -q "ret_text" "$UR/rtx.sum" && grep -P "^sum\th\t" "$UR/rtx.sum" | grep -q "retdyn=1" \
+    && [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/rtx.out" && grep -q "M.leak proved" "$UR/rtx.out"; then
+    ok "text of its own or a literal is said (ret_text), and not where a parameter's text is handed back beside them: that one answers per call, proved"
 else bad "text of its own or a literal (ret_text), a parameter's beside them (certify rc $crc)"; cut -c1-200 "$UR/rta.sum" "$UR/rtx.sum"; tail -n 3 "$UR/rtx.out"; fi
 
 echo "== 3z16. a closure's code whose literal is in a function with no term (AGORA-2169)"
@@ -7746,19 +7748,22 @@ echo "== 3z16. a closure's code whose literal is in a function with no term (AGO
 # after the push stays refused.
 cat > "$UR/cnt.nu" <<'NU'
 // A closure's code whose literal is in a function with no term (AGORA-2169):
-// `either` can be neither translated nor assumed (text of its own, or its
-// parameter's), so `shown`, which calls it, and main's body have none.
+// `either` can be neither translated nor assumed (text of its own, or one that
+// its parameter only views), so `shown`, which calls it, and main's body have
+// none.
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/thread.nu`
 
-@ either s x b f → s {
-    ? f { ^ ( nurl_str_cat x `b` ) } {}
-    ^ x
+@ either ( Vec s ) x b f → s {
+    ? f { ^ ( nurl_str_int 4 ) } {}
+    ^ ( vec_at [s] x 0 )
 }
 
 @ shown s t ( Locked ( Vec i ) ) a i n → i {
-    : s u ( either t F )
+    : ( Vec s ) ts ( vec_new [s] )
+    ( vec_push [s] ts t )
+    : s u ( either ts F )
     ( locked_with [( Vec i )] a \ ( Vec i ) w → v { ( vec_push [i] w n ) } )
     ^ ( nurl_str_len u )
 }
@@ -7777,19 +7782,22 @@ $ `stdlib/std/thread.nu`
 NU
 cat > "$UR/cnb.nu" <<'NU'
 // A closure's code whose literal is in a function with no term (AGORA-2169):
-// `either` can be neither translated nor assumed (text of its own, or its
-// parameter's), so `shown`, which calls it, and main's body have none.
+// `either` can be neither translated nor assumed (text of its own, or one that
+// its parameter only views), so `shown`, which calls it, and main's body have
+// none.
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/thread.nu`
 
-@ either s x b f → s {
-    ? f { ^ ( nurl_str_cat x `b` ) } {}
-    ^ x
+@ either ( Vec s ) x b f → s {
+    ? f { ^ ( nurl_str_int 4 ) } {}
+    ^ ( vec_at [s] x 0 )
 }
 
 @ shown s t ( Locked ( Vec i ) ) a i n → i {
-    : s u ( either t F )
+    : ( Vec s ) ts ( vec_new [s] )
+    ( vec_push [s] ts t )
+    : s u ( either ts F )
     ( locked_with [( Vec i )] a \ ( Vec i ) w → v { : ( Slice i ) z ( slice_from_vec [i] w ) ( vec_push [i] w n ) : i q ( slice_len [i] z ) } )
     ^ ( nurl_str_len u )
 }
@@ -7903,10 +7911,43 @@ if [ -s "$UR/nurl_v128_custom.stub" ] && grep -q "\.edit true 0" "$UR/nurl_v128_
     ok "a foreign function named as a vector operation is: its stub writes what its declaration says"
 else bad "a foreign function named as a vector operation is"; cat "$UR/nurl_v128_custom.stub" "$UR/other_custom.stub"; tail -n 2 "$UR/nurl_v128_custom.out"; fi
 
+echo "== 3z18b. a number written where an Arc shares it (AGORA-2245)"
+# slice_put's stub changes nothing through a borrow. Another thread may read
+# what an Arc shares: nurlc refuses the write (sharew=1 of the function that
+# hands the view on, through any calls), so there is no term and no stub of that
+# function, with --core-only too; the same writer over a Vec is checked.
+cat > "$UR/shw.nu" <<'NU'
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/arc.nu`
+
+@ fill ( Slice u ) s → v { ( slice_put [u] s 0 # u 7 ) }
+
+@ main → i {
+    : ( Vec u ) v ( vec_new [u] )
+    ( vec_push [u] v # u 1 )
+    : ( Arc ( Vec u ) ) a ( arc_new [( Vec u )] v )
+    ( fill ( slice_from_vec [u] ( arc_get [( Vec u )] a ) ) )
+    ^ 0
+}
+NU
+sed 's/^    : ( Arc .*$//; s/( arc_get \[( Vec u )\] a )/v/' "$UR/shw.nu" > "$UR/shb.nu"
+bt=""
+for x in tools/fuzz/holes/arc_payload_changed_by_a_word_store_refused.nu "$UR/shw.nu"; do
+    [ "$("$NURLC" --emit-core "$x" 2> /dev/null | awk -F'\t' '$1 == "sum" && /\tsharew=1/ { print $2 }')" = main ] || bt="$bt $(basename "$x" .nu):sharew"
+    "$C" certify "$x" --core-only --out "$UR/shw.cert" "${CA[@]}" > "$UR/shw.out" 2>&1; crc=$?
+    [ "$crc" = 2 ] && grep -q "a write into what an Arc shares" "$UR/shw.out" || bt="$bt $(basename "$x" .nu):$crc"
+done
+"$C" certify "$UR/shb.nu" "${CA[@]}" > "$UR/shb.out" 2>&1; brc=$?
+if [ -z "$bt" ] && [ "$brc" = 0 ] && grep -q "^accepted" "$UR/shb.out" && grep -q 'slice_from_vec \[u\] v' "$UR/shb.nu" \
+    && ! "$NURLC" --emit-core "$UR/shb.nu" 2> /dev/null | grep -q "sharew"; then
+    ok "a number written where an Arc shares it: said (sharew), no certificate; the same writer over a Vec's numbers: accepted"
+else bad "a number written where an Arc shares it:$bt (over a Vec's numbers $brc)"; tail -n 3 "$UR/shw.out" "$UR/shb.out"; fi
+
 echo "== 3z19. a program that nurlc refuses is not accepted (AGORA-1983)"
-# The checker accepts the term of this one: a number written over a number, by
-# one thread. nurlc refuses it, since what an Arc shares may not be written.
-NP=tools/fuzz/holes/arc_payload_changed_by_a_word_store_refused.nu
+# The checker accepts the term of this one, the closure being assumed. nurlc
+# refuses it: the second run of the closure would panic.
+NP=tools/fuzz/holes/closure_local_hands_a_captured_payload_to_a_sink_twice.nu
 "$C" certify "$NP" --out "$UR/np.cert" "${CA[@]}" > "$UR/np.out" 2>&1; crc=$?
 "$C" verify "$UR/np.cert" --formal "$ROOT/formal" > "$UR/np.ver" 2>&1; vrc=$?
 "$C" certify "$NP" --core-only --out "$UR/nq.cert" "${CA[@]}" > "$UR/nq.out" 2>&1; qrc=$?
@@ -7917,11 +7958,220 @@ NP=tools/fuzz/holes/arc_payload_changed_by_a_word_store_refused.nu
 "$C" certify "$UR/ne.nu" --out "$UR/ne.cert" "${CA[@]}" > "$UR/ne.out" 2>&1; nrc=$?
 "$C" verify "$UR/ne.cert" --formal "$ROOT/formal" > /dev/null 2>&1; nv=$?
 "$C" report "$UR/nq.cert" > "$UR/nq.rep" 2>&1
-if [ "$crc" = 2 ] && [ "$nrc" = 2 ] && [ "$nv" = 0 ] && grep -q "^unsupported: nurlc refuses the program: .*ne.nu:13:5: error: an element" "$UR/ne.out" && grep -rqs -e "nurl verify <bundle> --core-only" "$UR/nq.rep" "$UR/nq.cert" && grep -q "^unsupported: nurlc refuses the program: $NP:12:5: error: an element of an element of 'a' is inside what an Arc shares" "$UR/np.out" && [ "$vrc" = 0 ] \
+if [ "$crc" = 2 ] && [ "$nrc" = 2 ] && [ "$nv" = 0 ] && grep -q "^unsupported: nurlc refuses the program: .*ne.nu:14:5: error: 'c' holds 'x'" "$UR/ne.out" && grep -rqs -e "nurl verify <bundle> --core-only" "$UR/nq.rep" "$UR/nq.cert" && grep -q "^unsupported: nurlc refuses the program: $NP:13:5: error: 'c' holds 'x'" "$UR/np.out" && [ "$vrc" = 0 ] \
     && [ ! -e "$UR/np.cert/Claims.lean" ] && [ "$qrc" = 0 ] && grep -q "^accepted" "$UR/nq.out" && [ "$qv" = 1 ] \
     && grep -q "FAIL.*nurlc compiles the accepted program" "$UR/nq.ver" && [ "$qw" = 0 ]; then
     ok "a program that nurlc refuses: unsupported, with nurlc's error; with --core-only its core IR is judged, and verify takes that bundle only when asked to"
 else bad "a program that nurlc refuses (certify $crc, verify $vrc; --core-only: $qrc, verify $qv, $qw)"; head -2 "$UR/np.out" "$UR/nq.out"; grep FAIL "$UR/np.ver" "$UR/nq.ver" "$UR/nr.ver" | head -4; fi
+
+echo "== 3z21. text out of a struct with a share in it, or the text handed in (AGORA-2258)"
+# The function's result views \`d\` on one path and the struct on the other. A
+# type with a share in it (a HashMap) was left out of what the result views, so
+# the checker refused a correct function. The body is checked against it, so a
+# caller that reads the text after the struct's end is still refused.
+cat > "$UR/tx.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/hashmap.nu`
+
+: Md { ( Vec String ) names ( HashMap String i ) of }
+
+@ name Md m i k s d → s {
+    ? < k 0 { ^ d } {}
+    ^ ( string_data ( vec_at [String] . m names k ) )
+}
+
+@ end sink Md m → i { ^ 0 }
+
+@ main → i {
+    : Md m @ Md { ( vec_new [String] ) ( map_new [String i] ) }
+    ( vec_push [String] . m names ( string_from `n` ) )
+    : s t ( name m 0 `d` )
+    : i n ( nurl_str_len t )
+    ^ + ( end m ) - n 1
+}
+NU
+sed 's/^    : i n ( nurl_str_len t )$//; s/- n 1/- ( nurl_str_len t ) 1/' "$UR/tx.nu" > "$UR/ty.nu"
+"$C" certify "$UR/tx.nu" "${CA[@]}" > "$UR/tx.out" 2>&1; crc=$?
+"$C" certify "$UR/ty.nu" --core-only "${CA[@]}" > "$UR/ty.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$UR/tx.out" && [ "$brc" = 3 ] && grep -q "^refused: the verified checker refuses main" "$UR/ty.out"; then
+    ok "text out of a struct with a share in it: checked, Cert.elab proved; read after the struct's end: refused"
+else bad "text out of a struct with a share in it (certify $crc, read after the end $brc)"; tail -n 3 "$UR/tx.out" "$UR/ty.out"; fi
+
+echo "== 3z22. lent text handed on by functions that stand above its maker (AGORA-2266)"
+# At once, by a name, or through one another: none of it is theirs to release,
+# and nurlc says so (ret_unowned=1) whatever the order of the functions. Of a
+# maker that answers a text of its own it says no such thing, nor of a name that
+# is given another text later.
+cat > "$UR/lo.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: Names { ( Vec String ) v i n }
+
+@ outer Names m i k → s { ^ ( inner m k ) }
+
+@ inner Names m i k → s {
+    ? < k 0 { ^ `none` } {}
+    : s t ( at m k )
+    ^ t
+}
+
+@ even Names m i k → s { ? > k 1 { ^ ( odd m - k 1 ) } {} ^ ( at m 0 ) }
+
+@ odd Names m i k → s { ? > k 1 { ^ ( even m - k 1 ) } {} ^ ( at m 0 ) }
+
+@ at Names m i k → s { ^ ( string_data ( vec_at [String] . m v k ) ) }
+
+@ main → i {
+    : Names m @ Names { ( vec_new [String] ) 0 }
+    ( vec_push [String] . m v ( string_from `n` ) )
+    ^ - + ( nurl_str_len ( outer m 0 ) ) ( nurl_str_len ( even m 3 ) ) 2
+}
+NU
+cat > "$UR/lf.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: Names { ( Vec String ) v i n }
+
+@ fresh Names m i k → s { ^ ( made k ) }
+
+@ later Names m i k → s {
+    : ~ s t ( at m k )
+    ? > k 3 { = t ( nurl_str_int k ) } {}
+    ^ t
+}
+
+@ made i k → s { ^ ( nurl_str_int k ) }
+
+@ at Names m i k → s { ^ ( string_data ( vec_at [String] . m v k ) ) }
+
+@ main → i {
+    : Names m @ Names { ( vec_new [String] ) 0 }
+    ^ - ( nurl_str_len ( fresh m 7 ) ) 1
+}
+NU
+"$C" certify "$UR/lo.nu" "${CA[@]}" > "$UR/lo.out" 2>&1; crc=$?
+"$C" certify "$UR/lf.nu" "${CA[@]}" > "$UR/lf.out" 2>&1; frc=$?
+lu=$("$NURLC" --emit-core "$UR/lo.nu" 2> /dev/null | awk -F'\t' '$1 == "sum" && /\tret_unowned=1/ { print $2 }' | grep -x "outer\|inner\|even\|odd\|at" | sort | tr '\n' ' ')
+lw=$("$NURLC" --emit-core "$UR/lf.nu" 2> /dev/null | awk -F'\t' '$1 == "sum" && /\tret_unowned=1/ { print $2 }' | grep -x "fresh\|later\|made\|at" | tr '\n' ' ')
+if [ "$crc" = 0 ] && [ "$frc" = 0 ] && grep -q "M.safe proved" "$UR/lo.out" && grep -q "M.leak proved" "$UR/lf.out" && [ "$lu" = "at even inner odd outer " ] && [ "$lw" = "at " ]; then
+    ok "lent text handed on above its maker: said (ret_unowned), proved; not said of a maker's own text, nor of a name given another"
+else bad "lent text handed on above its maker (certify $crc, a text of its own $frc, said of: $lu; of the others: $lw)"; tail -n 3 "$UR/lo.out"; fi
+
+echo "== 3z23. raw text of a function's own on some calls, a parameter's on others (AGORA-2267)"
+# nurlc says it answers per call (retdyn=1, retost=1, lkind), and the caller
+# hands it an owner cell: by a name, in a loop, and kept as a copy.
+cat > "$UR/td.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: Names { ( Vec String ) v i n }
+
+@ name_of Names m i k → s {
+    ? > k 9 { ^ ( nurl_str_int k ) } {}
+    ^ ( string_data ( vec_at [String] . m v k ) )
+}
+
+@ main → i {
+    : Names m @ Names { ( vec_new [String] ) 0 }
+    ( vec_push [String] . m v ( string_from `n` ) )
+    : s t ( name_of m 0 )
+    : ~ i n ( nurl_str_len t )
+    : ~ i k 0
+    ~ < k 2 { : s u ( name_of m * k 12 ) = n + n ( nurl_str_len u ) = k + k 1 }
+    : String kept ( string_from ( name_of m 0 ) )
+    ( vec_clear [String] . m v )
+    ^ - + n ( string_len kept ) 5
+}
+NU
+"$C" certify "$UR/td.nu" "${CA[@]}" > "$UR/td.out" 2>&1; crc=$?
+tw=$("$NURLC" --emit-core "$UR/td.nu" 2> /dev/null | awk -F'\t' '$1 == "sum" && $2 == "name_of"' | grep -o "retdyn=1\|retost=1\|lkind=20" | tr '\n' ' ')
+if [ "$crc" = 0 ] && grep -q "M.safe proved" "$UR/td.out" && grep -q "M.leak proved" "$UR/td.out" && grep -q "term: Cert.elab" "$UR/td.out" && [ "$tw" = "retdyn=1 retost=1 lkind=20 " ]; then
+    ok "raw text owned or lent per call: read through an owner cell, proved, the term the kernel's"
+else bad "raw text owned or lent per call (certify $crc, nurlc says: $tw)"; tail -n 4 "$UR/td.out"; fi
+
+# …and a temporary that the answer may be out of is released before the answer
+# is read: nurlc does not write that, and a core IR that says it is refused
+# (CodeRabbit on github#4531). The name of a `String` answered so takes the
+# temporary over, and its `drop` stands before the read: proved.
+cat > "$UR/te.nu" <<'NU'
+$ `stdlib/core/string.nu`
+@ g String x i k → s { ? > k 3 { ^ ( nurl_str_int k ) } {} ^ ( string_data x ) }
+@ main → i { ^ - ( nurl_str_len ( g ( string_from `ab` ) 0 ) ) 2 }
+NU
+"$NURLC" --emit-core "$UR/te.nu" > "$UR/te.core" 2> /dev/null
+python3 - "$UR/te.core" "$UR/te2.core" <<'EOF2'
+import re, sys
+s = open(sys.argv[1], encoding="utf-8").read()
+i = s.index("\nfn\tmain\t"); j = s.index("\nendfn", i); m = s[i:j]
+t = re.search(r"\nlet (\d+) call string_from .*", m)[1]
+g = re.search(r"\nlet \d+ call g .*", m)
+assert m.count("\ndrop %s\n" % t) == 1 and m.index("\ndrop %s\n" % t) > g.end()
+m = m.replace("\ndrop %s\n" % t, "\n", 1); m = m[:g.end()] + "\ndrop %s" % t + m[g.end():]
+open(sys.argv[2], "w", encoding="utf-8").write(s[:i] + m + s[j:])
+EOF2
+"$C" translate "$UR/te.core" > "$UR/te.out" 2>&1; erc=$?
+"$C" translate "$UR/te2.core" > "$UR/te2.out" 2>&1; e2rc=$?
+"$C" certify tools/fuzz/holes/string_of_a_call_or_the_temporary_it_was_handed_runs_clean.nu "${CA[@]}" --out "$UR/ts.cert" > "$UR/ts.out" 2>&1; src=$?
+if [ "$erc" = 0 ] && [ "$e2rc" = 2 ] && grep -q "read after its drop" "$UR/te2.out" && [ "$src" = 0 ] && grep -q "M.safe proved" "$UR/ts.out"; then
+    ok "a temporary released before the text that may be out of it is read: refused; a String's, which the name takes over: proved"
+else bad "a temporary released before the text that may be out of it is read ($erc, $e2rc; a String's $src)"; head -3 "$UR/te2.out" "$UR/ts.out" | cut -c1-200; fi
+
+echo "== 3z20. a share whose end runs a destructor of the program's own (AGORA-2235)"
+# An Arc of a struct with a % Drop: a library handle whose state the term does
+# not show (`p` on its `ty` line), made and read by library functions that are
+# assumed. The destructor runs where the last share ends, at no step of the
+# term: a row of its own says so, and it is among what a run can enter.
+cat > "$UR/hd.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/std/arc.nu`
+
+: Res { i h String name }
+% Drop Res { @ drop Res r → v { ( nurl_println ( string_data . r name ) ) } }
+
+@ open i h → ( Arc Res ) { ^ ( arc_new [Res] @ Res { h ( string_from `res` ) } ) }
+
+@ use ( Arc Res ) a → i { : ( Arc Res ) b ( arc_clone [Res] a ) ^ . ( arc_get [Res] b ) h }
+
+@ again ( Arc Res ) a → i { : ( Arc Res ) b ( arc_clone [Res] a ) : ( Arc Res ) c ( arc_clone [Res] b ) ^ 0 }
+
+@ main → i { : ( Arc Res ) a ( open 7 ) ^ + ( again a ) - ( use a ) 7 }
+NU
+# (a closure in it: nurlc says nothing of what its end runs, so no type)
+sed 's/: Res { i h String name }/: Res { i h String name ( @ v ) f }/; s/( string_from `res` ) }/( string_from `res` ) \\ → v { } }/' "$UR/hd.nu" > "$UR/hc.nu"
+"$C" certify "$UR/hd.nu" "${CA[@]}" > "$UR/hd.out" 2>&1; crc=$?
+"$C" verify "$UR/hd.cert" --formal "$ROOT/formal" > "$UR/hd.ver" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$UR/hd.out" \
+    && [ "$("$NURLC" --emit-core "$UR/hd.nu" 2> /dev/null | awk -F'\t' '$1 == "ty" && $2 == "%Arc__Res" { print $4 }')" = "1c-ht--l-p" ] \
+    && [ "$("$NURLC" --emit-core "$UR/hc.nu" 2> /dev/null | awk -F'\t' '$1 == "ty" && $2 == "%Arc__Res" { print $4 }')" = "1cdht--l--" ] \
+    && python3 - "$UR/hd.cert/manifest.json" <<'EOF2'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+f = {x["name"]: x["status"] for x in m["coverage"]["functions"]}
+# (`again`: a new share is one count more of a state the term does not show)
+assert f["main"] == f["drop__Res"] == f["again"] == "conditional", f
+assert open(sys.argv[1].replace("manifest.json", "Program.lean"), encoding="utf-8").read().count(".lockClone ") == 2
+row = [r for r in m["ledger"] if r["id"] == "hidden-destructors"]
+assert len(row) == 1 and row[0]["what"].endswith(": drop__Res"), row
+assert all("hidden-destructors" in c["premises"] for c in m["claims"] if c["id"] in ("M.safe", "M.leak", "N.cap")), m["claims"]
+assert "drop__Res" in [x["name"] for x in m["capabilities"]["functions"]], m["capabilities"]
+EOF2
+then ok "a share whose end runs a destructor of the program's own: the row names it, N.cap counts it, Cert.elab proved, verifies; with a closure beside it, no such type"
+else bad "a share whose end runs a destructor of the program's own (certify $crc, verify $vrc)"; tail -n 4 "$UR/hd.out"; grep FAIL "$UR/hd.ver" | head -3; fi
+# (the row taken out of the ledger, and the premises with it)
+cp -r "$UR/hd.cert" "$UR/he.cert"
+python3 - "$UR/he.cert/manifest.json" <<'EOF2'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+m["ledger"] = [r for r in m["ledger"] if r["id"] != "hidden-destructors"]
+for c in m["claims"]: c["premises"] = [p for p in c["premises"] if p != "hidden-destructors"]
+json.dump(m, open(sys.argv[1], "w", encoding="utf-8"))
+EOF2
+"$C" verify "$UR/he.cert" --formal "$ROOT/formal" > "$UR/he.ver" 2>&1; vrc=$?
+if [ "$vrc" = 1 ] && grep -q "FAIL.*ledger" "$UR/he.ver"; then ok "...and the bundle without that row does not verify"
+else bad "a bundle without the row of its hidden destructors (verify $vrc)"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"
@@ -8211,6 +8461,31 @@ else bad "left-out functions that change a field (AGORA-1644, certify $crc, veri
 if [ "$erc" = 0 ] && [ "$vrc" = 2 ] && grep -q "a push through a borrow (values)" "$MK/pv.out"; then
     ok "a push through a borrow is no term of the value layer: vterm says so (AGORA-1351)"
 else bad "a push through a borrow in values mode (emit $erc, vterm $vrc)"; head -3 "$MK/pv.out" | cut -c1-200 | sed 's/^/        /'; fi
+# (each form it lacks: a share made, a closure, a free)
+vx=""
+for x in "chan_int_sent_and_received lockNew" "arc_payload_read arcNew" "clo_called_in_a_loop pack" "joins_each_freeing_a_different_vec free"; do
+    "$NURLC" --emit-core=values "tools/ncore/certify/${x% *}.nu" > "$MK/px.core" 2> /dev/null
+    "$C" vterm "$MK/px.core" > "$MK/px.out" 2>&1; vrc=$?
+    [ "$vrc" = 2 ] && grep -q "a construct the value layer does not run: .${x#* }" "$MK/px.out" || vx="$vx ${x% *}:$vrc"
+done
+if [ -z "$vx" ]; then ok "a share, a closure and a free are no terms of the value layer: vterm names each"
+else bad "forms the value layer lacks, in vterm:$vx"; fi
+# (…and the list of them is A2's constructors less F's, read off the Lean)
+if python3 - "$ROOT" <<'EOF2'
+import glob, re, sys
+root = sys.argv[1]
+def read(p): return open(p, encoding="utf-8").read()
+def ctors(text, name):
+    m = re.search(r"^inductive " + name + r"\b.*?where\n(.*?)(?=^\S)", text, re.S | re.M)
+    return set(re.findall(r"^\s+\|\s*(\w+)", m[1], re.M))
+a2 = read(root + "/formal/A2/Syntax.lean")
+f = "\n".join(read(p) for p in sorted(glob.glob(root + "/formal/F/*.lean")))
+want = (ctors(a2, "Rhs") | ctors(a2, "Stmt")) - (ctors(f, "VRhs") | ctors(f, "VStmt"))
+have = set(re.search(r"slice_of_str `(borrow [^`]*)`", read(root + "/packages/nurl-cert/src/fmodel.nu"))[1].split())
+if len(want) < 30 or want != have: sys.exit("lacks %s, has beside them %s" % (sorted(want - have), sorted(have - want)))
+EOF2
+then ok "the forms the value layer lacks: the list is A2's constructors less F's"
+else bad "the list of the forms the value layer lacks (__fm_unrun)"; fi
 # (AGORA-1644: nor a struct of buffers copied into a literal, whose copy is
 # declared before it has a value)
 printf '%s\n' '$ `stdlib/core/string.nu`' ': Name { String text i id }' ': Pair { Name a i n }' \

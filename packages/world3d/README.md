@@ -92,7 +92,9 @@ Flying, one goes through trees but not through the ground. On foot (`R`, or Run 
 or Space jumps: 60 cm up from standing, and some four metres on from a run, a tenth more than somebody fit does.
 Feet hold on slopes up to some 43 degrees; steeper ones one slides down, and off a cliff one falls.
 Nobody dies of it: after more than some four metres, or a fast slide, one lies where the ground has
-taken the speed, and gets up after a while, later the harder it was. Trunks and stones are in the way. In water one wades, then swims; C, or swimming
+taken the speed, and gets up after a while, later the harder it was. Trunks and stones are in the way; what has
+fallen is stepped over, and what hangs in a neighbour gone under. C, held, sneaks: animals hear steps, from two
+metres off when one sneaks and from over twenty at a run. N turns the sound off. In water one wades, then swims; C, or swimming
 where one looks, dives.
 
 The map is a topographic one at 1:25 000 (four centimetres of the screen are a kilometre): contours
@@ -105,7 +107,7 @@ the buttons for up and down too. On a game pad the left stick flies and the righ
 and L2 to go up and down and L1 or R1 fast.
 
 The name of a saved picture has the seed and the place; `?seed=…&at=…` in the address goes back
-there. "Distances" on the page sets how far trees are drawn in full, how far woods are whole, how far
+there. Who comes again goes on where they were: that is kept in their own browser alone. "Distances" on the page sets how far trees are drawn in full, how far woods are whole, how far
 there is grass, and how sharp the picture is.
 
 "Optimal settings" sets all of that, and more, by the machine: on the first visit, and whenever the
@@ -120,9 +122,10 @@ far and gets it back once it has cooled. A slider moved by hand turns it off.
 The page needs WebGL 2 and draws all of it itself. The server makes a world once, sends it in one
 piece of some 22 MB and keeps the last three. A world takes some 18 s to make on an RTX 4090.
 
-On a GeForce GTX 970 at 1920 × 1080 a walk along a path in the woods takes the card 9 ms a picture,
-a flight low over the same way 10 ms, one 60 m up 6 ms. Where the card is slower than the screen
-the page draws fewer pixels.
+On a GeForce GTX 970 at 1920 × 1080 the optimal settings keep 60 pictures a second with trees in full to
+some 125 m and whole woods to a kilometre and a half; an RTX 4090 shows all there is at 3840 × 2160. What hills
+hide is not drawn, nor what lies behind one's back. A card with time to spare lays each
+picture over the last ones, which takes the flicker out of thin twigs.
 
 `fly_pack` in `src/fly.nu` gives the same world as bytes to a game with a page of its own,
 and `fly_wire` what this page is sent; in the page `land_at(x, z)` and `surface_at(x, z)` are the
@@ -132,7 +135,7 @@ heights to stand on.
 
 ```toml
 [dependencies]
-world3d = "^0.4"
+world3d = "^0.5"
 scene3d = "^0.1"
 ```
 
@@ -171,6 +174,10 @@ $ `deps/world3d/src/studio.nu`
 | `src/fly_walk.nu` | going there on foot |
 | `src/fly_map.nu` | its map |
 | `src/fly_fit.nu` | how much of it a machine can draw |
+| `src/fly_fallen.nu` | what has fallen in its woods |
+| `src/fly_beasts.nu` | who lives there |
+| `src/fly_sound.nu` | what one hears there |
+| `src/fly_kept.nu` | going on where one was, kept in the browser |
 
 The packages under it stand on their own: `scene3d` (the scene), `pathtrace` (light),
 `model3d` (files), `worldgen` (land and plants), `physics3d`, `fluid3d`, `video`,

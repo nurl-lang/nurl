@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2] — 2027-01-01
+
+- Takes its plants from flora 0.4.
+
+## [0.3.1] — 2027-01-01
+
+- Takes its plants from flora 0.3.
+
 ## [0.3.0] — 2027-01-01
 
 - Mires (`mires.nu`, `Plan.mires`, 0 … 1; 0, as `plan_new` has it, leaves the land as it was):

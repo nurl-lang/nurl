@@ -1763,7 +1763,7 @@ $ `marks.nu`
     ^ ( __lib_opaque_drops ( string_data . ( vec_at [CoreTy] . . m ir tys k ) drops ) )
 }
 
-@ __lib_opaque_drops s d → b { ^ & & ( __has d `o` ) ( __has d `l` ) ! ( __has d `k` ) }
+@ __lib_opaque_drops s d → b { ^ & & | ( __has d `o` ) ( __has d `p` ) ( __has d `l` ) ! ( __has d `k` ) }
 
 // Its A2 type: a share, as a library state's (`__lib_share_ty`), where a
 // copy of it is one (`h`); else an owned buffer of such shares, `.vec (.cell
@@ -3233,6 +3233,15 @@ $ `marks.nu`
     ^ & & & ( __eq ( __ret m q ) `i8*` ) ! ( __sw f `__closure_` ) ! ( __borrowed m f ) & & & ( __eq ( __sval m f `ret_borrow` `` ) `1` ) > ( nurl_str_len ( __sval m f `lkind` `` ) ) 0 ! ( __shas m f `ret_owned` ) ! ( __shas m f `retdyn` )
 }
 
+// (AGORA-2267) Does `f` answer with raw text of its own on some calls and with
+// its parameters' on others, through an owner cell (`__dyncell_fn`)? Its result
+// is a view, of the cell's buffer or of them. (C.Elab's textCellB.)
+@ __text_cell TlMod m s f → b {
+    : i q ( __mget . m names f )
+    ? < q 0 { ^ F } {}
+    ^ & ( __eq ( __ret m q ) `i8*` ) ( __dyncell_fn m q f )
+}
+
 // view_vars: the raw-string variables that hold a view, not their own
 // text: bound from `string_data` or from a call whose result is
 // borrowed, or handed one (`use`).
@@ -3251,7 +3260,7 @@ $ `marks.nu`
                 : s f ( __wd m p l 3 )
                 // (AGORA-1187: not a struct handed back holding views of
                 // raw-text parameters, owned: __svr_fn; C.Elab's letCallOk)
-                ? | | ( __eq f `string_data` ) ( __eq f `vec_at__str` ) | & ( __borrowed m f ) ! ( __svr_fn m f ) ( __raw_lent m f ) {
+                ? | | ( __eq f `string_data` ) ( __eq f `vec_at__str` ) | | & ( __borrowed m f ) ! ( __svr_fn m f ) ( __raw_lent m f ) ( __text_cell m f ) {
                     = v ( __pint ( __wd m p l 1 ) )
                     = hit T
                 } {}
@@ -3319,7 +3328,7 @@ $ `marks.nu`
                     : s op ( __wd m p l 3 )
                     : ~ b add F
                     ? ( __eq w2 `call` ) {
-                        = add | ( __lends_whole m op ) ( __slice_lent_hit m p l op T ( vec_new [i] ) )
+                        = add | | ( __lends_whole m op ) ( __lends_dyn m p j op ) ( __slice_lent_hit m p l op T ( vec_new [i] ) )
                     } {}
                     ? & ( __eq w2 `use` ) ( __vref op ) { = add ( __in out ( __pint_from op 1 ) ) } {}
                     ? add { ( vec_push [i] out j ) = changed T } {}
@@ -3469,7 +3478,7 @@ $ `marks.nu`
                         // whole, __lends_whole: a borrow of the ones
                         // its `lkind` names - unless what is dropped
                         // is a lent binding itself, AGORA-1129)
-                        ? & & ( __lends_whole m f ) ! ( __in . t lh k ) ( __lent_hit m p l f out ) {
+                        ? & & | ( __lends_whole m f ) ( __lends_dyn m p j f ) ! ( __in . t lh k ) ( __lent_hit m p l f out ) {
                             ( vec_push [i] out j )
                         } {
                             // (…or a `Slice` handed back that
@@ -6863,9 +6872,11 @@ $ `marks.nu`
         ^ @ !i String { T c }
     } {}
     : i ky ( __vkind m p y )
-    ? ! | & == ky 0 == 0 & ( __vflags m p y ) 4 & == ky 1 != 0 & ( __vflags m p y ) 1 { ^ @ !i String { T x } } {}
-    ? ( __agg_ret m t dest ) { ^ @ !i String { T x } } {}
-    ? < ( __cur_param m t y ) 0 {
+    // (AGORA-2258: or a capture that the literal copies)
+    : b cap ( __cap_copied m p y dest )
+    ? ! | | cap & == ky 0 == 0 & ( __vflags m p y ) 4 & == ky 1 != 0 & ( __vflags m p y ) 1 { ^ @ !i String { T x } } {}
+    ? & ! cap ( __agg_ret m t dest ) { ^ @ !i String { T x } } {}
+    ? & ! cap < ( __cur_param m t y ) 0 {
         // (not over a parameter: a cursor over a local owner, maybe)
         ? & != 0 & ( __vflags m p dest ) 1024 ! ( __agg_taken_by_call m t dest ) { ^ @ !i String { T x } } {}
         ^ ( __mv_operand m t op ( __flline m t dest ) )
@@ -6891,19 +6902,31 @@ $ `marks.nu`
 // function does not take, of a struct or an enum that nurlc's clone graph
 // copies (`c` on its `ty` line) and that holds no view and no handle? The
 // literal is not handed back, nor lent it: `__field_var`'s conditions of a
-// `Vec`. (C.Elab's fieldCopyB.)
+// `Vec`. Or (AGORA-2258) a capture of such a type that the literal copies
+// (`__cap_copied`)? (C.Elab's fieldCopyB.)
 @ __copied_field TlMod m inout TlSt t i y i dest → b {
     : i p . t p
-    ? | != ( __vkind m p y ) 0 != 0 & ( __vflags m p y ) 4 { ^ F } {}
+    : b cap ( __cap_copied m p y dest )
+    ? & ! cap | != ( __vkind m p y ) 0 != 0 & ( __vflags m p y ) 4 { ^ F } {}
     : i k ( core_ty_index . m ir ( __vtyd m p y `` ) )
     ? < k 0 { ^ F } {}
     ? ! ( __has ( string_data . ( vec_at [CoreTy] . . m ir tys k ) drops ) `c` ) { ^ F } {}
-    ? ( __agg_ret m t dest ) { ^ F } {}
+    ? & ! cap ( __agg_ret m t dest ) { ^ F } {}
     ? & != 0 & ( __vflags m p dest ) 1024 ! ( __agg_taken_by_call m t dest ) { ^ F } {}
     ^ ?? ( __lean_ty m t ( __vtyd m p y `` ) ) {
         T ty → & ( __undef_ty ( string_data ty ) ) ! | ( __eq ( string_data ty ) `.int` ) ( __sw ( string_data ty ) `(.vec ` )
         F _ → F
     }
+}
+
+// (AGORA-2258) Is `y`, a field of the literal bound to `dest`, a capture that
+// the closure's body does not take (CORE_VF_TAKEN, 64), and the literal one
+// that nurlc copied every field into that it was given lent (64 on a
+// temporary), none kept a lend (1024)? The environment keeps the capture for
+// the next call. (C.Elab's capCopiedB.)
+@ __cap_copied TlMod m i p i y i dest → b {
+    ? | != ( __vkind m p y ) 3 != 0 & ( __vflags m p y ) 64 { ^ F } {}
+    ^ & == ( __vkind m p dest ) 2 == 64 & ( __vflags m p dest ) + 64 1024
 }
 
 // (AGORA-2259) Is `y` the element a `foreach` of function `p` lends, or a name
@@ -7999,9 +8022,13 @@ $ `marks.nu`
         // (AGORA-1738) A3.1's `Arc`: the value moves into a fresh block
         // (`arcNew`), a new share (`arcClone`), the payload lent (`arcGet`),
         // read only where nurlc reads it in place (`__lent_taken`, as an
-        // element of a Vec). Of a payload the term cannot show: refused.
+        // element of a Vec). Of a payload the term cannot show: refused, but
+        // for a new share of a library handle the term has as a share whose
+        // state it does not show (AGORA-2235, `__lib_opaque_ty`): one count
+        // more of the same block, whatever that holds.
         : String at \ ( __lean_ty m t ( string_data ( __f1 `%%` ( string_data ( __f1 `Arc__%` ( string_data ( __from f ? ( __sw f `arc_clone__` ) 11 9 ) ) ) ) ) ) )
-        ? ! ( __sw ( string_data at ) `(.arc ` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `% of a payload the term cannot show` f ) ) ) } } {}
+        : b hid & ( __sw f `arc_clone__` ) ( __eq ( string_data at ) `(.lk .int)` )
+        ? & ! hid ! ( __sw ( string_data at ) `(.arc ` ) { ^ @ !String String { F ( __u m p ( string_data ( __f1 `% of a payload the term cannot show` f ) ) ) } } {}
         ? ( __sw f `arc_new__` ) {
             = x ( __xf t x )
             : i y \ ( __argvar m t ( __opw m t r off 3 n 0 ) )
@@ -8014,7 +8041,7 @@ $ `marks.nu`
         } {}
         = x ( __xf t x )
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        : s fm ? ( __sw f `arc_get__` ) `(.letv % (.arcGet %) %)` `(.letv % (.arcClone %) %)`
+        : s fm ? ( __sw f `arc_get__` ) `(.letv % (.arcGet %) %)` ( __share_clone ( string_data at ) )
         ^ ( __ok ( __f3 fm ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) rest ) )
     } {}
     ? & ( __sw f `chan_new__` ) == n 0 {
@@ -8107,9 +8134,9 @@ $ `marks.nu`
         : i e \ ( __argvar m t eop )
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
         // (AGORA-2151: into a parameter only so changed, `m.nsp`, a read of
-        // it: the buffer is live)
+        // it: the buffer is live. AGORA-2258: or a number into a field of one)
         : s vw ( __opw m t r off 3 n 0 )
-        : b only & ( __vref vw ) >= ( __mget . m nsp ( string_data ( __kio_key p ( __root_id vw ) ) ) ) 0
+        : b only & & ( __eq ( string_data el ) `.int` ) >= ( __root_id vw ) 0 >= ( __mget . m nsp ( string_data ( __kio_key p ( __root_id vw ) ) ) ) 0
         : ~ String st ? only ( __f2 `(.letv % (.at % .any) .skip)` ( string_data ( __ns ( __fresh t ) ) ) ( string_data ( __ns y ) ) ) ( __edit_at m t vw y ( string_data ( __f2 `(.set % %)` ( string_data i ) ( string_data ( __ns e ) ) ) ) )
         ? lent {
             : i cv ( __fresh t )
@@ -9147,6 +9174,18 @@ $ `marks.nu`
     // is not lent)
     ? ! | ( __shas m f `retlend` ) ( __eq ( __sval m f `ret_borrow` `` ) `1` ) { ^ F } {}
     ^ > ( nurl_str_len ( __sval m f `lkind` `` ) ) 0
+}
+
+// (AGORA-2267) Is `x`, the result of a call of `f`, raw text that is out of an
+// argument on some calls (`retdyn`, with `lkind`), whoever owns it on the
+// others? It views what `lkind` names, as where `f` lends on every call
+// (__lends_whole): text takes nothing over, so a release of one of them before
+// it is read is too early on the calls that lend. (A `String`, a `Vec`, … does:
+// nurlc releases a temporary only on the calls that answered with a value of
+// their own, `__dropifv_…`, and what is bound takes it over on the others. So
+// its `drop` may stand before the read.) (C.Elab's lendsDynB.)
+@ __lends_dyn TlMod m i p i x s f → b {
+    ^ & & & ( __eq ( __vtyd m p x `` ) `i8*` ) ( __eq ( __sval m f `retdyn` `` ) `1` ) ! ( __borrowed m f ) > ( nurl_str_len ( __sval m f `lkind` `` ) ) 0
 }
 
 // (AGORA-1716) Is place `a` (`v3`, `v3/items/0`) the place `b` or a part of
@@ -12285,8 +12324,10 @@ $ `marks.nu`
 
 // (AGORA-1644) Raw text handed back that copies the view parameters `vcl`
 // (__vcopy_lends) may, call by call, point into others too: those `retptr`
-// names, numbered below `np` and of a type whose text a view may read. None
-// where one is neither. (C.Elab's vcopyPtrs.)
+// names, numbered below `np` and of a type A2 has. None where one is neither.
+// (A checked body's alone: the checker holds it against what this says, so no
+// type is left out, AGORA-2258. A stub of such a function there is none.)
+// (C.Elab's vcopyPtrs.)
 @ __vcopy_ptrs TlMod m inout TlSt t i p s name i np ( Vec i ) vcl → ( Vec i ) {
     : ( Vec i ) none ( vec_new [i] )
     ? | ! ( __shas m name `retptr` ) ! ( __sum_words_below m name `retptr` np ) { ^ none } {}
@@ -12294,7 +12335,7 @@ $ `marks.nu`
     : ~ i j 0
     ~ < j np {
         ? & ( __sum_has_word m name `retptr` j ) ! ( __in vcl j ) {
-            ? ! ( __ptr_lend_ty m t p j F ) { ^ none } {}
+            ? ! ( __ptr_lend_ty m t p j T ) { ^ none } {}
             ( vec_push [i] js j )
         } {}
         = j + j 1
@@ -12303,14 +12344,14 @@ $ `marks.nu`
 }
 
 // May a view that parameter `j` lends point into it: a type A2 has, with no
-// share, closure or destructor in it? What an `Arc` shares is never changed: a
-// `body`, which the checker reads, may lend out of one (a stub, which says
-// nothing of how, may not). (C.Elab's ptrLendTyB.)
+// share, closure or destructor in it? A `body`, which the checker reads, may
+// lend out of any (a stub, which says nothing of how, may not). (C.Elab's
+// ptrLendTyB.)
 @ __ptr_lend_ty TlMod m inout TlSt t i p i j b body → b {
     ^ ?? ( __lean_ty m t ( __vtyd m p j `` ) ) {
         T ty → {
             : s tx ( string_data ty )
-            ! | | | | | ( __has tx `(.cell` ) ( __has tx `(.lk` ) & ! body ( __has tx `(.arc` ) ( __has tx `(.fn` ) ( __has tx `(.dtor` ) ( __has tx `(.rguard` )
+            | body ! | | | | | ( __has tx `(.cell` ) ( __has tx `(.lk` ) ( __has tx `(.arc` ) ( __has tx `(.fn` ) ( __has tx `(.dtor` ) ( __has tx `(.rguard` )
         }
         F _e → F
     }
@@ -12687,14 +12728,15 @@ $ `marks.nu`
             // whatever digit nurlc gives a window's length)
             ? & lent ( __int_ty ( __vtyd m p j `` ) ) { = lent F } {}
             // (AGORA-2101: of the type of an element of it: inside them)
-            : b elem && lent && ! ( __raw_lent m name ) ( __elem_lent m t j )
+            : b elem && lent && ! | ( __raw_lent m name ) ( __text_cell m name ) ( __elem_lent m t j )
             ? elem { ( vec_push [String] . t lends ( __f1 `(%, .inner)` ( string_data ( __ns j ) ) ) ) } {}
             ? & lent ! elem {
                 ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data ( __ns j ) ) ) )
                 ( vec_push [String] . t lends ( __f1 `(%, .self)` ( string_data ( __ns j ) ) ) )
                 // (AGORA-1644) raw text may point as deep in it as its type
                 // goes: a String of a Vec behind an `Arc` it holds
-                ? ( __raw_lent m name ) {
+                // (AGORA-2267: as what it answers on some calls may)
+                ? | ( __raw_lent m name ) ( __text_cell m name ) {
                     ( vec_push [String] . t lends ( __f1 `(%, .inner)` ( string_data ( __ns j ) ) ) )
                     ( vec_push [String] . t lends ( __f1 `(%, .share)` ( string_data ( __ns j ) ) ) )
                     ( vec_push [String] . t lends ( __f1 `(%, .own)` ( string_data ( __ns j ) ) ) )
@@ -12783,6 +12825,11 @@ $ `marks.nu`
             ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data js ) ) )
             ( vec_push [String] . t lends ( __f1 `(%, .self)` ( string_data js ) ) )
             ( vec_push [String] . t lends ( __f1 `(%, .inner)` ( string_data js ) ) )
+            // (of a type with a share in it, a view of what that shares, too)
+            ? ! ( __ptr_lend_ty m t p ( vec_at [i] vpl j ) F ) {
+                ( vec_push [String] . t lends ( __f1 `(%, .share)` ( string_data js ) ) )
+                ( vec_push [String] . t lends ( __f1 `(%, .own)` ( string_data js ) ) )
+            } {}
             = j + j 1
         }
         ^ @ !v String { T }
@@ -14925,6 +14972,14 @@ $ `marks.nu`
     ^ | | | ( __sw f `vec_len__` ) ( __sw f `vec_at__` ) ( __sw f `slice_from_vec__` ) ( __sw f `slice_len__` )
 }
 
+// (AGORA-2267) Does library function `f`, by its summary, only read the raw
+// text it is handed at place `j`: its body was walked, and it neither takes it
+// over nor keeps it, nor a view of it? (C.Elab's textReadB.)
+@ __text_read TlMod m s f i j → b {
+    ? | ! ( __eq ( __sval m f `body_done` `` ) `1` ) | ( __sum_has_word m f `sink` j ) | ( __sum_has_word m f `keeps` j ) ( __sum_has_word m f `escapes` j ) { ^ F } {}
+    ^ & ( __eq ( __sval m f `vkeeps` `` ) `:` ) ( __eq ( __sval m f `vholds` `` ) `:` )
+}
+
 // (AGORA-1625) Does function `p`, which answers through an owner cell itself,
 // do nothing with `x`, the answer of a call that goes through one, but hand it
 // back at once? The call gets `p`'s own cell then, and the answer is `p`'s.
@@ -15006,7 +15061,7 @@ $ `marks.nu`
                         // of: only one known to read its argument and keep
                         // nothing of it leaves the result where it is;
                         // `string_free`, a push, a send take it over)
-                        ? ! ( __dc_reads gn ) { ^ T } {}
+                        ? ! | ( __dc_reads gn ) & ( __eq ( __vtyd m p x `` ) `i8*` ) ( __text_read m gn - - q c 3 ) { ^ T } {}
                     }
                 } {}
             } {}
@@ -15068,6 +15123,9 @@ $ `marks.nu`
             ? & & == ( __nw m p l ) 6 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `payload` ) ( __is_id ( __wd m p l 1 ) x ) { = y ( __var_id ( __wd m p l 3 ) ) } {}
             ? & & > ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `call` ) ( __is_id ( __wd m p l 1 ) x ) {
                 : s g ( __wd m p l 3 )
+                // (AGORA-2267: raw text that no call of `g` hands over; of
+                // nurl_str_cat nurlc says both that and `ret_owned=str`)
+                ? & & ( __eq ( __sval m g `ret_unowned` `` ) `1` ) ! ( __shas m g `ret_owned` ) ( __eq ( __vtyd m p x `` ) `i8*` ) { ^ T } {}
                 ^ & & & ( __shas m g `lkind` ) ! ( __shas m g `retost` ) | | ( __eq ( __sval m g `retdyn` `` ) `1` ) ( __eq ( __sval m g `ret_borrow` `` ) `1` ) ( __shas m g `retlend` ) ( __lk_args m p np l done )
             } {}
             = l ( __next_line m p x + l 1 )
@@ -15126,7 +15184,8 @@ $ `marks.nu`
 // into the cell, and the result is a view, `.slice .int`, of it or of a
 // parameter.
 @ __dc_slice TlMod m i p s name → b {
-    ^ & ! ( __sw ( __file m p ) `stdlib/` ) ( __num_slice_ty m ( __ret m p ) )
+    // (AGORA-2267: or raw text, whose buffer is numbers' too)
+    ^ | ( __eq ( __ret m p ) `i8*` ) & ! ( __sw ( __file m p ) `stdlib/` ) ( __num_slice_ty m ( __ret m p ) )
 }
 
 // (AGORA-1625) Does a call of `f` hand back a slice of numbers that its caller
@@ -15867,6 +15926,7 @@ $ `marks.nu`
 
 @ __fn_stub TlMod m inout TlSt t i p s why ( Vec TlStub ) stubs → !String String {
     ? ( __text_written m p ) { ^ @ !String String { F ( __u m p `stub: a write into a text, which nurlc refuses` ) } } {}
+    ? ( __share_written m p ) { ^ @ !String String { F ( __u m p `stub: a write into what an Arc shares, which nurlc refuses` ) } } {}
     ? ( __is_open m p ) {
         ( vec_push [TlStub] stubs @ TlStub { p ( string_from ( __name m p ) ) ( string_new ) ( string_new ) F ( string_from why ) } )
         ^ ( __ok ( string_from `{ params := [], resTy := .int, resOwn := false, lends := [], rholds := [],\n    outHolds := [], body := (.seq .panic .panic), nvars := 0 }` ) )
@@ -16212,6 +16272,7 @@ $ `marks.nu`
         ^ @ !String String { F ( __f1 `%: an unsafe function, vouched for by the program and not proved` ( __name m p ) ) }
     } {}
     ? ( __text_written m p ) { ^ @ !String String { F ( __f1 `%: a write into a text, which may be a literal's: nurlc refuses it` ( __name m p ) ) } } {}
+    ? ( __share_written m p ) { ^ @ !String String { F ( __f1 `%: a write into what an Arc shares, which other threads may read: nurlc refuses it` ( __name m p ) ) } } {}
     ^ ( __fn_lean m t p )
 }
 
@@ -16223,6 +16284,12 @@ $ `marks.nu`
 // of a buffer's numbers alone. So the function has no term, and no stub: no
 // body like it is one that may be assumed. (C.Elab's textWrittenB.)
 @ __text_written TlMod m i p → b { ^ ( __eq ( __sval m ( __name m p ) `textw` `` ) `1` ) }
+
+// (AGORA-2245) …or change in place what an `Arc` shares or a `% Frozen` handle
+// lends (`sharew=1`, which nurlc's engine refuses, through any calls)? Another
+// thread may read it at that moment, and the stub of `slice_put` does not say
+// that it writes. So no term, and no stub. (C.Elab's shareWrittenB.)
+@ __share_written TlMod m i p → b { ^ ( __eq ( __sval m ( __name m p ) `sharew` `` ) `1` ) }
 
 // The module of core IR `ir`: its program functions, their names, the
 // types with a destructor and each variable's flags; the fields made from
@@ -16956,12 +17023,34 @@ $ `marks.nu`
     ^ kio
 }
 
+// (AGORA-2258) Does a call of `g` (the program's function `gi`, or -1) answer a
+// number, text, a slice of numbers or nothing: a function of the program's own
+// by its type, and of the library's the reads and writes of a `Vec` of numbers?
+// (C.Elab's numAnswerB.)
+@ __num_answer TlMod m s g i gi → b {
+    ? >= gi 0 {
+        : s rt ( __ret m gi )
+        ^ | | ( __int_ty rt ) ( __eq rt `i8*` ) & ( __sw rt `%Slice__` ) ( __int_ty ( string_data ( __from rt 8 ) ) )
+    } {}
+    ? ( __sw g `vec_len__` ) { ^ T } {}
+    ? | | ( __sw g `vec_at__` ) ( __sw g `vec_put__` ) ( __sw g `vec_set__` ) {
+        ^ ( __int_ty ( string_data ( __from g ? ( __sw g `vec_at__` ) 8 9 ) ) )
+    } {}
+    ^ & ( __sw g `slice_from_vec__` ) ( __int_ty ( string_data ( __from g 16 ) ) )
+}
+
 // (AGORA-2151) Is line `l` of `p` one after which variable `j`, a `Vec` of
 // numbers, holds the same buffer of the same length: `j` is not named, or is
 // an operand, whole, of a call that does not change it, that writes a number
 // at an index (`vec_put`, `vec_set`) or that hands it to a parameter in
-// `cand`; or a place under it is read? (C.Elab's numWriteLine.)
-@ __num_write_line TlMod m i p i l i j ( HashMap String i ) cand → b {
+// `cand`; or a place under it is read?
+// (AGORA-2258) Where `j` is a struct (`st`), the buffers are those of its
+// fields, and a place under it may be the operand that is written to or handed
+// on. What the line binds is then a number, a slice of numbers or text: no
+// second name of a part of it, which a later line could change it through. So
+// is what a call answers that no name is given (`__num_answer`), for the next
+// line may take it. (C.Elab's numWriteLine.)
+@ __num_write_line TlMod m i p i l i j b st ( HashMap String i ) cand → b {
     : i nw ( __nw m p l )
     : ~ b named F
     : ~ i k 0
@@ -16972,19 +17061,24 @@ $ `marks.nu`
     : b bind | ( __eq w `let` ) ( __eq w `assign` )
     // (what the line gives a value is not the parameter, nor in it)
     ? & | bind ( __eq w `foreach` ) == ( __root_id ( __wd m p l 1 ) ) j { ^ F } {}
+    ? && st | bind ( __eq w `foreach` ) {
+        : s bt ( __vtyd m p ? ( __eq w `assign` ) ( __root_id ( __wd m p l 1 ) ) ( __nid ( __wd m p l 1 ) ) `` )
+        ? ! | | ( __int_ty bt ) ( __eq bt `i8*` ) & ( __sw bt `%Slice__` ) ( __int_ty ( string_data ( __from bt 8 ) ) ) { ^ F } {}
+    } {}
     ? ( __eq w `foreach` ) { ^ T } {}
     : i at ? ( __eq w `eval` ) 1 ? bind 2 nw
     ? & < at nw ( __eq ( __wd m p l at ) `call` ) {
         ? <= nw + at 2 { ^ F } {}
         : s g ( __wd m p l + at 1 )
         : i gi ( __mget . m names g )
+        ? & & st ! bind ! ( __num_answer m g gi ) { ^ F } {}
         = k + at 3
         ~ < k nw {
             : s o ( __wd m p l k )
             ? == ( __root_id o ) j {
-                ? ! ( __vref o ) { ^ F } {}
+                ? ! | st ( __vref o ) { ^ F } {}
                 : i a - k + at 3
-                : b put & == a 0 | ( __sw g `vec_put__` ) ( __sw g `vec_set__` )
+                : b put & & == a 0 | ( __sw g `vec_put__` ) ( __sw g `vec_set__` ) ( __int_ty ( string_data ( __from g 9 ) ) )
                 : b hand & >= gi 0 >= ( __mget cand ( string_data ( __kio_key gi a ) ) ) 0
                 ? & & ( __changed_by m g a ) ! put ! hand { ^ F } {}
             } {}
@@ -17001,8 +17095,14 @@ $ `marks.nu`
     ^ T
 }
 
+// (AGORA-2258) Is `ty` a type of the program's or the library's own, no `Vec`
+// and no `String`, whose fields may be `Vec`s of numbers? (Of one that is no
+// struct no line passes `__num_write_line`.) (C.Elab's ownStructB.)
+@ __own_struct s ty → b { ^ & ( __sw ty `%` ) ! | ( __sw ty `%Vec__` ) ( __eq ty `%String` ) }
+
 // (AGORA-2151) The parameters lent to a function of the program's own,
-// `Vec`s of numbers, that its summary says it changes (`mutates`, and nothing
+// `Vec`s of numbers, or (AGORA-2258) structs with such `Vec`s in their fields,
+// that its summary says it changes (`mutates`, and nothing
 // more) and each of its lines changes by writing a number over a number, or
 // hands on to such a parameter. That moves no buffer, releases nothing and
 // stores no view, so A2, which holds no number of a `Vec` for its value, sees
@@ -17020,9 +17120,10 @@ $ `marks.nu`
             : ~ i j 0
             ~ < j np {
                 : s ty ( __vtyd m p j `` )
-                : b vec & ( __sw ty `%Vec__` ) ( __int_ty ( string_data ( __from ty 6 ) ) )
+                : b st ( __own_struct ty )
+                : b vec | st & ( __sw ty `%Vec__` ) ( __int_ty ( string_data ( __from ty 6 ) ) )
                 ? & & & vec ( __sum_has_word m ln `mutates` j ) == 0 & ( __vflags m p j ) 6 == ( __vkind m p j ) 0 {
-                    : b more | | | | ( __sum_has_word m ln `reallocs` j ) ( __sum_has_word m ln `ireallocs` j ) ( __sum_drops m ln j ) ( __sum_has_word m ln `replaces` j ) ( __sum_has_word m ln `thru` j )
+                    : b more | | | | ( __sum_has_word m ln `reallocs` j ) ( __sum_has_word m ln `ireallocs` j ) ? st ( __sum_has_word m ln `drops` j ) ( __sum_drops m ln j ) ( __sum_has_word m ln `replaces` j ) ( __sum_has_word m ln `thru` j )
                     ? ! more {
                         ( __mset cand ( string_data ( __kio_key p j ) ) 1 )
                         ( vec_push [i] left p )
@@ -17044,9 +17145,10 @@ $ `marks.nu`
             : i f ( vec_at [i] left k )
             : i j ( vec_at [i] left + k 1 )
             : i nl ( __nl m f )
+            : b st ( __own_struct ( __vtyd m f j `` ) )
             : ~ b ok T
             : ~ i l 0
-            ~ & ok < l nl { = ok ( __num_write_line m f l j cand ) = l + l 1 }
+            ~ & ok < l nl { = ok ( __num_write_line m f l j st cand ) = l + l 1 }
             ? ok {
                 ( __mset next ( string_data ( __kio_key f j ) ) 1 )
                 ( vec_push [i] kept f )

@@ -23,6 +23,7 @@ $ `deps/flora/src/grow.nu`
 $ `deps/flora/src/floor.nu`
 $ `deps/flora/src/spruce.nu`
 $ `deps/flora/src/pine.nu`
+$ `deps/flora/src/fallen.nu`
 
 // The land of a seed: each has its own height, sharpness, season and rivers.
 @ fly_plan i seed → Plan {
@@ -202,14 +203,16 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 
 // The corners of a part, sixteen bytes each and three to a triangle: place (within
 // `size`), how open it lies to the sky, normal, how far across its blade, colour, and
-// `__clad_byte`. Of leaves no more than `most` triangles: a share of them, each so much
-// larger.
+// `__clad_byte`. Of leaves no more than `most` triangles: a share of the blades, each as a
+// whole and so much larger.
 @ __corners inout FlyPack out Scene sc Part p f size f high i most Clad clad Crown crown i seed → i {
     : Material m ( vec_at [Material] . sc materials . p material )
     : b leaf > . m through 0.0
     : b twig & leaf ?? clad { Whole → F _ → T }
     : b spray ?? clad { Spray → T _ → F }
     : i nt ( part_triangles p )
+    // (blades: four corners and two triangles each, and nothing else)
+    : b blades & leaf == * 2 nt ( part_vertices p )
     : f share ? & leaf > nt most / # f most # f nt 1.0
 
     : f grow ( f_min 2.4 / 1.0 ( float_sqrt share ) )
@@ -218,11 +221,13 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     : ~ i made 0
     : ~ i t 0
     ~ < t nt {
-        ? & < share 1.0 >= ( rand_u01 seed t ) share { = t + t 1 continue } {}
         : i a # i ( vec_at [u32] . p idx * 3 t )
+        ? & < share 1.0 >= ( rand_u01 seed ? blades / a 4 t ) share { = t + t 1 continue } {}
         : i b2 # i ( vec_at [u32] . p idx + * 3 t 1 )
         : i c # i ( vec_at [u32] . p idx + * 3 t 2 )
-        : V3 mid ( v3_scale ( v3_add ( v3_add ( at3 . p pos a ) ( at3 . p pos b2 ) ) ( at3 . p pos c ) ) 0.3333333333 )
+        : V3 mid ? blades
+        ( v3_lerp ( at3 . p pos * 4 / a 4 ) ( at3 . p pos + * 4 / a 4 2 ) 0.5 )
+        ( v3_scale ( v3_add ( v3_add ( at3 . p pos a ) ( at3 . p pos b2 ) ) ( at3 . p pos c ) ) 0.3333333333 )
         : ~ i j 0
         ~ < j 3 {
             : i k ? == j 0 a ? == j 1 b2 c
@@ -254,6 +259,11 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     }
     ^ made
 }
+
+// How long, how thick and how old (0 … 1) the trunks are that fell long ago.
+@ __logs → i { ^ 7 }
+
+@ __log_ways i k → V3 { ^ ?? k { 0 → ( v3 6.5 0.13 0.34 ) 1 → ( v3 8.0 0.17 0.48 ) 2 → ( v3 5.0 0.16 0.62 ) 3 → ( v3 8.6 0.21 0.72 ) 4 → ( v3 6.2 0.23 0.84 ) 5 → ( v3 7.4 0.27 0.98 ) _ → ( v3 4.2 0.19 0.92 ) } }
 
 // A mesh into the list that is open; [first corner, corners] goes into the JSON.
 @ __mesh inout FlyPack out Scene sc Mesh m f size f high i most Clad clad i seed i from → i { ^ ( __mesh_in out sc m ( __crown_none ) size high most clad seed from ) }
@@ -395,6 +405,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         ( string_push_str . out head `","high":` ) ( string_push_float . out head . fo high )
         ( string_push_str . out head `,"size":` ) ( string_push_float . out head size )
         ( string_push_str . out head `,"through":` ) ( string_push_float . out head . . sp leaf through )
+        ? . fo dead { ( string_push_str . out head `,"dead":true` ) } {}
         ( string_push_str . out head `,"near":` )
         ? == . fo kind PINE {
             // (the pines stand before the spruces at the end of the forms)
@@ -455,16 +466,45 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         = k + k 1
     }
     ( string_push_str . out head `]` )
-    // trunks that fell long ago
+    // trunks that fell long ago, from some ten years to a hundred; of each half its length, how thick and how old it is
     ( __key out `logs` )
     ( string_push_str . out head `[` )
     = k 0
-    ~ < k 3 {
+    ~ < k ( __logs ) {
+        : V3 w ( __log_ways k )
         : ~ Scene sc ( scene_new `log` )
-        : ~ Part r ( log_part_in + + * . p seed 1000 90 k + 4.0 * 1.6 # f k + 0.13 * 0.05 # f % * 2 k 3 14 6.0 )
+        : ~ Part r ( fallen_log + + * . p seed 1000 90 k . w x . w y . w z 14 5.0 )
         = . r material ( scene_material sc ( material_new `log` ( v3_all 1.0 ) 0.0 0.9 ) )
         ? > k 0 { ( string_push_str . out head `,` ) } {}
         = from ( __mesh out sc ( mesh_of_part `log` r . r material ) 5.0 1.0 1000000 @ Clad { Whole } k from )
+        = k + k 1
+    }
+    ( string_push_str . out head `]` )
+    ( __key out `log_ways` )
+    ( string_push_str . out head `[` )
+    = k 0
+    ~ < k ( __logs ) {
+        : V3 w ( __log_ways k )
+        ? > k 0 { ( string_push_str . out head `,` ) } {}
+        ( string_push_str . out head `[` ) ( string_push_float . out head * 0.5 . w x ) ( string_push_str . out head `,` ) ( string_push_float . out head . w y ) ( string_push_str . out head `,` ) ( string_push_float . out head . w z ) ( string_push_str . out head `,[` )
+        // (and how it bends: how far its middle is to the side, at five places from its foot to its top)
+        : ~ i q 0
+        ~ < q 5 { ? > q 0 { ( string_push_str . out head `,` ) } {} ( string_push_float . out head ( log_bend + + * . p seed 1000 90 k . w x * 0.25 # f q ) ) = q + q 1 }
+        ( string_push_str . out head `]]` )
+        = k + k 1
+    }
+    ( string_push_str . out head `]` )
+    // what a tree tears up, for one of twenty metres, and two stumps of trees that broke
+    ( __key out `wrecks` )
+    ( string_push_str . out head `[` )
+    = k 0
+    ~ < k 3 {
+        : ~ Scene sc ( scene_new `wreck` )
+        : i own + + * . p seed 1000 190 k
+        : ~ Part r ?? k { 0 → ( root_plate own 2.6 ) 1 → ( broken_stump own 1.1 0.19 ) _ → ( broken_stump own 2.4 0.16 ) }
+        = . r material ( scene_material sc ( material_new `wreck` ( v3_all 1.0 ) 0.0 0.95 ) )
+        ? > k 0 { ( string_push_str . out head `,` ) } {}
+        = from ( __mesh out sc ( mesh_of_part `wreck` r . r material ) 3.0 1.0 1000000 @ Clad { Whole } k from )
         = k + k 1
     }
     ( string_push_str . out head `]` )
@@ -513,6 +553,8 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         ( __pair_of out `north` . t north0 . t north1 )
         ( string_push_str . out head `,"deep":` ) ( string_push_float . out head . t deep )
         ( string_push_str . out head ?? . t build { Pad → `,"floats":true` _ → `` } )
+        // (tall grasses like reeds keep to the water and to wet ground; what grows on stones, too)
+        ( string_push_str . out head ?? . t build { Reedy → ? > . t high 0.6 `,"reeds":true` `` Polypody → `,"rock":1` Feather → `,"rock":0.5` Coral → `,"rock":0.6` Cup → `,"rock":0.7` Cushion → `,"rock":0.35` _ → `` } )
         ( string_push_str . out head `,"near":` )
         = from ( __mesh out sc m size . t high 100000 clad k from )
         // (of what stands further off no stem is seen)

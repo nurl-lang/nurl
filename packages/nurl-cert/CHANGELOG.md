@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.33.42] — 2027-01-01
+## [0.33.46] — 2027-01-02
 
 ### Added
 
@@ -14,6 +14,40 @@
 ### Known limits
 
 - An element read through such a name after a push through it is refused, as it is through the field's own path.
+
+## [0.33.45] — 2027-01-01
+
+### Changed
+
+- Refuses a core IR of a format older than 7: it needs a nurlc that says `sharew`.
+- **The kernel builds the term of a program with a function that hands back raw text out of a parameter** (AGORA-2267). The translator took such a function and `C.Elab` did not, so the whole term rested on the translator.
+
+### Fixed
+
+- **A number written where an `Arc` shares it** (AGORA-2245). The stub of `slice_put` changes nothing through a borrow, so a program that writes a number into an `Arc`'s payload while another thread reads it was accepted with `--core-only`, M.race assumed. nurlc says of such a function that it changes what threads share (`sharew=1`), through any calls, and it has neither a term nor a stub now. No certificate without `--core-only` was wrong by it: nurlc refuses the program.
+- **A correct program was refused** (AGORA-2267) for a function whose raw text is its own on one path and a parameter's on another (`? > k 9 { ^ ( nurl_str_int k ) } {} ^ ( string_data … )`). Its callers hand it an owner cell now, as for a `String` answered so; nurlc says of such a function `retdyn=1`, `retost=1` and `lkind`.
+- **A function that hands on lent text was refused if the one that lends it is defined below** (AGORA-2266): nurlc says `ret_unowned=1` of it in either order now.
+
+## [0.33.44] — 2027-01-01
+
+### Fixed
+
+- **Correct programs were refused** (AGORA-2258), in three everyday shapes:
+  - a closure that puts a value it captured into a struct (`\ → i { : Part p @ Part { 1 ag } … }`). nurlc copies the value there and the environment keeps its own; the term moved it.
+  - a slice of one field read after a call that stores a number into another (`vec_put`, `vec_set`) of the struct it is handed. A number written over a number moves no buffer; that was known of a `Vec` parameter only (AGORA-2151), and not of a struct with one in a field.
+  - a function that hands back raw text either as it was given or out of a struct with a share in it, a `HashMap` say.
+- **`Cert.elab` was not tried** for a term with a result that may view what a share holds.
+
+## [0.33.43] — 2027-01-01
+
+### Added
+
+- **A library handle whose state has a destructor of the program's own** (AGORA-2235): `( Arc S )`, `( Locked S )`, `S` with a `% Drop`. It is a share whose state the term does not show, as `( Arc State )` is. The destructor runs where the last share ends; a ledger row, `hidden-destructors`, says so and names it, and it is among the functions a run can enter. Such a type alone was the reason of more than 1,100 functions of eight packages to have no term, for two types of `gpu` and `gpukit`. Needs a nurlc that says `p` (docs/dev/CORE_IR.md); with an older one the type is refused as before.
+- **`arc_clone` of an `Arc` whose state the term does not show** is a new share of it, where the function was refused ("of a payload the term cannot show").
+
+### Fixed
+
+- **`vterm` wrote a term that Lean then refused** for a program with a form the value layer has none for (a share, a closure, a `vec_free`). It says which, as `fmodel` does.
 
 ## [0.33.41] — 2027-01-01
 

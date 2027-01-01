@@ -95,7 +95,7 @@ virt    <virtual callee> <impl function>…
 sum     <function> <parameter count> (<key>=<words>)…
 init    <global> <function> <type>
 unsafe  <file:line what>
-version 6
+version 7
 ```
 
 The `prim` lines come first, then one `fn` … `endfn` block per function
@@ -166,7 +166,7 @@ ty	%Point	1	0---------	Point	A	0	F	2	x	i64	y	i64	V	0
 ty	i64	1	0---------		A	0	F	0	V	0
 sum	shift	2	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
 sum	main	0	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
-version	6
+version	7
 ```
 
 The sum `+ . p x d` is a computation of numbers: it is evaluated
@@ -233,6 +233,7 @@ or `-`:
 | `l` | the standard library defines it: a named type whose base is declared in a file of the standard library, or one whose file nurlc does not know. The raw pointers among its fields (an `Rc`'s `ctl`, a `Cell`'s `ptr` into its sibling block) are the library's to manage, where a raw string field of a struct of the program's own is a view of text ([MEMORY.md §2.13](../MEMORY.md); `__core_lib_ty`) |
 | `s` | a share of a standard library handle's state that holds and runs nothing of the program's own: a library handle whose copy is a share of one object, with no hook of the program's own, whose fields and type arguments reach only the library's types, numbers and pointers (`Mutex`, `Response`, `Regex`, the `( Shared T )` inside each; `__core_lib_state`) |
 | `o` | a copyable handle of the standard library whose state may hold values of the program's own, and that still runs none of the program's code where it is copied, released or sent (`( Arc State )`, `( HashMap String Entry )`): all it holds, at any depth, is numbers, `String`s, `Vec`s, structs and enums of those and other such handles; no closure, no `dyn` value, no pointer or raw text, no `% Drop` of the program's own and no hook that is `k`. Not one whose layout shows all it holds, a `Vec` of plain entries (`( Dict Json )`): a reader has its fields (`__core_lib_opaque`) |
+| `p` | in the place of `o`: as `o`, but that values it holds have a `% Drop` of the program's own (`( Arc S )`, `S` with a destructor). Those destructors run where the last share ends, at no call the IR shows: a reader takes the handle for an `o`, and counts them among what a run enters (`__core_lib_opaque_drops`) |
 
 Then its base name and its layout: `A` and its type arguments, `F` and its
 fields (name, type), `V` and its variants (name, payload count, payload
@@ -261,7 +262,15 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   the views argument k holds) is left out where that argument's type can
   hold no view (`__core_rviews`). `textw=1`: the function writes a text
   through a view of it, or hands one to what writes it, which the engine
-  refuses (a literal's may not be written). `ret_text=1` is raw text that
+  refuses (a literal's may not be written). `sharew=1`: the function
+  changes in place what an `Arc` shares or a `% Frozen` handle lends, itself or
+  through what it calls, which the engine refuses (other threads may read it).
+  `ret_unowned=1` is raw text that no call hands over: each path of the
+  body lends it, or answers what a function does of which the same holds,
+  defined above it or below. One that is the function's own on some paths
+  and out of a parameter on others (`retptr`) has `retdyn=1`, `retost=1` and
+  a 2 in `lkind` for that parameter, as a `String` answered so has.
+  `ret_text=1` is raw text that
   is the function's own on some paths and a literal on all the others.
   `retclomut=0` names the
   parameters whose storage a run of the closure the function hands back may
@@ -280,7 +289,8 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   result views, or holds a view of, that no other word of the line names.
   Of a result that the engine says is the caller's own on every call,
   viewing and holding nothing of a parameter, the line has no `ret_alias`,
-  `retlend`, `retpart`, `ret_borrow`, `lsrc` or `lkind`. `pfields` names, for a body that may
+  `retlend`, `retpart`, `ret_borrow`, `lsrc` or `lkind`; nor has one whose
+  result is of numbers alone, which lends nothing. `pfields` names, for a body that may
   use raw memory, the fields it reads a parameter by (`pfields=0.in.name`),
   or the parameter whole (`0`): an effect the walk says of the parameter
   is one on what those fields hold.
@@ -302,11 +312,12 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   whole, for an option, a slice and a result one of whose arms has an empty
   value as for a handle, and that the callee takes any other result over
   (docs/MEMORY.md §7.6); from version 5 the engine's words in a `sum` line; from
-  version 6 its `textw`, without which no function writes a text.
+  version 6 its `textw`, without which no function writes a text; from version 7
+  its `sharew`, without which none changes what threads share.
   Without the line, an IR that lacks such records
   cannot be told from one of a program that needs none, so a reader refuses
   an IR older than what it relies on: nurl-cert's certify one below version
-  6 (`cert_core_version_ok`), tools/ncore one below version 4
+  7 (`cert_core_version_ok`), tools/ncore one below version 4
   (`IR_VERSION`). A new flag of a `v` line leaves the version as it is: a
   program with a flag that tools/ncore does not know is one it does not
   check (`VF_KNOWN`); its types are compared all the same.
@@ -826,7 +837,7 @@ mode none of its paths run, and an ordinary compile's LLVM IR and
 It reads it into records with `packages/nurl-cert/src/coreir.nu` (the
 text of §2) and:
 
-- refuses an IR older than version 6 (`cert_core_version_ok`);
+- refuses an IR older than version 7 (`cert_core_version_ok`);
 - translates each function into a term of `formal/A2`'s calculus
   (`packages/nurl-cert/src/tolean.nu`), written as `Program.lean` for the
   verified checker of `formal/C` to decide. Each `init` line is a

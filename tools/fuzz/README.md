@@ -22,6 +22,7 @@ bugs is [`FINDINGS.json`](FINDINGS.json).
 | `own_parts.py` | [own parts](#whose-is-a-part-own_partspy): a part a value was given or is asked for | nightly |
 | `ownmatrix.py` | [ownership matrix](#ownership-matrix-ownmatrixpy): who owns a value, against another compiler | [nightly](../../.github/workflows/ownmatrix.yml); a sample in CI |
 | `clofuzz.py` | [closures in closures](#closures-in-closures-clofuzzpy): what they do when they run and when they are released, against another compiler | a sample in CI; more by hand before a release |
+| `partfuzz.py` | [views in parts of structs](#views-in-the-parts-of-structs-partfuzzpy): which value a view is of, once functions have moved it about | a sample in CI |
 | `owndiff.py` | [two compilers over ownership](#two-compilers-over-ownership-owndiffpy): do they refuse the same programs | by hand, for a change that means to change no verdict |
 | `holes/check.sh`, `holes/open_check.sh` | soundness probes, and the [holes known open](holes/open/README.md) | CI |
 | `mutate_delete.py` | [token deletion](#token-deletion-mutate_deletepy): the compiler must answer | by hand |
@@ -372,6 +373,19 @@ python3 tools/fuzz/clofuzz.py --base v0.109.1 --keep /tmp/programs   # …and wh
 
 With `--base` it fails only for a program that the base refuses or has right, which is how CI
 runs it on a change of the compiler or the library.
+
+## Views in the parts of structs (`partfuzz.py`)
+
+Functions that take structs apart and put others together, with views in their fields:
+read at once or in steps, by other functions, stored through an `inout`. The generator
+follows where each view came from, so it knows of every program whether it reads a view of
+a value that has gone. nurlc must refuse each of those; how many right ones it refuses is
+printed. Nothing is run.
+
+```sh
+python3 tools/fuzz/partfuzz.py --count 4000 --seed 2                 # a sample
+python3 tools/fuzz/partfuzz.py --base v0.109.1 --keep /tmp/programs  # …and what v0.109.1 says of it
+```
 
 ## Ownership matrix (`ownmatrix.py`)
 

@@ -930,6 +930,7 @@ One row per thing the claims rest on and do not prove, in this order:
 | `unsafe-report` | `M.unsafe` is what `nurlc --unsafe-report` says |
 | `unsafe-<n>` | one row per line of that report, as Program.core's `unsafe` records hold it; a premise of the M claims and `N.cap` |
 | `left-out-globals` | (with a hole) the module globals that such a function makes, by name: assumed made as the rules say, of a type that synchronises itself |
+| `hidden-destructors` | (conditional; the program has a library handle that holds a value with a destructor of its own, `p` on a `ty` line) the program's destructors, by name: each runs where such a handle's last share ends, at no step of the term |
 | `left-out-functions` | (with an open `main`) the functions the term has no place for: assumed well-typed, nothing of them checked |
 | `assumed-fn:<name>` | (a conditional certificate) one row per assumed function, with its obligations |
 
@@ -947,7 +948,7 @@ or `FAIL` for, each of the following:
   with its ids, theorems, sentences and premises, and the trust ledger
   exactly as certify writes it for this profile and these records (a
   dropped or reworded row does not verify);
-- that Program.core is of the core IR's format 6 (its `init` and `unsafe`
+- that Program.core is of the core IR's format 7 (its `init` and `unsafe`
   records are there, and its summaries name what a function takes over,
   AGORA-1830, and which function writes a text, AGORA-2212), and the `unsafe-<n>` rows, the premises that name
   them and `M.unsafe`'s sentence made again from those records, not from

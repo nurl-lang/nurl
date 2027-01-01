@@ -238,7 +238,7 @@ class OpenCheck(unittest.TestCase):
         got = {}
         for line in p.stdout.splitlines():
             w = line.split()
-            if w and w[0] in ("OPEN", "CLOSED", "UNCHECKED", "UNPAIRED"):
+            if w and w[0] in ("OPEN", "CLOSED", "UNCHECKED", "UNPAIRED", "WITHHELD"):
                 got[w[1].rstrip(":")] = w[0]
         return p.returncode, got, p.stdout
 
@@ -276,6 +276,15 @@ class OpenCheck(unittest.TestCase):
     def test_notes_and_programs_come_in_pairs(self):
         rc, v, out = self.run_open({"t2.nu": "// hole", "t3_2.nu": "// hole"}, [1, 3])
         self.assertEqual((rc, v), (1, {"t1.md": "UNPAIRED", "t2.nu": "UNPAIRED", "t2": "OPEN", "t3_2": "OPEN"}), out)
+
+    def test_a_note_may_say_that_its_program_is_withheld(self):
+        with open(os.path.join(self.open, "t4.md"), "w") as f:
+            f.write("**agora #4: a shape.** What happens. The program is withheld until the fix ships.\n")
+        rc, v, out = self.run_open({"t1.nu": "// hole"}, [1])
+        self.assertEqual((rc, v), (0, {"t1": "OPEN", "t4.md": "WITHHELD"}), out)
+        # With a program beside it the note says nothing: the program is run.
+        rc, v, out = self.run_open({"t4.nu": "// clean"}, [])
+        self.assertEqual((rc, v), (1, {"t1": "OPEN", "t4": "CLOSED"}), out)
 
     def test_named_tasks_only(self):
         rc, v, out = self.run_open({"t1.nu": "// hole", "t2.nu": "// clean"}, [1, 2], "1")

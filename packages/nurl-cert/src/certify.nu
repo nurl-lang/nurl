@@ -482,14 +482,15 @@ open A2 C
     ^ out
 }
 
-// Does the core IR say it is of format 6 or later (`version <n>`)? Format
+// Does the core IR say it is of format 7 or later (`version <n>`)? Format
 // 2 has the `init` and `unsafe` records and seven flags on a `ty` line
 // (AGORA-1068): without the version line, an IR without them cannot be
 // told from one whose program has none. Format 5 has the ownership engine's
 // answers in its `sum` lines (AGORA-1830): in an older one a function that
 // takes a parameter over may read as one that only reads it. Format 6 says
 // which function writes a text (`textw`, AGORA-2212): an older one is silent,
-// and its silence would be read as no such write.
+// and its silence would be read as no such write. Format 7 says so of a
+// function that changes what an `Arc` shares (`sharew`, AGORA-2245).
 @ cert_core_version_ok s core → b {
     : ( Vec String ) ls ( nc_lines core )
     : i n ( vec_len [String] ls )
@@ -499,7 +500,7 @@ open A2 C
             T l → {
                 ? ( string_starts_with l `version	` ) {
                     ?? ( string_to_int ( string_substr l 8 - ( string_len l ) 8 ) ) {
-                        T v → { ^ >= v 6 }
+                        T v → { ^ >= v 7 }
                         F _ → { ^ F }
                     }
                 } {}
@@ -1248,20 +1249,60 @@ open A2 C
 // (AGORA-1644) …and of the module globals such a function makes.
 : s CERT_LEFT_GLOBS `left-out-globals`
 
+// The lines of a core IR that begin with `head` (a newline, then a record's
+// name and its tab), each split at its tabs. Found by the C library's search:
+// the text is megabytes, and the lines asked for are few.
+@ cert_rows String core s head → ( Vec ( Vec String ) ) {
+    : ( Vec ( Vec String ) ) out ( vec_new [( Vec String )] )
+    : ( Slice u ) t ( slice_of_str ( string_data core ) )
+    : i n ( slice_len [u] t )
+    : ~ i a ( nc_next t 0 n ( slice_of_str head ) )
+    ~ < a n {
+        : i z ( nc_next t + a 1 n ( slice_of_str `\n` ) )
+        : String l ( string_new )
+        ( string_push_window l t + a 1 - - z a 1 )
+        ( vec_push [( Vec String )] out ( string_split l `	` ) )
+        = a ( nc_next t z n ( slice_of_str head ) )
+    }
+    ^ out
+}
+
 // (AGORA-1644) The module globals the term has nothing of, by name: the `init`
 // lines of its core IR with `-` for what makes one (`reach_open`).
 @ cert_hole_names String core → ( Vec String ) {
     : ( Vec String ) out ( vec_new [String] )
-    : ( Vec String ) ls ( nc_lines ( string_data core ) )
-    : ~ i k 0
-    ~ < k ( vec_len [String] ls ) {
-        : String l ( string_clone ( vec_at [String] ls k ) )
-        ? ( string_starts_with l `init	` ) {
-            : ( Vec String ) ws ( string_split l `	` )
-            ? & > ( vec_len [String] ws ) 2 ( nc_is ( vec_at [String] ws 2 ) `-` ) { ( vec_push [String] out ( string_clone ( vec_at [String] ws 1 ) ) ) } {}
-        } {}
-        = k + k 1
+    : ( Vec ( Vec String ) ) rows ( cert_rows core `\ninit	` )
+    ~ ws rows {
+        ? & > ( vec_len [String] ws ) 2 ( nc_is ( vec_at [String] ws 2 ) `-` ) { ( vec_push [String] out ( string_clone ( vec_at [String] ws 1 ) ) ) } {}
     }
+    ^ out
+}
+
+// (AGORA-2235) The ledger row of the destructors that run at no step of the
+// term: where the last share of a library handle ends that holds a value with
+// one (`p` on its `ty` line).
+: s CERT_HIDDEN_DROPS `hidden-destructors`
+
+// (AGORA-2235) Those destructors, by name: of a program whose core IR `core`
+// has such a handle, every destructor of its own that a run can enter
+// (`drop__X`); none of any other, or of a program that is no conditional
+// certificate's (`cond`: a share is made by a library function, which is
+// assumed).
+@ cert_hidden_drops String core b cond → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    ? ! cond { ^ out } {}
+    : ( Vec ( Vec String ) ) fns ( cert_rows core `\nfn	drop__` )
+    ? == 0 ( vec_len [( Vec String )] fns ) { ^ out } {}
+    : ~ b has F
+    : ( Vec ( Vec String ) ) tys ( cert_rows core `\nty	` )
+    ~ ws tys {
+        ? > ( vec_len [String] ws ) 3 {
+            : String d ( string_clone ( vec_at [String] ws 3 ) )
+            ? & ( string_starts_with d `1` ) ( string_contains d `p` ) { = has T } {}
+        } {}
+    }
+    ? ! has { ^ out } {}
+    ~ ws fns { ( vec_push [String] out ( string_clone ( vec_at [String] ws 1 ) ) ) }
     ^ out
 }
 
@@ -1270,7 +1311,7 @@ open A2 C
 // words (`core-ir-words`), and the encodings the term uses (`enc`,
 // cert_enc_ids), each a row (AGORA-1029). `assumed_rows`: one row per
 // assumed function (AGORA-1033).
-@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b globs b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model i n_left b open ( Vec String ) holes → Json {
+@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b globs b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model i n_left b open ( Vec String ) holes ( Vec String ) hidden → Json {
     // the claims a shared row backs: M.race too, for a threaded program
     : s mc ? threads `M.safe M.leak M.race` `M.safe M.leak`
     : s muc ? threads `M.unsafe M.safe M.leak M.race` `M.unsafe M.safe M.leak`
@@ -1390,6 +1431,14 @@ open A2 C
         ( json_arr_push L ( mj_row CERT_LEFT_GLOBS ( string_data hn )
         `the claims assume that each is made as the language's rules say, by a function of the ones left out, and is of a type that synchronises itself (C.HolesOK), whatever its type is (C.Fills); no function that is checked reads one (C.declTyH)`
         `Program.core, packages/nurl-cert/src/reach.nu, formal/C/CertG.lean` `assumed (not translated, not modelled)` ? caps ( string_data ( __ct_with_ncap mc ) ) mc ) )
+    } {}
+    // (AGORA-2235) …and the destructors that run at no step of the term
+    ? > ( vec_len [String] hidden ) 0 {
+        : String dn ( string_from `where the last share of a library handle ends that holds a value with a destructor of the program's own, that destructor runs, and the term has no step for it: ` )
+        ( string_push_str dn ( string_data ( string_join hidden `, ` ) ) )
+        ( json_arr_push L ( mj_row CERT_HIDDEN_DROPS ( string_data dn )
+        `each is handed a value that nobody else has, which its library function has kept as it was given; it ends nothing and changes nothing that the function views in whose body the share ends. The destructor itself is a function of the program like any other: checked, or assumed by a row of its own, and among those a run can enter (N.cap)`
+        `nurlc's core IR (the letter p of a ty line, docs/dev/CORE_IR.md), packages/nurl-cert/src/tolean.nu` `assumed (not modelled)` ? caps ( string_data ( __ct_with_ncap mc ) ) mc ) )
     } {}
     : i na ( vec_len [AssumedRow] assumed_rows )
     : ~ i ak 0
@@ -1894,7 +1943,7 @@ open A2 C
     // a function takes over or changes; a nurlc from before, given by
     // --nurlc, leaves some out, and the function would read as a reader)
     ? ! ( cert_core_version_ok ( string_data . r1 out ) ) {
-        ^ ( __ct_fail `nurlc's core IR is of a format older than 6 (it does not say which function writes into a text, AGORA-2212): use the nurlc this nurl-cert is built with; nothing is certified` )
+        ^ ( __ct_fail `nurlc's core IR is of a format older than 7 (it does not say which function writes into what threads share, AGORA-2245): use the nurlc this nurl-cert is built with; nothing is certified` )
     } {}
     // The hashes are of the bytes the core IR was made from: nurlc prints
     // each snapshot it compiled, and certify hashes those bytes. Each file
@@ -2419,6 +2468,7 @@ open A2 C
         // (AGORA-1644: and every function the term has no place for)
         ? ( cert_open . tr lean ) { ( vec_push [String] assumed_ids ( string_from CERT_LEFT_OUT ) ) } {}
         ? ( cert_holes . tr lean ) { ( vec_push [String] assumed_ids ( string_from CERT_LEFT_GLOBS ) ) } {}
+        ? > ( vec_len [String] ( cert_hidden_drops . tr core cond ) ) 0 { ( vec_push [String] assumed_ids ( string_from CERT_HIDDEN_DROPS ) ) } {}
     } {}
     : Json m ( json_obj_new )
     ( mj_str m `schema` CERT_SCHEMA )
@@ -2660,7 +2710,7 @@ open A2 C
     ( mj_str vs `lean_toolchain` ( string_data tc ) )
     ( mj_set m `versions` vs )
 
-    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads globs elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ( vec_len [String] . rc left ) ( cert_open . tr lean ) ( cert_hole_names . tr core ) ) )
+    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads globs elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ( vec_len [String] . rc left ) ( cert_open . tr lean ) ( cert_hole_names . tr core ) ( cert_hidden_drops . tr core cond ) ) )
 
     : String text ( json_pretty m )
     ( string_push_char text 10 )

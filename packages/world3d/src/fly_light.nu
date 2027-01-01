@@ -16,7 +16,7 @@ layout(std140) uniform Frame {
     vec4 land;              // side, places a side, squares a side, haze
     vec4 sky_mix;           // between the two cloud pictures; cover; wind
     vec4 under;             // how much water there is over the eye, m; 0: the eye is in the air; where the map of paths begins, and one over its side
-    vec4 ages;              // how old the two cloud pictures are, s
+    vec4 ages;              // how old the two cloud pictures are, s; z: which picture of a round this is, for noise that is new in each
 };
 uniform sampler2D t_tread; uniform sampler2D t_height, t_water, t_normal, t_kinds, t_sky, t_cloud_a, t_cloud_b, t_shade, t_detail;
 uniform sampler3D t_noise;
@@ -24,8 +24,16 @@ const float PI = 3.14159265;
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+// Small things that lie side by side, one to a place: how far off the middle of the nearest is, how far its edge, which
+// it is, and where its middle lies. (round: after how many places across it comes again, or 0)
+vec2 strewn(vec2 p, float round) { if (round > 0.0) { p.x = mod(p.x, round); } vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
+vec3 strewing(vec2 p, float round, out vec2 to) {
+    vec2 at = floor(p); vec2 f = p - at; float a = 9.0; float b = 9.0; float id = 0.0;
+    for (int j = -1; j < 2; j++) for (int i = -1; i < 2; i++) { vec2 k = vec2(i, j); vec2 h = strewn(at + k, round); vec2 r = k + 0.15 + 0.7 * h - f; float d = dot(r, r); if (d < a) { b = a; a = d; to = r; id = fract(h.x * 7.31 + h.y * 3.17); } else if (d < b) { b = d; } }
+    a = sqrt(a); return vec3(a, sqrt(b) - a, id);
+}
 // noise that is even on the screen
-float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+float grain(vec2 p) { return fract(52.9829189 * fract(dot(p + 5.588238 * ages.z, vec2(0.06711056, 0.00583715)))); }
 // how trodden the ground is, 0 … 1
 float trodden(vec2 xz) { vec2 q = (xz - under.yz) * under.w; return min(q.x, q.y) <= 0.0 || max(q.x, q.y) >= 1.0 ? 0.0 : textureLod(t_tread, q, 0.0).r; }
 vec2 to_uv(vec2 xz) { return (xz / land.x + 0.5) * ((land.y - 1.0) / land.y) + 0.5 / land.y; }
@@ -43,6 +51,8 @@ vec4 clouds_at(vec3 d, float soft) {
 }
 // what the open sky gives a surface that looks along n
 vec3 dome(vec3 n) { return PI * 1.35 * mix(sky_at(vec3(0.0, 1.0, 0.0), 5.0) * 0.55 + sky_at(normalize(n * vec3(1.0, 0.3, 1.0) + vec3(0.0, 0.5, 0.0)), 6.0) * 0.45, vec3(0.055, 0.05, 0.04) * lum(sunlight.rgb) * max(sun.y, 0.05), 0.45 - 0.45 * n.y); }
+// light from above that has come through leaves is green and gold, not blue
+vec3 under_leaves(float wood) { return mix(vec3(1.0), vec3(1.10, 1.06, 0.62), sat(wood)); }
 // a cloud between here and the sun
 float cloud_shade(vec3 p) {
     vec3 q = p + sun.xyz * ((1700.0 - p.y) / max(sun.y, 0.08));
@@ -222,37 +232,85 @@ float dappled(vec2 xz, float d) {
     float a = texture(t_detail, xz / 83.0).b * 0.6 + texture(t_detail, xz.yx / 29.0).b * 0.4; return mix(smoothstep(1.02 - t, 1.10 - t + 0.10, a + 0.26), t, sat(d / 2200.0) * 0.8);
 }
 in vec3 v_at; out vec4 o; uniform sampler2DArray t_skin; uniform sampler2D t_site; uniform vec4 u_layer[4]; uniform vec3 u_wood; uniform float u_leaves;
+// Bare rock. It is split along two ways that cross, in long straight joints, some open and some hardly to be seen, and
+// what lies between two of them is a little lighter or darker than the next and turned a little its own way. Rock looks
+// alike from near and far, so the blocks are as large as one sees them best, and a size gives way to the next as one
+// comes nearer. xy: how a block leans, z: how light it is, w: how far its joint is open.
+vec4 blocks(vec2 q, float size) {
+    vec2 p = q / size + (texture(t_detail, q / size / 9.0).xy - 0.5) * 0.35; float row = floor(p.y); vec2 h = strewn(vec2(row, 3.0), 0.0); float x = p.x * (0.28 + 0.45 * h.x) + 9.0 * h.y; float col = floor(x); vec2 k = strewn(vec2(col, row), 0.0); vec2 k2 = strewn(vec2(row, col + 31.0), 0.0);
+    vec2 f = vec2(x - col, p.y - row); float across = min(f.x, 1.0 - f.x) / (0.28 + 0.45 * h.x); float along = min(f.y, 1.0 - f.y); float joint = min(mix(1.0, smoothstep(0.0, 0.035, across), 0.35 + 0.65 * step(0.45, k.y)), mix(1.0, smoothstep(0.0, 0.030, along), 0.25 + 0.75 * h.y)); return vec4(k - 0.5, k2.x - 0.5, joint);
+}
+vec3 rock(vec3 p, vec3 n, float d, out vec3 turned) {
+    float g1 = grain(gl_FragCoord.xy + 17.0); float g2 = grain(gl_FragCoord.yx + 5.0); float face = smoothstep(0.88, 0.62, n.y); bool side = n.y < 0.75 + 0.05 * (g1 - 0.5); bool along_x = side && abs(n.x) > abs(n.z) * (1.0 + 0.10 * (g2 - 0.5)); vec2 q = along_x ? p.zy : side ? p.xy : mat2(0.825, 0.565, -0.565, 0.825) * p.xz;
+    float o = log2(max(d, 2.5) / 11.0) / 1.585; float f = smoothstep(0.15, 0.85, fract(o)); float s = 2.3 * pow(3.0, floor(o));
+#ifdef SMALL
+    vec4 b = mix(blocks(q, s), blocks(q + 7.3, s * 3.0), f);
+#else
+    bool large = f > 0.4 + 0.2 * grain(gl_FragCoord.xy + 41.0); vec4 b = blocks(large ? q + 7.3 : q, large ? s * 3.0 : s);
+#endif
+    // (ice has ground smooth what lies flat; a face has broken along its joints)
+    turned = (along_x ? vec3(0.0, b.y, b.x) : side ? vec3(b.x, b.y, 0.0) : vec3(b.x, 0.0, b.y)) * mix(0.10, 0.60, face); vec3 c = vec3((1.0 + b.z * mix(0.12, 0.42, face)) * mix(0.45, 1.0, b.w));
+    // water runs down a face and leaves dark ways; lichens, grey, dark and yellow-green, sit in patches; near by it is grained
+    float far = smoothstep(260.0, 60.0, d); float wide = texture(t_detail, q / 173.0).b; float mid = texture(t_detail, q.yx / 37.0).b; c *= 0.78 + 0.22 * wide + 0.24 * mid;
+    if (side) { float run = texture(t_detail, vec2(q.x / 67.0 + 0.13 * mid, q.y / 900.0)).b * 0.62 + texture(t_detail, vec2(q.x / 17.0 + 0.2 * wide, q.y / 400.0)).b * 0.38; c *= 1.0 - 0.48 * smoothstep(0.48, 0.66, run); }
+    float patchy = texture(t_detail, q / 4.7).b * 0.5 + texture(t_detail, q.yx / 13.1 + 0.3).b * 0.5; c = mix(c, vec3(0.94, 1.02, 0.88) * 1.15, far * 0.50 * smoothstep(0.53, 0.60, patchy)); c = mix(c, vec3(0.36, 0.36, 0.35), far * 0.55 * smoothstep(0.43, 0.35, patchy));
+    float near = smoothstep(16.0, 3.0, d); if (near > 0.0) { float fleck = texture(t_detail, mat2(0.8, 0.6, -0.6, 0.8) * q / 0.23).b * 0.55 + texture(t_detail, mat2(0.28, 0.96, -0.96, 0.28) * q / 0.71).b * 0.45; c *= mix(1.0, 0.45 + 1.10 * fleck, near); float crust = texture(t_detail, q / 1.7 + 0.4).b; c = mix(c, vec3(0.92, 1.00, 0.44), near * 0.55 * smoothstep(0.60, 0.65, crust) * step(0.35, fleck)); }
+    return c * vec3(1.03, 1.0, 0.95);
+}
 vec3 skin(float k, vec2 p, float across) { vec2 q = mat2(0.825, 0.565, -0.565, 0.825) * p / across; vec3 a = texture(t_skin, vec3(q, k)).rgb; vec3 b = texture(t_skin, vec3(q.yx * 0.137 + 0.37, k)).rgb; return mix(vec3(0.36), a, k < 0.5 ? 0.42 : 0.85) * (0.45 + 1.1 * b); }
 void main() {
     vec2 u = to_uv(v_at.xz); vec4 nm = texture(t_normal, u); vec3 n; n.xz = nm.xy * 2.0 - 1.0; n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz))); vec3 r = v_at - eye.xyz; float d = length(r);
-    vec4 k = texture(t_kinds, u); vec4 fine = texture(t_detail, v_at.xz / 7.3); vec4 mid = texture(t_detail, v_at.zx / 61.0); float w = (fine.b - 0.5) * 0.9 + (mid.b - 0.5) * 0.7;
+    vec4 k = texture(t_kinds, u); vec4 fine = d < 420.0 ? texture(t_detail, v_at.xz / 7.3) : vec4(0.494, 0.494, 0.459, 1.0); vec4 mid = texture(t_detail, v_at.zx / 61.0); float w = (fine.b - 0.5) * 0.9 + (mid.b - 0.5) * 0.7;
     // the layers meet by what stands higher, not by a wash of both
     k = max(k + vec4(w, -w, w * 0.5, -0.2 * w) * step(0.02, k) * 0.6, 0.0); k = k * k; k /= max(dot(k, vec4(1.0)), 1e-3);
-    vec3 c = vec3(0.0); float steep = smoothstep(0.80, 0.60, n.y);
-    if (k.x > 0.01) { vec3 s = skin(0.0, v_at.xz, u_layer[0].w); if (steep > 0.01) { vec2 side = abs(n.x) > abs(n.z) ? v_at.zy : v_at.xy; s = mix(s, skin(0.0, side, u_layer[0].w), steep); } c += k.x * u_layer[0].rgb * s; }
+    vec3 c = vec3(0.0); vec2 lean = vec2(0.0); float steep = smoothstep(0.80, 0.60, n.y);
+    vec3 turned = vec3(0.0); if (k.x > 0.01) { c += k.x * u_layer[0].rgb * 0.62 * rock(v_at, n, d, turned); }
     // what lies on the soil follows from how it feeds and how wet it is: lichen on barren heaths,
     // feather mosses on the common ones, peat moss in mires, litter and mould in groves
     if (k.y + k.z > 0.01) {
         vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; vec3 base = (k.y * u_layer[1].rgb * skin(1.0, v_at.xz, u_layer[1].w) + k.z * u_layer[2].rgb * skin(2.0, v_at.xz, u_layer[2].w)) / (k.y + k.z);
-        float p = texture(t_detail, v_at.xz / 3.1).b * 0.6 + fine.b * 0.4; float q = mid.b; float grainy = 0.55 + 0.9 * texture(t_detail, v_at.xz / 0.43).b;
+        float p = (d < 220.0 ? texture(t_detail, v_at.xz / 3.1).b : 0.459) * 0.6 + fine.b * 0.4; float q = mid.b; float grainy = d < 45.0 ? 0.55 + 0.9 * texture(t_detail, v_at.xz / 0.43).b : 0.963;
         float bog = smoothstep(0.70, 0.86, s.g) * (1.0 - 0.7 * smoothstep(0.75, 0.95, s.r)); float dry = 1.0 - smoothstep(0.35, 0.60, s.g);
         float lichen = dry * smoothstep(0.30, 0.06, s.r) * smoothstep(0.30, 0.52, p + 0.25 * (q - 0.5) + 0.25 * (0.15 - s.r));
         float moss = smoothstep(0.10, 0.34, s.r) * (1.0 - 0.72 * smoothstep(0.62, 0.84, s.r)) * smoothstep(0.26, 0.50, p + 0.30 * (q - 0.5) + 0.12) * (1.0 - bog);
         vec3 moss_c = mix(vec3(0.062, 0.082, 0.016), vec3(0.105, 0.112, 0.022), smoothstep(0.40, 0.62, fine.b)); // (green peat moss, yellow where it is wettest, brown and red on the tussocks)
-        float t1 = texture(t_detail, v_at.zx / 11.0).b * 0.55 + texture(t_detail, (v_at.xz + v_at.zx * 0.4) / 47.0).b * 0.45; float t2 = texture(t_detail, v_at.xz / 173.0 + 0.3).b; vec3 peat = mix(vec3(0.098, 0.122, 0.030), vec3(0.150, 0.146, 0.042), smoothstep(0.40, 0.62, t2)); peat = mix(peat, vec3(0.128, 0.074, 0.036), smoothstep(0.50, 0.64, t1) * (0.35 + 0.45 * smoothstep(0.58, 0.40, t2)) * exp(-d / 900.0));
-        base = mix(base, base * vec3(0.72, 0.62, 0.50), smoothstep(0.78, 0.95, s.r)); base = mix(base, moss_c * grainy, moss * 0.88); base = mix(base, vec3(0.118, 0.124, 0.098) * grainy, lichen * 0.80); base = mix(base, peat * grainy, bog * 0.9);
+        vec3 peat = moss_c; if (bog > 0.005) { float t1 = texture(t_detail, v_at.zx / 11.0).b * 0.55 + texture(t_detail, (v_at.xz + v_at.zx * 0.4) / 47.0).b * 0.45; float t2 = texture(t_detail, v_at.xz / 173.0 + 0.3).b; peat = mix(vec3(0.098, 0.122, 0.030), vec3(0.150, 0.146, 0.042), smoothstep(0.40, 0.62, t2)); peat = mix(peat, vec3(0.128, 0.074, 0.036), smoothstep(0.50, 0.64, t1) * (0.35 + 0.45 * smoothstep(0.58, 0.40, t2)) * exp(-d / 900.0)); }
+#ifdef SMALL
+        // near by: the shoots of moss, each with light on its tip and shade round its foot
+        float close = smoothstep(8.0, 2.2, d); if (close > 0.0) {
+            vec2 to; vec2 p2 = v_at.xz * 84.0 + (texture(t_detail, v_at.xz / 0.9).xy - 0.5) * 7.0; vec3 m = strewing(p2, 0.0, to); float star = m.x * (1.0 + 0.45 * cos(6.0 * atan(to.y, to.x) + 6.28 * m.z)); float tip = 1.0 - smoothstep(0.05, 0.85, star);
+            float clump = texture(t_detail, v_at.xz / 0.62).b; float deep = (0.52 + 0.85 * tip) * (0.80 + 0.40 * m.z) * (0.62 + 0.76 * clump); float soft = min(moss + bog * 0.8 + 0.3, 1.0) * close; grainy = mix(grainy, deep * 1.05, soft); lean = -to * 0.5 * soft * (1.0 - smoothstep(0.2, 0.6, trodden(v_at.xz))); base *= mix(1.0, deep * 1.05, close * 0.7); }
+#endif
+        vec3 pale = vec3(0.128, 0.136, 0.102);
+#ifdef SMALL
+        // (reindeer lichen lies in cushions of a hand's breadth, pale on their tops, full of fine holes)
+        if (close > 0.0 && lichen > 0.02) { vec2 to2; vec3 c2 = strewing(v_at.xz * 12.0 + (texture(t_detail, v_at.xz / 1.9).xy - 0.494) * 7.0 + (texture(t_detail, v_at.xz / 0.41).xy - 0.494) * 1.6, 0.0, to2); float dome = (1.0 - smoothstep(0.05, 0.45 + 0.55 * c2.z, c2.x)) * (0.45 + 0.55 * fract(c2.z * 7.7)); float holes = texture(t_detail, v_at.xz / 0.062).b; pale *= mix(1.0, (0.42 + 1.05 * dome) * (0.80 + 0.40 * c2.z) * (0.50 + 1.05 * holes), close); lean = mix(lean, -to2 * 0.8 * close, lichen); grainy = mix(grainy, 1.0, lichen * close); }
+#endif
+        base = mix(base, base * vec3(0.72, 0.62, 0.50), smoothstep(0.78, 0.95, s.r)); base = mix(base, moss_c * grainy, moss * 0.88); base = mix(base, pale * grainy, lichen * 0.86); base = mix(base, peat * grainy, bog * 0.9);
         c += (k.y + k.z) * base;
     }
     c += k.w * u_layer[3].rgb;
-    // a path: bare earth, roots and needles, its edges ragged
-    float way = trodden(v_at.xz); way = smoothstep(0.30, 0.62, way + 0.35 * (fine.b - 0.5)); c = mix(c, mix(vec3(0.088, 0.062, 0.040), vec3(0.046, 0.033, 0.022), texture(t_detail, v_at.xz / 1.3).b), way * 0.9);
-    float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0); n = normalize(n + vec3(g.x, 0.0, g.y));
+    // a path: bare earth, its edges ragged
+    float way = trodden(v_at.xz); if (way > 0.0) { float ragged = d < 60.0 ? texture(t_detail, v_at.zx / 0.9).b - 0.459 : 0.0; way = smoothstep(0.34, 0.56, way + 0.34 * (fine.b - 0.459) + 0.42 * ragged); }
+    if (way > 0.0) {
+        float worn = texture(t_detail, v_at.xz / 1.3).b; vec3 earth = mix(vec3(0.088, 0.062, 0.040), vec3(0.046, 0.033, 0.022), worn);
+#ifdef SMALL
+        // near by: needles and bits of bark, roots that feet have laid bare, and stones, one here and one there
+        float by = smoothstep(14.0, 4.0, d); if (by > 0.0) {
+            vec2 q1 = mat2(0.6, 0.8, -0.8, 0.6) * v_at.xz; vec2 q2 = mat2(0.9, -0.44, 0.44, 0.9) * v_at.xz; float litter = max(texture(t_detail, q1 / vec2(0.62, 0.055)).b, texture(t_detail, q2 / vec2(0.055, 0.70)).b); earth *= mix(1.0, 0.62 + 0.9 * texture(t_detail, v_at.xz / 0.29).b, by); earth = mix(earth, vec3(0.135, 0.078, 0.036) * (0.7 + 0.6 * worn), by * 0.75 * smoothstep(0.60, 0.72, litter));
+            float ridge = texture(t_detail, v_at.xz / 3.7 + 0.17).b + 0.06 * (texture(t_detail, v_at.xz / 0.5).b - 0.459); float root = (1.0 - smoothstep(0.006, 0.030, abs(ridge - 0.43))) * smoothstep(0.35, 0.62, nm.a); earth = mix(earth, vec3(0.105, 0.080, 0.058) * (0.6 + 0.8 * texture(t_detail, v_at.xz / 0.16).b), root * by); lean += (texture(t_detail, v_at.xz / 3.7 + 0.17).xy - 0.494) * 2.5 * root * by;
+            vec2 to; vec3 s = strewing(v_at.xz * 15.0 + (texture(t_detail, v_at.xz / 0.37).xy - 0.494) * 0.55, 0.0, to); float r1 = 0.14 + 0.24 * fract(s.z * 9.7); float stone = step(0.70, s.z) * (1.0 - smoothstep(r1 * 0.82, r1, s.x)); earth *= 1.0 - 0.45 * by * step(0.70, s.z) * (1.0 - smoothstep(r1, r1 * 1.5, s.x)) * (1.0 - stone); earth = mix(earth, vec3(0.150, 0.140, 0.126) * (0.55 + 0.7 * fract(s.z * 31.0)) * (0.7 + 0.6 * texture(t_detail, v_at.xz / 0.11).b), stone * by); lean -= to / r1 * 0.75 * stone * by;
+        }
+#endif
+        c = mix(c, earth, way * 0.92);
+    }
+    float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (d < 90.0 ? (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0) : vec2(0.0)) + lean; n = normalize(n + vec3(g.x, 0.0, g.y) * (1.0 - 0.6 * k.x) + turned * k.x);
     // wet at the water's edge
     float over = v_at.y - grid(t_water, v_at.xz); c *= mix(0.45, 1.0, smoothstep(0.0, 0.5, over));
     float wood = nm.a; float near_wood = wood * smoothstep(900.0, 60.0, d); float far_wood = wood * smoothstep(500.0, 2600.0, d); c = mix(c, u_wood, far_wood * 0.85);
     float shade = hill_shade(v_at.xz) * cloud_shade(v_at) * map_shade(v_at, n, dappled(v_at.xz, d));
     float open = mix(1.0, nm.b, 0.9) * mix(1.0, 0.55, wood); float l = sat(dot(n, sun.xyz));
-    vec3 lit = c / PI * (sunlight.rgb * shade * l + dome(n) * open);
+    vec3 lit = c / PI * (sunlight.rgb * shade * l + dome(n) * open * under_leaves(near_wood));
     if (k.w > 0.01) { vec3 h = normalize(sun.xyz - r / d); lit += k.w * sunlight.rgb * shade * l * 0.02 * pow(sat(dot(n, h)), 40.0); }
     o = vec4(in_air(lit, v_at), 1.0);
 }
@@ -268,7 +326,20 @@ void main() { vec3 n = normalize(v_n); vec4 mid = texture(t_detail, v_at.xz / 90
 </script>
 
 <script type="x-shader" id="water_f">
-in vec3 v_at; out vec4 o; uniform vec3 u_wood;
+in vec3 v_at; out vec4 o; uniform vec3 u_wood; uniform sampler2D t_seen; uniform highp sampler2D t_deep; uniform vec2 u_lens; uniform float u_highest, u_mirrors;
+// What of the picture itself mirrors: the way goes on from the water until something that is seen stands in it. How
+// much the answer is worth, too; on ends where the way leaves the picture or goes behind what is seen, for the land to
+// answer from there, or at -1 where nothing is left to ask. (A little beside the picture its edge still serves.)
+float ahead_of(vec3 q, out vec2 at) { vec4 c = view_to_clip * vec4(q, 1.0); at = c.xy / c.w * 0.5 + 0.5; if (c.w <= 0.0 || abs(at.x - 0.5) > 0.62 || at.y <= 0.0 || at.y >= 1.0) { return -1e9; } return c.w - u_lens.y / (textureLod(t_deep, vec2(clamp(at.x, 0.002, 0.998), at.y), 0.0).r * 2.0 - 1.0 + u_lens.x); }
+vec4 seen_in(vec3 from, vec3 way, float d, float jitter, out float on) {
+    float s = (0.5 + d * 0.008) * (0.75 + 0.5 * jitter); float was = 0.0; vec2 at; on = -1.0; float hid = -1.0;
+    for (int i = 0; i < 24; i++) { float over = ahead_of(from + way * s, at); if (over < -1e8) { on = s; break; }
+        if (over > 0.0 && over < 1.5 + 1.1 * (s - was)) {
+            float a = was; float b = s; for (int k = 0; k < 4; k++) { float c = 0.5 * (a + b); if (ahead_of(from + way * c, at) > 0.0) { b = c; } else { a = c; } } ahead_of(from + way * b, at); on = s;
+            return vec4(min(textureLod(t_seen, vec2(clamp(at.x, 0.002, 0.998), at.y), 0.0).rgb, vec3(60.0)), smoothstep(0.62, 0.52, abs(at.x - 0.5)) * smoothstep(1.0, 0.93, at.y));
+        } if (over > 0.0 && hid < 0.0) { hid = s; } was = s; s *= 1.42; if (from.y + way.y * s > u_highest) { break; } }
+    if (hid > 0.0) { on = hid; } return vec4(0.0);
+}
 void main() {
     float deep = v_at.y - grid(t_height, v_at.xz); if (deep < 0.0) { discard; }
     vec3 r = v_at - eye.xyz; float d = length(r); vec3 dir = r / d; float t = eye.w; float c = 4.0;
@@ -284,10 +355,11 @@ void main() {
     float f = 0.02 + 0.98 * pow(1.0 - sat(dot(-dir, n)), 5.0); vec3 m = reflect(dir, n); m.y = abs(m.y) + 0.004;
     // the land that mirrors in it
     float s = (4.0 + d * 0.02) * (0.75 + 0.5 * grain(gl_FragCoord.xy)); vec3 mirror = sky_at(normalize(m), 0.5); vec4 cl = clouds_at(normalize(m), 1.0); mirror = mirror * cl.a + cl.rgb; float hit = 0.0; vec3 q = v_at;
-    for (int i = 0; i < 26; i++) { q = v_at + m * s; if (abs(q.x) > land.x * 0.499 || abs(q.z) > land.x * 0.499) { break; } float wood = textureLod(t_normal, to_uv(q.xz), 1.0).a; float h = grid(t_height, q.xz) + wood * 11.0; if (q.y < h) { hit = 1.0; break; } s *= 1.24; }
+    float on = 1.0; vec4 seen = vec4(0.0); if (u_mirrors > 0.5) { seen = seen_in(v_at, normalize(m), d, grain(gl_FragCoord.xy), on); } if (seen.a < 1.0 && on > 0.0) for (int i = 0; i < 26; i++) { q = v_at + m * s; if (q.y > u_highest) { break; } if (abs(q.x) > land.x * 0.499 || abs(q.z) > land.x * 0.499) { break; } float h = texelFetch(t_height, ivec2((q.xz / land.x + 0.5) * (land.y - 1.0) + 0.5), 0).r; if (q.y < h + 11.0 && (q.y < h || q.y < h + 11.0 * textureLod(t_normal, to_uv(q.xz), 1.0).a)) { hit = 1.0; break; } s *= 1.24; }
     if (hit > 0.0) { vec4 nm = textureLod(t_normal, to_uv(q.xz), 2.0); vec3 n2; n2.xz = nm.xy * 2.0 - 1.0; n2.y = sqrt(max(0.02, 1.0 - dot(n2.xz, n2.xz))); vec4 k = textureLod(t_kinds, to_uv(q.xz), 3.0); vec3 a = mix(k.x * vec3(0.12) + (k.y + k.z) * vec3(0.06, 0.06, 0.035) + k.w * vec3(0.7), u_wood, nm.a * 0.9); vec3 lit = a / PI * mix(1.0, 0.6, nm.a) * (sunlight.rgb * hill_shade(q.xz) * cloud_shade(q) * sat(dot(n2, sun.xyz) * 0.7 + 0.2) + dome(n2) * 0.7); vec3 thru = air_through(s, v_at.y, q.y); mirror = mix(mirror, lit * thru + air_light(m) * (1.0 - thru), hit); }
+    mirror = mix(mirror, seen.rgb, seen.a);
     float shade = hill_shade(v_at.xz) * cloud_shade(v_at) * map_shade(v_at, vec3(0.0, 1.0, 0.0), wood_shade(v_at.xz, 0.0)); vec3 h = normalize(sun.xyz - dir); float nh = sat(dot(n, h)); float sharp = mix(900.0, 160.0, sat(d / 2500.0)); vec3 glint = sunlight.rgb * shade * f * (sharp + 8.0) / 25.0 * pow(nh, sharp) * 0.6;
-    float path = deep / max(0.25, -dir.y * 0.75 + 0.35); vec3 thru = exp(-path * vec3(0.62, 0.55, 0.85)); float left = lum(thru); vec3 body = vec3(0.010, 0.020, 0.016) * (sunlight.rgb * shade * max(sun.y, 0.0) + dome(vec3(0.0, 1.0, 0.0))) * 0.9;
+    float path = deep / max(0.25, -dir.y * 0.75 + 0.35); vec3 thru = exp(-path * vec3(0.62, 0.55, 0.85)); float left = lum(thru); vec3 body = vec3(0.0085, 0.0110, 0.0070) * (sunlight.rgb * shade * max(sun.y, 0.0) + dome(vec3(0.0, 1.0, 0.0))) * 0.9;
     float foam = smoothstep(0.05, 0.30, fast) * smoothstep(0.44, 0.62, texture(t_detail, v_at.xz / 2.9 - run * 0.34).b * 0.6 + texture(t_detail, v_at.zx / 0.9 - run.yx * 1.1).b * 0.4 + fast * 0.12);
     vec3 col = f * mirror + glint + (1.0 - f) * (1.0 - left) * body; float a = 1.0 - (1.0 - f) * left; vec3 white = vec3(0.75) / PI * (sunlight.rgb * shade * sat(sun.y) + dome(vec3(0.0, 1.0, 0.0))); col = mix(col, white, foam * 0.85); a = mix(a, 1.0, foam * 0.85);
     float edge = smoothstep(0.0, 0.07, deep); col *= edge; a *= edge; vec3 tr = air_through(d, eye.y, v_at.y); o = vec4(col * tr + air_light(dir) * (1.0 - tr) * a, a);
@@ -297,14 +369,18 @@ void main() {
 <script type="x-shader" id="mesh_v">
 layout(location = 0) in vec4 a_at; layout(location = 1) in vec4 a_nrm; layout(location = 2) in vec4 a_col;
 out vec3 v_twig; layout(location = 3) in vec4 a_inst; layout(location = 4) in vec4 a_more; // place, size; turn, lightness, how much of it is there, lean
-uniform mat4 u_clip; uniform float u_size; uniform float u_wind; out vec3 v_at; out vec3 v_n; out vec4 v_c; out vec2 v_open; out vec4 v_sky; out vec3 v_thru; out vec3 v_air;
+uniform mat4 u_clip; uniform float u_size; uniform float u_wind; out vec3 v_at; out vec3 v_n; out vec4 v_c; out vec2 v_open; out vec4 v_sky; out vec3 v_thru; out vec3 v_air; out vec3 v_own;
 void main() {
-    vec3 p = a_at.xyz * u_size; float s = sin(a_more.x); float c = cos(a_more.x); mat3 m = mat3(c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c); p = m * p * a_inst.w; v_n = m * a_nrm.xyz; vec3 tint = vec3(1.0);
-    if (u_wind > 0.9) { vec4 w = own_ways(a_more.x); p.xz = p.xz * mix(1.0, w.x, smoothstep(0.0, 1.0, abs(p.y))) + w.yz * p.y; if (a_col.a > 0.0) { tint = own_tint(w.w); } }
+    vec3 p = a_at.xyz * u_size; v_own = p; vec3 pn = a_nrm.xyz; float s = sin(a_more.x); float c = cos(a_more.x); mat3 m = mat3(c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c); bool lies = a_more.w > 0.525;
+    // (what leans or lies: its top goes over to where it is turned to, and a tree lies on any of its sides;
+    // trees lean by 0.55 or more, and old trunks, which are made lying, follow slopes of up to 0.503)
+    if (a_more.w != 0.0) { if (lies) { float r = fract(a_inst.x * 0.37 + a_inst.z * 0.19) * 6.2831853; mat3 own = mat3(cos(r), 0.0, sin(r), 0.0, 1.0, 0.0, -sin(r), 0.0, cos(r)); p = own * p; pn = own * pn; } float sl = sin(a_more.w); float cl = cos(a_more.w); p = vec3(p.x * cl + p.y * sl, p.y * cl - p.x * sl, p.z); pn = vec3(pn.x * cl + pn.y * sl, pn.y * cl - pn.x * sl, pn.z); }
+    p = m * p * a_inst.w; v_n = m * pn; vec3 tint = vec3(1.0);
+    if (u_wind > 0.9 && !lies) { vec4 w = own_ways(a_more.x); p.xz = p.xz * mix(1.0, w.x, smoothstep(0.0, 1.0, abs(p.y))) + w.yz * p.y; if (a_col.a > 0.0) { tint = own_tint(w.w); } }
     if (u_wind > 0.0) { float y = p.y; float t = eye.w; float g = 0.5 + 0.5 * sin(t * 0.6 + dot(a_inst.xz, vec2(0.021, 0.017))); p.xz += vec2(0.8, 0.45) * y * y * 0.0011 * u_wind * (g + 0.35 * sin(t * 2.1 + a_more.x * 9.0)); p += step(0.001, a_col.a) * 0.018 * u_wind * vec3(sin(t * 4.3 + p.y * 3.0 + p.x * 5.0), 0.6 * sin(t * 3.7 + p.z * 5.0), sin(t * 5.1 + p.y * 4.0)) * (0.4 + g); }
     v_twig = vec3(a_col.a * 1.275, a_nrm.w, a_col.a); v_at = a_inst.xyz + p; v_c = vec4(a_col.rgb * a_col.rgb * a_more.y * tint, step(0.001, a_col.a)); v_open = vec2(a_at.w, a_more.z); gl_Position = u_clip * vec4(v_at, 1.0);
 #ifndef SHADOW
-    v_sky = vec4(dome(normalize(v_n)), hill_shade(a_inst.xz) * cloud_shade(a_inst.xyz)); vec3 r = v_at - eye.xyz; float d = length(r); v_thru = air_through(d, eye.y, v_at.y); v_air = air_light(r / d) * (1.0 - v_thru);
+    v_sky = vec4(dome(normalize(v_n)) * under_leaves(textureLod(t_normal, to_uv(a_inst.xz), 0.0).a * exp(-0.12 * max(p.y, 0.0))), hill_shade(a_inst.xz) * cloud_shade(a_inst.xyz)); vec3 r = v_at - eye.xyz; float d = length(r); v_thru = air_through(d, eye.y, v_at.y); v_air = air_light(r / d) * (1.0 - v_thru);
 #endif
 }
 </script>
@@ -318,7 +394,20 @@ vec3 grown_over(vec3 own, vec3 n, float d) {
     float moss = smoothstep(0.52, 0.66, a * 0.5 + b * 0.2 + 0.42 * exp(-max(h, 0.0) * 1.6) + 0.10 * north) * smoothstep(0.22, 0.5, s.g); moss *= smoothstep(34.0, 22.0, d); own = mix(own, vec3(0.055, 0.078, 0.016) * (0.5 + 1.1 * b), moss * 0.9);
     float grey = smoothstep(0.50, 0.60, a * 0.55 + b * 0.45 + 0.05 * north) * smoothstep(0.3, 1.6, h) * (1.0 - 0.6 * smoothstep(9.0, 18.0, h)); return mix(own, mix(vec3(0.165, 0.185, 0.150), vec3(0.190, 0.200, 0.070), step(0.62, b) * 0.6) * (0.7 + 0.6 * b), grey * 0.62 * (1.0 - moss) * smoothstep(34.0, 22.0, d));
 }
-in vec3 v_n; in vec4 v_c; in vec2 v_open; in vec3 v_twig; in vec4 v_sky; in vec3 v_thru; in vec3 v_air; out vec4 o;
+in vec3 v_n; in vec4 v_c; in vec2 v_open; in vec3 v_twig; in vec4 v_sky; in vec3 v_thru; in vec3 v_air; in vec3 v_own; out vec4 o;
+// Wood that lies or stands dead: cracks along it and splinters between them, and moss with its shoots where it has grown
+// over; clods where it is earth. (at: along it, and round it)
+vec3 dead_wood(vec3 own, inout vec3 n, float d) {
+    float moss = smoothstep(0.02, 0.30, (own.g - own.r) / max(own.g, 0.001)); float l = max(0.0, log2(d * 0.45)); bool log_ = u_tree < 3.5; vec2 at = log_ ? vec2(v_own.x, atan(v_own.z, v_own.y)) : vec2(v_own.y, atan(v_own.z, v_own.x)); vec2 to; float soft = textureLod(t_detail, v_at.xz * 0.83 + v_at.y * 0.61, l).b;
+    float fibre = textureLod(t_detail, vec2(at.x * 0.23, at.y * 1.9), l).b * 0.5 + textureLod(t_detail, vec2(at.x * 0.62, at.y * 5.3), l).b * 0.5; vec3 wood = own * (0.50 + 1.05 * fibre); float near = smoothstep(13.0, 3.0, d);
+#ifdef SMALL
+    if (near > 0.0) {
+        vec3 k = strewing(vec2((at.y / 6.2831853 + 0.5) * 24.0 + (soft - 0.46) * 1.6, at.x * 1.7 + (fibre - 0.46) * 2.0), 24.0, to); wood *= mix(1.0, mix(0.30, 1.0, smoothstep(0.02, 0.20, k.y)) * (0.78 + 0.44 * k.z), near * 0.85);
+        vec2 q = (abs(n.y) > 0.5 ? v_at.xz : abs(n.x) > abs(n.z) ? v_at.zy : v_at.xy) * 78.0 + (soft - 0.46) * 5.0; vec3 s = strewing(q, 0.0, to); float tip = 1.0 - smoothstep(0.05, 0.85, s.x * (1.0 + 0.45 * cos(6.0 * atan(to.y, to.x) + 6.28 * s.z))); own *= mix(1.0, (0.48 + 0.95 * tip) * (0.78 + 0.44 * s.z), near); n = normalize(n - vec3(to.x, 0.0, to.y) * 0.45 * near * moss);
+    }
+#endif
+    return mix(wood, own * (0.45 + 1.15 * soft), moss);
+}
 void main() {
     if (v_open.y < 1.0 && grain(gl_FragCoord.xy) >= v_open.y) { discard; }
     vec3 s = spray(v_twig); float a = s.b < 0.0 ? cover(v_twig) : s.r;
@@ -328,14 +417,18 @@ void main() {
 #ifdef HARD
     if (a < 0.5) { discard; }
 #endif
-    vec3 n = normalize(v_n); vec3 dir = normalize(v_at - eye.xyz); if (v_c.a < 0.5 && dot(n, dir) > 0.0) { n = -n; }
+    vec3 n = normalize(v_n); float d_eye = distance(v_at, eye.xyz); vec3 dir = (v_at - eye.xyz) / d_eye; if (v_c.a < 0.5 && dot(n, dir) > 0.0) { n = -n; }
     // stones are green with moss from above, more so in the shade of a wood that is not dry
-    vec3 own = v_c.rgb; if (u_tree > 1.5) { own *= 0.80 + 0.40 * texture(t_detail, vec2(v_at.y * 1.9 + v_at.x * 0.13, (v_at.x + v_at.z) * 0.31)).b; } else if (u_through <= 0.0) { float c1 = texture(t_detail, v_at.xz / 0.83 + v_at.y * 0.9).b; float c2 = texture(t_detail, v_at.zx / 0.31 + v_at.y * 1.7).b; own = mix(own, vec3(0.21, 0.215, 0.195), smoothstep(0.50, 0.58, c1) * 0.75); own = mix(own, vec3(0.185, 0.200, 0.040), smoothstep(0.60, 0.66, c2 * 0.6 + c1 * 0.4) * 0.8); own = mix(own, vec3(0.035), smoothstep(0.34, 0.28, c2) * 0.5);  vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; float wood = textureLod(t_normal, to_uv(v_at.xz), 0.0).a; float p = texture(t_detail, v_at.xz / 1.9 + v_at.y * 0.21).b; own = mix(own, vec3(0.066, 0.086, 0.016) * (0.55 + 0.9 * texture(t_detail, v_at.xz / 0.37).b), smoothstep(0.0, 0.5, n.y + 1.6 * (p - 0.5) - 0.5 + 0.7 * wood * smoothstep(0.1, 0.5, s.g)) * wood); }
+    vec3 own = v_c.rgb; if (u_tree > 2.5) { own = dead_wood(own, n, d_eye); } else if (u_tree > 1.5) { own *= 0.80 + 0.40 * texture(t_detail, vec2(v_at.y * 1.9 + v_at.x * 0.13, (v_at.x + v_at.z) * 0.31)).b; } else if (u_through <= 0.0) { float c1 = texture(t_detail, v_at.xz / 0.83 + v_at.y * 0.9).b; float c2 = texture(t_detail, v_at.zx / 0.31 + v_at.y * 1.7).b; own = mix(own, vec3(0.21, 0.215, 0.195), smoothstep(0.50, 0.58, c1) * 0.75); own = mix(own, vec3(0.185, 0.200, 0.040), smoothstep(0.60, 0.66, c2 * 0.6 + c1 * 0.4) * 0.8); own = mix(own, vec3(0.035), smoothstep(0.34, 0.28, c2) * 0.5);  vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; float wood = textureLod(t_normal, to_uv(v_at.xz), 0.0).a; float p = texture(t_detail, v_at.xz / 1.9 + v_at.y * 0.21).b; own = mix(own, vec3(0.066, 0.086, 0.016) * (0.55 + 0.9 * texture(t_detail, v_at.xz / 0.37).b), smoothstep(0.0, 0.5, n.y + 1.6 * (p - 0.5) - 0.5 + 0.7 * wood * smoothstep(0.1, 0.5, s.g)) * wood); }
     // bark is furrowed along the trunk; a birch's has dark scars across it
     else if (v_c.a < 0.5) {
         float d = distance(v_at, eye.xyz); own = grown_over(own, n, d); float near = 1.0 - smoothstep(18.0, 45.0, d); if (near > 0.0) {
             float turn = atan(n.z, n.x); float l = max(0.0, log2(d * 0.45)); float white = smoothstep(0.16, 0.30, own.g); float a = textureLod(t_detail, vec2(turn * 0.42, v_at.y * 0.16), l).b; float b = textureLod(t_detail, vec2(turn * 0.95 + 0.3, v_at.y * 0.55), l).b;
             float rough = 0.42 + 1.15 * smoothstep(0.30, 0.66, a * 0.6 + b * 0.4); float scar = smoothstep(0.56, 0.66, 0.70 * textureLod(t_detail, vec2(turn * 0.045, v_at.y * 3.4), l).b + 0.30 * textureLod(t_detail, vec2(turn * 0.15 + 0.6, v_at.y * 11.0), l).b); own *= mix(1.0, mix(rough, 1.0 - 0.78 * scar, white), near);
+#ifdef SMALL
+            // (from a few steps off its plates are seen, and the cracks between them; less so up where a pine's bark is thin and red)
+            float close = smoothstep(9.0, 2.5, d) * (1.0 - white) * (1.0 - smoothstep(0.35, 0.8, abs(n.y))); if (close > 0.0) { vec2 to; vec3 m = strewing(vec2((turn / 6.2831853 + 0.5) * 30.0 + 0.9 * (a - 0.5), v_at.y * 7.0 + 1.6 * (b - 0.5)), 30.0, to); float thin = smoothstep(1.9, 2.8, own.r / max(own.b, 0.004)) * 0.5; own *= mix(1.0, mix(0.34, 1.0, smoothstep(0.02, 0.22, m.y)) * (0.80 + 0.45 * m.z), close * (1.0 - thin)); }
+#endif
         }
     }
     float shade = v_sky.a * map_shade(v_at, n * 2.0 + sun.xyz * 3.0, 1.0);
@@ -426,7 +519,7 @@ void main() {
 
 <script type="x-shader" id="grass_v">
 layout(location = 0) in vec4 a_blade; layout(location = 1) in vec4 a_root; layout(location = 2) in vec4 a_block; // side, up, bend, which; root in the block, turn, chance
-uniform vec3 u_grass, u_berry, u_heather; uniform float u_plants; uniform sampler2D t_site; out vec3 v_at; out vec3 v_c; out vec3 v_n; out float v_up;
+uniform vec3 u_grass, u_berry, u_heather; uniform float u_plants, u_plain; uniform sampler2D t_site; out vec3 v_at; out vec3 v_c; out vec3 v_n; out float v_up;
 void main() {
     vec2 r = a_block.xy + a_root.xy * a_block.z; vec2 u = to_uv(r); vec4 k = textureLod(t_kinds, u, 0.0); vec4 nm = textureLod(t_normal, u, 0.0); float d = distance(r, eye.xz); float y = grid(t_height, r); float over = y - grid(t_water, r);
     float n1 = textureLod(t_detail, r / 17.0, 0.0).b; float n2 = textureLod(t_detail, r.yx / 53.0, 0.0).b; float soil = k.y + k.z; float there = soil * step(a_root.w, soil * 1.25 - 0.2) * step(0.12, over) * smoothstep(a_block.w, a_block.w * 0.7, d + 9.0 * a_root.w);
@@ -435,7 +528,7 @@ void main() {
     // (near by the shrubs of the floor stand there themselves; barren and boggy ground has less grass)
     vec2 s = textureLod(t_site, r / land.x + 0.5, 0.0).rg; if (berry + heath > 0.5) { there *= smoothstep(0.55, 0.95, d / max(u_plants, 1.0) + 0.25 * (a_root.w - 0.5)); } there *= step(a_root.w * 0.9, smoothstep(-0.12, 0.42, s.r)); there *= 1.0 - smoothstep(0.25, 0.55, trodden(r));
     float high = berry > 0.5 ? 0.20 : (heath > 0.5 ? 0.26 : 0.30 + 0.35 * smoothstep(0.45, 0.62, n2)); float wide = berry > 0.5 ? 0.035 : (heath > 0.5 ? 0.013 : 0.0065); high *= (0.6 + 0.8 * fract(a_root.w * 7.31)) * there; wide *= 1.0 + d * 0.045;
-    float t = eye.w; float up = a_blade.y; float a = a_root.z; vec2 along = vec2(cos(a), sin(a)); vec2 side = vec2(-along.y, along.x); float w = berry > 0.5 ? sin(up * 2.9 + 0.25) : 1.0 - up * 0.85; float g = 0.5 + 0.5 * sin(t * 1.3 + dot(r, vec2(0.31, 0.22))); vec2 blow = vec2(0.8, 0.45) * (0.09 + 0.08 * g + 0.012 * sin(t * 3.1 + a_root.w * 40.0));
+    float t = eye.w; float up = a_blade.y; float a = a_root.z; vec2 along = vec2(cos(a), sin(a)); vec2 side = vec2(-along.y, along.x); float w = u_plain > 0.5 ? (1.0 - up) * 1.15 : berry > 0.5 ? sin(up * 2.9 + 0.25) : 1.0 - up * 0.85; float g = 0.5 + 0.5 * sin(t * 1.3 + dot(r, vec2(0.31, 0.22))); vec2 blow = vec2(0.8, 0.45) * (0.09 + 0.08 * g + 0.012 * sin(t * 3.1 + a_root.w * 40.0));
     vec2 off = side * a_blade.x * wide * w + along * a_blade.z * up * up * high * 0.9 + blow * up * up * high; vec3 p = vec3(r.x + off.x, y - 0.02 + up * high * (1.0 - 0.25 * a_blade.z * up), r.y + off.y); v_at = p; v_up = up;
     vec3 n; n.xz = nm.xy * 2.0 - 1.0; n.y = sqrt(max(0.02, 1.0 - dot(n.xz, n.xz))); v_n = normalize(n + 0.45 * vec3(along.x, 0.0, along.y)); v_c = (berry > 0.5 ? u_berry : (heath > 0.5 ? u_heather : u_grass)) * (0.65 + 0.7 * fract(a_root.w * 13.7)) * mix(0.45, 1.25, up);
     gl_Position = there > 0.0 ? view_to_clip * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
@@ -450,10 +543,51 @@ void main() { float shade = hill_shade(v_at.xz) * cloud_shade(v_at) * map_shade(
 in vec2 uv; out vec4 o; uniform sampler2D u_from; uniform vec2 u_step; uniform float u_first;
 void main() { vec3 c = vec3(0.0); for (int i = 0; i < 4; i++) { vec2 q = vec2((i & 1) == 0 ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0); vec3 s = min(texture(u_from, uv + q * u_step).rgb, vec3(60.0)); if (u_first > 0.0) { s *= smoothstep(0.8, 4.0, lum(s) * sun.w); } c += s; } o = vec4(c * 0.25, 1.0); }
 </script>
-<script type="x-shader" id="tone_f">
-in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow; uniform float u_fade;
+<script type="x-shader" id="steady_f">
+// One picture out of several. Each is drawn a part of a pixel beside the last; here they are laid one over the other, each
+// place where it was then, so that there is more in the whole than in any of them: thin twigs are whole and flicker less.
+// What was there before and does not go with what is there now is left behind. (u_share: how much the new one counts;
+// u_loose: nothing moves meanwhile, a picture is being saved, and all of them are kept)
+in vec2 uv; out vec4 o; uniform sampler2D u_from, u_past; uniform highp sampler2D t_deep; uniform mat4 u_then; uniform vec4 u_size; uniform vec2 u_lens; uniform float u_share, u_loose;
+vec3 squeeze(vec3 c) { return c / (1.0 + lum(c) * sun.w); }
+vec3 release(vec3 c) { return c / max(1.0 - lum(c) * sun.w, 0.004); }
+// (between its places, along a curve that keeps edges)
+vec3 past(vec2 at) {
+    vec2 n = vec2(textureSize(u_past, 0)); vec2 p = at * n; vec2 c = floor(p - 0.5) + 0.5; vec2 f = p - c; vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f); vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)); vec2 w3 = f * f * (-0.5 + 0.5 * f); vec2 w12 = w1 + w2; vec2 t0 = (c - 1.0) / n; vec2 t3 = (c + 2.0) / n; vec2 t12 = (c + w2 / w12) / n;
+    vec4 s = vec4(textureLod(u_past, vec2(t12.x, t0.y), 0.0).rgb, 1.0) * w12.x * w0.y + vec4(textureLod(u_past, vec2(t0.x, t12.y), 0.0).rgb, 1.0) * w0.x * w12.y + vec4(textureLod(u_past, t12, 0.0).rgb, 1.0) * w12.x * w12.y + vec4(textureLod(u_past, vec2(t3.x, t12.y), 0.0).rgb, 1.0) * w3.x * w12.y + vec4(textureLod(u_past, vec2(t12.x, t3.y), 0.0).rgb, 1.0) * w12.x * w3.y; return max(s.rgb / s.a, 0.0);
+}
 void main() {
-    vec3 c = texture(u_from, uv).rgb + textureLod(u_glow, uv, 0.0).rgb * 0.10; c *= sun.w; vec2 q = uv - 0.5; c *= 1.0 - 0.45 * dot(q, q);
+    vec2 at = uv * u_size.xy + u_size.zw; ivec2 mid = ivec2(floor(at)); ivec2 top = ivec2(u_size.xy) - 1; vec4 sum = vec4(0.0); vec3 m1 = vec3(0.0); vec3 m2 = vec3(0.0); float z = 1.0;
+    for (int k = 0; k < 5; k++) { ivec2 q = mid + ivec2(k == 1 ? 1 : k == 2 ? -1 : 0, k == 3 ? 1 : k == 4 ? -1 : 0); vec2 r = vec2(q) + 0.5 - at; q = clamp(q, ivec2(0), top); vec3 c = squeeze(min(texelFetch(u_from, q, 0).rgb, vec3(90.0))); sum += vec4(c, 1.0) * (exp(-6.0 * dot(r, r)) + 1e-5); m1 += c; m2 += c * c; z = min(z, texelFetch(t_deep, q, 0).r); }
+    vec3 now = sum.rgb / sum.a; if (u_share >= 1.0) { o = vec4(release(now), 1.0); return; }
+    float far = u_lens.y / (z * 2.0 - 1.0 + u_lens.x); vec3 dir = (clip_to_dir * vec4(at / u_size.xy * 2.0 - 1.0, 0.0, 1.0)).xyz; vec4 was = u_then * vec4(eye.xyz + dir * far, 1.0); vec2 then = was.xy / was.w * 0.5 + 0.5; if (was.w <= 0.0 || min(then.x, then.y) < 0.0 || max(then.x, then.y) > 1.0) { o = vec4(release(now), 1.0); return; }
+    vec3 h = u_loose > 0.5 ? squeeze(texelFetch(u_past, ivec2(gl_FragCoord.xy), 0).rgb) : squeeze(past(then)); if (u_loose < 0.5) { m1 /= 5.0; vec3 wide = sqrt(max(m2 / 5.0 - m1 * m1, 0.0)) * 1.1 + 0.002; vec3 v = h - m1; vec3 a = abs(v) / wide; float over = max(a.x, max(a.y, a.z)); if (over > 1.0) { h = m1 + v / over; } }
+    o = vec4(release(mix(h, now, u_share)), 1.0);
+}
+</script>
+<script type="x-shader" id="bright_f">
+// how bright it is where one looks, as the eye has got used to it: a small picture of logarithms, followed slowly
+in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow; uniform vec3 u_now;
+void main() {
+    float s = 0.0; for (int k = 0; k < 16; k++) { vec2 q = fract(vec2(0.7548777, 0.5698403) * (float(k) + 16.0 * u_now.x) + grain(gl_FragCoord.xy)) - 0.5; s += log2(clamp(lum(textureLod(u_from, uv + q * u_now.yz, 0.0).rgb) * sun.w, 0.004, 8.0)); }
+    o = vec4(s / 16.0, 0.0, 0.0, 1.0);
+}
+</script>
+<script type="x-shader" id="tone_f">
+in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow, u_bright; uniform float u_fade, u_edge;
+// What several pictures together have lost of an edge is given back, and no more than lies beside it.
+vec3 edged() {
+    vec3 c = texture(u_from, uv).rgb; if (u_edge <= 0.0) { return c; } vec2 e = 1.0 / vec2(textureSize(u_from, 0)); vec3 a = texture(u_from, uv + vec2(e.x, 0.0)).rgb; vec3 b = texture(u_from, uv - vec2(e.x, 0.0)).rgb; vec3 d = texture(u_from, uv + vec2(0.0, e.y)).rgb; vec3 f = texture(u_from, uv - vec2(0.0, e.y)).rgb;
+    vec3 low = min(c, min(min(a, b), min(d, f))); vec3 top = max(c, max(max(a, b), max(d, f))); return clamp(c + (c - 0.25 * (a + b + d + f)) * u_edge, low, top);
+}
+// The eye gets used to the shade of a wood, about half the way; and a little of it in each part of what one sees, so
+// that there is something to see under the trees and in the sky over them at once.
+float used_to() {
+    vec2 e = vec2(1.6 / 64.0, 1.6 / 36.0); float near = 0.0; for (int k = 0; k < 9; k++) { vec2 q = vec2(k % 3, k / 3) - 1.0; near += textureLod(u_bright, uv + q * e, 1.0).r * (q.x == 0.0 ? 0.5 : 0.25) * (q.y == 0.0 ? 0.5 : 0.25); }
+    float all = textureLod(u_bright, vec2(0.5), 9.0).r; return exp2(clamp((-2.7 - all) * 0.60, 0.0, 1.15) + clamp((all - near) * 0.18, -0.4, 0.55));
+}
+void main() {
+    vec3 c = edged() + textureLod(u_glow, uv, 0.0).rgb * 0.10; c *= sun.w * used_to(); vec2 q = uv - 0.5; c *= 1.0 - 0.45 * dot(q, q);
     // a film's curve (Hable's fit of ACES, as Narkowicz has it), the colours kept apart
     c = mat3(0.84, 0.08, 0.08, 0.07, 0.86, 0.07, 0.05, 0.07, 0.88) * c; c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); c = mix(vec3(lum(c)), c, 1.14);
     c = mix(12.92 * c, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); o = vec4((c + (grain(gl_FragCoord.xy) - 0.5) / 255.0) * u_fade, 1.0);

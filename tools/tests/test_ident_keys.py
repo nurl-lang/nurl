@@ -32,6 +32,23 @@ def normalize_ir(ir: str, names: list[str], marked: bool) -> str:
     return out
 
 
+class SummaryFieldsTest(unittest.TestCase):
+    """Two fields of a function's summary with one number are one field: what is merged into the
+    one is read as the other's, and nothing else says so."""
+
+    def test_no_two_fields_of_a_summary_share_a_number(self):
+        src = (ROOT / 'compiler/nurlc.nu').read_text()
+        fields = re.findall(r'^: i (SM_[A-Z0-9_]+) (\d+)', src, re.M)
+        width = int(dict(fields)['SM_W'])
+        seen = {}
+        for name, number in fields:
+            if name == 'SM_W':
+                continue
+            self.assertNotIn(number, seen, f'{name} and {seen.get(number)} are both {number}')
+            self.assertLess(int(number), width, f'{name} is past SM_W')
+            seen[number] = name
+
+
 class IdentKeysSweepTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
