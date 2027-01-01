@@ -279,15 +279,27 @@ void main() {
         // near by: the shoots of moss, each with light on its tip and shade round its foot
         float close = smoothstep(8.0, 2.2, d); if (close > 0.0) {
             vec2 to; vec2 p2 = v_at.xz * 84.0 + (texture(t_detail, v_at.xz / 0.9).xy - 0.5) * 7.0; vec3 m = strewing(p2, 0.0, to); float star = m.x * (1.0 + 0.45 * cos(6.0 * atan(to.y, to.x) + 6.28 * m.z)); float tip = 1.0 - smoothstep(0.05, 0.85, star);
-            float clump = texture(t_detail, v_at.xz / 0.62).b; float deep = (0.52 + 0.85 * tip) * (0.80 + 0.40 * m.z) * (0.62 + 0.76 * clump); float soft = min(moss + bog * 0.8 + 0.3, 1.0) * close; grainy = mix(grainy, deep * 1.05, soft); lean = -to * 0.5 * soft; base *= mix(1.0, deep * 1.05, close * 0.7); }
+            float clump = texture(t_detail, v_at.xz / 0.62).b; float deep = (0.52 + 0.85 * tip) * (0.80 + 0.40 * m.z) * (0.62 + 0.76 * clump); float soft = min(moss + bog * 0.8 + 0.3, 1.0) * close; grainy = mix(grainy, deep * 1.05, soft); lean = -to * 0.5 * soft * (1.0 - smoothstep(0.2, 0.6, trodden(v_at.xz))); base *= mix(1.0, deep * 1.05, close * 0.7); }
 #endif
         base = mix(base, base * vec3(0.72, 0.62, 0.50), smoothstep(0.78, 0.95, s.r)); base = mix(base, moss_c * grainy, moss * 0.88); base = mix(base, vec3(0.118, 0.124, 0.098) * grainy, lichen * 0.80); base = mix(base, peat * grainy, bog * 0.9);
         c += (k.y + k.z) * base;
     }
     c += k.w * u_layer[3].rgb;
-    // a path: bare earth, roots and needles, its edges ragged
-    float way = trodden(v_at.xz); way = smoothstep(0.30, 0.62, way + 0.35 * (fine.b - 0.5)); if (way > 0.0) { c = mix(c, mix(vec3(0.088, 0.062, 0.040), vec3(0.046, 0.033, 0.022), texture(t_detail, v_at.xz / 1.3).b), way * 0.9); }
-    float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (d < 90.0 ? (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0) : vec2(0.0)) + lean * (1.0 - way * 0.8); n = normalize(n + vec3(g.x, 0.0, g.y) * (1.0 - 0.6 * k.x) + turned * k.x);
+    // a path: bare earth, its edges ragged
+    float way = trodden(v_at.xz); if (way > 0.0) { float ragged = d < 60.0 ? texture(t_detail, v_at.zx / 0.9).b - 0.459 : 0.0; way = smoothstep(0.34, 0.56, way + 0.34 * (fine.b - 0.459) + 0.42 * ragged); }
+    if (way > 0.0) {
+        float worn = texture(t_detail, v_at.xz / 1.3).b; vec3 earth = mix(vec3(0.088, 0.062, 0.040), vec3(0.046, 0.033, 0.022), worn);
+#ifdef SMALL
+        // near by: needles and bits of bark, roots that feet have laid bare, and stones, one here and one there
+        float by = smoothstep(14.0, 4.0, d); if (by > 0.0) {
+            vec2 q1 = mat2(0.6, 0.8, -0.8, 0.6) * v_at.xz; vec2 q2 = mat2(0.9, -0.44, 0.44, 0.9) * v_at.xz; float litter = max(texture(t_detail, q1 / vec2(0.62, 0.055)).b, texture(t_detail, q2 / vec2(0.055, 0.70)).b); earth *= mix(1.0, 0.62 + 0.9 * texture(t_detail, v_at.xz / 0.29).b, by); earth = mix(earth, vec3(0.135, 0.078, 0.036) * (0.7 + 0.6 * worn), by * 0.75 * smoothstep(0.60, 0.72, litter));
+            float ridge = texture(t_detail, v_at.xz / 3.7 + 0.17).b + 0.06 * (texture(t_detail, v_at.xz / 0.5).b - 0.459); float root = (1.0 - smoothstep(0.006, 0.030, abs(ridge - 0.43))) * smoothstep(0.35, 0.62, nm.a); earth = mix(earth, vec3(0.105, 0.080, 0.058) * (0.6 + 0.8 * texture(t_detail, v_at.xz / 0.16).b), root * by); lean += (texture(t_detail, v_at.xz / 3.7 + 0.17).xy - 0.494) * 2.5 * root * by;
+            vec2 to; vec3 s = strewing(v_at.xz * 15.0 + (texture(t_detail, v_at.xz / 0.37).xy - 0.494) * 0.55, 0.0, to); float r1 = 0.14 + 0.24 * fract(s.z * 9.7); float stone = step(0.70, s.z) * (1.0 - smoothstep(r1 * 0.82, r1, s.x)); earth *= 1.0 - 0.45 * by * step(0.70, s.z) * (1.0 - smoothstep(r1, r1 * 1.5, s.x)) * (1.0 - stone); earth = mix(earth, vec3(0.150, 0.140, 0.126) * (0.55 + 0.7 * fract(s.z * 31.0)) * (0.7 + 0.6 * texture(t_detail, v_at.xz / 0.11).b), stone * by); lean -= to / r1 * 0.75 * stone * by;
+        }
+#endif
+        c = mix(c, earth, way * 0.92);
+    }
+    float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (d < 90.0 ? (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0) : vec2(0.0)) + lean; n = normalize(n + vec3(g.x, 0.0, g.y) * (1.0 - 0.6 * k.x) + turned * k.x);
     // wet at the water's edge
     float over = v_at.y - grid(t_water, v_at.xz); c *= mix(0.45, 1.0, smoothstep(0.0, 0.5, over));
     float wood = nm.a; float near_wood = wood * smoothstep(900.0, 60.0, d); float far_wood = wood * smoothstep(500.0, 2600.0, d); c = mix(c, u_wood, far_wood * 0.85);
