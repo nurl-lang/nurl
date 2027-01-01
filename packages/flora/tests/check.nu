@@ -7,6 +7,7 @@ $ `src/grow.nu`
 $ `src/floor.nu`
 $ `src/pine.nu`
 $ `src/spruce.nu`
+$ `src/fallen.nu`
 
 : Tally { i bad }
 
@@ -331,8 +332,70 @@ $ `src/spruce.nu`
     ( say t again `and the same plant again` )
 }
 
+// How far a part reaches from 0, along each axis.
+@ reach Part p → V3 {
+    : ~ V3 far ( v3_all 0.0 )
+    : ~ i j 0
+    ~ < j ( part_vertices p ) { : V3 q ( at3 . p pos j ) = far @ V3 { ( f_max . far x ( float_abs . q x ) ) ( f_max . far y ( float_abs . q y ) ) ( f_max . far z ( float_abs . q z ) ) } = j + j 1 }
+    ^ far
+}
+
+// What has fallen: whole at every age and with few corners, as long as it was asked for, and lower the older it is.
+@ check_fallen inout Tally t → v {
+    : ~ b whole T
+    : ~ b fits T
+    : ~ b again T
+    : ~ b closed T
+    : ~ b bends T
+    : ~ i k 0
+    ~ <= k 10 {
+        : f age / # f k 10.0
+        : i around ? == k 0 1 ? == k 1 5 14
+        : f rows ? == k 0 0.0 5.0
+        : Mesh m ( mesh_of_part `log` ( fallen_log 5 6.0 0.2 age around rows ) 0 )
+        ? ( all_finite m ) {} { = whole F }
+        : V3 far ( reach ( vec_at [Part] . m parts 0 ) )
+        ? & > . far x 2.9 < . far x 3.4 {} { = fits F }
+        ? ( same_mesh m ( mesh_of_part `log` ( fallen_log 5 6.0 0.2 age around rows ) 0 ) ) {} { = again F }
+        // (round each torn end the last corner is the first one again)
+        : ( Vec f32 ) pos . ( vec_at [Part] . m parts 0 ) pos
+        : i n ? > around 5 around 5
+        : i up ? > # i * 6.0 rows 2 # i * 6.0 rows 2
+        : ~ i e 0
+        ~ < e 2 {
+            : i row * * e up + n 1
+            ? < ( v3_len ( v3_sub ( at3 pos row ) ( at3 pos + row n ) ) ) 0.000001 {} { = closed F }
+            // (and the end's middle is in the middle of its ring, where the trunk is said to be)
+            : ~ f side 0.0
+            : ~ i c 0
+            ~ < c n { = side + side / . ( at3 pos + row c ) z # f n = c + c 1 }
+            : f said ( log_bend 5 6.0 # f e )
+            : V3 middle ( at3 pos + * + up 1 + n 1 * e + n 2 )
+            ? & < ( float_abs - side said ) 0.05 < ( float_abs - . middle z said ) 0.00001 {} { = bends F }
+            = e + e 1
+        }
+        = k + k 1
+    }
+    : Mesh plate ( mesh_of_part `plate` ( root_plate 3 2.4 ) 0 )
+    : Mesh stump ( mesh_of_part `stump` ( broken_stump 3 2.0 0.17 ) 0 )
+    ? & ( all_finite plate ) ( all_finite stump ) {} { = whole F }
+    : V3 wide ( reach ( vec_at [Part] . plate parts 0 ) )
+    ? & > . wide x 1.0 < . wide x 2.6 {} { = fits F }
+    : V3 high ( reach ( vec_at [Part] . stump parts 0 ) )
+    ? & > . high y 1.6 < . high y 3.4 {} { = fits F }
+    ( say t whole `trunks that fell are whole at every age, and so are plates of roots and stumps` )
+    ( say t fits `they are as large as they were asked for` )
+    ( say t again `and the same ones again` )
+    ( say t closed `and there is no crack along them` )
+    ( say t bends `they bend as they are said to, and so do their ends` )
+    : V3 young ( reach ( fallen_log 5 6.0 0.2 0.3 14 5.0 ) )
+    : V3 old ( reach ( fallen_log 5 6.0 0.2 1.0 14 5.0 ) )
+    ( say t < . old y . young y `a trunk sinks as it rots` )
+}
+
 @ main → i {
     : ~ Tally t @ Tally { 0 }
+    ( check_fallen t )
     : Habitat lichen ( place 0.05 0.15 0.6 0.3 )
     : Habitat bilberry ( place 0.55 0.4 0.3 0.3 )
     : Habitat grove ( place 0.95 0.5 0.4 0.05 )
