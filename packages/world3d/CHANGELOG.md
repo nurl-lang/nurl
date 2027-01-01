@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.5.0] — 2027-01-01
+
+- Trees have fallen in the woods, at every age: some this year, with their needles on and the plate of their
+  roots on its edge, some bare, some silver, old trunks under moss and low ridges that were trunks once, and
+  stumps of those that broke. A few never came down and hang in a neighbour. One steps over what lies and
+  goes under what hangs (`src/fly_fallen.nu`).
+- Hares, tits and thrushes, black grouse, ducks and an eagle live there, and flies and horseflies come to who
+  stands still in the warm hours (`src/fly_beasts.nu`). Steps are heard as far as they carry, two metres when
+  one sneaks and over twenty at a run, and who hears them is off.
+- One sneaks with C held, on a phone with the button for down: low, slow and quiet.
+- There is sound, made in the page, nothing is fetched (`src/fly_sound.nu`): steps on moss, grass, earth, rock,
+  wood, water, bog and snow, breath that goes with how hard one has run, a groan where one hits a tree or the
+  ground, wind, birdsong, wings and the hum of flies. N turns it off and on.
+- Strides are long: 2.3 steps a second at a run, not six, over two metres each.
+- The page goes on where one was: seed, place, hour and way of going are kept in the visitor's own browser, for
+  the twelve worlds one was in last, and never sent (`src/fly_kept.nu`). "Begin again here" forgets a world.
+- Grasses as tall as reeds keep to the water and to wet ground. Twinflower carpets old spruce woods, polypody,
+  mosses and lichens grow on stones and bare rock, and reindeer lichen lies in cushions on dry heaths.
+
 ## [0.4.1] — 2027-01-01
 
 - Bare rock is split along long straight joints, each block a little lighter or darker than the next and

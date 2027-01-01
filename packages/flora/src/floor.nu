@@ -77,7 +77,7 @@ $ `herbs.nu`
         3 → @ FloorKind { ( string_from `juolukka` ) ( string_from `Vaccinium uliginosum` ) @ Build { Shrub } 0.40 0.50 9 0.022 0.62 ( v3 0.058 0.098 0.060 ) ( v3 0.30 0.075 0.030 ) ( v3 0.035 0.045 0.10 ) 4 0.10 0.50 0.62 0.98 0.4 0.55 @ Bloom { Lone } 0.009 0.0 1.0 0.0 }
         4 → @ FloorKind { ( string_from `kanerva` ) ( string_from `Calluna vulgaris` ) @ Build { Scale } 0.30 0.45 20 0.003 0.45 ( v3 0.058 0.072 0.026 ) ( v3 0.080 0.062 0.028 ) ( v3 0.30 0.12 0.24 ) 34 0.0 0.30 0.0 0.45 0.15 0.90 @ Bloom { Lone } 0.009 0.0 1.0 0.0 }
         5 → @ FloorKind { ( string_from `suopursu` ) ( string_from `Rhododendron tomentosum` ) @ Build { Shrub } 0.65 0.50 9 0.030 0.27 ( v3 0.050 0.078 0.030 ) ( v3 0.062 0.076 0.030 ) white 4 0.10 0.52 0.72 0.98 0.5 0.75 @ Bloom { Umbel } 0.03 0.0 1.0 0.0 }
-        6 → @ FloorKind { ( string_from `vanamo` ) ( string_from `Linnaea borealis` ) @ Build { Trail } 0.07 0.40 6 0.011 0.85 ( v3 0.050 0.090 0.024 ) ( v3 0.056 0.088 0.025 ) ( v3 0.62 0.36 0.42 ) 6 0.36 0.68 0.25 0.60 0.9 0.20 @ Bloom { Bells } 0.01 0.0 1.0 0.0 }
+        6 → @ FloorKind { ( string_from `vanamo` ) ( string_from `Linnaea borealis` ) @ Build { Twin } 0.10 0.50 14 0.0135 0.90 ( v3 0.050 0.090 0.024 ) ( v3 0.056 0.088 0.025 ) ( v3 0.62 0.36 0.42 ) 18 0.26 0.70 0.20 0.66 0.9 0.62 @ Bloom { Bells } 0.0125 0.0 1.0 0.0 }
         7 → @ FloorKind { ( string_from `käenkaali` ) ( string_from `Oxalis acetosella` ) @ Build { Trefoil } 0.08 0.36 26 0.017 1.15 ( v3 0.075 0.150 0.028 ) ( v3 0.095 0.135 0.028 ) white 4 0.66 1.0 0.30 0.78 1.0 0.95 @ Bloom { Lone } 0.022 0.0 1.0 0.0 }
         8 → @ FloorKind { ( string_from `oravanmarja` ) ( string_from `Maianthemum bifolium` ) @ Build { Broad } 0.13 0.36 12 0.050 0.68 ( v3 0.062 0.125 0.026 ) ( v3 0.30 0.23 0.030 ) white 6 0.42 0.92 0.25 0.70 0.9 0.42 @ Bloom { Spike } 0.005 0.0 1.0 0.0 }
         9 → @ FloorKind { ( string_from `kielo` ) ( string_from `Convallaria majalis` ) @ Build { Broad } 0.24 0.42 9 0.17 0.34 ( v3 0.052 0.112 0.026 ) ( v3 0.38 0.29 0.040 ) white 8 0.48 1.0 0.18 0.52 0.7 0.30 @ Bloom { Bells } 0.008 0.0 1.0 0.0 }
@@ -500,6 +500,126 @@ $ `herbs.nu`
                 ( blade leaf at top x ( v3_cross d x ) w 0.55 0.0 )
                 ( blade leaf at top ( v3_cross d x ) x w 0.55 0.0 )
             }
+            Twin → {
+                : V3 d ( __away l 0.0 0.05 )
+                : V3 x ( v3_cross d ( v3 0.0 1.0 0.0 ) )
+                : ~ i j 0
+                ~ < j 7 {
+                    : V3 q ( v3_add ( v3_mad at d * 0.034 # f j ) ( v3 0.0 ( luck l 0.010 0.020 ) 0.0 ) )
+                    ( __flat leaf l q ( v3_unit ( v3_add x ( v3 0.0 0.30 0.0 ) ) ) * ( luck l 1.0 1.35 ) . t leaf . t slim )
+                    ( __flat leaf l q ( v3_unit ( v3_sub ( v3 0.0 0.30 0.0 ) x ) ) * ( luck l 1.0 1.35 ) . t leaf . t slim )
+                    = j + j 1
+                }
+                ( stick stem ( v3_add at ( v3 0.0 0.008 0.0 ) ) ( v3_add ( v3_mad at d 0.21 ) ( v3 0.0 0.010 0.0 ) ) 0.0008 0.0005 3 )
+                // the stalk, its fork, and a bell nodding at each end: pale without, a deeper pink at the mouth
+                ? & > left 1 < ( luck l 0.0 1.0 ) 0.75 {
+                    = left - left 2
+                    : V3 foot ( v3_mad at d ( luck l 0.04 0.16 ) )
+                    : V3 fork ( v3_add foot ( v3 ( luck l -0.012 0.012 ) high ( luck l -0.012 0.012 ) ) )
+                    ( stick stem foot fork 0.0007 0.0005 3 )
+                    : f turn ( luck l 0.0 6.28 )
+                    : ~ f s -1.0
+                    ~ < s 2.0 {
+                        : V3 o @ V3 { * s ( float_cos turn ) 0.0 * s ( float_sin turn ) }
+                        : V3 knee ( v3_add ( v3_mad fork o 0.010 ) ( v3 0.0 0.012 0.0 ) )
+                        : V3 tip ( v3_add ( v3_mad fork o 0.016 ) ( v3 0.0 0.007 0.0 ) )
+                        ( stick stem fork knee 0.0005 0.0004 3 )
+                        ( stick stem knee tip 0.0004 0.0004 3 )
+                        : V3 mouth ( v3_add ( v3_mad tip o 0.004 ) ( v3 0.0 * -1.25 . t petal 0.0 ) )
+                        : V3 waist ( v3_lerp tip mouth 0.55 )
+                        : i v ( part_vertices bloom )
+                        ( stick bloom tip waist * 0.10 . t petal * 0.30 . t petal 6 )
+                        ( paint_from bloom v ( v3_lerp . t bloom ( v3 0.72 0.60 0.62 ) 0.45 ) )
+                        : i v2 ( part_vertices bloom )
+                        ( stick bloom waist mouth * 0.30 . t petal * 0.56 . t petal 6 )
+                        ( paint_from bloom v2 . t bloom )
+                        = s + s 2.0
+                    }
+                } {}
+            }
+            Polypody → {
+                // each leaf by itself, arching over to one side, on a bare stalk a third of its length
+                : f turn ( luck l 0.0 6.28 )
+                : V3 o @ V3 { ( float_cos turn ) 0.0 ( float_sin turn ) }
+                : V3 sd @ V3 { - 0.0 ( float_sin turn ) 0.0 ( float_cos turn ) }
+                : f len * . t leaf ( luck l 0.65 1.15 )
+                : f rise ( luck l 0.55 1.0 )
+                : i pairs 11
+                : ~ V3 was at
+                : ~ V3 joint at
+                : ~ i j 0
+                ~ <= j pairs {
+                    : f u / # f j # f pairs
+                    : f s ( f_lerp 0.30 1.0 u )
+                    : V3 q ( v3_add ( v3_mad at o * * 0.62 len ( float_pow s 1.35 ) ) ( v3 0.0 * * rise . t high ( float_sin * 2.05 * s ( f_lerp 1.0 0.90 s ) ) 0.0 ) )
+                    ? == % j 3 0 { ( stick stem joint q 0.0013 0.0010 3 ) = joint q } {}
+                    : V3 along ( v3_unit ( v3_sub q was ) )
+                    : f w * * * 0.5 . t slim len * ( f_smoothstep -0.35 0.22 u ) ( float_pow ( f_max 0.0 - 1.02 u ) 0.55 )
+                    ? & > j 0 > w 0.002 {
+                        : ~ f g -1.0
+                        ~ < g 2.0 {
+                            : V3 d ( v3_unit ( v3_add ( v3_scale sd g ) ( v3_add ( v3_scale along 0.22 ) ( v3 0.0 ( luck l -0.16 0.06 ) 0.0 ) ) ) )
+                            ( blade leaf ( v3_mad q along -0.002 ) ( v3_mad q d w ) along ( v3_cross along d ) * 1.02 / * 0.72 len # f pairs 0.45 0.0 )
+                            = g + g 2.0
+                        }
+                    } {}
+                    = was q
+                    = j + j 1
+                }
+                = top was
+            }
+            Feather → {
+                // a small frond that lies nearly level, its branches in one plane; the next one grows out of its back
+                : f turn ( luck l 0.0 6.28 )
+                : V3 o @ V3 { ( float_cos turn ) 0.0 ( float_sin turn ) }
+                : V3 sd @ V3 { - 0.0 ( float_sin turn ) 0.0 ( float_cos turn ) }
+                : f len * . t leaf ( luck l 0.75 1.25 )
+                : f up * . t high ( luck l 0.25 1.0 )
+                : f tilt ( luck l 0.08 0.42 )
+                : i pairs 5
+                : V3 foot ( v3_add at ( v3 0.0 up 0.0 ) )
+                ( stick stem ( v3_add at ( v3 0.0 * 0.3 up 0.0 ) ) ( v3_add ( v3_mad foot o len ) ( v3 0.0 * tilt len 0.0 ) ) 0.0011 0.0006 3 )
+                : ~ i j 0
+                ~ < j pairs {
+                    : f u / + # f j 0.5 # f pairs
+                    : V3 q ( v3_add ( v3_mad foot o * u len ) ( v3 0.0 * * tilt u len 0.0 ) )
+                    : f w * * . t slim len * ( f_smoothstep -0.25 0.30 u ) ( float_pow ( f_max 0.0 - 1.06 u ) 0.7 )
+                    : ~ f g -1.0
+                    ~ < g 2.0 {
+                        : V3 d ( v3_unit ( v3_add ( v3_scale sd g ) ( v3_add ( v3_scale o 0.65 ) ( v3 0.0 ( luck l -0.10 0.16 ) 0.0 ) ) ) )
+                        ( blade leaf q ( v3_mad q d w ) o ( v3_cross o d ) * 0.26 w 0.45 0.0 )
+                        = g + g 2.0
+                    }
+                    = j + j 1
+                }
+                ( blade leaf foot ( v3_add ( v3_mad foot o * 1.12 len ) ( v3 0.0 * tilt len 0.0 ) ) sd ( v3 0.0 1.0 0.0 ) * 0.085 len 0.6 0.0 )
+            }
+            Star → {
+                : V3 lean ( v3_unit ( v3_add ( v3 0.0 1.0 0.0 ) ( v3_scale ( __away l 0.0 0.1 ) 0.16 ) ) )
+                = top ( v3_mad at lean high )
+                ( stick stem at top 0.0009 0.0006 3 )
+                : ~ i j 0
+                ~ < j 9 {
+                    : f a + * 2.4 # f j ( luck l -0.2 0.2 )
+                    : f s ( f_lerp 0.55 1.0 / # f j 8.0 )
+                    : V3 d ( v3_unit @ V3 { ( float_cos a ) ( f_lerp 0.25 0.85 / # f j 8.0 ) ( float_sin a ) } )
+                    : V3 q ( v3_mad at lean * s high )
+                    ( blade leaf q ( v3_mad q d . t leaf ) ( v3_unit ( v3_cross d lean ) ) lean * . t slim . t leaf 0.35 0.0 )
+                    = j + j 1
+                }
+            }
+            Cup → {
+                // a stalk that widens into a goblet; its rim in the colour of its fruits
+                : V3 lean ( v3_unit ( v3_add ( v3 0.0 1.0 0.0 ) ( v3_scale ( __away l 0.0 0.1 ) 0.30 ) ) )
+                : V3 mid ( v3_mad at lean * 0.62 high )
+                = top ( v3_mad at lean high )
+                : f w * . t leaf ( luck l 0.6 1.2 )
+                ( stick leaf at mid * 0.16 w * 0.20 w 5 )
+                ( stick leaf mid top * 0.20 w * 0.62 w 7 )
+                : i v ( part_vertices bloom )
+                ( stick bloom ( v3_mad top lean * -0.10 w ) ( v3_mad top lean * 0.02 w ) * 0.64 w * 0.68 w 7 )
+                ( paint_from bloom v ( v3_lerp . t green . t bloom ( luck l 0.25 1.0 ) ) )
+            }
             Coral → {
                 // (highest in the middle; each stem forks twice, and what is inside lies in the shade of the rest)
                 : f out / ( float_sqrt + * . at x . at x * . at z . at z ) ( f_max 0.01 * 0.5 . t wide )
@@ -547,7 +667,7 @@ $ `herbs.nu`
         ( paint_from leaf from ( v3_scale ( v3_lerp . t green . t autumn gone ) ( luck l 0.78 1.22 ) ) )
         ( paint_from stem wood brown )
         // (a heather's bells are on its twigs already)
-        : b bare ?? . t build { Scale → T Frond → T Whorled → T _ → F }
+        : b bare ?? . t build { Scale → T Frond → T Whorled → T Twin → T Polypody → T Feather → T Star → T Cup → T _ → F }
         ? & ! bare > left 0 {
             ?? . t build {
                 Tuft → { : i w ( part_vertices stem ) = top ( v3_add at ( v3 0.0 high 0.0 ) ) ( stick stem at top 0.0009 0.0006 3 ) ( paint_from stem w . t autumn ) }

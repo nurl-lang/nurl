@@ -147,10 +147,21 @@ for (const [ex, ez, size] of [[200, -260, 1024], [-300, 180, 1024], [-230, 300, 
 JS
         } >hides.js
         node hides.js 2>hides.err || { grep '^[A-Za-z]*Error' hides.err; no "what hills hide"; }
+        # a game that was kept: one is where one was, and nothing that somebody wrote there instead does harm
+        { cat <<'JS'
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), HALF = 4096, EYES = 1.6, W = { seed: 7 }, made = {}, $ = id => made[id] = made[id] || { hidden: true }, land_at = () => 5, say = () => {}, place = () => { eye = [1, 2, 3]; }, at_home = () => {}, setInterval = () => {}, addEventListener = () => {}, document = { addEventListener: () => {} }, ask = new Map(), fit = { busy: false }; let store = {}, went = true, bench = null, stopped = false, alive = true, walking = false, eye = [10.123, 20, 30], yaw = 7, pitch = 0.2, sun_h = 0.3, sun_moved = false; const me = { p: [10, 5, 30], steps: 12, far: 99.6 }, set_mode = on => { walking = on; }, localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+JS
+          grep "^const KEEP = " fly.js; sed -n '/^function keep_game/,/^}/p; /^function go_on/,/^}/p' fly.js; cat <<'JS'
+const sure = (ok, what) => { if (!ok) throw new Error(what); }; walking = true; keep_game(); eye = [0, 0, 0]; yaw = 0; walking = false; me.p = [0, 0, 0]; sure(go_on() && walking && me.p[0] === 10 && me.p[2] === 30 && Math.abs(Math.sin(yaw) - Math.sin(7)) < 0.01 && sun_h === 0.3 && me.steps === 12, 'one is not where one was: ' + JSON.stringify([eye, yaw, me]));
+for (let k = 0; k < 40; k++) { W.seed = 100 + k; keep_game(); } sure(Object.keys(kept_games().worlds).length === 12, 'every world is kept for ever'); W.seed = 7;
+for (const bad of ['', '{', 'null', '7', '[]', '{"worlds":7}', '{"worlds":{"7":null}}', '{"worlds":{"7":{}}}', '{"worlds":{"7":{"at":["a",1,2],"yaw":0,"pitch":0}}}', '{"worlds":{"7":{"at":[1e9,1,2],"yaw":0,"pitch":0}}}', '{"worlds":{"7":{"at":[1,2,3],"yaw":null,"pitch":0}}}', '{"worlds":{"7":{"at":[1,2],"yaw":0,"pitch":0}}}']) { store = { 'world3d game': bad }; eye = [1, 1, 1]; yaw = 0; if (go_on() || eye.join() !== '1,1,1') throw new Error('a broken game is taken up: ' + bad + ' ' + eye); }
+JS
+        } >kept.js
+        node kept.js 2>kept.err || { grep '^[A-Za-z]*Error' kept.err; no "a game that was kept"; }
         # somebody on made-up land: what falls comes to rest, and what runs can jump
         { cat <<'JS'
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
-const HALF = 5000, Q = 0, houses = [], stick = { x: 0, y: 0, rise: 0, go: [0, 0, 0] }, pads = () => {}, map_open = () => false, reads = (q, x, z) => wet(x, z), soil_at = () => [0, 0]; let wet = () => -1000, land = () => 0, land_at = (x, z) => land(x, z), eye = [0, 0, 0], yaw = Math.PI / 2, pitch = 0, keys = {}, time = 0, under = 0, walking = true; const ahead = () => [1, 0, 0];
+const HALF = 5000, Q = 0, houses = [], stick = { x: 0, y: 0, rise: 0, go: [0, 0, 0] }, pads = () => {}, map_open = () => false, reads = (q, x, z) => wet(x, z), soil_at = () => [0, 0]; let wet = () => -1000, land = () => 0, land_at = (x, z) => land(x, z), eye = [0, 0, 0], yaw = Math.PI / 2, pitch = 0, keys = {}, time = 0, under = 0, walking = true; const ahead = () => [1, 0, 0]; let heard = []; const step_sound = (what, loud) => heard.push([what, loud]), underfoot = () => 'moss', breath_sound = () => {}, grunt = hard => heard.push(['grunt', hard]);
 JS
           sed -n '/^const TALL = /,/^\/\/ (the right button jumps)/p' fly.js; cat <<'JS'
 let stems = []; around = () => ({ x: 0, z: 0, trunks: stems, rocks: [], logs: [], boards: [] });
@@ -176,6 +187,9 @@ stems = [[10, 0, 0.3, 1e4]]; wet = x => 1.2 - 0.2 * x; go(0, {}); me.p[1] = 20; 
 land = () => -5; wet = () => 0; stems = [[3, 0, 0.3, 1e4]]; go(0, {}); me.p[1] = -1.5; me.on = false; me.swim = true; me.v = [20, 0, 0]; run(1); sure(me.swim && !me.fell, 'one lies while swimming'); stems = []; wet = () => -1000;
 // over a sharp edge one goes on one's feet, and can jump until just after it
 for (const k of [1.3, 3, 6]) for (const fast of [0, 1]) { land = x => x < 0 ? 0 : -k * x; go(-3, { KeyW: 1, ShiftLeft: fast }); sure(run(5, () => me.p[0] > 0) < 5 && !me.fell && !me.slip, 'one falls over before an edge of ' + k + (fast ? ', running' : ', walking')); run(0.04); me.leap = true; const y = me.p[1]; let up = false; run(0.1, () => { if (me.v[1] > 2) up = true; }); sure(up, 'no jump just after an edge of ' + k + (fast ? ', running' : ', walking')); }
+// steps: long ones at a run, and quiet ones, low, when one sneaks; who runs into a trunk is heard to
+land = () => 0; for (const [name, k, fast, slow, quick] of [['a walk', { KeyW: 1 }, 1.6, 1.4, 1.8], ['a run', { KeyW: 1, ShiftLeft: 1 }, 5.4, 2.0, 2.6], ['sneaking', { KeyW: 1, KeyC: 1 }, 0.8, 0.9, 1.3]]) { go(0, k); run(2); const s = me.steps, x = me.p[0]; heard = []; me.heard = 0; run(10); const rate = (me.steps - s) / 10, v = (me.p[0] - x) / 10; sure(Math.abs(v - fast) < 0.15 && rate > slow && rate < quick, name + ': ' + v + ' m/s, ' + rate + ' steps a second'); sure(heard.length === me.steps - s, name + ': steps that are not heard'); if (name === 'sneaking') sure(me.heard < 3 && eye[1] < 1.2, 'sneaking is loud, or upright'); else sure(me.heard > 8 && eye[1] > 1.5, name + ' is not heard'); }
+go(0, {}); run(1); heard = []; stems = [[3, 0, 0.3, 1e4]]; go(0, { KeyW: 1, ShiftLeft: 1 }); run(2); sure(heard.some(h => h[0] === 'grunt'), 'one runs into a trunk without a sound'); stems = [];
 // and rolling land is run over without falling
 land = x => 1.2 * Math.sin(x / 4); go(0, { KeyW: 1, ShiftLeft: 1 }); run(40, () => { sure(!me.fell, 'one falls over on rolling land'); }); sure(me.p[0] > 120, 'rolling land holds one back');
 JS
