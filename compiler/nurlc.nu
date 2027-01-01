@@ -61685,6 +61685,7 @@ unsafe @ bck_list_len i which → i {
                 ? != 0 ( nurl_sym_len2 syms call_name `__ffi_writes` ) {
                     ? ( str_contains_word ( nurl_sym_get2 syms call_name `__ffi_writes` ) arg_ix ) { ( __rpg_write syms __rda `m` ) } {}
                 } {}
+                ? & == arg_idx 1 ( str_contains_word `nurl_tcp_read realpath` call_name ) { ( __rpg_write syms __rda `m` ) } {}
                 ? == arg_idx 0 {
                     : s __me_base ( bck_prim_name call_name )
                     ? ( __raw_writer __me_base ) { ( __rpg_write syms __rda `m` ) } {}
@@ -85927,7 +85928,7 @@ unsafe @ __src_drop_comment_lines s text → s {
 @ __bck_raw_call_l s base → b {
     // (`vec_set_len` declares raw writes initialised: the elements it
     // exposes are whatever the memory held.)
-    ^ ( str_contains_word `nurl_alloc nurl_zalloc nurl_block_alloc nurl_block_zalloc nurl_free nurl_block_free nurl_realloc alloc zalloc mem_forget nurl_peek nurl_poke nurl_vctl_get nurl_vctl_set nurl_vctl_data nurl_memcpy nurl_memmove nurl_memset nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm malloc calloc realloc free memcpy memmove memset nurl_closure_drop nurl_closure_clone rcbox_ptr rcbox_new rcbox_zero rcbox_share rcbox_release shared_new shared_zero shared_null shared_ptr shared_addr shared_publish_once shared_into_word shared_from_word vec_publish_once arc_into_word arc_from_word arc_word_share mem_take mem_put_back vec_put_back mem_addr mem_drop_range mem_move_drop vec_set_len` base )
+    ^ ( str_contains_word `nurl_alloc nurl_zalloc nurl_block_alloc nurl_block_zalloc nurl_free nurl_block_free nurl_realloc alloc zalloc mem_forget nurl_peek nurl_poke nurl_vctl_get nurl_vctl_set nurl_vctl_data nurl_memcpy nurl_memmove nurl_memset nurl_v128_ld nurl_v128_ldn nurl_v128_st nurl_v128_stn nurl_v256_ld nurl_v256_st nurl_v512_ld nurl_v512_st nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm malloc calloc realloc free memcpy memmove memset nurl_closure_drop nurl_closure_clone rcbox_ptr rcbox_new rcbox_zero rcbox_share rcbox_release shared_new shared_zero shared_null shared_ptr shared_addr shared_publish_once shared_into_word shared_from_word vec_publish_once arc_into_word arc_from_word arc_word_share mem_take mem_put_back vec_put_back mem_addr mem_drop_range mem_move_drop vec_set_len` base )
 }
 
 // A function that takes a raw pointer (`*T` in a parameter's type, outside
@@ -128296,10 +128297,17 @@ unsafe inline @ __ic_kept i k i f → s {
     ^ | ( is_raw_release base ) ( str_contains_word `nurl_realloc free realloc` base )
 }
 
-// A raw-memory primitive that writes through its first argument.
+// A raw-memory primitive that writes through its first argument. (Every
+// function that nurlc makes itself or declares of the runtime and that is
+// handed a pointer is sorted into readers and writers by
+// tools/tests/test_raw_writers.py, which fails on one it does not know: a
+// writer left out here is a reader to every rule. AGORA-2236: the vector
+// stores and the wide multiplications were. Those that write through their
+// second, nurl_tcp_read and realpath, are asked at the call.)
 @ __raw_writer s base → b {
     ? != 0 ( nurl_str_starts base `nurl_poke` ) { ^ T } {}
     ? ( is_raw_release base ) { ^ T } {}
+    ? ( str_contains_word `nurl_v128_st nurl_v128_stn nurl_v256_st nurl_v512_st nurl_mac_row nurl_p256_mulm nurl_p256_sqrm nurl_x25519_mulm nurl_x25519_sqrm fread` base ) { ^ T } {}
     ^ ( str_contains_word `nurl_vctl_set nurl_memcpy nurl_memmove nurl_memset nurl_realloc memcpy memmove memset free realloc` base )
 }
 
