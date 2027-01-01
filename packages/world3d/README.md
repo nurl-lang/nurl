@@ -157,6 +157,7 @@ $ `deps/world3d/src/studio.nu`
 | `src/fly.nu` | a made world as lists of numbers for a graphics card |
 | `src/fly_wire.nu` | the same, made small for a network |
 | `src/fly_page.nu`, `src/fly_light.nu` | the page that draws it, and its shaders |
+| `src/built.nu` | the hut, the lean-to, the boat, the boards |
 | `src/fly_walk.nu` | going there on foot |
 | `src/fly_map.nu` | its map |
 

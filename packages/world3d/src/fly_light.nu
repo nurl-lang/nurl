@@ -15,9 +15,9 @@ layout(std140) uniform Frame {
     vec4 sunlight;          // w: how much of the ground near by has shadow maps
     vec4 land;              // side, places a side, squares a side, haze
     vec4 sky_mix;           // between the two cloud pictures; cover; wind
-    vec4 under;             // how much water there is over the eye, m; 0: the eye is in the air
+    vec4 under;             // how much water there is over the eye, m; 0: the eye is in the air; where the map of paths begins, and one over its side
 };
-uniform sampler2D t_height, t_water, t_normal, t_kinds, t_sky, t_cloud_a, t_cloud_b, t_shade, t_detail;
+uniform sampler2D t_tread; uniform sampler2D t_height, t_water, t_normal, t_kinds, t_sky, t_cloud_a, t_cloud_b, t_shade, t_detail;
 uniform sampler3D t_noise;
 const float PI = 3.14159265;
 float sat(float x) { return clamp(x, 0.0, 1.0); }
@@ -25,6 +25,8 @@ float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 // noise that is even on the screen
 float grain(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+// how trodden the ground is, 0 … 1
+float trodden(vec2 xz) { vec2 q = (xz - under.yz) * under.w; return min(q.x, q.y) <= 0.0 || max(q.x, q.y) >= 1.0 ? 0.0 : textureLod(t_tread, q, 0.0).r; }
 vec2 to_uv(vec2 xz) { return (xz / land.x + 0.5) * ((land.y - 1.0) / land.y) + 0.5 / land.y; }
 float grid(sampler2D t, vec2 xz) {
     vec2 q = clamp((xz / land.x + 0.5) * (land.y - 1.0), vec2(0.0), vec2(land.y - 1.001)); ivec2 i = ivec2(q); vec2 f = q - vec2(i);
@@ -240,6 +242,8 @@ void main() {
         c += (k.y + k.z) * base;
     }
     c += k.w * u_layer[3].rgb;
+    // a path: bare earth, roots and needles, its edges ragged
+    float way = trodden(v_at.xz); way = smoothstep(0.30, 0.62, way + 0.35 * (fine.b - 0.5)); c = mix(c, mix(vec3(0.088, 0.062, 0.040), vec3(0.046, 0.033, 0.022), texture(t_detail, v_at.xz / 1.3).b), way * 0.9);
     float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0); n = normalize(n + vec3(g.x, 0.0, g.y));
     // wet at the water's edge
     float over = v_at.y - grid(t_water, v_at.xz); c *= mix(0.45, 1.0, smoothstep(0.0, 0.5, over));
@@ -321,7 +325,7 @@ void main() {
     if (a < 0.04) { discard; }
     vec3 n = normalize(v_n); vec3 dir = normalize(v_at - eye.xyz); if (v_c.a < 0.5 && dot(n, dir) > 0.0) { n = -n; }
     // stones are green with moss from above, more so in the shade of a wood that is not dry
-    vec3 own = v_c.rgb; if (u_through <= 0.0) { float c1 = texture(t_detail, v_at.xz / 0.83 + v_at.y * 0.9).b; float c2 = texture(t_detail, v_at.zx / 0.31 + v_at.y * 1.7).b; own = mix(own, vec3(0.21, 0.215, 0.195), smoothstep(0.50, 0.58, c1) * 0.75); own = mix(own, vec3(0.185, 0.200, 0.040), smoothstep(0.60, 0.66, c2 * 0.6 + c1 * 0.4) * 0.8); own = mix(own, vec3(0.035), smoothstep(0.34, 0.28, c2) * 0.5);  vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; float wood = textureLod(t_normal, to_uv(v_at.xz), 0.0).a; float p = texture(t_detail, v_at.xz / 1.9 + v_at.y * 0.21).b; own = mix(own, vec3(0.066, 0.086, 0.016) * (0.55 + 0.9 * texture(t_detail, v_at.xz / 0.37).b), smoothstep(0.0, 0.5, n.y + 1.6 * (p - 0.5) - 0.5 + 0.7 * wood * smoothstep(0.1, 0.5, s.g)) * wood); }
+    vec3 own = v_c.rgb; if (u_tree > 1.5) { own *= 0.80 + 0.40 * texture(t_detail, vec2(v_at.y * 1.9 + v_at.x * 0.13, (v_at.x + v_at.z) * 0.31)).b; } else if (u_through <= 0.0) { float c1 = texture(t_detail, v_at.xz / 0.83 + v_at.y * 0.9).b; float c2 = texture(t_detail, v_at.zx / 0.31 + v_at.y * 1.7).b; own = mix(own, vec3(0.21, 0.215, 0.195), smoothstep(0.50, 0.58, c1) * 0.75); own = mix(own, vec3(0.185, 0.200, 0.040), smoothstep(0.60, 0.66, c2 * 0.6 + c1 * 0.4) * 0.8); own = mix(own, vec3(0.035), smoothstep(0.34, 0.28, c2) * 0.5);  vec2 s = texture(t_site, v_at.xz / land.x + 0.5).rg; float wood = textureLod(t_normal, to_uv(v_at.xz), 0.0).a; float p = texture(t_detail, v_at.xz / 1.9 + v_at.y * 0.21).b; own = mix(own, vec3(0.066, 0.086, 0.016) * (0.55 + 0.9 * texture(t_detail, v_at.xz / 0.37).b), smoothstep(0.0, 0.5, n.y + 1.6 * (p - 0.5) - 0.5 + 0.7 * wood * smoothstep(0.1, 0.5, s.g)) * wood); }
     // bark is furrowed along the trunk; a birch's has dark scars across it
     else if (v_c.a < 0.5) {
         float d = distance(v_at, eye.xyz); own = grown_over(own, n, d); float near = 1.0 - smoothstep(18.0, 45.0, d); if (near > 0.0) {
@@ -421,7 +425,7 @@ void main() {
     // leaves of berries under the trees, grass and heather where it is open
     float berry = step(0.50, n1 * 0.7 + n2 * 0.3 + 0.16 * (k.y - k.z) + 0.10 * (a_root.w - 0.5)); float heath = (1.0 - berry) * step(0.52, n2 + 0.2 * (a_root.w - 0.5)) * step(0.35, k.z);
     // (near by the shrubs of the floor stand there themselves; barren and boggy ground has less grass)
-    vec2 s = textureLod(t_site, r / land.x + 0.5, 0.0).rg; if (berry + heath > 0.5) { there *= smoothstep(0.55, 0.95, d / max(u_plants, 1.0) + 0.25 * (a_root.w - 0.5)); } there *= step(a_root.w * 0.9, smoothstep(-0.12, 0.42, s.r));
+    vec2 s = textureLod(t_site, r / land.x + 0.5, 0.0).rg; if (berry + heath > 0.5) { there *= smoothstep(0.55, 0.95, d / max(u_plants, 1.0) + 0.25 * (a_root.w - 0.5)); } there *= step(a_root.w * 0.9, smoothstep(-0.12, 0.42, s.r)); there *= 1.0 - smoothstep(0.25, 0.55, trodden(r));
     float high = berry > 0.5 ? 0.20 : (heath > 0.5 ? 0.26 : 0.30 + 0.35 * smoothstep(0.45, 0.62, n2)); float wide = berry > 0.5 ? 0.035 : (heath > 0.5 ? 0.013 : 0.0065); high *= (0.6 + 0.8 * fract(a_root.w * 7.31)) * there; wide *= 1.0 + d * 0.045;
     float t = eye.w; float up = a_blade.y; float a = a_root.z; vec2 along = vec2(cos(a), sin(a)); vec2 side = vec2(-along.y, along.x); float w = berry > 0.5 ? sin(up * 2.9 + 0.25) : 1.0 - up * 0.85; float g = 0.5 + 0.5 * sin(t * 1.3 + dot(r, vec2(0.31, 0.22))); vec2 blow = vec2(0.8, 0.45) * (0.09 + 0.08 * g + 0.012 * sin(t * 3.1 + a_root.w * 40.0));
     vec2 off = side * a_blade.x * wide * w + along * a_blade.z * up * up * high * 0.9 + blow * up * up * high; vec3 p = vec3(r.x + off.x, y - 0.02 + up * high * (1.0 - 0.25 * a_blade.z * up), r.y + off.y); v_at = p; v_up = up;

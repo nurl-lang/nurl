@@ -2,6 +2,7 @@
 $ `stdlib/core/io.nu`
 $ `stdlib/std/time.nu`
 $ `src/worldgen.nu`
+$ `src/places.nu`
 
 : ~ i g_bad 0
 
@@ -161,6 +162,36 @@ $ `src/worldgen.nu`
     ( check flies `a flock stays together, in the air` )
 }
 
+// Huts stand dry and apart, and every path can be walked from one end to the other.
+@ people_checks World w → v {
+    : Places s ( places_of w 4.0 )
+    : ~ i homes 0
+    : ~ b dry T
+    ~ a . s at {
+        ?? . a kind { OldBoat → {} _ → { = homes + homes 1 ? > ( world_depth w . a x . a z ) 0.0 { = dry F } {} } }
+    }
+    ( check & > homes 1 dry `huts and lean-tos stand on dry land` )
+    : ~ b whole T
+    : ~ b fords T
+    ~ way . s paths {
+        : ~ i k 1
+        ~ < k ( vec_len [V3] way ) {
+            : V3 q ( vec_at [V3] way k )
+            ? > ( v3_dist q ( vec_at [V3] way - k 1 ) ) 12.0 { = whole F } {}
+            ? > ( world_depth w . q x . q z ) 1.6 { = fords F } {}
+            = k + k 1
+        }
+    }
+    ( check & > ( vec_len [( Vec V3 )] . s paths ) 0 whole `and paths without a gap lead from one to another` )
+    ( check fords `through no deep water` )
+    : Places t ( places_of w 4.0 )
+    ( check == ( vec_len [Homestead] . s at ) ( vec_len [Homestead] . t at ) `the same seed, the same people` )
+    ( places_level w s )
+    : ~ b level T
+    ~ a . s at { ?? . a kind { OldBoat → {} _ → { ? > ( float_abs - ( world_height w + . a x 3.0 . a z ) ( world_height w . a x . a z ) ) 0.05 { = level F } {} } } }
+    ( check level `the ground under a dwelling is level` )
+}
+
 // Mires: level, wet, dry enough to stand on, and no water has moved for them.
 @ mire_checks GpuKit kit Plan p0 World dry → v {
     : ~ Plan p p0
@@ -202,6 +233,7 @@ $ `src/worldgen.nu`
     ( check & & ( same . w land . v land ) ( same . w water . v water ) ( same . w moist . v moist ) `the same seed, the same world` )
     ( stand_checks kit w )
     ( mire_checks kit p w )
+    ( people_checks w )
     ( path_checks w )
     ( plant_checks )
     : Part short ( log_part_in 1 0.5 0.16 8 1.0 )

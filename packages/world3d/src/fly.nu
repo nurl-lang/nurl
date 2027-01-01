@@ -14,6 +14,8 @@ $ `stdlib/std/float.nu`
 $ `stdlib/std/floatbits.nu`
 $ `deps/gpukit/src/checked.nu`
 $ `deps/scene3d/src/scene3d.nu`
+$ `deps/worldgen/src/places.nu`
+$ `built.nu`
 $ `deps/worldgen/src/worldgen.nu`
 $ `deps/worldgen/src/sites.nu`
 $ `deps/flora/src/grow.nu`
@@ -460,6 +462,18 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         = k + k 1
     }
     ( string_push_str . out head `]` )
+    // what people built
+    ( __key out `built` )
+    ( string_push_str . out head `[` )
+    = k 0
+    ~ < k 4 {
+        : ~ Scene sc ( scene_new `built` )
+        : i _m ( scene_material sc ( material_new `old wood` ( v3_all 1.0 ) 0.0 0.9 ) )
+        ? > k 0 { ( string_push_str . out head `,` ) } {}
+        = from ( __mesh out sc ?? k { 0 → ( built_hut . p seed ) 1 → ( built_lean_to . p seed ) 2 → ( built_boat . p seed ) _ → ( built_boards . p seed ) } 6.0 1.0 1000000 @ Clad { Whole } k from )
+        = k + k 1
+    }
+    ( string_push_str . out head `]` )
     ( __floor out p from )
 }
 
@@ -563,7 +577,60 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 }
 
 // Eight bytes a tree: where it stands in its square, its form, how large, how turned, how light.
-@ __trees inout FlyPack out GpuKit kit World w ( Vec TreeForm ) forms WoodMap wood → v {
+@ __clear_cell Plan p f a → i { ^ # i ( f_clamp / + a * 0.5 . p size 2.0 0.0 - / . p size 2.0 1.0 ) }
+
+// Where no tree stands because people do: squares of two metres, 1 round dwellings and on paths.
+@ __cleared World w Places s → ( Vec u ) {
+    : Plan p . w plan
+    : i n # i / . p size 2.0
+    : ( Vec u ) o ( vec_zeroed [u] * n n )
+    ~ a . s at { ( __clear o p n . a x . a z ?? . a kind { Hut → 8.0 LeanTo → 7.0 OldBoat → 3.0 } ) }
+    ~ way . s paths { ~ q way { ( __clear o p n . q x . q z 1.2 ) } }
+    ^ o
+}
+
+@ __clear ( Vec u ) o Plan p i n f x f z f r → v {
+    : i x1 ( __clear_cell p + x r )
+    : i z1 ( __clear_cell p + z r )
+    : ~ i j ( __clear_cell p - z r )
+    ~ <= j z1 {
+        : ~ i i0 ( __clear_cell p - x r )
+        ~ <= i0 x1 { ( vec_put [u] o + * j n i0 # u 1 ) = i0 + i0 1 }
+        = j + j 1
+    }
+}
+
+// What people left, and where: paths as pairs of decimetres.
+@ __people inout FlyPack out Places s → v {
+    ( __key out `people` )
+    ( string_push_str . out head `[` )
+    : ~ i k 0
+    ~ a . s at {
+        ? > k 0 { ( string_push_str . out head `,` ) } {}
+        ( string_push_str . out head ?? . a kind { Hut → `{"kind":0` LeanTo → `{"kind":1` OldBoat → `{"kind":2` } )
+        ( __number out `x` . a x ) ( __number out `z` . a z ) ( __number out `turn` . a turn )
+        ( string_push_str . out head `}` )
+        = k + k 1
+    }
+    ( string_push_str . out head `]` )
+    ( __key out `paths` )
+    ( string_push_str . out head `[` )
+    = k 0
+    ~ way . s paths {
+        ( string_push_str . out head ? > k 0 `,[` `[` )
+        : ~ i j 0
+        ~ q way {
+            ? > j 0 { ( string_push_str . out head `,` ) } {}
+            ( string_push_int . out head # i ( float_floor + 0.5 * 10.0 . q x ) ) ( string_push_str . out head `,` ) ( string_push_int . out head # i ( float_floor + 0.5 * 10.0 . q z ) )
+            = j + j 1
+        }
+        ( string_push_str . out head `]` )
+        = k + k 1
+    }
+    ( string_push_str . out head `]` )
+}
+
+@ __trees inout FlyPack out GpuKit kit World w ( Vec TreeForm ) forms WoodMap wood ( Vec u ) cleared → v {
     : Plan p . w plan
     : ( Vec TreeKind ) all ( vec_new [TreeKind] )
     : ~ i k 0
@@ -602,7 +669,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         : i kind ? dead PINE ( __who wood cellq ( hash_u01 ( hash_mix + h 3 ) ) )
         : ~ i q -1
         : ~ i look 0
-        ? >= kind 0 {
+        ? & >= kind 0 == # u 0 ( vec_at [u] cleared + * ( __clear_cell p z ) # i / . p size 2.0 ( __clear_cell p x ) ) {
             : Habitat at @ Habitat { # f ( vec_at [f32] . wood more * 4 cellq ) # f ( vec_at [f32] . wood more + * 4 cellq 1 ) 0.3 0.0 0.0 # f ( vec_at [f32] . wood more + * 4 cellq 2 ) 0.0 }
             : f years * # f ( vec_at [f32] . wood more + * 4 cellq 3 ) + 0.30 * 0.85 ( stand_num standing k 3 )
             : f high ( f_max ? dead + 9.0 * 11.0 u3 0.6 * ( tree_high ( vec_at [TreeKind] all kind ) at years ) + 0.86 * 0.28 u1 )
@@ -669,6 +736,8 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 // The world of a plan as lists.
 @ fly_world GpuKit kit Plan p → FlyPack {
     : World w ( world_new kit p )
+    : Places people ( places_of w 1.0 )
+    ( places_level w people )
     : ~ Scene sc ( scene_new `land` )
     ( world_ground_into sc kit w )
     : Ground g ( vec_at [Ground] . sc grounds 0 )
@@ -763,7 +832,8 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     : ( Vec PineTree ) pines ( __pines + * . p seed 100 900 . p autumn forms )
     : ( Vec SpruceTree ) spruces ( __spruces + * . p seed 100 500 . p autumn forms )
     ( __forms out p forms pines spruces )
-    ( __trees out kit w forms wood )
+    ( __trees out kit w forms wood ( __cleared w people ) )
+    ( __people out people )
 
     ^ out
 }

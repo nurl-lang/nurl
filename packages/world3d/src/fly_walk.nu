@@ -20,13 +20,18 @@ function around(x, z) {
         for (let t = tree_from[s]; t < tree_from[s + 1]; t++) { const a = x0 + at16[4 * t] * k, b = z0 + at16[4 * t + 1] * k; if (Math.abs(a - x) > R || Math.abs(b - z) > R) continue; const high = W.forms[tree_at[8 * t + 4]].high * tree_at[8 * t + 5] / 100; if (high > 2.5) trunks.push([a, b, clamp(high * 0.0075, 0.02, 0.5), land_at(a, b) + high]); } }
     for (let j = Math.floor((z - R) / STONE); j <= (z + R) / STONE; j++) for (let i = Math.floor((x - R) / STONE); i <= (x + R) / STONE; i++) for (const s of stones_of(i, j)) if (Math.hypot(s[0] - x, s[2] - z) < R + s[3]) rocks.push(s);
     for (let j = Math.floor((z - R) / LOG); j <= (z + R) / LOG; j++) for (let i = Math.floor((x - R) / LOG); i <= (x + R) / LOG; i++) { const l = log_of(i, j); if (l && Math.hypot(l[0] - x, l[2] - z) < R + 4) logs.push(l); }
-    return me.near = { x, z, trunks, rocks, logs };
+    return me.near = { x, z, trunks, rocks, logs, boards: boards.filter(b => Math.abs(b[0] - x) < 6 && Math.abs(b[2] - z) < 6) };
 }
+// Walls and floors of what people built, in the frame of each: x0, z0, x1, z1, how high.
+const WALLS = [[[-2.35, -2.75, -2.05, 2.75], [2.05, -2.75, 2.35, 2.75], [-2.35, -2.75, 2.35, -2.45], [-2.35, 2.45, -0.47, 2.75], [0.47, 2.45, 2.35, 2.75], [1.22, 0.52, 1.88, 1.28], [-1.95, 0.15, -1.10, 1.55], [2.35, -2.2, 2.85, -0.5], [-2.05, 3.75, -1.85, 3.95], [1.85, 3.75, 2.05, 3.95]], [[-2.02, -1.45, -1.78, 1.25], [1.78, -1.45, 2.02, 1.25], [-2.1, -1.45, 2.1, -1.2]], []], FLOORS = [[[-2.1, -2.6, 2.1, 3.95, 0.16], [-2, -2.45, 2, -0.75, 0.56], [-0.75, 4, 0.75, 4.5, 0.05]], [[-1.9, -1.2, 1.9, 1.3, 0.31], [-2, 2.5, -1.45, 4.4, 0.34], [1.45, 2.5, 2, 4.4, 0.34]], [[-0.75, -2.2, 0.75, 2.3, 0.5]]];
+const house_by = (x, z) => houses.find(h => Math.abs(h.x - x) < 6 && Math.abs(h.z - z) < 6), into = (h, x, z) => { const s = Math.sin(h.turn), c = Math.cos(h.turn), a = x - h.x, b = z - h.z; return [a * c - b * s, a * s + b * c]; };
 // How high one stands at a place, and whether on a stone or a log rather than on the ground.
 function footing(x, z) {
     let y = land_at(x, z), on = false; const a = around(x, z);
     for (const [sx, sy, sz, s, turn, , which] of a.rocks) { const c = Math.cos(turn), n = Math.sin(turn), dx = (x - sx) / s, dz = (z - sz) / s, top = sy + s * stone_top(which, c * dx + n * dz, c * dz - n * dx); if (top > y) { y = top; on = true; } }
     for (const [lx, ly, lz, , turn, , which] of a.logs) { const c = Math.cos(turn), n = Math.sin(turn), dx = x - lx, dz = z - lz; if (Math.abs(c * dx + n * dz) > 2 + 0.8 * which) continue; const off = (c * dz - n * dx) / 0.24; if (Math.abs(off) < 1 && ly + 0.16 * Math.sqrt(1 - off * off) > y) { y = ly + 0.16 * Math.sqrt(1 - off * off); on = true; } }
+    const h = house_by(x, z); if (h) { const [u, v] = into(h, x, z); for (const [a, b, c, d, t] of FLOORS[h.kind]) if (u > a && u < c && v > b && v < d && h.y + t > y) { y = h.y + t; on = true; } }
+    for (const [bx, by, bz, turn] of a.boards) { const s = Math.sin(turn), c = Math.cos(turn), u = (x - bx) * c - (z - bz) * s, v = (x - bx) * s + (z - bz) * c; if (Math.abs(u) < 0.3 && Math.abs(v) < 1.55 && by + 0.17 > y) { y = by + 0.17; on = true; } }
     return [y, on];
 }
 // which way the ground looks, over about a step
@@ -35,7 +40,7 @@ function level(x, z) { const e = 0.5; return unit([land_at(x - e, z) - land_at(x
 function current(x, z) { const e = 4, a = [(reads(Q, x - e, z) - reads(Q, x + e, z)) / (2 * e), (reads(Q, x, z - e) - reads(Q, x, z + e)) / (2 * e)], l = Math.hypot(...a); if (l < 0.002) return [0, 0]; const fast = Math.min(2.2, 9 * Math.sqrt(l)) / l; return [a[0] * fast, a[1] * fast]; }
 
 // Peat gives way under the feet: how fast one gets on there, as a share.
-function soggy(x, z, ground, water) { return ground > water + 0.6 ? 1 : 1 - 0.38 * step(0.72, 0.9, soil_at(x, z)[1]); }
+function soggy(x, z, ground, water) { return ground > water + 0.6 ? 1 : (me.near && me.near.boards.length && footing(x, z)[1]) ? 1 : 1 - 0.38 * step(0.72, 0.9, soil_at(x, z)[1]); }
 // From flying to one's feet: one falls from where one is.
 function set_mode(on) {
     if (on === walking) return; walking = on; me.near = null;
@@ -86,6 +91,7 @@ function onward(p, v, h, was) {
     for (const [a, b] of tries) { const nx = clamp(p[0] + a * h, -E, E), nz = clamp(p[2] + b * h, -E, E), [y, stone] = footing(nx, nz); if (stone && high(y)) continue; x = nx; z = nz; if (a !== v[0]) v[0] = 0; if (b !== v[2]) v[2] = 0; break; }
     if (x === p[0] && z === p[2] && footing(x, z)[1] === false) { const [y, stone] = footing(p[0] + v[0] * h, p[2] + v[2] * h); if (stone && high(y)) v[0] = v[2] = 0; }
     for (const [a, b, r, top] of around(x, z).trunks) { const dx = x - a, dz = z - b, d = Math.hypot(dx, dz), want = r + WIDE; if (d >= want || p[1] > top) continue; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0, into = v[0] * ux + v[2] * uz; x = a + ux * want; z = b + uz * want; if (into < 0) { v[0] -= into * ux; v[2] -= into * uz; } }
+    const home = house_by(x, z); if (home && p[1] < home.y + 2.2) { const s = Math.sin(home.turn), c = Math.cos(home.turn); for (const [a, b, e, d] of WALLS[home.kind]) { const [u, w] = into(home, x, z), nu = clamp(u, a, e), nw = clamp(w, b, d); let du = u - nu, dw = w - nw, l = Math.hypot(du, dw); if (l >= WIDE) continue; if (l < 1e-6) { const out = [u - a, e - u, w - b, d - w], k = out.indexOf(Math.min(...out)); du = k === 0 ? -1 : k === 1 ? 1 : 0; dw = k === 2 ? -1 : k === 3 ? 1 : 0; l = -out[k]; } else { du /= l; dw /= l; } const go = WIDE - l, wx = du * c + dw * s, wz = dw * c - du * s, in_to = v[0] * wx + v[2] * wz; x += wx * go; z += wz * go; if (in_to < 0) { v[0] -= in_to * wx; v[2] -= in_to * wz; } } }
     p[0] = x; p[2] = z;
 }
 // In deep water one goes where one looks; with the head above it, along it, and it carries.

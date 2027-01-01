@@ -7,6 +7,9 @@
   each where its soil, water and latitude let it grow, with dwarf shrubs, ferns, grasses, herbs
   and mosses under them, and reeds and water lilies in the shallows. P saves what is seen as a
   PNG. `fly_pack` (`src/fly.nu`) gives such a world as bytes.
+- People have been there, but seldom: an open hut one can walk into, lean-tos with a fireplace,
+  boats rotting on the shore, paths between them, and boards over wet ground. Huts, lean-tos and
+  paths are on the map (`src/built.nu`).
 - No two trees are alike: each has its own girth, lean and tint. Dead pines stand silver among the
   living, old spruces have beards of lichen, and moss and lichens grow on trunks and stones.
 - A tenth of the land is mire: open bogs with pools, strings and islands of wood.
