@@ -55,7 +55,9 @@ async function fit_now() {
     $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'Optimal settings'; $('bar').hidden = false; const show = part => { if (!stopped) far(part, 'Trying how much this machine can draw at 60 pictures a second'); }; show(0.05);
     try {
         const period = await screen_pace(), even = Math.max(1, Math.floor(17.2 / period)) * period, views = hard_views();
-        const most = async (q, enough) => { let ms = 0; for (const v of views) { if (stopped) return Infinity; ms = Math.max(ms, time_there(v, q, enough)); await next_picture(); if (ms > 1.6 * enough) break; } return ms; };
+        // (one slow moment says nothing: what is too much has to be so twice, half a second apart)
+        const most = async (q, enough) => { const ms = await once(q, enough); if (ms <= enough || stopped) return ms; await new Promise(r => setTimeout(r, sure++ ? 60 : 500)); return Math.min(ms, await once(q, enough)); }; let sure = 0;
+        const once = async (q, enough) => { let ms = 0; for (const v of views) { if (stopped) return Infinity; ms = Math.max(ms, time_there(v, q, enough)); await next_picture(); if (ms > 1.6 * enough) break; } return ms; };
         const search = async (lo, hi, room) => { for (let k = 0; k < 6; k++) { const q = (lo + hi) / 2; if (await most(q, room) <= room) lo = q; else hi = q; show(0.3 + 0.1 * k); } return lo; };
         // (a fifth is left over, for what moves and for what else the machine does)
         const all = ROOM * 16.7, room = ROOM * Math.min(16.7, even); let q = 0, ms = await most(0.55, room); show(0.2);
@@ -88,6 +90,8 @@ function fit_step(ms) {
     const late = fit.late / fit.n, mean = fit.sum / fit.n / fit.goal, now = performance.now(), full = Math.max(gpu, cpu) / fit.goal; fit.n = fit.late = fit.sum = 0; if (other) return;
     if (!clock && raw >= 17.5 && raw > 1.15 * fit.period && now > fit.look) { fit.look = now + 30000; fit.still = 9; return; }
     if ((late > 0.12 || mean > 1.1) && (!clock || full > 0.8) || clock && full > 0.98) { if (now - fit.rose < 9000) { fit.lid = fit.q - 0.04; fit.lid_to = now + 120000; } fit.q = Math.max(0, fit.q - (late > 0.5 || full > 1.3 ? 0.12 : 0.05)); fit.calm = 0; return; }
+    // (and where the card has long had a good deal of time left over, the trial met it at a bad moment)
+    if (clock && fit.q >= fit.best && fit.best < 1 && full < 0.62 && fit.calm >= 24) { fit.best = Math.min(1, fit.best + 0.03); fit.ms = 0; fit.calm = 12; keep_fit(); }
     if (now > fit.lid_to) fit.lid = 1; if (late < 0.03 && mean < 1.05 && (!clock || full < 0.8)) fit.calm++; else fit.calm = 0; if (fit.calm >= 6 && fit.q < Math.min(fit.best, fit.lid)) { fit.q = Math.min(fit.best, fit.lid, fit.q + 0.03); fit.rose = now; fit.calm = 3; }
 }
 const fit_words = () => { const v = levels(fit.q); return fit.q >= 1 ? 'Full graphics, ' + (fit.every === 1 && fit.goal < 15 ? Math.round(1000 / fit.goal) : 60) + ' pictures a second' : 'Trees in full to ' + Math.round(v.trees) + ' m, whole woods to ' + Math.round(v.wood / 10) * 10 + ' m, grass to ' + Math.round(v.grass) + ' m, ' + Math.round(v.scale * 100) + ' % sharp'; };

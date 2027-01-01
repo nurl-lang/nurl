@@ -122,7 +122,8 @@ piece of some 22 MB and keeps the last three. A world takes some 18 s to make on
 
 On a GeForce GTX 970 at 1920 × 1080 the optimal settings keep 60 pictures a second with trees in full to
 some 125 m and whole woods to a kilometre and a half; an RTX 4090 shows all there is at 3840 × 2160. What hills
-hide is not drawn, nor what lies behind one's back.
+hide is not drawn, nor what lies behind one's back. A card with time to spare lays each
+picture over the last ones, which takes the flicker out of thin twigs.
 
 `fly_pack` in `src/fly.nu` gives the same world as bytes to a game with a page of its own,
 and `fly_wire` what this page is sent; in the page `land_at(x, z)` and `surface_at(x, z)` are the
