@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.33.39] — 2027-01-01
+
+### Added
+
+- **A Vec or a Box of options or results is in the term** (AGORA-2244): `( Vec ?String )`, `( Vec ! i String )`, `( Box ?P )`. Every function with such a value was assumed, and with it each that calls one. The type of an element was read off the Vec's mangled name, which for an option is no type; it is read off the type's own line now.
+- **A copy of a value is in the term** (AGORA-2246): `( mem_dup x )` of text, a buffer, a struct, an enum, an option, a handle or a number, and nurlc's own copy at a `^` of what a call lent. Every function with one was assumed. A copy reads what it copies, so one of an element whose Vec was cleared is refused. Of raw text and of a slice, which `mem_dup` hands back as they are, of a closure, and of a type with a destructor, they are assumed as before.
+- **Lent text needs no name to be read through a slice** (AGORA-2250): `: ( Slice u ) b ( slice_of_str ( string_data t ) )` and `: s w ( string_data ( vec_at [String] v k ) )` were assumed: the end of the statement was taken for the end of the text. It was the most common reason in packages/ and examples/, 259 functions, 224 of them in nurl-cert itself. Text that the temporary owns is as before.
+- **An element of a Vec is taken apart by a `match` where it lies** (AGORA-2244): `?? ( vec_at [Node] v k ) { … }`, of an enum, an option or a result, bound to a name first or not. What the match binds is lent as the element is.
+- **An element of a Vec is handed back** (AGORA-2244): `@ at ( Vec Cell ) v i k → Cell { ^ ( vec_at [Cell] v k ) }`, of a Vec in a field of a parameter too, and on one path where the others hand back a value of the function's own. In packages/lua one such function, `slot`, kept 140 others out of the term; 418 of its 735 functions are assumed now, of 500.
+- **An element that owns something is stored over another** (AGORA-2244): `vec_set` and `vec_put` of a String, a struct, an enum, an option or a share, where only numbers had a term. Of a type with a destructor, of raw text, and of a payload that a match lends, they are assumed as before.
+- **A lookup's element outlives a push** (AGORA-2244): what `@ get ( Vec V ) v i k → V { ? >= k ( vec_len [V] v ) { ^ @ V { Nil } } {} ^ ( vec_at [V] v k ) }` hands back was refused after a `vec_push` onto `v`. A push moves the buffer, and not what an element owns. A function that hands back an element on every path had this already.
+- **What a lookup of numbers answers may be handed on** (AGORA-2244): `@ at ( Vec Point ) v i k → ?Point { ^ ( vec_get [Point] v k ) }`, Point of numbers, was refused. nurlc's summary said that the result is a borrow of `v`; of numbers alone it lends nothing, and the summary says so now. It needs the `nurlc` of this release.
+- **A part of an option that a call lent, handed back from a match two deep, is assumed and not refused** (AGORA-2244), as it is from the first match. nurlc copies it there, and its core IR does not say so yet (AGORA-2249).
+
 ## [0.33.38] — 2027-01-01
 
 ### Added
