@@ -7,6 +7,13 @@
   what is near not at all; where everything fits, there is everything (`src/fly_fit.nu`). It is on for
   whoever has set nothing by hand, and takes the place of "As it was". Until now the page knew one way
   to keep up, a less sharp picture.
+- Who falls comes to rest. On the ground a slide kept the speed it had fallen with, and went on for up to
+  hundreds of metres over flat land; now the ground takes what goes into it, and friction, bushes and
+  stones the rest. After a hard fall or a fast slide one lies, sees the land on its side, and gets up again.
+- Off an edge one goes through the air instead of down along the rock.
+- Jumps are a tenth higher and longer than those of somebody fit: 0.61 m from standing, some four metres
+  on from a run. One asked for just before the feet are down, or just after they have left an edge, counts;
+  who slipped can jump as soon as the feet hold again, and not only after having stood still.
 - A strong phone gets the same pictures of twigs, shadows and forest floor as a desk machine.
 - With the optimal settings pictures come evenly on quick screens: one for each that the screen shows where
   that can be kept up, else one for every two, three or four of them, at least sixty a second.

@@ -89,8 +89,10 @@ over a million trees, with more mountains beyond.
 
 Flying, one goes through trees but not through the ground. On foot (`R`, or Run on the page;
 `?mode=run`; who begins so, begins in front of a hut) one is 1.70 m tall and has weight: W A S D walk, Shift runs, the right mouse button
-or Space jumps. Feet hold on slopes up to some 43 degrees; steeper ones one slides down, and off a
-cliff one falls. Trunks and stones are in the way. In water one wades, then swims; C, or swimming
+or Space jumps: 60 cm up from standing, and some four metres on from a run, a tenth more than somebody fit does.
+Feet hold on slopes up to some 43 degrees; steeper ones one slides down, and off a cliff one falls.
+Nobody dies of it: after more than some four metres, or a fast slide, one lies where the ground has
+taken the speed, and gets up after a while, later the harder it was. Trunks and stones are in the way. In water one wades, then swims; C, or swimming
 where one looks, dives.
 
 The map is a topographic one at 1:25 000 (four centimetres of the screen are a kilometre): contours
