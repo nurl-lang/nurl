@@ -244,9 +244,10 @@ $ `world.nu`
 
 // The deepest water on the straight way from one place to another, looked at every two metres.
 @ __deepest World w f x0 f z0 f x1 f z1 → f {
-    : i n ( _max_one # i / ( v3_len ( v3 - x1 x0 0.0 - z1 z0 ) ) 2.0 )
+    // (both ends, and no two places further apart than that)
+    : i n + 1 # i / ( v3_len ( v3 - x1 x0 0.0 - z1 z0 ) ) 2.0
     : ~ f deep 0.0
-    : ~ i k 1
+    : ~ i k 0
     ~ <= k n { : f t / # f k # f n = deep ( f_max deep ( world_depth w ( f_lerp x0 x1 t ) ( f_lerp z0 z1 t ) ) ) = k + k 1 }
     ^ deep
 }

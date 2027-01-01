@@ -7,14 +7,14 @@
     ^ `
 <script type="x-shader" id="map_f">
 // a pixel of the sheet: what grows there, contours every 5 m and a thick one every 25, water and its shore
-in vec2 uv; out vec4 o; uniform sampler2D t_site, u_from; uniform float u_px;
+out vec4 o; uniform sampler2D t_site, u_from; uniform float u_px; uniform vec2 u_tile; // the sheet's side and where this piece of it begins, in pixels
 // the land made smooth, by cubic splines between its places
 float soft(vec2 p) { vec2 q = clamp((p / land.x + 0.5) * (land.y - 1.0), vec2(1.0), vec2(land.y - 3.001)); ivec2 i = ivec2(q); vec2 f = q - vec2(i); vec2 g = 1.0 - f;
     vec4 wx = vec4(g.x * g.x * g.x, 3.0 * f.x * f.x * f.x - 6.0 * f.x * f.x + 4.0, 3.0 * g.x * g.x * g.x - 6.0 * g.x * g.x + 4.0, f.x * f.x * f.x) / 6.0; vec4 wy = vec4(g.y * g.y * g.y, 3.0 * f.y * f.y * f.y - 6.0 * f.y * f.y + 4.0, 3.0 * g.y * g.y * g.y - 6.0 * g.y * g.y + 4.0, f.y * f.y * f.y) / 6.0;
     float h = 0.0; for (int b = 0; b < 4; b++) { for (int a = 0; a < 4; a++) { h += wx[a] * wy[b] * texelFetch(u_from, i + ivec2(a - 1, b - 1), 0).r; } } return h; }
 float line(float f, float wide) { float g = max(length(vec2(dFdx(f), dFdy(f))), 1e-6); return 1.0 - smoothstep(wide - 0.5, wide + 0.5, abs(fract(f - 0.5) - 0.5) / g); }
 void main() {
-    vec2 p = vec2(uv.x - 0.5, uv.y - 0.5) * land.x; float h = soft(p); float m = land.x / u_px; vec2 up = vec2(dFdx(h), dFdy(h)) / m; float steep = length(up);
+    vec2 p = ((gl_FragCoord.xy + u_tile) / u_px - 0.5) * land.x; float h = soft(p); float m = land.x / u_px; vec2 up = vec2(dFdx(h), dFdy(h)) / m; float steep = length(up);
     vec4 k = textureLod(t_kinds, to_uv(p), 1.0); vec4 nm = textureLod(t_normal, to_uv(p), 1.0); vec2 s = texture(t_site, p / land.x + 0.5).rg; float wood = smoothstep(0.25, 0.42, nm.a);
     vec3 c = mix(vec3(1.0, 0.965, 0.80), vec3(1.0), wood); c = mix(c, vec3(0.86, 0.855, 0.84), smoothstep(0.45, 0.7, k.x) * (1.0 - 0.7 * wood)); c = mix(c, vec3(0.94, 0.97, 1.0), smoothstep(0.4, 0.7, k.w));
     // mires: blue lines from west to east, broken where trees stand
@@ -48,11 +48,13 @@ function lakes() { const S = 4, M = Math.floor(N / S), still = new Uint8Array(M 
 function draw_map() {
     const sharp = LITE ? 1.5 : 2, px = Math.round(SIZE / 1000 * PER_KM * sharp), km = PER_KM * sharp, full_w = px + 2 * EDGE * sharp, full_h = px + (EDGE + FOOT) * sharp, c = $('paper'); c.width = full_w; c.height = full_h; c.style.width = full_w / sharp + 'px'; c.style.height = full_h / sharp + 'px';
     if (!P.map) { P.map = program('screen_v', 'map_f'); P.map.done(); } const g = c.getContext('2d'); g.fillStyle = '#fdfcf7'; g.fillRect(0, 0, full_w, full_h);
-    // the land, in strips: a card of a phone need not hold all of it
+    // the land, in pieces that any card can draw
     const calm = H.slice(), pass = (by, along) => { for (let j = 0; j < N; j++) { let k = j * along + 2 * by, a = calm[k - 2 * by], b = calm[k - by], c = calm[k]; for (let i = 2; i < N - 2; i++, k += by) { const d = calm[k + by], e = calm[k + 2 * by]; calm[k] = (a + 4 * b + 6 * c + 4 * d + e) / 16; a = b; b = c; c = d; } } }; for (let k = 0; k < 2; k++) { pass(1, N); pass(N, 1); }
     const even = picture(UNIT.u_from, gl.TEXTURE_2D, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, N, N, 0, gl.RED, gl.FLOAT, calm), false, false);
-    const high = 256, t = picture(UNIT.u_glow, gl.TEXTURE_2D, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, px, high), false, false), f = target(t), bytes = new Uint8ClampedArray(px * high * 4); words(); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.useProgram(P.map.p); gl.uniform1f(P.map.u.u_px, px); const X0 = EDGE * sharp, Y0 = EDGE * sharp;
-    for (let y = 0; y < px; y += high) { const n = Math.min(high, px - y); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, -y, px, px); gl.useProgram(P.map.p); gl.uniform1f(P.map.u.u_px, px); full(P.map); gl.readPixels(0, 0, px, high, gl.RGBA, gl.UNSIGNED_BYTE, bytes); g.putImageData(new ImageData(bytes, px, high), X0, Y0 + y, 0, 0, px, n); } gl.deleteFramebuffer(f); gl.deleteTexture(t); gl.deleteTexture(even);
+    const side = 512, t = picture(UNIT.u_glow, gl.TEXTURE_2D, () => gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, side, side), false, false), f = target(t), bytes = new Uint8ClampedArray(side * side * 4); words(); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); const X0 = EDGE * sharp, Y0 = EDGE * sharp;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, side, side); gl.useProgram(P.map.p); gl.uniform1f(P.map.u.u_px, px);
+    for (let y = 0; y < px; y += side) for (let x = 0; x < px; x += side) { gl.uniform2f(P.map.u.u_tile, x, y); full(P.map); gl.readPixels(0, 0, side, side, gl.RGBA, gl.UNSIGNED_BYTE, bytes); g.putImageData(new ImageData(bytes, side, side), X0 + x, Y0 + y, 0, 0, Math.min(side, px - x), Math.min(side, px - y)); }
+    gl.deleteFramebuffer(f); gl.deleteTexture(t); gl.deleteTexture(even);
     const at = (x, z) => [X0 + (x + HALF) / 1000 * km, Y0 + (z + HALF) / 1000 * km], text = (s, x, y, size, color, how = '', turn = 0, halo = true) => { g.save(); g.translate(x, y); g.rotate(turn); g.font = how + ' ' + size * sharp + 'px "Liberation Sans",Arial,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; if (halo) { g.lineWidth = 2.6 * sharp; g.strokeStyle = '#ffffffd0'; g.lineJoin = 'round'; g.strokeText(s, 0, 0); } g.fillStyle = color; g.fillText(s, 0, 0); g.restore(); };
     g.save(); g.beginPath(); g.rect(X0, Y0, px, px); g.clip();
     // what people built
@@ -74,8 +76,9 @@ function draw_map() {
     const kinds = [['#fff', 'Forest'], ['#fff6cc', 'Open ground'], ['#dbdad6', 'Bare rock'], ['mire', 'Mire'], ['#b8e3ff', 'Water'], ['cliff', 'Cliff'], ['path', 'Path'], ['hut', 'Open hut'], ['lean', 'Lean-to']]; kinds.forEach(([how, s], k) => { const x = X0 + (k % 3) * 104 * sharp, y = foot + Math.floor(k / 3) * 22 * sharp, a = 26 * sharp, b = 13 * sharp; g.lineWidth = 0.7 * sharp; g.fillStyle = how[0] === '#' ? how : '#fff'; g.fillRect(x, y, a, b); g.save(); g.beginPath(); g.rect(x, y, a, b); g.clip(); if (how === 'mire') { g.strokeStyle = '#4099db'; for (let q = 2; q < 13; q += 4) { g.beginPath(); g.moveTo(x, y + q * sharp); g.lineTo(x + a, y + q * sharp); g.stroke(); } } if (how === 'cliff') { g.strokeStyle = '#222'; for (let q = 2; q < 26; q += 3) { g.beginPath(); g.moveTo(x + q * sharp, y + 3 * sharp); g.lineTo(x + q * sharp, y + 10 * sharp); g.stroke(); } } if (how === 'path') map_path(g, [[x, y + b / 2], [x + a, y + b / 2]], sharp); if (how === 'hut') map_hut(g, x + a / 2, y + b / 2, sharp); if (how === 'lean') map_lean(g, x + a / 2, y + b / 2, sharp); g.restore(); g.strokeStyle = '#555'; g.strokeRect(x, y, a, b); g.textAlign = 'left'; g.textBaseline = 'middle'; g.font = 9.5 * sharp + 'px "Liberation Sans",Arial,sans-serif'; g.fillStyle = '#222'; g.fillText(s, x + a + 6 * sharp, y + b / 2); });
 }
 function map_path(g, line, sharp) { g.strokeStyle = '#111'; g.lineWidth = 1.1 * sharp; g.setLineDash([5 * sharp, 2.6 * sharp]); g.beginPath(); line.forEach(([x, y], k) => k ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); g.setLineDash([]); }
-function map_hut(g, x, y, sharp) { g.fillStyle = '#111'; g.fillRect(x - 3 * sharp, y - 3 * sharp, 6 * sharp, 6 * sharp); }
-function map_lean(g, x, y, sharp) { g.strokeStyle = '#111'; g.lineWidth = 1.5 * sharp; g.beginPath(); g.moveTo(x - 4.5 * sharp, y + 3.5 * sharp); g.lineTo(x, y - 3.5 * sharp); g.lineTo(x + 4.5 * sharp, y + 3.5 * sharp); g.stroke(); }
+// (with a white rim, or they drown among cliffs)
+function map_hut(g, x, y, sharp) { g.fillStyle = '#fff'; g.fillRect(x - 5 * sharp, y - 5 * sharp, 10 * sharp, 10 * sharp); g.fillStyle = '#111'; g.fillRect(x - 3 * sharp, y - 3 * sharp, 6 * sharp, 6 * sharp); }
+function map_lean(g, x, y, sharp) { g.beginPath(); g.moveTo(x - 4.5 * sharp, y + 3.5 * sharp); g.lineTo(x, y - 3.5 * sharp); g.lineTo(x + 4.5 * sharp, y + 3.5 * sharp); for (const [c, w] of [['#fff', 5.5], ['#111', 1.7]]) { g.strokeStyle = c; g.lineWidth = w * sharp; g.stroke(); } }
 function map_things(g, at, sharp, text) { for (const t of W.things || []) { const [x, y] = at(t.at[0], t.at[1]); if (t.line) map_path(g, t.line.map(p => at(p[0], p[1])), sharp); else if (t.kind === 'hut') map_hut(g, x, y, sharp); else if (t.kind === 'lean') map_lean(g, x, y, sharp); } }
 addEventListener('keydown', e => { if (e.code === 'KeyM' && !typed(e) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && ($('sheet').hidden || map_open())) map_show(!map_open() && !unfolding); });
 { let held = null; const m = $('map'); m.addEventListener('pointerdown', e => { held = [e.clientX, e.clientY, 0]; m.setPointerCapture(e.pointerId); }); m.addEventListener('pointermove', e => { if (!held || document.pointerLockElement) return; const dx = e.clientX - held[0], dy = e.clientY - held[1]; held = [e.clientX, e.clientY, held[2] + Math.abs(dx) + Math.abs(dy)]; map_pan(dx, dy); }); m.addEventListener('pointerup', () => { if (TOUCH && held && held[2] < 8) map_show(false); held = null; }); }

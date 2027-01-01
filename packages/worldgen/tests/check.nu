@@ -198,7 +198,7 @@ $ `src/places.nu`
     ( check & > ( vec_len [V3] way ) 20 < deep 0.71 `a path goes round a sharp bend between two waters` )
     ( check == 0 ( vec_len [V3] ( path_between w ( v3 -390.0 0.0 10.0 ) ( v3 300.0 0.0 -300.0 ) ) ) `and there is none to a place in deep water` )
     // from beside the ridge, in deep water, there is none either, near as it is
-    ( check == 0 ( vec_len [V3] ( path_between w ( v3 -390.0 0.0 16.5 ) ( v3 10.0 0.0 390.0 ) ) ) `nor from one` )
+    ( check & == 0 ( vec_len [V3] ( path_between w ( v3 -390.0 0.0 16.5 ) ( v3 10.0 0.0 390.0 ) ) ) == 0 ( vec_len [V3] ( path_between w ( v3 -390.0 0.0 11.5 ) ( v3 10.0 0.0 390.0 ) ) ) `nor from one, be it a step from the ridge` )
 }
 
 // Huts stand dry and apart, and every path can be walked from one end to the other.
