@@ -3069,6 +3069,84 @@ sed 's/( gone b )/( gone a )/' "$NC/arc_gone.nu" > "$NC/arc_gone_bad.nu"
 if [ "$agrc" = 0 ] && grep -q "M.safe proved" "$NC/ag.out" && [ "$agbrc" != 0 ] && grep -q "the verified checker refuses" "$NC/agb.out"; then
     ok "an Arc's payload read while a share lives: proved; after its share was given away: refused (AGORA-1738)"
 else bad "an Arc's payload read (AGORA-1738, rc $agrc, $agbrc)"; head -2 "$NC/ag.out" "$NC/agb.out"; fi
+# (AGORA-2264) An assumed function that changes what a slice it is handed views:
+# its signature can not say so, so it is not assumed, and what calls it has no term.
+# One that only reads through the slice is assumed.
+cat > "$NC/thru_slice.nu" <<'EOF3'
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+unsafe @ first ( Slice ( Vec String ) ) ss → i { ^ ( vec_len [String] ( slice_at [( Vec String )] ss 0 ) ) }
+
+@ main → i {
+    : ( Vec ( Vec String ) ) vs ( vec_new [( Vec String )] )
+    ( vec_push [( Vec String )] vs ( vec_new [String] ) )
+    ^ ( first ( slice_from_vec [( Vec String )] vs ) )
+}
+EOF3
+sed 's/{ ^ ( vec_len/{ ( vec_push [String] ( slice_at [( Vec String )] ss 0 ) ( string_new ) ) ^ ( vec_len/; s/^    ^ ( first/    ^ - 1 ( first/' "$NC/thru_slice.nu" > "$NC/thru_slice_grown.nu"
+"$C" certify "$NC/thru_slice.nu" "${CA[@]}" > "$NC/ts.out" 2>&1; tsrc=$?
+"$C" certify "$NC/thru_slice_grown.nu" "${CA[@]}" > "$NC/tsg.out" 2>&1; tsgrc=$?
+if [ "$tsrc" = 0 ] && [ "$tsgrc" = 2 ] && grep -q "what a slice it is handed views, changed" "$NC/tsg.out"; then
+    ok "an assumed function that reads through a slice of owners: accepted; one that grows an element through it: not assumed (AGORA-2264)"
+else bad "an assumed function over a slice of owners (AGORA-2264, rc $tsrc, $tsgrc)"; head -2 "$NC/ts.out" "$NC/tsg.out"; fi
+# …and a closure that can be neither translated nor assumed, and changes what it is
+# handed: a function that calls a closure of its type has no term either, and one
+# that calls a closure of another type keeps its own.
+cat > "$NC/clo_cut.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: G { ( Vec String ) v ( Vec s ) b }
+
+@ fill ( @ v G ) f → v {
+    : G h @ G { ( vec_new [String] ) ( vec_new [s] ) }
+    ( vec_push [String] . h v ( string_from `a` ) )
+    ( f h )
+}
+
+@ twice ( @ i i ) f → i { ^ ( f ( f 1 ) ) }
+
+@ main → i {
+    ( fill \ G x → v { ( vec_push [s] . x b ( string_data ( vec_at [String] . x v 0 ) ) ) } )
+    ^ - ( twice \ i n → i { ^ + n 1 } ) 3
+}
+EOF3
+"$C" certify "$NC/clo_cut.nu" "${CA[@]}" -o "$NC/clo_cut.cert" > "$NC/cc.out" 2>&1; ccrc=$?
+if [ "$ccrc" = 0 ] && python3 - "$NC/clo_cut.cert/manifest.json" <<'EOF2'
+import json, sys
+fns = {f['name']: f for f in json.load(open(sys.argv[1], encoding='utf-8'))['coverage']['functions']}
+assert fns['fill']['status'] == 'unsupported' and 'a closure it may call, is none' in fns['fill']['reason'], fns['fill']
+assert fns['twice']['status'] in ('proved', 'conditional'), fns['twice']
+EOF2
+then ok "a closure with no term that changes its argument: the callers of its type have none, the others do (AGORA-2264)"
+else bad "a closure with no term that changes its argument (AGORA-2264, rc $ccrc)"; head -3 "$NC/cc.out"; fi
+# …but where it takes its argument `inout`, its type says the change: the caller
+# keeps its term, and an element kept across the call is refused.
+cat > "$NC/clo_inout.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: G { ( Vec String ) v ( Vec s ) b }
+
+@ fill ( @ v inout G ) f → i {
+    : ~ G h @ G { ( vec_new [String] ) ( vec_new [s] ) }
+    ( vec_push [String] . h v ( string_from `a` ) )
+    : String e ( vec_at [String] . h v 0 )
+    : i n ( string_len e )
+    ( f h )
+    ^ n
+}
+
+@ main → i { ^ - ( fill \ inout G x → v { ( vec_push [s] . x b `t` ) ( vec_clear [String] . x v ) } ) 1 }
+EOF3
+sed 's/^    ^ n$/    ^ ( string_len e )/' "$NC/clo_inout.nu" > "$NC/clo_inout_bad.nu"
+"$C" certify "$NC/clo_inout.nu" "${CA[@]}" > "$NC/ci.out" 2>&1; circ=$?
+"$C" certify "$NC/clo_inout_bad.nu" --core-only "${CA[@]}" > "$NC/cib.out" 2>&1; cibrc=$?
+if [ "$circ" = 0 ] && [ "$cibrc" = 3 ] && grep -q "the verified checker refuses fill" "$NC/cib.out"; then
+    ok "a closure with no term that changes its inout argument: accepted; an element kept over the call: refused (AGORA-2264)"
+else bad "a closure with no term that changes its inout argument (AGORA-2264, rc $circ, $cibrc)"; head -2 "$NC/ci.out" "$NC/cib.out"; fi
 # (AGORA-1758) A cursor over a Vec, handed back by a function: the Vec grown,
 # or given away, before a read through the cursor is refused
 cat > "$NC/cur_ok.nu" <<'EOF3'
@@ -7215,7 +7293,9 @@ $ `stdlib/core/slice.nu`
 NU
 "$C" certify "$UR/spf.nu" "${CA[@]}" > "$UR/spf.out" 2>&1; frc=$?
 # (an element of a slice `[T` read as the model holds it: the stub says the
-# change, as before; and so does that of a slice of owners)
+# change. One of a slice of owners releases what it puts over, which no signature
+# of a view says: it is not assumed, or an element kept across it would be
+# accepted, which nurlc refuses (AGORA-2264))
 cat > "$UR/spe.nu" <<'NU'
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -7256,12 +7336,15 @@ $ `stdlib/core/string.nu`
 }
 NU
 "$C" certify "$UR/spo.nu" "${CA[@]}" > "$UR/spo.out" 2>&1; orc=$?
+sed 's/^    ( put ( slice_from_vec/    : String e ( vec_at [String] v 0 )\n&/; s/( string_len ( vec_at \[String\] v 0 ) )/( string_len e )/' "$UR/spo.nu" > "$UR/spk.nu"
+"$C" certify "$UR/spk.nu" --core-only "${CA[@]}" > "$UR/spk.out" 2>&1; krc=$?
 if [ "$crc" = 0 ] && grep -q "^accepted" "$UR/spu.out" && grep -q "term: Cert.elab" "$UR/spu.out" && [ "$(hasthru "$UR/spu.cert/manifest.json")" = "hasThru false" ] \
     && [ "$frc" = 0 ] && grep -q "term: Cert.elab" "$UR/spf.out" && grep -qE '\(\.sat [0-9]+ \(\.var [0-9]+\)\) \(\.seq \(\.seq \(\.assign [0-9]+ \(\.expr \.any\)\)' "$UR/spf.cert/Program.lean" \
     && [ "$erc" = 3 ] && [ "$(hasthru "$UR/spe.cert/manifest.json")" = "hasThru true" ] \
-    && [ "$orc" = 0 ] && [ "$(hasthru "$UR/spo.cert/manifest.json")" = "hasThru true" ]; then
-    ok "a value that holds a slice beside slice_put: accepted, a loop's element any number; a slice of owners and one read by its elements as before"
-else bad "a value that holds a slice beside slice_put (certify rc $crc, loop $frc, element $erc, owners $orc)"; tail -n 3 "$UR/spu.out" "$UR/spf.out" "$UR/spe.out" "$UR/spo.out"; fi
+    && [ "$orc" = 2 ] && grep -q "what a slice it is handed views, changed" "$UR/spo.out" \
+    && grep -q "string_len e" "$UR/spk.nu" && [ "$krc" = 2 ]; then
+    ok "a value that holds a slice beside slice_put: accepted, a loop's element any number; one read by its elements refused; a slice of owners not assumed"
+else bad "a value that holds a slice beside slice_put (certify rc $crc, loop $frc, element $erc, owners $orc, kept $krc)"; tail -n 3 "$UR/spu.out" "$UR/spf.out" "$UR/spe.out" "$UR/spo.out" "$UR/spk.out"; fi
 
 echo "== 3z11. a Vec of numbers handed twice to a function that only writes numbers in it (AGORA-2151)"
 cat > "$UR/two.nu" <<'NU'
