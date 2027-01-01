@@ -1867,6 +1867,12 @@ $ `marks.nu`
     ^ F
 }
 
+// (AGORA-2240) A type is written out in full: eight variants of the level below
+// at each of nine levels are 8^9 parts, each of them walked. So a struct or an
+// enum of over a million bytes has no type, and no type above it is built.
+// (Of a type of 700 kB Lean still checks the program, in half a minute.)
+@ __too_long String x → b { ^ > ( string_len x ) 1048576 }
+
 // _struct_ty: a struct, its fields nested in pairs to the right; `dt`:
 // a destructor struct's fields (dtor_field_ty), else lean_ty's. A raw
 // string field (`i8*`) is a view of the text it was made from in a
@@ -1896,6 +1902,7 @@ $ `marks.nu`
         = acc ( __f2 `(.prod % %)` ( string_data x ) ( string_data acc ) )
         = k - k 1
     }
+    ? ( __too_long acc ) { ^ @ !String String { F ( __f1 `type %: too large to write out` ( string_data . ( vec_at [CoreTy] . . m ir tys fs ) name ) ) } } {}
     ^ @ !String String { T acc }
 }
 
@@ -2454,6 +2461,7 @@ $ `marks.nu`
         = acc ( __f2 `(.sum % %)` ( string_data ( vec_at [String] ps q ) ) ( string_data acc ) )
         = q - q 1
     }
+    ? ( __too_long acc ) { ^ @ !String String { F ( __f1 `type %: too large to write out` t2 ) } } {}
     : ?b hit ( vec_pop [b] . t rvhit )
     ( __exp_pop t )
     : b rec ?? hit { T h → h F → F }
@@ -2464,7 +2472,6 @@ $ `marks.nu`
     ^ @ !String String { T acc }
 }
 
-// lean_ty: an IR type as an A2 type.
 // (AGORA-1625) The type of an option's or a result's payload: `__lean_ty`'s,
 // or, of a slice of numbers, the buffer that the enum owns (a literal moves
 // into it, and its drop releases it). (C.Elab's payR.)
@@ -2473,6 +2480,7 @@ $ `marks.nu`
     ^ ( __lean_ty m t ty )
 }
 
+// lean_ty: an IR type as an A2 type.
 @ __lean_ty TlMod m inout TlSt t s ty → !String String {
     : String ls ( __lstrip_pct ty )
     ? | ( __int_ty ( string_data ls ) ) ( __sc ty ) {
@@ -2866,6 +2874,27 @@ $ `marks.nu`
     ^ @ !b String { T & bn == 0 & ( __vflags m q k ) 2112 }
 }
 
+// Does line `l` of function `q` change what variable `k` holds in place: 1, a call
+// of a buffer changer handed it; 2, a call of any function whose summary says it
+// changes the buffer it is handed there (`buf`: `k` is a buffer); 0, no.
+// (C.Elab's lineChanges.)
+@ __line_changes TlMod m i q i l i k b buf → i {
+    : i nw ( __nw m q l )
+    : ~ i i 0
+    ~ & < i nw ! ( __eq ( __wd m q l i ) `call` ) { = i + i 1 }
+    ? ! & < i nw > nw + i 3 { ^ 0 } {}
+    : s f ( __wd m q l + i 1 )
+    : b vecf | | | | | | ( __sw f `vec_push__` ) ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` ) ( __sw f `vec_set__` ) ( __sw f `vec_put__` ) ( __sw f `vec_shrink_to_fit__` )
+    ? & | vecf | | ( __sw f `string_push_str` ) ( __sw f `string_push_char` ) ( __sw f `string_push_int` ) ( __is_v ( __wd m q l + i 3 ) k ) { ^ 1 } {}
+    ? ! buf { ^ 0 } {}
+    : ~ i j + i 3
+    ~ < j nw {
+        ? ( __is_v ( __wd m q l j ) k ) { ? ( __changed_by m f - j + i 3 ) { ^ 2 } {} } {}
+        = j + j 1
+    }
+    ^ 0
+}
+
 // changes: does closure code `q` change capture `k` in place: a call of a
 // buffer changer handed it, or (AGORA-1656) of any function whose summary
 // says it changes the buffer it is handed there (`__summary_change`:
@@ -2883,28 +2912,7 @@ $ `marks.nu`
     } {}
     : ~ i l 0
     ~ < l nl {
-        : i nw ( __nw m q l )
-        : ~ i i 0
-        ~ & < i nw ! ( __eq ( __wd m q l i ) `call` ) { = i + i 1 }
-        ? & < i nw > nw + i 3 {
-            : s f ( __wd m q l + i 1 )
-            ? | | | | | ( __sw f `vec_push__` ) ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` ) ( __sw f `vec_set__` ) ( __sw f `vec_put__` ) {
-                ? ( __is_v ( __wd m q l + i 3 ) k ) { ^ T } {}
-            } {
-                ? | | | ( __sw f `vec_shrink_to_fit__` ) ( __sw f `string_push_str` ) ( __sw f `string_push_char` ) ( __sw f `string_push_int` ) {
-                    ? ( __is_v ( __wd m q l + i 3 ) k ) { ^ T } {}
-                } {}
-            }
-            ? buf {
-                : ~ i j + i 3
-                ~ < j nw {
-                    ? ( __is_v ( __wd m q l j ) k ) {
-                        ? ( __changed_by m f - j + i 3 ) { ^ T } {}
-                    } {}
-                    = j + j 1
-                }
-            } {}
-        } {}
+        ? > ( __line_changes m q l k buf ) 0 { ^ T } {}
         = l + l 1
     }
     ^ F
@@ -3100,6 +3108,7 @@ $ `marks.nu`
 // back a literal (`ret_text=1`, AGORA-2170)? A buffer handed over that
 // someone else owns would be released twice. (C.Elab's retCopyB.)
 @ __ret_copied TlMod m inout TlSt t i k → b {
+    ? >= ( __own_hand m t k ) 0 { ^ T } {}
     ? > ( string_len ( __nums_copied m t k ) ) 0 { ^ T } {}
     ? | ! . t res_own ! ( __eq ( __vtyd m . t p k `` ) `i8*` ) { ^ F } {}
     ? ! | ( __eq ( __sval m ( __name m . t p ) `ret_owned` `` ) `str` ) ( __ret_text m t ) { ^ F } {}
@@ -4647,6 +4656,9 @@ $ `marks.nu`
             } {}
             ^ @ !String String { T ( __f1 `.taker %` ( string_data ( __ns x ) ) ) }
         } {}
+        ? & & ( __vref w1 ) < ( __pint_from w1 1 ) ( __np m p ) & != dest ( __nil ) ( __join_lent m t dest ) {
+            ^ @ !String String { F ( __u m p `a borrow given a value of its own on some paths` ) }
+        } {}
         ^ @ !String String { T ( __f1 `.getr %` ( string_data ( __ns x ) ) ) }
     } {}
     ? & ( __eq k `payload` ) & ( __eq ( __rw m t r off 2 ) `F` ) ( __eq ( __rw m t r off 3 ) `0` ) {
@@ -4660,6 +4672,9 @@ $ `marks.nu`
                     ^ @ !String String { F ( __u m p `a payload of an option a call lent, handed on as the function's own` ) }
                 } {}
                 ^ @ !String String { T ( __f1 `.takel %` ( string_data ( __ns x ) ) ) }
+            } {}
+            ? & & ( __vref w1 ) < ( __pint_from w1 1 ) ( __np m p ) & != dest ( __nil ) ( __join_lent m t dest ) {
+                ^ @ !String String { F ( __u m p `a borrow given a value of its own on some paths` ) }
             } {}
             ^ @ !String String { T ( __f1 `.getl %` ( string_data ( __ns x ) ) ) }
         } {}
@@ -5385,6 +5400,54 @@ $ `marks.nu`
     ^ -1
 }
 
+// (AGORA-2233) Is the owner beside `k` one that an earlier name binds? (The
+// name comes ahead of the joins that share its owner.)
+@ __own_shared TlSt t i k → b {
+    : ~ i j 0
+    ~ < j ( vec_len [i] . t ow_k ) {
+        ? == ( vec_at [i] . t ow_v j ) ( __own_var t k ) { ^ != ( vec_at [i] . t ow_k j ) k } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// (AGORA-2233) The owner of what `k` hands on: the one beside `k`, or beside
+// the join that `k` is bound to (`: String r ?? … `); -1 without one. (C.Elab's
+// ownHand.)
+@ __own_hand TlMod m TlSt t i k → i {
+    ? == ( vec_len [i] . t ow_k ) 0 { ^ -1 } {}
+    : i o ( __own_var t k )
+    ? >= o 0 { ^ o } {}
+    : i p . t p
+    : i l ( __let_line m p k )
+    ? | < l 0 ! & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ -1 } {}
+    : i x ( __pint_from ( __wd m p l 3 ) 1 )
+    ^ ? == ( __vkind m p x ) 2 ( __own_var t x ) -1
+}
+
+// (AGORA-2233) What nurlc hands over for a name `k` with an owner `o` beside
+// it, given to `to`: the owner's value where the name's drop flag is up, a copy
+// of what the name borrows where it is down. Which of the two a run takes the
+// term leaves open (`.any`): after either the name is a borrow of nothing.
+// (C.Elab's ownHandS.)
+@ __own_hand_st TlMod m inout TlSt t i k i o i to → !String String {
+    ? g_tl_vals { ^ @ !String String { F ( __u m . t p `an owner bound before its value` ) } } {}
+    : String ty \ ( __vlean m t k )
+    : i d ( __fresh t )
+    : String put ( __f2 `(.assign % (.var %))` ( string_data ( __ns to ) ) ( string_data ( __ns d ) ) )
+    : String cp \ ( __deep_copy m t d ( __var t k ) ( string_data ty ) ( string_data put ) )
+    ^ @ !String String { T ( __f3 `(.ite .any (.assign % (.var %)) %)` ( string_data ( __ns to ) ) ( string_data ( __ns o ) ) ( string_data cp ) ) }
+}
+
+// …as the operand of the statement that takes it, bound around it (t.cpv).
+@ __own_hand_var TlMod m inout TlSt t i k i o → !i String {
+    : i h ( __fresh t )
+    : String st \ ( __own_hand_st m t k o h )
+    : String ty \ ( __vlean m t k )
+    ( __cp_add t h ( __f1 `.undef %` ( string_data ty ) ) st )
+    ^ @ !i String { T h }
+}
+
 // The line of variable `k`'s first `let` in function `p`, -1 without one.
 @ __let_line TlMod m i p i k → i {
     : i nl ( __nl m p )
@@ -5435,6 +5498,8 @@ $ `marks.nu`
 // (C.Elab's ownLent.)
 @ __own_lent TlMod m TlSt t i z → b {
     ? == ( vec_len [i] . t ow_k ) 0 { ^ F } {}
+    // (a join given to a name whose owner it shares: a borrow of it)
+    ? >= ( __own_var t z ) 0 { ^ T } {}
     : i p . t p
     : i nl ( __nl m p )
     : ~ i l ( __next_line m p z 0 )
@@ -5447,11 +5512,91 @@ $ `marks.nu`
     ^ F
 }
 
-// (AGORA-2201) Is every line of function `p` that names `x` one that only
+// (AGORA-2233) Is name `x` of function `p` given and handed on no more after
+// line `l`, in no loop that its binding is not in: does every later line that
+// names it drop it, or (`read`) lend it to a call or hand it back? (C.Elab's
+// ownDoneB.)
+@ __own_done TlMod m i p i x i l b read → b {
+    ? ( __loop_since m p ( __let_line m p x ) l ) { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ i a ( __next_line m p x + l 1 )
+    ~ < a nl {
+        : i nw ( __nw m p a )
+        : s w ? > nw 0 ( __wd m p a 0 ) ``
+        ? ! | ( __eq w `drop` ) & read | & == nw 2 | ( __eq w `ret` ) ( __eq w `retnx` ) >= ( __args_of m p x 0 a ) 1 { ^ F } {}
+        = a ( __next_line m p x + a 1 )
+    }
+    ^ T
+}
+
+// (AGORA-2233) Does line `l` of function `p` hand variable `x` on, whole and
+// once, to an owner: back to the caller, as an answer of the caller's own; to a
+// parameter of the program's function that takes it over; into a `Vec`; into a
+// literal that keeps no field as a lend (1024)? nurlc hands over the value where
+// the name's drop flag is up, and a copy where it is down (`__nurl_cloneif`),
+// and takes the flag down. (C.Elab's ownHandsB.)
+@ __own_hands TlMod m TlSt t i x i l → b {
+    : i p . t p
+    : i nw ( __nw m p l )
+    : s w0 ( __wd m p l 0 )
+    ? == nw 2 { ^ & & . t res_own | ( __eq w0 `ret` ) ( __eq w0 `retnx` ) ( __is_var ( __wd m p l 1 ) x ) } {}
+    ? & & & == nw 6 ( __eq w0 `eval` ) ( __eq ( __wd m p l 1 ) `call` ) ( __sw ( __wd m p l 2 ) `vec_push__` ) {
+        // (nurlc takes the name for a borrow of the element then, which may be
+        // read on: the last line that names it)
+        ^ & & ( __is_var ( __wd m p l 5 ) x ) != ( __root_id ( __wd m p l 4 ) ) x ( __own_done m p x l F )
+    } {}
+    ? & & >= nw 5 ( __eq w0 `let` ) ( __eq ( __wd m p l 2 ) `agg` ) {
+        ^ & == 0 & ( __vflags m p ( __nid ( __wd m p l 1 ) ) ) 1024 ( __moves_whole m p x l )
+    } {}
+    : s f ? & > nw 3 ( __eq w0 `eval` ) ( __wd m p l 2 ) ? & > nw 4 ( __eq w0 `let` ) ( __wd m p l 3 ) ``
+    ^ & >= ( __mget . m names f ) 0 == ( __args_of m p x 1 l ) 1
+}
+
+// (AGORA-2233) Is `z`, a payload of a parameter's option or result, given to a
+// join of a type that owns, with no owner beside it? The join would own on some
+// paths what it borrows on this one. (C.Elab's joinLentB.)
+@ __join_lent TlMod m TlSt t i z → b {
+    : i p . t p
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p z 0 )
+    ~ < l nl {
+        ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `assign` ) & ( __vref ( __wd m p l 1 ) ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_var ( __wd m p l 3 ) z ) {
+            : i y ( __pint_from ( __wd m p l 1 ) 1 )
+            : i ti ( core_ty_index . m ir ( __vtyd m p y `` ) )
+            ? & & == ( __vkind m p y ) 2 >= ti 0 < ( __own_var t y ) 0 { ? ( __sw ( string_data . ( vec_at [CoreTy] . . m ir tys ti ) drops ) `1` ) { ^ T } {} } {}
+        } {}
+        = l ( __next_line m p z + l 1 )
+    }
+    ^ F
+}
+
+// (AGORA-2233) What may a call change through the `: ~` name `x` (__own_reads'
+// `still`)? Nothing where a value given to it is a payload a match lends, or a
+// join: the term's borrow of one has no such right. (C.Elab's ownStill.)
+@ __own_still TlMod m i p i x → i {
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p x 0 )
+    ~ < l nl {
+        ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `assign` ) & ( __is_var ( __wd m p l 1 ) x ) ( __vref ( __wd m p l 3 ) ) {
+            : i z ( __pint_from ( __wd m p l 3 ) 1 )
+            ? & != ( __vkind m p z ) 0 != ( __own_given m p z ) 1 { ^ 2 } {}
+        } {}
+        = l ( __next_line m p x + l 1 )
+    }
+    ^ 1
+}
+
+// (AGORA-2201) Is every line of the function that names `x` one that only
 // reads it whole: its `drop`, a call that lends it (__args_of), its own
 // `let`, a join of no value (`void`), where `top` a value given to it, and a
-// binding of it (`let k use vX`, `: `) that is only read so in its turn? (C.Elab's ownReads.)
-@ __own_reads TlMod m i p i x b top → b {
+// binding of it (`let k use vX`, `: `) that is only read so in its turn?
+// (AGORA-2233) Or, where `hand`, one that hands it on whole (__own_hands), and
+// a join given to the name `to`, whose owner it shares (-1: to none). The
+// binding of a join is its name, and may be handed on. `still`: may a call it
+// is lent to change what it holds (__line_changes): 1 a buffer changer may; 2 none
+// (__own_still). (C.Elab's ownReads.)
+@ __own_reads TlMod m TlSt t i x b top b hand i to i still → b {
+    : i p . t p
     : i nl ( __nl m p )
     : ~ i l ( __next_line m p x 0 )
     ~ < l nl {
@@ -5459,17 +5604,22 @@ $ `marks.nu`
         : s w0 ? > nw 0 ( __wd m p l 0 ) ``
         : b own & > nw 1 | & ( __eq w0 `let` ) ( __is_id ( __wd m p l 1 ) x ) | & ( __eq w0 `drop` ) == ( __nid ( __wd m p l 1 ) ) x & & top ( __eq w0 `assign` ) ( __is_var ( __wd m p l 1 ) x )
         // (a join of no value takes nothing)
-        : b nothing & & == nw 4 ( __eq w0 `assign` ) & ( __vref ( __wd m p l 1 ) ) ( __eq ( __vtyd m p ( __pint_from ( __wd m p l 1 ) 1 ) `` ) `void` )
+        : b asg & & == nw 4 ( __eq w0 `assign` ) ( __vref ( __wd m p l 1 ) )
+        : b nothing & asg ( __eq ( __vtyd m p ( __pint_from ( __wd m p l 1 ) 1 ) `` ) `void` )
+        : b given & & & asg >= to 0 ( __is_var ( __wd m p l 1 ) to ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_var ( __wd m p l 3 ) x )
         : ~ b hit F
         : ~ i j ? own 2 1
         ~ < j nw {
             ? == ( __root_id ( __wd m p l j ) ) x { = hit T } {}
             = j + j 1
         }
-        ? & & hit ! nothing ! & ! own >= ( __args_of m p x 0 l ) 1 {
+        ? & & hit ! | nothing given ! & ! own | & >= ( __args_of m p x 0 l ) 1 <= + still ( __line_changes m p l x T ) 2 & hand ( __own_hands m t x l ) {
             ? ! & & & top == nw 4 ( __eq w0 `let` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_var ( __wd m p l 3 ) x ) { ^ F } {}
+            // (a second name of a `: ~` one: nurlc gives it the value, and the
+            // name is a borrow of it, good after the next value comes)
+            ? & == ( __vkind m p x ) 1 ! ( __own_done m p x l T ) { ^ F } {}
             : i k ( __nid ( __wd m p l 1 ) )
-            ? ! & & == ( __vkind m p k ) 1 == 0 & ( __vflags m p k ) 1 ( __own_reads m p k F ) { ^ F } {}
+            ? ! & & == ( __vkind m p k ) 1 == 0 & ( __vflags m p k ) 1 ( __own_reads m t k F == ( __vkind m p x ) 2 -1 still ) { ^ F } {}
         } {}
         = l ( __next_line m p x + l 1 )
     }
@@ -5477,29 +5627,40 @@ $ `marks.nu`
 }
 
 // (AGORA-2201) Is every value given to `x`, bound at line `ll`, a variable of
-// its type that is a borrow or a value of the function's own (__own_given),
-// given in no loop that its binding is not in; and is one of the borrows and
-// one of its own, or a payload a call lent (`cur`: a cursor, a borrow from its
-// binding on, given one of its own)? (C.Elab's ownAsgOk.)
-@ __own_asg_ok TlMod m inout TlSt t i x i ll b cur → b {
+// its type that is a borrow or a value of the function's own (__own_given)?
+// (AGORA-2233) Or a join of such values that is given to `x` and named nowhere
+// else, which shares the owner beside `x` and goes into `grp`. (`d`: how deep
+// joins are followed.) -1: no; 1: yes, and one of the values is the reason for
+// an owner, a payload a call lent or, for a cursor (`cur`: a borrow from its
+// binding on), a value of the function's own; 0: yes, and none is. (C.Elab's
+// ownAsg.)
+@ __own_asg TlMod m inout TlSt t i x i ll b cur i d inout ( Vec i ) grp → i {
     : i p . t p
     : s ty ( __vtyd m p x `` )
     // (up to where the block of the binding itself ends: nothing gives after it)
     : i end ( __block_end m p ll )
-    : ~ b why F
+    : ~ i why 0
     : ~ i l ( __next_line m p x + ll 1 )
     ~ < l end {
         : i nw ( __nw m p l )
         : s w ? > nw 0 ( __wd m p l 0 ) ``
         ? & & > nw 1 ( __eq w `assign` ) == ( __root_id ( __wd m p l 1 ) ) x {
-            ? ! & & & == nw 4 ( __is_var ( __wd m p l 1 ) x ) ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ F } {}
-            ? | ( __loop_since m p ll l ) >= ( __split_ok m t l ) 0 { ^ F } {}
+            ? ! & & & == nw 4 ( __is_var ( __wd m p l 1 ) x ) ( __eq ( __wd m p l 2 ) `use` ) ( __vref ( __wd m p l 3 ) ) { ^ -1 } {}
+            ? >= ( __split_ok m t l ) 0 { ^ -1 } {}
             : i z ( __pint_from ( __wd m p l 3 ) 1 )
+            ? ! ( __eq ( __vtyd m p z `` ) ty ) { ^ -1 } {}
             : i g ( __own_given m p z )
-            ? | < g 0 ! ( __eq ( __vtyd m p z `` ) ty ) { ^ F } {}
-            ? cur { ? == g 1 { = why T } {} } {
-                : i lz ( __let_line m p z )
-                ? & & == g 0 >= lz 0 & ( __eq ( __wd m p lz 2 ) `payload` ) ( __payload_taken m p z ) { = why T } {}
+            : i lz ( __let_line m p z )
+            ? < g 0 {
+                ? | | | <= d 0 < lz ll ! & == ( __vkind m p z ) 2 & == ( __nw m p lz ) 3 ( __eq ( __wd m p lz 2 ) `none` ) ! ( __own_reads m t z T F x 2 ) { ^ -1 } {}
+                : i gz ( __own_asg m t z lz cur - d 1 grp )
+                ? < gz 0 { ^ -1 } {}
+                ? == gz 1 { = why 1 } {}
+                ( vec_push [i] grp z )
+            } {
+                ? cur { ? == g 1 { = why 1 } {} } {
+                    ? & & == g 0 >= lz 0 & ( __eq ( __wd m p lz 2 ) `payload` ) ( __payload_taken m p z ) { = why 1 } {}
+                }
             }
         } {}
         = l ( __next_line m p x + l 1 )
@@ -5513,9 +5674,11 @@ $ `marks.nu`
 // value of its own in a block (__borrow_given_owner). A binding of A2's is one
 // or the other, so each has an owner beside it, bound fresh around it: a value
 // of the function's own goes to the owner, and the name is a borrow always.
-// Only a name that is read whole and no more (__own_reads): one handed on, or
-// changed, has no term, as before. The owners take the numbers before the
-// function's first temporary (__made_let wants its own one after another).
+// Only a name that is read whole, or handed on whole (__own_reads): one changed
+// has no term. A join given to such a name shares its owner (AGORA-2233: `??
+// ( get v ) { T x → x F → ?? ( get w ) { … } }`), which outlives both. The owners
+// take the numbers before the function's first temporary (__made_let wants its
+// own one after another).
 // Not in a closure's code, where the function answers through an owner cell,
 // or in the values mode. (C.Elab's ownNames.)
 @ __own_names TlMod m inout TlSt t → v {
@@ -5541,12 +5704,19 @@ $ `marks.nu`
                         = a ( __next_line m p x + a 1 )
                     }
                 } {}
-                ? & & ok ( __own_asg_ok m t x l cur ) ( __own_reads m p x T ) {
+                : ~ ( Vec i ) grp ( vec_new [i] )
+                ? & & ok == ( __own_asg m t x l cur 8 grp ) 1 ( __own_reads m t x T T -1 ? cur ( __own_still m p x ) 2 ) {
                     : String ty ( __lean_ty_try m t ( __vtyd m p x `` ) )
                     : i n ? | == ( string_len ty ) 0 | ( __eq ( string_data ty ) `.int` ) ( __nums_views ( string_data ty ) ) -1 ( __made_n ( string_data ty ) )
                     ? >= n 0 {
                         ( vec_push [i] . t ow_k x )
                         ( vec_push [i] . t ow_v . t next )
+                        : ~ i q 0
+                        ~ < q ( vec_len [i] grp ) {
+                            ( vec_push [i] . t ow_k ( vec_at [i] grp q ) )
+                            ( vec_push [i] . t ow_v . t next )
+                            = q + q 1
+                        }
                         = . t next + + . t next n 1
                     } {}
                 } {}
@@ -6188,6 +6358,8 @@ $ `marks.nu`
     : i x \ ( __pvar m t op )
     : i p . t p
     : i y ( __pint_from op 1 )
+    : i oh ( __own_hand m t y )
+    ? >= oh 0 { ^ ( __own_hand_var m t y oh ) } {}
     : s irty ( __vtyd m p y `` )
     ? ! | ( __sw irty `%Vec__` ) ( __eq irty `%String` ) { ^ @ !i String { T x } } {}
     : i root ( __mv_root m t y )
@@ -6501,6 +6673,8 @@ $ `marks.nu`
     : i x \ ( __pvar m t op )
     : i p . t p
     : i y ( __pint_from op 1 )
+    : i oh ( __own_hand m t y )
+    ? >= oh 0 { ^ ( __own_hand_var m t y oh ) } {}
     : s irty ( __vtyd m p y `` )
     // (AGORA-1644) a literal of lent parts: a borrow of what it names
     ? ( __lent_lit m t dest ) {
@@ -9164,8 +9338,11 @@ $ `marks.nu`
                     // handed to a declared `sink` is handed a copy: the
                     // environment keeps it for the closure's next call (RULES.md
                     // §7.5's returned-closure row)
-                    ? != 0 & ( __vflags_raw m fi j ) 4 { = a \ ( __envown_copy m t a ya ) } {
-                        ? != 0 & ( __vflags m fi j ) 4 { = a \ ( __handed_copy m t a ya fpre ) } {}
+                    : i oh ? != 0 & ( __vflags m fi j ) 4 ( __own_hand m t ya ) -1
+                    ? >= oh 0 { = a \ ( __own_hand_var m t ya oh ) } {
+                        ? != 0 & ( __vflags_raw m fi j ) 4 { = a \ ( __envown_copy m t a ya ) } {
+                            ? != 0 & ( __vflags m fi j ) 4 { = a \ ( __handed_copy m t a ya fpre ) } {}
+                        }
                     }
                     ? & & & == 0 & ( __vflags m fi j ) 2 == ( __vkind m p ya ) 1 != 0 & ( __vflags m p ya ) 1 | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) {
                         : i root ( __mv_root m t ya )
@@ -10441,7 +10618,12 @@ $ `marks.nu`
                     = asg ( __new_s m t x `.new .int` ( string_data ( __f2 `(.assign % (.var %))` ( string_data rs ) ( string_data ( __ns x ) ) ) ) )
                     = cp T
                 } {}
-                ? & ( __vref h1 ) ( __ret_copied m t ( __pint_from h1 1 ) ) {
+                : i oh ? ( __vref h1 ) ( __own_hand m t ( __pint_from h1 1 ) ) -1
+                ? >= oh 0 {
+                    = asg \ ( __own_hand_st m t ( __pint_from h1 1 ) oh . t rslot )
+                    = cp T
+                } {}
+                ? & & ! cp ( __vref h1 ) ( __ret_copied m t ( __pint_from h1 1 ) ) {
                     // (AGORA-1669) a view of text, where the function hands
                     // back text of its own: nurlc's copy, a fresh buffer
                     : i hk ( __pint_from h1 1 )
@@ -11135,11 +11317,12 @@ $ `marks.nu`
         : i ow ( __own_var t y )
         ? >= ow 0 {
             // (AGORA-2201) the owner beside the name, fresh, bound around it;
-            // the name of a join borrows it from the start
+            // the name of a join borrows it from the start (AGORA-2233: a join
+            // that shares the owner of the name it is given to, no more)
             : String oty \ ( __lean_ty m t ( __vtyd m p y `` ) )
             : String ob ? == ( __nw m p r0 ) 3 ( __f1 `.borrow %` ( string_data ( __ns ow ) ) ) rv
             : String nl_ ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data ob ) ( string_data rest ) )
-            ( __rval r ( __made_let ow ( string_data nl_ ) ( string_data oty ) ) )
+            ( __rval r ? ( __own_shared t y ) nl_ ( __made_let ow ( string_data nl_ ) ( string_data oty ) ) )
             ^ @ !b String { T T }
         } {}
         : ~ String lv ( __wrap pre ( string_data ( __guarded ( string_data ( __f3 `(.letv % (%) %)` ( string_data ( __ns x ) ) ( string_data rv ) ( string_data rest ) ) ) ) ) )

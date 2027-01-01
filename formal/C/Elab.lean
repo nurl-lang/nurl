@@ -4682,6 +4682,41 @@ def lentRhs : Rhs → Rhs
   | .fold y σ => .lent (.roll σ) y y
   | r => r
 
+/-- (AGORA-2233, the translator's `__own_hand`) The owner of what `k` hands on:
+    the one beside `k`, or beside the join that `k` is bound to
+    (`: String r ?? … `). -/
+def ownHand (c : Ctx) (k : Nat) : Option Nat :=
+  if c.ow.isEmpty then none else
+  match lookupN c.ow k with
+  | some o => some o
+  | none =>
+    let kw := idW k
+    match c.body.findK? (fun l => match l with
+        | w0 :: w1 :: _ :: _ => w1 == kw && w0 == kLet
+        | _ => false) with
+    | some [_, _, h, w] => if h == kUse then (vref w).bind fun x =>
+        if c.kind x == some 2 then lookupN c.ow x else none else none
+    | _ => none
+
+/-- (AGORA-2233, the translator's `__own_hand_st`) What nurlc hands over for a
+    name `k` with an owner `o` beside it, given to `to`: the owner's value where
+    the name's drop flag is up, a copy of what the name borrows where it is down.
+    Which of the two a run takes the term leaves open (`.any`): after either the
+    name is a borrow of nothing. -/
+def ownHandS (c : Ctx) (k o to : Nat) : M Stmt := do
+  let t ← M.lift (c.ty k)
+  let d ← M.fresh
+  let cp ← deepCopy d (c.var k) t (.assign to (.var d))
+  pure (.ite .any (.assign to (.var o)) cp)
+
+/-- …as the operand of the statement that takes it, bound around it
+    (`wrapCopies`). -/
+def ownHandVar (c : Ctx) (k o : Nat) : M (Nat × List (Nat × Rhs × Stmt)) := do
+  let h ← M.fresh
+  let st ← ownHandS c k o h
+  let t ← M.lift (c.ty k)
+  pure (h, [(h, .undef t, st)])
+
 /-- An operand of a literal bound to `dest` (`__field_var`): its variable,
     or, where nurlc copies it into the literal, a fresh variable and the
     copy that gives it its value (bound around the statement, `wrapCopies`).
@@ -4704,6 +4739,8 @@ def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × St
   -- (AGORA-1639: a global set at start, a share of its own)
   | none => do pure (← globTemp c op, [])
   | some y => do
+  -- (AGORA-2233) a name with an owner beside it: the owner's value, or a copy
+  if let some o := ownHand c y then return ← ownHandVar c y o
   -- (AGORA-1644) a literal of lent parts: a borrow of what it names
   if lentLitB c dest then do
     let cv ← M.fresh
@@ -5370,13 +5407,23 @@ def ownGiven (c : Ctx) (z : Nat) : Option Bool :=
       | _ => none
     | _ => none
 
+/-- (AGORA-2233, the translator's `__join_lent`) Is `z`, a payload of a parameter's
+    option or result, given to a join of a type that owns, with no owner beside
+    it? The join would own on some paths what it borrows on this one. -/
+def joinLentB (c : Ctx) (z : Nat) : Bool :=
+  c.body.anyK fun l => match l with
+    | [w0, w1, w2, w3] => w3 == varW z && w0 == kAssign && w2 == kUse && (match vref w1 with
+        | some y => c.kind y == some 2 && releasesB c.cl.tyls (tyD c.rvars y kEmpty) && (lookupN c.ow y).isNone
+        | none => false)
+    | _ => false
+
 /-- (AGORA-2201, the translator's `__own_lent`) Is `z` a borrow given to a
-    name with an owner beside it? -/
+    name with an owner beside it? (A join that shares that owner is one.) -/
 def ownLent (c : Ctx) (z : Nat) : Bool :=
-  !c.ow.isEmpty && c.body.anyK (fun l => match l with
+  !c.ow.isEmpty && ((lookupN c.ow z).isSome || c.body.anyK (fun l => match l with
     | [w0, w1, w2, w3] => w3 == varW z && w0 == kAssign && w2 == kUse &&
         (match vref w1 with | some x => (lookupN c.ow x).isSome | none => false)
-    | _ => false) && ownGiven c z == some false
+    | _ => false) && ownGiven c z == some false)
 
 /-- (AGORA-1187, the translator's `__payload_lent`) Is variable `k` an
     option's or a result's payload a match lends: bound by `let k payload vY
@@ -5496,6 +5543,7 @@ def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs)
       if c.np ≤ y && (match dest with | some d => !(c.dc && dcLent c.tops c.rvars c.np c.body (c.body.length + 1) d) && payloadTakenB c.prog c.tops c.cl.tyls c.rvars c.body d | none => false)
       then (if enumLentB c.tops c.body 8 y then
           (if dest.any (ownLent c) then some ([], .getr (c.var y)) else none) else some ([], .taker (c.var y)))
+      else if y < c.np && dest.any (joinLentB c) then none
       else some ([], .getr (c.var y))) else M.fail
   else if vn == kF then
     -- (step 10) a result's error, its first variant's payload, lent (in
@@ -5508,7 +5556,9 @@ def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs)
         if isResultB cs then
           if c.np ≤ y && (match dest with | some d => !(c.dc && dcLent c.tops c.rvars c.np c.body (c.body.length + 1) d) && payloadTakenB c.prog c.tops c.cl.tyls c.rvars c.body d | none => false)
           then (if enumLentB c.tops c.body 8 y then
-              (if dest.any (ownLent c) then pure ([], .getl (c.var y)) else M.fail) else pure ([], .takel (c.var y))) else pure ([], .getl (c.var y))
+              (if dest.any (ownLent c) then pure ([], .getl (c.var y)) else M.fail) else pure ([], .takel (c.var y)))
+          else if y < c.np && dest.any (joinLentB c) then M.fail
+          else pure ([], .getl (c.var y))
         -- (AGORA-1187) an option's `None` arm: no value, but nurlc binds
         -- its `_` to the payload's slot, named nowhere else (`payloadNoneB`):
         -- the `None` side, a number, lent (the translator's same rule)
@@ -6221,6 +6271,11 @@ def argsS (c : Ctx) (callee : CoreFn) :
                if lentParamB c.cl (sumOf c.tops callee.name) callee j then do
                  let dv ← M.fresh
                  pure (⟨dv, none, none, false, none, some (c.var k)⟩, [], [])
+               -- (AGORA-2233) a name with an owner beside it, taken over: the
+               -- owner's value, or a copy
+               else if let some o := (if sinkParamB c callee j then ownHand c k else none) then do
+                 let (h, cp) ← ownHandVar c k o
+                 pure (⟨h, none, none, false, none, none⟩, cp, [])
                else if envOwnSink c callee j k then do
                  let (cc, cp) ← envOwnCopy c k
                  pure (⟨cc, none, none, false, none, none⟩, cp, [])
@@ -6981,6 +7036,11 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
       -- a number a field holds, read out the same way
       let fld := hasSlash o0
       let (fpv, v) ← (if fld then fieldTemp c o0 else do pure ([], ← argvarS c o0))
+      -- (AGORA-2233) a name with an owner beside it: the owner's value, or a copy
+      if let some (k, o) := (vref o1).bind fun k => (ownHand c k).mapK (k, ·) then
+        if fld then M.fail
+        let (h, cps) ← ownHandVar c k o
+        return ([], wrapCopies cps (seqS (.push v h) rest))
       let (fpy, y) ← (if hasSlash o1 && intTyB (fb.drop 10) then numFieldS c o1 else pushedS c o1)
       let fp0 := fpv ++ fpy
       -- (AGORA-1187) an element of another type: the type its name names
@@ -8184,17 +8244,25 @@ example : kCapmut = bytesOf "capmut" := by decide +kernel
     own lock or count, and raw text is a view.) -/
 def bufTyB (t : List Nat) : Bool := t == stringTyB || prefixN vecTyB t || prefixN boxPfxB t
 
+/-- (the translator's `__line_changes`) Does line `l` change what variable `k`
+    holds in place: 1, a call of a changer handed it; 2, a call of any function
+    whose summary says it changes the buffer it is handed there (`buf`: k is a
+    buffer); 0, no. -/
+def lineChanges (tops : List (List W)) (buf : Bool) (l : List W) (k : Nat) : Nat :=
+  match l.dropWhile (· != kCall) with
+  | kCall :: f :: _ :: ops =>
+    if changerB.anyK (prefixN · (wordOf f)) && (ops.head?.bind fun a => vIdOf (wordOf a)) == some k then 1
+    else if buf && (idxFrom 0 ops).anyK fun e => vIdOf (wordOf e.2) == some k && changedB (sumOf tops f) e.1 then 2
+    else 0
+  | _ => 0
+
 /-- Does closure code `q`'s body change its capture `k` in place
     (`__changes`): a line whose first word `call` is followed by a changer
     and, past its count, the text `v<k>`, or (AGORA-1656) by any function
     whose summary says it changes the buffer it is handed there (`box_set`,
     a function of the program's that pushes; `buf`: k is a buffer)? -/
 def changesIn (tops : List (List W)) (buf : Bool) (body : List (List W)) (k : Nat) : Bool :=
-  body.anyK fun l => match l.dropWhile (· != kCall) with
-    | kCall :: f :: _ :: ops =>
-      (changerB.anyK (prefixN · (wordOf f)) && (ops.head?.bind fun a => vIdOf (wordOf a)) == some k) ||
-        (buf && (idxFrom 0 ops).anyK fun e => vIdOf (wordOf e.2) == some k && changedB (sumOf tops f) e.1)
-    | _ => false
+  body.anyK fun l => lineChanges tops buf l k != 0
 
 @[inherit_doc changesIn]
 def changesB (tops : List (List W)) (q : CoreFn) (k : Nat) : Bool :=
@@ -8769,6 +8837,8 @@ example : kRetText = bytesOf "ret_text" := by decide +kernel
     those that hand back a literal (`retTextB`)? A buffer handed over that
     someone else owns would be released twice. -/
 def retCopyB (c : Ctx) (h : W) : Bool :=
+  -- (AGORA-2233) a name with an owner beside it: the owner's value, or a copy
+  ((vref h).bind (ownHand c)).isSome ||
   (numsCopyTy c h).isSome ||
   match vref h with
   | some k => !c.resLent && tyD c.rvars k kEmpty == kI8p &&
@@ -8782,6 +8852,9 @@ example : [115, 116, 114] = bytesOf "str" := by decide +kernel
 
 /-- (AGORA-1669) That copy: a fresh buffer after a read of the view. -/
 def retCopyS (c : Ctx) (h : W) : M Stmt :=
+  match (vref h).bind fun k => (ownHand c k).mapK (k, ·) with
+  | some (k, o) => ownHandS c k o c.rslot
+  | none =>
   match numsCopyTy c h, vref h with
   | some t, some k => do
     let r ← M.fresh
@@ -8946,12 +9019,16 @@ def madeLet (k : Nat) (s : Stmt) : Ty → Stmt
 
 /-- `let j none` with the temporaries of its arms declared around it; (AGORA-2201)
     a name with an owner beside it (`ownNames`) with that owner bound fresh
-    around it, a join's name a borrow of it from the start. -/
+    around it, a join's name a borrow of it from the start (AGORA-2233: a join
+    that shares the owner of the name it is given to, which comes ahead of it in
+    `c.ow`, no more than that). -/
 def letJoinS (c : Ctx) (ws : List W) (k : Nat) (dt : Option Nat) (r : Stmt) : M Stmt := do
   match lookupN c.ow k with
   | some o => do
     let t ← M.lift (tyOf c.cl (tyD c.rvars k kEmpty))
-    if ws == [kNone] then pure (madeLet o (.letv (c.var k) (.borrow o) r) t) else do
+    if ws == [kNone] then
+      let st := Stmt.letv (c.var k) (.borrow o) r
+      pure (if (c.ow.findK? (·.2 == o)).mapK (·.1) == some k then madeLet o st t else st) else do
       let st ← letS c ws k dt r
       pure (madeLet o st t)
   | none =>
@@ -9162,12 +9239,68 @@ def borrowGivenOwnerB (c : Ctx) (y : Nat) (more : List W) : Bool :=
       | _, _ => false)
   | _ => false
 
+/-- The lines after the `let` whose word for its variable is `kw`. -/
+def afterLet (kw : W) : List (List W) → List (List W)
+  | [] => []
+  | l :: r => match l with
+    | w0 :: w1 :: _ => if w1 == kw && w0 == kLet then r else afterLet kw r
+    | _ => afterLet kw r
+
+/-- `ownDoneB` of the lines after the binding of `x`, up to the first that `at_`
+    holds of: `lp`, the blocks open, each whether it is a loop. -/
+def ownDoneL (c : Ctx) (x : Nat) (at_ : List W → Bool) (rest : List W → Bool) : List (List W) → List Bool → Bool
+  | [], _ => false
+  | l :: r, lp =>
+    if at_ l then !(lp.anyK (·)) && r.allK fun l => !(mayNameB x l) || !(l.anyK fun w => rootOf w == some x || idOf w == some x) || rest l
+    else match l with
+      | [] => ownDoneL c x at_ rest r lp
+      | w :: _ =>
+        if w == kScope || w == kIf || w == kMatch || w == kDefer then ownDoneL c x at_ rest r (false :: lp)
+        else if w == kLoop || w == kForeach then ownDoneL c x at_ rest r (true :: lp)
+        else if w == kEnd then ownDoneL c x at_ rest r (lp.drop 1)
+        else ownDoneL c x at_ rest r lp
+
+/-- (AGORA-2233, the translator's `__own_done`) Is name `x` given and handed on no
+    more after the line `l`, in no loop that its binding is not in: does every
+    later line that names it drop it, or (`read`) lend it to a call or hand it
+    back? -/
+def ownDoneB (c : Ctx) (x : Nat) (l : List W) (read : Bool) : Bool :=
+  ownDoneL c x (· == l) (fun l => match l with
+    | w0 :: ws => w0 == kDrop || (read && ((ws.length == 1 && (w0 == kRet || w0 == kRetnx)) ||
+        (match argsOfN c.prog c.tops x false l with | some n => n ≥ 1 | none => false)))
+    | [] => false) (afterLet (idW x) c.body) []
+
+/-- (AGORA-2233, the translator's `__own_hands`) Does line `l` hand variable `x`
+    on, whole and once, to an owner: back to the caller, as an answer of the
+    caller's own; to a parameter of the program's function that takes it over;
+    into a `Vec`; into a literal that keeps no field as a lend (1024)? nurlc hands
+    over the value where the name's drop flag is up, and a copy where it is down
+    (`__nurl_cloneif`), and takes the flag down. -/
+def ownHandsB (c : Ctx) (x : Nat) (l : List W) : Bool :=
+  let called := match callOpsOf l with
+    | some (f, _) => (indexOf (c.prog.mapK (·.name)) f).isSome && argsOfN c.prog c.tops x true l == some 1
+    | none => false
+  match l with
+  | [w0, w1] => !c.resLent && (w0 == kRet || w0 == kRetnx) && w1 == varW x
+  | w0 :: w1 :: w2 :: ws =>
+    if w0 == kLet && w2 == kAgg then
+      (match idOf w1 with | some k => !bitB (c.flags k) 10 | none => false) && movesWholeB c.rvars x l
+    else if w0 == kEval && w1 == kCall && ws.length == 3 && prefixN vecPushB (wordOf w2) then
+      -- (nurlc takes the name for a borrow of the element then, which may be
+      -- read on: the last line that names it)
+      (match ws with | [_, a, b] => b == varW x && rootOf a != some x && ownDoneB c x l false | _ => false)
+    else called
+  | _ => false
+
 /-- (AGORA-2201, the translator's `__own_reads`) Is every line of the body that
     names `x` one that only reads it whole: its `drop`, a call that lends it
     (`argsOfN`), its own `let`, a join of no value (`void`), where `top` a
     value given to it, and a binding of it (`let k use vX`, `: `) that `sub`
-    allows? -/
-def ownReadsAt (c : Ctx) (x : Nat) (top : Bool) (sub : Nat → Bool) : Bool :=
+    allows? (AGORA-2233) Or, where `hand`, one that hands it on whole
+    (`ownHandsB`), and a join given to the name `to`, whose owner it shares.
+    `still`: may a call it is lent to change what it holds (`lineChanges`): 1 a
+    buffer changer may; 2 none (`ownStill`). -/
+def ownReadsAt (c : Ctx) (x : Nat) (top hand : Bool) (to : Option Nat) (still : Nat) (sub : Nat → Bool) : Bool :=
   c.body.allK fun l =>
     !(mayNameB x l) ||
     (let own := match l with
@@ -9176,75 +9309,99 @@ def ownReadsAt (c : Ctx) (x : Nat) (top : Bool) (sub : Nat → Bool) : Bool :=
       | _ => false
     let hit := (l.drop (if own then 2 else 1)).anyK fun w => rootOf w == some x
     !hit || (match l with
-      | [w0, w1, _, _] => w0 == kAssign && (match vref w1 with
-          | some k => tyD c.rvars k kEmpty == kVoid
+      | [w0, w1, w2, w3] => w0 == kAssign && (match vref w1 with
+          | some k => tyD c.rvars k kEmpty == kVoid || (to == some k && w2 == kUse && w3 == varW x)
           | none => false)
       | _ => false) ||
-    (!own && (match argsOfN c.prog c.tops x false l with
-      | some n => n ≥ 1
-      | none => false)) ||
+    (!own && ((match argsOfN c.prog c.tops x false l with
+      | some n => n ≥ 1 && still + lineChanges c.tops true l x ≤ 2
+      | none => false) || (hand && ownHandsB c x l))) ||
     (top && match l with
       | [w0, w1, w2, w3] => w0 == kLet && w2 == kUse && w3 == varW x &&
+          -- (a second name of a `: ~` one: nurlc gives it the value, and the name
+          -- is a borrow of it, good after the next value comes)
+          (c.kind x != some 1 || ownDoneB c x l true) &&
           (match idOf w1 with
            | some k => sub k
            | none => false)
       | _ => false))
 
-def ownReads (c : Ctx) (x : Nat) : Bool :=
-  ownReadsAt c x true fun k => (match lastVar c.rvars k with
+/-- …the binding of a join being its name, which may be handed on. -/
+def ownReads (c : Ctx) (x : Nat) (hand : Bool) (to : Option Nat) (still : Nat) : Bool :=
+  ownReadsAt c x true hand to still fun k => (match lastVar c.rvars k with
     | some (_, 1, _, _) => !bitB (c.flags k) 0
-    | _ => false) && ownReadsAt c k false fun _ => false
+    | _ => false) && ownReadsAt c k false (c.kind x == some 2) none still fun _ => false
 
-/-- (AGORA-2201, the translator's `__own_asg_ok`) Is every value given to `x`,
-    of type `ty`, in the lines after its binding, a variable of its type that
-    is a borrow or a value of the function's own (`ownGiven`), given in no loop
-    that the binding is not in; and (`why`) is one of them the reason for an
-    owner: a payload a call lent, or for a cursor (`cur`), a borrow from its
-    binding on, a value of the function's own? `opn`: the blocks open, each
-    whether it is a loop. -/
-def ownAsgOk (c : Ctx) (x : Nat) (ty : W) (cur : Bool) : List (List W) → List Bool → Bool → Bool
-  | [], _, why => why
-  | l :: r, opn, why =>
+/-- (AGORA-2201, the translator's `__own_asg`) Is every value given to `x`, of
+    type `ty`, in the lines after its binding, a variable of its type that is a
+    borrow or a value of the function's own (`ownGiven`)? (AGORA-2233) Or a join
+    of such values that shares the owner beside `x` (`join`)? Then `why`: is one
+    of the values the reason for an owner, a payload a call lent or, for a cursor
+    (`cur`: a borrow from its binding on), a value of the function's own; and the
+    joins (`grp`). `opn`: how many blocks are open. -/
+def ownAsgL (c : Ctx) (x : Nat) (ty : W) (cur : Bool) (join : Nat → Option (Bool × List Nat)) :
+    List (List W) → Nat → Bool → List Nat → Option (Bool × List Nat)
+  | [], _, why, grp => some (why, grp)
+  | l :: r, opn, why, grp =>
     match l with
-    | [] => ownAsgOk c x ty cur r opn why
+    | [] => ownAsgL c x ty cur join r opn why grp
     | w :: ws =>
-      if w == kScope || w == kIf || w == kMatch || w == kDefer then ownAsgOk c x ty cur r (false :: opn) why
-      else if w == kLoop || w == kForeach then ownAsgOk c x ty cur r (true :: opn) why
+      if w == kScope || w == kIf || w == kMatch || w == kDefer || w == kLoop || w == kForeach then
+        ownAsgL c x ty cur join r (opn + 1) why grp
       else if w == kEnd then
         match opn with
-        | [] => why
-        | _ :: o => ownAsgOk c x ty cur r o why
+        | 0 => some (why, grp)
+        | n + 1 => ownAsgL c x ty cur join r n why grp
       else if w == kAssign && (match ws with | w1 :: _ => rootOf w1 == some x | [] => false) then
         match ws with
         | [w1, w2, w3] =>
-          if !(w1 == varW x && w2 == kUse) then false else
+          if !(w1 == varW x && w2 == kUse) then none else
           match vref w3 with
-          | none => false
+          | none => none
           | some z =>
-            if opn.anyK (·) || (splitS c x [w2, w3]).isSome then false else
+            if (splitS c x [w2, w3]).isSome || tyD c.rvars z kEmpty != ty then none else
             match ownGiven c z with
-            | none => false
+            | none => match join z with
+              | none => none
+              | some (wz, gz) => ownAsgL c x ty cur join r opn (why || wz) (grp ++ gz)
             | some g =>
-              if tyD c.rvars z kEmpty != ty then false else
-              ownAsgOk c x ty cur r opn (why || (if cur then g else
+              ownAsgL c x ty cur join r opn (why || (if cur then g else
                 !g && (match c.body.findK? (fun l => match l with
                   | w0 :: w1 :: _ :: _ => w1 == idW z && w0 == kLet
                   | _ => false) with
                  | some (_ :: _ :: h :: _) => h == kPayload && payloadTakenB c.prog c.tops c.cl.tyls c.rvars c.body z
-                 | _ => false)))
-        | _ => false
-      else ownAsgOk c x ty cur r opn why
+                 | _ => false))) grp
+        | _ => none
+      else ownAsgL c x ty cur join r opn why grp
 
-/-- The lines after the `let` whose word for its variable is `kw`. -/
-def afterLet (kw : W) : List (List W) → List (List W)
-  | [] => []
-  | l :: r => match l with
-    | w0 :: w1 :: _ => if w1 == kw && w0 == kLet then r else afterLet kw r
-    | _ => afterLet kw r
+/-- (AGORA-2201) `ownAsgL` of `x`, bound ahead of the lines `aft`; a join given
+    to it is bound among those, named nowhere else, and its values looked at in
+    the same way (to a depth). -/
+def ownAsg (c : Ctx) (ty : W) (cur : Bool) : Nat → Nat → List (List W) → Option (Bool × List Nat)
+  | 0, _, _ => none
+  | d + 1, x, aft => ownAsgL c x ty cur (fun z =>
+      if c.kind z != some 2 then none else
+      match aft.findK? (fun l => match l with
+          | w0 :: w1 :: _ :: _ => w1 == idW z && w0 == kLet
+          | _ => false) with
+      | some [_, _, h] => if h == kNone && ownReads c z false (some x) 2 then
+          (ownAsg c ty cur d z (afterLet (idW z) aft)).mapK fun e => (e.1, e.2 ++ [z]) else none
+      | _ => none) aft 0 false []
+
+/-- (AGORA-2233, the translator's `__own_still`) What may a call change through the
+    `: ~` name `x` (`ownReadsAt`'s `still`)? Nothing where a value given to it is a
+    payload a match lends, or a join: the term's borrow of one has no such
+    right. -/
+def ownStill (c : Ctx) (x : Nat) : Nat :=
+  if c.body.anyK fun l => match l with
+    | [w0, w1, _, w3] => w1 == varW x && w0 == kAssign && (match vref w3 with
+        | some z => c.kind z != some 0 && ownGiven c z != some true
+        | none => false)
+    | _ => false then 2 else 1
 
 /-- (AGORA-2201) `ownAt` of the variable that `w1` names, bound by a join
     (`cur` false, kind 2) or as a cursor (kind 1, mutable). -/
-def ownIf (c : Ctx) (w1 : W) (kd : Nat) (cur : Bool) (nx : Nat) : Option (Nat × Nat × Nat) :=
+def ownIf (c : Ctx) (w1 : W) (kd : Nat) (cur : Bool) (nx : Nat) : Option (List (Nat × Nat) × Nat) :=
   match idOf w1 with
   | none => none
   | some x =>
@@ -9255,13 +9412,18 @@ def ownIf (c : Ctx) (w1 : W) (kd : Nat) (cur : Bool) (nx : Nat) : Option (Nat ×
       if cur && !(c.body.anyK fun a => match a with
           | [w0, w1, w2, w3] => w1 == varW x && w0 == kAssign && borrowGivenOwnerB c x [w2, w3]
           | _ => false) then none else
-      if !(ownAsgOk c x ty cur (afterLet w1 c.body) [] false && ownReads c x) then none else
-      (tyOf c.cl ty).bind fun t =>
-        if t == .int || numsViewsB t then none else (madeN t).mapK fun n => (x, nx, nx + n + 1)
+      match ownAsg c ty cur 9 x (afterLet w1 c.body) with
+      | some (true, grp) =>
+        if !ownReads c x true none (if cur then ownStill c x else 2) then none else
+        (tyOf c.cl ty).bind fun t =>
+          if t == .int || numsViewsB t then none
+          else (madeN t).mapK fun n => ((x, nx) :: grp.mapK fun z => (z, nx), nx + n + 1)
+      | _ => none
 
-/-- (AGORA-2201) The name that the `let` line `l` binds, its owner `nx` and the
-    first number after what makes it, where it is one of `ownNames`. -/
-def ownAt (c : Ctx) (l : List W) (nx : Nat) : Option (Nat × Nat × Nat) :=
+/-- (AGORA-2201) The name that the `let` line `l` binds, its owner `nx`, where it
+    is one of `ownNames`, with the joins that share the owner behind it, and the
+    first number after what makes that. -/
+def ownAt (c : Ctx) (l : List W) (nx : Nat) : Option (List (Nat × Nat) × Nat) :=
   match l with
   | [_, w1, h] => if h == kNone then ownIf c w1 2 false nx else none
   | [_, w1, h, _] => if h == kUse then ownIf c w1 1 true nx else none
@@ -9274,16 +9436,18 @@ def ownAt (c : Ctx) (l : List W) (nx : Nat) : Option (Nat × Nat × Nat) :=
     (`borrowGivenOwnerB`). A binding of A2's is one or the other, so each has
     an owner beside it, bound fresh around it (`madeLet`): a value of the
     function's own goes to the owner, and the name is a borrow always. Only a
-    name that is read whole and no more (`ownReads`); one handed on, or
-    changed, has no term. Of the body's `let` lines, the owners taking the numbers
-    from `nx` on, before the
-    function's first temporary. Each name, its owner, and the first number after
-    what makes it. -/
-def ownNames (c : Ctx) : List (List W) → Nat → List (Nat × Nat × Nat)
-  | [], _ => []
+    name that is read whole, or handed on whole (`ownReads`); one changed has no
+    term. A join given to such a name shares its owner (AGORA-2233), which outlives
+    both. Of the body's `let` lines, the owners taking the numbers from `nx` on,
+    before the function's first temporary: each name with its owner, and the first
+    number after them all. -/
+def ownNames (c : Ctx) : List (List W) → Nat → List (Nat × Nat) × Nat
+  | [], nx => ([], nx)
   | l :: r, nx =>
     match ownAt c l nx with
-    | some e => e :: ownNames c r e.2.2
+    | some e =>
+      let q := ownNames c r e.2
+      (e.1 ++ q.1, q.2)
     | none => ownNames c r nx
 
 /-- `assign h1 more…`. -/
@@ -10924,9 +11088,10 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
     -- moved out, is refused there, so only such a function has one)
     let (npre, inner, s) ← match run [] n0 with
       | some r => some r
-      | none => if dc then none else match headNF (ownNames c lets n0) with
-        | [] => none
-        | owl => run (headNF (owl.mapK fun e => (e.1, e.2.1))) (owl.foldlK (fun _ e => e.2.2) n0)
+      | none => if dc then none else match ownNames c lets n0 with
+        | (owl, nx) => match headNF owl with
+          | [] => none
+          | owl => run owl nx
     let inner := if fn.ret == kVoid then inner else deadEnd inner
     let inner := wrapPre npre inner
     if !s.lits.isEmpty then none
