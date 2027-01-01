@@ -3562,25 +3562,27 @@ $ `marks.nu`
 
 // (AGORA-1351) Is local `k` bound by `:` to a cursor over `y`: a borrow of
 // it (__rhs's `.borrow`, the same conditions)?
-@ __cursor TlMod m TlSt t i k i y → b {
-    : i p . t p
+@ __cursor TlMod m TlSt t i k i y → b { ^ ( __cursor_at m . t p . t views k y ) }
+
+@ __cursor_at TlMod m i p ( Vec i ) views i k i y → b {
     ? ! & ( __vhas m p y ) ( __vhas m p k ) { ^ F } {}
     : i ky ( __vkind m p y )
     : i fy ( __vflags m p y )
     ? | != ( __vkind m p k ) 1 ( __int_ty ( __vtyd m p y `` ) ) { ^ F } {}
-    ^ | & & != 0 & ( __vflags m p k ) 1 | == ky 0 == ky 1 ! ( __in . t views y )
+    ^ | & & != 0 & ( __vflags m p k ) 1 | == ky 0 == ky 1 ! ( __in views y )
     & & == ky 0 != 0 & fy 2 == 0 & fy 4
 }
 
 // (AGORA-1644) Does the body bind a cursor over its variable `y`, whole?
 // (C.Elab's cursorOfB.)
-@ __cursor_of TlMod m TlSt t i y → b {
-    : i p . t p
+@ __cursor_of TlMod m TlSt t i y → b { ^ ( __cursor_of_at m . t p . t views y ) }
+
+@ __cursor_of_at TlMod m i p ( Vec i ) views i y → b {
     : i nl ( __nl m p )
     : ~ i l ( __next_line m p y 0 )
     ~ < l nl {
         ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_var ( __wd m p l 3 ) y ) {
-            ? ( __cursor m t ( __nid ( __wd m p l 1 ) ) y ) { ^ T } {}
+            ? ( __cursor_at m p views ( __nid ( __wd m p l 1 ) ) y ) { ^ T } {}
         } {}
         // (AGORA-2252: or a name for a field of it)
         ? & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_place_under ( __wd m p l 3 ) y ) {
@@ -10173,7 +10175,94 @@ $ `marks.nu`
     ? | != 1 ( __vkind m p k ) != 0 & ( __vflags_raw m p k ) 4096 { ^ F } {}
     ? | | ( __in . t views k ) ( __in . t slo k ) ( __in . t slp k ) { ^ F } {}
     ? | | ! ( __sw ty `%` ) ( __sw ty `%Slice__` ) ( __is_dtor m ty ) { ^ F } {}
-    ^ & ( __eq ( __vtyd m p k `` ) ty ) ( __read_in_place m t k )
+    ^ & & ( __eq ( __vtyd m p k `` ) ty ) ( __read_in_place m t k ) ( __undisturbed m p k )
+}
+
+// (AGORA-2252) The place `w` with each name in front of it, a borrow bound by
+// `let r use …`, put back as what it names: `v3/b`, v3 a name for `v0/a`, is
+// `v0/a/b`. (C.Elab's canonP.)
+@ __canon TlMod m i p s w → String {
+    : ~ String c ( string_from w )
+    : i nl ( __nl m p )
+    : ~ i d 0
+    ~ < d 16 {
+        : i r ( __root_id ( string_data c ) )
+        ? | < r 0 ! ( __vhas m p r ) { ^ c } {}
+        ? | | != 1 ( __vkind m p r ) != 0 & ( __vflags_raw m p r ) 4096 ( __int_ty ( __vtyd m p r `` ) ) { ^ c } {}
+        : ~ i at -1
+        : ~ i l 0
+        ~ & < at 0 < l nl {
+            ? & & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) == ( __nid ( __wd m p l 1 ) ) r {
+                ? >= ( __root_id ( __wd m p l 3 ) ) 0 { = at l } {}
+            } {}
+            = l + l 1
+        }
+        ? < at 0 { ^ c } {}
+        : i sl ( nurl_str_find ( string_data c ) `/` )
+        : ~ String n ( string_from ( __wd m p at 3 ) )
+        ? >= sl 0 { ( string_push_str n ( string_data ( __sl ( string_data c ) sl -1 ) ) ) } {}
+        = c n
+        = d + d 1
+    }
+    ^ c
+}
+
+// Is place `a` the place `b`, or one that holds it? (C.Elab's aboveB.)
+@ __above s a s b → b { ^ | ( __eq a b ) ( __sw b ( string_data ( __f1 `%/` a ) ) ) }
+
+// (AGORA-2252) After the name `k` for a field is bound, does nothing but what
+// it names change in the struct that holds the field? A loan in the term is of
+// the whole struct (AGORA-2256): a change of a sibling field, or of the struct
+// by a function that is handed it, would end the name, and a change through the
+// name would end what views a sibling. nurlc follows the path and accepts such
+// a program, so the function is assumed, not refused. A value given to the
+// struct whole, or to the field itself, does end the name.
+// (C.Elab's undisturbedB.)
+@ __undisturbed TlMod m i p i k → b {
+    : i nl ( __nl m p )
+    : String kp ( __canon m p ( string_data ( __f1 `v%` ( string_data ( __ns k ) ) ) ) )
+    : i kr ( __root_id ( string_data kp ) )
+    : ~ b after F
+    : ~ b changed F
+    : ~ b beside F
+    : ~ i l 0
+    ~ < l nl {
+        : i lw ( __nw m p l )
+        : s w0 ( __wd m p l 0 )
+        : b let ( __eq w0 `let` )
+        ? & & == lw 3 ( __eq w0 `foreach` ) == ( __nid ( __wd m p l 1 ) ) kr { = beside T } {}
+        ? after {
+            : i ci ? & let & >= lw 4 ( __eq ( __wd m p l 2 ) `call` ) 3 ? & & ( __eq w0 `eval` ) >= lw 3 ( __eq ( __wd m p l 1 ) `call` ) 2 -1
+            : b ind | & let & >= lw 4 ( __eq ( __wd m p l 2 ) `callind` ) & & ( __eq w0 `eval` ) >= lw 3 ( __eq ( __wd m p l 1 ) `callind` )
+            : b lent & let ! ( __int_ty ( __vtyd m p ( __nid ( __wd m p l 1 ) ) `` ) )
+            : ~ i q ? let 2 1
+            ~ < q lw {
+                : s wk ( __wd m p l q )
+                ? >= ( __root_id wk ) 0 {
+                    : String c ( __canon m p wk )
+                    ? == ( __root_id ( string_data c ) ) kr {
+                        : b up ( __above ( string_data c ) ( string_data kp ) )
+                        : b same | ( __eq ( string_data c ) ( string_data kp ) ) ( __above ( string_data kp ) ( string_data c ) )
+                        : ~ b chg ind
+                        ? & >= ci 0 >= q + ci 2 {
+                            : s cf ( __wd m p l ci )
+                            : i aj - q + ci 2
+                            : i cfi ( __mget . m names cf )
+                            ? ( __changed_by m cf aj ) { = chg T } {}
+                            ? >= cfi 0 { ? != 0 & ( __vflags m cfi aj ) 2 { = chg T } {} } {}
+                        } {}
+                        ? chg { ? same { = changed T } { ^ F } } {}
+                        ? & & & == q 1 ( __eq w0 `assign` ) ! up ! same { ^ F } {}
+                        ? & & lent ! up ! same { = beside T } {}
+                    } {}
+                } {}
+                = q + q 1
+            }
+        } {}
+        ? & & & == lw 4 let ( __eq ( __wd m p l 2 ) `use` ) == ( __nid ( __wd m p l 1 ) ) k { = after T } {}
+        = l + l 1
+    }
+    ^ ! & changed beside
 }
 
 // (AGORA-2252) Is every use of the borrow `k`, and of what binds it on or is
@@ -12974,7 +13063,13 @@ $ `marks.nu`
         : ~ i b 0
         ? ( __sum_drops m ( string_data qn ) j ) { = b | b 1 } {}
         ? ( __sum_has_word m ( string_data qn ) `reallocs` j ) { = b | b 2 } {}
-        ? ( __sum_has_word m ( string_data qn ) `ireallocs` j ) { = b | b 4 } {}
+        ? ( __sum_has_word m ( string_data qn ) `ireallocs` j ) {
+            = b | b 4
+            // (AGORA-2252) through a cursor over the parameter, or a name for
+            // a field of it: the parameter's own buffer moves, as __mode says
+            // of a function's
+            ? ( __cursor_of_at m q ( vec_new [i] ) j ) { = b | b 8 } {}
+        } {}
         ? ( __sum_has_word m ( string_data qn ) `mutates` j ) { = b | b 8 } {}
         ( vec_set [i] mk j | ( vec_at [i] mk j ) b )
         = j + j 1

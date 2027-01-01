@@ -4946,6 +4946,78 @@ where
         | _ => h) h
       if h'.length == h.length then h else grow n h'
 
+/-- (AGORA-2252, the translator's `__canon`) The place `w`, as bytes, with each
+    name in front of it, a borrow bound by `let r use …`, put back as what it
+    names. -/
+def canonP (c : Ctx) : Nat → List Nat → List Nat
+  | 0, w => w
+  | n + 1, w =>
+    match rootOf (encB w) with
+    | none => w
+    | some r =>
+      match lastVar c.rvars r with
+      | some (_, kd, fl, ty) =>
+        if kd == 1 && !bitB fl 12 && !intTy ty then
+          match c.body.findSome? (fun l => match l with
+              | [w0, y, u, op] => if w0 == kLet && u == kUse && idOf y == some r && (rootOf op).isSome then some op else none
+              | _ => none) with
+          | some op => canonP c n (wordOf op ++ w.dropWhile (· != 47))
+          | none => w
+        else w
+      | none => w
+
+/-- Is place `a` the place `b`, or one that holds it (`__above`)? -/
+def aboveB (a b : List Nat) : Bool := a == b || prefixN (a ++ [47]) b
+
+/-- (AGORA-2252, the translator's `__undisturbed`) After the name `k` for a
+    field is bound, does nothing but what it names change in the struct that
+    holds the field? A loan in the term is of the whole struct (AGORA-2256). -/
+def undisturbedB (c : Ctx) (k : Nat) : Bool :=
+  let kp := canonP c 16 (wordOf (varW k))
+  let kr := rootOf (encB kp)
+  let rec go (after changed beside : Bool) : List (List W) → Bool
+    | [] => !(changed && beside)
+    | l :: r =>
+      let w0 := l.headD 0
+      let w1 := l.getD 1 0
+      let w2 := l.getD 2 0
+      let n := l.length
+      let isLet := w0 == kLet
+      let beside := beside || (n == 3 && w0 == kForeach && (idOf w1).isSome && idOf w1 == kr)
+      let after' := after || (n == 4 && isLet && w2 == kUse && idOf w1 == some k)
+      if !after then go after' changed beside r else
+      let ci := if isLet && n ≥ 4 && w2 == kCall then some 3
+        else if w0 == kEval && n ≥ 3 && w1 == kCall then some 2 else none
+      let ind := (isLet && n ≥ 4 && w2 == kCallind) || (w0 == kEval && n ≥ 3 && w1 == kCallind)
+      let lent := isLet && match idOf w1 with
+        | some y => !intTy (tyD c.rvars y kEmpty)
+        | none => true
+      let first : Nat := if isLet then 2 else 1
+      match l.zipIdx.foldlK (fun (acc : Option (Bool × Bool)) (wq : W × Nat) =>
+          let wk := wq.1; let q := wq.2
+          match acc with
+          | none => none
+          | some (chd, bes) =>
+            if Nat.blt q first || (rootOf wk).isNone then acc else
+            let p := canonP c 16 (wordOf wk)
+            if rootOf (encB p) != kr then acc else
+            let up := aboveB p kp
+            let same := p == kp || aboveB kp p
+            let chg := ind || (match ci with
+              | some ci => Nat.ble (ci + 2) q && (changedB (sumOf c.tops (l.getD ci 0)) (q - (ci + 2)) ||
+                  (match c.prog.findK? (·.name == l.getD ci 0) with
+                    | some fn => (match lastVar fn.rvars (q - (ci + 2)) with
+                        | some (_, _, fl, _) => bitB fl 1
+                        | none => false)
+                    | none => false))
+              | none => false)
+            if chg && !same then none
+            else if q == 1 && w0 == kAssign && !up && !same then none
+            else some (chd || chg, bes || (lent && !up && !same))) (some (changed, beside)) with
+      | none => false
+      | some (ch, be) => go after' ch be r
+  go false false false c.body
+
 /-- (AGORA-2252, the translator's `__field_name`) Is variable `k` a name of the
     program's own, bound by `let y use vZ/f`, that owns nothing (no owning
     flag), for a field of type `ty` that owns: no number, no raw text, no
@@ -4954,7 +5026,8 @@ def fieldNameB (c : Ctx) (k : Nat) (ty : W) : Bool :=
   match lastVar c.rvars k with
   | some (_, kd, fl, kty) =>
     kd == 1 && !bitB fl 12 && kty == ty && !c.views.containsK k && !c.slo.containsK k && !c.slp.containsK k &&
-      (wordOf ty).head? == some 37 && !prefixN sliceTyB (wordOf ty) && (c.cl.dtorF ty).isNone && readInPlaceB c k
+      (wordOf ty).head? == some 37 && !prefixN sliceTyB (wordOf ty) && (c.cl.dtorF ty).isNone && readInPlaceB c k &&
+      undisturbedB c k
   | none => false
 
 /-- `use w …` (`rhsS`). -/
@@ -10587,7 +10660,10 @@ def cuTab (tops : List (List W)) (prog : List CoreFn) (cc : List (W × W)) : Lis
     | none => acc
     | some q =>
       let sm := sumOf tops q.name
-      let bits := (List.range q.np).mapK (codeBits sm)
+      -- (AGORA-2252: what moves through a cursor over a parameter, or a name
+      -- for a field of it, is the parameter's own, as `modeOf` says)
+      let bits := (List.range q.np).mapK fun j => codeBits sm j |||
+        (if sumHasWord sm kIreallocs j && cursorOfB q.rvars [] q.body j then 8 else 0)
       -- (AGORA-1319) …and the pairs of the program functions the code
       -- calls on its own parameters (`codeCallPairs`)
       let p0 := holdPairsOf sm q.np
