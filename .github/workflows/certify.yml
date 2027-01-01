@@ -173,9 +173,9 @@ jobs:
                 # (or the group was its pull request's, certified there)
                 reused="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select(.name == "certify gate") | .steps[] | select(.name == "The pull request certified this group" and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
               fi
-              # (the chain is eight jobs named "certify …", a change of the
+              # (the chain is ten jobs named "certify …", a change of the
               # library five of them)
-              if [ "${reused:-0}" -ge 1 ] || [ "${chain:-0}" -ge 8 ] || { [ "$scope" = lib ] && [ "${chain:-0}" -ge 5 ]; } \
+              if [ "${reused:-0}" -ge 1 ] || [ "${chain:-0}" -ge 10 ] || { [ "$scope" = lib ] && [ "${chain:-0}" -ge 5 ]; } \
                   || { [ "$scope" = tests ] && [ "${interp:-0}" -ge 1 ]; }; then
                 echo "::notice::the merge queue certified ${{ github.sha }} (certify.yml merge_group run); this push certifies nothing again"
                 scope=none; platforms=false
@@ -370,6 +370,37 @@ jobs:
           NURL_STDLIB: ${{ github.workspace }}
           PARITY_SHARD: ${{ matrix.shard }}/2
         run: tools/ncore/elab_parity.sh
+
+  # (AGORA-2264) The model accepts no program that nurlc rejects. A term, or what
+  # is assumed of a function, that says less than the code does shows here and
+  # in no other job, since certify accepts nothing nurlc refuses.
+  certify-rejected:
+    name: certify refuses what nurlc rejects (the hole probes, shard ${{ matrix.shard }}/2)
+    needs: [changes, toolchain, lean]
+    if: ${{ !cancelled() && needs.toolchain.result == 'success' && (needs.lean.result == 'success' || needs.lean.result == 'skipped') && (needs.changes.outputs.certify == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    container:
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/certify-setup
+        with:
+          toolchain: fetch
+      - name: No probe nurlc rejects is accepted by the model (AGORA-1076, AGORA-2264)
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          COV_SHARD: ${{ matrix.shard }}/2
+        # (bash, for its -o pipefail, as above)
+        shell: bash
+        run: packages/nurl-cert/tests/coverage.sh rejected | tee -a "$GITHUB_STEP_SUMMARY"
 
   interp:
     # A change of compiler tests alone. In a run of the whole chain this is
@@ -632,7 +663,7 @@ jobs:
   # or none.
   gate:
     name: certify gate
-    needs: [changes, certify, certify-parity, certify-elab, interp, certify-fmodel, certify-arm64, certify-windows]
+    needs: [changes, certify, certify-parity, certify-elab, certify-rejected, interp, certify-fmodel, certify-arm64, certify-windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -647,11 +678,12 @@ jobs:
           LINUX: ${{ needs.certify.result }}
           PARITY: ${{ needs.certify-parity.result }}
           ELAB: ${{ needs.certify-elab.result }}
+          REJECTED: ${{ needs.certify-rejected.result }}
           FMODEL: ${{ needs.certify-fmodel.result }}
           ARM64: ${{ needs.certify-arm64.result }}
           WINDOWS: ${{ needs.certify-windows.result }}
         run: |
-          echo "changes: $CHANGES, the certificates apply: $APPLIES, the interpreter gate alone: $TESTS_ONLY, interp: $INTERP, linux: $LINUX, parity: $PARITY, elab: $ELAB, F.model: $FMODEL, arm64: $ARM64, windows: $WINDOWS"
+          echo "changes: $CHANGES, the certificates apply: $APPLIES, the interpreter gate alone: $TESTS_ONLY, interp: $INTERP, linux: $LINUX, parity: $PARITY, elab: $ELAB, rejected: $REJECTED, F.model: $FMODEL, arm64: $ARM64, windows: $WINDOWS"
           if [ "$CHANGES" != success ]; then
             echo "::error::the job that decides whether the certificates run did not succeed ($CHANGES)"; exit 1
           fi
@@ -661,12 +693,12 @@ jobs:
             false/skipped/skipped) echo "Windows and AArch64: the queue's, or not touched" ;;
             *) echo "::error::Windows and AArch64 did not pass (apply: $PLATFORMS; arm64 $ARM64, windows $WINDOWS)"; exit 1 ;;
           esac
-          case "$APPLIES/$TESTS_ONLY/$INTERP/$LINUX/$PARITY/$ELAB/$FMODEL" in
-            true/false/skipped/success/success/success/success) echo "the certificates passed" ;;
-            lib/false/skipped/success/success/success/skipped) echo "the programs' certificates passed; the rest reads nothing of the library" ;;
-            false/true/success/skipped/skipped/skipped/skipped) echo "the interpreter gate passed; the rest reads nothing of the change" ;;
-            false/false/skipped/skipped/skipped/skipped/skipped) echo "the change does not touch the certificates" ;;
-            *) echo "::error::the certificates did not pass (apply: $APPLIES, interpreter alone: $TESTS_ONLY; interp $INTERP, linux $LINUX, parity $PARITY, elab $ELAB, F.model $FMODEL, arm64 $ARM64, windows $WINDOWS)"; exit 1 ;;
+          case "$APPLIES/$TESTS_ONLY/$INTERP/$LINUX/$PARITY/$ELAB/$REJECTED/$FMODEL" in
+            true/false/skipped/success/success/success/success/success) echo "the certificates passed" ;;
+            lib/false/skipped/success/success/success/skipped/skipped) echo "the programs' certificates passed; the rest reads nothing of the library" ;;
+            false/true/success/skipped/skipped/skipped/skipped/skipped) echo "the interpreter gate passed; the rest reads nothing of the change" ;;
+            false/false/skipped/skipped/skipped/skipped/skipped/skipped) echo "the change does not touch the certificates" ;;
+            *) echo "::error::the certificates did not pass (apply: $APPLIES, interpreter alone: $TESTS_ONLY; interp $INTERP, linux $LINUX, parity $PARITY, elab $ELAB, rejected $REJECTED, F.model $FMODEL, arm64 $ARM64, windows $WINDOWS)"; exit 1 ;;
           esac
       # (the push to main looks for this step by its name)
       - name: The pull request certified this group

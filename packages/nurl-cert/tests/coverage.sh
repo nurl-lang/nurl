@@ -9,15 +9,16 @@
 #   packages/nurl-cert/tests/coverage.sh CORPUS... [--readme]
 #
 # CORPUS: certify (tools/ncore/certify), holes (the hole sweep,
-# tools/fuzz/holes), examples (examples/*.nu and examples/*/main.nu), tests
+# tools/fuzz/holes), rejected (its probes that nurlc rejects, what the guard
+# below is asked of: a pull request's CI runs these), examples (examples/*.nu and examples/*/main.nu), tests
 # (compiler/tests' programs that compile and run: no should_fail_, diag_,
 # borrow_ or lint_ prefix, no `// fixture: module`), packages
 # (packages/*/src/main.nu, nurl-cert's own aside), or all (the last four).
 #
 # Prints the Markdown tables. --readme also writes them into
 # formal/README.md between its `coverage:begin` and `coverage:end` marks:
-# the table there is generated, not edited by hand. With the hole sweep, it
-# exits 1 when a probe nurlc rejects has M.safe or M.leak proved, or is
+# the table there is generated, not edited by hand. With the hole sweep, or
+# its rejected probes, it exits 1 when a probe nurlc rejects has M.safe or M.leak proved, or is
 # accepted with only library functions assumed, or with the line nurlc rejects
 # in a translated function, and names it (AGORA-1076, AGORA-1664, AGORA-1678).
 #
@@ -25,6 +26,7 @@
 #  Env:   NURL_CERT  a built nurl-cert (default: build/nurl-cert)
 #         JOBS       parallel certify runs (default: nproc, at most one per
 #                    3 GB of available memory, 10 GB for tests)
+#         COV_SHARD  `k/n`: the kth of n parts of `rejected`
 #         COV_OUT    keep the bundles in COV_OUT/<toolchain>/<corpus> (default:
 #                    a temporary directory); a program whose bundle is there
 #                    already is not certified again, so a corpus can be run in
@@ -209,6 +211,9 @@ right = {
     # one it is a race that the model does not see: AGORA-2245, which takes this
     # line out again. (certify without --core-only accepts neither.)
     'arc_payload_changed_by_a_word_store_refused',
+    # The same by a foreign function, `read` into what an Arc shares, in a program
+    # of one thread (AGORA-2245, which takes this line out as well).
+    'foreign_write_into_a_frozen_view',
 }
 bad = []
 def error_line(path):
