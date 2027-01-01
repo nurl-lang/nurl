@@ -117,6 +117,18 @@ $ `tv_core.nu`
         = b + b 1
     }
     = table && && frame table ( __tz_whole f )
+    // (a slot whose address is in a table that stays may be written to by way of it)
+    = b 0
+    ~ && ! table < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( __tz_word ( vec_at [String] ls j ) F )
+            ? != 0 ( __tz_entry l ) { ( ll_map_set slot ( string_data ( __tz_stored l ) ) 0 ) } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
     : ~ b any F
     : ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
     = b 0
@@ -126,7 +138,7 @@ $ `tv_core.nu`
         : ~ i j 0
         ~ < j ( vec_len [String] . blk lines ) {
             : String l ( __tz_word ( vec_at [String] . blk lines j ) && table ( string_contains ( vec_at [String] . blk lines j ) `%__jc` ) )
-            : b reg || ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) ( string_starts_with l `call void @nurl_journal_forget_slot(ptr %` )
+            : b reg || ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) ( __tz_forgets l )
             ? || && reg || == 1 ( ll_map_get slot ( string_data ( __tz_slot l ) ) ) == 1 ( ll_map_get glued ( string_data ( __tz_slot l ) ) ) && table ( string_contains l `%__jc` ) { = any T } {
                 ( vec_push [String] out ( string_clone ( vec_at [String] . blk lines j ) ) )
             }
@@ -145,6 +157,14 @@ $ `tv_core.nu`
     ( string_push_str end glue )
     ( string_push_str end `)` )
     ^ && ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) ( string_ends_with l ( string_data end ) )
+}
+
+// Is `l` the end of a registration, and nothing more?
+@ __tz_forgets String l → b {
+    : String want ( string_from `call void @nurl_journal_forget_slot(ptr ` )
+    ( string_push_str want ( string_data ( __tz_slot l ) ) )
+    ( string_push_str want `)` )
+    ^ ( string_eq l want )
 }
 
 // The slot that a registration, or its end, names.
@@ -199,7 +219,7 @@ $ `tv_core.nu`
     ? == 2 ( __tz_entry l ) { ^ ! ( string_starts_with ( __tz_stored l ) `%__jc` ) } {}
     ? ( string_ends_with l ` = alloca i8*` ) { ^ T } {}
     ? ( __tz_pushes l `nurl_jdrop_cloenv` ) { ^ ! ( string_contains l `, ptr %` ) } {}
-    ? ( string_starts_with l `call void @nurl_journal_forget_slot(ptr %` ) { ^ T } {}
+    ? ( __tz_forgets l ) { ^ T } {}
     ^ && ( string_starts_with l `%` ) ( string_contains l ` = load i8*, ` )
 }
 
@@ -268,7 +288,7 @@ $ `tv_core.nu`
     ? || ( string_starts_with l `%__jc = alloca [` ) != 0 ( __tz_entry l ) { ^ T } {}
     ? && ( string_starts_with l `store ptr inttoptr (i64 ` ) ( string_ends_with l ` to ptr), ptr %__jc` ) { ^ T } {}
     ? && ( string_starts_with l `%__jc` ) ( string_contains l ` x ptr], ptr %__jc, i64 0, i64 ` ) { ^ ( string_contains l ` = getelementptr inbounds [` ) } {}
-    ^ || ( __tz_pushes l `nurl_jframe_clo_drop` ) ( string_starts_with l `call void @nurl_journal_forget_slot(ptr %__jc)` )
+    ^ || ( __tz_pushes l `nurl_jframe_clo_drop` ) ( nc_is l `call void @nurl_journal_forget_slot(ptr %__jc)` )
 }
 
 // Does `@__jglue_T`, `ty` being T, release nothing: is it the load and the call that nurlc writes, and

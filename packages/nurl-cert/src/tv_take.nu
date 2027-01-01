@@ -145,7 +145,7 @@ $ `tv_own.nu`
         : String l ( vec_at [String] ls j )
         ? ( string_contains l ` = call i1 @__nurl_view_take(` ) {
             : LlCall c ( ll_parse_call ( string_data l ) )
-            ? != 4 ( vec_len [String] . c raw_args ) { ^ g } {}
+            ? || != 4 ( vec_len [String] . c raw_args ) ! ( __tk_whole l c `i1` ) { ^ g } {}
             : String fl ( __tk_arg . c raw_args 0 `ptr ` )
             : String k ( __tk_arg . c raw_args 1 `ptr ` )
             : String o ( __tk_arg . c raw_args 2 `ptr ` )
@@ -189,14 +189,13 @@ $ `tv_own.nu`
     ? == 0 ( string_len . g ty ) { = . g ty ( string_clone . w ty ) } {}
     ? || ! ( string_eq . w ty . g ty ) ! ( __tk_one_pointer m . g ty ) { ^ g } {}
     ( vec_push [String] . g own ( string_clone . w reg ) )
-    : String under ( string_from `(i1 ` )
-    ( string_push_str under ( string_data . g cond ) )
-    ( string_push_str under `, ` )
     = j + . g tail 1
     ~ && < j n == 1 . ( ll_parse_store ( string_data ( vec_at [String] ls j ) ) ) status { = j + j 1 }
     ? || >= j n > j + . g tail 3 { ^ g } {}
     : String l ( vec_at [String] ls j )
-    ? || ! ( string_contains l ( string_data under ) ) ! || ( string_starts_with l `  call void @__dropifv_` ) ( string_starts_with l `  call void @__nurl_rawdrop.` ) { ^ g } {}
+    : LlCall rc ( ll_parse_call ( string_data l ) )
+    ? || != 2 ( vec_len [String] . rc raw_args ) ! ( __tk_whole l rc `void` ) { ^ g } {}
+    ? || ! ( string_eq ( __tk_arg . rc raw_args 0 `i1 ` ) . g cond ) ! || ( string_starts_with . rc callee `@__dropifv_` ) ( string_starts_with . rc callee `@__nurl_rawdrop.` ) { ^ g } {}
     = . g rel j
     // (the new value goes into the field right behind: in the same block, as where no name is asked)
     : LlStore st ( ll_parse_store ? < + j 1 n ( string_data ( vec_at [String] ls + j 1 ) ) `` )
@@ -249,6 +248,22 @@ $ `tv_own.nu`
         = b + b 1
     }
     ^ n
+}
+
+// Is line `l` the call `c` of a function that gives a `ret`, and nothing more: nothing before, no attribute,
+// nothing behind its last argument?
+@ __tk_whole String l LlCall c s ret → b {
+    : String w ( string_from `  ` )
+    ? > ( string_len . c res ) 0 { ( string_push_str w ( string_data . c res ) ) ( string_push_str w ` = ` ) } {}
+    ( string_push_str w ( string_data ( __tk_cat5 `call ` ret ` ` ( string_data . c callee ) `(` ) ) )
+    : ~ i k 0
+    ~ < k ( vec_len [String] . c raw_args ) {
+        ? > k 0 { ( string_push_str w `, ` ) } {}
+        ( string_push_str w ( string_data ( string_trim ( vec_at [String] . c raw_args k ) ) ) )
+        = k + k 1
+    }
+    ( string_push_str w `)` )
+    ^ ( string_eq l w )
 }
 
 @ __tk_arg ( Vec String ) args i k s ty → String {

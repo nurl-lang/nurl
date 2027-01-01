@@ -2076,12 +2076,12 @@ $ `tv_take.nu`
     ? < j 0 { ^ F } {}
     : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls j ) ) )
     ? || != . ld status 1 ( __tv_in_frame pi ( string_data . ld ptr ) ) { ^ F } {}
-    ^ && ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by 0 ) ( __tv_changes_nothing ctx pi )
+    ^ && ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by 0 ) ( __tv_changes_nothing ctx m pi )
 }
 
 // Does the function call nothing that may change what a parameter of its own holds, or take one over? (An
 // address read before such a call may be of memory that is gone after.)
-@ __tv_changes_nothing TvCtx ctx TvPtrInfo pi → b {
+@ __tv_changes_nothing TvCtx ctx LlMod m TvPtrInfo pi → b {
     : ~ i k 0
     ~ < k ( vec_len [String] . pi all_lines ) {
         : s l ( string_data ( vec_at [String] . pi all_lines k ) )
@@ -2089,8 +2089,10 @@ $ `tv_take.nu`
         ? == 3 ( __tv_line_kind l ) {
             : LlCall c ( ll_parse_call l )
             ? ! . c has_callee { ^ F } {}
-            ? ! ( string_starts_with . c callee `@nurl_journal_` ) {
-                : i si ( ll_map_get . ctx sink_of ( string_data ( string_substr . c callee 1 - ( string_len . c callee ) 1 ) ) )
+            : String cn ( string_substr . c callee 1 - ( string_len . c callee ) 1 )
+            // (the runtime's journal: no function of the module's that is named like it)
+            ? ! && ( string_starts_with cn `nurl_journal_` ) ( __tv_runtime_has m ( string_data cn ) ) {
+                : i si ( ll_map_get . ctx sink_of ( string_data cn ) )
                 ? < si 0 { ^ F } {}
                 ? || > ( vec_len [i] ( vec_at [( Vec i )] . ctx chg_idxs si ) ) 0 > ( vec_len [i] ( vec_at [( Vec i )] . ctx sink_idxs si ) ) 0 { ^ F } {}
             } {}
