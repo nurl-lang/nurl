@@ -3395,6 +3395,8 @@ unsafe @ __strip_spaces s t → s {
 : ~ i g_xa_lex 0
 : ~ i g_xa_from 0
 : ~ i g_xa_to 0
+: ~ b g_xa_name F  // …and may a name in what it walked panic as it is copied (__name_may_panic)?
+: ~ i g_copy_runs 0  // type -> `ye` where a copy of a value of it runs code of the program's, `n` where not
 // The stretches of the source where it is known for a literal whether a way out
 // follows, the nearest last: the lexer, where one begins, where it ends, and 1 if
 // none follows, 2 if one does (__exit_ahead).
@@ -48699,9 +48701,18 @@ unsafe @ core_flush i syms → v {
 @ __name_may_panic i lex i syms → b {
     : s name ( nurl_lex_val lex )
     : s ty ( nurl_sym_get syms name )
-    ? || < ( nurl_str_len ty ) 2 && == ( nurl_str_get ty 0 ) 105 != ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ F } {}
+    // (A struct, an enum, an option, a slice, a closure; no number and no address.)
+    : i c ( nurl_str_get ty 0 )
+    ? && != c 37 != c 123 { ^ F } {}
+    ? == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ F } {}
     ? && && ( __is_clo_capture syms name ) ( __type_needs_drop ty syms ) != 0 ( nurl_sym_len2 syms ( nurl_sym_get2 syms name `__ptr` ) `__capk` ) { ^ T } {}
-    ^ && || ( __is_closure_ty ty ) ( __type_needs_drop ty syms ) ( __clone_runs_code ty syms )
+    // (Asked for one name after another: what is known of a type is read first.)
+    ? == 0 g_copy_runs { = g_copy_runs ( nurl_sym_new ) } {}
+    : i known ( nurl_sym_len g_copy_runs ty )
+    ? != known 0 { ^ == known 2 } {}
+    : b runs ( __clone_runs_code ty syms )
+    ( nurl_sym_def g_copy_runs ty ? runs `ye` `n` )
+    ^ runs
 }
 
 // …and is there such a name in what is left of the call at `lex`? (Not in a closure, which
@@ -48731,6 +48742,7 @@ unsafe @ core_flush i syms → v {
     // (What is known to have none, for the next one asked: a closure passed over is
     // not, and the calls of its body ask for themselves.)
     : ~ i clear from
+    = g_xa_name F
     ? && && == g_xa_lex ( nurl_lex_id lex ) >= from g_xa_from < from g_xa_to { ^ F } {}
     ? ! panics {
         ? < g_xe_cuts 0 { = g_xe_cuts ( wv_new ) = g_xe_groups ( wv_new ) = g_xe_known ( wv_new ) } {}
@@ -48756,6 +48768,7 @@ unsafe @ core_flush i syms → v {
                 ? < depth 0 { = done T } { ? ! panics { ( __ahead_closed + ( nurl_lex_cur_start lex ) 1 ) } {} }
             } {
                 ? && panics | | | == tt TT_SLASH == tt TT_PERCENT == tt TT_EQ && == tt TT_DOT || binds ( __dot_may_panic lex syms ) { = found T = done T } {}
+                ? && && panics ! g_xa_name ( is_ident_tok tt ) { = g_xa_name || ( __name_may_panic lex syms ) && binds == 0 ( nurl_sym_len syms ( nurl_lex_val lex ) ) } {}
                 ? | | == tt TT_CARET == tt TT_BREAK == tt TT_CONTINUE { = found T = done T } {
                     ? == tt TT_EOF { = done T } {
                         ? == tt TT_BACKSLASH {
@@ -48782,7 +48795,7 @@ unsafe @ core_flush i syms → v {
     // is known: a literal keeps all that was walked.)
     : i to ( nurl_lex_cur_start lex )
     ? panics {
-        ? ! found { = g_xa_lex ( nurl_lex_id lex ) = g_xa_from clear = g_xa_to to } {}
+        ? ! | found g_xa_name { = g_xa_lex ( nurl_lex_id lex ) = g_xa_from clear = g_xa_to to } {}
     } { ? found { ( __ahead_learn ( nurl_lex_id lex ) from + to 1 g_xe_groups 2 ) } { ( __ahead_learn ( nurl_lex_id lex ) from to g_xe_cuts 1 ) } }
     ( nurl_lex_set_pos lex from )
     ^ found
@@ -58490,7 +58503,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : ~ b __xa F
         : ~ s __xa_own ``
         ? && && != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RPAREN ( __hand_type ( nurl_get_last_type ) syms ) {
-            = __xa || ( __exit_ahead lex syms T ) ( __name_ahead lex syms )
+            = __xa || ( __exit_ahead lex syms T ) g_xa_name
             ? && __xa ! ( is_ident_tok origin_tt ) { = __xa_own ( __hand_own syms cg origin_tt av ) } {}
         } {}
         ( nurl_sym_def syms `__agg_arg_sink__` __kws_saved )
@@ -61302,7 +61315,7 @@ unsafe @ bck_list_len i which → i {
                 ( nurl_sym_def syms `__agg_blk_call__` __ab_call0 )
             } {}
             ? && && != 0 g_auto_drop_strings | __late_runs != ( nurl_lex_type lex ) TT_RPAREN ( __hand_type ( nurl_get_last_type ) syms ) {
-                = __xa || || __late_runs ( __exit_ahead lex syms T ) ( __name_ahead lex syms )
+                = __xa || || __late_runs ( __exit_ahead lex syms T ) g_xa_name
                 ? && __xa ! ( is_ident_tok bck_arg_tt ) { = __xa_own ( __hand_own syms cg bck_arg_tt av ) } {}
             } {}
             = g_ret_call_at __rca_saved
@@ -132879,6 +132892,7 @@ unsafe @ __tb_tok i lex → v {
 : ~ i g_bsv_ext 0  // the module's declared functions
 : ~ i g_bsv_big 0  // the large types, name (no `%`) → `1`
 : ~ i g_bsv_nbig 0
+: ~ i g_bsv_kin 0  // which __bsv_kin of 1024 a large type's name is of
 : ~ i g_bsv_hash 0  // the large types' name hashes (as text) → `1`
 : ~ b g_tf_done F  // main put the types first
 : ~ b g_bsv_on F  // the module has a large type: each function is rewritten as it is written (__ir_write_function)
@@ -132930,6 +132944,10 @@ unsafe @ __tb_tok i lex → v {
     }
     ^ h
 }
+
+// …and one of 1024 kinds of name, by its length and its ends alone: nearly every name that is
+// no large type's is of a kind that none of theirs is, and is not hashed.
+inline @ __bsv_kin ( Slice u ) v i a i b → i { ^ & 1023 + * 31 - b a + * 7 ( slice_byte v a ) ( slice_byte v - b 1 ) }
 
 // An identifier byte of an LLVM name (after the sigil).
 @ __bsv_idb i c → b {
@@ -132983,6 +133001,7 @@ unsafe @ __tb_tok i lex → v {
                 : s ty ( nurl_str_cat `%` nm )
                 ? & >= ( __bsv_leaves ty 0 ) BSV_LEAVES ! ( __ty_overaligned ty ) {
                     ( nurl_sym_def g_bsv_big nm `1` )
+                    ( nt_set g_bsv_kin ( __bsv_kin v + k 1 q ) 1 )
                     ( nurl_sym_def g_bsv_hash ( nurl_str_int ( __bsv_hash v + k 1 q ) ) `1` )
                     = g_bsv_nbig + g_bsv_nbig 1
                 } {}
@@ -133099,7 +133118,7 @@ unsafe @ __tb_tok i lex → v {
         ? & == ( slice_byte v k ) 37 & >= ( slice_byte v + k 1 ) 65 <= ( slice_byte v + k 1 ) 90 {
             : ~ i q + k 1
             ~ & < q b ( __bsv_idb ( slice_byte v q ) ) { = q + q 1 }
-            ? > ( nurl_str_len ( nurl_sym_get g_bsv_hash ( nurl_str_int ( __bsv_hash v + k 1 q ) ) ) ) 0 { ^ T } {}
+            ? && != 0 ( nt_get g_bsv_kin ( __bsv_kin v + k 1 q ) ) > ( nurl_str_len ( nurl_sym_get g_bsv_hash ( nurl_str_int ( __bsv_hash v + k 1 q ) ) ) ) 0 { ^ T } {}
             = k q
         } { = k + k 1 }
     }
@@ -133532,6 +133551,7 @@ unsafe @ __tb_tok i lex → v {
     = g_bsv_leaf ( nurl_sym_new )
     = g_bsv_ext ( nurl_sym_new )
     = g_bsv_big ( nurl_sym_new )
+    = g_bsv_kin ( nt_new 1024 )
     = g_bsv_hash ( nurl_sym_new )
     = g_bsv_nbig 0
     ( __bsv_types mod n )
@@ -168203,9 +168223,10 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
     // this function is left alone).
     : NTab has_own @ NTab { ( nt_new + nslots 1 ) }
     : i has . has_own h
+    : ~ b left F
     = k 0
     ~ < k nl {
-        ? == ( nt_get kind k ) 1 { ( nt_set has ( nt_get sid k ) 1 ) } {}
+        ? == ( nt_get kind k ) 1 { ( nt_set has ( nt_get sid k ) 1 ) ? == 0 ( nt_get ok ( nt_get sid k ) ) { = left T } {} } {}
         = k + k 1
     }
     = k 0
@@ -168218,16 +168239,14 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
         = k + k 1
     }
     ? g_jrnl_folded { ( __fold_reset ) = g_jrnl_folded F } {}
+    ? left { ( __jrnl_untail st en ) } {}
 }
 
 // `tail` promises LLVM that the callee reads nothing of the caller's frame, and it drops the stores
 // that nobody else reads. A callee that panics does read it: the journal's slots are in the frame.
 // So no call is marked so with a registration still to be ended after it: the slot's owner mark was
 // gone at -O2, and what it owned was lost (AGORA-2255).
-@ __jrnl_untail i fi → v {
-    : i st ( nt_get g_dce_start fi )
-    : i en ( nt_get g_dce_end fi )
-    ? < ( ir_find st - en st `  call void @nurl_journal_push_drop2(ptr ` ) 0 { ^ v } {}
+@ __jrnl_untail i st i en → v {
     : ~ i p st
     ~ < p en {
         : i rel ( ir_find p - en p ` = tail call ` )
@@ -168294,7 +168313,6 @@ unsafe @ __sl_key_append i tab i a i b s w → v {
         // meet.
         ? & & != 0 ( nt_get g_dce_live fi ) != 0 ( nt_get g_mp fi ) != 0 ( nt_get g_ext fi ) {
             ( __jrnl_slot_elide fi )
-            ( __jrnl_untail fi )
         } {}
         ? & != 0 ( nt_get g_dce_live fi ) != 0 ( nt_get g_ext fi ) {
             : i en ( nt_get g_dce_end fi )
