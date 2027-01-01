@@ -7736,6 +7736,60 @@ if [ "$crc" = 2 ] && [ "$nrc" = 2 ] && [ "$nv" = 0 ] && grep -q "^unsupported: n
     && grep -q "FAIL.*nurlc compiles the accepted program" "$UR/nq.ver" && [ "$qw" = 0 ]; then
     ok "a program that nurlc refuses: unsupported, with nurlc's error; with --core-only its core IR is judged, and verify takes that bundle only when asked to"
 else bad "a program that nurlc refuses (certify $crc, verify $vrc; --core-only: $qrc, verify $qv, $qw)"; head -2 "$UR/np.out" "$UR/nq.out"; grep FAIL "$UR/np.ver" "$UR/nq.ver" "$UR/nr.ver" | head -4; fi
+
+echo "== 3z20. a share whose end runs a destructor of the program's own (AGORA-2235)"
+# An Arc of a struct with a % Drop: a library handle whose state the term does
+# not show (`p` on its `ty` line), made and read by library functions that are
+# assumed. The destructor runs where the last share ends, at no step of the
+# term: a row of its own says so, and it is among what a run can enter.
+cat > "$UR/hd.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/std/arc.nu`
+
+: Res { i h String name }
+% Drop Res { @ drop Res r → v { ( nurl_println ( string_data . r name ) ) } }
+
+@ open i h → ( Arc Res ) { ^ ( arc_new [Res] @ Res { h ( string_from `res` ) } ) }
+
+@ use ( Arc Res ) a → i { : ( Arc Res ) b ( arc_clone [Res] a ) ^ . ( arc_get [Res] b ) h }
+
+@ again ( Arc Res ) a → i { : ( Arc Res ) b ( arc_clone [Res] a ) : ( Arc Res ) c ( arc_clone [Res] b ) ^ 0 }
+
+@ main → i { : ( Arc Res ) a ( open 7 ) ^ + ( again a ) - ( use a ) 7 }
+NU
+# (a closure in it: nurlc says nothing of what its end runs, so no type)
+sed 's/: Res { i h String name }/: Res { i h String name ( @ v ) f }/; s/( string_from `res` ) }/( string_from `res` ) \\ → v { } }/' "$UR/hd.nu" > "$UR/hc.nu"
+"$C" certify "$UR/hd.nu" "${CA[@]}" > "$UR/hd.out" 2>&1; crc=$?
+"$C" verify "$UR/hd.cert" --formal "$ROOT/formal" > "$UR/hd.ver" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$UR/hd.out" \
+    && [ "$("$NURLC" --emit-core "$UR/hd.nu" 2> /dev/null | awk -F'\t' '$1 == "ty" && $2 == "%Arc__Res" { print $4 }')" = "1c-ht--l-p" ] \
+    && [ "$("$NURLC" --emit-core "$UR/hc.nu" 2> /dev/null | awk -F'\t' '$1 == "ty" && $2 == "%Arc__Res" { print $4 }')" = "1cdht--l--" ] \
+    && python3 - "$UR/hd.cert/manifest.json" <<'EOF2'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+f = {x["name"]: x["status"] for x in m["coverage"]["functions"]}
+# (`again`: a new share is one count more of a state the term does not show)
+assert f["main"] == f["drop__Res"] == f["again"] == "conditional", f
+assert open(sys.argv[1].replace("manifest.json", "Program.lean"), encoding="utf-8").read().count(".lockClone ") == 2
+row = [r for r in m["ledger"] if r["id"] == "hidden-destructors"]
+assert len(row) == 1 and row[0]["what"].endswith(": drop__Res"), row
+assert all("hidden-destructors" in c["premises"] for c in m["claims"] if c["id"] in ("M.safe", "M.leak", "N.cap")), m["claims"]
+assert "drop__Res" in [x["name"] for x in m["capabilities"]["functions"]], m["capabilities"]
+EOF2
+then ok "a share whose end runs a destructor of the program's own: the row names it, N.cap counts it, Cert.elab proved, verifies; with a closure beside it, no such type"
+else bad "a share whose end runs a destructor of the program's own (certify $crc, verify $vrc)"; tail -n 4 "$UR/hd.out"; grep FAIL "$UR/hd.ver" | head -3; fi
+# (the row taken out of the ledger, and the premises with it)
+cp -r "$UR/hd.cert" "$UR/he.cert"
+python3 - "$UR/he.cert/manifest.json" <<'EOF2'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+m["ledger"] = [r for r in m["ledger"] if r["id"] != "hidden-destructors"]
+for c in m["claims"]: c["premises"] = [p for p in c["premises"] if p != "hidden-destructors"]
+json.dump(m, open(sys.argv[1], "w", encoding="utf-8"))
+EOF2
+"$C" verify "$UR/he.cert" --formal "$ROOT/formal" > "$UR/he.ver" 2>&1; vrc=$?
+if [ "$vrc" = 1 ] && grep -q "FAIL.*ledger" "$UR/he.ver"; then ok "...and the bundle without that row does not verify"
+else bad "a bundle without the row of its hidden destructors (verify $vrc)"; fi
 fi
 
 echo "== 4. every manifest against docs/dev/certificate.schema.json"

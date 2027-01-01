@@ -993,9 +993,10 @@ def libStateB (tyls : List (List W)) (t : W) : Bool := (libStateD tyls t).isSome
 /-- (AGORA-1644, the translator's `__lib_opaque`) Do a `ty` line's drops say
     `o` (nurlc's `__core_lib_opaque`: a library handle that holds values of
     the program's own and runs none of its code where it is copied or
-    released) and `l`, and not `k`? -/
+    released), or `p` (AGORA-2235: none but their destructors, where its last
+    share ends), and `l`, and not `k`? -/
 def opaqueDropsB (cs : List Nat) : Bool :=
-  byteInB 111 cs && byteInB 108 cs && !byteInB 107 cs
+  (byteInB 111 cs || byteInB 112 cs) && byteInB 108 cs && !byteInB 107 cs
 
 /-- `%Shared__`. -/
 def sharedTyB : List Nat := [37, 83, 104, 97, 114, 101, 100, 95, 95]
@@ -7749,7 +7750,9 @@ def arcOfFn (cl : CloTab) (fb : List Nat) (k : Nat) : Option Ty := tyOf cl (encB
 
 /-- (AGORA-1738, `__intrinsic_`'s `arc_` rules) A3.1's `Arc`: the value moves
     into a fresh block, a new share, the payload lent. Of a payload the term
-    cannot show: refused. -/
+    cannot show: refused, but for a new share of a library handle the term
+    has as a share whose state it does not show (AGORA-2235, `libShareTy`):
+    one count more of the same block, whatever that holds. -/
 def intrArcP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
   if prefixN arcNewB fb then
@@ -7765,6 +7768,10 @@ def intrArcP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
       let x ← xfS x0
       let (fp, y) ← rdF c o
       pure (fp, .letv x (.arcClone y) rest)
+    | [o], some (.lk .int) => if o == kC then M.fail else do
+      let x ← xfS x0
+      let (fp, y) ← rdF c o
+      pure (fp, .letv x (.lockClone y) rest)
     | _, _ => M.fail
   else if prefixN arcGetB fb then
     match ops, arcOfFn c.cl fb 9 with
