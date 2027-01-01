@@ -15,7 +15,7 @@ http = { path = "../http", version = "^0.7" }
 model3d = { path = "../model3d", version = "^0.1" }
 cli = { path = "../cli", version = "^0.4" }
 video = { path = "../video", version = "^0.8.3" }
-flora = { path = "../flora", version = "^0.2" }
+flora = { path = "../flora", version = "^0.3" }
 worldgen = { path = "../worldgen", version = "^0.3" }
 fluid3d = { path = "../fluid3d", version = "^0.1" }
 physics3d = { path = "../physics3d", version = "^0.1" }

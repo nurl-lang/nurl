@@ -500,6 +500,31 @@ $ `herbs.nu`
                 ( blade leaf at top x ( v3_cross d x ) w 0.55 0.0 )
                 ( blade leaf at top ( v3_cross d x ) x w 0.55 0.0 )
             }
+            Coral → {
+                // (highest in the middle; each stem forks twice, and what is inside lies in the shade of the rest)
+                : f out / ( float_sqrt + * . at x . at x * . at z . at z ) ( f_max 0.01 * 0.5 . t wide )
+                : f up * . t high * ( f_max 0.25 - 1.0 * 0.75 * out out ) ( luck l 0.8 1.1 )
+                : V3 lean ( v3_unit @ V3 { * 1.6 . at x * 0.5 . t wide * 1.6 . at z } )
+                : V3 fork ( v3_mad at lean * 0.45 up )
+                : V3 x ( v3_basis_x lean )
+                ( blade leaf at fork x ( v3_cross lean x ) 0.0045 0.6 0.0 )
+                : ~ i j 0
+                ~ < j 3 {
+                    : V3 d ( v3_unit ( v3_add lean ( v3_scale ( __away l -0.1 0.5 ) 0.9 ) ) )
+                    : V3 q ( v3_mad fork d * up ( luck l 0.28 0.38 ) )
+                    : V3 y ( v3_basis_x d )
+                    ( blade leaf fork q y ( v3_cross d y ) 0.0055 0.7 0.0 )
+                    : ~ i w 0
+                    ~ < w 2 {
+                        : V3 e ( v3_unit ( v3_add d ( v3_scale ( __away l -0.2 0.5 ) 1.1 ) ) )
+                        : V3 z ( v3_basis_x e )
+                        ( blade leaf q ( v3_mad q e * up ( luck l 0.18 0.30 ) ) z ( v3_cross e z ) 0.0075 0.55 0.0 )
+                        = w + w 1
+                    }
+                    = j + j 1
+                }
+                = top ( v3_mad fork lean * 0.5 up )
+            }
             Whorled → {
                 ( stick stem at top 0.0016 0.0008 3 )
                 : ~ i j 2

@@ -118,6 +118,29 @@ if (all.trees < 2 * levels(0.55).trees || none.trees > 30) throw new Error('not 
 JS
         } >levels.js
         node levels.js || no "the optimal settings"
+        # what the land is said to hide has no free way to the eye, from where it was asked nor a little beside it
+        { cat <<'JS'
+const N = 1025, SIZE = 4096, HALF = SIZE / 2, H = new Float32Array(N * N); let luck = 3; const rnd = () => { luck = (Math.imul(luck, 1664525) + 1013904223) >>> 0; return luck / 4294967296; }; const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const waves = Array.from({ length: 24 }, (_, k) => { const l = 2200 / (1 + k * 0.9), a = rnd() * 6.28; return [Math.cos(a) / l * 6.28, Math.sin(a) / l * 6.28, rnd() * 6.28, l * 0.045]; }); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i / (N - 1) - 0.5) * SIZE, z = (j / (N - 1) - 0.5) * SIZE; let h = 0; for (const [a, b, c, d] of waves) h += d * Math.sin(a * x + b * z + c); H[j * N + i] = h; } let eye = [0, 0, 0];
+JS
+          grep '^const reads = \|^const long = ' fly.js; sed -n '/^const LOWS = /,/^function cut(/p' fly.js | sed '$d'; echo 'lay();'; cat <<'JS'
+let asked = 0, hid = 0; for (let k = 0; k < 400; k++) { const x = (rnd() - 0.5) * 3600, z = (rnd() - 0.5) * 3600; eye = [x, reads(H, x, z) + [1.7, 8, 40][k % 3], z];
+    for (let b = 0; b < 30; b++) { const s = [64, 128, 256][b % 3], x0 = Math.floor(rnd() * SIZE / s) * s - HALF, z0 = Math.floor(rnd() * SIZE / s) * s - HALF; let y1 = -1e9; for (let j = 0; j <= 16; j++) for (let i = 0; i <= 16; i++) y1 = Math.max(y1, reads(H, x0 + s * i / 16, z0 + s * j / 16)); y1 += 1; asked++; if (!hidden('boxes', 30 * k + b, x0, z0, x0 + s, z0 + s, y1)) continue; hid++;
+        const from = [eye[0] + (rnd() - 0.5) * 0.6, eye[1] + rnd() * 0.3, eye[2] + (rnd() - 0.5) * 0.6]; for (let j = 0; j <= 8; j++) for (let i = 0; i <= 8; i++) { const X = x0 + s * i / 8, Z = z0 + s * j / 8, Y = reads(H, X, Z), d = Math.hypot(X - from[0], Z - from[2]); let free = true; for (let t = 4; t < d - 4 && free; t += 4) { const f = t / d; if (reads(H, from[0] + (X - from[0]) * f, from[2] + (Z - from[2]) * f) > from[1] + (Y - from[1]) * f) free = false; } if (free) throw new Error('hidden, and to be seen: ' + JSON.stringify([from, X, Y, Z])); } } }
+if (hid < asked * 0.1) throw new Error('hardly anything is hidden: ' + hid + ' of ' + asked);
+// a ridge all round with openings of twelve metres: whoever looks through one sees what is behind it
+for (const turn of [0, 0.012, 0.3, 0.78, 1.9]) { const s = Math.sin(turn), c = Math.cos(turn); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i / (N - 1) - 0.5) * SIZE, z = (j / (N - 1) - 0.5) * SIZE, r = Math.hypot(x, z), beside = Math.abs(x * c - z * s); H[j * N + i] = Math.min(100, Math.max(0, Math.min(100 - Math.max(0, 1100 - r, r - 1500), (beside - 6) * 6))); }
+    lay(); eye = [0, 1.7, 0]; kept.clear(); gone.fill(1e9); const X = s * 1800, Z = c * 1800; for (const w of [64, 128, 256]) { const x0 = Math.floor(X / w) * w, z0 = Math.floor(Z / w) * w; if (hidden('gap', w, x0, z0, x0 + w, z0 + w, 0)) throw new Error('an opening in a ridge is not seen, at ' + turn + ', ' + w + ' m'); }
+    let behind = 0; for (let k = 0; k < 64; k++) { const a = turn + 0.15 + k * 0.045, x = Math.sin(a) * 1800, z = Math.cos(a) * 1800; if (hidden('ridge', k, x - 32, z - 32, x + 32, z + 32, 0)) behind++; } if (behind < 50) throw new Error('a ridge hides only ' + behind + ' of 64'); }
+// …and from high up, straight down on flat land
+H.fill(0); lay(); for (const high of [300, 1000, 3500]) for (const x of [0, 123, 400, 1500]) { eye = [0, high, 0]; kept.clear(); gone.fill(1e9); if (hidden('down', 0, x, -5, x + 138, 133, 26)) throw new Error('flat land is hidden from ' + high + ' m up, ' + x + ' m off'); }
+// …and out of the corner of an eye that stands near a large square: a ridge close round it, open towards one place in the square
+for (const [ex, ez, size] of [[200, -260, 1024], [-300, 180, 1024], [-230, 300, 1024], [700, -250, 1024]]) for (const [gx, gz] of [[1, 1], [size - 1, 1], [1, size - 1], [size / 2, 3]]) { const r1 = Math.hypot(gx - ex, gz - ez); if (r1 < 230) continue; const s = (gx - ex) / r1, c = (gz - ez) / r1;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i / (N - 1) - 0.5) * SIZE - ex, z = (j / (N - 1) - 0.5) * SIZE - ez, r = Math.hypot(x, z), beside = x * s + z * c > 0 ? Math.abs(x * c - z * s) : 1e9; H[j * N + i] = Math.min(60, Math.max(0, Math.min(60 - 2 * Math.max(0, 100 - r, r - 180), (beside - 6) * 6))); }
+    lay(); eye = [ex, 1.7, ez]; kept.clear(); gone.fill(1e9); if (hidden('near', 0, 0, 0, size, size, 0)) throw new Error('a place at the rim of a large square is not seen: ' + [ex, ez, size, gx, gz]); }
+JS
+        } >hides.js
+        node hides.js 2>hides.err || { grep '^[A-Za-z]*Error' hides.err; no "what hills hide"; }
         # somebody on made-up land: what falls comes to rest, and what runs can jump
         { cat <<'JS'
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a); return a.map(v => v / l); };

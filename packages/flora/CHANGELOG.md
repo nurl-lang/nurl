@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0] — 2027-01-01
+
+- Reindeer lichens and Iceland moss are round cushions of fine stems that fork again and again, darker
+  inside (`Build { Coral }`). They were mats of upright shoots, as mosses are, and far too white.
+- **Breaking:** `Build` has a variant `Coral`; a match over all of its variants takes it up.
+
 ## [0.2.0] — 2027-01-01
 
 - Dead pines that still stand: `pine_dead`, and `pine_weathered` for their silver wood.
