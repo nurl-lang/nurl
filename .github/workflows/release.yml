@@ -591,7 +591,7 @@ jobs:
         run: |
           $pkg = "nurl-$env:NURL_TAG-windows-x86_64.zip"
           Compress-Archive -Path dist\nurl -DestinationPath $pkg
-          (Get-FileHash $pkg -Algorithm SHA256).Hash.ToLower() + "  " + $pkg | Out-File "$pkg.sha256" -Encoding ascii
+          (Get-FileHash $pkg -Algorithm SHA256).Hash.ToLower() + "  " + $pkg + "`n" | Out-File "$pkg.sha256" -Encoding ascii -NoNewline
           "PKG=$pkg" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
 
       - uses: actions/upload-artifact@v7
