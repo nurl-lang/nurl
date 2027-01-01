@@ -5030,9 +5030,13 @@ def aboveB (a b : List Nat) : Bool := a == b || prefixN (a ++ [47]) b
 def undisturbedB (c : Ctx) (k : Nat) : Bool :=
   let kp := canonP c 16 (wordOf (varW k))
   let kr := rootOf (encB kp)
+  -- (a parameter of a type with a destructor is frozen in the model)
+  let frozen := match kr.bind (lastVar c.rvars) with
+    | some (_, kd, _, ty) => kd == 0 && (c.cl.dtorF ty).isSome
+    | none => false
   -- (the places the name changes, and every place of the struct that is lent)
   let rec go (after each : Bool) (chs lts : List (List Nat)) : List (List W) → Bool
-    | [] => !(each && !chs.isEmpty) && chs.allK fun x => lts.allK fun y => aboveB x y || aboveB y x
+    | [] => (chs.isEmpty || !(each || frozen)) && chs.allK fun x => lts.allK fun y => aboveB x y || aboveB y x
     | l :: r =>
       let w0 := l.headD 0
       let w1 := l.getD 1 0
@@ -10285,7 +10289,8 @@ def numWritesB (cl : CloTab) (tops : List (List W)) (prog : List CoreFn) : Bool 
     each element over to the body and take it back after it (`__we_ok`,
     `withElem`): a String or a Vec, of a Vec that is the function's own
     (stricter: the translator does so only where the body changes it). The
-    element of an outer loop is lent, and so are its own. -/
+    element of an outer loop is lent, and so are its own; and so are those of a
+    Vec named in the field that owns it. -/
 def eachLentB (c : Ctx) (xv : Nat) : Bool :=
   match c.ty xv with
   | some (.vec el) => !el.holdsView &&
@@ -10293,7 +10298,10 @@ def eachLentB (c : Ctx) (xv : Nat) : Bool :=
        | some (_, k, fl, irty) =>
          startsW irty vecTyB &&
            (!(startsW (elemW c.cl.tyls ((wordOf irty).drop 6)) vecTyB || elemW c.cl.tyls ((wordOf irty).drop 6) == kString) ||
-             (k == 0 && (!bitB (flagsOf c xv fl) 2 || bitB fl 1)) || loopElemOf c 1 xv)
+             (k == 0 && (!bitB (flagsOf c xv fl) 2 || bitB fl 1)) || loopElemOf c 1 xv ||
+             -- (AGORA-2252) a name for a field (`let xv use y/f`), a borrow
+             c.body.anyK fun l => l.length == 4 && l.headD 0 == kLet && l.getD 2 0 == kUse &&
+               idOf (l.getD 1 0) == some xv && hasSlash (l.getD 3 0))
        | none => false)
   | _ => false
 

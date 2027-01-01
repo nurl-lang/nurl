@@ -4064,7 +4064,8 @@ $ `marks.nu`
                     : String ft \ ( __flean m t op )
                     ? ( __sw ( string_data ft ) `(.slice ` ) { ^ @ !String String { T ( __f1 `(.slen %)` ( string_data ( __ns x ) ) ) } } {}
                     ? ( __sw ( string_data ft ) `(.vec ` ) { ^ @ !String String { T ( __f1 `(.len %)` ( string_data ( __ns x ) ) ) } } {}
-                    ? ( __nums_only ( string_data ft ) ) { ^ @ !String String { T ( string_from `.any` ) } } {}
+                    // (an enum of bare variants is a number, as a variable of one is below)
+                    ? & ! ( __eq ( string_data ft ) `.int` ) ( __nums_only ( string_data ft ) ) { ^ @ !String String { T ( string_from `.any` ) } } {}
                 } {}
             }
             F _e → {}
@@ -10339,7 +10340,10 @@ $ `marks.nu`
         ? & & & == lw 4 let ( __eq ( __wd m p l 2 ) `use` ) == ( __nid ( __wd m p l 1 ) ) k { = after T } {}
         = l + l 1
     }
-    ? & each > ( vec_len [String] changed ) 0 { ^ F } {}
+    ? > ( vec_len [String] changed ) 0 {
+        // (a parameter of a type with a destructor is frozen in the model)
+        ? | each & == ( __vkind m p kr ) 0 ( __is_dtor m ( __vtyd m p kr `` ) ) { ^ F } {}
+    } {}
     : ~ i x 0
     ~ < x ( vec_len [String] changed ) {
         : s cx ( string_data ( vec_at [String] changed x ) )
