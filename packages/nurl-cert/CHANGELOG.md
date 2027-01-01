@@ -4,7 +4,7 @@
 
 ### Added
 
-- **A name for an owner's field is in the term** (AGORA-2252): `: ( Vec String ) l . b lines`, of a struct that is a parameter, a local or an element of a Vec. It is a borrow of the field, so a push through the name grows the field, and a name read after the struct or its Vec changed is refused. Every function with one was assumed. One whose name nurlc copies, where it is handed back, put into a literal, given to a `sink` parameter or captured, is assumed as before.
+- **A name for an owner's field is in the term** (AGORA-2252): `: ( Vec String ) l . b lines`, of a struct that is a parameter, a local or an element of a Vec. It is a borrow of the field, so a push through the name grows the field, and a name read after the struct or its Vec changed is refused. Every function with one was assumed. One whose name nurlc copies, where it is handed back, put into a literal, given to a `sink` parameter or captured, is assumed as before, and so is a name for a field that is an option.
 
 ### Known limits
 
