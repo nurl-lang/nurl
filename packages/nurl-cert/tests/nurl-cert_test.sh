@@ -205,7 +205,7 @@ esac
 # (the accepted ones among EXPECT_CERTIFY: a refused program gets no Elab.lean)
 have_elab=$(sed -n 's/^ok \(.*\) accepted (elab)$/\1/p' "$TMP/progs.txt" | sort | tr '\n' ' ')
 want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec \
-    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal simd_vectors borrow_or_a_value_of_its_own borrow_or_a_value_handed_on borrow_or_a_value_given_in_a_loop borrow_or_a_value_out_of_two_joins moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
+    loop_with_continue_and_break loop_left_by_a_return_alone text_of_its_own_or_a_literal number_stored_beside_a_viewed_field struct_captured_and_copied_into_a_literal simd_vectors borrow_or_a_value_of_its_own borrow_or_a_value_handed_on borrow_or_a_value_given_in_a_loop borrow_or_a_value_out_of_two_joins moved_on_one_branch_only owner_moved_only_on_an_early_return_from_a_loop \
     owners_rotated_in_a_loop raw_string_given_to_a_sink raw_strings_literal_and_fresh \
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
@@ -7841,6 +7841,40 @@ if [ "$crc" = 2 ] && [ "$nrc" = 2 ] && [ "$nv" = 0 ] && grep -q "^unsupported: n
     && grep -q "FAIL.*nurlc compiles the accepted program" "$UR/nq.ver" && [ "$qw" = 0 ]; then
     ok "a program that nurlc refuses: unsupported, with nurlc's error; with --core-only its core IR is judged, and verify takes that bundle only when asked to"
 else bad "a program that nurlc refuses (certify $crc, verify $vrc; --core-only: $qrc, verify $qv, $qw)"; head -2 "$UR/np.out" "$UR/nq.out"; grep FAIL "$UR/np.ver" "$UR/nq.ver" "$UR/nr.ver" | head -4; fi
+
+echo "== 3z21. text out of a struct with a share in it, or the text handed in (AGORA-2258)"
+# The function's result views \`d\` on one path and the struct on the other. A
+# type with a share in it (a HashMap) was left out of what the result views, so
+# the checker refused a correct function. The body is checked against it, so a
+# caller that reads the text after the struct's end is still refused.
+cat > "$UR/tx.nu" <<'NU'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/hashmap.nu`
+
+: Md { ( Vec String ) names ( HashMap String i ) of }
+
+@ name Md m i k s d → s {
+    ? < k 0 { ^ d } {}
+    ^ ( string_data ( vec_at [String] . m names k ) )
+}
+
+@ end sink Md m → i { ^ 0 }
+
+@ main → i {
+    : Md m @ Md { ( vec_new [String] ) ( map_new [String i] ) }
+    ( vec_push [String] . m names ( string_from `n` ) )
+    : s t ( name m 0 `d` )
+    : i n ( nurl_str_len t )
+    ^ + ( end m ) - n 1
+}
+NU
+sed 's/^    : i n ( nurl_str_len t )$//; s/- n 1/- ( nurl_str_len t ) 1/' "$UR/tx.nu" > "$UR/ty.nu"
+"$C" certify "$UR/tx.nu" "${CA[@]}" > "$UR/tx.out" 2>&1; crc=$?
+"$C" certify "$UR/ty.nu" --core-only "${CA[@]}" > "$UR/ty.out" 2>&1; brc=$?
+if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$UR/tx.out" && [ "$brc" = 3 ] && grep -q "^refused: the verified checker refuses main" "$UR/ty.out"; then
+    ok "text out of a struct with a share in it: checked, Cert.elab proved; read after the struct's end: refused"
+else bad "text out of a struct with a share in it (certify $crc, read after the end $brc)"; tail -n 3 "$UR/tx.out" "$UR/ty.out"; fi
 
 echo "== 3z20. a share whose end runs a destructor of the program's own (AGORA-2235)"
 # An Arc of a struct with a % Drop: a library handle whose state the term does

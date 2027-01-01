@@ -852,8 +852,8 @@ structure CloTab where
   /-- (AGORA-2136) And does a function of the program's own read an element of
       a slice as the model holds it (`eltReadB`)? Then the stub says it. -/
   ner : Bool := false
-  /-- (AGORA-2151) The parameters, `Vec`s of numbers, that a function of the
-      program's own changes only by writing numbers over numbers
+  /-- (AGORA-2151) The parameters, `Vec`s of numbers or (AGORA-2258) structs
+      with such fields, that a function of the program's own changes only by writing numbers over numbers
       (`numsWritten`), by function: read only, as A2 sees them. -/
   nsp : List (W × Nat) := []
   /-- (AGORA-1644) The parameters taken `inout` that change as a whole, or may
@@ -4724,17 +4724,26 @@ def undefTy : Ty → Bool
   | .rv => true
   | _ => false
 
+/-- (AGORA-2258, the translator's `__cap_copied`) Is `y`, a field of the
+    literal bound to `dest`, a capture that the closure's body does not take
+    (`CORE_VF_TAKEN`, 64), and the literal one that nurlc copied every field
+    into that it was given lent (64 on a temporary), none kept a lend (1024)?
+    The environment keeps the capture for the next call. -/
+def capCopiedB (c : Ctx) (dest y : Nat) : Bool :=
+  c.kind y == some 3 && !bitB (c.flags y) 6 && c.kind dest == some 2 && bitB (c.flags dest) 6 && !bitB (c.flags dest) 10
+
 /-- (AGORA-1644, the translator's `__copied_field`) Is `y`, a field of the
     literal bound to `dest`, a parameter the function does not take, of a
     struct or an enum that nurlc's clone graph copies (`c` on its `ty` line)
     and that holds no view and no handle? The literal is not handed back, nor
-    lent it: `copyNeed`'s conditions of a `Vec`. -/
+    lent it: `copyNeed`'s conditions of a `Vec`. Or (AGORA-2258) a capture of
+    such a type that the literal copies (`capCopiedB`)? -/
 def fieldCopyB (c : Ctx) (dest y : Nat) : Bool :=
   match lastVar c.rvars y with
   | some (_, ky, fl, irty) =>
-    ky == 0 && !bitB (flagsOf c y fl) 2 &&
+    (capCopiedB c dest y || (ky == 0 && !bitB (flagsOf c y fl) 2 && !aggRet c.body (c.body.length + 1) dest)) &&
     (match dropsOf c.cl.tyls irty with | some d => byteInB 99 (wordOf d) | none => false) &&
-    !aggRet c.body (c.body.length + 1) dest && !(bitB (c.flags dest) 10 && !aggTaken dest c.body) &&
+    !(bitB (c.flags dest) 10 && !aggTaken dest c.body) &&
     (match tyOf c.cl irty with
      | some .int => false
      | some (.vec _) => false
@@ -4811,8 +4820,10 @@ def ownHandVar (c : Ctx) (k o : Nat) : M (Nat × List (Nat × Rhs × Stmt)) := d
 def copyNeed (c : Ctx) (dest y : Nat) : Bool :=
   match lastVar c.rvars y with
   | some (_, ky, fl, irty) =>
-    paramOrCursor c y ky fl && (ky == 0 || c.np != 0) && (startsW irty vecTyB || irty == kString) &&
-    (curParam c 64 y).isSome && !aggRet c.body (c.body.length + 1) dest &&
+    (startsW irty vecTyB || irty == kString) &&
+    -- (AGORA-2258: or a capture that the literal copies)
+    (capCopiedB c dest y || (paramOrCursor c y ky fl && (ky == 0 || c.np != 0) &&
+      (curParam c 64 y).isSome && !aggRet c.body (c.body.length + 1) dest)) &&
     !(bitB (c.flags dest) 10 && !aggTaken dest c.body)
   | none => false
 
@@ -7293,8 +7304,8 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
         -- (AGORA-2244) a share a match lends: one of its own
         let shr := !num && lentPayB c o2
         -- (AGORA-2151: into a parameter only so changed, a read of it: the
-        -- buffer is live)
-        let st ← (if (vref o0).any (c.nw.containsK ·) then do
+        -- buffer is live. AGORA-2258: or a number into a field of one)
+        let st ← (if num && (rootOf o0).any (c.nw.containsK ·) then do
             let b ← M.fresh
             pure (.letv b (.at y .any) .skip)
           else match (if shr then el else none) with
@@ -10970,14 +10981,21 @@ def rawLentCalleeB (tops : List (List W)) (prog : List CoreFn) (f : W) : Bool :=
 /-- (AGORA-1644, the translator's `__vcopy_ptrs`) Raw text handed back that
     copies the view parameters `vcl` (`vcopyLends`) may, call by call, point
     into others too: those `retptr` names, numbered below `np` and of a type
-    whose text a view may read. None where one is neither. -/
-def vcopyPtrs (cl : CloTab) (sm : Summary) (fn : CoreFn) (vcl : List Nat) : List Nat :=
+    A2 has. None where one is neither. (A checked body's alone, which the
+    checker holds against it: AGORA-2258.) A view of each, its handle, buffer
+    and insides, and, where its type has a share in it (not `ptrLendTyB`), of
+    what that shares. -/
+def vcopyPtrs (cl : CloTab) (sm : Summary) (fn : CoreFn) (vcl : List Nat) : List (Nat × Kind) :=
   if (sm.val kRetptr).isNone || !wordsBelow (sm.val kRetptr) fn.np then []
   else
     let js := (List.range fn.np).filterK fun j => numIn (sm.val kRetptr) j && !vcl.containsK j
-    if js.allK (fun j => match tyOf cl (tyD fn.rvars j kEmpty) with
-        | some t => ptrLendTyB t
-        | none => false) then js else []
+    let ts := js.mapK fun j => (j, tyOf cl (tyD fn.rvars j kEmpty))
+    if ts.allK (·.2.isSome) then
+      ts.flatMap fun e => [(e.1, .view), (e.1, .self), (e.1, .inner)] ++
+        (match e.2 with
+          | some t => if ptrLendTyB t then [] else [(e.1, .share), (e.1, .own)]
+          | none => [])
+    else []
 
 /-- (AGORA-1187) Is `f` a function of the program whose borrowed result
     the subset takes: a copy of view parameters handed back (`vcopyLends` of
@@ -11288,8 +11306,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
        else pure (false, (0, Kind.view) :: ((prmIds.zipIdx.filterK fun e => tyD fn.rvars e.1 kEmpty == kI8p).mapK
          fun e => (e.2 + 1, Kind.view))))
     else if !vcl.isEmpty then
-      pure (false, (vcl.mapK fun j => (j, Kind.view)) ++
-        (vcopyPtrs cl sm fn vcl).flatMap fun j => [(j, Kind.view), (j, .self), (j, .inner)])
+      pure (false, (vcl.mapK fun j => (j, Kind.view)) ++ vcopyPtrs cl sm fn vcl)
     else (lentSig sm fn own slice (numsProdB rt) dc).mapK fun q =>
       if q.2.isEmpty || rawLentB sm fn then q else (q.1, elemLends1 cl fn rt q.2)
   if (slice || dc) && own then none
@@ -13045,32 +13062,66 @@ def keepsInout (tops : List (List W)) (cl : CloTab) (prog : List CoreFn) : List 
     a ++ [(e, handsOf (handedTo cand · e.2 0 ·) f.body)]) acc) []
   keepsStep edges (edges.length + 1) base
 
+/-- The library's reads and writes of a `Vec`'s elements that answer a number,
+    a slice or nothing where the elements are numbers. -/
+def numReadB : List (List Nat) := [vecAtB, vecPutB, vecSetB, sliceFromVecB]
+example : numReadB = ["vec_at__", "vec_put__", "vec_set__", "slice_from_vec__"].map bytesOf := by decide +kernel
+
+/-- (AGORA-2258, the translator's `__num_answer`) Does a call of `g` answer a
+    number, text, a slice of numbers or nothing: a function of the program's own
+    by its type, and of the library's the reads and writes of a `Vec` of
+    numbers? -/
+def numAnswerB (prog : List CoreFn) (g : W) : Bool :=
+  match prog.findK? (·.name == g) with
+  | some f => intTy f.ret || f.ret == kI8p || (startsW f.ret sliceTyB && intTyB ((wordOf f.ret).drop 8))
+  | none =>
+    let cs := wordOf g
+    prefixN vecLenB cs || numReadB.anyK fun p => prefixN p cs && intTyB (cs.drop p.length)
+
 /-- (AGORA-2151) Is `l`, a line of a body, one after which its variable `j`, a
     `Vec` of numbers, holds the same buffer of the same length: `j` is not
     named, or is an operand, whole, of a call that does not change it, that
     writes a number at an index (`vec_put`, `vec_set`) or that hands it to one
-    of `cand`; or a place under it is read? -/
-def numWriteLine (cand : List (W × Nat)) (tops : List (List W)) (j : Nat) (l : List W) : Bool :=
+    of `cand`; or a place under it is read? (AGORA-2258) Where `j` is a struct
+    (`st`), the buffers are those of its fields, and a place under it may be
+    the operand that is written to or handed on. What the line binds (`rvs`:
+    its type) is then a number, a slice of numbers or text: no second name of a
+    part of it, which a later line could change it through. So is what a call
+    answers that no name is given (`numAnswerB`), for the next line may take
+    it. -/
+def numWriteLine (cand : List (W × Nat)) (tops : List (List W)) (prog : List CoreFn) (rvs : VTab) (st : Bool) (j : Nat) (l : List W) : Bool :=
   let whole := fun (ws : List W) => ws.anyK fun w => vref w == some j
+  let plain := fun (k? : Option Nat) => !st || (match k? with
+    | some k =>
+      let t := tyD rvs k kEmpty
+      intTy t || t == kI8p || (startsW t sliceTyB && intTyB ((wordOf t).drop 8))
+    | none => false)
   let call := fun (g : W) (ops : List W) =>
-    (ops.foldlK (fun (acc : Nat × Bool) o => (acc.1 + 1, acc.2 && (rootOf o != some j || (vref o == some j &&
+    (ops.foldlK (fun (acc : Nat × Bool) o => (acc.1 + 1, acc.2 && (rootOf o != some j || ((st || vref o == some j) &&
       (!changedB (sumOf tops g) acc.1 ||
-        (acc.1 == 0 && (startsB g vecPutB || startsB g vecSetB)) ||
+        (acc.1 == 0 && (startsB g vecPutB || startsB g vecSetB) && intTyB ((wordOf g).drop 9)) ||
         cand.anyK fun e => e.1 == g && e.2 == acc.1))))) (0, true)).2
   !(l.anyK fun w => rootOf w == some j) || match l with
     | w :: h :: r =>
       if w == kEval && h == kCall then (match r with
-        | g :: _ :: ops => call g ops
+        | g :: _ :: ops => (!st || numAnswerB prog g) && call g ops
         | _ => false)
-      else if w == kLet || w == kAssign then rootOf h != some j && (match r with
+      else if w == kLet || w == kAssign then rootOf h != some j && plain (if w == kLet then idOf h else rootOf h) && (match r with
         | c :: g :: _ :: ops => if c == kCall then call g ops else !whole r
         | _ => !whole r)
-      else if w == kForeach then rootOf h != some j
+      else if w == kForeach then rootOf h != some j && plain (idOf h)
       else !whole (h :: r)
     | _ => false
 
+/-- (AGORA-2258, the translator's `__own_struct`) Is `ty` a type of the
+    program's or the library's own, no `Vec` and no `String`, whose fields may
+    be `Vec`s of numbers? (Of one that is no struct no line passes
+    `numWriteLine`.) -/
+def ownStructB (ty : W) : Bool := startsW ty [37] && !startsW ty vecTyB && ty != kString
+
 /-- (AGORA-2151, the translator's `__nums_written`) The parameters lent to a
-    function of the program's own, `Vec`s of numbers, that its summary says
+    function of the program's own, `Vec`s of numbers, or (AGORA-2258) structs
+    with such `Vec`s in their fields, that its summary says
     it changes (`mutates`, and nothing more) and each of its lines changes by
     writing a number over a number, or hands on to such a parameter. That
     moves no buffer, releases nothing and stores no view, so A2, which holds
@@ -13081,26 +13132,28 @@ def numsWritten (tops : List (List W)) (prog : List CoreFn) : List (W × Nat) :=
     let sm := sumOf tops f.name
     if (sm.val kMutates).isNone then acc else
     match (List.range f.np).filterK (fun j =>
-      sumHasWord sm kMutates j && !sumHasWord sm kReallocs j && !sumHasWord sm kIreallocs j && !dropsB sm j &&
+      sumHasWord sm kMutates j && !sumHasWord sm kReallocs j && !sumHasWord sm kIreallocs j &&
+        !(if ownStructB (tyD f.rvars j kEmpty) then sumHasWord sm kDrops j else dropsB sm j) &&
         !sumHasWord sm kReplaces j && !sumHasWord sm kThruP j && !sinkP sm j &&
         (match lastVar f.rvars j with
-          | some (_, kd, fl, ty) => kd == 0 && !bitB fl 1 && !bitB fl 2 && startsW ty vecTyB && intTyB ((wordOf ty).drop 6)
+          | some (_, kd, fl, ty) => kd == 0 && !bitB fl 1 && !bitB fl 2 &&
+            (ownStructB ty || (startsW ty vecTyB && intTyB ((wordOf ty).drop 6)))
           | none => false)) with
     | [] => acc
     | js => acc ++ [(f, js)]) []
   if own.isEmpty then [] else
   let cand := own.foldlK (fun acc e => acc ++ e.2.mapK (e.1.name, ·)) []
-  shrink own (cand.length + 1) cand
+  shrink prog own (cand.length + 1) cand
 where
   /-- Those of `cand` left once each whose lines change it otherwise is out,
       until none is. -/
-  shrink (own : List (CoreFn × List Nat)) : Nat → List (W × Nat) → List (W × Nat)
+  shrink (prog : List CoreFn) (own : List (CoreFn × List Nat)) : Nat → List (W × Nat) → List (W × Nat)
     | 0, _ => []
     | n + 1, cand =>
       let left := cand.filterK fun e => match own.findK? (·.1.name == e.1) with
-        | some f => f.1.body.allK (numWriteLine cand tops e.2)
+        | some f => f.1.body.allK (numWriteLine cand tops prog f.1.rvars (ownStructB (tyD f.1.rvars e.2 kEmpty)) e.2)
         | none => false
-      if left.length == cand.length then cand else shrink own n left
+      if left.length == cand.length then cand else shrink prog own n left
 
 /-- (AGORA-2103) Which of `cand` the operands `ops` of a call of `f`, from
     number `a` on, hand the parameter `j` to, whole. -/
