@@ -39,7 +39,8 @@ class G:
     def mktypes(s):
         for i in range(s.r.randint(3,5)):
             fs=[]
-            for j in range(s.r.randint(1,4)):
+            # (now and then one with more fields than a value's views are told apart in)
+            for j in range(s.r.randint(9,12) if s.r.random()<.08 else s.r.randint(1,4)):
                 c=s.r.random()
                 if c<.5 or not s.types: fs.append((f'f{j}','S'))
                 elif c<.9: fs.append((f'f{j}',s.r.choice(s.types)))

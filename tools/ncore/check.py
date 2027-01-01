@@ -427,6 +427,30 @@ def ph_moved(l, path=()):
     return m
 
 
+def ph_some(l):
+    """…and, where `l` stands for a part already, for some of all just as well, and not where
+    in the place that holds it.  (nurlc's ph_some)"""
+    if (isinstance(l, tuple) and len(l) == 3 and l[2] == "held" and isinstance(l[1], tuple)
+            and l[1][0] < 0 and l[1][1] != BY_CLO):
+        return ph_moved((l[0], (l[1][0], ()), l[2]), ANY_PART)
+    return l
+
+
+# The path that says so, of a loan and in a summary.
+ANY_PART = ("~",)
+
+
+def part_said(part):
+    """…of what was read at `part`, as a summary keeps it: one further in than its three steps
+    is in the part that those lead to, somewhere.  (nurlc's ph_part_said)"""
+    return ANY_PART if len(part) > 3 else tuple(part)
+
+
+def part_known(p):
+    """The path `p` of a summary, where it names a part (ANY_PART): else the whole."""
+    return () if tuple(p) == ANY_PART else tuple(p)
+
+
 # …moved by a closure the function was handed: its callers know what that does
 # (`cloargs`), and no store of the summary says it again.
 BY_CLO = ("*", "*")
@@ -444,21 +468,22 @@ def held_stored(held, path, j, k, at):
     in parameter `j` that the callee left holding it, out of its parameter
     `k`: a part said to hold what it held itself had its own parts moved
     about.  (nurlc's held_stored)"""
-    of = hsub(held, path)
+    of = hsub(held, part_known(path))
     return held_mixed(of) if j == k and tuple(at) == tuple(path) else of
 
 
 def held_somewhere(held, clo):
     """What a part holds `held`, where it is not known in which of its own parts: any of it
     anywhere in it, and a closure with all that it holds somewhere in it - the part itself, if
-    that is a closure (`clo`).  (nurlc's held_somewhere)"""
+    that is a closure (`clo`).  Which part of a parameter's value it was says nothing then:
+    (ph_some).  (nurlc's held_somewhere)"""
     out = set()
     for hp, l in held:
         if l in PSELF:
             continue
         at = clo_step(hp)
         if at < 0:
-            out.add(((), ph_moved(l)))
+            out.add(((), ph_some(l)))
         elif clo:
             out.add((hp[at:], l))
         else:
@@ -562,10 +587,12 @@ def held_tidy(held):
                 and l[1][0] < 0 and l[1][1]):
             return False
         # (what a closure moved is said to no caller: neither one stands for
-        # the other)
-        star = None if l[1][1] in (("*",), BY_CLO) else (l[0], (l[1][0], ("*",)), l[2])
-        return ((hp, star) in held
-                or any((hp[:n], l) in held or (hp[:n], star) in held for n in range(len(hp))))
+        # the other. Some of it somewhere stands for the others, and no other for that)
+        alone = l[1][1] in (ANY_PART, BY_CLO)
+        star = None if alone or l[1][1] == ("*",) else (l[0], (l[1][0], ("*",)), l[2])
+        some = None if alone else (l[0], (l[1][0], ANY_PART), l[2])
+        return ((hp, star) in held or (hp, some) in held
+                or any((hp[:n], x) in held for x in (l, star, some) for n in range(len(hp))))
 
     out = frozenset(e for e in held if not said(*e))
     return held if len(out) == len(held) else out
@@ -622,7 +649,7 @@ def widen_held(held):
         if len(ps) <= HELD_WIDEN:
             out |= {(hp, l) for hp in ps}
             continue
-        out.add((common(ps), ph_moved(l)))
+        out.add((common(ps), ph_some(l)))
     return frozenset(out)
 
 
@@ -2322,11 +2349,13 @@ class FnCheck:
         fn = self.prog.fns.get(name) if name in self.summ else None
         if not held or fn is None or k >= len(fn.params) or (j is not None and j >= len(fn.params)):
             return held
-        src = self.T.at(fn.vars[fn.params[k]].ty, tuple(path))
         dst = self.T.at(fn.ret if j is None else fn.vars[fn.params[j]].ty, tuple(dpath))
-        if src is None or dst is None or src == dst:
-            return held
-        return held_somewhere(held, dst[0] == "closure")
+        # (…nor where the place was cut, which may be around the one that holds it)
+        if tuple(path) != ANY_PART and not sum_path_cut(dpath):
+            src = self.T.at(fn.vars[fn.params[k]].ty, tuple(path))
+            if src is None or dst is None or src == dst:
+                return held
+        return held_somewhere(held, dst is not None and dst[0] == "closure")
 
     def held_of_copy(self, held, name):
         """What a copy of an argument holds, one with `held`, made by
@@ -6445,6 +6474,11 @@ class FnCheck:
             # through a handle: what its places hold
             for a in av.alias:
                 self.store_into(st, (a[0], a[1]), frozenset((hp, l) for hp, l in add), depth + 1, True, a[1])
+            # (…and what goes into a part of the binding's own storage, no buffer's: the
+            # binding is a copy of the struct that it names, and holds that itself)
+            mine = frozenset((hp, l) for hp, l in self.held_into(vid, add) if "*" not in hp) if depth == 0 else ()
+            if mine:
+                st.vals[vid] = AV(av.own, av.loans, av.alias, av.held | mine, av.call)
             return
         add = self.held_into(vid, add)
         self.younger_views(vid, add)
@@ -8364,13 +8398,13 @@ class FnCheck:
                     cb = base + (f"^{k}",)
                     below = {(hp, l) for hp, l in cav.held if len(hp) > len(cb) or (
                         hp == cb and isinstance(l, tuple) and len(l) == 3 and l[2] in ("held", "heldin"))}
-                    out |= hroot(self.held_at_part(hsub(below, cb + tuple(path)), fname, k, path, None, dpath), tuple(dpath))
+                    out |= hroot(self.held_at_part(hsub(below, cb + part_known(path)), fname, k, path, None, dpath), tuple(dpath))
                     continue
                 if not (0 <= i < len(avs)):
                     continue
                 dpath = tuple(dpath)
                 if kind == "held":
-                    out |= hroot(self.held_at_part(hsub(self.held_of_copy(avs[i].held, fname), tuple(path)),
+                    out |= hroot(self.held_at_part(hsub(self.held_of_copy(avs[i].held, fname), part_known(path)),
                                                    fname, k, path, None, dpath), dpath)
                 elif kind in ("view", "handle"):
                     op = ops[1 + i]
@@ -11528,7 +11562,7 @@ class FnCheck:
         if place[0] in self.hvid:
             # (…of the part that it was read at, where it is known: ph_moved)
             part = place[1] if kind != "heldin" and place[1] not in ((), ("*",), BY_CLO) else ()
-            return self.hvid[place[0]], tuple(part[:3]), "heldin" if kind == "heldin" else "held"
+            return self.hvid[place[0]], part_said(part), "heldin" if kind == "heldin" else "held"
         if place[0] in self.pidx:
             pi, p3 = self.pidx[place[0]], tuple(place[1][:3])
             # (…and what its cut there leaves out - and what the cut of the
@@ -11595,7 +11629,7 @@ class FnCheck:
         if pl[2] != "held" or pl[0] != j:
             return pl
         part = self.loans[lid][0][1]
-        return j, () if part in (("*",), BY_CLO) else tuple(part[:3]), "held"
+        return j, () if part in (("*",), BY_CLO) else part_said(part), "held"
 
     def moved_in(self, vid, hp, lid, pl):
         """Is what parameter `vid` came with (`lid`, `pl` in the summary) held
@@ -11759,7 +11793,10 @@ def initial_summary(prog, fn):
     return {"modes": list(fn.modes), "res": "none" if fn.ret is None or T.is_scalar(fn.ret) or fn.ret[0] in VIEW_TYPES else "own",
             "lends": [], "rholds": [], "effects": [], "stores": [],
             "consumes": [k for k, m in enumerate(fn.modes) if m == "sink"], "elems": [], "invokes": [],
-            "cloargs": [], "cloends": [], "regions": [], "selfholds": [], "rclos": [], "sclos": [], "detaches": [], "shares": []}
+            "cloargs": [], "cloends": [], "regions": [], "selfholds": [], "rclos": [], "sclos": [], "detaches": [], "shares": [],
+            # (known to be none so far: a caller walked before it does not take it for a
+            # declared one, callee_releases)
+            "releases": []}
 
 
 def check_program(prog):

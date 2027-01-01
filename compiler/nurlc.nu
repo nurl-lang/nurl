@@ -1248,7 +1248,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_sm -1  // the summaries, SM_W words a function (by its number); each set a place in g_sm_w, 0 the empty one
 : ~ i g_sm_w -1  // …their sets: a count, then the words in order
 : ~ i g_sm_tmp -1
-: i SM_W 33
+: i SM_W 34
 : i SM_STATE 0  // 0 none yet, 1 made by the engine, 2 declared, 3 derived from the walk's tables
 : i SM_RES 1  // RES_*
 : i SM_LENDS 2  // (parameter, path, kind): the result is a handle of / a view into it
@@ -1281,7 +1281,7 @@ unsafe @ lx_give i h → v {
 : i SM_GIVES 30  // (capture by pointer, 0): the body gives away the value its binding held when it was run; (…, 1): it has given the capture's value away where it may unwind, so a caught panic leaves the binding without one (AGORA-1507); (…, 2), (`inout` parameter, 3): what a part of it owns may be taken out (__sm_may_empty)
 : i SM_RMOVES 29  // (where in the result + 2, `sink` parameter k): k's value is there whole, nothing of it changed since the call, so what it views of its own parts the result views of its own there; (1, k) a return where it is released whole at the function's exit, untouched, and nothing of it is in the result; (0, k) a return where neither holds. eng_rmoves, AGORA-869
 : i SM_AFTER 32  // the parameters, a closure's captures among them, that it may read once a closure that it was handed, or captured, has run (run_end)
-: i SM_RELEASES 31  // the parameters whose closures it may release: what those captured goes with them, and only the caller knows what that is
+: i SM_RELEASES 33  // the parameters whose closures it may release: what those captured goes with them, and only the caller knows what that is
 : i SM_HANDKEEPS 27  // the parameters it keeps in memory managed by hand without taking them over (the walk's keeps and handkeeps, not consumed): a caller hands such an argument over, codegen's @.__nurl_sink (AGORA-877)
 : i RES_NONE 0
 : i RES_OWN 1
@@ -17336,7 +17336,7 @@ inline @ __ek_word ( Vec i ) plain i w → i {
         ~ < k n {
             : i l ( he_loan ( sq_at held k ) )
             : i p ( im_get lcp l 0 )
-            ? != p 0 { ( wv_push tmp ( he_make - p 1 ( ph_moved l 0 ) ) ) } {}
+            ? != p 0 { ( wv_push tmp ( he_make - p 1 ( ph_some l ) ) ) } {}
             = k + k 1
         }
         = out ( sq_set_of_wv tmp )
@@ -19095,6 +19095,15 @@ inline @ st_nextv i st i v → i {
 // (check.py's ph_moved)
 @ ph_moved i l i path → i { ^ ? ( ph_in_place l ) ( ph_part ( pl_var ( el_place l ) ) path ) l }
 
+// …and, where `l` stands for a part already, for some of all just as well.
+@ ph_some i l → i {
+    ^ ? || ( ph_in_place l ) && ( ph_moved_one l ) != ( pl_path ( el_place l ) ) ( ph_moved_by_clo ) ( ph_part ( pl_var ( el_place l ) ) ( any_part ) ) l
+}
+
+// The path that says so, of a loan and in a summary: some of it, and not where in the place
+// that holds it.
+@ any_part → i { ^ ( ep_child 0 EE_ANY ) }
+
 // …for the placeholder variable `v` (-1 - the parameter's).
 @ ph_part i v i path → i {
     : i part ? == path 0 ( ep_child 0 EE_STAR ) ( ep_take path PATH_MAX )
@@ -19134,7 +19143,7 @@ inline @ st_nextv i st i v → i {
 // parameter `j` that the callee left holding it, out of its parameter `k`: a
 // part said to hold what it held itself had its own parts moved about.
 @ held_stored i held i path i j i k i at → i {
-    : i of ( held_sub held path )
+    : i of ( held_sub held ( part_known path ) )
     ^ ? && == j k == at path ( held_mixed of 0 ) of
 }
 
@@ -19146,19 +19155,22 @@ inline @ st_nextv i st i v → i {
 
 // What a part holds `held`, where it is not known in which of its own parts: any of it
 // anywhere in it, and a closure with all that it holds somewhere in it - the part itself, if
-// that is a closure (`clo`). (check.py's held_somewhere)
+// that is a closure (`clo`). Which part of a parameter's value it was says nothing then
+// (ph_some). (check.py's held_somewhere)
 @ held_somewhere i held b clo → i {
-    : ~ i out 0
+    : i tmp ( wv_new )
     : ~ i k 0
     ~ < k ( sq_len held ) {
         : i he ( sq_at held k )
         : i hp ( he_path he )
         : i in ( ep_in_at hp F )
         ? ! ( el_pself ( he_loan he ) ) {
-            = out ( sq_add out ? < in 0 ( he_make 0 ( ph_moved ( he_loan he ) 0 ) ) ( he_make ? clo ( ep_drop hp in ) ( ep_fold_onto 0 EE_AROUND hp ( ep_in_at hp T ) HELD_MAX ) ( he_loan he ) ) )
+            ( wv_push tmp ? < in 0 ( he_make 0 ( ph_some ( he_loan he ) ) ) ( he_make ? clo ( ep_drop hp in ) ( ep_fold_onto 0 EE_AROUND hp ( ep_in_at hp T ) HELD_MAX ) ( he_loan he ) ) )
         } {}
         = k + k 1
     }
+    : i out ( sq_set_of_wv tmp )
+    ( wv_drop tmp )
     ^ out
 }
 
@@ -19169,11 +19181,17 @@ inline @ st_nextv i st i v → i {
 // is not known. (check.py's held_at_part)
 @ held_at_part i held i f i k i path i j i dpath → i {
     ? || || == held 0 < f 0 || != ( sm_word f SM_STATE ) 1 || >= k ( ef_nparams f ) >= j ( ef_nparams f ) { ^ held } {}
-    : i src ( eng_ty_at ( efp_ty f k ) path )
     : i dst ( eng_ty_at ? < j 0 ( ef_ret_ty f ) ( efp_ty f j ) dpath )
-    ? || || < src 0 < dst 0 == src dst { ^ held } {}
+    // (…nor where the place was cut, which may be around the one that holds it)
+    ? && != path ( any_part ) ! ( sum_path_cut dpath ) {
+        : i src ( eng_ty_at ( efp_ty f k ) path )
+        ? || || < src 0 < dst 0 == src dst { ^ held } {}
+    } {}
     ^ ( held_somewhere held == ( et_kind dst ) EK_CLOSURE )
 }
+
+// The path `p` of a summary, where it names a part (any_part): else the whole.
+@ part_known i p → i { ^ ? == p ( any_part ) 0 p }
 
 @ ph_moved_by_clo → i { ^ ( ep_child ( ep_child 0 EE_STAR ) EE_STAR ) }
 
@@ -27618,14 +27636,19 @@ inline @ st_nextv i st i v → i {
     ? ! ( ph_moved_one l ) { ^ F } {}
     : i part ( pl_path ( el_place l ) )
     : i star ( ep_child 0 EE_STAR )
-    // (what a closure moved is said to no caller: neither one stands for the other)
-    : i all ? || == part star == part ( ph_moved_by_clo ) 0 ( im_get g_ph_part ( pl_make ( pl_var ( el_place l ) ) star ) 0 )
+    // (what a closure moved is said to no caller: neither one stands for the other. Some of
+    // it somewhere stands for the others, and no other for that)
+    : i none ? || == part ( any_part ) == part ( ph_moved_by_clo ) 1 0
+    : i all ? || != none 0 == part star 0 ( im_get g_ph_part ( pl_make ( pl_var ( el_place l ) ) star ) 0 )
+    : i some ? != none 0 0 ( im_get g_ph_part ( pl_make ( pl_var ( el_place l ) ) ( any_part ) ) 0 )
     : ~ i q ( he_path he )
     ? && != all 0 ( sq_has held ( he_make q - all 1 ) ) { ^ T } {}
+    ? && != some 0 ( sq_has held ( he_make q - some 1 ) ) { ^ T } {}
     ~ != q 0 {
         = q ( ep_parent q )
         ? ( sq_has held ( he_make q l ) ) { ^ T } {}
         ? && != all 0 ( sq_has held ( he_make q - all 1 ) ) { ^ T } {}
+        ? && != some 0 ( sq_has held ( he_make q - some 1 ) ) { ^ T } {}
     }
     ^ F
 }
@@ -27669,6 +27692,16 @@ inline @ st_nextv i st i v → i {
             ( store_into st a add2 + depth 1 T ( pl_path a ) )
             = k + k 1
         }
+        // (…and what goes into a part of the binding's own storage, no buffer's: the binding
+        // is a copy of the struct that it names, and holds that itself)
+        : ~ i mine 0
+        = k 0
+        ~ && == depth 0 < k ( sq_len add2 ) {
+            : i he ( sq_at add2 k )
+            ? ( eng_path_no_star ( he_path he ) ) { = mine ( sq_add mine he ) } {}
+            = k + k 1
+        }
+        ? != mine 0 { ( st_put st vid ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( sq_union ( av_held av ) mine ) ( av_call av ) ) ) } {}
         ^
     } {}
     ( younger_views vid add2 )
@@ -29698,7 +29731,7 @@ inline @ st_nextv i st i v → i {
         : i b - ( tp_at t 5 2 ) ncap
         : i cs ( tp_at t 5 2 )
         ? & & & & & == ( tp_at t 5 4 ) LK_HELD < cs ncap == 0 & ( efp_flags f cs ) 8 >= a 0 < a np >= ( wv_at places a ) 0 {
-            : i add ( held_root ( clo_cap_held st held base cs ( tp_at t 5 3 ) ) ( tp_at t 5 1 ) )
+            : i add ( held_root ( held_at_part ( clo_cap_held st held base cs ( part_known ( tp_at t 5 3 ) ) ) f cs ( tp_at t 5 3 ) + a ncap ( tp_at t 5 1 ) ) ( tp_at t 5 1 ) )
             ( store_into st ( wv_at places a ) add 0 F 0 )
         } {}
         ? & & & & & >= a 0 < a np >= b 0 < b np >= ( wv_at places a ) 0 >= ( wv_at places b ) 0 {
@@ -30318,7 +30351,8 @@ inline @ st_nextv i st i v → i {
 
 // The part of its parameter that a loan next to its placeholder, at `part`,
 // stands for (ph_moved), as the summary says it: 0 is all of it.
-@ ph_part_said i part → i { ^ ? || == part ( ep_child 0 EE_STAR ) == part ( ph_moved_by_clo ) 0 ( ep_take part 3 ) }
+// (One further in than a summary's three steps is in the part that those lead to, somewhere.)
+@ ph_part_said i part → i { ^ ? || == part ( ep_child 0 EE_STAR ) == part ( ph_moved_by_clo ) 0 ? > ( ep_len part ) 3 ( any_part ) part }
 
 // What parameter `j` holding `he` adds to the summary's `stores`: a loan of
 // a parameter's part, by where in `j` it is held (SM_STORES).
@@ -32436,7 +32470,7 @@ inline @ st_nextv i st i v → i {
                                 : i t ( sm_at f SM_STORES e )
                                 : i cs ( tp_at t 5 2 )
                                 ? & & & == ( tp_at t 5 4 ) LK_HELD < cs ncap == 0 & ( efp_flags f cs ) 8 >= ( tp_at t 5 0 ) ncap {
-                                    = add ( sq_union add ( clo_cap_held st ( av_held cav ) ( wv_at cl c ) cs ( tp_at t 5 3 ) ) )
+                                    = add ( sq_union add ( held_somewhere ( clo_cap_held st ( av_held cav ) ( wv_at cl c ) cs ( part_known ( tp_at t 5 3 ) ) ) F ) )
                                 } {}
                                 = e + e 1
                             }
@@ -34985,11 +35019,11 @@ inline @ st_nextv i st i v → i {
                             ? | > ( ep_len ( he_path he ) ) ( ep_len cbase ) & == ( he_path he ) cbase | == hk LK_HELD == hk LK_HELDIN { = below ( sq_add below he ) } {}
                             = hq + hq 1
                         }
-                        = out ( sq_union out ( held_root ( held_at_part ( held_sub below ( ep_cat cbase rpath ) ) f ( tp_at t 4 1 ) rpath -1 dpath ) dpath ) )
+                        = out ( sq_union out ( held_root ( held_at_part ( held_sub below ( ep_cat cbase ( part_known rpath ) ) ) f ( tp_at t 4 1 ) rpath -1 dpath ) dpath ) )
                     } {}
                     ? & >= ai 0 < ai n {
                         : i av ( wv_at avs ai )
-                        ? == kind LK_HELD { = out ( sq_union out ( held_root ( held_at_part ( held_sub ( held_of_copy ( av_held av ) ( sm_word f SM_STATE ) ) rpath ) f ( tp_at t 4 1 ) rpath -1 dpath ) dpath ) ) } {
+                        ? == kind LK_HELD { = out ( sq_union out ( held_root ( held_at_part ( held_sub ( held_of_copy ( av_held av ) ( sm_word f SM_STATE ) ) ( part_known rpath ) ) f ( tp_at t 4 1 ) rpath -1 dpath ) dpath ) ) } {
                             ? | == kind LK_VIEW == kind LK_HANDLE {
                                 : i op ( wv_at ops + ai 1 )
                                 = out ( sq_union out ( held_from ( av_loans av ) dpath ) )
