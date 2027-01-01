@@ -114150,7 +114150,12 @@ inline @ gen_field_store i lex i syms i cg → v {
 // a destructor of the program's own ends? `: H { i n }` with a `% Drop` is a
 // number to every copy, but who holds it has to know whose it is: lent and not
 // told, both ran its destructor (AGORA-2220).
-@ __ty_lendable s ty → b { ^ || ( __ty_holds_addr ty 0 ) && != 0 g_user_drop_seen ( __holds_user_drop ty 0 ) }
+@ __ty_lendable s ty → b {
+    ? ( __ty_holds_addr ty 0 ) { ^ T } {}
+    // (A number, asked most, by its first byte.)
+    : i c0 ( nurl_str_get ty 0 )
+    ^ && && != 0 g_user_drop_seen || || == c0 37 == c0 123 == c0 91 ( __holds_user_drop ty 0 )
+}
 
 // Whether a value of LLVM type `ty` holds an address (a pointer, an `s`, a
 // closure, a handle) or a payload tag (an enum with payloads), anywhere in
