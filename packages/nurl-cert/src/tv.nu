@@ -223,6 +223,15 @@ $ `tv_take.nu`
     ^ ( string_from `?` )
 }
 
+// Is `op` the instruction of a definition's right side `rhs`, whatever the spaces before it? (A call's is the
+// word behind `tail`, `musttail` or `notail`.)
+@ __tv_op_is String rhs s op → b {
+    : String w ( ll_first_word ( string_data rhs ) )
+    ? ! | | ( nc_is w `tail` ) ( nc_is w `musttail` ) ( nc_is w `notail` ) { ^ ( nc_is w op ) } {}
+    : String t ( string_trim rhs )
+    ^ ( nc_is ( ll_first_word ( string_data ( string_substr t ( string_len w ) - ( string_len t ) ( string_len w ) ) ) ) op )
+}
+
 // Is a definition's right-hand side a call (`call …`, `tail call …`,
 // `notail call …`, `musttail call …`)?
 @ __tv_is_call_rhs String d → b {
@@ -6250,7 +6259,8 @@ $ `tv_take.nu`
     }
     : LlFn f02 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
     // (AGORA-2241) a name that takes over what a field it looks at had
-    : ?LlFn asked ( tk_norm m f02 )
+    : i vt ? ( tk_asks f02 ) ( ll_map_get . ctx fn_ix `__nurl_view_take` ) -1
+    : ?LlFn asked ? && >= vt 0 == 1 ( th_check ( vec_at [LlFn] . m fns ? < vt 0 0 vt ) m ctx ) ( tk_norm m f02 ) @ ?LlFn { F }
     : b took ?? asked { T _g → T F → F }
     : LlFn f07 ?? asked { T g → g F → f02 }
     : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f07 ) { T g → g F → f07 }
@@ -11746,8 +11756,8 @@ $ `tv_take.nu`
                                     : ~ b is_view F
                                     ? sv_reg {
                                         : i di ( ll_map_get . pinfo def_idx sv )
-                                        ? & >= di 0 ( __tv_is_call_rhs ( vec_at [String] . pinfo def_rhs di ) ) { = is_call T } {}
-                                        ? & & & >= di 0 ( string_starts_with ( vec_at [String] . pinfo def_rhs di ) `load ` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) {
+                                        ? & >= di 0 ( __tv_op_is ( vec_at [String] . pinfo def_rhs di ) `call` ) { = is_call T } {}
+                                        ? & & & >= di 0 ( __tv_op_is ( vec_at [String] . pinfo def_rhs di ) `load` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) {
                                             // (only a load from memory rooted outside the
                                             // frame, a pointer parameter's or a global's: a
                                             // field of a tracked local is that local's, and
@@ -12576,7 +12586,7 @@ $ `tv_take.nu`
                                     // the outer result is that value by a second name)
                                     : i wd ( ll_map_get . pinfo def_idx ( string_data wa ) )
                                     : i wvs ( ll_map_get . meta reg_slot ( string_data wa ) )
-                                    ? && && >= wd 0 >= wvs 0 && ( __tv_is_call_rhs ( vec_at [String] . pinfo def_rhs wd ) ) == ( vec_at [i] . abs sk wvs ) SS_LIVE {
+                                    ? && && >= wd 0 >= wvs 0 && ( __tv_op_is ( vec_at [String] . pinfo def_rhs wd ) `call` ) == ( vec_at [i] . abs sk wvs ) SS_LIVE {
                                         ( ll_map_set . meta reg_slot cres wvs )
                                         ? ( ll_map_has . meta reg_maybe ( string_data wa ) ) { ( ll_map_set . meta reg_maybe cres 1 ) } {}
                                     } {}

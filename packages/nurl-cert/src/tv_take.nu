@@ -56,7 +56,7 @@ $ `tv_own.nu`
 // `f` with each such question written out; none where it has none, or one of another form.
 @ tk_norm LlMod m LlFn f → ?LlFn {
     // (one that has names of this reading's own is left as it is)
-    ? || ! ( __tk_any f ) ( ll_fn_has f `.tk.` ) { ^ @ ?LlFn { F } } {}
+    ? ( ll_fn_has f `.tk.` ) { ^ @ ?LlFn { F } } {}
     : ( HashMap String i ) alloc ( map_new [String i] )
     : ( Vec String ) alloc_ty ( vec_new [String] )
     : ( Vec String ) entry . ( vec_at [LlBlock] . f blocks 0 ) lines
@@ -108,7 +108,8 @@ $ `tv_own.nu`
     ^ @ ?LlFn { T @ LlFn { ( string_clone . f name ) ( vec_clone [String] . f params ) ( vec_clone [String] . f ptypes ) . f unread out ( vec_clone [String] . f slots ) } }
 }
 
-@ __tk_any LlFn f → b {
+// Does `f` ask so? (Then the body of `@__nurl_view_take` is to be nurlc's: tk_norm takes it for that.)
+@ tk_asks LlFn f → b {
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         ? >= ( __tk_next . ( vec_at [LlBlock] . f blocks b ) lines 0 ) 0 { ^ T } {}
@@ -205,7 +206,22 @@ $ `tv_own.nu`
     ~ < a . g rel {
         : LlStore pa ( ll_parse_store ( string_data ( vec_at [String] ls a ) ) )
         ? ! ( string_eq . pa ptr . g field ) {
-            ? || ! ( ll_map_has alloc ( string_data . pa ptr ) ) != 3 ( __tk_named f ( string_data . pa ptr ) ) { ^ g } {}
+            : s ap ( string_data . pa ptr )
+            // (its alloca, this store and the release)
+            ? || || ! ( ll_map_has alloc ap ) ! ( ll_has_reg_tok ( string_data ( vec_at [String] ls . g rel ) ) ap ) != 3 ( __tk_named f ap ) { ^ g } {}
+        } {}
+        = a + a 1
+    }
+    // (the new value is none that is made between: it is stored where a name takes the old one, too)
+    = a . g tail
+    ~ <= a . g last {
+        : LlStore pa ( ll_parse_store ( string_data ( vec_at [String] ls a ) ) )
+        ? && == . pa status 1 ( string_eq . pa ptr . g field ) {
+            : ~ i q . g first
+            ~ <= q . g last {
+                ? ( string_eq ( ll_first_word ( string_data ( vec_at [String] ls q ) ) ) . pa val ) { ^ g } {}
+                = q + q 1
+            }
         } {}
         = a + a 1
     }

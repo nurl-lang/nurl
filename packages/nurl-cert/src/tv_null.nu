@@ -254,12 +254,13 @@ $ `tv_core.nu`
     ^ T
 }
 
-// The number written at `at` of `l`; -1 where none is.
+// The number written at `at` of `l`; -1 where none is, or one of more than nine digits.
 @ __tz_num String l i at → i {
     : ~ i e at
     : ~ i v 0
     ~ && && < e ( string_len l ) < e + at 9 && >= ( string_get l e ) 48 <= ( string_get l e ) 57 { = v + * v 10 - ( string_get l e ) 48 = e + e 1 }
-    ^ ? == e at -1 v
+    : b more && < e ( string_len l ) ( ll_is_digit ( string_get l e ) )
+    ^ ? || more == e at -1 v
 }
 
 // Is `l`, which names the frame's table, one of the lines that nurlc writes of it?

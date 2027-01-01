@@ -2525,6 +2525,7 @@ pnc1 an_environment_in_a_slot_named_as_the_frame_s_table "validated 0," '{s/%j\(
 pnc1 no_owner_in_the_frame_s_table "$ONE" '' __nurl_fn.run_job
 pnc1 an_owner_in_the_frame_s_table_that_may_be_one "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr %__jc,.*$/&\n  %zq = call i8* @nurl_closure_clone(i8* null)\n  store i8* %zq, i8** %r10/' __nurl_fn.run_job
 pnc1 a_frame_s_table_of_more_pairs_than_it_has "validated 0," 's/^  store ptr inttoptr (i64 1 to ptr), ptr %__jc$/  store ptr inttoptr (i64 2 to ptr), ptr %__jc/' __nurl_fn.run_job
+pnc1 a_frame_s_table_of_a_long_number_of_pairs "validated 0," 's/^  store ptr inttoptr (i64 1 to ptr), ptr %__jc$/  store ptr inttoptr (i64 0000000010 to ptr), ptr %__jc/' __nurl_fn.run_job
 "$NURLC" "$NUG" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUG" > "$TMP/pnc.core"
 pnc1 a_value_with_nothing_in_it_in_the_journal "$ONE" '' __nurl_fn.drop__Box__i64
 pnc1 a_value_in_the_journal_under_another_s_release "validated 0," 's/ptr @__jglue_Box__i64)/ptr @nurl_jdrop_cloenv)/' __nurl_fn.drop__Box__i64
@@ -2539,6 +2540,10 @@ TKO="$ROOT/tools/fuzz/holes/library_move_callback_panics_over_drop_elements_runs
 pnc1 a_field_s_old_value_taken_over "$ONE" '' __nurl_fn.btree_set__Res__i64
 pnc1 a_field_s_old_value_taken_over_and_released "validated 0," 's/^  \(%r[0-9]*\) = xor i1 \(%r[0-9]*\), true$/  \1 = or i1 \2, true/' __nurl_fn.btree_set__Res__i64
 pnc1 a_field_s_old_value_taken_over_by_a_name_not_told "validated 0," 's/^  %r[0-9]* = call i1 @__nurl_view_take(ptr \(%r[0-9]*\), .*$/&\n  store i1 0, i1* \1/' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_s_old_value_put_back_over_itself "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/\(store %Box__BtNode \(%r[0-9]*\), ptr %r[0-9]*\n  store %Box__BtNode \)%r[0-9]*,/\1\2,/}}' __nurl_fn.btree_set__Res__i64
+sed -i '/^define .*@__nurl_view_take(/,/^}/s/^  store i1 %g, ptr %f$/  store i1 false, ptr %f/' "$TMP/pnc.ll"
+grep -q "^  store i1 false, ptr %f$" "$TMP/pnc.ll" || { echo "FAIL: the edit of __nurl_view_take did not apply"; fail=1; }
+pnc1 a_field_s_old_value_taken_over_by_another_helper "validated 0," '' __nurl_fn.btree_set__Res__i64
 # (…what goes wrong on a way that no run may come to is no fault shown: no answer, and no mismatch)
 "$NURLC" "$ROOT/compiler/tests/vec_ctl_param.nu" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$ROOT/compiler/tests/vec_ctl_param.nu" > "$TMP/pnc.core"
 pnc1 a_field_s_old_value_taken_over_and_handed_on "validated 0, unsupported 1, mismatch 0" '' __nurl_fn.take
