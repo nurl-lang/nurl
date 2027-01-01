@@ -71,8 +71,9 @@ sha_of() {
 }
 
 # The published checksum file, read exactly the way the installers read
-# it: first whitespace-separated field. The Windows leg writes CRLF, so
-# strip a trailing carriage return rather than trusting `sha256sum -c`.
+# it: first whitespace-separated field. The Windows file of an older
+# release ends in CRLF (v0.109.0 and before), so strip a trailing carriage
+# return rather than trusting `sha256sum -c`.
 published_sha() {
     awk '{ sub(/\r$/, "", $1); print $1; exit }' "$1"
 }

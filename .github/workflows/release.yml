@@ -370,7 +370,7 @@ jobs:
   # add `freebsd` to the release job's `needs`.
   freebsd:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -418,6 +418,9 @@ jobs:
             ./build.sh --no-tests
             ./tools/nurlpkg/build.sh
             ./tools/nurl-cert/build.sh
+            # The compiler that ships is optimised by a profile of its own work
+            # and held to the fixed point.
+            ./tools/profile-nurlc.sh --install
             NURL_HOME="$PWD/dist/nurl" ./tools/install-toolchain.sh
             # Smoke: the assembled toolchain must build + run a trivial program.
             printf '$ `stdlib/core/io.nu`\n@ main \xe2\x86\x92 i { ( nurl_print `ok\\n` ) ^ 0 }\n' > /tmp/s.nu
@@ -459,7 +462,7 @@ jobs:
   # now fails the run instead of being silently swallowed.
   windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
         with:
@@ -513,6 +516,12 @@ jobs:
           call tools\nurlfmt\build.bat || exit /b 1
           call tools\nurlpkg\build.bat || exit /b 1
           call tools\nurl-cert\build.bat || exit /b 1
+
+      # The compiler that ships is optimised by a profile of its own work
+      # and held to the fixed point.
+      - name: Optimise nurlc by a profile
+        shell: bash
+        run: CLANG="/c/Program Files/LLVM/bin/clang" ./tools/profile-nurlc.sh --install
 
       - name: Assemble relocatable prefix
         shell: cmd
@@ -582,7 +591,7 @@ jobs:
         run: |
           $pkg = "nurl-$env:NURL_TAG-windows-x86_64.zip"
           Compress-Archive -Path dist\nurl -DestinationPath $pkg
-          (Get-FileHash $pkg -Algorithm SHA256).Hash.ToLower() + "  " + $pkg | Out-File "$pkg.sha256" -Encoding ascii
+          (Get-FileHash $pkg -Algorithm SHA256).Hash.ToLower() + "  " + $pkg + "`n" | Out-File "$pkg.sha256" -Encoding ascii -NoNewline
           "PKG=$pkg" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
 
       - uses: actions/upload-artifact@v7

@@ -269,20 +269,24 @@ ways.
 
 ### The compiler that is shipped
 
-The `nurlc` of the Linux archives is compiled in one pass as well, and by a
-profile of its own work: `tools/profile-nurlc.sh` compiles it with counters,
-has it compile itself and two programs, and compiles it again by the counts.
-It takes a quarter of an hour, and the compiler then runs 18 % fewer
-instructions on its own source and 13 to 16 % fewer on other programs. For a
-compiler of your own, with LLVM 17 or later and its `llvm-profdata`
+The `nurlc` of every archive (Linux, Windows, FreeBSD) is compiled in one pass,
+and by a profile of its own work: `tools/profile-nurlc.sh` compiles it with
+counters, has it compile itself and two programs, and compiles it again by the
+counts. It takes up to a quarter of an hour. On Linux the compiler then runs 18 %
+fewer instructions on its own source and 13 to 16 % fewer on other programs; on
+Windows it takes 13 % less time on its own source and 6 to 10 % less on others.
+For a compiler of your own, with LLVM 17 or later and its `llvm-profdata`
 (`tools/install-llvm.sh` installs both; an older clang takes no function of
 the runtime into a program, and `build.sh` leaves it no `runtime.hot.bc`):
 
 ```sh
 ./build.sh
-tools/profile-nurlc.sh build/nurlc.o
-clang -Wl,--gc-sections build/nurlc.o stdlib/runtime.native.o -lm -lpthread -o build/nurlc
+tools/profile-nurlc.sh --install
 ```
+
+On Windows run `build.bat` first, and the script in Git's bash. The new
+`build/nurlc` takes the old one's place once it has compiled `nurlc.nu` to the
+bytes of the fixed point.
 
 ## Parallel lowering (`--split`)
 

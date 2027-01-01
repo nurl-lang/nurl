@@ -269,7 +269,9 @@ stubs. The object of `nurlc` that is linked there is clang's, optimised by
 a profile of the compiler's own work (`tools/profile-nurlc.sh`), and the relinked
 `nurlc` must compile `nurlc.nu` to the bytes of the fixed point, or the script
 fails. The relink fails if any code needs a newer symbol, so a relinked
-binary runs on glibc 2.28 or later.
+binary runs on glibc 2.28 or later. Windows and FreeBSD need no relink: the
+same script, with `--install`, links their profiled `nurlc` and holds it to
+the same fixed point.
 
 Programs that the bundled zig builds target the machine's own glibc, and
 link the shipped `stdlib/runtime.<checksum>.o` with it. `build.sh`
