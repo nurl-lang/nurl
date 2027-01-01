@@ -103,8 +103,17 @@ right one looks around, as a finger on the picture does. A game pad's sticks do 
 R2 and L2 to go up and down and L1 or R1 fast.
 
 The name of a saved picture has the seed and the place; `?seed=…&at=…` in the address goes back
-there. "Distances" on the page sets how far trees are drawn in full, how far woods are whole, how
-far there is grass, and how sharp the picture is; a phone begins with less.
+there. "Distances" on the page sets how far trees are drawn in full, how far woods are whole, how far
+there is grass, and how sharp the picture is.
+
+"Optimal settings" sets all of that, and more, by the machine: on the first visit, and whenever the
+button is pressed, the page spends some seconds drawing where there is most to draw, and keeps the
+most that leaves 60 pictures a second. What it takes away on a weaker machine is what is far: first the
+woods on the hills, then trees and water plants, then grass and the forest's floor, and only when
+nothing of that is left the sharpness of the picture. What is near stays as it is. Where all of it
+fits, on a strong phone as on a strong card, there is all of it, and as many pictures as the screen
+shows if it can keep up with that. While one is there, a machine that grows hot loses some of what is
+far and gets it back once it has cooled. A slider moved by hand turns it off.
 
 The page needs WebGL 2 and draws all of it itself. The server makes a world once, sends it in one
 piece of some 22 MB and keeps the last three. A world takes some 18 s to make on an RTX 4090.
@@ -121,7 +130,7 @@ heights to stand on.
 
 ```toml
 [dependencies]
-world3d = "^0.3"
+world3d = "^0.4"
 scene3d = "^0.1"
 ```
 
@@ -159,6 +168,7 @@ $ `deps/world3d/src/studio.nu`
 | `src/built.nu` | the hut, the lean-to, the boat, the boards |
 | `src/fly_walk.nu` | going there on foot |
 | `src/fly_map.nu` | its map |
+| `src/fly_fit.nu` | how much of it a machine can draw |
 
 The packages under it stand on their own: `scene3d` (the scene), `pathtrace` (light),
 `model3d` (files), `worldgen` (land and plants), `physics3d`, `fluid3d`, `video`,
