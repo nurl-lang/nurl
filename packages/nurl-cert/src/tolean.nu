@@ -4829,7 +4829,17 @@ $ `marks.nu`
         : String place ? islen ( __sl w1 0 -7 ) ( string_from w1 )
         : !String String ptr ( __vty_place m t ( string_data place ) )
         : String pty ?? ptr { T y → y F _ → ( string_new ) }
-        : b isint & ! islen ( __int_ty ( string_data pty ) )
+        // (AGORA-2252: and so is a struct of one number, or an enum of bare
+        // variants; a struct of more is read and its copy's numbers are any)
+        : ~ String plt ( string_new )
+        ? & has_pre ! islen { ?? ( __lean_ty m t ( string_data pty ) ) { T y → { = plt y } F _ → {} } } {}
+        ? ( __nums_prod ( string_data plt ) ) {
+            : i x \ ( __field_temp m t w1 pre )
+            ( __pre_add pre ( __fresh t ) ( string_data ( __f1 `.fst %` ( string_data ( __ns x ) ) ) ) )
+            : i nx \ ( __any_nums m t ( string_data plt ) pre )
+            ^ @ !String String { T ( __f1 `.var %` ( string_data ( __ns nx ) ) ) }
+        } {}
+        : b isint & ! islen | ( __int_ty ( string_data pty ) ) ( __eq ( string_data plt ) `.int` )
         : b isvec & & islen ( __has ( string_data place ) `/` ) ( __num_slice_ty m ( string_data pty ) )
         // (AGORA-2252) a name for an owner's field, `: ( Vec T ) l . b lines`:
         // nurlc's binding owns nothing, a borrow of the field lent through the
@@ -10229,12 +10239,17 @@ $ `marks.nu`
     ? | != 1 ( __vkind m p k ) != 0 & ( __vflags_raw m p k ) 4096 { ^ F } {}
     ? | | ( __in . t views k ) ( __in . t slo k ) ( __in . t slp k ) { ^ F } {}
     ? | | ! ( __sw ty `%` ) ( __sw ty `%Slice__` ) ( __is_dtor m ty ) { ^ F } {}
+    // (of a type with something to release: numbers are copied, __rhs)
+    : i ti ( core_ty_index . m ir ty )
+    ? < ti 0 { ^ F } {}
+    ? ! ( __sw ( string_data . ( vec_at [CoreTy] . . m ir tys ti ) drops ) `1` ) { ^ F } {}
     ^ & & ( __eq ( __vtyd m p k `` ) ty ) ( __read_in_place m t k ) ( __undisturbed m p k )
 }
 
 // (AGORA-2252) The place `w` with each name in front of it, a borrow bound by
 // `let r use …`, put back as what it names: `v3/b`, v3 a name for `v0/a`, is
-// `v0/a/b`. (C.Elab's canonP.)
+// `v0/a/b`; and a payload, `let r payload v0 T 0`, as a place of what was
+// matched, `v0/?T.0`. (C.Elab's canonP.)
 @ __canon TlMod m i p s w → String {
     : ~ String c ( string_from w )
     : i nl ( __nl m p )
@@ -10244,17 +10259,21 @@ $ `marks.nu`
         ? | < r 0 ! ( __vhas m p r ) { ^ c } {}
         ? | | != 1 ( __vkind m p r ) != 0 & ( __vflags_raw m p r ) 4096 ( __int_ty ( __vtyd m p r `` ) ) { ^ c } {}
         : ~ i at -1
-        : ~ i l 0
+        : ~ b pay F
+        : ~ i l ( __next_line m p r 0 )
         ~ & < at 0 < l nl {
-            ? & & & == ( __nw m p l ) 4 ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) == ( __nid ( __wd m p l 1 ) ) r {
-                ? >= ( __root_id ( __wd m p l 3 ) ) 0 { = at l } {}
+            : i lw ( __nw m p l )
+            ? & & | == lw 4 == lw 6 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) r {
+                = pay & == lw 6 ( __eq ( __wd m p l 2 ) `payload` )
+                ? & | pay & == lw 4 ( __eq ( __wd m p l 2 ) `use` ) >= ( __root_id ( __wd m p l 3 ) ) 0 { = at l } {}
             } {}
-            = l + l 1
+            = l ( __next_line m p r + l 1 )
         }
         ? < at 0 { ^ c } {}
         : i sl ( nurl_str_find ( string_data c ) `/` )
         : ~ String n ( string_from ( __wd m p at 3 ) )
-        ? >= sl 0 { ( string_push_str n ( string_data ( __sl ( string_data c ) sl -1 ) ) ) } {}
+        ? pay { = n ( __f3 `%/?%.%` ( string_data n ) ( __wd m p at 4 ) ( __wd m p at 5 ) ) } {}
+        ? >= sl 0 { ( string_push_str n ( string_data ( __from ( string_data c ) sl ) ) ) } {}
         = c n
         = d + d 1
     }
@@ -10277,37 +10296,41 @@ $ `marks.nu`
     : String kp ( __canon m p ( string_data ( __f1 `v%` ( string_data ( __ns k ) ) ) ) )
     : i kr ( __root_id ( string_data kp ) )
     : ~ b after F
-    : ~ b changed F
-    : ~ b beside F
+    : ~ b each F
+    // (the places the name changes, and every place of the struct that is lent)
+    : ( Vec String ) changed ( vec_new [String] )
+    : ( Vec String ) lent ( vec_new [String] )
     : ~ i l 0
     ~ < l nl {
         : i lw ( __nw m p l )
         : s w0 ( __wd m p l 0 )
         : b let ( __eq w0 `let` )
-        ? & & == lw 3 ( __eq w0 `foreach` ) == ( __nid ( __wd m p l 1 ) ) kr { = beside T } {}
-        ? after {
+        ? & & == lw 3 ( __eq w0 `foreach` ) == ( __nid ( __wd m p l 1 ) ) kr { = each T } {}
+        : b lends & let ! ( __int_ty ( __vtyd m p ( __nid ( __wd m p l 1 ) ) `` ) )
+        ? | after lends {
             : i ci ? & let & >= lw 4 ( __eq ( __wd m p l 2 ) `call` ) 3 ? & & ( __eq w0 `eval` ) >= lw 3 ( __eq ( __wd m p l 1 ) `call` ) 2 -1
             : b ind | & let & >= lw 4 ( __eq ( __wd m p l 2 ) `callind` ) & & ( __eq w0 `eval` ) >= lw 3 ( __eq ( __wd m p l 1 ) `callind` )
-            : b lent & let ! ( __int_ty ( __vtyd m p ( __nid ( __wd m p l 1 ) ) `` ) )
             : ~ i q ? let 2 1
             ~ < q lw {
                 : s wk ( __wd m p l q )
                 ? >= ( __root_id wk ) 0 {
                     : String c ( __canon m p wk )
                     ? == ( __root_id ( string_data c ) ) kr {
-                        : b up ( __above ( string_data c ) ( string_data kp ) )
-                        : b same | ( __eq ( string_data c ) ( string_data kp ) ) ( __above ( string_data kp ) ( string_data c ) )
-                        : ~ b chg ind
-                        ? & >= ci 0 >= q + ci 2 {
-                            : s cf ( __wd m p l ci )
-                            : i aj - q + ci 2
-                            : i cfi ( __mget . m names cf )
-                            ? ( __changed_by m cf aj ) { = chg T } {}
-                            ? >= cfi 0 { ? != 0 & ( __vflags m cfi aj ) 2 { = chg T } {} } {}
+                        ? lends { ( vec_push [String] lent ( string_clone c ) ) } {}
+                        ? after {
+                            : b up ( __above ( string_data c ) ( string_data kp ) )
+                            : b same ( __above ( string_data kp ) ( string_data c ) )
+                            : ~ b chg ind
+                            ? & >= ci 0 >= q + ci 2 {
+                                : s cf ( __wd m p l ci )
+                                : i aj - q + ci 2
+                                : i cfi ( __mget . m names cf )
+                                ? ( __changed_by m cf aj ) { = chg T } {}
+                                ? >= cfi 0 { ? != 0 & ( __vflags m cfi aj ) 2 { = chg T } {} } {}
+                            } {}
+                            ? chg { ? same { ( vec_push [String] changed ( string_clone c ) ) } { ^ F } } {}
+                            ? & & & == q 1 ( __eq w0 `assign` ) ! up ! same { ^ F } {}
                         } {}
-                        ? chg { ? same { = changed T } { ^ F } } {}
-                        ? & & & == q 1 ( __eq w0 `assign` ) ! up ! same { ^ F } {}
-                        ? & & lent ! up ! same { = beside T } {}
                     } {}
                 } {}
                 = q + q 1
@@ -10316,7 +10339,19 @@ $ `marks.nu`
         ? & & & == lw 4 let ( __eq ( __wd m p l 2 ) `use` ) == ( __nid ( __wd m p l 1 ) ) k { = after T } {}
         = l + l 1
     }
-    ^ ! & changed beside
+    ? & each > ( vec_len [String] changed ) 0 { ^ F } {}
+    : ~ i x 0
+    ~ < x ( vec_len [String] changed ) {
+        : s cx ( string_data ( vec_at [String] changed x ) )
+        : ~ i y 0
+        ~ < y ( vec_len [String] lent ) {
+            : s ly ( string_data ( vec_at [String] lent y ) )
+            ? ! | ( __above cx ly ) ( __above ly cx ) { ^ F } {}
+            = y + y 1
+        }
+        = x + x 1
+    }
+    ^ T
 }
 
 // (AGORA-2252) Is every use of the borrow `k`, and of what binds it on or is

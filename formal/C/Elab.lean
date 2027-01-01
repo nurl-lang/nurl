@@ -5001,7 +5001,7 @@ where
 
 /-- (AGORA-2252, the translator's `__canon`) The place `w`, as bytes, with each
     name in front of it, a borrow bound by `let r use …`, put back as what it
-    names. -/
+    names, and a payload as a place of what was matched. -/
 def canonP (c : Ctx) : Nat → List Nat → List Nat
   | 0, w => w
   | n + 1, w =>
@@ -5012,9 +5012,11 @@ def canonP (c : Ctx) : Nat → List Nat → List Nat
       | some (_, kd, fl, ty) =>
         if kd == 1 && !bitB fl 12 && !intTy ty then
           match c.body.findSome? (fun l => match l with
-              | [w0, y, u, op] => if w0 == kLet && u == kUse && idOf y == some r && (rootOf op).isSome then some op else none
+              | [w0, y, u, op] => if w0 == kLet && u == kUse && idOf y == some r && (rootOf op).isSome then some (wordOf op) else none
+              | [w0, y, u, op, v, i] => if w0 == kLet && u == kPayload && idOf y == some r && (rootOf op).isSome then
+                  some (wordOf op ++ [47, 63] ++ wordOf v ++ [46] ++ wordOf i) else none
               | _ => none) with
-          | some op => canonP c n (wordOf op ++ w.dropWhile (· != 47))
+          | some op => canonP c n (op ++ w.dropWhile (· != 47))
           | none => w
         else w
       | none => w
@@ -5028,34 +5030,36 @@ def aboveB (a b : List Nat) : Bool := a == b || prefixN (a ++ [47]) b
 def undisturbedB (c : Ctx) (k : Nat) : Bool :=
   let kp := canonP c 16 (wordOf (varW k))
   let kr := rootOf (encB kp)
-  let rec go (after changed beside : Bool) : List (List W) → Bool
-    | [] => !(changed && beside)
+  -- (the places the name changes, and every place of the struct that is lent)
+  let rec go (after each : Bool) (chs lts : List (List Nat)) : List (List W) → Bool
+    | [] => !(each && !chs.isEmpty) && chs.allK fun x => lts.allK fun y => aboveB x y || aboveB y x
     | l :: r =>
       let w0 := l.headD 0
       let w1 := l.getD 1 0
       let w2 := l.getD 2 0
       let n := l.length
       let isLet := w0 == kLet
-      let beside := beside || (n == 3 && w0 == kForeach && (idOf w1).isSome && idOf w1 == kr)
+      let each := each || (n == 3 && w0 == kForeach && (idOf w1).isSome && idOf w1 == kr)
       let after' := after || (n == 4 && isLet && w2 == kUse && idOf w1 == some k)
-      if !after then go after' changed beside r else
+      let lends := isLet && match idOf w1 with
+        | some y => !intTy (tyD c.rvars y kEmpty)
+        | none => true
+      if !(after || lends) then go after' each chs lts r else
       let ci := if isLet && n ≥ 4 && w2 == kCall then some 3
         else if w0 == kEval && n ≥ 3 && w1 == kCall then some 2 else none
       let ind := (isLet && n ≥ 4 && w2 == kCallind) || (w0 == kEval && n ≥ 3 && w1 == kCallind)
-      let lent := isLet && match idOf w1 with
-        | some y => !intTy (tyD c.rvars y kEmpty)
-        | none => true
       let first : Nat := if isLet then 2 else 1
-      match l.zipIdx.foldlK (fun (acc : Option (Bool × Bool)) (wq : W × Nat) =>
+      match l.zipIdx.foldlK (fun (acc : Option (List (List Nat) × List (List Nat))) (wq : W × Nat) =>
           let wk := wq.1; let q := wq.2
           match acc with
           | none => none
-          | some (chd, bes) =>
+          | some (chs, lts) =>
             if Nat.blt q first || (rootOf wk).isNone then acc else
             let p := canonP c 16 (wordOf wk)
             if rootOf (encB p) != kr then acc else
-            let up := aboveB p kp
-            let same := p == kp || aboveB kp p
+            let lts := if lends then p :: lts else lts
+            if !after then some (chs, lts) else
+            let same := aboveB kp p
             let chg := ind || (match ci with
               | some ci => Nat.ble (ci + 2) q && (changedB (sumOf c.tops (l.getD ci 0)) (q - (ci + 2)) ||
                   (match c.prog.findK? (·.name == l.getD ci 0) with
@@ -5065,11 +5069,11 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
                     | none => false))
               | none => false)
             if chg && !same then none
-            else if q == 1 && w0 == kAssign && !up && !same then none
-            else some (chd || chg, bes || (lent && !up && !same))) (some (changed, beside)) with
+            else if q == 1 && w0 == kAssign && !aboveB p kp && !same then none
+            else some (if chg then p :: chs else chs, lts)) (some (chs, lts)) with
       | none => false
-      | some (ch, be) => go after' ch be r
-  go false false false c.body
+      | some (chs, lts) => go after' each chs lts r
+  go false false [] [] c.body
 
 /-- (AGORA-2252, the translator's `__field_name`) Is variable `k` a name of the
     program's own, bound by `let y use vZ/f`, that owns nothing (no owning
@@ -5079,7 +5083,9 @@ def fieldNameB (c : Ctx) (k : Nat) (ty : W) : Bool :=
   match lastVar c.rvars k with
   | some (_, kd, fl, kty) =>
     kd == 1 && !bitB fl 12 && kty == ty && !c.views.containsK k && !c.slo.containsK k && !c.slp.containsK k &&
-      (wordOf ty).head? == some 37 && !prefixN sliceTyB (wordOf ty) && (c.cl.dtorF ty).isNone && readInPlaceB c k &&
+      (wordOf ty).head? == some 37 && !prefixN sliceTyB (wordOf ty) && (c.cl.dtorF ty).isNone &&
+      -- (of a type with something to release: numbers are copied, `rhsUse`)
+      ((dropsOf c.cl.tyls ty).mapK fun d => (wordOf d).head? == some 49) == some true && readInPlaceB c k &&
       undisturbedB c k
   | none => false
 
@@ -5115,9 +5121,16 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
     -- first)
     match placeTy c w with
     | some ft =>
-      if intTy ft then do
+      -- (AGORA-2252: and so is a struct of one number, or an enum of bare
+      -- variants; a struct of more is read and its copy's numbers are any)
+      if intTy ft || tyOf c.cl ft == some .int then do
         let (pre, x) ← fieldTemp c w
         pure (pre, .expr (.var x))
+      else if ((tyOf c.cl ft).mapK numsProdB).getD false then do
+        let (pre, x) ← fieldTemp c w
+        let r ← M.fresh
+        let (np, nx) ← anyNumsS ((tyOf c.cl ft).getD .int)
+        pure (pre ++ (r, .fst x) :: np, .var nx)
       else if !asg && (match dest with | some d => fieldNameB c d ft | none => false) then do
         let (pre, x) ← fieldTemp c w
         pure (pre, .borrow x)
