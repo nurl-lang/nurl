@@ -1096,6 +1096,50 @@ $ `util.nu`
     ^ F
 }
 
+// Is each line of `f` written as nurlc writes one: two spaces, then words with one space between, and each
+// register's name of letters, digits, `_` and `.` alone? A reading that looks for words in the lines holds of
+// such a function; LLVM reads other spellings, too (a tab, `%a-b`, `%"a b"`).
+@ ll_plain LlFn f → b {
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            ? ! ( __ll_plain_line ( slice_of_str ( string_data ( vec_at [String] ls j ) ) ) ) { ^ F } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    : ~ i k 0
+    ~ < k ( vec_len [String] . f params ) {
+        ? ! ( __ll_plain_line ( slice_of_str ( string_data ( vec_at [String] . f params k ) ) ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+@ __ll_plain_line ( Slice u ) t → b {
+    : i n ( slice_len [u] t )
+    // (a parameter's name has no indent; a line read out is `  ;`)
+    : ~ i k ? && > n 2 && == ( slice_byte t 0 ) 32 == ( slice_byte t 1 ) 32 2 0
+    : ~ i was 32
+    : ~ b name F
+    ~ < k n {
+        : i c ( slice_byte t k )
+        // (a note behind the line is none of it)
+        ? == c 59 { ^ T } {}
+        ? || < c 32 && == c 32 == was 32 { ^ F } {}
+        ? name {
+            ? || || == c 45 == c 36 == c 34 { ^ F } {}
+            = name ( ll_is_id_ch c )
+        } {}
+        ? == c 37 { = name T } {}
+        = was c
+        = k + k 1
+    }
+    ^ T
+}
+
 // Is `word` in a name or a line of `f`? A reader that makes registers of its own with it in their names
 // leaves such a function as it is.
 @ ll_fn_has LlFn f s word → b {

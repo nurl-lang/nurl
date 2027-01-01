@@ -31,6 +31,8 @@ $ `tv_own.nu`
 $ `tv_says.nu`
 $ `tv_dead.nu`
 $ `tv_init.nu`
+$ `tv_null.nu`
+$ `tv_take.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
@@ -219,6 +221,15 @@ $ `tv_init.nu`
         = hops + hops 1
     }
     ^ ( string_from `?` )
+}
+
+// Is `op` the instruction of a definition's right side `rhs`, whatever the spaces before it? (A call's is the
+// word behind `tail`, `musttail` or `notail`.)
+@ __tv_op_is String rhs s op → b {
+    : String w ( ll_first_word ( string_data rhs ) )
+    ? ! | | ( nc_is w `tail` ) ( nc_is w `musttail` ) ( nc_is w `notail` ) { ^ ( nc_is w op ) } {}
+    : String t ( string_trim rhs )
+    ^ ( nc_is ( ll_first_word ( string_data ( string_substr t ( string_len w ) - ( string_len t ) ( string_len w ) ) ) ) op )
 }
 
 // Is a definition's right-hand side a call (`call …`, `tail call …`,
@@ -2047,6 +2058,182 @@ $ `tv_init.nu`
     ^ p
 }
 
+// Is what register `r` has, handed back by the last line of `ls`, read out of memory that the
+// function only looks into, by the last of its lines that does anything? The memory is reached
+// through what the function is lent, by numbers and globals alone; the registers that lead to it,
+// parameters among them, are added to `by`. A value of the function's own is in no such memory, and nothing that is let go
+// after the read can take it away.
+@ __tv_out_of_lent TvCtx ctx LlMod m TvPtrInfo pi ( Vec String ) ls s r ( HashMap String i ) by → b {
+    : String def ( string_from `  ` )
+    ( string_push_str def r )
+    ( string_push_str def ` = load ` )
+    : ~ i j - ( vec_len [String] ls ) 1
+    ~ && >= j 0 ! ( string_starts_with ( vec_at [String] ls j ) ( string_data def ) ) {
+        : String l ( vec_at [String] ls j )
+        ? || ( string_contains l `call ` ) == . ( ll_parse_store ( string_data l ) ) status 1 { ^ F } {}
+        = j - j 1
+    }
+    ? < j 0 { ^ F } {}
+    : LlLoad ld ( ll_parse_load ( string_data ( vec_at [String] ls j ) ) )
+    ? || != . ld status 1 ( __tv_in_frame pi ( string_data . ld ptr ) ) { ^ F } {}
+    ^ && ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by 0 ) ( __tv_changes_nothing ctx m pi by )
+}
+
+// Is a number among what call `c` is given?
+@ __tv_given_number LlCall c → b {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . c raw_args ) {
+        ? ( tl_number ( __tv_typed_ty ( string_data ( vec_at [String] . c raw_args k ) ) ) ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// Does the function store nothing in memory, and call nothing that changes what a parameter of its own holds,
+// or takes one over? (An address read before such a call may be of memory that is gone after.) A block may be
+// let go by its number, which no summary says: one that is given a number is to lead to the value (`by` has
+// its result), or to stop the program.
+@ __tv_changes_nothing TvCtx ctx LlMod m TvPtrInfo pi ( HashMap String i ) by → b {
+    : ~ i k 0
+    ~ < k ( vec_len [String] . pi all_lines ) {
+        : s l ( string_data ( vec_at [String] . pi all_lines k ) )
+        ? || || >= ( nurl_str_find l ` = atomicrmw ` ) 0 >= ( nurl_str_find l ` = cmpxchg ` ) 0 >= ( nurl_str_find l ` invoke ` ) 0 { ^ F } {}
+        : LlStore st ( ll_parse_store l )
+        ? && != . st status 0 || != . st status 1 ! ( __tv_in_frame pi ( string_data . st ptr ) ) { ^ F } {}
+        ? == 3 ( __tv_line_kind l ) {
+            : LlCall c ( ll_parse_call l )
+            ? ! . c has_callee { ^ F } {}
+            : String cn ( string_substr . c callee 1 - ( string_len . c callee ) 1 )
+            // (the runtime's journal: no function of the module's that is named like it)
+            ? ! && ( string_starts_with cn `nurl_journal_` ) ( __tv_runtime_has m ( string_data cn ) ) {
+                : b stops ( string_starts_with ( vec_at [String] . pi all_lines ? < + k 1 ( vec_len [String] . pi all_lines ) + k 1 k ) `  unreachable` )
+                ? && && ! stops || == 0 ( string_len . c res ) ! ( ll_map_has by ( string_data . c res ) ) ( __tv_given_number c ) { ^ F } {}
+                : i si ( ll_map_get . ctx sink_of ( string_data cn ) )
+                ? < si 0 { ^ F } {}
+                ? || > ( vec_len [i] ( vec_at [( Vec i )] . ctx chg_idxs si ) ) 0 > ( vec_len [i] ( vec_at [( Vec i )] . ctx sink_idxs si ) ) 0 { ^ F } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// Is `r` a handle made around an address that is kept as a number, and of nothing else
+// (`vec_publish_once`'s, whose memory is the program's)?
+@ __tv_around_number TvPtrInfo pi s r → b {
+    : i di ( ll_map_get . pi def_idx r )
+    ? < di 0 { ^ F } {}
+    : LlInsert in ( ll_insertvalue ( string_data ( __tv_as_line ( vec_at [String] . pi def_rhs di ) ) ) )
+    ? || ! . in ok > ( string_len . in base_reg ) 0 { ^ F } {}
+    : i pd ( ll_map_get . pi def_idx ( string_data . in elt_reg ) )
+    ^ && >= pd 0 ( string_starts_with ( string_trim ( vec_at [String] . pi def_rhs pd ) ) `inttoptr i64 %` )
+}
+
+// Is address `p` one in the function's own frame?
+@ __tv_in_frame TvPtrInfo pi s p → b { ^ ( ll_map_has . pi local ( string_data ( __tv_addr_root pi p ) ) ) }
+
+// Does value `v` come of parameters, numbers and globals alone: read out of memory,
+// a part of one, or handed back by a call as an address or a borrow?
+@ __tv_lent_way TvCtx ctx LlMod m TvPtrInfo pi s v ( HashMap String i ) by i deep → b {
+    // (each asked once: where one is another's, it is so for all)
+    // (a global's address, or `null`: nobody's, which is told by `@`)
+    ? ! ( ll_is_reg v ) { ( ll_map_set by `@` 1 ) ^ T } {}
+    // (met before: known, where no way failed that was let pass, `?`)
+    ? ( ll_map_has by v ) { ^ ! ( ll_map_has by `?` ) } {}
+    ? > deep 24 { ^ F } {}
+    ( ll_map_set by v 1 )
+    ? ( ll_map_has . pi params v ) { ^ T } {}
+    : i di ( ll_map_get . pi def_idx v )
+    ? < di 0 { ^ F } {}
+    : String d ( string_trim ( vec_at [String] . pi def_rhs di ) )
+    : String l ( __tv_as_line d )
+    : LlLoad ld ( ll_parse_load ( string_data l ) )
+    ? == . ld status 1 {
+        ? ( tl_number . ld ty ) { ( ll_map_del by v ) ^ ( __tv_number_way ctx m pi v by + deep 1 F ) } {}
+        ? ! ( __tv_in_frame pi ( string_data . ld ptr ) ) { ^ ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by + deep 1 ) } {}
+        // (a slot that is given one value and no other)
+        : String one ( __tv_one_stored pi ( string_data ( __tv_addr_root pi ( string_data . ld ptr ) ) ) )
+        ^ && > ( string_len one ) 0 ( __tv_lent_way ctx m pi ( string_data one ) by + deep 1 )
+    } {}
+    ? ( __tv_is_call_rhs d ) {
+        : LlCall c ( ll_parse_call ( string_data l ) )
+        ? ! && . c has_callee . c has_args { ^ F } {}
+        : String cn ( string_substr . c callee 1 - ( string_len . c callee ) 1 )
+        : i to ( nurl_str_find ( string_data l ) ` @` )
+        // (`call T* @f(…)`: an address, no value that would be the function's)
+        ? ! || ( ll_map_has . ctx ret_brw ( string_data cn ) ) && > to 0 == ( string_get l - to 1 ) 42 { ^ F } {}
+        : ~ i k 0
+        ~ < k ( vec_len [String] . c raw_args ) {
+            : s a ( string_data ( vec_at [String] . c raw_args k ) )
+            : String w ( ll_last_word a )
+            // (a number may be a handle's word: whose it is counts, too)
+            ? ( tl_number ( __tv_typed_ty a ) ) {
+                ? ! ( __tv_number_way ctx m pi ( string_data w ) by + deep 1 F ) { ( ll_map_set by `?` 1 ) } {}
+            } { ? ! ( __tv_lent_way ctx m pi ( string_data w ) by + deep 1 ) { ^ F } {} }
+            = k + k 1
+        }
+        // (a source, if of no parameter's: what the program keeps under a number)
+        ( ll_map_set by `#` 1 )
+        ^ T
+    } {}
+    // (an address kept as a number)
+    ? ( string_starts_with d `inttoptr ` ) {
+        : i to ( nurl_str_find ( string_data d ) ` to ` )
+        : String w ( ll_last_word ( string_data ( string_substr d 0 ? > to 0 to 0 ) ) )
+        // (a number written there is nobody's address)
+        ? ! ( ll_is_reg ( string_data w ) ) { ( ll_map_set by `@` 1 ) } {}
+        ^ && > to 0 ( __tv_number_way ctx m pi ( string_data w ) by + deep 1 T )
+    } {}
+    : String root ( __tv_addr_root pi v )
+    ? ! ( nc_is root v ) { ^ ( __tv_lent_way ctx m pi ( string_data root ) by + deep 1 ) } {}
+    ? ( string_starts_with d `extractvalue ` ) {
+        : ( Vec String ) rs ( vec_new [String] )
+        ( ll_find_regs ( string_data d ) rs )
+        ^ && == ( vec_len [String] rs ) 1 ( __tv_lent_way ctx m pi ( string_data ( vec_at [String] rs 0 ) ) by + deep 1 )
+    } {}
+    ^ F
+}
+
+// What number `v` is worked out of, added to `by`: an address may be kept as one, and a handle's word is one.
+// Not known where a slot on the way is given more than one value, nor, where it is an address (`addr`), which of
+// several it is.
+@ __tv_number_way TvCtx ctx LlMod m TvPtrInfo pi s v ( HashMap String i ) by i deep b addr → b {
+    ? ! ( ll_is_reg v ) { ? >= ( nurl_str_find v `@` ) 0 { ( ll_map_set by `@` 1 ) } {} ^ T } {}
+    // (asked as an address, it is asked again, and so is what it is made of: `&` tells that it was)
+    : String key ( string_from ? addr `&` `` )
+    ( string_push_str key v )
+    ? ( ll_map_has by ( string_data key ) ) { ^ ! ( ll_map_has by `?` ) } {}
+    ( ll_map_set by ( string_data key ) 1 )
+    ? > deep 24 { ^ F } {}
+    ( ll_map_set by v 1 )
+    ? ( ll_map_has . pi params v ) { ^ T } {}
+    : i di ( ll_map_get . pi def_idx v )
+    ? < di 0 { ^ F } {}
+    : LlLoad ld ( ll_parse_load ( string_data ( __tv_as_line ( vec_at [String] . pi def_rhs di ) ) ) )
+    ? == . ld status 1 {
+        ? ! ( __tv_in_frame pi ( string_data . ld ptr ) ) { ^ ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by + deep 1 ) } {}
+        : String one ( __tv_one_stored pi ( string_data ( __tv_addr_root pi ( string_data . ld ptr ) ) ) )
+        ^ && > ( string_len one ) 0 ( __tv_number_way ctx m pi ( string_data one ) by + deep 1 addr )
+    } {}
+    // (an address that is one of several: a number written beside is nobody's)
+    : String nd ( string_trim ( vec_at [String] . pi def_rhs di ) )
+    ? && addr || ( string_starts_with nd `phi ` ) ( string_starts_with nd `select ` ) { ^ F } {}
+    // (a global's address among them: nobody's)
+    ? && ! ( __tv_is_call_rhs ( vec_at [String] . pi def_rhs di ) ) ( string_contains ( vec_at [String] . pi def_rhs di ) `@` ) { ( ll_map_set by `@` 1 ) } {}
+    // (every register that the line names: a type's or a label's name is none)
+    : ( Vec String ) rs ( vec_new [String] )
+    ( ll_find_regs ( string_data ( vec_at [String] . pi def_rhs di ) ) rs )
+    : ~ i k 0
+    ~ < k ( vec_len [String] rs ) {
+        : s r ( string_data ( vec_at [String] rs k ) )
+        ? || ( ll_map_has . pi params r ) >= ( ll_map_get . pi def_idx r ) 0 {
+            ? || ( ll_map_has . pi local r ) ! ( __tv_number_way ctx m pi r by + deep 1 addr ) { ^ F } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
 // (AGORA-2006) The registers that hold what a function owns, 1: its owning parameters, its
 // slots but those of raw text (whose own protocol is another), and its calls' fresh results.
 @ __tv_own_seeds TvCtx ctx LlMod m TvPtrInfo pi LlFn f ( HashMap String i ) slot_idx ( HashMap String i ) raw_slots → ( HashMap String i ) {
@@ -3443,7 +3630,7 @@ $ `tv_init.nu`
     ? || || ( ll_map_has d `nurl_slice_drop_dtor` ) ( ll_map_has d `nurl_closure_slice_drop` ) ( ll_map_has d `nurl_journal_push` ) { ^ T } {}
     ? || || ( ll_map_has d `nurl_journal_push_drop2` ) ( ll_map_has d `nurl_journal_forget` ) ( ll_map_has d `nurl_journal_forget_slot` ) { ^ T } {}
     ? || || ( ll_map_has d `nurl_ret_owned_set` ) ( ll_map_has d `nurl_ret_owned_get` ) ( ll_map_has d `memcpy` ) { ^ T } {}
-    ? ( ll_map_has d `nurl_free_nonnull` ) { ^ T } {}
+    ? || || ( ll_map_has d `nurl_free_nonnull` ) ( ll_map_has d `nurl_jdrop_cloenv` ) ( ll_map_has d `nurl_jframe_clo_drop` ) { ^ T } {}
     ^ F
 }
 
@@ -6117,6 +6304,16 @@ $ `tv_init.nu`
     ^ F
 }
 
+// `f`'s answer. Where a name's question was written out (`took`, tv_take.nu), a run may not come to each of its
+// ways: what goes wrong on one is no fault shown, and the function has no answer.
+@ __tv_told_twice LlFn f LlMod m TvCtx ctx b journal b took → TvFnRes {
+    : TvFnRes r ( __tv_check_cases f m ctx journal )
+    ? || ! took != . r status 2 { ^ r } {}
+    : String why ( string_from `a field's old value taken over, or not: ` )
+    ( string_push_str why ( string_data . r reason ) )
+    ^ ( __tv_res_unsup ( string_data . f name ) ( string_data why ) )
+}
+
 @ tv_check_fn LlFn f000 LlMod m TvCtx ctx b journal → TvFnRes {
     ? ( __tv_own_runtime m ) { ^ ( __tv_res_unsup ( string_data . f000 name ) `a module that defines a function of the runtime's` ) } {}
     ? ( __tv_names_own f000 ) { ^ ( __tv_res_unsup ( string_data . f000 name ) `a call of a name that is the checker's own` ) } {}
@@ -6154,8 +6351,15 @@ $ `tv_init.nu`
         F → f000
     }
     : LlFn f02 ?? ( __tv_but_norm f01 m ctx journal ) { T g → g F → f01 }
-    : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f02 ) { T g → g F → f02 }
-    : LlFn f05 ?? ( tow_same_flag m f03 ) { T g → g F → f03 }
+    // (AGORA-2241) a name that takes over what a field it looks at had
+    : i vt ? ( tk_asks f02 ) ( ll_map_get . ctx fn_ix `__nurl_view_take` ) -1
+    : ?LlFn asked ? && >= vt 0 == 1 ( th_check ( vec_at [LlFn] . m fns ? < vt 0 0 vt ) m ctx ) ( tk_norm m f02 ) @ ?LlFn { F }
+    : b took ?? asked { T _g → T F → F }
+    : LlFn f07 ?? asked { T g → g F → f02 }
+    : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f07 ) { T g → g F → f07 }
+    // (AGORA-2238) the registration of what has nothing to release
+    : LlFn f06 ?? ? journal ( tz_norm ctx m f03 F ) @ ?LlFn { F } { T g → g F → f03 }
+    : LlFn f05 ?? ( tow_same_flag m f06 ) { T g → g F → f06 }
     // (AGORA-2156) a handle's destructor that lets its block go takes the handle over
     : LlFn f04 ?? ( tb_norm f05 m ctx ) { T g → g F → f05 }
     // (AGORA-2172) a value put into memory where another was taken out goes with the place
@@ -6167,13 +6371,20 @@ $ `tv_init.nu`
     // (AGORA-2055: first what a copy that stops leaves, then the copy itself)
     ? && journal ( __tv_copy_stops f00 m ctx ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a copy the runtime makes, lost where that of a part of it panics` ) } {}
     : b env_held && && journal ( tv_env_copier ( string_data . f00 name ) ) ( __tv_copy_journals f00 )
-    : ~ TvFnRes r ( __tv_check_cases ? env_held ( __tv_env_plain f00 ) f00 m ctx journal )
+    : ~ TvFnRes r ( __tv_told_twice ? env_held ( __tv_env_plain f00 ) f00 m ctx journal took )
     // (what has no answer is read again as what follows says, one after the other)
     : ~ LlFn cur f00
+    // (AGORA-2238) a destructor's parameter with nothing in it to release
+    ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a journal registration of a slot the model does not track` ) {
+        ?? ( tz_norm ctx m cur T ) {
+            T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
+            F → {}
+        }
+    } {}
     // (AGORA-2208) a value taken out of memory, whose place is left empty
     ? && == . r status 1 ! env_held {
         ?? ( tp_takes m ctx cur has ) {
-            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }
     } {}
@@ -6190,7 +6401,7 @@ $ `tv_init.nu`
     // (AGORA-2206) a value put in a new block that a counted handle is made of
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `an owned value stored into local or untraced memory` ) {
         ?? ( tn_norm m cur ) {
-            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }
     } {}
@@ -6198,14 +6409,14 @@ $ `tv_init.nu`
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a drop flag given a computed value` ) {
         // (AGORA-992: a protection of the core IR's is found by how many calls or `if`s there are)
         ?? ( tf_norm cur ! ( __td_unprotected m ctx ( string_data . f000 name ) ) ) {
-            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }
     } {}
     // (AGORA-2199) …and paths that meet only to return, each to its own return
     ? && && == . r status 1 ! env_held | ( string_ends_with . r reason `incompatible drop states at control-flow join` ) ( string_ends_with . r reason `with drop states the model cannot join` ) {
         ?? ( tf_returns cur ) {
-            T g → { = cur g = r ( __tv_check_cases cur m ctx journal ) }
+            T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }
     } {}
@@ -8135,7 +8346,6 @@ $ `tv_init.nu`
     }
     : ( HashMap String i ) def_idx ( map_new [String i] )
     : ( Vec String ) def_rhs ( vec_new [String] )
-    : ( Vec String ) def_op ( vec_new [String] )
     : ( Vec String ) all_lines ( vec_new [String] )
     // What the lines load and store, taken up as each is read below: the loads of a flag
     // (%r = load i1, %f), those of any type, and the stores
@@ -8270,21 +8480,15 @@ $ `tv_init.nu`
                     } {}
                 } {}
             } {}
-            // def_idx / def_rhs / def_op
+            // def_idx / def_rhs
             : ( Slice u ) lt ( slice_of_str ls )
             : ~ i rhs_st 0
             ?? ( ll_lhs_reg lt rhs_st ) {
                 T lr → {
                     : String rhs ( ll_cut lt rhs_st - ( slice_len [u] lt ) rhs_st )
                     ( ll_map_set def_idx ( string_data lr ) ( vec_len [String] def_rhs ) )
-                    : ~ String fw ( ll_first_word ( string_data rhs ) )
-                    ? | | ( nc_is fw `tail` ) ( nc_is fw `musttail` ) ( nc_is fw `notail` ) {
-                        : String rest_w ( string_trim ( string_substr rhs ( string_len fw ) - ( string_len rhs ) ( string_len fw ) ) )
-                        = fw ( ll_first_word ( string_data rest_w ) )
-                    } {}
                     ? ! raw_made { = raw_made ( __tv_may_make_raw ( string_data rhs ) ) } {}
                     ( vec_push [String] def_rhs rhs )
-                    ( vec_push [String] def_op fw )
                 }
                 F → {}
             }
@@ -8362,8 +8566,9 @@ $ `tv_init.nu`
     = li 0
     ~ & < li nall > ( map_len [String i] i1_alloca ) 0 {
         : s ls ( string_data ( vec_at [String] . pinfo all_lines li ) )
-        // a line naming no i1 alloca is not read further
-        ? ( ll_names_marked ls i1_alloca i1_marks ) {
+        // a line naming no i1 alloca is not read further, nor a load: the one register it names is where it
+        // reads (it has been read as one above)
+        ? && != 1 ( vec_at [i] lkind li ) ( ll_names_marked ls i1_alloca i1_marks ) {
             : ( Slice u ) lt ( slice_of_str ls )
             : ~ i rhs_st 0
             : String lhs_e ?? ( ll_lhs_reg lt rhs_st ) { T r → r F → ( string_new ) }
@@ -8912,6 +9117,8 @@ $ `tv_init.nu`
         ( ll_map_set lab_idx ( string_data . ( vec_at [LlBlock] . f blocks bi ) label ) bi )
         = bi + bi 1
     }
+    // (one list of registers, emptied for each line)
+    : ( Vec String ) rgs ( vec_new [String] )
     = bi 0
     ~ < bi nb {
         : ( Vec i ) sc ( vec_new [i] )
@@ -8964,7 +9171,7 @@ $ `tv_init.nu`
                         : ~ i pz + pa 1
                         ~ & < pz ptn != ( slice_byte pt pz ) 93 { = pz + pz 1 }
                         : String grp ( ll_cut pt + pa 1 - pz + pa 1 )
-                        : ( Vec String ) rgs ( vec_new [String] )
+                        ( vec_clear [String] rgs )
                         ( ll_find_regs ( string_data grp ) rgs )
                         : i ngr ( vec_len [String] rgs )
                         // the value is a register only when the group opens
@@ -8988,7 +9195,7 @@ $ `tv_init.nu`
                     = pa + pa 1
                 }
             } {
-                : ( Vec String ) rgs ( vec_new [String] )
+                ( vec_clear [String] rgs )
                 ( ll_find_regs_from lt rhs_st rgs )
                 : i nrg ( vec_len [String] rgs )
                 : ~ i ri 0
@@ -9648,24 +9855,21 @@ $ `tv_init.nu`
 
         : LlBlock blk ( vec_at [LlBlock] . f blocks cur )
         : i nl ( vec_len [String] . blk lines )
-        : ( Vec i ) pend_agg ( vec_new [i] )
+        : ( Vec i ) pend_agg ( vec_zeroed [i] n_alloca )
         // (AGORA-1106) the slot's pending value a load of memory the walk does
         // not track: a view of a value something else owns (a closure's
         // environment), unless the slot comes to own it
-        : ( Vec b ) pend_view ( vec_new [b] )
+        : ( Vec b ) pend_view ( vec_zeroed [b] n_alloca )
         // (AGORA-1969) …is it a call's result that is this function's own on every call?
-        : ( Vec b ) pend_own ( vec_new [b] )
+        : ( Vec b ) pend_own ( vec_zeroed [b] n_alloca )
         // (AGORA-1261) the slot's pending value a call's named temporary
         // (its register's place in `treg_names`, or -1)
-        : ( Vec i ) pend_tk ( vec_new [i] )
-        : ( Vec b ) def_off ( vec_new [b] )
+        : ( Vec i ) pend_tk ( vec_zeroed [i] n_alloca )
+        : ( Vec b ) def_off ( vec_zeroed [b] n_alloca )
         : ~ i pdi 0
         ~ < pdi n_alloca {
-            ( vec_push [b] pend_view F )
-            ( vec_push [b] pend_own F )
-            ( vec_push [i] pend_tk -1 )
-            ( vec_push [i] pend_agg -1 )
-            ( vec_push [b] def_off F )
+            ( vec_set [i] pend_tk pdi -1 )
+            ( vec_set [i] pend_agg pdi -1 )
             = pdi + pdi 1
         }
         : ~ b term_hit F
@@ -11645,8 +11849,8 @@ $ `tv_init.nu`
                                     : ~ b is_view F
                                     ? sv_reg {
                                         : i di ( ll_map_get . pinfo def_idx sv )
-                                        ? & >= di 0 ( nc_is ( vec_at [String] def_op di ) `call` ) { = is_call T } {}
-                                        ? & & & >= di 0 ( nc_is ( vec_at [String] def_op di ) `load` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) {
+                                        ? & >= di 0 ( __tv_op_is ( vec_at [String] . pinfo def_rhs di ) `call` ) { = is_call T } {}
+                                        ? & & & >= di 0 ( __tv_op_is ( vec_at [String] . pinfo def_rhs di ) `load` ) < vs 0 ! ( ll_map_has . meta agg_of sv ) {
                                             // (only a load from memory rooted outside the
                                             // frame, a pointer parameter's or a global's: a
                                             // field of a tracked local is that local's, and
@@ -12475,7 +12679,7 @@ $ `tv_init.nu`
                                     // the outer result is that value by a second name)
                                     : i wd ( ll_map_get . pinfo def_idx ( string_data wa ) )
                                     : i wvs ( ll_map_get . meta reg_slot ( string_data wa ) )
-                                    ? && && >= wd 0 >= wvs 0 && ( nc_is ( vec_at [String] def_op wd ) `call` ) == ( vec_at [i] . abs sk wvs ) SS_LIVE {
+                                    ? && && >= wd 0 >= wvs 0 && ( __tv_op_is ( vec_at [String] . pinfo def_rhs wd ) `call` ) == ( vec_at [i] . abs sk wvs ) SS_LIVE {
                                         ( ll_map_set . meta reg_slot cres wvs )
                                         ? ( ll_map_has . meta reg_maybe ( string_data wa ) ) { ( ll_map_set . meta reg_maybe cres 1 ) } {}
                                     } {}
@@ -12904,33 +13108,66 @@ $ `tv_init.nu`
                                                 // Any other literal may hold what the function borrows, in a
                                                 // way the walk does not follow)
                                                 ? & == says 0 ! | ( __tv_is_own ctx pinfo tmp_alias tmp_src rr ) == 1 ( ll_map_get lit_fresh rr ) { ^ ( __tv_res_unsup fname `a result said to be lent that the walk does not know for a lend` ) } {}
-                                                : i ts ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta rr )
-                                                ? < ts 0 {
-                                                    ^ ( __tv_res_unsup fname `returns an owned value that the walk does not track` )
-                                                } {}
-                                                // (AGORA-1280) moved into the result variable first,
-                                                // as a slot's value is (above)
-                                                : ~ i sts ts
-                                                ? & & >= ts n_fixed ! ( tv_vec_has_i res_ld ts ) > ( string_len ret_reg ) 0 {
-                                                    : i rv ( __tv_get_vslot vslot_map total_slots `%.ret` abs )
-                                                    : TvOp rcop @ TvOp { OP_COPY rv ts }
-                                                    ( vec_push [TvOp] ops rcop )
-                                                    ? ! ( tv_step_abs abs rcop ) {
+                                                // (said to be lent on every call, and read out of memory that
+                                                // is reached through what the function is lent: each
+                                                // parameter it is reached through is there still)
+                                                : ( HashMap String i ) by ( map_new [String i] )
+                                                : ~ b is_there && && < says 0 ( ll_map_has . ctx ret_brw fkey ) && ( ll_plain f ) ( __tv_out_of_lent ctx m pinfo . blk lines rr by )
+                                                // (where the summary says whose the result is, it is read out of theirs, and of
+                                                // no other's: a caller holds those, and no other, while it has the result; or out
+                                                // of what the program keeps under a number, by a call that is given it, which
+                                                // lives as long as any. Not by a global's address, or one written as a number)
+                                                : b named ( ll_map_has . ctx lend_of fkey )
+                                                ? && named ( ll_map_has by `@` ) { = is_there F } {}
+                                                : ~ b theirs || ! named ( ll_map_has by `#` )
+                                                : ~ i pj 0
+                                                ~ && is_there < pj ( vec_len [String] . f params ) {
+                                                    : b reached || ( ll_map_has by `?` ) ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) )
+                                                    ? && named ( tv_result_lends ctx fkey pj ) { ? ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) ) { = theirs T } {} } { ? && named reached { = is_there F } {} }
+                                                    = pj + pj 1
+                                                }
+                                                = is_there && is_there theirs
+                                                = pj 0
+                                                ~ && is_there < pj ( vec_len [i] param_slots ) {
+                                                    ? ( ll_map_has by ( string_data ( vec_at [String] . f params ( vec_at [i] param_index pj ) ) ) ) {
+                                                        : i bvs ( vec_at [i] param_slots pj )
+                                                        ? == ( vec_at [i] . abs sk bvs ) SS_LENT {
+                                                            : TvOp bro @ TvOp { OP_READ bvs 0 }
+                                                            ( vec_push [TvOp] ops bro )
+                                                            : b _br ( tv_step_abs abs bro )
+                                                        } { = is_there F }
+                                                    } {}
+                                                    = pj + pj 1
+                                                }
+                                                ? is_there { = ret_lent T } {
+                                                    : i ts ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta rr )
+                                                    ? < ts 0 {
+                                                        ^ ( __tv_res_unsup fname `returns an owned value that the walk does not track` )
+                                                    } {}
+                                                    // (AGORA-1280) moved into the result variable first,
+                                                    // as a slot's value is (above)
+                                                    : ~ i sts ts
+                                                    ? & & >= ts n_fixed ! ( tv_vec_has_i res_ld ts ) > ( string_len ret_reg ) 0 {
+                                                        : i rv ( __tv_get_vslot vslot_map total_slots `%.ret` abs )
+                                                        : TvOp rcop @ TvOp { OP_COPY rv ts }
+                                                        ( vec_push [TvOp] ops rcop )
+                                                        ? ! ( tv_step_abs abs rcop ) {
+                                                            ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                                        } {}
+                                                        : TvOp rfop @ TvOp { OP_OFF ts 0 }
+                                                        ( vec_push [TvOp] ops rfop )
+                                                        : b _rf ( tv_step_abs abs rfop )
+                                                        ? == 0 ( vec_len [i] res_slot ) { ( vec_push [i] res_slot rv ) } {
+                                                            ? != ( vec_at [i] res_slot 0 ) rv { ( vec_set [i] res_slot 0 -2 ) } {}
+                                                        }
+                                                        = sts rv
+                                                    } {}
+                                                    : TvOp tsop @ TvOp { ? == says 0 OP_READ OP_SINK sts 0 }
+                                                    ( vec_push [TvOp] ops tsop )
+                                                    ? ! ( tv_step_abs abs tsop ) {
                                                         ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                                                     } {}
-                                                    : TvOp rfop @ TvOp { OP_OFF ts 0 }
-                                                    ( vec_push [TvOp] ops rfop )
-                                                    : b _rf ( tv_step_abs abs rfop )
-                                                    ? == 0 ( vec_len [i] res_slot ) { ( vec_push [i] res_slot rv ) } {
-                                                        ? != ( vec_at [i] res_slot 0 ) rv { ( vec_set [i] res_slot 0 -2 ) } {}
-                                                    }
-                                                    = sts rv
-                                                } {}
-                                                : TvOp tsop @ TvOp { ? == says 0 OP_READ OP_SINK sts 0 }
-                                                ( vec_push [TvOp] ops tsop )
-                                                ? ! ( tv_step_abs abs tsop ) {
-                                                    ^ ( __tv_res_mis_at fname `returns a value it released or handed on` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
-                                                } {}
+                                                }
                                             } {}
                                         } }
                                 }
@@ -12943,6 +13180,13 @@ $ `tv_init.nu`
                     : b not_lent & ! ret_lent ( ll_map_has . ctx lend_whole fkey )
                     ? & not_lent != says 0 {
                         ^ ( __tv_res_unsup fname `returns a value other than a block its summary says the result lends` )
+                    } {}
+                    // (nor does a caller let go what it is told is a borrow on every call)
+                    ? && && ! ret_lent < says 0 && ( ll_map_has . ctx ret_brw fkey ) && > ( string_len . mr val_reg ) 0 || ( ll_map_has . ctx lend_of fkey ) ! ( __tv_around_number pinfo ( string_data . mr val_reg ) ) {
+                        : String brl ( string_trim l )
+                        ? ( tv_owns ctx m ( string_data ( __tv_typed_ty ( string_data ( string_substr brl 4 - ( string_len brl ) 4 ) ) ) ) ) {
+                            ^ ( __tv_res_unsup fname `returns a value of its own where its summary says a borrow` )
+                        } {}
                     } {}
                     // (AGORA-2112) an owner the function took, and that is in nobody's hands yet
                     : ~ i gp 0
@@ -13097,7 +13341,7 @@ $ `tv_init.nu`
                 }
             } {}
             ? & ! handled == lk 6 {
-                ? ( string_starts_with ( string_trim l ) `unreachable` ) {
+                ? || ( string_starts_with l `  unreachable` ) ( string_starts_with ( string_trim l ) `unreachable` ) {
                     = is_ret F
                     = term_hit T
                     = handled T
@@ -13144,7 +13388,7 @@ $ `tv_init.nu`
                 : i rp0 ( ll_rhs_pos lt )
                 : i rhs_st ? < rp0 0 0 rp0
                 : b joins ( ll_at lt ( ll_skip_ws lt rhs_st ( slice_len [u] lt ) ) `phi ` )
-                : ( Vec String ) rgs ( vec_new [String] )
+                ( vec_clear [String] rgs )
                 ( ll_find_regs_from lt rhs_st rgs )
                 : i nrg ( vec_len [String] rgs )
                 : ~ i ri 0
