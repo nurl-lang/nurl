@@ -7,6 +7,11 @@ and further shapes of it as `t<N>_2.nu`, `t<N>_3.nu`. A program whose fault
 no sanitizer sees (a destructor run twice, or on a value nobody made) says on
 its first line what it should print: `// right: drop 1 | 1`.
 
+A program that would show how to corrupt memory in a release people run may stay
+in its Agora task (tagged `security`): the note then ends with "The program is
+withheld until the fix ships.", and the change that closes the hole adds it as a
+probe.
+
 A PR that finds a hole it does not fix adds the files, and the PR that closes
 the hole deletes them, so no two PRs edit the same file.
 `open_list.py --write` turns the notes into the list in
@@ -24,6 +29,8 @@ tools/fuzz/holes/open_check.sh 1503     # one task's
   something else than its `// right:` line.
 - `CLOSED`: the compiler refuses it, or it runs clean and prints what is
   right. The run fails until its files are gone.
+- `WITHHELD`: the note says that its program is withheld. No failure, and no
+  check either: whoever closes it deletes the note.
 - `UNCHECKED`: the program was not built, or did not run to its end, and no
   sanitizer said why.
 
