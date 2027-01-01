@@ -4070,7 +4070,10 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # path: copies_of_every_kind's some, element_handed_back's cell_at,
 # element_or_a_value_handed_back's value_at and measure,
 # vec_of_enums_matched's weight, vec_of_options_read's len_at (AGORA-2257): 31
-assert own_unsup <= 31, f"expected <= 31 unsupported own functions, got {own_unsup}"
+# (AGORA-2259) …and three whose slot for a loop's element, a struct, an enum or a
+# share, has no drop flag: loop_element_kept's copied, add and shares
+# (AGORA-2257): 34
+assert own_unsup <= 34, f"expected <= 34 unsupported own functions, got {own_unsup}"
 # (AGORA-1573) slice_handed_back_joined_and_taken_over's pick hands over one of
 # two slices, each its own on every run: no drop is decided at run time
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
@@ -4088,7 +4091,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=31 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=34 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
