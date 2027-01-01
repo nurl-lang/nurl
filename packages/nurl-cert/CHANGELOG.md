@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.33.43] — 2027-01-01
+
+### Added
+
+- **A library handle whose state has a destructor of the program's own** (AGORA-2235): `( Arc S )`, `( Locked S )`, `S` with a `% Drop`. It is a share whose state the term does not show, as `( Arc State )` is. The destructor runs where the last share ends; a ledger row, `hidden-destructors`, says so and names it, and it is among the functions a run can enter. Such a type alone was the reason of more than 1,100 functions of eight packages to have no term, for two types of `gpu` and `gpukit`. Needs a nurlc that says `p` (docs/dev/CORE_IR.md); with an older one the type is refused as before.
+- **`arc_clone` of an `Arc` whose state the term does not show** is a new share of it, where the function was refused ("of a payload the term cannot show").
+
+### Fixed
+
+- **`vterm` wrote a term that Lean then refused** for a program with a form the value layer has none for (a share, a closure, a `vec_free`). It says which, as `fmodel` does.
+
 ## [0.33.41] — 2027-01-01
 
 ### Fixed
