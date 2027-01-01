@@ -2516,6 +2516,7 @@ pnc1 an_environment_in_the_journal_that_may_be_one "validated 0," 's/^  store i8
 "$NURLC" "$NUF" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUF" > "$TMP/pnc.core"
 pnc1 no_owner_in_the_frame_s_table "$ONE" '' __nurl_fn.run_job
 pnc1 an_owner_in_the_frame_s_table_that_may_be_one "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr %__jc,.*$/&\n  %zq = call i8* @nurl_closure_clone(i8* null)\n  store i8* %zq, i8** %r10/' __nurl_fn.run_job
+pnc1 a_frame_s_table_of_more_pairs_than_it_has "validated 0," 's/^  store ptr inttoptr (i64 1 to ptr), ptr %__jc$/  store ptr inttoptr (i64 2 to ptr), ptr %__jc/' __nurl_fn.run_job
 "$NURLC" "$NUG" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUG" > "$TMP/pnc.core"
 pnc1 a_value_with_nothing_in_it_in_the_journal "$ONE" '' __nurl_fn.drop__Box__i64
 pnc1 a_value_in_the_journal_under_another_s_release "validated 0," 's/ptr @__jglue_Box__i64)/ptr @nurl_jdrop_cloenv)/' __nurl_fn.drop__Box__i64

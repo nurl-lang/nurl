@@ -97,7 +97,7 @@ $ `tv_core.nu`
         }
         = b + b 1
     }
-    = table && frame table
+    = table && && frame table ( __tz_whole f )
     : ~ b any F
     : ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
     = b 0
@@ -158,6 +158,65 @@ $ `tv_core.nu`
     ? ( __tz_pushes l `nurl_jdrop_cloenv` ) { ^ ! ( string_contains l `, ptr %` ) } {}
     ? ( string_starts_with l `call void @nurl_journal_forget_slot(ptr %` ) { ^ T } {}
     ^ && ( string_starts_with l `%` ) ( string_contains l ` = load i8*, ` )
+}
+
+// Is the frame's table whole where it is registered: its first word the number N of its pairs, its
+// entries 1 to 2N, each written once, in front of its one registration and in the same block? (The runtime
+// visits as many pairs as the word says.)
+@ __tz_whole LlFn f → b {
+    : ( Vec i ) put ( vec_new [i] )
+    : ~ i pairs -1
+    : ~ i len -1
+    : ~ i at -1
+    : ~ b reg F
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ? ( string_contains ( vec_at [String] ls j ) `%__jc` ) ( string_trim ( vec_at [String] ls j ) ) ( string_new )
+            : b size && ( string_starts_with l `store ptr inttoptr (i64 ` ) ( string_ends_with l ` to ptr), ptr %__jc` )
+            : b entry != 0 ( __tz_entry l )
+            ? || size entry {
+                ? || reg && >= at 0 != at b { ^ F } {}
+                = at b
+            } {}
+            ? size { ? >= pairs 0 { ^ F } {} = pairs ( __tz_num l 24 ) } {}
+            ? entry {
+                : i k ( __tz_num l + ( nurl_str_find ( string_data l ) `, ptr %__jc` ) 11 )
+                ? ( tv_vec_has_i put k ) { ^ F } {}
+                ( vec_push [i] put k )
+            } {}
+            ? ( string_starts_with l `%__jc = alloca [` ) { = len ( __tz_num l 16 ) } { ? ( string_starts_with l `%__jc` ) {
+                    // (`%__jcK` is the address of entry K)
+                    : i k ( __tz_num l 5 )
+                    : String want ( string_from `%__jc` )
+                    ( string_push_int want k )
+                    ( string_push_str want ` = getelementptr inbounds [` )
+                    ( string_push_int want len )
+                    ( string_push_str want ` x ptr], ptr %__jc, i64 0, i64 ` )
+                    ( string_push_int want k )
+                    ? ! ( string_eq l want ) { ^ F } {}
+                } {} }
+            ? ( __tz_pushes l `nurl_jframe_clo_drop` ) { ? || reg != at b { ^ F } {} = reg T } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    : i n ( vec_len [i] put )
+    ? || || ! reg < pairs 1 || != n * 2 pairs != len + n 1 { ^ F } {}
+    // (N times two entries, no two the same, none past the last: each of them)
+    : ~ i k 0
+    ~ < k n { ? || < ( vec_at [i] put k ) 1 > ( vec_at [i] put k ) n { ^ F } {} = k + k 1 }
+    ^ T
+}
+
+// The number written at `at` of `l`; -1 where none is.
+@ __tz_num String l i at → i {
+    : ~ i e at
+    : ~ i v 0
+    ~ && && < e ( string_len l ) < e + at 9 && >= ( string_get l e ) 48 <= ( string_get l e ) 57 { = v + * v 10 - ( string_get l e ) 48 = e + e 1 }
+    ^ ? == e at -1 v
 }
 
 // Is `l`, which names the frame's table, one of the lines that nurlc writes of it?

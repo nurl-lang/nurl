@@ -4380,7 +4380,7 @@ if tcj_rc "$TP/tv_clo_frame_table_registered.llir" 0 "validated 2, unsupported 0
     && tcj_rc "$TP/tv_clo_frame_table_pair_swapped.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
     && tcj_rc "$TP/tv_clo_frame_table_never_forgotten.llir" 3 "mismatch: _nurl_main value leaks or remains journaled at return" \
     && tcj_rc "$TP/tv_clo_frame_table_size_word_wrong.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
-    && tcj_rc "$TP/tv_clo_frame_table_owner_never_live.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
+    && tcj_rc "$TP/tv_clo_frame_table_owner_never_live.llir" 0 "unsupported: _nurl_main: a slot of its own left in the panic journal at a return" \
     && tcj_rc "$TP/tv_clo_frame_table_size_stored_twice.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
     && tcj_rc "$TP/tv_clo_frame_table_empty.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track" \
     && tcj_rc "$TP/tv_clo_frame_table_forgotten_before_the_release.llir" 0 "unsupported: _nurl_main: a journal registration of a slot the model does not track"; then
