@@ -89,22 +89,33 @@ over a million trees, with more mountains beyond.
 
 Flying, one goes through trees but not through the ground. On foot (`R`, or Run on the page;
 `?mode=run`; who begins so, begins in front of a hut) one is 1.70 m tall and has weight: W A S D walk, Shift runs, the right mouse button
-or Space jumps. Feet hold on slopes up to some 43 degrees; steeper ones one slides down, and off a
-cliff one falls. Trunks and stones are in the way. In water one wades, then swims; C, or swimming
+or Space jumps: 60 cm up from standing, and some four metres on from a run, a tenth more than somebody fit does.
+Feet hold on slopes up to some 43 degrees; steeper ones one slides down, and off a cliff one falls.
+Nobody dies of it: after more than some four metres, or a fast slide, one lies where the ground has
+taken the speed, and gets up after a while, later the harder it was. Trunks and stones are in the way. In water one wades, then swims; C, or swimming
 where one looks, dives.
 
 The map is a topographic one at 1:25 000 (four centimetres of the screen are a kilometre): contours
 every 5 m, water, woods, mires, cliffs, and names for the larger hills and lakes. Where one
 stands is not on it.
 
-A phone has two sticks on the glass: the
-left one flies where one looks, back and sideways, the faster the further it is pushed; the
-right one looks around, as a finger on the picture does. A game pad's sticks do the same, with
-R2 and L2 to go up and down and L1 or R1 fast.
+A phone has a stick on the glass for the left thumb: it flies where one looks, back and sideways, the faster
+the further it is pushed. The right thumb looks around, drawn over the picture from anywhere, and from
+the buttons for up and down too. On a game pad the left stick flies and the right one looks, with R2
+and L2 to go up and down and L1 or R1 fast.
 
 The name of a saved picture has the seed and the place; `?seed=…&at=…` in the address goes back
-there. "Distances" on the page sets how far trees are drawn in full, how far woods are whole, how
-far there is grass, and how sharp the picture is; a phone begins with less.
+there. "Distances" on the page sets how far trees are drawn in full, how far woods are whole, how far
+there is grass, and how sharp the picture is.
+
+"Optimal settings" sets all of that, and more, by the machine: on the first visit, and whenever the
+button is pressed, the page spends some seconds drawing where there is most to draw, and keeps the
+most that leaves 60 pictures a second. What it takes away on a weaker machine is what is far: first the
+woods on the hills, then trees and water plants, then grass and the forest's floor, and only when
+nothing of that is left the sharpness of the picture. What is near stays as it is. Where all of it
+fits, on a strong phone as on a strong card, there is all of it, and as many pictures as the screen
+shows if it can keep up with that. While one is there, a machine that grows hot loses some of what is
+far and gets it back once it has cooled. A slider moved by hand turns it off.
 
 The page needs WebGL 2 and draws all of it itself. The server makes a world once, sends it in one
 piece of some 22 MB and keeps the last three. A world takes some 18 s to make on an RTX 4090.
@@ -121,7 +132,7 @@ heights to stand on.
 
 ```toml
 [dependencies]
-world3d = "^0.3"
+world3d = "^0.4"
 scene3d = "^0.1"
 ```
 
@@ -159,6 +170,7 @@ $ `deps/world3d/src/studio.nu`
 | `src/built.nu` | the hut, the lean-to, the boat, the boards |
 | `src/fly_walk.nu` | going there on foot |
 | `src/fly_map.nu` | its map |
+| `src/fly_fit.nu` | how much of it a machine can draw |
 
 The packages under it stand on their own: `scene3d` (the scene), `pathtrace` (light),
 `model3d` (files), `worldgen` (land and plants), `physics3d`, `fluid3d`, `video`,

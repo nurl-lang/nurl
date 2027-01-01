@@ -105,6 +105,53 @@ if command -v curl >/dev/null 2>&1; then
     if command -v node >/dev/null 2>&1; then
         sed -n '/^<script>$/,/^<\/script>/p' fly.html | sed 's/^<\/*script>.*//' >fly.js
         node --check fly.js || no "the page's script does not parse"
+        # (the page's scripts share their names, and of two functions of one name the later one takes the place of the other)
+        twice=$(sed -n 's/^\(async \)\{0,1\}function \([A-Za-z_0-9]*\).*/\2/p' fly.js | sort | uniq -d)
+        [ -z "$twice" ] || no "two functions of one name: $twice"
+        # what the optimal settings take away first is what is far, and the sharpness last
+        { echo "const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), devicePixelRatio = 3;"; sed -n '/^function levels(q) {/,/^}/p' fly.js; cat <<'JS'
+const names = ['wood', 'trees', 'water', 'grass', 'floor', 'dots', 'scale'], half = {}, all = levels(1), none = levels(0); let was = all;
+for (let k = 1000; k >= 0; k--) { const v = levels(k / 1000); for (const n of names) { if (!(v[n] > 0) || v[n] > was[n] + 1e-9) throw new Error(n + ' does not fall with the rest at ' + k); if (!(n in half) && v[n] < all[n] * 0.999) half[n] = k; } was = v; }
+if (!(half.wood > Math.max(half.trees, half.water) && Math.min(half.trees, half.water) > Math.max(half.grass, half.floor) && Math.min(half.grass, half.floor) > half.dots && half.dots > half.scale)) throw new Error('the order in which things fall: ' + JSON.stringify(half));
+if (levels(0.25).scale !== 1 || names.some(n => n !== 'scale' && levels(0.25)[n] > none[n])) throw new Error('the picture is blurred while there is something far to take away');
+if (all.trees < 2 * levels(0.55).trees || none.trees > 30) throw new Error('not much between all and nothing');
+JS
+        } >levels.js
+        node levels.js || no "the optimal settings"
+        # somebody on made-up land: what falls comes to rest, and what runs can jump
+        { cat <<'JS'
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
+const HALF = 5000, Q = 0, houses = [], stick = { x: 0, y: 0, rise: 0, go: [0, 0, 0] }, pads = () => {}, map_open = () => false, reads = (q, x, z) => wet(x, z), soil_at = () => [0, 0]; let wet = () => -1000, land = () => 0, land_at = (x, z) => land(x, z), eye = [0, 0, 0], yaw = Math.PI / 2, pitch = 0, keys = {}, time = 0, under = 0, walking = true; const ahead = () => [1, 0, 0];
+JS
+          sed -n '/^const TALL = /,/^\/\/ (the right button jumps)/p' fly.js; cat <<'JS'
+let stems = []; around = () => ({ x: 0, z: 0, trunks: stems, rocks: [], logs: [], boards: [] });
+const go = (x, k) => { Object.assign(me, { p: [x, land(x, 0), 0], v: [0, 0, 0], on: true, slip: false, fell: false, swim: false, leap: false, down: 0, hurt: 0, asked: 0, off: 1 }); keys = k; }, run = (s, each) => { for (let t = 0; t < s; t += 1 / 60) { walk(1 / 60); if (each && each(t)) return t; } return Infinity; }, sure = (ok, what) => { if (!ok) throw new Error(what + ': ' + JSON.stringify(me)); };
+// down 170 m of 60 degrees, and out onto the flat
+land = x => x < 0 ? 170 : x < 100 ? 170 - 1.7 * x : 0; go(-12, { KeyW: 1, ShiftLeft: 1 }); sure(run(60, () => me.p[1] < 1) < 60, 'nobody came down'); keys = {}; const foot = me.p[0];
+const rest = run(60, () => me.on && Math.hypot(...me.v) < 0.1); sure(rest < 4 && me.p[0] - foot < 20, 'one slides on over flat land for ' + rest + ' s and ' + (me.p[0] - foot) + ' m'); sure(run(5, () => !me.slip && !me.fell && me.down === 0) < 5, 'one stays down');
+// on the flat nothing goes on falling
+land = () => 0; go(0, {}); me.v = [20, -40, 0]; me.slip = true; run(1); sure(Math.abs(me.v[1]) < 1e-6, 'one falls into flat land');
+// with the legs still going one is up again, and can jump
+go(0, { KeyW: 1, ShiftLeft: 1 }); me.v = [4, 0, 0]; me.slip = true; run(2); sure(!me.slip && me.v[0] > 5, 'running on, one never gets a hold again');
+// a jump: a tenth more than somebody fit does, from standing and from a run, and asked for a moment too early
+let top = 0; go(0, {}); me.leap = true; run(1, () => { top = Math.max(top, me.p[1]); }); sure(top > 0.55 && top < 0.66, 'a jump of ' + top + ' m');
+go(0, { KeyW: 1, ShiftLeft: 1 }); run(2); let from = me.p[0]; me.leap = true; walk(1 / 60); run(2, () => me.on); sure(me.p[0] - from > 3.5 && me.p[0] - from < 4.6, 'a jump from a run of ' + (me.p[0] - from) + ' m');
+go(0, {}); me.p[1] = 0.25; me.on = false; run(0.15); me.leap = true; walk(1 / 60); let again = false; run(0.3, () => { if (me.v[1] > 2) again = true; }); sure(again, 'a jump asked for just before landing is lost');
+// four metres hurt, one does not
+go(0, {}); me.p[1] = 1; me.on = false; run(1); sure(me.down === 0 && !me.fell, 'one metre throws one over'); go(0, {}); me.p[1] = 6; me.on = false; run(1.3); sure(me.down > 0 || me.fell, 'six metres are nothing');
+// whom a trunk stops on a steep slope gets up there, too, and can go round it
+for (const steep of [0.85, 0.9, 1.3]) { land = x => -steep * x; stems = [[10, 0, 0.3, 1e4]]; go(0, {}); me.p[1] = 6; me.on = false; me.v = [2, 0, 0]; run(30); sure(!me.fell && me.down === 0, 'one lies against a trunk for ever on a slope of ' + steep); const z = me.p[2]; keys = { KeyD: 1 }; run(10); sure(Math.abs(me.p[2] - z) > 1, 'one cannot get away from a trunk on a slope of ' + steep); } stems = [];
+// nor does a stream that carries one keep one down, and who swims into a trunk does not fall over
+land = x => -0.2 * x; wet = x => 1 - 0.2 * x; go(0, {}); me.p[1] = 20; me.on = false; me.v = [5.4, 0, 0]; run(20); sure(!me.fell && me.down === 0, 'one lies in a stream for ever'); keys = { KeyD: 1 }; const side = me.p[2]; run(10); sure(Math.abs(me.p[2] - side) > 2, 'one cannot get out of a stream');
+stems = [[10, 0, 0.3, 1e4]]; wet = x => 1.2 - 0.2 * x; go(0, {}); me.p[1] = 20; me.on = false; me.v = [5.4, 0, 0]; run(30); sure(!me.fell && me.down === 0, 'one lies for ever where a stream holds one against a trunk'); stems = [];
+land = () => -5; wet = () => 0; stems = [[3, 0, 0.3, 1e4]]; go(0, {}); me.p[1] = -1.5; me.on = false; me.swim = true; me.v = [20, 0, 0]; run(1); sure(me.swim && !me.fell, 'one lies while swimming'); stems = []; wet = () => -1000;
+// over a sharp edge one goes on one's feet, and can jump until just after it
+for (const k of [1.3, 3, 6]) for (const fast of [0, 1]) { land = x => x < 0 ? 0 : -k * x; go(-3, { KeyW: 1, ShiftLeft: fast }); sure(run(5, () => me.p[0] > 0) < 5 && !me.fell && !me.slip, 'one falls over before an edge of ' + k + (fast ? ', running' : ', walking')); run(0.04); me.leap = true; const y = me.p[1]; let up = false; run(0.1, () => { if (me.v[1] > 2) up = true; }); sure(up, 'no jump just after an edge of ' + k + (fast ? ', running' : ', walking')); }
+// and rolling land is run over without falling
+land = x => 1.2 * Math.sin(x / 4); go(0, { KeyW: 1, ShiftLeft: 1 }); run(40, () => { sure(!me.fell, 'one falls over on rolling land'); }); sure(me.p[0] > 120, 'rolling land holds one back');
+JS
+        } | sed 's/^function around(/var around = function (/' >falls.js
+        node falls.js 2>falls.err || { grep '^Error' falls.err; no "going on foot"; }
     fi
     kill $viewer; wait $viewer 2>/dev/null
     echo "ok   the page that flies"

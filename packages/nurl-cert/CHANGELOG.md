@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.33.40] — 2027-01-01
+
+### Fixed
+
+- **A loop's element given to an owner is copied** (AGORA-2259): `~ x a { ( vec_push [String] u x ) }`, and `@ Row { x 1 }` in such a loop, are correct programs, and certify refused them. nurlc gives the other Vec, or the struct, a copy of what `a` keeps, and the term gave it the element itself. It has the copy now, of text, a struct, an enum, a Vec in a Vec or a handle, pushed into a struct's field too, and by a second name for the element (`: String y x`). 0.33.39 refused packages/lua's `file:lines` for this, which was assumed before.
+
+### Added
+
+- **The Lean kernel builds the term of a loop over elements that own something** (AGORA-2259), where it built that of a loop over numbers: a Vec of structs, enums or handles, and a borrowed Vec of Strings or of Vecs. A certificate of a program with one trusted the translator for it.
+
 ## [0.33.39] — 2027-01-01
 
 ### Added
