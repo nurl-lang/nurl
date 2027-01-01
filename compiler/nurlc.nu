@@ -36089,6 +36089,29 @@ inline @ st_nextv i st i v → i {
     ( __lit_twice_err par line )
 }
 
+// `^ @ B { ? c a ( f a ) }`, `cur` the value of the join `ov`, field `i`: the literal is a
+// lend of the parameter `a`. Two things would make that wrong, and nothing in the result
+// could say so: an arm's call that made a new value on this run, which no one would
+// release, and a function that takes `a` over on another path, whose caller has given it
+// up by then, AGORA-2268. An arm each, `? c { ^ @ B { a } } {}`, hands back what it is.
+@ __lit_arm_params i cur i ov i line i i → v {
+    ? ( eng_call_mixed ov ) {
+        ( eng_nocopy line cur ( nurl_str_cat3 `field ` ( nurl_str_int + i 1 ) `: what an arm's call hands back is a new value on some runs and a borrowed one on the others; the borrowed one would have to be copied here, and it cannot be copied` ) `` `` )
+        ^
+    } {}
+    : i loans ( av_loans cur )
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        : i p ? ( el_is_loan l ) ( pl_var ( el_place l ) ) -1
+        ? && && >= p 0 >= ( fv_pidx p ) 0 || ( sq_has g_s_consumes ( fv_pidx p ) ) && ( sm_have g_ec_f ) ( sm_has g_ec_f SM_CONSUMES ( fv_pidx p ) ) {
+            ( eng_err_named line EG_NOCOPY ( nurl_str_cat4 ( nurl_str_cat3 `field ` ( nurl_str_int + i 1 ) `: an arm hands back ` ) ( eng_vname p ) `, which this function takes over on another path: the literal would have to be given a copy, and it cannot be copied` ` - hand back a literal of its own on each arm` ) `` `` )
+            ^
+        } {}
+        = k + k 1
+    }
+}
+
 // A parameter with no copy, not one of `known`, that the value holding `held` holds in
 // two of its places, itself or one part of it: -1 none. By the loans, so whatever name, block,
 // arm or call each came by. (A place further in may stand for several: a path is
@@ -36495,6 +36518,9 @@ inline @ st_nextv i st i v → i {
                 = held ( sq_union held ( held_root ( av_held cur ) fp ) )
                 = next T
             } {}
+            // (…a join that selects a parameter, or a block that ends in one, with no copy:
+            // codegen made the literal a lend on every run, and no flag says more.)
+            ? && && && && && && && agglend whole != cur 0 ( fx_has ov FX_JOIN_TEMP ) ! ( fv_handon dest ) != fty ET_NONE ( et_owning fty ) ! ( et_copyable fty ) { ( __lit_arm_params cur ov line i ) } {}
             // (…a binding of a call that is the caller's own on some calls
             // only (FX_CALL_MIXED), named whole in a literal codegen built
             // without copying it (agglend): the binding moves in, and the
@@ -38526,7 +38552,8 @@ inline @ st_nextv i st i v → i {
 
 // Does `av`, handed back, still lend by a call a `sink` parameter, of a type with no
 // copy, that this function keeps? It is released on the way out, as a local is. (One
-// handed back itself, by an arm or in a literal, goes with the result.)
+// handed back itself, by an arm or in a literal, goes with the result. One in a literal
+// that only a call was given, `( first @ B { a } )`, has gone nowhere: TG_LIT.)
 @ __ret_sink_lent i st i ov i av i ln → v {
     ? || || < ov 0 != 0 g_tr_copied || == g_f_ret ET_NONE ( ef_is_closure g_ec_f ) { ^ } {}
     ? | ! ( et_owning g_f_ret ) ( et_copyable g_f_ret ) { ^ } {}
@@ -38534,7 +38561,7 @@ inline @ st_nextv i st i v → i {
     : ~ i k 0
     ~ < k ( sq_len all ) {
         : i l ( sq_at all k )
-        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE == ( el_tag l ) TG_L {
+        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE || == ( el_tag l ) TG_L == ( el_tag l ) TG_LIT {
             : i p ( pl_var ( el_place l ) )
             ? && && >= p 0 != p ov && >= ( fv_pidx p ) 0 ! ( fv_byref p ) {
                 ? && == ( fp_mode ( fv_pidx p ) ) PM_SINK == ( st_own st p ) OW_P {

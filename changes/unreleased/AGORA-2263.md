@@ -14,9 +14,13 @@
     `^ ( id [H] { : H z ( mk ) { z } } )`, or out of a `sink` parameter through two calls or out of
     the blocks of two arms;
   - a literal given to a call that holds a field of a parameter chosen by a `?`,
-    `( read @ B { ? c . a f . b f } )`.
+    `( read @ B { ? c . a f . b f } )`;
+  - a literal handed back whose field is a parameter on one arm and a call's result on
+    another, where the call makes a new value on some runs, `^ @ B { ? c a ( pick d a ) }`, or
+    where the function takes the parameter over on another path;
+  - what a call lends out of a literal around a `sink` parameter, `^ ( first @ B { a } )`.
 
-  A program that is refused hands back the owner itself, makes the second value anew, or binds the
-  temporary to a name first.
+  A program that is refused hands back the owner itself, makes the second value anew, binds the
+  temporary to a name first, or hands back a literal of its own on each arm.
   A temporary that a function hands back by a name that ended in a block goes on with the result;
   its destructor ran before the result was read.

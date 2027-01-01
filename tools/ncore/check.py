@@ -898,6 +898,7 @@ class FnCheck:
         self.rh_now = set()      # the views a move made in this statement, of a moved value's buffer where that went (rehome_views; nurlc's g_rh_now)
         self.dep_loans = set()   # what a taken-over capture borrows: the closure depends on it, a part taken ends it (agora #887)
         self.blk_parts = {}      # a value block's temporary -> the parts of the block's own locals it was given a copy of
+        self.lit_arm_params = set()  # (line, parameter, field) of the joins that select a parameter in a literal handed back
         self.lit_boxed = set()   # …of those, the ones a variant's box holds it in
         self.lit_beside = set()  # …and the ones that hold a value of their own beside it (AGORA-2005)
         self.arm_lends = set()   # the loans of a local that an arm of a call's argument lent, the call's result being that lend
@@ -9246,6 +9247,19 @@ class FnCheck:
                     held |= hroot(av.held, fp)
                     lent[names[i]] = op[1]
                     continue
+                # (…a join that selects a parameter, or a block that ends in one,
+                # with no copy: code generation made the literal a lend on every
+                # run, and no flag says more; nurlc's __lit_arm_params, AGORA-2268)
+                if (cur is not None and getattr(self.fn.vars[dest_vid] if dest_vid is not None else None, "agglend", False)
+                        and op[1] in self.join_temps and not getattr(self.fn.vars[dest_vid], "handon", False)
+                        and fty is not None and fty[0] not in VIEW_TYPES and self.T.owning(fty) and not self.T.copyable(fty)):
+                    if self.is_call_mixed(op[1]):
+                        self.err(line, f"field {i + 1}: what an arm's call hands back is a new value on some runs and a "
+                                       f"borrowed one on the others; the borrowed one would have to be copied here, and "
+                                       f"it cannot be copied")
+                    else:
+                        self.lit_arm_params |= {(line, self.pidx[self.loans[l][0][0]], i) for l in cur.loans
+                                                if l in self.loans and self.loans[l][0][0] in self.pidx}
                 if cur is not None:
                     self.fresh_string_kept(st, op, cur, line, "a field")
                 if dest_vid is not None and self.fn.vars[dest_vid].kind == "temp" and cur is not None:
@@ -9768,7 +9782,7 @@ class FnCheck:
                 or self.T.copyable(self.fn.ret)):
             return False
         for l in av.loans | hloans(av.held):
-            if l not in self.loans or self.loans[l][1] != "handle" or not isinstance(l[0], tuple) or l[0][1:2] != ("l",):
+            if l not in self.loans or self.loans[l][1] != "handle" or not isinstance(l[0], tuple) or l[0][1:2] != ("l",) and l[0][2:3] != ("lit",):
                 continue
             v = self.loans[l][0][0]
             k = self.pidx.get(v)
@@ -11969,6 +11983,10 @@ def check_program(prog):
                 return True
             return (not path and kind == "handle" and k < len(fn.modes) and fn.modes[k] != "sink"
                     and ty is not None and ty[0] not in VIEW_TYPES and ty[0] != "closure")
+        for line, k, i in sorted(fc.lit_arm_params):
+            if k in sm["consumes"]:
+                errors.append((name, line, f"field {i + 1}: an arm hands back a parameter which this function takes over on "
+                                           f"another path: the literal would have to be given a copy, and it cannot be copied"))
         lent = {k for (k, path, kind) in sm["lends"] if not whole_back(k, path, kind)} & set(sm["consumes"])
         kept = {k for k in sm.get("calllends", ()) if k in sm["consumes"] and fn.modes[k] != "sink"}
         # (A value that has a copy is copied where the function takes the
