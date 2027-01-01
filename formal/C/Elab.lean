@@ -11871,6 +11871,28 @@ def cloChangesB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (cs : 
      codeBits sm j != 0 && !(sumHasWord sm kSyncd j &&
        prog.anyK fun f => f.name == e.1 && (natOf f.flags).any (· % 2 == 0)))
 
+/-- (AGORA-2264, the translator's `__code_keeps_part`) Does closure code `fn`
+    leave in what its parameter `h` is handed a view of a part of it (`vkeeps`,
+    a word `h>.^v`), which no pair of parameters says, nor its type's
+    interface? Not where `h`'s type holds no view: what it is given is a
+    copy. -/
+def codeKeepsPartB (cl : CloTab) (sm : Summary) (fn : CoreFn) : Bool :=
+  match sm.val kVkeeps with
+  | some (58 :: rest) => (wordsOf rest []).anyK fun w =>
+    let (h, d, r) := digitsSplit w 0 0
+    d != 0 && match r with
+      | 62 :: r1 =>
+        let r2 := match r1 with
+          | 37 :: r3 => r3
+          | _ => r1
+        let (_, d2, r4) := digitsSplit r2 0 0
+        (d2 == 0 || !r4.isEmpty) &&
+          match (paramIds fn)[h]?.bind fun k => tyOf cl (tyD fn.rvars k kEmpty) with
+          | some t => t.holdsView
+          | none => true
+      | _ => false
+  | _ => false
+
 /-- (AGORA-1674, the translator's `__stub_share_changed`) Does a function of
     the program's own call a closure whose type's codes change their
     parameter with what a shared handle lends? A2 changes a share's contents
@@ -11938,6 +11960,11 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if (List.range fn.np).anyK (fun j => changedB sk j && !(sumHasWord sk kSyncd j && (natOf fn.flags).any (· % 2 == 0)) &&
       !(fn.file == kArcFile && (sinkP sk j || bitB (baseFlags fn.rvars j) 2)) &&
       match tyOf cl (tyD fn.rvars j kEmpty) with | some (.arc _) => true | _ => false) then none
+  -- (AGORA-2264) what a slice views, changed or released through it: the
+  -- slice is a view (`.inp`, frozen), so no body that meets the signature
+  -- does it, and the caller would keep what it ends (`__fn_stub`)
+  if (paramIds fn).zipIdx.anyK (fun e => (changedB sk e.2 || dropsB sk e.2) &&
+      match tyOf cl (tyD fn.rvars e.1 kEmpty) with | some (.slice t) => !numsOnlyB t | _ => false) then none
   -- (AGORA-1573: the slices of numbers it owns, `sliceOwned`)
   let lets := letLines fn.body
   let slo := headNF (slicesOf cl prog tops fn lets)
@@ -11997,6 +12024,8 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- (`cloSigElab`), what its `inout` parameters are left holding its
   -- type's union past the environment (`__fn_stub`)
   let (params, oh) ← if startsB fn.name closureB then do
+      -- (AGORA-2264: as of a function below)
+      if codeKeepsPartB cl sm fn then none
       let g ← cloSigElab c fn
       pure (g.params, g.outHolds)
     else do

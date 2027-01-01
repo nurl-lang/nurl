@@ -250,7 +250,7 @@ open A2 C
             ?? ( reach_open core left ) {
                 // (a round that takes nothing out would be made again for ever)
                 T o → ? ! ( string_eq . o core core ) {
-                    ( __ct_gone . tr miss . o cut . o via . o reads gone )
+                    ( __ct_gone . tr miss . o cut . o via . o how gone )
                     ( vec_append [String] cut . o cut )
                     = core . o core
                     = tr ( __ct_translate core all F )
@@ -322,8 +322,9 @@ open A2 C
 
 // The functions `cut` with why each has no term, onto `gone`: what the
 // translation said of it, or the function with none that it reaches (`via`), by
-// a call or a closure, or only by a global that one makes (`reads`).
-@ __ct_gone ( Vec TlMiss ) miss ( Vec String ) cut ( Vec String ) via ( Vec b ) reads ( Vec TlMiss ) gone → v {
+// a call or a closure, or only by a global that one makes, or by a closure it
+// calls that may be that one (`how`, Opened's).
+@ __ct_gone ( Vec TlMiss ) miss ( Vec String ) cut ( Vec String ) via ( Vec i ) how ( Vec TlMiss ) gone → v {
     : ~ i k 0
     ~ < k ( vec_len [String] cut ) {
         : s name ( string_data ( vec_at [String] cut k ) )
@@ -335,7 +336,7 @@ open A2 C
             ( string_push_str why ( string_data to ) )
             // (a bundle's reasons are compared word for word: the words of a
             // call are those of every version since 0.23.0)
-            ( string_push_str why ? ( vec_at [b] reads k ) `, whose global it reads, is none` `, which it calls or hands on, is none` )
+            ( string_push_str why ? == ( vec_at [i] how k ) 1 `, whose global it reads, is none` ? == ( vec_at [i] how k ) 2 `, a closure it may call, is none` `, which it calls or hands on, is none` )
         } {
             : i at ( __ct_miss_at miss name )
             ? >= at 0 {

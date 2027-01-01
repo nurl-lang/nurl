@@ -342,7 +342,10 @@ released everything. The real program is one such `P'`. With `A = []`,
 A function that can be neither translated nor assumed has no place in the
 term: its signature names a type the calculus has no picture of, say. Nor
 has a function that calls it, makes a closure of it or can dispatch to it,
-since the term of each would name it. So the term is of what is left, and
+since the term of each would name it; nor one that calls a closure of its
+type, where it is a closure's code and changes an argument its type does not
+say `inout` of, or leaves a value in one, since the type's interface says of its codes only what those in
+the term do (`__rc_closure_callers`). So the term is of what is left, and
 `main`, which is above all of them, is an **open stub**, `.seq .panic
 .panic`: nothing is said of its body, not even whom it calls (AGORA-1644).
 `reach_open` (`packages/nurl-cert/src/reach.nu`) cuts them out of the core

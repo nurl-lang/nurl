@@ -1,16 +1,19 @@
 // world3d/fly_walk.nu — the page that flies through a made world: going there on foot.
 //
 // Somebody of 1.70 m who walks, runs, jumps, falls, wades, swims and dives. Feet have so much
-// grip and no more: what is too steep for it is not forbidden, one slides down.
+// grip and no more: what is too steep for it is not forbidden, one slides down. Who falls far lies
+// until the ground has taken the speed, and gets up again.
 
 @ fly_walker → s {
     ^ `
 <script>
 'use strict';
 // ── on foot ──
-// p: the feet; v: m/s; on: stands on something; slip: the feet have lost their hold
-const TALL = 1.70, EYES = 1.60, WIDE = 0.28, FALL = 9.81, WALK = 1.6, RUN = 5.4, GRIP = 0.95, SLIDE = 0.42, STEP = 0.45, JUMP = 3.3, DEEP = 1.25;
-const me = { p: [0, 0, 0], v: [0, 0, 0], on: false, slip: false, swim: false, leap: false, dip: 0, low: 0, ease: 0, stride: 0, down: 0, near: null };
+// p: the feet; v: m/s; on: stands on something; slip: the feet have lost their hold; fell: one lies; hurt: how long it
+// will take to get up, and down: how much of that is left, s; asked: how long a jump asked for is still wanted, s;
+// off: how long ago the feet left the ground, s; lie, roll: how far the head is down, and on its side
+const TALL = 1.70, EYES = 1.60, WIDE = 0.28, FALL = 9.81, WALK = 1.6, RUN = 5.4, GRIP = 0.95, SLIDE = 0.6, STEP = 0.45, JUMP = 3.45, LEGS = 5.5, DEEP = 1.25;
+const me = { p: [0, 0, 0], v: [0, 0, 0], on: false, slip: false, swim: false, leap: false, dip: 0, low: 0, ease: 0, stride: 0, down: 0, fell: false, hurt: 0, asked: 0, off: 1, lie: 0, roll: 0, slid: 0, rest: 0, near: null };
 
 // What stands within a few metres: trunks as [x, z, radius, top], stones and logs to step on.
 function around(x, z) {
@@ -36,6 +39,8 @@ function footing(x, z) {
 }
 // which way the ground looks, over about a step
 function level(x, z) { const e = 0.5; return unit([land_at(x - e, z) - land_at(x + e, z), 2 * e, land_at(x, z - e) - land_at(x, z + e)]); }
+// What the feet stand on: where the land bends away in front of them, still what is under the heel.
+function foothold(p, v) { const here = level(p[0], p[2]), fast = Math.hypot(v[0], v[2]); if (me.slip || fast < 0.1) return here; const heel = level(p[0] - v[0] / fast * 0.6, p[2] - v[2] / fast * 0.6); return heel[1] > here[1] ? heel : here; }
 // which way a river runs there, m/s
 function current(x, z) { const e = 4, a = [(reads(Q, x - e, z) - reads(Q, x + e, z)) / (2 * e), (reads(Q, x, z - e) - reads(Q, x, z + e)) / (2 * e)], l = Math.hypot(...a); if (l < 0.002) return [0, 0]; const fast = Math.min(2.2, 9 * Math.sqrt(l)) / l; return [a[0] * fast, a[1] * fast]; }
 
@@ -44,7 +49,7 @@ function soggy(x, z, ground, water) { return ground > water + 0.6 ? 1 : (me.near
 // From flying to one's feet: one falls from where one is.
 function set_mode(on) {
     if (on === walking) return; walking = on; me.near = null;
-    if (on) { eye[0] = clamp(eye[0], 30 - HALF, HALF - 30); eye[2] = clamp(eye[2], 30 - HALF, HALF - 30); me.p = [eye[0], Math.max(eye[1] - EYES, land_at(eye[0], eye[2])), eye[2]]; me.v = [0, 0, 0]; me.on = me.slip = me.swim = me.leap = false; me.dip = me.low = me.ease = me.down = 0; }
+    if (on) { eye[0] = clamp(eye[0], 30 - HALF, HALF - 30); eye[2] = clamp(eye[2], 30 - HALF, HALF - 30); me.p = [eye[0], Math.max(eye[1] - EYES, land_at(eye[0], eye[2])), eye[2]]; me.v = [0, 0, 0]; me.on = me.slip = me.swim = me.leap = me.fell = false; me.dip = me.low = me.ease = me.down = me.hurt = me.asked = me.lie = me.roll = 0; me.off = 1; }
     else { eye[1] = Math.max(eye[1], surface_at(eye[0], eye[2]) + 1.7); moved = [0, 0, 0]; stick.go = [0, 0, 0]; }
     document.body.classList.toggle('walks', on); shown_mode(); $('up').setAttribute('aria-label', on ? 'jump' : 'up'); $('down').setAttribute('aria-label', on ? 'dive' : 'down'); under = 0;
 }
@@ -65,31 +70,48 @@ function wish() {
 // (the right button, while it is held)
 let up_was = false, held_up = false;
 function walk(dt) {
-    pads(dt); stick.go = [0, 0, 0]; const w = wish(); if (w.up > 0.5 && !up_was) me.leap = true; up_was = w.up > 0.5; if (map_open()) { w.on = w.side = w.up = 0; me.leap = false; }
-    const was = me.p[1] + me.ease, n = Math.max(1, Math.ceil(dt * 120)); for (let i = 0; i < n; i++) pace(dt / n, w); me.leap = false;
+    pads(dt); stick.go = [0, 0, 0]; const w = wish(); if (w.up > 0.5 && !up_was) me.leap = true; up_was = w.up > 0.5; if (me.leap) me.asked = 0.15; me.leap = false; if (map_open()) w.on = w.side = w.up = me.asked = 0;
+    const was = me.p[1] + me.ease, n = Math.max(1, Math.ceil(dt * 120)); for (let i = 0; i < n; i++) pace(dt / n, w);
     // (the eye comes after the feet: over stones and out of the water there is no jolt)
     if (Math.abs(was - me.p[1] - me.ease) > 0.02 && me.on) me.ease = clamp(was - me.p[1], -0.7, 0.7); me.ease *= Math.exp(-dt * 9); me.dip += me.low * dt; me.low += (-90 * me.dip - 14 * me.low) * dt; me.down = Math.max(0, me.down - dt);
     const pace_now = me.on && !me.slip ? Math.hypot(me.v[0], me.v[2]) : 0; me.stride += dt * (pace_now > 0.2 ? 0.9 + pace_now * 0.42 : 0); const bob = Math.min(1, pace_now / 2) * (0.014 + 0.005 * pace_now) * Math.sin(me.stride * 12.566);
-    eye = [me.p[0], me.p[1] + EYES + me.ease + bob - clamp(me.dip, -0.2, 1.1) - 0.75 * step(0, 0.5, me.down), me.p[2]]; if (!me.swim) eye[1] = Math.max(eye[1], land_at(eye[0], eye[2]) + 0.25);
+    // (who falls sees the ground come near and lies on a side; up again it goes slowly)
+    const lie = me.fell ? 1 : 0.8 * step(0, 0.9, me.down); me.lie += (lie - me.lie) * (1 - Math.exp(-dt * (lie > me.lie ? 7 : 3.5))); if (me.fell) me.slid += Math.hypot(...me.v) * dt; me.roll = me.lie * (0.3 + 0.14 * Math.sin(me.slid * 1.1));
+    eye = [me.p[0], me.p[1] + EYES + me.ease + bob - Math.max(clamp(me.dip, -0.2, 1.1), 1.1 * me.lie), me.p[2]]; if (!me.swim) eye[1] = Math.max(eye[1], land_at(eye[0], eye[2]) + 0.25);
     const water = reads(Q, eye[0], eye[2]), ground = land_at(eye[0], eye[2]); under = water > ground + 0.1 && water > eye[1] ? water - eye[1] : 0;
 }
+// The ground takes what of the speed goes into it. Legs take so much of a landing; what is more, and all of it where one
+// slides, rubs off along the ground, too, and after some four metres' fall one lies.
+function struck(m) {
+    const v = me.v, hit = -dot(v, m); if (hit <= 0) return; for (let i = 0; i < 3; i++) v[i] += m[i] * hit; if (hit > 1) me.low += Math.min(7, hit * 0.55);
+    const rubs = SLIDE * (me.slip ? hit : Math.max(0, hit - LEGS)), fast = Math.hypot(...v), left = fast > rubs ? 1 - rubs / fast : 0; for (let i = 0; i < 3; i++) v[i] *= left; if (hit > 9) tumble(0.6 + (hit - 9) * 0.25);
+}
+function tumble(hurt) { me.fell = me.slip = true; me.hurt = Math.min(3, Math.max(me.hurt, hurt)); }
+// Up, as somebody fit does it and a tenth more: 0.61 m from standing, 0.7 m and some four metres on from a run.
+function leap(wet) { const v = me.v; v[1] = Math.max(0, v[1]) + (JUMP + 0.05 * Math.hypot(v[0], v[2])) * (1 - 0.5 * wet); me.on = false; me.asked = 0; me.off = 1; }
 function pace(h, w) {
+    me.asked = Math.max(0, me.asked - h);
     const p = me.p, v = me.v, f = [Math.sin(yaw), -Math.cos(yaw)], r = [Math.cos(yaw), Math.sin(yaw)], go = [f[0] * w.on + r[0] * w.side, f[1] * w.on + r[1] * w.side], water = reads(Q, p[0], p[2]), ground = land_at(p[0], p[2]), deep = water - ground, sunk = clamp(water - p[1], 0, Math.max(deep, 0)); // (sunk: how far the legs are in it; on boards one is dry)
-    if (!me.swim && deep > DEEP && p[1] < water - DEEP) { me.swim = true; me.on = false; }
+    if (!me.swim && deep > DEEP && p[1] < water - DEEP) { me.swim = true; me.on = me.slip = me.fell = false; me.hurt = 0; }
     if (me.swim && deep < DEEP - 0.1) { me.swim = false; me.ease += p[1] - Math.max(p[1], ground); p[1] = Math.max(p[1], ground); v[1] = Math.min(v[1], 0); }
     if (me.swim) { swim(h, w, go, water, ground); return; }
-    const [n, , slope] = me.on ? (() => { const on = footing(p[0], p[2])[1], n = on ? [0, 1, 0] : level(p[0], p[2]); return [n, 0, Math.sqrt(1 - n[1] * n[1]) / n[1]]; })() : [[0, 1, 0], 0, 0];
+    const [n, , slope] = me.on ? (() => { const on = footing(p[0], p[2])[1], n = on ? [0, 1, 0] : foothold(p, v); return [n, 0, Math.sqrt(1 - n[1] * n[1]) / n[1]]; })() : [[0, 1, 0], 0, 0];
     if (me.on) {
-        const rise = -(n[0] * go[0] + n[2] * go[1]) / n[1], wade = 1 - 0.74 * clamp(sunk / DEEP, 0, 1), top = (w.fast ? RUN : WALK) * Math.exp(rise > 0 ? -1.6 * rise : 0.6 * rise) * wade * soggy(p[0], p[2], ground, water) * (me.down > 0 ? 0.15 : 1), drift = sunk > 0.3 ? current(p[0], p[2]).map(c => c * clamp(sunk / DEEP, 0, 1) * 0.5) : [0, 0];
+        const rise = -(n[0] * go[0] + n[2] * go[1]) / n[1], wade = 1 - 0.74 * clamp(sunk / DEEP, 0, 1), top = (me.fell ? 0 : w.fast && !me.slip ? RUN : WALK) * Math.exp(rise > 0 ? -1.6 * rise : 0.6 * rise) * wade * soggy(p[0], p[2], ground, water) * (me.down > 0 ? 0.15 : 1), drift = sunk > 0.3 ? current(p[0], p[2]).map(c => c * clamp(sunk / DEEP, 0, 1) * 0.5) : [0, 0];
         // gravity along the slope, and what the feet do against it as far as they hold
         const t = [go[0] * top + drift[0], rise * top, go[1] * top + drift[1]], g = [FALL * n[1] * n[0], FALL * (n[1] * n[1] - 1), FALL * n[1] * n[2]], a = [0, 1, 2].map(i => (t[i] - v[i]) * 10 - g[i]), need = Math.hypot(...a);
-        if (me.slip && Math.hypot(...v) < 0.7 && slope < GRIP * 0.92) me.slip = false; const hold = FALL * n[1] * (me.slip ? SLIDE : GRIP); if (need > hold && slope > 0.75) me.slip = true;
-        const k = need > hold ? hold / need : 1; for (let i = 0; i < 3; i++) v[i] += (g[i] + a[i] * k) * h;
-        if (me.leap && !me.slip && me.down === 0) { v[1] = Math.max(0, v[1]) + JUMP * (1 - 0.5 * clamp(sunk / DEEP, 0, 1)); me.on = false; } me.leap = false;
-    } else { v[1] -= FALL * h; const drag = Math.max(0, 1 - 0.0035 * Math.hypot(...v) * h); for (let i = 0; i < 3; i++) v[i] *= drag; v[0] += go[0] * 1.6 * h; v[2] += go[1] * 1.6 * h; if (p[1] < water && deep > 0.3) { const slow = Math.exp(-2.5 * h); v[0] *= slow; v[1] *= slow; v[2] *= slow; } }
+        // (who slides slowly finds something to hold on to; who slides fast falls over, and bushes and stones slow them;
+        // who lies gets up where they have come to rest, and be it against a trunk on a steep slope, or go no faster than
+        // the stream they lie in)
+        const fast = Math.hypot(...v); me.rest = Math.min(fast, Math.hypot(v[0] - drift[0], v[1], v[2] - drift[1])) < 0.7 ? me.rest + h : 0; if (me.fell && (me.rest > 0.5 || me.rest > 0 && slope < GRIP * 0.92)) { me.fell = false; me.down = Math.max(me.down, me.hurt); me.hurt = 0; } if (me.slip && !me.fell && (slope < GRIP * 0.92 && fast < 2.5 || slope < GRIP && me.rest > 0)) me.slip = false; const hold = FALL * n[1] * (me.slip ? GRIP + (SLIDE - GRIP) * step(1.5, 6, fast) : GRIP); if (need > hold && slope > 0.75) me.slip = true; if (me.slip && fast > 4.5) tumble(0.3 + 0.07 * fast);
+        const k = need > hold ? hold / need : 1; for (let i = 0; i < 3; i++) v[i] += (g[i] + a[i] * k - (me.slip ? 0.03 * fast * v[i] : 0)) * h;
+        me.off = 0; if (me.asked > 0 && !me.slip && me.down === 0) leap(clamp(sunk / DEEP, 0, 1));
+    } else { me.off += h; if (me.asked > 0 && me.off < 0.12 && !me.slip && me.down === 0) leap(0); v[1] -= FALL * h; const drag = Math.max(0, 1 - 0.0035 * Math.hypot(...v) * h); for (let i = 0; i < 3; i++) v[i] *= drag; v[0] += go[0] * 1.6 * h; v[2] += go[1] * 1.6 * h; if (p[1] < water && deep > 0.3) { const slow = Math.exp(-2.5 * h); v[0] *= slow; v[1] *= slow; v[2] *= slow; } }
     const was = footing(p[0], p[2])[0]; onward(p, v, h, was); const now = footing(p[0], p[2])[0], free = p[1] + v[1] * h, far = Math.hypot(v[0], v[2]) * h;
-    if (me.on) { if (now < free - 0.02 - 0.9 * far) { me.on = false; p[1] = free; } else p[1] = now; }
-    else if (free <= now) { const m = footing(p[0], p[2])[1] ? [0, 1, 0] : level(p[0], p[2]), hit = -dot(v, m); p[1] = now; if (hit > 0) { for (let i = 0; i < 3; i++) v[i] += m[i] * hit; me.low += Math.min(7, hit * 0.55); if (hit > 9) me.down = Math.min(3, 0.6 + (hit - 9) * 0.25); } me.on = true; me.slip = false; }
+    const m = () => footing(p[0], p[2])[1] ? [0, 1, 0] : level(p[0], p[2]);
+    // (off an edge, where the ground bends away faster than one falls: feet reach down some way, who slides does not)
+    if (me.on) { const T = 0.15; if (now < free - 0.02 - 0.9 * far) { me.on = false; p[1] = free; } else { p[1] = now; const n = m(), out = dot(v, n); if (out <= 0) struck(n); else if (land_at(p[0] + v[0] * T, p[2] + v[2] * T) < now + v[1] * T - 0.5 * FALL * T * T - (me.slip ? 0.05 : 0.25)) me.on = false; else for (let i = 0; i < 3; i++) v[i] -= n[i] * out; } }
+    else if (free <= now) { p[1] = now; me.on = true; if (!me.fell) me.slip = false; struck(m()); }
     else p[1] = free;
 }
 // One step sideways: trunks turn one aside, and so does a stone that is higher than a step.
@@ -97,7 +119,7 @@ function onward(p, v, h, was) {
     const E = HALF - 20, tries = [[v[0], v[2]], [v[0], 0], [0, v[2]]]; let x = p[0], z = p[2]; const high = a => me.on ? a - was > STEP : a > p[1] + STEP;
     for (const [a, b] of tries) { const nx = clamp(p[0] + a * h, -E, E), nz = clamp(p[2] + b * h, -E, E), [y, stone] = footing(nx, nz); if (stone && high(y)) continue; x = nx; z = nz; if (a !== v[0]) v[0] = 0; if (b !== v[2]) v[2] = 0; break; }
     if (x === p[0] && z === p[2] && footing(x, z)[1] === false) { const [y, stone] = footing(p[0] + v[0] * h, p[2] + v[2] * h); if (stone && high(y)) v[0] = v[2] = 0; }
-    for (const [a, b, r, top] of around(x, z).trunks) { const dx = x - a, dz = z - b, d = Math.hypot(dx, dz), want = r + WIDE; if (d >= want || p[1] > top) continue; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0, into = v[0] * ux + v[2] * uz; x = a + ux * want; z = b + uz * want; if (into < 0) { v[0] -= into * ux; v[2] -= into * uz; } }
+    for (const [a, b, r, top] of around(x, z).trunks) { const dx = x - a, dz = z - b, d = Math.hypot(dx, dz), want = r + WIDE; if (d >= want || p[1] > top) continue; const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0, into = v[0] * ux + v[2] * uz; x = a + ux * want; z = b + uz * want; if (into < 0) { v[0] -= into * ux; v[2] -= into * uz; if (into < -6 && !me.swim) tumble(0.6 - into * 0.1); } }
     const home = house_by(x, z); if (home && p[1] < home.y + 2.2) { const s = Math.sin(home.turn), c = Math.cos(home.turn); for (const [a, b, e, d] of WALLS[home.kind]) { const [u, w] = into(home, x, z), nu = clamp(u, a, e), nw = clamp(w, b, d); let du = u - nu, dw = w - nw, l = Math.hypot(du, dw); if (l >= WIDE) continue; if (l < 1e-6) { const out = [u - a, e - u, w - b, d - w], k = out.indexOf(Math.min(...out)); du = k === 0 ? -1 : k === 1 ? 1 : 0; dw = k === 2 ? -1 : k === 3 ? 1 : 0; l = -out[k]; } else { du /= l; dw /= l; } const go = WIDE - l, wx = du * c + dw * s, wz = dw * c - du * s, in_to = v[0] * wx + v[2] * wz; x += wx * go; z += wz * go; if (in_to < 0) { v[0] -= in_to * wx; v[2] -= in_to * wz; } } }
     p[0] = x; p[2] = z;
 }
@@ -105,7 +127,7 @@ function onward(p, v, h, was) {
 function swim(h, w, go, water, ground) {
     const p = me.p, v = me.v, head = p[1] + EYES, out = head > water - 0.05, top = w.fast ? 1.9 : 1.1, a = ahead(), dive = !out || (a[1] < -0.35 && w.on > 0) ? a[1] * w.on : 0, flat = dive ? Math.sqrt(1 - a[1] * a[1]) : 1, run = current(p[0], p[2]), float = water + 0.12 + 0.02 * Math.sin(time * 1.7);
     const t = [go[0] * top * (w.on ? flat : 1) + run[0], dive * top + w.up * 1.6, go[1] * top * (w.on ? flat : 1) + run[1]]; if (!dive && !w.up) t[1] = clamp((float - head) * 2, -0.6, 0.6); if (w.up > 0 || dive > 0) t[1] = Math.min(t[1], (float - head) * 6);
-    const k = 1 - Math.exp(-3 * h); for (let i = 0; i < 3; i++) v[i] += (t[i] - v[i]) * k; if (head > float + 0.05 && v[1] > -3) v[1] -= FALL * h; me.leap = false;
+    const k = 1 - Math.exp(-3 * h); for (let i = 0; i < 3; i++) v[i] += (t[i] - v[i]) * k; if (head > float + 0.05 && v[1] > -3) v[1] -= FALL * h; me.asked = 0;
     const was = [p[0], p[2]]; onward(p, v, h, water); const bank = land_at(p[0], p[2]); if (bank > reads(Q, p[0], p[2]) + 0.5) { p[0] = was[0]; p[2] = was[1]; v[0] = v[2] = 0; }
     p[1] += v[1] * h; const least = land_at(p[0], p[2]) + 0.35 - EYES; if (p[1] < least) { p[1] = least; v[1] = Math.max(0, v[1]); }
 }
