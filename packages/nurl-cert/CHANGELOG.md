@@ -5,7 +5,7 @@
 ### Fixed
 
 - **What an assumed function changes through a slice is no longer lost** (AGORA-2264): `unsafe @ ch ( Slice ( Vec String ) ) ss → v { ( vec_clear [String] ( slice_at [( Vec String )] ss 0 ) ) }`. The slice is a view, and a signature that takes one says that nothing in it changes, so a caller could keep an element the call released. Such a function can not be assumed, as one that changes what an `Arc` shares can not. `slice_put` into a slice of Strings, Vecs or other owners is one: it releases the element it puts over.
-- **Nor what a closure without a term does** (AGORA-2264). A closure that can be neither translated nor assumed is left out of the term, and the type of its callers' parameter then said that no closure of the type changes anything. A function that calls a closure of that type is left out with it, where the closure changes what it is handed or leaves a value in it.
+- **Nor what a closure without a term does** (AGORA-2264). A closure that can be neither translated nor assumed is left out of the term, and the type of its callers' parameter then said that no closure of the type changes anything. A function that calls a closure of that type is left out with it, where the closure changes an argument it does not take `inout`, or leaves a value in one.
 
 nurlc refuses the programs that show either, so no certificate was wrong by them; `certify --core-only` accepted some. CI now asks it of every hole probe nurlc rejects (`tests/coverage.sh rejected`).
 

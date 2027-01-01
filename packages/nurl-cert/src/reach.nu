@@ -398,18 +398,28 @@ $ `coreir.nu`
 
 // Is a word of summary `sm` of closure code `fn` one of a change to one of its
 // parameters, or of a view or a value left in one, that the callers of its type
-// read off its codes? What it does to a capture, its own value says, and not its
-// type. The words count the parameters from 0; `escapes` has the number of the
-// variable too, and the captures are numbered first.
+// read off its codes? A change to one it takes `inout` the type says itself
+// (`.inout .replace`); what it does to a capture, its own value says. The words
+// count the parameters from 0; `escapes` has the number of the variable too,
+// and the captures are numbered first.
 @ __rc_acts CoreFn fn CoreSum sm → b {
     : ~ i np 0
     : ~ i nc 0
+    : [s chs [s | `drops` `mutates` `reallocs` `ireallocs` `replaces`]
     ~ v . fn vars {
-        ? == . v kind 0 { = np + np 1 } {}
         ? == . v kind 3 { = nc + nc 1 } {}
+        ? == . v kind 0 {
+            ? == 0 & . v flags 2 {
+                ~ k chs {
+                    : i w ( core_sum_key sm k )
+                    ? & >= w 0 ( __rc_names_one ( string_data ( vec_at [String] . sm vals w ) ) np + np 1 ) { ^ T } {}
+                }
+            } {}
+            = np + np 1
+        } {}
     }
     ? == np 0 { ^ F } {}
-    : [s ks [s | `drops` `mutates` `reallocs` `ireallocs` `thru` `replaces` `sink` `keeps` `stores` `escapes`]
+    : [s ks [s | `thru` `sink` `keeps` `stores` `escapes`]
     ~ k ks {
         : i w ( core_sum_key sm k )
         ? >= w 0 {
