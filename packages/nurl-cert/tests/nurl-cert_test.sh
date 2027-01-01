@@ -7611,7 +7611,12 @@ NP=tools/fuzz/holes/arc_payload_changed_by_a_word_store_refused.nu
 "$C" certify "$NP" --core-only --out "$UR/nq.cert" "${CA[@]}" > "$UR/nq.out" 2>&1; qrc=$?
 "$C" verify "$UR/nq.cert" --formal "$ROOT/formal" > "$UR/nq.ver" 2>&1; qv=$?
 "$C" verify "$UR/nq.cert" --core-only --formal "$ROOT/formal" > "$UR/nr.ver" 2>&1; qw=$?
-if [ "$crc" = 2 ] && grep -q "^unsupported: nurlc refuses the program: $NP:12:5: error: an element of an element of 'a' is inside what an Arc shares" "$UR/np.out" && [ "$vrc" = 0 ] \
+# (nurlc prints the sources, too: a comment that reads like an error is none.)
+{ echo '// see x.nu:1:1: error: /tmp/nothing'; cat "$NP"; } > "$UR/ne.nu"
+"$C" certify "$UR/ne.nu" --out "$UR/ne.cert" "${CA[@]}" > "$UR/ne.out" 2>&1; nrc=$?
+"$C" verify "$UR/ne.cert" --formal "$ROOT/formal" > /dev/null 2>&1; nv=$?
+"$C" report "$UR/nq.cert" > "$UR/nq.rep" 2>&1
+if [ "$crc" = 2 ] && [ "$nrc" = 2 ] && [ "$nv" = 0 ] && grep -q "^unsupported: nurlc refuses the program: .*ne.nu:13:5: error: an element" "$UR/ne.out" && grep -rqs -e "nurl verify <bundle> --core-only" "$UR/nq.rep" "$UR/nq.cert" && grep -q "^unsupported: nurlc refuses the program: $NP:12:5: error: an element of an element of 'a' is inside what an Arc shares" "$UR/np.out" && [ "$vrc" = 0 ] \
     && [ ! -e "$UR/np.cert/Claims.lean" ] && [ "$qrc" = 0 ] && grep -q "^accepted" "$UR/nq.out" && [ "$qv" = 1 ] \
     && grep -q "FAIL.*nurlc compiles the accepted program" "$UR/nq.ver" && [ "$qw" = 0 ]; then
     ok "a program that nurlc refuses: unsupported, with nurlc's error; with --core-only its core IR is judged, and verify takes that bundle only when asked to"

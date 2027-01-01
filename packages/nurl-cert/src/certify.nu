@@ -688,10 +688,10 @@ open A2 C
     ^ ?? ( vec_get [String] ls 0 ) { T l → ( string_trim l ) F → ( string_new ) }
 }
 
-// The first error among the lines nurlc printed (`f.nu:3:5: error: …`): what
-// it found, without the advice that follows in the same line.
-@ __ct_nurlc_err String s → String {
-    : ( Vec String ) ls ( nc_lines ( string_data s ) )
+// The first error among the lines `ls` that nurlc printed besides the sources
+// (`f.nu:3:5: error: …`; a source's own line may read so): what it found,
+// without the advice that follows in the same line.
+@ __ct_nurlc_err ( Vec String ) ls → String {
     : i n ( vec_len [String] ls )
     : ~ i k 0
     ~ < k n {
@@ -2217,7 +2217,7 @@ open A2 C
         ? & & ( nc_is verdict `accepted` ) ! compiled ! . o core_only {
             = verdict ( string_from `unsupported` )
             = reason ( string_from `nurlc refuses the program: ` )
-            ( string_push_str reason ( string_data ( __ct_nurlc_err . r2 err ) ) )
+            ( string_push_str reason ( string_data ( __ct_nurlc_err rest2 ) ) )
         } {}
         // The bundle keeps Elab.lean only for a program the checker accepts
         // and a run that proved Cert.elab on the standard axioms; otherwise
