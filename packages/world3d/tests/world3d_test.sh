@@ -124,7 +124,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), step = (a, b, x) => { co
 const HALF = 5000, Q = 0, houses = [], stick = { x: 0, y: 0, rise: 0, go: [0, 0, 0] }, pads = () => {}, map_open = () => false, reads = () => -1000, soil_at = () => [0, 0]; let land = () => 0, land_at = (x, z) => land(x, z), eye = [0, 0, 0], yaw = Math.PI / 2, pitch = 0, keys = {}, time = 0, under = 0, walking = true; const ahead = () => [1, 0, 0];
 JS
           sed -n '/^const TALL = /,/^\/\/ (the right button jumps)/p' fly.js; cat <<'JS'
-around = () => ({ x: 0, z: 0, trunks: [], rocks: [], logs: [], boards: [] });
+let stems = []; around = () => ({ x: 0, z: 0, trunks: stems, rocks: [], logs: [], boards: [] });
 const go = (x, k) => { Object.assign(me, { p: [x, land(x, 0), 0], v: [0, 0, 0], on: true, slip: false, fell: false, swim: false, leap: false, down: 0, hurt: 0, asked: 0, off: 1 }); keys = k; }, run = (s, each) => { for (let t = 0; t < s; t += 1 / 60) { walk(1 / 60); if (each && each(t)) return t; } return Infinity; }, sure = (ok, what) => { if (!ok) throw new Error(what + ': ' + JSON.stringify(me)); };
 // down 170 m of 60 degrees, and out onto the flat
 land = x => x < 0 ? 170 : x < 100 ? 170 - 1.7 * x : 0; go(-12, { KeyW: 1, ShiftLeft: 1 }); sure(run(60, () => me.p[1] < 1) < 60, 'nobody came down'); keys = {}; const foot = me.p[0];
@@ -139,6 +139,8 @@ go(0, { KeyW: 1, ShiftLeft: 1 }); run(2); let from = me.p[0]; me.leap = true; wa
 go(0, {}); me.p[1] = 0.25; me.on = false; run(0.15); me.leap = true; walk(1 / 60); let again = false; run(0.3, () => { if (me.v[1] > 2) again = true; }); sure(again, 'a jump asked for just before landing is lost');
 // four metres hurt, one does not
 go(0, {}); me.p[1] = 1; me.on = false; run(1); sure(me.down === 0 && !me.fell, 'one metre throws one over'); go(0, {}); me.p[1] = 6; me.on = false; run(1.3); sure(me.down > 0 || me.fell, 'six metres are nothing');
+// whom a trunk stops on a steep slope gets up there, too, and can go round it
+for (const steep of [0.85, 0.9, 1.3]) { land = x => -steep * x; stems = [[10, 0, 0.3, 1e4]]; go(0, {}); me.p[1] = 6; me.on = false; me.v = [2, 0, 0]; run(30); sure(!me.fell && me.down === 0, 'one lies against a trunk for ever on a slope of ' + steep); const z = me.p[2]; keys = { KeyD: 1 }; run(10); sure(Math.abs(me.p[2] - z) > 1, 'one cannot get away from a trunk on a slope of ' + steep); } stems = [];
 // and rolling land is run over without falling
 land = x => 1.2 * Math.sin(x / 4); go(0, { KeyW: 1, ShiftLeft: 1 }); run(40, () => { sure(!me.fell, 'one falls over on rolling land'); }); sure(me.p[0] > 120, 'rolling land holds one back');
 JS

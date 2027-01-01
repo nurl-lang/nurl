@@ -13,7 +13,7 @@
 // will take to get up, and down: how much of that is left, s; asked: how long a jump asked for is still wanted, s;
 // off: how long ago the feet left the ground, s; lie, roll: how far the head is down, and on its side
 const TALL = 1.70, EYES = 1.60, WIDE = 0.28, FALL = 9.81, WALK = 1.6, RUN = 5.4, GRIP = 0.95, SLIDE = 0.6, STEP = 0.45, JUMP = 3.45, LEGS = 5.5, DEEP = 1.25;
-const me = { p: [0, 0, 0], v: [0, 0, 0], on: false, slip: false, swim: false, leap: false, dip: 0, low: 0, ease: 0, stride: 0, down: 0, fell: false, hurt: 0, asked: 0, off: 1, lie: 0, roll: 0, slid: 0, near: null };
+const me = { p: [0, 0, 0], v: [0, 0, 0], on: false, slip: false, swim: false, leap: false, dip: 0, low: 0, ease: 0, stride: 0, down: 0, fell: false, hurt: 0, asked: 0, off: 1, lie: 0, roll: 0, slid: 0, rest: 0, near: null };
 
 // What stands within a few metres: trunks as [x, z, radius, top], stones and logs to step on.
 function around(x, z) {
@@ -98,8 +98,9 @@ function pace(h, w) {
         const rise = -(n[0] * go[0] + n[2] * go[1]) / n[1], wade = 1 - 0.74 * clamp(sunk / DEEP, 0, 1), top = (me.fell ? 0 : w.fast && !me.slip ? RUN : WALK) * Math.exp(rise > 0 ? -1.6 * rise : 0.6 * rise) * wade * soggy(p[0], p[2], ground, water) * (me.down > 0 ? 0.15 : 1), drift = sunk > 0.3 ? current(p[0], p[2]).map(c => c * clamp(sunk / DEEP, 0, 1) * 0.5) : [0, 0];
         // gravity along the slope, and what the feet do against it as far as they hold
         const t = [go[0] * top + drift[0], rise * top, go[1] * top + drift[1]], g = [FALL * n[1] * n[0], FALL * (n[1] * n[1] - 1), FALL * n[1] * n[2]], a = [0, 1, 2].map(i => (t[i] - v[i]) * 10 - g[i]), need = Math.hypot(...a);
-        // (who slides slowly finds something to hold on to; who slides fast falls over, and bushes and stones slow them)
-        const fast = Math.hypot(...v); if (me.slip && slope < GRIP * 0.92 && fast < (me.fell ? 0.7 : 2.5)) { me.slip = me.fell = false; me.down = Math.max(me.down, me.hurt); me.hurt = 0; } const hold = FALL * n[1] * (me.slip ? GRIP + (SLIDE - GRIP) * step(1.5, 6, fast) : GRIP); if (need > hold && slope > 0.75) me.slip = true; if (me.slip && fast > 4.5) tumble(0.3 + 0.07 * fast);
+        // (who slides slowly finds something to hold on to; who slides fast falls over, and bushes and stones slow them;
+        // who lies gets up where they have come to rest, and be it against a trunk on a steep slope)
+        const fast = Math.hypot(...v); me.rest = fast < 0.7 ? me.rest + h : 0; if (me.fell && (me.rest > 0.5 || me.rest > 0 && slope < GRIP * 0.92)) { me.fell = false; me.down = Math.max(me.down, me.hurt); me.hurt = 0; } if (me.slip && !me.fell && (slope < GRIP * 0.92 && fast < 2.5 || slope < GRIP && me.rest > 0)) me.slip = false; const hold = FALL * n[1] * (me.slip ? GRIP + (SLIDE - GRIP) * step(1.5, 6, fast) : GRIP); if (need > hold && slope > 0.75) me.slip = true; if (me.slip && fast > 4.5) tumble(0.3 + 0.07 * fast);
         const k = need > hold ? hold / need : 1; for (let i = 0; i < 3; i++) v[i] += (g[i] + a[i] * k - (me.slip ? 0.03 * fast * v[i] : 0)) * h;
         me.off = 0; if (me.asked > 0 && !me.slip && me.down === 0) leap(clamp(sunk / DEEP, 0, 1));
     } else { me.off += h; if (me.asked > 0 && me.off < 0.12 && !me.slip && me.down === 0) leap(0); v[1] -= FALL * h; const drag = Math.max(0, 1 - 0.0035 * Math.hypot(...v) * h); for (let i = 0; i < 3; i++) v[i] *= drag; v[0] += go[0] * 1.6 * h; v[2] += go[1] * 1.6 * h; if (p[1] < water && deep > 0.3) { const slow = Math.exp(-2.5 * h); v[0] *= slow; v[1] *= slow; v[2] *= slow; } }
