@@ -14,6 +14,9 @@
 - Jumps are a tenth higher and longer than those of somebody fit: 0.61 m from standing, some four metres
   on from a run. One asked for just before the feet are down, or just after they have left an edge, counts;
   who slipped can jump as soon as the feet hold again, and not only after having stood still.
+- On a phone the right thumb looks around by drawing over the picture, from anywhere on it and from the
+  buttons for up and down as well, and the camera turns the way the thumb goes. The right stick on the
+  glass is gone, and those buttons are where it was.
 - A strong phone gets the same pictures of twigs, shadows and forest floor as a desk machine.
 - With the optimal settings pictures come evenly on quick screens: one for each that the screen shows where
   that can be kept up, else one for every two, three or four of them, at least sixty a second.

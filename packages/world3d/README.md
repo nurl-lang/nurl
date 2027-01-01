@@ -99,10 +99,10 @@ The map is a topographic one at 1:25 000 (four centimetres of the screen are a k
 every 5 m, water, woods, mires, cliffs, and names for the larger hills and lakes. Where one
 stands is not on it.
 
-A phone has two sticks on the glass: the
-left one flies where one looks, back and sideways, the faster the further it is pushed; the
-right one looks around, as a finger on the picture does. A game pad's sticks do the same, with
-R2 and L2 to go up and down and L1 or R1 fast.
+A phone has a stick on the glass for the left thumb: it flies where one looks, back and sideways, the faster
+the further it is pushed. The right thumb looks around, drawn over the picture from anywhere, and from
+the buttons for up and down too. On a game pad the left stick flies and the right one looks, with R2
+and L2 to go up and down and L1 or R1 fast.
 
 The name of a saved picture has the seed and the place; `?seed=…&at=…` in the address goes back
 there. "Distances" on the page sets how far trees are drawn in full, how far woods are whole, how far
