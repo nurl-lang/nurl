@@ -206,7 +206,8 @@ $ `tv_own.nu`
         : LlStore pa ( ll_parse_store ( string_data ( vec_at [String] ls a ) ) )
         ? ! ( string_eq . pa ptr . g field ) {
             : s ap ( string_data . pa ptr )
-            // (its alloca, this store and the release)
+            // (the old value; and the slot is named by its alloca, this store and the release)
+            ? ! ( string_eq . pa val . w reg ) { ^ g } {}
             ? || || ! ( ll_map_has alloc ap ) ! ( ll_has_reg_tok ( string_data ( vec_at [String] ls . g rel ) ) ap ) != 3 ( __tk_named f ap ) { ^ g } {}
         } {}
         = a + a 1

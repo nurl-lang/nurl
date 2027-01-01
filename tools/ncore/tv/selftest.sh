@@ -2509,6 +2509,8 @@ pnc1 a_part_of_the_parameter_that_is_lent "$ONE" '' "$HGS"
 pnc1 a_part_of_memory_that_may_be_gone "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  call void @__nurl_fn.vec_put_back__H2CStream(%Vec__H2CStream %r2, i64 0, %H2CStream zeroinitializer)\n&/' "$HGS"
 pnc1 a_part_of_memory_that_may_be_gone_by_a_call_with_a_tab "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  call\tvoid @__nurl_fn.vec_put_back__H2CStream(%Vec__H2CStream %r2, i64 0, %H2CStream zeroinitializer)\n&/' "$HGS"
 pnc1 a_part_of_memory_that_may_be_gone_by_a_function_named_as_the_journal_s "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* .*$/  call void @nurl_journal_gone(%Vec__H2CStream %r2)\n&/' "$HGS"
+pnc1 a_part_of_memory_emptied_before "validated 0," 's/^  %r[0-9]* = load %H2CStream, %H2CStream\* \(%r[0-9]*\)$/  store %H2CStream zeroinitializer, ptr \1\n&/' "$HGS"
+pnc1 a_part_of_memory_that_is_a_global_s "validated 0," 's/^\(  %r[0-9]* = load %H2CStream, \)%H2CStream\* %r[0-9]*$/\1ptr @.str.0/' "$HGS"
 pnc1 a_part_of_memory_at_an_address_that_is_another_s_number "validated 0," 's/^  ret %H2CStream %r[0-9]*$/  %zq = inttoptr i64 %.idx to %H2CStream*\n  %zr = load %H2CStream, %H2CStream* %zq\n  ret %H2CStream %zr/' "$HGS"
 sed -i "s/^\(sum\t${HGS#__nurl_fn.}\t.*\tlkind=\)20/\102/" "$TMP/pnc.core"
 pnc1 a_part_of_another_than_the_one_that_is_lent "validated 0," '' "$HGS"
@@ -2525,6 +2527,7 @@ pnc1 an_environment_in_the_journal_that_may_be_one "validated 0," 's/^  store i8
 pnc1 an_environment_in_the_journal_not_known_to_be_none "validated 0," '{/^  store i8\* null, /d}' __nurl_fn.take
 pnc1 an_environment_in_the_journal_known_to_be_none_too_late "validated 0," '{/^  store i8\* null, /d; s/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), ptr null, ptr @nurl_jdrop_cloenv)$/&\n  store i8* null, ptr \1/}' __nurl_fn.take
 pnc1 an_environment_in_a_slot_written_to_by_way_of_a_table "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), ptr null, ptr @nurl_jdrop_cloenv)$/  %__jc2 = alloca ptr\n  store ptr \1, ptr %__jc2\n  %zp = load ptr, ptr %__jc2\n  %zq = call i8* @nurl_closure_clone(i8* null)\n  store ptr %zq, ptr %zp\n&/' __nurl_fn.take
+pnc1 an_environment_in_the_journal_twice_and_taken_out_once "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr %j[0-9]*, ptr null, ptr @nurl_jdrop_cloenv)$/&\n&/' __nurl_fn.take
 pnc1 an_environment_in_a_slot_of_a_name_with_a_dash "validated 0," '{s/%j\([0-9][0-9]*\)/%j-\1/g; s/^  store i8\* null, ptr \(%j-[0-9]*\)$/  %zq = call i8* @nurl_closure_clone(i8* null)\n  store i8* %zq, ptr \1/}' __nurl_fn.take
 pnc1 an_environment_in_a_slot_named_as_the_frame_s_table "validated 0," '{s/%j\([0-9][0-9]*\)/%__jc2/g; s/^  call void @nurl_journal_push_drop2(ptr %__jc2, .*$/  %zq = call i8* @nurl_closure_clone(i8* null)\n  store ptr %zq, ptr %__jc2\n&/}' __nurl_fn.take
 "$NURLC" "$NUF" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NUF" > "$TMP/pnc.core"
@@ -2548,6 +2551,7 @@ pnc1 a_field_s_old_value_taken_over "$ONE" '' __nurl_fn.btree_set__Res__i64
 pnc1 a_field_s_old_value_taken_over_and_released "validated 0," 's/^  \(%r[0-9]*\) = xor i1 \(%r[0-9]*\), true$/  \1 = or i1 \2, true/' __nurl_fn.btree_set__Res__i64
 pnc1 a_field_s_old_value_taken_over_by_a_name_not_told "validated 0," 's/^  %r[0-9]* = call i1 @__nurl_view_take(ptr \(%r[0-9]*\), .*$/&\n  store i1 0, i1* \1/' __nurl_fn.btree_set__Res__i64
 pnc1 a_field_s_old_value_released_whoever_took_it "validated 0," 's/^  call void @__nurl_rawdrop\.\([0-9]*\)(i1 \(%r[0-9]*\), ptr \(%r[0-9]*\))$/  call void @__nurl_rawdrop.\1(i1 true, ptr \3) [ "note"(i1 \2, i64 0) ]/' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_s_new_value_released_for_the_old "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/\(store %Box__BtNode \)%r[0-9]*\(, ptr %r[0-9]*\n  store %Box__BtNode \(%r[0-9]*\),\)/\1\3\2/}}' __nurl_fn.btree_set__Res__i64
 pnc1 a_field_s_old_value_put_back_over_itself "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/\(store %Box__BtNode \(%r[0-9]*\), ptr %r[0-9]*\n  store %Box__BtNode \)%r[0-9]*,/\1\2,/}}' __nurl_fn.btree_set__Res__i64
 sed -i '/^define .*@__nurl_view_take(/,/^}/s/^  store i1 %g, ptr %f$/  store i1 false, ptr %f/' "$TMP/pnc.ll"
 grep -q "^  store i1 false, ptr %f$" "$TMP/pnc.ll" || { echo "FAIL: the edit of __nurl_view_take did not apply"; fail=1; }

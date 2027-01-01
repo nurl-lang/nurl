@@ -54,7 +54,7 @@ $ `tv_copy.nu`
             : i at ( nurl_str_find l ` = call %` )
             : String r ? < at 0 ( string_new ) ( ll_first_word l )
             ? && >= at 0 | ( ll_map_has let_go ( string_data r ) ) ( mine ( string_data ( string_substr ( vec_at [String] ls j ) + at 3 ( string_len ( vec_at [String] ls j ) ) ) ) ) {
-                ? ! read { = read T = copies ( tj_copies f ) = succs ( __tl_succs f ) } {}
+                ? ! read { = read T = copies ( tj_copies f ) = succs ( tl_succs f ) } {}
                 ? ( __tl_loses ctx f succs copies r b j ) { ^ r } {}
             } {}
             = j + j 1
@@ -64,7 +64,7 @@ $ `tv_copy.nu`
     ^ ( string_new )
 }
 
-@ __tl_succs LlFn f → ( Vec ( Vec i ) ) {
+@ tl_succs LlFn f → ( Vec ( Vec i ) ) {
     : ( HashMap String i ) ix ( map_new [String i] )
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) { ( ll_map_set ix ( string_data . ( vec_at [LlBlock] . f blocks b ) label ) b ) = b + b 1 }
@@ -186,7 +186,7 @@ $ `tv_copy.nu`
     }
     ? && ! makes == 0 ( map_len [String i] let_go ) { ^ `` } {}
     : ( HashMap String i ) copies ( tj_copies f )
-    : ( Vec ( Vec i ) ) succs ( __tl_succs f )
+    : ( Vec ( Vec i ) ) succs ( tl_succs f )
     = b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
@@ -408,7 +408,7 @@ $ `tv_copy.nu`
                 : LlStore st ( ll_parse_store ( string_data l ) )
                 : String cs ? == . st status 1 ( __tl_slot_of_mark f ls j . st val ) ( string_new )
                 ? && > ( string_len cs ) 0 && ( __tl_alloca f . st ptr ) ( __tl_alloca f cs ) {
-                    ? ! read { = read T = succs ( __tl_succs f ) } {}
+                    ? ! read { = read T = succs ( tl_succs f ) } {}
                     ? ( __tl_mark_loses ctx f succs copies . st ptr cs b j ) { ^ T } {}
                 } {}
             } {}
@@ -612,7 +612,7 @@ $ `tv_copy.nu`
     = k 0
     ~ < k ( vec_len [String] gone ) {
         : String s ( vec_at [String] gone k )
-        ? ! read { = read T = succs ( __tl_succs f ) } {}
+        ? ! read { = read T = succs ( tl_succs f ) } {}
         ? ( __tl_given_on f succs s ( vec_at [i] gb k ) ( vec_at [i] gj k ) ) { ^ ( string_clone s ) } {}
         = k + k 1
     }
@@ -680,7 +680,7 @@ $ `tv_copy.nu`
         ~ < j ( vec_len [String] ls ) {
             : String l ( vec_at [String] ls j )
             ? && ( string_starts_with l `  call void @__dropif_` ) ( string_contains l `(i1 true, ptr %` ) {
-                ? ! read { = read T = succs ( __tl_succs f ) ( __tl_read_from f of from ) } {}
+                ? ! read { = read T = succs ( tl_succs f ) ( __tl_read_from f of from ) } {}
                 ? ( __tl_part_used f succs of from ( __tl_dropped l ) b j ) { ^ T } {}
             } {}
             = j + j 1

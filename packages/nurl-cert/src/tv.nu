@@ -2079,13 +2079,15 @@ $ `tv_take.nu`
     ^ && ( __tv_lent_way ctx m pi ( string_data . ld ptr ) by 0 ) ( __tv_changes_nothing ctx m pi )
 }
 
-// Does the function call nothing that may change what a parameter of its own holds, or take one over? (An
-// address read before such a call may be of memory that is gone after.)
+// Does the function store nothing in memory, and call nothing that may change what a parameter of its own
+// holds, or take one over? (An address read before such a call may be of memory that is gone after.)
 @ __tv_changes_nothing TvCtx ctx LlMod m TvPtrInfo pi → b {
     : ~ i k 0
     ~ < k ( vec_len [String] . pi all_lines ) {
         : s l ( string_data ( vec_at [String] . pi all_lines k ) )
         ? || || >= ( nurl_str_find l ` = atomicrmw ` ) 0 >= ( nurl_str_find l ` = cmpxchg ` ) 0 >= ( nurl_str_find l ` invoke ` ) 0 { ^ F } {}
+        : LlStore st ( ll_parse_store l )
+        ? && != . st status 0 || != . st status 1 ! ( __tv_in_frame pi ( string_data . st ptr ) ) { ^ F } {}
         ? == 3 ( __tv_line_kind l ) {
             : LlCall c ( ll_parse_call l )
             ? ! . c has_callee { ^ F } {}
@@ -2120,7 +2122,9 @@ $ `tv_take.nu`
 // a part of one, or handed back by a call as an address or a borrow?
 @ __tv_lent_way TvCtx ctx LlMod m TvPtrInfo pi s v ( HashMap String i ) by i deep → b {
     // (each asked once: where one is another's, it is so for all)
-    ? || ! ( ll_is_reg v ) ( ll_map_has by v ) { ^ T } {}
+    // (a global's address, or `null`: nobody's, which is told by `@`)
+    ? ! ( ll_is_reg v ) { ( ll_map_set by `@` 1 ) ^ T } {}
+    ? ( ll_map_has by v ) { ^ T } {}
     ? > deep 24 { ^ F } {}
     ( ll_map_set by v 1 )
     ? ( ll_map_has . pi params v ) { ^ T } {}
@@ -13078,13 +13082,19 @@ $ `tv_take.nu`
                                                 // parameter it is reached through is there still)
                                                 : ( HashMap String i ) by ( map_new [String i] )
                                                 : ~ b is_there && && < says 0 ( ll_map_has . ctx ret_brw fkey ) && ( ll_plain f ) ( __tv_out_of_lent ctx m pinfo . blk lines rr by )
-                                                // (where the summary says whose the result is, it is one of theirs: a caller
-                                                // holds those, and no other, while it has the result)
+                                                // (where the summary says whose the result is, it is read out of theirs, and of
+                                                // no other's: a caller holds those, and no other, while it has the result)
+                                                : b named ( ll_map_has . ctx lend_of fkey )
+                                                : ~ b theirs ! named
                                                 : ~ i pj 0
                                                 ~ && is_there < pj ( vec_len [String] . f params ) {
-                                                    ? && && || ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) ) ( ll_map_has by `?` ) ( ll_map_has . ctx lend_of fkey ) ! ( tv_result_lends ctx fkey pj ) { = is_there F } {}
+                                                    : b reached ( ll_map_has by ( string_data ( vec_at [String] . f params pj ) ) )
+                                                    ? && named ( tv_result_lends ctx fkey pj ) { ? reached { = theirs T } {} } { ? && named || reached ( ll_map_has by `?` ) { = is_there F } {} }
                                                     = pj + pj 1
                                                 }
+                                                // (…or out of none at all: what the program keeps under a number, by
+                                                // a call that is given it, lives as long as any)
+                                                = is_there && is_there || theirs ! ( ll_map_has by `@` )
                                                 = pj 0
                                                 ~ && is_there < pj ( vec_len [i] param_slots ) {
                                                     ? ( ll_map_has by ( string_data ( vec_at [String] . f params ( vec_at [i] param_index pj ) ) ) ) {

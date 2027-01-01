@@ -31,6 +31,7 @@ $ `stdlib/std/hashmap.nu`
 $ `util.nu`
 $ `llvm_ir.nu`
 $ `tv_core.nu`
+$ `tv_path.nu`
 
 // `f` without the registrations of slots that hold `null` on every run, or, for `glue`, of those of a
 // value with nothing in it (asked of a function whose walk does not follow its parameter: one that
@@ -129,6 +130,19 @@ $ `tv_core.nu`
         }
         = b + b 1
     }
+    // (each registration is ended before the next, and none is left: the journal would have an entry of a frame
+    // that is gone)
+    ? && table ! ( __tz_paired f ( string_from `%__jc` ) ) { ^ @ ?LlFn { F } } {}
+    : ( HashMap String i ) both ? == 0 ( map_len [String i] slot ) ( map_new [String i] ) ( map_clone [String i] slot )
+    : ( Vec String ) gks ( map_keys [String i] glued )
+    = b 0
+    ~ < b ( vec_len [String] gks ) { ? == 1 ( ll_map_get glued ( string_data ( vec_at [String] gks b ) ) ) { ( ll_map_set both ( string_data ( vec_at [String] gks b ) ) 1 ) } {} = b + b 1 }
+    : ( Vec String ) bks ( map_keys [String i] both )
+    = b 0
+    ~ < b ( vec_len [String] bks ) {
+        ? && == 1 ( ll_map_get both ( string_data ( vec_at [String] bks b ) ) ) ! ( __tz_paired f ( vec_at [String] bks b ) ) { ^ @ ?LlFn { F } } {}
+        = b + b 1
+    }
     : ~ b any F
     : ( Vec LlBlock ) nbs ( vec_new [LlBlock] )
     = b 0
@@ -157,6 +171,41 @@ $ `tv_core.nu`
     ( string_push_str end glue )
     ( string_push_str end `)` )
     ^ && ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) ( string_ends_with l ( string_data end ) )
+}
+
+// On every way through `f`: is slot `s` registered only where it is not, its registration ended only where it
+// is, and none left where the function returns?
+@ __tz_paired LlFn f String s → b {
+    : ( Vec ( Vec i ) ) succs ( tl_succs f )
+    : i nb ( vec_len [LlBlock] . f blocks )
+    // (1: a run comes to the block with no registration of it; 2: with one)
+    : ( Vec i ) met ( vec_zeroed [i] * 2 nb )
+    : ( Vec i ) work ( vec_new [i] )
+    ? > nb 0 { ( vec_push [i] work 0 ) ( vec_set [i] met 0 1 ) } {}
+    ~ > ( vec_len [i] work ) 0 {
+        : i w ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ~ b in == 1 % w 2
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks / w 2 ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( __tz_word ( vec_at [String] ls j ) F )
+            ? && ( string_starts_with l `call void @nurl_journal_` ) ( string_eq ( __tz_slot l ) s ) {
+                ? ( string_starts_with l `call void @nurl_journal_push_drop2(` ) { ? in { ^ F } {} = in T } {
+                    ? ( __tz_forgets l ) { ? ! in { ^ F } {} = in F } {}
+                }
+            } {}
+            ? && in ( string_starts_with ( vec_at [String] ls j ) `  ret ` ) { ^ F } {}
+            = j + j 1
+        }
+        : ( Vec i ) to ( vec_at [( Vec i )] succs / w 2 )
+        : ~ i k 0
+        ~ < k ( vec_len [i] to ) {
+            : i x + * 2 ( vec_at [i] to k ) ? in 1 0
+            ? && >= x 0 == 0 ( vec_at [i] met x ) { ( vec_set [i] met x 1 ) ( vec_push [i] work x ) } {}
+            = k + k 1
+        }
+    }
+    ^ T
 }
 
 // Is `l` the end of a registration, and nothing more?

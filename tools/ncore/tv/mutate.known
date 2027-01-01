@@ -141,11 +141,10 @@ register __nurl_fn.given | ret %String %r5 => ret %String %.b
 register __nurl_fn.whole | ret %String %r5 => ret %String %.s
 
 # (AGORA-2238) The destructor that may panic, of a type with nothing else in it: its glue, which only
-# returns, and the registration that runs the glue do nothing, left out or done twice.
+# returns, left out or run twice, and the registration that runs it left out, change nothing.
 destructors_nurlc_writes.nu: del __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) =>
 destructors_nurlc_writes.nu: del __nurl_fn.drop__Bomb | call void @nurl_journal_push_drop2(ptr %r1, ptr null, ptr @__jglue_Bomb) =>
 destructors_nurlc_writes.nu: dup __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) => call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) /   call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6)
-destructors_nurlc_writes.nu: dup __nurl_fn.drop__Bomb | call void @nurl_journal_push_drop2(ptr %r1, ptr null, ptr @__jglue_Bomb) => call void @nurl_journal_push_drop2(ptr %r1, ptr null, ptr @__jglue_Bomb) /   call void @nurl_journal_push_drop2(ptr %r1, ptr null, ptr @__jglue_Bomb)
 
 # (AGORA-2137) …and where it holds a text: it calls itself in place of its glue, as drop__Own.
 enum_and_trait_object_destructors.nu: callee __nurl_fn.drop__Bomb | call void @__nurl_fn.drop_glue__Bomb(%Bomb %r6) => call void @__nurl_fn.drop__Bomb(%Bomb %r6)
@@ -166,7 +165,7 @@ swap __nurl_fn.drop__Bomb | br i1 %r4, label %then_1, label %else_2 => br i1 %r4
 test __nurl_fn.drop__Bomb | %r4 = icmp eq i64 %r3, 7 => %r4 = icmp ne i64 %r3, 7
 
 # The end of its registration twice: the journal has none to take out the second time.
-dup __nurl_fn.drop__Bomb | call void @nurl_journal_forget_slot(ptr %r1) => call void @nurl_journal_forget_slot(ptr %r1) /   call void @nurl_journal_forget_slot(ptr %r1)
+enum_and_trait_object_destructors.nu: dup __nurl_fn.drop__Bomb | call void @nurl_journal_forget_slot(ptr %r1) => call void @nurl_journal_forget_slot(ptr %r1) /   call void @nurl_journal_forget_slot(ptr %r1)
 
 # A type's name where a register should stand: LLVM does not read it.
 register __nurl_fn.drop__Bomb | %r2 = getelementptr %Bomb, ptr %r1, i32 0, i32 0 => %r2 = getelementptr %Bomb, ptr %Bomb, i32 0, i32 0
