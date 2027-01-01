@@ -39,6 +39,7 @@ $ `fbx_textures.nu`
     : i n ( fb_nprops . w d c )
     ? ! . . w d ascii {
         : ( Slice u ) b ( fb_bytes . w d c 0 )
+        // bounded: bytes of the file, one picture at a time; the pool of textures keeps the pixels alone
         ? > ( slice_len [u] b ) 16 { ^ @ ?( Vec u ) { T ( slice_to_vec [u] b ) } } {}
         ^ @ ?( Vec u ) { F }
     } {}

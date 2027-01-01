@@ -22,8 +22,11 @@ $ `fbx_curves.nu`
     : ( Vec i32 ) pvi ( fb_i32s d ( fb_child d rec `PolygonVertexIndex` ) e )
     : i nc ( vec_len [i32] pvi )
     ? | ( fb_bad e ) == nc 0 { ^ m } {}
+    // (what is worked out for its corners: places, normals, tangents, two sets of coordinates, colours, joints)
+    ? ( fb_may e nc 112 ) {} { ^ m }
     // the last corner of a face is written as -1 - its point
     : ( Slice i32 ) pv ( slice_from_vec [i32] pvi )
+    // bounded: asked for with its corners
     : ( Vec i32 ) start ( vec_with_cap [i32] / nc 3 )
     ( vec_push [i32] start # i32 0 )
     : ~ i k 0
@@ -96,6 +99,7 @@ $ `fbx_curves.nu`
     : i n ( vec_len [f32] . t val )
     ? | | | == n 0 != n ( vec_len [f32] . b val ) != n ( vec_len [f32] . . m nrm val )
     | | != # i . t by # i . b by != # i . t by # i . . m nrm by | | > ( vec_len [i32] . t ix ) 0 > ( vec_len [i32] . b ix ) 0 > ( vec_len [i32] . . m nrm ix ) 0 { ^ ( poly_none ) } {}
+    // bounded: as many as its normals, which were asked for
     : ( Vec f32 ) out ( vec_with_cap [f32] * 4 / n 3 )
     : ~ i k 0
     ~ < k / n 3 {
@@ -109,6 +113,7 @@ $ `fbx_curves.nu`
 
 // The material slot of every face.
 @ __slots FbDoc d i rec i nf i slots inout FbState e → ( Vec i32 ) {
+    // bounded: one a face, asked for with its corners
     : ( Vec i32 ) out ( vec_zeroed [i32] nf )
     ? < rec 0 { ^ out } {}
     : ( Vec i32 ) x ( fb_i32s d ( fb_child d rec `Materials` ) e )
@@ -156,8 +161,11 @@ $ `fbx_curves.nu`
     : i nf ( poly_faces m )
     : ( Slice i32 ) co ( slice_from_vec [i32] . m corner )
     : ( Slice i32 ) st ( slice_from_vec [i32] . m start )
+    // bounded: asked for with its corners
     : ( Vec i32 ) sets ( vec_with_cap [i32] nc )
+    // bounded: asked for with its corners
     : ( Vec i32 ) face_of ( vec_zeroed [i32] nc )
+    // bounded: asked for with its corners
     : ( Vec i32 ) after ( vec_zeroed [i32] nc )
     : ~ i k 0
     ~ < k nc { ( vec_push [i32] sets # i32 k ) = k + k 1 }
@@ -206,7 +214,9 @@ $ `fbx_curves.nu`
         = k + k 1
     }
     : PolyAttr flat ( poly_flat_normals m )
+    // bounded: asked for with its corners
     : ( Vec V3 ) sum ( vec_zeroed [V3] nc )
+    // bounded: asked for with its corners
     : ( Vec i32 ) ix ( vec_with_cap [i32] nc )
     = k 0
     ~ < k nc {
@@ -215,6 +225,7 @@ $ `fbx_curves.nu`
         ( vec_put [V3] sum r ( v3_add ( vec_at [V3] sum r ) ( at3 . flat val # i ( vec_at [i32] face_of k ) ) ) )
         = k + k 1
     }
+    // bounded: asked for with its corners
     : ( Vec f32 ) val ( vec_with_cap [f32] * 3 nc )
     ~ x sum { ( push3 val ( v3_unit x ) ) }
     = . m nrm ( poly_attr @ PolyBy { ByCorner } val ix )
@@ -331,6 +342,7 @@ $ `fbx_curves.nu`
     : ( Vec f32 ) v ( fb_f32s d ( fb_child d rec which ) e )
     ? != ( vec_len [f32] v ) * 3 ( vec_len [i32] ix ) { ^ ( vec_new [f32] ) } {}
     ? ( fb_may e np 48 ) {} { ^ ( vec_new [f32] ) }
+    // bounded: asked for just now
     : ( Vec f32 ) out ( vec_zeroed [f32] * 3 np )
     : i ns ( vec_len [f] share )
     : ~ i k 0

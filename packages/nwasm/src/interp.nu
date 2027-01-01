@@ -331,7 +331,29 @@ $ `stdlib/core/slice.nu`
     i next_tid  // thread ids handed to wasi.thread-spawn
     ( Vec GpuHandle ) handles  // what the GPU libraries gave this program
     ( Vec Thread ) joins  // every thread started, joined before the first instance goes
+    // How the program ended, once it has: the halt bit (HALT_*) of the thread
+    // whose trap or proc_exit came first, with its message and code. Every
+    // other thread stops then (__group_over).
+    i over
+    i code
+    ( Vec u ) msg
+    i live  // threads whose code is still running
+    b own  // interp_own_process: the host's process is this program's
 }
+
+// (The guest's atomics: __exec_atomic.)
+: Mutex g_atom_mx ( mutex_new )  // the one atomics lock
+: Cond g_atom_cv ( cond_new )  // where waiters sleep
+: ~ i g_atom_gen 0  // bumped by every notify; a waiter watches it change
+: ~ i g_atom_waiters 0  // sleepers right now, for notify's return value
+
+@ __atom_lock → v { ( mutex_lock g_atom_mx ) }
+
+@ __atom_unlock → v { ( mutex_unlock g_atom_mx ) }
+
+: i HALT_TRAP 1
+: i HALT_EXIT 2
+: i HALT_OVER 4  // another thread ended the program
 
 // A guest's socket. The guest never sees a host pointer: its handle is an
 // index into this table, so a forged one can only miss, and `tcp` keeps it
@@ -361,7 +383,7 @@ $ `stdlib/core/slice.nu`
 @ __group_new → Group {
     : ( Vec NetSlot ) nets ( vec_new [NetSlot] )
     ( vec_push [NetSlot] nets ( __net_free ) )
-    ^ @ Group { nets 1 ( vec_new [GpuHandle] ) ( vec_new [Thread] ) }
+    ^ @ Group { nets 1 ( vec_new [GpuHandle] ) ( vec_new [Thread] ) 0 0 ( vec_new [u] ) 0 F }
 }
 
 // The instance's WASI state, checked out for one call (every other thread's
@@ -532,9 +554,10 @@ unsafe @ __globals_near inout InterpImpl it → v {
     ^ @ WFd { kind ( vec_new [u] ) 0 ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) F F F }
 }
 
-// The first instance ends what the program's threads have in common: it
-// waits for every thread (the guest's own join only proves the thread's BODY
-// finished) and closes the sockets the guest left open.
+// The first instance ends what the program's threads have in common: it waits
+// for every thread (the guest's own join only proves the thread's BODY
+// finished; where the program is over they are on their way out) and closes the
+// sockets the guest left open.
 % Drop InterpImpl {
     @ drop InterpImpl it → v {
         ? . it first { ( __group_end . it group ) } {}
@@ -542,6 +565,17 @@ unsafe @ __globals_near inout InterpImpl it → v {
 }
 
 @ __group_end ( Locked Group ) g → v {
+    : b leaves ( locked_apply [Group b] g \ inout Group x → b { ^ & . x own != . x over 0 } )
+    // A thread in a call of the host's that nothing here ends (a read of the
+    // terminal, a FIFO) goes with the process, where that is the program's.
+    ? & leaves ! ( __group_quiet g 1000 ) {
+        ( env_exit ( locked_apply [Group i] g \ inout Group x → i { ^ ? == . x over HALT_TRAP 1 . x code } ) )
+    } {}
+    ( __group_join g )
+}
+
+// Waits for every thread of the program.
+@ __group_join ( Locked Group ) g → v {
     // A thread that is still running may start another: its handle is in the
     // list before that thread ends, so an empty list is the end of all.
     : ~ b more T
@@ -552,6 +586,44 @@ unsafe @ __globals_near inout InterpImpl it → v {
         }
     }
     ( __net_close_all g )
+}
+
+// The program has ended, by a thread's trap or proc_exit or because its _start
+// has returned: what stands is what came first (T if this did). Who waits is
+// woken, here and in the host's sockets; who computes looks when its budget is
+// renewed (__spent).
+@ __group_over ( Locked Group ) g i how i code ( Vec u ) msg → b {
+    : b first ( locked_apply [Group b] g \ inout Group x → b {
+        ? != . x over 0 { ^ F } {}
+        = . x over how
+        = . x code code
+        = . x msg ( vec_clone [u] msg )
+        ^ T
+    } )
+    ? first {
+        // (`over` stands before the lock is taken: a waiter that has not seen
+        // it sleeps by the time of the wake-up.)
+        ( __atom_wake )
+        ( __net_close_all g )
+    } {}
+    ^ first
+}
+
+@ __is_over ( Locked Group ) g → b { ^ ( locked_apply [Group b] g \ inout Group x → b { ^ != . x over 0 } ) }
+
+// Is no thread's code running, within `ms` milliseconds?
+@ __group_quiet ( Locked Group ) g i ms → b {
+    : i start ( monotonic_ns )
+    ( __atom_lock )
+    : ~ i live ( locked_apply [Group i] g \ inout Group x → i { ^ . x live } )
+    : ~ i left ms
+    ~ & > live 0 > left 0 {
+        : b _w ( cond_wait_ms g_atom_cv g_atom_mx left )
+        = left - ms / - ( monotonic_ns ) start 1000000
+        = live ( locked_apply [Group i] g \ inout Group x → i { ^ . x live } )
+    }
+    ( __atom_unlock )
+    ^ == live 0
 }
 
 // Let go of `it` now rather than at the end of its owner's scope.
@@ -609,10 +681,30 @@ unsafe @ __globals_near inout InterpImpl it → v {
     ^ ( locked_apply [InterpImpl i] . h l \ inout InterpImpl it → i { ^ ?? ( vec_get [i] . it vs k ) { T x → x F → 0 } } )
 }
 
-// Forget a trap and what is left on the value stack: the instance can be
-// called again, its memory, table and globals as they are.
+// Forget a trap, an exit and what is left on the value stack: the instance can be
+// called again, its memory, table and globals as they are. Where the program
+// had ended, its threads are over first.
 @ interp_reset Interp h → v {
-    ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v { = . it halt 0 ( vec_clear [i] . it vs ) } )
+    ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v {
+        = . it halt 0
+        = . it exit_code 0
+        ( vec_clear [u] . it trapmsg )
+        ( vec_clear [i] . it vs )
+        ? ( __is_over . it group ) {
+            ( __group_join . it group )
+            ( locked_update [Group] . it group \ inout Group g → v { = . g over 0 = . g code 0 ( vec_clear [u] . g msg ) } )
+        } {}
+    } )
+}
+
+// The host's process is this program's, as nwasm's own command line has it: a
+// trap or a proc_exit on any thread of it then ends the process, with the
+// guest's code or 1, whatever its other threads are in. Without this the
+// embedder gets the outcome from exec_func, once the first thread has seen it.
+@ interp_own_process Interp h → v {
+    ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v {
+        ( locked_update [Group] . it group \ inout Group g → v { = . g own T } )
+    } )
 }
 
 // Meter execution: at most `n` predecoded records, then trap (--fuel).
@@ -662,7 +754,7 @@ unsafe @ __globals_near inout InterpImpl it → v {
 // step, before any export is invoked.
 @ interp_run_start Interp h → v {
     : i sf ( locked_apply [InterpImpl i] . h l \ inout InterpImpl it → i { ^ . ( module_impl . it modh ) start_func } )
-    ? >= sf 0 { ( exec_func h sf ) } {}
+    ? >= sf 0 { ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v { ( __exec_func it sf ) ( __outcome it F ) } ) } {}
 }
 
 @ __push inout InterpImpl it i v → v { ( vec_push [i] . it vs v ) }
@@ -5730,13 +5822,43 @@ raw @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller_rb
     ^ 0
 }
 
-// The driver's budget is gone, at a back edge. In a metered run that is the
-// end of it (T). Else the budget was only the time to the next look at what
-// is running: stop at the loop's head, for __jit_callee.
-@ __spent inout InterpImpl it → b {
+// The driver's budget is gone, at a back edge or a call. In a metered run that
+// is the end of it (T), and so it is where another thread has ended the
+// program.
+@ __run_over inout InterpImpl it → b {
     ? >= . it fuel 0 { ( __trap it `fuel exhausted` ) ^ T } {}
+    ? & . it shared_mem ( __is_over . it group ) { = . it halt | . it halt HALT_OVER ^ T } {}
+    ^ F
+}
+
+// At a back edge the budget was else only the time to the next look at what is
+// running: stop at the loop's head, for __jit_callee.
+@ __spent inout InterpImpl it → b {
+    ? ( __run_over it ) { ^ T } {}
     = . it osr T
     ^ F
+}
+
+// How many records the driver runs until it looks around; -1 in a metered run,
+// whose fuel is all there is.
+// Fuel is a plain countdown there, never the sentinel: `-1` (unlimited)
+// becomes a budget nothing can outlive, so the per-instruction cost is
+// `dec` + `js` instead of a load, a zero-test, a conditional decrement
+// and a store. Decrement-then-test still executes exactly `fuel`
+// instructions before trapping, and the sentinel is restored on the
+// way out so the field keeps its public meaning.
+@ __look_every inout InterpImpl it → i {
+    ? >= . it fuel 0 { ^ -1 } {}
+    // (A program with threads looks whether one of them has ended it.)
+    ? . it shared_mem { ^ 1048576 } {}
+    ^ ? & ( __jit_on it ) != 0 g_ripe ( __tier_step ) 4611686018427387904
+}
+
+// The driver's budget after a call that spent it: `left` anew, or what it was
+// (`fuel`) where the next loop's head is to look at what is running. Where the
+// run is over, halted; the frames have their positions from the call.
+@ __renew inout InterpImpl it i fuel i left → i {
+    ^ ? & ! ( __run_over it ) . it shared_mem left fuel
 }
 
 // SAFETY: the driver reads and writes a frame's slots and the function's
@@ -5819,17 +5941,8 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
     : ~ * i rbase # *i 0
     : ~ i pc 0
     : ~ i pend 0
-    // Fuel is a plain countdown here, never the sentinel: `-1` (unlimited)
-    // becomes a budget nothing can outlive, so the per-instruction cost is
-    // `dec` + `js` instead of a load, a zero-test, a conditional decrement
-    // and a store. Decrement-then-test still executes exactly `fuel`
-    // instructions before trapping, and the sentinel is restored on the
-    // way out so the field keeps its public meaning.
-    : i fuel0 . it fuel
-    : b looks & & ( __jit_on it ) != 0 g_ripe == 0 . it shared_mem
-    : i step ( __tier_step )
-    : ~ i fuel ? < fuel0 0 ? looks step 4611686018427387904 fuel0
-    : i left ? < fuel0 0 step -1  // the budget once this one is spent
+    : i left ( __look_every it )  // the budget once this one is spent
+    : ~ i fuel ? < left 0 . it fuel left
     // 1 once a call has moved the frame stack: the inner loop then ended at
     // a call, not at the end of the body, so there is nothing to return.
     : ~ i tail 0
@@ -5927,7 +6040,9 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                 = pend . f8 end
                                                                                                                                                                                                                             } {}  // import: nothing moved, continue with the next record
                                                                                                                                                                                                                         }
-                                                                                                                                                                                                                        ? != 0 . it halt { ( __fr_setpos tp r0 ) = tail 1 = pc pend } {}
+                                                                                                                                                                                                                        ? != 0 . it halt { ( __fr_setpos tp r0 ) = tail 1 = pc pend } {
+                                                                                                                                                                                                                            ? < fuel 0 { = fuel ( __renew it fuel left ) ? != 0 . it halt { = tail 1 = pc pend } {} } {}
+                                                                                                                                                                                                                        }
                                                                                                                                                                                                                     } {
                                                                                                                                                                                                                         ? == op 51 { = . rbase ra rb } {  // __R_CONST
                                                                                                                                                                                                                             ? == op 52 { : i gv ?? ( vec_get [i] . it globals rb ) { T x → x F → 0 } = . rbase ra ? == rc 1 ( __w32 gv ) gv } {  // __R_GG (an i32's cell: its low half counts, rj_e_gset)
@@ -6133,7 +6248,9 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 = pend . f8 end
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             } {}  // import: nothing moved, continue with the next record
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         }
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? != 0 . it halt { ( __fr_setpos tp r0 ) = tail 1 = pc pend } {}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? != 0 . it halt { ( __fr_setpos tp r0 ) = tail 1 = pc pend } {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? < fuel 0 { = fuel ( __renew it fuel left ) ? != 0 . it halt { = tail 1 = pc pend } {} } {}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             }
@@ -6289,10 +6406,31 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
         ( __frame_recycle cw )
         = cw nx
     }
-    = . it fuel ? < fuel0 0 -1 ? < fuel 0 0 fuel
+    = . it fuel ? >= left 0 -1 ? < fuel 0 0 fuel
 }
 
-@ exec_func Interp h i fidx → v { ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v { ( __exec_func it fidx ) } ) }
+@ exec_func Interp h i fidx → v {
+    ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v {
+        ( __exec_func it fidx )
+        ( __outcome it & . it shared_mem == fidx ( _module_export_func ( module_impl . it modh ) `_start` ) )
+    } )
+}
+
+// What the first instance's call came to is what the program came to. Its trap
+// or proc_exit ends the other threads, and so does a return from _start
+// (`command`); any other export may return and leave its threads to their work.
+// What a thread ended the program with stands where it came first, and is told
+// of here.
+@ __outcome inout InterpImpl it b command → v {
+    ? ! . it shared_mem { ^ v } {}
+    : i how ? == . it halt 0 ? command HALT_EXIT 0 & . it halt | HALT_TRAP HALT_EXIT
+    : b mine & != how 0 ( __group_over . it group how . it exit_code . it trapmsg )
+    ? | mine ! ( __is_over . it group ) { ^ v } {}
+    : ( Locked Group ) g ( Locked_share [Group] . it group )
+    = . it halt ( locked_apply [Group i] g \ inout Group x → i { ^ . x over } )
+    = . it exit_code ( locked_apply [Group i] g \ inout Group x → i { ^ . x code } )
+    = . it trapmsg ( locked_apply [Group ( Vec u )] g \ inout Group x → ( Vec u ) { ^ ( vec_clone [u] . x msg ) } )
+}
 
 // Perform a call from the register driver: `argbase` is the caller slot of
 // the first argument (and the destination of the results). Imports bridge
@@ -7491,7 +7629,7 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     }
     // Only a wait with nothing else to report actually sleeps.
     ? & == nev 0 >= sleep_ns 0 {
-        ? > sleep_ns 0 { ( sleep_ms / + sleep_ns 999999 1000000 ) } {}
+        ? > sleep_ns 0 { ( __guest_sleep it / + sleep_ns 999999 1000000 ) } {}
         // Report every clock subscription as fired: they all shared the
         // one wait, and the shortest of them has certainly elapsed.
         : ~ i j 0
@@ -8271,12 +8409,14 @@ raw @ __net_span inout InterpImpl it i off i len → s {
 // they open and close sockets at once, and each step on the table is one
 // under its lock. No host call that can block is made while it is held.
 
-// A slot for host handle h; its index, 0 when h is none.
+// A slot for host handle h; its index, 0 when h is none. A socket opened while
+// the program ended may have missed the closing of them all (__group_over): it
+// is closed here, and the guest gets none.
 @ __net_reg inout InterpImpl it i h b tcp b listener → i {
     ? == h 0 { ^ 0 } {}
     : NetSlot x @ NetSlot { h tcp listener 1 0 ( vec_new [u] ) ( vec_new [Mutex] ) }
     ? ! tcp { ( vec_push [Mutex] . x peer ( mutex_new ) ) } {}
-    ^ ( locked_apply [Group i] . it group \ inout Group g → i {
+    : i idx ( locked_apply [Group i] . it group \ inout Group g → i {
         : i n ( vec_len [NetSlot] . g nets )
         : ~ i k 1
         ~ < k n {
@@ -8286,6 +8426,9 @@ raw @ __net_span inout InterpImpl it i off i len → s {
         ( vec_push [NetSlot] . g nets x )
         ^ n
     } )
+    ? ! ( __is_over . it group ) { ^ idx } {}
+    ( __net_let_go . it group idx -1 T )
+    ^ 0
 }
 
 // One host call on a socket: while this lives, `h` is a live host handle of
@@ -8651,20 +8794,30 @@ unsafe @ __net_dispatch inout InterpImpl it ( Vec u ) field → b {
             ( vec_push [i] . child vs start_arg )
             ( __exec_func child fidx )
         } {}
-        // A trap kills only this thread, so it has to be reported here or
-        // it is silent: the guest's join just never completes.
-        ? ( __interp_trapped child ) {
-            ( nurl_eprint `nwasm: thread trap: ` )
-            ( nurl_eprintln ( string_data ( bytes_to_str . child trapmsg ) ) )
-        } {}
         ( __interp_flush child )
+        // Its trap or proc_exit is the program's, as wasi-threads has it.
+        : i how & . child halt | HALT_TRAP HALT_EXIT
+        ? & != how 0 ( __group_over grp how . child exit_code . child trapmsg ) {
+            ? ( locked_apply [Group b] grp \ inout Group g → b { ^ . g own } ) {
+                ? == how HALT_EXIT { ( env_exit . child exit_code ) } {}
+                ( nurl_eprint `nwasm: trap: ` )
+                ( nurl_eprintln ( string_data ( bytes_to_str . child trapmsg ) ) )
+                ( env_exit 1 )
+            } {}
+        } {}
+        ( locked_update [Group] grp \ inout Group g → v { = . g live - . g live 1 } )
+        ( __atom_wake )
     }
+    ( locked_update [Group] grp \ inout Group g → v { = . g live + . g live 1 } )
     ^ ?? ( thread_spawn body ) {
         T t → {
             ( locked_update [Group] grp \ inout Group g → v { ( vec_push [Thread] . g joins t ) } )
             tid
         }
-        F e → -1
+        F e → {
+            ( locked_update [Group] grp \ inout Group g → v { = . g live - . g live 1 } )
+            -1
+        }
     }
 }
 
@@ -8820,15 +8973,6 @@ unsafe @ __net_dispatch inout InterpImpl it ( Vec u ) field → b {
 // names: spurious wakeups are explicitly allowed, and the guest already
 // re-tests its condition in a loop.
 
-: Mutex g_atom_mx ( mutex_new )  // the one atomics lock
-: Cond g_atom_cv ( cond_new )  // where waiters sleep
-: ~ i g_atom_gen 0  // bumped by every notify; a waiter watches it change
-: ~ i g_atom_waiters 0  // sleepers right now, for notify's return value
-
-@ __atom_lock → v { ( mutex_lock g_atom_mx ) }
-
-@ __atom_unlock → v { ( mutex_unlock g_atom_mx ) }
-
 // Natural alignment is required by the spec: an unaligned atomic traps
 // rather than being emulated.
 @ __atom_check inout InterpImpl it i ea i w → b {
@@ -8844,6 +8988,31 @@ unsafe @ __net_dispatch inout InterpImpl it ( Vec u ) field → b {
     ^ & v - << 1 * 8 w 1
 }
 
+// Wakes every waiter, for each to look at what it waits for.
+@ __atom_wake → v {
+    ( __atom_lock )
+    = g_atom_gen + g_atom_gen 1
+    ( cond_broadcast g_atom_cv )
+    ( __atom_unlock )
+}
+
+// Sleeps `ms` milliseconds: less where the program ends meanwhile.
+@ __guest_sleep inout InterpImpl it i ms → v {
+    ? ! . it shared_mem { ( sleep_ms ms ) ^ v } {}
+    : i start ( monotonic_ns )
+    : ( Locked Group ) g ( Locked_share [Group] . it group )
+    ( __atom_lock )
+    : ~ b over ( __is_over g )
+    : ~ i left ms
+    ~ & ! over > left 0 {
+        : b _w ( cond_wait_ms g_atom_cv g_atom_mx ? > left 3600000 3600000 left )
+        = left - ms / - ( monotonic_ns ) start 1000000
+        = over ( __is_over g )
+    }
+    ( __atom_unlock )
+    ? over { = . it halt | . it halt HALT_OVER } {}
+}
+
 @ __atom_notify i count → i {
     ( __atom_lock )
     = g_atom_gen + g_atom_gen 1
@@ -8857,6 +9026,7 @@ unsafe @ __net_dispatch inout InterpImpl it ( Vec u ) field → b {
 // `timeout` is nanoseconds, negative for "no timeout".
 @ __atom_wait inout InterpImpl it i ea i w i expected i timeout → i {
     ( __atom_lock )
+    ? ( __is_over . it group ) { ( __atom_unlock ) = . it halt | . it halt HALT_OVER ^ 0 } {}
     : i cur ( __mem_load it ea w 0 )
     ? != cur ( __atom_mask expected w ) { ( __atom_unlock ) ^ 1 } {}
     : i g0 g_atom_gen
@@ -8871,7 +9041,9 @@ unsafe @ __net_dispatch inout InterpImpl it ( Vec u ) field → b {
         }
     }
     = g_atom_waiters - g_atom_waiters 1
+    : b over ( __is_over . it group )  // what woke it may be the program's end
     ( __atom_unlock )
+    ? over { = . it halt | . it halt HALT_OVER } {}
     ^ res
 }
 

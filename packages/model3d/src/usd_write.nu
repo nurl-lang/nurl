@@ -25,6 +25,7 @@ $ `deps/scene3d/src/scene3d.nu`
 $ `flat.nu`
 $ `textscan.nu`
 $ `fbx_keys.nu`
+$ `budget.nu`
 
 // Time codes a second.
 : f USD_RATE 24.0
@@ -714,7 +715,7 @@ $ `fbx_keys.nu`
         Step → { : ~ i k 1 ~ < k ( vec_len [f] . m times ) { ( vec_push [f] t - ( vec_at [f] . m times k ) 1.0e-5 ) = k + k 1 } }
         _ → {}
     }
-    : ~ KeyRoom room ( key_room * 8 ( vec_len [f] . m values ) )
+    : ~ Budget room ( budget_from PACKED_LEAST * 8 ( vec_len [f] . m values ) )
     : b turn ?? . m what { Turn → T _ → F }
     ^ ( keys_make t width F room \ f x → ( Vec f ) {
         : ( Vec f ) v ( motion_at m x width )
@@ -1102,7 +1103,7 @@ $ `fbx_keys.nu`
     ? moves {} { ( vec_push [f] t 0.0 ) }
     : ( Vec Trs ) all ( vec_new [Trs] )
     ? & moves carried {
-        : ~ KeyRoom room ( key_room * * 2 ( vec_len [f] t ) + 1 * 10 nj )
+        : ~ Budget room ( budget_from PACKED_LEAST * * 2 ( vec_len [f] t ) + 1 * 10 nj )
         : Keys k ( keys_make t * 10 nj T room \ f x → ( Vec f ) {
             : ( Vec Trs ) at ( __joints_at few up 0 x )
             : ( Vec f ) o ( vec_with_cap [f] * 10 nj )

@@ -42,11 +42,11 @@ unless marked "on demand".
 | `fromnurlc.py` | nurlc's core IR read into the form `check.py` checks |
 | `derive.py` | the summary of a library function whose body crosses the raw boundary, from the walk's `sum` lines, where nurlc declares none |
 | `RULES.md` | the rules `check.py` checks and the engine applies, each with where docs/MEMORY.md states it |
-| `run.py` | runs hole probes (`tools/fuzz/holes/`) and compares each verdict with the probe's `// map:` line |
+| `run.py` | runs hole probes (`tools/fuzz/holes/`) and compares each verdict with the probe's `// map:` line (all of them nightly) |
 | `disagree.tsv` | the probes whose `// map:` verdict the rules do not give, and how (false reject, false accept) |
 | `subset.txt` | the probes with no closures, traits, threads, `Rc` or generic definitions |
 | `show.py` | one program: its verdict, errors and summaries; `--trace FN` the state after each statement |
-| `engcmp.py` | the engine in nurlc against this checker: verdicts over the probes, and how each reads every type |
+| `engcmp.py` | the engine in nurlc against this checker: verdicts over the probes, and how each reads every type (the verdicts nightly) |
 | `sumcmp.py` | the core IR's `sum` lines, which nurl-cert reads, against what the engine in nurlc says of the same functions: 0 words missing (AGORA-1830; nightly) |
 | `diagcmp.py` | the engine's diagnostics against the walk's goldens (compiler/tests): the same line, another, none |
 
@@ -54,7 +54,7 @@ unless marked "on demand".
 (run by `build.sh`, through `show.py` when python3 is there) checks, in the
 engine and in `check.py`, that the line a use of an ended loan names as
 where the loan ended is on a path that reaches the use. The other scripts
-run on demand:
+run on demand, and those marked so nightly (certify-coverage.yml):
 
 ```
 cd tools/ncore
@@ -73,9 +73,14 @@ PYTHONUTF8=1 python diagcmp.py --jobs 8 --tsv out.tsv # is the engine's first fi
 the repository root (`tools/fuzz/holes/<name>`).
 
 `--all` ends by comparing with `disagree.tsv`: a probe that agrees now is
-progress, and one that joined the list is named and fails the run.
+progress, and one that joined the list, or disagrees in another way than
+listed, is named and fails the run.
 `--write-list` rewrites the whole list from that run, new disagreements
-included, without reporting them: read a run without it first. A rule changed here is changed in the
+included, without reporting them: read a run without it first. A false
+accept there is not always a rule that is missing here: nurlc refuses some
+programs for what its code generation cannot release, after the engine has
+accepted them (a raw string a closure makes for a library function to keep, a
+part lent out of a temporary), and then the engine and this checker agree. A rule changed here is changed in the
 engine, and the other way round: `engcmp.py` is what says they are still
 one table.
 
