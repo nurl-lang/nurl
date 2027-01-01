@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """The engine in nurlc against the reference checker.
 
-`nurlc --emit-core --engine` prints, after the IR, what the engine built
+`nurlc --engine` prints, after the IR, what the engine built
 into the compiler says: `ety` lines (how it reads each type), `eng err`
 lines (a finding: function, line, message) and one `eng verdict` line
 (`runs-clean`, `rejected`, or `skip` with the reason).
@@ -15,11 +15,12 @@ lines (a finding: function, line, message) and one `eng verdict` line
         against the reference checker's verdict recorded there
 
 (NURLC=<binary>; NCORE_ENGCMP_TIMEOUT=<seconds> per program, default 300.)
-Exit status 1 if anything differs.  With --verdicts, a program the engine
-did not finish (a timeout, nurlc killed or crashing, no `eng verdict`
+Exit status 1 if a type is read differently.  With --verdicts, a program the
+engine did not finish (a timeout, nurlc killed or crashing, no `eng verdict`
 line) is no verdict: it is listed apart as "did not run", never counted as
-agreeing or differing, and the exit status is 2 if any did (1 still wins
-when a verdict differs).  Every difference is listed, sorted, so two runs
+agreeing or differing, and the exit status is 2 if any did, whatever else
+differs.  It is 3 if every program got its verdict and some differ: not 1,
+which Python gives for an exception of this script.  Every difference is listed, sorted, so two runs
 on one compiler print the same lines (AGORA-912).
 """
 
@@ -42,7 +43,7 @@ TIMEOUT = int(os.environ.get("NCORE_ENGCMP_TIMEOUT") or "300")
 
 def emit(path):
     nurlc = os.environ.get("NURLC") or os.path.join(ROOT, "build", "nurlc")
-    r = subprocess.run([nurlc, "--emit-core", "--engine", path], cwd=ROOT, capture_output=True, text=True,
+    r = subprocess.run([nurlc, "--engine", path], cwd=ROOT, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=TIMEOUT)
     return r.returncode, r.stdout, r.stderr
 
@@ -207,7 +208,7 @@ def verdicts(results, jobs):
         print(f"{name}: did not run: {why}")
     print(f"engcmp: {same} of {same + len(differ)} programs get the reference's verdict"
           + (f"; {len(norun)} did not run (no verdict, not compared)" if norun else ""))
-    return 1 if differ else (2 if norun else 0)
+    return 2 if norun else (3 if differ else 0)
 
 
 def main(argv):

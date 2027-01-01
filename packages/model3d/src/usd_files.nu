@@ -50,6 +50,7 @@ $ `usd_crate.nu`
         : i n ( vec_len [String] out )
         ? & > n 0 == 0 ( nurl_str_eq ( string_data ( vec_at [String] out - n 1 ) ) `..` ) { : b _t ( vec_truncate [String] out - n 1 ) ^ } {}
     } {}
+    // bounded: the parts of one path
     ( vec_push [String] out ( string_clone part ) )
 }
 

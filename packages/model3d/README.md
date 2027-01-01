@@ -177,11 +177,11 @@ read is not one to trust with that. The same picture under several names is read
 once, and so is a library of materials; a picture that is asked for in so many ways that it would unfold to far more than
 the file holds is refused (glTF) or left without pixels (OBJ, Collada, 3MF).
 
-What a glTF, FBX, OBJ, STL, PLY or splat file decides the size of is asked for in one place,
-`src/budget.nu`: 16 MB (256 MB for FBX, whose arrays are packed), and 64 bytes for each byte of
-the file. Pixels are counted by themselves. A line in those readers that
-makes a vector or a copy by itself says what bounds it, and `tests/bounded.sh` finds one that
-does not. The readers of the other formats count what they make by themselves.
+What a file decides the size of is asked for in one place, `src/budget.nu`: 16 MB (64 MB for 3MF
+and 256 MB for FBX and USD, which are packed), and 64 bytes for each byte of the file. Pixels are counted
+by themselves. A line in a reader that makes a vector or a copy by itself says what bounds it, and
+`tests/bounded.sh` finds one that does not. How fine USD's smooth surfaces get is bounded
+separately: they stay coarser where they would take more than 64 MB and 16 bytes for each byte.
 
 ## Command line
 

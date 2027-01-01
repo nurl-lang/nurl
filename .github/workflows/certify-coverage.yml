@@ -10,7 +10,8 @@ name: certify-coverage
 # regenerates formal/README.md's table with `coverage.sh certify all
 # --readme`. The drop validation of every program runs beside it (tv_tree.sh),
 # and the core IR's `sum` lines are held against the ownership engine
-# (sumcmp.py). nurl-cert's own certificate is a job here too.
+# (sumcmp.py), and both against the reference checker (run.py, engcmp.py).
+# nurl-cert's own certificate is a job here too.
 
 on:
   schedule:
@@ -87,6 +88,15 @@ jobs:
       - name: The core IR's summaries say what the ownership engine does (AGORA-1830)
         if: ${{ matrix.part == 'rest' && !cancelled() }}
         run: python3 tools/ncore/sumcmp.py
+      # Every hole probe under the reference checker, against disagree.tsv. A
+      # new one that disagrees fails the run: read it, then `--write-list`.
+      - name: The reference checker's verdicts are the ones listed (AGORA-1450)
+        if: ${{ matrix.part == 'rest' && !cancelled() }}
+        run: python3 tools/ncore/run.py --all --jobs 4
+      # (3: every one got its verdict, and some differ, which it prints.)
+      - name: The ownership engine gives every probe a verdict (AGORA-1450)
+        if: ${{ matrix.part == 'rest' && !cancelled() }}
+        run: python3 tools/ncore/engcmp.py --verdicts --jobs 4 || [ $? -eq 3 ]
       - name: Coverage
         if: ${{ !cancelled() }}
         env:

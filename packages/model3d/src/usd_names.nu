@@ -230,6 +230,7 @@ $ `stdlib/std/hash_keyed.nu`
 }
 
 @ us_names → UsNames {
+    // bounded: 1024
     : ~ UsNames n @ UsNames { ( vec_new [String] ) ( vec_zeroed [i] 1024 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( map_new [i i] ) }
     ( vec_push [String] . n text ( string_new ) )
     ( __fixed n `default timeSamples connectionPaths targetPaths interpolation elementSize references payload inheritPaths` )
@@ -309,6 +310,7 @@ $ `stdlib/std/hash_keyed.nu`
 
 @ __more_slots inout UsNames n → v {
     : i size * 2 ( vec_len [i] . n slot )
+    // bounded: two or four for each name of the file
     : ( Vec i ) slot ( vec_zeroed [i] size )
     : ~ i k 1
     ~ < k ( vec_len [String] . n text ) {
@@ -321,11 +323,13 @@ $ `stdlib/std/hash_keyed.nu`
 }
 
 // …as what a thing in a scene is called.
+// bounded: one name; what it is kept for asks for it
 @ us_text_name UsNames n i name → String { ^ ( _tx_name ( string_bytes ( us_text n name ) ) ) }
 
 @ us_text_len UsNames n i name → i { ^ ? & > name 0 < name ( vec_len [String] . n text ) ( string_len ( vec_at [String] . n text name ) ) 0 }
 
 @ us_text UsNames n i name → String {
+    // bounded: one name, to look at it
     ^ ? & > name 0 < name ( vec_len [String] . n text ) ( string_clone ( vec_at [String] . n text name ) ) ( string_new )
 }
 

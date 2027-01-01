@@ -8,11 +8,12 @@ $ `stdlib/core/string.nu`
 $ `stdlib/std/hashmap.nu`
 $ `stdlib/std/hash_keyed.nu`
 $ `usd_names.nu`
+$ `budget.nu`
 
-// What went wrong first, and how many bytes values may still unfold to.
-: UsState { String why i room }
+// What went wrong first, and what the file may still ask for. (Its tables are packed.)
+: UsState { String why Budget ask }
 
-@ us_state i size → UsState { ^ @ UsState { ( string_new ) + 268435456 * 64 size } }
+@ us_state i size → UsState { ^ @ UsState { ( string_new ) ( budget_from PACKED_LEAST size ) } }
 
 @ us_bad UsState e → b { ^ > ( string_len . e why ) 0 }
 
@@ -27,9 +28,9 @@ $ `usd_names.nu`
 
 @ us_may inout UsState e i n i width → b {
     ? ( us_bad e ) { ^ F } {}
-    ? | < n 0 > n / . e room width { ( us_fail e `it unfolds to far more than the file holds` ) ^ F } {}
-    = . e room - . e room * n width
-    ^ T
+    ? ( budget_may . e ask n width ) { ^ T } {}
+    ( us_fail e `it unfolds to far more than the file holds` )
+    ^ F
 }
 
 : | UsHow { UsOver UsDef UsClass UsVariant }
