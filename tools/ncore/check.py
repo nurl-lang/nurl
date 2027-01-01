@@ -66,6 +66,11 @@ def ep_fold(hp, most):
     return fold_onto(hp[:min(clo_step(hp), most - 1)], hp[inner:], most)
 
 
+def sum_path_cut(p):
+    """May a path a summary keeps (sum_held_path) have been longer?"""
+    return len(p) == (6 if clo_step(p) >= 0 else 3)
+
+
 def sum_held_path(hp, l=None):
     """A held path as a summary keeps it: three steps, and where it goes through a closure
     six, for the closure's mark and for what it holds alike."""
@@ -5515,10 +5520,10 @@ class FnCheck:
                 # by a literal the callee hands back, `^ \ → v { ( f ) }`, is
                 # that same closure: its environment, the handles it holds of
                 # what it captured, comes back with it; agora #838)
-                whole_clo = (not path and ops[k][0] == "v" and not ops[k][2]
+                whole_clo = (not path and all(e.startswith("^") for e in dpath) and ops[k][0] == "v" and not ops[k][2]
                              and self.fn.vars[ops[k][1]].ty is not None
                              and self.fn.vars[ops[k][1]].ty[0] == "closure")
-                sub = held_stored(self.held_of_copy(avs[k].held, name), tuple(path), 0, 0 if len(dpath) == 3 else 1, dpath)
+                sub = held_stored(self.held_of_copy(avs[k].held, name), tuple(path), 0, 0 if sum_path_cut(dpath) else 1, dpath)
                 held |= hroot(sub if whole_clo else self.closure_owned(sub), dpath)
                 if not path and not dpath and avs[k].own == "L" and dest_vid is not None:
                     ty = self.fn.vars[dest_vid].ty

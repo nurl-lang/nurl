@@ -6,3 +6,4 @@
 ### Fixed
 
 - **A closure that may be one of several releases each capture once** (AGORA-2254). One after the other, the drop of a capture they share was refused for what its own first release had changed.
+- **A closure parameter that a function keeps in a field, an element or a payload of its result may outlive what it captured** (AGORA-2254). Whoever stores a closure copies in what it captured, and what the closures in it captured, all the way down; the compiler knew it of the outermost one only and refused `@ Device { base \ → i { ^ ( send ) } }` handed back, once what `send` had captured was gone.

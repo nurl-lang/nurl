@@ -25885,6 +25885,13 @@ inline @ st_nextv i st i v → i {
     ^ F
 }
 
+// Is every step of `p` a closure's capture?
+@ __ep_all_cap i p → b {
+    : ~ i q p
+    ~ != q 0 { ? ! ( ee_is_cap ( ep_last q ) ) { ^ F } {} = q ( ep_parent q ) }
+    ^ T
+}
+
 // What a closure kept by an owner - stored into a container, a field or
 // a literal, or handed back - holds: it copies in every capture it held
 // a handle of that has a copy, so only what it cannot copy, the views
@@ -25930,15 +25937,14 @@ inline @ st_nextv i st i v → i {
         // adopts those it captured too, all the way down: AGORA-1220, AGORA-1989)
         : ~ b inner F
         : ~ i o 0
-        ~ && && || || ret self >= dpath 0 ! inner < o nb {
+        ~ && && || ret self ! inner < o nb {
             : i ob ( wv_at bases * o 2 )
             ? & & < ( ep_len ob ) ( ep_len base ) ( ep_prefix ob base ) ( ee_is_cap ( ep_at base ( ep_len ob ) ) ) { = inner T } {}
             = o + o 1
         }
-        ? >= dpath 0 {
-            : i full ( ep_cat dpath base )
-            ? | == ( ep_len full ) 0 ( ee_is_cap ( ep_last full ) ) { = inner T } {}
-        } {}
+        // (…and there is an owner where anything on the way is a field, an element or a
+        // payload: of the result, or of what a closure in it captured)
+        ? >= dpath 0 { ? ( __ep_all_cap ( ep_cat dpath base ) ) { = inner T } {} } {}
         // (a body the engine does not walk: nothing is known of its captures)
         ? & ! inner ( ef_walked f ) {
             : i bl ( ep_len base )
@@ -32510,7 +32516,7 @@ inline @ st_nextv i st i v → i {
                     // argument holds - vec_pop's `#T0 0 * held` of a Vec of
                     // Trees, AGORA-1364)
                     : b roomless & have_dest ( et_held_roomless ( eng_ty_at ( fv_ty dest ) dpath ) )
-                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_stored ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) rpath 0 ? == ( ep_len dpath ) 3 0 1 dpath ) dpath F F ) dpath ) ) } {}
+                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_stored ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) rpath 0 ? ( sum_path_cut dpath ) 0 1 dpath ) dpath F F ) dpath ) ) } {}
                     ? & & & == rpath 0 == dpath 0 == ( av_own av ) OW_L have_dest {
                         ? ( et_is_view ( fv_ty dest ) ) {
                             // a copy of a view is that view
@@ -39899,6 +39905,9 @@ inline @ st_nextv i st i v → i {
     ? ( el_is_text ( he_loan he ) ) { ^ ( ep_take hp 6 ) } {}
     ^ ? == 0 & ( ep_flags hp ) EPF_CAP ( ep_take hp 3 ) ( ep_fold hp 6 )
 }
+
+// May such a path have been longer?
+@ sum_path_cut i p → b { ^ == ( ep_len p ) ? == 0 & ( ep_flags p ) EPF_CAP 3 6 }
 
 // The run of function `f` under the summaries as they stand: its
 // findings are recorded if `final`, and its summary is merged into the
