@@ -592,7 +592,7 @@ function pads(dt) {
 }
 addEventListener('wheel', e => { if (document.pointerLockElement === canvas) speed = clamp(speed * Math.exp(-e.deltaY * 0.0012), 1.5, 600); }, { passive: true });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); alive = false; stop('The graphics card was reset. Load the page again.'); });
-(async () => { await fetch_world(); if (stopped) return; for (const p of programs) p.done(); fixed(); plant(); place(); tree_at = tree_at.slice(); K = K.slice(); raw = null; seen_last = last = performance.now(); if (fit.on) { if (fit.known) set_pace(await pace()); else await fit_now(); } if (stopped) return; alive = true; if (!ask.get('bench')) ping(); if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else { if (ask.get('mode') === 'run') { if (ask.get('at')) set_mode(true); else at_home(); } if (ask.get('at')) begin(); else sheet(); } requestAnimationFrame(loop); })();
+(async () => { await fetch_world(); if (stopped) return; for (const p of programs) p.done(); fixed(); plant(); place(); tree_at = tree_at.slice(); K = K.slice(); raw = null; seen_last = last = performance.now(); if (fit.on) { if (fit.known) set_pace(await screen_pace()); else await fit_now(); } if (stopped) return; alive = true; if (!ask.get('bench')) ping(); if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else { if (ask.get('mode') === 'run') { if (ask.get('at')) set_mode(true); else at_home(); } if (ask.get('at')) begin(); else sheet(); } requestAnimationFrame(loop); })();
 </script>
 `
 }

@@ -41,7 +41,7 @@ function time_there(view, q, enough) {
 }
 const next_picture = () => new Promise(y => requestAnimationFrame(y));
 // The screen's own pace with nothing to do, ms.
-async function pace() { const gaps = []; let t = await next_picture(); for (let k = 0; k < 14; k++) { const u = await next_picture(); gaps.push(u - t); t = u; } gaps.sort((a, b) => a - b); return gaps[7]; }
+async function screen_pace() { const gaps = []; let t = await next_picture(); for (let k = 0; k < 14; k++) { const u = await next_picture(); gaps.push(u - t); t = u; } gaps.sort((a, b) => a - b); return gaps[7]; }
 // How many of the screen's pictures one of ours lasts, so that there are sixty a second and they come evenly. Where
 // all there is fits into one of the screen's, there is one for each.
 const ROOM = 0.8; function set_pace(period) {
@@ -52,7 +52,7 @@ async function fit_now() {
     if (fit.busy) return; fit.busy = true; const was = { eye: eye.slice(), yaw, pitch, fade, under, title: $('title').textContent, note: $('note').textContent, sheet: $('sheet').className, bar: $('bar').hidden, shown: ['modes', 'keys', 'touch', 'more'].filter(k => !$(k).hidden) }; for (const k of was.shown) $(k).hidden = true; under = 0; fade = 1; eager = true;
     $('sheet').hidden = false; $('sheet').className = 'wait'; $('title').textContent = 'Optimal settings'; $('bar').hidden = false; const show = part => { if (!stopped) far(part, 'Trying how much this machine can draw at 60 pictures a second'); }; show(0.05);
     try {
-        const period = await pace(), even = Math.max(1, Math.floor(17.2 / period)) * period, views = hard_views();
+        const period = await screen_pace(), even = Math.max(1, Math.floor(17.2 / period)) * period, views = hard_views();
         const most = async (q, enough) => { let ms = 0; for (const v of views) { if (stopped) return Infinity; ms = Math.max(ms, time_there(v, q, enough)); await next_picture(); if (ms > 1.6 * enough) break; } return ms; };
         const search = async (lo, hi, room) => { for (let k = 0; k < 6; k++) { const q = (lo + hi) / 2; if (await most(q, room) <= room) lo = q; else hi = q; show(0.3 + 0.1 * k); } return lo; };
         // (a fifth is left over, for what moves and for what else the machine does)
@@ -79,9 +79,9 @@ function had_fit() {
 function fit_step(ms) {
     const d = fit.q - fit.at; if (d) fit_to(Math.abs(d) < 0.003 ? fit.q : fit.at + Math.sign(d) * Math.min(Math.abs(d), 0.0001 * Math.min(ms, 100)));
     if (ms > 250 || document.hidden || map_open()) { fit.n = fit.late = fit.sum = 0; fit.raw.length = 0; return; } if (ms > 1.4 * fit.goal) fit.late++; fit.sum += ms; if (++fit.n < 90) return;
-    // (the page may have been moved to another screen: its quickest pictures tell its pace, for a screen does not
-    // wait with those in which nothing is drawn)
-    const raw = fit.raw.sort((a, b) => a - b)[fit.raw.length >> 3] || fit.period; fit.raw = []; const other = raw > 1.4 * fit.period || raw < fit.period / 1.4; if (other) set_pace(raw);
+    // (the page may have been moved to another screen: its quickest pictures tell its pace. Where even those are slower
+    // than any screen is, it is the machine that cannot keep up, and that is for what follows)
+    const raw = fit.raw.sort((a, b) => a - b)[fit.raw.length >> 3] || fit.period; fit.raw = []; const other = raw < 17.5 && (raw > 1.4 * fit.period || raw < fit.period / 1.4); if (other) set_pace(raw);
     const late = fit.late / fit.n, mean = fit.sum / fit.n / fit.goal, now = performance.now(), full = Math.max(gpu, cpu) / fit.goal; fit.n = fit.late = fit.sum = 0; if (other) return;
     if ((late > 0.12 || mean > 1.1) && (!clock || full > 0.8) || clock && full > 0.98) { if (now - fit.rose < 9000) { fit.lid = fit.q - 0.04; fit.lid_to = now + 120000; } fit.q = Math.max(0, fit.q - (late > 0.5 || full > 1.3 ? 0.12 : 0.05)); fit.calm = 0; return; }
     if (now > fit.lid_to) fit.lid = 1; if (late < 0.03 && mean < 1.05 && (!clock || full < 0.8)) fit.calm++; else fit.calm = 0; if (fit.calm >= 6 && fit.q < Math.min(fit.best, fit.lid)) { fit.q = Math.min(fit.best, fit.lid, fit.q + 0.03); fit.rose = now; fit.calm = 3; }

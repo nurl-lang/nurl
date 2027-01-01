@@ -105,6 +105,9 @@ if command -v curl >/dev/null 2>&1; then
     if command -v node >/dev/null 2>&1; then
         sed -n '/^<script>$/,/^<\/script>/p' fly.html | sed 's/^<\/*script>.*//' >fly.js
         node --check fly.js || no "the page's script does not parse"
+        # (the page's scripts share their names, and of two functions of one name the later one takes the place of the other)
+        twice=$(sed -n 's/^\(async \)\{0,1\}function \([A-Za-z_0-9]*\).*/\2/p' fly.js | sort | uniq -d)
+        [ -z "$twice" ] || no "two functions of one name: $twice"
         # what the optimal settings take away first is what is far, and the sharpness last
         { echo "const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), devicePixelRatio = 3;"; sed -n '/^function levels(q) {/,/^}/p' fly.js; cat <<'JS'
 const names = ['wood', 'trees', 'water', 'grass', 'floor', 'dots', 'scale'], half = {}, all = levels(1), none = levels(0); let was = all;
