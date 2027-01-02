@@ -32,7 +32,7 @@ const house_by = (x, z) => houses.find(h => Math.abs(h.x - x) < 6 && Math.abs(h.
 // hold on to, rock has edges up to some fifty degrees.
 // (what a map draws as a cliff nobody gets up without a rope, though the land is laid out in squares too wide to have it as
 // steep as it is: there, and only there, is the ground of a map's land all rock)
-const holds = (x, z) => { const rock = rock_at(x, z); return 2.6 - 1.35 * step(0.35, 0.65, rock) - (W.from ? 0.65 * step(0.96, 0.99, rock) : 0); };
+const holds = (x, z) => { const rock = rock_at(x, z); return 2.6 - 1.35 * step(0.35, 0.65, rock) - (W.seed >= FIRST_MAP ? 0.65 * step(0.96, 0.99, rock) : 0); };
 // A trunk over a place: how high its back is there, and its underside. One with half a metre under it is gone under.
 const BREAST = 1.05, CRAWL = 0.5, across = ([lx, ly, lz, u, v, far, rise, r0, r1, flat, bends], x, z) => { const dx = x - lx, dz = z - lz, on_it = dx * u + dz * v; if (on_it < 0 || on_it > far) return null; const k = 4 * on_it / far, i = Math.min(3, Math.floor(k)), bent = bends ? bends[i] + (bends[i + 1] - bends[i]) * (k - i) : 0, r = r0 + (r1 - r0) * on_it / far, off = (dz * u - dx * v - bent) / (r + 0.06), axis = ly + rise * on_it; return Math.abs(off) >= 1 ? null : [axis + r * flat * Math.sqrt(1 - off * off), axis - r]; };
 // How high feet get at a place before one knocks against a trunk that one is under.

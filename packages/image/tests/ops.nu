@@ -155,11 +155,14 @@ $ `src/image.nu`
     ~ < k ( vec_len [u] png ) {
         ? == k 33 { : ~ i j 8 ~ < j 33 { ( vec_push [u] twice ( vec_at [u] png j ) ) = j + j 1 } } {}
         ( vec_push [u] twice ( vec_at [u] png k ) )
+        // (before the last piece, which is twelve bytes)
+        ? == k - ( vec_len [u] png ) 12 { : ~ i j 8 ~ < j 33 { ( vec_push [u] late ( vec_at [u] png j ) ) = j + j 1 } } {}
         ? | < k 8 >= k 33 { ( vec_push [u] late ( vec_at [u] png k ) ) } {}
         = k + k 1
     }
     ( check ?? ( image_decode png ) { T _ → T F → F } `a PNG with its head is read` )
     ( check ?? ( image_decode twice ) { T _ → F F → T } `one with two heads is not` )
+    ( check == ( vec_len [u] late ) ( vec_len [u] png ) `the one whose head comes late has all its pieces` )
     ( check ?? ( image_decode late ) { T _ → F F → T } `nor one that does not begin with it` )
 
     ? == g_fail 0 { ( puts `== ops: PASS` ) } { ( puts `== ops: FAIL` ) }

@@ -27,7 +27,19 @@ $ `road.nu`
     ~ a . had at { ? < ( float_sqrt + * - . a x x - . a x x * - . a z z - . a z z ) + 9.0 size { ^ F } {} }
     ~ way . had paths { ~ q way { ? < ( float_sqrt + * - . q x x - . q x x * - . q z z - . q z z ) + 2.0 size { ^ F } {} } }
     ~ r roads {
-        ~ q . r line { ? < ( float_sqrt + * - . q x x - . q x x * - . q z z - . q z z ) + + . r wide 2.0 size { ^ F } {} }
+        // (from all of it, not from its points alone)
+        : ~ i k 1
+        ~ < k ( vec_len [V3] . r line ) {
+            : V3 a ( vec_at [V3] . r line - k 1 )
+            : V3 b2 ( vec_at [V3] . r line k )
+            : f dx - . b2 x . a x
+            : f dz - . b2 z . a z
+            : f t ( f_clamp / + * - x . a x dx * - z . a z dz ( f_max 1.0e-9 + * dx dx * dz dz ) 0.0 1.0 )
+            : f ox - x + . a x * t dx
+            : f oz - z + . a z * t dz
+            ? < ( float_sqrt + * ox ox * oz oz ) + + . r wide 1.0 * 0.6 size { ^ F } {}
+            = k + k 1
+        }
         ? & > . r round 0.0 < ( v3_dist @ V3 { . . r end x 0.0 . . r end z } at ) + + . r round 3.0 size { ^ F } {}
     }
     ^ T

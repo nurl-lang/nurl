@@ -91,7 +91,7 @@ $ `marks.nu`
             }
             ~ a ways { : ( Vec V2 ) line . a line : ~ i j 1 ~ < j ( vec_len [V2] line ) { : V2 p ( vec_at [V2] line - j 1 ) : V2 q ( vec_at [V2] line j ) : ~ i e 0 ~ <= e 8 { : f t / # f e 8.0 ( __dot seen + * . o fine * # i ( f_lerp . p y . q y t ) w * . o fine # i ( f_lerp . p x . q x t ) ? . a main ( v3 220.0 0.0 0.0 ) ( v3 0.0 120.0 0.0 ) ) = e + e 1 } = j + j 1 } }
             // (the levels as numbers, for whoever wants to go on with them)
-            ? > ( vec_len [String] args ) 3 { : ~ String raw ( string_new ) = k 0 ~ < k * w . o h { ( string_push_int raw # i * 10.0 # f ( vec_at [f32] . land height k ) ) ( string_push_char raw ? == % + k 1 w 0 10 32 ) = k + k 1 } : b _r ?? ( write_file ( string_data ( vec_at [String] args 3 ) ) ( string_data raw ) ) { T _ → T F _ → F } } {}
+            ? > ( vec_len [String] args ) 3 { : ~ String raw ( string_new ) = k 0 ~ < k * w . o h { ( string_push_int raw # i * 10.0 # f ( vec_at [f32] . land height k ) ) ( string_push_char raw ? == % + k 1 w 0 10 32 ) = k + k 1 } : b written ?? ( write_file ( string_data ( vec_at [String] args 3 ) ) ( string_data raw ) ) { T _ → T F _ → F } ? written {} { ( nurl_eprintln `topomap: the heights could not be written` ) ^ 1 } } {}
             ? > ( vec_len [String] args ) 2 { ? ( image_save_png ( string_data ( vec_at [String] args 2 ) ) seen ) {} { ( nurl_eprintln `topomap: the picture could not be written` ) ^ 1 } } {}
             ^ 0
         }

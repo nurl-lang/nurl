@@ -667,11 +667,13 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
             ~ <= e parts { : V3 q ( v3_lerp a b2 / # f e # f parts ) ( __clear o p n . q x . q z + * 0.5 . r wide 2.6 ) = e + e 1 }
             = j + j 1
         }
-        : ~ i k ? > . r round 0.0 0 256
-        ~ < k 256 {
-            : f a * 0.7853981634 # f % k 8
-            : f far * / + . r round 2.5 32.0 # f + 1 / k 8
-            ( __clear o p n + . . r end x * far ( float_cos a ) + . . r end z * far ( float_sin a ) 2.6 )
+        // (each square metre of it, and not along some of its radii)
+        : f far + . r round 5.1
+        : ~ i k ? > . r round 0.0 0 10000
+        ~ < k 10000 {
+            : f x * far - * 0.02 # f % k 100 0.99
+            : f z * far - * 0.02 # f / k 100 0.99
+            ? <= + * x x * z z * far far { ( __clear o p n + . . r end x x + . . r end z z 0.1 ) } {}
             = k + k 1
         }
     }

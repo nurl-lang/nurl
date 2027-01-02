@@ -45,10 +45,18 @@ $ `world.nu`
             : i x % k n
             : i y / k n
             : i s ? == turn 0 -1 1
-            ? & & & > x 0 > y 0 & < x - n 1 < y - n 1 > # f ( slice_at [f32] v k ) 0.0 {
-                : f side ( f_min # f ( slice_at [f32] v + k s ) # f ( slice_at [f32] v + k * s n ) )
-                : f corner ( f_min # f ( slice_at [f32] v + + k * s n 1 ) # f ( slice_at [f32] v - + k * s n 1 ) )
-                ( slice_put [f32] v k # f32 ( f_min # f ( slice_at [f32] v k ) ( f_min + side cell + corner * 1.4142135624 cell ) ) )
+            ? > # f ( slice_at [f32] v k ) 0.0 {
+                // (at the edge of the land there are fewer beside it)
+                : b side & >= + x s 0 < + x s n
+                : b row & >= + y s 0 < + y s n
+                : ~ f least # f ( slice_at [f32] v k )
+                ? side { = least ( f_min least + cell # f ( slice_at [f32] v + k s ) ) } {}
+                ? row {
+                    = least ( f_min least + cell # f ( slice_at [f32] v + k * s n ) )
+                    ? < x - n 1 { = least ( f_min least + * 1.4142135624 cell # f ( slice_at [f32] v + + k * s n 1 ) ) } {}
+                    ? > x 0 { = least ( f_min least + * 1.4142135624 cell # f ( slice_at [f32] v - + k * s n 1 ) ) } {}
+                } {}
+                ( slice_put [f32] v k # f32 least )
             } {}
             = q + q 1
         }

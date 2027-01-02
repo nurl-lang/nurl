@@ -132,6 +132,8 @@ $ `places.nu`
     ~ < ( vec_len [f32] share ) * n n { ( vec_push [f32] share # f32 1.0 ) }
     ~ r roads {
         : i m ( vec_len [V3] . r line )
+        // (where no road was found there is no place to turn on either)
+        ? < m 2 { continue } {}
         // (so far that every place of the grid that bears it is even)
         : f flat + + * 0.5 . r wide 0.8 * 0.75 cell
         : f bank ? > . r round 0.0 7.0 4.0

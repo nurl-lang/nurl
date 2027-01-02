@@ -66,6 +66,15 @@ $ `fly_fit.nu`
 }
 
 // Makes what is waited for, one world after the other, for ever.
+// Was it found that there is no such world to be made? Told once: who asks again has it tried again, for a file that could
+// not be read may be there by then.
+@ __forgotten inout _Shelf m i want → b {
+    : i k ( __index_of . m broken want )
+    ? < k 0 { ^ F } {}
+    : ?i _was ( vec_remove [i] . m broken k )
+    ^ T
+}
+
 @ __make_worlds GpuKit kit ( Locked _Shelf ) shelf String maps → v {
     : b _b ( gk_bind_thread kit )
     ~ T {
@@ -138,7 +147,7 @@ $ `fly_fit.nu`
         : ~ String word ( string_from `none` )
         ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
             : i k ( __index_of . m seeds want )
-            ? >= k 0 { = status 200 = world ( mem_dup ( vec_at [( Vec u )] . m worlds k ) ) } { ? >= ( __index_of . m broken want ) 0 { = status 422 = word ( string_from `the map of this world cannot be read any more` ) } {
+            ? >= k 0 { = status 200 = world ( mem_dup ( vec_at [( Vec u )] . m worlds k ) ) } { ? ( __forgotten m want ) { = status 422 = word ( string_from `the map of this world cannot be read any more` ) } {
                     ? == . m now want {
                         = word ( string_from `making ` )
                         ( string_push_int word / - ( monotonic_ns ) . m begun 1000000 ) ( string_push_char word 32 ) ( string_push_int word . m took )
@@ -160,6 +169,7 @@ $ `fly_fit.nu`
         ^ ?? ( locked_apply [_Shelf i] shelf \ inout _Shelf m → i {
             ? | | >= ( __index_of . m seeds want ) 0 >= ( __index_of . m awaited want ) 0 == . m now want { ^ 0 } {}
             ? >= ( vec_len [i] . m awaited ) LINE { ^ 2 } {}
+            : b _again ( __forgotten m want )
             ( vec_push [i] . m awaited want )
             ^ 1
         } ) {

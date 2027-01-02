@@ -37,6 +37,11 @@ $ `src/mapped.nu`
     = k 0
     ~ < k ( vec_len [u] png ) { ? == k 33 { : ~ i j 8 ~ < j 33 { ( vec_push [u] heads ? & >= j 16 < j 24 ?? j { 18 → # u 12 22 → # u 8 _ → # u 128 } ( vec_at [u] png j ) ) = j + j 1 } } {} ( vec_push [u] heads ( vec_at [u] png k ) ) = k + k 1 }
     ( sure ( refused dir heads 4.0 `cannot be read` ) `nor one with two heads` )
+    // nor a JPEG of as many dots with fill bytes before its head, which decoders step over
+    : ~ ( Vec u ) filled ( vec_new [u] )
+    = k 0
+    ~ < k 40 { ( vec_push [u] filled ?? k { 0 → # u 255 1 → # u 216 2 → # u 255 3 → # u 255 4 → # u 255 5 → # u 192 7 → # u 17 8 → # u 8 9 → # u 255 11 → # u 255 13 → # u 3 _ → # u 0 } ) = k + k 1 }
+    ( sure ( refused dir filled 4.0 `six million` ) `nor a JPEG that hides how large it is behind fill bytes` )
     ( sure == 0 ?? ( dir_list dir ) { T all → ( vec_len [String] all ) F _ → 0 } `and nothing is kept of any of them` )
     ?? ( map_keep dir png 4.0 `Land "Survey"\\, 2027` ) {
         T id → {

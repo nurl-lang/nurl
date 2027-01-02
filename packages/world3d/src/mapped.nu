@@ -42,6 +42,8 @@ $ `fly.nu`
         : ~ i at 2
         ~ < + at 9 n {
             ? != # i ( vec_at [u] b at ) 255 { ^ 0 } {}
+            // (there may be more than one of these before a piece begins, as the decoder has it)
+            ~ & < + at 9 n == # i ( vec_at [u] b + at 1 ) 255 { = at + at 1 }
             : i kind # i ( vec_at [u] b + at 1 )
             ? & & >= kind 192 <= kind 207 & != kind 196 & != kind 200 != kind 204 { ^ * ( __big b + at 5 2 ) ( __big b + at 7 2 ) } {}
             = at + + at 2 ( __big b + at 2 2 )

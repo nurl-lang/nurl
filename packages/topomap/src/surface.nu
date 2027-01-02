@@ -141,8 +141,10 @@ $ `levels.nu`
         ? & >= up 0 >= low 0 {
             : f lacks - least - # f ( vec_at [f32] . s at up ) # f ( vec_at [f32] . s at low )
             ? > lacks 0.0 {
-                ( vec_put [f32] by up # f32 ( f_max # f ( vec_at [f32] by up ) * 0.5 lacks ) )
-                ( vec_put [f32] by low # f32 ( f_min # f ( vec_at [f32] by low ) * -0.5 lacks ) )
+                // (half of it on each side; but water stays where it is)
+                : f above ? == # i ( vec_at [u] . s held low ) 2 1.0 ? == # i ( vec_at [u] . s held up ) 2 0.0 0.5
+                ( vec_put [f32] by up # f32 ( f_max # f ( vec_at [f32] by up ) * above lacks ) )
+                ( vec_put [f32] by low # f32 ( f_min # f ( vec_at [f32] by low ) * - above 1.0 lacks ) )
                 ( vec_put [u] set up # u 1 )
                 ( vec_put [u] set low # u 1 )
             } {}
@@ -157,7 +159,11 @@ $ `levels.nu`
             ? & & == # i ( vec_at [u] set k ) 0 == # i ( vec_at [u] . s cut k ) 0 < # i ( vec_at [u] . s held k ) 2 {
                 : ~ f sum 0.0
                 : ~ i d 0
-                ~ < d 8 { : i q + + k * w ( _dy d ) ( _dx d ) ? & & >= q 0 < q * w h == # i ( vec_at [u] . s cut q ) 0 { = sum + sum # f ( vec_at [f32] was q ) } {} = d + d 2 }
+                ~ < d 8 {
+                    : i x + % k w ( _dx d )
+                    : i y + / k w ( _dy d )
+                    : i q ? ( _in w h x y ) + * y w x k
+                    ? & != q k == # i ( vec_at [u] . s cut q ) 0 { = sum + sum # f ( vec_at [f32] was q ) } {} = d + d 2 }
                 ( vec_put [f32] by k # f32 * 0.2485 sum )
             } {}
             = k + k 1

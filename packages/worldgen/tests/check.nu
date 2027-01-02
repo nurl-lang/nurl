@@ -314,7 +314,8 @@ $ `src/boulders.nu`
         : f z - * cell # f / k n 512.0
         // (and a cliff of fourteen metres that runs through all of it)
         : f y + + + 100.0 * 30.0 ( float_sin * 0.006 x ) * 0.02 z ? < x -40.0 14.0 0.0
-        : b wet < ( v3_len ( v3 + x 262.0 0.0 - z 100.0 ) ) 90.0
+        // (and a pond that goes over the edge of the land, ten metres wide)
+        : b wet | < ( v3_len ( v3 + x 262.0 0.0 - z 100.0 ) ) 90.0 & < x -500.0 < ( float_abs + z 300.0 ) 6.0
         ( vec_push [f32] height # f32 ? wet 71.0 y )
         ( vec_push [f32] lake # f32 ? wet 71.0 -1.0e9 )
         ( vec_push [u] ground # u ? > x 300.0 SOIL_ROCKY ? & > x 60.0 < x 140.0 SOIL_BOGGY ? & > x 160.0 < x 240.0 SOIL_OPEN ? & > x -48.0 < x -36.0 SOIL_CLIFF SOIL_ANY )
@@ -326,12 +327,27 @@ $ `src/boulders.nu`
     ~ < k * n n { ? < # f ( vec_at [f32] lake k ) 0.0 { = most ( f_max most ( float_abs - # f ( vec_at [f32] . w land k ) # f ( vec_at [f32] height k ) ) ) } {} = k + k 1 }
     ( check < most 6.0 `a land that is given stays as it is` )
     ( check & & > ( world_depth w -262.0 100.0 ) 4.0 < ( float_abs - ( world_surface w -262.0 100.0 ) 71.0 ) 0.05 == ( world_depth w 100.0 -200.0 ) 0.0 `its lake is where it was told to be, and has a bed` )
+    ( check < ( world_depth w -511.0 -300.0 ) 2.5 `a pond at the edge of the land is no deeper than one inside it` )
     : i row * n 60
     : i rock + row # i / + 400.0 512.0 cell
     ( check & & > ( world_wetness w 100.0 -200.0 ) 0.8 < ( world_wetness w 400.0 -200.0 ) 0.4 > # i ( vec_at [u] . w kinds * 4 rock ) 60 `mires are wet, rock is bare and dry` )
     ( check == ( lines_len . w rivers ) 0 `and no river is made up` )
     : i face + row # i / - 512.0 41.0 cell
     ( check & == # i ( vec_at [u] . w kinds * 4 face ) 255 < # i ( vec_at [u] . w kinds * 4 rock ) 245 `a cliff is rock and nothing else, and other rock is not` )
+    // where there is no road, no ground is made even; and where there is one, no stone lies on it, be its points far apart
+    : f middle ( world_height w 0.0 0.0 )
+    ( road_level w @ Road { ( vec_new [V3] ) 4.0 ( v3_zero ) 12.0 } )
+    ( check == middle ( world_height w 0.0 0.0 ) `a road that was not found leaves the land as it is` )
+    : ~ ( Vec V3 ) ends ( vec_new [V3] )
+    ( vec_push [V3] ends ( v3 400.0 0.0 -300.0 ) ) ( vec_push [V3] ends ( v3 400.0 0.0 300.0 ) )
+    : ~ ( Vec Road ) straight ( vec_new [Road] )
+    ( vec_push [Road] straight @ Road { ends 4.0 ( v3_zero ) 0.0 } )
+    : ~ ( Vec Boulder ) beside ( vec_new [Boulder] )
+    = k 0
+    ~ < k 60 { ( boulder_alone beside w ( places_of w 0.0 ) straight + 385.0 * 0.5 # f k * 2.0 # f k k ) = k + k 1 }
+    : ~ f nearest 1.0e9
+    ~ b2 beside { = nearest ( f_min nearest ( float_abs - . b2 x 400.0 ) ) }
+    ( check & > ( vec_len [Boulder] beside ) 5 > nearest 4.0 `no stone lies on a road, however far its points are apart` )
     // what fell off the cliff lies at its foot
     : Places nobody ( places_of w 0.0 )
     : ( Vec Road ) no_roads ( vec_new [Road] )

@@ -18,13 +18,15 @@ $ `thin.nu`
 @ __blackness Image im → ( Vec f32 ) {
     : i n * . im width . im height
     : i ch . im channels
+    // (of grey with a second channel for how clear it is only the first is a colour)
+    : i colours ? < ch 3 1 3
     : ( Slice u ) px ( slice_from_vec [u] . im data )
     : ~ ( Vec f32 ) v ( vec_with_cap [f32] n )
     : ~ i k 0
     ~ < k n {
         : ~ i most 0
         : ~ i c 0
-        ~ & < c ch < c 3 { : i x # i ( slice_at [u] px + * k ch c ) ? > x most { = most x } {} = c + c 1 }
+        ~ < c colours { : i x # i ( slice_at [u] px + * k ch c ) ? > x most { = most x } {} = c + c 1 }
         ( vec_push [f32] v # f32 ( f_clamp / # f - 181 most 181.0 0.0 1.0 ) )
         = k + k 1
     }
