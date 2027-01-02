@@ -172,6 +172,15 @@ for (const odd of ['"steps":{"toString":null}', '"far":{"toString":null}', '"whe
 JS
         } >kept.js
         node kept.js 2>kept.err || { grep '^[A-Za-z]*Error' kept.err; no "a game that was kept"; }
+        # stones on the map: the largest where there is room, and a mark where many lie together
+        { cat <<'JS'
+const landmarks = [[0, 5, 0, 3, 0, 1, 4], [20, 5, 0, 6, 0, 1, 4], [300, 5, 0, 2.7, 0, 1, 4], [600, 5, 0, 2, 0, 1, 4]], boulders_in = new Map([[1, [...landmarks]], [2, [1, 2, 3, 4, 5, 6].map(k => [1000 + k, 5, 1000 + k, 0.8, 0, 1, 8])], [3, [1, 2, 3].map(k => [2000 + k, 5, 2000, 0.8, 0, 1, 8])]]);
+JS
+          sed -n '/^function stones_shown/,/^}/p' fly.js; cat <<'JS'
+const { large, stony } = stones_shown(); if (large.join(' ') !== '20,0 300,0') throw new Error('the large stones on the map are ' + large.join(' ')); if (stony.length !== 1 || Math.hypot(stony[0][0] - 1003.5, stony[0][1] - 1003.5) > 0.01) throw new Error('stony ground on the map is ' + stony.join(' '));
+JS
+        } >stones.js
+        node stones.js 2>stones.err || { grep '^[A-Za-z]*Error' stones.err; no "the stones on the map"; }
         # the tale: where a tent can stand, how one wakes, and when one is there
         { cat <<'JS'
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, HALF = 4096, EYES = 1.6, Q = 0, TOUCH = false, ask = new Map(), stones = new Map(), floors = new Map(), logs = new Map(), fallen = new Map(), W = { tree_line: 500, roads: [{ x: 3000, z: 3750, round: 12, wide: 4, line: [30000, 40960, 30000, 40000, 30000, 37500] }] }, said = [], $ = () => ({ classList: { add() {}, remove() {} }, set textContent(t) { said.push(t); } }), me = { p: [0, 0, 0], on: true, steps: 0, far: 0 }, wish = () => ({}), keep_game = () => {}, held_dial = () => {}, footing = (x, z) => [land_at(x, z), true], setTimeout = () => 0, clearTimeout = () => {};

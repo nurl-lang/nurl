@@ -223,5 +223,5 @@ $ `fly.nu`
         = at + at 1
     }
     ( boulders_fallen stones w people roads # i / * . p size . p size 160000.0 )
-    ^ ( _fly_of kit w people roads stones open ( string_data . kept from ) )
+    ^ ( _fly_of kit w people roads stones open ( string_data . kept from ) . m sea )
 }

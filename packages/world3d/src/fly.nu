@@ -889,12 +889,12 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ( road_level w road )
     : ~ ( Vec Road ) roads ( vec_new [Road] )
     ? > ( vec_len [V3] . road line ) 1 { ( vec_push [Road] roads road ) } {}
-    ^ ( _fly_of kit w people roads ( boulders_strewn w people roads ) ( vec_new [u] ) `` )
+    ^ ( _fly_of kit w people roads ( boulders_strewn w people roads ) ( vec_new [u] ) `` 0.0 )
 }
 
 // A world with what people left in it, as lists. `open`: n × n places of the plan, 1 where the land is kept free of trees,
-// or nothing; `from`: where its map is from.
-@ _fly_of GpuKit kit World w Places people ( Vec Road ) roads ( Vec Boulder ) stones ( Vec u ) open s from → FlyPack {
+// or nothing; `from`: where its map is from, and `sea`: what its heights are to be lessened by to be those of the map.
+@ _fly_of GpuKit kit World w Places people ( Vec Road ) roads ( Vec Boulder ) stones ( Vec u ) open s from f sea → FlyPack {
     : Plan p . w plan
     : ~ Scene sc ( scene_new `land` )
     ( world_ground_into sc kit w )
@@ -904,6 +904,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ( __number out `n` # f . p n )
     ( __number out `size` . p size )
     ( __number out `tree_line` . p trees )
+    ( __number out `sea` sea )
     ( __number out `autumn` . p autumn )
     ( __key out `snowy` )
     ( string_push_str . out head ? ( plan_snowy p ) `true` `false` )

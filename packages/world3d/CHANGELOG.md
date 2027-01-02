@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.1] — 2027-01-02
+
+- The map shows large stones (an upright on a bar) and stony ground (small triangles). On a land out of somebody's map it
+  has that map's cliffs, as a line with teeth, and its heights above the sea.
+- Every fourth contour is drawn thick, at 20, 40, 60 m, as on Finnish maps.
+
 ## [0.6.0] — 2027-01-02
 
 - A map becomes a land to walk in: "From a map" takes the picture of a topographic map, and its contours, waters,

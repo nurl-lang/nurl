@@ -109,7 +109,8 @@ has a link that can be given on. What lies beyond the picture, where it is not s
 
 
 The map is a topographic one at 1:25 000 (four centimetres of the screen are a kilometre): contours
-every 5 m, water, woods, mires, cliffs, and names for the larger hills and lakes. Where one
+every 5 m, a thick one every 20, water, woods, mires, cliffs, large stones and stony ground, and names for the larger
+hills and lakes. A land out of somebody's map has the heights of that. Where one
 stands is not on it.
 
 A phone has a stick on the glass for the left thumb: it flies where one looks, back and sideways, the faster
