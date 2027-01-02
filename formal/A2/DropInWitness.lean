@@ -75,7 +75,7 @@ theorem struct_root_drops (k : Kind) (s : Bool) (hk : ∀ p, k ≠ .fld p) :
   cases k <;> simp_all [Edit.effAt, Edit.inEff, Ty.isVec]
 
 theorem struct_field_drops_field (p : List Bool) (s : Bool) :
-    (Edit.set (.lit 0) 3).effAt (.fld p) s (Ty.prod str .int).isVec = .dropFld p := by
+    (Edit.set (.lit 0) 3).effAt (.fld p) s (Ty.prod str .int).isVec = .dropFld [p] := by
   simp [Edit.effAt, Edit.inEff, Ty.isVec]
 
 end A2.DropInWitness

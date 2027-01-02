@@ -22,16 +22,16 @@ open A2
 def Ea : Entry := ⟨.slice .int, .bor, true, [⟨0, .fld [false]⟩], [], false, false, false, false⟩
 
 /-- The push through a borrow of field `b` changes that field ... -/
-theorem push_effect (rv : Bool) : (Edit.push 3).effAt (.fld [true]) false rv = .dropFld [true] := by
+theorem push_effect (rv : Bool) : (Edit.push 3).effAt (.fld [true]) false rv = .dropFld [[true]] := by
   cases rv <;> rfl
 
 /-- ... and keeps the view of `a`. -/
-theorem other_field_keeps : hits (.dropFld [true]) false 0 Ea = false := by decide
+theorem other_field_keeps : hits (.dropFld [[true]]) false 0 Ea = false := by decide
 
 /-- A change of `a` itself ends it, and so does one of a field in `a`, one of
     the whole, and another value for the whole. -/
-theorem own_field_ends : hits (.dropFld [false]) false 0 Ea = true := by decide
-theorem inner_field_ends : hits (.dropFld [false, true]) false 0 Ea = true := by decide
+theorem own_field_ends : hits (.dropFld [[false]]) false 0 Ea = true := by decide
+theorem inner_field_ends : hits (.dropFld [[false, true]]) false 0 Ea = true := by decide
 theorem whole_ends : hits .drop false 0 Ea = true := by decide
 theorem replaced_ends : hits .replace false 0 Ea = true := by decide
 

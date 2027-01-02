@@ -1215,7 +1215,18 @@ theorem killE_lift' (h : S.OK) (hab : S.AbsOK Γa) {v : Var} {E : Entry} (hE : �
 theorem Eff.kills_mono {e b : Eff} (hle : e.le b) (hv : Bool) (k : Kind) (hk : e.kills hv k = true) :
     b.kills hv k = true := by
   unfold Eff.le Eff.leb at hle
-  cases e <;> cases b <;> cases k <;> simp_all [Eff.kills]
+  cases e <;> cases b <;> cases k <;> first
+    | (rename_i ps qs r
+       -- AGORA-2282: a field one of `ps` reaches is reached by what it lies in
+       simp only [Eff.kills, List.any_eq_true, Bool.not_eq_true'] at hk ⊢
+       obtain ⟨p, hp, hpr⟩ := hk
+       simp only [fldsIn, List.all_eq_true, List.any_eq_true] at hle
+       obtain ⟨q, hq, hqp⟩ := hle p hp
+       refine ⟨q, hq, ?_⟩
+       cases h : apart q r
+       · rfl
+       · rw [apart_of_prefix hqp h] at hpr; cases hpr)
+    | simp_all [Eff.kills]
 
 theorem killE_frame (h : S.OK) {e : Eff} {hv : Bool} {x : Var} (ha : Allowed S e hv x)
     {y : Var} {E : Entry} (hy : S.Φ y = some E) : killE e hv (S.ρ x) E = E := by

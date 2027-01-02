@@ -3954,7 +3954,7 @@ def Edit.inEff (k : Kind) (rvec : Bool) : Eff :=
   match k, rvec with
   | .innerAt i, true => .dropInAt i
   -- AGORA-2256: through a borrow inside the field at path `p`, inside it
-  | .fld p, _ => .dropFld p
+  | .fld p, _ => .dropFld [p]
   | _, _ => .drop
 
 def Edit.effAt : Edit → Kind → Bool → Bool → Eff
@@ -3972,7 +3972,7 @@ def Edit.stored : Edit → Option Var
 theorem Edit.inEff_cases (k : Kind) (rv : Bool) :
     Edit.inEff k rv = .drop ∨ (Edit.inEff k rv = .dropIn ∧ k = .inner ∧ rv = true) ∨
       (∃ i, Edit.inEff k rv = .dropInAt i ∧ k = .innerAt i ∧ rv = true) ∨
-      (∃ p, Edit.inEff k rv = .dropFld p ∧ k = .fld p) := by
+      (∃ p, Edit.inEff k rv = .dropFld [p] ∧ k = .fld p) := by
   unfold Edit.inEff; split
   · rename_i h; exact Or.inr (Or.inl ⟨rfl, h⟩)
   · cases k <;> cases rv <;> simp
@@ -3981,7 +3981,7 @@ theorem Edit.effAt_cases (op : Edit) (k : Kind) (s rv : Bool) :
     op.effAt k s rv = .realloc ∨ op.effAt k s rv = .drop ∨
       (op.effAt k s rv = .dropIn ∧ k = .inner ∧ rv = true) ∨
       (∃ i, op.effAt k s rv = .dropInAt i ∧ k = .innerAt i ∧ rv = true) ∨
-      (∃ p, op.effAt k s rv = .dropFld p ∧ k = .fld p) := by
+      (∃ p, op.effAt k s rv = .dropFld [p] ∧ k = .fld p) := by
   cases op with
   | push =>
     simp only [Edit.effAt]; split
@@ -4075,7 +4075,7 @@ theorem Edit.effAt_ne_realloc {op : Edit} (h : ∀ y, op ≠ .push y) (k : Kind)
 theorem Edit.effAt_not_realloc {op : Edit} {k : Kind} {s rv : Bool} (h : op.effAt k s rv ≠ .realloc) :
     op.effAt k s rv = .drop ∨ (op.effAt k s rv = .dropIn ∧ k = .inner ∧ rv = true) ∨
       (∃ i, op.effAt k s rv = .dropInAt i ∧ k = .innerAt i ∧ rv = true) ∨
-      (∃ p, op.effAt k s rv = .dropFld p ∧ k = .fld p) := by
+      (∃ p, op.effAt k s rv = .dropFld [p] ∧ k = .fld p) := by
   rcases Edit.effAt_cases op k s rv with h' | h' | h' | h' | h'
   · exact absurd h' h
   · exact Or.inl h'

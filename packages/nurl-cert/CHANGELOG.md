@@ -4,12 +4,12 @@
 
 ### Fixed
 
-- **A view of one field of a struct, read after another field changed, is proved** (AGORA-2256): `: s t ( string_data . p a )`, then `( string_push_str . p b `c` )`, then `( nurl_str_len t )` is a correct program, and certify refused it. What is lent of a struct that the function owns or changes is now of the field, by its path (`Rhs.field`, `Kind.fld`), also of a struct in a struct. A change of the field itself, of what holds it, or of the struct whole ends it as before.
+- **A view of one field of a struct, read after another field changed, is proved** (AGORA-2256): `: s t ( string_data . p a )`, then `` ( string_push_str . p b `c` ) ``, then `( nurl_str_len t )` is a correct program, and certify refused it. What is lent of a struct that the function owns or changes is now of the field, by its path (`Rhs.field`, `Kind.fld`), also of a struct in a struct. A change of the field itself, of what holds it, or of the struct whole ends it as before.
 
 ### Changed
 
 - A field is read in one step, `.field [true, false] 3`, where it was a chain of `.snd` and `.fst`. A bundle of a program with structs is made again.
-- **A name for a field stays in the term beside a change of another field** (AGORA-2256): `: String n . p b`, and `( string_push_str . p a `x` )` while `n` is read. Such a function was assumed.
+- **A name for a field stays in the term beside a change of another field** (AGORA-2256): `: String n . p b`, and `` ( string_push_str . p a `x` ) `` while `n` is read. Such a function was assumed.
 
 ### Known limits
 

@@ -1596,6 +1596,22 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
       · cases hc
   · exact (hi.heap.notPay hT hc0T (hp.inPay.payAddr hi.heap c0 (by simp [Val.ids]))).elim
 
+/-- AGORA-2256: the way a loan of the owner `x` reaches a node that has the
+    address `c`: for a field's, the address is in that field. -/
+theorem lands_namer {m : Mem} {dep : Dep} {n0 N T : Val} {x : Var} {c : Nat} (hr : RootAt m dep n0)
+    (hla : Lands dep.kind N n0) (hx : dep.root = x) (hT : m.st x = some ⟨true, some T⟩) (hc : c ∈ N.ids) :
+    dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
+      dep.kind = .own ∨ ∃ p, dep.kind = .fld p ∧ ∃ v0, fieldAt p T = some v0 ∧ c ∈ v0.ids := by
+  rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩ | ⟨p, v0, h, _, hv, hs⟩
+  · exact Or.inl h
+  · exact Or.inr (Or.inl h)
+  · exact Or.inr (Or.inr (Or.inl h))
+  · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h))))
+  · have h1 := hr.fld h
+    rw [hx, hT] at h1; cases h1
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨p, h, v0, hv, hs.ids c hc⟩))))
+
 /-- **Who names a node of an owner's tree**: a live borrow whose handle names
     a node of an owner's tree, not frozen, depends on that owner in memory, as
     its handle, its view or a part of it: a borrowed parameter's node lies in
@@ -1605,7 +1621,7 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
     {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {v : Val}
     (hs : m.st y = some ⟨false, some v⟩) (hb : Bare (.href c) v) :
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
-      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p) := by
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p ∧ ∃ v0, fieldAt p T = some v0 ∧ c ∈ v0.ids) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
   obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
@@ -1637,21 +1653,12 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
-        dep.kind = .own ∨ ∃ p, dep.kind = .fld p := by
-      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩ | ⟨p, _, h, _⟩
-      · exact Or.inl h
-      · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h))))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨p, h⟩))))
     rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · have hs1 : Sub (.node t1 c d1 es1) T1 := hsn.trans htop.sub
       have hrx : dep.root = x := Classical.byContradiction fun hne =>
         hi.heap.disj _ x T1 _ hne hT1 hT c (hs1.ids c (by simp [Val.ids])) hcT
-      exact ⟨hrx, hk⟩
+      exact ⟨hrx, lands_namer hr hla hrx hT (by simp [Val.ids])⟩
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
@@ -1679,7 +1686,7 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {v : Val}
     (hs : m.st y = some ⟨false, some v⟩) (hb : Bare (.href c) v) :
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
-      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p) := by
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p ∧ ∃ v0, fieldAt p T = some v0 ∧ c ∈ v0.ids) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
   obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
@@ -1711,21 +1718,12 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
-        dep.kind = .own ∨ ∃ p, dep.kind = .fld p := by
-      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩ | ⟨p, _, h, _⟩
-      · exact Or.inl h
-      · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h))))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨p, h⟩))))
     rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · have hs1 : Sub (.node t1 c d1 es1) T1 := hsn.trans htop.sub
       have hrx : dep.root = x := Classical.byContradiction fun hne =>
         hi.heap.disj _ x T1 _ hne hT1 hT c (hs1.ids c (by simp [Val.ids])) hcT
-      exact ⟨hrx, hk⟩
+      exact ⟨hrx, lands_namer hr hla hrx hT (by simp [Val.ids])⟩
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
@@ -1748,7 +1746,7 @@ theorem MInv.viewer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch 
     {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {o l : Nat}
     (hs : m.st y = some ⟨false, some (.view c o l)⟩) :
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
-      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p) := by
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p ∧ ∃ v0, fieldAt p T = some v0 ∧ c ∈ v0.ids) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
   obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
@@ -1783,21 +1781,12 @@ theorem MInv.viewer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch 
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
-        dep.kind = .own ∨ ∃ p, dep.kind = .fld p := by
-      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩ | ⟨p, _, h, _⟩
-      · exact Or.inl h
-      · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h))))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨p, h⟩))))
     rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · have hs1 : Sub (.node s c1 c es1) T1 := hsn.trans htop.sub
       have hrx : dep.root = x := Classical.byContradiction fun hne =>
         hi.heap.disj _ x T1 _ hne hT1 hT c (hs1.ids c (by simp [Val.ids])) hcT
-      exact ⟨hrx, hk⟩
+      exact ⟨hrx, lands_namer hr hla hrx hT (by simp [Val.ids])⟩
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
@@ -1823,7 +1812,7 @@ theorem MInv.viewer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (han
     {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {o l : Nat}
     (hs : m.st y = some ⟨false, some (.view c o l)⟩) :
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
-      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p) := by
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p ∧ ∃ v0, fieldAt p T = some v0 ∧ c ∈ v0.ids) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
   obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
@@ -1858,21 +1847,12 @@ theorem MInv.viewer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (han
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
-        dep.kind = .own ∨ ∃ p, dep.kind = .fld p := by
-      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩ | ⟨p, _, h, _⟩
-      · exact Or.inl h
-      · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h))))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨p, h⟩))))
     rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · have hs1 : Sub (.node s c1 c es1) T1 := hsn.trans htop.sub
       have hrx : dep.root = x := Classical.byContradiction fun hne =>
         hi.heap.disj _ x T1 _ hne hT1 hT c (hs1.ids c (by simp [Val.ids])) hcT
-      exact ⟨hrx, hk⟩
+      exact ⟨hrx, lands_namer hr hla hrx hT (by simp [Val.ids])⟩
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by

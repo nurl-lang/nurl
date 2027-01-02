@@ -5067,7 +5067,8 @@ def canonP (c : Ctx) : Nat → List Nat → List Nat
     lends `w` from: `w` itself where it is read straight out of an owner (its
     whole path in one step, `Rhs.field`), and what the first name on the way
     is for where it is read through one (a borrow's own loan is what is passed
-    on: a name for `v0/a` lends `v0/a`, whatever is read through it). -/
+    on: a name for `v0/a` lends `v0/a`, whatever is read through it). A name
+    bound to a literal's temporary whole has taken it over, and is its owner. -/
 def loanP (c : Ctx) : Nat → List Nat → List Nat
   | 0, w => w
   | n + 1, w =>
@@ -5082,7 +5083,9 @@ def loanP (c : Ctx) : Nat → List Nat → List Nat
               | [w0, y, u, op, _, _] => if w0 == kLet && u == kPayload && idOf y == some r && (rootOf op).isSome then
                   some (wordOf op) else none
               | _ => none) with
-          | some op => loanP c n op
+          | some op => match (vref (encB op)).bind (lastVar c.rvars) with
+            | some (_, 2, _, _) => loanP c n (op ++ w.dropWhile (· != 47))
+            | _ => loanP c n op
           | none => w
         else w
       | none => w
@@ -5139,10 +5142,11 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
   let hs := match kr with
     | some r => holdersB c 16 [r] [r] []
     | none => []
-  -- (is the struct a local that owns it, or a parameter that is changed or taken
-  -- over: one whose fields the term lends one by one)
+  -- (is the struct a local that owns it, a literal's, or a parameter that is
+  -- changed or taken over: one whose fields the term lends one by one)
   let owner := hs.isEmpty && !frozen && match kr.bind (lastVar c.rvars) with
-    | some (_, kd, fl, _) => kd == 0 || bitB fl 12
+    | some (r, kd, fl, _) => kd == 0 || bitB fl 12 || (kd == 2 && c.body.anyK fun l =>
+        l.headD 0 == kLet && l.getD 2 0 == kAgg && idOf (l.getD 1 0) == some r)
     | none => false
   let kl := loanP c 16 (wordOf (varW k))
   let sep (a b : List Nat) : Bool := owner && !aboveB a b && !aboveB b a

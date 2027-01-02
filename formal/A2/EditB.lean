@@ -2358,6 +2358,29 @@ theorem Repl.views {n n' P0 P : Val} (h : Repl n n' P0 P) (hn' : ∀ d o l, n' �
   · cases hr with
     | here => exact absurd rfl (hn' d o l)
 
+/-- AGORA-2256: a node that holds another, whose address is in no field at `p`,
+    has none of its own there: it lies beside that field. -/
+theorem fieldAt_beside : ∀ {p : List Bool} {T v0 N : Val} {t : Ty} {c d : Nat} {es : List Val} {a : Nat},
+    fieldAt p T = some v0 → T.ids.Nodup → Sub (.node t c d es) T → Sub N (.node t c d es) → a ∈ N.ids →
+      a ∉ v0.ids → c ∉ v0.ids ∧ d ∉ v0.ids
+  | [], T, v0, N, t, c, d, es, a, h, _, hP, hN, ha, hav => by
+    cases h; exact absurd (hP.ids a (hN.ids a ha)) hav
+  | b :: p, T, v0, N, t, c, d, es, a, h, hnd, hP, hN, ha, hav => by
+    obtain ⟨u, w, rfl, h'⟩ := fieldAt_cons h
+    rw [ids_pair, List.nodup_append] at hnd
+    obtain ⟨hu, hw, hdis⟩ := hnd
+    cases b
+    · cases hP with
+      | fst hP => exact fieldAt_beside (p := p) h' hu hP hN ha hav
+      | snd hP =>
+        exact ⟨fun hc => hdis c ((fieldAt_sub h').ids c hc) c (hP.ids c (by simp [Val.ids])) rfl,
+          fun hc => hdis d ((fieldAt_sub h').ids d hc) d (hP.ids d (by simp [Val.ids])) rfl⟩
+    · cases hP with
+      | snd hP => exact fieldAt_beside (p := p) h' hw hP hN ha hav
+      | fst hP =>
+        exact ⟨fun hc => hdis c (hP.ids c (by simp [Val.ids])) c ((fieldAt_sub h').ids c hc) rfl,
+          fun hc => hdis d (hP.ids d (by simp [Val.ids])) d ((fieldAt_sub h').ids d hc) rfl⟩
+
 /-- **The owner's change of one node keeps `MInv.pkgFree`** (`PkgKeep.of_edit`):
     no package held the node (`hfree`, the borrow's own `MInv.pkgFree`), so
     none is rewritten with it; its new elements are old or fresh; and its
@@ -2370,13 +2393,27 @@ theorem PkgKeep.of_repl {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m i)
     (hvw : (∀ i o l, ¬ Sub (.view i o l) (.node t c d' es')) ∨
       ((e.kills hv .self = true ∧ e.kills hv .view = true ∧ e.kills hv .inner = true ∧
-        (∀ j, e.kills hv (.innerAt j) = true) ∧ ∀ p, e.kills hv (.fld p) = true) ∧
+        (∀ j, e.kills hv (.innerAt j) = true) ∧
+        ∀ p v0, e.kills hv (.fld p) = false → fieldAt p T = some v0 → c ∉ v0.ids) ∧
         -- (AGORA-1408: its buffer kept, or a fresh one)
         (d' = d ∨ FreshAddr m d')))
     (hself : ∀ Ex' o v, ox = some Ex' → Alive Ex' → m'.st x = some ⟨o, some v⟩ →
       ∀ i, PkgNames m' Γ Ex' v i → PkgFreeId m i ∧ ¬ FreshAddr m i) :
     PkgKeep m m' Γ e hv x ox := by
   have hnv' : ∀ i o l, (Val.node t c d' es') ≠ .view i o l := fun _ _ _ h => by cases h
+  -- (AGORA-2256: nor does a node around the changed one lie in a field whose loans live on)
+  have hbes : (∀ p v0, e.kills hv (.fld p) = false → fieldAt p T = some v0 → c ∉ v0.ids) →
+      ∀ {t0 : Ty} {c1 d1 : Nat} {es0 : List Val}, Sub (.node t0 c1 d1 es0) T →
+        Sub (.node t c d es) (.node t0 c1 d1 es0) →
+        ∀ p v0, e.kills hv (.fld p) = false → fieldAt p T = some v0 → c1 ∉ v0.ids ∧ d1 ∉ v0.ids :=
+    fun hno _ _ _ _ hP hN p v0 h1 h2 =>
+      fieldAt_beside h2 (hi.heap.nodup x T hT) hP hN (a := c) (by simp [Val.ids]) (hno p v0 h1 h2)
+  have hd'n : (∀ p v0, e.kills hv (.fld p) = false → fieldAt p T = some v0 → c ∉ v0.ids) → (d' = d ∨ FreshAddr m d') →
+      ∀ p v0, e.kills hv (.fld p) = false → fieldAt p T = some v0 → c ∉ v0.ids ∧ (d' ∈ T.ids → d' ∉ v0.ids) :=
+    fun hno hd' p v0 h1 h2 => ⟨hno p v0 h1 h2, fun hin => by
+      rcases hd' with h | h
+      · rw [h]; exact (hbes hno hr.sub (.refl _) p v0 h1 h2).2
+      · exact absurd hin (h.1 x T hT)⟩
   refine PkgKeep.of_edit hi hanch hx hxF hT hst (fun T'' hT'' fs te ms ev cs hP => ?_)
     (fun T'' hT'' t1 c1 d1 es1 hs => ?_) hself
   · rw [hT'] at hT''; cases hT''
@@ -2397,7 +2434,7 @@ theorem PkgKeep.of_repl {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
       · cases h
         rcases hvw with hnv | ⟨hk, hd'⟩
         · exact Or.inl ⟨t, d, es, hr.sub, Or.inr hnv, fun i o l hv' => absurd hv' (hnv i o l)⟩
-        · refine Or.inr (Or.inr (Or.inr ⟨hr.sub.ids c (by simp [Val.ids]), ?_, hk⟩))
+        · refine Or.inr (Or.inr (Or.inr ⟨hr.sub.ids c (by simp [Val.ids]), ?_, hk.1, hk.2.1, hk.2.2.1, hk.2.2.2.1, hd'n hk.2.2.2.2 hd'⟩))
           rcases hd' with rfl | hf
           · exact Or.inl (hr.sub.ids _ (by simp [Val.ids]))
           · exact Or.inr hf
@@ -2413,11 +2450,12 @@ theorem PkgKeep.of_repl {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
             rcases hrP.views hnv' hv' with h' | h'
             · exact h'
             · exact absurd h' (hnv i o l)⟩
-        · exact Or.inr (Or.inr (Or.inr ⟨hP0.ids c1 (by simp [Val.ids]), Or.inl (hP0.ids d1 (by simp [Val.ids])), hk⟩))
+        · exact Or.inr (Or.inr (Or.inr ⟨hP0.ids c1 (by simp [Val.ids]), Or.inl (hP0.ids d1 (by simp [Val.ids])), hk.1, hk.2.1, hk.2.2.1, hk.2.2.2.1,
+            fun p v0 h1 h2 => (hbes hk.2.2.2.2 hP0 hrP.sub p v0 h1 h2).imp id fun h _ => h⟩))
       · cases heq
         rcases hvw with hnv | ⟨hk, hd'⟩
         · exact Or.inl ⟨t, d, es, hP0, Or.inr hnv, fun i o l hv' => absurd hv' (hnv i o l)⟩
-        · refine Or.inr (Or.inr (Or.inr ⟨hP0.ids c (by simp [Val.ids]), ?_, hk⟩))
+        · refine Or.inr (Or.inr (Or.inr ⟨hP0.ids c (by simp [Val.ids]), ?_, hk.1, hk.2.1, hk.2.2.1, hk.2.2.2.1, hd'n hk.2.2.2.2 hd'⟩))
           rcases hd' with rfl | hf
           · exact Or.inl (hP0.ids _ (by simp [Val.ids]))
           · exact Or.inr hf
@@ -2435,13 +2473,27 @@ theorem PkgKeep.of_repl_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m i)
     (hvw : (∀ i o l, ¬ Sub (.view i o l) (.node t c d' es')) ∨
       ((e.kills hv .self = true ∧ e.kills hv .view = true ∧ e.kills hv .inner = true ∧
-        (∀ j, e.kills hv (.innerAt j) = true) ∧ ∀ p, e.kills hv (.fld p) = true) ∧
+        (∀ j, e.kills hv (.innerAt j) = true) ∧
+        ∀ p v0, e.kills hv (.fld p) = false → fieldAt p T = some v0 → c ∉ v0.ids) ∧
         -- (AGORA-1408: its buffer kept, or a fresh one)
         (d' = d ∨ FreshAddr m d')))
     (hself : ∀ Ex' o v, ox = some Ex' → Alive Ex' → m'.st x = some ⟨o, some v⟩ →
       ∀ i, PkgNames m' Γ Ex' v i → PkgFreeId m i ∧ ¬ FreshAddr m i) :
     PkgKeep m m' Γ e hv x ox := by
   have hnv' : ∀ i o l, (Val.node t c d' es') ≠ .view i o l := fun _ _ _ h => by cases h
+  -- (AGORA-2256: nor does a node around the changed one lie in a field whose loans live on)
+  have hbes : (∀ p v0, e.kills hv (.fld p) = false → fieldAt p T = some v0 → c ∉ v0.ids) →
+      ∀ {t0 : Ty} {c1 d1 : Nat} {es0 : List Val}, Sub (.node t0 c1 d1 es0) T →
+        Sub (.node t c d es) (.node t0 c1 d1 es0) →
+        ∀ p v0, e.kills hv (.fld p) = false → fieldAt p T = some v0 → c1 ∉ v0.ids ∧ d1 ∉ v0.ids :=
+    fun hno _ _ _ _ hP hN p v0 h1 h2 =>
+      fieldAt_beside h2 (hi.heap.nodup x T hT) hP hN (a := c) (by simp [Val.ids]) (hno p v0 h1 h2)
+  have hd'n : (∀ p v0, e.kills hv (.fld p) = false → fieldAt p T = some v0 → c ∉ v0.ids) → (d' = d ∨ FreshAddr m d') →
+      ∀ p v0, e.kills hv (.fld p) = false → fieldAt p T = some v0 → c ∉ v0.ids ∧ (d' ∈ T.ids → d' ∉ v0.ids) :=
+    fun hno hd' p v0 h1 h2 => ⟨hno p v0 h1 h2, fun hin => by
+      rcases hd' with h | h
+      · rw [h]; exact (hbes hno hr.sub (.refl _) p v0 h1 h2).2
+      · exact absurd hin (h.1 x T hT)⟩
   refine PkgKeep.of_edit_ne hi hanch hx hxa hT hst (fun T'' hT'' fs te ms ev cs hP => ?_)
     (fun T'' hT'' t1 c1 d1 es1 hs => ?_) hself
   · rw [hT'] at hT''; cases hT''
@@ -2462,7 +2514,7 @@ theorem PkgKeep.of_repl_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
       · cases h
         rcases hvw with hnv | ⟨hk, hd'⟩
         · exact Or.inl ⟨t, d, es, hr.sub, Or.inr hnv, fun i o l hv' => absurd hv' (hnv i o l)⟩
-        · refine Or.inr (Or.inr (Or.inr ⟨hr.sub.ids c (by simp [Val.ids]), ?_, hk⟩))
+        · refine Or.inr (Or.inr (Or.inr ⟨hr.sub.ids c (by simp [Val.ids]), ?_, hk.1, hk.2.1, hk.2.2.1, hk.2.2.2.1, hd'n hk.2.2.2.2 hd'⟩))
           rcases hd' with rfl | hf
           · exact Or.inl (hr.sub.ids _ (by simp [Val.ids]))
           · exact Or.inr hf
@@ -2478,11 +2530,12 @@ theorem PkgKeep.of_repl_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
             rcases hrP.views hnv' hv' with h' | h'
             · exact h'
             · exact absurd h' (hnv i o l)⟩
-        · exact Or.inr (Or.inr (Or.inr ⟨hP0.ids c1 (by simp [Val.ids]), Or.inl (hP0.ids d1 (by simp [Val.ids])), hk⟩))
+        · exact Or.inr (Or.inr (Or.inr ⟨hP0.ids c1 (by simp [Val.ids]), Or.inl (hP0.ids d1 (by simp [Val.ids])), hk.1, hk.2.1, hk.2.2.1, hk.2.2.2.1,
+            fun p v0 h1 h2 => (hbes hk.2.2.2.2 hP0 hrP.sub p v0 h1 h2).imp id fun h _ => h⟩))
       · cases heq
         rcases hvw with hnv | ⟨hk, hd'⟩
         · exact Or.inl ⟨t, d, es, hP0, Or.inr hnv, fun i o l hv' => absurd hv' (hnv i o l)⟩
-        · refine Or.inr (Or.inr (Or.inr ⟨hP0.ids c (by simp [Val.ids]), ?_, hk⟩))
+        · refine Or.inr (Or.inr (Or.inr ⟨hP0.ids c (by simp [Val.ids]), ?_, hk.1, hk.2.1, hk.2.2.1, hk.2.2.2.1, hd'n hk.2.2.2.2 hd'⟩))
           rcases hd' with rfl | hf
           · exact Or.inl (hP0.ids _ (by simp [Val.ids]))
           · exact Or.inr hf
@@ -2674,7 +2727,7 @@ theorem effAt_dropE {op : Edit} {k : Kind} {s : Bool} {Eo : Entry} {T n0 n : Val
     op.effAt k s Eo.rvec = .drop ∨
       (op.effAt k s Eo.rvec = .dropIn ∧ (∃ u c d es, T = .node u c d es) ∧ Below n T) ∨
       (∃ j, op.effAt k s Eo.rvec = .dropInAt j ∧ (∃ u c d es, T = .node u c d es) ∧ BelowAt j n T) ∨
-      (∃ p v, op.effAt k s Eo.rvec = .dropFld p ∧ fieldAt p T = some v ∧ Sub n v) := by
+      (∃ p v, op.effAt k s Eo.rvec = .dropFld [p] ∧ fieldAt p T = some v ∧ Sub n v) := by
   rcases Edit.effAt_not_realloc hre with h | ⟨h, hk, hv⟩ | ⟨j, h, hk, hv⟩ | ⟨p, h, hk⟩
   · exact Or.inl h
   · refine Or.inr (Or.inl ⟨h, ?_⟩)
@@ -2733,7 +2786,7 @@ theorem MInv.edit_dropE {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m1 i)
     (he : e = .drop ∨ (e = .dropIn ∧ (∃ u c d es, T = .node u c d es) ∧ Below (.node t c d es) T) ∨
       (∃ j, e = .dropInAt j ∧ (∃ u c d es, T = .node u c d es) ∧ BelowAt j (.node t c d es) T) ∨
-      (∃ p v, e = .dropFld p ∧ fieldAt p T = some v ∧ Sub (.node t c d es) v)) :
+      (∃ p v, e = .dropFld [p] ∧ fieldAt p T = some v ∧ Sub (.node t c d es) v)) :
     MInv m' (A2.kill e false o Γ1) := by
   have hmo : Eo.mode = .own := by
     rcases hcan with h | ⟨b, h, _⟩
@@ -2842,7 +2895,7 @@ theorem MInv.edit_dropE_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (h
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m1 i)
     (he : e = .drop ∨ (e = .dropIn ∧ (∃ u c d es, T = .node u c d es) ∧ Below (.node t c d es) T) ∨
       (∃ j, e = .dropInAt j ∧ (∃ u c d es, T = .node u c d es) ∧ BelowAt j (.node t c d es) T) ∨
-      (∃ p v, e = .dropFld p ∧ fieldAt p T = some v ∧ Sub (.node t c d es) v)) :
+      (∃ p v, e = .dropFld [p] ∧ fieldAt p T = some v ∧ Sub (.node t c d es) v)) :
     MInv m' (A2.kill e false o Γ1) := by
   have hmo : Eo.mode = .own := by
     rcases hcan with h | ⟨b, h, _⟩

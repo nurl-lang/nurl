@@ -1351,11 +1351,12 @@ inductive Eff where
       through a borrow of that element (`Kind.innerAt i`): what `dropIn`
       ends, but a dependency strictly inside another element `j ≠ i`. -/
   | dropInAt (i : Nat)
-  /-- AGORA-2256: a change inside the field at path `p` of a struct root
-      (`false` the first of a pair, `true` the second), through a borrow of
-      that field (`Kind.fld p`): what `drop` ends, but a dependency inside a
-      field apart from it (`apart`). -/
-  | dropFld (p : List Bool)
+  /-- AGORA-2256: a change inside the fields at the paths `ps` of a struct
+      root (`false` the first of a pair, `true` the second): of one, through a
+      borrow of that field (`Kind.fld p`), or (AGORA-2282) of several, the
+      most a function does to an `inout` parameter: what `drop` ends, but a
+      dependency inside a field apart from each of them (`apart`). -/
+  | dropFld (ps : List (List Bool))
 deriving DecidableEq, Repr
 
 /-- AGORA-2256: two paths of fields part somewhere: neither field lies in the
@@ -1387,6 +1388,45 @@ def Eff.isAt : Eff → Bool
 @[simp] theorem Eff.isAt_drop : Eff.drop.isAt = false := rfl
 @[simp] theorem Eff.isAt_replace : Eff.replace.isAt = false := rfl
 
+/-- AGORA-2282: does each of the fields at `ps` lie in one of those at `qs`:
+    does a path of `qs` start it? -/
+def fldsIn (ps qs : List (List Bool)) : Bool := ps.all fun p => qs.any fun q => q.isPrefixOf p
+
+theorem isPrefixOf_self : ∀ p : List Bool, p.isPrefixOf p = true
+  | [] => rfl
+  | a :: p => by simp [List.isPrefixOf, isPrefixOf_self p]
+
+theorem isPrefixOf_trans : ∀ {p q r : List Bool}, p.isPrefixOf q = true → q.isPrefixOf r = true →
+    p.isPrefixOf r = true
+  | [], _, _, _, _ => by simp [List.isPrefixOf]
+  | _ :: _, [], _, h, _ => by simp [List.isPrefixOf] at h
+  | _ :: _, _ :: _, [], _, h => by simp [List.isPrefixOf] at h
+  | a :: p, b :: q, c :: r, h1, h2 => by
+    simp only [List.isPrefixOf, Bool.and_eq_true, beq_iff_eq] at h1 h2 ⊢
+    exact ⟨h1.1.trans h2.1, isPrefixOf_trans h1.2 h2.2⟩
+
+theorem fldsIn_refl (ps : List (List Bool)) : fldsIn ps ps = true := by
+  simp only [fldsIn, List.all_eq_true, List.any_eq_true]
+  exact fun p hp => ⟨p, hp, isPrefixOf_self p⟩
+
+theorem fldsIn_trans {ps qs rs : List (List Bool)} (h1 : fldsIn ps qs = true) (h2 : fldsIn qs rs = true) :
+    fldsIn ps rs = true := by
+  simp only [fldsIn, List.all_eq_true, List.any_eq_true] at h1 h2 ⊢
+  intro p hp
+  obtain ⟨q, hq, hqp⟩ := h1 p hp
+  obtain ⟨r, hr, hrq⟩ := h2 q hq
+  exact ⟨r, hr, isPrefixOf_trans hrq hqp⟩
+
+/-- A field apart from one that holds another is apart from that other. -/
+theorem apart_of_prefix : ∀ {q p r : List Bool}, q.isPrefixOf p = true → apart q r = true → apart p r = true
+  | [], _, _, _, h => by simp [apart] at h
+  | _ :: _, [], _, h, _ => by simp [List.isPrefixOf] at h
+  | _ :: _, _ :: _, [], _, h => by simp [apart] at h
+  | a :: q, b :: p, c :: r, h1, h2 => by
+    simp only [List.isPrefixOf, Bool.and_eq_true, beq_iff_eq] at h1
+    simp only [apart, Bool.or_eq_true] at h2 ⊢
+    exact h2.imp (fun h => h1.1 ▸ h) (apart_of_prefix h1.2)
+
 /-- The order on effects: `a` ends no borrow `b` does not (`Eff.kills_mono`).
     `realloc` and `dropIn` are apart: one moves the buffer, the other
     changes what is inside its elements. -/
@@ -1401,7 +1441,7 @@ def Eff.isAt : Eff → Bool
   | .dropInAt i, .dropInAt j => i == j
   | .dropInAt _, .dropIn => true
   | .dropInAt _, .drop => true
-  | .dropFld p, .dropFld q => p == q
+  | .dropFld ps, .dropFld qs => fldsIn ps qs
   | .dropFld _, .drop => true
   | _, _ => false
 
@@ -1409,10 +1449,12 @@ def Eff.le (a b : Eff) : Prop := a.leb b = true
 
 instance (a b : Eff) : Decidable (Eff.le a b) := inferInstanceAs (Decidable (_ = true))
 
-theorem Eff.le_refl (a : Eff) : a.le a := by cases a <;> simp [Eff.le, Eff.leb]
+theorem Eff.le_refl (a : Eff) : a.le a := by cases a <;> simp [Eff.le, Eff.leb, fldsIn_refl]
 
 theorem Eff.le_trans {a b c : Eff} (h1 : a.le b) (h2 : b.le c) : a.le c := by
-  cases a <;> cases b <;> cases c <;> simp_all [Eff.le, Eff.leb]
+  cases a <;> cases b <;> cases c <;> first
+    | exact fldsIn_trans h1 h2
+    | simp_all [Eff.le, Eff.leb]
 
 theorem Eff.none_le (a : Eff) : Eff.none.le a := rfl
 
@@ -1554,7 +1596,7 @@ def Eff.kills (e : Eff) (hv : Bool) (k : Kind) : Bool :=
   | .dropInAt _, .view => hv
   | .dropInAt i, .innerAt j => hv || i == j   -- AGORA-1037: where elements hold views, as `.dropIn`
   | .dropFld _, .self => hv
-  | .dropFld p, .fld q => hv || !apart p q   -- AGORA-2256: where the struct holds views, as `.drop`
+  | .dropFld ps, .fld q => ps.any fun p => !apart p q   -- AGORA-2256: whatever the elements hold: a field apart is the value it was
   | .drop, .self => hv
   | .replace, _ => true
   | _, .name _ _ => false

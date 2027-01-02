@@ -10383,7 +10383,8 @@ $ `marks.nu`
 // (AGORA-2256) The place that the term lends `w` from: `w` itself where it is
 // read straight out of an owner (its whole path in one step, __path_read), and
 // what the first name on the way is for where it is read through one: a name for
-// `v0/a` lends `v0/a`, whatever is read through it. (C.Elab's loanP.)
+// `v0/a` lends `v0/a`, whatever is read through it. A name bound to a literal's
+// temporary whole has taken it over, and is its owner. (C.Elab's loanP.)
 @ __loan TlMod m i p s w → String {
     : ~ String c ( string_from w )
     : i nl ( __nl m p )
@@ -10403,10 +10404,26 @@ $ `marks.nu`
             = l ( __next_line m p r + l 1 )
         }
         ? < at 0 { ^ c } {}
-        = c ( string_from ( __wd m p at 3 ) )
+        : s op ( __wd m p at 3 )
+        : i sl ( nurl_str_find ( string_data c ) `/` )
+        : ~ String n ( string_from op )
+        ? & & ( __vref op ) >= sl 0 == 2 ( __vkind m p ( __pint_from op 1 ) ) { ( string_push_str n ( string_data ( __from ( string_data c ) sl ) ) ) } {}
+        = c n
         = d + d 1
     }
     ^ c
+}
+
+// Is variable `k` the temporary of a literal (`let k agg …`)?
+@ __literal TlMod m i p i k → b {
+    ? != 2 ( __vkind m p k ) { ^ F } {}
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p k 0 )
+    ~ < l nl {
+        ? & & & ( __eq ( __wd m p l 0 ) `let` ) >= ( __nw m p l ) 3 ( __eq ( __wd m p l 2 ) `agg` ) == ( __nid ( __wd m p l 1 ) ) k { ^ T } {}
+        = l ( __next_line m p k + l 1 )
+    }
+    ^ F
 }
 
 // Is place `a` neither `b`, nor a part of it, nor one that holds it? (C.Elab's
@@ -10496,10 +10513,10 @@ $ `marks.nu`
     : ( Vec String ) hs ( __holders m p kr )
     : ( Vec i ) hr ( vec_new [i] )
     ~ h hs { ( vec_push [i] hr ( __root_id ( string_data h ) ) ) }
-    // (is the struct a local that owns it, or a parameter that is changed or
-    // taken over: one whose fields the term lends one by one)
+    // (is the struct a local that owns it, a literal's, or a parameter that is
+    // changed or taken over: one whose fields the term lends one by one)
     : b has & >= kr 0 ( __vhas m p kr )
-    : b owner & & & has == 0 ( vec_len [String] hs ) ! ( __frozen m p kr ) | == 0 ( __vkind m p kr ) != 0 & ( __vflags_raw m p kr ) 4096
+    : b owner & & & has == 0 ( vec_len [String] hs ) ! ( __frozen m p kr ) | | == 0 ( __vkind m p kr ) != 0 & ( __vflags_raw m p kr ) 4096 ( __literal m p kr )
     : String kl ( __loan m p ( string_data ( __f1 `v%` ( string_data ( __ns k ) ) ) ) )
     : ~ b apart F
     : ~ i l 0
