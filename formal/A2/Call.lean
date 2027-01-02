@@ -7127,15 +7127,15 @@ theorem typedIn_of_nil (h : CallH P Γ F x fn args base kv) (hton : fn.thruOn = 
 
 end CallH
 
-theorem comp_rootKind (t : Ty) (k : Kind) : comp (rootKind t .self) k = rootKind t k := by
-  cases t <;> cases k <;> rfl
+theorem comp_rootKind (t : Ty) {k : Kind} (hk : k.isIdx = false) : comp (rootKind t .self) k = rootKind t k := by
+  cases t <;> cases k <;> first | rfl | cases hk
 
-theorem derive_comp {y : Var} {E : Entry} {d : Dep} (hd : d ∈ derive y E .self) (k : Kind) :
+theorem derive_comp {y : Var} {E : Entry} {d : Dep} (hd : d ∈ derive y E .self) {k : Kind} (hk : k.isIdx = false) :
     (⟨d.root, comp d.kind k⟩ : Dep) ∈ derive y E k := by
   unfold derive at hd ⊢
   split
   · rename_i hr; simp only [hr, ↓reduceIte, List.mem_singleton] at hd; subst hd
-    simp [comp_rootKind]
+    simp [comp_rootKind _ hk]
   · rename_i hr; simp only [hr, Bool.false_eq_true, ↓reduceIte, List.mem_map] at hd
     obtain ⟨d0, hd0, rfl⟩ := hd
     exact List.mem_map.mpr ⟨d0, hd0, by simp [comp_self_r]⟩
@@ -7238,7 +7238,7 @@ theorem rr_sub (h : CallH P Γ F x fn args base kv) {L T : List Dep} {W : List V
           rw [ite_eq_right hn]
           show (⟨e.root, comp e.kind.coarse kd⟩ : Dep) ∈ _
           rw [comp_coarse_of hki]
-          exact List.mem_map_of_mem (f := Dep.coarse) (derive_comp he kd)
+          exact List.mem_map_of_mem (f := Dep.coarse) (derive_comp he hki)
         · obtain ⟨e, he, rfl⟩ := List.mem_map.mp (typedDeps_sub _ _ hd'')
           apply hR
           have hmem : args.getD j 0 ∈ args := by

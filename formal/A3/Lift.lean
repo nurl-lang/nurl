@@ -163,6 +163,7 @@ theorem EvalR.lift {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
   | pair h1 h2 => exact EvalR.pair (TakeVal.lift h1 a2) (TakeVal.lift h2 a2)
   | fst hy => exact EvalR.fst hy
   | snd hy => exact EvalR.snd hy
+  | field hy hp hx => exact EvalR.field hy hp hx
   | inl h1 => exact EvalR.inl (TakeVal.lift h1 a2)
   | inr h1 => exact EvalR.inr (TakeVal.lift h1 a2)
   | getl hy => exact EvalR.getl hy

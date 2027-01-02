@@ -164,6 +164,8 @@ def comp : Kind → Kind → Kind
   -- element `i` lies in the element buffer, as it does through the handle
   | .innerAt i, _ => .innerAt i
   | .view, .innerAt i => .innerAt i
+  -- AGORA-2256: ... and what is reached inside a field stays inside it
+  | .fld p, _ => .fld p
   | _, _ => .inner
 
 theorem comp_self_r (a : Kind) : comp a .self = a := by cases a <;> rfl
@@ -593,7 +595,7 @@ macro_rules
 def Mode.frame (m : Mode) : Prop := m = .own ∨ ∃ b, m = .inout b
 
 /-- Agora #909: a fresh binding is a live borrow, holding memory, whose
-    path is structural (`.self` / `.inner`) and rooted at the frame's own
+    path is structural (`.self` / `.inner`, or of a field, `.fld`) and rooted at the frame's own
     bindings (`Mode.frame`), never at a borrowed parameter: a frame cannot
     see what a borrowed parameter views. So nothing the call's arguments
     hold is reached through it (`RSetup.liftE`). AGORA-1180: or a share of
@@ -602,7 +604,7 @@ def Mode.frame (m : Mode) : Prop := m = .own ∨ ∃ b, m = .inout b
     change reaches. -/
 def FreshE (Γ : Ctx) (E : Entry) : Prop :=
   E.live = true → E.ty ≠ .int → E.mode = .bor → E.fresh = true →
-    E.path ≠ [] ∧ ∀ d ∈ E.path, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) ∧
+    E.path ≠ [] ∧ ∀ d ∈ E.path, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share ∨ d.kind.isFld = true) ∧
       ∃ Er, Γ d.root = some Er ∧ Er.mode.frame
 
 def FreshOK (Γ : Ctx) : Prop := ∀ v E, Γ v = some E → FreshE Γ E
@@ -1365,9 +1367,12 @@ def popE (y : Var) (E : Entry) : Ty → Entry
 
 /-- What a field of the struct `y` (entry `E`) lends: what is inside an
     owned struct depends on its owner, what is inside a borrowed one on
-    what that borrows. -/
-def projDeps (y : Var) (E : Entry) : List Dep :=
-  if E.mode.ownSlot then [⟨y, .inner⟩] else if E.mode = .rootb then [⟨y, .view⟩] else E.path
+    what that borrows. (AGORA-2256: `k` is the way in, `.inner`, or `.fld p`
+    for the field at path `p`, read in one step: what is in an owned struct's
+    field depends on that field, and a change of one apart from it leaves the
+    borrow.) -/
+def projDeps (y : Var) (E : Entry) (k : Kind := .inner) : List Dep :=
+  if E.mode.ownSlot then [⟨y, k⟩] else if E.mode = .rootb then [⟨y, .view⟩] else E.path
 
 /-- What a part of type `t` of a struct or an enum holding `H` depends on,
     past what the whole does. A stored view is copied with what it depends
@@ -1431,12 +1436,13 @@ theorem projHeld_slice {s : Ty} {H : List Dep} : projHeld (.slice s) H = H := rf
 
 /-- A field read: an integer is copied, anything else is lent (a stored view
     is copied with what it depends on). -/
-def projE (y : Var) (E : Entry) : Ty → Entry
+def projE (y : Var) (E : Entry) (t : Ty) (k : Kind := .inner) : Entry :=
+  match t with
   | .int => intE
-  | t => ⟨t, .bor, true, projDeps y E ++ projHeld t E.held, E.held, false, false, false, false⟩
+  | t => ⟨t, .bor, true, projDeps y E k ++ projHeld t E.held, E.held, false, false, false, false⟩
 
 /-- A field read is lent (A2-drop.3a: so `letv` binds it, whatever its type). -/
-@[simp] theorem projE_mode (y : Var) (E : Entry) (t : Ty) : (projE y E t).mode = .bor := by
+@[simp] theorem projE_mode (y : Var) (E : Entry) (t : Ty) (k : Kind) : (projE y E t k).mode = .bor := by
   cases t <;> rfl
 
 /-- A3.1: `arc_get y`'s payload, lent: a borrow through a share
@@ -1519,7 +1525,7 @@ theorem take_ne_int {τ a b : Ty} {G : Nat → Prop} (h : τ = .sum a b ∨ ∃ 
   cases t <;> rfl
 @[simp] theorem popE_dtor (y : Var) (E : Entry) (t : Ty) : (popE y E t).dtor = false := by
   cases t <;> simp [popE]
-@[simp] theorem projE_dtor (y : Var) (E : Entry) (t : Ty) : (projE y E t).dtor = false := by
+@[simp] theorem projE_dtor (y : Var) (E : Entry) (t : Ty) (k : Kind) : (projE y E t k).dtor = false := by
   cases t <;> rfl
 @[simp] theorem compE_dtor (E : Entry) (t : Ty) : (compE E t).dtor = false := by
   cases t <;> rfl
@@ -1530,7 +1536,7 @@ theorem take_ne_int {τ a b : Ty} {G : Nat → Prop} (h : τ = .sum a b ∨ ∃ 
   cases t <;> rfl
 @[simp] theorem popE_dbind (y : Var) (E : Entry) (t : Ty) : (popE y E t).dbind = false := by
   cases t <;> simp [popE]
-@[simp] theorem projE_dbind (y : Var) (E : Entry) (t : Ty) : (projE y E t).dbind = false := by
+@[simp] theorem projE_dbind (y : Var) (E : Entry) (t : Ty) (k : Kind) : (projE y E t k).dbind = false := by
   cases t <;> rfl
 @[simp] theorem compE_dbind (E : Entry) (t : Ty) : (compE E t).dbind = false := by
   cases t <;> rfl
@@ -1737,6 +1743,13 @@ inductive RhsT (Γ : Ctx) (F : List Var) : Rhs → Entry → Ctx → Prop
       (hg : g = true → f = true ∧ (E.mode.frame ∨ (E.mode = .bor ∧ E.heldFresh = true)) ∧
         E.ty.holdsView = false ∧ E.held = [] := by fresh_src) →
       RhsT Γ F (.snd y) { projE y E b with fresh := f, heldFresh := g } Γ
+  -- (AGORA-2256: a field at a path, in one step)
+  | field {p : List Bool} {y : Var} {E : Entry} {t : Ty} {f g : Bool} :
+      Γ y = some E → E.live = true → p ≠ [] → Ty.fieldAt p E.ty = some t →
+      (hf : f = true → FreshSrc Γ y ∧ ∀ s, t.undtor ≠ .slice s := by fresh_src) →
+      (hg : g = true → f = true ∧ (E.mode.frame ∨ (E.mode = .bor ∧ E.heldFresh = true)) ∧
+        E.ty.holdsView = false ∧ E.held = [] := by fresh_src) →
+      RhsT Γ F (.field p y) { projE y E t (.fld p) with fresh := f, heldFresh := g } Γ
   | inl {y : Var} {b : Ty} {Ey : Entry} {Γ1 : Ctx} {D : List Dep} :
       Γ y = some Ey → Ey.live = true → PushArg Γ F y Ey Ey.ty D Γ1 → b.ok = true →
       -- (AGORA-1408: a payload is of a flat type, `Ty.ok_flat`)
@@ -2088,6 +2101,7 @@ theorem RhsT.out {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT 
   | pair => exact ⟨Or.inl rfl, rfl⟩
   | @fst _ _ a => cases a <;> exact ⟨Or.inr rfl, rfl⟩
   | @snd _ _ _ b => cases b <;> exact ⟨Or.inr rfl, rfl⟩
+  | @field _ _ _ t => cases t <;> exact ⟨Or.inr rfl, rfl⟩
   | inl => exact ⟨Or.inl rfl, rfl⟩
   | inr => exact ⟨Or.inl rfl, rfl⟩
   | pack => exact ⟨Or.inl rfl, rfl⟩
@@ -2331,7 +2345,7 @@ def keepEB (Ey : Entry) (t : Ty) (H : List Dep) (hf : Bool) : Entry :=
 
 /-- AGORA-1174: one dependency, moved from any of the owners `ys` to `x`. -/
 def Dep.moveToL (ys : List Var) (x : Var) (d : Dep) : Dep :=
-  if d.root ∈ ys ∧ d.kind.isName = false then ⟨x, d.kind⟩ else d
+  if d.root ∈ ys ∧ d.kind.isName = false then ⟨x, d.kind.moved⟩ else d
 
 /-- ... in a list of them. -/
 def rootToL (ys : List Var) (x : Var) (ds : List Dep) : List Dep := ds.map (Dep.moveToL ys x)
@@ -2355,12 +2369,9 @@ def Entry.moveAllL (ys : List Var) (x : Var) (E : Entry) : Entry :=
 @[simp] theorem Entry.moveAllL_heldFresh (ys : List Var) (x : Var) (E : Entry) :
     (E.moveAllL ys x).heldFresh = E.heldFresh := rfl
 
-theorem Dep.moveToL_kind (ys : List Var) (x : Var) (d : Dep) : (d.moveToL ys x).kind = d.kind := by
-  unfold Dep.moveToL; split <;> rfl
-
 theorem Dep.moveToL_cases (ys : List Var) (x : Var) (d : Dep) :
     (d.moveToL ys x = d ∧ ¬ (d.root ∈ ys ∧ d.kind.isName = false)) ∨
-      (d.moveToL ys x = ⟨x, d.kind⟩ ∧ d.root ∈ ys ∧ d.kind.isName = false) := by
+      (d.moveToL ys x = ⟨x, d.kind.moved⟩ ∧ d.root ∈ ys ∧ d.kind.isName = false) := by
   unfold Dep.moveToL; split
   · rename_i h; exact Or.inr ⟨rfl, h⟩
   · rename_i h; exact Or.inl ⟨rfl, h⟩
@@ -2369,24 +2380,17 @@ theorem Dep.moveToL_name {ys : List Var} {x : Var} {d : Dep} (h : d.kind.isName 
   unfold Dep.moveToL; rw [ite_eq_right (by rw [h]; simp)]
 
 theorem Dep.moveToL_of_notName {ys : List Var} {x : Var} {d : Dep} (h : d.kind.isName = false) :
-    d.moveToL ys x = ⟨if d.root ∈ ys then x else d.root, d.kind⟩ := by
+    d.moveToL ys x = ⟨if d.root ∈ ys then x else d.root, if d.root ∈ ys then d.kind.moved else d.kind⟩ := by
   unfold Dep.moveToL
   by_cases hr : d.root ∈ ys <;> simp [hr, h]
 
-/-- One owner moved: the single move. -/
-theorem Dep.moveToL_single (y x : Var) (d : Dep) : d.moveToL [y] x = d.moveTo y x := by
-  unfold Dep.moveToL Dep.moveTo; simp
-
 /-- Moving from `y :: ys` is moving from `y`, then from `ys`. -/
 theorem Dep.moveToL_cons (y : Var) (ys : List Var) (x : Var) (d : Dep) :
-    d.moveToL (y :: ys) x = (d.moveTo y x).moveToL ys x := by
-  rcases Dep.moveTo_cases y x d with ⟨he, hn⟩ | ⟨he, hr, hnm⟩
-  · rw [he]; unfold Dep.moveToL
-    by_cases hry : d.root = y
-    · have : d.kind.isName = true := by cases h : d.kind.isName <;> simp_all
-      simp [this]
-    · simp [hry]
-  · rw [he]; unfold Dep.moveToL; simp [hr, hnm]
+    d.moveToL (y :: ys) x = (d.moveToL [y] x).moveToL ys x := by
+  by_cases hnm : d.kind.isName = false
+  · by_cases hry : d.root = y <;> by_cases hx : x ∈ ys <;> simp [Dep.moveToL, hnm, hry, hx]
+  · have h : d.kind.isName = true := by cases h : d.kind.isName <;> simp_all
+    rw [Dep.moveToL_name h, Dep.moveToL_name h, Dep.moveToL_name h]
 
 theorem mem_rootToL {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} :
     d ∈ rootToL ys x ds ↔ ∃ d0 ∈ ds, d0.moveToL ys x = d := by
@@ -2397,15 +2401,15 @@ theorem mem_rootToL_of {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} (h : 
   mem_rootToL.mpr ⟨d, h, rfl⟩
 
 /-- What a moved entry holds: what it held, or a memory dependency on `x`
-    that it held on one of the moved owners. -/
+    that it held on one of the moved owners (AGORA-2256: in the way it did,
+    or, of a field, strictly inside, `Kind.moved`). -/
 theorem rootToL_mem_cases {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} (h : d ∈ rootToL ys x ds) :
     (d ∈ ds ∧ ¬ (d.root ∈ ys ∧ d.kind.isName = false)) ∨
-      (d.root = x ∧ d.kind.isName = false ∧ ∃ y ∈ ys, (⟨y, d.kind⟩ : Dep) ∈ ds) := by
+      (d.root = x ∧ d.kind.isName = false ∧ ∃ y ∈ ys, ∃ k, d.kind = k.moved ∧ (⟨y, k⟩ : Dep) ∈ ds) := by
   obtain ⟨d0, h0, rfl⟩ := mem_rootToL.mp h
   rcases Dep.moveToL_cases ys x d0 with ⟨he, hn⟩ | ⟨he, hr, hnm⟩
   · rw [he]; exact Or.inl ⟨h0, hn⟩
-  · rw [he]; refine Or.inr ⟨rfl, hnm, d0.root, hr, ?_⟩
-    obtain ⟨r, k⟩ := d0; exact h0
+  · rw [he]; exact Or.inr ⟨rfl, by simpa using hnm, d0.root, hr, d0.kind, rfl, h0⟩
 
 theorem rootToL_name_iff {ys : List Var} {x : Var} {ds : List Dep} {d : Dep} (hn : d.kind.isName = true) :
     d ∈ rootToL ys x ds ↔ d ∈ ds := by
@@ -2449,12 +2453,10 @@ theorem roots_rootToL {ys : List Var} {x r : Var} {ds : List Dep} (h : r ∈ roo
   · exact Or.inl (List.mem_map_of_mem h)
   · exact Or.inr h
 
-theorem rootToL_single (y x : Var) (ds : List Dep) : rootToL [y] x ds = rootTo y x ds := by
-  simp [rootToL, rootTo, Dep.moveToL_single]
-
 theorem rootToL_cons (y : Var) (ys : List Var) (x : Var) (ds : List Dep) :
-    rootToL (y :: ys) x ds = rootToL ys x (rootTo y x ds) := by
-  simp [rootToL, rootTo, Dep.moveToL_cons, Function.comp_def]
+    rootToL (y :: ys) x ds = rootToL ys x (rootToL [y] x ds) := by
+  simp only [rootToL, List.map_map]
+  exact List.map_congr_left fun d _ => Dep.moveToL_cons y ys x d
 
 theorem Entry.moveAllL_vdeps (ys : List Var) (x : Var) (E : Entry) :
     (E.moveAllL ys x).vdeps = A2.rootToL ys x E.vdeps := by
@@ -2462,8 +2464,8 @@ theorem Entry.moveAllL_vdeps (ys : List Var) (x : Var) (E : Entry) :
   by_cases h : E.mode.ownSlot = true <;> simp [h, A2.rootToL]
 
 theorem Entry.moveAllL_cons (y : Var) (ys : List Var) (x : Var) (E : Entry) :
-    E.moveAllL (y :: ys) x = (E.moveAll y x).moveAllL ys x := by
-  simp [Entry.moveAllL, Entry.moveAll, rootToL_cons]
+    E.moveAllL (y :: ys) x = (E.moveAllL [y] x).moveAllL ys x := by
+  simp only [Entry.moveAllL, rootToL_cons y ys]
 
 theorem rootToL_nilL (x : Var) (ds : List Dep) : rootToL [] x ds = ds :=
   rootToL_of_not (fun _ _ h => by cases h)
@@ -3951,6 +3953,8 @@ def Edit.inEff (k : Kind) (rvec : Bool) : Eff :=
   -- change is strictly inside element `i`
   match k, rvec with
   | .innerAt i, true => .dropInAt i
+  -- AGORA-2256: through a borrow inside the field at path `p`, inside it
+  | .fld p, _ => .dropFld [p]
   | _, _ => .drop
 
 def Edit.effAt : Edit → Kind → Bool → Bool → Eff
@@ -3967,7 +3971,8 @@ def Edit.stored : Edit → Option Var
 
 theorem Edit.inEff_cases (k : Kind) (rv : Bool) :
     Edit.inEff k rv = .drop ∨ (Edit.inEff k rv = .dropIn ∧ k = .inner ∧ rv = true) ∨
-      (∃ i, Edit.inEff k rv = .dropInAt i ∧ k = .innerAt i ∧ rv = true) := by
+      (∃ i, Edit.inEff k rv = .dropInAt i ∧ k = .innerAt i ∧ rv = true) ∨
+      (∃ p, Edit.inEff k rv = .dropFld [p] ∧ k = .fld p) := by
   unfold Edit.inEff; split
   · rename_i h; exact Or.inr (Or.inl ⟨rfl, h⟩)
   · cases k <;> cases rv <;> simp
@@ -3975,7 +3980,8 @@ theorem Edit.inEff_cases (k : Kind) (rv : Bool) :
 theorem Edit.effAt_cases (op : Edit) (k : Kind) (s rv : Bool) :
     op.effAt k s rv = .realloc ∨ op.effAt k s rv = .drop ∨
       (op.effAt k s rv = .dropIn ∧ k = .inner ∧ rv = true) ∨
-      (∃ i, op.effAt k s rv = .dropInAt i ∧ k = .innerAt i ∧ rv = true) := by
+      (∃ i, op.effAt k s rv = .dropInAt i ∧ k = .innerAt i ∧ rv = true) ∨
+      (∃ p, op.effAt k s rv = .dropFld [p] ∧ k = .fld p) := by
   cases op with
   | push =>
     simp only [Edit.effAt]; split
@@ -3985,10 +3991,10 @@ theorem Edit.effAt_cases (op : Edit) (k : Kind) (s rv : Bool) :
   | set => exact Or.inr (Edit.inEff_cases k rv)
 
 theorem Edit.effAt_ne_replace (op : Edit) (k : Kind) (s rv : Bool) : op.effAt k s rv ≠ .replace := by
-  rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp
+  rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp
 
 theorem Edit.effAt_ne_none (op : Edit) (k : Kind) (s rv : Bool) : op.effAt k s rv ≠ .none := by
-  rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp
+  rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp
 
 theorem canDo_of_le {m : Mode} {e e' : Eff} (h : canDo m e') (hle : e.le e') : canDo m e := by
   rcases h with h | ⟨b, h, hb⟩
@@ -3997,18 +4003,19 @@ theorem canDo_of_le {m : Mode} {e e' : Eff} (h : canDo m e') (hle : e.le e') : c
 
 /-- AGORA-1316: where a change is no change inside one element that spares
     the others, it is the same at the dependency taken coarse. -/
-theorem Edit.effAt_coarse {op : Edit} {k : Kind} {s rv : Bool} (h : ∀ i, op.effAt k s rv ≠ .dropInAt i) :
+theorem Edit.effAt_coarse {op : Edit} {k : Kind} {s rv : Bool} (h : (op.effAt k s rv).isAt = false) :
     op.effAt k.coarse s rv = op.effAt k s rv := by
   cases k with
   | innerAt i =>
-    cases op <;> cases rv <;> simp_all [Edit.effAt, Edit.inEff, Kind.coarse]
+    cases op <;> cases rv <;> simp_all [Edit.effAt, Edit.inEff, Kind.coarse, Eff.isAt]
+  | fld p => cases op <;> simp_all [Edit.effAt, Edit.inEff, Eff.isAt]
   | _ => rfl
 
 /-- ... and what it ends at a dependency taken coarse, it ends at the
     dependency. -/
-theorem Eff.kills_coarse {e : Eff} {hv : Bool} {k : Kind} (he : ∀ i, e ≠ .dropInAt i)
+theorem Eff.kills_coarse {e : Eff} {hv : Bool} {k : Kind} (he : e.isAt = false)
     (h : e.kills hv k.coarse = true) : e.kills hv k = true := by
-  cases k <;> cases e <;> simp_all [Eff.kills, Kind.coarse]
+  cases k <;> cases e <;> simp_all [Eff.kills, Kind.coarse, Eff.isAt]
 
 /-- What a change up to `.drop` ends, a `.drop` ends. -/
 theorem Eff.kills_drop {e : Eff} {hv : Bool} {k : Kind} (he : e.le .drop) (h : e.kills hv k = true) :
@@ -4037,7 +4044,7 @@ theorem hits_of_drop {e : Eff} {hv : Bool} {x : Var} {E : Entry} (he : e.le .dro
   · exact Or.inr fun d hd hr hk => h d hd hr (Eff.kills_drop he hk)
 
 theorem Edit.effAt_le_drop (op : Edit) (k : Kind) (s rv : Bool) : (op.effAt k s rv).le .drop := by
-  rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp [Eff.le, Eff.leb]
+  rcases Edit.effAt_cases op k s rv with h | h | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨_, h, _⟩ <;> rw [h] <;> simp [Eff.le, Eff.leb]
 
 /-- What a change does to a root does not depend on what it is handed. -/
 @[simp] theorem Edit.effAt_rename (ρ : Var → Var) (op : Edit) (k : Kind) (s rv : Bool) :
@@ -4052,9 +4059,9 @@ theorem Edit.effAt_realloc {op : Edit} {k : Kind} {s rv : Bool} (h : op.effAt k 
     simp only [Edit.effAt] at h
     split at h
     · rename_i hk; exact ⟨⟨y, rfl⟩, hk.1, hk.2⟩
-    · rcases Edit.inEff_cases k rv with h' | ⟨h', _⟩ | ⟨_, h', _⟩ <;> rw [h'] at h <;> cases h
-  | trunc _ => rcases Edit.inEff_cases k rv with h' | ⟨h', _⟩ | ⟨_, h', _⟩ <;> simp [Edit.effAt, h'] at h
-  | set _ _ => rcases Edit.inEff_cases k rv with h' | ⟨h', _⟩ | ⟨_, h', _⟩ <;> simp [Edit.effAt, h'] at h
+    · rcases Edit.inEff_cases k rv with h' | ⟨h', _⟩ | ⟨_, h', _⟩ | ⟨_, h', _⟩ <;> rw [h'] at h <;> cases h
+  | trunc _ => rcases Edit.inEff_cases k rv with h' | ⟨h', _⟩ | ⟨_, h', _⟩ | ⟨_, h', _⟩ <;> simp [Edit.effAt, h'] at h
+  | set _ _ => rcases Edit.inEff_cases k rv with h' | ⟨h', _⟩ | ⟨_, h', _⟩ | ⟨_, h', _⟩ <;> simp [Edit.effAt, h'] at h
 
 /-- Only a push reallocates. -/
 theorem Edit.effAt_ne_realloc {op : Edit} (h : ∀ y, op ≠ .push y) (k : Kind) (s rv : Bool) :
@@ -4067,12 +4074,14 @@ theorem Edit.effAt_ne_realloc {op : Edit} (h : ∀ y, op ≠ .push y) (k : Kind)
     one. -/
 theorem Edit.effAt_not_realloc {op : Edit} {k : Kind} {s rv : Bool} (h : op.effAt k s rv ≠ .realloc) :
     op.effAt k s rv = .drop ∨ (op.effAt k s rv = .dropIn ∧ k = .inner ∧ rv = true) ∨
-      (∃ i, op.effAt k s rv = .dropInAt i ∧ k = .innerAt i ∧ rv = true) := by
-  rcases Edit.effAt_cases op k s rv with h' | h' | h' | h'
+      (∃ i, op.effAt k s rv = .dropInAt i ∧ k = .innerAt i ∧ rv = true) ∨
+      (∃ p, op.effAt k s rv = .dropFld [p] ∧ k = .fld p) := by
+  rcases Edit.effAt_cases op k s rv with h' | h' | h' | h' | h'
   · exact absurd h' h
   · exact Or.inl h'
   · exact Or.inr (Or.inl h')
-  · exact Or.inr (Or.inr h')
+  · exact Or.inr (Or.inr (Or.inl h'))
+  · exact Or.inr (Or.inr (Or.inr h'))
 
 /-- A renamed change stores what it stored, renamed. -/
 @[simp] theorem Edit.drops_rename (ρ : Var → Var) (op : Edit) : (op.rename ρ).drops = op.drops := by
@@ -4196,7 +4205,7 @@ def ThruCanDo (Er : Entry) (e : Eff) : Prop :=
     -- not a change inside one element that spares the others (`dropInAt`),
     -- which the caller, seeing that element's index no more (`subD` takes
     -- kinds coarse), would count as one inside every element
-    (Er.mode = .region ∧ Er.ty.owning = true ∧ e.le .drop ∧ ∀ i, e ≠ .dropInAt i)
+    (Er.mode = .region ∧ Er.ty.owning = true ∧ e.le .drop ∧ e.isAt = false)
 
 theorem ThruLive.live {Er : Entry} (h : ThruLive Er) (hnr : Er.mode ≠ .region) : Er.live = true :=
   h.resolve_right hnr
@@ -5551,6 +5560,7 @@ def Rhs.vars : Rhs → List Var
   | .pair y z => [y, z]
   | .fst y => [y]
   | .snd y => [y]
+  | .field _ y => [y]
   | .inl y _ => [y]
   | .inr _ y => [y]
   | .getl y => [y]

@@ -15,18 +15,24 @@ namespace A2
 
 /-- `r` reaches in `m'` what it reached in `m`, and an owner stays one
     (A3.1: a share dependency on an owner lands in a payload while the
-    owner's slot is there, `RootMem`). -/
+    owner's slot is there, `RootMem`), of the same tree (AGORA-2256: a
+    dependency on a field says by its path where in that tree). -/
 def RootKeep (m m' : Mem) (r : Var) : Prop :=
-  (∀ n, RootNode m r n → RootNode m' r n) ∧ (∀ o, m.st r = some ⟨true, o⟩ → ∃ o', m'.st r = some ⟨true, o'⟩)
+  (∀ n, RootNode m r n → RootNode m' r n) ∧ (∀ o, m.st r = some ⟨true, o⟩ → m'.st r = some ⟨true, o⟩)
 
 /-- A slot that stays as it was keeps its owner. -/
 theorem RootKeep.of_slot {m m' : Mem} {r : Var} (hs : m'.st r = m.st r)
     (hn : ∀ n, RootNode m r n → RootNode m' r n) : RootKeep m m' r :=
-  ⟨hn, fun o ho => ⟨o, by rw [hs]; exact ho⟩⟩
+  ⟨hn, fun o ho => by rw [hs]; exact ho⟩
+
+theorem RootAt.keep {m m' : Mem} {dep : Dep} (h : RootKeep m m' dep.root) {n0 : Val} (hr : RootAt m dep n0) :
+    RootAt m' dep n0 := by
+  obtain ⟨r, k⟩ := dep
+  cases k <;> first | exact h.1 _ hr | exact h.2 _ hr
 
 theorem RootKeep.rootMem {m m' : Mem} {r : Var} (h : RootKeep m m' r) (hr : RootMem m r) : RootMem m' r := by
   rcases hr with ⟨o, ho⟩ | ⟨n0, hn⟩
-  · exact Or.inl (h.2 o ho)
+  · exact Or.inl ⟨o, h.2 o ho⟩
   · exact Or.inr ⟨n0, h.1 n0 hn⟩
 
 def VKeep (m m' : Mem) (dep : Dep) : Prop :=
@@ -113,18 +119,18 @@ theorem InPayOf.mono {m m' : Mem} {r : Var} (hsr : ∀ k, ShReach m r k → ShRe
 theorem Landed.keep {m m' : Mem} {dep : Dep} {n : Val} (hr : RootKeep m m' dep.root)
     (hb : BlkLe m.blk m'.blk) (h : Landed m dep n) : Landed m' dep n := by
   rcases h with ⟨n0, h0, hl⟩ | ⟨hk, hro, hin⟩
-  · exact Or.inl ⟨n0, hr.1 n0 h0, hl⟩
+  · exact Or.inl ⟨n0, h0.keep hr, hl⟩
   · exact Or.inr ⟨hk, hr.rootMem hro, hin.mono (fun _ => ShReach.keep hr hb) hb⟩
 
 theorem CellLanded.keep {m m' : Mem} {dep : Dep} {k : Nat} (hr : RootKeep m m' dep.root)
     (h : CellLanded m dep k) : CellLanded m' dep k := by
   obtain ⟨n0, h0, hl⟩ := h
-  exact ⟨n0, hr.1 n0 h0, hl⟩
+  exact ⟨n0, h0.keep hr, hl⟩
 
 theorem ArcLanded.keep {m m' : Mem} {dep : Dep} {n : Val} (hr : RootKeep m m' dep.root)
     (hb : BlkLe m.blk m'.blk) (h : ArcLanded m dep n) : ArcLanded m' dep n := by
   rcases h with ⟨n0, h0, hl⟩ | ⟨hk, hro, hsr⟩
-  · exact Or.inl ⟨n0, hr.1 n0 h0, hl⟩
+  · exact Or.inl ⟨n0, h0.keep hr, hl⟩
   · exact Or.inr ⟨hk, hr.rootMem hro, fun k hs => (hsr k hs).keep hr hb⟩
 
 /-- A3.1: what lands in a payload stays while its block does, its root
@@ -134,7 +140,7 @@ theorem Landed.pay {m m' : Mem} {dep : Dep} {n : Val} (hb : BlkLe m.blk m'.blk)
     (hk : dep.kind = .share) (hro : RootMem m' dep.root)
     (hsr : ∀ k, ShReach m dep.root k → ShReach m' dep.root k) (h : Landed m dep n) : Landed m' dep n := by
   rcases h with ⟨n0, _, hl⟩ | ⟨hk, _, hin⟩
-  · rcases hl with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h, _⟩ <;> rw [hk] at h <;> cases h
+  · rcases hl with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h, _⟩ | ⟨_, _, h, _⟩ <;> rw [hk] at h <;> cases h
   · exact Or.inr ⟨hk, hro, hin.mono hsr hb⟩
 
 theorem RootKeep.vkeep {m m' : Mem} {dep : Dep} (h : RootKeep m m' dep.root)
@@ -448,12 +454,13 @@ theorem DataAtM.kind_of {m : Mem} (hh : HeapOK m) {d : Nat} {n : Val} (h : DataA
     · exact .inl h1
 
 theorem Lands.sub {k : Kind} {n n0 : Val} (h : Lands k n n0) : Sub n n0 := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, hb⟩ | ⟨_, _, hb⟩ | ⟨_, hb⟩
+  rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, hb⟩ | ⟨_, _, hb⟩ | ⟨_, hb⟩ | ⟨_, _, _, _, hv, hs⟩
   · exact Sub.refl _
   · exact Sub.refl _
   · exact hb.sub
   · exact hb.below.sub
   · exact hb.sub
+  · exact hs.trans (fieldAt_sub hv)
 
 theorem Top.sub {n v : Val} (h : Top n v) : Sub n v := by
   induction h with
@@ -492,12 +499,14 @@ theorem RootNode.owned {m : Mem} {r : Var} {n : Val} (h : RootNode m r n) :
 
 /-- Nothing lies below a share: a payload is the block's, not the share's. -/
 theorem lands_arc {kd : Kind} {n : Val} {k : Nat} {q : Val} (h : Lands kd n (.arc k q)) : n = .arc k q := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, e, hc, _⟩ | ⟨_, _, _, _, _, _, _, hn, _⟩ | ⟨_, e, hc, _⟩
+  rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, e, hc, _⟩ | ⟨_, _, _, _, _, _, _, hn, _⟩ | ⟨_, e, hc, _⟩ |
+      ⟨p, _, _, hp, hv, _⟩
   · rfl
   · rfl
   · cases hc
   · cases hn
   · cases hc
+  · obtain ⟨_, hc, _⟩ := fieldAt_below hp hv (Sub.refl _); cases hc
 
 /-- AGORA-1077: a share names its block and payload. -/
 theorem Val.share_inj {k k' : Nat} {q q' : Option Val} (h : Val.share k q = Val.share k' q') :
@@ -512,28 +521,32 @@ theorem lands_share {kd : Kind} {n : Val} {k : Nat} {q : Option Val} (h : Lands 
   cases q with
   | some p => exact lands_arc h
   | none =>
-    rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, e, hc, _⟩ | ⟨_, _, _, _, _, _, _, hn, _⟩ | ⟨_, e, hc, _⟩
+    rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, e, hc, _⟩ | ⟨_, _, _, _, _, _, _, hn, _⟩ | ⟨_, e, hc, _⟩ |
+      ⟨p, _, _, hp, hv, _⟩
     · rfl
     · rfl
     · cases hc
     · cases hn
     · cases hc
+    · obtain ⟨_, hc, _⟩ := fieldAt_below hp hv (Sub.refl _); cases hc
 
 /-- A3.5's third cut: nothing lies below a cell share either. -/
 theorem lands_cell {kd : Kind} {n : Val} {k : Nat} (h : Lands kd n (.cell k)) : n = .cell k := by
-  rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, e, hc, _⟩ | ⟨_, _, _, _, _, _, _, hn, _⟩ | ⟨_, e, hc, _⟩
+  rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, e, hc, _⟩ | ⟨_, _, _, _, _, _, _, hn, _⟩ | ⟨_, e, hc, _⟩ |
+      ⟨p, _, _, hp, hv, _⟩
   · rfl
   · rfl
   · cases hc
   · cases hn
   · cases hc
+  · obtain ⟨_, hc, _⟩ := fieldAt_below hp hv (Sub.refl _); cases hc
 
 /-- What lands through a dependency is in an owned tree or a live payload,
     or is a share (A3.5's third cut: or a cell share) a borrowed root holds. -/
 theorem Landed.inMem' {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) :
     InMem m n ∨ (∃ k q, n = Val.share k q) ∨ ∃ k, n = .cell k := by
   rcases h with ⟨n0, hr, hl⟩ | ⟨_, _, k, bl, hk, hs, _⟩
-  · rcases hr.owned with h | ⟨k, q, rfl⟩ | ⟨k, rfl⟩
+  · rcases hr.node.owned with h | ⟨k, q, rfl⟩ | ⟨k, rfl⟩
     · exact Or.inl (h.sub hl.sub)
     · exact Or.inr (Or.inl ⟨k, q, lands_share hl⟩)
     · exact Or.inr (Or.inr ⟨k, lands_cell hl⟩)
@@ -569,8 +582,8 @@ theorem ArcLanded.shReach {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n
 
 theorem ArcLanded.root {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n) (hk : dep.kind.viaPay ≠ true) :
     ∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0 := by
-  rcases h with h | ⟨h, _⟩
-  · exact h
+  rcases h with ⟨n0, h, hl⟩ | ⟨h, _⟩
+  · exact ⟨n0, h.node, hl⟩
   · exact absurd h hk
 
 /-- An owner whose slot is there reaches memory. -/
@@ -580,8 +593,8 @@ theorem RootMem.own {m : Mem} {r : Var} {o : Option Val} (h : m.st r = some ⟨t
 /-- Off a share, what lands does so through the root's node. -/
 theorem Landed.root {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) (hk : dep.kind.viaPay ≠ true) :
     ∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0 := by
-  rcases h with h | ⟨h, _⟩
-  · exact h
+  rcases h with ⟨n0, h, hl⟩ | ⟨h, _⟩
+  · exact ⟨n0, h.node, hl⟩
   · exact absurd h hk
 
 theorem append_assoc_sub {P H : List Dep} : (P ++ H) ++ H ⊆ P ++ H := by
@@ -918,7 +931,7 @@ theorem bor_arcLanded {m : Mem} (hh : HeapOK m) {p : Var} {τ : Ty} {w : Val} {P
 /-- What a dependency reaches in memory is reached through one of the
     three kinds that reach memory. -/
 theorem lands_bound {k : Kind} {n n0 : Val} (h : Lands k n n0) : k.bound = .none := by
-  rcases h with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
+  rcases h with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> rfl
 
 /-- ... so what lands through a dependency lands through one of no bound. -/
 theorem lands_bound' {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) : dep.kind.bound = .none := by
@@ -976,7 +989,7 @@ theorem rootb_anchor {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       ⟨_, k, h1, ht, _⟩ <;> rw [hsl] at h1 <;> cases h1 <;> (try cases q) <;> cases ht
   have hnn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => hnn k q (lands_share (h ▸ hl))
   obtain ⟨Er, hEr, hroot⟩ := hi.wf p E hp hlive (Or.inl hnint) dep.root hdv
-  rcases hr with ⟨T, hown, ht⟩ | ⟨w, c, hc, ht, hn⟩ | ⟨w, d, o, l, hc, ht, hn⟩ | ⟨w, k, q, hc, ht, hn⟩ |
+  rcases hr.node with ⟨T, hown, ht⟩ | ⟨w, c, hc, ht, hn⟩ | ⟨w, d, o, l, hc, ht, hn⟩ | ⟨w, k, q, hc, ht, hn⟩ |
     ⟨w, k, hc, ht, hn⟩
   · exact Or.inl ⟨dep.root, T, hF, hown, hl.sub.trans ht.sub⟩
   all_goals
@@ -1102,7 +1115,7 @@ theorem rootb_anchor_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       ⟨_, k, h1, ht, _⟩ <;> rw [hsl] at h1 <;> cases h1 <;> (try cases q) <;> cases ht
   have hnn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => hnn k q (lands_share (h ▸ hl))
   obtain ⟨Er, hEr, hroot⟩ := hi.wf p E hp hlive (Or.inl hnint) dep.root hdv
-  rcases hr with ⟨T, hown, ht⟩ | ⟨w, c, hc, ht, hn⟩ | ⟨w, d, o, l, hc, ht, hn⟩ | ⟨w, k, q, hc, ht, hn⟩ |
+  rcases hr.node with ⟨T, hown, ht⟩ | ⟨w, c, hc, ht, hn⟩ | ⟨w, d, o, l, hc, ht, hn⟩ | ⟨w, k, q, hc, ht, hn⟩ |
     ⟨w, k, hc, ht, hn⟩
   · exact Or.inl ⟨dep.root, T, hF, hdx, hown, hl.sub.trans ht.sub⟩
   all_goals
@@ -1214,7 +1227,7 @@ theorem rootb_anchor_sp {m : Mem} {Γ : Ctx} {F sp : List Var} (hi : MInv m Γ)
       ⟨_, k, h1, ht, _⟩ <;> rw [hsl] at h1 <;> cases h1 <;> (try cases q) <;> cases ht
   have hnn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => hnn k q (lands_share (h ▸ hl))
   obtain ⟨Er, hEr, hroot⟩ := hi.wf p E hp hlive (Or.inl hnint) dep.root hdv
-  rcases hr with ⟨T, hown, ht⟩ | ⟨w, c, hc, ht, hn⟩ | ⟨w, d, o, l, hc, ht, hn⟩ | ⟨w, k, q, hc, ht, hn⟩ |
+  rcases hr.node with ⟨T, hown, ht⟩ | ⟨w, c, hc, ht, hn⟩ | ⟨w, d, o, l, hc, ht, hn⟩ | ⟨w, k, q, hc, ht, hn⟩ |
     ⟨w, k, hc, ht, hn⟩
   · exact Or.inl ⟨dep.root, T, hF, hown, hl.sub.trans ht.sub⟩
   all_goals
@@ -1520,25 +1533,28 @@ theorem Evolve.grow_vkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
   have hpre := pfx_mem hpfx
   intro dd o l s ⟨c', es2, hks, hla, hl, hw⟩
   rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
-  · have := rootNode_node hev.before hr
+  · have := rootNode_node hev.before hr.node
     subst this
-    rcases hkk with ⟨hv, _⟩ | ⟨hv, _⟩ | ⟨hki, hb⟩ | hb | ⟨hko, hb⟩
+    rcases hkk with ⟨hv, _⟩ | ⟨hv, _⟩ | ⟨hki, hb⟩ | hb | ⟨hko, hb⟩ |
+      ⟨pf, vf, _, hpf, hvf, _⟩
+    rotate_right
+    · exact (fieldAt_node hpf hvf).elim
     · exact absurd hv hks
     · exact absurd hv hk
     · obtain ⟨e, hc, hs⟩ := hb
       cases hc with
       | elem he =>
-        exact ⟨c', es2, hks, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+        exact ⟨c', es2, hks, Or.inl ⟨_, RootAt.own hev.after _,
           Or.inr (Or.inr (Or.inl ⟨hki, e, Child.elem (hpre e he), hs⟩))⟩, hl, hw⟩
     · obtain ⟨i, hki, ty, c0, d0, es0, e, heq, hei, hs⟩ := hb
       cases heq
-      exact ⟨c', es2, hks, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+      exact ⟨c', es2, hks, Or.inl ⟨_, RootAt.own hev.after _,
         Or.inr (Or.inr (Or.inr (Or.inl ⟨i, hki, _, _, _, _, e, rfl, hpfx i e hei, hs⟩)))⟩, hl, hw⟩
     · obtain ⟨e, hc, hs⟩ := hb
       cases hc with
       | elem he =>
-        exact ⟨c', es2, hks, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
-          Or.inr (Or.inr (Or.inr (Or.inr ⟨hko, e, Child.elem (hpre e he), hs⟩)))⟩, hl, hw⟩
+        exact ⟨c', es2, hks, Or.inl ⟨_, RootAt.own hev.after _,
+          Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hko, e, Child.elem (hpre e he), hs⟩))))⟩, hl, hw⟩
   · exact ⟨c', es2, hks, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hev.blk]; exact hk0, hs.1,
       hev.shReach hpre hs.2⟩, hl, hw⟩
 
@@ -1551,87 +1567,99 @@ theorem Evolve.grow_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
     fun k2 hla => ?_, elemKeep_same fun s3 c3 d3 es3 hsv _ hla3 => ?_⟩
   rotate_left
   · rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, hsr⟩
-    · have := rootNode_node hev.before hr
+    · have := rootNode_node hev.before hr.node
       subst this
-      rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hin, hbl⟩ | ⟨hio, hbo⟩
+      rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hin, hbl⟩ | ⟨hio, hbo⟩ |
+        ⟨pf, vf, _, hpf, hvf, _⟩
+      rotate_right
+      · exact (fieldAt_node hpf hvf).elim
       · cases p2 <;> cases heq
       · cases p2 <;> cases heq
       · obtain ⟨e, hc, hs⟩ := hbl
         cases hc with
         | elem he =>
-          exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hpre e he), hs⟩))⟩
+          exact Or.inl ⟨_, RootAt.own hev.after _, Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hpre e he), hs⟩))⟩
       · obtain ⟨ty, c0, d0, es0, e, heq, hei, hs⟩ := hbl
         cases heq
-        exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inr (Or.inl ⟨i, hin, _, _, _, _, e, rfl, hpfx i e hei, hs⟩)))⟩
+        exact Or.inl ⟨_, RootAt.own hev.after _, Or.inr (Or.inr (Or.inr (Or.inl ⟨i, hin, _, _, _, _, e, rfl, hpfx i e hei, hs⟩)))⟩
       · obtain ⟨e, hc, hs⟩ := hbo
         cases hc with
         | elem he =>
-          exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inr (Or.inr ⟨hio, e, Child.elem (hpre e he), hs⟩)))⟩
+          exact Or.inl ⟨_, RootAt.own hev.after _, Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hio, e, Child.elem (hpre e he), hs⟩))))⟩
     · exact Or.inr ⟨hsk, RootMem.own hev.after, fun k hs => hev.shReach hpre (hsr k hs)⟩
   · -- A3.5's third cut: a cell share in an element stays in the element
     obtain ⟨n0, hr, hkk⟩ := hla
-    have := rootNode_node hev.before hr
+    have := rootNode_node hev.before hr.node
     subst this
-    rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hin, hbl⟩ | ⟨hio, hbo⟩
+    rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hin, hbl⟩ | ⟨hio, hbo⟩ |
+      ⟨pf, vf, _, hpf, hvf, _⟩
+    rotate_right
+    · exact (fieldAt_node hpf hvf).elim
     · cases heq
     · cases heq
     · obtain ⟨e, hc, hs⟩ := hbl
       cases hc with
       | elem he =>
-        exact ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hpre e he), hs⟩))⟩
+        exact ⟨_, RootAt.own hev.after _, Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hpre e he), hs⟩))⟩
     · obtain ⟨ty, c0, d0, es0, e, heq, hei, hs⟩ := hbl
       cases heq
-      exact ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inr (Or.inl ⟨i, hin, _, _, _, _, e, rfl, hpfx i e hei, hs⟩)))⟩
+      exact ⟨_, RootAt.own hev.after _, Or.inr (Or.inr (Or.inr (Or.inl ⟨i, hin, _, _, _, _, e, rfl, hpfx i e hei, hs⟩)))⟩
     · obtain ⟨e, hc, hs⟩ := hbo
       cases hc with
       | elem he =>
-        exact ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inr (Or.inr ⟨hio, e, Child.elem (hpre e he), hs⟩)))⟩
+        exact ⟨_, RootAt.own hev.after _, Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hio, e, Child.elem (hpre e he), hs⟩))))⟩
   · -- AGORA-1408: a buffer of view-holding elements below the root is kept;
     -- the root's own (`.self`) holds no views (`hk`)
     rcases hla3 with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
-    · have := rootNode_node hev.before hr
+    · have := rootNode_node hev.before hr.node
       subst this
-      rcases hkk with ⟨hv, heq⟩ | ⟨hv, _⟩ | ⟨hki, hb⟩ | hb | ⟨hko, hb⟩
+      rcases hkk with ⟨hv, heq⟩ | ⟨hv, _⟩ | ⟨hki, hb⟩ | hb | ⟨hko, hb⟩ |
+        ⟨pf, vf, _, hpf, hvf, _⟩
+      rotate_right
+      · exact (fieldAt_node hpf hvf).elim
       · cases heq; rw [hk hv] at hsv; cases hsv
       · exact absurd hv hkv
       · obtain ⟨e, hc, hs⟩ := hb
         cases hc with
         | elem he =>
-          exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+          exact Or.inl ⟨_, RootAt.own hev.after _,
             Or.inr (Or.inr (Or.inl ⟨hki, e, Child.elem (hpre e he), hs⟩))⟩
       · obtain ⟨i, hki, ty, c0, d0, es0, e, heq, hei, hs⟩ := hb
         cases heq
-        exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+        exact Or.inl ⟨_, RootAt.own hev.after _,
           Or.inr (Or.inr (Or.inr (Or.inl ⟨i, hki, _, _, _, _, e, rfl, hpfx i e hei, hs⟩)))⟩
       · obtain ⟨e, hc, hs⟩ := hb
         cases hc with
         | elem he =>
-          exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
-            Or.inr (Or.inr (Or.inr (Or.inr ⟨hko, e, Child.elem (hpre e he), hs⟩)))⟩
+          exact Or.inl ⟨_, RootAt.own hev.after _,
+            Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hko, e, Child.elem (hpre e he), hs⟩))))⟩
     · exact Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hev.blk]; exact hk0, hs.1,
         hev.shReach hpre hs.2⟩
   rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
-  · have := rootNode_node hev.before hr
+  · have := rootNode_node hev.before hr.node
     subst this
-    rcases hkk with ⟨hs, heq⟩ | ⟨hvw, _⟩ | ⟨hin, hbl⟩ | ⟨i, hin, hbl⟩ | ⟨hio, hbo⟩
+    rcases hkk with ⟨hs, heq⟩ | ⟨hvw, _⟩ | ⟨hin, hbl⟩ | ⟨i, hin, hbl⟩ | ⟨hio, hbo⟩ |
+      ⟨pf, vf, _, hpf, hvf, _⟩
+    rotate_right
+    · exact (fieldAt_node hpf hvf).elim
     · cases heq
-      exact ⟨d', es', Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inl ⟨hs, rfl⟩⟩, hev.wf,
+      exact ⟨d', es', Or.inl ⟨_, RootAt.own hev.after _, Or.inl ⟨hs, rfl⟩⟩, hev.wf,
         no_views (hk hs) _ _ _, no_names hev.wf (hk hs) _, hsh'⟩
     · exact absurd hvw hkv
     · obtain ⟨e, hc, hs⟩ := hbl
       cases hc with
       | elem he =>
-        exact ⟨d2, es2, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+        exact ⟨d2, es2, Or.inl ⟨_, RootAt.own hev.after _,
           Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hpre e he), hs⟩))⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
     · obtain ⟨ty, c0, d0, es0, e, heq, hei, hs⟩ := hbl
       cases heq
-      exact ⟨d2, es2, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+      exact ⟨d2, es2, Or.inl ⟨_, RootAt.own hev.after _,
         Or.inr (Or.inr (Or.inr (Or.inl ⟨i, hin, _, _, _, _, e, rfl, hpfx i e hei, hs⟩)))⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
     · obtain ⟨e, hc, hs⟩ := hbo
       cases hc with
       | elem he =>
-        exact ⟨d2, es2, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
-          Or.inr (Or.inr (Or.inr (Or.inr ⟨hio, e, Child.elem (hpre e he), hs⟩)))⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
+        exact ⟨d2, es2, Or.inl ⟨_, RootAt.own hev.after _,
+          Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hio, e, Child.elem (hpre e he), hs⟩))))⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
   · exact ⟨d2, es2, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hb]; exact hk0, hs.1, hev.shReach hpre hs.2⟩,
       hw, hv.keep hH (BlkLe.of_eq hb), hn,
       hsh.of_blk hb⟩
@@ -1647,19 +1675,21 @@ variable {m m' : Mem} {o : Var} {u : Ty} {c d d' : Nat} {es es' : List Val} {i :
 
 theorem landsAt_keep (hei : es'[i]? = es[i]?) {N : Val}
     (h : Lands (.innerAt i) N (.node u c d es)) : Lands (.innerAt i) N (.node u c d' es') := by
-  rcases h with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨i', hk, ty, c0, d0, es0, e, heq, he, hs⟩ | ⟨h1, _⟩
+  rcases h with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨i', hk, ty, c0, d0, es0, e, heq, he, hs⟩ | ⟨h1, _⟩ |
+    ⟨_, _, h1, _⟩
   · cases h1
   · cases h1
   · cases h1
   · cases hk; cases heq
     exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, rfl, _, _, _, _, e, rfl, by rw [hei]; exact he, hs⟩)))
   · cases h1
+  · cases h1
 
 theorem landedAt_keep (hT : m.st o = some ⟨true, some (.node u c d es)⟩)
     (hT' : m'.st o = some ⟨true, some (.node u c d' es')⟩) (hei : es'[i]? = es[i]?) {N : Val}
     (h : Landed m ⟨o, .innerAt i⟩ N) : Landed m' ⟨o, .innerAt i⟩ N := by
   rcases h with ⟨n0, hr, hl⟩ | ⟨hk, _⟩
-  · have := rootNode_node hT hr; subst this
+  · have := rootNode_node hT hr.node; subst this
     exact Or.inl ⟨_, Or.inl ⟨_, hT', Top.refl _⟩, landsAt_keep hei hl⟩
   · cases hk
 
@@ -1676,11 +1706,11 @@ theorem hkeepAt (hT : m.st o = some ⟨true, some (.node u c d es)⟩)
     fun k2 hla => ?_, elemKeep_same fun _ _ _ _ _ _ hla => landedAt_keep hT hT' hei hla⟩
   · exact ⟨d2, es2, landedAt_keep hT hT' hei hla, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
   · rcases hla with ⟨n0, hr, hl⟩ | ⟨hk, _⟩
-    · have := rootNode_node hT hr; subst this
+    · have := rootNode_node hT hr.node; subst this
       exact Or.inl ⟨_, Or.inl ⟨_, hT', Top.refl _⟩, landsAt_keep hei hl⟩
     · cases hk
   · obtain ⟨n0, hr, hl⟩ := hla
-    have := rootNode_node hT hr; subst this
+    have := rootNode_node hT hr.node; subst this
     exact ⟨_, Or.inl ⟨_, hT', Top.refl _⟩, landsAt_keep hei hl⟩
 
 end KeepAt
@@ -1703,42 +1733,46 @@ theorem Evolve.self_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d d' : Nat} {es es'
     elemKeep_same fun s3 c3 d3 es3 hsv _ hla3 => ?_⟩
   rotate_left
   · rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _⟩
-    · have := rootNode_node hev.before hr
+    · have := rootNode_node hev.before hr.node
       subst this
-      rcases hkk with ⟨_, heq⟩ | ⟨hin, _⟩ | ⟨hin, _⟩ | ⟨_, hin, _⟩ | ⟨hin, _⟩
+      rcases hkk with ⟨_, heq⟩ | ⟨hin, _⟩ | ⟨hin, _⟩ | ⟨_, hin, _⟩ | ⟨hin, _⟩ | ⟨_, _, hin, _⟩
       · cases p2 <;> cases heq
+      · cases hin
       · cases hin
       · cases hin
       · cases hin
       · cases hin
     · cases hsk
   · obtain ⟨n0, hr, hkk⟩ := hla
-    have := rootNode_node hev.before hr
+    have := rootNode_node hev.before hr.node
     subst this
-    rcases hkk with ⟨_, heq⟩ | ⟨hin, _⟩ | ⟨hin, _⟩ | ⟨_, hin, _⟩ | ⟨hin, _⟩
+    rcases hkk with ⟨_, heq⟩ | ⟨hin, _⟩ | ⟨hin, _⟩ | ⟨_, hin, _⟩ | ⟨hin, _⟩ | ⟨_, _, hin, _⟩
     · cases heq
+    · cases hin
     · cases hin
     · cases hin
     · cases hin
     · cases hin
   · -- AGORA-1408: only the root's own node lands, and its elements hold no views
     rcases hla3 with ⟨n0, hr, hkk⟩ | ⟨hsk, _⟩
-    · have := rootNode_node hev.before hr
+    · have := rootNode_node hev.before hr.node
       subst this
-      rcases hkk with ⟨_, heq⟩ | ⟨hin, _⟩ | ⟨hin, _⟩ | ⟨_, hin, _⟩ | ⟨hin, _⟩
+      rcases hkk with ⟨_, heq⟩ | ⟨hin, _⟩ | ⟨hin, _⟩ | ⟨_, hin, _⟩ | ⟨hin, _⟩ | ⟨_, _, hin, _⟩
       · cases heq; rw [ht] at hsv; cases hsv
+      · cases hin
       · cases hin
       · cases hin
       · cases hin
       · cases hin
     · cases hsk
   rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _⟩
-  · have := rootNode_node hev.before hr
+  · have := rootNode_node hev.before hr.node
     subst this
-    rcases hkk with ⟨_, heq⟩ | ⟨hin, _⟩ | ⟨hin, _⟩ | ⟨_, hin, _⟩ | ⟨hin, _⟩
+    rcases hkk with ⟨_, heq⟩ | ⟨hin, _⟩ | ⟨hin, _⟩ | ⟨_, hin, _⟩ | ⟨hin, _⟩ | ⟨_, _, hin, _⟩
     · cases heq
-      exact ⟨d', es', Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inl ⟨rfl, rfl⟩⟩, hev.wf,
+      exact ⟨d', es', Or.inl ⟨_, RootAt.own hev.after _, Or.inl ⟨rfl, rfl⟩⟩, hev.wf,
         no_views ht _ _ _, no_names hev.wf ht _, hsh'⟩
+    · cases hin
     · cases hin
     · cases hin
     · cases hin
@@ -1758,8 +1792,10 @@ theorem BelowAt.of_sub {i : Nat} {n t m : Val} (h : BelowAt i n t) (hs : Sub m n
     from, with the composed kind. -/
 theorem lands_comp {n0 n1 N : Val} {kp k : Kind} (hp : Lands kp n0 n1) (hk : Lands k N n0) :
     Lands (comp kp k) N n1 := by
-  rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, hb⟩ | ⟨i, rfl, hba⟩ | ⟨rfl, hbo⟩ <;>
-    rcases hk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, hb'⟩ | ⟨j, rfl, hba'⟩ | ⟨rfl, hbo'⟩
+  rcases hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, hb⟩ | ⟨i, rfl, hba⟩ | ⟨rfl, hbo⟩ |
+    ⟨p, v, rfl, hp, hv, hsp⟩ <;>
+    rcases hk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, hb'⟩ | ⟨j, rfl, hba'⟩ | ⟨rfl, hbo'⟩ |
+      ⟨q, w, rfl, hq, hw, hsq⟩
   all_goals first
     | exact Or.inl ⟨rfl, rfl⟩
     | exact Or.inr (Or.inl ⟨rfl, rfl⟩)
@@ -1774,8 +1810,8 @@ theorem lands_comp {n0 n1 N : Val} {kp k : Kind} (hp : Lands kp n0 n1) (hk : Lan
     | exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, rfl, hba.of_sub hba'.below.sub⟩)))
     -- (AGORA-1179: a view of the holder's own tree lands strictly inside it,
     -- as `.inner` does, and composed with anything but `.self` it is `.inner`)
-    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, hbo⟩)))
-    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, hbo'⟩)))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, hbo⟩))))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, hbo'⟩))))
     | exact Or.inr (Or.inr (Or.inl ⟨rfl, hbo⟩))
     | exact Or.inr (Or.inr (Or.inl ⟨rfl, hbo'⟩))
     | exact Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below hb'.sub hbo⟩))
@@ -1784,10 +1820,22 @@ theorem lands_comp {n0 n1 N : Val} {kp k : Kind} (hp : Lands kp n0 n1) (hk : Lan
     | exact Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below hbo'.sub hb⟩))
     | exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, rfl, hba.of_sub hbo'.sub⟩)))
     -- (AGORA-1180: composed after it, the holder's own view stays `.own`)
-    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, Below.of_sub_below hb'.sub hbo⟩)))
-    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, Below.of_sub_below hba'.below.sub hbo⟩)))
-    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, Below.of_sub_below hbo'.sub hbo⟩)))
-    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, Below.of_sub_below hbo'.sub hb⟩)))
-    | exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, Below.of_sub_below hbo'.sub hba.below⟩)))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below hb'.sub hbo⟩))))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below hba'.below.sub hbo⟩))))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below hbo'.sub hbo⟩))))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below hbo'.sub hb⟩))))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below hbo'.sub hba.below⟩))))
+    -- (AGORA-2256: inside a field stays inside it, and a field of what lies
+    -- inside something lies inside that)
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, rfl, hp, hv, hsp⟩))))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, rfl, hq, hw, hsq⟩))))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, rfl, hp, hv, hb'.sub.trans hsp⟩))))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, rfl, hp, hv, hba'.below.sub.trans hsp⟩))))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, rfl, hp, hv, (hsq.trans (fieldAt_sub hw)).trans hsp⟩))))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below hbo'.sub (fieldAt_below hp hv hsp)⟩))))
+    | exact Or.inr (Or.inr (Or.inl ⟨rfl, fieldAt_below hq hw hsq⟩))
+    | exact Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below (hsq.trans (fieldAt_sub hw)) hb⟩))
+    | exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, rfl, hba.of_sub (hsq.trans (fieldAt_sub hw))⟩)))
+    | exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Below.of_sub_below (hsq.trans (fieldAt_sub hw)) hbo⟩))))
 
 end A2

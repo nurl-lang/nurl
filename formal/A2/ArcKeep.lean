@@ -194,7 +194,7 @@ theorem FreshOK.arcKeep (hfr : FreshOK Γ) (hx : Γ x = none) : FreshOK (arcKeep
     unfold Dep.arcTo
     split
     · -- AGORA-1180: re-rooted to a share of the new owner, a frame binding
-      exact ⟨Or.inr (Or.inr (Or.inr rfl)), arcOwnE t, arcKeepCtx_x, Or.inl rfl⟩
+      exact ⟨Or.inr (Or.inr (Or.inr (Or.inl rfl))), arcOwnE t, arcKeepCtx_x, Or.inl rfl⟩
     · obtain ⟨Er', h1, h2⟩ := arcKeepCtx_root (y := y) (t := t) hx hr
       exact ⟨hk, Er', h1, by rw [h2]; exact hfm⟩
 
@@ -272,6 +272,17 @@ theorem rootNode_ne (h : ArcMoved m m' y w k V t) {r : Var} {n : Val} (hn : Root
   · exact .inr (.inr (.inr (.inl ⟨v, k, q, by rw [hst]; exact hv, ht, hn⟩)))
   · exact .inr (.inr (.inr (.inr ⟨v, k, by rw [hst]; exact hv, ht, hn⟩)))
 
+theorem rootAt_ne (h : ArcMoved m m' y w k V t) {d : Dep} {n : Val} (hn : RootAt m d n) (hry : d.root ≠ y) :
+    RootAt m' d n := by
+  obtain ⟨r, kd⟩ := d
+  cases kd with
+  | fld p =>
+    have h2 : m.st r = some ⟨true, some n⟩ := hn
+    have hrw : r ≠ w := by intro hrw; subst hrw; rw [h.wnone] at h2; cases h2
+    show m'.st r = some ⟨true, some n⟩
+    rw [h.other r hry hrw]; exact h2
+  | _ => exact h.rootNode_ne hn hry
+
 /-- What `y` reached is a part of its tree. -/
 theorem rootNode_y (h : ArcMoved m m' y w k V t) {n : Val} (hn : RootNode m y n) : Top n V := by
   rcases hn with ⟨T0, hT, htop⟩ | ⟨v, c, hv, _⟩ | ⟨v, d, o, l, hv, _⟩ | ⟨v, k, q, hv, _⟩ | ⟨v, k, hv, _⟩
@@ -323,11 +334,11 @@ theorem landed (h : ArcMoved m m' y w k V t) {d : Dep} {n : Val} (hl : Landed m 
   · rw [show d.arcTo y w = ⟨w, .share⟩ from ite_eq_left ⟨hry, hnm⟩]
     refine .inr ⟨rfl, Or.inl ⟨_, h.wval⟩, ?_⟩
     rcases hl with ⟨n0, hn, hla⟩ | ⟨_, _, hp⟩
-    · rw [hry] at hn; exact h.inPayV (hla.sub.trans (h.rootNode_y hn).sub)
+    · have hn := hn.node; rw [hry] at hn; exact h.inPayV (hla.sub.trans (h.rootNode_y hn).sub)
     · have := h.inPayOf hp; rw [hry, ite_eq_left rfl] at this; exact this
   · rw [Dep.arcTo_root_ne hry]
     rcases hl with ⟨n0, hn, hla⟩ | ⟨hk, hr, hp⟩
-    · exact .inl ⟨n0, h.rootNode_ne hn hry, hla⟩
+    · exact .inl ⟨n0, h.rootAt_ne hn hry, hla⟩
     · have h1 := h.rootMem hr; have h2 := h.inPayOf hp
       rw [ite_eq_right hry] at h1 h2; exact .inr ⟨hk, h1, h2⟩
 
@@ -338,11 +349,11 @@ theorem arcLanded (h : ArcMoved m m' y w k V t) {d : Dep} {n : Val} (hl : ArcLan
   · rw [show d.arcTo y w = ⟨w, .share⟩ from ite_eq_left ⟨hry, hnm⟩]
     refine .inr ⟨rfl, Or.inl ⟨_, h.wval⟩, fun j hs => ?_⟩
     rcases hl with ⟨n0, hn, hla⟩ | ⟨_, _, hp⟩
-    · rw [hry] at hn; exact h.reachV (hs.sub (hla.sub.trans (h.rootNode_y hn).sub))
+    · have hn := hn.node; rw [hry] at hn; exact h.reachV (hs.sub (hla.sub.trans (h.rootNode_y hn).sub))
     · have := h.shReach (hp j hs); rw [hry, ite_eq_left rfl] at this; exact this
   · rw [Dep.arcTo_root_ne hry]
     rcases hl with ⟨n0, hn, hla⟩ | ⟨hk, hr, hp⟩
-    · exact .inl ⟨n0, h.rootNode_ne hn hry, hla⟩
+    · exact .inl ⟨n0, h.rootAt_ne hn hry, hla⟩
     · have h1 := h.rootMem hr
       rw [ite_eq_right hry] at h1
       exact .inr ⟨hk, h1, fun j hs => by have := h.shReach (hp j hs); rwa [ite_eq_right hry] at this⟩
@@ -351,8 +362,8 @@ theorem cellLanded (h : ArcMoved m m' y w k V t) {d : Dep} {c : Nat} (hl : CellL
     CellLanded m' (d.arcTo y w) c := by
   obtain ⟨n0, hn, hla⟩ := hl
   by_cases hry : d.root = y
-  · rw [hry] at hn; exact absurd (hla.sub.trans (h.rootNode_y hn).sub) (h.nocell c)
-  · rw [Dep.arcTo_root_ne hry]; exact ⟨n0, h.rootNode_ne hn hry, hla⟩
+  · have hn := hn.node; rw [hry] at hn; exact absurd (hla.sub.trans (h.rootNode_y hn).sub) (h.nocell c)
+  · rw [Dep.arcTo_root_ne hry]; exact ⟨n0, h.rootAt_ne hn hry, hla⟩
 
 theorem viewAt (h : ArcMoved m m' y w k V t) {d : Dep} {a o l : Nat} {u : Ty} (hv : ViewAt m d a o l u) :
     ViewAt m' (d.arcTo y w) a o l u := by

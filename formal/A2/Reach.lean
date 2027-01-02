@@ -369,6 +369,7 @@ theorem EvalR.fns {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (.
     | snd => exact hw
   | fst hv => exact ⟨pkgFns_lend ((h.slot hv).child Child.fst), h⟩
   | snd hv => exact ⟨pkgFns_lend ((h.slot hv).child Child.snd), h⟩
+  | field hv _ hx => exact ⟨pkgFns_lend ((h.slot hv).sub (fieldAt_sub hx)), h⟩
   | inl h1 =>
     obtain ⟨hv, hm1⟩ := h1.fns h
     refine ⟨pkgFns_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_), hm1⟩

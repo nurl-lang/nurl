@@ -583,10 +583,48 @@ def RootMem (m : Mem) (r : Var) : Prop :=
   (∃ o, m.st r = some ⟨true, o⟩) ∨ ∃ n0, RootNode m r n0
 
 /-- Where a value reached through a dependency of a given kind lies: the
-    root's node itself, or strictly inside it. -/
+    root's node itself, or strictly inside it. (AGORA-2256: or anywhere in the
+    field at a path, which is a part of it, `p ≠ []`.) -/
 def Lands (k : Kind) (n n0 : Val) : Prop :=
   k = .self ∧ n = n0 ∨ k = .view ∧ n = n0 ∨ k = .inner ∧ Below n n0 ∨
-    (∃ i, k = .innerAt i ∧ BelowAt i n n0) ∨ k = .own ∧ Below n n0
+    (∃ i, k = .innerAt i ∧ BelowAt i n n0) ∨ k = .own ∧ Below n n0 ∨
+    (∃ p v, k = .fld p ∧ p ≠ [] ∧ fieldAt p n0 = some v ∧ Sub n v)
+
+/-- AGORA-2256: the node a dependency's root puts it by: a node the root
+    reaches (`RootNode`), and, for one inside a field, the owner's whole tree:
+    a path tells which field only from there. -/
+def RootAt (m : Mem) (dep : Dep) (n0 : Val) : Prop :=
+  match dep.kind with
+  | .fld _ => m.st dep.root = some ⟨true, some n0⟩
+  | _ => RootNode m dep.root n0
+
+theorem RootAt.node {m : Mem} {dep : Dep} {n0 : Val} (h : RootAt m dep n0) : RootNode m dep.root n0 := by
+  obtain ⟨r, k⟩ := dep
+  cases k <;> first | exact h | exact Or.inl ⟨_, h, Top.refl _⟩
+
+theorem RootAt.of_ne {m : Mem} {dep : Dep} {n0 : Val} (h : RootNode m dep.root n0)
+    (hk : ∀ p, dep.kind ≠ .fld p) : RootAt m dep n0 := by
+  obtain ⟨r, k⟩ := dep
+  cases k <;> first | exact h | exact absurd rfl (hk _)
+
+theorem RootAt.fld {m : Mem} {dep : Dep} {n0 : Val} {p : List Bool} (h : RootAt m dep n0)
+    (hk : dep.kind = .fld p) : m.st dep.root = some ⟨true, some n0⟩ := by
+  obtain ⟨r, k⟩ := dep
+  cases hk; exact h
+
+/-- An owner's whole tree puts a dependency of every kind. -/
+theorem RootAt.own {m : Mem} {r : Var} {T : Val} (h : m.st r = some ⟨true, some T⟩) (k : Kind) :
+    RootAt m ⟨r, k⟩ T := by
+  cases k <;> first | exact h | exact Or.inl ⟨_, h, Top.refl _⟩
+
+/-- A borrowed slot has no tree of its own, so no field of it is depended on. -/
+theorem RootAt.ne_fld {m : Mem} {r : Var} {k : Kind} {n0 : Val} {w : Option Val} (h : RootAt m ⟨r, k⟩ n0)
+    (hr : m.st r = some ⟨false, w⟩) : ∀ p, k ≠ .fld p := by
+  rintro p rfl
+  have h' : m.st r = some ⟨true, some n0⟩ := h
+  rw [hr] at h'; cases h'
+
+instance {m : Mem} {dep : Dep} {n0 : Val} : CoeOut (RootAt m dep n0) (RootNode m dep.root n0) := ⟨RootAt.node⟩
 
 /-- A3.1: a value inside a live block's payload. -/
 def InPay (m : Mem) (n : Val) : Prop := ∃ k bl, m.blk k = some bl ∧ Sub n bl.rd
@@ -640,7 +678,7 @@ theorem InPayOf.share {m : Mem} {r : Var} {n : Val} (h : InPayOf m r n) {k : Nat
     parameter's share dependency then has one of the parameter's own to
     pass on to when its scope ends. -/
 def Landed (m : Mem) (dep : Dep) (n : Val) : Prop :=
-  (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨
+  (∃ n0, RootAt m dep n0 ∧ Lands dep.kind n n0) ∨
     (dep.kind.viaPay = true ∧ RootMem m dep.root ∧ InPayOf m dep.root n)
 
 /-- A3.1: where a share reached through `dep` lies: where the node its root
@@ -650,7 +688,7 @@ def Landed (m : Mem) (dep : Dep) (n : Val) : Prop :=
     lies does not matter: only the dependency does, which a borrowed
     parameter's end passes on (`reroot`). -/
 def ArcLanded (m : Mem) (dep : Dep) (n : Val) : Prop :=
-  (∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind n n0) ∨
+  (∃ n0, RootAt m dep n0 ∧ Lands dep.kind n n0) ∨
     (dep.kind.viaPay = true ∧ RootMem m dep.root ∧ ∀ k, ShareIn k n → ShReach m dep.root k)
 
 /-- A3.5's third cut: where a cell share reached through `dep` lies: where
@@ -659,19 +697,19 @@ def ArcLanded (m : Mem) (dep : Dep) (n : Val) : Prop :=
     its dependencies, an owner of the handle in the store
     (`MInv.cell_owned`). -/
 def CellLanded (m : Mem) (dep : Dep) (k : Nat) : Prop :=
-  ∃ n0, RootNode m dep.root n0 ∧ Lands dep.kind (.cell k) n0
+  ∃ n0, RootAt m dep n0 ∧ Lands dep.kind (.cell k) n0
 
 theorem CellLanded.landed {m : Mem} {dep : Dep} {k : Nat} (h : CellLanded m dep k) : Landed m dep (.cell k) :=
   Or.inl h
 
 theorem CellLanded.bound {m : Mem} {dep : Dep} {k : Nat} (h : CellLanded m dep k) : dep.kind.bound = .none := by
   obtain ⟨_, _, hk⟩ := h
-  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
+  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ | ⟨_, _, hk, _⟩ <;> rw [hk] <;> rfl
 
 theorem CellLanded.notName {m : Mem} {dep : Dep} {k : Nat} (h : CellLanded m dep k) :
     dep.kind.isName = false := by
   obtain ⟨_, _, hk⟩ := h
-  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
+  rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ | ⟨_, _, hk, _⟩ <;> rw [hk] <;> rfl
 
 /-- A cell share that lands off a payload lands where its root's node puts it. -/
 theorem CellLanded.of_landed {m : Mem} {dep : Dep} {k : Nat} (h : Landed m dep (.cell k))

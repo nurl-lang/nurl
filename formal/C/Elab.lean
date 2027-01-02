@@ -3897,6 +3897,23 @@ def sndChain : Nat → Nat → M (List (Nat × Rhs) × Nat)
     let (pre, y) ← sndChain q x
     pure ((x, .snd cur) :: pre, y)
 
+/-- (AGORA-2256) The path of field `i` of a struct of `n`, through the pairs it
+    is: the second of a pair `i` times, then the first of one unless it is the
+    last. None for a struct of one field, which is its field. -/
+def pathOf : Nat → Nat → List Bool
+  | 0, n => if Nat.blt 1 n then [false] else []
+  | i + 1, n => true :: pathOf i (n - 1)
+
+/-- The field at path `p` of what the variable `cur` holds, read in one step
+    into a fresh variable (`Rhs.field`): a loan of that field and of no other
+    (`Kind.fld`). -/
+def readPath (p : List Bool) (cur : Nat) : M (List (Nat × Rhs) × Nat) :=
+  match p with
+  | [] => pure ([], cur)
+  | p => do
+    let x ← M.fresh
+    pure ([(x, .field p cur)], x)
+
 /-- A word's bytes cut at each `/`. -/
 def splitSlGo : List Nat → List Nat → List (List Nat)
   | [], acc => [acc.reverseK]
@@ -3906,27 +3923,22 @@ def splitSl (cs : List Nat) : List (List Nat) := splitSlGo cs []
 
 example : splitSl [118, 48, 47, 97, 47, 98] = [[118, 48], [97], [98]] := by decide +kernel
 
-/-- (AGORA-1187) The fields of a nested place, from the struct `bt` the
-    variable `cur` holds (`__field_temp`'s walk): each read through its own
-    struct's pairs, `.snd` steps then a `.fst`, into fresh variables.
+/-- (AGORA-1187) The path of a nested place's fields, from a struct of type
+    `bt` (`__field_temp`'s walk): each through its own struct's pairs, and the
+    whole read in one step (AGORA-2256, `readPath`).
     Stricter than the translator: every struct on the way is one of the
     program's of two fields or more, its field read by name, of no
     destructor type. -/
-def fieldWalk (c : Ctx) : Nat → W → List (List Nat) → M (List (Nat × Rhs) × Nat)
-  | cur, _, [] => pure ([], cur)
-  | cur, bt, f :: rest => do
-    if !structNameB (wordOf bt) || c.cl.dts.anyK (·.1 == bt) then M.fail
-    let fs ← M.lift (fieldsOf c.cl.tyls bt)
-    if fs.length < 2 then M.fail
-    let i ← M.lift (indexOf (fs.mapK (·.1)) (encB f))
-    let ft ← M.lift (nth? fs i)
-    let (pre, y) ← sndChain i cur
-    let (pre, y) ← (if i + 1 < fs.length then do
-        let x ← M.fresh
-        pure (pre ++ [(x, .fst y)], x)
-      else pure (pre, y))
-    let (pre2, z) ← fieldWalk c y ft.2 rest
-    pure (pre ++ pre2, z)
+def fieldWalk (c : Ctx) : W → List (List Nat) → Option (List Bool)
+  | _, [] => some []
+  | bt, f :: rest => do
+    if !structNameB (wordOf bt) || c.cl.dts.anyK (·.1 == bt) then none
+    let fs ← fieldsOf c.cl.tyls bt
+    if fs.length < 2 then none
+    let i ← indexOf (fs.mapK (·.1)) (encB f)
+    let ft ← nth? fs i
+    let p ← fieldWalk c ft.2 rest
+    pure (pathOf i fs.length ++ p)
 
 /-- (AGORA-1187) A nested place `v<k>/f/g…` read into a temporary
     (`__field_temp`, `fieldWalk`). -/
@@ -3936,7 +3948,8 @@ def fieldPathTemp (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) :=
     let k ← M.lift (digitsN ds 0)
     if idMax < k then M.fail
     let bt ← M.lift ((lastVar c.rvars k).mapK (·.2.2.2))
-    fieldWalk c (c.var k) bt fs
+    let p ← M.lift (fieldWalk c bt fs)
+    readPath p (c.var k)
   | _ => M.fail
 
 /-- (AGORA-1187) `{ T*, i64 }` with `T` a number type (AGORA-1343: or an
@@ -3987,8 +4000,8 @@ def anyAfter (pre : List (Nat × Rhs)) : M (List (Nat × Rhs) × Nat) := do
   let x ← M.fresh
   pure (pre ++ [(x, .expr .any)], x)
 
-/-- A field read into a temporary through the pairs (`__field_temp`): the
-    bindings it needs (each fresh), and the variable holding the field (a
+/-- A field read into a temporary through the pairs (`__field_temp`), in one
+    step (AGORA-2256, `readPath`): the bindings it needs (each fresh), and the variable holding the field (a
     struct of one field is its field: its variable). (AGORA-1187) A nested
     place: `fieldPathTemp`. -/
 def fieldTemp0 (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) := do
@@ -3998,11 +4011,7 @@ def fieldTemp0 (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) := do
   let (b, i, n, t, _) ← M.lift (fieldAt c.cl c.rvars w)
   if n == 1 then pure ([], c.var b)
   else do
-    let (pre, cur) ← sndChain i (c.var b)
-    let (pre, x) ← (if i + 1 < n then do
-        let x ← M.fresh
-        pure (pre ++ [(x, .fst cur)], x)
-      else pure (pre, cur))
+    let (pre, x) ← readPath (pathOf i n) (c.var b)
     if c.cl.nst && fieldTy t i n == some .int then anyAfter pre else pure (pre, x)
 
 /-- (AGORA-1644) A slice's own number of elements, `v<k>/len` or
@@ -5054,6 +5063,33 @@ def canonP (c : Ctx) : Nat → List Nat → List Nat
         else w
       | none => w
 
+/-- (AGORA-2256, the translator's `__loan`) The place, as bytes, that the term
+    lends `w` from: `w` itself where it is read straight out of an owner (its
+    whole path in one step, `Rhs.field`), and what the first name on the way
+    is for where it is read through one (a borrow's own loan is what is passed
+    on: a name for `v0/a` lends `v0/a`, whatever is read through it). A name
+    bound to a literal's temporary whole has taken it over, and is its owner. -/
+def loanP (c : Ctx) : Nat → List Nat → List Nat
+  | 0, w => w
+  | n + 1, w =>
+    match rootOf (encB w) with
+    | none => w
+    | some r =>
+      match lastVar c.rvars r with
+      | some (_, kd, fl, ty) =>
+        if kd == 1 && !bitB fl 12 && !intTy ty then
+          match c.body.findSome? (fun l => match l with
+              | [w0, y, u, op] => if w0 == kLet && u == kUse && idOf y == some r && (rootOf op).isSome then some (wordOf op) else none
+              | [w0, y, u, op, _, _] => if w0 == kLet && u == kPayload && idOf y == some r && (rootOf op).isSome then
+                  some (wordOf op) else none
+              | _ => none) with
+          | some op => match (vref (encB op)).bind (lastVar c.rvars) with
+            | some (_, 2, _, _) => loanP c n (op ++ w.dropWhile (· != 47))
+            | _ => loanP c n op
+          | none => w
+        else w
+      | none => w
+
 /-- Is place `a` the place `b`, or one that holds it (`__above`)? -/
 def aboveB (a b : List Nat) : Bool := a == b || prefixN (a ++ [47]) b
 
@@ -5095,7 +5131,9 @@ def frozenB (c : Ctx) (k : Nat) : Bool :=
 
 /-- (AGORA-2252, the translator's `__undisturbed`) After the name `k` for a
     field is bound, does nothing but what it names change in the struct that
-    holds the field? A loan in the term is of the whole struct (AGORA-2256). -/
+    holds the field? A loan in the term is of the field where the struct is the
+    function's own (`loanP`, AGORA-2256), and a change of a field apart from it
+    is no change of it; of anything else it is of the whole. -/
 def undisturbedB (c : Ctx) (k : Nat) : Bool :=
   let kp := canonP c 16 (wordOf (varW k))
   let kr := rootOf (encB kp)
@@ -5104,9 +5142,19 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
   let hs := match kr with
     | some r => holdersB c 16 [r] [r] []
     | none => []
-  -- (the places the name changes, and every place of the struct that is lent)
-  let rec go (after each apart : Bool) (chs lts : List (List Nat)) : List (List W) → Bool
-    | [] => (chs.isEmpty || !(each || frozen || apart)) && chs.allK fun x => lts.allK fun y => aboveB x y || aboveB y x
+  -- (is the struct a local that owns it, a literal's, or a parameter that is
+  -- changed or taken over: one whose fields the term lends one by one)
+  let owner := hs.isEmpty && !frozen && match kr.bind (lastVar c.rvars) with
+    | some (r, kd, fl, _) => kd == 0 || bitB fl 12 || (kd == 2 && c.body.anyK fun l =>
+        l.headD 0 == kLet && l.getD 2 0 == kAgg && idOf (l.getD 1 0) == some r)
+    | none => false
+  let kl := loanP c 16 (wordOf (varW k))
+  let sep (a b : List Nat) : Bool := owner && !aboveB a b && !aboveB b a
+  -- (the places that change, and every place of the struct that is lent, each
+  -- with what the term lends it from)
+  let rec go (after each apart : Bool) (chs lts : List (List Nat × List Nat)) : List (List W) → Bool
+    | [] => (chs.isEmpty || !(each || frozen || apart)) && chs.allK fun x => lts.allK fun y =>
+        aboveB x.1 y.1 || aboveB y.1 x.1 || sep x.2 y.2
     | l :: r =>
       let w0 := l.headD 0
       let w1 := l.getD 1 0
@@ -5123,7 +5171,7 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
         else if w0 == kEval && n ≥ 3 && w1 == kCall then some 2 else none
       let ind := (isLet && n ≥ 4 && w2 == kCallind) || (w0 == kEval && n ≥ 3 && w1 == kCallind)
       let first : Nat := if isLet then 2 else 1
-      match l.zipIdx.foldlK (fun (acc : Option (Bool × List (List Nat) × List (List Nat))) (wq : W × Nat) =>
+      match l.zipIdx.foldlK (fun (acc : Option (Bool × List (List Nat × List Nat) × List (List Nat × List Nat))) (wq : W × Nat) =>
           let wk := wq.1; let q := wq.2
           match acc with
           | none => none
@@ -5133,7 +5181,8 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
             let pr := rootOf (encB p)
             let own := pr == kr
             if !own && !(pr.isSome && hs.anyK fun h => rootOf (encB h) == pr) then acc else
-            let lts := if lends && own then p :: lts else lts
+            let pl := if own then loanP c 16 (wordOf wk) else []
+            let lts := if lends && own then (p, pl) :: lts else lts
             let apart := apart || (lends && !own && !meetsB hs p true)
             if !after then some (apart, chs, lts) else
             let same := aboveB kp p
@@ -5148,9 +5197,9 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
             if !own then
               (if (chg && !meetsB hs p false) || (q == 1 && w0 == kAssign && !meetsB hs p true) then none
                else some (apart, chs, lts))
-            else if chg && !same then none
+            else if chg && !same && !sep pl kl then none
             else if q == 1 && w0 == kAssign && !aboveB p kp && !same then none
-            else some (apart, if chg then p :: chs else chs, lts)) (some (apart, chs, lts)) with
+            else some (apart, if chg then (p, pl) :: chs else chs, lts)) (some (apart, chs, lts)) with
       | none => false
       | some (apart, chs, lts) => go after' each apart chs lts r
   go false false false [] [] c.body
@@ -6251,7 +6300,7 @@ def pushThru (x : Nat) : Stmt → Stmt
     a walk of the function each. -/
 def restOf (c : Ctx) (k : Nat) (rv : Rhs) (r : Stmt) : Stmt :=
   match rv with
-  | .getl _ | .getr _ | .fst _ | .snd _ | .borrow _ =>
+  | .getl _ | .getr _ | .fst _ | .snd _ | .field _ _ | .borrow _ =>
     let ty := tyD c.rvars k kEmpty
     if startsW ty vecTyB || ty == kString then pushThru (c.var k) r else r
   | _ => r
@@ -12884,7 +12933,7 @@ def markFn (ps : List Nat) (fn : Fn) : Option Fn :=
     binding is an owner, or no value a marked parameter takes.) -/
 def rhsLent (B : List Var) : Rhs → Bool
   | .var y => B.containsK y
-  | .getl _ | .getr _ | .fst _ | .snd _ | .at _ _ | .sat _ _ | .borrow _ | .lent _ _ _ => true
+  | .getl _ | .getr _ | .fst _ | .snd _ | .field _ _ | .at _ _ | .sat _ _ | .borrow _ | .lent _ _ _ => true
   | _ => false
 
 /-- AGORA-1528: a call's arguments, from the `i`th on, each one at a marked
@@ -12936,7 +12985,7 @@ def lendFn (T : List (Nat × List Nat)) (own : Nat → Bool) (fn : Fn) : Fn :=
 def reachOf (B : List (Var × List Var)) (y : Var) : List Var := (B.lookup y).getD []
 
 def rhsReach (B : List (Var × List Var)) : Rhs → List Var
-  | .var y | .getl y | .getr y | .fst y | .snd y | .at y _ | .sat y _ | .borrow y => reachOf B y
+  | .var y | .getl y | .getr y | .fst y | .snd y | .field _ y | .at y _ | .sat y _ | .borrow y => reachOf B y
   | _ => []
 
 /-- (AGORA-2101) The parameters of a function that its body hands to one that

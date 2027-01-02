@@ -224,14 +224,29 @@ theorem BelowAt.sim {i : Nat} {n T T' : Val} (h : BelowAt i n T) (hT : NumEq T T
   obtain ⟨n', hs', hn⟩ := hs.sim hee
   exact ⟨n', ⟨ty, c, d, es', e', rfl, he', hs'⟩, hn⟩
 
+/-- AGORA-2256: a field stays at its path. -/
+theorem fieldAt_sim (p : List Bool) {t t' v : Val} (h : fieldAt p t = some v) (ht : NumEq t t') :
+    ∃ v', fieldAt p t' = some v' ∧ NumEq v v' := by
+  induction p generalizing t t' with
+  | nil => cases h; exact ⟨_, rfl, ht⟩
+  | cons b p ih =>
+    cases t <;> cases b <;> first | (cases h; done) | skip
+    · obtain ⟨a', b', rfl, ha, _⟩ := ht.pair_l
+      exact ih (t := _) h ha
+    · obtain ⟨a', b', rfl, _, hb⟩ := ht.pair_l
+      exact ih (t := _) h hb
+
 theorem Lands.sim {k : Kind} {n n0 n0' : Val} (h : Lands k n n0) (hT : NumEq n0 n0') :
     ∃ n', Lands k n' n0' ∧ NumEq n n' := by
-  rcases h with ⟨hk, rfl⟩ | ⟨hk, rfl⟩ | ⟨hk, h⟩ | ⟨i, hk, h⟩ | ⟨hk, h⟩
+  rcases h with ⟨hk, rfl⟩ | ⟨hk, rfl⟩ | ⟨hk, h⟩ | ⟨i, hk, h⟩ | ⟨hk, h⟩ | ⟨p, v, hk, hp, hv, hs⟩
   · exact ⟨n0', .inl ⟨hk, rfl⟩, hT⟩
   · exact ⟨n0', .inr (.inl ⟨hk, rfl⟩), hT⟩
   · obtain ⟨n', h1, h2⟩ := h.sim hT; exact ⟨n', .inr (.inr (.inl ⟨hk, h1⟩)), h2⟩
   · obtain ⟨n', h1, h2⟩ := h.sim hT; exact ⟨n', .inr (.inr (.inr (.inl ⟨i, hk, h1⟩))), h2⟩
-  · obtain ⟨n', h1, h2⟩ := h.sim hT; exact ⟨n', .inr (.inr (.inr (.inr ⟨hk, h1⟩))), h2⟩
+  · obtain ⟨n', h1, h2⟩ := h.sim hT; exact ⟨n', .inr (.inr (.inr (.inr (.inl ⟨hk, h1⟩)))), h2⟩
+  · obtain ⟨v', h1, h2⟩ := fieldAt_sim p hv hT
+    obtain ⟨n', h3, h4⟩ := hs.sim h2
+    exact ⟨n', .inr (.inr (.inr (.inr (.inr ⟨p, v', hk, hp, h1, h3⟩)))), h4⟩
 
 theorem ShareIn.sim {k : Nat} {v v' : Val} (h : ShareIn k v) (hv : NumEq v v') : ShareIn k v' := by
   rcases h with ⟨p, h⟩ | h
@@ -394,6 +409,12 @@ theorem MemSim.rootNode {r : Var} {n : Val} (hn : RootNode m r n) : ∃ n', Root
     obtain ⟨w, h1, h2⟩ := ht.sim hs; rw [h2.cell_l] at h1
     exact ⟨_, .inr (.inr (.inr (.inr ⟨v', k, hv', h1, rfl⟩))), .refl _⟩
 
+theorem MemSim.rootAt {dep : Dep} {n : Val} (hn : RootAt m dep n) : ∃ n', RootAt m' dep n' ∧ NumEq n n' := by
+  obtain ⟨r, k⟩ := dep
+  cases k <;> first
+    | exact h.rootNode hn
+    | (obtain ⟨T', hT', hs⟩ := h.val hn; exact ⟨T', hT', hs⟩)
+
 theorem MemSim.rootMem {r : Var} (hr : RootMem m r) : RootMem m' r := by
   rcases hr with ⟨o, ho⟩ | ⟨n0, hn⟩
   · obtain ⟨sl', h1, h2, _⟩ := h.slot ho
@@ -407,7 +428,7 @@ theorem MemSim.shReach {r : Var} {k : Nat} (hr : ShReach m r k) : ShReach m' r k
 
 theorem MemSim.landed {dep : Dep} {n : Val} (hl : Landed m dep n) : ∃ n', Landed m' dep n' ∧ NumEq n n' := by
   rcases hl with ⟨n0, hr, hl⟩ | ⟨hk, hr, k, bl, hb, hs, hsh⟩
-  · obtain ⟨n0', h1, h2⟩ := h.rootNode hr
+  · obtain ⟨n0', h1, h2⟩ := h.rootAt hr
     obtain ⟨n', h3, h4⟩ := hl.sim h2; exact ⟨n', .inl ⟨n0', h1, h3⟩, h4⟩
   · exact ⟨n, .inr ⟨hk, h.rootMem hr, k, bl, by rw [h.blk]; exact hb, hs, h.shReach hsh⟩, .refl _⟩
 
@@ -415,13 +436,13 @@ theorem MemSim.landed {dep : Dep} {n : Val} (hl : Landed m dep n) : ∃ n', Land
 theorem MemSim.arcLanded {dep : Dep} {n : Val} (hl : ArcLanded m dep n) (hn : ∀ {w}, NumEq n w → w = n) :
     ArcLanded m' dep n := by
   rcases hl with ⟨n0, hr, hl⟩ | ⟨hk, hr, hs⟩
-  · obtain ⟨n0', h1, h2⟩ := h.rootNode hr
+  · obtain ⟨n0', h1, h2⟩ := h.rootAt hr
     obtain ⟨n', h3, h4⟩ := hl.sim h2; rw [hn h4] at h3; exact .inl ⟨n0', h1, h3⟩
   · exact .inr ⟨hk, h.rootMem hr, fun k hk => h.shReach (hs k hk)⟩
 
 theorem MemSim.cellLanded {dep : Dep} {k : Nat} (hl : CellLanded m dep k) : CellLanded m' dep k := by
   obtain ⟨n0, hr, hl⟩ := hl
-  obtain ⟨n0', h1, h2⟩ := h.rootNode hr
+  obtain ⟨n0', h1, h2⟩ := h.rootAt hr
   obtain ⟨n', h3, h4⟩ := hl.sim h2; rw [h4.cell_l] at h3; exact ⟨n0', h1, h3⟩
 
 theorem MemSim.viewAt {dep : Dep} {d o l : Nat} {t : Ty} (hv : ViewAt m dep d o l t) : ViewAt m' dep d o l t := by

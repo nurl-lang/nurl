@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.33.47] — 2027-01-01
+## [0.33.48] — 2027-01-02
 
 ### Fixed
 
@@ -19,6 +19,21 @@ A block of `nurl_alloc` that is never let go is still `validated`: raw memory is
 
 - **An environment in the panic journal that is the function's own** has an answer, where tv said that the model doesn't track the slot: about 60 more functions of 323 programs are `validated`.
 - **`nurl_closure_adopt_in`** (AGORA-2255), the runtime's adopt for an environment that has an owner already, is known.
+
+## [0.33.47] — 2027-01-02
+
+### Fixed
+
+- **A view of one field of a struct, read after another field changed, is proved** (AGORA-2256): `: s t ( string_data . p a )`, then `` ( string_push_str . p b `c` ) ``, then `( nurl_str_len t )` is a correct program, and certify refused it. What is lent of a struct that the function owns or changes is now of the field, by its path (`Rhs.field`, `Kind.fld`), also of a struct in a struct. A change of the field itself, of what holds it, or of the struct whole ends it as before.
+
+### Changed
+
+- A field is read in one step, `.field [true, false] 3`, where it was a chain of `.snd` and `.fst`. A bundle of a program with structs is made again.
+- **A name for a field stays in the term beside a change of another field** (AGORA-2256): `: String n . p b`, and `` ( string_push_str . p a `x` ) `` while `n` is read. Such a function was assumed.
+
+### Known limits
+
+- A function that is handed the struct and changes one field of it ends what is lent of every field.
 
 ## [0.33.46] — 2027-01-02
 

@@ -673,11 +673,11 @@ def irStruct : SIR := [
 
 /-- The term `nurl-cert translate` prints for it, written out: the struct is
     a pair of its numbers (`.prod .int .int`), its literal the pair of two
-    temporaries, each field read through the pair into a temporary (`.fst`,
-    `.snd`) before the statement that reads it. -/
+    temporaries, each field read by its path into a temporary (`.field`)
+    before the statement that reads it. -/
 def pStruct : Prog := [
   { params := [(.inp, .prod .int .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
-    outHolds := [], body := .block (.seq (.letv 3 (.fst 0) (.letv 4 (.snd 0) (.letv 2 (.expr (.add .any (.lt
+    outHolds := [], body := .block (.seq (.letv 3 (.field [false] 0) (.letv 4 (.field [true] 0) (.letv 2 (.expr (.add .any (.lt
       (.add (.add (.lit 0) (.var 3)) (.var 4)) (.lit 0)))) (.assign 1 (.expr .any))))) (.exit 0)), nvars := 6 },
   { params := [], resTy := .int, resOwn := false, lends := [], rholds := [],
     outHolds := [], body := .block (.seq (.letv 4 (.expr .any) (.letv 5 (.expr .any) (.letv 1 (.pair 4 5)
@@ -865,12 +865,12 @@ def irDtor : SIR := [
 /-- The term `nurl-cert translate` prints for it, written out: `%W` is A2's
     `.dtor 0 u`, `0` its destructor `drop__W`, `u` its one field of raw text
     (a view, `.slice .int`) padded with a number; the destructor reads its
-    field through the pair (`.fst`); `w`'s literal is the pair of the view
+    field by its path (`.field`); `w`'s literal is the pair of the view
     and a temporary, bound by `.letd`, and so is `w` itself, whose frame the
     early return leaves. -/
 def pDtor : Prog := [
   { params := [(.inp, .dtor 0 (.prod (.slice .int) .int))], resTy := .int, resOwn := false, lends := [],
-    rholds := [], outHolds := [], body := .block (.seq (.letv 2 (.fst 0) (.letv 3 (.expr (.slen 2)) .skip))
+    rholds := [], outHolds := [], body := .block (.seq (.letv 2 (.field [false] 0) (.letv 3 (.expr (.slen 2)) .skip))
       (.assign 1 (.expr (.lit 0)))), nvars := 5 },
   { params := [(.inp, .int)], resTy := .int, resOwn := false, lends := [], rholds := [],
     outHolds := [], body := .block (.seq (.letv 3 (.new .int) (.letv 4 (.view 3)

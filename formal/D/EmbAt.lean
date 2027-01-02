@@ -248,6 +248,7 @@ def Lend.ren (β : Var → Var) : Lend → Lend
   | .view y => .view (β y)
   | .fst y => .fst (β y)
   | .snd y => .snd (β y)
+  | .field p y => .field p (β y)
   | .borrow y => .borrow (β y)
   | .at y i => .at (β y) (i.rename β)
   | .sat y i => .sat (β y) (i.rename β)

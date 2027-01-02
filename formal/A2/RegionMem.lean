@@ -93,12 +93,13 @@ theorem ViewsOK.region_node {m : Mem} {τ : Ty} {T : Val} {H : List Dep} (h : Vi
     {d : Nat} (hd : ViewAddr τ T d) : ∃ n, RegionNode m (ViewAddr τ T) n ∧ ∃ ty c es, n = .node ty c d es := by
   obtain ⟨s, o, l, hv⟩ := hd
   obtain ⟨c, es, -, ⟨n0, ⟨d0, hD, hn⟩, hl⟩, -, -⟩ := h.region_viewAt hv
-  rcases hl with ⟨h1, -⟩ | ⟨-, rfl⟩ | ⟨h1, -⟩ | ⟨_, h1, -⟩ | ⟨h1_o, -⟩
+  rcases hl with ⟨h1, -⟩ | ⟨-, rfl⟩ | ⟨h1, -⟩ | ⟨_, h1, -⟩ | ⟨h1_o, -⟩ | ⟨_, _, h1_f, -⟩
   · cases h1
   · exact ⟨_, ⟨d0, hD, hn⟩, s, c, es, rfl⟩
   · cases h1
   · cases h1
   · cases h1_o
+  · cases h1_f
 
 /-- The node at an address is unique (the heap invariant), so a region
     reaches one node per address. -/
@@ -119,6 +120,15 @@ theorem RegionLanded.mono {m : Mem} {D D' : Nat → Prop} (hD : ∀ d, D d → D
   obtain ⟨n0, ⟨d, hd, hn⟩, hl⟩ := h
   exact ⟨n0, ⟨d, hD d hd, hn⟩, hl⟩
 
+/-- AGORA-2256: what is reached in a field is reached strictly inside. -/
+theorem RegionLanded.moved {m : Mem} {D : Nat → Prop} {k : Kind} {n : Val}
+    (h : RegionLanded m D k n) : RegionLanded m D k.moved n := by
+  obtain ⟨n0, hr, hl⟩ := h
+  refine ⟨n0, hr, ?_⟩
+  cases k with
+  | fld p => exact hl.coarse
+  | _ => exact hl
+
 /-- Composing with a dependency that is not a name never gives a name. -/
 theorem comp_share_left {k : Kind} (hk : k.isName = false) : comp .share k = .share := by
   cases k <;> simp_all [comp, Kind.isName]
@@ -133,13 +143,13 @@ theorem comp_share_left {k : Kind} (hk : k.isName = false) : comp .share k = .sh
     caller's roots, which the memory invariant already speaks of. -/
 theorem RegionLanded.landed {m : Mem} {D : Nat → Prop} {S : List Dep}
     (hS : ∀ d n0, D d → DataAt m d n0 → ∃ dep ∈ S, Landed m dep n0)
-    {k : Kind} (hk : k.isName = false) {n : Val} (h : RegionLanded m D k n) :
+    {k : Kind} (hk : k.isName = false) (hnf : ∀ p, k ≠ .fld p := by simp) {n : Val} (h : RegionLanded m D k n) :
     ∃ dep ∈ S, Landed m ⟨dep.root, A2.comp dep.kind k⟩ n := by
   obtain ⟨n0, ⟨d, hd, hn⟩, hl⟩ := h
   obtain ⟨dep, hdep, hL⟩ := hS d n0 hd hn
   refine ⟨dep, hdep, ?_⟩
   rcases hL with ⟨n1, hr, hl1⟩ | ⟨hks, hrm, hip⟩
-  · exact Or.inl ⟨n1, hr, lands_comp' hl1 hl⟩
+  · exact Or.inl ⟨n1, hr.comp hnf, lands_comp' hl1 hl⟩
   · refine Or.inr ⟨?_, hrm, hip.sub hl.sub⟩
     show (A2.comp dep.kind k).viaPay = true
     rcases Kind.viaPay_cases hks with h | h <;> rw [h] <;> cases k <;> simp_all [A2.comp, Kind.viaPay, Kind.isName]
@@ -173,11 +183,12 @@ region, so the kinds must compose. -/
 
 /-- The kinds-composed substitution of a dependency. One on a region
     (`isPi`) becomes what the region stands for, each dependency composed
-    with this one's kind. A name on a region is dropped, since no region is
+    with this one's kind (of a field, AGORA-2256, strictly inside:
+    `Kind.moved`, for what the region stands for may be a part of a tree). A name on a region is dropped, since no region is
     changed by name. Any other dependency is kept. -/
 def subDc (isPi : Var → Bool) (σ : Var → List Dep) (d : Dep) : List Dep :=
   if isPi d.root then
-    (if d.kind.isName then [] else (σ d.root).map fun e => ⟨e.root, A2.comp e.kind d.kind⟩)
+    (if d.kind.isName then [] else (σ d.root).map fun e => ⟨e.root, A2.comp e.kind d.kind.moved⟩)
   else [d]
 
 /-- Where a dependency lands with each region read as its addresses
@@ -199,8 +210,9 @@ theorem LandedR.subDc {m : Mem} {isPi : Var → Bool} {reg : Var → Nat → Pro
     have hnm : dep.kind.isName = false := by
       obtain ⟨n0, -, hl⟩ := h; exact lands_notName hl
     rw [hnm]
-    obtain ⟨e, he, hL⟩ := RegionLanded.landed (hreg dep.root hp) hnm h
-    exact ⟨⟨e.root, A2.comp e.kind dep.kind⟩, List.mem_map.mpr ⟨e, he, rfl⟩, hL⟩
+    obtain ⟨e, he, hL⟩ := RegionLanded.landed (k := dep.kind.moved) (hreg dep.root hp) (by simpa using hnm)
+      (by cases dep.kind <;> simp [Kind.moved]) h.moved
+    exact ⟨⟨e.root, A2.comp e.kind dep.kind.moved⟩, List.mem_map.mpr ⟨e, he, rfl⟩, hL⟩
   · simp only [Bool.not_eq_true] at hp
     simp only [hp, Bool.false_eq_true, ↓reduceIte] at h ⊢
     exact ⟨dep, List.mem_singleton_self _, h⟩
@@ -239,9 +251,14 @@ however the body derives them. -/
 theorem comp_isName_r {a k : Kind} (hk : k.isName = false) : (A2.comp a k).isName = a.isName := by
   cases a <;> cases k <;> simp_all [A2.comp, Kind.isName]
 
-/-- Composing every dependency with a kind `k` that is not a name commutes
-    with the substitution. -/
-theorem subDc_comp {isPi : Var → Bool} {σ : Var → List Dep} {k : Kind} (hk : k.isName = false) (d : Dep) :
+theorem comp_moved_left {a k : Kind} (hk : k.isName = false) (hnf : ∀ p, k ≠ .fld p) :
+    (A2.comp a k).moved = A2.comp a.moved k := by
+  cases a <;> cases k <;> simp_all [A2.comp, Kind.isName, Kind.moved]
+
+/-- Composing every dependency with a kind `k` that is not a name (nor a
+    field's, read only from a whole tree) commutes with the substitution. -/
+theorem subDc_comp {isPi : Var → Bool} {σ : Var → List Dep} {k : Kind} (hk : k.isName = false)
+    (hnf : ∀ p, k ≠ .fld p := by simp) (d : Dep) :
     A2.subDc isPi σ ⟨d.root, A2.comp d.kind k⟩ =
       (A2.subDc isPi σ d).map fun e => ⟨e.root, A2.comp e.kind k⟩ := by
   unfold A2.subDc
@@ -252,25 +269,26 @@ theorem subDc_comp {isPi : Var → Bool} {σ : Var → List Dep} {k : Kind} (hk 
     · simp only [Bool.false_eq_true, ↓reduceIte, List.map_map]
       apply List.map_congr_left
       intro e _
-      simp [comp_assoc]
+      simp [comp_assoc, comp_moved_left hk hnf]
     · simp
   · simp only [Bool.not_eq_true] at hp
     simp [hp]
 
 theorem subDc_comp_list {isPi : Var → Bool} {σ : Var → List Dep} {k : Kind} (hk : k.isName = false)
-    (ds : List Dep) :
+    (hnf : ∀ p, k ≠ .fld p := by simp) (ds : List Dep) :
     (ds.map fun d => (⟨d.root, A2.comp d.kind k⟩ : Dep)).flatMap (A2.subDc isPi σ) =
       (ds.flatMap (A2.subDc isPi σ)).map fun e => ⟨e.root, A2.comp e.kind k⟩ := by
   induction ds with
   | nil => rfl
-  | cons d ds ih => simp only [List.map_cons, List.flatMap_cons, List.map_append, subDc_comp hk, ih]
+  | cons d ds ih => simp only [List.map_cons, List.flatMap_cons, List.map_append, subDc_comp hk hnf, ih]
 
 /-- **Deriving a borrow commutes with the substitution**: from a borrowed
     entry, by a kind that is not a name, the substituted dependencies of the
     borrow are the borrow of the substituted entry. (From a root, the
     borrow's one dependency is on the root, which is no region.) -/
 theorem subDc_derive {isPi : Var → Bool} {σ : Var → List Dep} {y : Var} {E : Entry} {k : Kind}
-    (hk : k.isName = false) (hroot : E.mode.isRoot = true → isPi y = false) :
+    (hk : k.isName = false) (hroot : E.mode.isRoot = true → isPi y = false)
+    (hnf : ∀ p, k ≠ .fld p := by simp) :
     (derive y E k).flatMap (A2.subDc isPi σ) = derive y { E with path := E.path.flatMap (A2.subDc isPi σ) } k := by
   unfold derive
   by_cases hr : E.mode.isRoot = true
@@ -278,7 +296,7 @@ theorem subDc_derive {isPi : Var → Bool} {σ : Var → List Dep} {y : Var} {E 
     exact subDc_noPi (hroot hr)
   · simp only [Bool.not_eq_true] at hr
     simp only [hr, Bool.false_eq_true, ↓reduceIte]
-    exact subDc_comp_list hk E.path
+    exact subDc_comp_list hk hnf E.path
 
 /-! ### A change inside a region's node keeps the node
 
@@ -396,7 +414,7 @@ theorem RegionViewAt.keep_inner {m : Mem} {o : Var} {T T' n n' : Val} (hT : m.st
     (hb : ∀ c es, Sub (.node t c d es) T → Below n (.node t c d es)) :
     RegionViewAt (m.set o ⟨true, some T'⟩) D .view d o' l t := by
   obtain ⟨c, es, hk, ⟨n0, ⟨d0, hD, hn0⟩, hl⟩, hle, hw⟩ := hv
-  rcases hl with ⟨h1, -⟩ | ⟨-, rfl⟩ | ⟨h1, -⟩ | ⟨_, h1, -⟩ | ⟨h1_o, -⟩
+  rcases hl with ⟨h1, -⟩ | ⟨-, rfl⟩ | ⟨h1, -⟩ | ⟨_, h1, -⟩ | ⟨h1_o, -⟩ | ⟨_, _, h1_f, -⟩
   · cases h1
   · -- the region's node is the view's node, at the address `d0`
     have hd0 : d0 = d := by
@@ -421,5 +439,6 @@ theorem RegionViewAt.keep_inner {m : Mem} {o : Var} {T T' n n' : Val} (hT : m.st
   · cases h1
   · cases h1
   · cases h1_o
+  · cases h1_f
 
 end A2

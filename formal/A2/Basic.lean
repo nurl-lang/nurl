@@ -422,6 +422,29 @@ theorem Below.of_sub_below {a b c : Val} (h1 : Sub a b) (h2 : Below b c) : Below
   obtain ⟨e, hc, hs⟩ := h2
   exact ⟨e, hc, h1.trans hs⟩
 
+/-- AGORA-2256: a struct's field is a part of it ... -/
+theorem fieldAt_sub : ∀ {p : List Bool} {t v : Val}, fieldAt p t = some v → Sub v t
+  | [], _, _, h => by cases h; exact Sub.refl _
+  | false :: _, .pair _ _, _, h => Sub.fst (fieldAt_sub (by simpa [fieldAt] using h))
+  | true :: _, .pair _ _, _, h => Sub.snd (fieldAt_sub (by simpa [fieldAt] using h))
+
+/-- ... and a `Vec` has none. -/
+theorem fieldAt_node {p : List Bool} {ty : Ty} {c d : Nat} {es : List Val} {v : Val} (hp : p ≠ [])
+    (h : fieldAt p (.node ty c d es) = some v) : False := by
+  cases p with
+  | nil => exact hp rfl
+  | cons b p => cases b <;> cases h
+
+/-- ... and lies strictly inside it. -/
+theorem fieldAt_below {p : List Bool} {t v n : Val} (hp : p ≠ []) (h : fieldAt p t = some v) (hs : Sub n v) :
+    Below n t := by
+  cases p with
+  | nil => exact absurd rfl hp
+  | cons b p =>
+    cases t <;> cases b <;> simp only [fieldAt] at h <;> try cases h
+    · exact ⟨_, .fst, hs.trans (fieldAt_sub h)⟩
+    · exact ⟨_, .snd, hs.trans (fieldAt_sub h)⟩
+
 theorem Sub.of_below_sub {a b c : Val} (h1 : Below a b) (h2 : Sub b c) : Below a c := by
   induction h2 with
   | refl => exact h1

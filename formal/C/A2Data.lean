@@ -107,6 +107,12 @@ def inferRhs2d (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry 
       | some (_, b) => some ({ projE y E b with fresh := freshSrcB E && notSliceB b, heldFresh := false }, Γ)
       | none => none
     | none => none
+  -- (AGORA-2256: a field at a path, in one step)
+  | .field p y => match liveE2 Γ y with
+    | some E => match p, Ty.fieldAt p E.ty with
+      | _ :: _, some t => some ({ projE y E t (.fld p) with fresh := freshSrcB E && notSliceB t, heldFresh := false }, Γ)
+      | _, _ => none
+    | none => none
   | .getl y => match liveE2 Γ y with
     | some E => match sumOf E.ty.undtor with
       | some (a, _) => some ({ projE y E a with fresh := freshSrcB E && notSliceB a, heldFresh := false }, Γ)
@@ -212,6 +218,19 @@ theorem inferRhs2d_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : En
       · rename_i a b hp
         simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
         exact ⟨.snd (f := freshSrcB E0 && notSliceB b) (g := false) hy hl (prodOf_some hp) (fun e => by
+          rw [Bool.and_eq_true] at e
+          exact ⟨freshSrcB_sound hy hl e.1, notSliceB_sound e.2⟩) (fun e => by cases e), hs⟩
+      · cases h
+    · cases h
+  | field p y =>
+    simp only [inferRhs2d] at h
+    split at h
+    · rename_i E0 hE0
+      obtain ⟨hy, hl⟩ := liveE2_some hE0
+      split at h
+      · rename_i b p' t ht
+        simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+        exact ⟨.field (f := freshSrcB E0 && notSliceB t) (g := false) hy hl (by simp) ht (fun e => by
           rw [Bool.and_eq_true] at e
           exact ⟨freshSrcB_sound hy hl e.1, notSliceB_sound e.2⟩) (fun e => by cases e), hs⟩
       · cases h

@@ -34,18 +34,19 @@ theorem derive_hrefAt {m : Mem} {y : Var} {E : Entry} {N : Val}
     (hrk : rootKind E.ty k = k)
     {t : Ty} {c d : Nat} {es : List Val} (hl : Lands k (.node t c d es) N)
     (hw : WFv (.vec t) (.node t c d es)) {H : List Dep} (hv : ViewsOK m (.vec t) (.node t c d es) H)
-    (hn : NamesIn (.node t c d es) H) (hsh : SharesOK m (.vec t) (.node t c d es)) :
+    (hn : NamesIn (.node t c d es) H) (hsh : SharesOK m (.vec t) (.node t c d es))
+    (hnf : ∀ p, k ≠ .fld p := by simp) :
     ∃ dep ∈ derive y E k, HrefAt m dep c t H := by
   unfold derive
   cases h : E.mode.isRoot with
   | true =>
     simp only [↓reduceIte]
-    exact ⟨_, List.mem_cons_self, d, es, Or.inl ⟨N, hroot h, by rw [hrk]; exact hl⟩, hw, hv, hn, hsh⟩
+    exact ⟨_, List.mem_cons_self, d, es, Or.inl ⟨N, .of_ne (hroot h) (by rw [hrk]; exact hnf), by rw [hrk]; exact hl⟩, hw, hv, hn, hsh⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte, List.mem_map]
     have hb : E.mode = .bor := by cases hm : E.mode <;> simp_all [Mode.isRoot]
     obtain ⟨dep, hd, hld⟩ := hbor hb
-    exact ⟨_, ⟨dep, hd, rfl⟩, d, es, hld.comp hl, hw, hv, hn, hsh⟩
+    exact ⟨_, ⟨dep, hd, rfl⟩, d, es, hld.comp hl hnf, hw, hv, hn, hsh⟩
 
 /-- A view taken from `y` in way `k`. -/
 theorem derive_viewAt {m : Mem} {y : Var} {E : Entry} {N : Val}
@@ -53,18 +54,19 @@ theorem derive_viewAt {m : Mem} {y : Var} {E : Entry} {N : Val}
     (hbor : E.mode = .bor → ∃ dep ∈ E.path, Landed m dep N)
     {k : Kind} (hk : k ≠ .self) (hrk : rootKind E.ty k = k)
     {t : Ty} {c d : Nat} {es : List Val} (hl : Lands k (.node t c d es) N)
-    {o l : Nat} (hlen : o + l ≤ es.length) (hw : WFv (.vec t) (.node t c d es)) :
+    {o l : Nat} (hlen : o + l ≤ es.length) (hw : WFv (.vec t) (.node t c d es))
+    (hnf : ∀ p, k ≠ .fld p := by simp) :
     ∃ dep ∈ derive y E k, ViewAt m dep d o l t := by
   unfold derive
   cases h : E.mode.isRoot with
   | true =>
     simp only [↓reduceIte]
-    exact ⟨_, List.mem_cons_self, c, es, by rw [hrk]; exact hk, Or.inl ⟨N, hroot h, by rw [hrk]; exact hl⟩, hlen, hw⟩
+    exact ⟨_, List.mem_cons_self, c, es, by rw [hrk]; exact hk, Or.inl ⟨N, .of_ne (hroot h) (by rw [hrk]; exact hnf), by rw [hrk]; exact hl⟩, hlen, hw⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte, List.mem_map]
     have hb : E.mode = .bor := by cases hm : E.mode <;> simp_all [Mode.isRoot]
     obtain ⟨dep, hd, hld⟩ := hbor hb
-    exact ⟨_, ⟨dep, hd, rfl⟩, c, es, comp_ne_self hk, hld.comp hl, hlen, hw⟩
+    exact ⟨_, ⟨dep, hd, rfl⟩, c, es, comp_ne_self hk, hld.comp hl hnf, hlen, hw⟩
 
 theorem Lands.elem {t : Ty} {c d : Nat} {es : List Val} {e : Val} (he : e ∈ es) :
     Lands .inner e (.node t c d es) :=
@@ -861,10 +863,11 @@ theorem elemE_named {Γ : Ctx} {y : Var} {E : Entry} (h : NameOK Γ E) (t : Ty) 
   | mup _ _ => show DepsNamed Γ (derive y E .inner ++ E.held); exact (derive_named h rfl).append h.held
   | rv => show DepsNamed Γ (derive y E .inner ++ E.held); exact (derive_named h rfl).append h.held
 
-theorem projDeps_named {Γ : Ctx} {y : Var} {E : Entry} (h : NameOK Γ E) : DepsNamed Γ (projDeps y E) := by
+theorem projDeps_named {Γ : Ctx} {y : Var} {E : Entry} (h : NameOK Γ E)
+    {k : Kind} (hk : k.isName = false := by rfl) : DepsNamed Γ (projDeps y E k) := by
   unfold projDeps
   split
-  · intro d hd b t hkd; simp only [List.mem_singleton] at hd; subst hd; cases hkd
+  · intro d hd b t hkd; simp only [List.mem_singleton] at hd; subst hd; simp only at hkd; subst hkd; cases hk
   · split
     · intro d hd b t hkd; simp only [List.mem_singleton] at hd; subst hd; cases hkd
     · rename_i ho _; exact h.path (by simpa using ho)
@@ -1134,7 +1137,7 @@ theorem MInv.cell_step {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {v : Var} {E : Entr
     simp only [roots, Entry.vdeps, hos, Bool.false_eq_true, ↓reduceIte, List.mem_map]
     exact ⟨dep, hd, rfl⟩
   obtain ⟨Er, hEr, hroot⟩ := hi.wf.live v E hv hl (Or.inl hnint) dep.root hdv
-  rcases hr with ⟨T, hT, ht⟩ | ⟨u, c, hu, ht, hn⟩ | ⟨u, d, o', l, hu, ht, hn⟩ | ⟨u, k', q, hu, ht, rfl⟩ |
+  rcases hr.node with ⟨T, hT, ht⟩ | ⟨u, c, hu, ht, hn⟩ | ⟨u, d, o', l, hu, ht, hn⟩ | ⟨u, k', q, hu, ht, rfl⟩ |
     ⟨u, k', hu, ht, rfl⟩
   · exact .inl ⟨dep.root, T, hT, hlk.sub.trans ht.sub⟩
   · rcases hn with ⟨x, T, hx, hsx, _⟩ | ⟨kb, bl, hkb, hsb, _⟩
@@ -2442,7 +2445,7 @@ theorem out_borrowOwn {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry
   rw [hT] at hT'; cases hT'
   have hder : derive y E .self = [⟨y, rootKind E.ty .self⟩] := by simp [derive, hrt]
   have hland : ∀ n, Top n T → Landed m ⟨y, rootKind E.ty .self⟩ n := fun n ht =>
-    Or.inl ⟨n, Or.inl ⟨T, hT, ht⟩, lands_rootKind_self _ _⟩
+    Or.inl ⟨n, .of_ne (Or.inl ⟨T, hT, ht⟩) (by cases E.ty <;> simp [rootKind]), lands_rootKind_self _ _⟩
   refine ⟨rfl, Or.inr rfl, rfl, hi.tyok (E := E) hy, fun hn => ?_, fun h => (by cases h), fun _ => ?_, fun hn => ?_,
     (hi.held y E _ T hy hl hT rfl).lendOf, (hi.pkgs y _ T hT rfl).lendOf, (fun h => nomatch h), fun i hn => ?_⟩
   · rw [bor_vdeps _ rfl]
@@ -2473,42 +2476,44 @@ theorem out_borrowOwn {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry
       (fun _ i o l he => absurd he (hnv _ _ _)) (fun _ d o l he => absurd he (hnv _ _ _)) hn
     exact PkgFreeAt.top hi.heap hT (bare_lend_ids T (fun _ => hw.noHref) hb)
 
-/-- A field read out of the struct `y`: what the field holds, lent. -/
-theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+/-- A field read out of the struct `y`: what the field holds, lent. (AGORA-2256:
+    a part `x` of its tree, in way `k`.) -/
+theorem out_lend {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hl : E.live = true) (hnint : E.ty ≠ .int) {o : Bool} {T x : Val} (hv : m.st y = some ⟨o, some T⟩)
-    (hc : Child x T) (htop : Top x T) (hbx : Bare x T) (hnp : ∀ fs te ms ev cs, T ≠ .pkg fs te ms ev cs)
+    {k : Kind} (hkn : k.isName = false) (hc : Sub x T) (hnames : ∀ c ∈ x.names, c ∈ T.names)
+    (hland : ∀ n', Sub n' x → ∀ T', m.st y = some ⟨true, some T'⟩ → Landed m ⟨y, k⟩ n')
+    (hfree : m.st y = some ⟨true, some T⟩ → PkgFreeAt m T → ∀ i ∈ x.ids, PkgFreeAt m x) (htop : Top x T) (hbx : Bare x T)
     {t : Ty} (htok : t.ok = true) (htf : t.viewsFlat = true)
     (hown : WFv E.ty T → ViewsOK m E.ty T E.held → SharesOK m E.ty T →
       WFv t x ∧ ViewsOK m t x E.held ∧ SharesOK m t x)
     (hbor : ValOK m E.ty T E.path E.held → ValOK m t x (E.path ++ projHeld t E.held) E.held) :
-    RhsOut m Γ (projE y E t) (lendOf x) false := by
-  have hint : t = .int ∨ projE y E t =
-      ⟨t, .bor, true, projDeps y E ++ projHeld t E.held, E.held, false, false, false, false⟩ := by
+    RhsOut m Γ (projE y E t k) (lendOf x) false := by
+  have hint : t = .int ∨ projE y E t k =
+      ⟨t, .bor, true, projDeps y E k ++ projHeld t E.held, E.held, false, false, false, false⟩ := by
     cases t <;> simp [projE]
   -- what the field holds, valid as a borrow through `P`
-  have key : ValOK m t (lendOf x) (projDeps y E ++ projHeld t E.held) E.held := by
+  have key : ValOK m t (lendOf x) (projDeps y E k ++ projHeld t E.held) E.held := by
     rcases hi.mode_cases hy with hm | hm | hm
     · have hos : E.mode.ownSlot = true := by rw [hm]; rfl
       obtain ⟨T', hT', hwT, hvsT⟩ := hi.own_val hy hl hos
       rw [hT'] at hv; cases hv
       obtain ⟨hwx, hvx, hshx⟩ := hown hwT hvsT (hi.shares y E _ T hy hT' rfl rfl)
-      have hpd : projDeps y E = [⟨y, .inner⟩] := by simp [projDeps, hos]
-      refine lend_valOK hwx ((hi.pkgs y _ T hT' rfl).sub (hc.sub (Sub.refl _)))
-        (fun n' hs => ⟨⟨y, .inner⟩, by simp [hpd], Or.inl ⟨T, Or.inl ⟨T, hT', Top.refl _⟩,
-        Or.inr (Or.inr (Or.inl ⟨rfl, x, hc, hs⟩))⟩⟩) hi.noCellPay hvx ((hi.held y E _ T hy hl hT' rfl).sub (names_child hc))
+      have hpd : projDeps y E k = [⟨y, k⟩] := by simp [projDeps, hos]
+      refine lend_valOK hwx ((hi.pkgs y _ T hT' rfl).sub hc)
+        (fun n' hs => ⟨⟨y, k⟩, by simp [hpd], hland n' hs T hT'⟩) hi.noCellPay hvx ((hi.held y E _ T hy hl hT' rfl).sub hnames)
         hshx (fun s hs => ?_) (ElemViews.of_flat hwx htf)
       subst hs
       exact ViewsOK.mono (List.subset_append_right _ _) hvx
     · have hos : E.mode.ownSlot = false := by rw [hm]; rfl
       obtain ⟨T', hT', hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
       rw [hT'] at hv; cases hv
-      have hpd : projDeps y E = [⟨y, .view⟩] := by simp [projDeps, hm, Mode.ownSlot]
+      have hpd : projDeps y E k = [⟨y, .view⟩] := by simp [projDeps, hm, Mode.ownSlot]
       have hx := hbor hok
       rw [hpd, hx.lend]; exact valOK_via hT' hx htop (by simp)
     · have hos : E.mode.ownSlot = false := by rw [hm]; rfl
       obtain ⟨T', hT', hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
       rw [hT'] at hv; cases hv
-      have hpd : projDeps y E = E.path := by simp [projDeps, hm, Mode.ownSlot]
+      have hpd : projDeps y E k = E.path := by simp [projDeps, hm, Mode.ownSlot]
       have hx := hbor hok
       rw [hpd, hx.lend]; exact hx
   rcases hint with rfl | heq
@@ -2518,13 +2523,13 @@ theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy
     refine ⟨rfl, Or.inr rfl, rfl, htok, fun _ r hr => ?_, fun h => (by cases h), fun _ => key,
       fun _ => by
         have h := hi.names y E hy hl (Or.inl hnint)
-        show DepsNamed Γ ((projDeps y E ++ projHeld t E.held) ++ E.held)
-        exact ((projDeps_named h).append (h.held.sub (projHeld_sub _ _))).append h.held,
-      ((hi.held y E _ T hy hl hv rfl).sub (names_child hc)).lendOf,
-      ((hi.pkgs y _ T hv rfl).sub (hc.sub (Sub.refl _))).lendOf, (fun h => nomatch h), fun i hn => ?_⟩
+        show DepsNamed Γ ((projDeps y E k ++ projHeld t E.held) ++ E.held)
+        exact ((projDeps_named h hkn).append (h.held.sub (projHeld_sub _ _))).append h.held,
+      ((hi.held y E _ T hy hl hv rfl).sub hnames).lendOf,
+      ((hi.pkgs y _ T hv rfl).sub hc).lendOf, (fun h => nomatch h), fun i hn => ?_⟩
     rotate_left
     · -- AGORA-901: what the field names, the struct names
-      have hpd : CleanDeps Γ (projDeps y E) → (E.mode.ownSlot = false → CleanDeps Γ E.path) := by
+      have hpd : CleanDeps Γ (projDeps y E k) → (E.mode.ownSlot = false → CleanDeps Γ E.path) := by
         intro hcl hos
         unfold projDeps at hcl
         rw [ite_eq_right (by simp [hos])] at hcl
@@ -2553,10 +2558,10 @@ theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy
           | mus hw' => cases hw'
           | mup hw' => cases hw'
         have hvw : CleanDeps Γ E.held → ∀ i o l, Sub (.view i o l) x → PkgFreeId m i := fun hcl i o l hv =>
-          hi.pkgFree y E true T hy (Or.inl hl) hT' i (Or.inr (Or.inr (Or.inr ⟨hos, hcl, o, l, hv.trans (hc.sub (Sub.refl _))⟩)))
-        refine lend_pkgNames (E' := ⟨t, .bor, true, projDeps y E ++ projHeld t E.held, E.held,
+          hi.pkgFree y E true T hy (Or.inl hl) hT' i (Or.inr (Or.inr (Or.inr ⟨hos, hcl, o, l, hv.trans hc⟩)))
+        refine lend_pkgNames (E' := ⟨t, .bor, true, projDeps y E k ++ projHeld t E.held, E.held,
             false, false, false, false⟩) hi.heap
-          (Or.inl ⟨y, T, hT', hc.sub (Sub.refl _)⟩) (fun _ => hwx.noHref) rfl
+          (Or.inl ⟨y, T, hT', hc⟩) (fun _ => hwx.noHref) rfl
           (fun _ ⟨c', hb⟩ => ?_) hvw (fun hcl i o l he => hvw (by
             -- (the field is a view: a slice, which the path carries with
             -- what the struct holds)
@@ -2569,8 +2574,8 @@ theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy
               | _ => rfl
             rw [← hsv]; exact hcl.right) i o l (he ▸ Sub.refl _))
           hvnode hn
-        have hiT := hc.ids c' (bare_lend_ids x (fun _ => hwx.noHref) hb)
-        exact (PkgFreeAt.top hi.heap hT' hiT).child' hi.heap (Or.inl ⟨y, T, hT', Sub.refl _⟩) hnp hc
+        have hiT := Sub.ids hc c' (bare_lend_ids x (fun _ => hwx.noHref) hb)
+        exact hfree hT' (PkgFreeAt.top hi.heap hT' hiT) c'
           (bare_lend_ids x (fun _ => hwx.noHref) hb)
       all_goals
         have hos : E.mode.ownSlot = false := by rw [hm]; rfl
@@ -2603,6 +2608,129 @@ theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy
       · intro r hr; simp [roots] at hr; subst hr
         exact ⟨E, hy, by simp_all [Mode.isRoot]⟩
       · rename_i hos _; exact wf_path hi hy hl hnint (by simpa using hos)
+
+/-- ... of a field of a pair, a payload of an enum: a child of its tree. -/
+theorem out_comp {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+    (hl : E.live = true) (hnint : E.ty ≠ .int) {o : Bool} {T x : Val} (hv : m.st y = some ⟨o, some T⟩)
+    (hc : Child x T) (htop : Top x T) (hbx : Bare x T) (hnp : ∀ fs te ms ev cs, T ≠ .pkg fs te ms ev cs)
+    {t : Ty} (htok : t.ok = true) (htf : t.viewsFlat = true)
+    (hown : WFv E.ty T → ViewsOK m E.ty T E.held → SharesOK m E.ty T →
+      WFv t x ∧ ViewsOK m t x E.held ∧ SharesOK m t x)
+    (hbor : ValOK m E.ty T E.path E.held → ValOK m t x (E.path ++ projHeld t E.held) E.held) :
+    RhsOut m Γ (projE y E t) (lendOf x) false :=
+  out_lend hi hy hl hnint hv rfl (hc.sub (Sub.refl _)) (names_child hc)
+    (fun n' hs T' hT' => by
+      rw [hT'] at hv; cases hv
+      exact Or.inl ⟨T, Or.inl ⟨T, hT', Top.refl _⟩, Or.inr (Or.inr (Or.inl ⟨rfl, x, hc, hs⟩))⟩)
+    (fun hT hf _ hi' => hf.child' hi.heap (Or.inl ⟨y, T, hT, Sub.refl _⟩) hnp hc hi')
+    htop hbx htok htf hown hbor
+
+/-! AGORA-2256: the field at a path. -/
+
+theorem Ty.fieldAt_ok : ∀ {p : List Bool} {τ t : Ty}, Ty.fieldAt p τ = some t → p ≠ [] → τ.ok = true →
+    t.ok = true ∧ t.viewsFlat = true
+  | [], _, _, _, h, _ => absurd rfl h
+  | b :: p, τ, t, hf, _, hok => by
+    unfold Ty.fieldAt at hf
+    have hok := Ty.ok_undtor hok
+    split at hf
+    · rename_i a c hp
+      rw [hp] at hok
+      have hfl := Ty.ok_prod_flat hok
+      have hoc := Ty.ok_prod hok
+      have hb : (if b then c else a).ok = true ∧ (if b then c else a).viewsFlat = true := by
+        cases b
+        · exact ⟨hoc.1, hfl.1⟩
+        · exact ⟨hoc.2, hfl.2⟩
+      cases p with
+      | nil => cases hf; exact hb
+      | cons b' p' => exact Ty.fieldAt_ok hf (by simp) hb.1
+    · cases hf
+
+theorem fieldAt_cons {b : Bool} {p : List Bool} {T x : Val} (h : A2.fieldAt (b :: p) T = some x) :
+    ∃ u w, T = .pair u w ∧ A2.fieldAt p (if b then w else u) = some x := by
+  cases T <;> cases b <;> first | (cases h; done) | exact ⟨_, _, rfl, h⟩
+
+theorem fieldAt_top : ∀ {p : List Bool} {T x : Val}, A2.fieldAt p T = some x →
+    Top x T ∧ Bare x T ∧ ∀ c ∈ x.names, c ∈ T.names
+  | [], _, _, h => by cases h; exact ⟨.refl _, .refl _, fun _ h => h⟩
+  | b :: p, T, x, h => by
+    obtain ⟨u, w, rfl, h'⟩ := fieldAt_cons h
+    cases b
+    · obtain ⟨h1, h2, h3⟩ := fieldAt_top h'
+      exact ⟨Top.fst h1, .fst h2, fun c hc => names_child Child.fst c (h3 c hc)⟩
+    · obtain ⟨h1, h2, h3⟩ := fieldAt_top h'
+      exact ⟨Top.snd h1, .snd h2, fun c hc => names_child Child.snd c (h3 c hc)⟩
+
+theorem fieldAt_own {m : Mem} {H : List Dep} : ∀ {p : List Bool} {τ t : Ty} {T x : Val},
+    A2.fieldAt p T = some x → Ty.fieldAt p τ = some t → WFv τ T → ViewsOK m τ T H → SharesOK m τ T →
+      WFv t x ∧ ViewsOK m t x H ∧ SharesOK m t x
+  | [], _, _, _, _, h, ht, hw, hvs, hsh => by cases h; cases ht; exact ⟨hw, hvs, hsh⟩
+  | b :: p, τ, t, T, x, h, ht, hw, hvs, hsh => by
+    obtain ⟨a, c, hty, ht'⟩ := Ty.fieldAt_undtor ht
+    obtain ⟨u, w, rfl, h'⟩ := fieldAt_cons h
+    have hw' := hw.undtor; rw [← ViewsOK.undtor_iff] at hvs; rw [← SharesOK.undtor_iff] at hsh
+    rw [hty] at hw' hvs hsh
+    cases hw' with
+    | pair ha hb =>
+      cases b
+      · exact fieldAt_own h' ht' ha (fun s x hin => hvs s x (ViewIn.fst hin)) hsh.fst
+      · exact fieldAt_own h' ht' hb (fun s x hin => hvs s x (ViewIn.snd hin)) hsh.snd
+
+theorem fieldAt_bor {m : Mem} {H : List Dep} : ∀ {p : List Bool} {τ t : Ty} {T x : Val} {P : List Dep},
+    A2.fieldAt p T = some x → Ty.fieldAt p τ = some t → p ≠ [] → ValOK m τ T P H →
+      ValOK m t x (P ++ projHeld t H) H
+  | [], _, _, _, _, _, _, _, hp, _ => absurd rfl hp
+  | b :: p, τ, t, T, x, P, h, ht, _, hok => by
+    obtain ⟨a, c, hty, ht'⟩ := Ty.fieldAt_undtor ht
+    obtain ⟨u, w, rfl, h'⟩ := fieldAt_cons h
+    rw [← valOK_undtor, hty] at hok
+    obtain ⟨u', w', huw, hu, hw⟩ := valOK_prod.mp hok
+    cases huw
+    have hb : ValOK m (if b then c else a) (if b then w else u) (P ++ projHeld (if b then c else a) H) H := by
+      cases b
+      · exact hu
+      · exact hw
+    cases p with
+    | nil => cases h'; cases ht'; exact hb
+    | cons b' p' =>
+      obtain ⟨a', c', hty', _⟩ := Ty.fieldAt_undtor ht'
+      have hno : projHeld (if b then c else a) H = [] := by unfold projHeld; rw [hty']
+      rw [hno, List.append_nil] at hb
+      exact fieldAt_bor h' ht' (by simp) hb
+
+theorem PkgFreeAt.fieldAt {m : Mem} (hh : HeapOK m) : ∀ {p : List Bool} {T x : Val},
+    A2.fieldAt p T = some x → (∃ r0 T0, m.st r0 = some ⟨true, some T0⟩ ∧ Sub T T0) → PkgFreeAt m T →
+      ∀ i ∈ x.ids, PkgFreeAt m x
+  | [], _, _, h, _, hf, _, _ => by cases h; exact hf
+  | b :: p, T, x, h, ⟨r0, T0, hT0, hs⟩, hf, i, hi => by
+    obtain ⟨u, w, rfl, h'⟩ := fieldAt_cons h
+    have hix := (fieldAt_sub h').ids i hi
+    have hc : Child (if b then w else u) (.pair u w) := by
+      cases b
+      · exact Child.fst
+      · exact Child.snd
+    exact PkgFreeAt.fieldAt hh h' ⟨r0, T0, hT0, (hc.sub (Sub.refl _)).trans hs⟩
+      (hf.child' hh (Or.inl ⟨r0, T0, hT0, hs⟩) (fun _ _ _ _ _ h => by cases h) hc hix) i hi
+
+/-- The field at a path, read in one step: an owned struct lends what is in
+    that field (`.fld p`). -/
+theorem out_field {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+    (hl : E.live = true) {p : List Bool} (hp : p ≠ []) {t : Ty} (hty : Ty.fieldAt p E.ty = some t) {o : Bool}
+    {T x : Val} (hv : m.st y = some ⟨o, some T⟩) (hx : A2.fieldAt p T = some x) :
+    RhsOut m Γ (projE y E t (.fld p)) (lendOf x) false := by
+  have hnint : E.ty ≠ .int := by
+    obtain ⟨b, p', rfl⟩ := List.exists_cons_of_ne_nil hp
+    obtain ⟨a, c, h, _⟩ := Ty.fieldAt_undtor hty
+    exact Ty.undtor_ne_int_of h
+  have hok := Ty.fieldAt_ok hty hp (hi.tyok hy)
+  obtain ⟨h1, h2, h3⟩ := fieldAt_top hx
+  exact out_lend hi hy hl hnint hv rfl (fieldAt_sub hx) h3
+    (fun n' hs T' hT' => by
+      rw [hT'] at hv; cases hv
+      exact Or.inl ⟨T, hT', Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨p, x, rfl, hp, hx, hs⟩))))⟩)
+    (fun hT hf => hf.fieldAt hi.heap hx ⟨y, T, hT, Sub.refl _⟩) h1 h2 hok.1 hok.2
+    (fun hw hvs hsh => fieldAt_own hx hty hw hvs hsh) (fun h => fieldAt_bor hx hty hp h)
 
 theorem out_fst {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
     (hl : E.live = true) {a b : Ty} (hty : E.ty.undtor = .prod a b) {o : Bool} {v w : Val}
@@ -3602,24 +3730,27 @@ theorem Evolve.perm_vkeep {m m' : Mem} {x : Var} {t : Ty} {c d : Nat} {es es' : 
     VKeep m m' ⟨x, k⟩ := by
   intro dd o l s ⟨c', es2, hks, hla, hl, hw⟩
   rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
-  · have := rootNode_node hev.before hr
+  · have := rootNode_node hev.before hr.node
     subst this
-    rcases hkk with ⟨hv, _⟩ | ⟨hv, heq⟩ | ⟨hki, hb⟩ | ⟨i, hia, _⟩ | ⟨hki_o, hb_o⟩
+    rcases hkk with ⟨hv, _⟩ | ⟨hv, heq⟩ | ⟨hki, hb⟩ | ⟨i, hia, _⟩ | ⟨hki_o, hb_o⟩ |
+      ⟨_, _, _, hpf, hvf, _⟩
+    rotate_right
+    · exact (fieldAt_node hpf hvf).elim
     · exact absurd hv hks
     · cases heq
-      exact ⟨c, es', hks, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inl ⟨hv, rfl⟩)⟩,
+      exact ⟨c, es', hks, Or.inl ⟨_, RootAt.own hev.after _, Or.inr (Or.inl ⟨hv, rfl⟩)⟩,
         by rw [← hp.length_eq]; exact hl, hev.wf⟩
     · obtain ⟨e, hc, hs⟩ := hb
       cases hc with
       | elem he =>
-        exact ⟨c', es2, hks, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+        exact ⟨c', es2, hks, Or.inl ⟨_, RootAt.own hev.after _,
           Or.inr (Or.inr (Or.inl ⟨hki, e, Child.elem (hp.subset he), hs⟩))⟩, hl, hw⟩
     · exact absurd hia (hnx i)
     · obtain ⟨e, hc, hs⟩ := hb_o
       cases hc with
       | elem he =>
-        exact ⟨c', es2, hks, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
-          Or.inr (Or.inr (Or.inr (Or.inr ⟨hki_o, e, Child.elem (hp.subset he), hs⟩)))⟩, hl, hw⟩
+        exact ⟨c', es2, hks, Or.inl ⟨_, RootAt.own hev.after _,
+          Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hki_o, e, Child.elem (hp.subset he), hs⟩))))⟩, hl, hw⟩
   · exact ⟨c', es2, hks, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hev.blk]; exact hk0, hs.1,
       hev.shReach (fun _ h => hp.subset h) hs.2⟩, hl, hw⟩
 
@@ -3630,85 +3761,97 @@ theorem Evolve.perm_hkeep {m m' : Mem} {x : Var} {t : Ty} {c d : Nat} {es es' : 
     fun k2 hla => ?_, fun s3 d3 H3 _ hH3 hb3 ⟨c3, es3, hla3, hw3, hvs3⟩ => ?_⟩
   rotate_left
   · rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, hsr⟩
-    · have := rootNode_node hev.before hr
+    · have := rootNode_node hev.before hr.node
       subst this
-      rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩
+      rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩ |
+        ⟨_, _, _, hpf, hvf, _⟩
+      rotate_right
+      · exact (fieldAt_node hpf hvf).elim
       · scases heq
       · scases heq
       · obtain ⟨e, hc, hs⟩ := hbl
         cases hc with
         | elem he =>
-          exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+          exact Or.inl ⟨_, RootAt.own hev.after _,
             Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hp.subset he), hs⟩))⟩
       · exact absurd hia (hnx i)
       · obtain ⟨e, hc, hs⟩ := hbl_o
         cases hc with
         | elem he =>
-          exact Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
-            Or.inr (Or.inr (Or.inr (Or.inr ⟨hin_o, e, Child.elem (hp.subset he), hs⟩)))⟩
+          exact Or.inl ⟨_, RootAt.own hev.after _,
+            Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hin_o, e, Child.elem (hp.subset he), hs⟩))))⟩
     · exact Or.inr ⟨hsk, RootMem.own hev.after, fun k hs => hev.shReach (fun _ h => hp.subset h) (hsr k hs)⟩
   · obtain ⟨n0, hr, hkk⟩ := hla
-    have := rootNode_node hev.before hr
+    have := rootNode_node hev.before hr.node
     subst this
-    rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩
+    rcases hkk with ⟨_, heq⟩ | ⟨_, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩ |
+      ⟨_, _, _, hpf, hvf, _⟩
+    rotate_right
+    · exact (fieldAt_node hpf hvf).elim
     · cases heq
     · cases heq
     · obtain ⟨e, hc, hs⟩ := hbl
       cases hc with
       | elem he =>
-        exact ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hp.subset he), hs⟩))⟩
+        exact ⟨_, RootAt.own hev.after _, Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hp.subset he), hs⟩))⟩
     · exact absurd hia (hnx i)
     · obtain ⟨e, hc, hs⟩ := hbl_o
       cases hc with
       | elem he =>
-        exact ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inr (Or.inr (Or.inr ⟨hin_o, e, Child.elem (hp.subset he), hs⟩)))⟩
+        exact ⟨_, RootAt.own hev.after _, Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hin_o, e, Child.elem (hp.subset he), hs⟩))))⟩
   · -- AGORA-1408: the owner's node reordered, its elements' views with it;
     -- a buffer below an element is kept as it was
     rcases hla3 with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
-    · have := rootNode_node hev.before hr
+    · have := rootNode_node hev.before hr.node
       subst this
-      rcases hkk with ⟨hs, heq⟩ | ⟨hvw, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩
+      rcases hkk with ⟨hs, heq⟩ | ⟨hvw, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩ |
+        ⟨_, _, _, hpf, hvf, _⟩
+      rotate_right
+      · exact (fieldAt_node hpf hvf).elim
       · cases heq
-        exact ⟨c, es', Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inl ⟨hs, rfl⟩⟩, hw3.perm hp,
+        exact ⟨c, es', Or.inl ⟨_, RootAt.own hev.after _, Or.inl ⟨hs, rfl⟩⟩, hw3.perm hp,
           (hvs3.keep hH3 (BlkLe.of_eq hb3)).perm hp⟩
       · cases heq
-        exact ⟨c, es', Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inl ⟨hvw, rfl⟩)⟩, hw3.perm hp,
+        exact ⟨c, es', Or.inl ⟨_, RootAt.own hev.after _, Or.inr (Or.inl ⟨hvw, rfl⟩)⟩, hw3.perm hp,
           (hvs3.keep hH3 (BlkLe.of_eq hb3)).perm hp⟩
       · obtain ⟨e, hc, hs⟩ := hbl
         cases hc with
         | elem he =>
-          exact ⟨c3, es3, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+          exact ⟨c3, es3, Or.inl ⟨_, RootAt.own hev.after _,
             Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hp.subset he), hs⟩))⟩, hw3, hvs3.keep hH3 (BlkLe.of_eq hb3)⟩
       · exact absurd hia (hnx i)
       · obtain ⟨e, hc, hs⟩ := hbl_o
         cases hc with
         | elem he =>
-          exact ⟨c3, es3, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
-            Or.inr (Or.inr (Or.inr (Or.inr ⟨hin_o, e, Child.elem (hp.subset he), hs⟩)))⟩, hw3,
+          exact ⟨c3, es3, Or.inl ⟨_, RootAt.own hev.after _,
+            Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hin_o, e, Child.elem (hp.subset he), hs⟩))))⟩, hw3,
             hvs3.keep hH3 (BlkLe.of_eq hb3)⟩
     · exact ⟨c3, es3, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hb3]; exact hk0, hs.1,
         hev.shReach (fun _ h => hp.subset h) hs.2⟩, hw3, hvs3.keep hH3 (BlkLe.of_eq hb3)⟩
   rcases hla with ⟨n0, hr, hkk⟩ | ⟨hsk, _, k0, bl, hk0, hs⟩
-  · have := rootNode_node hev.before hr
+  · have := rootNode_node hev.before hr.node
     subst this
-    rcases hkk with ⟨hs, heq⟩ | ⟨hvw, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩
+    rcases hkk with ⟨hs, heq⟩ | ⟨hvw, heq⟩ | ⟨hin, hbl⟩ | ⟨i, hia, _⟩ | ⟨hin_o, hbl_o⟩ |
+      ⟨_, _, _, hpf, hvf, _⟩
+    rotate_right
+    · exact (fieldAt_node hpf hvf).elim
     · cases heq
-      exact ⟨d, es', Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inl ⟨hs, rfl⟩⟩, hw.perm hp,
+      exact ⟨d, es', Or.inl ⟨_, RootAt.own hev.after _, Or.inl ⟨hs, rfl⟩⟩, hw.perm hp,
         (hv.keep hH (BlkLe.of_eq hb)).perm hp, hn.perm hp, hsh'⟩
     · cases heq
-      exact ⟨d, es', Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩, Or.inr (Or.inl ⟨hvw, rfl⟩)⟩, hw.perm hp,
+      exact ⟨d, es', Or.inl ⟨_, RootAt.own hev.after _, Or.inr (Or.inl ⟨hvw, rfl⟩)⟩, hw.perm hp,
         (hv.keep hH (BlkLe.of_eq hb)).perm hp, hn.perm hp, hsh'⟩
     · obtain ⟨e, hc, hs⟩ := hbl
       cases hc with
       | elem he =>
-        exact ⟨d2, es2, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
+        exact ⟨d2, es2, Or.inl ⟨_, RootAt.own hev.after _,
           Or.inr (Or.inr (Or.inl ⟨hin, e, Child.elem (hp.subset he), hs⟩))⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
     · exact absurd hia (hnx i)
     · obtain ⟨e, hc, hs⟩ := hbl_o
       cases hc with
       | elem he =>
-        exact ⟨d2, es2, Or.inl ⟨_, Or.inl ⟨_, hev.after, Top.refl _⟩,
-          Or.inr (Or.inr (Or.inr (Or.inr ⟨hin_o, e, Child.elem (hp.subset he), hs⟩)))⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
+        exact ⟨d2, es2, Or.inl ⟨_, RootAt.own hev.after _,
+          Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hin_o, e, Child.elem (hp.subset he), hs⟩))))⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
   · exact ⟨d2, es2, Or.inr ⟨hsk, RootMem.own hev.after, k0, bl, by rw [hb]; exact hk0, hs.1,
       hev.shReach (fun _ h => hp.subset h) hs.2⟩, hw, hv.keep hH (BlkLe.of_eq hb), hn,
       hsh.of_blk hb⟩

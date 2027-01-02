@@ -205,6 +205,7 @@ theorem EvalR.restrict {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {a2 
   | pair h1 h2 => exact ⟨_, .pair (TakeVal.restrict h1 a2) (TakeVal.restrict h2 a2), rfl, rfl, rfl⟩
   | fst hy => exact ⟨_, .fst hy, rfl, rfl, rfl⟩
   | snd hy => exact ⟨_, .snd hy, rfl, rfl, rfl⟩
+  | field hy hp hx => exact ⟨_, .field hy hp hx, rfl, rfl, rfl⟩
   | inl h1 => exact ⟨_, .inl (TakeVal.restrict h1 a2), rfl, rfl, rfl⟩
   | inr h1 => exact ⟨_, .inr (TakeVal.restrict h1 a2), rfl, rfl, rfl⟩
   | getl hy => exact ⟨_, .getl hy, rfl, rfl, rfl⟩

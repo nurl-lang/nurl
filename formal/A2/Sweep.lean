@@ -468,6 +468,11 @@ theorem RootNode.sweep (hu : StaticUniq m.blk) {r : Var} (hr : RootSK m r) {n : 
     exact Or.inr (Or.inr (Or.inl ⟨v, d, o, l, hv, ht, hn.sweep hu ((hloc ty c d es (Sub.refl _)).keptAt hR)⟩))
   · exact Or.inr (Or.inr (Or.inr h))
 
+theorem RootAt.sweep (hu : StaticUniq m.blk) {dep : Dep} (hr : RootSK m dep.root) {n : Val} (h : RootAt m dep n) :
+    RootAt (m.sweepR R) dep n := by
+  obtain ⟨r, k⟩ := dep
+  cases k <;> first | exact RootNode.sweep hR hu hr h | exact h
+
 theorem RootMem.sweep (hu : StaticUniq m.blk) {r : Var} (hr : RootSK m r) (h : RootMem m r) :
     RootMem (m.sweepR R) r := by
   rcases h with h | ⟨n0, hn⟩
@@ -490,13 +495,13 @@ theorem InPayOf.sweep (hu : StaticUniq m.blk) {r : Var} (hr : RootSK m r) {n : V
 theorem Landed.sweep (hu : StaticUniq m.blk) {dep : Dep} (hr : RootSK m dep.root) {n : Val} (h : Landed m dep n) :
     Landed (m.sweepR R) dep n := by
   rcases h with ⟨n0, h0, hl⟩ | ⟨hs, hro, hp⟩
-  · exact Or.inl ⟨n0, h0.sweep hR hu hr, hl⟩
+  · exact Or.inl ⟨n0, RootAt.sweep hR hu hr h0, hl⟩
   · exact Or.inr ⟨hs, hro.sweep hR hu hr, hp.sweep hR hu hr⟩
 
 theorem ArcLanded.sweep (hu : StaticUniq m.blk) {dep : Dep} (hr : RootSK m dep.root) {n : Val}
     (h : ArcLanded m dep n) : ArcLanded (m.sweepR R) dep n := by
   rcases h with ⟨n0, h0, hl⟩ | ⟨hs, hro, hsr⟩
-  · exact Or.inl ⟨n0, h0.sweep hR hu hr, hl⟩
+  · exact Or.inl ⟨n0, RootAt.sweep hR hu hr h0, hl⟩
   · exact Or.inr ⟨hs, hro.sweep hR hu hr, fun k h => (hsr k h).sweep hR hu hr⟩
 
 /-- A landed node is kept: it lies where counted shares keep it. -/
@@ -513,7 +518,7 @@ omit hR in
 /-- No dependency by name lands. -/
 theorem Landed.not_name {dep : Dep} {n : Val} (h : Landed m dep n) : dep.kind.isName = false := by
   rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
-  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ | ⟨_, _, hk, _⟩ <;> rw [hk] <;> rfl
   · rcases Kind.viaPay_cases hk with hk | hk <;> rw [hk] <;> rfl
 
 /-- The views a kept tree holds stay valid, given that the roots of what it
@@ -586,7 +591,7 @@ theorem ValOK.sweep (hu : StaticUniq m.blk) {τ : Ty} {v : Val} {P H : List Dep}
     obtain ⟨o, ho⟩ := h
     obtain ⟨dep, hdp, n0, hr, hlk⟩ := hl
     exact .cell ⟨o, Mem.sweepR_blk.mpr ⟨ho, hv.cell (Sub.refl _)⟩⟩
-      ⟨dep, hdp, n0, hr.sweep hR hu (hd dep (List.mem_append_left _ hdp)), hlk⟩
+      ⟨dep, hdp, n0, RootAt.sweep hR hu (hd dep (List.mem_append_left _ hdp)) hr, hlk⟩
   | dtor _ ih => exact .dtor (ih hv hd)
   | mus _ ih => mu_ih; exact .mus (ih hv hd)
   | mup _ ih => mu_ih; exact .mup (ih hv hd)

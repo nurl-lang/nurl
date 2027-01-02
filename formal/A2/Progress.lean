@@ -171,6 +171,44 @@ theorem pair_slot {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (h
     rw [← valOK_undtor, ht] at hok; obtain ⟨x, z, rfl, _⟩ := valOK_prod.mp hok
     exact ⟨_, _, _, hsl0⟩
 
+/-- AGORA-2256: a field at a path a type has is there in a value of it. -/
+theorem fieldAt_exists_own : ∀ {p : List Bool} {τ t : Ty} {T : Val}, Ty.fieldAt p τ = some t → WFv τ T →
+    ∃ x, fieldAt p T = some x
+  | [], _, _, T, _, _ => ⟨T, rfl⟩
+  | b :: p, τ, t, T, ht, hw => by
+    obtain ⟨a, c, hty, ht'⟩ := Ty.fieldAt_undtor ht
+    have hw' := hw.undtor
+    rw [hty] at hw'
+    cases hw' with
+    | pair ha hb =>
+      cases b
+      · exact fieldAt_exists_own (p := p) ht' ha
+      · exact fieldAt_exists_own (p := p) ht' hb
+
+theorem fieldAt_exists_bor {m : Mem} {H : List Dep} : ∀ {p : List Bool} {τ t : Ty} {T : Val} {P : List Dep},
+    Ty.fieldAt p τ = some t → ValOK m τ T P H → ∃ x, fieldAt p T = some x
+  | [], _, _, T, _, _, _ => ⟨T, rfl⟩
+  | b :: p, τ, t, T, P, ht, hok => by
+    obtain ⟨a, c, hty, ht'⟩ := Ty.fieldAt_undtor ht
+    rw [← valOK_undtor, hty] at hok
+    obtain ⟨u, w, rfl, hu, hw⟩ := valOK_prod.mp hok
+    cases b
+    · exact fieldAt_exists_bor (p := p) ht' hu
+    · exact fieldAt_exists_bor (p := p) ht' hw
+
+theorem field_slot {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
+    (hl : E.live = true) {p : List Bool} (_hp : p ≠ []) {t : Ty} (ht : Ty.fieldAt p E.ty = some t) :
+    ∃ o T x, m.st y = some ⟨o, some T⟩ ∧ fieldAt p T = some x := by
+  cases hos : E.mode.ownSlot with
+  | true =>
+    obtain ⟨T, hT, hwT, _⟩ := hi.own_val hy hl hos
+    obtain ⟨x, hx⟩ := fieldAt_exists_own ht hwT
+    exact ⟨_, T, x, hT, hx⟩
+  | false =>
+    obtain ⟨T, hT, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
+    obtain ⟨x, hx⟩ := fieldAt_exists_bor ht hok
+    exact ⟨_, T, x, hT, hx⟩
+
 theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : Entry} (hi : MInv m Γ)
     (hanchS : RootbAnchS Γ F V) (hV : ∀ y ∈ r.vars, y ∈ V)
     (hr : RhsT Γ F r E Γ1) (hnb : ¬ RBlocked m r) : ∃ res, EvalR m r res := by
@@ -292,6 +330,9 @@ theorem evalR_exists {m : Mem} {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : En
   | snd hy hl ht =>
     obtain ⟨o, v, w, hv⟩ := pair_slot hi hy hl ht
     exact ⟨_, EvalR.snd hv⟩
+  | field hy hl hp ht =>
+    obtain ⟨o, T, x, hv, hx⟩ := field_slot hi hy hl hp ht
+    exact ⟨_, EvalR.field hv hp hx⟩
   | inl hy hly hpa _ =>
     obtain ⟨v, m1, htk⟩ := takeVal_exists hi hy hly hpa rfl
     exact ⟨_, EvalR.inl htk⟩
