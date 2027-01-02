@@ -515,6 +515,11 @@ $ `marks.nu`
     // (`__nums_written`), by `<function> <number>`: read only, as A2 sees
     // them. (C.Elab's CloTab.nsp.)
     ( HashMap String i ) nsp
+    // (AGORA-2282) the parameters of which a function changes some fields and no
+    // more (`__fields_changed`), by `<function> <number>`: where in `cfv` the
+    // set of their paths is. (C.Elab's CloTab.cfs.)
+    ( HashMap String i ) cfi
+    ( Vec String ) cfv
 }
 
 // What the translation changes as it goes: the closure interfaces and the
@@ -3053,12 +3058,25 @@ $ `marks.nu`
 // summary_change: the A2 bound of what function `p` does to parameter `i`
 // through the handle, from the walk's summary, or "" for nothing.
 @ __sum_has_word TlMod m s f s key i i → b {
-    : String v ( string_from ( __sval m f key `` ) )
-    : ( Vec String ) ws ( vec_new [String] )
-    : ( Slice u ) t ( slice_of_str ( string_data v ) )
-    ( core_split_words t 0 ( slice_len [u] t ) ws )
-    : String w ( __ns i )
-    ^ ( __sin ws ( string_data w ) )
+    // (read in place: each word of digits alone is a number)
+    : ( Slice u ) t ( slice_of_str ( __sval m f key `` ) )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ < k n {
+        ~ & < k n ( core_is_ws ( slice_byte t k ) ) { = k + k 1 }
+        : i a k
+        : ~ i v 0
+        : ~ b num T
+        ~ & < k n ! ( core_is_ws ( slice_byte t k ) ) {
+            : i c ( slice_byte t k )
+            ? & >= c 48 <= c 57 { = v + * v 10 - c 48 } { = num F }
+            // (no number is written with a zero in front)
+            ? & & == k a == c 48 & < + k 1 n ! ( core_is_ws ( slice_byte t ? < + k 1 n + k 1 k ) ) { = num F } {}
+            = k + k 1
+        }
+        ? & & > k a num == v i { ^ T } {}
+    }
+    ^ F
 }
 
 // Is every word of `f`'s summary value `key` a parameter index below `n`
@@ -4912,7 +4930,8 @@ $ `marks.nu`
         // nurlc's binding owns nothing, a borrow of the field lent through the
         // pairs
         ? & & & has_pre ! assign ! islen ( __field_name m t dest ( string_data pty ) ) {
-            : i x \ ( __field_temp m t w1 pre )
+            : i x0 \ ( __field_temp m t w1 pre )
+            : i x ? ( __handed_deep m . t p dest ) ( __stepwise t pre x0 ) x0
             ^ @ !String String { T ( __f1 `.borrow %` ( string_data ( __ns x ) ) ) }
         } {}
         ? | ! | isint isvec ! has_pre { ^ @ !String String { F ( __u m p ( string_data ( __f1 `the field % moved or copied` w1 ) ) ) } } {}
@@ -10486,6 +10505,88 @@ $ `marks.nu`
     ^ & == 0 & ( __vflags m p k ) 6 == 0 ( string_len ( __summary_change m ( __name m p ) ( __param_pos m p k ) ) )
 }
 
+// (AGORA-2282) Does line `l` hand the variable that is its `q`-th word, a name for
+// a place in another, to a function of the program that changes what it is handed?
+// That one is marked (marks.nu) and changes it through a borrow, which A2 takes for
+// a change of the name's whole root. (C.Elab's handsName.)
+@ __hands_name TlMod m i p i l i q → b {
+    : i nw ( __nw m p l )
+    ? < nw 3 { ^ F } {}
+    : s w0 ( __wd m p l 0 )
+    : i ci ? & ( __eq w0 `let` ) ( __eq ( __wd m p l 2 ) `call` ) 3 ? & ( __eq w0 `eval` ) ( __eq ( __wd m p l 1 ) `call` ) 2 0
+    ? | == ci 0 < q + ci 2 { ^ F } {}
+    : s wk ( __wd m p l q )
+    ? ! ( __vref wk ) { ^ F } {}
+    : s cf ( __wd m p l ci )
+    : i cfi ( __mget . m names cf )
+    ? < cfi 0 { ^ F } {}
+    : i aj - q + ci 2
+    ? ! | ( __changed_by m cf aj ) != 0 & ( __vflags_raw m cfi aj ) 2 { ^ F } {}
+    ^ ( __has ( string_data ( __canon m p wk ) ) `/` )
+}
+
+// (AGORA-2282) Is the name `k` for a field, or one for a place in it, handed so
+// inside a loop or a branch begun after it was bound? After the call A2 knows the
+// name's loan less well, in the struct and no longer in which field, and where the
+// ways meet again it has to be what it was: such a name is read step by step
+// (`__stepwise`), its loan of the whole struct from the start. (C.Elab's
+// handedDeepB.)
+@ __handed_deep TlMod m i p i k → b {
+    : String kp ( __canon m p ( string_data ( __f1 `v%` ( string_data ( __ns k ) ) ) ) )
+    : i nl ( __nl m p )
+    : ~ b after F
+    : ~ i d 0
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : s w0 ( __wd m p l 0 )
+        ? ! after {
+            ? & & & >= nw 3 ( __eq w0 `let` ) ( __eq ( __wd m p l 2 ) `use` ) == ( __nid ( __wd m p l 1 ) ) k { = after T } {}
+        } {
+            ? | | | | | ( __eq w0 `scope` ) ( __eq w0 `if` ) ( __eq w0 `loop` ) ( __eq w0 `match` ) ( __eq w0 `foreach` ) ( __eq w0 `defer` ) { = d + d 1 } {
+                ? ( __eq w0 `end` ) { = d ? > d 0 - d 1 0 } {
+                    ? > d 0 {
+                        : ~ i q 1
+                        ~ < q nw {
+                            ? ( __hands_name m p l q ) { ? ( __above ( string_data kp ) ( string_data ( __canon m p ( __wd m p l q ) ) ) ) { ^ T } {} } {}
+                            = q + q 1
+                        }
+                    } {}
+                }
+            }
+        }
+        = l + l 1
+    }
+    ^ F
+}
+
+// (AGORA-2282) The field that `__field_temp` has read last, `.field [..] y` in
+// `pre`, read instead by `.fst` and `.snd`, a fresh variable a step but the first;
+// the variable that holds it. (C.Elab's stepwise.)
+@ __stepwise inout TlSt t Pre pre i x → i {
+    ? != ( vec_len [i] . pre t ) 1 { ^ x } {}
+    : String rv ( string_clone ( vec_at [String] . pre r 0 ) )
+    : s r ( string_data rv )
+    ? ! ( __sw r `.field [` ) { ^ x } {}
+    : i z ( nurl_str_find r `] ` )
+    : ~ String y ( __from r + z 2 )
+    : ~ i cur x
+    : ~ i k 8
+    : ~ b first T
+    ~ < k z {
+        : b snd == ( nurl_str_get r k ) 116
+        : String step ( __f1 ? snd `.snd %` `.fst %` ( string_data y ) )
+        ? first { ( vec_set [String] . pre r 0 step ) = first F } {
+            = cur ( __fresh t )
+            ( __pre_add pre cur ( string_data step ) )
+        }
+        = y ( __ns cur )
+        // (past `true, ` or `false, `)
+        = k + k ? snd 6 7
+    }
+    ^ cur
+}
+
 // (AGORA-2252) After the name `k` for a field is bound, does nothing but what
 // it names change in the struct that holds the field? Where the struct is the
 // function's own, a loan in the term is of the field (__loan, AGORA-2256), and a
@@ -10517,7 +10618,8 @@ $ `marks.nu`
     // changed or taken over: one whose fields the term lends one by one)
     : b has & >= kr 0 ( __vhas m p kr )
     : b owner & & & has == 0 ( vec_len [String] hs ) ! ( __frozen m p kr ) | | == 0 ( __vkind m p kr ) != 0 & ( __vflags_raw m p kr ) 4096 ( __literal m p kr )
-    : String kl ( __loan m p ( string_data ( __f1 `v%` ( string_data ( __ns k ) ) ) ) )
+    : String whole ( __f1 `v%` ( string_data ( __ns ? >= kr 0 kr 0 ) ) )
+    : String kl ? ( __handed_deep m p k ) ( string_clone whole ) ( __loan m p ( string_data ( __f1 `v%` ( string_data ( __ns k ) ) ) ) )
     : ~ b apart F
     : ~ i l 0
     ~ < l nl {
@@ -10556,7 +10658,9 @@ $ `marks.nu`
                         ? & after own {
                             : b up ( __above ( string_data c ) ( string_data kp ) )
                             : b same ( __above ( string_data kp ) ( string_data c ) )
-                            ? chg { ? | same & owner ( __sep ( string_data cl ) ( string_data kl ) ) { ( vec_push [String] changed ( string_clone c ) ) ( vec_push [String] changedl ( string_clone cl ) ) } { ^ F } } {}
+                            // (a name handed on: a change of the whole struct, in the term)
+                            : String chl ? & chg ( __hands_name m p l q ) ( string_clone whole ) ( string_clone cl )
+                            ? chg { ? | same & owner ( __sep ( string_data chl ) ( string_data kl ) ) { ( vec_push [String] changed ( string_clone c ) ) ( vec_push [String] changedl ( string_clone chl ) ) } { ^ F } } {}
                             ? & & & == q 1 ( __eq w0 `assign` ) ! up ! same { ^ F } {}
                         } {}
                     } {}
@@ -13055,6 +13159,9 @@ $ `marks.nu`
         // what changes it so, is read off the lines (`__keeps_inout`,
         // AGORA-1644), an assumed function's too
         ? & & . m nst ( __nums_changed m ( __name m . t p ) i ) < ( __mget . m kio ( string_data ( __kio_key . t p i ) ) ) 0 { ^ ( __ok ( string_from `.inp` ) ) } {}
+        // (AGORA-2282: the fields it changes, and no more)
+        : String cf ( __fc_mode m . t p i )
+        ? > ( string_len cf ) 0 { ^ ( __ok cf ) } {}
         ^ ( __ok ( string_from `(.inout .replace)` ) )
     } {}
     : ~ String ch ( __summary_change m ( __name m . t p ) i )
@@ -13082,6 +13189,9 @@ $ `marks.nu`
         // no well-typed body changes one, and a library function's stub
         // summarised `.inp` would stand for code that is not the real one
         // (C.Elab's modeOf)
+        // (AGORA-2282: of some fields, the change is of those)
+        : String cf ( __fc_mode m . t p i )
+        ? > ( string_len cf ) 0 { ^ ( __ok cf ) } {}
         ? | ( __sw ( string_data vl ) `(.prod ` ) ( __sw ( string_data vl ) `(.sum ` ) { ^ ( __ok ( __f1 `(.inout %)` ( string_data ch ) ) ) } {}
     } {}
     ^ ( __ok ( string_from `.inp` ) )
@@ -14691,12 +14801,24 @@ $ `marks.nu`
     ^ == uses 1
 }
 
+@ __any_true ( Vec b ) v → b { ~ x v { ? x { ^ T } {} } ^ F }
+
+// An empty answer for each of `n` functions.
+@ __none_each i n → ( Vec ( Vec i ) ) {
+    : ( Vec ( Vec i ) ) out ( vec_with_cap [( Vec i )] n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [( Vec i )] out ( vec_new [i] ) ) = k + k 1 }
+    ^ out
+}
+
 // The closure values of each function that hold a run-once closure: the
 // literal's binding, and the `use` copies that move it on (none given
 // another value: such a chain is not marked, and its literal not typed).
 @ __take_vals TlMod m → ( Vec ( Vec i ) ) {
-    : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
     : i nf ( vec_len [i] . m prog )
+    // (no run-once code, the common case: no function's lines are read for it)
+    ? ! ( __any_true . m takec ) { ^ ( __none_each nf ) } {}
+    : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
     : ~ i p 0
     ~ < p nf {
         : ( Vec i ) tv ( vec_new [i] )
@@ -14824,6 +14946,8 @@ $ `marks.nu`
         ( vec_push [b] repl r )
         = q + q 1
     }
+    // (none, the common case: no function's lines are read for it)
+    ? ! ( __any_true repl ) { ^ ( __none_each nf ) } {}
     : ~ i p 0
     ~ < p nf {
         : ( Vec i ) dv ( vec_new [i] )
@@ -16994,7 +17118,7 @@ $ `marks.nu`
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
     // (not in the values mode, whose term carries the numbers)
     : b nst & ! g_tl_vals ( __field_stored ir prog names flg )
-    : ~ TlMod m @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst ( map_new [String i] ) ( map_new [i i] ) ( map_new [i i] ) F F ( map_new [String i] ) }
+    : ~ TlMod m @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst ( map_new [String i] ) ( map_new [i i] ) ( map_new [i i] ) F F ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) }
     ( __index_fns . m ir . m prog )
     ^ m
 }
@@ -17044,8 +17168,522 @@ $ `marks.nu`
     = . mm ner ner
     ? ner { = nsp ( map_new [String i] ) } {}
     = . mm nsp nsp
+    ? ! g_tl_vals { ( __fields_changed mm ) } {}
 }
 
+// ── The fields a function changes (AGORA-2282) ───────────────────────
+//
+// A function that is handed a struct and changes one field of it ends in A2
+// what its parameter's bound says: `.inout .drop`, every loan of the struct.
+// nurlc's engine has the paths; here they are read off the lines: each change
+// through the parameter, of a place under it, by a call it is handed on to, or
+// through what was lent of it. A line that is not understood, or a change of the
+// struct whole, and the parameter has no entry. The checker proves the bound of
+// the body, so a path left out refuses the program and never accepts one.
+// (C.Elab's fieldsChanged and what stands before it.)
+//
+// A set of paths is text: each path a `p`, a digit for each step through a pair
+// (`1` the second, `0` the first), and a `;`. `p;` is the struct whole.
+
+// The set `ps` and the paths of `qs`, less those that lie in another.
+// (C.Elab's addPaths.)
+@ __fc_add s ps s qs → String {
+    : ~ ( Vec String ) acc ( __fc_split ps )
+    : ( Vec String ) new ( __fc_split qs )
+    ~ q new {
+        : ~ b in F
+        ~ p acc { ? ( __sw ( string_data q ) ( string_data p ) ) { = in T } {} }
+        ? ! in {
+            : ( Vec String ) kept ( vec_new [String] )
+            ~ p acc { ? ! ( __sw ( string_data p ) ( string_data q ) ) { ( vec_push [String] kept ( string_clone p ) ) } {} }
+            ( vec_push [String] kept ( string_clone q ) )
+            = acc kept
+        } {}
+    }
+    ^ ( __fc_text acc )
+}
+
+@ __fc_split s ps → ( Vec String ) {
+    : ( Vec String ) out ( vec_new [String] )
+    : i n ( nurl_str_len ps )
+    : ( Slice u ) t ( slice_of_str ps )
+    : ~ i a 0
+    : ~ i k 0
+    ~ < k n {
+        ? == ( slice_byte t k ) 59 {
+            ( vec_push [String] out ( __sl ps a k ) )
+            = a + k 1
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+@ __fc_text ( Vec String ) ps → String {
+    : ~ String o ( string_new )
+    ~ p ps { ( string_push_str o ( string_data p ) ) ( string_push_str o `;` ) }
+    ^ o
+}
+
+// Each path of `qs` behind each of `ps`: what a call changes of the place it is
+// handed.
+@ __fc_under s ps s qs → String {
+    : ~ String o ( string_new )
+    : ( Vec String ) qv ( __fc_split qs )
+    : ( Vec String ) pv ( __fc_split ps )
+    ~ p pv {
+        ~ q qv {
+            ( string_push_str o ( string_data p ) )
+            ( string_push_str o ( string_data ( __from ( string_data q ) 1 ) ) )
+            ( string_push_str o `;` )
+        }
+    }
+    ^ o
+}
+
+// Does a set hold the struct whole?
+@ __fc_whole s ps → b {
+    : ( Vec String ) pv ( __fc_split ps )
+    ~ p pv { ? ( __eq ( string_data p ) `p` ) { ^ T } {} }
+    ^ F
+}
+
+// The set as a term: `[[true, false], [false]]`.
+@ __fc_term s ps → String {
+    : ~ String o ( string_from `[` )
+    : ~ b first T
+    : ( Vec String ) pv ( __fc_split ps )
+    ~ p pv {
+        ? ! first { ( string_push_str o `, ` ) } {}
+        = first F
+        ( string_push_str o `[` )
+        : ( Slice u ) t ( slice_of_str ( string_data p ) )
+        : ~ i k 1
+        ~ < k ( slice_len [u] t ) {
+            ? > k 1 { ( string_push_str o `, ` ) } {}
+            ( string_push_str o ? == ( slice_byte t k ) 49 `true` `false` )
+            = k + k 1
+        }
+        ( string_push_str o `]` )
+    }
+    ( string_push_str o `]` )
+    ^ o
+}
+
+// Is `ty` a struct of the program's, its fields read by name? (C.Elab's
+// structNameB.)
+@ __fc_struct s ty → b {
+    ? ! ( __sw ty `%` ) { ^ F } {}
+    ? | | ( __sw ty `%Vec__` ) ( __sw ty `%Slice__` ) ( __sw ty `%Channel__` ) { ^ F } {}
+    ? | ( __eq ty `%str` ) ( __eq ty `%String` ) { ^ F } {}
+    : String bare ( __lstrip_pct ty )
+    ^ ! ( __int_ty ( string_data bare ) )
+}
+
+// The path of the fields at the front of `rest` (`b`, `n/y`) in a struct of type
+// `ty`, as far as they are a struct's. (C.Elab's fieldPre, fieldStep, pathOf.)
+@ __fc_pre TlMod m s ty s rest → String {
+    : ~ String o ( string_from `p` )
+    : ~ String bt ( string_from ty )
+    : ~ String r ( string_from rest )
+    ~ > ( string_len r ) 0 {
+        : i sl ( nurl_str_find ( string_data r ) `/` )
+        : String f ? < sl 0 ( string_clone r ) ( __sl ( string_data r ) 0 sl )
+        = r ? < sl 0 ( string_new ) ( __from ( string_data r ) + sl 1 )
+        ? | ! ( __fc_struct ( string_data bt ) ) ( __is_dtor m ( string_data bt ) ) { ^ o } {}
+        : i fs ( __sfields m ( string_data bt ) )
+        ? < fs 0 { ^ o } {}
+        : i n ( __nf m fs )
+        ? < n 2 { ^ o } {}
+        : ~ i at -1
+        : ~ i k 0
+        ~ & < k n < at 0 { ? ( __eq ( __fnm m fs k ) ( string_data f ) ) { = at k } {} = k + k 1 }
+        ? < at 0 { ^ o } {}
+        = k 0
+        ~ < k at { ( string_push_str o `1` ) = k + k 1 }
+        ? < at - n 1 { ( string_push_str o `0` ) } {}
+        = bt ( string_from ( __fty m fs at ) )
+    }
+    ^ o
+}
+
+// What the word `w` lends of the parameter `j`, a struct of type `ty`: of a
+// place under it, its path; of a variable of `dv`, its set in `dl`; else "".
+// (C.Elab's fldLoan.)
+@ __fc_loan TlMod m s ty i j ( Vec i ) dv ( Vec String ) dl s w → String {
+    : i r ( __root_id w )
+    ? < r 0 { ^ ( string_new ) } {}
+    ? == r j {
+        : i sl ( nurl_str_find w `/` )
+        : ~ String p ( __fc_pre m ty ? < sl 0 `` ( string_data ( __from w + sl 1 ) ) )
+        ( string_push_str p `;` )
+        ^ p
+    } {}
+    : ~ i k 0
+    ~ < k ( vec_len [i] dv ) { ? == ( vec_at [i] dv k ) r { ^ ( string_clone ( vec_at [String] dl k ) ) } {} = k + k 1 }
+    ^ ( string_new )
+}
+
+// Variable `y`, `h`'s word, holds what `ps` is lent too, if it is no value of
+// numbers. F where `h` names no variable. (C.Elab's fldLine, bind.)
+@ __fc_bind TlMod m i p inout ( Vec i ) dv inout ( Vec String ) dl s h s ps → b {
+    : i y ( __nid h )
+    ? < y 0 { ^ F } {}
+    ? | == ( nurl_str_len ps ) 0 ( __nums_copy m ( __vtyd m p y `` ) 8 ) { ^ T } {}
+    : ~ i k 0
+    ~ < k ( vec_len [i] dv ) {
+        ? == ( vec_at [i] dv k ) y {
+            : String now ( __fc_add ( string_data ( vec_at [String] dl k ) ) ps )
+            ( vec_put [String] dl k now )
+            ^ T
+        } {}
+        = k + k 1
+    }
+    ( vec_push [i] dv y )
+    ( vec_push [String] dl ( __fc_add `` ps ) )
+    ^ T
+}
+
+// A call of `g`, its operands from word `q` of line `l` on: the paths it changes,
+// added to `acc`; what it lends to its answer (`answers`: it has one), added to `lent`; the
+// entries of the table it asked, to `deps`. F where it changes the struct whole,
+// or takes it over. (C.Elab's fldCall.)
+@ __fc_call TlMod m ( HashMap String i ) cfi ( Vec String ) cfv i p s ty i j ( Vec i ) dv ( Vec String ) dl i l i q b answers ( Vec ( Vec i ) ) said inout String acc inout String lent ( Vec i ) deps → b {
+    : i nw ( __nw m p l )
+    : s g ( __wd m p l - q 2 )
+    : i gi ( __mget . m names g )
+    : ~ i k q
+    ~ < k nw {
+        : String lo ( __fc_loan m ty j dv dl ( __wd m p l k ) )
+        ? > ( string_len lo ) 0 {
+            : i a - k q
+            : i fl ? >= gi 0 ( __vflags_raw m gi a ) 0
+            : i does ( __fc_does m said g gi a )
+            ? | != 0 & fl 4 != 0 & does 2 { ^ F } {}
+            ? | != 0 & does 1 != 0 & fl 2 {
+                // (a name for a field, handed to a function that changes what it is
+                // handed: marks.nu has that one change it through a borrow, which
+                // A2 takes for a change of the name's whole root, `thruEff`)
+                : s o ( __wd m p l k )
+                ? & & >= gi 0 ( __vref o ) != ( __root_id o ) j { ^ F } {}
+                : i at ? >= gi 0 ( __mget cfi ( string_data ( __kio_key gi a ) ) ) -1
+                ? & >= at 0 ! ( __in deps at ) { ( vec_push [i] deps at ) } {}
+                : String more ? & >= at 0 ! ( __eq ( string_data ( vec_at [String] cfv ? < at 0 0 at ) ) `-` ) ( __fc_under ( string_data lo ) ( string_data ( vec_at [String] cfv at ) ) ) ( string_clone lo )
+                = acc ( __fc_add ( string_data acc ) ( string_data more ) )
+            } {}
+            ? ( __fc_whole ( string_data acc ) ) { ^ F } {}
+            // (a call of a function of the program forgets which field it lent)
+            ? answers { = lent ( __fc_add ( string_data lent ) ? >= gi 0 `p;` ( string_data lo ) ) } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// What the summary of `g`, the program's function `gi` or -1, says of its parameter
+// `a`: 1 it changes it, 2 it takes it over. Of a function of the program asked
+// once (`said`).
+@ __fc_does TlMod m ( Vec ( Vec i ) ) said s g i gi i a → i {
+    ? & >= gi 0 < a ( vec_len [i] ( vec_at [( Vec i )] said ? < gi 0 0 gi ) ) {
+        : i had ( vec_at [i] ( vec_at [( Vec i )] said gi ) a )
+        ? >= had 0 { ^ had } {}
+    } {}
+    : i is | ? ( __changed_by m g a ) 1 0 ? ( __sum_takes m g a ) 2 0
+    ? >= gi 0 {
+        ~ <= ( vec_len [i] ( vec_at [( Vec i )] said gi ) ) a { ( vec_push [i] ( vec_at [( Vec i )] said gi ) -1 ) }
+        ( vec_set [i] ( vec_at [( Vec i )] said gi ) a is )
+    } {}
+    ^ is
+}
+
+// Does the summary of `f` say that it takes its parameter `a` over? (C.Elab's
+// sinkP.)
+@ __sum_takes TlMod m s f i a → b {
+    ^ | ( __sum_has_word m f `sink` a ) & ( __sum_has_word m f `keeps` a ) ! ( __svr_keep_m m f a )
+}
+
+// The fields of its parameter `j` that function `p` changes, where those of the
+// functions of `cfi` are as it says; "-" for no entry. The lines are read twice,
+// for what a loop gives a variable at its end. `deps`: the entries of the table it asked.
+// (C.Elab's fldsOf, fldLine.)
+@ __fc_of TlMod m ( HashMap String i ) cfi ( Vec String ) cfv i p i j ( Vec ( Vec i ) ) said ( Vec i ) deps → String {
+    : s ty ( __vtyd m p j `` )
+    : ~ String acc ( string_new )
+    : ~ ( Vec i ) dv ( vec_new [i] )
+    : ~ ( Vec String ) dl ( vec_new [String] )
+    // (the parameter, and the variables of `dv`)
+    : ( Vec i ) ts ( __vec1 j )
+    : i nl ( __nl m p )
+    : ~ i round 0
+    ~ < round 2 {
+        : ~ i l ( __next_any m p ts 0 )
+        ~ < l nl {
+            : i nw ( __nw m p l )
+            : ~ b named F
+            : ~ i k 0
+            ~ < k nw {
+                : i r ( __root_id ( __wd m p l k ) )
+                ? & >= r 0 ( __in ts r ) { = named T } {}
+                = k + k 1
+            }
+            ? named {
+                ? < nw 2 { ^ ( string_from `-` ) } {}
+                : s w ( __wd m p l 0 )
+                : s h ( __wd m p l 1 )
+                : ~ b ok F
+                ? ( __eq w `eval` ) {
+                    ? & ( __eq h `call` ) >= nw 4 {
+                        : ~ String lent ( string_new )
+                        = ok ( __fc_call m cfi cfv p ty j dv dl l 4 F said acc lent deps )
+                    } {}
+                    ? ( __eq h `scalar` ) { = ok T } {}
+                } {}
+                ? & ( __eq w `let` ) >= nw 4 {
+                    : s c ( __wd m p l 2 )
+                    ? & ( __eq c `call` ) >= nw 5 {
+                        : ~ String lent ( string_new )
+                        ? ( __fc_call m cfi cfv p ty j dv dl l 5 T said acc lent deps ) { = ok ( __fc_bind m p dv dl h ( string_data lent ) ) } {}
+                    } {}
+                    ? | ( __eq c `use` ) ( __eq c `payload` ) {
+                        : String lo ( __fc_loan m ty j dv dl ( __wd m p l 3 ) )
+                        = ok ( __fc_bind m p dv dl h ( string_data lo ) )
+                    } {}
+                    ? ( __eq c `scalar` ) { = ok T } {}
+                } {}
+                ? & ( __eq w `foreach` ) == nw 3 {
+                    : String lo ( __fc_loan m ty j dv dl ( __wd m p l 2 ) )
+                    = ok ( __fc_bind m p dv dl h ( string_data lo ) )
+                } {}
+                ? ( __eq w `match` ) { = ok T } {}
+                ? ! ok { ^ ( string_from `-` ) } {}
+                // (a variable bound on this line is read on those after it)
+                ~ < ( vec_len [i] ts ) + 1 ( vec_len [i] dv ) { ( vec_push [i] ts ( vec_at [i] dv - ( vec_len [i] ts ) 1 ) ) }
+            } {}
+            = l ( __next_any m p ts + l 1 )
+        }
+        // (with nothing lent the second reading is the first)
+        = round ? == ( vec_len [i] dv ) 0 2 + round 1
+    }
+    ^ acc
+}
+
+// May a parameter of type `ty` have an entry: a struct of two fields or more?
+// Asked once of each type (`tys`: 1 or 0).
+@ __fc_type TlMod m ( HashMap String i ) tys s ty → b {
+    ? ! ( __sw ty `%` ) { ^ F } {}
+    : i had ( __mget tys ty )
+    ? >= had 0 { ^ == had 1 } {}
+    : ~ b ok & ( __fc_struct ty ) ! ( __is_dtor m ty )
+    : i fs ? ok ( __sfields m ty ) -1
+    ? | < fs 0 < ( __nf m ? < fs 0 0 fs ) 2 { = ok F } {}
+    ( __mset tys ty ? ok 1 0 )
+    ^ ok
+}
+
+// May function `p`'s parameter `j`, of such a type, have one: does it change it,
+// and not take it over? (C.Elab's fldCand, with __fc_type.)
+@ __fc_cand TlMod m i p i j → b {
+    : i fl ( __vflags_raw m p j )
+    : s f ( __name m p )
+    ? | != 0 & fl 4 ( __sum_takes m f j ) { ^ F } {}
+    ^ | != 0 & fl 2 > ( string_len ( __summary_change m f j ) ) 0
+}
+
+// Does function `p` bind something, no value of numbers, to a place under its
+// variable `v`? (C.Elab's fldAsked, held.)
+@ __fc_holds TlMod m i p i v → b {
+    : i nl ( __nl m p )
+    : ~ i l ( __next_line m p v 0 )
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : s w ? > nw 1 ( __wd m p l 0 ) ``
+        : ~ b under F
+        : ~ i k 2
+        ~ < k nw {
+            : s o ( __wd m p l k )
+            ? & == ( __root_id o ) v ! ( __vref o ) { = under T } {}
+            = k + k 1
+        }
+        ? under {
+            ? ( __eq w `foreach` ) { ^ T } {}
+            ? ( __eq w `let` ) {
+                : i y ( __nid ( __wd m p l 1 ) )
+                ? & >= y 0 ! ( __nums_copy m ( __vtyd m p y `` ) 8 ) { ^ T } {}
+            } {}
+        } {}
+        = l ( __next_line m p v + l 1 )
+    }
+    ^ F
+}
+
+// Each candidate (`at`: by function and parameter, its place, or -1) that function
+// `p` hands its variable `v`, marked in `out`: whole, where `held` asks for one that
+// something is lent of by a field meanwhile (C.Elab's fldAsked), else or a place
+// under it. Answers whether one is new.
+@ __fc_hands TlMod m i p i v b held ( Vec ( Vec i ) ) at ( Vec b ) out → b {
+    : i nl ( __nl m p )
+    : ~ b new F
+    // (-1: not asked yet)
+    : ~ i holds ? held -1 1
+    : ~ i l ( __next_line m p v 0 )
+    ~ & < l nl != holds 0 {
+        : i nw ( __nw m p l )
+        : s w ? > nw 2 ( __wd m p l 0 ) ``
+        : i c ? ( __eq w `eval` ) 1 ? | ( __eq w `let` ) ( __eq w `assign` ) 2 nw
+        ? & < + c 2 nw ( __eq ( __wd m p l c ) `call` ) {
+            : i g ( __mget . m names ( __wd m p l + c 1 ) )
+            : i na ? < g 0 0 ( vec_len [i] ( vec_at [( Vec i )] at g ) )
+            : ~ i k + c 3
+            ~ & & < k nw < - k + c 3 na != holds 0 {
+                : i e ( vec_at [i] ( vec_at [( Vec i )] at g ) - k + c 3 )
+                ? & >= e 0 ! ( vec_at [b] out ? < e 0 0 e ) {
+                    : s o ( __wd m p l k )
+                    ? & == ( __root_id o ) v | ! held ( __vref o ) {
+                        ? < holds 0 { = holds ? ( __fc_holds m p v ) 1 0 } {}
+                        ? == holds 1 {
+                            ( vec_set [b] out e T )
+                            = new T
+                        } {}
+                    } {}
+                } {}
+                = k + k 1
+            }
+        } {}
+        = l ( __next_line m p v + l 1 )
+    }
+    ^ new
+}
+
+// (C.Elab's fieldsChanged: asked of the parameters a caller holds something of by
+// its field meanwhile, and of those they are handed on to; then the least answer.)
+@ __fields_changed inout TlMod m → v {
+    : i nf ( vec_len [i] . m prog )
+    : ( HashMap String i ) tys ( map_new [String i] )
+    : ( Vec ( Vec i ) ) at ( vec_new [( Vec i )] )
+    : ( Vec i ) cp ( vec_new [i] )
+    : ( Vec i ) cj ( vec_new [i] )
+    : ( Vec b ) all ( vec_new [b] )
+    : ~ i p 0
+    ~ < p nf {
+        : ( Vec i ) ap ( vec_new [i] )
+        ? ! ( __sw ( __file m p ) `stdlib/` ) {
+            : i np ( __np m p )
+            : ~ i j 0
+            ~ < j np {
+                : ~ i e -1
+                ? & ( __fc_type m tys ( __vtyd m p j `` ) ) ( __fc_cand m p j ) {
+                    = e ( vec_len [i] cp )
+                    ( vec_push [i] cp p )
+                    ( vec_push [i] cj j )
+                    ( vec_push [b] all F )
+                } {}
+                ( vec_push [i] ap e )
+                = j + j 1
+            }
+        } {}
+        ( vec_push [( Vec i )] at ap )
+        = p + p 1
+    }
+    : i nc ( vec_len [i] cp )
+    ? == nc 0 { ^ } {}
+    : ~ b any F
+    = p 0
+    ~ < p nf {
+        : CoreFn fn ( vec_at [CoreFn] . . m ir fns ( __cf m p ) )
+        : ~ i k 0
+        ~ < k ( vec_len [CoreVar] . fn vars ) {
+            : CoreVar v ( vec_at [CoreVar] . fn vars k )
+            ? ( __fc_type m tys ( string_data . v ty ) ) { ? ( __fc_hands m p . v id T at all ) { = any T } {} } {}
+            = k + k 1
+        }
+        = p + p 1
+    }
+    ? ! any { ^ } {}
+    : ( Vec b ) seen ( vec_new [b] )
+    : ~ i k 0
+    ~ < k nc { ( vec_push [b] seen F ) = k + k 1 }
+    : ~ b more T
+    ~ more {
+        = more F
+        = k 0
+        ~ < k nc {
+            ? & ( vec_at [b] all k ) ! ( vec_at [b] seen k ) {
+                ( vec_set [b] seen k T )
+                ? ( __fc_hands m ( vec_at [i] cp k ) ( vec_at [i] cj k ) F at all ) { = more T } {}
+            } {}
+            = k + k 1
+        }
+    }
+    // from no field on, as long as one grows or has to go (`-`); what asked none
+    // of those that did is as it was
+    : ( HashMap String i ) cfi ( map_new [String i] )
+    : ~ ( Vec String ) cfv ( vec_new [String] )
+    : ( Vec i ) ep ( vec_new [i] )
+    : ( Vec i ) ej ( vec_new [i] )
+    : ( Vec ( Vec i ) ) deps ( vec_new [( Vec i )] )
+    : ~ ( Vec b ) grew ( vec_new [b] )
+    = k 0
+    ~ < k ( vec_len [i] cp ) {
+        ? ( vec_at [b] all k ) {
+            : String key ( __kio_key ( vec_at [i] cp k ) ( vec_at [i] cj k ) )
+            ( __mset cfi ( string_data key ) ( vec_len [String] cfv ) )
+            ( vec_push [String] cfv ( string_new ) )
+            ( vec_push [i] ep ( vec_at [i] cp k ) )
+            ( vec_push [i] ej ( vec_at [i] cj k ) )
+            ( vec_push [( Vec i )] deps ( __vec1 ( vec_len [b] grew ) ) )
+            ( vec_push [b] grew T )
+        } {}
+        = k + k 1
+    }
+    : i ne ( vec_len [String] cfv )
+    : ( Vec ( Vec i ) ) said ( vec_new [( Vec i )] )
+    = p 0
+    ~ < p nf { ( vec_push [( Vec i )] said ( vec_new [i] ) ) = p + p 1 }
+    : ~ i steps + 4 * 4 ne
+    : ~ b same F
+    ~ & ! same > steps 0 {
+        : ( Vec String ) nv ( vec_new [String] )
+        : ( Vec b ) ng ( vec_new [b] )
+        = same T
+        = k 0
+        ~ < k ne {
+            : s old ( string_data ( vec_at [String] cfv k ) )
+            : ~ b ask F
+            : ( Vec i ) dk ( vec_clone [i] ( vec_at [( Vec i )] deps k ) )
+            ~ d dk { ? ( vec_at [b] grew d ) { = ask T } {} }
+            : ~ String now ( string_from old )
+            ? & ask ! ( __eq old `-` ) {
+                : ( Vec i ) ds ( vec_new [i] )
+                : String ps ( __fc_of m cfi cfv ( vec_at [i] ep k ) ( vec_at [i] ej k ) said ds )
+                = now ? ( __eq ( string_data ps ) `-` ) ps ( __fc_add old ( string_data ps ) )
+                ( vec_put [( Vec i )] deps k ds )
+            } {}
+            : b g ! ( __eq old ( string_data now ) )
+            ? g { = same F } {}
+            ( vec_push [b] ng g )
+            ( vec_push [String] nv now )
+            = k + k 1
+        }
+        = cfv nv
+        = grew ng
+        = steps - steps 1
+    }
+    ? ! same { ^ } {}
+    = . m cfi cfi
+    = . m cfv cfv
+}
+
+// The fields of its parameter `i` that function `p` changes and no more, as the
+// bound of its parameter; "" for no entry. (C.Elab's cfsOf.)
+@ __fc_mode TlMod m i p i i → String {
+    : i at ( __mget . m cfi ( string_data ( __kio_key p i ) ) )
+    ? < at 0 { ^ ( string_new ) } {}
+    : s ps ( string_data ( vec_at [String] . m cfv at ) )
+    ? ( __eq ps `-` ) { ^ ( string_new ) } {}
+    ^ ( __f1 `(.inout (.dropFld %))` ( string_data ( __fc_term ps ) ) )
+}
+
+// `<function> <number>`, the key of a parameter.
 @ __kio_key i p i j → String { ^ ( __f2 `% %` ( string_data ( __ns p ) ) ( string_data ( __ns j ) ) ) }
 
 // (AGORA-1644) The parameters taken `inout`, of a type that is not numbers
@@ -17055,6 +17693,7 @@ $ `marks.nu`
 // and one handed on, whole or a place under it, to such a parameter. Any other
 // is read (`__mode`). (C.Elab's keepsInout.)
 @ __keeps_inout TlMod m → ( HashMap String i ) {
+    : ( HashMap String i ) tys ( map_new [String i] )
     : ( HashMap String i ) kio ( map_new [String i] )
     // the ones not yet in `kio`, as (function, parameter)
     : ( Vec i ) left ( vec_new [i] )
@@ -17067,8 +17706,14 @@ $ `marks.nu`
         : ~ i j 0
         ~ < j np {
             ? != 0 & ( __vflags m p j ) 2 {
-                : b nums ?? ( __lean_ty m t ( __vtyd m p j `` ) ) { T ty → ( __nums_only ( string_data ty ) ) F _ → F }
-                ? ! nums {
+                // (asked once of each type)
+                : s pty ( __vtyd m p j `` )
+                : ~ i nums ( __mget tys pty )
+                ? < nums 0 {
+                    = nums ?? ( __lean_ty m t pty ) { T ty → ? ( __nums_only ( string_data ty ) ) 1 0 F _ → 0 }
+                    ( __mset tys pty nums )
+                } {}
+                ? == nums 0 {
                     ? | | ( __sw ( __file m p ) `stdlib/` ) ! ( __nums_changed m ( __name m p ) j ) ( __given_whole m p j ) {
                         ( __mset kio ( string_data ( __kio_key p j ) ) 1 )
                     } {

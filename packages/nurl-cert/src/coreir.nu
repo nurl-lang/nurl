@@ -176,8 +176,9 @@ $ `stdlib/std/hashmap.nu`
 
 // ── Characters and words ─────────────────────────────────────────────
 
-// ASCII whitespace as Python's str.split / str.strip take it.
-@ core_is_ws i c → b { ^ | | == c 32 & >= c 9 <= c 13 & >= c 28 <= c 31 }
+// ASCII whitespace as Python's str.split / str.strip take it. (Nearly every byte
+// of a core IR is past a space: asked first.)
+@ core_is_ws i c → b { ^ && <= c 32 | | == c 32 & >= c 9 <= c 13 >= c 28 }
 
 // A line break as Python's str.splitlines takes it (\n, \r, \v, \f, \x1c–\x1e).
 @ __cr_is_nl i c → b { ^ | | | == c 10 == c 13 | == c 11 == c 12 & >= c 28 <= c 30 }

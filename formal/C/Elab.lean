@@ -869,6 +869,10 @@ structure CloTab where
       their function's summary, that it hands on whole to one that takes a
       parameter `inout .drop` (`raiseOf`), by function: `.drop` too. -/
   rz : List (W × Nat) := []
+  /-- (AGORA-2282) The parameters, structs, of which a function of the
+      program's own changes some fields and no more (`fieldsChanged`), by
+      function, with the paths of those fields. -/
+  cfs : List (W × Nat × List (List Bool)) := []
 
 def indexOfB (xs : List (List Nat)) (x : List Nat) : Option Nat :=
   match xs with
@@ -1630,18 +1634,18 @@ def tyOf (cl : CloTab) (t : W) : Option Ty :=
       | some f => (dtorU cl.tyls cl.dts t).mapK (.dtor f)
       | none => tyR cl.tyls cl.dts tyFuel [] t
 
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
 
 /-- (step 9) A channel of numbers, of `String`s, of `Vec`s of numbers; none
     of raw text, of a struct, of a channel; none inside an option. -/
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__W") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "%Channel__Channel__i64") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "%Channel__W") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "%Channel__Channel__i64") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
 
 /-- `i64` inside `n` options, as its bytes (`{ i1, ` … ` }` `n` times; built
     from the bytes, no string literal for the kernel to build). -/
@@ -1651,14 +1655,14 @@ def nestOpt : Nat → List Nat
 
 /-- `tyFuel`'s bound: a number inside 31 options is read, inside 32 it is
     refused (fail closed; the translator follows any depth). -/
-example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (encB (nestOpt 31))).isSome = true ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (encB (nestOpt 32)) = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
+example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (encB (nestOpt 31))).isSome = true ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (encB (nestOpt 32)) = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
 
 /-- `%String` is no struct (a place `v/ctl` of a String is refused), though
     a struct may hold one. -/
 example : structNameB stringTyB = false ∧ structNameB (bytesOf "%P") = true ∧
-    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩
+    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩
       (enc "%P") = some (.prod .int (.vec .int)) := by decide +kernel
 
 /-- A closure type's result or argument as A2's type: `tyOfB`'s, or a
@@ -3874,9 +3878,9 @@ def fieldAt (c : CloTab) (vs : VTab) (w : W) :
 /-- A place of a String (`v0/ctl`, its handle: the IR's `ty %String` line
     has one field) is refused; the same place of a struct of one number
     field is read. -/
-example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩
+example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩
       (VTab.of [(0, 0, 0, enc "%String")]) (enc "v0/ctl") = none ∧
-    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], [], false, false, false, [], [], [], []⟩
+    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], [], false, false, false, [], [], [], [], []⟩
       (VTab.of [(0, 0, 0, enc "%S")]) (enc "v0/ctl")).isSome = true := by decide +kernel
 
 /-- Field `i` of a struct of `n` fields, of A2 type `t` (its fields nested
@@ -3923,22 +3927,35 @@ def splitSl (cs : List Nat) : List (List Nat) := splitSlGo cs []
 
 example : splitSl [118, 48, 47, 97, 47, 98] = [[118, 48], [97], [98]] := by decide +kernel
 
+/-- The field `f` of a struct of type `bt`: its path through the struct's
+    pairs, and its type. Stricter than the translator: the struct is one of the
+    program's of two fields or more, its field read by name, of no destructor
+    type. -/
+def fieldStep (cl : CloTab) (bt : W) (f : List Nat) : Option (List Bool × W) := do
+  if !structNameB (wordOf bt) || cl.dts.anyK (·.1 == bt) then none
+  let fs ← fieldsOf cl.tyls bt
+  if fs.length < 2 then none
+  let i ← indexOf (fs.mapK (·.1)) (encB f)
+  let ft ← nth? fs i
+  pure (pathOf i fs.length, ft.2)
+
 /-- (AGORA-1187) The path of a nested place's fields, from a struct of type
     `bt` (`__field_temp`'s walk): each through its own struct's pairs, and the
-    whole read in one step (AGORA-2256, `readPath`).
-    Stricter than the translator: every struct on the way is one of the
-    program's of two fields or more, its field read by name, of no
-    destructor type. -/
-def fieldWalk (c : Ctx) : W → List (List Nat) → Option (List Bool)
+    whole read in one step (AGORA-2256, `readPath`). -/
+def fieldWalk (cl : CloTab) : W → List (List Nat) → Option (List Bool)
   | _, [] => some []
   | bt, f :: rest => do
-    if !structNameB (wordOf bt) || c.cl.dts.anyK (·.1 == bt) then none
-    let fs ← fieldsOf c.cl.tyls bt
-    if fs.length < 2 then none
-    let i ← indexOf (fs.mapK (·.1)) (encB f)
-    let ft ← nth? fs i
-    let p ← fieldWalk c ft.2 rest
-    pure (pathOf i fs.length ++ p)
+    let (p, t) ← fieldStep cl bt f
+    let q ← fieldWalk cl t rest
+    pure (p ++ q)
+
+/-- (AGORA-2282) The path of the fields at the front of a place, as far as they
+    are a struct's (a slice's length or an element past them is in the last). -/
+def fieldPre (cl : CloTab) : W → List (List Nat) → List Bool
+  | _, [] => []
+  | bt, f :: rest => match fieldStep cl bt f with
+    | some (p, t) => p ++ fieldPre cl t rest
+    | none => []
 
 /-- (AGORA-1187) A nested place `v<k>/f/g…` read into a temporary
     (`__field_temp`, `fieldWalk`). -/
@@ -3948,7 +3965,7 @@ def fieldPathTemp (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) :=
     let k ← M.lift (digitsN ds 0)
     if idMax < k then M.fail
     let bt ← M.lift ((lastVar c.rvars k).mapK (·.2.2.2))
-    let p ← M.lift (fieldWalk c bt fs)
+    let p ← M.lift (fieldWalk c.cl bt fs)
     readPath p (c.var k)
   | _ => M.fail
 
@@ -5129,6 +5146,48 @@ def frozenB (c : Ctx) (k : Nat) : Bool :=
     (c.cl.dtorF ty).isSome || (!bitB fl 1 && !bitB fl 2 && !sinkP c.sum j && (changeOf c.sum j).isNone)
   | _ => false
 
+/-- (AGORA-2282, the translator's `__hands_name`) Does the line `l` hand the
+    variable `w`, its `q`-th word, a name for a place in another, to a function
+    of the program that changes what it is handed? That one is marked and
+    changes it through a borrow, which A2 takes for a change of the name's whole
+    root (`thruEff`). -/
+def handsName (c : Ctx) (l : List W) (q : Nat) (w : W) : Bool :=
+  let w0 := l.headD 0
+  let ci := if w0 == kLet && l.getD 2 0 == kCall then 3 else if w0 == kEval && l.getD 1 0 == kCall then 2 else 0
+  ci != 0 && Nat.ble (ci + 2) q && (vref w).isSome && (canonP c 16 (wordOf w)).containsK 47 &&
+    match c.prog.findK? (·.name == l.getD ci 0) with
+    | some fn => changedB (sumOf c.tops fn.name) (q - (ci + 2)) || 
+        ((lastVar fn.rvars (q - (ci + 2))).mapK fun v => bitB v.2.2.1 1).getD false
+    | none => false
+
+/-- (AGORA-2282, the translator's `__handed_deep`) Is the name `k` for a field,
+    or one for a place in it, handed so inside a loop or a branch begun after it
+    was bound? After the call A2 knows the name's loan less well, in the struct
+    and no longer in which field, and where the ways meet again it has to be what
+    it was: such a name is read step by step (`stepwise`), its loan of the whole
+    struct from the start. -/
+def handedDeepB (c : Ctx) (k : Nat) : Bool :=
+  let kp := canonP c 16 (wordOf (varW k))
+  (c.body.foldlK (fun (st : Bool × Bool × Nat) l =>
+    if st.1 then st else
+    let w0 := l.headD 0
+    if !st.2.1 then (false, w0 == kLet && l.getD 2 0 == kUse && idOf (l.getD 1 0) == some k, 0)
+    else if w0 == kScope || w0 == kIf || w0 == kLoop || w0 == kMatch || w0 == kForeach || w0 == kDefer then (false, true, st.2.2 + 1)
+    else if w0 == kEnd then (false, true, st.2.2 - 1)
+    else if st.2.2 == 0 then st
+    else (l.zipIdx.anyK fun e => handsName c l e.2 e.1 && aboveB kp (canonP c 16 (wordOf e.1)), true, st.2.2)) (false, false, 0)).1
+
+/-- The field that `readPath` has read last, read instead by `.fst` and `.snd`,
+    a fresh variable a step but the first. -/
+def stepwise (r : List (Nat × Rhs) × Nat) : M (List (Nat × Rhs) × Nat) :=
+  match r.1 with
+  | [(x, .field (b :: p) y)] => do
+    let (pre, z) ← p.foldlM (fun (acc : List (Nat × Rhs) × Nat) b => do
+      let z ← M.fresh
+      pure (acc.1 ++ [(z, if b then .snd acc.2 else .fst acc.2)], z)) ([(x, if b then .snd y else .fst y)], x)
+    pure (pre, z)
+  | _ => pure r
+
 /-- (AGORA-2252, the translator's `__undisturbed`) After the name `k` for a
     field is bound, does nothing but what it names change in the struct that
     holds the field? A loan in the term is of the field where the struct is the
@@ -5148,7 +5207,8 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
     | some (r, kd, fl, _) => kd == 0 || bitB fl 12 || (kd == 2 && c.body.anyK fun l =>
         l.headD 0 == kLet && l.getD 2 0 == kAgg && idOf (l.getD 1 0) == some r)
     | none => false
-  let kl := loanP c 16 (wordOf (varW k))
+  let whole := (kr.mapK fun r => wordOf (varW r)).getD []
+  let kl := if handedDeepB c k then whole else loanP c 16 (wordOf (varW k))
   let sep (a b : List Nat) : Bool := owner && !aboveB a b && !aboveB b a
   -- (the places that change, and every place of the struct that is lent, each
   -- with what the term lends it from)
@@ -5196,8 +5256,10 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
               | none => false)
             if !own then
               (if (chg && !meetsB hs p false) || (q == 1 && w0 == kAssign && !meetsB hs p true) then none
-               else some (apart, chs, lts))
-            else if chg && !same && !sep pl kl then none
+               else some (apart, chs, lts)) else
+            -- (a name handed on: a change of the whole struct, in the term)
+            let pl := if chg && handsName c l q wk then whole else pl
+            if chg && !same && !sep pl kl then none
             else if q == 1 && w0 == kAssign && !aboveB p kp && !same then none
             else some (apart, if chg then (p, pl) :: chs else chs, lts)) (some (apart, chs, lts)) with
       | none => false
@@ -5261,7 +5323,8 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
         let (np, nx) ← anyNumsS ((tyOf c.cl ft).getD .int)
         pure (pre ++ (r, .fst x) :: np, .var nx)
       else if !asg && (match dest with | some d => fieldNameB c d ft | none => false) then do
-        let (pre, x) ← fieldTemp c w
+        let r ← fieldTemp c w
+        let (pre, x) ← (if (dest.mapK (handedDeepB c)).getD false then stepwise r else pure r)
         pure (pre, .borrow x)
       else M.fail
     | none =>
@@ -10572,6 +10635,11 @@ def keptViewB (sm : Summary) (fn : CoreFn) (j : Nat) : Bool :=
   prefixN sliceTyB (wordOf (tyD fn.rvars j kEmpty)) && sumHasWord sm kKeeps j && !sumHasWord sm kSink j &&
     !bitB (baseFlags fn.rvars j) 2
 
+/-- (AGORA-2282) The paths of the fields of its parameter `j` that the function
+    `f` changes and no more, where the table says so (`CloTab.cfs`). -/
+def cfsOf (t : List (W × Nat × List (List Bool))) (f : W) (j : Nat) : Option (List (List Bool)) :=
+  t.findSome? fun e => if e.1 == f && e.2.1 == j then some e.2.2 else none
+
 /-- Parameter `j`'s mode (`__mode`, `__vflags`): `sink` if the flags say so
     or the walk inferred it taken over (and it is not `inout`), unless
     (AGORA-1293) it is a number, which owns nothing and is read; `inout`, a
@@ -10603,7 +10671,10 @@ def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Na
         -- and the parameter handed on to what changes it so, is read off the
         -- lines (`keepsInout`, AGORA-1644), an assumed function's too
         else if cl.nst && numsChangedB sm j && !cl.kio.anyK (fun e => e.1 == fn.name && e.2 == j) then .inp
-        else .inout .replace
+        else match cfsOf cl.cfs fn.name j with
+          -- (AGORA-2282: the fields it changes, and no more)
+          | some ps => .inout (.dropFld ps)
+          | none => .inout .replace
       | none => .inout .replace)
   -- (AGORA-1187) raw text is a view no code of the program changes
   -- through: a change the summary names there is read only (`__mode`)
@@ -10615,13 +10686,15 @@ def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Na
       -- (AGORA-1434) a struct or an enum changed in place is the caller's
       -- owner, as a `Vec` is: A2 freezes an `.inp` parameter (`__mode`)
       match changeOf sm j with
-      -- (AGORA-1644) `ireallocs` alone, by a body that changes the parameter
-      -- through another name of it: the buffer that moves is its own
-      -- (AGORA-2103) …or that hands it on to one whose own may move
-      | some .dropIn =>
-        if cursorOfB fn.rvars views fn.body j || cl.rz.anyK (fun e => e.1 == fn.name && e.2 == j) then .inout .drop
-        else .inout .dropIn
-      | some e => .inout e
+      | some e => match cfsOf cl.cfs fn.name j with
+        -- (AGORA-2282: the fields it changes, by whatever name, and no more)
+        | some ps => .inout (.dropFld ps)
+        -- (AGORA-1644) `ireallocs` alone, by a body that changes the parameter
+        -- through another name of it: the buffer that moves is its own
+        -- (AGORA-2103) …or that hands it on to one whose own may move
+        | none => if e == .dropIn &&
+            (cursorOfB fn.rvars views fn.body j || cl.rz.anyK (fun e => e.1 == fn.name && e.2 == j)) then .inout .drop
+          else .inout e
       | none => .inp
     | _ => .inp
 
@@ -13436,6 +13509,161 @@ def keepsInout (tops : List (List W)) (cl : CloTab) (prog : List CoreFn) : List 
     a ++ [(e, handsOf (handedTo cand · e.2 0 ·) f.body)]) acc) []
   keepsStep edges (edges.length + 1) base
 
+/-! ### The fields a function changes (AGORA-2282)
+
+A function that is handed a struct and changes one field of it
+(`( string_push_str . r b … )`) ends in A2 what its parameter's bound says,
+`.inout .drop`, every loan of the struct. nurlc's engine has the paths. Here
+they are read off the lines: each change through the parameter, of a place
+under it, by a call it is handed on to, or through what was lent of it. A line
+that is not understood, or a change of the struct whole, and the parameter has
+no entry. The checker proves the bound of the body, so a path left out refuses
+the program and never accepts one; of a function that is assumed it is assumed,
+as what the summary says is.
+
+Asked only of functions that a caller hands a struct it holds something of by
+its field, and of those they hand it on to: no other program has an entry. -/
+
+/-- A table of changed fields: function, parameter, paths. -/
+abbrev FldTab := List (W × Nat × List (List Bool))
+
+/-- `ps` and `qs`, less the paths that lie in another. -/
+def addPaths (ps qs : List (List Bool)) : List (List Bool) :=
+  qs.foldlK (fun acc q => if acc.anyK fun p => p.isPrefixOf q then acc
+    else (acc.filterK fun p => !q.isPrefixOf p) ++ [q]) ps
+
+/-- What is lent from the parameter `j`, a struct of type `ty`, by the word
+    `w`: of a place under it, its path; of a variable in `der`, its own. -/
+def fldLoan (cl : CloTab) (ty : W) (j : Nat) (der : List (Nat × List (List Bool))) (w : W) : Option (List (List Bool)) :=
+  match rootOf w with
+  | none => none
+  | some r => if r == j then some [fieldPre cl ty ((splitSl (wordOf w)).drop 1)]
+    else (der.findK? (·.1 == r)).mapK (·.2)
+
+/-- The operands `ops` of a call of `g`, from the `a`-th on: the paths `acc`
+    they change added to, and what they lend to the answer. None where one
+    changes the struct whole, or takes it over. -/
+def fldCall (tops : List (List W)) (prog : List CoreFn) (t : FldTab) (j : Nat) (loan : W → Option (List (List Bool))) (g : W) :
+    Nat → List W → List (List Bool) → List (List Bool) → Option (List (List Bool) × List (List Bool))
+  | _, [], acc, lent => some (acc, lent)
+  | a, o :: ops, acc, lent => match loan o with
+    | none => fldCall tops prog t j loan g (a + 1) ops acc lent
+    | some l =>
+      let sm := sumOf tops g
+      let fl := match prog.findK? (·.name == g) with
+        | some f => baseFlags f.rvars a
+        | none => 0
+      if bitB fl 2 || sinkP sm a then none else
+      -- (a name for a field, handed to a function that changes what it is handed:
+      -- marked, that one changes it through a borrow, which A2 takes for a change
+      -- of the name's whole root, `thruEff`)
+      if (changedB sm a || bitB fl 1) && (vref o).isSome && rootOf o != some j && prog.anyK (·.name == g) then none else
+      let acc' := if !(changedB sm a || bitB fl 1) then acc else match cfsOf t g a with
+        | some ps => addPaths acc (l.flatMap fun p => ps.mapK (p ++ ·))
+        | none => addPaths acc l
+      if acc'.containsK [] then none else
+      -- (a call of a function of the program forgets which field it lent)
+      let l' := if prog.anyK (·.name == g) then [[]] else l
+      fldCall tops prog t j loan g (a + 1) ops acc' (addPaths lent l')
+
+/-- One line: the fields changed so far, and what each variable is lent. -/
+def fldLine (cl : CloTab) (tops : List (List W)) (prog : List CoreFn) (t : FldTab) (f : CoreFn) (ty : W) (j : Nat)
+    (st : List (List Bool) × List (Nat × List (List Bool))) (l : List W) :
+    Option (List (List Bool) × List (Nat × List (List Bool))) :=
+  let loan := fldLoan cl ty j st.2
+  if !(l.anyK fun w => (loan w).isSome) then some st else
+  let bind (h : W) (ps : List (List Bool)) : Option (List (List Bool) × List (Nat × List (List Bool))) :=
+    match idOf h with
+    | none => none
+    | some y => if ps.isEmpty || plainB cl.tyls 8 (tyD f.rvars y kEmpty) then some st else
+      let old := ((st.2.findK? (·.1 == y)).mapK (·.2)).getD []
+      some (st.1, (y, addPaths old ps) :: st.2.filterK (·.1 != y))
+  match l with
+  | w :: h :: r =>
+    if w == kEval then
+      if h == kCall then (match r with
+        | g :: _ :: ops => (fldCall tops prog t j loan g 0 ops st.1 []).mapK fun e => (e.1, st.2)
+        | _ => none)
+      else if h == kScalar then some st else none
+    else if w == kLet then (match r with
+      | c :: g :: more =>
+        if c == kCall then (match fldCall tops prog t j loan g 0 (more.drop 1) st.1 [] with
+          | some (acc, lent) => (bind h lent).mapK fun e => (acc, e.2)
+          | none => none)
+        else if c == kUse || c == kPayload then bind h ((loan g).getD [])
+        else if c == kScalar then some st
+        else none
+      | _ => none)
+    else if w == kForeach then (match r with
+      | [x] => bind h ((loan x).getD [])
+      | _ => none)
+    else if w == kMatch then some st
+    else none
+  | _ => none
+
+/-- The fields of its parameter `j` that `f` changes, where those of the
+    table's functions are as it says. The lines are read twice, for what a loop
+    gives a variable at its end. -/
+def fldsOf (cl : CloTab) (tops : List (List W)) (prog : List CoreFn) (t : FldTab) (f : CoreFn) (j : Nat) : Option (List (List Bool)) :=
+  let ty := tyD f.rvars j kEmpty
+  let pass := fun st => f.body.foldlK (fun (st : Option _) l => st.bind (fldLine cl tops prog t f ty j · l)) st
+  ((pass (some ([], []))).bind fun st => pass (some st)).mapK (·.1)
+
+/-- May `f`'s parameter `j` have an entry: a struct of two fields or more that
+    a function of the program's own changes, no value taken over? -/
+def fldCand (cl : CloTab) (tops : List (List W)) (f : CoreFn) (j : Nat) : Bool :=
+  let fl := baseFlags f.rvars j
+  let sm := sumOf tops f.name
+  let ty := tyD f.rvars j kEmpty
+  (bitB fl 1 || (changeOf sm j).isSome) && !bitB fl 2 && !sinkP sm j && structNameB (wordOf ty) &&
+    !cl.dts.anyK (·.1 == ty) && Nat.ble 2 (((fieldsOf cl.tyls ty).mapK (·.length)).getD 0)
+
+/-- The calls of `body` that hand the variable `v` whole to one of `cand`, where
+    something is bound to a place under `v` in it. -/
+def fldAsked (tyls : List (List W)) (cand : List (W × Nat)) (f : CoreFn) : List (W × Nat) :=
+  let held := f.body.foldlK (fun (vs : List Nat) l => match l with
+    | w :: h :: r => if (w == kLet && !((idOf h).mapK fun y => plainB tyls 8 (tyD f.rvars y kEmpty)).getD true) || w == kForeach then
+        r.foldlK (fun vs o => match rootOf o with
+          | some v => if (vref o).isNone && !vs.containsK v then v :: vs else vs
+          | none => vs) vs
+      else vs
+    | _ => vs) []
+  if held.isEmpty then [] else
+  handsOf (fun g ops => (ops.zipIdx.filterK fun e => cand.anyK (fun c => c.1 == g && c.2 == e.2) &&
+    ((vref e.1).mapK held.containsK).getD false).mapK fun e => (g, e.2)) f.body
+
+/-- The table's least answer, from no field on: as long as one grows, or has to
+    go. None when the steps run out. -/
+def fldFix (cl : CloTab) (tops : List (List W)) (prog : List CoreFn) : Nat → FldTab → FldTab
+  | 0, _ => []
+  | n + 1, t =>
+    let t' := t.foldlK (fun (acc : FldTab) e => match (prog.findK? (·.name == e.1)).bind fun f => fldsOf cl tops prog t f e.2.1 with
+      | some ps => acc ++ [(e.1, e.2.1, addPaths e.2.2 ps)]
+      | none => acc) []
+    if t' == t then t else fldFix cl tops prog n t'
+
+/-- (AGORA-2282, the translator's `__fields_changed`) The parameters of which a
+    function of the program's own changes some fields and no more, asked of
+    those a caller holds something of by its field meanwhile, and of those
+    they are handed on to. -/
+def fieldsChanged (tops : List (List W)) (cl : CloTab) (prog : List CoreFn) : FldTab :=
+  let cand := prog.foldlK (fun acc f => if startsB f.file stdlibB then acc else
+    (List.range f.np).foldlK (fun a j => if fldCand cl tops f j then a ++ [(f.name, j)] else a) acc) []
+  if cand.isEmpty then [] else
+  let has := fun (l : List (W × Nat)) (e : W × Nat) => l.anyK fun x => x.1 == e.1 && x.2 == e.2
+  let add := fun (l new : List (W × Nat)) => new.foldlK (fun l e => if has l e then l else l ++ [e]) l
+  let asked := prog.foldlK (fun acc f => add acc (fldAsked cl.tyls cand f)) []
+  if asked.isEmpty then [] else
+  let rec close : Nat → List (W × Nat) → List (W × Nat)
+    | 0, l => l
+    | n + 1, l =>
+      let l' := l.foldlK (fun acc e => match prog.findK? (·.name == e.1) with
+        | some f => add acc (handsOf (handedTo cand · e.2 0 ·) f.body)
+        | none => acc) l
+      if l'.length == l.length then l else close n l'
+  let all := close cand.length asked
+  fldFix cl tops prog (4 * all.length + 4) (all.mapK fun e => (e.1, e.2, []))
+
 /-- The library's reads and writes of a `Vec`'s elements that answer a number,
     a slice or nothing where the elements are numbers. -/
 def numReadB : List (List Nat) := [vecAtB, vecPutB, vecSetB, sliceFromVecB]
@@ -13621,7 +13849,7 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   -- (AGORA-1319: a type of class `lent` is met at its `lent:` interface,
   -- so `tys` says which are: `CloTab.lentTy`)
   let cl0 : CloTab := ⟨prog.length, headNF (cloScanT tops dts lt (prog.zip (svs.zip tvs)) []), tops, headNF dts, thr,
-    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), [], false, false, false, [], [], [], []⟩
+    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), [], false, false, false, [], [], [], [], []⟩
   -- (AGORA-1187) the static captures, read with the table the rest makes
   let nst := fieldStoredB prog
   let cl : CloTab := { cl0 with sc := headNF (statCaps tops prog cl0), nst := nst,
@@ -13636,8 +13864,8 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   let nsp := headNF (numsWritten tops prog)
   if !nsp.isEmpty || numWritesB cl tops prog then
     let er := eltReadB cl prog
-    pure (thr, headNF svs, headNF tvs, { cl with nwr := true, ner := er, nsp := if er then [] else nsp })
-  else pure (thr, headNF svs, headNF tvs, cl)
+    pure (thr, headNF svs, headNF tvs, { cl with nwr := true, ner := er, nsp := if er then [] else nsp, cfs := headNF (fieldsChanged tops cl prog) })
+  else pure (thr, headNF svs, headNF tvs, { cl with cfs := headNF (fieldsChanged tops cl prog) })
 
 /-- (AGORA-1187, the translator's `__mod_settle` loop) The library functions
     left out of the program made over `fns` (`progOfS`): starting from `ex`,

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.48] — 2027-01-02
+
+### Fixed
+
+- **A view of one field of a struct, read after a function changed another field, is proved** (AGORA-2282): `: s v ( string_data . p a )`, then `( grow p )`, where `grow` takes `p` and pushes into its field `b`, then `( nurl_str_len v )`. certify refused it. Such a parameter's bound in the term is now `.inout (.dropFld [[true, false]])`, the paths of the fields the function changes, itself or by what it hands the struct on to, and the checker proves the bound of the function's body. A function that gives the struct or a field of it another value, or whose lines are not all understood, keeps the bound of the whole.
+- **A name for a field, handed inside a loop or a branch to a function that changes it, is proved again**: `: ( Vec i ) s . r n`, then `~ < c 3 { ( add s ) … }`. 0.33.47 refused it, 0.33.46 did not. After the call the checker knows such a name's loan only as one in the struct, which is not the one of the field the loop began with; the name is now read step by step (`.fst`, `.snd`), a loan of the struct from the start.
+
 ## [0.33.47] — 2027-01-02
 
 ### Fixed
