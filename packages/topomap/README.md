@@ -40,11 +40,14 @@ Besides that, roads (`ways.nu`) and the marks for large stones and for stony gro
 
 ## How well
 
-On three real sheets, against the levels printed beside their lakes: 0.2 m off in the middle at two metres to a dot, 0 and
-7 m at four, where contours on steep slopes run into one another. Against the shaded relief of the same place as the land
-survey made it from the air, the shading of what was read has a correlation of 0.86, and 2 % of the land leans the
-wrong way. `torn` tells how much of the contours could not be made to agree, and `sea` what to take off all heights to have
-them above the sea, where a level is printed.
+The measure is the shaded relief of the same place as the land survey made it from the air, which topomap does not see: on
+a real sheet at two metres to a dot, the shading of what was read has a correlation of 0.86 with it, and 2 % of the land
+leans the wrong way. The levels printed beside lakes are read and held to, so they measure only whether all else agrees
+with them: on three sheets 17 of 19 lakes come to lie where the map says. At four metres to a dot contours on steep slopes
+run into one another, and some are counted short.
+
+`torn` tells how much of the contours could not be made to agree, and `sea` what to take off all heights to have them above
+the sea, where a level is printed.
 
 A sheet of one and a half million dots takes some twenty seconds.
 
