@@ -151,9 +151,14 @@ $ `lines.nu`
     : i all * n n
     : ( Vec f32 ) land ( grid_down kit h0 )
     : Flow w ( flow_of land n cell 0 0.0 )
-    : Lakes lk ( __lakes land w n cell 1500.0 1.1 )
+    ^ ( _waters_with kit land w ( __lakes land w n cell 1500.0 1.1 ) n cell wide )
+}
+
+// …with lakes that are known. `wide` 0: no rivers.
+@ _waters_with GpuKit kit ( Vec f32 ) land Flow w Lakes lk i n f cell f wide → Waters {
+    : i all * n n
     // a river shows from about the width of a step of the grid
-    : f least * 1.0e6 ( float_pow / ( f_max 2.2 * 0.95 cell ) wide 2.0 )
+    : f least ? > wide 0.0 * 1.0e6 ( float_pow / ( f_max 2.2 * 0.95 cell ) wide 2.0 ) 1.0e30
     : ~ Lines l ( lines_of_flow w n cell least . w fill )
     : i np ( lines_len l )
     : ~ i k 0

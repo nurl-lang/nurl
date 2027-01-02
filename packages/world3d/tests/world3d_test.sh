@@ -18,6 +18,8 @@ link .
 no() { echo "FAIL $1"; exit 1; }
 $NURL tests/check.nu "$WORK/check" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; exit 1; }
 "$WORK/check" 2>"$WORK/log" || { tail -5 "$WORK/log"; exit 1; }
+$NURL tests/mapped_check.nu "$WORK/mapped" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; exit 1; }
+"$WORK/mapped" "$WORK/kept-maps" || exit 1
 $NURL src/main.nu "$WORK/world3d" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; exit 1; }
 $NURL examples/north/north.nu "$WORK/north" >/dev/null 2>"$WORK/err" || { cat "$WORK/err"; exit 1; }
 echo "ok   the command and the film's program are built"
@@ -84,7 +86,7 @@ if command -v curl >/dev/null 2>&1; then
     kill $viewer; wait $viewer 2>/dev/null
     echo "ok   the viewer, and who may look"
     # the page that flies (a world for it takes long without a graphics card: tests/check.nu packs a small one)
-    ./world3d fly --port "$port" --seed 7 --name "worlds.example,b.example" >fly.out 2>&1 &
+    ./world3d fly --port "$port" --seed 7 --name "worlds.example,b.example" --maps "$PWD/maps" >fly.out 2>&1 &
     viewer=$!
     for _ in $(seq 100); do curl -s -o fly.html "http://127.0.0.1:$port/" && break; sleep 0.2; done
     grep -q 'const SEED = 7;' fly.html || no "the page that flies"
@@ -100,6 +102,14 @@ if command -v curl >/dev/null 2>&1; then
     curl -s -m 5 "http://127.0.0.1:$port/world?seed=7" | grep -q '^making ' || no "which world is being made"
     [ "$(ask -m 5 "http://127.0.0.1:$port/")" = 200 ] || no "the page while a world is made"
     [ "$(ask "http://127.0.0.1:$port/ping")" = 200 ] || no "the way there and back"
+    # the hand that holds the compass: as many vertices and corners as its head tells
+    curl -s -o hand.bin "http://127.0.0.1:$port/hand"; [ "$(od -An -tu4 -N8 hand.bin | awk -v s="$(wc -c <hand.bin)" '{ print ($1 > 5000 && $1 < 65536 && $2 % 3 == 0 && 8 + 20 * $1 + 2 * $2 == s) }')" = 1 ] || no "the hand that holds the compass"
+    # maps that are brought: not from other sites, not what is no picture; and no world of a number that no map has
+    [ "$(ask -H 'Sec-Fetch-Site: cross-site' --data-binary x "http://127.0.0.1:$port/map?m=4")" = 403 ] || no "another site brings a map"
+    [ "$(curl -s -m 5 -w ' %{http_code}' --data-binary 'no picture at all, this' "http://127.0.0.1:$port/map?m=4")" = "it is no PNG or JPEG picture 422" ] || no "what is no picture is taken for a map"
+    [ "$(ask "http://127.0.0.1:$port/make?seed=1200000000000")" = 404 ] || no "a world is made of a map that is not there"
+    [ "$(ask "http://127.0.0.1:$port/make?seed=5000000000")" = 400 ] || no "a number that is neither a seed nor a map's"
+    [ ! -e maps ] || [ -z "$(ls maps)" ] || no "something is kept of what was refused"
     [ "$(ask -H 'Host: b.example' "http://127.0.0.1:$port/")" = 200 ] || no "a name that is told is not known"
     [ "$(ask -H 'Host: example' "http://127.0.0.1:$port/")" = 403 ] || no "a name that is not told is known"
     if command -v node >/dev/null 2>&1; then
@@ -149,27 +159,68 @@ JS
         node hides.js 2>hides.err || { grep '^[A-Za-z]*Error' hides.err; no "what hills hide"; }
         # a game that was kept: one is where one was, and nothing that somebody wrote there instead does harm
         { cat <<'JS'
-const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), HALF = 4096, EYES = 1.6, W = { seed: 7 }, made = {}, $ = id => made[id] = made[id] || { hidden: true }, land_at = () => 5, say = () => {}, place = () => { eye = [1, 2, 3]; }, at_home = () => {}, setInterval = () => {}, addEventListener = () => {}, document = { addEventListener: () => {} }, ask = new Map(), fit = { busy: false }, surface_at = () => 5; let store = {}, went = true, bench = null, stopped = false, alive = true, walking = false, eye = [10.123, 20, 30], yaw = 7, pitch = 0.2, sun_h = 0.3, sun_moved = false; const me = { p: [10, 5, 30], steps: 12, far: 99.6 }, set_mode = on => { if (on !== walking) { walking = on; if (on) me.p = [eye[0], eye[1] - EYES, eye[2]]; else eye[1] = 99; } }, localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), HALF = 4096, EYES = 1.6, W = { seed: 7 }, made = {}, $ = id => made[id] = made[id] || { hidden: true }, land_at = () => 5, say = () => {}, place = () => { eye = [1, 2, 3]; }, at_home = () => {}, setInterval = () => {}, addEventListener = () => {}, document = { addEventListener: () => {} }, ask = new Map(), fit = { busy: false }, surface_at = () => 5, tale = { tent: [7, 8, 1.5], wake: 3, time: 60, done: false }, pitch_tent = t => { tale.tent = t; }; let store = {}, went = true, bench = null, stopped = false, alive = true, walking = false, eye = [10.123, 20, 30], yaw = 7, pitch = 0.2, sun_h = 0.3, sun_moved = false; const me = { p: [10, 5, 30], steps: 12, far: 99.6 }, set_mode = on => { if (on !== walking) { walking = on; if (on) me.p = [eye[0], eye[1] - EYES, eye[2]]; else eye[1] = 99; } }, localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
 JS
           grep "^const KEEP = " fly.js; sed -n '/^function keep_game/,/^}/p; /^function go_on/,/^}/p' fly.js; cat <<'JS'
-const sure = (ok, what) => { if (!ok) throw new Error(what); }; walking = true; keep_game(); const again = () => { eye = [0, 0, 0]; yaw = 0; walking = false; me.p = [0, 0, 0]; me.steps = 0; sun_h = 0.62; went = false; }; again(); sure(go_on() && walking && me.p[0] === 10 && me.p[2] === 30 && Math.abs(Math.sin(yaw) - Math.sin(7)) < 0.01 && sun_h === 0.3 && me.steps === 12, 'one is not where one was: ' + JSON.stringify([eye, yaw, me]));
-sure(went, 'who goes on and chooses to run begins at the hut'); again(); ask.set('sun', '0.9'); sun_h = 0.9; sure(go_on() && sun_h === 0.9, 'the hour in the address is not heeded'); ask.delete('sun');
+const sure = (ok, what) => { if (!ok) throw new Error(what); }; walking = true; keep_game(); const again = () => { eye = [0, 0, 0]; yaw = 0; walking = false; me.p = [0, 0, 0]; me.steps = 0; sun_h = 0.62; went = false; tale.tent = null; tale.time = 0; tale.wake = 3; }; again(); sure(go_on() && walking && me.p[0] === 10 && me.p[2] === 30 && Math.abs(Math.sin(yaw) - Math.sin(7)) < 0.01 && sun_h === 0.3 && me.steps === 12, 'one is not where one was: ' + JSON.stringify([eye, yaw, me]));
+sure(tale.tent && tale.tent.join() === '7,8,1.5' && tale.time === 60 && tale.wake < 0, 'the tent is not where it was: ' + JSON.stringify(tale)); sure(went, 'who goes on and chooses to run begins at the hut'); again(); ask.set('sun', '0.9'); sun_h = 0.9; sure(go_on() && sun_h === 0.9, 'the hour in the address is not heeded'); ask.delete('sun');
 me.p = [10, 18.5, 30]; walking = true; keep_game(); again(); sure(go_on() && me.p[1] === 18.5, 'who swam or fell is elsewhere: ' + me.p);
 walking = false; eye = [10, 40, 30]; keep_game(); again(); sure(go_on() && !walking && eye.join() === '10,40,30', 'who flew is elsewhere: ' + eye); again(); walking = true; ask.set('mode', 'run'); sure(go_on() && walking && me.p.join() === '10,5,30' && eye[0] === 10, 'who flew and comes back on foot is elsewhere: ' + [me.p, eye]); ask.delete('mode'); walking = false; went = true;
 for (let k = 0; k < 40; k++) { W.seed = 100 + k; keep_game(); } sure(Object.keys(kept_games().worlds).length === 12, 'every world is kept for ever'); W.seed = 7;
 for (const bad of ['', '{', 'null', '7', '[]', '{"worlds":7}', '{"worlds":{"7":null}}', '{"worlds":{"7":{}}}', '{"worlds":{"7":{"at":["a",1,2],"yaw":0,"pitch":0}}}', '{"worlds":{"7":{"at":[1e9,1,2],"yaw":0,"pitch":0}}}', '{"worlds":{"7":{"at":[1,2,3],"yaw":null,"pitch":0}}}', '{"worlds":{"7":{"at":[1,2],"yaw":0,"pitch":0}}}', '{"last":{"toString":null},"worlds":{}}']) { store = { 'world3d game': bad }; eye = [1, 1, 1]; yaw = 0; if (go_on() || eye.join() !== '1,1,1') throw new Error('a broken game is taken up: ' + bad + ' ' + eye); }
-for (const odd of ['"steps":{"toString":null}', '"far":{"toString":null}', '"when":{"toString":null}', '"sun":"x"', '"feet":[1]', '"feet":{}']) { store = { 'world3d game': '{"worlds":{"7":{"at":[1,2,3],"yaw":0,"pitch":0,' + odd + '},"8":null,"9":7}}' }; again(); sure(go_on() && eye.join() === '1,2,3' && me.steps === 0 && Number.isFinite(me.far), 'a game with an odd part is not gone on with: ' + odd); went = true; keep_game(); sure(Object.keys(kept_games().worlds).join() === '7', 'what is broken is kept: ' + store['world3d game']); }
+for (const odd of ['"steps":{"toString":null}', '"far":{"toString":null}', '"when":{"toString":null}', '"sun":"x"', '"feet":[1]', '"feet":{}', '"tent":[1]', '"tent":"x"', '"time":{"toString":null}']) { store = { 'world3d game': '{"worlds":{"7":{"at":[1,2,3],"yaw":0,"pitch":0,' + odd + '},"8":null,"9":7}}' }; again(); sure(go_on() && eye.join() === '1,2,3' && me.steps === 0 && Number.isFinite(me.far), 'a game with an odd part is not gone on with: ' + odd); went = true; keep_game(); sure(Object.keys(kept_games().worlds).join() === '7', 'what is broken is kept: ' + store['world3d game']); }
 JS
         } >kept.js
         node kept.js 2>kept.err || { grep '^[A-Za-z]*Error' kept.err; no "a game that was kept"; }
+        # the tale: where a tent can stand, how one wakes, and when one is there
+        { cat <<'JS'
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, HALF = 4096, EYES = 1.6, Q = 0, TOUCH = false, ask = new Map(), stones = new Map(), floors = new Map(), logs = new Map(), fallen = new Map(), W = { tree_line: 500, roads: [{ x: 3000, z: 3750, round: 12, wide: 4, line: [30000, 40960, 30000, 40000, 30000, 37500] }] }, said = [], $ = () => ({ classList: { add() {}, remove() {} }, set textContent(t) { said.push(t); } }), me = { p: [0, 0, 0], on: true, steps: 0, far: 0 }, wish = () => ({}), keep_game = () => {}, held_dial = () => {}, footing = (x, z) => [land_at(x, z), true], setTimeout = () => 0, clearTimeout = () => {};
+// (hills everywhere but on two terraces, one of them under water)
+const land_at = (x, z) => x > -2000 && x < -1000 && z > 0 && z < 1500 ? 50 : x > 1500 && x < 2500 && z > 500 && z < 1500 ? -5 : 60 + 0.3 * x % 90, reads = () => 0, wood_at = () => 0.5, rock_at = () => 0, soil_at = () => [0.5, 0.4], near_people = () => 9, room = (x, z, most) => most; let houses = [{ kind: 0 }], eye = [0, 0, 0], yaw = 0, pitch = 0, sun_h = 0.6, sun_moved = false, walking = false, fade = 1, tread_at = null; const set_mode = on => { walking = on; };
+JS
+          sed -n '/^const tale = /,/^\/\/ How far the road is/p; /^function to_road/p; /^function go_on_telling/,/^}/p' fly.js; cat <<'JS'
+const sure = (ok, what) => { if (!ok) throw new Error(what); };
+for (let k = 0; k < 40; k++) { sure(wake_up(), 'there is no place for a tent'); const [x, z] = tale.tent, far = Math.hypot(x - 3000, z - 3750); sure(x > -2000 && x < -1000 && z > 0 && z < 1500, 'a tent on a slope or in water: ' + [x, z]); sure(houses.filter(h => h.kind === 4).length === 1, 'there are more tents than one'); sure(Math.hypot(me.p[0] - x, me.p[2] - z) < 0.6, 'one wakes beside the tent'); }
+eye[1] = 51.6; me.p[1] = 50; let dark = false, low = 9; for (let t = 0; t < 6; t += 1 / 60) { eye[1] = 51.6; waking(1 / 60); dark = dark || fade === 0; if (tale.wake >= 0) low = Math.min(low, eye[1] - 50); } sure(dark && fade === 1 && low < 0.4 && tale.wake < 0 && Math.abs(pitch) < 0.2 && said.some(s => s.includes('road')), 'one does not wake up: ' + [dark, fade, low, tale.wake, pitch]);
+sure(to_road(3000, 4000) < 1e-6 && Math.abs(to_road(3005, 4000) - 5) < 1e-6 && to_road(3008, 3755) < 1 && to_road(0, 0) > 4000, 'how far the road is: ' + [to_road(3000, 4000), to_road(3005, 4000), to_road(3008, 3755)]);
+said.length = 0; me.far = 4321; me.steps = 5000; me.p = [2990, 50, 4000]; for (let k = 0; k < 120; k++) go_on_telling(1 / 60); sure(!tale.done && !said.length, 'one is there ten metres before the road'); me.p = [3001, 50, 4000]; for (let k = 0; k < 120; k++) go_on_telling(1 / 60); sure(tale.done && said.length === 1 && said[0].includes('4.3 km'), 'one is on the road and nobody says so: ' + said);
+W.roads = []; sure(wake_up() && to_road(0, 0) > 1e8, 'there is no waking up in a land without a road');
+W.roads = [0, 1].map(k => ({ x: -1500 + 900 * k, z: 200, round: 0, wide: 5, line: [-15000 + 9000 * k, 2000, -15000 + 9000 * k, 13000] })); W.from = ''; for (let k = 0; k < 10; k++) { sure(wake_up(), 'there is no place among many roads'); sure(to_road(tale.tent[0], tale.tent[1]) > 200, 'a tent beside a road: ' + to_road(tale.tent[0], tale.tent[1])); }
+JS
+        } >tale.js
+        node tale.js 2>tale.err || { grep '^[A-Za-z]*Error' tale.err; no "the tale"; }
+        # the needle: it finds the north, swings past it once or twice, and is drawn along when one turns
+        { cat <<'JS'
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)); let yaw = 1, walking = false; const me = { steps: 0, v: [0, 0, 0], sneaks: false };
+JS
+          grep '^const palm = ' fly.js; sed -n '/^function swing/,/^}/p; /^function turn_dial/p' fly.js; cat <<'JS'
+const sure = (ok, what) => { if (!ok) throw new Error(what); };
+for (const from of [0.5, -2, 3.1]) { palm.needle = from; palm.spin = 0; palm.was = null; let past = 0, side = Math.sign(from), rest = -1; for (let t = 0; t < 12; t += 1 / 60) { swing(1 / 60); if (Math.abs(palm.needle) > 0.02 && Math.sign(palm.needle) !== side) { past++; side = -side; } if (Math.abs(palm.needle) > 0.02) rest = t; } sure(past >= 1 && past <= 5 && rest < 4.5 && Math.abs(palm.needle) < 1e-3, 'the needle from ' + from + ' swings past ' + past + ' times and rests after ' + rest); }
+let most = 0; for (let t = 0; t < 1; t += 1 / 60) { yaw += 3 / 60; swing(1 / 60); most = Math.max(most, Math.abs(palm.needle)); } sure(most > 0.05 && most < 0.8, 'one turns and the needle goes along by ' + most); for (let t = 0; t < 4; t += 1 / 60) swing(1 / 60); sure(Math.abs(palm.needle) < 0.02, 'it does not come back');
+yaw = 1; palm.needle = 1; palm.spin = 0; palm.was = null; const a = []; for (const hz of [30, 144]) { palm.needle = 1; palm.spin = 0; for (let k = 0; k < hz; k++) swing(1 / hz); a.push(palm.needle); } sure(Math.abs(a[0] - a[1]) < 0.03, 'the needle depends on how many pictures there are: ' + a);
+palm.dial = 0; for (let k = 0; k < 190; k++) turn_dial(-2); sure(Math.abs(palm.dial * 180 / Math.PI - 340) < 1e-6, 'the dial: ' + palm.dial);
+JS
+        } >needle.js
+        node needle.js 2>needle.err || { grep '^[A-Za-z]*Error' needle.err; no "the needle"; }
+        # the map: what is at a place of the screen stays there when it is made larger, and it stays on the screen
+        { cat <<'JS'
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), FOOT = 190, innerWidth = 844, innerHeight = 390, c = { clientWidth: 1387, clientHeight: 1503, style: {} }, $ = () => c; let paper_at = null;
+JS
+          sed -n '/^let paper_size = /p; /^function map_pan/p; /^function map_zoom/p' fly.js; cat <<'JS'
+const sure = (ok, what) => { if (!ok) throw new Error(what); }, under = (x, y) => [(x - paper_at[0]) / paper_size, (y - paper_at[1]) / paper_size]; map_pan(0, 0);
+for (const by of [1.3, 1.3, 0.8, 1.5]) { const was = under(300, 120); map_zoom(by, 300, 120); const is = under(300, 120); sure(Math.hypot(is[0] - was[0], is[1] - was[1]) < 0.5, 'the map slips from under the fingers by ' + [is[0] - was[0], is[1] - was[1]]); }
+map_zoom(100); sure(paper_size === MAP_MOST, 'there is no end to it'); map_zoom(0.0001); sure(c.clientWidth * paper_size <= innerWidth && c.clientHeight * paper_size <= innerHeight && paper_size > 0.2, 'the whole sheet is not to be seen: ' + paper_size); map_pan(9999, 9999); sure(paper_at[0] >= 0 && paper_at[1] >= 0 && paper_at[0] + c.clientWidth * paper_size <= innerWidth + 1, 'the sheet leaves the screen');
+JS
+        } >map.js
+        node map.js 2>map.err || { grep '^[A-Za-z]*Error' map.err; no "the map under two fingers"; }
         # somebody on made-up land: what falls comes to rest, and what runs can jump
         { cat <<'JS'
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
-const HALF = 5000, Q = 0, houses = [], stick = { x: 0, y: 0, rise: 0, go: [0, 0, 0] }, pads = () => {}, map_open = () => false, reads = (q, x, z) => wet(x, z), soil_at = () => [0, 0]; let wet = () => -1000, land = () => 0, land_at = (x, z) => land(x, z), eye = [0, 0, 0], yaw = Math.PI / 2, pitch = 0, keys = {}, time = 0, under = 0, walking = true; const ahead = () => [1, 0, 0]; let heard = []; const step_sound = (what, loud) => heard.push([what, loud]), underfoot = () => 'moss', breath_sound = () => {}, grunt = hard => heard.push(['grunt', hard]);
+const HALF = 5000, Q = 0, houses = [], stick = { x: 0, y: 0, rise: 0, go: [0, 0, 0] }, pads = () => {}, map_open = () => false, reads = (q, x, z) => wet(x, z), soil_at = () => [0, 0]; let wet = () => -1000, bare = 1, rock_at = () => bare, land = () => 0, land_at = (x, z) => land(x, z), eye = [0, 0, 0], yaw = Math.PI / 2, pitch = 0, keys = {}, time = 0, under = 0, walking = true; const ahead = () => [1, 0, 0]; let heard = []; const step_sound = (what, loud) => heard.push([what, loud]), underfoot = () => 'moss', breath_sound = () => {}, waking = () => {}, grunt = hard => heard.push(['grunt', hard]);
 JS
           sed -n '/^const TALL = /,/^\/\/ (the right button jumps)/p' fly.js; cat <<'JS'
 let stems = [], beams = []; around = () => ({ x: 0, z: 0, trunks: stems, rocks: [], logs: beams, boards: [] });
-const go = (x, k) => { Object.assign(me, { p: [x, land(x, 0), 0], v: [0, 0, 0], on: true, slip: false, fell: false, swim: false, leap: false, down: 0, hurt: 0, asked: 0, off: 1 }); keys = k; }, run = (s, each) => { for (let t = 0; t < s; t += 1 / 60) { walk(1 / 60); if (each && each(t)) return t; } return Infinity; }, sure = (ok, what) => { if (!ok) throw new Error(what + ': ' + JSON.stringify(me)); };
+const go = (x, k) => { Object.assign(me, { p: [x, land(x, 0), 0], v: [0, 0, 0], on: true, heave: null, bent: 0, press: 0, slip: false, fell: false, swim: false, leap: false, down: 0, hurt: 0, asked: 0, off: 1 }); keys = k; }, run = (s, each) => { for (let t = 0; t < s; t += 1 / 60) { walk(1 / 60); if (each && each(t)) return t; } return Infinity; }, sure = (ok, what) => { if (!ok) throw new Error(what + ': ' + JSON.stringify(me)); };
 // down 170 m of 60 degrees, and out onto the flat
 land = x => x < 0 ? 170 : x < 100 ? 170 - 1.7 * x : 0; go(-12, { KeyW: 1, ShiftLeft: 1 }); sure(run(60, () => me.p[1] < 1) < 60, 'nobody came down'); keys = {}; const foot = me.p[0];
 const rest = run(60, () => me.on && Math.hypot(...me.v) < 0.1); sure(rest < 4 && me.p[0] - foot < 20, 'one slides on over flat land for ' + rest + ' s and ' + (me.p[0] - foot) + ' m'); sure(run(5, () => !me.slip && !me.fell && me.down === 0) < 5, 'one stays down');
@@ -197,13 +248,24 @@ go(0, {}); run(1); heard = []; stems = [[3, 0, 0.3, 1e4]]; go(0, { KeyW: 1, Shif
 // a trunk that hangs is gone under, and who jumps beneath it knocks against it; one that lies is stepped over
 for (const over of [1.3, 1.5, 1.62, 1.9]) { beams = [[-9, over, 0, 1, 0, 18, 0, 0.13, 0.13, 1]]; go(0, {}); me.leap = true; let top = 0, jerk = 0; for (let k = 0; k < 90; k++) { const y = me.p[1]; walk(1 / 60); top = Math.max(top, me.p[1]); jerk = Math.max(jerk, Math.abs(me.p[1] - y)); } sure(top < over - 0.13 - 1.0 && jerk < 0.12 && me.p[1] < 0.01 && me.on, 'who jumps under a trunk ' + over + ' m up gets to ' + top + ' m, by ' + jerk + ' m in one picture'); }
 beams = [[3, 0.15, -9, 0, 1, 18, 0, 0.2, 0.2, 1]]; go(0, { KeyW: 1 }); let step_ = 0; for (let k = 0; k < 300; k++) { walk(1 / 60); step_ = Math.max(step_, me.p[1]); } sure(me.p[0] > 4 && step_ > 0.25 && step_ < 0.45, 'a trunk that lies is not stepped over: ' + [me.p[0], step_]);
+// on hands and feet one gets up everything but steep rock: earth of sixty degrees, and rock of fifty
+for (const [steep, rock, up] of [[1.0, 0, true], [1.7, 0, true], [2.3, 0, true], [1.15, 1, true], [1.5, 1, false], [3, 0, false]]) { bare = rock; land = x => x < 2 ? 0 : steep * (x - 2); go(0, { KeyW: 1 }); let back = 0, best = 0; run(25, () => { best = Math.max(best, me.p[1]); back = Math.max(back, best - me.p[1]); }); const what = (rock ? 'rock' : 'earth') + ' that rises by ' + steep; if (up) sure(me.p[1] > 4 && back < 0.05 && !me.slip, 'one does not get up ' + what); else sure(me.p[1] < 1.2 && back < 0.05 && !me.slip, 'one gets up ' + what + ', or slides back by ' + back); } bare = 1;
+// …slowly and bent low; upright again on the flat; and who comes down such a place at a run falls as ever
+bare = 0; land = x => x < 2 ? 0 : x < 6 ? 1.7 * (x - 2) : 6.8; go(0, { KeyW: 1, ShiftLeft: 1 }); let lowest = 9, quickest = 0; run(30, () => { if (me.p[0] > 3 && me.p[0] < 5) { lowest = Math.min(lowest, eye[1] - me.p[1]); quickest = Math.max(quickest, me.v[0]); } return me.p[0] > 14; }); sure(lowest < 1.1 && quickest < 0.8 && me.p[0] > 14 && eye[1] - me.p[1] > 1.5, 'one runs up a bank: ' + [lowest, quickest, me.p[0], eye[1] - me.p[1]]);
+land = x => x < 2 ? 30 : Math.max(0, 30 - 1.7 * (x - 2)); go(-10, { KeyW: 1, ShiftLeft: 1 }); let fell_ = false; run(8, () => { fell_ = fell_ || me.fell; }); sure(fell_, 'one runs down a bank of sixty degrees without falling'); land = () => 0; bare = 1;
+// over a trunk as high as one's breast on one's hands, and not over one that is higher
+for (const [top, over] of [[0.47, true], [0.8, true], [1.3, true], [1.9, false]]) { const r = Math.max(0.25, top / 2 - 0.1); beams = [[3, top - r, -9, 0, 1, 18, 0, r, r, 1]]; go(0, { KeyW: 1 }); let jump_ = 0, was_ = 0; run(10, () => { jump_ = Math.max(jump_, Math.abs(me.p[1] - was_)); was_ = me.p[1]; }); sure(over ? me.p[0] > 4.5 && me.p[1] === 0 && jump_ < 0.46 : me.p[0] < 3, 'a trunk ' + top + ' m high: one is at ' + me.p[0] + ', by leaps of ' + jump_); }
+// under one that hangs, on hands and knees where it hangs low, and not where there is no room
+for (const [under_, through] of [[1.2, true], [0.6, true], [0.3, false]]) { beams = [[3, under_ + 0.9, -9, 0, 1, 18, 0, 0.9, 0.9, 1]]; go(0, { KeyW: 1 }); let head = 9; run(12, () => { if (Math.abs(me.p[0] - 3) < 0.3) head = Math.min(head, eye[1]); }); sure(through ? me.p[0] > 4.5 && head < under_ + 0.02 : me.p[0] < 3, 'under a trunk ' + under_ + ' m up: one is at ' + me.p[0] + ', the eye at ' + head); } beams = [];
+// and round a trunk that one walks straight into
+stems = [[3, 0, 0.3, 1e4]]; go(0, { KeyW: 1 }); run(5); sure(me.p[0] > 4.5, 'one stands before a trunk for ever'); stems = [];
 // one that is bent is met where it is seen
 beams = [[-4, 0.15, 0, 1, 0, 8, 0, 0.13, 0.13, 1, [0, 0.2, 0.4, 0.2, 0]]]; go(0, {}); for (const [x, z, met] of [[0, 0.4, true], [0, 0, false], [-2, 0.2, true], [-2, 0.45, false], [-3.9, 0, true], [1, 0.3, true]]) sure(footing(x, z)[1] === met, 'a bent trunk is ' + (met ? 'not ' : '') + 'met at ' + [x, z]); beams = [];
 // and rolling land is run over without falling
 land = x => 1.2 * Math.sin(x / 4); go(0, { KeyW: 1, ShiftLeft: 1 }); run(40, () => { sure(!me.fell, 'one falls over on rolling land'); }); sure(me.p[0] > 120, 'rolling land holds one back');
 JS
         } | sed 's/^function around(/var around = function (/' >falls.js
-        node falls.js 2>falls.err || { grep '^Error' falls.err; no "going on foot"; }
+        node falls.js 2>falls.err || { grep '^[A-Za-z]*Error' falls.err; no "going on foot"; }
     fi
     kill $viewer; wait $viewer 2>/dev/null
     echo "ok   the page that flies"

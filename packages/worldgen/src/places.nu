@@ -16,7 +16,7 @@ $ `world.nu`
 : Places { ( Vec Homestead ) at ( Vec ( Vec V3 ) ) paths }
 
 // How uneven the ground is round a place, as the steepest way from its middle.
-@ __uneven World w f x f z f r → f {
+@ _uneven World w f x f z f r → f {
     : f y ( world_height w x z )
     : ~ f most 0.0
     : ~ i k 0
@@ -72,7 +72,7 @@ $ `world.nu`
         : f z ( rand_between seed + * 2 k 1 - 0.0 half half )
         : f near ( world_to_water w x z )
         : b hut < ( vec_len [Homestead] . o at ) ( _max_one / dwellings 3 )
-        ? & & & & > near ? hut 24.0 12.0 < near ? hut 90.0 45.0 < ( world_wetness w x z ) 0.62 < ( world_height w x z ) - . . w plan trees 20.0 < ( __uneven w x z 7.0 ) 0.13 {
+        ? & & & & > near ? hut 24.0 12.0 < near ? hut 90.0 45.0 < ( world_wetness w x z ) 0.62 < ( world_height w x z ) - . . w plan trees 20.0 < ( _uneven w x z 7.0 ) 0.13 {
             ? & ( __far_from . o at x z 900.0 ) ( __dry_round w x z 8.0 ) { ( vec_push [Homestead] . o at @ Homestead { ? hut @ PlaceKind { Hut } @ PlaceKind { LeanTo } x z ( __to_water w x z ) } ) } {}
         } {}
         = k + k 1
@@ -104,7 +104,7 @@ $ `world.nu`
         : f x ( rand_between + seed 500000 * 2 k - 0.0 half half )
         : f z ( rand_between + seed 500000 + * 2 k 1 - 0.0 half half )
         : f near ( world_to_water w x z )
-        ? & & > near 0.5 < near 4.0 < ( __uneven w x z 4.0 ) 0.30 {
+        ? & & > near 0.5 < near 4.0 < ( _uneven w x z 4.0 ) 0.30 {
             : f turn ( __to_water w x z )
             ? & & ( __far_from . o at x z 700.0 ) > ( world_depth w + x * 22.0 ( float_sin turn ) + z * 22.0 ( float_cos turn ) ) 0.5 < ( world_height w x z ) . . w plan trees { ( vec_push [Homestead] . o at @ Homestead { @ PlaceKind { OldBoat } x z + turn ( rand_between seed + 900000 k -0.5 0.5 ) } ) } {}
         } {}

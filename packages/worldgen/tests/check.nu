@@ -3,6 +3,8 @@ $ `stdlib/core/io.nu`
 $ `stdlib/std/time.nu`
 $ `src/worldgen.nu`
 $ `src/places.nu`
+$ `src/road.nu`
+$ `src/given.nu`
 
 : ~ i g_bad 0
 
@@ -231,6 +233,94 @@ $ `src/places.nu`
     ( check level `the ground under a dwelling is level` )
 }
 
+// One road comes in over the edge, ends where one can turn, is dry and can be driven.
+@ road_checks GpuKit kit → v {
+    : ~ i found 0
+    : ~ b inside T
+    : ~ b dry T
+    : ~ b flat T
+    : ~ b same T
+    : ~ b even T
+    : ~ i seed 1
+    ~ <= seed 6 {
+        : ~ Plan p ( plan_new seed )
+        = . p n 1024
+        = . p relief + 400.0 * 140.0 # f seed
+        : World w ( world_new kit p )
+        : Places had ( places_of w 1.0 )
+        : Road r ( road_into w had )
+        : i m ( vec_len [V3] . r line )
+        ? > m 1 {
+            = found + found 1
+            : V3 a ( vec_at [V3] . r line 0 )
+            : f deep - 4096.0 ( f_max ( float_abs . . r end x ) ( float_abs . . r end z ) )
+            ? & & > deep 199.0 < deep 501.0 < ( float_abs - 4096.0 ( f_max ( float_abs . a x ) ( float_abs . a z ) ) ) 0.5 {} { = inside F }
+            : Road again ( road_into w had )
+            ? & == m ( vec_len [V3] . again line ) < ( v3_dist . r end . again end ) 1.0e-9 {} { = same F }
+            ( road_level w r )
+            : ~ i k 0
+            ~ < k m {
+                : V3 p ( vec_at [V3] . r line k )
+                ? > ( world_depth w . p x . p z ) 0.0 { = dry F } {}
+                ? & > k 0 < k - m 1 {
+                    : V3 q ( vec_at [V3] . r line + k 1 )
+                    : V3 d ( v3_sub q p )
+                    : f long ( v3_len ( v3 . d x 0.0 . d z ) )
+                    ? > ( float_abs - ( world_height w . q x . q z ) ( world_height w . p x . p z ) ) * 0.13 long { = flat F } {}
+                    // (two metres to the left and to the right it is as high)
+                    : V3 s ( v3 / * -2.0 . d z long 0.0 / * 2.0 . d x long )
+                    ? > ( float_abs - ( world_height w + . p x . s x + . p z . s z ) ( world_height w - . p x . s x - . p z . s z ) ) 0.20 { = even F } {}
+                } {}
+                = k + k 1
+            }
+            : ~ i c 0
+            ~ < c 8 { : f t * 0.7853981634 # f c ? > ( float_abs - ( world_height w + . . r end x * 11.0 ( float_cos t ) + . . r end z * 11.0 ( float_sin t ) ) . . r end y ) 0.25 { = even F } {} = c + c 1 }
+        } {}
+        = seed + seed 1
+    }
+    ( check == found 6 `every land has a road` )
+    ( check inside `it comes in over the edge and ends 200 to 500 m inside` )
+    ( check dry `it is dry` )
+    ( check flat `nowhere steeper than a car goes up` )
+    ( check even `and level from side to side, and where one turns` )
+    ( check same `the same seed, the same road` )
+}
+
+// A land that is given: it is taken as it is, its lake where it was told to be, its ground as it was said to be.
+@ given_checks GpuKit kit → v {
+    : ~ Plan p ( plan_new 5 )
+    = . p n 256
+    = . p size 1024.0
+    = . p trees 1000.0
+    = . p snow 5000.0
+    : i n . p n
+    : f cell ( plan_cell p )
+    : ~ ( Vec f32 ) height ( vec_new [f32] )
+    : ~ ( Vec f32 ) lake ( vec_new [f32] )
+    : ~ ( Vec u ) ground ( vec_new [u] )
+    : ~ i k 0
+    ~ < k * n n {
+        : f x - * cell # f % k n 512.0
+        : f z - * cell # f / k n 512.0
+        : f y + + 100.0 * 30.0 ( float_sin * 0.006 x ) * 0.02 z
+        : b wet < ( v3_len ( v3 + x 262.0 0.0 - z 100.0 ) ) 90.0
+        ( vec_push [f32] height # f32 ? wet 71.0 y )
+        ( vec_push [f32] lake # f32 ? wet 71.0 -1.0e9 )
+        ( vec_push [u] ground # u ? > x 300.0 SOIL_ROCKY ? & > x 60.0 < x 140.0 SOIL_BOGGY ? & > x 160.0 < x 240.0 SOIL_OPEN SOIL_ANY )
+        = k + k 1
+    }
+    : World w ( world_given kit p @ Given { ( mem_dup height ) ( mem_dup lake ) ( mem_dup ground ) } )
+    : ~ f most 0.0
+    = k 0
+    ~ < k * n n { ? < # f ( vec_at [f32] lake k ) 0.0 { = most ( f_max most ( float_abs - # f ( vec_at [f32] . w land k ) # f ( vec_at [f32] height k ) ) ) } {} = k + k 1 }
+    ( check < most 6.0 `a land that is given stays as it is` )
+    ( check & & > ( world_depth w -262.0 100.0 ) 4.0 < ( float_abs - ( world_surface w -262.0 100.0 ) 71.0 ) 0.05 == ( world_depth w 100.0 -200.0 ) 0.0 `its lake is where it was told to be, and has a bed` )
+    : i row * n 60
+    : i rock + row # i / + 400.0 512.0 cell
+    ( check & & > ( world_wetness w 100.0 -200.0 ) 0.8 < ( world_wetness w 400.0 -200.0 ) 0.4 > # i ( vec_at [u] . w kinds * 4 rock ) 60 `mires are wet, rock is bare and dry` )
+    ( check == ( lines_len . w rivers ) 0 `and no river is made up` )
+}
+
 // Mires: level, wet, dry enough to stand on, and no water has moved for them.
 @ mire_checks GpuKit kit Plan p0 World dry → v {
     : ~ Plan p p0
@@ -287,6 +377,8 @@ $ `src/places.nu`
     ( stand_checks kit w )
     ( mire_checks kit p w )
     ( people_checks w )
+    ( road_checks kit )
+    ( given_checks kit )
     ( bend_checks kit p )
     // places far apart: the ground under a house is level all the same
     : ~ Plan coarse p

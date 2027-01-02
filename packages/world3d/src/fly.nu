@@ -16,6 +16,7 @@ $ `stdlib/std/floatbits.nu`
 $ `deps/gpukit/src/checked.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `deps/worldgen/src/places.nu`
+$ `deps/worldgen/src/road.nu`
 $ `built.nu`
 $ `deps/worldgen/src/worldgen.nu`
 $ `deps/worldgen/src/sites.nu`
@@ -512,11 +513,11 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ( __key out `built` )
     ( string_push_str . out head `[` )
     = k 0
-    ~ < k 4 {
+    ~ < k 6 {
         : ~ Scene sc ( scene_new `built` )
         : i _m ( scene_material sc ( material_new `old wood` ( v3_all 1.0 ) 0.0 0.9 ) )
         ? > k 0 { ( string_push_str . out head `,` ) } {}
-        = from ( __mesh out sc ?? k { 0 → ( built_hut . p seed ) 1 → ( built_lean_to . p seed ) 2 → ( built_boat . p seed ) _ → ( built_boards . p seed ) } 6.0 1.0 1000000 @ Clad { Whole } k from )
+        = from ( __mesh out sc ?? k { 0 → ( built_hut . p seed ) 1 → ( built_lean_to . p seed ) 2 → ( built_boat . p seed ) 3 → ( built_boards . p seed ) 4 → ( built_tent . p seed ) _ → ( built_log_pile . p seed ) } 6.0 1.0 1000000 @ Clad { Whole } k from )
         = k + k 1
     }
     ( string_push_str . out head `]` )
@@ -630,7 +631,7 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 @ __clear_cell Plan p f a → i { ^ # i ( f_clamp / + a * 0.5 . p size 2.0 0.0 - / . p size 2.0 1.0 ) }
 
 // Where no tree stands because people do: squares of two metres, 1 round dwellings and on paths.
-@ __cleared World w Places s → ( Vec u ) {
+@ __cleared World w Places s ( Vec Road ) roads ( Vec u ) open → ( Vec u ) {
     : Plan p . w plan
     : i n # i / . p size 2.0
     : ( Vec u ) o ( vec_zeroed [u] * n n )
@@ -647,6 +648,27 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
             = k + k 1
         }
     }
+    // (and along the road so far that lorries get by, and round where they turn)
+    ~ r roads {
+        : ( Vec V3 ) line . r line
+        ~ q line { ( __clear o p n . q x . q z + * 0.5 . r wide 2.6 ) }
+        : ~ i k ? > . r round 0.0 0 256
+        ~ < k 256 {
+            : f a * 0.7853981634 # f % k 8
+            : f far * / + . r round 2.5 32.0 # f + 1 / k 8
+            ( __clear o p n + . . r end x * far ( float_cos a ) + . . r end z * far ( float_sin a ) 2.6 )
+            = k + k 1
+        }
+    }
+    ? > ( vec_len [u] open ) 0 {
+        : ~ i k 0
+        ~ < k * n n {
+            : i x / * % k n . p n n
+            : i z / * / k n . p n n
+            ? > # i ( vec_at [u] open + * z . p n x ) 0 { ( vec_put [u] o k # u 1 ) } {}
+            = k + k 1
+        }
+    } {}
     ^ o
 }
 
@@ -659,6 +681,34 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         ~ <= i0 x1 { ( vec_put [u] o + * j n i0 # u 1 ) = i0 + i0 1 }
         = j + j 1
     }
+}
+
+// The roads, each its middle as pairs of decimetres, how wide it is, where it ends and how far the place to turn on goes
+// there from its middle, 0 where there is none.
+@ __roads inout FlyPack out ( Vec Road ) roads → v {
+    ( __key out `roads` )
+    ( string_push_str . out head `[` )
+    : ~ i n 0
+    ~ r roads {
+        ? > n 0 { ( string_push_str . out head `,` ) } {}
+        ( __road out r )
+        = n + n 1
+    }
+    ( string_push_str . out head `]` )
+}
+
+@ __road inout FlyPack out Road r → v {
+    ( string_push_str . out head `{"line":[` )
+    : ~ i j 0
+    : ( Vec V3 ) line . r line
+    ~ q line {
+        ? > j 0 { ( string_push_str . out head `,` ) } {}
+        ( string_push_int . out head # i ( float_floor + 0.5 * 10.0 . q x ) ) ( string_push_str . out head `,` ) ( string_push_int . out head # i ( float_floor + 0.5 * 10.0 . q z ) )
+        = j + j 1
+    }
+    ( string_push_str . out head `]` )
+    ( __number out `wide` . r wide ) ( __number out `round` . r round ) ( __number out `x` . . r end x ) ( __number out `z` . . r end z )
+    ( string_push_str . out head `}` )
 }
 
 // What people left, and where: paths as pairs of decimetres.
@@ -798,7 +848,18 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 @ fly_world GpuKit kit Plan p → FlyPack {
     : World w ( world_new kit p )
     : Places people ( places_of w 1.0 )
+    : Road road ( road_into w people )
     ( places_level w people )
+    ( road_level w road )
+    : ~ ( Vec Road ) roads ( vec_new [Road] )
+    ? > ( vec_len [V3] . road line ) 1 { ( vec_push [Road] roads road ) } {}
+    ^ ( _fly_of kit w people roads ( vec_new [u] ) `` )
+}
+
+// A world with what people left in it, as lists. `open`: n × n places of the plan, 1 where the land is kept free of trees,
+// or nothing; `from`: where its map is from.
+@ _fly_of GpuKit kit World w Places people ( Vec Road ) roads ( Vec u ) open s from → FlyPack {
+    : Plan p . w plan
     : ~ Scene sc ( scene_new `land` )
     ( world_ground_into sc kit w )
     : Ground g ( vec_at [Ground] . sc grounds 0 )
@@ -893,8 +954,11 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     : ( Vec PineTree ) pines ( __pines + * . p seed 100 900 . p autumn forms )
     : ( Vec SpruceTree ) spruces ( __spruces + * . p seed 100 500 . p autumn forms )
     ( __forms out p forms pines spruces )
-    ( __trees out kit w forms wood ( __cleared w people ) )
+    ( __trees out kit w forms wood ( __cleared w people roads open ) )
     ( __people out people )
+    ( __roads out roads )
+    ( __key out `from` )
+    ( string_push_str . out head `"` ) ( string_push_str . out head from ) ( string_push_str . out head `"` )
 
     ^ out
 }

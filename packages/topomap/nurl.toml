@@ -1,0 +1,11 @@
+[package]
+name = "topomap"
+version = "0.1.0"
+nurl-version = "0.109.0"
+license = "MIT OR Apache-2.0"
+description = "Reads the land out of the picture of a topographic map, in pure NURL: which ground lies under which ink, contours made whole again where names and roads cut them, which way is up from waters, mires and closed rings, and a smooth surface between the contours. Made for maps drawn like the Finnish Maastokartta."
+repository = "https://github.com/nurl-lang/nurl"
+
+[dependencies]
+image = { path = "../image", version = "^0.8" }
+vmath = { path = "../vmath", version = "^0.1" }

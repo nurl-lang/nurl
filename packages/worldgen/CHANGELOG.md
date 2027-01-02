@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.3] — 2027-01-02
+
+- `road.nu`: `road_into` finds where the one forest road of a land can come in over its edge and end, 200 to 500 m
+  inside, where lorries can turn; `road_along` lays one along a line that is given, `road_level` makes the ground
+  under either even.
+- `given.nu`: `world_given` makes a world of a land that is given, out of a map, say: its lakes get beds, its mires,
+  rock and open ground are as they are told to be, and the rest is worked out as for any other.
+
 ## [0.3.2] — 2027-01-01
 
 - Takes its plants from flora 0.4.

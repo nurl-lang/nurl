@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.3] — 2027-01-02
+
+Requires NURL 0.107.0.
+
+### Added
+
+- `shape_field` (`field.nu`): the surface round what a function says is inside, closed and with normals, for what has
+  no edges and no simple shape: a hand, a root, a stone.
+
 ## [0.1.2] — 2026-12-31
 
 Requires NURL 0.107.0.

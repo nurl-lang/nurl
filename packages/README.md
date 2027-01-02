@@ -117,6 +117,7 @@ it does, which NURL it needs and how to use it.
 | [`fluid3d`](fluid3d/README.md) | L | smoke, fire, liquid, foam and weather, on the graphics card or the CPU |
 | [`flora`](flora/README.md) | L | trees and plants of the north, grown for their age, their place and the light |
 | [`worldgen`](worldgen/README.md) | L | land, rivers, lakes, woods and plants from a number |
+| [`topomap`](topomap/README.md) | P | the land out of the picture of a topographic map |
 | [`world3d`](world3d/README.md) | P | worlds, and films of them, from a script, a program or an agent |
 | [`ply`](ply/README.md) | P | writes and shows PLY point clouds |
 | [`glb`](glb/README.md) | L | writes meshes and points as binary glTF |

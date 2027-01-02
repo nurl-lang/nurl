@@ -4,8 +4,10 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/ext/env.nu`
 $ `deps/http/src/http.nu`
 $ `asked.nu`
+$ `mapped.nu`
 $ `fly_wire.nu`
 $ `fly_page.nu`
 $ `fly_walk.nu`
@@ -14,6 +16,8 @@ $ `fly_sound.nu`
 $ `fly_beasts.nu`
 $ `fly_kept.nu`
 $ `fly_map.nu`
+$ `fly_hold.nu`
+$ `fly_tale.nu`
 $ `fly_fit.nu`
 
 // The worlds that were made last, the newest at the end, and the seeds of those that wait to be
@@ -45,22 +49,24 @@ $ `fly_fit.nu`
     ( string_push_str o ( fly_walker ) )
     ( string_push_str o ( fly_sounding ) )
     ( string_push_str o ( fly_beasts ) )
+    ( string_push_str o ( fly_holding ) )
+    ( string_push_str o ( fly_telling ) )
     ( string_push_str o ( fly_keeping ) )
     ( string_push_str o ( fly_fitting ) )
     ( string_push_str o `</body></html>` )
     ^ o
 }
 
-// A seed is a number from 1 on; 0 for none.
+// A seed is a number from 1 on, or the number of a map; 0 for none.
 @ __seed_of HttpRequest rq → i {
     ^ ?? ( query_value ( slice_of_str ( string_data . rq query ) ) `seed` ) {
-        T x → ?? ( string_to_int ( string_from_slice x 0 ( slice_len [u] x ) ) ) { T n → ? & > n 0 < n 1000000000 n 0 F _ → 0 }
+        T x → ?? ( string_to_int ( string_from_slice x 0 ( slice_len [u] x ) ) ) { T n → ? & > n 0 | < n 1000000000 & >= n FIRST_MAP < n 9007199254740992 n 0 F _ → 0 }
         F → 0
     }
 }
 
 // Makes what is waited for, one world after the other, for ever.
-@ __make_worlds GpuKit kit ( Locked _Shelf ) shelf → v {
+@ __make_worlds GpuKit kit ( Locked _Shelf ) shelf String maps → v {
     : b _b ( gk_bind_thread kit )
     ~ T {
         : i want ( locked_await [_Shelf i] shelf \ inout _Shelf m → ?i {
@@ -70,7 +76,7 @@ $ `fly_fit.nu`
             = . m begun ( monotonic_ns )
             ^ next
         } )
-        : ( Vec u ) made ( fly_wire ( fly_world kit ( fly_plan want ) ) )
+        : ( Vec u ) made ( fly_wire ? < want FIRST_MAP ( fly_world kit ( fly_plan want ) ) ?? ( map_kept ( string_data maps ) want ) { T kept → ( fly_mapped kit want kept ) F → ( fly_world kit ( fly_plan 1 ) ) } )
         // (it is on the shelf before the next one begins)
         ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
             = . m took / - ( monotonic_ns ) . m begun 1000000
@@ -82,10 +88,20 @@ $ `fly_fit.nu`
     }
 }
 
+// Where maps are kept: where one is told to, or with the user's other data.
+@ __maps_dir s told → String {
+    ? > ( nurl_str_len told ) 0 { ^ ( string_from told ) } {}
+    ?? ( env_get `XDG_DATA_HOME` ) { T data → { ? > ( string_len data ) 0 { : ~ String o ( string_clone data ) ( string_push_str o `/world3d/maps` ) ^ o } {} } F → {} }
+    : ~ String o ?? ( env_get `HOME` ) { T home → ( string_clone home ) F → ( string_from `.` ) }
+    ( string_push_str o `/.local/share/world3d/maps` )
+    ^ o
+}
+
 // Serve worlds on `host` and `port` until interrupted; the page begins with the world
 // of `seed`, or with any where that is 0. `names`: other names it is asked for by, with
 // commas between them.
-@ fly_serve i seed s host i port s names → i {
+@ fly_serve i seed s host i port s names s maps_in → i {
+    : String maps ( __maps_dir maps_in )
     : GpuKit kit ( gk_open_best )
     ? ( gk_ok kit ) {} { ( nurl_eprintln `world3d: no graphics card, and no C++ compiler to do without one` ) ^ 1 }
     : String page ( __page seed )
@@ -94,7 +110,8 @@ $ `fly_fit.nu`
     // (one world at a time is made, on a thread that does nothing else: who asks for a page, or for a
     // world that is there, is answered meanwhile)
     : ( Locked _Shelf ) shelf2 ( Locked_share [_Shelf] shelf )
-    ?? ( thread_spawn_owned \ → v { ( __make_worlds kit shelf2 ) } ) {
+    : String maps2 ( string_clone maps )
+    ?? ( thread_spawn_owned \ → v { ( __make_worlds kit shelf2 maps2 ) } ) {
         T t → { ( thread_detach t ) }
         F _ → { ( nurl_eprintln `world3d: there is no thread to make worlds on` ) ^ 1 }
     }
@@ -137,6 +154,7 @@ $ `fly_fit.nu`
         ? ( from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
         : i want ( __seed_of rq )
         ? == want 0 { ^ ( response_text 400 `a world has a seed from 1 to 999999999` ) } {}
+        ? & >= want FIRST_MAP ! ( map_is_kept ( string_data maps ) want ) { ^ ( response_text 404 `there is no map of that number here` ) } {}
         ^ ?? ( locked_apply [_Shelf i] shelf \ inout _Shelf m → i {
             ? | | >= ( __index_of . m seeds want ) 0 >= ( __index_of . m awaited want ) 0 == . m now want { ^ 0 } {}
             ? >= ( vec_len [i] . m awaited ) LINE { ^ 2 } {}
@@ -147,6 +165,38 @@ $ `fly_fit.nu`
             1 → ( response_text 202 `it will be made` )
             _ → ( response_text 503 `so many worlds wait to be made that there is no room for one more` )
         }
+    } )
+    // a map that somebody brings: `m` metres to a dot of it, where that is known, and where it is `from`; the answer is the
+    // number of its world
+    : ( Locked i ) one ( locked_new [i] 0 )
+    ( http_app_body_max a + MAP_BYTES 1000 )
+    ( http_app_post a `/map` \ HttpRequest rq Params _p → HttpResponse {
+        ? ( from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
+        : f metre ?? ( query_value ( slice_of_str ( string_data . rq query ) ) `m` ) { T x → ?? ( string_to_float ( string_from_slice x 0 ( slice_len [u] x ) ) ) { T v → ? & > v 0.0 < v 100.0 v 0.0 F _ → 0.0 } F → 0.0 }
+        : String from ?? ( header_get . rq headers `X-Map-From` ) { T w → ( string_clone w ) F → ( string_new ) }
+        // (one at a time, for a picture takes some room to be read)
+        : ~ ? i took @ ?i { F }
+        : ~ String why ( string_new )
+        ( locked_update [i] one \ inout i count → v {
+            = count + count 1
+            ?? ( map_keep ( string_data maps ) . rq body metre ( string_data from ) ) { T id → { = took @ ?i { T id } } F w → { = why w } }
+        } )
+        ^ ?? took { T id → ( response_text 200 ( nurl_str_int id ) ) F → ( response_text 422 ( string_data why ) ) }
+    } )
+    // the hand that holds the compass, made for who takes it out first
+    : ( Locked ( Vec u ) ) hand ( locked_new [( Vec u )] ( vec_new [u] ) )
+    ( http_app_get a `/hand` \ HttpRequest rq Params _p → HttpResponse {
+        ? ( from_us rq ( string_data here ) F ) {} { ^ ( response_text 403 `not from here` ) }
+        : ~ ( Vec u ) bytes ( vec_new [u] )
+        ( locked_update [( Vec u )] hand \ inout ( Vec u ) m → v {
+            ? == ( vec_len [u] m ) 0 { = m ( hand_bytes ) } {}
+            = bytes ( mem_dup m )
+        } )
+        : HttpResponse r ( response_new 200 )
+        ( response_set_body_bytes r bytes )
+        ( response_set_header r `Content-Type` `application/octet-stream` )
+        ( response_set_header r `Cache-Control` `max-age=3600` )
+        ^ r
     } )
     // (nothing but the way there and back, for the page to time)
     ( http_app_get a `/ping` \ HttpRequest rq Params _p → HttpResponse {

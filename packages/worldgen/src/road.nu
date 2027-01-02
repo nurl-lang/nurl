@@ -1,0 +1,183 @@
+// worldgen/road.nu — the one road there is: a forest road that comes in over the edge of the land, goes a few
+// hundred metres and ends at a place to turn on.
+
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/float.nu`
+$ `deps/vmath/src/vmath.nu`
+$ `world.nu`
+$ `places.nu`
+
+// `line`: its middle from the edge of the land inwards, every four metres, y the height it is laid at; empty where
+// there is no road. `wide`: how wide it is. `end` and `round`: the place to turn on, and how far that goes from its middle.
+: Road { ( Vec V3 ) line f wide V3 end f round }
+
+// How steep a road may be.
+: f GRADE 0.10
+
+// Where a road could be built: it keeps off water and mires, asks for little digging, and ends where the ground is
+// level, 200 to 500 m inside. What is asked for is less the longer none is found.
+@ road_into World w Places had → Road {
+    : f half * 0.5 . . w plan size
+    : i seed + . . w plan seed 7700
+    : ~ Road o @ Road { ( vec_new [V3] ) 4.0 ( v3_zero ) 12.0 }
+    ? < half 900.0 { ^ o } {}
+    : ~ i k 0
+    ~ < k 200000 {
+        // (little by little at first)
+        : f t / # f k 200000.0
+        : f ease * 1.8 * t t
+        : i q * 8 k
+        : i side % # i ( rand_between seed q 0.0 3.999 ) 4
+        : f along ( rand_between seed + q 1 * -0.80 half * 0.80 half )
+        : f deep ( rand_between seed + q 2 210.0 490.0 )
+        : V3 end ( __from_edge half side along deep )
+        ? ( __bears_end w had end . o round ease ) {
+            : V3 from ( __from_edge half side + along * + 170.0 * 260.0 ease ( rand_between seed + q 3 -1.0 1.0 ) 0.0 )
+            : V3 bow ( __from_edge half side + along * + 110.0 * 260.0 ease ( rand_between seed + q 4 -1.0 1.0 ) * deep ( rand_between seed + q 5 0.35 0.65 ) )
+            : ( Vec V3 ) line ( __laid w from bow end ease )
+            ? > ( vec_len [V3] line ) 0 { = . o end ( vec_at [V3] line - ( vec_len [V3] line ) 1 ) = . o line line ^ o } {}
+        } {}
+        = k + k 1
+    }
+    ^ o
+}
+
+// A place by how far along a side of the land it is and how far inside.
+@ __from_edge f half i side f along f deep → V3 {
+    ^ ?? side { 0 → ( v3 along 0.0 - deep half ) 1 → ( v3 along 0.0 - half deep ) 2 → ( v3 - deep half 0.0 along ) _ → ( v3 - half deep 0.0 along ) }
+}
+
+@ __bears_end World w Places had V3 p f round f ease → b {
+    ? > ( world_to_water w . p x . p z ) + round 10.0 {} { ^ F }
+    ? < ( world_height w . p x . p z ) - . . w plan trees 30.0 {} { ^ F }
+    ? < ( world_wetness w . p x . p z ) + 0.56 * 0.24 ease {} { ^ F }
+    ? < ( _uneven w . p x . p z + round 2.0 ) + 0.06 * 0.24 ease {} { ^ F }
+    ? < ( _uneven w . p x . p z * 0.5 round ) + 0.07 * 0.25 ease {} { ^ F }
+    ~ h . had at { ? < ( v3_len ( v3 - . h x . p x 0.0 - . h z . p z ) ) 260.0 { ^ F } {} }
+    ^ T
+}
+
+// The road along a bow from one end to the other at the heights it would be laid at, or nothing where it cannot be.
+@ __laid World w V3 from V3 bow V3 end f ease → ( Vec V3 ) {
+    : ( Vec V3 ) none ( vec_new [V3] )
+    : i n ( _max_one # i / + ( v3_dist from bow ) ( v3_dist bow end ) 4.0 )
+    : ~ ( Vec V3 ) line ( vec_new [V3] )
+    : ~ ( Vec f ) high ( vec_new [f] )
+    : ~ i k 0
+    ~ <= k n {
+        : f t / # f k # f n
+        : V3 p ( v3_lerp ( v3_lerp from bow t ) ( v3_lerp bow end t ) t )
+        ? & > ( world_to_water w . p x . p z ) 9.0 < ( world_wetness w . p x . p z ) + 0.62 * 0.22 ease {} { ^ none }
+        ( vec_push [V3] line p )
+        ( vec_push [f] high ( world_height w . p x . p z ) )
+        = k + k 1
+    }
+    // what is laid is smoother than the land
+    : ~ ( Vec f ) laid ( mem_dup high )
+    : ~ i turn 0
+    ~ < turn 3 {
+        : ( Vec f ) was ( mem_dup laid )
+        = k 0
+        ~ <= k n {
+            : ~ f sum 0.0
+            : ~ i j -5
+            ~ <= j 5 { = sum + sum ( vec_at [f] was ? < + k j 0 0 ? > + k j n n + k j ) = j + j 1 }
+            ( vec_put [f] laid k / sum 11.0 )
+            = k + k 1
+        }
+        = turn + turn 1
+    }
+    // (and never steeper than a road may be: from its end outwards)
+    = k - n 1
+    ~ >= k 0 {
+        : f most * GRADE ( v3_dist ( vec_at [V3] line k ) ( vec_at [V3] line + k 1 ) )
+        : f y ( vec_at [f] laid + k 1 )
+        ( vec_put [f] laid k ( f_clamp ( vec_at [f] laid k ) - y most + y most ) )
+        = k - k 1
+    }
+    : f digs + 1.2 * 5.8 ease
+    = k 0
+    ~ <= k n {
+        : f y ( vec_at [f] laid k )
+        ? < ( float_abs - y ( vec_at [f] high k ) ) digs {} { ^ none }
+        : V3 p ( vec_at [V3] line k )
+        ? > k 0 {
+            : V3 b2 ( vec_at [V3] line - k 1 )
+            : f long ( v3_len ( v3 - . p x . b2 x 0.0 - . p z . b2 z ) )
+            // (nor along a slope that it would have to be cut into)
+            : V3 aside ( v3 / - . b2 z . p z long 0.0 / - . p x . b2 x long )
+            ? < ( float_abs - ( world_height w + . p x * 8.0 . aside x + . p z * 8.0 . aside z ) ( world_height w - . p x * 8.0 . aside x - . p z * 8.0 . aside z ) ) * 16.0 + 0.20 * 0.55 ease {} { ^ none }
+        } {}
+        ( vec_put [V3] line k @ V3 { . p x y . p z } )
+        = k + k 1
+    }
+    ^ line
+}
+
+// The ground under a road made even, as those did who built it.
+@ road_level World w Road r → v {
+    : i m ( vec_len [V3] . r line )
+    ? < m 2 { ^ } {}
+    : i n . . w plan n
+    : f cell ( plan_cell . w plan )
+    : f half * 0.5 . . w plan size
+    // (so far that every place of the grid that bears it is even)
+    : f flat + + * 0.5 . r wide 0.8 * 0.75 cell
+    : f bank ? > . r round 0.0 7.0 4.0
+    : ~ Box3 all ( box3_none )
+    ~ p . r line { = all ( box3_grow all p ) }
+    : f room + + . r round flat bank
+    : i x0 ( __grid_at - . . all lo x room cell half n )
+    : i x1 ( __grid_at + . . all hi x room cell half n )
+    : i z0 ( __grid_at - . . all lo z room cell half n )
+    : i z1 ( __grid_at + . . all hi z room cell half n )
+    : ~ i j z0
+    ~ <= j z1 {
+        : ~ i i0 x0
+        ~ <= i0 x1 {
+            : f x - * cell # f i0 half
+            : f z - * cell # f j half
+            : ~ f far 1.0e9
+            : ~ f y 0.0
+            : ~ i k 1
+            ~ < k m {
+                : V3 a ( vec_at [V3] . r line - k 1 )
+                : V3 d ( v3_sub ( vec_at [V3] . r line k ) a )
+                : f t ( f_clamp / + * - x . a x . d x * - z . a z . d z ( f_max + * . d x . d x * . d z . d z 1.0e-9 ) 0.0 1.0 )
+                : f is ( v3_len ( v3 - x + . a x * t . d x 0.0 - z + . a z * t . d z ) )
+                ? < is far { = far is = y + . a y * t . d y } {}
+                = k + k 1
+            }
+            // (the place to turn on is as even, and lies at the height of the road's end)
+            : f off - ( v3_len ( v3 - x . . r end x 0.0 - z . . r end z ) ) - . r round * 0.5 . r wide
+            ? & > . r round 0.0 < off far { = y ( f_lerp . . r end y y ( f_smoothstep 0.0 8.0 off ) ) = far off } {}
+            : f was # f ( vec_at [f32] . w land + * j n i0 )
+            ( vec_put [f32] . w land + * j n i0 # f32 ( f_lerp y was ( f_smoothstep flat + flat bank far ) ) )
+            = i0 + i0 1
+        }
+        = j + j 1
+    }
+}
+
+@ __grid_at f a f cell f half i n → i { ^ # i ( f_clamp / + a half cell 0.0 # f - n 1 ) }
+
+// A road along a line that is given, `wide` metres wide, smooth where the land is uneven; it ends where it ends.
+@ road_along World w ( Vec V3 ) way f wide → Road {
+    : i n ( vec_len [V3] way )
+    : ~ ( Vec V3 ) line ( vec_with_cap [V3] n )
+    : ~ i k 0
+    ~ < k n {
+        : ~ f sum 0.0
+        : ~ f all 0.0
+        : ~ i j -4
+        ~ <= j 4 {
+            : i q + k j
+            ? & >= q 0 < q n { : V3 p ( vec_at [V3] way q ) : f share - 5.0 # f ? < j 0 - 0 j j = sum + sum * share ( world_surface w . p x . p z ) = all + all share } {}
+            = j + j 1
+        }
+        : V3 p ( vec_at [V3] way k )
+        ( vec_push [V3] line @ V3 { . p x + / sum all 0.15 . p z } )
+        = k + k 1
+    }
+    ^ @ Road { line wide ? > n 0 ( vec_at [V3] line - n 1 ) ( v3_zero ) 0.0 }
+}

@@ -94,7 +94,15 @@ Feet hold on slopes up to some 43 degrees; steeper ones one slides down, and off
 Nobody dies of it: after more than some four metres, or a fast slide, one lies where the ground has
 taken the speed, and gets up after a while, later the harder it was. Trunks and stones are in the way; what has
 fallen is stepped over, and what hangs in a neighbour gone under. C, held, sneaks: animals hear steps, from two
-metres off when one sneaks and from over twenty at a run. N turns the sound off. In water one wades, then swims; C, or swimming
+metres off when one sneaks and from over twenty at a run. N turns the sound off.
+
+Who begins on foot wakes in a tent. One road leads out of these woods; it comes in over an edge of the land and ends where
+lorries turn, two to four kilometres away. M is the map (wheel, + and − or two fingers make it larger), K the compass
+(wheel or a finger turn its dial), and the map does not say where one is.
+
+"From a map" makes a land of the picture of a topographic map with contours every five metres, drawn like the Finnish
+Maastokartta, 0.7 to 8.2 km across. The picture is kept by the server, in the folder that `--maps` names, and its world
+has a link that can be given on. What lies beyond the picture, where it is not square, is its mirror image.
 where one looks, dives.
 
 The map is a topographic one at 1:25 000 (four centimetres of the screen are a kilometre): contours
@@ -135,7 +143,7 @@ heights to stand on.
 
 ```toml
 [dependencies]
-world3d = "^0.5"
+world3d = "^0.6"
 scene3d = "^0.1"
 ```
 
@@ -178,6 +186,9 @@ $ `deps/world3d/src/studio.nu`
 | `src/fly_beasts.nu` | who lives there |
 | `src/fly_sound.nu` | what one hears there |
 | `src/fly_kept.nu` | going on where one was, kept in the browser |
+| `src/fly_tale.nu` | the tent one wakes in, and the road to be found |
+| `src/fly_hold.nu`, `src/hand.nu` | the compass, and the hand that holds it |
+| `src/mapped.nu` | lands out of maps that people bring, and where those are kept |
 
 The packages under it stand on their own: `scene3d` (the scene), `pathtrace` (light),
 `model3d` (files), `worldgen` (land and plants), `physics3d`, `fluid3d`, `video`,
