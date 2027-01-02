@@ -335,7 +335,7 @@ class Reader:
             # program's own generics, the ones with an `S_drop`, AGORA-2263)
             if len(info.targs) == 1 and (info.base in HANDLES_OF_ONE
                                          or info.cls == 0 and not self.plain_pair(info)
-                                         and (getattr(info, "lib", True) or info.base in self.drop_fns())):
+                                         and (getattr(info, "lib", True) or self.has_drop_fn(info.base))):
                 # a handle over one payload: `*` is the payload
                 self.prog.handle_elem[name] = self.conv(info.targs[0])
                 if info.base in SHARED_HANDLES:
@@ -354,12 +354,13 @@ class Reader:
             return ("named", name, ())
         return ("i",)
 
-    def drop_fns(self):
-        # the types that a function `S_drop` of the program releases
+    def has_drop_fn(self, base):
+        # does a function `S_drop` of the program, or an instance of it, release
+        # the type with this base name (which may have `__` in it)?
         if self._drop_fns is None:
-            names = [fn["name"] for fn in self.raw_fns] + list(self.prog.walk_sums)
-            self._drop_fns = {n.split("__")[0][:-5] for n in names if n.split("__")[0].endswith("_drop")}
-        return self._drop_fns
+            self._drop_fns = {n for n in [fn["name"] for fn in self.raw_fns] + list(self.prog.walk_sums) if "_drop" in n}
+        d = base + "_drop"
+        return any(n == d or n.startswith(d + "__") for n in self._drop_fns)
 
     def plain_pair(self, info):
         # a library struct that is no handle: the payload itself beside numbers

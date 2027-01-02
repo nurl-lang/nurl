@@ -50374,7 +50374,7 @@ unsafe @ core_flush i syms → v {
 // What the call's own answer says of its temporaries `temps`, said before the first of
 // them is released: a destructor may panic, and the journal then releases those still
 // registered. One that moved into the result, whole (`f|reg|bit`, where the answer is not
-// "own") or as what its part was copied from (`n|bit|kept`), is the result's from here;
+// "own"; `m|bit`, a literal's) or as what its part was copied from (`n|bit|kept`), is the result's from here;
 // an `inout` target the callee consumed (`z|…`) is empty. The other words, in order.
 @ __temps_settle i syms i cg s temps → s {
     : ~ s rest ( nurl_str_cat temps `` )
@@ -50394,11 +50394,14 @@ unsafe @ core_flush i syms → v {
                 : i fb ( nurl_str_find ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 ) `|` )
                 : s bit ( nurl_str_slice w + fb 3 - - ( nurl_str_len w ) fb 3 )
                 = moved ( __or_i1 cg moved ? == 0 ( nurl_str_len own0 ) bit ( __and_not cg bit own0 ) )
-            } { ? ( nurl_str_starts w `n|` ) {
-                    : s bk ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
-                    : i nb ( nurl_str_find bk `|` )
-                    = moved ( __or_i1 cg moved ( __and_not cg ( nurl_str_slice bk 0 nb ) ( nurl_str_slice bk + nb 1 - - ( nurl_str_len bk ) nb 1 ) ) )
-                } { ? ( nurl_str_starts w `z|` ) { ( __temp_place_empties w ) } { = out ( __words_join out w ) } } } }
+            } { ? ( nurl_str_starts w `m|` ) {
+                    : s mb ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
+                    = moved ( __or_i1 cg moved ? == 0 ( nurl_str_len own0 ) mb ( __and_not cg mb own0 ) )
+                } { ? ( nurl_str_starts w `n|` ) {
+                        : s bk ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
+                        : i nb ( nurl_str_find bk `|` )
+                        = moved ( __or_i1 cg moved ( __and_not cg ( nurl_str_slice bk 0 nb ) ( nurl_str_slice bk + nb 1 - - ( nurl_str_len bk ) nb 1 ) ) )
+                    } { ? ( nurl_str_starts w `z|` ) { ( __temp_place_empties w ) } { = out ( __words_join out w ) } } } } }
     }
     ( __temp_moved cg slot moved )
     ^ out
@@ -50479,7 +50482,7 @@ unsafe @ core_flush i syms → v {
         : ~ s reg ( str_first_word rest )
         = rest ( str_skip_word rest )
         ? ( nurl_str_starts reg `f|` ) { ( __temp_answer reg ( nurl_sym_get syms `__call_own0__` ) ) = reg ( nurl_str_cat `` `` ) } {}
-        ? ( nurl_str_starts reg `n|` ) { = reg ( nurl_str_cat `` `` ) } {}
+        ? | ( nurl_str_starts reg `n|` ) ( nurl_str_starts reg `m|` ) { = reg ( nurl_str_cat `` `` ) } {}
         // `r|id|cond|slot`: what a field of the argument's own replaced in the
         // place the callee wrote it back to (mem_ff_handed).
         ? ( nurl_str_starts reg `r|` ) {
@@ -79593,6 +79596,8 @@ unsafe @ __src_drop_comment_lines s text → s {
         // (A binding's value it holds moved in with it: __agg_arg_lend__,
         // mem_note_kept_arg, agora #172.)
         : ~ s __lit_copied ``
+        : ~ s __lit_moves ``
+        : ~ s __lit_nhb ``
         ? & ( __is_hown_ty __crt ) | != 0 ( nurl_sym_len2 syms call_name `__nurlfn` ) != 0 ( nurl_sym_len2 syms fname `__garity` ) {
             = __lit_hb T
             : ~ s __llo ( nurl_cg_reg cg )
@@ -79618,6 +79623,7 @@ unsafe @ __src_drop_comment_lines s text → s {
             : s __llb ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print __llb ) ( nurl_print ` = and i1 ` ) ( nurl_print __lnk0 ) ( nurl_print `, ` ) ( nurl_print __llo ) ( nurl_print `\n` )
             ( nurl_sym_def syms `__argtmp_one__` __llb ) = g_argtmp_set | g_argtmp_set 1
+            ? != 0 g_user_drop_seen { = __lit_moves ( nurl_str_cat ` m|` __llb ) } {}
             // (Where the result may be this literal or another argument, or is a part
             // of a literal that owns more beside it (an enum's box), no one can tell what is left to
             // release: refused at module end, as a call's temporary is there.
@@ -79640,7 +79646,8 @@ unsafe @ __src_drop_comment_lines s text → s {
             // value went in with it.)
             // (…or an option or a result, by its twin's drop, whatever it holds.)
             ? | | | ( __is_handle_ty at ) ( __nc_drop_ty at ) __lw_whole & != 0 ( nurl_str_starts at `{ i1, ` ) != 0 ( nurl_str_len ( __wrap_twin at ) ) {
-                = owned ( __words_join owned ( mem_temp_not_handed_back syms cg __llb at av call_name fname arg_idx shadowed ( __ty_holds_view_p __crt ) ) )
+                // (after the literal's registrations have ended: its destructor may panic)
+                = __lit_nhb ( mem_temp_not_handed_back syms cg __llb at av call_name fname arg_idx shadowed ( __ty_holds_view_p __crt ) )
             } {}
             ? ( __clone_supported __crt syms ) {
                 : s __llq ( nurl_cg_reg cg )
@@ -79665,7 +79672,7 @@ unsafe @ __src_drop_comment_lines s text → s {
         : ~ s __lit ``
         ? __lw_whole {
             : s __lwf ( __jthunk_of at )
-            : s __lwj ? != 0 ( nurl_str_len __lwf ) ( mem_journal_push_temp_fn cg at av ? __lw_moved __lnk __lnk0 __lwf ) ``
+            : s __lwj ? != 0 ( nurl_str_len __lwf ) ( nurl_str_cat ( mem_journal_push_temp_fn cg at av ? __lw_moved __lnk __lnk0 __lwf ) __lit_moves ) ``
             ? __lw_opt { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
             ( __dropifv_request at )
             = __lit ( __words_join __lwj ( nurl_str_cat4 `h|` __lnk ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) )
@@ -79712,7 +79719,7 @@ unsafe @ __src_drop_comment_lines s text → s {
                         = __cj ( nurl_cg_reg cg )
                         ( emit_sink_owner_select jc `i8*` __ce `null` __cj )
                     } {}
-                    = w ( nurl_str_cat3 ( mem_journal_push_cloenv cg __cj ) ` c|` __co )
+                    = w ( nurl_str_cat4 ( mem_journal_push_cloenv cg __cj ) __lit_moves ` c|` __co )
                 } {
                     // (An owned slice - a struct's slice field, an option's
                     // slice payload: its elements and buffer, by its parked
@@ -79721,7 +79728,7 @@ unsafe @ __src_drop_comment_lines s text → s {
                         : s __lsf ( __jthunk_of lty )
                         : s __lsj ? != 0 ( nurl_str_len __lsf ) ( mem_journal_push_temp_fn cg lty lval jc __lsf ) ``
                         ( __dropifv_request lty )
-                        = w ( nurl_str_cat3 __lsj ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` ( __park_ty lty ) `|` ) lval ) )
+                        = w ( nurl_str_cat4 __lsj __lit_moves ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` ( __park_ty lty ) `|` ) lval ) )
                     } { ? != 0 ( nurl_str_starts lty `{ i1, ` ) {
                             // (An option or a result field, as a whole literal one
                             // above.)
@@ -79729,11 +79736,11 @@ unsafe @ __src_drop_comment_lines s text → s {
                             : s __loj ? != 0 ( nurl_str_len __lof ) ( mem_journal_push_temp_fn cg lty lval jc __lof ) ``
                             ( gen_drop_for_type lty syms )
                             ( __dropifv_request lty )
-                            = w ( nurl_str_cat3 __loj ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` ( __park_ty lty ) `|` ) lval ) )
+                            = w ( nurl_str_cat4 __loj __lit_moves ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` ( __park_ty lty ) `|` ) lval ) )
                         } {
                             ( __handle_drop_ensure lty )
                             ( __dropifv_request lty )
-                            = w ( nurl_str_cat3 ( mem_journal_push_temp cg lty lval jc ) ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` lty `|` ) lval ) )
+                            = w ( nurl_str_cat4 ( mem_journal_push_temp cg lty lval jc ) __lit_moves ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` lty `|` ) lval ) )
                         } }
                 }
             }
@@ -79758,7 +79765,7 @@ unsafe @ __src_drop_comment_lines s text → s {
                 = __lit ( mem_gate_drop_words cg __lit ( __not_i1 cg views ) )
             } {}
         } {}
-        = owned ( __words_join owned __lit )
+        = owned ( __words_join ( __words_join owned __lit ) __lit_nhb )
     } {}
     // A temporary an inner call could not drop (it returned a view of
     // it: `( string_data ( mk ) )`) lives until this call is done —
@@ -80261,7 +80268,7 @@ unsafe @ __src_drop_comment_lines s text → s {
     : ~ s rest ( nurl_str_cat words `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? == 0 ( nurl_str_starts w `j|` ) { = out ( __words_join out w ) } {}
+        ? & == 0 ( nurl_str_starts w `j|` ) == 0 ( nurl_str_starts w `m|` ) { = out ( __words_join out w ) } {}
     }
     ^ out
 }
