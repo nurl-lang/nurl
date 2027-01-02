@@ -19,7 +19,7 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   it runs destructors of the program's own and no other code of it (`p` on its
   `ty` line).
 
-- **nurl-cert checks a function that gives an owner's field a name**
+- **nurl-cert 0.33.46 checks a function that gives an owner's field a name**
   (AGORA-2252), `: ( Vec String ) l . b lines`, and then reads it, loops over
   it or grows it. Every such function was assumed, and
   so was one that copies a field of plain numbers, `: Mode m . cfg mode`.
@@ -71,8 +71,9 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   earlier release as well. The next release is for them, and `docs/LIMITATIONS.md`
   says how to stay clear of each: AGORA-2263 (a value with a destructor and no copy,
   handed back through several calls), AGORA-2270 (what a closure, a `% Drop` or a
-  handle does to a value that is viewed), AGORA-2274 (such a value in a literal within
-  a literal), AGORA-2276 (one `inout` place given away twice).
+  handle does to a value that is viewed), AGORA-2274 (a value
+  with a destructor in a literal within a literal; written straight into a call it
+  is not released, a leak), AGORA-2276 (one `inout` place given away twice).
 - **Leaks where a panic is caught by `recover`** (AGORA-2255): what a closure, or an
   argument made for the same call, holds can be lost. Nothing is read or freed wrongly.
 - **Right programs that are refused**: as in 0.109.2 (AGORA-1894, the form of
