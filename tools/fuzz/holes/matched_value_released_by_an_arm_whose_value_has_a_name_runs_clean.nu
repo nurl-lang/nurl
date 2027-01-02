@@ -4,14 +4,23 @@
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 
-: ~ i g_made 0
+// Each value has a bit of its own, so that one release too many cannot make up for one too few.
+: ~ i g_next 1
 : ~ i g_gone 0
+: ~ i g_twice 0
 
-: H { i n String s }
+: H { i n i bit String s }
 
-% Drop H { @ drop H h → v { = g_gone + g_gone . h n } }
+% Drop H { @ drop H h → v {
+        ? != 0 & g_gone . h bit { = g_twice + g_twice 1 } {}
+        = g_gone | g_gone . h bit
+    } }
 
-@ mk i n → H { = g_made + g_made n ^ @ H { n ( string_from `a text that is long enough` ) } }
+@ mk i n → H {
+    : i b g_next
+    = g_next * g_next 2
+    ^ @ H { n b ( string_from `a text that is long enough` ) }
+}
 
 @ id [A] A x → A { ^ x }
 
@@ -48,6 +57,6 @@ $ `stdlib/core/string.nu`
     }
     { : H z l = sum + sum . z n }
     ( nurl_println_int sum )
-    ? != g_made g_gone { ( nurl_eprintln `probe check failed: a value was released twice, or never` ) ^ 1 } {}
+    ? | != g_twice 0 != g_gone - g_next 1 { ( nurl_eprintln `probe check failed: a value was released twice, or never` ) ^ 1 } {}
     ^ 0
 }
