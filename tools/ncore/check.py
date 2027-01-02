@@ -9537,6 +9537,8 @@ class FnCheck:
             sunk_in = any(op[0] == "v" and not op[2] and op[1] in self.pidx
                           and self.fn.modes[self.pidx[op[1]]] == "sink"
                           and (self.ty_of_field(ty, variant, i) or ("?",))[0] not in VIEW_TYPES
+                          # (…not a number, `@ put [A] sink A a H h`: it owns nothing)
+                          and self.T.owning(self.ty_of_field(ty, variant, i) or ("?",))
                           for i, op in enumerate(ops))
             # (…as does a copy codegen made of a field it was given lent, AGORA-1577)
             copied_in = dest_vid in self.ret_aggs and getattr(self.fn.vars[dest_vid], "aggcopy", False)
