@@ -220,6 +220,8 @@ $ `fly.nu`
     ~ a . m marks {
         : V3 q ( __on_map m . a x . a y )
         : i seed + & id 1048575 * 17 at
+        // (a land has so many at most, whatever its map shows)
+        ? >= ( vec_len [Boulder] stones ) BOULDERS_MOST { break } {}
         ? == . a kind MARK_STONE { ( boulder_alone stones w people roads . q x . q z seed ) } { ( boulder_field stones w people roads . q x . q z ( rand_between seed 3 4.5 8.5 ) seed ) }
         = at + at 1
     }

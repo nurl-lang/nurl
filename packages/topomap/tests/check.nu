@@ -130,6 +130,8 @@ $ `src/topomap.nu`
         ~ < k 197 { ? | < k 101 > k 120 { ( dot im + 120 k 300 ( v3_zero ) 1.0 ) ( dot im + 120 k 301 ( v3_zero ) 1.0 ) } {} = k + k 1 }
         = k 0
         ~ < k 22 { ( dot im + 220 k 300 ( v3_zero ) 1.0 ) ( dot im + 220 k 301 ( v3_zero ) 1.0 ) = k + k 1 }
+        = k 200
+        ~ < k 500 { ( dot im k + 30 / - k 307 6 ( v3_zero ) 1.0 ) ( dot im k + 31 / - k 307 6 ( v3_zero ) 1.0 ) = k + k 1 }
         = k 0
         ~ < k 12 { ( dot im 500 + 300 k ( v3_zero ) 1.0 ) ( dot im + 500 k 311 ( v3_zero ) 1.0 ) = k + k 1 }
     } {}
@@ -173,17 +175,37 @@ $ `src/topomap.nu`
 // The place of a dot of the picture.
 @ place TopoMap m i x i y → i { ^ + * + / . m fine 2 * y . m fine . m w + / . m fine 2 * x . m fine }
 
-// Do two ways, not both of them red, have the very same point close to a place?
-@ joined ( Vec MapWay ) net f x f y → b {
+// Do two ways have the very same point close to a place, one of them red if `red`, and else both of them not?
+@ joined ( Vec MapWay ) net f x f y b red → b {
     : ~ i i0 0
     ~ < i0 ( vec_len [MapWay] net ) {
         ~ p . ( vec_at [MapWay] net i0 ) line {
             ? & < ( float_abs - . p x x ) 5.0 < ( float_abs - . p y y ) 5.0 {
                 : ~ i j + i0 1
-                ~ < j ( vec_len [MapWay] net ) { ~ q . ( vec_at [MapWay] net j ) line { ? & & | ! . ( vec_at [MapWay] net i0 ) main ! . ( vec_at [MapWay] net j ) main == . p x . q x == . p y . q y { ^ T } {} } = j + j 1 }
+                ~ < j ( vec_len [MapWay] net ) {
+                    : b a_red . ( vec_at [MapWay] net i0 ) main
+                    : b b_red . ( vec_at [MapWay] net j ) main
+                    ? ? red != a_red b_red & ! a_red ! b_red { ~ q . ( vec_at [MapWay] net j ) line { ? & == . p x . q x == . p y . q y { ^ T } {} } } {}
+                    = j + j 1
+                }
             } {}
         }
         = i0 + i0 1
+    }
+    ^ F
+}
+
+// Does a way go over a column near a place, from one of its points to the next?
+@ goes_over ( Vec MapWay ) net f x f y → b {
+    ~ a net {
+        : ( Vec V2 ) line . a line
+        : ~ i j 1
+        ~ < j ( vec_len [V2] line ) {
+            : V2 p ( vec_at [V2] line - j 1 )
+            : V2 q ( vec_at [V2] line j )
+            ? & & <= * - . p x x - . q x x 0.0 != . p x . q x < ( float_abs - y + . p y * - . q y . p y / - x . p x - . q x . p x ) 2.5 { ^ T } {}
+            = j + j 1
+        }
     }
     ^ F
 }
@@ -247,11 +269,12 @@ $ `src/topomap.nu`
     : ~ b apart F
     ~ a net {
         ? . a main { = reds + reds 1 } {}
-        ~ q . a line { ? & & ! . a main > . q x 327.0 > ( float_abs - . q y 410.0 ) 8.0 { = apart T } {} }
+        ~ q . a line { ? & & ! . a main > . q x 327.0 > . q y 100.0 { = apart T } {} }
     }
     ( say & >= reds 1 ! apart `a road is one road, its edges and letters are none` )
-    ( say & ( joined net 318.0 410.0 ) ( joined net 318.0 300.0 ) `a track meets the road it crosses, and the one that leads to it` )
+    ( say & ( joined net 318.0 410.0 T ) ( joined net 318.0 300.0 F ) `a track meets the road it crosses, and the one that leads to it` )
     ( say ( passes net 318.5 334.0 ) `and goes on under what is printed over it` )
+    ( say ( goes_over net 310.0 30.5 ) `as does one that runs aslant under a kilometre's cross` )
     : TopoMap again ( topo_read marred 0.0 5.0 )
     : ~ b same T
     : ~ i k 0

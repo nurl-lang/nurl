@@ -68,6 +68,9 @@ $ `cliffs.nu`
 
 : i GAP 14
 
+// …and where both halves look straight at each other: a way aslant under a kilometre's cross loses so much.
+: i GAP_STRAIGHT 26
+
 // The nearest place of another way round a place, no more than `r` away, or -1. `whose`: by places, the number of the way
 // there and one.
 @ __other_near ( Vec i32 ) whose i w i h i q i own i r → i {
@@ -168,10 +171,10 @@ $ `cliffs.nu`
             : f dx # f - % . b2 place w % . a place w
             : f dy # f - / . b2 place w / . a place w
             : f far ( f_max 1.0e-9 ( float_sqrt + * dx dx * dy dy ) )
-            ? & & < far # f GAP == # i ( vec_at [u] used j ) 0 & != . a at . b2 at == . ( vec_at [_Stretch] all . a at ) main . ( vec_at [_Stretch] all . b2 at ) main {
+            ? & & < far # f GAP_STRAIGHT == # i ( vec_at [u] used j ) 0 & != . a at . b2 at == . ( vec_at [_Stretch] all . a at ) main . ( vec_at [_Stretch] all . b2 at ) main {
                 : f ahead / + * dx . . a looks x * dy . . a looks y far
                 : f back / - 0.0 + * dx . . b2 looks x * dy . . b2 looks y far
-                ? & & > ahead 0.8 > back 0.8 < far least { = least far = best j } {}
+                ? & & > ahead ? < far # f GAP 0.8 0.95 > back ? < far # f GAP 0.8 0.95 < far least { = least far = best j } {}
             } {}
             = j + j 1
         }

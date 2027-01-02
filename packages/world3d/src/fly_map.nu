@@ -14,7 +14,7 @@ float soft(vec2 p) { vec2 q = clamp((p / land.x + 0.5) * (land.y - 1.0), vec2(1.
     float h = 0.0; for (int b = 0; b < 4; b++) { for (int a = 0; a < 4; a++) { h += wx[a] * wy[b] * texelFetch(u_from, i + ivec2(a - 1, b - 1), 0).r; } } return h; }
 float line(float f, float wide) { float g = max(length(vec2(dFdx(f), dFdy(f))), 1e-6); return 1.0 - smoothstep(wide - 0.5, wide + 0.5, abs(fract(f - 0.5) - 0.5) / g); }
 // (on the land of a map somebody brought: is there the face of a cliff?)
-float face(vec2 p) { return u_drawn * smoothstep(0.90, 0.97, textureLod(t_kinds, to_uv(p), 0.0).x); }
+float face(vec2 p) { return u_drawn * smoothstep(0.945, 0.985, textureLod(t_kinds, to_uv(p), 0.0).x); }
 void main() {
     vec2 p = ((gl_FragCoord.xy + u_tile) / u_px - 0.5) * land.x; float h = soft(p); float m = land.x / u_px; vec2 up = vec2(dFdx(h), dFdy(h)) / m; float steep = length(up);
     vec4 k = textureLod(t_kinds, to_uv(p), 1.0); vec4 nm = textureLod(t_normal, to_uv(p), 1.0); vec2 s = texture(t_site, p / land.x + 0.5).rg; float wood = smoothstep(0.25, 0.42, nm.a);
