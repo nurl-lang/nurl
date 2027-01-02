@@ -10,6 +10,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.109.3] — 2027-01-02
+
+### Added
+
+- **nurl-cert 0.33.43 checks code over an `Arc` or a `Locked` whose value has a
+  `% Drop`** (AGORA-2235). `nurlc --emit-core` says of such a handle that ending
+  it runs destructors of the program's own and no other code of it (`p` on its
+  `ty` line).
+
+- **nurl-cert checks a function that gives an owner's field a name**
+  (AGORA-2252), `: ( Vec String ) l . b lines`, and then reads it, loops over
+  it or grows it. Every such function was assumed, and
+  so was one that copies a field of plain numbers, `: Mode m . cfg mode`.
+
+### Changed
+
+- **The core IR is of format 7** (AGORA-2245): a `sum` line says `sharew=1` of a
+  function that changes in place what an `Arc` shares or a `% Frozen` handle
+  lends, itself or through what it calls.
+
+### Fixed
+
+- **nurl-cert no longer refuses a function that hands on a lookup of numbers**
+  (AGORA-2244): `^ ( vec_get [Point] v k )`, Point a struct of numbers. `nurlc
+  --emit-core` said that the result is a borrow of `v`; of numbers alone it
+  lends nothing.
+
+- **nurl-cert 0.33.45: `certify --core-only` accepted a data race** (AGORA-2245):
+  a number written into what an `Arc` shares while another thread reads it.
+  nurlc refuses that program, and so does nurl-cert now on its core IR alone.
+
+- **nurl-cert no longer refuses a program that appends text to a matched
+  payload and reads it after** (AGORA-2167):
+  `?? o { T r → { ( string_push_str r `bc` ) = n ( string_len r ) } … }`.
+
+- **nurl-cert 0.33.44 refuses fewer correct programs** (AGORA-2258): a closure
+  that puts a captured value into a struct, a slice of one field read after a
+  call that stores a number into another, and raw text out of a struct that
+  holds a `HashMap`.
+
+- **`certify` refused a function that hands on lent text if the one that lends
+  it was defined below** (AGORA-2266): `@ g M m → s { ^ ( f m ) }` above `f`.
+  `nurlc --emit-core` says `ret_unowned=1` of it in either order now. Compiled
+  code does not change.
+
+- **nurl-cert 0.33.45 accepts a function whose raw text is its own on some
+  calls and a parameter's on others** (AGORA-2267), and its term of a program
+  with text out of a parameter is built by Lean's kernel. `nurlc --emit-core`
+  says `retdyn=1`, `retost=1` and `lkind` of the first. Compiled code does not
+  change.
+
+### Security
+
+- **`map_iter` over a map whose keys or values own memory hands out copies** (AGORA-2270), as its description says and as `map_keys` and `map_values` do. It handed out the map's own: each key and value was released twice, by the pair and by the map, in an ordinary program with a `HashMap` of `String` keys. In v0.107.1 to v0.109.2 at least. Nothing changes for keys and values that own nothing.
+
+### Known issues
+
+- **Rare shapes of safe code can still read or release a value wrongly**, in every
+  earlier release as well. The next release is for them, and `docs/LIMITATIONS.md`
+  says how to stay clear of each: AGORA-2263 (a value with a destructor and no copy,
+  handed back through several calls), AGORA-2270 (what a closure, a `% Drop` or a
+  handle does to a value that is viewed), AGORA-2274 (such a value in a literal within
+  a literal), AGORA-2276 (one `inout` place given away twice).
+- **Leaks where a panic is caught by `recover`** (AGORA-2255): what a closure, or an
+  argument made for the same call, holds can be lost. Nothing is read or freed wrongly.
+- **Right programs that are refused**: as in 0.109.2 (AGORA-1894, the form of
+  AGORA-2220, some closures whose capture has a `% Drop`).
+- **A large program of many small calls runs a few per cent slower built in parts**
+  than built whole (AGORA-2115, AGORA-1765); `NURL_SPLIT=0` builds it whole.
+
 ## [0.109.2] — 2027-01-01
 
 ### Added
