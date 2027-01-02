@@ -199,7 +199,7 @@ theorem derive_freshE_any {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {k :
     obtain ⟨hk0, Er, hEr, hm⟩ := hpd d0 hd0
     refine ⟨?_, Er, hEr, hm⟩
     rcases hk0 with h0 | h0 | h0 | h0 | h0 <;> rcases hk with rfl | rfl | rfl <;>
-      first | (simp [h0, comp]; done) | (cases hk' : d0.kind <;> simp_all [comp, Kind.isFld])
+      first | (simp [h0, comp]; done) | (obtain ⟨p, h0⟩ := Kind.isFld_iff h0; simp [h0, comp])
 
 /-- Agora #909: a structural borrow of a `Vec` taken from a fresh source
     reaches only the frame's own blocks. -/
@@ -228,7 +228,7 @@ theorem derive_freshE {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {t : Ty}
     obtain ⟨hk0, Er, hEr, hm⟩ := hpd d0 hd0
     refine ⟨?_, Er, hEr, hm⟩
     rcases hk0 with h0 | h0 | h0 | h0 | h0 <;> rcases hk with rfl | rfl | rfl <;>
-      first | (simp [h0, comp]; done) | (cases hk' : d0.kind <;> simp_all [comp, Kind.isFld])
+      first | (simp [h0, comp]; done) | (obtain ⟨p, h0⟩ := Kind.isFld_iff h0; simp [h0, comp])
 
 /-- AGORA-909: a field read's path, `projDeps`, of a fresh source: the
     source's own slot, if it is the frame's, or a fresh borrow's path. -/

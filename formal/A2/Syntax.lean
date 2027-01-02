@@ -1545,6 +1545,9 @@ def Kind.isFld : Kind → Bool
 
 @[simp] theorem Kind.isFld_fld (p : List Bool) : (Kind.fld p).isFld = true := rfl
 
+theorem Kind.isFld_iff {k : Kind} (h : k.isFld = true) : ∃ p, k = .fld p := by
+  cases k <;> first | exact ⟨_, rfl⟩ | cases h
+
 @[simp] theorem Kind.moved_self : Kind.self.moved = .self := rfl
 @[simp] theorem Kind.moved_inner : Kind.inner.moved = .inner := rfl
 @[simp] theorem Kind.moved_view : Kind.view.moved = .view := rfl

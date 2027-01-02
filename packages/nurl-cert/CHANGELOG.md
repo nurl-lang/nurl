@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.48] — 2027-01-02
+
+### Fixed
+
+- **A view of one field of a struct, read after a function changed another field, is proved** (AGORA-2282): `: s v ( string_data . p a )`, then `( grow p )`, where `grow` takes `p` and pushes into its field `b`, then `( nurl_str_len v )`. certify refused it. Such a parameter's bound in the term is now `.inout (.dropFld [[true, false]])`, the paths of the fields the function changes, itself or by what it hands the struct on to, and the checker proves the bound of the function's body. A function that gives the struct or a field of it another value, or whose lines are not all understood, keeps the bound of the whole.
+
 ## [0.33.47] — 2027-01-02
 
 ### Fixed

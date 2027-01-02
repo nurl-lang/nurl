@@ -522,7 +522,9 @@ partial def write (c : Name) (ls : List Level) : M (Option Name) := do
     let r ← attempt do
       let new ← make cur
       if new == cur then return (cur, proof)
-      let nm := name.str what
+      -- (a step of this proof alone, private: a module that imports the form
+      -- does not load it)
+      let nm := mkPrivateName env (name.str what)
       addSame nm new cur
       return (new, ← mkEqTrans (.const nm []) proof)
     match r with
