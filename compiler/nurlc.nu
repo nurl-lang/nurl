@@ -43118,7 +43118,19 @@ inline @ st_nextv i st i v → i {
     // (…on some runs only, where a `^` of it hands back a value of its own:
     // asked of the sites themselves, one that is missed leaks at the caller.)
     : i does ? < g_rs_of 0 0 ( im_get g_rs_of f 0 )
-    ^ ? & == 0 ( sm_word sm SM_MIXED ) == 0 & does | | RS_OWN RS_COPY RS_COPYIF 2 3
+    ? | != 0 ( sm_word sm SM_MIXED ) != 0 & does | | RS_OWN RS_COPY RS_COPYIF { ^ 3 } {}
+    // (…nor is a parameter with no copy handed back by a `^` that hands back nothing,
+    // `? c { ^ @ ?H { F } } {}  ^ @ ?H { T ? d a a }`: a temporary given for it is released
+    // on those runs. AGORA-2263)
+    ? && != 0 & does RS_NONE ! ( et_copyable ( et_of rt ) ) {
+        : ~ i k 0
+        ~ < k n {
+            : i t ( sm_at sm SM_LENDS k )
+            ? && == ( tp_at t 3 1 ) 0 == ( tp_at t 3 2 ) LK_HANDLE { ^ 3 } {}
+            = k + k 1
+        }
+    } {}
+    ^ 2
 }
 
 @ eng_sites_by_fn → v {
@@ -44031,7 +44043,11 @@ inline @ st_nextv i st i v → i {
     ? == ( nurl_str_get ty - n 1 ) 42 { ^ F } {}
     : s base ( __lty_base_name ty )
     : s f ( nurl_sym_get2 g_vis_syms base `__src_file` )
-    ? == 0 ( nurl_str_len f ) { ^ T } {}
+    ? == 0 ( nurl_str_len f ) {
+        // (A generic's file is known by another table.)
+        : s gf ( nurl_sym_get2 g_generic_struct_syms base `__sfile` )
+        ^ || == 0 ( nurl_str_len gf ) ( bck_trusted_file gf )
+    } {}
     ^ ( bck_trusted_file f )
 }
 
@@ -50394,6 +50410,14 @@ unsafe @ core_flush i syms → v {
     ? || == 0 ( nurl_str_len slot ) == 0 ( nurl_str_len moved ) { ^ v } {}
     : s own ( nurl_sym_get2 g_fn_escapes slot `__jtown` )
     ? == 0 ( nurl_str_len own ) { ^ v } {}
+    // (a closure's environment: null where it is another's now)
+    ? != 0 ( nurl_str_starts own `env|` ) {
+        : s env ( nurl_str_slice own 4 - ( nurl_str_len own ) 4 )
+        : s left ( nurl_cg_reg cg )
+        ( emit_sink_owner_select moved `i8*` `null` env left )
+        ( nurl_print `  store i8* ` ) ( nurl_print left ) ( nurl_print `, ptr ` ) ( nurl_print slot ) ( nurl_print `\n` )
+        ^ v
+    } {}
     : s now ( __and_not cg own moved )
     ( nurl_print `  store i1 ` ) ( nurl_print now ) ( nurl_print `, ptr ` ) ( nurl_print ( __jt_flag slot ) ) ( nurl_print `\n` )
 }
@@ -79635,11 +79659,13 @@ unsafe @ __src_drop_comment_lines s text → s {
         // destructor runs, then its fields go (its drop glue). Dropped
         // field by field, a `( rd @ Conn { … } )` handed to a reader
         // released the fields and never ran Conn's destructor (agora #760).
-        // (Journaled while the call runs, as a call's temporary is.)
+        // (Journaled while the call runs, as a call's temporary is: the caller's until it
+        // returns, where the callee hands it back, too. Left out there, what the literal
+        // owns was released by no one when a later argument panicked. AGORA-2263)
         : ~ s __lit ``
         ? __lw_whole {
             : s __lwf ( __jthunk_of at )
-            : s __lwj ? != 0 ( nurl_str_len __lwf ) ( mem_journal_push_temp_fn cg at av __lnk __lwf ) ``
+            : s __lwj ? != 0 ( nurl_str_len __lwf ) ( mem_journal_push_temp_fn cg at av ? __lw_moved __lnk __lnk0 __lwf ) ``
             ? __lw_opt { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
             ( __dropifv_request at )
             = __lit ( __words_join __lwj ( nurl_str_cat4 `h|` __lnk ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) )
@@ -79661,6 +79687,7 @@ unsafe @ __src_drop_comment_lines s text → s {
                 ( nurl_print `  ` ) ( nurl_print lc ) ( nurl_print ` = and i1 ` ) ( nurl_print __lnk ) ( nurl_print `, ` ) ( nurl_print lcond ) ( nurl_print `\n` )
             } {}
             ? ( seq lty `!moved` ) { continue } {}
+            : s jc ? ( seq __lnk __lnk0 ) lc ? ( seq lcond `1` ) __lnk0 ( __and_i1 cg __lnk0 lcond )
             : ~ s w ``
             // A heap box an enum literal's payload went into (gen_agg_lit):
             // freed, what it holds released by its own entry.
@@ -79680,28 +79707,33 @@ unsafe @ __src_drop_comment_lines s text → s {
                     // (Journaled while the call runs, its registration ended
                     // just before the drop: the literal's field is the caller's
                     // until the call returns, agora #131.)
-                    = w ( nurl_str_cat3 ( mem_journal_push_cloenv cg __co ) ` c|` __co )
+                    : ~ s __cj __co
+                    ? ! ( seq jc lc ) {
+                        = __cj ( nurl_cg_reg cg )
+                        ( emit_sink_owner_select jc `i8*` __ce `null` __cj )
+                    } {}
+                    = w ( nurl_str_cat3 ( mem_journal_push_cloenv cg __cj ) ` c|` __co )
                 } {
                     // (An owned slice - a struct's slice field, an option's
                     // slice payload: its elements and buffer, by its parked
                     // name - agora #841.)
                     ? ( __owned_slice_ty lty ) {
                         : s __lsf ( __jthunk_of lty )
-                        : s __lsj ? != 0 ( nurl_str_len __lsf ) ( mem_journal_push_temp_fn cg lty lval lc __lsf ) ``
+                        : s __lsj ? != 0 ( nurl_str_len __lsf ) ( mem_journal_push_temp_fn cg lty lval jc __lsf ) ``
                         ( __dropifv_request lty )
                         = w ( nurl_str_cat3 __lsj ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` ( __park_ty lty ) `|` ) lval ) )
                     } { ? != 0 ( nurl_str_starts lty `{ i1, ` ) {
                             // (An option or a result field, as a whole literal one
                             // above.)
                             : s __lof ( __jthunk_of lty )
-                            : s __loj ? != 0 ( nurl_str_len __lof ) ( mem_journal_push_temp_fn cg lty lval lc __lof ) ``
+                            : s __loj ? != 0 ( nurl_str_len __lof ) ( mem_journal_push_temp_fn cg lty lval jc __lof ) ``
                             ( gen_drop_for_type lty syms )
                             ( __dropifv_request lty )
                             = w ( nurl_str_cat3 __loj ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` ( __park_ty lty ) `|` ) lval ) )
                         } {
                             ( __handle_drop_ensure lty )
                             ( __dropifv_request lty )
-                            = w ( nurl_str_cat3 ( mem_journal_push_temp cg lty lval lc ) ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` lty `|` ) lval ) )
+                            = w ( nurl_str_cat3 ( mem_journal_push_temp cg lty lval jc ) ` ` ( nurl_str_cat4 `h|` lc ( nurl_str_cat3 `|` lty `|` ) lval ) )
                         } }
                 }
             }
@@ -82187,6 +82219,9 @@ unsafe @ __src_drop_comment_lines s text → s {
     ( nurl_print `  ` ) ( nurl_print js ) ( nurl_print ` = alloca i8*\n` )
     ( nurl_print `  store i8* ` ) ( nurl_print env ) ( nurl_print `, ptr ` ) ( nurl_print js ) ( nurl_print `\n` )
     ( nurl_print `  call void @nurl_journal_push_drop2(ptr ` ) ( nurl_print js ) ( nurl_print `, ptr null, ptr @nurl_jdrop_cloenv)\n` )
+    // (No flag beside it: the slot itself says so, __temp_moved. Register names are a
+    // function's own, so the entry of another one is there otherwise. AGORA-2275)
+    ? != 0 g_user_drop_seen { ( nurl_sym_def g_fn_escapes ( nurl_str_cat js `__jtown` ) ( nurl_str_cat `env|` env ) ) } {}
     ^ ( nurl_str_cat `j|` js )
 }
 

@@ -20,13 +20,21 @@
     where the function takes the parameter over on another path;
   - what a call lends out of a literal around a `sink` parameter, `^ ( first @ B { a } )`;
   - a part that a call lends of a choice of two temporaries, behind another argument that is a
-    call: `( second ( id [H] h ) ? c ( two ) ( two ) )`.
+    call: `( second ( id [H] h ) ? c ( two ) ( two ) )`;
+  - a literal of a borrowed String or Vec and a parameter with no copy that goes back through a
+    call, `^ ( id [R] @ R { b h } )`: the String is copied into it, and was released by no one, or
+    `h` twice. `^ @ R { b h }` is as before, and so is the call where `h` is a `sink`.
 
   A program that is refused hands back the owner itself, makes the second value anew, binds the
   temporary to a name first, or hands back a literal of its own on each arm.
   A temporary that a function hands back by a name that ended in a block goes on with the result;
   its destructor ran before the result was read.
-  A literal given to a call, `( id [R] @ R { b h } )`, with a borrowed String or Vec `b` and a
-  parameter `h` with no copy, takes `h` over: `b` is copied into it, and it is released whole. The
-  copy leaked, or `h` was released twice. A caller that reads `h` after such a function is told
-  that it was moved.
+  A generic struct of the program's own, `: Pair [A] { A a H h }`, is read as its fields. It was
+  read as a handle of the library's, and a parameter with no copy in one that went through a
+  call was released twice.
+  A literal given to a call that may hand it back is released where a later argument, or the call
+  itself, panics under `recover`.
+  A temporary given to a function that hands it back by an arm, `^ @ ?H { T ? c a b }`, is released
+  on the runs the function hands back none.
+  A literal around a closure given to a `sink` parameter builds: in some functions the compiler
+  wrote a module that LLVM refused.
