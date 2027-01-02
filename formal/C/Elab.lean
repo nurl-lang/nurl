@@ -5146,6 +5146,48 @@ def frozenB (c : Ctx) (k : Nat) : Bool :=
     (c.cl.dtorF ty).isSome || (!bitB fl 1 && !bitB fl 2 && !sinkP c.sum j && (changeOf c.sum j).isNone)
   | _ => false
 
+/-- (AGORA-2282, the translator's `__hands_name`) Does the line `l` hand the
+    variable `w`, its `q`-th word, a name for a place in another, to a function
+    of the program that changes what it is handed? That one is marked and
+    changes it through a borrow, which A2 takes for a change of the name's whole
+    root (`thruEff`). -/
+def handsName (c : Ctx) (l : List W) (q : Nat) (w : W) : Bool :=
+  let w0 := l.headD 0
+  let ci := if w0 == kLet && l.getD 2 0 == kCall then 3 else if w0 == kEval && l.getD 1 0 == kCall then 2 else 0
+  ci != 0 && Nat.ble (ci + 2) q && (vref w).isSome && (canonP c 16 (wordOf w)).containsK 47 &&
+    match c.prog.findK? (·.name == l.getD ci 0) with
+    | some fn => changedB (sumOf c.tops fn.name) (q - (ci + 2)) || 
+        ((lastVar fn.rvars (q - (ci + 2))).mapK fun v => bitB v.2.2.1 1).getD false
+    | none => false
+
+/-- (AGORA-2282, the translator's `__handed_deep`) Is the name `k` for a field,
+    or one for a place in it, handed so inside a loop or a branch begun after it
+    was bound? After the call A2 knows the name's loan less well, in the struct
+    and no longer in which field, and where the ways meet again it has to be what
+    it was: such a name is read step by step (`stepwise`), its loan of the whole
+    struct from the start. -/
+def handedDeepB (c : Ctx) (k : Nat) : Bool :=
+  let kp := canonP c 16 (wordOf (varW k))
+  (c.body.foldlK (fun (st : Bool × Bool × Nat) l =>
+    if st.1 then st else
+    let w0 := l.headD 0
+    if !st.2.1 then (false, w0 == kLet && l.getD 2 0 == kUse && idOf (l.getD 1 0) == some k, 0)
+    else if w0 == kScope || w0 == kIf || w0 == kLoop || w0 == kMatch || w0 == kForeach || w0 == kDefer then (false, true, st.2.2 + 1)
+    else if w0 == kEnd then (false, true, st.2.2 - 1)
+    else if st.2.2 == 0 then st
+    else (l.zipIdx.anyK fun e => handsName c l e.2 e.1 && aboveB kp (canonP c 16 (wordOf e.1)), true, st.2.2)) (false, false, 0)).1
+
+/-- The field that `readPath` has read last, read instead by `.fst` and `.snd`,
+    a fresh variable a step but the first. -/
+def stepwise (r : List (Nat × Rhs) × Nat) : M (List (Nat × Rhs) × Nat) :=
+  match r.1 with
+  | [(x, .field (b :: p) y)] => do
+    let (pre, z) ← p.foldlM (fun (acc : List (Nat × Rhs) × Nat) b => do
+      let z ← M.fresh
+      pure (acc.1 ++ [(z, if b then .snd acc.2 else .fst acc.2)], z)) ([(x, if b then .snd y else .fst y)], x)
+    pure (pre, z)
+  | _ => pure r
+
 /-- (AGORA-2252, the translator's `__undisturbed`) After the name `k` for a
     field is bound, does nothing but what it names change in the struct that
     holds the field? A loan in the term is of the field where the struct is the
@@ -5165,7 +5207,8 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
     | some (r, kd, fl, _) => kd == 0 || bitB fl 12 || (kd == 2 && c.body.anyK fun l =>
         l.headD 0 == kLet && l.getD 2 0 == kAgg && idOf (l.getD 1 0) == some r)
     | none => false
-  let kl := loanP c 16 (wordOf (varW k))
+  let whole := (kr.mapK fun r => wordOf (varW r)).getD []
+  let kl := if handedDeepB c k then whole else loanP c 16 (wordOf (varW k))
   let sep (a b : List Nat) : Bool := owner && !aboveB a b && !aboveB b a
   -- (the places that change, and every place of the struct that is lent, each
   -- with what the term lends it from)
@@ -5213,8 +5256,10 @@ def undisturbedB (c : Ctx) (k : Nat) : Bool :=
               | none => false)
             if !own then
               (if (chg && !meetsB hs p false) || (q == 1 && w0 == kAssign && !meetsB hs p true) then none
-               else some (apart, chs, lts))
-            else if chg && !same && !sep pl kl then none
+               else some (apart, chs, lts)) else
+            -- (a name handed on: a change of the whole struct, in the term)
+            let pl := if chg && handsName c l q wk then whole else pl
+            if chg && !same && !sep pl kl then none
             else if q == 1 && w0 == kAssign && !aboveB p kp && !same then none
             else some (apart, if chg then (p, pl) :: chs else chs, lts)) (some (apart, chs, lts)) with
       | none => false
@@ -5278,7 +5323,8 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
         let (np, nx) ← anyNumsS ((tyOf c.cl ft).getD .int)
         pure (pre ++ (r, .fst x) :: np, .var nx)
       else if !asg && (match dest with | some d => fieldNameB c d ft | none => false) then do
-        let (pre, x) ← fieldTemp c w
+        let r ← fieldTemp c w
+        let (pre, x) ← (if (dest.mapK (handedDeepB c)).getD false then stepwise r else pure r)
         pure (pre, .borrow x)
       else M.fail
     | none =>
@@ -13497,24 +13543,28 @@ def fldLoan (cl : CloTab) (ty : W) (j : Nat) (der : List (Nat × List (List Bool
 /-- The operands `ops` of a call of `g`, from the `a`-th on: the paths `acc`
     they change added to, and what they lend to the answer. None where one
     changes the struct whole, or takes it over. -/
-def fldCall (tops : List (List W)) (prog : List CoreFn) (t : FldTab) (loan : W → Option (List (List Bool))) (g : W) :
+def fldCall (tops : List (List W)) (prog : List CoreFn) (t : FldTab) (j : Nat) (loan : W → Option (List (List Bool))) (g : W) :
     Nat → List W → List (List Bool) → List (List Bool) → Option (List (List Bool) × List (List Bool))
   | _, [], acc, lent => some (acc, lent)
   | a, o :: ops, acc, lent => match loan o with
-    | none => fldCall tops prog t loan g (a + 1) ops acc lent
+    | none => fldCall tops prog t j loan g (a + 1) ops acc lent
     | some l =>
       let sm := sumOf tops g
       let fl := match prog.findK? (·.name == g) with
         | some f => baseFlags f.rvars a
         | none => 0
       if bitB fl 2 || sinkP sm a then none else
+      -- (a name for a field, handed to a function that changes what it is handed:
+      -- marked, that one changes it through a borrow, which A2 takes for a change
+      -- of the name's whole root, `thruEff`)
+      if (changedB sm a || bitB fl 1) && (vref o).isSome && rootOf o != some j && prog.anyK (·.name == g) then none else
       let acc' := if !(changedB sm a || bitB fl 1) then acc else match cfsOf t g a with
         | some ps => addPaths acc (l.flatMap fun p => ps.mapK (p ++ ·))
         | none => addPaths acc l
       if acc'.containsK [] then none else
       -- (a call of a function of the program forgets which field it lent)
       let l' := if prog.anyK (·.name == g) then [[]] else l
-      fldCall tops prog t loan g (a + 1) ops acc' (addPaths lent l')
+      fldCall tops prog t j loan g (a + 1) ops acc' (addPaths lent l')
 
 /-- One line: the fields changed so far, and what each variable is lent. -/
 def fldLine (cl : CloTab) (tops : List (List W)) (prog : List CoreFn) (t : FldTab) (f : CoreFn) (ty : W) (j : Nat)
@@ -13532,12 +13582,12 @@ def fldLine (cl : CloTab) (tops : List (List W)) (prog : List CoreFn) (t : FldTa
   | w :: h :: r =>
     if w == kEval then
       if h == kCall then (match r with
-        | g :: _ :: ops => (fldCall tops prog t loan g 0 ops st.1 []).mapK fun e => (e.1, st.2)
+        | g :: _ :: ops => (fldCall tops prog t j loan g 0 ops st.1 []).mapK fun e => (e.1, st.2)
         | _ => none)
       else if h == kScalar then some st else none
     else if w == kLet then (match r with
       | c :: g :: more =>
-        if c == kCall then (match fldCall tops prog t loan g 0 (more.drop 1) st.1 [] with
+        if c == kCall then (match fldCall tops prog t j loan g 0 (more.drop 1) st.1 [] with
           | some (acc, lent) => (bind h lent).mapK fun e => (acc, e.2)
           | none => none)
         else if c == kUse || c == kPayload then bind h ((loan g).getD [])

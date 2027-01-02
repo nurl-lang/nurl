@@ -210,7 +210,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
     vec_numbers_stored_by_index vec_of_options vec_of_options_read vec_of_enums_matched vec_put_of_an_owner element_handed_back element_or_a_value_handed_back element_looked_up_then_its_vec_grown \
-    copies_of_every_kind copy_outlives_its_source bytes_of_lent_text loop_element_kept name_for_a_field field_read_while_another_changes field_read_while_a_call_changes_another name_for_a_field_beside_a_changed_one text_appended_to_a_matched_payload fields_of_numbers_copied \
+    copies_of_every_kind copy_outlives_its_source bytes_of_lent_text loop_element_kept name_for_a_field field_read_while_another_changes field_read_while_a_call_changes_another name_for_a_field_handed_on_in_a_loop name_for_a_field_beside_a_changed_one text_appended_to_a_matched_payload fields_of_numbers_copied \
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
@@ -4232,7 +4232,9 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # field (AGORA-2257): 35
 # (AGORA-2167) …and text_appended_to_a_matched_payload's grown, whose option is
 # matched in place, its slot without a drop flag (AGORA-2257): 36
-assert own_unsup <= 36, f"expected <= 36 unsupported own functions, got {own_unsup}"
+# (AGORA-2282) …and name_for_a_field_handed_on_in_a_loop's nested, whose name for
+# a field of a struct in a struct has such a slot (AGORA-2257): 37
+assert own_unsup <= 37, f"expected <= 37 unsupported own functions, got {own_unsup}"
 # (AGORA-1573) slice_handed_back_joined_and_taken_over's pick hands over one of
 # two slices, each its own on every run: no drop is decided at run time
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
@@ -4250,7 +4252,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=36 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=37 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean

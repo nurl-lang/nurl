@@ -4930,7 +4930,8 @@ $ `marks.nu`
         // nurlc's binding owns nothing, a borrow of the field lent through the
         // pairs
         ? & & & has_pre ! assign ! islen ( __field_name m t dest ( string_data pty ) ) {
-            : i x \ ( __field_temp m t w1 pre )
+            : i x0 \ ( __field_temp m t w1 pre )
+            : i x ? ( __handed_deep m . t p dest ) ( __stepwise t pre x0 ) x0
             ^ @ !String String { T ( __f1 `.borrow %` ( string_data ( __ns x ) ) ) }
         } {}
         ? | ! | isint isvec ! has_pre { ^ @ !String String { F ( __u m p ( string_data ( __f1 `the field % moved or copied` w1 ) ) ) } } {}
@@ -10504,6 +10505,88 @@ $ `marks.nu`
     ^ & == 0 & ( __vflags m p k ) 6 == 0 ( string_len ( __summary_change m ( __name m p ) ( __param_pos m p k ) ) )
 }
 
+// (AGORA-2282) Does line `l` hand the variable that is its `q`-th word, a name for
+// a place in another, to a function of the program that changes what it is handed?
+// That one is marked (marks.nu) and changes it through a borrow, which A2 takes for
+// a change of the name's whole root. (C.Elab's handsName.)
+@ __hands_name TlMod m i p i l i q → b {
+    : i nw ( __nw m p l )
+    ? < nw 3 { ^ F } {}
+    : s w0 ( __wd m p l 0 )
+    : i ci ? & ( __eq w0 `let` ) ( __eq ( __wd m p l 2 ) `call` ) 3 ? & ( __eq w0 `eval` ) ( __eq ( __wd m p l 1 ) `call` ) 2 0
+    ? | == ci 0 < q + ci 2 { ^ F } {}
+    : s wk ( __wd m p l q )
+    ? ! ( __vref wk ) { ^ F } {}
+    : s cf ( __wd m p l ci )
+    : i cfi ( __mget . m names cf )
+    ? < cfi 0 { ^ F } {}
+    : i aj - q + ci 2
+    ? ! | ( __changed_by m cf aj ) != 0 & ( __vflags_raw m cfi aj ) 2 { ^ F } {}
+    ^ ( __has ( string_data ( __canon m p wk ) ) `/` )
+}
+
+// (AGORA-2282) Is the name `k` for a field, or one for a place in it, handed so
+// inside a loop or a branch begun after it was bound? After the call A2 knows the
+// name's loan less well, in the struct and no longer in which field, and where the
+// ways meet again it has to be what it was: such a name is read step by step
+// (`__stepwise`), its loan of the whole struct from the start. (C.Elab's
+// handedDeepB.)
+@ __handed_deep TlMod m i p i k → b {
+    : String kp ( __canon m p ( string_data ( __f1 `v%` ( string_data ( __ns k ) ) ) ) )
+    : i nl ( __nl m p )
+    : ~ b after F
+    : ~ i d 0
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : s w0 ( __wd m p l 0 )
+        ? ! after {
+            ? & & & >= nw 3 ( __eq w0 `let` ) ( __eq ( __wd m p l 2 ) `use` ) == ( __nid ( __wd m p l 1 ) ) k { = after T } {}
+        } {
+            ? | | | | | ( __eq w0 `scope` ) ( __eq w0 `if` ) ( __eq w0 `loop` ) ( __eq w0 `match` ) ( __eq w0 `foreach` ) ( __eq w0 `defer` ) { = d + d 1 } {
+                ? ( __eq w0 `end` ) { = d ? > d 0 - d 1 0 } {
+                    ? > d 0 {
+                        : ~ i q 1
+                        ~ < q nw {
+                            ? ( __hands_name m p l q ) { ? ( __above ( string_data kp ) ( string_data ( __canon m p ( __wd m p l q ) ) ) ) { ^ T } {} } {}
+                            = q + q 1
+                        }
+                    } {}
+                }
+            }
+        }
+        = l + l 1
+    }
+    ^ F
+}
+
+// (AGORA-2282) The field that `__field_temp` has read last, `.field [..] y` in
+// `pre`, read instead by `.fst` and `.snd`, a fresh variable a step but the first;
+// the variable that holds it. (C.Elab's stepwise.)
+@ __stepwise inout TlSt t Pre pre i x → i {
+    ? != ( vec_len [i] . pre t ) 1 { ^ x } {}
+    : String rv ( string_clone ( vec_at [String] . pre r 0 ) )
+    : s r ( string_data rv )
+    ? ! ( __sw r `.field [` ) { ^ x } {}
+    : i z ( nurl_str_find r `] ` )
+    : ~ String y ( __from r + z 2 )
+    : ~ i cur x
+    : ~ i k 8
+    : ~ b first T
+    ~ < k z {
+        : b snd == ( nurl_str_get r k ) 116
+        : String step ( __f1 ? snd `.snd %` `.fst %` ( string_data y ) )
+        ? first { ( vec_set [String] . pre r 0 step ) = first F } {
+            = cur ( __fresh t )
+            ( __pre_add pre cur ( string_data step ) )
+        }
+        = y ( __ns cur )
+        // (past `true, ` or `false, `)
+        = k + k ? snd 6 7
+    }
+    ^ cur
+}
+
 // (AGORA-2252) After the name `k` for a field is bound, does nothing but what
 // it names change in the struct that holds the field? Where the struct is the
 // function's own, a loan in the term is of the field (__loan, AGORA-2256), and a
@@ -10535,7 +10618,8 @@ $ `marks.nu`
     // changed or taken over: one whose fields the term lends one by one)
     : b has & >= kr 0 ( __vhas m p kr )
     : b owner & & & has == 0 ( vec_len [String] hs ) ! ( __frozen m p kr ) | | == 0 ( __vkind m p kr ) != 0 & ( __vflags_raw m p kr ) 4096 ( __literal m p kr )
-    : String kl ( __loan m p ( string_data ( __f1 `v%` ( string_data ( __ns k ) ) ) ) )
+    : String whole ( __f1 `v%` ( string_data ( __ns ? >= kr 0 kr 0 ) ) )
+    : String kl ? ( __handed_deep m p k ) ( string_clone whole ) ( __loan m p ( string_data ( __f1 `v%` ( string_data ( __ns k ) ) ) ) )
     : ~ b apart F
     : ~ i l 0
     ~ < l nl {
@@ -10574,7 +10658,9 @@ $ `marks.nu`
                         ? & after own {
                             : b up ( __above ( string_data c ) ( string_data kp ) )
                             : b same ( __above ( string_data kp ) ( string_data c ) )
-                            ? chg { ? | same & owner ( __sep ( string_data cl ) ( string_data kl ) ) { ( vec_push [String] changed ( string_clone c ) ) ( vec_push [String] changedl ( string_clone cl ) ) } { ^ F } } {}
+                            // (a name handed on: a change of the whole struct, in the term)
+                            : String chl ? & chg ( __hands_name m p l q ) ( string_clone whole ) ( string_clone cl )
+                            ? chg { ? | same & owner ( __sep ( string_data chl ) ( string_data kl ) ) { ( vec_push [String] changed ( string_clone c ) ) ( vec_push [String] changedl ( string_clone chl ) ) } { ^ F } } {}
                             ? & & & == q 1 ( __eq w0 `assign` ) ! up ! same { ^ F } {}
                         } {}
                     } {}
@@ -17275,6 +17361,11 @@ $ `marks.nu`
             : i does ( __fc_does m said g gi a )
             ? | != 0 & fl 4 != 0 & does 2 { ^ F } {}
             ? | != 0 & does 1 != 0 & fl 2 {
+                // (a name for a field, handed to a function that changes what it is
+                // handed: marks.nu has that one change it through a borrow, which
+                // A2 takes for a change of the name's whole root, `thruEff`)
+                : s o ( __wd m p l k )
+                ? & & >= gi 0 ( __vref o ) != ( __root_id o ) j { ^ F } {}
                 : i at ? >= gi 0 ( __mget cfi ( string_data ( __kio_key gi a ) ) ) -1
                 ? & >= at 0 ! ( __in deps at ) { ( vec_push [i] deps at ) } {}
                 : String more ? & >= at 0 ! ( __eq ( string_data ( vec_at [String] cfv ? < at 0 0 at ) ) `-` ) ( __fc_under ( string_data lo ) ( string_data ( vec_at [String] cfv at ) ) ) ( string_clone lo )
