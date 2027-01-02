@@ -33,6 +33,7 @@ $ `tv_dead.nu`
 $ `tv_init.nu`
 $ `tv_null.nu`
 $ `tv_take.nu`
+$ `tv_envj.nu`
 
 // ── Panic & untracked predicates ─────────────────────────────────────
 
@@ -72,6 +73,20 @@ $ `tv_take.nu`
     : s ns ( string_data nm )
     ? ! . ctx has_may_panic { ^ T } {}
     ^ | ( ll_map_has . ctx may_panic ns ) ! ( ll_map_has . ctx known_fn ns )
+}
+
+// May the call on line `l` panic?
+@ __tv_line_panics TvCtx ctx s l → b {
+    ? < ( nurl_str_find l `call ` ) 0 { ^ F } {}
+    : LlCall c ( ll_parse_call l )
+    ? ! . c is_call { ^ F } {}
+    // (told not to, a copy or a release runs nothing)
+    : b told && > ( vec_len [String] . c raw_args ) 0 | ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 false` ) ( nc_is ( string_trim ( vec_at [String] . c raw_args 0 ) ) `i1 0` )
+    ? && told | ( string_starts_with . c callee `@__nurl_cloneif_` ) | ( string_starts_with . c callee `@__dropifv_` ) ( string_starts_with . c callee `@__dropif_` ) { ^ F } {}
+    // (nurlc's release by value, `@__dropifv_T(i1 …, T %v)`, runs the destructor as the other does)
+    ? | ( ll_names_drop l ) ( string_starts_with . c callee `@__dropifv_` ) { ^ ( __tv_dropif_can_panic ctx l )
+    } {}
+    ^ && ( __tv_can_panic ctx ( string_data . c callee ) ) ! ( __tv_call_args_nopanic c )
 }
 
 // (`@__nurl_cloneif_T` copies by `@__nurl_clone_T` where its flag holds, so it
@@ -3631,6 +3646,7 @@ $ `tv_take.nu`
     ? || || ( ll_map_has d `nurl_journal_push_drop2` ) ( ll_map_has d `nurl_journal_forget` ) ( ll_map_has d `nurl_journal_forget_slot` ) { ^ T } {}
     ? || || ( ll_map_has d `nurl_ret_owned_set` ) ( ll_map_has d `nurl_ret_owned_get` ) ( ll_map_has d `memcpy` ) { ^ T } {}
     ? || || ( ll_map_has d `nurl_free_nonnull` ) ( ll_map_has d `nurl_jdrop_cloenv` ) ( ll_map_has d `nurl_jframe_clo_drop` ) { ^ T } {}
+    ? ( ll_map_has d `nurl_closure_adopt_in` ) { ^ T } {}
     ^ F
 }
 
@@ -5833,7 +5849,7 @@ $ `tv_take.nu`
                             ( ll_map_set of ( string_data d ) from )
                             ( vec_push [String] hand ( string_clone d ) )
                         } {
-                            ? ( nc_is . c callee `@nurl_closure_adopt` ) {
+                            ? ( nc_is . c callee `@nurl_closure_adopt_in` ) {
                                 ? | < from 0 ( tv_vec_has_i done from ) { ^ `the copy of a capture that is not put in its own place` } {}
                                 ( vec_push [i] done from )
                             } {}
@@ -6358,7 +6374,7 @@ $ `tv_take.nu`
     : LlFn f07 ?? asked { T g → g F → f02 }
     : LlFn f03 ?? ? journal @ ?LlFn { F } ( __tv_unread_norm f07 ) { T g → g F → f07 }
     // (AGORA-2238) the registration of what has nothing to release
-    : LlFn f06 ?? ? journal ( tz_norm ctx m f03 F ) @ ?LlFn { F } { T g → g F → f03 }
+    : LlFn f06 ?? ? && journal ( tz_any f03 F ) ( tz_norm ctx m f03 F ( tj_own_envs f03 \ s c → b { ^ ( __tv_ret_strict ctx c ) } ) ) @ ?LlFn { F } { T g → g F → f03 }
     : LlFn f05 ?? ( tow_same_flag m f06 ) { T g → g F → f06 }
     // (AGORA-2156) a handle's destructor that lets its block go takes the handle over
     : LlFn f04 ?? ( tb_norm f05 m ctx ) { T g → g F → f05 }
@@ -6376,7 +6392,7 @@ $ `tv_take.nu`
     : ~ LlFn cur f00
     // (AGORA-2238) a destructor's parameter with nothing in it to release
     ? && && == . r status 1 ! env_held ( string_ends_with . r reason `a journal registration of a slot the model does not track` ) {
-        ?? ( tz_norm ctx m cur T ) {
+        ?? ? ! ( tz_any cur T ) @ ?LlFn { F } ( tz_norm ctx m cur T ( map_new [String i] ) ) {
             T g → { = cur g = r ( __tv_told_twice cur m ctx journal took ) }
             F → {}
         }
@@ -6446,10 +6462,20 @@ $ `tv_take.nu`
     // (AGORA-2219) nor does what takes a share off a counted block leave the block, or what is in it
     ? ( tb_keeps m ctx f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a share of a counted block let go in a form that is not read` ) } {}
     // (AGORA-2218) nor a closure's environment let go twice, or lost
-    : s env_why ( tl_env ctx f000 \ s c → b { ^ ( __tv_ret_strict ctx c ) } )
+    : ~ b has_env F
+    : s env_why ( tl_env ctx f000 \ s c → b { ^ ( __tv_ret_strict ctx c ) } has_env )
     ? != 0 ( nurl_str_len env_why ) { ^ ( __tv_res_unsup ( string_data . f00 name ) env_why ) } {}
+    // (AGORA-2251) …nor where a call panics
+    : s envj_why ? && journal has_env ( tj_env_panics ctx f000 \ s c → b { ^ ( __tv_ret_strict ctx c ) } \ s l → b { ^ ( __tv_line_panics ctx l ) } ) ``
+    ? != 0 ( nurl_str_len envj_why ) { ^ ( __tv_res_unsup ( string_data . f00 name ) envj_why ) } {}
+    // (AGORA-2255) …and what the journal reads of the frame is there as a call runs
+    ? && journal ( tj_tail_reads f000 \ s l → b { ^ ( __tv_line_panics ctx l ) } ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a call that LLVM is told reads nothing of the frame, with a slot of it in the panic journal` ) } {}
     // (AGORA-2217) nor is what was let go in its place let go once more
     ? && == 1 % / has 2 2 ( tp_gone_twice f000 ) { ^ ( __tv_res_unsup ( string_data . f00 name ) `a value let go in its place twice, or read there after` ) } {}
+    // (AGORA-2251) nor is one value in two places (in the blocks that a run may come to)
+    : s two0 ( tp_in_two m ctx f000 )
+    : s two ? == 0 ( nurl_str_len two0 ) `` ?? ( tv_live f000 ) { T g → ( tp_in_two m ctx g ) F → two0 }
+    ? != 0 ( nurl_str_len two ) { ^ ( __tv_res_unsup ( string_data . f00 name ) two ) } {}
     // (AGORA-2173) nor is a value put over one that was not taken out
     ? && && ( tr_known ctx ( string_data . f000 name ) ) ! ( tr_unsafe ctx ( string_data . f000 name ) ) && == 1 % has 2 > ( tp_puts_over m ctx f00 ) 0 {
         ^ ( __tv_res_unsup ( string_data . f00 name ) `a value put into memory where none was taken out, in checked code` )

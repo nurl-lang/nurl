@@ -2458,7 +2458,8 @@ pnc1 an_environment_let_go_once "$ONE" '' $CLF
 pnc1 an_environment_let_go_twice "validated 0," "{s/$CLD/&\n&/}" $CLF
 pnc1 an_environment_never_let_go "validated 0," "{/$CLD/d}" $CLF
 pnc1 an_environment_let_go_and_used_after "validated 0," "{s/$CLD/&\n  %zz = load i64, ptr \1/}" $CLF
-pnc1 an_environment_let_go_again_in_an_arm "validated 0," '{s/^arm_5:/&\n  call void @nurl_closure_drop(i8* %r10)/}' $CLF
+pnc1 an_environment_let_go_again_in_an_arm "validated 0," '{s/^arm_5:/&\n  call void @nurl_closure_drop(i8* %r14)/}' $CLF
+pnc1 an_environment_in_another_let_go_by_its_own_name "validated 0," '{s/^arm_5:/&\n  call void @nurl_closure_drop(i8* %r10)/}' $CLF
 # (AGORA-2219) What takes a share off a counted block lets the block go, and what is in it, where it was the
 # last, once, and nothing where it was not
 RBS="$ROOT/compiler/tests/front_basic.nu"; RBF=__nurl_fn.rcbox_release__CondImpl
@@ -2563,6 +2564,41 @@ pnc1 a_field_s_old_value_taken_over_by_another_helper "validated 0," '' __nurl_f
 # (…what goes wrong on a way that no run may come to is no fault shown: no answer, and no mismatch)
 "$NURLC" "$ROOT/compiler/tests/vec_ctl_param.nu" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$ROOT/compiler/tests/vec_ctl_param.nu" > "$TMP/pnc.core"
 pnc1 a_field_s_old_value_taken_over_and_handed_on "validated 0, unsupported 1, mismatch 0" '' __nurl_fn.take
+# (AGORA-2251) One value is not in two places: what is released for the old one is not the new one, and a field whose
+# value a slot took is emptied
+"$NURLC" "$TKO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TKO" > "$TMP/pnc.core"
+pnc1 a_new_value_let_go_for_the_old_one "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/\(store %Box__BtNode \)%r[0-9]*\(, ptr %r[0-9]*\n  store %Box__BtNode \(%r[0-9]*\),\)/\1\3\2/;n;s/(i1 %r[0-9]*,/(i1 true,/}}' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_not_emptied_whose_value_is_taken "validated 0," '{/^  store %Box__BtNode zeroinitializer, ptr %r[0-9]*$/d}' __nurl_fn.btree_set__Res__i64
+# …and where a call panics, a closure's environment is in the journal once while it is the function's
+NVP="$D/an_environment_where_a_call_panics.nu"
+"$NURLC" "$NVP" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$NVP" > "$TMP/pnc.core"
+pnc1 an_argument_s_environment_in_the_journal "$ONE" '' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_in_no_journal "validated 0," '{/@nurl_journal_/d}' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_journaled_as_none "validated 0," 's/^  store i8\* %r1, ptr \(%j[0-9]*\)$/  store i8* null, ptr \1/' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_journaled_twice "validated 0," 's/^  store i8\* %r1, ptr \(%j[0-9]*\)$/&\n  %jz = alloca i8*\n  store i8* %r1, ptr %jz\n  call void @nurl_journal_push_drop2(ptr %jz, ptr null, ptr @nurl_jdrop_cloenv)/' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_journaled_once_it_is_gone "validated 0," '{/@nurl_journal_forget_slot/d; s/^  call void @nurl_closure_drop(i8\* %r1)$/&\n  %zz = call i64 @__nurl_fn.risky(i64 1)\n  call void @nurl_journal_forget_slot(ptr %j2)/}' __nurl_fn.fresh_arg
+pnc1 a_name_s_environment "$ONE" '' __nurl_fn.held
+pnc1 a_name_s_environment_that_its_mark_does_not_say "validated 0," 's/^  store i8\* %r1, i8\*\* \(%r[0-9]*\)$/  store i8* null, i8** \1/' __nurl_fn.held
+# (…nor does a line that says nothing of it hide the environment, a flag switch its slot off, or `tail` what the
+# journal reads)
+pnc1 an_argument_s_environment_behind_a_comparison "validated 0," '{/@nurl_journal_/d; s/^  %r1 = .*$/&\n  %z = icmp eq i8* %r1, null/}' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_in_a_slot_nobody_reads "validated 0," '{/@nurl_journal_/d; s/^  %r1 = .*$/&\n  %zs = alloca { i64 (i8*)*, i8* }\n  store { i64 (i8*)*, i8* } %r0, { i64 (i8*)*, i8* }* %zs/}' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_journaled_by_a_flag "validated 0," 's/^  call void @nurl_journal_push_drop2(ptr \(%j[0-9]*\), ptr null,/  %zf = alloca i1\n  store i1 0, i1* %zf\n  call void @nurl_journal_push_drop2(ptr \1, ptr %zf,/' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_written_into "validated 0," '{/@nurl_journal_/d; s/^  %r1 = .*$/&\n  %zf = load i8, ptr %r1\n  store i8 %zf, ptr %r1/}' __nurl_fn.fresh_arg
+pnc1 an_argument_s_environment_written_into_by_another_name "validated 0," '{/@nurl_journal_/d; s/^  %r1 = .*$/&\n  %zs = alloca { i64 (i8*)*, i8* }\n  store { i64 (i8*)*, i8* } %r0, { i64 (i8*)*, i8* }* %zs\n  %zc = load { i64 (i8*)*, i8* }, { i64 (i8*)*, i8* }* %zs\n  %ze = extractvalue { i64 (i8*)*, i8* } %zc, 1\n  %zb = bitcast i8* %ze to i64*\n  %zf = load i64, i64* %zb\n  store i64 %zf, i64* %zb/}' __nurl_fn.fresh_arg
+ZCL='%zc = call %Vec__Tok @__nurl_cloneif_Vec__Tok'
+pnc1 an_environment_past_a_copy_told_not_to_run "$ONE" "{s/^  %r1 = .*\$/&\n  $ZCL(i1 false, %Vec__Tok zeroinitializer)/}" __nurl_fn.fresh_arg
+pnc1 an_environment_past_a_copy_that_runs "validated 0," "{s/^  %r1 = .*\$/&\n  $ZCL(i1 true, %Vec__Tok zeroinitializer)/}" __nurl_fn.fresh_arg
+pnc1 a_call_marked_notail "$ONE" 's/ = call i64 @__nurl_fn.call1(/ = notail call i64 @__nurl_fn.call1(/' __nurl_fn.fresh_arg
+pnc1 a_tail_call_over_the_journal "validated 0," 's/ = call i64 @__nurl_fn.call1(/ = tail call i64 @__nurl_fn.call1(/' __nurl_fn.fresh_arg
+"$NURLC" "$TKO" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$TKO" > "$TMP/pnc.core"
+pnc1 a_slot_given_the_new_value_past_the_release "$ONE" '{/^  call void @__nurl_rawdrop.0(i1 true, ptr %r39)$/s/$/\n  store %Box__BtNode %r35, ptr %r39/}' __nurl_fn.btree_set__Res__i64
+pnc1 a_new_value_let_go_by_another_name "validated 0," '{/^  store %Box__BtNode %r[0-9]*, ptr %r[0-9]*$/{N;s/store %Box__BtNode %r[0-9]*\(, ptr %r[0-9]*\n  store %Box__BtNode \(%r[0-9]*\),\)/%zn = select i1 true, %Box__BtNode \2, %Box__BtNode \2\n  store %Box__BtNode %zn\1/;n;s/(i1 %r[0-9]*,/(i1 true,/}}' __nurl_fn.btree_set__Res__i64
+pnc1 a_release_told_not_to_run "$ONE" '{s/^entry:$/&\n  %zs = alloca %Box__BtNode/; /^  store %Box__BtNode %r35, %Box__BtNode\* /s/$/\n  store %Box__BtNode %r35, ptr %zs\n  call void @__nurl_rawdrop.0(i1 false, ptr %zs)/}' __nurl_fn.btree_set__Res__i64
+pnc1 the_same_release_told_to_run "validated 0," '{s/^entry:$/&\n  %zs = alloca %Box__BtNode/; /^  store %Box__BtNode %r35, %Box__BtNode\* /s/$/\n  store %Box__BtNode %r35, ptr %zs\n  call void @__nurl_rawdrop.0(i1 true, ptr %zs)/}' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_not_emptied_past_another_line "validated 0," '{/^  store %Box__BtNode zeroinitializer, ptr %r[0-9]*$/s/.*/  %zz = add i64 0, 0/}' __nurl_fn.btree_set__Res__i64
+pnc1 a_field_given_its_own_value_again "validated 0," '{/^  %r65 = load/h; s/^  store %Box__BtNode zeroinitializer, ptr \(%r[0-9]*\)$/  store %Box__BtNode %r65, ptr \1/}' __nurl_fn.btree_set__Res__i64
+pnc1 another_field_emptied "validated 0," '{/^  store %Box__BtNode zeroinitializer, ptr %r[0-9]*$/s/^  store %Box__BtNode zeroinitializer, ptr \(%r[0-9]*\)$/  %zg = getelementptr %Box__BtNode, ptr \1, i32 1\n  store i64 0, ptr %zg/}' __nurl_fn.btree_set__Res__i64
 # (AGORA-2107) The helpers that callers know by name do what the name says: each broken in turn
 HKN="$D/helpers_known_by_name.nu"
 "$NURLC" "$HKN" > "$TMP/pnc.ll" && "$NURLC" --emit-core "$HKN" > "$TMP/pnc.core"

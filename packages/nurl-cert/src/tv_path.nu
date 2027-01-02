@@ -167,7 +167,7 @@ $ `tv_copy.nu`
 
 // What `f` does wrong with an environment; empty for nothing found. (`mine`, of a call: is its result the
 // caller's on every one?)
-@ tl_env TvCtx ctx LlFn f ( @ b s ) mine → s {
+@ tl_env TvCtx ctx LlFn f ( @ b s ) mine inout b has → s {
     // (the registers let go so, and those of a block that is given an environment's first word)
     : ( HashMap String i ) let_go ( map_new [String i] )
     : ~ b makes F
@@ -179,11 +179,12 @@ $ `tv_copy.nu`
             : String l ( vec_at [String] ls j )
             ? ( __tl_lets_env_go l ) { ( ll_map_set let_go ( string_data ( __tl_env_of l ) ) 1 ) } {}
             ? && ! makes && ( string_starts_with l `  store i64 ptrtoint (` ) ( string_contains l ` @__cenv_vt.` ) { = makes T } {}
-            ? && ! makes ( __tl_gives_env l mine ) { = makes T } {}
+            ? && ! makes ( tl_gives_env l mine ) { = makes T } {}
             = j + j 1
         }
         = b + b 1
     }
+    = has makes
     ? && ! makes == 0 ( map_len [String i] let_go ) { ^ `` } {}
     : ( HashMap String i ) copies ( tj_copies f )
     : ( Vec ( Vec i ) ) succs ( tl_succs f )
@@ -195,13 +196,14 @@ $ `tv_copy.nu`
             : String l ( vec_at [String] ls j )
             ? ( __tl_lets_env_go l ) {
                 : String e ( __tl_env_of l )
-                ? ( __tl_named_after f succs ( __tl_made_of f e ) e b j ) { ^ `a closure's environment let go twice, or used after` } {}
+                ? ( __tl_named_after f succs ( tl_made_of f e ) e b j ) { ^ `a closure's environment let go twice, or used after` } {}
             } {}
-            : b gives && makes ( __tl_gives_env l mine )
+            : b gives && makes ( tl_gives_env l mine )
             ? && makes | gives ( string_contains l ` = call i8* @nurl_malloc(` ) {
                 : String e ( ll_first_word ( string_data l ) )
-                : ( HashMap String i ) of ( __tl_made_of f e )
-                ? && | gives ( __tl_is_env f of ) ( __tl_env_lost ctx f succs copies of b j ) { ^ `a closure's environment let go on no way, or not on each` } {}
+                : ( HashMap String i ) of ( tl_made_of f e )
+                ? && | gives ( tl_is_env f of ) ( __tl_env_lost ctx f succs copies of b j ) { ^ `a closure's environment let go on no way, or not on each` } {}
+                ? && && > ( map_len [String i] let_go ) 0 | gives ( tl_is_env f of ) ( __tl_let_go_again ctx f succs copies of e ) { ^ `a closure's environment let go twice, or used after` } {}
             } {}
             = j + j 1
         }
@@ -210,9 +212,65 @@ $ `tv_copy.nu`
     ^ ``
 }
 
+// Is the environment `e` let go by its name on a way from a line that put it into memory that is
+// not the frame's: an environment that holds it, a container? (A call that is given it may hand it back.)
+@ __tl_let_go_again TvCtx ctx LlFn f ( Vec ( Vec i ) ) succs ( HashMap String i ) copies ( HashMap String i ) of String e → b {
+    : ( Vec b ) marks ( ll_marks of )
+    : ~ i b 0
+    ~ < b ( vec_len [LlBlock] . f blocks ) {
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j 0
+        ~ < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && && ( ll_names_marked ( string_data l ) of marks ) ! ( __tl_lets_env_go l ) ! ( tl_env_stays ctx copies of l ) {
+                : LlStore st ( ll_parse_store ( string_data l ) )
+                ? && == . st status 1 ! ( tl_alloca f . st ptr ) { ? ( __tl_lets_go_past f succs of e b j ) { ^ T } {} } {}
+            } {}
+            = j + j 1
+        }
+        = b + b 1
+    }
+    ^ F
+}
+
+// Past line `j0` of block `b0`, does a run come to a line that lets go what is of `of`, before one that makes
+// `e` anew?
+@ __tl_lets_go_past LlFn f ( Vec ( Vec i ) ) succs ( HashMap String i ) of String e i b0 i j0 → b {
+    : ( Vec b ) seen ( vec_zeroed [b] ( vec_len [LlBlock] . f blocks ) )
+    : ( Vec i ) work ( vec_new [i] )
+    ( vec_push [i] work b0 )
+    : ~ b first T
+    ~ > ( vec_len [i] work ) 0 {
+        : i b ?? ( vec_pop [i] work ) { T y → y F → 0 }
+        : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
+        : ~ i j ? first + j0 1 0
+        = first F
+        : ~ b on T
+        ~ && on < j ( vec_len [String] ls ) {
+            : String l ( vec_at [String] ls j )
+            ? && ( __tl_lets_env_go l ) ( ll_map_has of ( string_data ( __tl_env_of l ) ) ) { ^ T } {}
+            ? && ( string_starts_with l `  %` ) ( string_eq ( ll_first_word ( string_data l ) ) e ) { = on F } {}
+            = j + j 1
+        }
+        ? on {
+            : ( Vec i ) to ( vec_at [( Vec i )] succs b )
+            : ~ i k 0
+            ~ < k ( vec_len [i] to ) {
+                : i x ( vec_at [i] to k )
+                ? < x 0 {} { ? ! ( vec_at [b] seen x ) { ( vec_set [b] seen x T ) ( vec_push [i] work x ) } {} }
+                = k + k 1
+            }
+        } {}
+    }
+    ^ F
+}
+
 // Is `l` a call that gives an environment, or a closure with one, that is the caller's?
-@ __tl_gives_env String l ( @ b s ) mine → b {
+@ tl_gives_env String l ( @ b s ) mine → b {
     ? ! ( string_starts_with l `  %` ) { ^ F } {}
+    // (most lines that make a register are no call: told by one look)
+    : i cl ( nurl_str_find ( string_data l ) ` = call ` )
+    ? || < cl 0 && != ( string_get l + cl 8 ) 105 != ( string_get l + cl 8 ) 123 { ^ F } {}
     ? >= ( nurl_str_find ( string_data l ) ` = call i8* @` ) 0 {
         ^ | ( string_contains l ` = call i8* @nurl_closure_own_copy(` ) | ( string_contains l ` = call i8* @nurl_closure_clone(` ) ( string_contains l ` = call i8* @__nurl_clo_cloneif(` )
     } {}
@@ -233,7 +291,7 @@ $ `tv_copy.nu`
 }
 
 // The registers made of `e`: 1, itself or an address in its block; 2, a closure that has it.
-@ __tl_made_of LlFn f String e → ( HashMap String i ) {
+@ tl_made_of LlFn f String e → ( HashMap String i ) {
     : ( HashMap String i ) of ( map_new [String i] )
     ( ll_map_set of ( string_data e ) 1 )
     : ~ b more T
@@ -260,7 +318,7 @@ $ `tv_copy.nu`
 }
 
 // Is the block an environment: is `@__cenv_vt.<closure>` stored in it?
-@ __tl_is_env LlFn f ( HashMap String i ) of → b {
+@ tl_is_env LlFn f ( HashMap String i ) of → b {
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
@@ -331,7 +389,7 @@ $ `tv_copy.nu`
             ? && == b b0 == j j0 { ^ T } {}
             : b named ( ll_names_marked ( string_data l ) of marks )
             ? ( string_starts_with l `  ret ` ) { ^ ! named } {}
-            ? named { = held ( __tl_env_stays ctx copies of l ) } {}
+            ? named { = held ( tl_env_stays ctx copies of l ) } {}
             = j + j 1
         }
         ? held {
@@ -347,13 +405,24 @@ $ `tv_copy.nu`
     ^ F
 }
 
+// Is line `l`, which names the environment or what was made of it, one whose way with it is known: another
+// name of it that tl_made_of follows, a load, a store, a call, a return? A `select`, a `phi`, a comparison, a
+// number made of it: what has it after is not told, and it is no hand-over either.
+@ tl_env_read ( HashMap String i ) of String l → b {
+    ? | ( string_starts_with l `  store ` ) ( string_starts_with l `  ret ` ) { ^ T } {}
+    ? && ( string_starts_with l `  %` ) ( ll_map_has of ( string_data ( ll_first_word ( string_data l ) ) ) ) { ^ T } {}
+    ? | ( string_contains l ` = extractvalue ` ) ( string_contains l ` = load ` ) { ^ T } {}
+    : LlCall c ( ll_parse_call ( string_data l ) )
+    ^ && . c is_call . c has_callee
+}
+
 // Does line `l`, which names the environment or what was made of it, leave it with `f`?
-@ __tl_env_stays TvCtx ctx ( HashMap String i ) copies ( HashMap String i ) of String l → b {
+@ tl_env_stays TvCtx ctx ( HashMap String i ) copies ( HashMap String i ) of String l → b {
     ? && ( string_starts_with l `  %` ) ( ll_map_has of ( string_data ( ll_first_word ( string_data l ) ) ) ) { ^ T } {}
     : LlStore st ( ll_parse_store ( string_data l ) )
     ? == . st status 1 {
         // (put in it, or a copy for the journal; else it goes)
-        ^ ? ( ll_map_has of ( string_data . st val ) ) ( ll_map_has copies ( string_data . st ptr ) ) == 1 ( ll_map_get of ( string_data . st ptr ) )
+        ^ ? ( ll_map_has of ( string_data . st val ) ) ( ll_map_has copies ( string_data . st ptr ) ) ( ll_map_has of ( string_data . st ptr ) )
     } {}
     // (a store of a type that is not read, a pointer to a number: put in it, where it is named last alone)
     ? ( string_starts_with l `  store ` ) {
@@ -362,9 +431,9 @@ $ `tv_copy.nu`
         : ~ i n 0
         : ~ i k 0
         ~ < k ( vec_len [String] rs ) { ? ( ll_map_has of ( string_data ( vec_at [String] rs k ) ) ) { = n + n 1 } {} = k + k 1 }
-        ^ && == n 1 == 1 ( ll_map_get of ( string_data ( ll_last_word ( string_data l ) ) ) )
+        ^ && == n 1 ( ll_map_has of ( string_data ( ll_last_word ( string_data l ) ) ) )
     } {}
-    ? | ( string_contains l ` @nurl_journal_` ) ( string_contains l ` @nurl_closure_adopt(` ) { ^ T } {}
+    ? || ( string_contains l ` @nurl_journal_` ) | ( string_contains l ` @nurl_closure_adopt(` ) ( string_contains l ` @nurl_closure_adopt_in(` ) { ^ T } {}
     // (a member of it read, or a load out of it)
     ? | ( string_contains l ` = extractvalue ` ) ( string_contains l ` = load ` ) { ^ ( string_contains l ` = load ` ) } {}
     : LlCall c ( ll_parse_call ( string_data l ) )
@@ -407,7 +476,7 @@ $ `tv_copy.nu`
             ? ( string_starts_with l `  store i8* %` ) {
                 : LlStore st ( ll_parse_store ( string_data l ) )
                 : String cs ? == . st status 1 ( __tl_slot_of_mark f ls j . st val ) ( string_new )
-                ? && > ( string_len cs ) 0 && ( __tl_alloca f . st ptr ) ( __tl_alloca f cs ) {
+                ? && > ( string_len cs ) 0 && ( tl_alloca f . st ptr ) ( tl_alloca f cs ) {
                     ? ! read { = read T = succs ( tl_succs f ) } {}
                     ? ( __tl_mark_loses ctx f succs copies . st ptr cs b j ) { ^ T } {}
                 } {}
@@ -441,7 +510,7 @@ $ `tv_copy.nu`
     ^ ( string_new )
 }
 
-@ __tl_alloca LlFn f String p → b {
+@ tl_alloca LlFn f String p → b {
     ? == 0 ( vec_len [LlBlock] . f blocks ) { ^ F } {}
     : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks 0 ) lines
     : ~ i j 0

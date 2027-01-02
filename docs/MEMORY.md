@@ -2597,7 +2597,8 @@ outlive that function, so the stored
 environment copies in what it only viewed: `nurl_closure_adopt` (a
 literal's environment, in place) and `nurl_closure_own_copy` (a binding's,
 in a copy) switch it to a second descriptor, `own`, whose `drop` and
-`clone` cover those captures too. Only a capture with a Clone is
+`clone` cover those captures too. (A capture's copy may run the program's
+own code, and panic: the environment is in the panic journal meanwhile.) Only a capture with a Clone is
 copied in; one without stays a view of the frame's value, which the owner
 then depends on (§2.11). A closure the environment captured is adopted
 with it, in place — it is the environment's own copy — so what that

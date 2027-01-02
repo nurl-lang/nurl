@@ -6226,11 +6226,27 @@ void nurl_jdrop_cloenv(void *slot);
  * the owning descriptor's. In place for an env nothing else holds (a
  * literal stored straight there); nurl_closure_own_copy for one a binding
  * keeps. */
-void nurl_closure_adopt(void *env) {
+/* (…_in: an env that an owner has already — one captured by the env being
+ * adopted, which the outer one's release lets go.) */
+void nurl_closure_adopt_in(void *env) {
     if (!env) return;
     NurlCenvVt *vt = nurl__cenv_vt(env);
     if (!vt || !vt->own) return;
     if (vt->adopt) vt->adopt(env);
+    *(const NurlCenvVt **)env = vt->own;
+}
+/* The copy of a capture may run the program's own code, which may panic, and
+ * nobody has the env yet: it is in the journal meanwhile (AGORA-2255). */
+void nurl_closure_adopt(void *env) {
+    if (!env) return;
+    NurlCenvVt *vt = nurl__cenv_vt(env);
+    if (!vt || !vt->own) return;
+    if (vt->adopt) {
+        void *held = env;
+        nurl_journal_push_drop2(&held, NULL, nurl_jdrop_cloenv);
+        vt->adopt(env);
+        nurl_journal_forget_slot(&held);
+    }
     *(const NurlCenvVt **)env = vt->own;
 }
 
@@ -6354,15 +6370,12 @@ void *nurl_closure_own_copy(void *env) {
     /* Handed over: this owner takes the env itself (owning, in place). */
     if (env && (*(uintptr_t *)env & NURL__CENV_HANDED)) {
         *(uintptr_t *)env &= ~NURL__CENV_HANDED;
-        nurl_closure_adopt(env);
+        /* (…its maker has it in the journal until the call is over.) */
+        nurl_closure_adopt_in(env);
         return env;
     }
     void *copy = nurl_closure_clone(env);
-    if (copy) {
-        nurl_journal_push_drop2(&copy, NULL, nurl_jdrop_cloenv);
-        nurl_closure_adopt(copy);
-        nurl_journal_forget_slot(&copy);
-    }
+    nurl_closure_adopt(copy);
     return copy;
 }
 

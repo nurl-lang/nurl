@@ -33,14 +33,16 @@ $ `llvm_ir.nu`
 $ `tv_core.nu`
 $ `tv_path.nu`
 
-// `f` without the registrations of slots that hold `null` on every run, or, for `glue`, of those of a
+// `f` without the registrations of slots that hold `null` on every run, or one of `envs`, or, for `glue`, of those of a
 // value with nothing in it (asked of a function whose walk does not follow its parameter: one that
 // does reads the registration as the owner's). None where it has no such.
-@ tz_norm TvCtx ctx LlMod m LlFn f b glue → ?LlFn {
-    ? || ! ( __tz_any f glue ) ! ( ll_plain f ) { ^ @ ?LlFn { F } } {}
+@ tz_norm TvCtx ctx LlMod m LlFn f b glue ( HashMap String i ) envs → ?LlFn {
+    ? ! ( ll_plain f ) { ^ @ ?LlFn { F } } {}
     // (slot -> 1: every line met leaves `null` in it; 0: one may not)
     : ( HashMap String i ) slot ( map_new [String i] )
     : ( HashMap String i ) glued ( map_new [String i] )
+    // (…those of them that say whose a name's closure is: the walk reads them as its drop flag)
+    : ( HashMap String i ) owner ( map_new [String i] )
     : ~ b frame F
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
@@ -56,7 +58,7 @@ $ `tv_path.nu`
                 ? && && glue ( __tz_glue_empty ctx m ( string_data ty ) ) != 0 ( ll_map_get glued ( string_data s ) ) { ( ll_map_set glued ( string_data s ) 1 ) } { ( ll_map_set glued ( string_data s ) 0 ) }
             } { ? ( string_starts_with l `call void @nurl_journal_push_drop2(ptr %` ) { ( ll_map_set glued ( string_data ( __tz_slot l ) ) 0 ) } {} }
             ? && ( __tz_pushes l `nurl_jframe_clo_drop` ) ( string_eq ( __tz_slot l ) ( string_from `%__jc` ) ) { = frame T } {}
-            ? == 2 ( __tz_entry l ) { ( ll_map_set slot ( string_data ( __tz_stored l ) ) 1 ) } {}
+            ? == 2 ( __tz_entry l ) { ( ll_map_set slot ( string_data ( __tz_stored l ) ) 1 ) ( ll_map_set owner ( string_data ( __tz_stored l ) ) 1 ) } {}
             = j + j 1
         }
         = b + b 1
@@ -72,7 +74,7 @@ $ `tv_path.nu`
             : b names ( ll_names_marked ( string_data ( vec_at [String] ls j ) ) slot marks )
             : b of_jc ( string_contains ( vec_at [String] ls j ) `%__jc` )
             : String l ( __tz_word ( vec_at [String] ls j ) || names of_jc )
-            ? && names || ! ( __tz_leaves_null l ) && == 2 ( __tz_entry l ) ( ll_map_has slot ( string_data ( ll_last_word ( string_data l ) ) ) ) {
+            ? && names || ! || ( __tz_leaves_null l ) ( __tz_puts_env l envs owner ) && == 2 ( __tz_entry l ) ( ll_map_has slot ( string_data ( ll_last_word ( string_data l ) ) ) ) {
                 : ( Vec String ) rs ( vec_new [String] )
                 ( ll_find_regs ( string_data l ) rs )
                 : ~ i k 0
@@ -278,6 +280,14 @@ $ `tv_path.nu`
     ^ && >= k 0 | < at 0 < k at
 }
 
+// Does line `l` put one of `envs`, and nothing else, in a slot that is no name's (`owner`): the function's own environments, of which
+// tj_env_panics (tv_envj.nu) asks that the journal has each once while it is the function's, and never after?
+@ __tz_puts_env String l ( HashMap String i ) envs ( HashMap String i ) owner → b {
+    ? || ! ( string_starts_with l `store i8* %` ) == 0 ( map_len [String i] envs ) { ^ F } {}
+    : LlStore st ( ll_parse_store ( string_data l ) )
+    ^ && && == . st status 1 ( ll_map_has envs ( string_data . st val ) ) ! ( ll_map_has owner ( string_data . st ptr ) )
+}
+
 // Does line `l`, which names a slot of an environment, leave `null` in it?
 @ __tz_leaves_null String l → b {
     ? ( string_starts_with l `store i8* null, ` ) { ^ T } {}
@@ -400,8 +410,8 @@ $ `tv_path.nu`
     ^ out
 }
 
-// Does `f` register a closure's environment, a frame's table of them, or a destructor's parameter?
-@ __tz_any LlFn f b glue → b {
+// Does `f` have what tz_norm asks of? Does it register a closure's environment, a frame's table of them, or a destructor's parameter?
+@ tz_any LlFn f b glue → b {
     : ~ i b 0
     ~ < b ( vec_len [LlBlock] . f blocks ) {
         : ( Vec String ) ls . ( vec_at [LlBlock] . f blocks b ) lines
