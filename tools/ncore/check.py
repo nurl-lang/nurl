@@ -899,6 +899,8 @@ class FnCheck:
         self.dep_loans = set()   # what a taken-over capture borrows: the closure depends on it, a part taken ends it (agora #887)
         self.blk_parts = {}      # a value block's temporary -> the parts of the block's own locals it was given a copy of
         self.copy_lits = set()   # the literals with no copy that hold a copy of a borrowed value, and nothing made for them
+        self.lit_named = set()   # the bindings that an argument's literal names, so far
+        self.lit_shows = {}      # …and the literals no call has read yet: temporary → what each names, a literal in it too
         self.lit_lent = set()    # the loans of bindings a literal shows, where a call was given it and lent them out of it
         self.lit_arm_params = set()  # (line, parameter, field) of the joins that select a parameter in a literal handed back
         self.lit_boxed = set()   # …of those, the ones a variant's box holds it in
@@ -3084,7 +3086,14 @@ class FnCheck:
                 if stale_of(l) >= 0:
                     self.s_gives.add((self.pidx[stale_of(l)], what))
         else:
-            self.s_consumes.add(self.pidx[vid])
+            k, ty = self.pidx[vid], self.fn.vars[vid].ty
+            if (getattr(self.fn, "is_closure", False) and k >= getattr(self.fn, "ncap", 0) and self.fn.modes[k] != "sink"
+                    and ty is not None and ty != ("s",) and self.T.owning(ty) and not self.T.copyable(ty)):
+                # (a closure only borrows its parameters: who calls it, through a value,
+                # keeps what it passed. AGORA-2274)
+                self.err(self.cur_line, f"a closure gives away its parameter {self.vname(vid)}, which its caller keeps, "
+                                        f"and it cannot be copied")
+            self.s_consumes.add(k)
 
     def part_lent_gone(self, st, vid, line):
         """A binding gives its value up that is its own on some runs and a part
@@ -9165,6 +9174,8 @@ class FnCheck:
     def rvalue(self, st, rv, line, dest_depth, dest_ty, what, copy_ok=False, lend_owner=lambda vid: False,
                dest_vid=None, named=False, keep_lend=False, cursor=False):
         k = rv[0]
+        if self.lit_named:
+            self.note_lits_read(rv, dest_vid)
         if k == "use":
             return self.transfer(st, rv[1], line, ("use", id(rv)), dest_depth, dest_ty, what, copy_ok=copy_ok,
                                  lend_owner=lend_owner, dest_vid=dest_vid, named=named, keep_lend=keep_lend,
@@ -9260,6 +9271,7 @@ class FnCheck:
                             and op[1] in self.pidx and self.fn.modes[self.pidx[op[1]]] == "sink")
                 if (dest_vid is not None and self.fn.vars[dest_vid].kind == "temp" and cur is not None
                         and ((cur.own == "O" and self.fn.vars[op[1]].kind == "local") or own_sink)
+                        and not self.into_dtor(dest_vid, ty, op, fty)
                         and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure"):
                     # (a closure binding is copied into the literal: below)
                     # a literal that is a statement's temporary shows its
@@ -9269,6 +9281,9 @@ class FnCheck:
                     # leaves them their owners' (MEMORY.md §7.6, h693)
                     av = self.read(st, op, line, (site, i), f"field {i + 1}")
                     held.add((fp, self.loan(st, (site, i, "lit"), (op[1], ()), "handle")))
+                    if self.fn.vars[op[1]].mut:
+                        self.lit_named.add(op[1])
+                        self.lit_shows.setdefault(dest_vid, set()).add(op[1])
                     held |= hroot(av.held, fp)
                     lent[names[i]] = op[1]
                     continue
@@ -9287,7 +9302,8 @@ class FnCheck:
                                                 if l in self.loans and self.loans[l][0][0] in self.pidx}
                 if cur is not None:
                     self.fresh_string_kept(st, op, cur, line, "a field")
-                if dest_vid is not None and self.fn.vars[dest_vid].kind == "temp" and cur is not None:
+                if (dest_vid is not None and self.fn.vars[dest_vid].kind == "temp" and cur is not None
+                        and not self.into_dtor(dest_vid, ty, op, fty)):
                     wrapper = ty is not None and ty[0] in ("opt", "res")
                     up = self.lit_params_up(op[1], wrapper)
                     # (…an option or a result too, where nothing could be copied:
@@ -9828,6 +9844,46 @@ class FnCheck:
         return {self.loans[l][0][0] for _, l in held
                 if l in self.loans and isinstance(l[0], tuple) and l[0] and l[0][-1] == "lit"}
 
+    def note_lits_read(self, rv, dest):
+        """The rvalue `rv`, for `dest`, reads its operands: a literal among them waits no
+        more.  One that goes into another literal, or is what a block ends in, is shown
+        by that.  (nurlc's __lits_read, AGORA-2274)"""
+        if rv[0] == "agg":
+            self.lit_shows.pop(dest, None)
+        names = set()
+        todo = list(rv[1:])
+        while todo:
+            x = todo.pop()
+            if isinstance(x, (tuple, list)):
+                if len(x) >= 2 and x[0] == "v" and isinstance(x[1], int):
+                    names |= self.lit_shows.pop(x[1], set())
+                else:
+                    todo.extend(x)
+        if names and rv[0] in ("agg", "use") and dest is not None and self.fn.vars[dest].kind == "temp":
+            self.lit_shows.setdefault(dest, set()).update(names)
+
+    def lit_has_reader(self, lit):
+        """Does anything read the literal in `lit`?  One that is a statement of its own,
+        `@ B { l }`, waits for nothing.  (Asked where it would be an error.)"""
+        todo = [self.fn.body]
+        while todo:
+            x = todo.pop()
+            if isinstance(x, (tuple, list)):
+                if len(x) >= 2 and x[0] == "v" and x[1] == lit:
+                    return True
+                todo.extend(x)
+        return False
+
+    def lit_outdated(self, place, line):
+        """`place` has a new value: does a literal still wait for its call that names
+        it, and shows what it had?  (nurlc's eng_lit_outdated, AGORA-2274)"""
+        v, path = place
+        if path and self.T.is_scalar(self.ty_of_place(place)):
+            return
+        if any(v in names and self.lit_has_reader(w) for w, names in self.lit_shows.items()):
+            self.err(line, f"{self.vname(v)} is given another value while a literal made before it in the same "
+                           f"call still shows the one it had")
+
     def lit_given_twice(self, st, avs, ops, k, name, line):
         """Argument `k`, a literal, is taken by the call, and goes with the bindings it
         names: is another argument one of those, a part of one, or a literal that names
@@ -9846,6 +9902,15 @@ class FnCheck:
                         and v in self.lit_names(av.held)):
                     self.err(line, f"{name} takes {self.vname(v)} while a literal made before still reads it")
                     return
+
+    def into_dtor(self, dest_vid, ty, op, fty):
+        """Does a literal that is a statement's temporary take the value with no copy
+        that `op` names whole?  One of a type with a destructor of the program's own is
+        dropped whole, as one that is bound.  (nurlc's into_dtor, AGORA-2274)"""
+        return (dest_vid is not None and self.fn.vars[dest_vid].kind == "temp" and dest_vid not in self.ret_aggs
+                and op[0] == "v" and not op[2] and fty is not None and self.T.owning(fty) and not self.T.copyable(fty)
+                and ty is not None and ty[0] == "named"
+                and (f"drop__{ty[1]}" in self.prog.fns or ty[1] in getattr(self.prog, "hooked", ())))
 
     def ret_sink_lent(self, st, av):
         """Does `av`, handed back, still lend by a call a `sink` parameter, of a
@@ -10468,6 +10533,9 @@ class FnCheck:
 
     def _stmt(self, st, s):
         k = s[0]
+        if self.lit_shows and k in ("ret", "match", "if") and isinstance(s[1], tuple) and len(s[1]) > 1 and s[1][0] == "v":
+            # (what a `^` hands back, or a `??` asks, waits for no call; nurlc's __lit_ends)
+            self.lit_shows.pop(s[1][1], None)
         if isinstance(s[-1], int):
             self.cur_line = s[-1]
         if k == "let":
@@ -10696,6 +10764,9 @@ class FnCheck:
                 # hands the old value to no one - AGORA-1914)
                 self.read(st, rv[1], ln, ("use", id(s)))
                 return st
+            if vid in self.lit_named:
+                self.note_lits_read(rv, vid)
+                self.lit_outdated((vid, path), ln)
             v = self.fn.vars[vid]
             cur = st.vals.get(vid)
             if vid in self.block_temps and not path and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]:

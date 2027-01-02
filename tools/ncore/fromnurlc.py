@@ -147,6 +147,7 @@ class Reader:
         self.prog.nodrop = set()       # named types with nothing to release
         self.prog.slots = set()        # types an enum keeps in its slot: a handle that is one pointer (AGORA-1707)
         self.prog.zmove = set()        # named types a returned literal takes whole out of a local's field, zeroing it (h264)
+        self.prog.hooked = set()       # handles of the program's own whose hook does something
         self.prog.udrop = set()        # named types whose drop is a use of the views they hold (§2.14)
         self.prog.handle_elem = {}     # a one-payload handle type -> its payload's type
         self.prog.containers = {}      # any other generic type of the library's -> its type arguments (a HashMap)
@@ -317,6 +318,8 @@ class Reader:
             # its own and no clone has none
             if getattr(info, "udrop", False):
                 self.prog.udrop.add(name)
+            if getattr(info, "hooked", False):
+                self.prog.hooked.add(name)
             if not info.drops:
                 # (nothing to release: a struct of views and numbers)
                 self.prog.nodrop.add(name)
@@ -332,10 +335,11 @@ class Reader:
                 self.prog.unclonable.add(name)
             # (a handle over one payload: the ones listed, and any other
             # library handle with one type argument - a guard, a pool; of the
-            # program's own generics, the ones with an `S_drop`, AGORA-2263)
+            # program's own generics, the ones with an `S_drop` and a raw pointer that it
+            # releases, AGORA-2263, AGORA-2274)
             if len(info.targs) == 1 and (info.base in HANDLES_OF_ONE
                                          or info.cls == 0 and not self.plain_pair(info)
-                                         and (getattr(info, "lib", True) or self.has_drop_fn(info.base))):
+                                         and (getattr(info, "lib", True) or self.has_drop_fn(info.base) and self.hides_raw(info))):
                 # a handle over one payload: `*` is the payload
                 self.prog.handle_elem[name] = self.conv(info.targs[0])
                 if info.base in SHARED_HANDLES:
@@ -353,6 +357,10 @@ class Reader:
                 self.prog.structs[name] = [(self.conv(ft), fn) for fn, ft in info.fields]
             return ("named", name, ())
         return ("i",)
+
+    def hides_raw(self, info):
+        # is a raw pointer among its fields?
+        return any(ft.endswith("*") or ft == "ptr" for _, ft in info.fields)
 
     def has_drop_fn(self, base):
         # does a function `S_drop` of the program, or an instance of it, release
