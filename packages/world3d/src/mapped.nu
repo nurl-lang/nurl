@@ -211,6 +211,7 @@ $ `fly.nu`
         : Road r ( road_along w way ? . a main 5.0 3.4 )
         ( vec_push [Road] roads r )
     }
+    ( roads_joined roads )
     ( roads_level w roads )
     : Places people ( places_of w 0.0 )
     // the stones that the map shows, and what lies under its cliffs

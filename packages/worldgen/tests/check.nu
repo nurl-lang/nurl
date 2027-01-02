@@ -327,6 +327,19 @@ $ `src/boulders.nu`
     ~ < k * n n { ? < # f ( vec_at [f32] lake k ) 0.0 { = most ( f_max most ( float_abs - # f ( vec_at [f32] . w land k ) # f ( vec_at [f32] height k ) ) ) } {} = k + k 1 }
     ( check < most 6.0 `a land that is given stays as it is` )
     ( check & & > ( world_depth w -262.0 100.0 ) 4.0 < ( float_abs - ( world_surface w -262.0 100.0 ) 71.0 ) 0.05 == ( world_depth w 100.0 -200.0 ) 0.0 `its lake is where it was told to be, and has a bed` )
+    // (all round the lake there is land above its water, and the water goes on level under that)
+    : ~ b rim T
+    = k 0
+    ~ < k 360 {
+        : f a * 0.01745329252 # f k
+        : ~ f r0 60.0
+        ~ & < r0 130.0 > ( world_depth w - * r0 ( float_cos a ) 262.0 + 100.0 * r0 ( float_sin a ) ) 0.0 { = r0 + r0 1.0 }
+        : f x - * + r0 3.0 ( float_cos a ) 262.0
+        : f z + 100.0 * + r0 3.0 ( float_sin a )
+        ? | | > r0 125.0 < ( world_height w x z ) 71.0 > ( world_depth w x z ) 0.0 { = rim F } {}
+        = k + k 1
+    }
+    ( check rim `a lake ends where land comes out of it, all round` )
     ( check < ( world_depth w -511.0 -300.0 ) 2.5 `a pond at the edge of the land is no deeper than one inside it` )
     : i row * n 60
     : i rock + row # i / + 400.0 512.0 cell
@@ -348,6 +361,23 @@ $ `src/boulders.nu`
     : ~ f nearest 1.0e9
     ~ b2 beside { = nearest ( f_min nearest ( float_abs - . b2 x 400.0 ) ) }
     ( check & > ( vec_len [Boulder] beside ) 5 > nearest 4.0 `no stone lies on a road, however far its points are apart` )
+    // two roads that were laid at heights of their own meet at one
+    : ~ ( Vec Road ) two ( vec_new [Road] )
+    : ~ ( Vec V3 ) upper ( vec_new [V3] )
+    : ~ ( Vec V3 ) lower ( vec_new [V3] )
+    = k 0
+    ~ < k 21 { ( vec_push [V3] upper ( v3 - * 10.0 # f k 100.0 130.0 50.0 ) ) ? > k 9 { ( vec_push [V3] lower ( v3 0.0 124.0 + 50.0 * 10.0 # f - k 10 ) ) } {} = k + k 1 }
+    ( vec_push [Road] two @ Road { upper 4.0 ( v3_zero ) 0.0 } )
+    ( vec_push [Road] two @ Road { lower 4.0 ( v3_zero ) 0.0 } )
+    ( roads_joined two )
+    : ( Vec V3 ) u2 . ( vec_at [Road] two 0 ) line
+    : ( Vec V3 ) l2 . ( vec_at [Road] two 1 ) line
+    : ~ f steepest 0.0
+    = k 1
+    ~ < k ( vec_len [V3] u2 ) { = steepest ( f_max steepest ( float_abs - . ( vec_at [V3] u2 k ) y . ( vec_at [V3] u2 - k 1 ) y ) ) = k + k 1 }
+    = k 1
+    ~ < k ( vec_len [V3] l2 ) { = steepest ( f_max steepest ( float_abs - . ( vec_at [V3] l2 k ) y . ( vec_at [V3] l2 - k 1 ) y ) ) = k + k 1 }
+    ( check & & < ( float_abs - . ( vec_at [V3] u2 10 ) y . ( vec_at [V3] l2 0 ) y ) 0.001 < steepest 1.3 & == . ( vec_at [V3] u2 0 ) y 130.0 == . ( vec_at [V3] l2 10 ) y 124.0 `two roads meet at one height, and come to it little by little` )
     // what fell off the cliff lies at its foot
     : Places nobody ( places_of w 0.0 )
     : ( Vec Road ) no_roads ( vec_new [Road] )

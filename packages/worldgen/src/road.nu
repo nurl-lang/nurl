@@ -3,6 +3,7 @@
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/float.nu`
+$ `stdlib/std/hashmap.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `world.nu`
 $ `places.nu`
@@ -116,6 +117,81 @@ $ `places.nu`
     }
     ^ line
 }
+
+// A point of a road, by its number and how far along its points it is.
+: _Meets { i road i at }
+
+// Each road has been laid at heights of its own. Where some have the very same point they come to lie at one height there,
+// and each goes over to that within forty metres, or half of it where it is shorter.
+@ roads_joined inout ( Vec Road ) roads → v {
+    : ~ ( HashMap i i ) which ( map_new [i i] )
+    : ~ ( Vec ( Vec _Meets ) ) places ( vec_new [( Vec _Meets )] )
+    : ~ i r 0
+    ~ < r ( vec_len [Road] roads ) {
+        : ( Vec V3 ) line . ( vec_at [Road] roads r ) line
+        : ~ i k 0
+        ~ < k ( vec_len [V3] line ) {
+            : V3 p ( vec_at [V3] line k )
+            : i key + * # i ( float_round * 20.0 . p x ) 4194304 # i ( float_round * 20.0 . p z )
+            ?? ( map_get [i i] which key \ i x → i { ^ ( hash_int x ) } \ i x i y → b { ^ == x y } ) {
+                T at → { ( vec_push [_Meets] ( vec_at [( Vec _Meets )] places at ) @ _Meets { r k } ) }
+                F → {
+                    : ?i _o ( map_set [i i] which key ( vec_len [( Vec _Meets )] places ) \ i x → i { ^ ( hash_int x ) } \ i x i y → b { ^ == x y } )
+                    : ~ ( Vec _Meets ) one ( vec_new [_Meets] )
+                    ( vec_push [_Meets] one @ _Meets { r k } )
+                    ( vec_push [( Vec _Meets )] places one )
+                }
+            }
+            = k + k 1
+        }
+        = r + r 1
+    }
+    // (some turns, for what is moved at one meeting may be a little off at the next)
+    : ~ i turn 0
+    ~ < turn 4 {
+        ~ here places {
+            ? > ( vec_len [_Meets] here ) 1 {
+                : ~ f sum 0.0
+                ~ m here { = sum + sum . ( vec_at [V3] . ( vec_at [Road] roads . m road ) line . m at ) y }
+                : f mean / sum # f ( vec_len [_Meets] here )
+                ~ m here { ( __brought_to roads . m road . m at mean ) }
+            } {}
+        }
+        = turn + turn 1
+    }
+}
+
+// A road brought to a height at one of its points, and less and less of that away from there.
+@ __brought_to inout ( Vec Road ) roads i r i at f y → v {
+    : Road o ( vec_at [Road] roads r )
+    : ~ ( Vec V3 ) line ( mem_dup . o line )
+    : i n ( vec_len [V3] line )
+    : f by - y . ( vec_at [V3] line at ) y
+    ? < ( float_abs by ) 0.001 { ^ } {}
+    : ~ i side 0
+    ~ < side 2 {
+        : i s2 ? == side 0 1 -1
+        : ~ f whole 0.0
+        : ~ i k at
+        ~ & >= + k s2 0 < + k s2 n { = whole + whole ( __flat_far ( vec_at [V3] line k ) ( vec_at [V3] line + k s2 ) ) = k + k s2 }
+        : f long ( f_max 0.01 ( f_min 40.0 ? & > at 0 < at - n 1 * 0.9 whole * 0.5 whole ) )
+        : ~ f far 0.0
+        = k + at s2
+        ~ & >= k 0 < k n {
+            = far + far ( __flat_far ( vec_at [V3] line k ) ( vec_at [V3] line - k s2 ) )
+            : f share ( f_smoothstep long 0.0 far )
+            : V3 p ( vec_at [V3] line k )
+            ( vec_put [V3] line k @ V3 { . p x + . p y * share by . p z } )
+            = k + k s2
+        }
+        = side + side 1
+    }
+    : V3 p ( vec_at [V3] line at )
+    ( vec_put [V3] line at @ V3 { . p x y . p z } )
+    ( vec_put [Road] roads r @ Road { line . o wide . o end . o round } )
+}
+
+@ __flat_far V3 a V3 b2 → f { ^ ( float_sqrt + * - . a x . b2 x - . a x . b2 x * - . a z . b2 z - . a z . b2 z ) }
 
 // The ground under a road made even, as those did who built it.
 @ road_level World w Road r → v { : ~ ( Vec Road ) one ( vec_new [Road] ) ( vec_push [Road] one ( mem_dup r ) ) ( roads_level w one ) }

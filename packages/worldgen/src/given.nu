@@ -28,14 +28,15 @@ $ `world.nu`
 // n × n places of the plan's square: heights, m; the level of the lake there, or far below 0; what the ground is.
 : Given { ( Vec f32 ) height ( Vec f32 ) lake ( Vec u ) ground }
 
-// Lakes get a bed that goes down from their shores, the land the small unevenness that no map shows.
-@ world_given GpuKit kit Plan p Given g → World {
-    : i n . p n
+@ __at_least i a i b2 → i { ^ ? > a b2 a b2 }
+
+// How far each place is from the nearest lake, 0 in one, with `level` told on to all of them as it goes; or, without `out`,
+// how far from the nearest place that is in none.
+@ __far_from inout ( Vec f32 ) level i n f cell b out → ( Vec f32 ) {
     : i all * n n
-    : f cell ( plan_cell p )
-    // how far each place of a lake is from its shore
     : ~ ( Vec f32 ) far ( vec_with_cap [f32] all )
-    ~ l . g lake { ( vec_push [f32] far # f32 ? > # f l -1.0e8 1.0e9 0.0 ) }
+    ~ l level { ( vec_push [f32] far # f32 ? == out > # f l -1.0e8 0.0 1.0e9 ) }
+    // (of the lakes as they are: what is told on must not count as one)
     : ( Slice f32 ) v ( slice_from_vec [f32] far )
     : ~ i turn 0
     ~ < turn 2 {
@@ -47,39 +48,97 @@ $ `world.nu`
             : i s ? == turn 0 -1 1
             ? > # f ( slice_at [f32] v k ) 0.0 {
                 // (at the edge of the land there are fewer beside it)
-                : b side & >= + x s 0 < + x s n
-                : b row & >= + y s 0 < + y s n
+                : ~ i from k
                 : ~ f least # f ( slice_at [f32] v k )
-                ? side { = least ( f_min least + cell # f ( slice_at [f32] v + k s ) ) } {}
-                ? row {
-                    = least ( f_min least + cell # f ( slice_at [f32] v + k * s n ) )
-                    ? < x - n 1 { = least ( f_min least + * 1.4142135624 cell # f ( slice_at [f32] v + + k * s n 1 ) ) } {}
-                    ? > x 0 { = least ( f_min least + * 1.4142135624 cell # f ( slice_at [f32] v - + k * s n 1 ) ) } {}
-                } {}
-                ( slice_put [f32] v k # f32 least )
+                : ~ i d 0
+                ~ < d 4 {
+                    : i dx ?? d { 0 → s 1 → 0 2 → 1 _ → -1 }
+                    : i dy ? == d 0 0 s
+                    ? & & >= + x dx 0 < + x dx n & >= + y dy 0 < + y dy n {
+                        : i e + + k dx * dy n
+                        : f here + # f ( slice_at [f32] v e ) ? | == dx 0 == dy 0 cell * 1.4142135624 cell
+                        ? < here least { = least here = from e } {}
+                    } {}
+                    = d + d 1
+                }
+                ? != from k { ( slice_put [f32] v k # f32 least ) ? out { ( vec_put [f32] level k ( vec_at [f32] level from ) ) } {} } {}
             } {}
             = q + q 1
         }
         = turn + turn 1
     }
+    ^ far
+}
+
+// Each place the middle of the square of 2 r + 1 round it.
+@ __blurred ( Vec f32 ) v i n i r → ( Vec f32 ) {
+    : ~ ( Vec f32 ) a ( mem_dup v )
+    : ~ i way 0
+    ~ < way 2 {
+        : ( Vec f32 ) was ( mem_dup a )
+        : i by ? == way 0 1 n
+        : i row ? == way 0 n 1
+        : ~ i j 0
+        ~ < j n {
+            // (a sum that goes along: what comes in is added, what falls out is taken off)
+            : ~ f sum 0.0
+            : ~ i k - 0 r
+            ~ <= k r { = sum + sum # f ( vec_at [f32] was + * j row * by ( __in_row k n ) ) = k + k 1 }
+            = k 0
+            ~ < k n {
+                ( vec_put [f32] a + * j row * k by # f32 / sum # f + 1 * 2 r )
+                = sum + sum - # f ( vec_at [f32] was + * j row * by ( __in_row + + k r 1 n ) ) # f ( vec_at [f32] was + * j row * by ( __in_row - k r n ) )
+                = k + k 1
+            }
+            = j + j 1
+        }
+        = way + way 1
+    }
+    ^ a
+}
+
+@ __in_row i k i n → i { ^ ? < k 0 0 ? >= k n - n 1 k }
+
+// Lakes get a bed that goes down from their shores, the land the small unevenness that no map shows.
+@ world_given GpuKit kit Plan p Given g → World {
+    : i n . p n
+    : i all * n n
+    : f cell ( plan_cell p )
+    // how far each place is from the shore, below 0 outside, its corners worn off; and how high the nearest lake lies
+    : ~ ( Vec f32 ) level ( mem_dup . g lake )
+    : ( Vec f32 ) inside ( __far_from level n cell F )
+    : ( Vec f32 ) outside ( __far_from level n cell T )
+    : ~ ( Vec f32 ) shore ( vec_with_cap [f32] all )
+    : ~ i q0 0
+    ~ < q0 all { ( vec_push [f32] shore # f32 ( f_clamp - # f ( vec_at [f32] inside q0 ) # f ( vec_at [f32] outside q0 ) -400.0 400.0 ) ) = q0 + q0 1 }
+    : i worn ( __at_least 1 # i ( float_round / 6.0 cell ) )
+    = shore ( __blurred ( __blurred shore n worn ) n worn )
+    // the water goes on under the land beside it: a lake ends where the land comes out of it, and nowhere else
+    : f under + * 1.5 cell # f worn
+    : ~ ( Vec f32 ) lake ( mem_dup . g lake )
+    = q0 0
+    ~ < q0 all { ? & < # f ( vec_at [f32] lake q0 ) -1.0e8 & < # f ( vec_at [f32] outside q0 ) * 2.5 cell > # f ( vec_at [f32] shore q0 ) - 0.0 * 2.0 under { ( vec_put [f32] lake q0 ( vec_at [f32] level q0 ) ) } {} = q0 + q0 1 }
     : ~ ( Vec f32 ) land ( vec_with_cap [f32] all )
     : i s + . p seed 8800
     : ~ i k 0
     ~ < k all {
         : f x * cell # f % k n
         : f z * cell # f / k n
-        : f lv # f ( vec_at [f32] . g lake k )
+        : f lv # f ( vec_at [f32] level k )
         : f y # f ( vec_at [f32] . g height k )
-        : f shore ( f_min 400.0 # f ( vec_at [f32] far k ) )
+        : f off # f ( vec_at [f32] shore k )
         : V3 at ( v3 x 0.0 z )
         : i kind # i ( vec_at [u] . g ground k )
         : f rough ? == kind SOIL_BOGGY 0.10 ? == kind SOIL_OPEN 0.18 ? | == kind SOIL_ROCKY == kind SOIL_CLIFF 1.10 0.55
         : f uneven * rough + ( fbm3 s ( v3_scale at 0.045 ) 4 2.1 0.5 ) * 0.4 ( fbm3 + s 5 ( v3_scale at 0.21 ) 2 2.0 0.5 )
-        ( vec_push [f32] land # f32 ? > lv -1.0e8 - lv + 0.25 ( f_min 11.0 * 0.13 shore ) + y uneven )
+        // (the bed goes down from the shore; the land beside it lies above the water, and further off it may go down again)
+        : f bed - lv ( f_min 11.0 + * 0.13 off ( f_min 0.25 * 0.1 off ) )
+        : f bank + lv ? > off -12.0 ( f_min 0.5 * -0.05 off ) + 0.5 * 0.25 + off 12.0
+        ( vec_push [f32] land # f32 ? < lv -1.0e8 + y uneven ? > off 0.0 bed ( f_max bank + y * uneven ( f_smoothstep 2.0 -14.0 off ) ) )
         = k + k 1
     }
     : Flow w ( flow_of land n cell 0 0.0 )
-    : Waters made ( _waters_with kit land w ( __given_lakes . g lake n cell ) n cell 0.0 )
+    : Waters made ( _waters_with kit land w ( __given_lakes lake n cell ) n cell 0.0 )
     : ~ ( Vec f32 ) moist ( mem_dup . made moist )
     = k 0
     ~ < k all {

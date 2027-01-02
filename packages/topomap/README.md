@@ -36,7 +36,8 @@ fields, red and black roads, and a black cross at every kilometre, by which the 
 6. **Surface** (`surface.nu`). A thin plate through the contours that breaks off at cliffs, and there it does so by more than
    anybody climbs.
 
-Besides that, roads (`ways.nu`) and the marks for large stones and for stony ground (`marks.nu`).
+Besides that, roads (`ways.nu`): where two meet they share a point, short pieces that lead from one to another belong to
+them, and they go on under names; and the marks for large stones and for stony ground (`marks.nu`).
 
 ## How well
 

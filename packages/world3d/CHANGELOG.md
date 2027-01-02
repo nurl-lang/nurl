@@ -1,11 +1,5 @@
 # Changelog
 
-## [0.6.1] — 2027-01-02
-
-- The map shows large stones (an upright on a bar) and stony ground (small triangles). On a land out of somebody's map it
-  has that map's cliffs, as a line with teeth, and its heights above the sea.
-- Every fourth contour is drawn thick, at 20, 40, 60 m, as on Finnish maps.
-
 ## [0.6.0] — 2027-01-02
 
 - A map becomes a land to walk in: "From a map" takes the picture of a topographic map, and its contours, waters,
@@ -18,6 +12,9 @@
 - A compass in the hand (`src/fly_hold.nu`, `src/hand.nu`): K, or the button for it. Its needle swims, its dial is turned
   by the wheel or a finger, and it is read level, looking a little down.
 - The map is made larger with two fingers, the wheel, + and −.
+- The map shows large stones (an upright on a bar) and stony ground (small triangles). On a land out of somebody's map it
+  has that map's cliffs, as a line with teeth, and its heights above the sea. Every fourth contour is thick, as on Finnish
+  maps.
 - Boulders as high as a house lie in the woods, moss on their backs, some together, and slopes under cliffs are full of
   stones.
 - One gets up everywhere but on steep rock: slowly, on hands and feet, up earth as steep as sixty-nine degrees and rock

@@ -33,12 +33,14 @@ $ `src/topomap.nu`
 }
 
 // How drawn a map is: as it should be, or with a road, a name and a gap that cut the contours, or with a cliff, stones and
-// the height of its lake.
+// the height of its lake, or with roads that meet.
 : i CLEAN 0
 
 : i MARRED 1
 
 : i TOLD 2
+
+: i ROADS 3
 
 // A number like 101.0, leaning to the left as those of waters do, its point's foot at (x, y).
 @ figure_at inout Image im i x i y i value → v {
@@ -117,6 +119,20 @@ $ `src/topomap.nu`
         = k 0
         ~ < k 81 { ( dot im + 222 % k 9 + 96 / k 9 ( v3_all 255.0 ) 1.0 ) = k + k 1 }
     } {}
+    ? == how ROADS {
+        // a road with black edges; a track that crosses it under a kilometre's cross and is cut by a name; one that leads to
+        // another; and letters
+        = k 0
+        ~ < k WIDE { : ~ i e -3 ~ <= e 3 { ( dot im k + 410 e ? < ( float_abs # f e ) 2.5 ( v3 213.0 1.0 8.0 ) ( v3_zero ) 1.0 ) = e + e 1 } = k + k 1 }
+        = k 250
+        ~ < k 440 { ? & > k 330 < k 338 {} { ( dot im 318 k ( v3_zero ) 1.0 ) ( dot im 319 k ( v3_zero ) 1.0 ) } = k + k 1 }
+        = k 0
+        ~ < k 197 { ? | < k 101 > k 120 { ( dot im + 120 k 300 ( v3_zero ) 1.0 ) ( dot im + 120 k 301 ( v3_zero ) 1.0 ) } {} = k + k 1 }
+        = k 0
+        ~ < k 22 { ( dot im + 220 k 300 ( v3_zero ) 1.0 ) ( dot im + 220 k 301 ( v3_zero ) 1.0 ) = k + k 1 }
+        = k 0
+        ~ < k 12 { ( dot im 500 + 300 k ( v3_zero ) 1.0 ) ( dot im + 500 k 311 ( v3_zero ) 1.0 ) = k + k 1 }
+    } {}
     // a cross at every kilometre: 250 dots
     = k 0
     ~ < k 4 {
@@ -157,6 +173,36 @@ $ `src/topomap.nu`
 // The place of a dot of the picture.
 @ place TopoMap m i x i y → i { ^ + * + / . m fine 2 * y . m fine . m w + / . m fine 2 * x . m fine }
 
+// Do two ways, not both of them red, have the very same point close to a place?
+@ joined ( Vec MapWay ) net f x f y → b {
+    : ~ i i0 0
+    ~ < i0 ( vec_len [MapWay] net ) {
+        ~ p . ( vec_at [MapWay] net i0 ) line {
+            ? & < ( float_abs - . p x x ) 5.0 < ( float_abs - . p y y ) 5.0 {
+                : ~ i j + i0 1
+                ~ < j ( vec_len [MapWay] net ) { ~ q . ( vec_at [MapWay] net j ) line { ? & & | ! . ( vec_at [MapWay] net i0 ) main ! . ( vec_at [MapWay] net j ) main == . p x . q x == . p y . q y { ^ T } {} } = j + j 1 }
+            } {}
+        }
+        = i0 + i0 1
+    }
+    ^ F
+}
+
+// Does a way go by a place: two of its points that follow each other on either side of it, near the same column?
+@ passes ( Vec MapWay ) net f x f y → b {
+    ~ a net {
+        : ( Vec V2 ) line . a line
+        : ~ i j 1
+        ~ < j ( vec_len [V2] line ) {
+            : V2 p ( vec_at [V2] line - j 1 )
+            : V2 q ( vec_at [V2] line j )
+            ? & & < ( float_abs - . p x x ) 3.0 < ( float_abs - . q x x ) 3.0 <= * - . p y y - . q y y 0.0 { ^ T } {}
+            = j + j 1
+        }
+    }
+    ^ F
+}
+
 @ said f v → s { ^ ( nurl_str_int # i * 100.0 v ) }
 
 @ main → i {
@@ -194,6 +240,18 @@ $ `src/topomap.nu`
     : ( Vec MapMark ) marks . c marks
     ~ q marks { ? & == . q kind MARK_STONE < ( float_abs - . q x 304.5 ) 2.0 { = stones + stones 1 } {} ? & == . q kind MARK_STONES < ( float_abs - . q x 332.0 ) 2.0 { = heaps + heaps 1 } {} }
     ( say & & == stones 1 == heaps 1 == 2 ( vec_len [MapMark] marks ) `one stone and one heap of stones are found, where they are` )
+    // roads: what meets has a point in common, and nothing is made two of
+    : TopoMap r2 ( topo_read ( drawn ROADS ) 0.0 5.0 )
+    : ( Vec MapWay ) net . r2 ways
+    : ~ i reds 0
+    : ~ b apart F
+    ~ a net {
+        ? . a main { = reds + reds 1 } {}
+        ~ q . a line { ? & & ! . a main > . q x 327.0 > ( float_abs - . q y 410.0 ) 8.0 { = apart T } {} }
+    }
+    ( say & >= reds 1 ! apart `a road is one road, its edges and letters are none` )
+    ( say & ( joined net 318.0 410.0 ) ( joined net 318.0 300.0 ) `a track meets the road it crosses, and the one that leads to it` )
+    ( say ( passes net 318.5 334.0 ) `and goes on under what is printed over it` )
     : TopoMap again ( topo_read marred 0.0 5.0 )
     : ~ b same T
     : ~ i k 0
