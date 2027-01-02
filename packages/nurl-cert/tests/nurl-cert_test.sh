@@ -210,7 +210,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     temporary_dropped_in_an_if_arm vec_elements_read_between_pushes vec_push_len while_loop_summing \
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
     vec_numbers_stored_by_index vec_of_options vec_of_options_read vec_of_enums_matched vec_put_of_an_owner element_handed_back element_or_a_value_handed_back element_looked_up_then_its_vec_grown \
-    copies_of_every_kind copy_outlives_its_source bytes_of_lent_text loop_element_kept \
+    copies_of_every_kind copy_outlives_its_source bytes_of_lent_text loop_element_kept name_for_a_field text_appended_to_a_matched_payload fields_of_numbers_copied \
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
@@ -1997,18 +1997,23 @@ if [ "$crc" = 0 ] && head -1 "$NC/cct.out" | grep -q "^accepted" \
 then ok "a closure whose code changes a buffer through a borrow: its interface may too, accepted (AGORA-1187)"
 else bad "a closure whose code changes a buffer through a borrow (AGORA-1187, certify rc $crc)"; head -3 "$NC/cct.out"; fi
 # A closure whose code changes a struct it is handed (AGORA-1553): its
-# type's interface takes the struct inout, as a function does. Read afresh
+# type's interface takes the struct inout, as a function does (AGORA-2252: its
+# field's own buffer moves, `.drop`; of a code with captures too, which are
+# numbered before its parameter). Read afresh
 # after the call, accepted; through a view held over it (nurlc refuses it),
 # refused, where the interface took the struct read only and the program
 # was accepted on an assumption its closure does not keep.
 cp packages/nurl-cert/tests/closure_changes_a_struct_it_is_handed.nu tools/fuzz/holes/closure_local_growing_a_field_of_its_parameter.nu "$NC/"
 "$C" certify "$NC/closure_changes_a_struct_it_is_handed.nu" "${CA[@]}" > "$NC/ccs.out" 2>&1; crc=$?
+sed 's/^    : ( @ v App ) g/    : i k ( nurl_str_len `abc` )\n&/; s/^        ( string_push_str nm `bcd` )/        ( string_push_str nm ? > k 9 `b` `bcd` )/' "$NC/closure_changes_a_struct_it_is_handed.nu" > "$NC/ccs_cap.nu"
+"$C" certify "$NC/ccs_cap.nu" "${CA[@]}" > "$NC/ccsc.out" 2>&1; cprc=$?
 "$C" certify "$NC/closure_local_growing_a_field_of_its_parameter.nu" "${CA[@]}" > "$NC/ccv.out" 2>&1; vrc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/ccs.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/ccs.out" \
-    && grep -q '(.inp, (.fn \[[0-9]*\] .any)), ((.inout .dropIn), (.prod (.vec .int) .int))\]' "$NC/closure_changes_a_struct_it_is_handed.cert/Program.lean" \
+    && grep -q '(.inp, (.fn \[[0-9]*\] .any)), ((.inout .drop), (.prod (.vec .int) .int))\]' "$NC/closure_changes_a_struct_it_is_handed.cert/Program.lean" \
+    && [ "$cprc" = 0 ] && grep -q "term: Cert.elab" "$NC/ccsc.out" && grep -q '(.inp, (.fn \[[0-9]*\] .any)), ((.inout .drop), (.prod (.vec .int) .int))\]' "$NC/ccs_cap.cert/Program.lean" \
     && [ "$vrc" = 3 ] && head -1 "$NC/ccv.out" | grep -q "^refused"
 then ok "a closure whose code changes a struct it is handed: accepted, and refused with a view of it held over the call (AGORA-1553)"
-else bad "a closure whose code changes a struct it is handed (AGORA-1553, certify rc $crc, $vrc)"; head -2 "$NC/ccs.out" "$NC/ccv.out"; fi
+else bad "a closure whose code changes a struct it is handed (AGORA-1553, certify rc $crc, $cprc, $vrc)"; head -2 "$NC/ccs.out" "$NC/ccsc.out" "$NC/ccv.out"; fi
 # The standard library's Shared T is A3.5's cell share: a handle keeping
 # its state in an rcbox (dist/ring's Ring) is translated, the program
 # accepted with every own function conditional; one whose payload holds a
@@ -3147,6 +3152,78 @@ sed 's/^    ^ n$/    ^ ( string_len e )/' "$NC/clo_inout.nu" > "$NC/clo_inout_ba
 if [ "$circ" = 0 ] && [ "$cibrc" = 3 ] && grep -q "the verified checker refuses fill" "$NC/cib.out"; then
     ok "a closure with no term that changes its inout argument: accepted; an element kept over the call: refused (AGORA-2264)"
 else bad "a closure with no term that changes its inout argument (AGORA-2264, rc $circ, $cibrc)"; head -2 "$NC/ci.out" "$NC/cib.out"; fi
+# (AGORA-2252) A name for a field of an element, and a field beside the Vec that
+# holds the element changed by a call under it: nurlc follows the path, the loan in
+# the term is of the whole struct, so the function is assumed and not refused. The
+# Vec itself cleared under the name is refused, and no change at all is proved.
+cat > "$NC/elem_name.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: Blk { ( Vec String ) lines i id }
+: G { ( Vec Blk ) blocks ( Vec i ) known }
+
+@ learn G g i x → v { ( vec_push [i] . g known x ) }
+
+@ through G g i b → i {
+    : ( Vec String ) ls . ( vec_at [Blk] . g blocks b ) lines
+    : ~ i n 0
+    : ~ i j 0
+    ~ < j ( vec_len [String] ls ) {
+        ( learn g j )
+        = n + n ( string_len ( vec_at [String] ls j ) )
+        = j + j 1
+    }
+    ^ n
+}
+
+@ main → i {
+    : G g @ G { ( vec_new [Blk] ) ( vec_new [i] ) }
+    : ( Vec String ) l ( vec_new [String] )
+    ( vec_push [String] l ( string_from `a` ) )
+    ( vec_push [Blk] . g blocks @ Blk { l 1 } )
+    ^ - ( through g 0 ) 1
+}
+EOF3
+sed '/^        ( learn g j )$/d' "$NC/elem_name.nu" > "$NC/elem_name_read.nu"
+sed 's/^        ( learn g j )$/        ( vec_clear [Blk] . g blocks )/' "$NC/elem_name.nu" > "$NC/elem_name_bad.nu"
+"$C" certify "$NC/elem_name.nu" "${CA[@]}" > "$NC/en.out" 2>&1; enrc=$?
+"$C" certify "$NC/elem_name_read.nu" "${CA[@]}" > "$NC/enr.out" 2>&1; enrrc=$?
+"$C" certify "$NC/elem_name_bad.nu" --core-only "${CA[@]}" > "$NC/enb.out" 2>&1; enbrc=$?
+if [ "$enrc" = 0 ] && grep -q "M.safe assumed" "$NC/en.out" && [ "$enrrc" = 0 ] && ! grep -q "M.safe assumed" "$NC/enr.out" \
+    && [ "$enbrc" = 3 ] && grep -q "the verified checker refuses through" "$NC/enb.out"; then
+    ok "a name for an element's field: proved; a field beside its Vec changed under it: assumed; the Vec cleared: refused (AGORA-2252)"
+else bad "a name for an element's field (AGORA-2252, rc $enrc, $enrrc, $enbrc)"; head -2 "$NC/en.out" "$NC/enr.out" "$NC/enb.out"; fi
+# (AGORA-2252) A parameter's field changed through a name for it, where the summary
+# names no change of the parameter (its `thru`, or none for numbers stored): nurlc
+# accepts it, the term holds the parameter frozen, so the function is assumed and
+# not refused. A push through the name, which the summary does name, is proved.
+cat > "$NC/fn_push.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: Config { String name ( Vec i ) xs }
+
+@ change Config c → i {
+    : ( Vec i ) l . c xs
+    ( vec_push [i] l 2 )
+    ^ ( vec_len [i] l )
+}
+
+@ main → i {
+    : Config c @ Config { ( string_from `m` ) ( vec_new [i] ) }
+    ^ ? > ( change c ) 9 1 0
+}
+EOF3
+sed 's/( vec_push \[i\] l 2 )/( vec_clear [i] l )/' "$NC/fn_push.nu" > "$NC/fn_clear.nu"
+sed 's/( vec_push \[i\] l 2 )/( vec_put [i] l 0 2 )/' "$NC/fn_push.nu" > "$NC/fn_put.nu"
+fnbad=0
+"$C" certify "$NC/fn_push.nu" "${CA[@]}" > "$NC/fn_push.out" 2>&1 && grep -q "M.safe proved" "$NC/fn_push.out" || fnbad=1
+for v in clear put; do
+    "$C" certify "$NC/fn_$v.nu" "${CA[@]}" > "$NC/fn_$v.out" 2>&1 && grep -q "M.safe assumed" "$NC/fn_$v.out" || fnbad=1
+done
+if [ "$fnbad" = 0 ]; then ok "a parameter's field pushed into through a name: proved; cleared or stored into: assumed, not refused (AGORA-2252)"
+else bad "a parameter's field changed through a name (AGORA-2252)"; head -2 "$NC"/fn_{push,clear,put}.out; fi
 # (AGORA-1758) A cursor over a Vec, handed back by a function: the Vec grown,
 # or given away, before a read through the cursor is refused
 cat > "$NC/cur_ok.nu" <<'EOF3'
@@ -4151,7 +4228,11 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # (AGORA-2259) …and three whose slot for a loop's element, a struct, an enum or a
 # share, has no drop flag: loop_element_kept's copied, add and shares
 # (AGORA-2257): 34
-assert own_unsup <= 34, f"expected <= 34 unsupported own functions, got {own_unsup}"
+# (AGORA-2252) …and name_for_a_field's total, the same of a loop over a named
+# field (AGORA-2257): 35
+# (AGORA-2167) …and text_appended_to_a_matched_payload's grown, whose option is
+# matched in place, its slot without a drop flag (AGORA-2257): 36
+assert own_unsup <= 36, f"expected <= 36 unsupported own functions, got {own_unsup}"
 # (AGORA-1573) slice_handed_back_joined_and_taken_over's pick hands over one of
 # two slices, each its own on every run: no drop is decided at run time
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
@@ -4169,7 +4250,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=34 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=36 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
