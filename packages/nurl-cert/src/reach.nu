@@ -425,7 +425,7 @@ $ `coreir.nu`
         ? >= w 0 {
             : s val ( string_data ( vec_at [String] . sm vals w ) )
             ? ( __rc_names_one val 0 np ) { ^ T } {}
-            ? & ( string_eq ( string_from k ) ( string_from `escapes` ) ) ( __rc_names_one val nc + nc np ) { ^ T } {}
+            ? & != 0 ( nurl_str_eq k `escapes` ) ( __rc_names_one val nc + nc np ) { ^ T } {}
         } {}
     }
     : i vk ( core_sum_key sm `vkeeps` )
@@ -488,7 +488,7 @@ $ `coreir.nu`
         : i nw ( vec_len [String] . fn words )
         : ~ i w 0
         ~ < + w 2 nw {
-            ? ( string_eq ( vec_at [String] . fn words w ) ( string_from `callind` ) ) {
+            ? != 0 ( nurl_str_eq ( string_data ( vec_at [String] . fn words w ) ) `callind` ) {
                 : i at ( reach_get of ( string_data ( __rc_ty_at fn ( string_data ( vec_at [String] . fn words + w 2 ) ) ) ) -1 )
                 ? >= at 0 {
                     : ( Vec i ) cs ( vec_at [( Vec i )] codes at )
