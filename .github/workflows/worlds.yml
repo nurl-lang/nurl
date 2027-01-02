@@ -22,6 +22,7 @@ on:
       - 'packages/fluid3d/**'
       - 'packages/flora/**'
       - 'packages/worldgen/**'
+      - 'packages/topomap/**'
       - 'packages/world3d/**'
       - '!packages/**.md'
       - '.github/workflows/worlds.yml'
@@ -38,6 +39,7 @@ on:
       - 'packages/fluid3d/**'
       - 'packages/flora/**'
       - 'packages/worldgen/**'
+      - 'packages/topomap/**'
       - 'packages/world3d/**'
       - '!packages/**.md'
       - '.github/workflows/worlds.yml'
@@ -70,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        packages: ['vmath scene3d bvh pathtrace', 'model3d physics3d', 'fluid3d flora worldgen', 'world3d']
+        packages: ['vmath scene3d bvh pathtrace', 'model3d physics3d', 'fluid3d flora worldgen', 'topomap world3d']
     env:
       TOOLCHAIN: ${{ inputs.toolchain || (github.event_name == 'schedule' && 'main') || 'release' }}
       NURL_GPU: cpu

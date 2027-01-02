@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.3] — 2027-01-02
+
+- `road.nu`: `road_into` finds where the one forest road of a land can come in over its edge and end, 200 to 500 m
+  inside, where lorries can turn; `road_along` lays one along a line that is given, `roads_joined` brings those that
+  meet to one height there, and `roads_level` makes the ground under all of them even.
+- `given.nu`: `world_given` makes a world of a land that is given, out of a map, say: its lakes get beds, its mires,
+  rock, cliffs and open ground are as they are told to be, and the rest is worked out as for any other.
+- `boulders.nu`: large stones: `boulders_strewn` lays what the ice left and the frost broke off all over a land, alone, in
+  groups, and as fields under its steep places; `boulder_alone`, `boulder_group`, `boulder_field` and `boulders_fallen` lay
+  them where one is told.
+
 ## [0.3.2] — 2027-01-01
 
 - Takes its plants from flora 0.4.

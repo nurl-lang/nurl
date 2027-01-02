@@ -84,6 +84,13 @@ $ `src/scene3d.nu`
     ( solid `cylinder` ( shape_cylinder 1.0 2.0 128 ) 6.28318 0.01 )
     ( solid `cone` ( shape_cone 1.0 0.0 3.0 128 ) 3.14159 0.01 )
     ( solid `torus` ( shape_torus 2.0 0.5 128 64 ) 9.8696 0.05 )
+    // what a function says is inside: a ball, a ring, and two balls that have grown together
+    ( solid `field: ball` ( shape_field ( v3_all -1.2 ) ( v3_all 1.2 ) 0.05 \ V3 p → f { ^ - ( v3_len p ) 1.0 } ) 4.18879 0.02 )
+    ( solid `field: ring` ( shape_field ( v3 -2.7 -0.7 -2.7 ) ( v3 2.7 0.7 2.7 ) 0.06 \ V3 p → f { : f r - ( float_sqrt + * . p x . p x * . p z . p z ) 2.0 ^ - ( float_sqrt + * r r * . p y . p y ) 0.5 } ) 9.8696 0.08 )
+    ( solid `field: two balls` ( shape_field ( v3 -2.2 -1.3 -1.3 ) ( v3 2.2 1.3 1.3 ) 0.05 \ V3 p → f { : f a ( v3_len ( v3_sub p ( v3 0.6 0.0 0.0 ) ) ) : f b ( v3_len ( v3_add p ( v3 0.6 0.0 0.0 ) ) ) ^ - ? < a b a b 1.0 } ) 7.5063 0.03 )
+    : Part cut ( shape_field ( v3_all 0.0 ) ( v3_all 1.2 ) 0.1 \ V3 p → f { ^ - ( v3_len p ) 1.0 } )
+    ( ok `a field is left open where it reaches the box` & > ( part_triangles cut ) 100 ! ( closed cut ) )
+    ( ok `a field with nothing inside makes nothing` == 0 ( part_vertices ( shape_field ( v3_all 0.0 ) ( v3_all 1.0 ) 0.1 \ V3 p → f { ^ 1.0 } ) ) )
     : Part pl ( shape_plane 2.0 2.0 4 )
     ( ok `a plane faces up` & ( faces_out pl ) ( near3 ( at3 . pl nrm 3 ) ( v3 0.0 1.0 0.0 ) 1.0e-6 ) )
     : ( Vec V3 ) line ( vec_new [V3] )

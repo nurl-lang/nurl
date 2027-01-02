@@ -195,8 +195,13 @@ inline @ __png_row_bytes i pw i color i depth → i { ^ / + * * pw ( __png_raw_c
         : i t3 ( _byte buf + tpos 3 )
         : i dpos + p 8
         ? || < clen 0 > + dpos clen n { = going F } {
-            // IHDR
-            ? & == t0 73 & == t1 72 & == t2 68 == t3 82 {
+            // IHDR: one, and before all else, so that the size a file begins with is the size it has
+            : b head & == t0 73 & == t1 72 & == t2 68 == t3 82
+            ? == head have_ihdr {
+                = __img_err `PNG: unsupported or malformed header`
+                ^ @ ?Image { F }
+            } {}
+            ? head {
                 = width ( _u32be buf dpos )
                 = height ( _u32be buf + dpos 4 )
                 = depth ( _byte buf + dpos 8 )

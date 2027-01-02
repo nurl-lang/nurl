@@ -1,5 +1,5 @@
 // world3d/built.nu — what people built in the woods, in few triangles: an open hut of logs, a
-// lean-to with its fire, a boat that rots, and boards to walk on over wet ground.
+// lean-to with its fire, a boat that rots, boards to walk on over wet ground, a tent, and logs by a road.
 //
 // Each stands on y = 0 and looks along +z.
 
@@ -362,4 +362,146 @@ $ `deps/flora/src/sprig.nu`
     ( __slab o ( v3 -0.13 0.145 0.0 ) ( v3 0.105 0.0 0.008 ) ( v3 0.0 0.024 0.0 ) ( v3 -0.02 0.0 1.53 ) ( v3_scale ( __old_board ) ( luck l 0.8 1.1 ) ) )
     ( __slab o ( v3 0.13 0.15 0.03 ) ( v3 0.10 0.0 -0.006 ) ( v3 0.0 0.024 0.0 ) ( v3 0.015 0.0 1.52 ) ( v3_scale ( __old_board ) ( luck l 0.8 1.1 ) ) )
     ^ ( mesh_of_part `boards` o 0 )
+}
+
+// A tent for two, its door open: cloth over two bows, the ground sheet, a mat and a sleeping bag thrown back, a rucksack
+// at the foot, and lines to pegs. The cloth is seen from both sides, and is lighter from within, where light comes through.
+@ built_tent i seed → Mesh {
+    : ~ Part o ( part_new 0 )
+    : ~ Luck l ( luck_new + seed 9950 )
+    : i across 14
+    : i along 10
+    : ~ i side 0
+    ~ < side 2 {
+        : i v ( part_vertices o )
+        : f s ? == side 0 1.0 -1.0
+        : ~ i j 0
+        ~ <= j along {
+            : f t / # f j # f along
+            : f z ( f_lerp -1.28 1.22 t )
+            // (high over the door, low over the feet, and hanging a little between the bows)
+            : f high * - 1.0 * 0.05 ( float_sin * 9.42 t ) ( f_lerp 0.52 1.10 ( f_smoothstep -0.10 0.72 t ) )
+            : f wide * ( f_lerp 0.60 0.86 ( f_smoothstep -0.10 0.60 t ) ) - 1.0 * 0.03 ( float_sin * 9.42 t )
+            : ~ i k 0
+            ~ <= k across {
+                : f a * 3.141592653589793 / # f k # f across
+                : f x ( float_cos a )
+                : f y ( float_pow ( f_max 0.0 ( float_sin a ) ) 0.72 )
+                : f in ? == side 0 0.0 0.012
+                // (the cloth goes down to the ground where that is lower than the floor)
+                ( push3 . o pos ( v3 * x - wide in ? | == k 0 == k across -0.14 * y - high in z ) )
+                ( push3 . o nrm ( v3_scale ( v3_unit ( v3 * x high * 1.1 * y wide * -0.25 ( f_smoothstep 0.5 0.0 t ) ) ) s ) )
+                // a darker hem, a band over each bow, and folds
+                : f fold * 0.10 ( fbm3 + seed 3 ( v3 * 2.2 x * 3.0 y * 2.0 z ) 3 2.0 0.5 )
+                : b hem < y 0.16
+                : V3 c ? hem ( v3 0.055 0.060 0.058 ) ( v3 0.46 0.135 0.028 )
+                ( push3 . o col ( v3_scale c + ? == side 0 1.0 1.35 fold ) )
+                ( vec_push [f32] . o col # f32 1.0 )
+                ? & < j along < k across {
+                    : i q + v + * j + across 1 k
+                    ? == side 0 { ( part_quad o q + + q across 1 + + q across 2 + q 1 ) } { ( part_quad o q + q 1 + + q across 2 + + q across 1 ) }
+                } {}
+                = k + k 1
+            }
+            = j + j 1
+        }
+        = side + side 1
+    }
+    // closed behind
+    : i v ( part_vertices o )
+    ( push3 . o pos ( v3 0.0 0.0 -1.30 ) ) ( push3 . o nrm ( v3 0.0 0.0 -1.0 ) )
+    : ~ i k 0
+    ~ <= k across {
+        : f a * 3.141592653589793 / # f k # f across
+        ( push3 . o pos ( v3 * 0.60 ( float_cos a ) * 0.525 ( float_pow ( f_max 0.0 ( float_sin a ) ) 0.72 ) -1.28 ) )
+        ( push3 . o nrm ( v3 0.0 0.0 -1.0 ) )
+        ? > k 0 { ( part_tri o v + v k + + v k 1 ) ( part_tri o v + + v k 1 + v k ) } {}
+        = k + k 1
+    }
+    ( paint_from o v ( v3 0.42 0.125 0.027 ) )
+    // the bow over the door, and the door's cloth rolled up beside it
+    = k 0
+    ~ < k across {
+        : f a * 3.141592653589793 / # f k # f across
+        : f b2 * 3.141592653589793 / # f + k 1 # f across
+        : i m ( part_vertices o )
+        ( stick o ( v3 * 0.865 ( float_cos a ) * 1.105 ( float_pow ( f_max 0.0 ( float_sin a ) ) 0.72 ) 1.22 ) ( v3 * 0.865 ( float_cos b2 ) * 1.105 ( float_pow ( f_max 0.0 ( float_sin b2 ) ) 0.72 ) 1.22 ) 0.008 0.008 5 )
+        ( paint_from o m ( v3 0.10 0.10 0.11 ) )
+        = k + k 1
+    }
+    : i roll ( part_vertices o )
+    ( stick o ( v3 0.80 0.04 1.20 ) ( v3 0.60 0.86 1.20 ) 0.045 0.035 7 )
+    ( paint_from o roll ( v3 0.34 0.10 0.022 ) )
+    // what one lay on and in
+    ( __box o -0.80 0.0 -1.24 0.80 0.012 1.20 ( v3 0.040 0.046 0.044 ) )
+    ( __box o -0.62 0.012 -1.10 -0.06 0.045 0.80 ( v3 0.050 0.095 0.060 ) )
+    : Part bag ( shape_field ( v3 -0.70 -0.02 -1.15 ) ( v3 0.02 0.34 0.85 ) 0.045 \ V3 p → f {
+        : f x / + . p x 0.34 0.27
+        : f z / + . p z 0.15 0.88
+        : f y / - . p y 0.075 + 0.075 * 0.02 ( float_sin * 21.0 . p z )
+        ^ * 0.07 - ( float_pow + + * * x x * x x * * z z * z z * y y 0.5 ) 1.0
+    } )
+    : i b0 ( part_vertices o )
+    ( part_join o bag ( aff_one ) )
+    ( __fill_from o b0 ( v3 0.034 0.050 0.078 ) )
+    : Part pack ( shape_field ( v3 0.10 -0.02 -1.15 ) ( v3 0.62 0.62 -0.45 ) 0.045 \ V3 p → f {
+        : f x / - . p x 0.36 0.17
+        : f y / - . p y 0.24 0.25
+        : f z / + . p z 0.80 0.14
+        ^ * 0.12 - ( float_pow + + * * x x * x x * * y y * y y * * z z * z z 0.25 ) 1.0
+    } )
+    : i p0 ( part_vertices o )
+    ( part_join o pack ( aff_one ) )
+    ( __fill_from o p0 ( v3 0.075 0.085 0.045 ) )
+    // the lines
+    = k 0
+    ~ < k 4 {
+        : f x ? == % k 2 0 1.0 -1.0
+        : V3 from ? < k 2 ( v3 * 0.70 x 0.62 1.22 ) ( v3 * 0.46 x 0.34 -1.26 )
+        : V3 to ? < k 2 ( v3 * 1.45 x 0.0 1.85 ) ( v3 * 1.10 x 0.0 -1.95 )
+        : i m ( part_vertices o )
+        ( stick o from to 0.0022 0.0022 3 )
+        ( paint_from o m ( v3 0.55 0.55 0.42 ) )
+        : i peg ( part_vertices o )
+        ( stick o ( v3_add to ( v3 0.0 -0.05 0.0 ) ) ( v3_add to ( v3 * 0.02 x 0.06 0.0 ) ) 0.005 0.005 4 )
+        ( paint_from o peg ( v3 0.35 0.36 0.37 ) )
+        = k + k 1
+    }
+    ^ ( mesh_of_part `tent` o 0 )
+}
+
+// Logs by the side of the road, stacked on two bearers, for a lorry to fetch: five metres long, their ends pale.
+@ built_log_pile i seed → Mesh {
+    : ~ Part o ( part_new 0 )
+    : ~ Luck l ( luck_new + seed 9970 )
+    ( __log o l ( v3 -1.6 0.07 -1.5 ) ( v3 -1.6 0.07 1.5 ) 0.08 ( __old_log ) )
+    ( __log o l ( v3 1.6 0.07 -1.5 ) ( v3 1.6 0.07 1.5 ) 0.08 ( __old_log ) )
+    : ~ i row 0
+    ~ < row 6 {
+        : i many - 11 row
+        : ~ i k 0
+        ~ < k many {
+            : f r ( luck l 0.095 0.135 )
+            : f z * 0.262 - # f k * 0.5 # f - many 1
+            : f y + 0.27 * 0.222 # f row
+            : f off ( luck l -0.14 0.14 )
+            ( __log o l ( v3 - off 2.5 + y ( luck l -0.01 0.01 ) z ) ( v3 + off 2.5 + y ( luck l -0.01 0.01 ) + z ( luck l -0.02 0.02 ) ) r ? < ( luck l 0.0 1.0 ) 0.6 ( v3 0.125 0.062 0.032 ) ( v3 0.082 0.060 0.046 ) )
+            = k + k 1
+        }
+        = row + row 1
+    }
+    ^ ( mesh_of_part `log pile` o 0 )
+}
+
+// One colour for all that came after vertex `v` and brought none.
+@ __fill_from inout Part o i v V3 col → v {
+    ~ < ( vec_len [f32] . o col ) * 4 ( part_vertices o ) { ( vec_push [f32] . o col # f32 1.0 ) }
+    : ~ i k v
+    ~ < k ( part_vertices o ) {
+        : f shade + 0.86 * 0.14 . ( at3 . o nrm k ) y
+        ( vec_put [f32] . o col * 4 k # f32 * shade . col x )
+        ( vec_put [f32] . o col + * 4 k 1 # f32 * shade . col y )
+        ( vec_put [f32] . o col + * 4 k 2 # f32 * shade . col z )
+        = k + k 1
+    }
 }

@@ -39,7 +39,7 @@ IR_VERSION = 4  # what the rules here are read off: the IR of an older nurlc say
 
 
 class TypeInfo:
-    __slots__ = ("name", "cls", "drops", "clone", "udrop", "share", "tshare", "zmove", "hooked", "base", "targs", "fields", "variants")
+    __slots__ = ("name", "cls", "drops", "clone", "udrop", "share", "tshare", "zmove", "hooked", "lib", "base", "targs", "fields", "variants")
 
 
 def nurlc_binary():
@@ -161,6 +161,7 @@ class Reader:
         self.types = {}                # type string -> TypeInfo
         self.conv_memo = {}
         self.raw_fns = []
+        self._drop_fns = None
         self.all_fns = self.prog.fns
         self.parse(text)
         for fn in self.raw_fns:
@@ -207,6 +208,7 @@ class Reader:
         t.udrop = "d" in f[3]              # its drop runs the program's code, which may read its views
         t.share = "h" in f[3]              # its copy is a share of one object
         t.tshare = "t" in f[3]             # …that two threads may use at once
+        t.lib = "l" in f[3]                # a type of the standard library's
         t.hooked = "k" in f[3]             # a handle of the program's own with a hook
         t.zmove = "z" in f[3]              # a field of it moves whole out of a local into a returned literal, zeroed
         i = 5
@@ -329,9 +331,11 @@ class Reader:
             else:
                 self.prog.unclonable.add(name)
             # (a handle over one payload: the ones listed, and any other
-            # library handle with one type argument - a guard, a pool)
+            # library handle with one type argument - a guard, a pool; of the
+            # program's own generics, the ones with an `S_drop`, AGORA-2263)
             if len(info.targs) == 1 and (info.base in HANDLES_OF_ONE
-                                         or info.cls == 0 and not self.plain_pair(info)):
+                                         or info.cls == 0 and not self.plain_pair(info)
+                                         and (getattr(info, "lib", True) or self.has_drop_fn(info.base))):
                 # a handle over one payload: `*` is the payload
                 self.prog.handle_elem[name] = self.conv(info.targs[0])
                 if info.base in SHARED_HANDLES:
@@ -349,6 +353,14 @@ class Reader:
                 self.prog.structs[name] = [(self.conv(ft), fn) for fn, ft in info.fields]
             return ("named", name, ())
         return ("i",)
+
+    def has_drop_fn(self, base):
+        # does a function `S_drop` of the program, or an instance of it, release
+        # the type with this base name (which may have `__` in it)?
+        if self._drop_fns is None:
+            self._drop_fns = {n for n in [fn["name"] for fn in self.raw_fns] + list(self.prog.walk_sums) if "_drop" in n}
+        d = base + "_drop"
+        return any(n == d or n.startswith(d + "__") for n in self._drop_fns)
 
     def plain_pair(self, info):
         # a library struct that is no handle: the payload itself beside numbers

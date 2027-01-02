@@ -181,13 +181,13 @@ $ `fly.nu`
         : i z ? < + k 1 lists ( vec_at [i] . w starts + k 1 ) ( slice_len [u] all )
         : ( Slice u ) s ( slice_window [u] all a - z a )
         : i before ( vec_len [u] data )
-        : b skin & >= k 3 < k - lists 6
+        : b skin & >= k 3 < k - lists 7
         ? skin { ( vec_extend [u] data ( __skin ( slice_window [u] s 0 ( __square_bytes ( slice_len [u] s ) ) ) ) ) } {
-            : i late - lists k
+            : i late - - lists 1 k
             : ( Vec u ) laid ? == k 0 ( __slopes s places ) ? == k 1 {
                 : ( Vec u ) wet ( __wet all s places )
                 ( __slopes ( slice_from_vec [u] wet ) places )
-            } ? == k 2 ( __covers ( slice_window [u] s 0 * 4 * places places ) ) ? == late 6 ( __planes s 2 every ) ? == late 5 ( __planes s 20 every ) ? == late 3 ( __planes s 16 corner ) ? == late 1 ( __woods ( slice_window [u] all ( vec_at [i] . w starts - k 1 ) - a ( vec_at [i] . w starts - k 1 ) ) s ) ( __planes s 4 every )
+            } ? == k 2 ( __covers ( slice_window [u] s 0 * 4 * places places ) ) ? == late 0 ( __planes s 8 every ) ? == late 6 ( __planes s 2 every ) ? == late 5 ( __planes s 20 every ) ? == late 3 ( __planes s 16 corner ) ? == late 1 ( __woods ( slice_window [u] all ( vec_at [i] . w starts - k 1 ) - a ( vec_at [i] . w starts - k 1 ) ) s ) ( __planes s 4 every )
             ?? ( zlib_compress laid ) { T c → { ( vec_extend [u] data c ) } F _ → {} }
         }
         ? > k 0 { ( string_push_str head `,` ) } {}
