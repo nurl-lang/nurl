@@ -321,6 +321,22 @@ def Ty.undtor : Ty → Ty
   | .mup a b => .prod (a.inst (.mup a b)) (b.inst (.mup a b))
   | t => t
 
+/-- AGORA-2256: the type of the field at a path: `false` the first of a
+    pair, `true` the second (a struct of three fields is a pair of the first
+    and a pair of the rest). -/
+def Ty.fieldAt : List Bool → Ty → Option Ty
+  | [], t => some t
+  | b :: p, t => match t.undtor with
+    | .prod a c => Ty.fieldAt p (if b then c else a)
+    | _ => none
+
+theorem Ty.fieldAt_undtor {b : Bool} {p : List Bool} {τ t : Ty} (h : Ty.fieldAt (b :: p) τ = some t) :
+    ∃ a c, τ.undtor = .prod a c ∧ Ty.fieldAt p (if b then c else a) = some t := by
+  unfold Ty.fieldAt at h
+  split at h
+  · rename_i a c hp; exact ⟨a, c, hp, h⟩
+  · cases h
+
 theorem Ty.undtor_ne (τ : Ty) (f : Nat) (t : Ty) : τ.undtor ≠ .dtor f t := by
   induction τ with
   | dtor _ _ ih => exact ih
@@ -412,6 +428,18 @@ theorem Ty.holdsView_undtor (τ : Ty) : τ.undtor.holdsView = τ.holdsView := by
   | mus a b => simp only [Ty.undtor, Ty.holdsView, Ty.holdsView_inst]; exact Ty.unfold_or
   | mup a b => simp only [Ty.undtor, Ty.holdsView, Ty.holdsView_inst]; exact Ty.unfold_or
   | _ => rfl
+
+/-- A field of a type that holds no views holds none. -/
+theorem Ty.fieldAt_noView : ∀ {p : List Bool} {τ t : Ty}, Ty.fieldAt p τ = some t → τ.holdsView = false →
+    t.holdsView = false
+  | [], _, _, h, hv => by cases h; exact hv
+  | b :: p, τ, t, h, hv => by
+    obtain ⟨a, c, hty, h'⟩ := Ty.fieldAt_undtor h
+    rw [← Ty.holdsView_undtor, hty] at hv
+    simp only [Ty.holdsView, Bool.or_eq_false_iff] at hv
+    cases b
+    · exact Ty.fieldAt_noView (p := p) h' hv.1
+    · exact Ty.fieldAt_noView (p := p) h' hv.2
 
 theorem Ty.hasGuard_undtor (τ : Ty) : τ.undtor.hasGuard = τ.hasGuard := by
   induction τ with
@@ -1254,6 +1282,11 @@ theorem Ty.ok_undtor {τ : Ty} (h : τ.ok = true) : τ.undtor.ok = true := by
 theorem Ty.undtor_ne_int_of {τ : Ty} {a b : Ty} (h : τ.undtor = .prod a b) : τ ≠ .int := by
   rintro rfl; cases h
 
+theorem Ty.fieldAt_ne_int {p : List Bool} {τ t : Ty} (hp : p ≠ []) (h : Ty.fieldAt p τ = some t) : τ ≠ .int := by
+  obtain ⟨b, p', rfl⟩ := List.exists_cons_of_ne_nil hp
+  obtain ⟨_, _, h, _⟩ := Ty.fieldAt_undtor h
+  exact Ty.undtor_ne_int_of h
+
 theorem Ty.undtor_ne_int_of_sum {τ : Ty} {a b : Ty} (h : τ.undtor = .sum a b) : τ ≠ .int := by
   rintro rfl; cases h
 
@@ -1318,7 +1351,41 @@ inductive Eff where
       through a borrow of that element (`Kind.innerAt i`): what `dropIn`
       ends, but a dependency strictly inside another element `j ≠ i`. -/
   | dropInAt (i : Nat)
+  /-- AGORA-2256: a change inside the field at path `p` of a struct root
+      (`false` the first of a pair, `true` the second), through a borrow of
+      that field (`Kind.fld p`): what `drop` ends, but a dependency inside a
+      field apart from it (`apart`). -/
+  | dropFld (p : List Bool)
 deriving DecidableEq, Repr
+
+/-- AGORA-2256: two paths of fields part somewhere: neither field lies in the
+    other. -/
+def apart : List Bool → List Bool → Bool
+  | a :: p, b :: q => a != b || apart p q
+  | _, _ => false
+
+theorem apart_self : ∀ p, apart p p = false
+  | [] => rfl
+  | a :: p => by simp [apart, apart_self p]
+
+theorem apart_comm : ∀ p q, apart p q = apart q p
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | a :: p, b :: q => by simp only [apart, apart_comm p q]; cases a <;> cases b <;> rfl
+
+/-- Is the change inside one part that spares the others: an element by its
+    index, or a field by its path (AGORA-2256)? -/
+def Eff.isAt : Eff → Bool
+  | .dropInAt _ => true
+  | .dropFld _ => true
+  | _ => false
+
+@[simp] theorem Eff.isAt_none : Eff.none.isAt = false := rfl
+@[simp] theorem Eff.isAt_realloc : Eff.realloc.isAt = false := rfl
+@[simp] theorem Eff.isAt_dropIn : Eff.dropIn.isAt = false := rfl
+@[simp] theorem Eff.isAt_drop : Eff.drop.isAt = false := rfl
+@[simp] theorem Eff.isAt_replace : Eff.replace.isAt = false := rfl
 
 /-- The order on effects: `a` ends no borrow `b` does not (`Eff.kills_mono`).
     `realloc` and `dropIn` are apart: one moves the buffer, the other
@@ -1334,6 +1401,8 @@ deriving DecidableEq, Repr
   | .dropInAt i, .dropInAt j => i == j
   | .dropInAt _, .dropIn => true
   | .dropInAt _, .drop => true
+  | .dropFld p, .dropFld q => p == q
+  | .dropFld _, .drop => true
   | _, _ => false
 
 def Eff.le (a b : Eff) : Prop := a.leb b = true
@@ -1372,6 +1441,9 @@ inductive Kind where
   | self
   | inner
   | innerAt (i : Nat)
+  /-- AGORA-2256: in the field at path `p` of a struct root, its handle, its
+      buffer or something inside. -/
+  | fld (p : List Bool)
   | view
   | name (b : Eff) (t : Ty)
   | share
@@ -1400,6 +1472,7 @@ theorem Kind.ne_share_of_viaPay {k : Kind} (h : k.viaPay ≠ true) : k ≠ .shar
 /-- AGORA-374: a dependency inside one element by its index. -/
 def Kind.isIdx : Kind → Bool
   | .innerAt _ => true
+  | .fld _ => true
   | _ => false
 
 /-- AGORA-374: a kind with its index forgotten: inside an element, at
@@ -1407,7 +1480,42 @@ def Kind.isIdx : Kind → Bool
     of its roots in four memory ways: `allKinds`). -/
 def Kind.coarse : Kind → Kind
   | .innerAt _ => .inner
+  | .fld _ => .inner
   | k => k
+
+/-- AGORA-2256: the way a dependency on an owner reaches it where the owner has
+    become a part of another (a literal's field): a field of it is not at that
+    path there, but strictly inside the new owner. Any other way is as it was. -/
+def Kind.moved : Kind → Kind
+  | .fld _ => .inner
+  | k => k
+
+@[simp] theorem Kind.moved_moved (k : Kind) : k.moved.moved = k.moved := by cases k <;> rfl
+@[simp] theorem Kind.moved_isName (k : Kind) : k.moved.isName = k.isName := by cases k <;> rfl
+
+theorem Kind.moved_viaPay' (k : Kind) : (k = .share ∨ k = .own) → k.moved = k := by
+  rintro (rfl | rfl) <;> rfl
+
+/-- AGORA-2256: a dependency on one field of its root, by its path. -/
+def Kind.isFld : Kind → Bool
+  | .fld _ => true
+  | _ => false
+
+@[simp] theorem Kind.isFld_fld (p : List Bool) : (Kind.fld p).isFld = true := rfl
+
+@[simp] theorem Kind.moved_self : Kind.self.moved = .self := rfl
+@[simp] theorem Kind.moved_inner : Kind.inner.moved = .inner := rfl
+@[simp] theorem Kind.moved_view : Kind.view.moved = .view := rfl
+@[simp] theorem Kind.moved_share : Kind.share.moved = .share := rfl
+@[simp] theorem Kind.moved_own : Kind.own.moved = .own := rfl
+@[simp] theorem Kind.moved_innerAt (i : Nat) : (Kind.innerAt i).moved = .innerAt i := rfl
+@[simp] theorem Kind.moved_fld (p : List Bool) : (Kind.fld p).moved = .inner := rfl
+
+theorem Kind.moved_ne_self {k : Kind} (h : k ≠ .self) : k.moved ≠ .self := by
+  cases k <;> simp_all [Kind.moved]
+
+@[simp] theorem Kind.moved_bound (k : Kind) : (match k.moved with | .name b _ => b | _ => Eff.none) =
+    (match k with | .name b _ => b | _ => Eff.none) := by cases k <;> rfl
 
 @[simp] theorem Kind.coarse_isName (k : Kind) : k.coarse.isName = k.isName := by cases k <;> rfl
 @[simp] theorem Kind.coarse_isIdx (k : Kind) : k.coarse.isIdx = false := by cases k <;> rfl
@@ -1436,6 +1544,7 @@ def Eff.kills (e : Eff) (hv : Bool) (k : Kind) : Bool :=
   | .realloc, .view => true
   | .realloc, .inner => false
   | .realloc, .innerAt _ => true   -- AGORA-374: a push may be an insert's first step (`StmtT.insert`), which moves elements up one index; so may a callee's push through an `inout` bound
+  | .realloc, .fld _ => true
   | .realloc, .share => false
   | .realloc, .own => true
   | .realloc, .self => hv
@@ -1444,11 +1553,14 @@ def Eff.kills (e : Eff) (hv : Bool) (k : Kind) : Bool :=
   | .dropInAt _, .self => hv
   | .dropInAt _, .view => hv
   | .dropInAt i, .innerAt j => hv || i == j   -- AGORA-1037: where elements hold views, as `.dropIn`
+  | .dropFld _, .self => hv
+  | .dropFld p, .fld q => hv || !apart p q   -- AGORA-2256: where the struct holds views, as `.drop`
   | .drop, .self => hv
   | .replace, _ => true
   | _, .name _ _ => false
   | .dropIn, _ => true
   | .dropInAt _, _ => true
+  | .dropFld _, _ => true
   | .drop, _ => true
 
 /-- AGORA-1179: a view of the holder's own tree (`.own`) ends at every
@@ -1682,6 +1794,8 @@ inductive Rhs where
   | pair (y z : Var)           -- a struct literal: owners move in, the rest is copied
   | fst (y : Var)              -- a field read: lends what the field holds
   | snd (y : Var)
+  | field (p : List Bool) (y : Var) -- AGORA-2256: the field at a path, read in one step: `. . p a b`, and a
+                               -- struct's field past the first two (`snd`s, then `fst`)
   | inl (y : Var) (b : Ty)     -- an enum's first variant, its payload taken from `y`
   | inr (a : Ty) (y : Var)
   | getl (y : Var)             -- a match on a borrowed or owned enum: lends the payload

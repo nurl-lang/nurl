@@ -41,6 +41,21 @@ inductive Sub : Val → Val → Prop
   | pkg {v e : Val} {fs : List Nat} {te : Ty} {ms : List Nat} {cs : List (Var × PMode × Ty)} :
       Sub v e → Sub v (.pkg fs te ms e cs)
 
+/-- AGORA-2256: the part of a value at a path of struct fields (`false` the
+    first of a pair, `true` the second). -/
+def fieldAt : List Bool → Val → Option Val
+  | [], v => some v
+  | false :: p, .pair a _ => fieldAt p a
+  | true :: p, .pair _ b => fieldAt p b
+  | _ :: _, _ => none
+
+/-- What passes from a pair to its parts passes to the field at a path. -/
+theorem fieldAt_ind {P : Val → Prop} (h1 : ∀ a b, P (.pair a b) → P a) (h2 : ∀ a b, P (.pair a b) → P b) :
+    ∀ {p : List Bool} {T x : Val}, fieldAt p T = some x → P T → P x
+  | [], _, _, h, hT => by cases h; exact hT
+  | false :: _, .pair a b, _, h, hT => fieldAt_ind h1 h2 (by simpa [fieldAt] using h) (h1 a b hT)
+  | true :: _, .pair a b, _, h, hT => fieldAt_ind h1 h2 (by simpa [fieldAt] using h) (h2 a b hT)
+
 /-- `Repl n n' T T'`: `T'` is `T` with one occurrence of `n` replaced by `n'`
     (a change through a borrowed handle rewrites the node at its cell in its
     owner's tree; the lemmas are in `Repl.lean`, Agora #295). -/
@@ -841,6 +856,9 @@ inductive EvalR (m : Mem) : Rhs → RRes → Prop
       m.st y = some ⟨o, some (.pair v w)⟩ → EvalR m (.fst y) (.ok (lendOf v) false m)
   | snd {y : Var} {o : Bool} {v w : Val} :
       m.st y = some ⟨o, some (.pair v w)⟩ → EvalR m (.snd y) (.ok (lendOf w) false m)
+  -- (AGORA-2256: a field's field, read in one step)
+  | field {p : List Bool} {y : Var} {o : Bool} {v w : Val} :
+      m.st y = some ⟨o, some w⟩ → p ≠ [] → fieldAt p w = some v → EvalR m (.field p y) (.ok (lendOf v) false m)
   | inl {y : Var} {b : Ty} {v : Val} {m1 : Mem} :
       TakeVal m y v m1 → EvalR m (.inl y b) (.ok (.inl v) true m1)
   | inr {a : Ty} {y : Var} {v : Val} {m1 : Mem} :
@@ -1178,6 +1196,7 @@ def Rhs.rename (ρ : Var → Var) : Rhs → Rhs
   | .pair y z => .pair (ρ y) (ρ z)
   | .fst y => .fst (ρ y)
   | .snd y => .snd (ρ y)
+  | .field p y => .field p (ρ y)
   | .inl y b => .inl (ρ y) b
   | .inr a y => .inr a (ρ y)
   | .getl y => .getl (ρ y)

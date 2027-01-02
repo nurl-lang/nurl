@@ -559,6 +559,26 @@ theorem RhsT.wf {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : RhsT �
       · rename_i hrb; intro r hr; simp [roots] at hr; subst hr
         exact ⟨Ey, hy, by simp_all [Mode.isRoot]⟩
       · rename_i hos _; exact hpath y Ey hy hl hn' (by simpa using hos)
+  | @field p y Ey b _ _ hy hl hp ht =>
+    refine ⟨h, fun _ => rfl, same, fun _ hn => ?_⟩
+    simp only [] at hn ⊢
+    have hn' : Ey.ty ≠ .int ∨ Ey.mode = .rootb := Or.inl (Ty.fieldAt_ne_int hp ht)
+    have hpe : projE y Ey b (.fld p) = ⟨b, .bor, true, projDeps y Ey (.fld p) ++ projHeld b Ey.held, Ey.held, false, false, false, false⟩ := by
+      cases b with
+      | int => simp [projE, intE] at hn
+      | _ => rfl
+    rw [hpe]
+    show ∀ r ∈ roots ((projDeps y Ey (.fld p) ++ projHeld b Ey.held) ++ Ey.held), _
+    refine app _ _ (app _ _ ?_ (fun r hr => hheld y Ey hy hl hn' r (by
+      simp only [roots, List.mem_map] at hr ⊢
+      obtain ⟨d, hd, rfl⟩ := hr; exact ⟨d, projHeld_sub _ _ hd, rfl⟩))) (hheld y Ey hy hl hn')
+    unfold projDeps; split
+    · rename_i hos; intro r hr; simp [roots] at hr; subst hr
+      exact ⟨Ey, hy, Mode.isRoot_of_ownSlot hos⟩
+    · split
+      · rename_i hrb; intro r hr; simp [roots] at hr; subst hr
+        exact ⟨Ey, hy, by simp_all [Mode.isRoot]⟩
+      · rename_i hos _; exact hpath y Ey hy hl hn' (by simpa using hos)
 
   | @inl y b Ey Γ1 D hy hly hpa _ =>
     obtain ⟨hw1, hd1, hm1, hr1⟩ := hpa.wf h hy hly rfl

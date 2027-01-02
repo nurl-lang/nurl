@@ -102,6 +102,7 @@ theorem EvalR.borFree {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r
     exact ⟨(TakeVal.borFree h2 (TakeVal.borFree h1 hb).1).1, fun h => by cases h⟩
   | fst _ => exact ⟨hb, fun _ => lendOf_ids _⟩
   | snd _ => exact ⟨hb, fun _ => lendOf_ids _⟩
+  | field _ _ hx => exact ⟨hb, fun _ => lendOf_ids _⟩
   | inl h1 => exact ⟨(TakeVal.borFree h1 hb).1, fun h => by cases h⟩
   | inr h1 => exact ⟨(TakeVal.borFree h1 hb).1, fun h => by cases h⟩
   | getl _ => exact ⟨hb, fun _ => lendOf_ids _⟩

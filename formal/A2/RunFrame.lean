@@ -426,6 +426,8 @@ theorem EvalR.run {m m1 : Mem} {Γ : Ctx} (hi : MInv m Γ) {O : Var → Prop} (h
     exact ⟨((h _ (hy1 (by simp [Rhs.vars])) _ _ hs).sub (Sub.fst (.refl _))).lendOf, h⟩
   | snd hs =>
     exact ⟨((h _ (hy1 (by simp [Rhs.vars])) _ _ hs).sub (Sub.snd (.refl _))).lendOf, h⟩
+  | field hs _ hx =>
+    exact ⟨((h _ (hy1 (by simp [Rhs.vars])) _ _ hs).sub (fieldAt_sub hx)).lendOf, h⟩
   | inl ht =>
     obtain ⟨g, r1⟩ := ht.run h (hy1 (by simp [Rhs.vars]))
     exact ⟨g.inl, r1⟩

@@ -1413,6 +1413,94 @@ theorem DSH_namesIn {n n' T T' : Val} (hr : Repl n n' T T') (hn' : n'.names = []
   · exact Or.inl (Or.inl hc)
   · exact Or.inr hc
 
+/-! ### AGORA-2256: a change inside one field of a struct leaves the others
+
+A node in the field at path `p` of an owner's tree is rewritten: that field holds
+the new node, and a field apart from it (`apart`) is the tree it was. So whatever
+a dependency on such a field lands, it lands still. -/
+
+theorem repl_fieldAt {n n' : Val} {a : Nat} (ha : a ∈ n.ids) : ∀ {p : List Bool} {T T' v : Val},
+    Repl n n' T T' → T.ids.Nodup → fieldAt p T = some v → Sub n v →
+      (∃ v', fieldAt p T' = some v' ∧ Repl n n' v v') ∧
+      ∀ q, apart p q = true → fieldAt q T' = fieldAt q T := by
+  intro p
+  induction p with
+  | nil => intro T T' v hr _ hf _; cases hf; exact ⟨⟨_, rfl, hr⟩, fun q h => by cases h⟩
+  | cons b p ih =>
+    intro T T' v hr hnd hf hs
+    have hbel : Below n T := fieldAt_below (by simp) hf hs
+    cases T <;> first | (cases b <;> cases hf; done) | skip
+    rename_i A B
+    have hnd' := hnd
+    rw [ids_pair, List.nodup_append] at hnd'
+    obtain ⟨hA, hB, hdisj⟩ := hnd'
+    cases b with
+    | false =>
+      have hf' : fieldAt p A = some v := hf
+      cases hr with
+      | here => exact (Below.not_self hbel).elim
+      | fst hr' =>
+        obtain ⟨h1, h2⟩ := ih hr' hA hf' hs
+        refine ⟨h1, fun q hq => ?_⟩
+        cases q with
+        | nil => cases hq
+        | cons c q => cases c with
+          | false => exact h2 q (by simpa [apart] using hq)
+          | true => rfl
+      | snd hr' =>
+        exact (hdisj a ((hs.trans (fieldAt_sub hf')).ids a ha) a (hr'.sub.ids a ha) rfl).elim
+    | true =>
+      have hf' : fieldAt p B = some v := hf
+      cases hr with
+      | here => exact (Below.not_self hbel).elim
+      | snd hr' =>
+        obtain ⟨h1, h2⟩ := ih hr' hB hf' hs
+        refine ⟨h1, fun q hq => ?_⟩
+        cases q with
+        | nil => cases hq
+        | cons c q => cases c with
+          | true => exact h2 q (by simpa [apart] using hq)
+          | false => rfl
+      | fst hr' =>
+        exact (hdisj a (hr'.sub.ids a ha) a ((hs.trans (fieldAt_sub hf')).ids a ha) rfl).elim
+
+section KeepFld
+variable {m m' : Mem} {o : Var} {T T' : Val} {q : List Bool}
+
+theorem landsFld_keep (hq : fieldAt q T' = fieldAt q T) {N : Val} (h : Lands (.fld q) N T) :
+    Lands (.fld q) N T' := by
+  rcases h with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h, _⟩ | ⟨p, v, hk, hp, hv, hs⟩ <;> try (exact nomatch h)
+  cases hk
+  exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨q, v, rfl, hp, by rw [hq]; exact hv, hs⟩))))
+
+theorem rootFld (hT : m.st o = some ⟨true, some T⟩) {n0 : Val} (h : RootAt m ⟨o, .fld q⟩ n0) : n0 = T := by
+  have h' : m.st o = some ⟨true, some n0⟩ := h
+  rw [hT] at h'; cases h'; rfl
+
+theorem landedFld_keep (hT : m.st o = some ⟨true, some T⟩) (hT' : m'.st o = some ⟨true, some T'⟩)
+    (hq : fieldAt q T' = fieldAt q T) {N : Val} (h : Landed m ⟨o, .fld q⟩ N) : Landed m' ⟨o, .fld q⟩ N := by
+  rcases h with ⟨n0, hr, hl⟩ | ⟨hk, _⟩
+  · cases rootFld hT hr; exact Or.inl ⟨_, .own hT' _, landsFld_keep hq hl⟩
+  · cases hk
+
+theorem vkeepFld (hT : m.st o = some ⟨true, some T⟩) (hT' : m'.st o = some ⟨true, some T'⟩)
+    (hq : fieldAt q T' = fieldAt q T) : VKeep m m' ⟨o, .fld q⟩ := by
+  intro dd o' l s ⟨c', es2, hks, hla, hl, hw⟩
+  exact ⟨c', es2, hks, landedFld_keep hT hT' hq hla, hl, hw⟩
+
+theorem hkeepFld (hT : m.st o = some ⟨true, some T⟩) (hT' : m'.st o = some ⟨true, some T'⟩)
+    (hq : fieldAt q T' = fieldAt q T) : HKeep m m' ⟨o, .fld q⟩ := by
+  refine ⟨fun c2 t2 H hH hb ⟨d2, es2, hla, hw, hv, hn, hsh⟩ => ?_, fun k2 p2 _ hla => ?_,
+    fun k2 hla => ?_, elemKeep_same fun _ _ _ _ _ _ hla => landedFld_keep hT hT' hq hla⟩
+  · exact ⟨d2, es2, landedFld_keep hT hT' hq hla, hw, hv.keep hH (BlkLe.of_eq hb), hn, hsh.of_blk hb⟩
+  · rcases hla with ⟨n0, hr, hl⟩ | ⟨hk, _⟩
+    · cases rootFld hT hr; exact Or.inl ⟨_, .own hT' _, landsFld_keep hq hl⟩
+    · cases hk
+  · obtain ⟨n0, hr, hl⟩ := hla
+    cases rootFld hT hr; exact ⟨_, .own hT' _, landsFld_keep hq hl⟩
+
+end KeepFld
+
 /-- A borrow of a node at the top of `o`'s tree (`⟨o, .self⟩`) stays valid:
     the borrowed node is the rewritten one (now `n'`, which holds no view),
     holds it (it keeps its cell and type, and holds fewer views), or is apart
@@ -1428,33 +1516,36 @@ theorem deep_self_hkeep {m m' : Mem} {o : Var} {T T' : Val} {t : Ty} {c d d' : N
   · -- a share at the top of the tree stays at its top
     obtain ⟨n0, hrn, hl⟩ := hla.root (by intro h; cases h)
     have htop := rootNode_own hT hrn
-    rcases hl with ⟨_, rfl⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h_o, _⟩
+    rcases hl with ⟨_, rfl⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h_o, _⟩ | ⟨_, _, h_f, _⟩
     · exact Or.inl ⟨_, Or.inl ⟨T', hT', Repl.top_share hr htop⟩, Or.inl ⟨rfl, rfl⟩⟩
     · cases h
     · cases h
     · cases h
     · cases h_o
+    · cases h_f
   · -- A3.5's third cut: so does a cell share
     obtain ⟨n0, hrn, hl⟩ := hla
     have htop := rootNode_own hT hrn
-    rcases hl with ⟨_, rfl⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h_o, _⟩
+    rcases hl with ⟨_, rfl⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h_o, _⟩ | ⟨_, _, h_f, _⟩
     · exact ⟨_, Or.inl ⟨T', hT', hr.top_cell htop⟩, Or.inl ⟨rfl, rfl⟩⟩
     · cases h
     · cases h
     · cases h
     · cases h_o
+    · cases h_f
   · -- AGORA-1408: a buffer of view-holding elements at the top: apart from
     -- the hole, or holding it, its elements' views as before (the hole
     -- holds none)
     obtain ⟨n0, hrn, hl3⟩ := hla3.root (by intro h; cases h)
     have htop := rootNode_own hT hrn
     have hN : Val.node s3 c3 d3 es3 = n0 := by
-      rcases hl3 with ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h_o, _⟩
+      rcases hl3 with ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h_o, _⟩ | ⟨_, _, h_f, _⟩
       · exact h
       · cases h
       · cases h
       · cases h
       · cases h_o
+      · cases h_f
     subst hN
     rcases hr.top htop with hs | ⟨N', ht', rfl | hr'⟩
     · obtain ⟨heq, _⟩ := DSH_top_hole (i := c3) (by simp) htop hr hnd hs
@@ -1474,12 +1565,13 @@ theorem deep_self_hkeep {m m' : Mem} {o : Var} {T T' : Val} {t : Ty} {c d d' : N
   obtain ⟨n0, hrn, hla⟩ := hlan.root (by intro h; cases h)
   have htop := rootNode_own hT hrn
   have hN : Val.node t2 c2 d2 es2 = n0 := by
-    rcases hla with ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h_o, _⟩
+    rcases hla with ⟨_, h⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h_o, _⟩ | ⟨_, _, h_f, _⟩
     · exact h
     · cases h
     · cases h
     · cases h
     · cases h_o
+    · cases h_f
   subst hN
   -- the rewritten node itself: now `n'`, where the hole was, holding no view
   have hself : Top (.node t c d' es') T' → HrefAt m' ⟨o, .self⟩ c t H := fun ht' =>
@@ -1673,20 +1765,25 @@ theorem EHA_below_hole {n n' n0 T T' : Val} (ht : Top n0 T) (hb : Below n n0) (h
     tree) reaches the rewritten one at the same cell. -/
 theorem editB_hrefAt' {m' : Mem} {o : Var} {T T' n0 : Val} {t : Ty} {c d d' : Nat}
     {es es' : List Val} {k : Kind} {H : List Dep} (hT' : m'.st o = some ⟨true, some T'⟩)
-    (hnd : T.ids.Nodup) (htop : Top n0 T) (hla : Lands k (.node t c d es) n0)
+    (hnd : T.ids.Nodup) (htop : Top n0 T) (hfl : ∀ p, k = .fld p → n0 = T) (hla : Lands k (.node t c d es) n0)
     (hr : Repl (.node t c d es) (.node t c d' es') T T') (hw' : WFv (.vec t) (.node t c d' es'))
     (hV : ViewsOK m' (.vec t) (.node t c d' es') H) (hN : NamesIn (.node t c d' es') H)
     (hsh' : SharesOK m' (.vec t) (.node t c d' es')) :
     HrefAt m' ⟨o, k⟩ c t H := by
   have hc : c ∈ (Val.node t c d es).ids := by simp
-  rcases hla with ⟨rfl, hn⟩ | ⟨rfl, hn⟩ | ⟨rfl, hb⟩ | ⟨j, rfl, hba⟩ | ⟨rfl, hb⟩
+  rcases hla with ⟨rfl, hn⟩ | ⟨rfl, hn⟩ | ⟨rfl, hb⟩ | ⟨j, rfl, hba⟩ | ⟨rfl, hb⟩ | ⟨p, v, rfl, hp, hv, hs⟩
   rotate_left 3
   · -- AGORA-374: inside element `j` of a node at the top: inside element `j` of its counterpart
     obtain ⟨n0', ht', hb'⟩ := EHA_belowAt_hole htop hba hr hnd hc
     exact ⟨d', es', Or.inl ⟨n0', Or.inl ⟨T', hT', ht'⟩, Or.inr (Or.inr (Or.inr (Or.inl ⟨j, rfl, hb'⟩)))⟩, hw', hV, hN, hsh'⟩
   · -- AGORA-1179: strictly inside the holder's own tree: strictly inside its counterpart
     obtain ⟨n0', ht', hb'⟩ := EHA_below_hole htop hb hr hnd hc
-    exact ⟨d', es', Or.inl ⟨n0', Or.inl ⟨T', hT', ht'⟩, Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, hb'⟩)))⟩, hw', hV, hN, hsh'⟩
+    exact ⟨d', es', Or.inl ⟨n0', Or.inl ⟨T', hT', ht'⟩, Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, hb'⟩))))⟩, hw', hV, hN, hsh'⟩
+  · -- AGORA-2256: in the field at `p`: in what that field is now
+    obtain rfl := hfl p rfl
+    obtain ⟨⟨v', hv', hr'⟩, _⟩ := repl_fieldAt hc hr hnd hv hs
+    exact ⟨d', es', Or.inl ⟨T', hT', Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨p, v', rfl, hp, hv', hr'.sub'⟩))))⟩,
+      hw', hV, hN, hsh'⟩
   · -- the borrowed node is at the top: so is the new one
     subst hn
     exact ⟨d', es', Or.inl ⟨.node t c d' es', Or.inl ⟨T', hT', EHA_top_hole htop hr hnd hc⟩,
@@ -1700,12 +1797,12 @@ theorem editB_hrefAt' {m' : Mem} {o : Var} {T T' n0 : Val} {t : Ty} {c d d' : Na
 
 theorem editB_hrefAt {m' : Mem} {o : Var} {T T' n0 : Val} {t : Ty} {c d d' : Nat}
     {es es' : List Val} {k : Kind} {H : List Dep} (hT' : m'.st o = some ⟨true, some T'⟩)
-    (hnd : T.ids.Nodup) (htop : Top n0 T) (hla : Lands k (.node t c d es) n0)
+    (hnd : T.ids.Nodup) (htop : Top n0 T) (hfl : ∀ p, k = .fld p → n0 = T) (hla : Lands k (.node t c d es) n0)
     (hr : Repl (.node t c d es) (.node t c d' es') T T') (hw' : WFv (.vec t) (.node t c d' es'))
     (hhv : t.holdsView = false) (hsh' : SharesOK m' (.vec t) (.node t c d' es')) :
     HrefAt m' ⟨o, k⟩ c t H :=
   -- the new node holds no view and captures nothing by name
-  editB_hrefAt' hT' hnd htop hla hr hw' (no_views hhv m' _ H) (no_names hw' hhv H) hsh'
+  editB_hrefAt' hT' hnd htop hfl hla hr hw' (no_views hhv m' _ H) (no_names hw' hhv H) hsh'
 
 /-- `Repl` keeps a tree well-formed, when the replacement is well-formed at
     every type the hole is. -/
@@ -1965,6 +2062,7 @@ theorem NewSlot.edit {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi : MI
     | self => exact (keep_notx hi hanch hoF hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | inner => exact (keep_notx hi hanch hoF hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | innerAt _ => exact (keep_notx hi hanch hoF hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
+    | fld _ => exact (keep_notx hi hanch hoF hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | view => exact (keep_notx hi hanch hoF hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | share => exact (keep_notx hi hanch hoF hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | own => exact (keep_notx hi hanch hoF hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
@@ -2114,6 +2212,7 @@ theorem NewSlot.edit_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
     | self => exact (keep_notx_ne hi hanch hxa hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | inner => exact (keep_notx_ne hi hanch hxa hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | innerAt _ => exact (keep_notx_ne hi hanch hxa hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
+    | fld _ => exact (keep_notx_ne hi hanch hxa hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | view => exact (keep_notx_ne hi hanch hxa hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | share => exact (keep_notx_ne hi hanch hxa hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
     | own => exact (keep_notx_ne hi hanch hxa hst (h _ hd rfl) hne (BlkLe.of_eq hblk)).1
@@ -2271,7 +2370,7 @@ theorem PkgKeep.of_repl {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m i)
     (hvw : (∀ i o l, ¬ Sub (.view i o l) (.node t c d' es')) ∨
       ((e.kills hv .self = true ∧ e.kills hv .view = true ∧ e.kills hv .inner = true ∧
-        ∀ j, e.kills hv (.innerAt j) = true) ∧
+        (∀ j, e.kills hv (.innerAt j) = true) ∧ ∀ p, e.kills hv (.fld p) = true) ∧
         -- (AGORA-1408: its buffer kept, or a fresh one)
         (d' = d ∨ FreshAddr m d')))
     (hself : ∀ Ex' o v, ox = some Ex' → Alive Ex' → m'.st x = some ⟨o, some v⟩ →
@@ -2336,7 +2435,7 @@ theorem PkgKeep.of_repl_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m i)
     (hvw : (∀ i o l, ¬ Sub (.view i o l) (.node t c d' es')) ∨
       ((e.kills hv .self = true ∧ e.kills hv .view = true ∧ e.kills hv .inner = true ∧
-        ∀ j, e.kills hv (.innerAt j) = true) ∧
+        (∀ j, e.kills hv (.innerAt j) = true) ∧ ∀ p, e.kills hv (.fld p) = true) ∧
         -- (AGORA-1408: its buffer kept, or a fresh one)
         (d' = d ∨ FreshAddr m d')))
     (hself : ∀ Ex' o v, ox = some Ex' → Alive Ex' → m'.st x = some ⟨o, some v⟩ →
@@ -2534,12 +2633,13 @@ theorem vkeep_view_below {m m' : Mem} {o : Var} {T T' n n' : Val}
       all_goals (rw [hT] at h0; cases h0)
     subst hn0
     have heq : Val.node s c d es = .node u cT dT esT := by
-      rcases hl with ⟨h1, _⟩ | ⟨_, h2⟩ | ⟨h1, _⟩ | ⟨_, h1, _⟩ | ⟨h1_o, _⟩
+      rcases hl with ⟨h1, _⟩ | ⟨_, h2⟩ | ⟨h1, _⟩ | ⟨_, h1, _⟩ | ⟨h1_o, _⟩ | ⟨_, _, h1_f, _⟩
       · simp at h1
       · exact h2
       · simp at h1
       · simp at h1
       · simp at h1_o
+      · simp at h1_f
     cases heq
     cases hr with
     | here => exact (Below.not_self hb).elim
@@ -2570,11 +2670,12 @@ theorem repl_belowAt_mid {n n' T T' : Val} (hr : Repl n n' T T') {j : Nat} (hb :
     only top part). -/
 theorem effAt_dropE {op : Edit} {k : Kind} {s : Bool} {Eo : Entry} {T n0 n : Val}
     (hre : op.effAt k s Eo.rvec ≠ .realloc) (hnr : Eo.mode ≠ .region) (hwT : WFv Eo.ty T) (htop : Top n0 T)
-    (hla : Lands k n n0) :
+    (hfl : ∀ p, k = .fld p → n0 = T) (hla : Lands k n n0) :
     op.effAt k s Eo.rvec = .drop ∨
       (op.effAt k s Eo.rvec = .dropIn ∧ (∃ u c d es, T = .node u c d es) ∧ Below n T) ∨
-      (∃ j, op.effAt k s Eo.rvec = .dropInAt j ∧ (∃ u c d es, T = .node u c d es) ∧ BelowAt j n T) := by
-  rcases Edit.effAt_not_realloc hre with h | ⟨h, hk, hv⟩ | ⟨j, h, hk, hv⟩
+      (∃ j, op.effAt k s Eo.rvec = .dropInAt j ∧ (∃ u c d es, T = .node u c d es) ∧ BelowAt j n T) ∨
+      (∃ p v, op.effAt k s Eo.rvec = .dropFld p ∧ fieldAt p T = some v ∧ Sub n v) := by
+  rcases Edit.effAt_not_realloc hre with h | ⟨h, hk, hv⟩ | ⟨j, h, hk, hv⟩ | ⟨p, h, hk⟩
   · exact Or.inl h
   · refine Or.inr (Or.inl ⟨h, ?_⟩)
     obtain ⟨u, hu⟩ := Ty.isVec_eq (by rwa [Entry.rvec_of_ne hnr] at hv)
@@ -2583,26 +2684,33 @@ theorem effAt_dropE {op : Edit} {k : Kind} {s : Bool} {Eo : Entry} {T n0 n : Val
     cases hwT with
     | node _ =>
       cases htop
-      rcases hla with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨_, hb⟩ | ⟨_, h1, _⟩ | ⟨_, hb_o⟩
+      rcases hla with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨_, hb⟩ | ⟨_, h1, _⟩ | ⟨_, hb_o⟩ | ⟨_, _, h1, _⟩
       · cases h1
       · cases h1
       · exact ⟨⟨_, _, _, _, rfl⟩, hb⟩
       · cases h1
       · exact ⟨⟨_, _, _, _, rfl⟩, hb_o⟩
+      · cases h1
   · -- AGORA-1037: through a borrow inside element `j`, strictly inside element `j`
-    refine Or.inr (Or.inr ⟨j, h, ?_⟩)
+    refine Or.inr (Or.inr (Or.inl ⟨j, h, ?_⟩))
     obtain ⟨u, hu⟩ := Ty.isVec_eq (by rwa [Entry.rvec_of_ne hnr] at hv)
     rw [hu] at hwT
     subst hk
     cases hwT with
     | node _ =>
       cases htop
-      rcases hla with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨j', h1, hb⟩ | ⟨h1_o, _⟩
+      rcases hla with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨j', h1, hb⟩ | ⟨h1_o, _⟩ | ⟨_, _, h1_f, _⟩
       · cases h1
       · cases h1
       · cases h1
       · cases h1; exact ⟨⟨_, _, _, _, rfl⟩, hb⟩
       · cases h1_o
+      · cases h1_f
+  · -- AGORA-2256: through a borrow in the field at `p`, in that field
+    obtain rfl := hfl p hk
+    rcases hla with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨_, h1, _⟩ | ⟨h1, _⟩ | ⟨p', v, h1, _, hv, hs⟩ <;>
+      rw [hk] at h1 <;> cases h1
+    exact Or.inr (Or.inr (Or.inr ⟨p, v, h, hv, hs⟩))
 
 /-! ### The owner's change -/
 
@@ -2624,7 +2732,8 @@ theorem MInv.edit_dropE {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
     (hsh' : SharesOK m' (.vec t) (.node t c d' es'))
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m1 i)
     (he : e = .drop ∨ (e = .dropIn ∧ (∃ u c d es, T = .node u c d es) ∧ Below (.node t c d es) T) ∨
-      (∃ j, e = .dropInAt j ∧ (∃ u c d es, T = .node u c d es) ∧ BelowAt j (.node t c d es) T)) :
+      (∃ j, e = .dropInAt j ∧ (∃ u c d es, T = .node u c d es) ∧ BelowAt j (.node t c d es) T) ∨
+      (∃ p v, e = .dropFld p ∧ fieldAt p T = some v ∧ Sub (.node t c d es) v)) :
     MInv m' (A2.kill e false o Γ1) := by
   have hmo : Eo.mode = .own := by
     rcases hcan with h | ⟨b, h, _⟩
@@ -2638,9 +2747,9 @@ theorem MInv.edit_dropE {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
       refine ⟨?_, hself⟩
       intro _ _ _ _ ⟨_, _, hks, _⟩
       exact absurd rfl hks
-    | inner => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp [Eff.kills] at hk
+    | inner => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp [Eff.kills] at hk
     | innerAt i =>
-      rcases he with rfl | ⟨rfl, _⟩ | ⟨j, rfl, _, hb⟩
+      rcases he with rfl | ⟨rfl, _⟩ | ⟨j, rfl, _, hb⟩ | ⟨_, _, rfl, _⟩
       · simp [Eff.kills] at hk
       · simp [Eff.kills] at hk
       · -- AGORA-1037: a change inside element `j` keeps what lies inside element `i ≠ j`
@@ -2649,25 +2758,36 @@ theorem MInv.edit_dropE {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
           repl_belowAt_mid hr hb (hi.heap.nodup o _ hT) (a := c) (by simp [ids_node])
         exact ⟨vkeepAt hT hT' (getElem?_mid_ne pre post e0 e0' hij),
           hkeepAt hT hT' (getElem?_mid_ne pre post e0 e0' hij)⟩
+      · simp [Eff.kills] at hk
+    | fld q =>
+      rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨p, v, rfl, hv, hs⟩
+      · simp [Eff.kills] at hk
+      · simp [Eff.kills] at hk
+      · simp [Eff.kills] at hk
+      · -- AGORA-2256: a change in the field at `p` keeps what lies in a field apart from it
+        have hpq : apart p q = true := by simpa [Eff.kills] using hk
+        have hq := (repl_fieldAt (a := c) (by simp) hr (hi.heap.nodup o T hT) hv hs).2 q hpq
+        exact ⟨vkeepFld hT hT' hq, hkeepFld hT hT' hq⟩
     | view =>
-      rcases he with rfl | ⟨rfl, hTn, hb⟩ | ⟨_, rfl, hTn, hb⟩
+      rcases he with rfl | ⟨rfl, hTn, hb⟩ | ⟨_, rfl, hTn, hb⟩ | ⟨_, _, rfl, _⟩
       · simp [Eff.kills] at hk
       · exact ⟨vkeep_view_below hT hT' hTn hr hb (fun τ0 h0 => h0.node_hole hw'), hself.view_of_self⟩
       · exact ⟨vkeep_view_below hT hT' hTn hr hb.below (fun τ0 h0 => h0.node_hole hw'), hself.view_of_self⟩
-    | share => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp [Eff.kills] at hk
-    | own => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp [Eff.kills] at hk
+      · simp [Eff.kills] at hk
+    | share => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp [Eff.kills] at hk
+    | own => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp [Eff.kills] at hk
     | name b t => exact ⟨vkeep_name _ _ _ _ _, hkeep_name _ _ _ _ _⟩
   have hnew : e ≠ .replace → ∀ Ex', some (killE e false o Eo) = some Ex' → Eo.live = true →
       Eo.held = [] → Eo.ty.holdsView = false → Ex'.live = true ∧ Ex'.held = [] := by
     intro _ Ex' hx' hl0 hh0 _
     simp only [Option.some.injEq] at hx'; subst hx'
     rw [killE_nil (root_vdeps (by rw [hmo]; rfl) hh0)]; exact ⟨hl0, hh0⟩
-  have hne : e ≠ .replace := by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp
+  have hne : e ≠ .replace := by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp
   have h := hi.change hanch ho hoF (hmn_of_ne_replace false hne o) hhs (by rw [hmo]; simp) hst hheap
     hnv (fun k hk _ => hkeep k hk) (NewSlot.edit hi hanch ho hoF hmo hT hT' hst hhv hr hw' hblk hsh'
-      (fun hdt hn => hds.no_share (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl) ho hdt
-        (by rw [hmo]; rfl) (Or.inl hn)) (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp)
-      (fun hdt hn => hds.no_own (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp) ho hdt
+      (fun hdt hn => hds.no_share (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> rfl) ho hdt
+        (by rw [hmo]; rfl) (Or.inl hn)) (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp)
+      (fun hdt hn => hds.no_own (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp) ho hdt
         (by rw [hmo]; rfl) (Or.inl hn))) hds (fun h => by cases h)
     (fun h => by cases h) hnew
     (PkgKeep.of_repl hi hanch ho hoF hT hT' hst hr hfree hes
@@ -2690,7 +2810,7 @@ theorem MInv.edit_dropE {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (hi :
         · exact h2 hp))
     (fun T0 hT0 ho' => by
       rw [hT'] at hT0; cases hT0
-      exact hsfT' (hi.selfOwn_killE ho hT (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp)
+      exact hsfT' (hi.selfOwn_killE ho hT (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp)
         (ho'.imp And.left fun h => by rwa [killE_dbind] at h)))
     hblk
   have heq : upd (A2.kill e false o Γ1) o (some (killE e false o Eo)) = A2.kill e false o Γ1 := by
@@ -2721,7 +2841,8 @@ theorem MInv.edit_dropE_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (h
     (hsh' : SharesOK m' (.vec t) (.node t c d' es'))
     (hfree : PkgFreeIn T c) (hes : ∀ e ∈ es', e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m1 i)
     (he : e = .drop ∨ (e = .dropIn ∧ (∃ u c d es, T = .node u c d es) ∧ Below (.node t c d es) T) ∨
-      (∃ j, e = .dropInAt j ∧ (∃ u c d es, T = .node u c d es) ∧ BelowAt j (.node t c d es) T)) :
+      (∃ j, e = .dropInAt j ∧ (∃ u c d es, T = .node u c d es) ∧ BelowAt j (.node t c d es) T) ∨
+      (∃ p v, e = .dropFld p ∧ fieldAt p T = some v ∧ Sub (.node t c d es) v)) :
     MInv m' (A2.kill e false o Γ1) := by
   have hmo : Eo.mode = .own := by
     rcases hcan with h | ⟨b, h, _⟩
@@ -2735,9 +2856,9 @@ theorem MInv.edit_dropE_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (h
       refine ⟨?_, hself⟩
       intro _ _ _ _ ⟨_, _, hks, _⟩
       exact absurd rfl hks
-    | inner => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp [Eff.kills] at hk
+    | inner => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp [Eff.kills] at hk
     | innerAt i =>
-      rcases he with rfl | ⟨rfl, _⟩ | ⟨j, rfl, _, hb⟩
+      rcases he with rfl | ⟨rfl, _⟩ | ⟨j, rfl, _, hb⟩ | ⟨_, _, rfl, _⟩
       · simp [Eff.kills] at hk
       · simp [Eff.kills] at hk
       · -- AGORA-1037: a change inside element `j` keeps what lies inside element `i ≠ j`
@@ -2746,25 +2867,36 @@ theorem MInv.edit_dropE_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (h
           repl_belowAt_mid hr hb (hi.heap.nodup o _ hT) (a := c) (by simp [ids_node])
         exact ⟨vkeepAt hT hT' (getElem?_mid_ne pre post e0 e0' hij),
           hkeepAt hT hT' (getElem?_mid_ne pre post e0 e0' hij)⟩
+      · simp [Eff.kills] at hk
+    | fld q =>
+      rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨p, v, rfl, hv, hs⟩
+      · simp [Eff.kills] at hk
+      · simp [Eff.kills] at hk
+      · simp [Eff.kills] at hk
+      · -- AGORA-2256: a change in the field at `p` keeps what lies in a field apart from it
+        have hpq : apart p q = true := by simpa [Eff.kills] using hk
+        have hq := (repl_fieldAt (a := c) (by simp) hr (hi.heap.nodup o T hT) hv hs).2 q hpq
+        exact ⟨vkeepFld hT hT' hq, hkeepFld hT hT' hq⟩
     | view =>
-      rcases he with rfl | ⟨rfl, hTn, hb⟩ | ⟨_, rfl, hTn, hb⟩
+      rcases he with rfl | ⟨rfl, hTn, hb⟩ | ⟨_, rfl, hTn, hb⟩ | ⟨_, _, rfl, _⟩
       · simp [Eff.kills] at hk
       · exact ⟨vkeep_view_below hT hT' hTn hr hb (fun τ0 h0 => h0.node_hole hw'), hself.view_of_self⟩
       · exact ⟨vkeep_view_below hT hT' hTn hr hb.below (fun τ0 h0 => h0.node_hole hw'), hself.view_of_self⟩
-    | share => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp [Eff.kills] at hk
-    | own => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp [Eff.kills] at hk
+      · simp [Eff.kills] at hk
+    | share => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp [Eff.kills] at hk
+    | own => rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp [Eff.kills] at hk
     | name b t => exact ⟨vkeep_name _ _ _ _ _, hkeep_name _ _ _ _ _⟩
   have hnew : e ≠ .replace → ∀ Ex', some (killE e false o Eo) = some Ex' → Eo.live = true →
       Eo.held = [] → Eo.ty.holdsView = false → Ex'.live = true ∧ Ex'.held = [] := by
     intro _ Ex' hx' hl0 hh0 _
     simp only [Option.some.injEq] at hx'; subst hx'
     rw [killE_nil (root_vdeps (by rw [hmo]; rfl) hh0)]; exact ⟨hl0, hh0⟩
-  have hne : e ≠ .replace := by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp
+  have hne : e ≠ .replace := by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp
   have h := hi.change_ne hanch ho hxa hnr (by rw [hmo]; simp) hst hheap
     hnv (fun k hk _ => hkeep k hk) (NewSlot.edit_ne hi hanch ho hxa hmo hT hT' hst hhv hr hw' hblk hsh'
-      (fun hdt hn => hds.no_share (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl) ho hdt
-        (by rw [hmo]; rfl) (Or.inl hn)) (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp)
-      (fun hdt hn => hds.no_own (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp) ho hdt
+      (fun hdt hn => hds.no_share (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> rfl) ho hdt
+        (by rw [hmo]; rfl) (Or.inl hn)) (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp)
+      (fun hdt hn => hds.no_own (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp) ho hdt
         (by rw [hmo]; rfl) (Or.inl hn))) hds (fun h => by cases h)
     (fun h => by cases h) hnew
     (PkgKeep.of_repl_ne hi hanch ho hxa hT hT' hst hr hfree hes
@@ -2787,7 +2919,7 @@ theorem MInv.edit_dropE_ne {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} {e : Eff} (h
         · exact h2 hp))
     (fun T0 hT0 ho' => by
       rw [hT'] at hT0; cases hT0
-      exact hsfT' (hi.selfOwn_killE ho hT (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> simp)
+      exact hsfT' (hi.selfOwn_killE ho hT (by rcases he with rfl | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> simp)
         (ho'.imp And.left fun h => by rwa [killE_dbind] at h)))
     hblk
   have heq : upd (A2.kill e false o Γ1) o (some (killE e false o Eo)) = A2.kill e false o Γ1 := by
@@ -2864,7 +2996,7 @@ theorem MInv.editB_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     fun d hd => by
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d hd
       exact ⟨Er, hEr, hcan.ownSlot⟩
-  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0⟩ :=
+  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0, hfl⟩ :=
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
@@ -2885,7 +3017,7 @@ theorem MInv.editB_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
       · simp only [List.mem_singleton] at h; subst h; exact hp.wf
   have hsh' : SharesOK (m1.set dep.root ⟨true, some T'⟩) (.vec t) (.node t c d (es ++ [v])) :=
     hsh0.node_push hp.sh rfl
-  have hhref := editB_hrefAt (H := Ex.held) hT' (hi.heap.nodup _ _ hT0) htop hla hr hw' hhv hsh'
+  have hhref := editB_hrefAt (H := Ex.held) hT' (hi.heap.nodup _ _ hT0) htop hfl hla hr hw' hhv hsh'
   -- AGORA-901: the new element moved in, fresh; the borrow's node no package holds
   have hes : ∀ e ∈ es ++ [v], e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m1 i := fun e he => by
     rcases List.mem_append.mp he with h | h
@@ -2907,12 +3039,13 @@ theorem MInv.editB_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
       obtain ⟨cT, dT, esT, hTe⟩ : ∃ cT dT esT, T = .node t cT dT esT := by
         cases hwT with | node _ => exact ⟨_, _, _, rfl⟩
       have hTn : T = .node t c d es := by
-        rcases hla with ⟨_, hnn⟩ | ⟨hkv, _⟩ | ⟨hki, _⟩ | ⟨_, hki, _⟩ | ⟨hki_o, _⟩
+        rcases hla with ⟨_, hnn⟩ | ⟨hkv, _⟩ | ⟨hki, _⟩ | ⟨_, hki, _⟩ | ⟨hki_o, _⟩ | ⟨_, _, hki_f, _⟩
         · rw [hnn]; rw [hTe] at htop ⊢; exact htop.node.symm
         · rw [hk] at hkv; cases hkv
         · rw [hk] at hki; cases hki
         · rw [hk] at hki; cases hki
         · rw [hk] at hki_o; cases hki_o
+        · rw [hk] at hki_f; cases hki_f
       subst hTn
       have hT'n : T' = .node t c d (es ++ [v]) := hr.here_inv
       subst hT'n
@@ -2921,7 +3054,7 @@ theorem MInv.editB_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     · have hwT : WFv Eo.ty T := by
         obtain ⟨T1, h1, h2, _⟩ := hi.own_val hEo hlo hcan.ownSlot
         rw [hT0] at h1; cases h1; exact h2
-      have hed := effAt_dropE hre (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hla
+      have hed := effAt_dropE hre (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hfl hla
       generalize (Edit.push y).effAt dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec = e at hcan hds hed hhs0 ⊢
       have hvv : ∀ d0 o0 l0, ¬ Sub (.view d0 o0 l0) v := fun d0 o0 l0 hs => by
         obtain ⟨s, hin⟩ := hp.wf.sub_view hs
@@ -2959,7 +3092,7 @@ theorem MInv.editB_pushRealloc {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv 
     fun d hd => by
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d hd
       exact ⟨Er, hEr, hcan.ownSlot⟩
-  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0⟩ :=
+  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0, hfl⟩ :=
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
@@ -2984,7 +3117,7 @@ theorem MInv.editB_pushRealloc {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv 
   have hsh' : SharesOK ({ m1 with alloc := upd (upd m1.alloc d false) m1.nid true, nid := m1.nid + 1 }.set
       dep.root ⟨true, some T'⟩) (.vec t) (.node t c m1.nid (es ++ [v])) :=
     hsh0.node_push hp.sh rfl
-  have hhref := editB_hrefAt (H := Ex.held) hT' (hi.heap.nodup _ _ hT0) htop hla hr hw' hhv hsh'
+  have hhref := editB_hrefAt (H := Ex.held) hT' (hi.heap.nodup _ _ hT0) htop hfl hla hr hw' hhv hsh'
   -- AGORA-901: the new element moved in, fresh; the borrow's node no package holds
   have hes : ∀ e ∈ es ++ [v], e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m1 i := fun e he => by
     rcases List.mem_append.mp he with h | h
@@ -3006,12 +3139,13 @@ theorem MInv.editB_pushRealloc {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv 
       obtain ⟨cT, dT, esT, hTe⟩ : ∃ cT dT esT, T = .node t cT dT esT := by
         cases hwT with | node _ => exact ⟨_, _, _, rfl⟩
       have hTn : T = .node t c d es := by
-        rcases hla with ⟨_, hnn⟩ | ⟨hkv, _⟩ | ⟨hki, _⟩ | ⟨_, hki, _⟩ | ⟨hki_o, _⟩
+        rcases hla with ⟨_, hnn⟩ | ⟨hkv, _⟩ | ⟨hki, _⟩ | ⟨_, hki, _⟩ | ⟨hki_o, _⟩ | ⟨_, _, hki_f, _⟩
         · rw [hnn]; rw [hTe] at htop ⊢; exact htop.node.symm
         · rw [hk] at hkv; cases hkv
         · rw [hk] at hki; cases hki
         · rw [hk] at hki; cases hki
         · rw [hk] at hki_o; cases hki_o
+        · rw [hk] at hki_f; cases hki_f
       subst hTn
       have hT'n : T' = .node t c m1.nid (es ++ [v]) := hr.here_inv
       subst hT'n
@@ -3020,7 +3154,7 @@ theorem MInv.editB_pushRealloc {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv 
     · have hwT : WFv Eo.ty T := by
         obtain ⟨T1, h1, h2, _⟩ := hi.own_val hEo hlo hcan.ownSlot
         rw [hT0] at h1; cases h1; exact h2
-      have hed := effAt_dropE hre (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hla
+      have hed := effAt_dropE hre (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hfl hla
       generalize (Edit.push y).effAt dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec = e at hcan hds hed hhs0 ⊢
       have hvv : ∀ d0 o0 l0, ¬ Sub (.view d0 o0 l0) v := fun d0 o0 l0 hs => by
         obtain ⟨s, hin⟩ := hp.wf.sub_view hs
@@ -3056,7 +3190,7 @@ theorem MInv.editB_trunc {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     fun d hd => by
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d hd
       exact ⟨Er, hEr, hcan.ownSlot⟩
-  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0⟩ :=
+  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0, hfl⟩ :=
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
@@ -3075,7 +3209,7 @@ theorem MInv.editB_trunc {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
   have hsh' : SharesOK ({ m with alloc := a' }.set dep.root ⟨true, some T'⟩) (.vec t)
       (.node t c d (es.take n)) :=
     hsh0.node_sub (fun e he => List.mem_of_mem_take he) rfl
-  have hhref := editB_hrefAt (H := Ex.held) hT' (hi.heap.nodup _ _ hT0) htop hla hr hw' hhv hsh'
+  have hhref := editB_hrefAt (H := Ex.held) hT' (hi.heap.nodup _ _ hT0) htop hfl hla hr hw' hhv hsh'
   have hes : ∀ e ∈ es.take n, e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m i := fun e he => Or.inl (List.mem_of_mem_take he)
   obtain ⟨hfree, hpfx⟩ := hi.editB_names hx hmx hl hthru hxs hT0 hst hT' hr hes
     (fun _ _ _ h => hw'.noView (by simpa [Ty.holdsView] using hhv) h)
@@ -3085,7 +3219,7 @@ theorem MInv.editB_trunc {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     have hwT : WFv Eo.ty T := by
       obtain ⟨T1, h1, h2, _⟩ := hi.own_val hEo hlo hcan.ownSlot
       rw [hT0] at h1; cases h1; exact h2
-    have hed := effAt_dropE (Edit.effAt_ne_realloc (op := .trunc i) (fun _ h => Edit.noConfusion h) dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec) (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hla
+    have hed := effAt_dropE (Edit.effAt_ne_realloc (op := .trunc i) (fun _ h => Edit.noConfusion h) dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec) (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hfl hla
     generalize (Edit.trunc i).effAt dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec = e at hcan hds hed hhs0 ⊢
     exact MInv.edit_dropE hi hanch hEo hoF hcan hds hhs0 hT0 hT' hst (HeapOK.editTrunc hi.heap hT0 hf hr)
       (HT_selfFree (fun e he => List.mem_of_mem_take he) hr) (by simp) hhv hr hw' rfl hsh' hfree hes hed
@@ -3295,7 +3429,7 @@ theorem MInv.editB_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
     fun d hd => by
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d hd
       exact ⟨Er, hEr, hcan.ownSlot⟩
-  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0⟩ :=
+  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0, hfl⟩ :=
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
@@ -3313,7 +3447,7 @@ theorem MInv.editB_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
     | node hes => exact WFv.node fun e he => (hwe e he).elim (hes e) id
   have hsh' : SharesOK ({ m1 with alloc := a' }.set dep.root ⟨true, some T'⟩) (.vec t) (.node t c d es') :=
     hsh0.node_mem hse rfl
-  have hhref := editB_hrefAt (H := Ex.held) hT' (hi.heap.nodup _ _ hT0) htop hla hr hw' hhv hsh'
+  have hhref := editB_hrefAt (H := Ex.held) hT' (hi.heap.nodup _ _ hT0) htop hfl hla hr hw' hhv hsh'
   obtain ⟨hfree, hpfx⟩ := hi.editB_names hx hmx hl hthru hxs hT0 hst hT' hr hfe
     (fun _ _ _ h => hw'.noView (by simpa [Ty.holdsView] using hhv) h)
     (fun _ _ _ h => hw0.noView (by simpa [Ty.holdsView] using hhv) h)
@@ -3322,7 +3456,7 @@ theorem MInv.editB_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
     have hwT : WFv Eo.ty T := by
       obtain ⟨T1, h1, h2, _⟩ := hi.own_val hEo hlo hcan.ownSlot
       rw [hT0] at h1; cases h1; exact h2
-    have hed := effAt_dropE (Edit.effAt_ne_realloc hdrop dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec) (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hla
+    have hed := effAt_dropE (Edit.effAt_ne_realloc hdrop dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec) (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hfl hla
     generalize op.effAt dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec = e at hcan hds hed hhs0 ⊢
     exact MInv.edit_dropE hi hanch hEo hoF hcan hds hhs0 hT0 hT' hst hheap hsfT' (by simp) hhv hr hw' rfl hsh' hfree hfe hed
   exact MInv.editB_rest hi.wf hi.noSelf hi.names hi.fresh hanch hns' hx hmx hl hty hthru hts hdm (by rw [hargE]; exact hown)
@@ -3344,7 +3478,7 @@ theorem MInv.editB_set {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1)
     fun d hd => by
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d hd
       exact ⟨Er, hEr, hcan.ownSlot⟩
-  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0⟩ :=
+  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0, hfl⟩ :=
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'

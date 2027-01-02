@@ -88,6 +88,7 @@ public import A2.ThruPre
 public import A2.RegionMem
 public import A2.HeldViewThruWitness
 public import A2.DropInWitness
+public import A2.FieldPathWitness
 public import A2.ElemIdxWitness
 public import A2.RegionChangeWitness
 public import A2.SubDcKill

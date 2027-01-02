@@ -973,7 +973,7 @@ theorem rhsTreeOf_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK D
     borrow, an element or a part lent, a view, an `Arc`'s payload, a share
     (`RhsT.keeps_ctx`). -/
 def _root_.A2.Rhs.keeps : Rhs → Bool
-  | .borrow _ | .at _ _ | .view _ | .sat _ _ | .fst _ | .snd _ | .getl _ | .getr _ => true
+  | .borrow _ | .at _ _ | .view _ | .sat _ _ | .fst _ | .snd _ | .field _ _ | .getl _ | .getr _ => true
   -- (AGORA-1738: an `Arc`'s payload lent, a new share of one)
   | .arcGet _ | .arcClone _ => true
   -- (AGORA-1644: a literal of lent parts)
@@ -1539,6 +1539,7 @@ def forceKind {α : Type} (x : Kind) (k : Kind → α) : α :=
   | .self => k .self
   | .inner => k .inner
   | .innerAt i => k (.innerAt i)
+  | .fld p => k (.fld p)
   | .view => k .view
   | .name b t => k (.name b t)
   | .share => k .share
@@ -2205,7 +2206,7 @@ def thruOKRB (T1 : CtxT Entry) (F : List Var) (op : Edit) (tx : Ty) (Ps : List D
         -- (AGORA-1316 stage 5: a `thru` parameter's region, of its owning type)
         (decide (Er.mode = .region) && Er.ty.owning &&
           decide ((op.effAt d.kind (decide (Er.ty = tx)) Er.rvec).le .drop) &&
-          (match op.effAt d.kind (decide (Er.ty = tx)) Er.rvec with | .dropInAt _ => false | _ => true))) &&
+          (match op.effAt d.kind (decide (Er.ty = tx)) Er.rvec with | .dropInAt _ => false | .dropFld _ => false | _ => true))) &&
       dtorSafeT T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root &&
       decide (d.kind.viaPay ≠ true) &&
       heldOKB T1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root &&
@@ -2237,8 +2238,8 @@ theorem thruOKRB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {P
     · rcases hc with (hc | hc) | hc
       · exact Or.inl (canDoB2_sound hc)
       · exact Or.inr (Or.inl ⟨hc.1.1, hc.1.2, hc.2⟩)
-      · refine Or.inr (Or.inr ⟨hc.1.1.1, hc.1.1.2, hc.1.2, fun i he => ?_⟩)
-        have := hc.2; rw [he] at this; cases this
+      · refine Or.inr (Or.inr ⟨hc.1.1.1, hc.1.1.2, hc.1.2, ?_⟩)
+        have := hc.2; revert this; cases op.effAt d.kind (decide (Er.ty = tx)) Er.rvec <;> simp [Eff.isAt]
     · rcases hfree with hf | ⟨hnr, hdr⟩
       · simp only [decide_eq_false_iff_not, Bool.and_eq_false_iff] at hf
         rcases hf with hf | hf

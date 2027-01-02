@@ -203,6 +203,7 @@ theorem RhsT.ctxRelS {Γ Γ1 : Ctx} {F V : List Var} {r : Rhs} {E : Entry}
   | sat _ _ _ _ => exact CtxRel.refl _
   | fst _ _ _ => exact CtxRel.refl _
   | snd _ _ _ => exact CtxRel.refl _
+  | field _ _ _ _ => exact CtxRel.refl _
   | getl _ _ _ => exact CtxRel.refl _
   | getr _ _ _ => exact CtxRel.refl _
 

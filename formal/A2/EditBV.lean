@@ -144,6 +144,23 @@ theorem DtorSafe.of_dropInAt_true {Γ : Ctx} {x : Var} {j : Nat} (h : DtorSafe �
   have := h v E hE hd hos
   simpa [hitsMem, Eff.kills_dropInAt_true] using this
 
+/-- AGORA-2256: ... and so does a change inside one field. -/
+theorem Eff.kills_dropFld_true (p : List Bool) (k : Kind) : Eff.kills (.dropFld p) true k = Eff.kills .drop true k := by
+  cases k <;> simp [Eff.kills]
+
+theorem killE_dropFld_true (p : List Bool) (x : Var) (E : Entry) : killE (.dropFld p) true x E = killE .drop true x E := by
+  unfold killE hits; simp only [Eff.kills_dropFld_true]
+
+theorem kill_dropFld_true (p : List Bool) (x : Var) (Γ : Ctx) : A2.kill (.dropFld p) true x Γ = A2.kill .drop true x Γ := by
+  have h : killE (.dropFld p) true x = killE .drop true x := funext (killE_dropFld_true p x)
+  funext v; simp only [A2.kill, h]
+
+theorem DtorSafe.of_dropFld_true {Γ : Ctx} {x : Var} {p : List Bool} (h : DtorSafe Γ (.dropFld p) true x) :
+    DtorSafe Γ .drop true x := by
+  intro v E hE hd hos
+  have := h v E hE hd hos
+  simpa [hitsMem, Eff.kills_dropFld_true] using this
+
 /-- A frame owner allows `.drop` if it allows any change: it is no
     `inout` parameter (`MInv.noInout`). -/
 theorem MInv.canDo_drop {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {o : Var} {Eo : Entry} (ho : Γ o = some Eo)
@@ -158,10 +175,11 @@ theorem effAt_dropV {op : Edit} {k : Kind} {s rv : Bool} {Γ : Ctx} {x : Var}
     (hre : op.effAt k s rv ≠ .realloc) :
     A2.kill (op.effAt k s rv) true x Γ = A2.kill .drop true x Γ ∧
       (DtorSafe Γ (op.effAt k s rv) true x → DtorSafe Γ .drop true x) := by
-  rcases Edit.effAt_not_realloc hre with h | ⟨h, _⟩ | ⟨j, h, _⟩ <;> rw [h]
+  rcases Edit.effAt_not_realloc hre with h | ⟨h, _⟩ | ⟨j, h, _⟩ | ⟨p, h, _⟩ <;> rw [h]
   · exact ⟨rfl, id⟩
   · exact ⟨kill_dropIn_true x Γ, DtorSafe.of_dropIn_true⟩
   · exact ⟨kill_dropInAt_true j x Γ, DtorSafe.of_dropInAt_true⟩
+  · exact ⟨kill_dropFld_true p x Γ, DtorSafe.of_dropFld_true⟩
 
 /-- The kills of a change through a borrow are below `.replace`, on roots
     the change allows (`ThruOK`), so none is lent out. -/
@@ -820,7 +838,7 @@ theorem MInv.edit_dropV {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
     hnv (fun k hk _ => hkeep k hk) (NewSlot.editV hi hanch ho hoF hmo hdb hEv hT hT' hst hnN hpkN hfree hoD hDn hDr hr hw' hnew hblk hsh' hhs.noHeld)
     hds (fun h => by cases h) (fun h => by cases h)
     (fun _ _ _ _ _ hhv => absurd hEv (by rw [hhv]; decide))
-    (PkgKeep.of_repl hi hanch ho hoF hT hT' hst hr hfree hes (Or.inr ⟨⟨rfl, rfl, rfl, fun _ => rfl⟩, hd'⟩)
+    (PkgKeep.of_repl hi hanch ho hoF hT hT' hst hr hfree hes (Or.inr ⟨⟨rfl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩, hd'⟩)
       (fun Ex' o' w hx' hl' hs i hn => by
         simp only [Option.some.injEq] at hx'; subst hx'
         rw [hT'] at hs; cases hs
@@ -1197,7 +1215,8 @@ theorem MInv.editBV_fin {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
     (hDr : ∀ r ∈ roots D, ∃ Er, Γ1 r = some Er ∧ Er.mode.isRoot = true)
     {dep : Dep} (hdep : dep ∈ memDeps Ex.path) {T n0 : Val} {c d : Nat} {es : List Val}
     (hxs : m1.st x = some ⟨false, some (.href c)⟩) (hT0 : m1.st dep.root = some ⟨true, some T⟩)
-    (htop : Top n0 T) (hla : Lands dep.kind (.node t c d es) n0) (hhref0 : HrefAt m1 dep c t Ex.held)
+    (htop : Top n0 T) (hfl : ∀ p, dep.kind = .fld p → n0 = T)
+    (hla : Lands dep.kind (.node t c d es) n0) (hhref0 : HrefAt m1 dep c t Ex.held)
     (hsub : Sub (.node t c d es) T)
     (hst : ∀ w, w ≠ dep.root → m'.st w = m1.st w) {T' : Val} (hT' : m'.st dep.root = some ⟨true, some T'⟩)
     (hblk : m'.blk = m1.blk) {d' : Nat} {es' : List Val}
@@ -1253,7 +1272,7 @@ theorem MInv.editBV_fin {m1 m' : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 �
   obtain ⟨_, hpfx⟩ := hi.editBV_names hx hmx hl hthru hxs hT0 hst hT' hr hes hvf
   exact MInv.editBV_rest hi.wf hi.names hi.fresh hanch hx hmx hl hty hthru hnoV hV hDn hDr hdep hown
     (by rw [hst x hxo]; exact hxs)
-    (editB_hrefAt' hT' (hi.heap.nodup _ _ hT0) htop hla hr hw' hV' hN' hsh') hpfx
+    (editB_hrefAt' hT' (hi.heap.nodup _ _ hT0) htop hfl hla hr hw' hV' hN' hsh') hpfx
 
 /-- A view the pushed value stores is valid through `D`, none of whose roots
     is the owner `o`: so it points into no node of `o`'s tree, and into
@@ -1311,7 +1330,7 @@ theorem MInv.editBV_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
     fun d hd => by
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d hd
       exact ⟨Er, hEr, hcan.ownSlot⟩
-  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, hhref0, hw0, _, huniq, hsh0⟩ :=
+  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, hhref0, hw0, _, huniq, hsh0, hfl⟩ :=
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
@@ -1388,12 +1407,13 @@ theorem MInv.editBV_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
       obtain ⟨cT, dT, esT, hTe⟩ : ∃ cT dT esT, T = .node t cT dT esT := by
         cases hwT with | node _ => exact ⟨_, _, _, rfl⟩
       have hTn : T = .node t c d es := by
-        rcases hla with ⟨_, hnn⟩ | ⟨hkv, _⟩ | ⟨hki, _⟩ | ⟨_, hki, _⟩ | ⟨hki_o, _⟩
+        rcases hla with ⟨_, hnn⟩ | ⟨hkv, _⟩ | ⟨hki, _⟩ | ⟨_, hki, _⟩ | ⟨hki_o, _⟩ | ⟨_, _, hki_f, _⟩
         · rw [hnn]; rw [hTe] at htop ⊢; exact htop.node.symm
         · rw [hk] at hkv; cases hkv
         · rw [hk] at hki; cases hki
         · rw [hk] at hki; cases hki
         · rw [hk] at hki_o; cases hki_o
+        · rw [hk] at hki_f; cases hki_f
       subst hTn
       have hT'n : T' = .node t c d' (es ++ [v]) := hr.here_inv
       subst hT'n
@@ -1418,7 +1438,7 @@ theorem MInv.editBV_push {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ1
           · subst h
             exact Or.inr ⟨fun r U hU hiU => Nat.lt_irrefl _ (hi.heap.alloc r U hU _ hiU).2,
               fun hp' => Nat.lt_irrefl _ (hi.heap.payAlloc hp').2⟩)
-  exact MInv.editBV_fin hi hanch hx hmx hl hty hthru hnoV hV hDn hp.root hdm hxs hT0 htop hla hhref0
+  exact MInv.editBV_fin hi hanch hx hmx hl hty hthru hnoV hV hDn hp.root hdm hxs hT0 htop hfl hla hhref0
     hno.sub hst hT' rfl hr hw' (fun cc hcc => (hsplit cc hcc).imp id fun h => (hvn cc h).1) hsh' hnew hown
     hes' hvf (fun d hd hr hk => (hVh dep hdm).2.2 (List.mem_map.mpr ⟨d, List.mem_append_right _
       (List.mem_filter.mpr ⟨hd, by rcases Kind.viaPay_cases hk with hk | hk <;> simp [hk, Kind.isName]⟩), hr⟩))
@@ -1450,7 +1470,7 @@ theorem MInv.editBV_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ
     fun d hd => by
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d hd
       exact ⟨Er, hEr, hcan.ownSlot⟩
-  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, hhref0, hw0, _, huniq, hsh0⟩ :=
+  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, hhref0, hw0, _, huniq, hsh0, hfl⟩ :=
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
@@ -1521,7 +1541,7 @@ theorem MInv.editBV_drops {m1 : Mem} {Γ1 : Ctx} {F : List Var} (hi : MInv m1 Γ
       hdbV hEv hT0 hT' hst
       (hheap Eo hEo hlo hos hoF hoD) (hsfT' Eo hEo hlo hos hoF hoD) (by simp [m']) (fun cc hcc => (hsplit cc hcc).imp id And.right) hpkN
       hoD hDn hDr hr hw' hnew rfl hsh' hfree hes' hvf (Or.inl rfl)
-  exact MInv.editBV_fin hi hanch hx hmx hl hty hthru hnoV hV hDn hDr hdm hxs hT0 htop hla hhref0
+  exact MInv.editBV_fin hi hanch hx hmx hl hty hthru hnoV hV hDn hDr hdm hxs hT0 htop hfl hla hhref0
     hno.sub hst hT' rfl hr hw' (fun cc hcc => (hsplit cc hcc).imp id And.left) hsh' hnew hown hes' hvf (fun d hd hr hk => (hVh dep hdm).2.2 (List.mem_map.mpr ⟨d, List.mem_append_right _
       (List.mem_filter.mpr ⟨hd, by rcases Kind.viaPay_cases hk with hk | hk <;> simp [hk, Kind.isName]⟩), hr⟩))
 

@@ -231,8 +231,8 @@ variable {m : Mem} {x : Var} {T T' : Val}
 
 /-- **What a root reaches it still reaches** when `x`'s tree is put inside
     a larger one, each of its top nodes a top node of the new. -/
-theorem RootKeep.wrap (hT : m.st x = some ⟨true, some T⟩) (htop : ∀ n, Top n T → Top n T') (r : Var) :
-    RootKeep m (m.set x ⟨true, some T'⟩) r := by
+theorem RootNode.wrap (hT : m.st x = some ⟨true, some T⟩) (htop : ∀ n, Top n T → Top n T') (r : Var) :
+    ∀ n, RootNode m r n → RootNode (m.set x ⟨true, some T'⟩) r n := by
   have hsub : ∀ n, Sub n T → Sub n T' := fun n h => h.trans (htop _ (.refl _)).sub
   have howned : ∀ y t n, m.st y = some ⟨true, some t⟩ → Sub n t →
       ∃ y' t', (m.set x ⟨true, some T'⟩).st y' = some ⟨true, some t'⟩ ∧ Sub n t' := by
@@ -240,7 +240,7 @@ theorem RootKeep.wrap (hT : m.st x = some ⟨true, some T⟩) (htop : ∀ n, Top
     by_cases hyx : y = x
     · subst hyx; rw [hT] at hy; cases hy; exact ⟨y, T', by simp, hsub n hs⟩
     · exact ⟨y, t, by simp [upd_ne _ _ hyx, hy], hs⟩
-  refine ⟨fun n hn => ?_, fun o ho => ?_⟩
+  intro n hn
   · by_cases hrx : r = x
     · subst hrx
       rcases hn with ⟨T0, hT0, ht0⟩ | ⟨v, c, hv, _⟩ | ⟨v, d, o, l, hv, _⟩ | ⟨v, k, q, hv, _⟩ | ⟨v, k, hv, _⟩
@@ -260,9 +260,12 @@ theorem RootKeep.wrap (hT : m.st x = some ⟨true, some T⟩) (htop : ∀ n, Top
         · exact .inr ⟨k, bl, hk, hs, he⟩
       · exact .inr (.inr (.inr (.inl ⟨v, k, q, by rw [hst]; exact hv, ht, hn⟩)))
       · exact .inr (.inr (.inr (.inr ⟨v, k, by rw [hst]; exact hv, ht, hn⟩)))
-  · by_cases hrx : r = x
-    · subst hrx; exact ⟨some T', by simp⟩
-    · exact ⟨o, by simp [upd_ne _ _ hrx, ho]⟩
+
+/-- ... and every other root keeps its tree (AGORA-2256: `x`'s own tree is a
+    field of the new one, so a field of it is at another path). -/
+theorem RootKeep.wrap (hT : m.st x = some ⟨true, some T⟩) (htop : ∀ n, Top n T → Top n T') {r : Var}
+    (hrx : r ≠ x) : RootKeep m (m.set x ⟨true, some T'⟩) r :=
+  ⟨RootNode.wrap hT htop r, fun o ho => by simp [upd_ne _ _ hrx, ho]⟩
 
 end
 
@@ -281,13 +284,13 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
       (∃ c es, InPayOf m x (.node u c d es) ∧ o + l ≤ es.length ∧ WFv (.vec u) (.node u c d es)))
     (hpf : PkgFreeId m d)
     (hnx : ∀ v E', Γ v = some E' → E'.live = true → (E'.ty ≠ .int ∨ E'.mode = .rootb) →
-      ∀ dp ∈ E'.vdeps, dp.kind.isName = true → dp.root ≠ x) :
+      ∀ dp ∈ E'.vdeps, dp.root ≠ x) (hdx : DbindSafe Γ x) :
     MInv (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩)
       (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf)) := by
-  have hrk : ∀ r, RootKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) r := RootKeep.wrap hT (fun n h => Top.kpair_of h)
+  have hrk : ∀ r, r ≠ x → RootKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) r := fun r => RootKeep.wrap hT (fun n h => Top.kpair_of h)
   have hbl : BlkLe m.blk (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩).blk := BlkLe.of_le fun _ _ h => h
-  have hvk : ∀ dep, VKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) dep := fun dep => (hrk dep.root).vkeep hbl
-  have hhk : ∀ dep, VKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) dep ∧ HKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) dep := fun dep => ⟨hvk dep, (hrk dep.root).hkeep⟩
+  have hvk : ∀ dep : Dep, dep.root ≠ x → VKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) dep := fun dep h => (hrk dep.root h).vkeep hbl
+  have hhk : ∀ dep : Dep, dep.root ≠ x → VKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) dep ∧ HKeep m (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩) dep := fun dep h => ⟨hvk dep h, (hrk dep.root h).hkeep⟩
   have hst : ∀ v, v ≠ x → (m.set x ⟨true, some (Val.kpair sw T (.view d o l))⟩).st v = m.st v := fun v hv => by simp [upd_ne _ _ hv]
   have hΓ'x : (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf)) x = some (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf) := by simp [A2.setE]
   have hΓ'v : ∀ v, v ≠ x → (A2.setE Γ x (E.selfAt x (Ty.kprod sw E.ty (.slice u)) bf)) v = Γ v := fun v hv => by simp [A2.setE, upd_ne _ _ hv]
@@ -329,7 +332,7 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
       noSelf := hi.noSelf.selfAt hx hEt
       rootbLive := fun p E' hp hmp => ?_
       rootbLt := fun p E' hp hmp => ?_
-      names := hi.names.selfAt hx hEt hnx
+      names := hi.names.selfAt hx hEt (fun v E' h1 h2 h3 dp h4 _ => hnx v E' h1 h2 h3 dp h4)
       fresh := hi.fresh.selfAt hx hm
       held := fun v E' sl T0 hv hl' hsl hT0 => ?_
       pkgs := fun v sl T0 hsl hT0 => ?_
@@ -357,26 +360,36 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
       · refine ⟨(Val.kpair sw T (.view d o l)), rfl, fun s w hin => ?_⟩
         rcases ViewIn.kpair_inv hin with hin | ⟨rfl, rfl⟩
         · obtain ⟨T0, hT0, hvs0⟩ := hvs hl; cases hT0
-          obtain ⟨d', o', l', rfl, hok'⟩ := ((hvs0.keep (fun h _ => hvk h) hbl).mono
+          obtain ⟨d', o', l', rfl, hok'⟩ := ((hvs0.keep (fun h hh => hvk h (hnx x E hx hl (Or.inl hEt) h (by simp [Entry.vdeps, hos, hh]))) hbl).mono
             (List.subset_append_left _ _)) s w hin
           exact ⟨d', o', l', rfl, hok'⟩
         · refine ⟨d, o, l, rfl, ?_⟩
           rcases hv with ⟨c, es, hsn, hle, hw⟩ | hsv | ⟨c, es, hin, hle, hw⟩
           · refine .inl ⟨⟨x, .own⟩, by simp, c, es, by simp, ?_, hle, hw⟩
             refine .inl ⟨(Val.kpair sw T (.view d o l)), .inl ⟨(Val.kpair sw T (.view d o l)), by simp , .refl _⟩, ?_⟩
-            exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, T, Child.kpair, hsn⟩)))
+            exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, T, Child.kpair, hsn⟩))))
           · exact .inr (hsv.of_blk rfl)
           · -- AGORA-1180: in a payload `x`'s tree still reaches through its shares
             refine .inl ⟨⟨x, .own⟩, by simp, c, es, by simp, .inr ⟨rfl, RootMem.own (o := some (Val.kpair sw T (.view d o l))) (by simp), ?_⟩, hle, hw⟩
-            exact hin.mono (fun _ => ShReach.keep (hrk x) hbl) hbl
+            exact hin.mono (fun _ hsr => hsr.mono (fun _ _ h0 hs => .node (RootNode.wrap hT (fun n h => Top.kpair_of h) x _ h0) hs) hbl) hbl
     · rw [hΓ'v v hvx] at hv
       obtain ⟨sl, hsl, hok', hso'⟩ := hi.slot v E' hv
       refine ⟨sl, by rw [hst v hvx]; exact hsl, hok', hso'.1, fun ho => ?_, fun ho hl' => ?_⟩
       · obtain ⟨h1, h2, h3⟩ := hso'.2.1 ho
         exact ⟨h1, h2, fun hl' => by
-          obtain ⟨T0, hT0, hv0⟩ := h3 hl'; exact ⟨T0, hT0, hv0.keep (fun h _ => hvk h) hbl⟩⟩
+          obtain ⟨T0, hT0, hv0⟩ := h3 hl'; exact ⟨T0, hT0, hv0.keep (fun h hh => hvk h (hnx v E' hv hl' (Or.inl (fun h => by rw [h] at h1; cases h1)) h (by simp [Entry.vdeps, hh]))) hbl⟩⟩
       · obtain ⟨w, hw, hvw⟩ := hso'.2.2 ho hl'
-        exact ⟨w, hw, hvw.keep (fun dep _ => hhk dep) (fun dep _ => hhk dep)⟩
+        by_cases hint : E'.ty = .int ∧ E'.mode ≠ .rootb
+        · obtain ⟨k, rfl⟩ := valOK_int.mp (hint.1 ▸ hvw)
+          exact ⟨_, hw, by rw [hint.1]; exact .int⟩
+        have hn' : E'.ty ≠ .int ∨ E'.mode = .rootb := by
+          by_cases h1 : E'.ty = .int
+          · exact Or.inr (Classical.byContradiction fun h2 => hint ⟨h1, h2⟩)
+          · exact Or.inl h1
+        have hom : E'.mode.ownSlot = false := by rw [← hso'.1 (hi.noDyn v E' hv)]; exact ho
+        exact ⟨w, hw, hvw.keep
+          (fun dep hd => hhk dep (hnx v E' hv hl' hn' dep (by simp [Entry.vdeps, hom, hd])))
+          (fun dep hd => hhk dep (hnx v E' hv hl' hn' dep (by simp [Entry.vdeps, hom, hd])))⟩
   · refine ⟨fun r t ht => ?_, fun r r' t t' hne ht ht' => ?_, fun r t ht => ?_, ?_, by simpa using hi.heap.views⟩
     · by_cases hrx : r = x
       · subst r; unfold OwnedAt at ht; simp at ht; subst ht
@@ -439,7 +452,12 @@ theorem MInv.wrapSelf {m : Mem} {Γ : Ctx} {x : Var} {E : Entry} {T : Val} {u : 
   · by_cases hvx : v = x
     · subst v; rw [hΓ'x] at hv; cases hv; intro h; simp [hdb] at h
     · rw [hΓ'v v hvx] at hv; rw [hst v hvx] at hsl
-      exact (hi.armed v E' sl hv hsl).keep (fun _ _ _ dep _ => hvk dep) hbl
+      exact (hi.armed v E' sl hv hsl).keep (fun _ h1 h2 dep hd => hvk dep (by
+        have hE0 : E'.ty ≠ .int := fun h => by
+          obtain ⟨_, _, _, hso'⟩ := hi.slot v E' hv
+          have := (hso'.2.1 (by rw [hso'.1 (hi.noDyn v E' hv)]; exact h2)).1; rw [h] at this; cases this
+        exact hdx v E' hv h1 h2 (Or.inl hE0) dep (List.mem_append_right _ (List.mem_filter.mp hd).1)
+          (by simpa using (List.mem_filter.mp hd).2))) hbl
   · by_cases hvx : v = x
     · subst v; rw [hΓ'x] at hv; cases hv; simp at hsl; subst hsl; cases hT0
       have h0 := hi.shares x E _ T hx hT rfl rfl
@@ -651,6 +669,7 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
     · obtain ⟨hr, _⟩ := hzp dep hdep
       rcases hl with ⟨n0, hrn, hlands⟩ | ⟨_, _, hin⟩
       · left
+        have hrn := hrn.node
         rw [hr] at hrn
         rcases hrn with ⟨T0, hT0, htop⟩ | ⟨_, _, h, _⟩ | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, h, _⟩ | ⟨_, _, h, _⟩
         · rw [hT] at hT0; cases hT0
@@ -671,7 +690,7 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
       · rcases hl with ⟨n0, _, hlands⟩ | ⟨_, _, ⟨k, bl, hk, hs, _⟩⟩
         · exfalso
           rw [hsh dep hdep] at hlands
-          rcases hlands with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h, _⟩ <;> cases h
+          rcases hlands with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨h, _⟩ | ⟨_, _, h, _⟩ <;> cases h
         · exact PkgFreeId.of_pay hi.heap hk hs
       · exact PkgFreeId.of_pay hi.heap hk hs
   have hpf : PkgFreeId ((m.set y ⟨true, none⟩).set x ⟨true, some T⟩) d := by
@@ -682,8 +701,8 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
       · subst r; simp [upd_ne _ _ hyx] at hr
       · simp [upd_ne _ _ hrx, upd_ne _ _ hry] at hr; exact hpf0 r T0 hr
   have hnxK : ∀ v E', (setE K x (keepE Ey Ey.ty [])) v = some E' → E'.live = true →
-      (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ dp ∈ E'.vdeps, dp.kind.isName = true → dp.root ≠ x := by
-    intro v E' hv hl hn dp hdp _
+      (E'.ty ≠ .int ∨ E'.mode = .rootb) → ∀ dp ∈ E'.vdeps, dp.root ≠ x := by
+    intro v E' hv hl hn dp hdp
     by_cases hvx : v = x
     · subst v; simp [setE] at hv; subst hv
       have : dp ∈ Ey.held := by simpa [Entry.vdeps, keepE, Mode.ownSlot] using hdp
@@ -698,7 +717,25 @@ theorem MInv.keepStepSelf {m m1 : Mem} {Γ : Ctx} {F : List Var} {x y z : Var} {
           rcases hkf.1 with rfl | ⟨rfl, _⟩
           · exact hi.wf.root_ne hx h0 hl hn hdp
           · simp at hl
-  have hw := hk.wrapSelf (sw := sw) (bf := !Ey.ty.holdsView) (E := keepE Ey Ey.ty []) (T := T) (by simp [setE]) rfl rfl (by simp [keepE, hdv]) (by simp) hu hzuv hv' hpf hnxK
+  have hdxK : DbindSafe (setE K x (keepE Ey Ey.ty [])) x := by
+    intro v E' hv hdb hos' hn dp hdp hnm he
+    by_cases hvx : v = x
+    · subst v; simp [setE] at hv; subst hv; simp [keepE, hdv] at hdb
+    · rw [show (setE K x (keepE Ey Ey.ty [])) v = K v by simp [setE, upd_ne _ _ hvx]] at hv
+      have hroot : ∀ E0, Γ v = some E0 → E0.dbind = E'.dbind → E0.mode = E'.mode → E0.ty = E'.ty →
+          E0.vdeps = E'.vdeps → False := by
+        intro E0 h0 h1 h2 h3 h4
+        obtain ⟨Er, hEr, _⟩ := hi.wf.dtor v E0 h0 (by rw [h1]; exact hdb) (by rw [h2]; exact hos')
+          (by rw [h3, h2]; exact hn) dp (by rw [h4]; exact hdp) hnm
+        rw [he, hx] at hEr; cases hEr
+      by_cases hvy : v ∈ [y]
+      · obtain ⟨Ew, h1, h2⟩ := hK.dead v hvy
+        rw [hv] at h2; cases h2; exact hroot Ew h1 rfl rfl rfl rfl
+      · rcases hK.rest v hvy with ⟨_, h⟩ | ⟨E0, E1, h0, h1, hkf⟩
+        · rw [hv] at h; cases h
+        · rw [hv] at h1; cases h1
+          rcases hkf.1 with rfl | ⟨rfl, _⟩ <;> exact hroot _ h0 rfl rfl rfl rfl
+  have hw := hk.wrapSelf (sw := sw) (bf := !Ey.ty.holdsView) (E := keepE Ey Ey.ty []) (T := T) (by simp [setE]) rfl rfl (by simp [keepE, hdv]) (by simp) hu hzuv hv' hpf hnxK hdxK
   simp only [setE_setE_same, Mem.set_set] at hw
   rw [show (keepE Ey Ey.ty []).ty = Ey.ty from rfl, keepE_self hdv] at hw
   -- every other view of `y` re-rooted at `x`

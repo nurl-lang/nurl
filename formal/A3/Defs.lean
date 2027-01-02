@@ -671,7 +671,7 @@ theorem _root_.A2.StmtT.rwGet {P : Prog} {Γ : Ctx} {F : List Var} {a g y x c z 
     · cases hp; simp [guardE] at hm
     · exact hpin p E hp hm d hd'
   have hds3 : DtorSafe Γ3 .replace false z :=
-    ((hds.setE_off rfl).setE_off rfl).setE_off (projE_dtor _ _ _)
+    ((hds.setE_off rfl).setE_off rfl).setE_off (projE_dtor _ _ _ _)
   have h4 := StmtT.callOut (ξ := .none) (z := z) (hcall.back hton) (show Γ3 c = none by
       simp [Γ3, Γ2, Γ1, A2.setE, upd_ne _ _ (Ne.symm hxc), upd_ne _ _ (Ne.symm hyc), upd_ne _ _ (Ne.symm hgc), hc])
     hcF hu3c h3z hzF hzt hzm hzd hpin3 hds3

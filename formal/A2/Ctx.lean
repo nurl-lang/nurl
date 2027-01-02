@@ -125,25 +125,25 @@ theorem Weaker.isSome {Γ Γ' : Ctx} (h : Weaker Γ Γ') (v : Var) : (Γ v).isSo
 theorem Landed.notName {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) :
     dep.kind.isName = false := by
   rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
-  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ | ⟨_, _, hk, _⟩ <;> rw [hk] <;> rfl
   · rcases Kind.viaPay_cases hk with hk | hk <;> rw [hk] <;> rfl
 
 theorem Landed.bound {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) :
     dep.kind.bound = .none := by
   rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
-  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ | ⟨_, _, hk, _⟩ <;> rw [hk] <;> rfl
   · rcases Kind.viaPay_cases hk with hk | hk <;> rw [hk] <;> rfl
 
 theorem ArcLanded.notName {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n) :
     dep.kind.isName = false := by
   rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
-  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ | ⟨_, _, hk, _⟩ <;> rw [hk] <;> rfl
   · rcases Kind.viaPay_cases hk with hk | hk <;> rw [hk] <;> rfl
 
 theorem ArcLanded.bound {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n) :
     dep.kind.bound = .none := by
   rcases h with ⟨_, _, hk⟩ | ⟨hk, _⟩
-  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ <;> rw [hk] <;> rfl
+  · rcases hk with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hk, _⟩ | ⟨hk, _⟩ | ⟨_, _, hk, _⟩ <;> rw [hk] <;> rfl
   · rcases Kind.viaPay_cases hk with hk | hk <;> rw [hk] <;> rfl
 
 theorem ViewsOK.mono {m : Mem} {τ : Ty} {T : Val} {H H' : List Dep} (hs : H ⊆ H')
@@ -228,25 +228,31 @@ whatever it does. This is what a call's boundary relies on: it speaks of
 its arguments in the four memory ways. -/
 
 theorem Lands.coarse {k : Kind} {n n0 : Val} (h : Lands k n n0) : Lands k.coarse n n0 := by
-  rcases h with ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨i, rfl, h⟩ | ⟨rfl, h⟩
+  rcases h with ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨rfl, h⟩ | ⟨i, rfl, h⟩ | ⟨rfl, h⟩ | ⟨p, v, rfl, hp, h, hs⟩
   · exact Or.inl ⟨rfl, h⟩
   · exact Or.inr (Or.inl ⟨rfl, h⟩)
   · exact Or.inr (Or.inr (Or.inl ⟨rfl, h⟩))
   · exact Or.inr (Or.inr (Or.inl ⟨rfl, h.below⟩))
-  · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, h⟩)))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, h⟩))))
+  · exact Or.inr (Or.inr (Or.inl ⟨rfl, fieldAt_below hp h hs⟩))
+
+theorem Kind.coarse_ne_fld (k : Kind) (p : List Bool) : k.coarse ≠ .fld p := by cases k <;> simp [Kind.coarse]
+
+theorem RootAt.coarse {m : Mem} {dep : Dep} {n0 : Val} (h : RootAt m dep n0) : RootAt m dep.coarse n0 :=
+  .of_ne h.node (Kind.coarse_ne_fld dep.kind)
 
 theorem Landed.coarse {m : Mem} {dep : Dep} {n : Val} (h : Landed m dep n) : Landed m dep.coarse n := by
   rcases h with ⟨n0, hr, hl⟩ | ⟨hk, hr, hp⟩
-  · exact Or.inl ⟨n0, hr, hl.coarse⟩
+  · exact Or.inl ⟨n0, hr.coarse, hl.coarse⟩
   · exact Or.inr ⟨by rcases Kind.viaPay_cases hk with hk | hk <;> simp [hk, Kind.coarse, Kind.viaPay], hr, hp⟩
 
 theorem ArcLanded.coarse {m : Mem} {dep : Dep} {n : Val} (h : ArcLanded m dep n) : ArcLanded m dep.coarse n := by
   rcases h with ⟨n0, hr, hl⟩ | ⟨hk, hr⟩
-  · exact Or.inl ⟨n0, hr, hl.coarse⟩
+  · exact Or.inl ⟨n0, hr.coarse, hl.coarse⟩
   · exact Or.inr ⟨by rcases Kind.viaPay_cases hk with hk | hk <;> simp [hk, Kind.coarse, Kind.viaPay], hr⟩
 
 theorem CellLanded.coarse {m : Mem} {dep : Dep} {k : Nat} (h : CellLanded m dep k) : CellLanded m dep.coarse k := by
-  obtain ⟨n0, hr, hl⟩ := h; exact ⟨n0, hr, hl.coarse⟩
+  obtain ⟨n0, hr, hl⟩ := h; exact ⟨n0, hr.coarse, hl.coarse⟩
 
 theorem Kind.coarse_ne_self {k : Kind} (h : k ≠ .self) : k.coarse ≠ .self := by
   cases k <;> simp_all [Kind.coarse]

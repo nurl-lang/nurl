@@ -41,7 +41,7 @@ theorem KeepsFrame.setE {Γ : Ctx} {x : Var} {E : Entry}
   cases t <;> rfl
 @[simp] theorem popE_fresh (y : Var) (E : Entry) (t : Ty) : (popE y E t).fresh = false := by
   cases t <;> rfl
-@[simp] theorem projE_fresh (y : Var) (E : Entry) (t : Ty) : (projE y E t).fresh = false := by
+@[simp] theorem projE_fresh (y : Var) (E : Entry) (t : Ty) (k : Kind) : (projE y E t k).fresh = false := by
   cases t <;> rfl
 @[simp] theorem getE_fresh (y : Var) (E : Entry) (t : Ty) : (getE y E t).fresh = false := by
   cases t <;> rfl
@@ -176,7 +176,7 @@ theorem PushArg.freshOK {Γ Γ1 : Ctx} {F : List Var} {y : Var} {E : Entry} {t :
 /-- AGORA-909: `derive_freshE` of a source of any type. -/
 theorem derive_freshE_any {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {k : Kind}
     (hy : Γ y = some E) (hk : k = .self ∨ k = .inner ∨ k = .view) (hs : FreshSrc Γ y) :
-    derive y E k ≠ [] ∧ ∀ d ∈ derive y E k, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) ∧
+    derive y E k ≠ [] ∧ ∀ d ∈ derive y E k, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share ∨ d.kind.isFld = true) ∧
       ∃ Er, Γ d.root = some Er ∧ Er.mode.frame := by
   obtain ⟨E', hE', hc⟩ := hs
   rw [hy] at hE'; cases hE'
@@ -198,13 +198,14 @@ theorem derive_freshE_any {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {k :
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd'
     obtain ⟨hk0, Er, hEr, hm⟩ := hpd d0 hd0
     refine ⟨?_, Er, hEr, hm⟩
-    rcases hk0 with h0 | h0 | h0 | h0 <;> rcases hk with rfl | rfl | rfl <;> simp [h0, comp]
+    rcases hk0 with h0 | h0 | h0 | h0 | h0 <;> rcases hk with rfl | rfl | rfl <;>
+      first | (simp [h0, comp]; done) | (cases hk' : d0.kind <;> simp_all [comp, Kind.isFld])
 
 /-- Agora #909: a structural borrow of a `Vec` taken from a fresh source
     reaches only the frame's own blocks. -/
 theorem derive_freshE {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {t : Ty} {k : Kind}
     (hy : Γ y = some E) (ht : E.ty = .vec t) (hk : k = .self ∨ k = .inner ∨ k = .view) (hs : FreshSrc Γ y) :
-    derive y E k ≠ [] ∧ ∀ d ∈ derive y E k, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) ∧
+    derive y E k ≠ [] ∧ ∀ d ∈ derive y E k, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share ∨ d.kind.isFld = true) ∧
       ∃ Er, Γ d.root = some Er ∧ Er.mode.frame := by
   obtain ⟨E', hE', hc⟩ := hs
   rw [hy] at hE'; cases hE'
@@ -226,13 +227,14 @@ theorem derive_freshE {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} {t : Ty}
     obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd'
     obtain ⟨hk0, Er, hEr, hm⟩ := hpd d0 hd0
     refine ⟨?_, Er, hEr, hm⟩
-    rcases hk0 with h0 | h0 | h0 | h0 <;> rcases hk with rfl | rfl | rfl <;> simp [h0, comp]
+    rcases hk0 with h0 | h0 | h0 | h0 | h0 <;> rcases hk with rfl | rfl | rfl <;>
+      first | (simp [h0, comp]; done) | (cases hk' : d0.kind <;> simp_all [comp, Kind.isFld])
 
 /-- AGORA-909: a field read's path, `projDeps`, of a fresh source: the
     source's own slot, if it is the frame's, or a fresh borrow's path. -/
 theorem projDeps_freshE {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} (hy : Γ y = some E)
-    (hs : FreshSrc Γ y) :
-    projDeps y E ≠ [] ∧ ∀ d ∈ projDeps y E, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) ∧
+    (hs : FreshSrc Γ y) {k : Kind} (hk : k = .inner ∨ ∃ p, k = .fld p := by simp) :
+    projDeps y E k ≠ [] ∧ ∀ d ∈ projDeps y E k, (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share ∨ d.kind.isFld = true) ∧
       ∃ Er, Γ d.root = some Er ∧ Er.mode.frame := by
   obtain ⟨E', hE', hc⟩ := hs
   rw [hy] at hE'; cases hE'
@@ -241,7 +243,7 @@ theorem projDeps_freshE {Γ : Ctx} (h : FreshOK Γ) {y : Var} {E : Entry} (hy : 
     simp only [projDeps, hos, ↓reduceIte]
     refine ⟨by simp, fun d hd => ?_⟩
     simp only [List.mem_singleton] at hd; subst hd
-    exact ⟨Or.inr (Or.inl rfl), E, hy, hfr⟩
+    exact ⟨by rcases hk with rfl | ⟨p, rfl⟩ <;> simp, E, hy, hfr⟩
   · have hos : E.mode.ownSlot = false := by rw [hb]; rfl
     have hrb : E.mode ≠ .rootb := by rw [hb]; simp
     simp only [projDeps, hos, hrb, ↓reduceIte, Bool.false_eq_true]
@@ -303,6 +305,12 @@ theorem RhsT.freshOK {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : R
     refine ⟨h, fun _ hn _ hfr => ?_, KeepsFrame.refl _⟩
     obtain ⟨hs, hns⟩ := hf hfr
     cases b with
+    | int => simp [projE, intE] at hn
+    | _ => simpa [projE, projHeld_noSlice hns] using projDeps_freshE h hy hs
+  | @field p y E t f g hy hl hp ht hf hg =>
+    refine ⟨h, fun _ hn _ hfr => ?_, KeepsFrame.refl _⟩
+    obtain ⟨hs, hns⟩ := hf hfr
+    cases t with
     | int => simp [projE, intE] at hn
     | _ => simpa [projE, projHeld_noSlice hns] using projDeps_freshE h hy hs
   | @getl y E a b f g hy hl ht hf hg =>

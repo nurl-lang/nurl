@@ -1963,7 +1963,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
       (∃ t0 d0 es0, T0 = .node t0 c d0 es0 ∧ (d = d0 ∨ FreshAddr m d) ∧ e.kills hv .self = true ∧
         e.kills hv .view = true) ∨
       (c ∈ T0.ids ∧ (d ∈ T0.ids ∨ FreshAddr m d) ∧ e.kills hv .self = true ∧ e.kills hv .view = true ∧
-        e.kills hv .inner = true ∧ ∀ j, e.kills hv (.innerAt j) = true))
+        e.kills hv .inner = true ∧ (∀ j, e.kills hv (.innerAt j) = true) ∧ ∀ p, e.kills hv (.fld p) = true))
     (hself : ∀ Ex' o v, ox = some Ex' → Alive Ex' → m'.st x = some ⟨o, some v⟩ →
       ∀ i, PkgNames m' Γ Ex' v i → PkgFreeId m i ∧ ¬ FreshAddr m i) :
     PkgKeep m m' Γ e hv x ox := by
@@ -2000,7 +2000,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
       · by_cases hrx : r = x
         · subst hrx
           rcases hnode T1 hT1 t c d es hs1 with ⟨t1, d1, es1, hs0, hdd, hvw⟩ | ⟨hfc, hfd⟩ |
-              ⟨t0, d0, es0, rfl, hdd, hks, hkv⟩ | ⟨hcT, hdT, hks, hkv, hki, hkj⟩
+              ⟨t0, d0, es0, rfl, hdd, hks, hkv⟩ | ⟨hcT, hdT, hks, hkv, hki, hkj, hkf⟩
           · have hb' : Bare (.href c) v ∨ ∃ o2 l2, v = .view d1 o2 l2 := by
               rcases hb with hb | ⟨o2, l2, hv2⟩
               · exact Or.inl hb
@@ -2051,7 +2051,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
             have ho : o = false := by have := hso; simp only at this; rw [this, hos]
             subst ho
             obtain ⟨dep, hdv, hdr, hdk⟩ : ∃ dep ∈ Ey.vdeps, dep.root = r ∧ (dep.kind = .self ∨ dep.kind = .view ∨
-                dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
+                dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p) := by
               rcases hb with hb | ⟨o2, l2, rfl⟩
               · exact hi.namer hanch hxF hT hcT hEy (hla.live_of_bor hm) hs hb
               · rcases hdT with hdT' | hfd
@@ -2067,7 +2067,7 @@ theorem PkgKeep.of_edit {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
                   rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; rcases hb with hb | ⟨_, _, hb⟩ <;> cases hb
                 · simp [hty]
               rw [hnt, Bool.true_and, List.any_eq_true]
-              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ | h <;> simp [hdr, h, hks, hkv, hki, hkj, Eff.kills_own_of_inner hki]⟩
+              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ | h | ⟨p, h⟩ <;> simp [hdr, h, hks, hkv, hki, hkj, hkf, Eff.kills_own_of_inner hki]⟩
             exact hl.killed hhit hos
         · rw [hst r hrx] at hT1
           exact Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T1, t, d, es, hb, hT1, hs1, o', l, hvn⟩))
@@ -2097,7 +2097,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
       (∃ t0 d0 es0, T0 = .node t0 c d0 es0 ∧ (d = d0 ∨ FreshAddr m d) ∧ e.kills hv .self = true ∧
         e.kills hv .view = true) ∨
       (c ∈ T0.ids ∧ (d ∈ T0.ids ∨ FreshAddr m d) ∧ e.kills hv .self = true ∧ e.kills hv .view = true ∧
-        e.kills hv .inner = true ∧ ∀ j, e.kills hv (.innerAt j) = true))
+        e.kills hv .inner = true ∧ (∀ j, e.kills hv (.innerAt j) = true) ∧ ∀ p, e.kills hv (.fld p) = true))
     (hself : ∀ Ex' o v, ox = some Ex' → Alive Ex' → m'.st x = some ⟨o, some v⟩ →
       ∀ i, PkgNames m' Γ Ex' v i → PkgFreeId m i ∧ ¬ FreshAddr m i) :
     PkgKeep m m' Γ e hv x ox := by
@@ -2134,7 +2134,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
       · by_cases hrx : r = x
         · subst hrx
           rcases hnode T1 hT1 t c d es hs1 with ⟨t1, d1, es1, hs0, hdd, hvw⟩ | ⟨hfc, hfd⟩ |
-              ⟨t0, d0, es0, rfl, hdd, hks, hkv⟩ | ⟨hcT, hdT, hks, hkv, hki, hkj⟩
+              ⟨t0, d0, es0, rfl, hdd, hks, hkv⟩ | ⟨hcT, hdT, hks, hkv, hki, hkj, hkf⟩
           · have hb' : Bare (.href c) v ∨ ∃ o2 l2, v = .view d1 o2 l2 := by
               rcases hb with hb | ⟨o2, l2, hv2⟩
               · exact Or.inl hb
@@ -2185,7 +2185,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
             have ho : o = false := by have := hso; simp only at this; rw [this, hos]
             subst ho
             obtain ⟨dep, hdv, hdr, hdk⟩ : ∃ dep ∈ Ey.vdeps, dep.root = r ∧ (dep.kind = .self ∨ dep.kind = .view ∨
-                dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
+                dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p) := by
               rcases hb with hb | ⟨o2, l2, rfl⟩
               · exact hi.namer_ne hanch hxa hT hcT hEy (hla.live_of_bor hm) hs hb
               · rcases hdT with hdT' | hfd
@@ -2201,7 +2201,7 @@ theorem PkgKeep.of_edit_ne {m m' : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m �
                   rw [hty] at hok; obtain ⟨k, rfl⟩ := valOK_int.mp hok; rcases hb with hb | ⟨_, _, hb⟩ <;> cases hb
                 · simp [hty]
               rw [hnt, Bool.true_and, List.any_eq_true]
-              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ | h <;> simp [hdr, h, hks, hkv, hki, hkj, Eff.kills_own_of_inner hki]⟩
+              exact ⟨dep, hdv, by rcases hdk with h | h | h | ⟨j, h⟩ | h | ⟨p, h⟩ <;> simp [hdr, h, hks, hkv, hki, hkj, hkf, Eff.kills_own_of_inner hki]⟩
             exact hl.killed hhit hos
         · rw [hst r hrx] at hT1
           exact Or.inr (Or.inr (Or.inl ⟨hm, hc, c, r, T1, t, d, es, hb, hT1, hs1, o', l, hvn⟩))

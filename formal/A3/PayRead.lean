@@ -857,6 +857,16 @@ theorem globFits_rep_inv {k : Nat} {q : Val} {B : Nat → Option Blk} {t : Ty} {
 
 /-! ### A right-hand side on the changed store -/
 
+/-- The field at a path of the changed value is the field, changed. -/
+theorem fieldAt_rep {k : Nat} {q : Val} : ∀ {p : List Bool} {T x : Val}, fieldAt p T = some x →
+    fieldAt p (rep k q T) = some (rep k q x)
+  | [], _, _, h => by cases h; rfl
+  | b :: p, T, x, h => by
+    obtain ⟨u, w, rfl, h'⟩ := fieldAt_cons h
+    cases b
+    · exact fieldAt_rep (p := p) h'
+    · exact fieldAt_rep (p := p) h'
+
 /-- **Evaluating a right-hand side that reads nothing of block `k`'s
     payload**, on the store with that payload changed, gives the changed
     value and store. -/
@@ -923,6 +933,9 @@ theorem EvalR.rep_ok {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r 
   | snd hy =>
     have := EvalR.snd (mrep_st (k := k) (q := q) hy)
     simpa [lendOf_rep, rep] using this
+  | field hy hp hx =>
+    have := EvalR.field (mrep_st (k := k) (q := q) hy) hp (fieldAt_rep hx)
+    simpa [lendOf_rep] using this
   | inl h1 => exact .inl (TakeVal.rep h1)
   | inr h1 => exact .inr (TakeVal.rep h1)
   | getl hy =>

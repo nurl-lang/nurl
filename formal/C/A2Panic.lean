@@ -160,7 +160,7 @@ theorem fixedB_sound {E : Entry} (h : fixedB E = false) : ¬ E.fixed := by
 def freshEB (Γ : Ctx) (E : Entry) : Bool :=
   !E.live || !(decide (E.ty ≠ .int)) || !(decide (E.mode = .bor)) || !E.fresh ||
     (!E.path.isEmpty && E.path.all fun d =>
-      decide (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share) &&
+      decide (d.kind = .self ∨ d.kind = .inner ∨ d.kind = .view ∨ d.kind = .share ∨ d.kind.isFld = true) &&
         (match Γ d.root with | some Er => isFrame Er.mode | none => false))
 
 theorem freshEB_sound {Γ : Ctx} {E : Entry} (h : freshEB Γ E = true) : FreshE Γ E := by

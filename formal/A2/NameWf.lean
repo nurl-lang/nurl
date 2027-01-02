@@ -230,12 +230,12 @@ theorem popE_named {Γ : Ctx} {y : Var} {E : Entry} (h : DepsNamed Γ E.held) (t
     | (show DepsNamed Γ (E.held ++ E.held); exact h.append h)
     | exact own_named h
 
-theorem projE_named {Γ : Ctx} {y : Var} {E : Entry} (hN : NameOK Γ E) (t : Ty) :
-    NameOK Γ (projE y E t) := by
+theorem projE_named {Γ : Ctx} {y : Var} {E : Entry} (hN : NameOK Γ E) (t : Ty)
+    {k : Kind} (hk : k.isName = false := by rfl) : NameOK Γ (projE y E t k) := by
   cases t <;> first
     | (show DepsNamed Γ ([] ++ []); exact DepsNamed.nil _)
-    | (show DepsNamed Γ ((projDeps y E ++ projHeld _ E.held) ++ E.held)
-       exact ((projDeps_named hN).append (fun d hd => hN.held d (projHeld_sub _ _ hd))).append hN.held)
+    | (show DepsNamed Γ ((projDeps y E k ++ projHeld _ E.held) ++ E.held)
+       exact ((projDeps_named hN hk).append (fun d hd => hN.held d (projHeld_sub _ _ hd))).append hN.held)
 
 theorem getE_named {Γ : Ctx} {y : Var} {E : Entry} (hN : NameOK Γ E) (t : Ty) :
     NameOK Γ (getE y E t) := by
@@ -364,6 +364,8 @@ theorem RhsT.names {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry} (hr : Rhs
     exact ⟨hn, fun _ _ => projE_named (hn _ _ hy hl (Or.inl (Ty.undtor_ne_int_of ht))) _, ⟨[], Keeps.refl Γ []⟩⟩
   | snd hy hl ht =>
     exact ⟨hn, fun _ _ => projE_named (hn _ _ hy hl (Or.inl (Ty.undtor_ne_int_of ht))) _, ⟨[], Keeps.refl Γ []⟩⟩
+  | field hy hl hp ht =>
+    exact ⟨hn, fun _ _ => projE_named (hn _ _ hy hl (Or.inl (Ty.fieldAt_ne_int hp ht))) _, ⟨[], Keeps.refl Γ []⟩⟩
   | getl hy hl ht =>
     exact ⟨hn, fun _ _ => projE_named (hn _ _ hy hl (Or.inl (Ty.undtor_ne_int_of_sum ht))) _, ⟨[], Keeps.refl Γ []⟩⟩
   | getr hy hl ht =>

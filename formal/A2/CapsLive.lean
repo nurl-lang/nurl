@@ -373,6 +373,7 @@ theorem RhsT.liveCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
         | exact ValCapsInp.int _ w
         | exact ((h.val (by assumption) (by assumption) (by assumption)).child Child.fst).lend
         | exact ((h.val (by assumption) (by assumption) (by assumption)).child Child.snd).lend
+        | exact (fieldAt_ind (P := fun u => ValCapsInp u w) (fun _ _ hu => hu.child Child.fst) (fun _ _ hu => hu.child Child.snd) (by assumption) (h.val (by assumption) (by assumption) (by assumption))).lend
         | exact ((h.val (by assumption) (by assumption) (by assumption)).child Child.inl).lend
         | exact ((h.val (by assumption) (by assumption) (by assumption)).child Child.inr).lend
         | exact (h.val (by assumption) (by assumption) (by assumption)).child Child.inl
@@ -816,6 +817,9 @@ theorem RhsT.liveCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : E
   case snd =>
     cases he with
     | snd hv => exact h.partTgt hM (by assumption) (by assumption) hv (Sub.snd (Sub.refl _)) hc
+  case field =>
+    cases he with
+    | field hv _ hx => exact h.partTgt hM (by assumption) (by assumption) hv (fieldAt_sub hx) hc
   case getl =>
     cases he with
     | getl hv => exact h.partTgt hM (by assumption) (by assumption) hv (Sub.inl (Sub.refl _)) hc
@@ -1732,6 +1736,7 @@ theorem RhsT.readsCapsVal {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
         | exact ValCapsInp.int _ w
         | exact (((h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1).child Child.fst).lend
         | exact (((h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1).child Child.snd).lend
+        | exact (fieldAt_ind (P := fun u => ValCapsInp u w) (fun _ _ hu => hu.child Child.fst) (fun _ _ hu => hu.child Child.snd) (by assumption) ((h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1)).lend
         | exact (((h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1).child Child.inl).lend
         | exact (((h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1).child Child.inr).lend
         | exact ((h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) (by assumption)).1).child Child.inl
@@ -1994,6 +1999,9 @@ theorem RhsT.readsCapsTgt {m m1 : Mem} {Γ : Ctx} {F : List Var} {r : Rhs} {E : 
   case snd =>
     cases he with
     | snd hv => exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) hv).partTgt hM (by assumption) (by assumption) hv (Sub.snd (Sub.refl _)) hc
+  case field =>
+    cases he with
+    | field hv _ hx => exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) hv).partTgt hM (by assumption) (by assumption) hv (fieldAt_sub hx) hc
   case getl =>
     cases he with
     | getl hv => exact (h _ _ _ _ (by assumption) (by assumption) (by simp [Rhs.vars]) hv).partTgt hM (by assumption) (by assumption) hv (Sub.inl (Sub.refl _)) hc

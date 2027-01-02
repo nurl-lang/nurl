@@ -167,7 +167,7 @@ $ `stdlib/std/hashmap.nu`
     } {}
     ? | | ( __mk_at t k `(.getl ` ) ( __mk_at t k `(.getr ` ) ( __mk_at t k `(.fst ` ) { ^ ( __mk_bor ) } {}
     ? | | ( __mk_at t k `(.snd ` ) ( __mk_at t k `(.at ` ) ( __mk_at t k `(.sat ` ) { ^ ( __mk_bor ) } {}
-    ? ( __mk_at t k `(.borrow ` ) { ^ ( __mk_bor ) } {}
+    ? | ( __mk_at t k `(.borrow ` ) ( __mk_at t k `(.field ` ) { ^ ( __mk_bor ) } {}
     ^ ( __mk_own )
 }
 
@@ -625,6 +625,8 @@ $ `stdlib/std/hashmap.nu`
                     ? ( __mk_at t a `(.at ` ) { = y + a 5 } {}
                     ? ( __mk_at t a `(.sat ` ) { = y + a 6 } {}
                     ? ( __mk_at t a `(.borrow ` ) { = y + a 9 } {}
+                    // (AGORA-2256: `(.field [true, false] 3)`, the variable after the path)
+                    ? ( __mk_at t a `(.field ` ) { = y + 2 ( __mk_find t a `] ` ) } {}
                     ? > y 0 { = r ( __mk_reach B ( __mk_num t y ) ) } {}
                 } {}
                 ( __mk_reaches B x r )

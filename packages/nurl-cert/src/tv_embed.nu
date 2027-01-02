@@ -194,6 +194,7 @@ $ `tv_core.nu`
 : i TC_PUSH 16
 : i TC_FST 17
 : i TC_SND 18
+: i TC_FIELD 41
 : i TC_BORROW 19
 : i TC_EDIT 20
 : i TC_PANIC 21
@@ -272,6 +273,7 @@ $ `tv_core.nu`
         } {}
     } {}
     ? == m 6 {
+        ? & == c1 102 == c2 105 { = code TC_FIELD = w `.field` } {}
         ? == c1 119 { = code TC_WHILE = w `.while` } {}
         ? == c1 98 { = code TC_BLOCK = w `.block` } {}
         ? & == c1 112 == c2 97 { = code TC_PANIC = w `.panic` } {}
@@ -599,7 +601,7 @@ $ `tv_core.nu`
                 ? & >= f 0 & < f z == ( slice_byte t f ) 46 {
                     : ~ i g + f 1
                     ~ & < g z ! ( __te_punct ( slice_byte t g ) ) { = g + g 1 }
-                    : b ok ? == kind 3 | | | | | | ( __te_at t f `.new ` ) ( __te_at t f `.undef ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) | | | ( __te_at t f `.view ` ) ( __te_at t f `.fst ` ) ( __te_at t f `.snd ` ) | | ( __te_at t f `.borrow ` ) ( __te_at t f `.at ` ) | | ( __te_at t f `.sat ` ) ( __te_at t f `.getl ` ) | ( __te_at t f `.getr ` ) ( __te_at t f `.slit ` ) | | | ( __te_at t f `.pair ` ) ( __te_at t f `.pack ` ) ( __te_at t f `.inl ` ) ( __te_at t f `.inr ` ) | | | ( __te_at t f `.lockNew ` ) ( __te_at t f `.chanSend ` ) ( __te_at t f `.chanRecv ` ) ( __te_at t f `.chanClose ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
+                    : b ok ? == kind 3 | | | | | | ( __te_at t f `.new ` ) ( __te_at t f `.undef ` ) ( __te_at t f `.expr ` ) ( __te_at t f `.var ` ) | | | | ( __te_at t f `.view ` ) ( __te_at t f `.fst ` ) ( __te_at t f `.field ` ) ( __te_at t f `.snd ` ) | | ( __te_at t f `.borrow ` ) ( __te_at t f `.at ` ) | | ( __te_at t f `.sat ` ) ( __te_at t f `.getl ` ) | ( __te_at t f `.getr ` ) ( __te_at t f `.slit ` ) | | | ( __te_at t f `.pair ` ) ( __te_at t f `.pack ` ) ( __te_at t f `.inl ` ) ( __te_at t f `.inr ` ) | | | ( __te_at t f `.lockNew ` ) ( __te_at t f `.chanSend ` ) ( __te_at t f `.chanRecv ` ) ( __te_at t f `.chanClose ` ) | ( __te_at t f `.expr ` ) ( __te_at t f `.var ` )
                     ? ! ok {
                         : String w ( string_from ? == kind 3 `SK.ofStmt does not read its body: a binding of ` `SK.ofStmt does not read its body: an assignment of ` )
                         ( string_push_str w ( string_data ( string_substr text f - g f ) ) )
@@ -922,7 +924,7 @@ $ `tv_core.nu`
         // literal's static text (`.slit`, AGORA-1243), is
         // checked as an expression's binding is: the same ideal chunk,
         // `put x`, and a slot that owns nothing)
-        ? | | | | | | | | == rc TC_VIEW == rc TC_FST == rc TC_SND == rc TC_BORROW == rc TC_AT == rc TC_SAT == rc TC_GETL == rc TC_GETR == rc TC_SLIT { = kind SKN_LETEXPR } {}
+        ? | | | | | | | | | == rc TC_VIEW == rc TC_FST == rc TC_FIELD == rc TC_SND == rc TC_BORROW == rc TC_AT == rc TC_SAT == rc TC_GETL == rc TC_GETR == rc TC_SLIT { = kind SKN_LETEXPR } {}
         ? == rc TC_PAIR {
             : i y1 ( __te_num tm ( __te_kid tm r 1 ) )
             : i y2 ( __te_num tm ( __te_kid tm r 2 ) )

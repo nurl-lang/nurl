@@ -3989,10 +3989,28 @@ $ `marks.nu`
     ^ & ok == nb 1
 }
 
-// field_temp: `v/f`, the field read into a temporary through the pairs;
-// the bindings it needs are added to `pre`. (AGORA-1187) A nested place,
-// `v/f/g`, is read a field at a time, each through its own struct's pairs
-// (C.Elab's fieldTemp).
+// (AGORA-2256) One step more on the path of a field: `true`, the second of a
+// pair, or `false`, its first (C.Elab's pathOf).
+@ __path_add inout String path s step → v {
+    ? > ( string_len path ) 0 { ( string_push_str path `, ` ) } {}
+    ( string_push_str path step )
+}
+
+// (AGORA-2256) What variable `cur` holds at `path`, read in one step into a
+// fresh variable (`Rhs.field`): a loan of that field and no other. An empty
+// path is the whole: `cur` (C.Elab's readPath).
+@ __path_read inout TlSt t inout String path i cur Pre pre → i {
+    ? == ( string_len path ) 0 { ^ cur } {}
+    : i x ( __fresh t )
+    ( __pre_add pre x ( string_data ( __f2 `.field [%] %` ( string_data path ) ( string_data ( __ns cur ) ) ) ) )
+    ( string_clear path )
+    ^ x
+}
+
+// field_temp: `v/f`, the field read into a temporary by its path through the
+// pairs, in one step (AGORA-2256); the bindings it needs are added to `pre`.
+// (AGORA-1187) A nested place, `v/f/g`, is one path, each field through its
+// own struct's pairs (C.Elab's fieldTemp).
 @ __field_temp TlMod m inout TlSt t s op Pre pre → !i String {
     : i p . t p
     : i sl ( nurl_str_find op `/` )
@@ -4001,6 +4019,7 @@ $ `marks.nu`
     : i b ( __pint_from ( string_data base ) 1 )
     : ~ String bt ( string_from ( __vty m p b ) )
     : ~ i cur ( __var t b )
+    : ~ String path ( string_new )
     ~ > ( string_len rest ) 0 {
         : i k2 ( nurl_str_find ( string_data rest ) `/` )
         : String field ? < k2 0 ( string_clone rest ) ( __sl ( string_data rest ) 0 k2 )
@@ -4010,6 +4029,7 @@ $ `marks.nu`
         // (AGORA-1644) a slice's own length: A2's of the view, or of the
         // buffer where the slice is one the function owns
         ? & & ( __sw ( string_data bt ) `%Slice__` ) ( __eq ( string_data field ) `len` ) == 0 ( string_len rest ) {
+            = cur ( __path_read t path cur pre )
             : i x ( __fresh t )
             ( __pre_add pre x ( string_data ( __f1 ? & == cur ( __var t b ) ( __in . t slo b ) `.expr (.len %)` `.expr (.slen %)` ( string_data ( __ns cur ) ) ) ) )
             = cur x
@@ -4019,6 +4039,7 @@ $ `marks.nu`
         } { ? & & ( __slice_num_part ( string_data field ) ) == 0 ( string_len rest ) ( __num_slice_ty m ( string_data bt ) ) {
                 // (one of a variable's own is __slice_num_rhs's, which the value
                 // layer does not have)
+                = cur ( __path_read t path cur pre )
                 ? & g_tl_vals == cur ( __var t b ) { ^ @ !i String { F ( __u m p `a number read out of a slice (values)` ) } } {}
                 : i x ( __fresh t )
                 ( __pre_add pre x ( string_data ( __f1 ? ( __eq ( string_data field ) `length` ) `.expr (.len %)` `.at % .any` ( string_data ( __ns cur ) ) ) ) )
@@ -4049,21 +4070,13 @@ $ `marks.nu`
                     // struct of two fields or more, read as its pairs: stricter)
                     ? & > ( string_len rest ) 0 | padded >= i nf { ^ @ !i String { F ( __u m p ( string_data ( __f1 `nested field %` op ) ) ) } } {}
                     : ~ i q 0
-                    ~ < q i {
-                        : i x ( __fresh t )
-                        ( __pre_add pre x ( string_data ( __f1 `.snd %` ( string_data ( __ns cur ) ) ) ) )
-                        = cur x
-                        = q + q 1
-                    }
-                    ? < i - n 1 {
-                        : i x ( __fresh t )
-                        ( __pre_add pre x ( string_data ( __f1 `.fst %` ( string_data ( __ns cur ) ) ) ) )
-                        = cur x
-                    } {}
+                    ~ < q i { ( __path_add path `true` ) = q + q 1 }
+                    ? < i - n 1 { ( __path_add path `false` ) } {}
                     ? < i nf { = bt ( string_from ( __fty m fs i ) ) } {}
                 }
             } }
     }
+    = cur ( __path_read t path cur pre )
     // (AGORA-1676: a number a field holds, in a program that stores into
     // one, is any number; `cur` is read all the same, so the struct is live)
     ? & . m nst != cur ( __var t b ) {
@@ -10367,6 +10380,39 @@ $ `marks.nu`
     ^ c
 }
 
+// (AGORA-2256) The place that the term lends `w` from: `w` itself where it is
+// read straight out of an owner (its whole path in one step, __path_read), and
+// what the first name on the way is for where it is read through one: a name for
+// `v0/a` lends `v0/a`, whatever is read through it. (C.Elab's loanP.)
+@ __loan TlMod m i p s w → String {
+    : ~ String c ( string_from w )
+    : i nl ( __nl m p )
+    : ~ i d 0
+    ~ < d 16 {
+        : i r ( __root_id ( string_data c ) )
+        ? | < r 0 ! ( __vhas m p r ) { ^ c } {}
+        ? | | != 1 ( __vkind m p r ) != 0 & ( __vflags_raw m p r ) 4096 ( __int_ty ( __vtyd m p r `` ) ) { ^ c } {}
+        : ~ i at -1
+        : ~ i l ( __next_line m p r 0 )
+        ~ & < at 0 < l nl {
+            : i lw ( __nw m p l )
+            ? & & | == lw 4 == lw 6 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) r {
+                : b pay & == lw 6 ( __eq ( __wd m p l 2 ) `payload` )
+                ? & | pay & == lw 4 ( __eq ( __wd m p l 2 ) `use` ) >= ( __root_id ( __wd m p l 3 ) ) 0 { = at l } {}
+            } {}
+            = l ( __next_line m p r + l 1 )
+        }
+        ? < at 0 { ^ c } {}
+        = c ( string_from ( __wd m p at 3 ) )
+        = d + d 1
+    }
+    ^ c
+}
+
+// Is place `a` neither `b`, nor a part of it, nor one that holds it? (C.Elab's
+// undisturbedB, sep.)
+@ __sep s a s b → b { ^ & ! ( __above a b ) ! ( __above b a ) }
+
 // Is place `a` the place `b`, or one that holds it? (C.Elab's aboveB.)
 @ __above s a s b → b { ^ | ( __eq a b ) ( __sw b ( string_data ( __f1 `%/` a ) ) ) }
 
@@ -10424,11 +10470,13 @@ $ `marks.nu`
 }
 
 // (AGORA-2252) After the name `k` for a field is bound, does nothing but what
-// it names change in the struct that holds the field? A loan in the term is of
-// the whole struct (AGORA-2256): a change of a sibling field, or of the struct
-// by a function that is handed it, would end the name, and a change through the
-// name would end what views a sibling. nurlc follows the path and accepts such
-// a program, so the function is assumed, not refused. A value given to the
+// it names change in the struct that holds the field? Where the struct is the
+// function's own, a loan in the term is of the field (__loan, AGORA-2256), and a
+// change of a field apart from it ends nothing. Of anything else it is of the
+// whole struct: a change of a sibling field would end the name, and a change
+// through the name what views a sibling; and so it is where a function is handed
+// the struct and changes it. nurlc follows the path and accepts such a program,
+// so the function is assumed, not refused. A value given to the
 // struct whole, or to the field itself, does end the name. Where the struct is an
 // element, the same is asked of what holds it (`__holders`): a change of the Vec
 // it is in ends the name, one of a field beside that Vec does in the term only.
@@ -10439,12 +10487,20 @@ $ `marks.nu`
     : i kr ( __root_id ( string_data kp ) )
     : ~ b after F
     : ~ b each F
-    // (the places the name changes, and every place of the struct that is lent)
+    // (the places that change, and every place of the struct that is lent, each
+    // with what the term lends it from)
     : ( Vec String ) changed ( vec_new [String] )
     : ( Vec String ) lent ( vec_new [String] )
+    : ( Vec String ) changedl ( vec_new [String] )
+    : ( Vec String ) lentl ( vec_new [String] )
     : ( Vec String ) hs ( __holders m p kr )
     : ( Vec i ) hr ( vec_new [i] )
     ~ h hs { ( vec_push [i] hr ( __root_id ( string_data h ) ) ) }
+    // (is the struct a local that owns it, or a parameter that is changed or
+    // taken over: one whose fields the term lends one by one)
+    : b has & >= kr 0 ( __vhas m p kr )
+    : b owner & & & has == 0 ( vec_len [String] hs ) ! ( __frozen m p kr ) | == 0 ( __vkind m p kr ) != 0 & ( __vflags_raw m p kr ) 4096
+    : String kl ( __loan m p ( string_data ( __f1 `v%` ( string_data ( __ns k ) ) ) ) )
     : ~ b apart F
     : ~ i l 0
     ~ < l nl {
@@ -10463,9 +10519,10 @@ $ `marks.nu`
                     : String c ( __canon m p wk )
                     : i cr ( __root_id ( string_data c ) )
                     : b own == cr kr
+                    : String cl ? & own owner ( __loan m p wk ) ( string_new )
                     ? | own ( __in hr cr ) {
                         ? lends {
-                            ? own { ( vec_push [String] lent ( string_clone c ) ) } { ? ! ( __meets hs ( string_data c ) T ) { = apart T } {} }
+                            ? own { ( vec_push [String] lent ( string_clone c ) ) ( vec_push [String] lentl ( string_clone cl ) ) } { ? ! ( __meets hs ( string_data c ) T ) { = apart T } {} }
                         } {}
                         : ~ b chg & after ind
                         ? & & after >= ci 0 >= q + ci 2 {
@@ -10482,7 +10539,7 @@ $ `marks.nu`
                         ? & after own {
                             : b up ( __above ( string_data c ) ( string_data kp ) )
                             : b same ( __above ( string_data kp ) ( string_data c ) )
-                            ? chg { ? same { ( vec_push [String] changed ( string_clone c ) ) } { ^ F } } {}
+                            ? chg { ? | same & owner ( __sep ( string_data cl ) ( string_data kl ) ) { ( vec_push [String] changed ( string_clone c ) ) ( vec_push [String] changedl ( string_clone cl ) ) } { ^ F } } {}
                             ? & & & == q 1 ( __eq w0 `assign` ) ! up ! same { ^ F } {}
                         } {}
                     } {}
@@ -10504,7 +10561,8 @@ $ `marks.nu`
         : ~ i y 0
         ~ < y ( vec_len [String] lent ) {
             : s ly ( string_data ( vec_at [String] lent y ) )
-            ? ! | ( __above cx ly ) ( __above ly cx ) { ^ F } {}
+            ? & & ! ( __above cx ly ) ! ( __above ly cx )
+            ! & owner ( __sep ( string_data ( vec_at [String] changedl x ) ) ( string_data ( vec_at [String] lentl y ) ) ) { ^ F } {}
             = y + y 1
         }
         = x + x 1

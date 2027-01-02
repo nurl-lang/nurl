@@ -93,7 +93,8 @@ theorem subDc_hits_exact {isPi : Var → Bool} {σ : Var → List Dep} {r w : Va
     have ih := subDc_hits_exact hr hσ hσw D (fun d' hd' => hD d' (List.mem_cons_of_mem _ hd'))
     have hnm : d.kind.isName = false := by rcases hdk with h | h | h <;> rw [h] <;> rfl
     have hsub : subDc isPi σ d = (σ r).map fun e => (⟨e.root, comp e.kind d.kind⟩ : Dep) := by
-      simp [subDc, hdr, hr, hnm]
+      have hmv : d.kind.moved = d.kind := by rcases hdk with h | h | h <;> rw [h] <;> rfl
+      simp [subDc, hdr, hr, hnm, hmv]
     simp only [List.flatMap_cons, List.any_append, List.any_cons, hsub, ih, hdr, beq_self_eq_true,
       Bool.true_and]
     congr 1
@@ -129,7 +130,8 @@ theorem subDc_hits_exact_root {isPi : Var → Bool} {σ : Var → List Dep} {r w
     have ih := subDc_hits_exact_root hr hw hσk D (fun d' hd' => hD d' (List.mem_cons_of_mem _ hd'))
     have hnm : d.kind.isName = false := by rcases hdk with h | h | h <;> rw [h] <;> rfl
     have hsub : subDc isPi σ d = (σ r).map fun e => (⟨e.root, comp e.kind d.kind⟩ : Dep) := by
-      simp [subDc, hdr, hr, hnm]
+      have hmv : d.kind.moved = d.kind := by rcases hdk with h | h | h <;> rw [h] <;> rfl
+      simp [subDc, hdr, hr, hnm, hmv]
     simp only [List.flatMap_cons, List.any_append, List.any_cons, hsub, ih, hdr, beq_self_eq_true,
       Bool.true_and]
     congr 1
