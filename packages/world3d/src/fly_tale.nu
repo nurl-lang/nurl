@@ -15,6 +15,8 @@ function pitch_tent([x, z, turn]) { houses = houses.filter(h => h.kind !== 4); c
 // Somewhere level, dry and open enough, under trees rather than on rock or bog, and two to four kilometres from the one
 // road there is; where there are more, as far from all of them as can be, up to 650 m.
 function camp() {
+    // (or where the address says: ?tent=x,z and which way its door looks, in degrees from the north)
+    const told = (ask.get('tent') || '').split(',').map(Number); if (told.length >= 2 && told.every(Number.isFinite) && Math.max(Math.abs(told[0]), Math.abs(told[1])) < HALF - 40) return [told[0], told[1], Math.PI - (told[2] || 0) * Math.PI / 180];
     const one = W.roads.length === 1 ? W.roads[0] : null, most = 2 * (HALF - Math.min(420, HALF / 6)), inside = W.from !== undefined && W.roads.length !== 1 ? 0.55 : 1; for (let k = 0; k < 9000; k++) { const ease = k / 9000, x = (Math.random() - 0.5) * most, z = (Math.random() - 0.5) * most * inside; if (one && Math.abs(Math.hypot(x - one.x, z - one.z) - 3100) > 1100 + 3000 * ease) continue; const y = land_at(x, z), wood = wood_at(x, z); if (y - reads(Q, x, z) < 0.7 || y > W.tree_line - 15 || wood < 0.14 - 0.1 * ease || wood > 0.85 || rock_at(x, z) > 0.3 || soil_at(x, z)[1] > 0.68 + 0.08 * ease) continue;
         let high = 0; for (let a = 0; a < 8; a++) for (const r of [1.5, 3.5]) high = Math.max(high, Math.abs(land_at(x + r * Math.cos(a * 0.785), z + r * Math.sin(a * 0.785)) - y) / r); if (high > 0.055 + 0.10 * ease || near_people(x, z) < 9 || !one && W.roads.length && to_road(x, z) < 650 * (1 - ease) || room(x, z, 3) < 2.3 - 0.5 * ease) continue;
         // (the door looks where there is most room)
@@ -28,7 +30,7 @@ function wake_up() {
 }
 // Eyes open, once and again; one sits up, and sees the door.
 function waking(dt) {
-    if (tale.wake < 0) return; const t = tale.wake += dt, up = step(2.9, WAKES, t), w = wish(); fade = t < 0.8 ? 0 : t < 1.5 ? 0.55 * step(0.8, 1.5, t) : t < 2.0 ? 0.55 - 0.45 * step(1.5, 2.0, t) : 0.10 + 0.90 * step(2.0, 3.0, t); eye[1] = me.p[1] + 0.30 + (eye[1] - me.p[1] - 0.30) * up; me.roll = 0.35 * (1 - up); if (t < WAKES && t > 2.9) pitch += (-0.04 - pitch) * (1 - Math.exp(-dt * 3.2));
+    if (tale.wake < 0) return; if ($('sheet').hidden === false) { eye[1] = me.p[1] + 0.30; me.roll = 0.35; return; } const t = tale.wake += dt, up = step(2.9, WAKES, t), w = wish(); fade = t < 0.8 ? 0 : t < 1.5 ? 0.55 * step(0.8, 1.5, t) : t < 2.0 ? 0.55 - 0.45 * step(1.5, 2.0, t) : 0.10 + 0.90 * step(2.0, 3.0, t); eye[1] = me.p[1] + 0.30 + (eye[1] - me.p[1] - 0.30) * up; me.roll = 0.35 * (1 - up); if (t < WAKES && t > 2.9) pitch += (-0.04 - pitch) * (1 - Math.exp(-dt * 3.2));
     if (t > 3.3 && t - dt <= 3.3) tell('You wake in your tent. The night is over, and so is the food.' + String.fromCharCode(10) + (W.roads.length > 1 ? 'The roads on the map lead out of these woods. Find one.' : W.roads.length ? 'One road leads out of these woods. It comes in over an edge of the map, goes a few hundred metres and ends where a lorry can turn. Find it.' : 'No road leads here. Find the nearest shore.') + String.fromCharCode(10) + (TOUCH ? 'Map and compass are at the top of the glass.' : 'M is the map, K the compass.') + ' The map does not say where you are.', 17);
     if (t >= WAKES) { tale.wake = -1; me.roll = 0; fade = 1; }
 }

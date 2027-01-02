@@ -98,7 +98,7 @@ metres off when one sneaks and from over twenty at a run. N turns the sound off.
 
 Who begins on foot wakes in a tent. One road leads out of these woods; it comes in over an edge of the land and ends where
 lorries turn, two to four kilometres away. M is the map (wheel, + and − or two fingers make it larger), K the compass
-(wheel or a finger turn its dial), and the map does not say where one is.
+(wheel or a finger turn its dial), and the map does not say where one is. `?seed=…&mode=run&tent=x,z,90` puts the tent at a place, its door to the east.
 
 "From a map" makes a land of the picture of a topographic map with contours every five metres, drawn like the Finnish
 Maastokartta, 0.7 to 8.2 km across. The picture is kept by the server, in the folder that `--maps` names, and its world
