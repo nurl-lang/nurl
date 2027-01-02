@@ -70,8 +70,9 @@ $ `fly_serve.nu`
         ^ ?? ( __script_of x T ) { T p → ( view_serve p ( string_data ( ctx_str x `host` ) ) ( ctx_int x `port` ) ( string_data ( ctx_str x `name` ) ) ) F why → ( __fail ( string_data why ) ) }
     } )
     ( cli_flag_int c `seed` 0 `N` `the world fly begins in (0: any)` 0 `` )
+    ( cli_flag_str c `maps` 0 `DIR` `where fly keeps the maps that people bring (default: with your other data)` `` `` )
     ( cli_cmd c `fly` `fly through a made world in the browser, with mouse and keys` \ CliCtx x → i {
-        ^ ( fly_serve ( ctx_int x `seed` ) ( string_data ( ctx_str x `host` ) ) ( ctx_int x `port` ) ( string_data ( ctx_str x `name` ) ) )
+        ^ ( fly_serve ( ctx_int x `seed` ) ( string_data ( ctx_str x `host` ) ) ( ctx_int x `port` ) ( string_data ( ctx_str x `name` ) ) ( string_data ( ctx_str x `maps` ) ) )
     } )
     ( cli_cmd c `guide` `everything a script may say` \ CliCtx _x → i { ( nurl_print ( script_guide ) ) ^ 0 } )
     ( cli_cmd c `mcp` `serve agents over stdin and stdout (MCP)` \ CliCtx _x → i {

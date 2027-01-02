@@ -36,6 +36,7 @@ The frame is glTF's: right-handed, +Y up; cameras and lights look along -Z.
 | `src/scene.nu` | the model: `Scene`, `Mesh`, `Part`, `Material`, `Texture`, `SceneNode`, `Scatter`, `Camera`, `Light`, `Skin`, `Anim`, `Splats`, `Volume`, `Ground` (land as heights, with water), `Sky` (with clouds and mist), and what makes and adds them |
 | `src/pose.nu` | a scene at a moment: `pose_at` gives every node's place, `pose_part` a mesh bent by its morph targets and skin; the scene itself is not changed |
 | `src/shapes.nu` | `shape_box`, `shape_sphere`, `shape_ico`, `shape_cylinder`, `shape_cone`, `shape_torus`, `shape_plane`, `shape_grid`, `shape_tube`, `shape_lathe` |
+| `src/field.nu` | `shape_field`: the surface round what a function says is inside |
 | `src/tools.nu` | `part_make_normals`, `part_make_tangents`, `part_flat`, `part_split4`, `part_join`, `polygon_triangles`, `scene_merge`, which puts one scene into another, and `scene_problem`, which says what is wrong with a scene |
 
 `Material` is glTF 2.0's metallic-roughness material with its extensions for

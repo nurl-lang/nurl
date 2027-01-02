@@ -51,8 +51,8 @@ $ `src/fly_wire.nu`
     ^ ?? ( zlib_decompress ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] b ) at ( vec_at [i] long k ) ) ) ) {
         T s0 → {
             : i n / ( vec_len [u] s0 ) wide
-            // (whole, too: a list ends where the next one begins)
-            ? != n / - ( vec_at [i] . w starts + k 1 ) ( vec_at [i] . w starts k ) wide { ^ F } {}
+            // (whole, too: a list ends where the next one begins, and the last where all of it does)
+            ? != n / - ? < + k 1 ( vec_len [i] . w starts ) ( vec_at [i] . w starts + k 1 ) ( vec_len [u] . w data ) ( vec_at [i] . w starts k ) wide { ^ F } {}
             : i to ( __num j name )
             = q 0
             ~ < q * n wide {
@@ -76,12 +76,13 @@ $ `src/fly_wire.nu`
             ?? ( json_obj_get j `wire` ) { T v → { : ~ i k 0 ~ < k ( json_arr_len v ) { ?? ( json_arr_get v k ) { T x → { ( vec_push [i] long ( json_as_int x ) ) } F → {} } = k + k 1 } } F → {} }
             : ~ i sum + 4 head
             ~ x long { = sum + sum x }
-            ( __ok t & == 12 ( vec_len [i] long ) == sum ( vec_len [u] b ) `its lists fill it` )
+            ( __ok t & == 13 ( vec_len [i] long ) == sum ( vec_len [u] b ) `its lists fill it` )
             ( __ok t == ( __num j `whole` ) ( vec_len [u] . w data ) `it says how long it was` )
             ( __ok t ( __comes_back w b j long + 4 head 6 `site` 2 ) `the soil comes back as the page lays it` )
             ( __ok t ( __comes_back w b j long + 4 head 7 `beyond` 20 ) `and the mountains beyond` )
             ( __ok t ( __comes_back w b j long + 4 head 8 `beyond_idx` 4 ) `and their corners` )
             ( __ok t ( __comes_back w b j long + 4 head 10 `tree_from` 4 ) `and which trees a square has` )
+            ( __ok t ( __comes_back w b j long + 4 head 12 `boulders` 8 ) `and where the large stones lie` )
             : i n . w n
             ?? ( zlib_decompress ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] b ) + 4 head ( vec_at [i] long 0 ) ) ) ) {
                 T s0 → {
@@ -127,7 +128,9 @@ $ `src/fly_wire.nu`
             : i squares ( __num j `squares` )
             : i at + from ( __num j `tree_at` )
             ( __ok t & == 7 ( __num j `seed` ) == 0 % from 16 `a packed world says what it is` )
-            ( __ok t & > trees 1000 == ( vec_len [u] b ) + at * 8 trees `and ends with its last tree` )
+            : i stones ( __num j `boulder_count` )
+            : i lies + from ( __num j `boulders` )
+            ( __ok t & & > trees 1000 > stones 20 & <= + at * 8 trees lies == ( vec_len [u] b ) + lies * 8 stones `and ends with its last stone` )
             : i last + + from ( __num j `tree_from` ) * 4 * squares squares
             ( __ok t == trees + ( __two b last ) * 65536 ( __two b + last 2 ) `each tree has its square` )
             : ( Vec Json ) forms ?? ( json_obj_get j `forms` ) { T v → { : ( Vec Json ) all ( vec_new [Json] ) : ~ i k 0 ~ < k ( json_arr_len v ) { ?? ( json_arr_get v k ) { T x → { ( vec_push [Json] all ( mem_dup x ) ) } F → {} } = k + k 1 } all } F → ( vec_new [Json] ) }

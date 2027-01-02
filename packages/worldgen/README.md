@@ -87,6 +87,8 @@ stand within some hundred metres of the camera's way only.
 | `src/birds.nu` | a flock: `flock_new`, `flock_into`, `flock_step`, `flock_pose` |
 | `src/terrain.nu`, `erosion.nu`, `flow.nu`, `lines.nu`, `water.nu`, `cover.nu`, `skin.nu` | the land, its water and what covers it |
 | `src/scatter.nu` | where things stand |
+| `src/given.nu`, `road.nu` | a world whose land is given; a road through one |
+| `src/boulders.nu` | where stones lie that are larger than a person |
 | `src/tree.nu`, `grass.nu`, `plants.nu`, `rocks.nu`, `sprig.nu` | the meshes |
 
 `./tests/worldgen_test.sh` runs the checks. `tests/look.nu` draws pictures of a world and

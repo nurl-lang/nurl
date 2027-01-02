@@ -3,6 +3,9 @@ $ `stdlib/core/io.nu`
 $ `stdlib/std/time.nu`
 $ `src/worldgen.nu`
 $ `src/places.nu`
+$ `src/road.nu`
+$ `src/given.nu`
+$ `src/boulders.nu`
 
 : ~ i g_bad 0
 
@@ -231,6 +234,260 @@ $ `src/places.nu`
     ( check level `the ground under a dwelling is level` )
 }
 
+// One road comes in over the edge, ends where one can turn, is dry and can be driven.
+@ road_checks GpuKit kit → v {
+    : ~ i found 0
+    : ~ b inside T
+    : ~ b dry T
+    : ~ b flat T
+    : ~ b same T
+    : ~ b even T
+    : ~ i seed 1
+    ~ <= seed 6 {
+        : ~ Plan p ( plan_new seed )
+        = . p n 1024
+        = . p relief + 400.0 * 140.0 # f seed
+        : World w ( world_new kit p )
+        : Places had ( places_of w 1.0 )
+        : Road r ( road_into w had )
+        : i m ( vec_len [V3] . r line )
+        ? > m 1 {
+            = found + found 1
+            : V3 a ( vec_at [V3] . r line 0 )
+            : f deep - 4096.0 ( f_max ( float_abs . . r end x ) ( float_abs . . r end z ) )
+            ? & & > deep 199.0 < deep 501.0 < ( float_abs - 4096.0 ( f_max ( float_abs . a x ) ( float_abs . a z ) ) ) 0.5 {} { = inside F }
+            : Road again ( road_into w had )
+            ? & == m ( vec_len [V3] . again line ) < ( v3_dist . r end . again end ) 1.0e-9 {} { = same F }
+            ( road_level w r )
+            : ~ i k 0
+            ~ < k m {
+                : V3 p ( vec_at [V3] . r line k )
+                ? > ( world_depth w . p x . p z ) 0.0 { = dry F } {}
+                ? & > k 0 < k - m 1 {
+                    : V3 q ( vec_at [V3] . r line + k 1 )
+                    : V3 d ( v3_sub q p )
+                    : f long ( v3_len ( v3 . d x 0.0 . d z ) )
+                    ? > ( float_abs - ( world_height w . q x . q z ) ( world_height w . p x . p z ) ) * 0.13 long { = flat F } {}
+                    // (two metres to the left and to the right it is as high)
+                    : V3 s ( v3 / * -2.0 . d z long 0.0 / * 2.0 . d x long )
+                    ? > ( float_abs - ( world_height w + . p x . s x + . p z . s z ) ( world_height w - . p x . s x - . p z . s z ) ) 0.20 { = even F } {}
+                } {}
+                = k + k 1
+            }
+            // (and along its middle every two metres, where the road comes to the place to turn on, too)
+            = k 1
+            ~ < k m {
+                : V3 p ( vec_at [V3] . r line - k 1 )
+                : V3 q ( vec_at [V3] . r line k )
+                : V3 h2 ( v3_lerp p q 0.5 )
+                ? > ( float_abs - ( world_height w . h2 x . h2 z ) ( world_height w . p x . p z ) ) * 0.17 ( v3_dist p h2 ) { = flat F } {}
+                = k + k 1
+            }
+            : ~ i c 0
+            ~ < c 8 { : f t * 0.7853981634 # f c ? > ( float_abs - ( world_height w + . . r end x * 11.0 ( float_cos t ) + . . r end z * 11.0 ( float_sin t ) ) . . r end y ) 0.25 { = even F } {} = c + c 1 }
+        } {}
+        = seed + seed 1
+    }
+    ( check == found 6 `every land has a road` )
+    ( check inside `it comes in over the edge and ends 200 to 500 m inside` )
+    ( check dry `it is dry` )
+    ( check flat `nowhere steeper than a car goes up` )
+    ( check even `and level from side to side, and where one turns` )
+    ( check same `the same seed, the same road` )
+}
+
+// A land that is given: it is taken as it is, its lake where it was told to be, its ground as it was said to be.
+@ given_checks GpuKit kit → v {
+    : ~ Plan p ( plan_new 5 )
+    = . p n 256
+    = . p size 1024.0
+    = . p trees 1000.0
+    = . p snow 5000.0
+    : i n . p n
+    : f cell ( plan_cell p )
+    : ~ ( Vec f32 ) height ( vec_new [f32] )
+    : ~ ( Vec f32 ) lake ( vec_new [f32] )
+    : ~ ( Vec u ) ground ( vec_new [u] )
+    : ~ i k 0
+    ~ < k * n n {
+        : f x - * cell # f % k n 512.0
+        : f z - * cell # f / k n 512.0
+        // (and a cliff of fourteen metres that runs through all of it)
+        : f y + + + 100.0 * 30.0 ( float_sin * 0.006 x ) * 0.02 z ? < x -40.0 14.0 0.0
+        // (and a pond that goes over the edge of the land, ten metres wide)
+        : b wet | < ( v3_len ( v3 + x 262.0 0.0 - z 100.0 ) ) 90.0 & < x -500.0 < ( float_abs + z 300.0 ) 6.0
+        ( vec_push [f32] height # f32 ? wet 71.0 y )
+        ( vec_push [f32] lake # f32 ? wet 71.0 -1.0e9 )
+        ( vec_push [u] ground # u ? > x 300.0 SOIL_ROCKY ? & > x 60.0 < x 140.0 SOIL_BOGGY ? & > x 160.0 < x 240.0 SOIL_OPEN ? & > x -48.0 < x -36.0 SOIL_CLIFF SOIL_ANY )
+        = k + k 1
+    }
+    : World w ( world_given kit p @ Given { ( mem_dup height ) ( mem_dup lake ) ( mem_dup ground ) } )
+    : ~ f most 0.0
+    = k 0
+    ~ < k * n n { ? < # f ( vec_at [f32] lake k ) 0.0 { = most ( f_max most ( float_abs - # f ( vec_at [f32] . w land k ) # f ( vec_at [f32] height k ) ) ) } {} = k + k 1 }
+    ( check < most 6.0 `a land that is given stays as it is` )
+    ( check & & > ( world_depth w -262.0 100.0 ) 4.0 < ( float_abs - ( world_surface w -262.0 100.0 ) 71.0 ) 0.05 == ( world_depth w 100.0 -200.0 ) 0.0 `its lake is where it was told to be, and has a bed` )
+    // (all round the lake there is land above its water, and the water goes on level under that)
+    : ~ b rim T
+    = k 0
+    ~ < k 360 {
+        : f a * 0.01745329252 # f k
+        : ~ f r0 60.0
+        ~ & < r0 130.0 > ( world_depth w - * r0 ( float_cos a ) 262.0 + 100.0 * r0 ( float_sin a ) ) 0.0 { = r0 + r0 1.0 }
+        : f x - * + r0 3.0 ( float_cos a ) 262.0
+        : f z + 100.0 * + r0 3.0 ( float_sin a )
+        ? | | > r0 125.0 < ( world_height w x z ) 71.0 > ( world_depth w x z ) 0.0 { = rim F } {}
+        = k + k 1
+    }
+    ( check rim `a lake ends where land comes out of it, all round` )
+    ( check < ( world_depth w -511.0 -300.0 ) 2.5 `a pond at the edge of the land is no deeper than one inside it` )
+    : i row * n 60
+    : i rock + row # i / + 400.0 512.0 cell
+    ( check & & > ( world_wetness w 100.0 -200.0 ) 0.8 < ( world_wetness w 400.0 -200.0 ) 0.4 > # i ( vec_at [u] . w kinds * 4 rock ) 60 `mires are wet, rock is bare and dry` )
+    ( check == ( lines_len . w rivers ) 0 `and no river is made up` )
+    : i face + row # i / - 512.0 41.0 cell
+    ( check & == # i ( vec_at [u] . w kinds * 4 face ) 255 < # i ( vec_at [u] . w kinds * 4 rock ) 245 `a cliff is rock and nothing else, and other rock is not` )
+    // where there is no road, no ground is made even; and where there is one, no stone lies on it, be its points far apart
+    : f middle ( world_height w 0.0 0.0 )
+    ( road_level w @ Road { ( vec_new [V3] ) 4.0 ( v3_zero ) 12.0 } )
+    ( check == middle ( world_height w 0.0 0.0 ) `a road that was not found leaves the land as it is` )
+    : ~ ( Vec V3 ) ends ( vec_new [V3] )
+    ( vec_push [V3] ends ( v3 400.0 0.0 -300.0 ) ) ( vec_push [V3] ends ( v3 400.0 0.0 300.0 ) )
+    : ~ ( Vec Road ) straight ( vec_new [Road] )
+    ( vec_push [Road] straight @ Road { ends 4.0 ( v3_zero ) 0.0 } )
+    : ~ ( Vec Boulder ) beside ( vec_new [Boulder] )
+    = k 0
+    ~ < k 60 { ( boulder_alone beside w ( places_of w 0.0 ) straight + 385.0 * 0.5 # f k * 2.0 # f k k ) = k + k 1 }
+    : ~ f nearest 1.0e9
+    ~ b2 beside { = nearest ( f_min nearest ( float_abs - . b2 x 400.0 ) ) }
+    ( check & > ( vec_len [Boulder] beside ) 5 > nearest 4.0 `no stone lies on a road, however far its points are apart` )
+    // two roads that were laid at heights of their own meet at one
+    : ~ ( Vec Road ) two ( vec_new [Road] )
+    : ~ ( Vec V3 ) upper ( vec_new [V3] )
+    : ~ ( Vec V3 ) lower ( vec_new [V3] )
+    = k 0
+    ~ < k 21 { ( vec_push [V3] upper ( v3 - * 10.0 # f k 100.0 130.0 50.0 ) ) ? > k 9 { ( vec_push [V3] lower ( v3 0.0 124.0 + 50.0 * 10.0 # f - k 10 ) ) } {} = k + k 1 }
+    ( vec_push [Road] two @ Road { upper 4.0 ( v3_zero ) 0.0 } )
+    ( vec_push [Road] two @ Road { lower 4.0 ( v3_zero ) 0.0 } )
+    ( roads_joined two )
+    : ( Vec V3 ) u2 . ( vec_at [Road] two 0 ) line
+    : ( Vec V3 ) l2 . ( vec_at [Road] two 1 ) line
+    : ~ f steepest 0.0
+    = k 1
+    ~ < k ( vec_len [V3] u2 ) { = steepest ( f_max steepest ( float_abs - . ( vec_at [V3] u2 k ) y . ( vec_at [V3] u2 - k 1 ) y ) ) = k + k 1 }
+    = k 1
+    ~ < k ( vec_len [V3] l2 ) { = steepest ( f_max steepest ( float_abs - . ( vec_at [V3] l2 k ) y . ( vec_at [V3] l2 - k 1 ) y ) ) = k + k 1 }
+    ( check & & < ( float_abs - . ( vec_at [V3] u2 10 ) y . ( vec_at [V3] l2 0 ) y ) 0.001 < steepest 1.3 & == . ( vec_at [V3] u2 0 ) y 130.0 == . ( vec_at [V3] l2 10 ) y 124.0 `two roads meet at one height, and come to it little by little` )
+    // what fell off the cliff lies at its foot
+    : Places nobody ( places_of w 0.0 )
+    : ( Vec Road ) no_roads ( vec_new [Road] )
+    : ~ ( Vec Boulder ) fell ( vec_new [Boulder] )
+    ( boulders_fallen fell w nobody no_roads 12 )
+    : ~ i near 0
+    ~ b2 fell { ? < ( float_abs + . b2 x 40.0 ) 34.0 { = near + near 1 } {} }
+    ( check & > ( vec_len [Boulder] fell ) 60 > * 10 near * 9 ( vec_len [Boulder] fell ) `stones have fallen off it, and lie under it` )
+    // a road cut through a ridge, with its points twenty metres apart: dry, and as steep as it says between them, too
+    : ~ ( Vec V3 ) way ( vec_new [V3] )
+    = k 0
+    ~ < k 20 { ( vec_push [V3] way ( v3 200.0 0.0 - * 20.0 # f k 200.0 ) ) = k + k 1 }
+    : i across + * n 128 # i / + 200.0 512.0 cell
+    = k 0
+    ~ < k n { : i q + * k n % across n : f z - * cell # f k 512.0 ? < ( float_abs z ) 14.0 { : ~ i d -3 ~ <= d 3 { ( vec_put [f32] . w land + q d # f32 + # f ( vec_at [f32] . w land + q d ) 16.0 ) ( vec_put [f32] . w water + q d # f32 - # f ( vec_at [f32] . w land + q d ) 4.0 ) = d + d 1 } } {} = k + k 1 }
+    : Road r ( road_along w way 3.4 )
+    ( road_level w r )
+    : ~ f deepest 0.0
+    : ~ f off 0.0
+    = k 0
+    ~ < k 180 { : f z - * 2.0 # f k 190.0 = deepest ( f_max deepest ( world_depth w 200.0 z ) ) = off ( f_max off ( float_abs - ( world_height w 200.0 z ) ( __road_height r z ) ) ) = k + k 1 }
+    ( check & == deepest 0.0 < off 0.35 `a road through a ridge is dry, and lies as high as it was laid between its points, too` )
+}
+
+// A steep hillside that no map calls a cliff is not one: however much rock shows there, a little soil is left.
+@ steep_checks GpuKit kit → v {
+    : ~ Plan p ( plan_new 6 )
+    = . p n 256
+    = . p size 512.0
+    = . p trees 1000.0
+    = . p snow 5000.0
+    : ~ ( Vec f32 ) height ( vec_new [f32] )
+    : ~ ( Vec f32 ) lake ( vec_new [f32] )
+    : ~ ( Vec u ) ground ( vec_new [u] )
+    : ~ i k 0
+    ~ < k * 256 256 {
+        // (up by two metres on each, sixty-three degrees, over a hundred metres)
+        : f x * 2.0 # f % k 256
+        ( vec_push [f32] height # f32 + 100.0 * 2.0 ( f_clamp - x 200.0 0.0 100.0 ) )
+        ( vec_push [f32] lake # f32 -1.0e9 )
+        ( vec_push [u] ground # u ? & > x 240.0 < x 250.0 SOIL_CLIFF SOIL_ANY )
+        = k + k 1
+    }
+    : World w ( world_given kit p @ Given { height lake ( mem_dup ground ) } )
+    : ~ i most 0
+    : ~ i least 255
+    = k 0
+    ~ < k * 256 256 { : i r # i ( vec_at [u] . w kinds * 4 k ) ? == # i ( vec_at [u] ground k ) SOIL_CLIFF { ? < r least { = least r } {} } { ? > r most { = most r } {} } = k + k 1 }
+    ( check & & == least 255 <= most 238 > most 150 `a steep hillside is rock, but for a little, and a cliff is all rock` )
+}
+
+// A tarn on a shelf high above a valley: the shelf holds it, and the valley is as deep as it was told to be.
+@ tarn_checks GpuKit kit → v {
+    : ~ Plan p ( plan_new 8 )
+    = . p n 256
+    = . p size 1024.0
+    = . p trees 1000.0
+    = . p snow 5000.0
+    : ~ ( Vec f32 ) height ( vec_new [f32] )
+    : ~ ( Vec f32 ) lake ( vec_new [f32] )
+    : ~ ( Vec u ) ground ( vec_new [u] )
+    : ~ i k 0
+    ~ < k * 256 256 {
+        : f x - * 4.0 # f % k 256 512.0
+        : f z - * 4.0 # f / k 256 512.0
+        : b wet < ( v3_len ( v3 + x 300.0 0.0 z ) ) 50.0
+        // (the shelf ends sixty metres from the water, and a slope of one in one goes down from there)
+        ( vec_push [f32] height # f32 ? wet 300.0 ( f_clamp - 303.0 + x 190.0 100.0 303.0 ) )
+        ( vec_push [f32] lake # f32 ? wet 300.0 -1.0e9 )
+        ( vec_push [u] ground # u SOIL_ANY )
+        = k + k 1
+    }
+    : World w ( world_given kit p @ Given { height lake ground } )
+    ( check & & < ( float_abs - ( world_height w 200.0 0.0 ) 100.0 ) 2.0 < ( float_abs - ( world_height w -100.0 0.0 ) 213.0 ) 3.0 > ( world_depth w -300.0 0.0 ) 2.0 `a valley under a high tarn is as deep as it was told to be` )
+}
+
+// Large stones lie where they can: on dry land that is not too steep, and not where people go.
+@ boulder_checks GpuKit kit → v {
+    : ~ Plan p ( plan_new 11 )
+    = . p n 512
+    = . p size 2048.0
+    : World w ( world_new kit p )
+    : Places had ( places_of w 1.0 )
+    : ( Vec Road ) roads ( vec_new [Road] )
+    : ( Vec Boulder ) all ( boulders_strewn w had roads )
+    : ~ b rests T
+    : ~ i large 0
+    : ~ f near 1.0e9
+    ~ b2 all {
+        ? | > ( world_depth w . b2 x . b2 z ) 0.3 < . ( world_normal w . b2 x . b2 z ) y 0.8 { = rests F } {}
+        ? > . b2 size 2.0 { = large + large 1 } {}
+        ~ a . had at { = near ( f_min near - ( float_sqrt + * - . a x . b2 x - . a x . b2 x * - . a z . b2 z - . a z . b2 z ) * 0.5 . b2 size ) }
+    }
+    ( check & & rests > large 8 > near 6.0 `large stones lie on dry land that holds them, and in nobody's way` )
+    : ( Vec Boulder ) again ( boulders_strewn w had roads )
+    : ~ b same == ( vec_len [Boulder] all ) ( vec_len [Boulder] again )
+    : ~ i k 0
+    ~ & same < k ( vec_len [Boulder] all ) { : Boulder a ( vec_at [Boulder] all k ) : Boulder c ( vec_at [Boulder] again k ) ? | != . a x . c x != . a size . c size { = same F } {} = k + k 1 }
+    ( check same `the same seed, the same stones` )
+}
+
+// How high a road that runs along z was laid.
+@ __road_height Road r f z → f {
+    : ~ i k 1
+    ~ & < k - ( vec_len [V3] . r line ) 1 < . ( vec_at [V3] . r line k ) z z { = k + k 1 }
+    : V3 a ( vec_at [V3] . r line - k 1 )
+    : V3 b2 ( vec_at [V3] . r line k )
+    ^ ( f_lerp . a y . b2 y ( f_clamp / - z . a z - . b2 z . a z 0.0 1.0 ) )
+}
+
 // Mires: level, wet, dry enough to stand on, and no water has moved for them.
 @ mire_checks GpuKit kit Plan p0 World dry → v {
     : ~ Plan p p0
@@ -287,6 +544,11 @@ $ `src/places.nu`
     ( stand_checks kit w )
     ( mire_checks kit p w )
     ( people_checks w )
+    ( road_checks kit )
+    ( given_checks kit )
+    ( boulder_checks kit )
+    ( steep_checks kit )
+    ( tarn_checks kit )
     ( bend_checks kit p )
     // places far apart: the ground under a house is level all the same
     : ~ Plan coarse p

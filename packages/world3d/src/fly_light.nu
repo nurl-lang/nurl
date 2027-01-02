@@ -34,8 +34,8 @@ vec3 strewing(vec2 p, float round, out vec2 to) {
 }
 // noise that is even on the screen
 float grain(vec2 p) { return fract(52.9829189 * fract(dot(p + 5.588238 * ages.z, vec2(0.06711056, 0.00583715)))); }
-// how trodden the ground is, 0 … 1
-float trodden(vec2 xz) { vec2 q = (xz - under.yz) * under.w; return min(q.x, q.y) <= 0.0 || max(q.x, q.y) >= 1.0 ? 0.0 : textureLod(t_tread, q, 0.0).r; }
+// how trodden the ground is, 0 … 1, and how far the middle of the road is, m, or 5
+vec2 trodden(vec2 xz) { vec2 q = (xz - under.yz) * under.w; return min(q.x, q.y) <= 0.0 || max(q.x, q.y) >= 1.0 ? vec2(0.0, 5.0) : textureLod(t_tread, q, 0.0).rg * vec2(1.0, -5.0) + vec2(0.0, 5.0); }
 vec2 to_uv(vec2 xz) { return (xz / land.x + 0.5) * ((land.y - 1.0) / land.y) + 0.5 / land.y; }
 float grid(sampler2D t, vec2 xz) {
     vec2 q = clamp((xz / land.x + 0.5) * (land.y - 1.0), vec2(0.0), vec2(land.y - 1.001)); ivec2 i = ivec2(q); vec2 f = q - vec2(i);
@@ -279,7 +279,7 @@ void main() {
         // near by: the shoots of moss, each with light on its tip and shade round its foot
         float close = smoothstep(8.0, 2.2, d); if (close > 0.0) {
             vec2 to; vec2 p2 = v_at.xz * 84.0 + (texture(t_detail, v_at.xz / 0.9).xy - 0.5) * 7.0; vec3 m = strewing(p2, 0.0, to); float star = m.x * (1.0 + 0.45 * cos(6.0 * atan(to.y, to.x) + 6.28 * m.z)); float tip = 1.0 - smoothstep(0.05, 0.85, star);
-            float clump = texture(t_detail, v_at.xz / 0.62).b; float deep = (0.52 + 0.85 * tip) * (0.80 + 0.40 * m.z) * (0.62 + 0.76 * clump); float soft = min(moss + bog * 0.8 + 0.3, 1.0) * close; grainy = mix(grainy, deep * 1.05, soft); lean = -to * 0.5 * soft * (1.0 - smoothstep(0.2, 0.6, trodden(v_at.xz))); base *= mix(1.0, deep * 1.05, close * 0.7); }
+            float clump = texture(t_detail, v_at.xz / 0.62).b; float deep = (0.52 + 0.85 * tip) * (0.80 + 0.40 * m.z) * (0.62 + 0.76 * clump); float soft = min(moss + bog * 0.8 + 0.3, 1.0) * close; grainy = mix(grainy, deep * 1.05, soft); lean = -to * 0.5 * soft * (1.0 - smoothstep(0.2, 0.6, trodden(v_at.xz).x)); base *= mix(1.0, deep * 1.05, close * 0.7); }
 #endif
         vec3 pale = vec3(0.128, 0.136, 0.102);
 #ifdef SMALL
@@ -291,7 +291,7 @@ void main() {
     }
     c += k.w * u_layer[3].rgb;
     // a path: bare earth, its edges ragged
-    float way = trodden(v_at.xz); if (way > 0.0) { float ragged = d < 60.0 ? texture(t_detail, v_at.zx / 0.9).b - 0.459 : 0.0; way = smoothstep(0.34, 0.56, way + 0.34 * (fine.b - 0.459) + 0.42 * ragged); }
+    vec2 tread = trodden(v_at.xz); float way = tread.x; if (way > 0.0) { float ragged = d < 60.0 ? texture(t_detail, v_at.zx / 0.9).b - 0.459 : 0.0; way = smoothstep(0.34, 0.56, way + 0.34 * (fine.b - 0.459) + 0.42 * ragged); }
     if (way > 0.0) {
         float worn = texture(t_detail, v_at.xz / 1.3).b; vec3 earth = mix(vec3(0.088, 0.062, 0.040), vec3(0.046, 0.033, 0.022), worn);
 #ifdef SMALL
@@ -303,6 +303,14 @@ void main() {
         }
 #endif
         c = mix(c, earth, way * 0.92);
+    }
+    // the road: gravel, its two tracks worn smooth and pale, some green between them and along its edges
+    float off_road = tread.y; if (off_road < 3.6) {
+        float rough = d < 90.0 ? texture(t_detail, v_at.xz / 1.7).b - 0.459 : 0.0; float fine1 = 0.5 * texture(t_detail, v_at.xz / 0.37).b + 0.5 * texture(t_detail, mat2(0.8, 0.6, -0.6, 0.8) * v_at.xz / 0.83).b; float on_it = smoothstep(2.75, 1.95, off_road + 1.3 * rough); float worn = smoothstep(0.55, 0.20, abs(off_road - 0.95)); vec3 gravel = mix(vec3(0.112, 0.088, 0.062), vec3(0.176, 0.147, 0.111), 0.25 + 0.55 * worn + 0.5 * rough) * mix(1.0, 0.55 + 0.98 * fine1, smoothstep(26.0, 5.0, d));
+#ifdef SMALL
+        float by = smoothstep(16.0, 4.0, d); if (by > 0.0) { vec2 to; vec3 s = strewing(v_at.xz * 21.0, 0.0, to); float r1 = 0.18 + 0.26 * fract(s.z * 9.7); float stone = step(0.42 + 0.3 * worn, s.z) * (1.0 - smoothstep(r1 * 0.8, r1, s.x)); gravel = mix(gravel, vec3(0.185, 0.166, 0.140) * (0.45 + 0.9 * fract(s.z * 31.0)), stone * by); gravel *= 1.0 - 0.35 * by * (1.0 - stone) * (1.0 - smoothstep(r1, r1 * 1.6, s.x)); lean -= to / r1 * 0.6 * stone * by; }
+#endif
+        float green = (1.0 - smoothstep(0.16, 0.42, off_road + 0.9 * rough)) * 0.72; c = mix(c, mix(gravel, c * 0.85, green), on_it * 0.96);
     }
     float bump = (1.0 - k.w * 0.8) * mix(0.55, 0.16, smoothstep(20.0, 400.0, d)); vec2 g = (fine.xy - 0.5) * bump * exp(-d / 160.0) + (mid.xy - 0.5) * bump * 1.3 * exp(-d / 2500.0) + (d < 90.0 ? (texture(t_detail, v_at.xz / 1.1).xy - 0.5) * 0.7 * bump * exp(-d / 18.0) : vec2(0.0)) + lean; n = normalize(n + vec3(g.x, 0.0, g.y) * (1.0 - 0.6 * k.x) + turned * k.x);
     // wet at the water's edge
@@ -526,7 +534,7 @@ void main() {
     // leaves of berries under the trees, grass and heather where it is open
     float berry = step(0.50, n1 * 0.7 + n2 * 0.3 + 0.16 * (k.y - k.z) + 0.10 * (a_root.w - 0.5)); float heath = (1.0 - berry) * step(0.52, n2 + 0.2 * (a_root.w - 0.5)) * step(0.35, k.z);
     // (near by the shrubs of the floor stand there themselves; barren and boggy ground has less grass)
-    vec2 s = textureLod(t_site, r / land.x + 0.5, 0.0).rg; if (berry + heath > 0.5) { there *= smoothstep(0.55, 0.95, d / max(u_plants, 1.0) + 0.25 * (a_root.w - 0.5)); } there *= step(a_root.w * 0.9, smoothstep(-0.12, 0.42, s.r)); there *= 1.0 - smoothstep(0.25, 0.55, trodden(r));
+    vec2 s = textureLod(t_site, r / land.x + 0.5, 0.0).rg; if (berry + heath > 0.5) { there *= smoothstep(0.55, 0.95, d / max(u_plants, 1.0) + 0.25 * (a_root.w - 0.5)); } there *= step(a_root.w * 0.9, smoothstep(-0.12, 0.42, s.r)); vec2 tread = trodden(r); there *= 1.0 - smoothstep(0.25, 0.55, tread.x); float off_road = tread.y; there *= smoothstep(1.9, 2.7, off_road) + 0.42 * (1.0 - smoothstep(0.15, 0.40, off_road));
     float high = berry > 0.5 ? 0.20 : (heath > 0.5 ? 0.26 : 0.30 + 0.35 * smoothstep(0.45, 0.62, n2)); float wide = berry > 0.5 ? 0.035 : (heath > 0.5 ? 0.013 : 0.0065); high *= (0.6 + 0.8 * fract(a_root.w * 7.31)) * there; wide *= 1.0 + d * 0.045;
     float t = eye.w; float up = a_blade.y; float a = a_root.z; vec2 along = vec2(cos(a), sin(a)); vec2 side = vec2(-along.y, along.x); float w = u_plain > 0.5 ? (1.0 - up) * 1.15 : berry > 0.5 ? sin(up * 2.9 + 0.25) : 1.0 - up * 0.85; float g = 0.5 + 0.5 * sin(t * 1.3 + dot(r, vec2(0.31, 0.22))); vec2 blow = vec2(0.8, 0.45) * (0.09 + 0.08 * g + 0.012 * sin(t * 3.1 + a_root.w * 40.0));
     vec2 off = side * a_blade.x * wide * w + along * a_blade.z * up * up * high * 0.9 + blow * up * up * high; vec3 p = vec3(r.x + off.x, y - 0.02 + up * high * (1.0 - 0.25 * a_blade.z * up), r.y + off.y); v_at = p; v_up = up;
@@ -573,24 +581,31 @@ void main() {
     o = vec4(s / 16.0, 0.0, 0.0, 1.0);
 }
 </script>
+<script type="x-shader" id="film">
+uniform sampler2D u_bright;
+// The eye gets used to the shade of a wood, about half the way; and a little of it in each part of what one sees, so
+// that there is something to see under the trees and in the sky over them at once.
+float used_to(vec2 uv) {
+    vec2 e = vec2(1.13 / 64.0, 1.13 / 36.0); float near = 0.25 * (textureLod(u_bright, uv + e, 1.0).r + textureLod(u_bright, uv - e, 1.0).r + textureLod(u_bright, uv + vec2(e.x, -e.y), 1.0).r + textureLod(u_bright, uv + vec2(-e.x, e.y), 1.0).r);
+    float all = textureLod(u_bright, vec2(0.5), 9.0).r; return exp2(clamp((-2.7 - all) * 0.60, 0.0, 1.15) + clamp((all - near) * 0.18, -0.4, 0.55));
+}
+// A film's curve (Hable's fit of ACES, as Narkowicz has it), the colours kept apart.
+vec3 curve(vec3 c) {
+    c = mat3(0.84, 0.08, 0.08, 0.07, 0.86, 0.07, 0.05, 0.07, 0.88) * c; c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); c = mix(vec3(lum(c)), c, 1.14);
+    return mix(12.92 * c, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+vec3 film(vec3 c, vec2 at) { return curve(c * sun.w * used_to(at)); }
+</script>
 <script type="x-shader" id="tone_f">
-in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow, u_bright; uniform float u_fade, u_edge;
+in vec2 uv; out vec4 o; uniform sampler2D u_from, u_glow; uniform float u_fade, u_edge;
 // What several pictures together have lost of an edge is given back, and no more than lies beside it.
 vec3 edged() {
     vec3 c = texture(u_from, uv).rgb; if (u_edge <= 0.0) { return c; } vec2 e = 1.0 / vec2(textureSize(u_from, 0)); vec3 a = texture(u_from, uv + vec2(e.x, 0.0)).rgb; vec3 b = texture(u_from, uv - vec2(e.x, 0.0)).rgb; vec3 d = texture(u_from, uv + vec2(0.0, e.y)).rgb; vec3 f = texture(u_from, uv - vec2(0.0, e.y)).rgb;
     vec3 low = min(c, min(min(a, b), min(d, f))); vec3 top = max(c, max(max(a, b), max(d, f))); return clamp(c + (c - 0.25 * (a + b + d + f)) * u_edge, low, top);
 }
-// The eye gets used to the shade of a wood, about half the way; and a little of it in each part of what one sees, so
-// that there is something to see under the trees and in the sky over them at once.
-float used_to() {
-    vec2 e = vec2(1.6 / 64.0, 1.6 / 36.0); float near = 0.0; for (int k = 0; k < 9; k++) { vec2 q = vec2(k % 3, k / 3) - 1.0; near += textureLod(u_bright, uv + q * e, 1.0).r * (q.x == 0.0 ? 0.5 : 0.25) * (q.y == 0.0 ? 0.5 : 0.25); }
-    float all = textureLod(u_bright, vec2(0.5), 9.0).r; return exp2(clamp((-2.7 - all) * 0.60, 0.0, 1.15) + clamp((all - near) * 0.18, -0.4, 0.55));
-}
 void main() {
-    vec3 c = edged() + textureLod(u_glow, uv, 0.0).rgb * 0.10; c *= sun.w * used_to(); vec2 q = uv - 0.5; c *= 1.0 - 0.45 * dot(q, q);
-    // a film's curve (Hable's fit of ACES, as Narkowicz has it), the colours kept apart
-    c = mat3(0.84, 0.08, 0.08, 0.07, 0.86, 0.07, 0.05, 0.07, 0.88) * c; c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0); c = mix(vec3(lum(c)), c, 1.14);
-    c = mix(12.92 * c, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); o = vec4((c + (grain(gl_FragCoord.xy) - 0.5) / 255.0) * u_fade, 1.0);
+    vec3 c = edged() + textureLod(u_glow, uv, 0.0).rgb * 0.10; c *= sun.w * used_to(uv); vec2 q = uv - 0.5; c *= 1.0 - 0.45 * dot(q, q);
+    c = curve(c); o = vec4((c + (grain(gl_FragCoord.xy) - 0.5) / 255.0) * u_fade, 1.0);
 }
 </script>
 `
