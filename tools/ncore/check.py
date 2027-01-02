@@ -4840,8 +4840,10 @@ class FnCheck:
                         and not self.T.copyable(ty)):
                     self.err(line, f"{name} takes a borrowed value that cannot be copied")
             if op[0] == "v" and not op[2]:
+                if self.fn.vars[op[1]].kind == "temp":
+                    self.lit_given_twice(st, avs, ops, k, name, line)
                 for m, av in enumerate(avs):
-                    if m != k and (any(a[0] == op[1] for a in av.alias) or
+                    if m != k and (op[1] in self.lit_names(av.held) or any(a[0] == op[1] for a in av.alias) or
                                    any(self.loans.get(l, ((None,), None))[0][0] == op[1] for l in av.loans)):
                         self.err(line, f"{name} takes {self.vname(op[1])} while argument {m + 1} still reads it")
                 cur = st.vals.get(op[1])
@@ -9820,6 +9822,30 @@ class FnCheck:
                 self.err(line, f"the result of '{name}' is a literal that holds a copy of a borrowed value beside "
                                f"{self.vname(v)}, which it only borrows and which cannot be copied")
                 return
+
+    def lit_names(self, held):
+        """The bindings a literal whose value holds `held` names in its fields."""
+        return {self.loans[l][0][0] for _, l in held
+                if l in self.loans and isinstance(l[0], tuple) and l[0] and l[0][-1] == "lit"}
+
+    def lit_given_twice(self, st, avs, ops, k, name, line):
+        """Argument `k`, a literal, is taken by the call, and goes with the bindings it
+        names: is another argument one of those, a part of one, or a literal that names
+        it too?  Or does one that waits for the call around this one?  (nurlc's
+        eng_lit_given_twice, AGORA-2263)"""
+        mine = self.lit_names(avs[k].held) if avs[k] is not None else set()
+        for v in sorted(mine):
+            for m, av in enumerate(avs):
+                if m != k and (av is not None and v in self.lit_names(av.held)
+                               or ops[m][0] == "v" and ops[m][1] == v
+                               and not self.T.is_scalar(self.ty_of_place((v, ops[m][2])))):
+                    self.err(line, f"{name} takes {self.vname(v)} while argument {m + 1} still reads it")
+                    return
+            for w, av in st.vals.items():
+                if (w != ops[k][1] and self.fn.vars[w].kind == "temp" and av is not None and av.own == "O"
+                        and v in self.lit_names(av.held)):
+                    self.err(line, f"{name} takes {self.vname(v)} while a literal made before still reads it")
+                    return
 
     def ret_sink_lent(self, st, av):
         """Does `av`, handed back, still lend by a call a `sink` parameter, of a

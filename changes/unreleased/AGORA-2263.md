@@ -40,3 +40,5 @@
   wrote a module that LLVM refused.
   What an arm of a `?` or `??` bound is released at its end also where the arm's value is a call
   given a literal or another call: `T w → ( id [B] @ B { p } )` left the matched value to no one.
+  Refused: one binding named in two literals that a call takes, `( pick @ W { a p } @ W { b p } )`
+  with `sink` parameters: each of them ended it. Give one of the two a copy.
