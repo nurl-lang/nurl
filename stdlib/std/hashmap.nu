@@ -529,9 +529,8 @@ inline @ __hash_fold u64 a u64 b → u64 { ^ ^^ * a b ( nurl_umulhi a b ) }
         ? >= i cap { ^ @ ?( Pair K V ) { F # ( Pair K V ) 0 } } {}
         : *K keys # *K ( raw_block_ptr . t keys )
         : *V vals # *V ( raw_block_ptr . c vals )
-        : K k . keys i
-        : V v . vals i
-        ^ @ ?( Pair K V ) { T ( pair_new [K V] k v ) }
+        // (copies: the entry stays the map's)
+        ^ @ ?( Pair K V ) { T ( pair_new [K V] ( mem_dup . keys i ) ( mem_dup . vals i ) ) }
     }
 }
 
