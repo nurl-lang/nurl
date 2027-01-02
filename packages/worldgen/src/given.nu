@@ -30,6 +30,8 @@ $ `world.nu`
 
 @ __at_least i a i b2 → i { ^ ? > a b2 a b2 }
 
+@ __at_most i a i b2 → i { ^ ? < a b2 a b2 }
+
 // How far each place is from the nearest lake, 0 in one, with `level` told on to all of them as it goes; or, without `out`,
 // how far from the nearest place that is in none.
 @ __far_from inout ( Vec f32 ) level i n f cell b out → ( Vec f32 ) {
@@ -163,6 +165,9 @@ $ `world.nu`
             ( vec_put [u] kinds + * 4 k 2 # u # i * 255.0 * 0.4 left )
             ( vec_put [u] kinds + * 4 k 3 # u 0 )
         } {}
+        // (and steep ground that nobody called a cliff keeps a little soil: by that the two are told apart)
+        : i bare0 # i ( vec_at [u] kinds * 4 k )
+        ? & > bare0 238 != # i ( vec_at [u] . g ground k ) SOIL_CLIFF { ( vec_put [u] kinds * 4 k # u 238 ) ( vec_put [u] kinds + * 4 k 1 # u ( __at_most 255 + # i ( vec_at [u] kinds + * 4 k 1 ) - bare0 238 ) ) } {}
         // (a cliff is rock and nothing else: nobody finds a hold there)
         ? == # i ( vec_at [u] . g ground k ) SOIL_CLIFF { ( vec_put [u] kinds * 4 k # u 255 ) ( vec_put [u] kinds + * 4 k 1 # u 0 ) ( vec_put [u] kinds + * 4 k 2 # u 0 ) ( vec_put [u] kinds + * 4 k 3 # u 0 ) } {}
         ? == # i ( vec_at [u] . g ground k ) SOIL_OPEN { ( vec_put [u] kinds * 4 k # u 0 ) ( vec_put [u] kinds + * 4 k 1 # u 205 ) ( vec_put [u] kinds + * 4 k 2 # u 50 ) ( vec_put [u] kinds + * 4 k 3 # u 0 ) } {}

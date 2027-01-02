@@ -402,6 +402,33 @@ $ `src/boulders.nu`
     ( check & == deepest 0.0 < off 0.35 `a road through a ridge is dry, and lies as high as it was laid between its points, too` )
 }
 
+// A steep hillside that no map calls a cliff is not one: however much rock shows there, a little soil is left.
+@ steep_checks GpuKit kit → v {
+    : ~ Plan p ( plan_new 6 )
+    = . p n 256
+    = . p size 512.0
+    = . p trees 1000.0
+    = . p snow 5000.0
+    : ~ ( Vec f32 ) height ( vec_new [f32] )
+    : ~ ( Vec f32 ) lake ( vec_new [f32] )
+    : ~ ( Vec u ) ground ( vec_new [u] )
+    : ~ i k 0
+    ~ < k * 256 256 {
+        // (up by two metres on each, sixty-three degrees, over a hundred metres)
+        : f x * 2.0 # f % k 256
+        ( vec_push [f32] height # f32 + 100.0 * 2.0 ( f_clamp - x 200.0 0.0 100.0 ) )
+        ( vec_push [f32] lake # f32 -1.0e9 )
+        ( vec_push [u] ground # u ? & > x 240.0 < x 250.0 SOIL_CLIFF SOIL_ANY )
+        = k + k 1
+    }
+    : World w ( world_given kit p @ Given { height lake ( mem_dup ground ) } )
+    : ~ i most 0
+    : ~ i least 255
+    = k 0
+    ~ < k * 256 256 { : i r # i ( vec_at [u] . w kinds * 4 k ) ? == # i ( vec_at [u] ground k ) SOIL_CLIFF { ? < r least { = least r } {} } { ? > r most { = most r } {} } = k + k 1 }
+    ( check & & == least 255 <= most 238 > most 150 `a steep hillside is rock, but for a little, and a cliff is all rock` )
+}
+
 // Large stones lie where they can: on dry land that is not too steep, and not where people go.
 @ boulder_checks GpuKit kit → v {
     : ~ Plan p ( plan_new 11 )
@@ -495,6 +522,7 @@ $ `src/boulders.nu`
     ( road_checks kit )
     ( given_checks kit )
     ( boulder_checks kit )
+    ( steep_checks kit )
     ( bend_checks kit p )
     // places far apart: the ground under a house is level all the same
     : ~ Plan coarse p
