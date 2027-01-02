@@ -2,17 +2,19 @@
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/float.nu`
 $ `deps/vmath/src/vmath.nu`
 $ `levels.nu`
 
-// Heights on a w × h sheet, and where they are given: `held` 1.
-: _Sheet { i w i h ( Vec f32 ) at ( Vec u ) held ( Vec f32 ) low ( Vec f32 ) high }
+// Heights on a w × h sheet, and where they are given: `held` 1; `cut` 1 where a cliff runs, over which nothing is
+// smooth.
+: _Sheet { i w i h ( Vec f32 ) at ( Vec u ) held ( Vec f32 ) low ( Vec f32 ) high ( Vec u ) cut }
 
 // Half as large: what is given there is the middle of what is given in four places.
 @ __halved _Sheet s → _Sheet {
     : i w / + . s w 1 2
     : i h / + . s h 1 2
-    : ~ _Sheet o @ _Sheet { w h ( vec_zeroed [f32] * w h ) ( vec_zeroed [u] * w h ) ( vec_zeroed [f32] * w h ) ( vec_zeroed [f32] * w h ) }
+    : ~ _Sheet o @ _Sheet { w h ( vec_zeroed [f32] * w h ) ( vec_zeroed [u] * w h ) ( vec_zeroed [f32] * w h ) ( vec_zeroed [f32] * w h ) ( vec_zeroed [u] * w h ) }
     : ~ i y 0
     ~ < y h {
         : ~ i x 0
@@ -32,6 +34,7 @@ $ `levels.nu`
                     : f v # f ( vec_at [f32] . s at k )
                     ? > # i ( vec_at [u] . s held k ) 0 { = sum + sum v = n + n 1 } {}
                     = all + all v
+                    ? > # i ( vec_at [u] . s cut k ) 0 { ( vec_put [u] . o cut + * y w x # u 1 ) } {}
                     = m + m 1
                     = lo ( f_min lo # f ( vec_at [f32] . s low k ) )
                     = hi ( f_max hi # f ( vec_at [f32] . s high k ) )
@@ -59,6 +62,7 @@ $ `levels.nu`
     : ( Slice u ) held ( slice_from_vec [u] . s held )
     : ( Slice f32 ) low ( slice_from_vec [f32] . s low )
     : ( Slice f32 ) high ( slice_from_vec [f32] . s high )
+    : ( Slice u ) cut ( slice_from_vec [u] . s cut )
     : ~ i t 0
     ~ < t rounds {
         : ~ i y 0
@@ -67,13 +71,15 @@ $ `levels.nu`
             ~ < x w {
                 : i k + * y w x
                 ? == # i ( slice_at [u] held k ) 0 {
-                    : i l ? > x 0 - k 1 k
-                    : i r ? < x - w 1 + k 1 k
-                    : i u ? > y 0 - k w k
-                    : i d ? < y - h 1 + k w k
+                    // (beyond a cliff's edge the land is as it is at the edge)
+                    : i l ? & > x 0 == # i ( slice_at [u] cut - k ? > x 0 1 0 ) 0 - k 1 k
+                    : i r ? & < x - w 1 == # i ( slice_at [u] cut + k ? < x - w 1 1 0 ) 0 + k 1 k
+                    : i u ? & > y 0 == # i ( slice_at [u] cut - k ? > y 0 w 0 ) 0 - k w k
+                    : i d ? & < y - h 1 == # i ( slice_at [u] cut + k ? < y - h 1 w 0 ) 0 + k w k
+                    : b free & & != l k != r k & != u k != d k
                     : f near + + + # f ( slice_at [f32] at l ) # f ( slice_at [f32] at r ) # f ( slice_at [f32] at u ) # f ( slice_at [f32] at d )
                     : ~ f v * 0.25 near
-                    ? & & > x 1 > y 1 & < x - w 2 < y - h 2 {
+                    ? & & free & > x 1 > y 1 & & < x - w 2 < y - h 2 ( __uncut cut k w ) {
                         : f cross + + + # f ( slice_at [f32] at - u 1 ) # f ( slice_at [f32] at + u 1 ) # f ( slice_at [f32] at - d 1 ) # f ( slice_at [f32] at + d 1 )
                         : f far + + + # f ( slice_at [f32] at - k 2 ) # f ( slice_at [f32] at + k 2 ) # f ( slice_at [f32] at - k * 2 w ) # f ( slice_at [f32] at + k * 2 w )
                         = v ( f_lerp v * 0.05 - - * 8.0 near * 2.0 cross far stiff )
@@ -86,6 +92,11 @@ $ `levels.nu`
         }
         = t + t 1
     }
+}
+
+// Is there no cliff two places away either?
+@ __uncut ( Slice u ) cut i k i w → b {
+    ^ == 0 + + + + + + + # i ( slice_at [u] cut - - k w 1 ) # i ( slice_at [u] cut + - k w 1 ) # i ( slice_at [u] cut - + k w 1 ) # i ( slice_at [u] cut + + k w 1 ) # i ( slice_at [u] cut - k 2 ) # i ( slice_at [u] cut + k 2 ) # i ( slice_at [u] cut - k * 2 w ) # i ( slice_at [u] cut + k * 2 w )
 }
 
 @ __solved _Sheet s0 i depth → _Sheet {
@@ -109,68 +120,67 @@ $ `levels.nu`
             = k + k 1
         }
     } {}
-    ( __relaxed s ? == depth 0 60 90 0.85 )
+    ( __relaxed s ? == depth 0 80 400 ? == depth 0 0.96 0.998 )
     ^ s
 }
 
-// Where two regions side by side are not one step apart, the map was misread or is steeper than it can show: there the
-// land does not break off but goes over from the one to the other, as far on both sides as that is high.
-@ __healed inout _Sheet s MapLevels l f step → v {
+// A cliff is at least `least` high: where the contours tell of less, the land above it is lifted and that below it let
+// down, the less the further off. Its own places belong to its upper edge.
+@ __broken_off inout _Sheet s Cliffs c f least i fine → v {
     : i w . s w
     : i h . s h
-    : ~ ( Vec i ) open ( vec_new [i] )
-    : ~ ( Vec i32 ) far ( vec_zeroed [i32] * w h )
-    : ~ i y 1
-    ~ < y - h 2 {
-        : ~ i x 1
-        ~ < x - w 2 {
-            : i k + * y w x
-            : i me # i ( vec_at [i32] . l of k )
-            : ~ i lo 1000000
-            : ~ i hi -1
-            : ~ i d 0
-            ~ < d 8 {
-                : i r # i ( vec_at [i32] . l of + + k * w ( _dy d ) ( _dx d ) )
-                ? >= r 0 { : i v ( vec_at [i] . l level r ) ? < v lo { = lo v } {} ? > v hi { = hi v } {} } {}
-                // (between two places that share a side there should be a contour where the level changes)
-                = d + d ? < me 0 1 2
-            }
-            : i mine ? >= me 0 ( vec_at [i] . l level me ) 0
-            : i jump ? < hi 0 0 ? >= me 0 ( __most - hi mine - mine lo ) ? > - hi lo 1 - hi lo 0
-            ? > jump 0 {
-                : i r ( __least 30 + 8 * 6 jump )
-                ? < # i ( vec_at [i32] far k ) r { ( vec_put [i32] far k # i32 r ) ( vec_push [i] open k ) } {}
-            } {}
-            = x + x 1
-        }
-        = y + y 1
-    }
-    // (each place hands on what is left of its reach)
+    : ~ ( Vec f32 ) by ( vec_zeroed [f32] * w h )
+    : ~ ( Vec u ) set ( vec_zeroed [u] * w h )
+    : ~ ( Vec i ) all ( vec_new [i] )
     : ~ i k 0
-    ~ < k ( vec_len [i] open ) {
-        : i q ( vec_at [i] open k )
-        : i left - # i ( vec_at [i32] far q ) 1
-        ? > left 0 {
-            : ~ i d 0
-            ~ < d 8 {
-                : i x + % q w ( _dx d )
-                : i y2 + / q w ( _dy d )
-                ? & & & > x 0 > y2 0 < x - w 1 < y2 - h 1 { : i e + * y2 w x ? < # i ( vec_at [i32] far e ) left { ( vec_put [i32] far e # i32 left ) ( vec_push [i] open e ) } {} } {}
-                = d + d 2
-            }
+    ~ < k * w h { ? > # i ( vec_at [u] . c on k ) 0 { ( vec_push [i] all k ) } {} = k + k 1 }
+    ? == ( vec_len [i] all ) 0 { ^ } {}
+    ~ q all {
+        : i up ( __side_of s c q -1.0 )
+        : i low ( __side_of s c q 1.0 )
+        ? & >= up 0 >= low 0 {
+            : f lacks - least - # f ( vec_at [f32] . s at up ) # f ( vec_at [f32] . s at low )
+            ? > lacks 0.0 {
+                ( vec_put [f32] by up # f32 ( f_max # f ( vec_at [f32] by up ) * 0.5 lacks ) )
+                ( vec_put [f32] by low # f32 ( f_min # f ( vec_at [f32] by low ) * -0.5 lacks ) )
+                ( vec_put [u] set up # u 1 )
+                ( vec_put [u] set low # u 1 )
+            } {}
         } {}
-        = k + k 1
+    }
+    // how much it is moved goes out from there, a little less at each step, and not over the cliff nor into water
+    : ~ i turn 0
+    ~ < turn * 30 fine {
+        : ( Vec f32 ) was ( mem_dup by )
+        = k w
+        ~ < k - * w h w {
+            ? & & == # i ( vec_at [u] set k ) 0 == # i ( vec_at [u] . s cut k ) 0 < # i ( vec_at [u] . s held k ) 2 {
+                : ~ f sum 0.0
+                : ~ i d 0
+                ~ < d 8 { : i q + + k * w ( _dy d ) ( _dx d ) ? & & >= q 0 < q * w h == # i ( vec_at [u] . s cut q ) 0 { = sum + sum # f ( vec_at [f32] was q ) } {} = d + d 2 }
+                ( vec_put [f32] by k # f32 * 0.2485 sum )
+            } {}
+            = k + k 1
+        }
+        = turn + turn 1
     }
     = k 0
-    ~ < k * w h {
-        ? < # i ( vec_at [u] . s held k ) 2 { ( vec_put [u] . s held k # u ? > # i ( vec_at [i32] far k ) 0 0 1 ) } {}
-        ( vec_put [f32] . s low k # f32 -1.0e6 )
-        ( vec_put [f32] . s high k # f32 1.0e6 )
-        = k + k 1
+    ~ < k * w h { ? < # i ( vec_at [u] . s held k ) 2 { ( vec_put [f32] . s at k # f32 + # f ( vec_at [f32] . s at k ) # f ( vec_at [f32] by k ) ) } {} = k + k 1 }
+    ~ q all { : i up ( __side_of s c q -1.0 ) ? >= up 0 { ( vec_put [f32] . s at q ( vec_at [f32] . s at up ) ) } {} }
+}
+
+// The first place beside a cliff's, on the side it falls to (1) or the other (-1); -1 where there is none near.
+@ __side_of _Sheet s Cliffs c i q f way → i {
+    : f dx * way # f ( vec_at [f32] . c dx q )
+    : f dy * way # f ( vec_at [f32] . c dy q )
+    : ~ i n 1
+    ~ < n 6 {
+        : i x # i + + # f % q . s w * dx # f n 0.5
+        : i y # i + + # f / q . s w * dy # f n 0.5
+        ? ( _in . s w . s h x y ) { : i e + * y . s w x ? == # i ( vec_at [u] . s cut e ) 0 { ^ e } {} } { ^ -1 }
+        = n + n 1
     }
-    ( __relaxed s 260 0.0 )
-    // and everywhere the last trace of the contours goes
-    ( __smoothed s 2 )
+    ^ -1
 }
 
 @ __most i a i b → i { ^ ? > a b a b }
@@ -189,14 +199,14 @@ $ `levels.nu`
             : ~ i x 0
             ~ < x w {
                 : i k + * y w x
-                ? < # i ( vec_at [u] . s held k ) 2 {
+                ? & < # i ( vec_at [u] . s held k ) 2 == # i ( vec_at [u] . s cut k ) 0 {
                     : ~ f sum 0.0
                     : ~ f all 0.0
                     : ~ i d 0
                     ~ < d 9 {
                         : i nx + x - % d 3 1
                         : i ny + y - / d 3 1
-                        ? ( _in w h nx ny ) { : f share ?? d { 4 → 4.0 1 → 2.0 3 → 2.0 5 → 2.0 7 → 2.0 _ → 1.0 } = sum + sum * share # f ( vec_at [f32] was + * ny w nx ) = all + all share } {}
+                        ? & ( _in w h nx ny ) == # i ( vec_at [u] . s cut + * ? ( _in w h nx ny ) ny y w ? ( _in w h nx ny ) nx x ) 0 { : f share ?? d { 4 → 4.0 1 → 2.0 3 → 2.0 5 → 2.0 7 → 2.0 _ → 1.0 } = sum + sum * share # f ( vec_at [f32] was + * ny w nx ) = all + all share } {}
                         = d + d 1
                     }
                     ( vec_put [f32] . s at k # f32 / sum all )
@@ -213,50 +223,103 @@ $ `levels.nu`
 // there is none.
 : MapLand { i w i h ( Vec f32 ) height ( Vec f32 ) water }
 
-// `step`: how far contours are apart, m; `foot`: the height of the lowest.
-@ land_of MapInks o MapContours c MapLevels l f step f foot → MapLand {
+// The lowest and the highest of the lines that one sees from each place, as levels: looked for along rows, columns and both
+// ways aslant, and no further than a cliff. `level`: that of each place on a line or a water, far below where there is
+// none.
+@ __seen_round ( Vec f32 ) level ( Vec u ) cut i w i h inout ( Vec f32 ) low inout ( Vec f32 ) high → v {
+    : ( Slice f32 ) at ( slice_from_vec [f32] level )
+    : ( Slice f32 ) lo ( slice_from_vec [f32] low )
+    : ( Slice f32 ) hi ( slice_from_vec [f32] high )
+    : ~ i way 0
+    ~ < way 8 {
+        : i dx ( _dx way )
+        : i dy ( _dy way )
+        // (what was seen last from the place before, so that one goes over the sheet in that way)
+        : ~ ( Vec f32 ) last ( vec_with_cap [f32] * w h )
+        : ~ i k 0
+        ~ < k * w h { ( vec_push [f32] last # f32 -1.0e9 ) = k + k 1 }
+        : ( Slice f32 ) v ( slice_from_vec [f32] last )
+        : b back | < dy 0 & == dy 0 < dx 0
+        : ~ i n 0
+        ~ < n * w h {
+            : i q ? back - - * w h 1 n n
+            : i x - % q w dx
+            : i y - / q w dy
+            : f here # f ( slice_at [f32] at q )
+            : f came ? ( _in w h x y ) # f ( slice_at [f32] v + * y w x ) -1.0e9
+            : f now ? > # i ( vec_at [u] cut q ) 0 -1.0e9 ? > here -1.0e8 here came
+            ( slice_put [f32] v q # f32 now )
+            ? > now -1.0e8 { ( slice_put [f32] lo q # f32 ( f_min now # f ( slice_at [f32] lo q ) ) ) ( slice_put [f32] hi q # f32 ( f_max now # f ( slice_at [f32] hi q ) ) ) } {}
+            = n + n 1
+        }
+        = way + way 1
+    }
+}
+
+// `step`: how far contours are apart, m; `foot`: the height of the lowest; `least`: how high a cliff is at least.
+@ land_of MapInks o MapContours c MapLevels l Cliffs cliffs f step f foot f least → MapLand {
     : i w . o w
     : i h . o h
-    : ~ _Sheet s @ _Sheet { w h ( vec_zeroed [f32] * w h ) ( vec_zeroed [u] * w h ) ( vec_zeroed [f32] * w h ) ( vec_zeroed [f32] * w h ) }
+    : i lines ( vec_len [MapLine] . c lines )
+    : ~ _Sheet s @ _Sheet { w h ( vec_zeroed [f32] * w h ) ( vec_zeroed [u] * w h ) ( vec_with_cap [f32] * w h ) ( vec_with_cap [f32] * w h ) ( mem_dup . cliffs on ) }
     : ~ ( Vec f32 ) water ( vec_with_cap [f32] * w h )
+    // the levels of what is known: contours, and waters between two
+    : ~ ( Vec f32 ) level ( vec_with_cap [f32] * w h )
     : ~ i k 0
     ~ < k * w h {
-        : i r # i ( vec_at [i32] . l of k )
-        : i x % k w
-        : i y / k w
-        : ~ f lo 0.0
-        : ~ f hi 0.0
-        : ~ f wet -1.0e9
-        ? >= r 0 {
-            = lo + foot * step # f ( vec_at [i] . l level r )
-            = hi + lo step
-            ? == # i ( vec_at [u] . o ground k ) GROUND_WATER { = wet + lo * 0.25 step ( vec_put [u] . s held k # u 2 ) ( vec_put [f32] . s at k # f32 wet ) } { ( vec_put [f32] . s at k # f32 + lo * 0.5 step ) }
-        } {
-            // a contour: between the levels beside it
-            : ~ i least 1000000
-            : ~ i most -1000000
-            : ~ i d 0
-            ~ < d 8 {
-                : i nx + x ( _dx d )
-                : i ny + y ( _dy d )
-                ? ( _in w h nx ny ) { : i q # i ( vec_at [i32] . l of + * ny w nx ) ? >= q 0 { : i v ( vec_at [i] . l level q ) ? < v least { = least v } {} ? > v most { = most v } {} } {} } {}
-                = d + d 1
-            }
-            ? > most -1 {
-                = lo + foot * step # f least
-                = hi + foot * step # f + most 1
-                : f at ? > most least + foot * * 0.5 step # f + + least most 1 + lo * 0.5 step
-                ( vec_put [f32] . s at k # f32 at )
-                ? > most least { ( vec_put [u] . s held k # u 1 ) } {}
-            } { = lo -1.0e6 = hi 1.0e6 ( vec_put [f32] . s at k # f32 foot ) }
-        }
-        : f room * 0.03 step
-        ( vec_put [f32] . s low k # f32 + lo room )
-        ( vec_put [f32] . s high k # f32 - hi room )
-        ( vec_push [f32] water # f32 wet )
+        : i line # i ( vec_at [i32] . c of k )
+        : i in # i ( vec_at [i32] . l water k )
+        : ~ f here -1.0e9
+        ? >= in 0 {
+            : MapWater it ( vec_at [MapWater] . l waters in )
+            = here ? >= . it told 0.0 - / . it told step # f . l lowest + 0.3 # f ( vec_at [i] . l level + lines in )
+            ( vec_put [u] . s held k # u 2 )
+        } { ? >= line 0 { = here # f ( vec_at [i] . l level line ) ( vec_put [u] . s held k # u 1 ) } {} }
+        ( vec_push [f32] level # f32 here )
+        ( vec_push [f32] water # f32 ? >= in 0 + foot * step here -1.0e9 )
+        ( vec_push [f32] . s low # f32 1.0e9 )
+        ( vec_push [f32] . s high # f32 -1.0e9 )
+        = k + k 1
+    }
+    // a contour goes on over its gaps, if both sides of them are as high
+    ~ j . c joins {
+        ? == ( vec_at [i] . l level . j a ) ( vec_at [i] . l level . j b ) {
+            ~ q . j way { ? & < # f ( vec_at [f32] level q ) -1.0e8 == # i ( vec_at [u] . s cut q ) 0 { ( vec_put [f32] level q # f32 # f ( vec_at [i] . l level . j a ) ) ( vec_put [u] . s held q # u 1 ) } {} }
+        } {}
+    }
+    ( __seen_round level . s cut w h . s low . s high )
+    // (where all that one sees is as high, and dry: the height of that, by which tops are told from hollows)
+    : ~ ( Vec f32 ) even ( vec_with_cap [f32] * w h )
+    = k 0
+    ~ < k * w h {
+        : ~ f lo # f ( vec_at [f32] . s low k )
+        : ~ f hi # f ( vec_at [f32] . s high k )
+        : f here # f ( vec_at [f32] level k )
+        ( vec_push [f32] even # f32 ? & & > lo -1.0e8 < ( float_abs - hi lo ) 0.01 == # i ( vec_at [u] . o ground k ) GROUND_WOOD + foot * step lo -1.0e9 )
+        // (beyond the contours that one sees the land goes up or down by less than a step: or there would be another. Where
+        // there is none to be seen it may lie anywhere)
+        ? > lo hi { = lo 0.0 = hi 1000.0 } { = lo - lo 0.9 = hi + hi 0.9 }
+        ? > # i ( vec_at [u] . s cut k ) 0 { ( vec_put [u] . s held k # u 0 ) } {}
+        ( vec_put [f32] . s low k # f32 + foot * step lo )
+        ( vec_put [f32] . s high k # f32 + foot * step hi )
+        ( vec_put [f32] . s at k # f32 + foot * step ? > here -1.0e8 here * 0.5 + lo ( f_min hi + lo 2.8 ) )
         = k + k 1
     }
     : ~ _Sheet done ( __solved s 0 )
-    ( __healed done l step )
+    // a plate lies nearly flat over the top of a hill, and a hill does not: what little it bends there is made more of, up to
+    // a part of a step
+    = k 0
+    ~ < k * w h {
+        : f flat # f ( vec_at [f32] even k )
+        ? & > flat -1.0e8 == # i ( vec_at [u] . done held k ) 0 {
+            : f most * 0.55 step
+            : f bends / * 12.0 - # f ( vec_at [f32] . done at k ) flat most
+            ( vec_put [f32] . done at k # f32 + flat / * most bends ( float_sqrt + 1.0 * bends bends ) )
+        } {}
+        = k + k 1
+    }
+    ( __smoothed done * 8 . o fine )
+    ( __broken_off done cliffs least . o fine )
+    ( __smoothed done . o fine )
     ^ @ MapLand { w h . done at water }
 }

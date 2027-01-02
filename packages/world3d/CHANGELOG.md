@@ -3,7 +3,8 @@
 ## [0.6.0] — 2027-01-02
 
 - A map becomes a land to walk in: "From a map" takes the picture of a topographic map, and its contours, waters,
-  mires, rock, fields and roads are laid out (packages/topomap, `src/mapped.nu`). "Share this world" gives the link to
+  mires, rock, cliffs, stones, fields and roads are laid out (packages/topomap, `src/mapped.nu`). What it draws as a cliff
+  nobody gets up. "Share this world" gives the link to
   any world; that of a map has a number nobody can guess. The server keeps the pictures, where `--maps` says.
 - Who begins on foot wakes in a tent, at a level place somewhere, two to four kilometres from the one road that there is:
   a forest road that comes in over an edge of the land and ends where lorries turn. It is on the map, where one is is
@@ -11,6 +12,8 @@
 - A compass in the hand (`src/fly_hold.nu`, `src/hand.nu`): K, or the button for it. Its needle swims, its dial is turned
   by the wheel or a finger, and it is read level, looking a little down.
 - The map is made larger with two fingers, the wheel, + and −.
+- Boulders as high as a house lie in the woods, moss on their backs, some together, and slopes under cliffs are full of
+  stones.
 - One gets up everywhere but on steep rock: slowly, on hands and feet, up earth as steep as sixty-nine degrees and rock
   of fifty; over stones and trunks as high as one's breast; on hands and knees under trunks that leave half a metre. Who
   walks into a tree goes round it.

@@ -12,7 +12,7 @@ $ `water.nu`
 $ `cover.nu`
 $ `world.nu`
 
-// What the ground is: as the soil would have it; bare rock; a mire; damp; kept open.
+// What the ground is: as the soil would have it; bare rock; a mire; damp; kept open; the face of a cliff.
 : i SOIL_ANY 0
 
 : i SOIL_ROCKY 1
@@ -22,6 +22,8 @@ $ `world.nu`
 : i SOIL_MOIST 3
 
 : i SOIL_OPEN 4
+
+: i SOIL_CLIFF 5
 
 // n × n places of the plan's square: heights, m; the level of the lake there, or far below 0; what the ground is.
 : Given { ( Vec f32 ) height ( Vec f32 ) lake ( Vec u ) ground }
@@ -63,7 +65,7 @@ $ `world.nu`
         : f shore ( f_min 400.0 # f ( vec_at [f32] far k ) )
         : V3 at ( v3 x 0.0 z )
         : i kind # i ( vec_at [u] . g ground k )
-        : f rough ? == kind SOIL_BOGGY 0.10 ? == kind SOIL_OPEN 0.18 ? == kind SOIL_ROCKY 1.10 0.55
+        : f rough ? == kind SOIL_BOGGY 0.10 ? == kind SOIL_OPEN 0.18 ? | == kind SOIL_ROCKY == kind SOIL_CLIFF 1.10 0.55
         : f uneven * rough + ( fbm3 s ( v3_scale at 0.045 ) 4 2.1 0.5 ) * 0.4 ( fbm3 + s 5 ( v3_scale at 0.21 ) 2 2.0 0.5 )
         ( vec_push [f32] land # f32 ? > lv -1.0e8 - lv + 0.25 ( f_min 11.0 * 0.13 shore ) + y uneven )
         = k + k 1
@@ -75,7 +77,7 @@ $ `world.nu`
     ~ < k all {
         : i kind # i ( vec_at [u] . g ground k )
         : f m # f ( vec_at [f32] moist k )
-        ( vec_put [f32] moist k # f32 ?? kind { 2 → ( f_max m 0.90 ) 3 → ( f_max m 0.74 ) 1 → ( f_min m 0.22 ) 4 → ( f_clamp m 0.35 0.60 ) _ → ( f_min m 0.68 ) } )
+        ( vec_put [f32] moist k # f32 ?? kind { 2 → ( f_max m 0.90 ) 3 → ( f_max m 0.74 ) 1 → ( f_min m 0.22 ) 5 → ( f_min m 0.10 ) 4 → ( f_clamp m 0.35 0.60 ) _ → ( f_min m 0.68 ) } )
         = k + k 1
     }
     : ~ Waters waters made
@@ -84,16 +86,18 @@ $ `world.nu`
     = k 0
     ~ < k all {
         ? & == # i ( vec_at [u] . g ground k ) SOIL_ROCKY < # f ( vec_at [f32] . g lake k ) -1.0e8 {
-            // (rock shows through moss and thin soil, here more and there less)
+            // (rock shows through moss and thin soil, here more and there less, and never all of it: that is a cliff)
             : f x * cell # f % k n
             : f z * cell # f / k n
-            : f bare ( f_clamp + 0.72 * 0.9 ( fbm3 + s 9 ( v3 * 0.06 x 0.0 * 0.06 z ) 3 2.0 0.5 ) 0.25 1.0 )
+            : f bare ( f_clamp + 0.72 * 0.9 ( fbm3 + s 9 ( v3 * 0.06 x 0.0 * 0.06 z ) 3 2.0 0.5 ) 0.25 0.94 )
             : f left - 1.0 bare
             ( vec_put [u] kinds * 4 k # u # i * 255.0 bare )
             ( vec_put [u] kinds + * 4 k 1 # u # i * 255.0 * 0.6 left )
             ( vec_put [u] kinds + * 4 k 2 # u # i * 255.0 * 0.4 left )
             ( vec_put [u] kinds + * 4 k 3 # u 0 )
         } {}
+        // (a cliff is rock and nothing else: nobody finds a hold there)
+        ? == # i ( vec_at [u] . g ground k ) SOIL_CLIFF { ( vec_put [u] kinds * 4 k # u 255 ) ( vec_put [u] kinds + * 4 k 1 # u 0 ) ( vec_put [u] kinds + * 4 k 2 # u 0 ) ( vec_put [u] kinds + * 4 k 3 # u 0 ) } {}
         ? == # i ( vec_at [u] . g ground k ) SOIL_OPEN { ( vec_put [u] kinds * 4 k # u 0 ) ( vec_put [u] kinds + * 4 k 1 # u 205 ) ( vec_put [u] kinds + * 4 k 2 # u 50 ) ( vec_put [u] kinds + * 4 k 3 # u 0 ) } {}
         = k + k 1
     }

@@ -8,7 +8,8 @@ $ `deps/topomap/src/topomap.nu`
 ?? ( image_load `map.png` ) {
     T picture → {
         : TopoMap m ( topo_read picture 0.0 5.0 )      // scale: to be found out; contours every 5 m
-        // m.height, m.water, m.ground: one for each place of the picture; m.ways: its roads; m.metre: its scale
+        // m.height, m.water, m.ground: one for each of m.w × m.h places; m.metre: how far those are apart
+        // m.ways, m.marks: its roads and large stones, in the picture's dots, each m.fine places wide
     }
     F → { ( nurl_eprintln ( image_error ) ) }
 }
@@ -19,26 +20,35 @@ fields, red and black roads, and a black cross at every kilometre, by which the 
 
 ## How it reads
 
-1. **Inks** (`ink.nu`). Each place is a mixture of one ground and one ink; the one that comes nearest is what it is.
-   Names over water are water.
-2. **Contours** (`contours.nu`). Made one place thin, rid of hairs, dashes and figures, and made whole where names,
-   roads and cliffs cut them: by the cheapest way from end to end, cheap under ink, dear where the map is bare.
-3. **Regions** (`basins.nu`). What lies between contours, found so that a hole in a contour does not make one of its two
-   sides: parts that have far more line between them than room stay apart.
-4. **Up or down** (`levels.nu`, `cliffs.nu`). A map does not say. Waters, mires and brooks lie low, dry rings are hills,
-   slopes go on the way they go, the teeth of cliffs point down. What speaks against a land is added up, and the land
-   with the least is sought.
-5. **Surface** (`surface.nu`). A thin plate through the contours, between the heights that they allow; where what was read
-   does not agree, the land goes over from one to the other instead of breaking off.
+1. **Inks** (`ink.nu`). Each dot is a mixture of one ground and one ink; the one that comes nearest is what it is. Names
+   over water are water. Contours are then followed between the dots, too, where they run two or three apart.
+2. **Cliffs** (`cliffs.nu`). A black line with teeth on one side, seen by what stands beside it: a dark speck every few
+   dots on one side and hardly any on the other. So it is told from a road, and its teeth tell which way it falls.
+3. **Figures** (`figures.nu`). The level printed beside a water: a speck of blue that could be a point says where the
+   figures before and after it must stand, leaning to the left as the names of waters do, and how large they are.
+4. **Contours** (`contours.nu`). The crests of the brown ink, as pieces: names, roads and cliffs cut them. Which ends seem
+   to belong together is found by the cheapest way from one to the other, and kept as a guess.
+5. **Heights** (`levels.nu`, `agree.nu`). Whoever walks over the map in a straight line meets one contour after the other:
+   two that follow each other are a step apart or as high as each other, and a slope goes on the way it went. One contour
+   in four or five is thick, the first round a lake is the first above its printed level, cliffs fall to the side of their
+   teeth, mires lie low, and a ring with nothing in it is a hill. Each of those is a cost, and the heights are those that
+   cost the least in all: no contour has to be whole, and one that was misread stays the only one.
+6. **Surface** (`surface.nu`). A thin plate through the contours that breaks off at cliffs, and there it does so by more than
+   anybody climbs.
+
+Besides that, roads (`ways.nu`) and the marks for large stones and for stony ground (`marks.nu`).
 
 ## How well
 
-Nothing that is written on the map is read, so heights are known from contours alone, and only against each other. On
-three real sheets, compared by the levels printed beside their lakes: 2.7 m off in the middle at two metres to a dot,
-about 14 m at four, where contours on steep slopes run into one another and are counted short. Shapes are kept either
-way. `torn` tells how much of the contours could not be made to agree.
+On three real sheets, against the levels printed beside their lakes: 0.2 m off in the middle at two metres to a dot, 0 and
+7 m at four, where contours on steep slopes run into one another. Against the shaded relief of the same place as the land
+survey made it from the air, the shading of what was read has a correlation of 0.86, and 2 % of the land leans the
+wrong way. `torn` tells how much of the contours could not be made to agree, and `sea` what to take off all heights to have
+them above the sea, where a level is printed.
 
-`topomap PICTURE OUT.png [SEEN.png]` draws what was read: heights and relief, and the contours with what does not agree in
-red.
+A sheet of one and a half million dots takes some twenty seconds.
+
+`topomap PICTURE OUT.png [SEEN.png [HEIGHTS.txt]]` draws what was read: heights and relief, each contour in the colour of its
+height, and the heights as numbers, in decimetres.
 
 Maps have owners. Those of the National Land Survey of Finland are open data under CC BY 4.0: say where yours is from.

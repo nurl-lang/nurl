@@ -3,38 +3,29 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/float.nu`
 $ `deps/vmath/src/vmath.nu`
-$ `contours.nu`
+$ `ink.nu`
+$ `thin.nu`
+$ `cliffs.nu`
 
-// A road or a track: its middle, in the picture's places. `main`: drawn in red.
+// A road or a track: its middle, in the picture's dots. `main`: drawn in red.
 : MapWay { ( Vec V2 ) line b main }
 
 // The lines of one ink that are longer than `least` places, as points some five places apart.
-@ __long_lines MapInks o i ink i least b main inout ( Vec MapWay ) out → v {
+@ __long_lines MapInks o Cliffs c i ink i least b main inout ( Vec MapWay ) out → v {
     : i w . o w
     : i h . o h
     : ~ ( Vec u ) on ( _thinned o ink 0.5 )
     ( _trimmed on w h )
-    // (where lines meet they are cut, so that each piece has two ends)
-    : ~ ( Vec i ) knots ( vec_new [i] )
-    : ~ i k w
-    ~ < k * w - h 1 { ? & & > # i ( vec_at [u] on k ) 0 & > % k w 0 < % k w - w 1 >= ( _turns ( _ring on w k ) ) 3 { ( vec_push [i] knots k ) } {} = k + k 1 }
-    ~ q knots { ( vec_put [u] on q # u 0 ) }
+    // (what is a cliff is no way)
+    : ~ i k 0
+    ~ < k * w h { ? > # i ( vec_at [u] . c on k ) 0 { ( vec_put [u] on k # u 0 ) } {} = k + k 1 }
+    ( _unknotted on w h )
     : ~ i turn 0
     ~ < turn 2 {
         = k w
         ~ < k * w - h 1 {
             ? & & > # i ( vec_at [u] on k ) 0 & > % k w 0 < % k w - w 1 | == turn 1 <= ( _many ( _ring on w k ) ) 1 {
-                : ~ ( Vec i ) all ( vec_new [i] )
-                : ~ i at k
-                : ~ b going T
-                ~ going {
-                    ( vec_push [i] all at )
-                    ( vec_put [u] on at # u 0 )
-                    : ~ i next -1
-                    : ~ i d 0
-                    ~ < d 8 { : i e % + * 2 d / d 4 8 : i n + + at * w ( _dy e ) ( _dx e ) ? & < next 0 > # i ( vec_at [u] on n ) 0 { = next n } {} = d + d 1 }
-                    ? | < next 0 | == % next w 0 == % next w - w 1 { = going F } { = at next }
-                }
+                : ( Vec i ) all ( _piece_from on w k )
                 : i n ( vec_len [i] all )
                 ? >= n least {
                     : ~ ( Vec V2 ) line ( vec_new [V2] )
@@ -50,11 +41,11 @@ $ `contours.nu`
     }
 }
 
-// The roads and tracks. What is black and has short teeth all along it is a cliff, and letters are short.
-@ ways_of MapInks o → ( Vec MapWay ) {
+// The roads and tracks. What is black and has short teeth along it is a cliff, and letters are short.
+@ ways_of MapInks o Cliffs c → ( Vec MapWay ) {
     : ~ ( Vec MapWay ) all ( vec_new [MapWay] )
-    ( __long_lines o INK_RED 26 T all )
-    ( __long_lines o INK_BLACK 46 F all )
+    ( __long_lines o c INK_RED 26 T all )
+    ( __long_lines o c INK_BLACK 46 F all )
     ^ all
 }
 

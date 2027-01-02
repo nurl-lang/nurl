@@ -17,6 +17,7 @@ $ `deps/gpukit/src/checked.nu`
 $ `deps/scene3d/src/scene3d.nu`
 $ `deps/worldgen/src/places.nu`
 $ `deps/worldgen/src/road.nu`
+$ `deps/worldgen/src/boulders.nu`
 $ `built.nu`
 $ `deps/worldgen/src/worldgen.nu`
 $ `deps/worldgen/src/sites.nu`
@@ -43,7 +44,7 @@ $ `deps/flora/src/fallen.nu`
 
 // `head` is JSON without its last brace; `starts`: where each list begins, in this order:
 // heights, water, kinds, three skins, the land beyond and its triangles, corners, the
-// squares' first trees, trees. `n`: heights a side.
+// squares' first trees, trees, large stones. `n`: heights a side.
 : FlyPack { i n String head ( Vec u ) data ( Vec i ) starts }
 
 // The list `name` begins here.
@@ -458,9 +459,13 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ( __key out `stones` )
     ( string_push_str . out head `[` )
     : ~ i k 0
-    ~ < k 4 {
+    // (four for what lies about everywhere, as many for those one has to look up to, which are cut sharper and finer, and
+    // two that moss has grown over)
+    ~ < k + 6 BOULDER_FORMS {
         : ~ Scene sc ( scene_new `stone` )
-        : ~ Part r ( rock_part + + * . p seed 1000 70 k 3 * 0.25 # f k 0.5 )
+        : ~ Part r ? < k 4 ( rock_part + + * . p seed 1000 70 k 3 * 0.25 # f k 0.5 ) ? < k + 4 BOULDER_FORMS ( rock_part + + * . p seed 1000 170 k 4 * 0.12 # f - k 4 0.75 ) ( rock_part + + * . p seed 1000 270 k 3 0.75 1.25 )
+        // (the large ones weather darker than what the frost broke off of late)
+        ? >= k 4 { : ~ i c 0 ~ < c ( vec_len [f32] . r col ) { ? != % c 4 3 { ( vec_put [f32] . r col c # f32 * 0.72 # f ( vec_at [f32] . r col c ) ) } {} = c + c 1 } } {}
         = . r material ( rock_material sc )
         ? > k 0 { ( string_push_str . out head `,` ) } {}
         = from ( __mesh out sc ( mesh_of_part `stone` r . r material ) 1.0 1.0 1000000 @ Clad { Whole } k from )
@@ -631,11 +636,13 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
 @ __clear_cell Plan p f a → i { ^ # i ( f_clamp / + a * 0.5 . p size 2.0 0.0 - / . p size 2.0 1.0 ) }
 
 // Where no tree stands because people do: squares of two metres, 1 round dwellings and on paths.
-@ __cleared World w Places s ( Vec Road ) roads ( Vec u ) open → ( Vec u ) {
+@ __cleared World w Places s ( Vec Road ) roads ( Vec Boulder ) stones ( Vec u ) open → ( Vec u ) {
     : Plan p . w plan
     : i n # i / . p size 2.0
     : ( Vec u ) o ( vec_zeroed [u] * n n )
     ~ a . s at { ( __clear o p n . a x . a z ?? . a kind { Hut → 8.0 LeanTo → 7.0 OldBoat → 3.0 } ) }
+    // (nothing grows through a stone)
+    ~ b2 stones { ? > . b2 size 1.2 { ( __clear o p n . b2 x . b2 z * 0.42 . b2 size ) } {} }
     // (all along a path, not only at its points)
     ~ way . s paths {
         : ~ i k 1
@@ -688,6 +695,25 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
         : ~ i i0 ( __clear_cell p - x r )
         ~ <= i0 x1 { ( vec_put [u] o + * j n i0 # u 1 ) = i0 + i0 1 }
         = j + j 1
+    }
+}
+
+// So many forms the large stones have.
+: i BOULDER_FORMS 4
+
+// The large stones, each eight bytes: where it is (two of 65536 parts of the land's side), how large in 25ths of a metre, how
+// it is turned in 256ths of a circle, its form, and how deep it is in the ground, a tenth of its size more, in 256ths of that.
+@ __boulders inout FlyPack out Plan p ( Vec Boulder ) stones → v {
+    ( __number out `boulder_count` # f ( vec_len [Boulder] stones ) )
+    ( __list out `boulders` )
+    ~ b2 stones {
+        ( __u16 . out data * 65535.0 ( f_clamp + 0.5 / . b2 x . p size 0.0 1.0 ) )
+        ( __u16 . out data * 65535.0 ( f_clamp + 0.5 / . b2 z . p size 0.0 1.0 ) )
+        ( vec_push [u] . out data # u # i ( f_clamp * 25.0 . b2 size 1.0 255.0 ) )
+        ( vec_push [u] . out data # u & 255 # i * 40.7436654 . b2 turn )
+        // (small ones are worn like all others)
+        ( vec_push [u] . out data # u ? & . b2 mossy < . b2 size 1.6 + + 4 BOULDER_FORMS % . b2 seed 2 ? < . b2 size 1.1 % . b2 seed 4 + 4 % . b2 seed BOULDER_FORMS )
+        ( vec_push [u] . out data # u # i ( f_clamp * 256.0 + 0.1 . b2 sunk 0.0 255.0 ) )
     }
 }
 
@@ -861,12 +887,12 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     ( road_level w road )
     : ~ ( Vec Road ) roads ( vec_new [Road] )
     ? > ( vec_len [V3] . road line ) 1 { ( vec_push [Road] roads road ) } {}
-    ^ ( _fly_of kit w people roads ( vec_new [u] ) `` )
+    ^ ( _fly_of kit w people roads ( boulders_strewn w people roads ) ( vec_new [u] ) `` )
 }
 
 // A world with what people left in it, as lists. `open`: n × n places of the plan, 1 where the land is kept free of trees,
 // or nothing; `from`: where its map is from.
-@ _fly_of GpuKit kit World w Places people ( Vec Road ) roads ( Vec u ) open s from → FlyPack {
+@ _fly_of GpuKit kit World w Places people ( Vec Road ) roads ( Vec Boulder ) stones ( Vec u ) open s from → FlyPack {
     : Plan p . w plan
     : ~ Scene sc ( scene_new `land` )
     ( world_ground_into sc kit w )
@@ -962,7 +988,8 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     : ( Vec PineTree ) pines ( __pines + * . p seed 100 900 . p autumn forms )
     : ( Vec SpruceTree ) spruces ( __spruces + * . p seed 100 500 . p autumn forms )
     ( __forms out p forms pines spruces )
-    ( __trees out kit w forms wood ( __cleared w people roads open ) )
+    ( __trees out kit w forms wood ( __cleared w people roads stones open ) )
+    ( __boulders out p stones )
     ( __people out people )
     ( __roads out roads )
     ( __key out `from` )

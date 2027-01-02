@@ -20,6 +20,8 @@ $ `deps/vmath/src/vmath.nu`
 : i GROUND_GREEN 7
 : i GROUND_SAND 8
 
+: i GROUND_CLIFF 9
+
 // Inks.
 : i INK_NONE 0
 : i INK_CONTOUR 1
@@ -29,8 +31,8 @@ $ `deps/vmath/src/vmath.nu`
 : i INK_VIOLET 5
 : i INK_HATCH 6
 
-// w × h places; `much`: how much of the ink there is, 0 … 1.
-: MapInks { i w i h ( Vec u ) ground ( Vec u ) ink ( Vec f32 ) much }
+// w × h places; `much`: how much of the ink there is, 0 … 1; `fine`: how many of its places a dot of the picture is wide.
+: MapInks { i w i h ( Vec u ) ground ( Vec u ) ink ( Vec f32 ) much i fine }
 
 : _Mix { i ground i ink f much }
 
@@ -101,7 +103,7 @@ $ `deps/vmath/src/vmath.nu`
         ( vec_push [f32] much # f32 . m much )
         = k + k 1
     }
-    : ~ MapInks o @ MapInks { . im width . im height ground ink much }
+    : ~ MapInks o @ MapInks { . im width . im height ground ink much 1 }
     ( __grounds_under o )
     // (names are written over waters and mires, with a white rim round each letter)
     ( __closed o GROUND_WATER 5 )
@@ -196,3 +198,70 @@ $ `deps/vmath/src/vmath.nu`
 }
 
 @ __fewer i a i b → i { ^ ? < a b a b }
+
+// The same sheet with twice as many places a side. Where contours run two or three dots apart, what lies between them is
+// seen only when their ink is followed between the dots, too.
+@ inks_finer MapInks o → MapInks {
+    : i w . o w
+    : i h . o h
+    : i wide * 2 w
+    : i n * 4 * w h
+    : ~ ( Vec u ) ground ( vec_with_cap [u] n )
+    : ~ ( Vec u ) ink ( vec_with_cap [u] n )
+    : ~ ( Vec f32 ) much ( vec_with_cap [f32] n )
+    // (the contours' ink alone, for that is what is followed)
+    : ~ ( Vec f32 ) brown ( vec_with_cap [f32] * w h )
+    : ~ i k 0
+    ~ < k * w h { ( vec_push [f32] brown ? == # i ( vec_at [u] . o ink k ) INK_CONTOUR ( vec_at [f32] . o much k ) # f32 0.0 ) = k + k 1 }
+    : ( Slice f32 ) b ( slice_from_vec [f32] brown )
+    = k 0
+    ~ < k n {
+        : i x % k wide
+        : i y / k wide
+        : i x0 / x 2
+        : i y0 / y 2
+        : i q + * y0 w x0
+        ( vec_push [u] ground ( vec_at [u] . o ground q ) )
+        // a quarter of a dot to this side of its middle or to that
+        : f line ( __cubic b w h x0 y0 ? == & x 1 0 -0.25 0.25 ? == & y 1 0 -0.25 0.25 )
+        : i own # i ( vec_at [u] . o ink q )
+        ? & | == own INK_CONTOUR == own INK_NONE > line 0.05 {
+            ( vec_push [u] ink # u INK_CONTOUR )
+            ( vec_push [f32] much # f32 ( f_clamp line 0.0 1.0 ) )
+        } {
+            ( vec_push [u] ink # u ? == own INK_CONTOUR INK_NONE own )
+            ( vec_push [f32] much ? == own INK_CONTOUR # f32 0.0 ( vec_at [f32] . o much q ) )
+        }
+        = k + k 1
+    }
+    ^ @ MapInks { wide * 2 h ground ink much * 2 . o fine }
+}
+
+// What lies `dx`, `dy` of a dot beside the middle of dot (x, y), as Catmull and Rom go.
+@ __cubic ( Slice f32 ) v i w i h i x i y f dx f dy → f {
+    : i bx ? < dx 0.0 - x 1 x
+    : i by ? < dy 0.0 - y 1 y
+    : f tx ? < dx 0.0 + 1.0 dx dx
+    : f ty ? < dy 0.0 + 1.0 dy dy
+    : ~ f sum 0.0
+    : ~ i j 0
+    ~ < j 4 {
+        : i yy ( __within + by - j 1 h )
+        : f wy ( __catmull ty j )
+        : ~ i i0 0
+        ~ < i0 4 { = sum + sum * * wy ( __catmull tx i0 ) # f ( slice_at [f32] v + * yy w ( __within + bx - i0 1 w ) ) = i0 + i0 1 }
+        = j + j 1
+    }
+    ^ sum
+}
+
+@ __within i k i n → i { ^ ? < k 0 0 ? >= k n - n 1 k }
+
+@ __catmull f t i k → f {
+    ^ * 0.5 ?? k {
+        0 → * t - * 2.0 t + 1.0 * t t
+        1 → + 2.0 * * t t - * 3.0 t 5.0
+        2 → * t + 1.0 * t - 4.0 * 3.0 t
+        _ → * * t t - t 1.0
+    }
+}

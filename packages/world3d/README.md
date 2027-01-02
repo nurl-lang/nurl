@@ -103,7 +103,8 @@ lorries turn, two to four kilometres away. M is the map (wheel, + and − or two
 (wheel or a finger turn its dial), and the map does not say where one is. `?seed=…&mode=run&tent=x,z,90` puts the tent at a place, its door to the east.
 
 "From a map" makes a land of the picture of a topographic map with contours every five metres, drawn like the Finnish
-Maastokartta, 0.7 to 8.2 km across. The picture is kept by the server, in the folder that `--maps` names, and its world
+Maastokartta, 0.7 to 8.2 km across. Large stones lie where it has marks for them, and nobody gets up what it draws as a
+cliff. The picture is kept by the server, in the folder that `--maps` names, and its world
 has a link that can be given on. What lies beyond the picture, where it is not square, is its mirror image.
 
 

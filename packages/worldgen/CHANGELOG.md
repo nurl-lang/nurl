@@ -6,7 +6,10 @@
   inside, where lorries can turn; `road_along` lays one along a line that is given, `road_level` makes the ground
   under either even.
 - `given.nu`: `world_given` makes a world of a land that is given, out of a map, say: its lakes get beds, its mires,
-  rock and open ground are as they are told to be, and the rest is worked out as for any other.
+  rock, cliffs and open ground are as they are told to be, and the rest is worked out as for any other.
+- `boulders.nu`: large stones: `boulders_strewn` lays what the ice left and the frost broke off all over a land, alone, in
+  groups, and as fields under its steep places; `boulder_alone`, `boulder_group`, `boulder_field` and `boulders_fallen` lay
+  them where one is told.
 
 ## [0.3.2] — 2027-01-01
 

@@ -32,8 +32,41 @@ $ `src/topomap.nu`
     } {}
 }
 
-// `marred`: with a road, a name and a gap that cut the contours.
-@ drawn b marred → Image {
+// How drawn a map is: as it should be, or with a road, a name and a gap that cut the contours, or with a cliff, stones and
+// the height of its lake.
+: i CLEAN 0
+
+: i MARRED 1
+
+: i TOLD 2
+
+// A number like 101.0, leaning to the left as those of waters do, its point's foot at (x, y).
+@ figure_at inout Image im i x i y i value → v {
+    : f high 14.0
+    : ~ i place 0
+    ~ < place 4 {
+        : i digit ?? place { 0 → % value 10 1 → % / value 10 10 2 → % / value 100 10 _ → / value 1000 }
+        // (a point has a tenth of a figure's height free to its left)
+        : f left - ? == place 0 * 0.383 high * * -0.767 high # f place * 0.1 high
+        : ~ i j -1
+        ~ < j 15 {
+            : ~ i i0 -44
+            ~ < i0 20 {
+                : f down / + 1.5 # f j 16.0
+                : f u / + - # f i0 left * 0.22 - high # f j * 0.767 high
+                // (`i0` is counted from where the point stands)
+                ? & & > u 0.0 < u 1.0 & > down 0.0 < down 1.0 { ( dot im + x i0 + - y 13 j ( v3 0.0 135.0 248.0 ) ( _figure_ink digit u down ) ) } {}
+                = i0 + i0 1
+            }
+            = j + j 1
+        }
+        = place + place 1
+    }
+    : ~ i k 0
+    ~ < k 4 { ( dot im + x % k 2 - y / k 2 ( v3 0.0 135.0 248.0 ) 1.0 ) = k + k 1 }
+}
+
+@ drawn i how → Image {
     : ~ Image im ( image_new WIDE HIGH 3 )
     : ~ i k 0
     ~ < k * WIDE HIGH {
@@ -52,14 +85,30 @@ $ `src/topomap.nu`
         ? ! lake {
             : i level # i ( float_round / h 5.0 )
             : f far / ( float_abs - h * 5.0 # f level ) steep
-            : f wide ? == % level 5 0 1.25 0.65
+            : f wide ? == % level 4 0 1.25 0.65
             ( dot im x y ( v3 181.0 86.0 23.0 ) ( f_clamp - + wide 0.5 far 0.0 1.0 ) )
         } {}
         // the shore
         ( dot im x y ( v3 0.0 135.0 248.0 ) ( f_clamp - 1.1 / ( float_abs - h LAKE ) steep 0.0 1.0 ) )
         = k + k 1
     }
-    ? marred {
+    ? == how TOLD {
+        ( figure_at im 455 346 1010 )
+        // a cliff half way down the long hill's southern side, its teeth below it
+        = k 380
+        ~ < k 480 {
+            : i y ( cliff_row k )
+            ( dot im k - y 1 ( v3_zero ) 0.8 ) ( dot im k y ( v3_zero ) 1.0 ) ( dot im k + y 1 ( v3_zero ) 0.8 )
+            ? == % k 7 3 { ( dot im k + y 2 ( v3_zero ) 1.0 ) ( dot im k + y 3 ( v3_zero ) 1.0 ) ( dot im k + y 4 ( v3_zero ) 1.0 ) } {}
+            = k + k 1
+        }
+        // a stone, and stones
+        = k 0
+        ~ < k 10 { ( dot im + 300 k 420 ( v3_zero ) 1.0 ) ? < k 8 { ( dot im 304 - 420 k ( v3_zero ) 1.0 ) ( dot im 305 - 420 k ( v3_zero ) 1.0 ) } {} = k + k 1 }
+        = k 0
+        ~ < k 25 { ? <= + % k 5 / k 5 4 { ( dot im + 330 % k 5 + 410 / k 5 ( v3_zero ) 1.0 ) } {} = k + k 1 }
+    } {}
+    ? == how MARRED {
         // a name with its white rim, a road right through the land, and a hole where nothing tells
         = k 0
         ~ < k 9 { : i x + 96 * 13 k : ~ i j 0 ~ < j 14 { : ~ i e -3 ~ <= e 4 { ( dot im + x e + 62 j ( v3_all 255.0 ) 1.0 ) = e + e 1 } ( dot im x + 62 j ( v3_zero ) 1.0 ) ( dot im + x 1 + 62 j ( v3_zero ) 1.0 ) = j + j 1 } = k + k 1 }
@@ -80,6 +129,9 @@ $ `src/topomap.nu`
     ^ im
 }
 
+// Where the cliff runs, in column x.
+@ cliff_row i x → i { : ~ i y 122 ~ > ( true_land # f x # f y ) 122.5 { = y + y 1 } ^ y }
+
 // How far the land that was read is from the true one, in the middle over all, the whole lifted by what fits best.
 : Off { f mean f most f lake }
 
@@ -87,35 +139,38 @@ $ `src/topomap.nu`
     : ~ f lift 0.0
     : ~ i n 0
     : ~ i k 0
-    ~ < k * . m w . m h { ? == % k 7 0 { = lift + lift - ( __truth % k . m w / k . m w ) # f ( vec_at [f32] . m height k ) = n + n 1 } {} = k + k 1 }
+    ~ < k * . m w . m h { ? == % k 7 0 { = lift + lift - ( __truth m k ) # f ( vec_at [f32] . m height k ) = n + n 1 } {} = k + k 1 }
     = lift / lift # f n
     : ~ f sum 0.0
     : ~ f most 0.0
     = k 0
     ~ < k * . m w . m h {
-        ? == % k 7 0 { : f d ( float_abs - ( __truth % k . m w / k . m w ) + lift # f ( vec_at [f32] . m height k ) ) = sum + sum d = most ( f_max most d ) } {}
+        ? == % k 7 0 { : f d ( float_abs - ( __truth m k ) + lift # f ( vec_at [f32] . m height k ) ) = sum + sum d = most ( f_max most d ) } {}
         = k + k 1
     }
-    : f lake # f ( vec_at [f32] . m water + * 340 . m w 440 )
+    : f lake # f ( vec_at [f32] . m water ( place m 440 340 ) )
     ^ @ Off { / sum # f n most - + lake lift LAKE }
 }
 
-@ __truth i x i y → f { ^ ( f_max LAKE ( true_land # f x # f y ) ) }
+@ __truth TopoMap m i k → f { : f fine # f . m fine ^ ( f_max LAKE ( true_land - / + 0.5 # f % k . m w fine 0.5 - / + 0.5 # f / k . m w fine 0.5 ) ) }
+
+// The place of a dot of the picture.
+@ place TopoMap m i x i y → i { ^ + * + / . m fine 2 * y . m fine . m w + / . m fine 2 * x . m fine }
 
 @ said f v → s { ^ ( nurl_str_int # i * 100.0 v ) }
 
 @ main → i {
-    : Image clean ( drawn F )
+    : Image clean ( drawn CLEAN )
     : TopoMap a ( topo_read clean 0.0 5.0 )
     : Off oa ( off_by a )
-    ( say == . a metre 4.0 `a map tells by its crosses that a dot is four metres` )
+    ( say == * . a metre # f . a fine 4.0 `a map tells by its crosses that a dot is four metres` )
     ( say & < . oa mean 1.3 < . oa most 7.0 `the land is as it was drawn, 1.3 m off in the middle` )
     ( say < ( float_abs . oa lake ) 4.0 `the lake lies as high as it should` )
     ( say < . a torn 0.03 `and all contours agree` )
-    : i mid + * 340 WIDE 440
-    ( say & & == # i ( vec_at [u] . a ground mid ) GROUND_WATER == # i ( vec_at [u] . a ground + * 290 WIDE 330 ) GROUND_MIRE == # i ( vec_at [u] . a ground + * 130 WIDE 145 ) GROUND_BARE `water, mire and rock are where they are` )
+    : i mid ( place a 440 340 )
+    ( say & & == # i ( vec_at [u] . a ground mid ) GROUND_WATER == # i ( vec_at [u] . a ground ( place a 330 290 ) ) GROUND_MIRE == # i ( vec_at [u] . a ground ( place a 145 130 ) ) GROUND_BARE `water, mire and rock are where they are` )
     ( say == 0 ( vec_len [MapWay] . a ways ) `there are no roads where none are drawn` )
-    : Image marred ( drawn T )
+    : Image marred ( drawn MARRED )
     : TopoMap b2 ( topo_read marred 0.0 5.0 )
     : Off ob ( off_by b2 )
     ( say & < . ob mean 2.0 < . ob most 9.0 `with a road, a name and a hole over the contours it is hardly further off` )
@@ -124,11 +179,25 @@ $ `src/topomap.nu`
     ~ w ways { ? . w main { : i n ( vec_len [V2] . w line ) ? > n longest { = longest n } {} } {} }
     ( say > * 5 longest 400 `and the road is found, from side to side` )
     : TopoMap told ( topo_read clean 2.5 5.0 )
-    ( say == . told metre 2.5 `who knows the scale says it` )
+    ( say == * . told metre # f . told fine 2.5 `who knows the scale says it` )
+    // what is written and drawn besides: the lake's height, a cliff, stones
+    : TopoMap c ( topo_read ( drawn TOLD ) 0.0 5.0 )
+    : f level - # f ( vec_at [f32] . c water ( place c 440 340 ) ) . c sea
+    ( say < ( float_abs - level 101.0 ) 0.01 `the height printed in the lake is read, and the lake lies there` )
+    : i row ( cliff_row 430 )
+    : f above # f ( vec_at [f32] . c height ( place c 430 - row 1 ) )
+    : f below # f ( vec_at [f32] . c height ( place c 430 + row 1 ) )
+    ( say > - above below 6.0 `a cliff falls off to the side of its teeth, higher than anybody climbs` )
+    ( say == # i ( vec_at [u] . c ground ( place c 430 row ) ) GROUND_CLIFF `and its face is bare rock` )
+    : ~ i stones 0
+    : ~ i heaps 0
+    : ( Vec MapMark ) marks . c marks
+    ~ q marks { ? & == . q kind MARK_STONE < ( float_abs - . q x 304.5 ) 2.0 { = stones + stones 1 } {} ? & == . q kind MARK_STONES < ( float_abs - . q x 332.0 ) 2.0 { = heaps + heaps 1 } {} }
+    ( say & & == stones 1 == heaps 1 == 2 ( vec_len [MapMark] marks ) `one stone and one heap of stones are found, where they are` )
     : TopoMap again ( topo_read marred 0.0 5.0 )
     : ~ b same T
     : ~ i k 0
-    ~ < k * WIDE HIGH { ? != ( vec_at [f32] . again height k ) ( vec_at [f32] . b2 height k ) { = same F } {} = k + k 1 }
+    ~ < k * . b2 w . b2 h { ? != ( vec_at [f32] . again height k ) ( vec_at [f32] . b2 height k ) { = same F } {} = k + k 1 }
     ( say same `the same map, the same land` )
     // pictures that are no maps: nothing finite is lost, and nothing breaks
     : ~ b whole T
@@ -151,6 +220,6 @@ $ `src/topomap.nu`
     ~ < k * 700 700 { : i x % % k 700 10 : i y % / k 700 10 : b ink | | | == x 0 == x 1 == x 9 | | == y 0 == y 1 == y 9 : ~ i c 0 ~ < c 3 { ( vec_put [u] . ruled data + * 3 k c # u ? ink 0 255 ) = c + c 1 } = k + k 1 }
     ( say == 0.0 ( topo_scale ruled ) `ruled paper has no scale, and that is soon found out` )
     ( say & > ( nurl_str_len ( topo_refuses ( image_new 40 900 3 ) ) ) 0 == 0 ( nurl_str_len ( topo_refuses clean ) ) `what is too small to be a map is said to be` )
-    ? > g_fail 0 { ( nurl_print `off by, in cm: ` ) ( nurl_print ( said . oa mean ) ) ( nurl_print ` ` ) ( nurl_print ( said . oa most ) ) ( nurl_print ` ` ) ( nurl_print ( said . oa lake ) ) ( nurl_print ` / ` ) ( nurl_print ( said . ob mean ) ) ( nurl_print ` ` ) ( nurl_print ( said . ob most ) ) ( nurl_print `, torn ` ) ( nurl_print ( said . a torn ) ) ( nurl_print `, road ` ) ( nurl_println ( nurl_str_int longest ) ) } {}
+    ? > g_fail 0 { ( nurl_print `off by, in cm: ` ) ( nurl_print ( said . oa mean ) ) ( nurl_print ` ` ) ( nurl_print ( said . oa most ) ) ( nurl_print ` ` ) ( nurl_print ( said . oa lake ) ) ( nurl_print ` / ` ) ( nurl_print ( said . ob mean ) ) ( nurl_print ` ` ) ( nurl_print ( said . ob most ) ) ( nurl_print `, lake at ` ) ( nurl_print ( said level ) ) ( nurl_print ` cliff ` ) ( nurl_print ( said - above below ) ) ( nurl_print ` marks ` ) ( nurl_print ( nurl_str_int ( vec_len [MapMark] marks ) ) ) ( nurl_print `, torn ` ) ( nurl_print ( said . a torn ) ) ( nurl_print `, road ` ) ( nurl_println ( nurl_str_int longest ) ) } {}
     ? == g_fail 0 { ^ 0 } { ( nurl_println `topomap: FAILURES` ) ^ 1 }
 }

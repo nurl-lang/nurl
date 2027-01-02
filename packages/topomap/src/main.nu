@@ -2,7 +2,10 @@
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/args.nu`
+$ `stdlib/std/fs.nu`
 $ `topomap.nu`
+$ `figures.nu`
+$ `marks.nu`
 
 @ main → i {
     : ArgParser ap ( args_new `topomap` `the land out of the picture of a map` )
@@ -12,15 +15,48 @@ $ `topomap.nu`
     ?? ( image_load ( string_data path ) ) {
         F → { ( nurl_eprintln ( image_error ) ) ^ 1 }
         T im → {
-            : MapInks o ( inks_of im )
-            : MapContours co ( contours_of o )
-            ( nurl_print `gaps ` ) ( nurl_print ( nurl_str_int . co gaps ) ) ( nurl_print `, loose ends ` ) ( nurl_println ( nurl_str_int . co loose ) )
-            : ( Vec MapWay ) ways ( ways_of o )
-            ( nurl_print `places a kilometre ` ) ( nurl_print ( nurl_str_int # i ( places_a_kilometre o ) ) ) ( nurl_print `, ways ` ) ( nurl_println ( nurl_str_int ( vec_len [MapWay] ways ) ) )
-            : MapLevels lv ( levels_of o co )
-            ( nurl_print `regions ` ) ( nurl_print ( nurl_str_int ( vec_len [MapRegion] . lv regions ) ) ) ( nurl_print `, torn per mille ` ) ( nurl_println ( nurl_str_int # i * 1000.0 . lv torn ) )
-            : MapLand land ( land_of o co lv 5.0 80.0 )
-            ( __tell_lakes land )
+            : MapInks dots ( inks_of im )
+            : Cliffs cliffs0 ( cliffs_seen im dots )
+            : ( Vec MapWay ) ways ( ways_of dots cliffs0 )
+            : ( Vec Figure ) figures ( figures_of dots )
+            ~ g figures { : ~ String s3 ( string_from `figure ` ) ( string_push_int s3 # i . g x ) ( string_push_str s3 ` ` ) ( string_push_int s3 # i . g y ) ( string_push_str s3 ` ` ) ( string_push_float s3 . g value ) ( nurl_println ( string_data s3 ) ) }
+            : ( Vec MapMark ) marks ( marks_of dots )
+            ~ g marks { : ~ String s3 ( string_from ? == . g kind MARK_STONE `stone ` `stones ` ) ( string_push_int s3 # i . g x ) ( string_push_str s3 ` ` ) ( string_push_int s3 # i . g y ) ( nurl_println ( string_data s3 ) ) }
+            : i km # i ( places_a_kilometre dots )
+            : MapInks o ? > * . dots w . dots h FINE_MOST dots ( inks_finer dots )
+            : Cliffs cliffs ( cliffs_finer cliffs0 . o fine )
+            : MapContours co ( contours_of o cliffs )
+            : MapLevels lv ( levels_of o co cliffs figures 5.0 )
+            : MapLand land ( land_of o co lv cliffs 5.0 80.0 4.75 )
+            : ~ String told ( string_new )
+            ( string_push_str told `contours ` ) ( string_push_int told ( vec_len [MapLine] . co lines ) ) ( string_push_str told `, joins ` ) ( string_push_int told ( vec_len [MapJoin] . co joins ) )
+            ( string_push_str told `, dots a kilometre ` ) ( string_push_int told km ) ( string_push_str told `, ways ` ) ( string_push_int told ( vec_len [MapWay] ways ) )
+            ( string_push_str told `, teeth of cliffs ` ) ( string_push_int told . cliffs teeth )
+            ( string_push_str told `, thick one in ` ) ( string_push_int told . lv every ) ( string_push_str told `, torn per mille ` ) ( string_push_int told # i * 1000.0 . lv torn )
+            ( nurl_println ( string_data told ) )
+            // (a walk along one row, if asked for: each line met, its level, width and length)
+            ? > ( vec_len [String] args ) 4 {
+                : i row ( nurl_str_to_int ( string_data ( vec_at [String] args 4 ) ) )
+                : ~ i q * * row . o fine . o w
+                : i end + q . o w
+                : ~ i was -9
+                ~ < q end {
+                    : i l # i ( vec_at [i32] . co of q )
+                    : i in # i ( vec_at [i32] . lv water q )
+                    : i r ? >= in 0 + in ( vec_len [MapLine] . co lines ) l
+                    ? & != r was != r -1 {
+                        : ~ String s4 ( string_from `at ` )
+                        ( string_push_int s4 / % q . o w . o fine )
+                        ( string_push_str s4 ` line ` ) ( string_push_int s4 r )
+                        ? >= r 0 { ( string_push_str s4 ` level ` ) ( string_push_int s4 + . lv lowest ( vec_at [i] . lv level r ) ) } {}
+                        ? >= l 0 { : MapLine m ( vec_at [MapLine] . co lines l ) ( string_push_str s4 ` wide ` ) ( string_push_float s4 . m wide ) ( string_push_str s4 ` long ` ) ( string_push_int s4 . m long ) ? . m ring { ( string_push_str s4 ` ring` ) } {} } {}
+                        ( nurl_println ( string_data s4 ) )
+                    } {}
+                    = was r
+                    = q + q 1
+                }
+            } {}
+            ( __tell_lakes land . o fine )
             : ~ Image out ( image_new . o w * 2 . o h 3 )
             : ~ f most 0.0
             ~ y . land height { = most ( f_max most # f y ) }
@@ -31,7 +67,7 @@ $ `topomap.nu`
                 : f y # f ( vec_at [f32] . land height k )
                 : f t / - y 80.0 ( f_max 1.0 - most 80.0 )
                 : b wet > # f ( vec_at [f32] . land water k ) 0.0
-                : V3 c ? wet ( v3 40.0 140.0 230.0 ) ? > # i ( vec_at [u] . co on k ) 0 ( v3 60.0 30.0 10.0 ) ( v3 * 255.0 ( f_clamp * 2.0 t 0.0 1.0 ) * 255.0 - 1.0 ( float_abs - * 2.0 t 1.0 ) * 255.0 ( f_clamp - 1.0 * 2.0 t 0.0 1.0 ) )
+                : V3 c ? wet ( v3 40.0 140.0 230.0 ) ? >= # i ( vec_at [i32] . co of k ) 0 ( v3 60.0 30.0 10.0 ) ( v3 * 255.0 ( f_clamp * 2.0 t 0.0 1.0 ) * 255.0 - 1.0 ( float_abs - * 2.0 t 1.0 ) * 255.0 ( f_clamp - 1.0 * 2.0 t 0.0 1.0 ) )
                 ( __dot out k c )
                 // the same land with the sun on it
                 : i x % k w
@@ -47,29 +83,15 @@ $ `topomap.nu`
             : ~ Image seen ( image_new w . o h 3 )
             = k 0
             ~ < k * w . o h {
-                // (a contour whose sides are not a step apart is red, and blue is where regions meet without one)
-                : i on # i ( vec_at [u] . co on k )
-                : i x % k w
-                : i y / k w
-                : ~ i lo 1000000
-                : ~ i hi -1
-                : ~ b meets F
-                : i me # i ( vec_at [i32] . lv of k )
-                : ~ i d 0
-                ~ < d 8 {
-                    : i a + x ( _dx d )
-                    : i b2 + y ( _dy d )
-                    ? ( _in w . o h a b2 ) {
-                        : i r # i ( vec_at [i32] . lv of + * b2 w a )
-                        ? >= r 0 { : i v ( vec_at [i] . lv level r ) ? < v lo { = lo v } {} ? > v hi { = hi v } {} ? & & >= me 0 != r me != v ( vec_at [i] . lv level me ) { = meets T } {} } {}
-                    } {}
-                    = d + d 1
-                }
+                // (each contour by how high it is: the fifth ones dark)
+                : i on # i ( vec_at [i32] . co of k )
                 : V3 ground ( v3_lerp ( v3_all 255.0 ) ( __ground_shade # i ( vec_at [u] . o ground k ) ) 0.5 )
-                ( __dot seen k ? > on 0 ? | < hi 0 == - hi lo 1 ( v3 150.0 130.0 110.0 ) ? == hi lo ( v3 255.0 0.0 200.0 ) ( v3 255.0 0.0 0.0 ) ? meets ( v3 0.0 60.0 255.0 ) ground )
+                ( __dot seen k ? == on -3 ( v3_zero ) ? == on -2 ( v3 255.0 0.0 200.0 ) ? >= on 0 ( __level_shade + . lv lowest ( vec_at [i] . lv level on ) ) ground )
                 = k + k 1
             }
-            ~ a ways { : ( Vec V2 ) line . a line : ~ i j 1 ~ < j ( vec_len [V2] line ) { : V2 p ( vec_at [V2] line - j 1 ) : V2 q ( vec_at [V2] line j ) : ~ i e 0 ~ <= e 8 { : f t / # f e 8.0 ( __dot seen + * # i ( f_lerp . p y . q y t ) w # i ( f_lerp . p x . q x t ) ? . a main ( v3 220.0 0.0 0.0 ) ( v3 0.0 120.0 0.0 ) ) = e + e 1 } = j + j 1 } }
+            ~ a ways { : ( Vec V2 ) line . a line : ~ i j 1 ~ < j ( vec_len [V2] line ) { : V2 p ( vec_at [V2] line - j 1 ) : V2 q ( vec_at [V2] line j ) : ~ i e 0 ~ <= e 8 { : f t / # f e 8.0 ( __dot seen + * . o fine * # i ( f_lerp . p y . q y t ) w * . o fine # i ( f_lerp . p x . q x t ) ? . a main ( v3 220.0 0.0 0.0 ) ( v3 0.0 120.0 0.0 ) ) = e + e 1 } = j + j 1 } }
+            // (the levels as numbers, for whoever wants to go on with them)
+            ? > ( vec_len [String] args ) 3 { : ~ String raw ( string_new ) = k 0 ~ < k * w . o h { ( string_push_int raw # i * 10.0 # f ( vec_at [f32] . land height k ) ) ( string_push_char raw ? == % + k 1 w 0 10 32 ) = k + k 1 } : b _r ?? ( write_file ( string_data ( vec_at [String] args 3 ) ) ( string_data raw ) ) { T _ → T F _ → F } } {}
             ? > ( vec_len [String] args ) 2 { ? ( image_save_png ( string_data ( vec_at [String] args 2 ) ) seen ) {} { ( nurl_eprintln `topomap: the picture could not be written` ) ^ 1 } } {}
             ^ 0
         }
@@ -78,12 +100,15 @@ $ `topomap.nu`
 
 @ __ink_shade i k → V3 { ^ ?? k { 1 → ( v3 200.0 60.0 0.0 ) 2 → ( v3 0.0 0.0 0.0 ) 3 → ( v3 0.0 0.0 255.0 ) 4 → ( v3 255.0 0.0 0.0 ) 5 → ( v3 200.0 0.0 255.0 ) _ → ( v3 120.0 200.0 0.0 ) } }
 
+// Ten hues that come round again every fifty metres.
+@ __level_shade i l → V3 { : f a * 0.6283185307 # f l ^ ( v3 + 120.0 * 120.0 ( float_cos a ) + 110.0 * 110.0 ( float_cos - a 2.1 ) + 120.0 * 120.0 ( float_cos - a 4.2 ) ) }
+
 @ __ground_shade i k → V3 { ^ ?? k { 0 → ( v3 255.0 255.0 255.0 ) 1 → ( v3 0.0 200.0 255.0 ) 2 → ( v3 150.0 220.0 200.0 ) 3 → ( v3 215.0 245.0 235.0 ) 4 → ( v3 170.0 160.0 170.0 ) 5 → ( v3 255.0 200.0 100.0 ) 6 → ( v3 190.0 170.0 60.0 ) 7 → ( v3 220.0 250.0 130.0 ) _ → ( v3 245.0 235.0 190.0 ) } }
 
 @ __dot inout Image im i k V3 c → v { ( vec_put [u] . im data * 3 k # u # i . c x ) ( vec_put [u] . im data + * 3 k 1 # u # i . c y ) ( vec_put [u] . im data + * 3 k 2 # u # i . c z ) }
 
 // Each water: its middle, how large it is, and how high.
-@ __tell_lakes MapLand l → v {
+@ __tell_lakes MapLand l i fine → v {
     : ~ ( Vec u ) left ( vec_zeroed [u] * . l w . l h )
     : ~ i k 0
     ~ < k * . l w . l h { ? > # f ( vec_at [f32] . l water k ) 0.0 { ( vec_put [u] left k # u 1 ) } {} = k + k 1 }
@@ -103,7 +128,7 @@ $ `topomap.nu`
                 = q + q 1
             }
             : i n ( vec_len [i] all )
-            ? > n 60 { : ~ String s2 ( string_from `water ` ) ( string_push_int s2 / sx n ) ( string_push_str s2 ` ` ) ( string_push_int s2 / sy n ) ( string_push_str s2 ` ` ) ( string_push_int s2 n ) ( string_push_str s2 ` ` ) ( string_push_float s2 # f ( vec_at [f32] . l water k ) ) ( nurl_println ( string_data s2 ) ) } {}
+            ? > n * 60 * fine fine { : ~ String s2 ( string_from `water ` ) ( string_push_int s2 / sx * n fine ) ( string_push_str s2 ` ` ) ( string_push_int s2 / sy * n fine ) ( string_push_str s2 ` ` ) ( string_push_int s2 / n * fine fine ) ( string_push_str s2 ` ` ) ( string_push_float s2 # f ( vec_at [f32] . l water k ) ) ( nurl_println ( string_data s2 ) ) } {}
         } {}
         = k + k 1
     }

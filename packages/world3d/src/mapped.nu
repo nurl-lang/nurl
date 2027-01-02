@@ -12,6 +12,7 @@ $ `deps/image/src/image.nu`
 $ `deps/topomap/src/topomap.nu`
 $ `deps/worldgen/src/given.nu`
 $ `deps/worldgen/src/road.nu`
+$ `deps/worldgen/src/boulders.nu`
 $ `fly.nu`
 
 // Seeds are below this, and the numbers of maps above.
@@ -117,6 +118,55 @@ $ `fly.nu`
     ^ ( f_clamp v low high )
 }
 
+// Where a dot of the map lies in its world.
+@ __on_map TopoMap m f x f y → V3 {
+    : f dot * . m metre # f . m fine
+    ^ ( v3 - * dot x * 0.5 * . m metre # f . m w 0.0 - * dot y * 0.5 * . m metre # f . m h )
+}
+
+// Steep faces on a grid have teeth wherever they run aslant to it. Each place on one is made more like those beside it along
+// the face, and not like those above and below: so it loses its teeth and stays as steep as it was.
+@ __evened_along ( Vec f32 ) height0 ( Vec f32 ) lake i n f cell → ( Vec f32 ) {
+    : ~ ( Vec f32 ) height ( mem_dup height0 )
+    // (only the steep places, each by its number: they are few)
+    : ~ ( Vec i ) steep ( vec_new [i] )
+    : ~ i k * 3 n
+    ~ < k * n - n 3 {
+        : i x % k n
+        ? & & > x 2 < x - n 3 < # f ( vec_at [f32] lake k ) -1.0e8 {
+            : f dx - # f ( vec_at [f32] height0 + k 1 ) # f ( vec_at [f32] height0 - k 1 )
+            : f dy - # f ( vec_at [f32] height0 + k n ) # f ( vec_at [f32] height0 - k n )
+            ? > + * dx dx * dy dy * 1.96 * cell cell { ( vec_push [i] steep k ) } {}
+        } {}
+        = k + k 1
+    }
+    : ~ i turn 0
+    ~ < turn 6 {
+        : ( Vec f32 ) was ( mem_dup height )
+        ~ q steep {
+            // (which way the face runs: across its fall, taken over some places, or its own teeth would turn it)
+            : f dx + - # f ( vec_at [f32] was + q 2 ) # f ( vec_at [f32] was - q 2 ) * 0.5 - + # f ( vec_at [f32] was + + q 2 n ) # f ( vec_at [f32] was + - q n 2 ) + # f ( vec_at [f32] was - + q n 2 ) # f ( vec_at [f32] was - - q n 2 )
+            : f dy + - # f ( vec_at [f32] was + q * 2 n ) # f ( vec_at [f32] was - q * 2 n ) * 0.5 - + # f ( vec_at [f32] was + + q * 2 n 1 ) # f ( vec_at [f32] was - + q * 2 n 1 ) + # f ( vec_at [f32] was + - q * 2 n 1 ) # f ( vec_at [f32] was - - q * 2 n 1 )
+            : f long ( f_max 1.0e-6 ( float_sqrt + * dx dx * dy dy ) )
+            : f tx * 1.4 / - 0.0 dy long
+            : f ty * 1.4 / dx long
+            ( vec_put [f32] height q # f32 + * 0.4 # f ( vec_at [f32] was q ) * 0.3 + ( __height_by was n q tx ty ) ( __height_by was n q - 0.0 tx - 0.0 ty ) )
+        }
+        = turn + turn 1
+    }
+    ^ height
+}
+
+// The height a little beside place `q`, by `dx`, `dy` of its steps, less than two.
+@ __height_by ( Vec f32 ) v i n i q f dx f dy → f {
+    : f fx + 2.0 dx
+    : f fy + 2.0 dy
+    : i x0 # i fx
+    : i y0 # i fy
+    : i k + + - q * 2 n * y0 n - x0 2
+    ^ ( f_lerp ( f_lerp # f ( vec_at [f32] v k ) # f ( vec_at [f32] v + k 1 ) - fx # f x0 ) ( f_lerp # f ( vec_at [f32] v + k n ) # f ( vec_at [f32] v + + k n 1 ) - fx # f x0 ) - fy # f y0 )
+}
+
 // The world of a map. The land is a square as wide as the longer side of the picture, which lies in its middle; what the
 // picture does not reach is laid out as its mirror image.
 @ fly_mapped GpuKit kit i id MapKept kept → FlyPack {
@@ -154,19 +204,30 @@ $ `fly.nu`
         : i q + * # i + z 0.5 . m w # i + x 0.5
         ( vec_push [f32] lake ( vec_at [f32] . m water q ) )
         : i g # i ( vec_at [u] . m ground q )
-        ( vec_push [u] ground # u ?? g { 2 → SOIL_BOGGY 6 → SOIL_BOGGY 3 → SOIL_MOIST 4 → SOIL_ROCKY 5 → SOIL_OPEN 7 → SOIL_OPEN 8 → SOIL_OPEN _ → SOIL_ANY } )
+        ( vec_push [u] ground # u ?? g { 2 → SOIL_BOGGY 6 → SOIL_BOGGY 3 → SOIL_MOIST 4 → SOIL_ROCKY 5 → SOIL_OPEN 7 → SOIL_OPEN 8 → SOIL_OPEN 9 → SOIL_CLIFF _ → SOIL_ANY } )
         ( vec_push [u] open # u ? | | == g GROUND_FIELD == g GROUND_GREEN | == g GROUND_SAND == g GROUND_OPEN_MIRE 1 0 )
         = k + k 1
     }
-    : World w ( world_given kit p @ Given { height lake ground } )
+    : World w ( world_given kit p @ Given { ( __evened_along height lake n cell ) lake ground } )
     : ~ ( Vec Road ) roads ( vec_new [Road] )
     ~ a . m ways {
         : ( Vec V2 ) line . a line
         : ~ ( Vec V3 ) way ( vec_new [V3] )
-        ~ q line { ( vec_push [V3] way ( v3 * . m metre - . q x * 0.5 # f . m w 0.0 * . m metre - . q y * 0.5 # f . m h ) ) }
+        ~ q line { ( vec_push [V3] way ( __on_map m . q x . q y ) ) }
         : Road r ( road_along w way ? . a main 5.0 3.4 )
         ( vec_push [Road] roads r )
     }
     ( roads_level w roads )
-    ^ ( _fly_of kit w ( places_of w 0.0 ) roads open ( string_data . kept from ) )
+    : Places people ( places_of w 0.0 )
+    // the stones that the map shows, and what lies under its cliffs
+    : ~ ( Vec Boulder ) stones ( vec_new [Boulder] )
+    : ~ i at 0
+    ~ a . m marks {
+        : V3 q ( __on_map m . a x . a y )
+        : i seed + & id 1048575 * 17 at
+        ? == . a kind MARK_STONE { ( boulder_alone stones w people roads . q x . q z seed ) } { ( boulder_field stones w people roads . q x . q z ( rand_between seed 3 4.5 8.5 ) seed ) }
+        = at + at 1
+    }
+    ( boulders_fallen stones w people roads # i / * . p size . p size 160000.0 )
+    ^ ( _fly_of kit w people roads stones open ( string_data . kept from ) )
 }
