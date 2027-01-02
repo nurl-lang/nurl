@@ -101,14 +101,15 @@ $ `fly.nu`
     ^ @ ?MapKept { T @ MapKept { im metre ? > ( vec_len [String] lines ) 1 ( string_clone ( vec_at [String] lines 1 ) ) ( string_new ) } }
 }
 
-// A place beyond the picture's edge is as far inside it again. (The outermost few rows of it tell nothing of their own.)
-@ __folded f x f wide → f {
+// A place beyond the picture's edge is as far inside it again, and beyond the other edge too. (The outermost few rows of it tell nothing of their own.)
+@ _folded f x f wide → f {
     : f low 3.0
     : f high - wide 4.0
-    : ~ f v x
-    ? < v low { = v - * 2.0 low v } {}
-    ? > v high { = v - * 2.0 high v } {}
-    ^ ( f_clamp v low high )
+    : f long ( f_max 1.0 - high low )
+    // (there and back again, as often as it takes: a narrow picture is laid out many times)
+    : f turns / - x low * 2.0 long
+    : f v * * 2.0 long - turns ( float_floor turns )
+    ^ ( f_clamp + low ? > v long - * 2.0 long v v low high )
 }
 
 // Where a dot of the map lies in its world.
@@ -184,8 +185,8 @@ $ `fly.nu`
     : ~ ( Vec u ) open ( vec_with_cap [u] * n n )
     : ~ i k 0
     ~ < k * n n {
-        : f x ( __folded + * 0.5 # f . m w / - * cell # f % k n half . m metre # f . m w )
-        : f z ( __folded + * 0.5 # f . m h / - * cell # f / k n half . m metre # f . m h )
+        : f x ( _folded + * 0.5 # f . m w / - * cell # f % k n half . m metre # f . m w )
+        : f z ( _folded + * 0.5 # f . m h / - * cell # f / k n half . m metre # f . m h )
         : i x0 # i x
         : i z0 # i z
         : i x1 ? < x0 - . m w 1 + x0 1 x0

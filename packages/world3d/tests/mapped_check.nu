@@ -77,5 +77,15 @@ $ `src/mapped.nu`
         F why → { ( sure F ( string_data why ) ) }
     }
     ( sure ! ( map_is_kept dir 7 ) `a seed is no map` )
+    // a narrow picture is laid out there and back as often as it takes, and never stands still at its edge
+    : ~ b moves T
+    = k -2000
+    ~ < k 2000 {
+        : f here ( _folded # f k 160.0 )
+        : f next ( _folded + 1.0 # f k 160.0 )
+        ? | | < here 3.0 > here 156.0 > ( float_abs - ( float_abs - next here ) 1.0 ) 0.001 { = moves F } {}
+        = k + k 1
+    }
+    ( sure & & moves == ( _folded 40.0 160.0 ) 40.0 == ( _folded -4.0 160.0 ) 10.0 `what lies beyond a narrow picture is its mirror image all the way` )
     ^ ? == g_bad 0 0 1
 }

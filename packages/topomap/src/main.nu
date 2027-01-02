@@ -15,6 +15,8 @@ $ `marks.nu`
     ?? ( image_load ( string_data path ) ) {
         F → { ( nurl_eprintln ( image_error ) ) ^ 1 }
         T im → {
+            : s why ( topo_refuses im )
+            ? > ( nurl_str_len why ) 0 { ( nurl_eprintln why ) ^ 1 } {}
             : MapInks dots ( inks_of im )
             : Cliffs cliffs0 ( cliffs_seen im dots )
             : ( Vec MapWay ) ways ( ways_of dots cliffs0 )
