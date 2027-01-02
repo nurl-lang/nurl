@@ -89,7 +89,7 @@ A step that would be a memory error has no rule in
 A change of a root binding `r` has an effect `e : Eff`. `Eff.kills e hv k`
 ([`A2/Syntax.lean`](A2/Syntax.lean)) says whether it ends a dependency of
 kind `k` on `r`, where `hv` says whether `r`'s elements hold views. The
-order on effects (`Eff.leb`) is partial: `none` is below every effect,
+order on effects (`Eff.leb`) is a preorder, and partial: `none` is below every effect,
 `replace` above every effect, `realloc` and `dropIn` are apart, both below
 `drop`, `dropInAt i` is below `dropIn`, and `dropFld ps` below `drop`, and below `dropFld qs` where each of `ps` lies in one of `qs`.
 
