@@ -429,6 +429,31 @@ $ `src/boulders.nu`
     ( check & & == least 255 <= most 238 > most 150 `a steep hillside is rock, but for a little, and a cliff is all rock` )
 }
 
+// A tarn on a shelf high above a valley: the shelf holds it, and the valley is as deep as it was told to be.
+@ tarn_checks GpuKit kit → v {
+    : ~ Plan p ( plan_new 8 )
+    = . p n 256
+    = . p size 1024.0
+    = . p trees 1000.0
+    = . p snow 5000.0
+    : ~ ( Vec f32 ) height ( vec_new [f32] )
+    : ~ ( Vec f32 ) lake ( vec_new [f32] )
+    : ~ ( Vec u ) ground ( vec_new [u] )
+    : ~ i k 0
+    ~ < k * 256 256 {
+        : f x - * 4.0 # f % k 256 512.0
+        : f z - * 4.0 # f / k 256 512.0
+        : b wet < ( v3_len ( v3 + x 300.0 0.0 z ) ) 50.0
+        // (the shelf ends sixty metres from the water, and a slope of one in one goes down from there)
+        ( vec_push [f32] height # f32 ? wet 300.0 ( f_clamp - 303.0 + x 190.0 100.0 303.0 ) )
+        ( vec_push [f32] lake # f32 ? wet 300.0 -1.0e9 )
+        ( vec_push [u] ground # u SOIL_ANY )
+        = k + k 1
+    }
+    : World w ( world_given kit p @ Given { height lake ground } )
+    ( check & & < ( float_abs - ( world_height w 200.0 0.0 ) 100.0 ) 2.0 < ( float_abs - ( world_height w -100.0 0.0 ) 213.0 ) 3.0 > ( world_depth w -300.0 0.0 ) 2.0 `a valley under a high tarn is as deep as it was told to be` )
+}
+
 // Large stones lie where they can: on dry land that is not too steep, and not where people go.
 @ boulder_checks GpuKit kit → v {
     : ~ Plan p ( plan_new 11 )
@@ -523,6 +548,7 @@ $ `src/boulders.nu`
     ( given_checks kit )
     ( boulder_checks kit )
     ( steep_checks kit )
+    ( tarn_checks kit )
     ( bend_checks kit p )
     // places far apart: the ground under a house is level all the same
     : ~ Plan coarse p

@@ -135,8 +135,10 @@ $ `world.nu`
         : f uneven * rough + ( fbm3 s ( v3_scale at 0.045 ) 4 2.1 0.5 ) * 0.4 ( fbm3 + s 5 ( v3_scale at 0.21 ) 2 2.0 0.5 )
         // (the bed goes down from the shore; the land beside it lies above the water, and further off it may go down again)
         : f bed - lv ( f_min 11.0 + * 0.13 off ( f_min 0.25 * 0.1 off ) )
+        // (that holds the water in, and has nothing to say some thirty metres off)
+        : f dry + y * uneven ( f_smoothstep 2.0 -14.0 off )
         : f bank + lv ? > off -12.0 ( f_min 0.5 * -0.05 off ) + 0.5 * 0.25 + off 12.0
-        ( vec_push [f32] land # f32 ? < lv -1.0e8 + y uneven ? > off 0.0 bed ( f_max bank + y * uneven ( f_smoothstep 2.0 -14.0 off ) ) )
+        ( vec_push [f32] land # f32 ? < lv -1.0e8 + y uneven ? > off 0.0 bed ( f_lerp dry ( f_max bank dry ) ( f_smoothstep -36.0 -12.0 off ) ) )
         = k + k 1
     }
     : Flow w ( flow_of land n cell 0 0.0 )
