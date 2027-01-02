@@ -38,3 +38,5 @@
   on the runs the function hands back none.
   A literal around a closure given to a `sink` parameter builds: in some functions the compiler
   wrote a module that LLVM refused.
+  What an arm of a `?` or `??` bound is released at its end also where the arm's value is a call
+  given a literal or another call: `T w → ( id [B] @ B { p } )` left the matched value to no one.

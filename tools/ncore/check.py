@@ -918,6 +918,7 @@ class FnCheck:
         self.join_lent = set()   # …and the `: ~` ones, which borrow it
         self.called = set()  # the bindings and temporaries that hold a call's result
         self.call_mixed = set()  # the temporaries of calls whose result is the caller's own on some calls
+        self.ret_none = False    # some return hands back an option that holds nothing
         self.ret_fresh = False   # some return hands back a value of the function's own that holds something
         self.temp_none = {}      # a literal temporary -> it is an option's `None`
         self.lit_empty = {}      # a literal temporary -> it owns nothing (nurlc's FX_LIT_EMPTY)
@@ -9178,7 +9179,10 @@ class FnCheck:
                 self.copied_lit_lent(av, rv, line)
             if dest_ty is not None and not self.T.copyable(dest_ty):
                 # (the loans of bindings a literal shows, that the call was given and lent out of)
-                self.lit_lent |= {l for l in av.loans | hloans(av.held) if isinstance(l[0], tuple) and l[0][2:3] == ("lit",)}
+                # (…of a binding that has its value still: one handed back with the literal went with it)
+                self.lit_lent |= {l for l in av.loans | hloans(av.held) if isinstance(l[0], tuple) and l[0][2:3] == ("lit",)
+                                  and not (l in self.loans and st.vals.get(self.loans[l][0][0]) is not None
+                                           and st.vals[self.loans[l][0][0]].own in ("M", "D"))}
             if av.own == "L" and dest_ty is not None and dest_ty[0] == "closure":
                 # a closure a call hands back is its caller's own copy: it
                 # holds what the lent one holds, and is no borrow of where
@@ -9817,8 +9821,8 @@ class FnCheck:
 
     def ret_sink_lent(self, st, av):
         """Does `av`, handed back, still lend by a call a `sink` parameter, of a
-        type with no copy, that this function keeps? It is released on the way
-        out, as a local is."""
+        type with no copy, that this function keeps, on one of the ways here at
+        least? It is released on the way out, as a local is."""
         if (self.fn.ret is None or getattr(self.fn, "is_closure", False) or not self.T.owning(self.fn.ret)
                 or self.T.copyable(self.fn.ret)):
             return False
@@ -9828,7 +9832,7 @@ class FnCheck:
             v = self.loans[l][0][0]
             k = self.pidx.get(v)
             if (k is not None and getattr(self.fn, "ncap", 0) <= k < len(self.fn.modes) and self.fn.modes[k] == "sink"
-                    and st.vals.get(v) is not None and st.vals[v].own == "P"):
+                    and st.vals.get(v) is not None and st.vals[v].own in ("P", "X")):
                 return True
         return False
 
@@ -11428,6 +11432,8 @@ class FnCheck:
                     # `None` hands no storage over, nor does a binding that
                     # was only ever given one)
                     self.ret_fresh = True
+                if op[0] == "v" and not op[2] and self.temp_none.get(op[1]):
+                    self.ret_none = True
                 if op[0] == "v" and self.is_call_mixed(op[1]) and (not op[2] or op[1] in self.call_temps):
                     # (…and a call's result that is the caller's own on some
                     # calls, handed back as it is, or a field read out of the
@@ -11886,6 +11892,11 @@ class FnCheck:
         if res == "lent" and self.ret_fresh:
             # (…and is the caller's own on the calls that made it fresh:
             # what holds it releases it there)
+            mixed = True
+        if (res == "lent" and self.ret_none and self.fn.ret is not None and not self.T.copyable(self.fn.ret)
+                and any(path == () and kind == "handle" for _k, path, kind in lends)):
+            # (…nor is a parameter with no copy handed back where the result is nothing: a
+            # temporary given for it is released on those calls. nurlc's g_fc_ret_none)
             mixed = True
         if self.fn.ret is not None and self.T.is_scalar(self.fn.ret):
             res = "none"
