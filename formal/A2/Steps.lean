@@ -13,7 +13,7 @@ namespace A2
     same memory. -/
 theorem rootKeep_ext {m m' : Mem} (h : ∀ o, m.st o ≠ none → m'.st o = m.st o) (r : Var)
     (hb : BlkLe m.blk m'.blk := by exact BlkLe.of_le fun _ _ h => h) : RootKeep m m' r := by
-  refine ⟨fun n hn => ?_, fun o ho => ⟨o, by rw [h r (by rw [ho]; simp)]; exact ho⟩⟩
+  refine ⟨fun n hn => ?_, fun o ho => by rw [h r (by rw [ho]; simp)]; exact ho⟩
   have hown : ∀ o T, OwnedAt m o T → OwnedAt m' o T := fun o T hT => by
     unfold OwnedAt at *; rw [h o (by rw [hT]; simp)]; exact hT
   rcases hn with ⟨T0, hn, ht⟩ | ⟨v, c, hc, ht, hnode⟩ | ⟨v, d, o', l, hc, ht, hdata⟩ | ⟨v, k, q, hc, ht, hn⟩ |
@@ -377,7 +377,7 @@ theorem ViewAt.of_empty {m : Mem} {y : Var} {k : Kind} {d o l : Nat} {t : Ty}
     (h : ViewAt m ⟨y, k⟩ d o l t) (hy : m.st y = some ⟨true, Option.none⟩) : False := by
   obtain ⟨c, es, _, hl, _, _⟩ := h
   rcases hl with ⟨n0, hn0, _⟩ | ⟨_, _, _, _, _, _, hr⟩
-  · exact hn0.of_empty hy
+  · exact hn0.node.of_empty hy
   · exact ShReach.of_empty hy hr
 
 /-- S2a: ... so the views a moved value stores stay valid, its dependencies
@@ -986,12 +986,13 @@ theorem rhs_arcNewS {m m1 : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (han
         rcases hland with ⟨n0, hrn, hld⟩ | ⟨_, _, hin'⟩
         · rcases hrn with ⟨T', hT', htop⟩ | ⟨_, _, h, _⟩ | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, h, _⟩ | ⟨_, _, h, _⟩
           · rw [hT] at hT'; cases hT'
-            rcases hld with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨_, hb'⟩
+            rcases hld with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨_, h, _⟩ | ⟨_, hb'⟩ | ⟨_, _, h, _⟩
             · cases h
             · cases h
             · cases h
             · cases h
             · exact hb'.sub.trans htop.sub
+            · cases h
           all_goals (rw [hT] at h; cases h)
         · -- AGORA-1180: a tree that holds no share reaches no payload
           exact (hin'.noArc hT hwT hna).elim
@@ -3634,6 +3635,9 @@ theorem rhs_pres {m m1 : Mem} {Γ Γ1 : Ctx} {F : List Var} {r : Rhs} {E : Entry
   | @snd _ _ _ _ f g hy hl hty =>
     cases he with
     | snd hv => exact ⟨RhsPost.same hi, ((out_snd hi hy hl hty hv).setFresh f).setHeldFresh g⟩
+  | @field _ _ _ _ f g hy hl hp hty =>
+    cases he with
+    | field hv _ hx => exact ⟨RhsPost.same hi, ((out_field hi hy hl hp hty hv hx).setFresh f).setHeldFresh g⟩
   | @inl y b Ey Γ1 D hy hly hpa hb hfl =>
     cases he with
     | inl htk =>
@@ -4081,7 +4085,7 @@ theorem viewAt_not_in {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     exact owned_pay_head hi.heap hT hk hsub hsP (i := d) (by simp [Val.head]) (by simp [Val.head])
   have hN : Sub (.node s c' d es') n0 := hk.sub
   obtain ⟨Er, hEr, hroot⟩ := hr
-  rcases hrn with ⟨T0, hown, htop⟩ | ⟨w1, c1, hc, ht1, hnode⟩ | ⟨w1, d1, o1, l1, hc, ht1, hdata⟩ |
+  rcases hrn.node with ⟨T0, hown, htop⟩ | ⟨w1, c1, hc, ht1, hnode⟩ | ⟨w1, d1, o1, l1, hc, ht1, hdata⟩ |
     ⟨w1, k1, q1, hc, ht1, rfl⟩ | ⟨w1, k1, hc, ht1, rfl⟩
   · exact hne (owned_unique hi.heap hown hT (hN.trans htop.sub) hsub (i := d) (by simp [Val.head])
       (by simp [Val.head])).1
@@ -4427,7 +4431,7 @@ theorem rootKeep_rmbor {m : Mem} {p : Var} {w : Option Val} (hp : m.st p = some 
   have hown : ∀ o T, OwnedAt m o T → OwnedAt (m.remove p) o T := fun o T hT => by
     refine ownedAt_remove.mpr ⟨fun h => ?_, hT⟩
     subst h; unfold OwnedAt at hT; rw [hp] at hT; cases hT
-  refine ⟨fun n hn => ?_, fun o ho => ⟨o, by simp [upd_ne _ _ hr, ho]⟩⟩
+  refine ⟨fun n hn => ?_, fun o ho => by simp [upd_ne _ _ hr, ho]⟩
   rcases hn with ⟨T0, hn, ht⟩ | ⟨v, c, hc, ht, hnode⟩ | ⟨v, d, o', l, hc, ht, hdata⟩ | ⟨v, k, q, hc, ht, hn⟩ |
     ⟨v, k, hc, ht, hn⟩
   · exact Or.inl ⟨T0, by simp [upd_ne _ _ hr, hn], ht⟩
@@ -4488,7 +4492,7 @@ theorem reroot_sub {D D' ds : List Dep} (h : D ⊆ D') : reroot p D ds ⊆ reroo
   · exact mem_reroot_of_eq hk (h hd')
 
 theorem lands_notName {k : Kind} {n n0 : Val} (h : Lands k n n0) : k.isName = false := by
-  rcases h with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
+  rcases h with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> rfl
 
 /-- What lands through `p`, a borrowed slot, lands through one of `p`'s own
     dependencies, composed: `p` reaches memory only through them. A3.1: so
@@ -4502,7 +4506,7 @@ theorem reroot_landed (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩)
   rcases hla with ⟨n0, hr, hl⟩ | ⟨hk, hro, hin⟩
   · have hn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => hn k q (lands_share (h ▸ hl))
     obtain ⟨d', hd', hla1⟩ := rootb_lands hh hp hok hr hn0
-    exact ⟨d', hd', hla1.notName, hla1.comp hl⟩
+    exact ⟨d', hd', hla1.notName, hla1.comp hl (hr.ne_fld hp)⟩
   · simp only at hk
     -- AGORA-1158: the payload is reached through a share in a node `p`
     -- reaches, which lands through one of `p`'s dependencies
@@ -4521,8 +4525,8 @@ theorem reroot_arcLanded (hh : HeapOK m) (hp : m.st p = some ⟨false, some w⟩
     (hla : ArcLanded m ⟨p, k⟩ (Val.share k0 q)) :
     ∃ d' ∈ Ep.path ++ Ep.held, d'.kind.isName = false ∧ ArcLanded m ⟨d'.root, comp d'.kind k⟩ (Val.share k0 q) := by
   rcases hla with ⟨n0, hr, hl⟩ | ⟨hk, _, hsr⟩
-  · obtain ⟨d', hd', hla1⟩ := bor_arcLanded hh hp hok hr
-    exact ⟨d', hd', hla1.notName, hla1.comp hl⟩
+  · obtain ⟨d', hd', hla1⟩ := bor_arcLanded hh hp hok hr.node
+    exact ⟨d', hd', hla1.notName, hla1.comp hl (hr.ne_fld hp)⟩
   · simp only at hk
     -- AGORA-1158: the share's block is reached through a share in a node
     -- `p` reaches, which lands through one of `p`'s dependencies
@@ -4543,12 +4547,13 @@ theorem reroot_cellLanded (hh : HeapOK m) (hp : m.st p = some ⟨false, some w�
     (hla : CellLanded m ⟨p, k⟩ c) :
     ∃ d' ∈ Ep.path ++ Ep.held, d'.kind.isName = false ∧ CellLanded m ⟨d'.root, comp d'.kind k⟩ c := by
   obtain ⟨n0, hr, hl⟩ := hla
-  simp only at hr hl
+  have hnf := hr.ne_fld hp
+  simp only at hl
   by_cases hc0 : ∃ c', n0 = .cell c'
   · obtain ⟨c', rfl⟩ := hc0
     have he := lands_cell hl
     cases he
-    rcases hr with ⟨T, h, _⟩ | ⟨_, _, _, _, hn⟩ | ⟨_, _, _, _, _, _, hn⟩ | ⟨_, _, _, _, _, he⟩ |
+    rcases hr.node with ⟨T, h, _⟩ | ⟨_, _, _, _, hn⟩ | ⟨_, _, _, _, _, _, hn⟩ | ⟨_, _, _, _, _, he⟩ |
       ⟨v, k', hc, ht, he⟩
     · rw [hp] at h; cases h
     · obtain ⟨_, _, _, h⟩ := hn.eq; cases h
@@ -4557,11 +4562,11 @@ theorem reroot_cellLanded (hh : HeapOK m) (hp : m.st p = some ⟨false, some w�
     · rw [hp] at hc; cases hc; cases he
       obtain ⟨d', hd', hla1⟩ := valOK_cell hok ht
       obtain ⟨n1, hr1, hl1⟩ := hla1
-      exact ⟨d', hd', CellLanded.notName ⟨n1, hr1, hl1⟩, n1, hr1, lands_comp' hl1 hl⟩
+      exact ⟨d', hd', CellLanded.notName ⟨n1, hr1, hl1⟩, n1, hr1.comp hnf, lands_comp' hl1 hl⟩
   · have hn0 : ∀ k q, n0 ≠ Val.share k q := fun k q h => by
       subst h; have := lands_share hl; scases this
     obtain ⟨d', hd', hla1⟩ := rootb_lands hh hp hok hr hn0
-    exact ⟨d', hd', hla1.notName, CellLanded.of_landed (hla1.comp hl) (hpc c)⟩
+    exact ⟨d', hd', hla1.notName, CellLanded.of_landed (hla1.comp hl (hr.ne_fld hp)) (hpc c)⟩
 
 /-- What depended on `p` in way `k` now depends on what `p` borrowed: of it,
     what `p` reaches in memory (`D`) is enough. -/

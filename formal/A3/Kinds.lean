@@ -293,6 +293,7 @@ theorem EvalR.kinds_of {κ : Nat → Bool} {m m' : Mem} {r : Rhs} {v : Val} {o :
   | snd hy =>
     have hT := hk.st _ _ _ hy
     cases hT with | pair _ h2 => exact ⟨hk, h2.lendOf⟩
+  | field hy _ hx => exact ⟨hk, (KK.sub (fieldAt_sub hx) (hk.st _ _ _ hy)).lendOf⟩
   | inl h1 => obtain ⟨hk1, hv1, _⟩ := hk.takeVal h1; exact ⟨hk1, .inl hv1⟩
   | inr h1 => obtain ⟨hk1, hv1, _⟩ := hk.takeVal h1; exact ⟨hk1, .inr hv1⟩
   | getl hy => have hT := hk.st _ _ _ hy; cases hT with | inl h1 => exact ⟨hk, h1.lendOf⟩

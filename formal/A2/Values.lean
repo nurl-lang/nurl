@@ -285,28 +285,35 @@ theorem InPayOf.noArc {m : Mem} {x : Var} {T n : Val} {τ : Ty} (hT : m.st x = s
 
 /-- What is reached inside a payload stays inside it. -/
 theorem comp_share_lands {k : Kind} {N n0 : Val} (hk : Lands k N n0) : comp .share k = .share := by
-  rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
+  rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> rfl
 
 /-- AGORA-1180: ... and so is what is reached inside a holder's own tree, or
     a payload it reaches. -/
 theorem comp_viaPay_lands {k k0 : Kind} {N n0 : Val} (hk : Lands k N n0) (h : k0.viaPay = true) :
     (comp k0 k).viaPay = true := by
   rcases Kind.viaPay_cases h with rfl | rfl <;>
-    rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
+    rcases hk with ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, rfl, _⟩ | ⟨rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> rfl
+
+/-- AGORA-2256: a dependency composed with a way that names no field is on a
+    field only where it was, so its root puts it as before. -/
+theorem RootAt.comp {m : Mem} {dep : Dep} {n0 : Val} {k : Kind} (h : RootAt m dep n0)
+    (hnf : ∀ p, k ≠ .fld p) : RootAt m ⟨dep.root, A2.comp dep.kind k⟩ n0 := by
+  obtain ⟨r, kd⟩ := dep
+  cases kd <;> cases k <;> first | exact h | exact absurd rfl (hnf _) | exact RootAt.node h | exact RootAt.own h _
 
 /-- What lands in what a dependency lands, in way `k`, lands through it with
     the composed kind. -/
 theorem Landed.comp {m : Mem} {dep : Dep} {N N' : Val} {k : Kind} (h : Landed m dep N)
-    (hk : Lands k N' N) : Landed m ⟨dep.root, comp dep.kind k⟩ N' := by
+    (hk : Lands k N' N) (hnf : ∀ p, k ≠ .fld p := by simp) : Landed m ⟨dep.root, comp dep.kind k⟩ N' := by
   rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hp⟩
-  · exact Or.inl ⟨n0, hr, lands_comp' hl hk⟩
+  · exact Or.inl ⟨n0, hr.comp hnf, lands_comp' hl hk⟩
   · refine Or.inr ⟨?_, hro, hp.sub hk.sub⟩
     exact comp_viaPay_lands hk hs
 
 theorem ArcLanded.comp {m : Mem} {dep : Dep} {N N' : Val} {k : Kind} (h : ArcLanded m dep N)
-    (hk : Lands k N' N) : ArcLanded m ⟨dep.root, comp dep.kind k⟩ N' := by
+    (hk : Lands k N' N) (hnf : ∀ p, k ≠ .fld p := by simp) : ArcLanded m ⟨dep.root, comp dep.kind k⟩ N' := by
   rcases h with ⟨n0, hr, hl⟩ | ⟨hs, hro, hsr⟩
-  · exact Or.inl ⟨n0, hr, lands_comp' hl hk⟩
+  · exact Or.inl ⟨n0, hr.comp hnf, lands_comp' hl hk⟩
   · refine Or.inr ⟨?_, hro, fun k' h' => hsr k' (h'.sub hk.sub)⟩
     exact comp_viaPay_lands hk hs
 
@@ -314,17 +321,17 @@ theorem ArcLanded.comp {m : Mem} {dep : Dep} {N N' : Val} {k : Kind} (h : ArcLan
 theorem derive_lands {m : Mem} {y : Var} {E : Entry} {N N' : Val} {k : Kind}
     (hroot : E.mode.isRoot = true → RootNode m y N)
     (hbor : E.mode.isRoot = false → ∃ dep ∈ E.path, Landed m dep N)
-    (hk : Lands k N' N) (hrk : rootKind E.ty k = k) :
+    (hk : Lands k N' N) (hrk : rootKind E.ty k = k) (hnf : ∀ p, k ≠ .fld p := by simp) :
     ∃ dep ∈ derive y E k, Landed m dep N' := by
   unfold derive
   cases h : E.mode.isRoot with
   | true =>
     simp only [↓reduceIte]
-    exact ⟨_, List.mem_cons_self, Or.inl ⟨N, hroot h, by rw [hrk]; exact hk⟩⟩
+    exact ⟨_, List.mem_cons_self, Or.inl ⟨N, .of_ne (hroot h) (by rw [hrk]; exact hnf), by rw [hrk]; exact hk⟩⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte, List.mem_map]
     obtain ⟨dep, hd, hla⟩ := hbor h
-    exact ⟨_, ⟨dep, hd, rfl⟩, hla.comp hk⟩
+    exact ⟨_, ⟨dep, hd, rfl⟩, hla.comp hk hnf⟩
 
 /-! ### Agora #295: the node a change through a borrow finds -/
 
@@ -343,20 +350,25 @@ theorem MInv.thru_owner {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : En
       WFv (.vec t) (.node t c d es) ∧ NodeOf m x dep.root T t c d es ∧
       (∀ o T' t' c' d' es', NodeOf m x o T' t' c' d' es' →
         o = dep.root ∧ T' = T ∧ t' = t ∧ c' = c ∧ d' = d ∧ es' = es) ∧
-      SharesOK m (.vec t) (.node t c d es) := by
+      SharesOK m (.vec t) (.node t c d es) ∧
+      -- AGORA-2256: a field's loan starts at the whole tree
+      (∀ p, dep.kind = .fld p → n0 = T) := by
   have hos : Ex.mode.ownSlot = false := by rw [hmx]; rfl
   obtain ⟨v, hv, hok⟩ := hi.bor_val hx hl hos (hi.noDyn _ _ hx)
   rw [hty] at hok
   obtain ⟨c, rfl, dep, hdp, hh⟩ := valOK_vec.mp hok
   obtain ⟨d, es, hlan, hw, hvs, hns, hsh⟩ := hh
   have hdm : dep ∈ memDeps Ex.path := List.mem_filter.mpr ⟨hdp, by simp [hlan.notName]⟩
-  obtain ⟨n0, hr, hla⟩ := hlan.root (hnsh dep hdm)
+  obtain ⟨n0, hr, hla⟩ : ∃ n0, RootAt m dep n0 ∧ Lands dep.kind (.node t c d es) n0 := by
+    rcases hlan with h | ⟨h, _⟩
+    · exact h
+    · exact absurd h (hnsh dep hdm)
   obtain ⟨Er, hEr, hEro⟩ := hro dep hdm
   obtain ⟨sl, hsl, _, hso, _⟩ := hi.slotS dep.root Er hEr (hi.noDyn dep.root Er hEr)
   have hsl1 : sl.own = true := by rw [hso, hEro]
   -- an owning root reaches its own tree
   obtain ⟨T, hT, htop⟩ : ∃ T, m.st dep.root = some ⟨true, some T⟩ ∧ Top n0 T := by
-    rcases hr with ⟨T, h, ht⟩ | ⟨_, _, h, _⟩ | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, h, _⟩ | ⟨_, _, h, _⟩
+    rcases hr.node with ⟨T, h, ht⟩ | ⟨_, _, h, _⟩ | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, h, _⟩ | ⟨_, _, h, _⟩
     · exact ⟨T, h, ht⟩
     all_goals rw [hsl] at h; cases h; simp at hsl1
   have hsub : Sub (.node t c d es) T := hla.sub.trans htop.sub
@@ -364,7 +376,9 @@ theorem MInv.thru_owner {m : Mem} {Γ : Ctx} (hi : MInv m Γ) {x : Var} {Ex : En
   have hno : NodeOf m x dep.root T t c d es :=
     ⟨(ha c (hsub.ids c (by simp))).1, (ha d (hsub.ids d (by simp))).1, hT, Or.inr ⟨hv, hsub⟩⟩
   refine ⟨dep, hdm, T, n0, c, d, es, hv, hT, htop, hla, ⟨d, es, hlan, hw, hvs, hns, hsh⟩, hw, hno,
-    fun o T' t' c' d' es' hno' => ?_, hsh⟩
+    fun o T' t' c' d' es' hno' => ?_, hsh, fun p hk => ?_⟩
+  rotate_left
+  · have h1 := hr.fld hk; rw [hT] at h1; cases h1; rfl
   obtain ⟨_, _, hT', hcase⟩ := hno'
   rcases hcase with ⟨rfl, _⟩ | ⟨hv', hsub'⟩
   · rw [hv] at hT'; cases hT'
@@ -411,7 +425,7 @@ theorem Landed.home {m : Mem} {dep : Dep} {t : Ty} {c d : Nat} {es : List Val}
     (∃ x T, m.st x = some ⟨true, some T⟩ ∧ Sub (.node t c d es) T) ∨ InPay m (.node t c d es) := by
   rcases h with ⟨n0, hr, hla⟩ | ⟨_, _, hp⟩
   · have hs := hla.sub
-    rcases hr with ⟨T, hT, htop⟩ | ⟨v, c', _, _, hna⟩ | ⟨v, d', o, l, _, _, hda⟩ |
+    rcases hr.node with ⟨T, hT, htop⟩ | ⟨v, c', _, _, hna⟩ | ⟨v, d', o, l, _, _, hda⟩ |
       ⟨v, k, q, _, _, rfl⟩ | ⟨v, k, _, _, rfl⟩
     · exact Or.inl ⟨dep.root, T, hT, hs.trans htop.sub⟩
     · rcases hna with ⟨x, T, hT, hsT, _⟩ | ⟨k, bl, hk, hsb, _⟩
@@ -1461,7 +1475,7 @@ theorem MInv.root_namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (ha
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+    rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · -- an owner's tree: the owner's, at its top
       have hs1 : Sub (.node t1 c0 d1 es1) T1 := hsn.trans htop.sub
@@ -1474,7 +1488,9 @@ theorem MInv.root_namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (ha
       have hn0 : n0 = .node t c0 d0 es0 := by
         rw [heq] at hsn
         exact (sub_antisymm hsn htop.sub).symm
-      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩
+      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩ | ⟨_, _, _, hpf, hvf, _⟩
+      rotate_right
+      · rw [hn0] at hvf; exact (fieldAt_node hpf hvf).elim
       · exact Or.inl hk
       · exact Or.inr hk
       · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
@@ -1543,7 +1559,7 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+    rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · -- an owner's tree: the owner's, at its top
       have hs1 : Sub (.node t1 c0 d1 es1) T1 := hsn.trans htop.sub
@@ -1556,7 +1572,9 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
       have hn0 : n0 = .node t c0 d0 es0 := by
         rw [heq] at hsn
         exact (sub_antisymm hsn htop.sub).symm
-      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩
+      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩ | ⟨_, _, _, hpf, hvf, _⟩
+      rotate_right
+      · rw [hn0] at hvf; exact (fieldAt_node hpf hvf).elim
       · exact Or.inl hk
       · exact Or.inr hk
       · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
@@ -1578,6 +1596,22 @@ theorem MInv.root_namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) 
       · cases hc
   · exact (hi.heap.notPay hT hc0T (hp.inPay.payAddr hi.heap c0 (by simp [Val.ids]))).elim
 
+/-- AGORA-2256: the way a loan of the owner `x` reaches a node that has the
+    address `c`: for a field's, the address is in that field. -/
+theorem lands_namer {m : Mem} {dep : Dep} {n0 N T : Val} {x : Var} {c : Nat} (hr : RootAt m dep n0)
+    (hla : Lands dep.kind N n0) (hx : dep.root = x) (hT : m.st x = some ⟨true, some T⟩) (hc : c ∈ N.ids) :
+    dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
+      dep.kind = .own ∨ ∃ p, dep.kind = .fld p ∧ ∃ v0, fieldAt p T = some v0 ∧ c ∈ v0.ids := by
+  rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩ | ⟨p, v0, h, _, hv, hs⟩
+  · exact Or.inl h
+  · exact Or.inr (Or.inl h)
+  · exact Or.inr (Or.inr (Or.inl h))
+  · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl h))))
+  · have h1 := hr.fld h
+    rw [hx, hT] at h1; cases h1
+    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨p, h, v0, hv, hs.ids c hc⟩))))
+
 /-- **Who names a node of an owner's tree**: a live borrow whose handle names
     a node of an owner's tree, not frozen, depends on that owner in memory, as
     its handle, its view or a part of it: a borrowed parameter's node lies in
@@ -1587,7 +1621,7 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
     {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {v : Val}
     (hs : m.st y = some ⟨false, some v⟩) (hb : Bare (.href c) v) :
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
-      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p ∧ ∃ v0, fieldAt p T = some v0 ∧ c ∈ v0.ids) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
   obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
@@ -1619,20 +1653,12 @@ theorem MInv.namer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch :
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
-        dep.kind = .own := by
-      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩
-      · exact Or.inl h
-      · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr h)))
-    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+    rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · have hs1 : Sub (.node t1 c d1 es1) T1 := hsn.trans htop.sub
       have hrx : dep.root = x := Classical.byContradiction fun hne =>
         hi.heap.disj _ x T1 _ hne hT1 hT c (hs1.ids c (by simp [Val.ids])) hcT
-      exact ⟨hrx, hk⟩
+      exact ⟨hrx, lands_namer hr hla hrx hT (by simp [Val.ids])⟩
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
@@ -1660,7 +1686,7 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
     {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {v : Val}
     (hs : m.st y = some ⟨false, some v⟩) (hb : Bare (.href c) v) :
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
-      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p ∧ ∃ v0, fieldAt p T = some v0 ∧ c ∈ v0.ids) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
   obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
@@ -1692,20 +1718,12 @@ theorem MInv.namer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanc
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
-        dep.kind = .own := by
-      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩
-      · exact Or.inl h
-      · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr h)))
-    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+    rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · have hs1 : Sub (.node t1 c d1 es1) T1 := hsn.trans htop.sub
       have hrx : dep.root = x := Classical.byContradiction fun hne =>
         hi.heap.disj _ x T1 _ hne hT1 hT c (hs1.ids c (by simp [Val.ids])) hcT
-      exact ⟨hrx, hk⟩
+      exact ⟨hrx, lands_namer hr hla hrx hT (by simp [Val.ids])⟩
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
@@ -1728,7 +1746,7 @@ theorem MInv.viewer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch 
     {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {o l : Nat}
     (hs : m.st y = some ⟨false, some (.view c o l)⟩) :
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
-      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p ∧ ∃ v0, fieldAt p T = some v0 ∧ c ∈ v0.ids) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
   obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
@@ -1763,20 +1781,12 @@ theorem MInv.viewer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (hanch 
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
-        dep.kind = .own := by
-      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩
-      · exact Or.inl h
-      · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr h)))
-    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+    rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · have hs1 : Sub (.node s c1 c es1) T1 := hsn.trans htop.sub
       have hrx : dep.root = x := Classical.byContradiction fun hne =>
         hi.heap.disj _ x T1 _ hne hT1 hT c (hs1.ids c (by simp [Val.ids])) hcT
-      exact ⟨hrx, hk⟩
+      exact ⟨hrx, lands_namer hr hla hrx hT (by simp [Val.ids])⟩
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor hi hanch dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
@@ -1802,7 +1812,7 @@ theorem MInv.viewer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (han
     {y : Var} {Ey : Entry} (hy : Γ y = some Ey) (hl : Ey.live = true) {o l : Nat}
     (hs : m.st y = some ⟨false, some (.view c o l)⟩) :
     ∃ dep ∈ Ey.vdeps, dep.root = x ∧ (dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨
-      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own) := by
+      (∃ i, dep.kind = .innerAt i) ∨ dep.kind = .own ∨ ∃ p, dep.kind = .fld p ∧ ∃ v0, fieldAt p T = some v0 ∧ c ∈ v0.ids) := by
   have hm := hi.bor_mode hy hs
   have hos : Ey.mode.ownSlot = false := by rcases hm with h | h <;> rw [h] <;> rfl
   obtain ⟨w, hw, hok⟩ := hi.bor_val hy hl hos (hi.noDyn _ _ hy)
@@ -1837,20 +1847,12 @@ theorem MInv.viewer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (han
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    have hk : dep.kind = .self ∨ dep.kind = .view ∨ dep.kind = .inner ∨ (∃ i, dep.kind = .innerAt i) ∨
-        dep.kind = .own := by
-      rcases hla with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨i, h, _⟩ | ⟨h, _⟩
-      · exact Or.inl h
-      · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨i, h⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr h)))
-    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+    rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · have hs1 : Sub (.node s c1 c es1) T1 := hsn.trans htop.sub
       have hrx : dep.root = x := Classical.byContradiction fun hne =>
         hi.heap.disj _ x T1 _ hne hT1 hT c (hs1.ids c (by simp [Val.ids])) hcT
-      exact ⟨hrx, hk⟩
+      exact ⟨hrx, lands_namer hr hla hrx hT (by simp [Val.ids])⟩
     · obtain ⟨Er, hEr, hrbm⟩ := hrb ⟨w', hc'⟩
       exact (hfz n0 hsn (rootb_anchor_ne hi hanch hxa dep.root Er n0 hEr hrbm
         (Or.inr (Or.inl ⟨w', c', hc', ht', hna⟩)) (by
@@ -1912,7 +1914,7 @@ theorem MInv.root_viewer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (h
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+    rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · -- an owner's tree: the owner's, at its top
       have hs1 : Sub (.node s c1 d0 es1) T1 := hsn.trans htop.sub
@@ -1925,7 +1927,9 @@ theorem MInv.root_viewer {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ) (h
       have hn0 : n0 = .node t c0 d0 es0 := by
         rw [heq] at hsn
         exact (sub_antisymm hsn htop.sub).symm
-      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩
+      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩ | ⟨_, _, _, hpf, hvf, _⟩
+      rotate_right
+      · rw [hn0] at hvf; exact (fieldAt_node hpf hvf).elim
       · exact Or.inl hk
       · exact Or.inr hk
       · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim
@@ -1995,7 +1999,7 @@ theorem MInv.root_viewer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       | dyn => exact absurd hme (hi.noDyn _ Er hEr)
       | rootb => rfl
       | bor => rw [hme] at hro; simp [Mode.isRoot] at hro
-    rcases hr with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
+    rcases hr.node with ⟨T1, hT1, htop⟩ | ⟨w', c', hc', ht', hna⟩ | ⟨w', d', o', l', hc', ht', hda⟩ |
       ⟨w', k, q, _, _, rfl⟩ | ⟨w', k, _, _, rfl⟩
     · -- an owner's tree: the owner's, at its top
       have hs1 : Sub (.node s c1 d0 es1) T1 := hsn.trans htop.sub
@@ -2008,7 +2012,9 @@ theorem MInv.root_viewer_ne {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       have hn0 : n0 = .node t c0 d0 es0 := by
         rw [heq] at hsn
         exact (sub_antisymm hsn htop.sub).symm
-      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩
+      rcases hla with ⟨hk, _⟩ | ⟨hk, _⟩ | ⟨_, hbl⟩ | ⟨_, _, hbl⟩ | ⟨_, hbl⟩ | ⟨_, _, _, hpf, hvf, _⟩
+      rotate_right
+      · rw [hn0] at hvf; exact (fieldAt_node hpf hvf).elim
       · exact Or.inl hk
       · exact Or.inr hk
       · rw [hn0, heq] at hbl; exact (Below.irrefl hbl).elim

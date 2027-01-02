@@ -68,9 +68,14 @@ theorem dropIn_keeps : hits .dropIn false 0 Esw = false := by decide
 theorem drop_would_end : hits .drop false 0 Esw = true := by decide
 
 /-- A struct root keeps `.drop`: its field is lent `.inner` but lies at its
-    top. -/
-theorem struct_root_drops (k : Kind) (s : Bool) :
+    top. (AGORA-2256: a borrow that says which field it is in, `.fld`, has
+    the change end what is in that field or around it, and no more.) -/
+theorem struct_root_drops (k : Kind) (s : Bool) (hk : ∀ p, k ≠ .fld p) :
     (Edit.set (.lit 0) 3).effAt k s (Ty.prod str .int).isVec = .drop := by
+  cases k <;> simp_all [Edit.effAt, Edit.inEff, Ty.isVec]
+
+theorem struct_field_drops_field (p : List Bool) (s : Bool) :
+    (Edit.set (.lit 0) 3).effAt (.fld p) s (Ty.prod str .int).isVec = .dropFld [p] := by
   simp [Edit.effAt, Edit.inEff, Ty.isVec]
 
 end A2.DropInWitness

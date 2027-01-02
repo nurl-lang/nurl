@@ -280,6 +280,7 @@ theorem covers_evalR {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (hc : Covers m)
       unfold PayAddr; rw [h2.blk, h1.blk]; exact hp
   | fst _ => exact Or.inl (hc i hi)
   | snd _ => exact Or.inl (hc i hi)
+  | field _ _ hx => exact Or.inl (hc i hi)
   | inl h1 | inr h1 | pack h1 =>
     rw [h1.alloc] at hi
     rcases hc i hi with ⟨o', U, hU, hiU⟩ | hp

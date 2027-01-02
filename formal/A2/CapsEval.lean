@@ -238,6 +238,9 @@ theorem EvalR.capsInp {m m1 : Mem} {Γ : Ctx} {r : Rhs} {v : Val} {o : Bool} {w 
     | snd => exact hw'
   | fst hv => exact ⟨((h.slot hv).child Child.fst).lend, h⟩
   | snd hv => exact ⟨((h.slot hv).child Child.snd).lend, h⟩
+  | field hv _ hx =>
+    exact ⟨(fieldAt_ind (P := fun u => ValCapsInp u w) (fun _ _ hu => hu.child Child.fst)
+      (fun _ _ hu => hu.child Child.snd) hx (h.slot hv)).lend, h⟩
   | inl h1 =>
     obtain ⟨hv, hm1⟩ := h1.capsInp h
     refine ⟨ValCapsInp.of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_), hm1⟩

@@ -143,7 +143,7 @@ open A2
 
 /-- What a lent binding reads (AGORA-1130): a view of `y`'s elements
     (`slice_from_vec`, `string_data`), a field of the struct `y` (`.fst`,
-    `.snd`), `y` borrowed (a cursor, a borrowed argument), or an element of
+    `.snd`, or one at a path, `.field`, AGORA-2256), `y` borrowed (a cursor, a borrowed argument), or an element of
     the `Vec` or slice `y` (`vec_at`, `slice_at`), or the payload of the enum
     `y` a match lends (`.getl`, `.getr`, AGORA-1196), or a literal's static
     text (`.slit`, AGORA-1243: the constant nurlc binds to an immutable raw
@@ -159,6 +159,7 @@ inductive Lend where
   | view (y : Var)
   | fst (y : Var)
   | snd (y : Var)
+  | field (p : List Bool) (y : Var)
   | borrow (y : Var)
   | at (y : Var) (i : Expr)
   | sat (y : Var) (i : Expr)
@@ -170,6 +171,7 @@ def Lend.rhs : Lend → Rhs
   | .view y => .view y
   | .fst y => .fst y
   | .snd y => .snd y
+  | .field p y => .field p y
   | .borrow y => .borrow y
   | .at y i => .at y i
   | .sat y i => .sat y i
@@ -513,6 +515,7 @@ def SK.ofStmt (regs : Var → List Var) (fregs : Var → Option Var) : Stmt → 
   | .letv x (.view y) s => (SK.ofStmt regs fregs s).map (.letLend x (.view y))
   | .letv x (.fst y) s => (SK.ofStmt regs fregs s).map (.letLend x (.fst y))
   | .letv x (.snd y) s => (SK.ofStmt regs fregs s).map (.letLend x (.snd y))
+  | .letv x (.field p y) s => (SK.ofStmt regs fregs s).map (.letLend x (.field p y))
   | .letv x (.borrow y) s => (SK.ofStmt regs fregs s).map (.letLend x (.borrow y))
   | .letv x (.at y i) s => (SK.ofStmt regs fregs s).map (.letLend x (.at y i))
   | .letv x (.sat y i) s => (SK.ofStmt regs fregs s).map (.letLend x (.sat y i))

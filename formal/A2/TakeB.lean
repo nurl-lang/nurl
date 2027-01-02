@@ -95,7 +95,7 @@ theorem MInv.editB_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     fun d hd => by
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d hd
       exact ⟨Er, hEr, hcan.ownSlot⟩
-  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0⟩ :=
+  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, htop, hla, _, hw0, _, huniq, hsh0, hfl⟩ :=
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
@@ -112,7 +112,7 @@ theorem MInv.editB_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
     | node hes => exact WFv.node fun e he => hes e (List.mem_of_mem_eraseIdx he)
   have hsh' : SharesOK (m.set dep.root ⟨true, some T'⟩) (.vec t) (.node t c d (es.eraseIdx n)) :=
     hsh0.node_sub (fun e he => List.mem_of_mem_eraseIdx he) rfl
-  have hhref := editB_hrefAt (H := Ex.held) hT' (hi.heap.nodup _ _ hT0) htop hla hr hw' hhv hsh'
+  have hhref := editB_hrefAt (H := Ex.held) hT' (hi.heap.nodup _ _ hT0) htop hfl hla hr hw' hhv hsh'
   have hes : ∀ e ∈ es.eraseIdx n, e ∈ es ∨ ∀ i ∈ e.ids, FreshAddr m i := fun e he =>
     Or.inl (List.mem_of_mem_eraseIdx he)
   obtain ⟨hfree, hpfx⟩ := hi.editB_names hx hmx hl hthru hxs hT0 hst hT' hr hes
@@ -124,7 +124,7 @@ theorem MInv.editB_take {m : Mem} {Γ : Ctx} {F : List Var} (hi : MInv m Γ)
       obtain ⟨T1, h1, h2, _⟩ := hi.own_val hEo hlo hcan.ownSlot
       rw [hT0] at h1; cases h1; exact h2
     have hed := effAt_dropE (Edit.effAt_ne_realloc (op := .trunc i) (fun _ h => Edit.noConfusion h)
-      dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec) (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hla
+      dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec) (fun h => by have := hcan.ownSlot; rw [h] at this; cases this) hwT htop hfl hla
     generalize (Edit.trunc i).effAt dep.kind (decide (Eo.ty = Ex.ty)) Eo.rvec = e at hcan hds hed hhs0 ⊢
     exact MInv.edit_dropE hi hanch hEo hoF hcan hds hhs0 hT0 hT' hst (HeapOK.editTake hi.heap hT0 hn hr)
       (HT_selfFree (fun e he => List.mem_of_mem_eraseIdx he) hr) (by simp) hhv hr hw' rfl hsh' hfree hes hed

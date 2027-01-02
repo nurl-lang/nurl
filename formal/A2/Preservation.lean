@@ -410,7 +410,7 @@ theorem takeB_pres {m : Mem} {Γ : Ctx} {F V : List Var} (hi : MInv m Γ) (hanch
     fun d hd => by
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d hd
       exact ⟨Er, hEr, hcan.ownSlot⟩
-  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, _, _, _, hw0, _, huniq, hsh0⟩ :=
+  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, _, _, _, hw0, _, huniq, hsh0, hfl⟩ :=
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
@@ -641,7 +641,7 @@ theorem takeBV_pres {m : Mem} {Γ : Ctx} {F V : List Var} (hi : MInv m Γ) (hanc
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d hd
       exact ⟨Er, hEr, hcan.ownSlot⟩
   obtain ⟨hvs0, hns0⟩ := hi.thru_owner_views hx hmx hl hty hro hthru.noShare hno
-  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, _, _, _, hw0, _, huniq, hsh0⟩ :=
+  obtain ⟨dep, hdm, T0, n0, c0, d0, es0, hxs, hT0, _, _, _, hw0, _, huniq, hsh0, hfl⟩ :=
     hi.thru_owner hx hmx hl hty hro hthru.noShare
   obtain ⟨rfl, rfl, ht', rfl, rfl, rfl⟩ := huniq _ _ _ _ _ _ hno
   subst t'
@@ -3456,10 +3456,10 @@ theorem SameShape.keepB {Γ K : Ctx} {ys : List Var} {x : Var} {Ey : Entry} {tz 
           rootToL_of_not fun d hd => hnd d (by simp [Entry.vdeps, hd])]
       · rw [hvd]
         rw [Entry.moveAllL_vdeps] at hd'
-        rcases rootToL_mem_cases hd' with ⟨h, _⟩ | ⟨_, hnm', w, hw, hdy⟩
+        rcases rootToL_mem_cases hd' with ⟨h, _⟩ | ⟨_, hnm', w, hw, k, hkm, hdy⟩
         · exact h
         · rw [hdb] at hd; rw [hmo] at hos; rw [hty, hmo] at hn
-          exact absurd rfl (hds w hw v E0 h0 hd hos hn _ hdy hnm')
+          exact absurd rfl (hds w hw v E0 h0 hd hos hn _ hdy (by rw [hkm] at hnm'; simpa using hnm'))
   · by_cases hvx : v = x
     · subst hvx; exact ⟨_, keepCtx_xB⟩
     by_cases hvy : v ∈ ys

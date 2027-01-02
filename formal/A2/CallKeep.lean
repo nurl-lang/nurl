@@ -387,7 +387,7 @@ theorem fin_weakerK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args ba
     rw [hS sv hsvr, keepCtx_ne hsvx (by simpa using hsvr), hg]
     simp only [Option.map_some, Option.some.injEq]
     have hm : (ghostE u (base + fn.params.length)).moveAllL [base + fn.params.length] x = ghostE u x := by
-      simp [ghostE, Entry.moveAllL, A2.rootToL, Dep.moveToL, Kind.isName]
+      simp [ghostE, Entry.moveAllL, A2.rootToL, Dep.moveToL, Kind.isName, Kind.moved]
     rw [hm, killE_nohit]
     intro d hd; simp [ghostE, Entry.vdeps, Mode.ownSlot] at hd; subst hd; exact hxr
   have hGx : exitScope (base + fn.params.length) (keepCtx [base + fn.params.length] x Γb Er' Er'.ty []) x =

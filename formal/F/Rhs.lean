@@ -210,6 +210,7 @@ inductive VRhs where
   | pair (y z : Var)            -- a struct literal
   | fst (y : Var)               -- a field read
   | snd (y : Var)
+  | field (p : List Bool) (y : Var)
   | inl (y : Var) (b : Ty)      -- an enum's first variant (`none`: `inl` of a 0)
   | inr (a : Ty) (y : Var)      -- its second (`some y`)
   | takel (y : Var)             -- a match by value on the first variant: the other panics
@@ -232,6 +233,7 @@ def VRhs.erase : VRhs → Rhs
   | .pair y z => .pair y z
   | .fst y => .fst y
   | .snd y => .snd y
+  | .field p y => .field p y
   | .inl y b => .inl y b
   | .inr a y => .inr a y
   | .takel y => .takel y
@@ -360,6 +362,12 @@ def VRhs.eval (m : Mem) : VRhs → Option RVal
   | .snd y => match flatAt m y with
     | some (_, .pair _ w) => some (.ok w false m)
     | _ => none
+  -- (AGORA-2256: a field at a path)
+  | .field p y => match p, flatAt m y with
+    | _ :: _, some (_, v) => match fieldAt p v with
+      | some w => some (.ok w false m)
+      | none => none
+    | _, _ => none
   | .inl y _ => match takeVal m y with
     | some (v, m1) => some (.ok (.inl v) true m1)
     | none => none
@@ -479,6 +487,19 @@ theorem VRhs.eval_sound_blk {m : Mem} {r : VRhs} {v : Val} {o : Bool} {m' : Mem}
       have := EvalR.snd (m := m) hy'
       rw [Val.flat_lend hf.2] at this
       exact ⟨this, Val.simple_of_flat hf.2, rfl⟩
+    · cases h
+  | field p y =>
+    simp only [VRhs.eval] at h; split at h
+    · rename_i b p' o' v1 hy; split at h
+      · rename_i hw; cases h
+        obtain ⟨hy', hf⟩ := flatAt_sound hy
+        have hfw : Val.flat v = true := fieldAt_ind (P := fun u => Val.flat u = true)
+          (fun _ _ h => by simp only [Val.flat, Bool.and_eq_true] at h; exact h.1)
+          (fun _ _ h => by simp only [Val.flat, Bool.and_eq_true] at h; exact h.2) hw hf
+        have := EvalR.field (m := m) hy' (by simp) hw
+        rw [Val.flat_lend hfw] at this
+        exact ⟨this, Val.simple_of_flat hfw, rfl⟩
+      · cases h
     · cases h
   | inl y b =>
     simp only [VRhs.eval] at h; split at h
@@ -652,6 +673,7 @@ theorem VRhs.eval_panic {m : Mem} {r : VRhs} {p : Panic} (h : r.eval m = some (.
   | pair y z => simp only [VRhs.eval] at h; split at h <;> (try split at h) <;> cases h
   | fst y => simp only [VRhs.eval] at h; split at h <;> cases h
   | snd y => simp only [VRhs.eval] at h; split at h <;> cases h
+  | field p y => simp only [VRhs.eval] at h; split at h <;> (try split at h) <;> cases h
   | inl y b => simp only [VRhs.eval] at h; split at h <;> cases h
   | inr a y => simp only [VRhs.eval] at h; split at h <;> cases h
   | new t => simp [VRhs.eval] at h
@@ -696,6 +718,7 @@ def VRhs.rename (ρ : Var → Var) : VRhs → VRhs
   | .pair y z => .pair (ρ y) (ρ z)
   | .fst y => .fst (ρ y)
   | .snd y => .snd (ρ y)
+  | .field p y => .field p (ρ y)
   | .inl y b => .inl (ρ y) b
   | .inr a y => .inr a (ρ y)
   | .takel y => .takel (ρ y)

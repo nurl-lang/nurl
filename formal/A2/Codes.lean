@@ -308,6 +308,9 @@ theorem EvalR.codes {P : Prog} {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he :
     | snd => exact hw
   | fst hv => exact ⟨pkgOK_lend ((h.slot hv).child Child.fst), h⟩
   | snd hv => exact ⟨pkgOK_lend ((h.slot hv).child Child.snd), h⟩
+  | field hv _ hx =>
+    exact ⟨pkgOK_lend (fieldAt_ind (P := PkgOK P) (fun _ _ hu => hu.child Child.fst)
+      (fun _ _ hu => hu.child Child.snd) hx (h.slot hv)), h⟩
   | inl h1 =>
     obtain ⟨hv, hm1⟩ := h1.codes h
     refine ⟨pkgOK_of_children (fun _ _ _ _ _ he => by cases he) (fun e hc => ?_), hm1⟩

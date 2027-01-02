@@ -437,6 +437,7 @@ theorem _root_.A2.EvalR.cellKeep {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h 
     | snd hs => exact h1.cell.2 (h2.cell.1 hs)
   | fst _ => exact CellKeep.setVal x _ hn hst (fun h => nomatch h) (fun _ _ h => h)
   | snd _ => exact CellKeep.setVal x _ hn hst (fun h => nomatch h) (fun _ _ h => h)
+  | field _ _ _ => exact CellKeep.setVal x _ hn hst (fun h => nomatch h) (fun _ _ h => h)
   | inl h1 =>
     exact CellKeep.setVal x _ hn hst (fun _ _ hs => by cases hs with | inl hs => exact h1.cell.1 hs)
       (fun _ _ h => LockHolds.of_blk (TakeVal.blk h1) h)

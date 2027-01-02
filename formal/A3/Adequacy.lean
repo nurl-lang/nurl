@@ -250,6 +250,7 @@ theorem EvalR.mix {m : Mem} {r : Rhs} {res : RRes} (h : EvalR m r res) {D b : Na
   | pair h1 h2 => exact ⟨_, .pair (TakeVal.mix h1 D b) (TakeVal.mix h2 D b), rfl, rfl, rfl⟩
   | fst hy => exact ⟨_, .fst hy, rfl, rfl, rfl⟩
   | snd hy => exact ⟨_, .snd hy, rfl, rfl, rfl⟩
+  | field hy hp hx => exact ⟨_, .field hy hp hx, rfl, rfl, rfl⟩
   | inl h1 => exact ⟨_, .inl (TakeVal.mix h1 D b), rfl, rfl, rfl⟩
   | inr h1 => exact ⟨_, .inr (TakeVal.mix h1 D b), rfl, rfl, rfl⟩
   | getl hy => exact ⟨_, .getl hy, rfl, rfl, rfl⟩

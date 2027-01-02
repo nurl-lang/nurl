@@ -634,6 +634,7 @@ theorem VRhs.eval_inv {m m1 : Mem} {r : VRhs} {v : Val} {o : Bool} (h : SInv m)
     · cases he
   | fst y => simp only [VRhs.eval] at he; split at he <;> first | (cases he; exact ⟨h, rfl⟩) | cases he
   | snd y => simp only [VRhs.eval] at he; split at he <;> first | (cases he; exact ⟨h, rfl⟩) | cases he
+  | field p y => simp only [VRhs.eval] at he; split at he <;> (try split at he) <;> first | (cases he; exact ⟨h, rfl⟩) | cases he
   | inl y b =>
     simp only [VRhs.eval] at he; split at he
     · rename_i v1 m2 h1; cases he; exact takeVal_inv h h1
@@ -891,6 +892,13 @@ theorem VRhs.eval_refs {m m1 : Mem} {r : VRhs} {v : Val} {o : Bool} (he : r.eval
               rw [hy] at h; simpa [Mem.set, upd] using slotRefers_dropLast hl hfe h
           · exact .inl fun B k h => by simpa [Mem.set, upd, hz] using h
         · cases he
+      · cases he
+    · cases he
+  | field p y =>
+    left; intro B k h
+    simp only [VRhs.eval] at he; split at he
+    · split at he
+      · cases he; exact h
       · cases he
     · cases he
   | _ =>

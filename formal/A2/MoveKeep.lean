@@ -100,13 +100,44 @@ theorem MovedInto.inPayOf {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h :
   obtain ⟨k, bl, hk, hs, hr⟩ := hn
   exact ⟨k, bl, by rw [h.blk]; exact hk, hs, h.shReach hr⟩
 
+/-- AGORA-2256: what puts a dependency's value puts it re-rooted: a moved owner's
+    nodes through `w`, in the ways an owner that became a part is reached. -/
+theorem MovedInto.lands {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h : MovedInto m m' ys w T')
+    {d : Dep} {n n0 : Val} (hn : RootAt m d n0) (hl : Lands d.kind n n0) :
+    RootAt m' ⟨if d.root ∈ ys then w else d.root, if d.root ∈ ys then d.kind.moved else d.kind⟩ n0 ∧
+      Lands (if d.root ∈ ys then d.kind.moved else d.kind) n n0 := by
+  obtain ⟨r, k⟩ := d
+  by_cases hr : r ∈ ys
+  · simp only [hr, ↓reduceIte]
+    have h1 := h.rootNode hn.node
+    simp only [hr, ↓reduceIte] at h1
+    refine ⟨.of_ne h1 (by cases k <;> simp [Kind.moved]), ?_⟩
+    cases k with
+    | fld p => exact hl.coarse
+    | _ => exact hl
+  · simp only [hr, ↓reduceIte]
+    refine ⟨?_, hl⟩
+    have h1 := h.rootNode hn.node
+    simp only [hr, ↓reduceIte] at h1
+    cases k with
+    | fld p =>
+      have h2 : m.st r = some ⟨true, some n0⟩ := hn
+      have hrw : r ≠ w := by intro hrw; subst hrw; rw [h.wnone] at h2; cases h2
+      show m'.st r = some ⟨true, some n0⟩
+      rw [h.other r hr hrw]; exact h2
+    | _ => exact h1
+
 /-- **What lands through a dependency lands through it re-rooted.** -/
 theorem MovedInto.landed {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h : MovedInto m m' ys w T')
     {d : Dep} {n : Val} (hl : Landed m d n) : Landed m' (d.moveToL ys w) n := by
   rw [Dep.moveToL_of_notName hl.notName]
   rcases hl with ⟨n0, hn, hla⟩ | ⟨hk, hr, hp⟩
-  · exact .inl ⟨n0, h.rootNode hn, hla⟩
-  · exact .inr ⟨hk, h.rootMem hr, h.inPayOf hp⟩
+  · exact .inl ⟨n0, h.lands hn hla⟩
+  · refine .inr ⟨?_, h.rootMem hr, h.inPayOf hp⟩
+    show (if d.root ∈ ys then d.kind.moved else d.kind).viaPay = true
+    split
+    · rw [Kind.moved_viaPay' _ (Kind.viaPay_cases hk)]; exact hk
+    · exact hk
 
 theorem MovedInto.arcLanded {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h : MovedInto m m' ys w T')
     {d : Dep} {n : Val} (hl : ArcLanded m d n) : ArcLanded m' (d.moveToL ys w) n := by
@@ -116,14 +147,22 @@ theorem MovedInto.arcLanded {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h
     · rcases Kind.viaPay_cases hk with hk | hk <;> rw [hk] <;> rfl
   rw [Dep.moveToL_of_notName hnm]
   rcases hl with ⟨n0, hn, hla⟩ | ⟨hk, hr, hp⟩
-  · exact .inl ⟨n0, h.rootNode hn, hla⟩
-  · exact .inr ⟨hk, h.rootMem hr, fun k hs => h.shReach (hp k hs)⟩
+  · exact .inl ⟨n0, h.lands hn hla⟩
+  · refine .inr ⟨?_, h.rootMem hr, fun k hs => h.shReach (hp k hs)⟩
+    show (if d.root ∈ ys then d.kind.moved else d.kind).viaPay = true
+    split
+    · rw [Kind.moved_viaPay' _ (Kind.viaPay_cases hk)]; exact hk
+    · exact hk
 
 theorem MovedInto.viewAt {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h : MovedInto m m' ys w T')
     {d : Dep} {a o l : Nat} {t : Ty} (hv : ViewAt m d a o l t) : ViewAt m' (d.moveToL ys w) a o l t := by
   obtain ⟨c, es, hk, hl, hle, hw⟩ := hv
   refine ⟨c, es, ?_, h.landed hl, hle, hw⟩
-  rw [Dep.moveToL_of_notName hl.notName]; exact hk
+  rw [Dep.moveToL_of_notName hl.notName]
+  show (if d.root ∈ ys then d.kind.moved else d.kind) ≠ .self
+  split
+  · exact Kind.moved_ne_self hk
+  · exact hk
 
 theorem MovedInto.viewsOK {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (h : MovedInto m m' ys w T')
     {τ : Ty} {V : Val} {H : List Dep} (hv : ViewsOK m τ V H) : ViewsOK m' τ V (rootToL ys w H) := by
@@ -141,7 +180,7 @@ theorem ownWriter_moveToL (cs : List (Var × PMode × Ty)) (ys : List Var) (x : 
   · rename_i h
     obtain ⟨_, hn⟩ := h
     obtain ⟨r, k⟩ := d
-    cases k <;> simp_all [ownWriter, Kind.bound, Kind.isName]
+    cases k <;> simp_all [ownWriter, Kind.bound, Kind.isName, Kind.moved]
   · rfl
 
 theorem rootToL_envDeps (cs : List (Var × PMode × Ty)) (ys : List Var) (x : Var) (H : List Dep) :
@@ -166,7 +205,7 @@ theorem MovedInto.cellLanded {m m' : Mem} {ys : List Var} {w : Var} {T' : Val} (
     {d : Dep} {k : Nat} (hl : CellLanded m d k) : CellLanded m' (d.moveToL ys w) k := by
   obtain ⟨n0, hn, hla⟩ := hl
   rw [Dep.moveToL_of_notName (lands_notName hla)]
-  exact ⟨n0, h.rootNode hn, hla⟩
+  exact ⟨n0, h.lands hn hla⟩
 
 /-- **A value valid through its dependencies is valid through them
     re-rooted** at the owner the move went to. -/
@@ -364,11 +403,11 @@ theorem Reaches.ofKeep (hwf : CtxWF Γ) (hx : Γ x = none) {a b : Var}
       exact ⟨d.root, .dir h0 hd' hnm ho, by rw [ite_eq_right hrx]⟩
     · rw [h0] at hEa; cases hEa
       rw [Entry.moveAllL_vdeps] at hd
-      rcases rootToL_mem_cases hd with ⟨hd, _⟩ | ⟨hr, hnm', w, hw, hdy⟩
+      rcases rootToL_mem_cases hd with ⟨hd, _⟩ | ⟨hr, hnm', w, hw, k, hkm, hdy⟩
       · obtain ⟨Er, hr, _⟩ := hwf.live _ _ h0 hal han d.root (List.mem_map_of_mem hd)
         have hrx : d.root ≠ x := fun h => by rw [h, hx] at hr; cases hr
         exact ⟨d.root, .dir h0 hd hnm ho, by rw [ite_eq_right hrx]⟩
-      · exact ⟨w, .dir h0 hdy hnm' (fun _ h => hay (h ▸ hw)), by rw [ite_eq_left hr]; exact hw⟩
+      · exact ⟨w, .dir h0 hdy (by rw [hkm] at hnm'; simpa using hnm') (fun _ h => hay (h ▸ hw)), by rw [ite_eq_left hr]; exact hw⟩
   | @thru a p b Ep h1 hp hm hl h2 ih1 ih2 =>
     have hpx : p ≠ x := fun h => by rw [h, keepCtx_x] at hp; cases hp; simp [keepE] at hm
     rcases keepCtx_get hp with ⟨h, _⟩ | ⟨_, _, E0, h0, rfl⟩ | ⟨_, _, E0, h0, rfl⟩
@@ -469,12 +508,12 @@ theorem FreshOK.keepB {hf : Bool} (hfr : FreshOK Γ) (hx : Γ x = none) : FreshO
   · simp at hl
   · obtain ⟨hne, hp⟩ := hfr v E0 h0 hl hnt hbor hf
     refine ⟨by simpa [rootToL] using hne, fun d hd => ?_⟩
-    rcases rootToL_mem_cases hd with ⟨hd, _⟩ | ⟨hr, _, w, _, hdy⟩
+    rcases rootToL_mem_cases hd with ⟨hd, _⟩ | ⟨hr, _, w, _, k, hkm, hdy⟩
     · obtain ⟨hk, Er, hr, hfm⟩ := hp d hd
       obtain ⟨Er', h1, h2⟩ := keepCtx_rootB (ys := ys) (Ey := Ey) (tz := tz) (H := H) hx hr
       exact ⟨hk, Er', h1, by rw [h2]; exact hfm⟩
     · obtain ⟨hk, _⟩ := hp _ hdy
-      exact ⟨hk, _, by rw [hr]; exact keepCtx_xB, Or.inl rfl⟩
+      exact ⟨by rw [hkm]; cases k <;> simp_all [Kind.moved], _, by rw [hr]; exact keepCtx_xB, Or.inl rfl⟩
 
 theorem FreshOK.keep (hfr : FreshOK Γ) (hx : Γ x = none) : FreshOK (keepCtx ys x Γ Ey tz H) :=
   hfr.keepB (hf := false) hx
@@ -615,7 +654,7 @@ theorem CleanDeps.unroot {Γ' : Ctx} {Ex : Entry} (hx : Γ' x = some Ex) (hxm : 
     obtain ⟨Ew, h1, h2⟩ := hy _ hr
     refine ⟨Or.inl fun hk => ?_, .own h1 h2⟩
     rcases hs with hs | hs
-    · exact hs hk
+    · exact hs (by show d.kind.moved = .share; rw [Kind.moved_viaPay' _ (Or.inl hk)]; exact hk)
     · exact keep_hollow_x hx hxm hs
 
 /-- AGORA-1173: what names a package in the moved context, before it. -/
@@ -884,7 +923,7 @@ theorem MInv.moveKeepWith {m m' : Mem} {Γ K : Ctx} {ys : List Var} {x : Var} {E
             obtain ⟨Ew, h1, _, h3, _⟩ := hown _ hr
             refine ⟨Or.inl fun hk' => ?_, .own h1 (by rw [h3]; rfl)⟩
             rcases hs with hs | hs
-            · exact hs hk'
+            · exact hs (by show d.kind.moved = .share; rw [Kind.moved_viaPay' _ (Or.inl hk')]; exact hk')
             · exact keep_hollow_x keepCtx_xB rfl hs
         refine hfree i (hi.pkgFree v E0 o vv h0 (Or.inl hl0) (by rw [← hst v hvx hvy]; exact hs) i ?_)
         have hmem : ∀ r T0 t c d es, m'.st r = some ⟨true, some T0⟩ → Sub (.node t c d es) T0 →
@@ -1476,9 +1515,9 @@ theorem DKeep.keepPre (hds : ∀ w ∈ ys, DbindSafe Γ w) : DKeep Γ (keepPre y
   · exact ⟨E0, h0, hdb, hos, hn, fun d hd _ => by simpa [Entry.vdeps] using hd⟩
   · refine ⟨E0, h0, hdb, hos, hn, fun d hd hnm => ?_⟩
     rw [Entry.moveAllL_vdeps] at hd
-    rcases rootToL_mem_cases hd with ⟨hd, _⟩ | ⟨_, hnm', w, hw, hdy⟩
+    rcases rootToL_mem_cases hd with ⟨hd, _⟩ | ⟨_, hnm', w, hw, k, hkm, hdy⟩
     · exact hd
-    · exact absurd rfl (hds w hw v E0 h0 hdb hos hn _ hdy hnm')
+    · exact absurd rfl (hds w hw v E0 h0 hdb hos hn _ hdy (by rw [hkm] at hnm'; simpa using hnm'))
 
 /-- ... and keeps every one. -/
 theorem DStay.keepPre : DStay Γ (keepPre ys x Γ) [] := by
