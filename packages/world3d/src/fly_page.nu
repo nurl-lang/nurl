@@ -444,14 +444,16 @@ const within = (x, [lo, hi]) => step(lo - 0.10, lo + 0.035, x) * (1 - step(hi - 
 // ── what people left ──
 // Dwellings, boats and boards, each a mesh, a place, a turn; and the paths, as pieces by the square they lie in.
 let houses = [], boards = [], ways = new Map(); const WAY = 16, way_key = (x, z) => Math.floor(x / WAY) * 65536 + Math.floor(z / WAY);
+// (in every square that a piece goes through)
+function along(a, b, half) { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4) || 1, all = new Set(); for (let k = 0; k <= n; k++) all.add(way_key(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)); for (const q of all) { if (!ways.has(q)) ways.set(q, []); ways.get(q).push([...a, ...b, half]); } }
 function settle() {
     houses = W.people.map(p => ({ kind: p.kind, x: p.x, z: p.z, turn: p.turn, y: land_at(p.x, p.z) })); boards = []; ways = new Map(); W.things = houses.filter(h => h.kind < 2).map(h => ({ kind: h.kind ? 'lean' : 'hut', at: [h.x, h.z] }));
     for (const line of W.paths) { const at = []; for (let k = 0; k + 1 < line.length; k += 2) at.push([line[k] / 10, line[k + 1] / 10]); W.things.unshift({ at: at[0], line: at }); let gone = 0;
-        for (let k = 0; k + 1 < at.length; k++) { const [a, b] = [at[k], at[k + 1]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); for (const q of new Set([way_key(...a), way_key(...b), way_key((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)])) { if (!ways.has(q)) ways.set(q, []); ways.get(q).push([...a, ...b, 0.32]); }
+        for (let k = 0; k + 1 < at.length; k++) { const [a, b] = [at[k], at[k + 1]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); along(a, b, 0.32);
             // (over wet ground there are boards, end to end)
             for (; gone < l; gone += 3.02) { const x = a[0] + (b[0] - a[0]) * gone / l, z = a[1] + (b[1] - a[1]) * gone / l; if (soil_at(x, z)[1] > 0.74 && land_at(x, z) - reads(Q, x, z) < 0.5) boards.push([x, Math.max(land_at(x, z), reads(Q, x, z) + 0.02) - 0.03, z, Math.atan2(b[0] - a[0], b[1] - a[1])]); } gone -= l; } }
     // the roads, and the logs that wait where one ends
-    for (const r of W.roads) { const l = r.line, at = []; for (let k = 0; k + 1 < l.length; k += 2) at.push([l[k] / 10, l[k + 1] / 10]); W.things.unshift({ at: [r.x, r.z], road: at, round: r.round, wide: r.wide }); for (let k = 0; k + 1 < at.length; k++) { const [a, b] = [at[k], at[k + 1]]; for (const q of new Set([way_key(...a), way_key(...b)])) { if (!ways.has(q)) ways.set(q, []); ways.get(q).push([...a, ...b, r.wide / 2 + 0.2]); } }
+    for (const r of W.roads) { const l = r.line, at = []; for (let k = 0; k + 1 < l.length; k += 2) at.push([l[k] / 10, l[k + 1] / 10]); W.things.unshift({ at: [r.x, r.z], road: at, round: r.round, wide: r.wide }); for (let k = 0; k + 1 < at.length; k++) { along(at[k], at[k + 1], r.wide / 2 + 0.2); }
         if (!r.round) continue; const [a, b] = at.slice(-2), d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = (b[1] - a[1]) / d, v = (a[0] - b[0]) / d, far = r.round + 2.1, x = r.x + u * far, z = r.z + v * far; houses.push({ kind: 5, x, z, turn: Math.atan2(u, v), y: land_at(x, z) }); }
 }
 // Where lorries can turn.
@@ -718,7 +720,7 @@ function pads(dt) {
     const now = 1 - Math.exp(-dt * 40), dx = drawn.x * now, dy = drawn.y * now; drawn.x -= dx; drawn.y -= dy;
     yaw += stick.turn * dt + dx; pitch = clamp(pitch + stick.tilt * dt - dy, -1.55, 1.55);
 }
-addEventListener('wheel', e => { if (document.pointerLockElement === canvas && !map_open() && !held.out) speed = clamp(speed * Math.exp(-e.deltaY * 0.0012), 1.5, 600); }, { passive: true });
+addEventListener('wheel', e => { if (document.pointerLockElement === canvas && !map_open() && !palm.out) speed = clamp(speed * Math.exp(-e.deltaY * 0.0012), 1.5, 600); }, { passive: true });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); alive = false; stop('The graphics card was reset. Load the page again.'); });
 (async () => { await fetch_world(); if (stopped) return; for (const p of programs) p.done(); fixed(); plant(); place(); tree_at = tree_at.slice(); K = K.slice(); raw = null; seen_last = last = performance.now(); if (fit.on) { if (fit.known) set_pace(await screen_pace()); else await fit_now(); } if (stopped) return; alive = true; if (!ask.get('bench')) ping(); if (ask.get('bench')) { bench = { k: 0, n: parseInt(ask.get('bench')) || 1200, at: eye.slice(), gap: [], gpu: [], cpu: [] }; $('sheet').hidden = true; } else { if (ask.get('mode') === 'run') { if (ask.get('at')) set_mode(true); else at_home(); } const on = go_on(); if (ask.get('at')) begin(); else { sheet(); if (on) $('note').textContent += ', from where you were'; if (W.from) $('note').textContent += ' · map: ' + W.from; } } requestAnimationFrame(loop); })();
 </script>

@@ -32,6 +32,12 @@ $ `src/mapped.nu`
     = k 16
     ~ < k 24 { ( vec_put [u] huge k # u ? | == k 16 == k 20 0 ? | == k 18 == k 22 255 255 ) = k + k 1 }
     ( sure ( refused dir huge 4.0 `six million` ) `nor one that says it is far larger than it is` )
+    // nor one with two heads, the small one first: what is told is what would be made room for
+    : ~ ( Vec u ) heads ( vec_new [u] )
+    = k 0
+    ~ < k ( vec_len [u] png ) { ? == k 33 { : ~ i j 8 ~ < j 33 { ( vec_push [u] heads ? & >= j 16 < j 24 ?? j { 18 → # u 12 22 → # u 8 _ → # u 128 } ( vec_at [u] png j ) ) = j + j 1 } } {} ( vec_push [u] heads ( vec_at [u] png k ) ) = k + k 1 }
+    ( sure ( refused dir heads 4.0 `cannot be read` ) `nor one with two heads` )
+    ( sure == 0 ?? ( dir_list dir ) { T all → ( vec_len [String] all ) F _ → 0 } `and nothing is kept of any of them` )
     ?? ( map_keep dir png 4.0 `Land "Survey"\\, 2027` ) {
         T id → {
             ( sure & >= id FIRST_MAP < id 9007199254740992 `a map gets a number that a browser can count to` )

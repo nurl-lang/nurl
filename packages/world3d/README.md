@@ -88,13 +88,15 @@ over a million trees, with more mountains beyond.
 | F | shows and hides the numbers: what a picture takes, how long the way to the server and back is, how the world came |
 
 Flying, one goes through trees but not through the ground. On foot (`R`, or Run on the page;
-`?mode=run`; who begins so, begins in front of a hut) one is 1.70 m tall and has weight: W A S D walk, Shift runs, the right mouse button
+`?mode=run`; who begins so wakes in a tent) one is 1.70 m tall and has weight: W A S D walk, Shift runs, the right mouse button
 or Space jumps: 60 cm up from standing, and some four metres on from a run, a tenth more than somebody fit does.
-Feet hold on slopes up to some 43 degrees; steeper ones one slides down, and off a cliff one falls.
+Feet hold on slopes up to some 43 degrees. Slowly, on hands and feet, one gets up earth of 69 degrees and rock of 51,
+and over what is as high as one's breast; who comes down such places at a run slides, and off a cliff one falls.
 Nobody dies of it: after more than some four metres, or a fast slide, one lies where the ground has
 taken the speed, and gets up after a while, later the harder it was. Trunks and stones are in the way; what has
 fallen is stepped over, and what hangs in a neighbour gone under. C, held, sneaks: animals hear steps, from two
-metres off when one sneaks and from over twenty at a run. N turns the sound off.
+metres off when one sneaks and from over twenty at a run. N turns the sound off. In water one wades, then swims; C, or swimming
+where one looks, dives.
 
 Who begins on foot wakes in a tent. One road leads out of these woods; it comes in over an edge of the land and ends where
 lorries turn, two to four kilometres away. M is the map (wheel, + and − or two fingers make it larger), K the compass
@@ -103,7 +105,7 @@ lorries turn, two to four kilometres away. M is the map (wheel, + and − or two
 "From a map" makes a land of the picture of a topographic map with contours every five metres, drawn like the Finnish
 Maastokartta, 0.7 to 8.2 km across. The picture is kept by the server, in the folder that `--maps` names, and its world
 has a link that can be given on. What lies beyond the picture, where it is not square, is its mirror image.
-where one looks, dives.
+
 
 The map is a topographic one at 1:25 000 (four centimetres of the screen are a kilometre): contours
 every 5 m, water, woods, mires, cliffs, and names for the larger hills and lakes. Where one

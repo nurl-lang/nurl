@@ -15,13 +15,13 @@ function keep_game() {
 }
 // One is put back where one was; whether there was anything to go back to. What the address asks for goes first.
 function go_on() {
-    const g = kept_games().worlds[W.seed]; if (!g || ask.get('at') || ask.get('tent') || ask.get('bench')) return false;
-    set_mode(false); eye = g.at.slice(); yaw = g.yaw; pitch = g.pitch; if (g.sun !== null && !ask.get('sun')) { sun_h = clamp(g.sun, -0.12, 1.15); sun_moved = true; } me.steps = g.steps; me.far = g.far; tale.wake = -1; tale.time = g.time; tale.done = g.done; if (g.tent) pitch_tent(g.tent);
+    const g = kept_games().worlds[W.seed]; if (!g || ask.get('at') || told_tent() || ask.get('bench')) return false;
+    set_mode(false); eye = g.at.slice(); yaw = g.yaw; pitch = g.pitch; if (g.sun !== null && !ask.get('sun')) { sun_h = clamp(g.sun, -0.12, 1.15); sun_moved = true; } me.steps = g.steps; me.far = g.far; tale.wake = -1; if (g.tent) pitch_tent(g.tent); else untold(); tale.time = g.time; tale.done = g.done;
     // (who flew and comes back on foot stands below where they were)
     if (g.feet || ask.get('mode') === 'run') { const [x, , z] = g.feet || g.at; set_mode(true); me.p = [clamp(x, 30 - HALF, HALF - 30), 0, clamp(z, 30 - HALF, HALF - 30)]; me.p[1] = g.feet ? Math.max(g.feet[1], land_at(me.p[0], me.p[2])) : surface_at(me.p[0], me.p[2]); eye = [me.p[0], me.p[1] + EYES, me.p[2]]; }
     went = true; $('again').hidden = false; return true;
 }
-$('again').onclick = () => { const k = kept_games(); delete k.worlds[W.seed]; try { localStorage.setItem(KEEP, JSON.stringify(k)); } catch (e) { } went = false; me.steps = me.far = 0; $('again').hidden = true; sun_h = 0.62; sun_moved = true; if (walking) { set_mode(false); place(); at_home(); } else place(); say('At the beginning'); };
+$('again').onclick = () => { const k = kept_games(); delete k.worlds[W.seed]; try { localStorage.setItem(KEEP, JSON.stringify(k)); } catch (e) { } went = false; untold(); me.steps = me.far = 0; $('again').hidden = true; sun_h = 0.62; sun_moved = true; if (walking) { set_mode(false); place(); at_home(); } else place(); say('At the beginning'); };
 setInterval(() => { if (alive && $('sheet').hidden) keep_game(); }, 4000); addEventListener('pagehide', keep_game); document.addEventListener('visibilitychange', () => { if (document.hidden) keep_game(); });
 </script>
 `

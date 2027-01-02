@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.10] — 2027-01-02
+
+### Fixed
+
+- A PNG with more heads than one, or with something before its head, is refused, as its standard has it. The last head counted: who looked at the first to see how large a picture is before reading it could be misled.
+
 ## [0.8.9] — 2026-12-30
 
 ### Fixed

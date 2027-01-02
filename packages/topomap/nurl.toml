@@ -7,5 +7,5 @@ description = "Reads the land out of the picture of a topographic map, in pure N
 repository = "https://github.com/nurl-lang/nurl"
 
 [dependencies]
-image = { path = "../image", version = "^0.8" }
+image = { path = "../image", version = "^0.8.10" }
 vmath = { path = "../vmath", version = "^0.1" }

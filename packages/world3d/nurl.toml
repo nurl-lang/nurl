@@ -10,7 +10,7 @@ vmath = { path = "../vmath", version = "^0.1" }
 scene3d = { path = "../scene3d", version = "^0.1.3" }
 pathtrace = { path = "../pathtrace", version = "^0.1" }
 gpukit = { path = "../gpukit", version = "^0.13.14" }
-image = { path = "../image", version = "^0.8.9" }
+image = { path = "../image", version = "^0.8.10" }
 http = { path = "../http", version = "^0.7" }
 model3d = { path = "../model3d", version = "^0.1" }
 cli = { path = "../cli", version = "^0.4" }

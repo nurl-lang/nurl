@@ -145,6 +145,11 @@ $ `src/topomap.nu`
         = kind + kind 1
     }
     ( say whole `black, white, noise, stripes and a sea are read to the end` )
+    // ruled paper: a cross at every tenth dot, far more than any map has
+    : ~ Image ruled ( image_new 700 700 3 )
+    = k 0
+    ~ < k * 700 700 { : i x % % k 700 10 : i y % / k 700 10 : b ink | | | == x 0 == x 1 == x 9 | | == y 0 == y 1 == y 9 : ~ i c 0 ~ < c 3 { ( vec_put [u] . ruled data + * 3 k c # u ? ink 0 255 ) = c + c 1 } = k + k 1 }
+    ( say == 0.0 ( topo_scale ruled ) `ruled paper has no scale, and that is soon found out` )
     ( say & > ( nurl_str_len ( topo_refuses ( image_new 40 900 3 ) ) ) 0 == 0 ( nurl_str_len ( topo_refuses clean ) ) `what is too small to be a map is said to be` )
     ? > g_fail 0 { ( nurl_print `off by, in cm: ` ) ( nurl_print ( said . oa mean ) ) ( nurl_print ` ` ) ( nurl_print ( said . oa most ) ) ( nurl_print ` ` ) ( nurl_print ( said . oa lake ) ) ( nurl_print ` / ` ) ( nurl_print ( said . ob mean ) ) ( nurl_print ` ` ) ( nurl_print ( said . ob most ) ) ( nurl_print `, torn ` ) ( nurl_print ( said . a torn ) ) ( nurl_print `, road ` ) ( nurl_println ( nurl_str_int longest ) ) } {}
     ? == g_fail 0 { ^ 0 } { ( nurl_println `topomap: FAILURES` ) ^ 1 }

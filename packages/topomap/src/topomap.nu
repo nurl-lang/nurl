@@ -24,7 +24,7 @@ $ `ways.nu`
 // found, it is taken for 2. Contours are `step` metres apart.
 @ topo_read Image im f metre f step → TopoMap {
     : MapInks o ( inks_of im )
-    : f km ( places_a_kilometre o )
+    : f km ? > metre 0.0 0.0 ( places_a_kilometre o )
     : MapContours c ( contours_of o )
     : MapLevels l ( levels_of o c )
     : MapLand land ( land_of o c l step 80.0 )

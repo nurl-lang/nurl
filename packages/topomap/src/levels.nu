@@ -297,7 +297,7 @@ $ `cliffs.nu`
         } {}
         = start + start 1
     }
-    ( __mended slopes regions borders parent ( __falls of o n ) level )
+    ( __mended slopes regions borders parent ( __falls of o n ) * . o w . o h level )
     : ~ i least 1000000
     ~ l level { ? < l least { = least l } {} }
     = k 0
@@ -448,9 +448,13 @@ $ `cliffs.nu`
     ^ ? == # i ( vec_at [u] moved r ) 0 l + by ? over - 0 l l
 }
 
+// So much is done at most to make the levels of a sheet of so many places agree, some half a minute's work; real sheets
+// take about 250 a place.
+@ __work_for i places → i { ^ ? > places 5000000 3000000000 * 600 places }
+
 // Branches of the tree are lifted and let down as long as all together costs less for it: now every border counts, those
 // that close a ring, too, and the cliffs.
-@ __mended ( Vec ( Vec _Between ) ) slopes ( Vec MapRegion ) regions ( Vec _Border ) borders ( Vec i ) parent0 ( Vec _Falls ) falls inout ( Vec i ) level → v {
+@ __mended ( Vec ( Vec _Between ) ) slopes ( Vec MapRegion ) regions ( Vec _Border ) borders ( Vec i ) parent0 ( Vec _Falls ) falls i places inout ( Vec i ) level → v {
     : i n ( vec_len [MapRegion] regions )
     : ~ ( Vec ( Vec _Side ) ) sides ( vec_with_cap [( Vec _Side )] n )
     ~ < ( vec_len [( Vec _Side )] sides ) n { ( vec_push [( Vec _Side )] sides ( vec_new [_Side] ) ) }
@@ -461,9 +465,11 @@ $ `cliffs.nu`
         ( vec_push [_Side] ( vec_at [( Vec _Side )] sides . e b ) @ _Side { . e a weight 0.0 > . e brook 1 steps } )
     }
     ~ f2 falls { ( vec_push [_Side] ( vec_at [( Vec _Side )] sides . f2 a ) @ _Side { . f2 b 0.0 * 0.55 ( f_min 12.0 # f . f2 teeth ) F 1 } ) }
+    // (`work`: how many neighbours may be looked at for it. Ruled paper and noise would take for ever)
+    : ~ i work ( __work_for places )
     : ~ i round 0
-    ~ < round 14 {
-        ( __lifted slopes sides regions ? == round 0 ( mem_dup parent0 ) ( __some_tree borders level n round ) level )
+    ~ & < round 14 > work 0 {
+        ( __lifted slopes sides regions ? == round 0 ( mem_dup parent0 ) ( __some_tree borders level n round ) level work )
         = round + round 1
     }
 }
@@ -512,8 +518,10 @@ $ `cliffs.nu`
 }
 
 // Each branch of a tree lifted, let down or turned upside down, if all together costs less for it.
-@ __lifted ( Vec ( Vec _Between ) ) slopes ( Vec ( Vec _Side ) ) sides ( Vec MapRegion ) regions ( Vec i ) parent inout ( Vec i ) level → v {
+@ __lifted ( Vec ( Vec _Between ) ) slopes ( Vec ( Vec _Side ) ) sides ( Vec MapRegion ) regions ( Vec i ) parent inout ( Vec i ) level inout i work → v {
     : i n ( vec_len [MapRegion] regions )
+    : ~ ( Vec i ) neighbours ( vec_with_cap [i] n )
+    ~ < ( vec_len [i] neighbours ) n { : i r ( vec_len [i] neighbours ) ( vec_push [i] neighbours + + 2 ( vec_len [_Side] ( vec_at [( Vec _Side )] sides r ) ) ( vec_len [_Between] ( vec_at [( Vec _Between )] slopes r ) ) ) }
     : ~ ( Vec ( Vec i ) ) kids ( vec_with_cap [( Vec i )] n )
     ~ < ( vec_len [( Vec i )] kids ) n { ( vec_push [( Vec i )] kids ( vec_new [i] ) ) }
     : ~ i k 0
@@ -525,7 +533,7 @@ $ `cliffs.nu`
     ~ & more < turn 5 {
         = more F
         = k 0
-        ~ < k n {
+        ~ & < k n > work 0 {
             // what hangs on k, with k; or k by itself
             : ~ i alone 0
             ~ < alone 2 {
@@ -541,6 +549,9 @@ $ `cliffs.nu`
                     ~ e s2 { ? == # i ( vec_at [u] moved . e to ) 0 { = out T ? == # i ( vec_at [u] near . e to ) 0 { ( vec_put [u] near . e to # u 1 ) ( vec_push [i] edge . e to ) } {} } {} }
                     ? & out == # i ( vec_at [u] near x ) 0 { ( vec_put [u] near x # u 1 ) ( vec_push [i] edge x ) } {}
                 }
+                // (a region takes as long to look at as it has neighbours)
+                = work - work ( vec_len [i] branch )
+                ~ x edge { = work - work * 9 ( vec_at [i] neighbours x ) }
                 : ~ f was 0.0
                 ~ x edge { = was + was ( __cost_at slopes sides regions level moved 0 F x ) }
                 : ~ f best - was 0.02

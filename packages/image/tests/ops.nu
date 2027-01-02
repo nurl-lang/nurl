@@ -146,6 +146,22 @@ $ `src/image.nu`
     ( image_blit bg sp3 0 0 )
     ( check == ( image_get bg 0 0 0 ) 0 `blit without alpha overwrites` )
 
+    // ── a PNG has one head, and it comes first ────────────────────────
+    // (the encoder's own file, with its head's 25 bytes once more, or behind the piece after it)
+    : ( Vec u ) png ( png_encode bg )
+    : ~ ( Vec u ) twice ( vec_new [u] )
+    : ~ ( Vec u ) late ( vec_new [u] )
+    : ~ i k 0
+    ~ < k ( vec_len [u] png ) {
+        ? == k 33 { : ~ i j 8 ~ < j 33 { ( vec_push [u] twice ( vec_at [u] png j ) ) = j + j 1 } } {}
+        ( vec_push [u] twice ( vec_at [u] png k ) )
+        ? | < k 8 >= k 33 { ( vec_push [u] late ( vec_at [u] png k ) ) } {}
+        = k + k 1
+    }
+    ( check ?? ( image_decode png ) { T _ → T F → F } `a PNG with its head is read` )
+    ( check ?? ( image_decode twice ) { T _ → F F → T } `one with two heads is not` )
+    ( check ?? ( image_decode late ) { T _ → F F → T } `nor one that does not begin with it` )
+
     ? == g_fail 0 { ( puts `== ops: PASS` ) } { ( puts `== ops: FAIL` ) }
     ^ g_fail
 }

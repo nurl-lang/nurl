@@ -273,6 +273,15 @@ $ `src/given.nu`
                 } {}
                 = k + k 1
             }
+            // (and along its middle every two metres, where the road comes to the place to turn on, too)
+            = k 1
+            ~ < k m {
+                : V3 p ( vec_at [V3] . r line - k 1 )
+                : V3 q ( vec_at [V3] . r line k )
+                : V3 h2 ( v3_lerp p q 0.5 )
+                ? > ( float_abs - ( world_height w . h2 x . h2 z ) ( world_height w . p x . p z ) ) * 0.17 ( v3_dist p h2 ) { = flat F } {}
+                = k + k 1
+            }
             : ~ i c 0
             ~ < c 8 { : f t * 0.7853981634 # f c ? > ( float_abs - ( world_height w + . . r end x * 11.0 ( float_cos t ) + . . r end z * 11.0 ( float_sin t ) ) . . r end y ) 0.25 { = even F } {} = c + c 1 }
         } {}
@@ -319,6 +328,29 @@ $ `src/given.nu`
     : i rock + row # i / + 400.0 512.0 cell
     ( check & & > ( world_wetness w 100.0 -200.0 ) 0.8 < ( world_wetness w 400.0 -200.0 ) 0.4 > # i ( vec_at [u] . w kinds * 4 rock ) 60 `mires are wet, rock is bare and dry` )
     ( check == ( lines_len . w rivers ) 0 `and no river is made up` )
+    // a road cut through a ridge, with its points twenty metres apart: dry, and as steep as it says between them, too
+    : ~ ( Vec V3 ) way ( vec_new [V3] )
+    = k 0
+    ~ < k 20 { ( vec_push [V3] way ( v3 200.0 0.0 - * 20.0 # f k 200.0 ) ) = k + k 1 }
+    : i across + * n 128 # i / + 200.0 512.0 cell
+    = k 0
+    ~ < k n { : i q + * k n % across n : f z - * cell # f k 512.0 ? < ( float_abs z ) 14.0 { : ~ i d -3 ~ <= d 3 { ( vec_put [f32] . w land + q d # f32 + # f ( vec_at [f32] . w land + q d ) 16.0 ) ( vec_put [f32] . w water + q d # f32 - # f ( vec_at [f32] . w land + q d ) 4.0 ) = d + d 1 } } {} = k + k 1 }
+    : Road r ( road_along w way 3.4 )
+    ( road_level w r )
+    : ~ f deepest 0.0
+    : ~ f off 0.0
+    = k 0
+    ~ < k 180 { : f z - * 2.0 # f k 190.0 = deepest ( f_max deepest ( world_depth w 200.0 z ) ) = off ( f_max off ( float_abs - ( world_height w 200.0 z ) ( __road_height r z ) ) ) = k + k 1 }
+    ( check & == deepest 0.0 < off 0.35 `a road through a ridge is dry, and lies as high as it was laid between its points, too` )
+}
+
+// How high a road that runs along z was laid.
+@ __road_height Road r f z → f {
+    : ~ i k 1
+    ~ & < k - ( vec_len [V3] . r line ) 1 < . ( vec_at [V3] . r line k ) z z { = k + k 1 }
+    : V3 a ( vec_at [V3] . r line - k 1 )
+    : V3 b2 ( vec_at [V3] . r line k )
+    ^ ( f_lerp . a y . b2 y ( f_clamp / - z . a z - . b2 z . a z 0.0 1.0 ) )
 }
 
 // Mires: level, wet, dry enough to stand on, and no water has moved for them.

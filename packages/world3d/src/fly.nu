@@ -651,7 +651,15 @@ inline @ __root ( Vec u ) out f x → v { ( vec_push [u] out # u # i + 0.5 * 255
     // (and along the road so far that lorries get by, and round where they turn)
     ~ r roads {
         : ( Vec V3 ) line . r line
-        ~ q line { ( __clear o p n . q x . q z + * 0.5 . r wide 2.6 ) }
+        : ~ i j 1
+        ~ < j ( vec_len [V3] line ) {
+            : V3 a ( vec_at [V3] line - j 1 )
+            : V3 b2 ( vec_at [V3] line j )
+            : i parts + 1 # i * 0.5 ( v3_dist a b2 )
+            : ~ i e 0
+            ~ <= e parts { : V3 q ( v3_lerp a b2 / # f e # f parts ) ( __clear o p n . q x . q z + * 0.5 . r wide 2.6 ) = e + e 1 }
+            = j + j 1
+        }
         : ~ i k ? > . r round 0.0 0 256
         ~ < k 256 {
             : f a * 0.7853981634 # f % k 8

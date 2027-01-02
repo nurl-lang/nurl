@@ -22,8 +22,8 @@ $ `fly_fit.nu`
 
 // The worlds that were made last, the newest at the end, and the seeds of those that wait to be
 // made, the next one first. `now`: the one that is being made (0: none), since `begun`;
-// `took`: how long the last one took, ms (0: none was made yet).
-: _Shelf { ( Vec i ) seeds ( Vec ( Vec u ) ) worlds ( Vec i ) awaited i now i begun i took }
+// `took`: how long the last one took, ms (0: none was made yet). `broken`: those whose map could not be read.
+: _Shelf { ( Vec i ) seeds ( Vec ( Vec u ) ) worlds ( Vec i ) awaited ( Vec i ) broken i now i begun i took }
 
 // So many worlds are kept, of some 20 MB each.
 : i KEPT 3
@@ -76,13 +76,15 @@ $ `fly_fit.nu`
             = . m begun ( monotonic_ns )
             ^ next
         } )
-        : ( Vec u ) made ( fly_wire ? < want FIRST_MAP ( fly_world kit ( fly_plan want ) ) ?? ( map_kept ( string_data maps ) want ) { T kept → ( fly_mapped kit want kept ) F → ( fly_world kit ( fly_plan 1 ) ) } )
+        : ?( Vec u ) made ? < want FIRST_MAP @ ?( Vec u ) { T ( fly_wire ( fly_world kit ( fly_plan want ) ) ) } ?? ( map_kept ( string_data maps ) want ) { T kept → @ ?( Vec u ) { T ( fly_wire ( fly_mapped kit want kept ) ) } F → @ ?( Vec u ) { F } }
         // (it is on the shelf before the next one begins)
         ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
             = . m took / - ( monotonic_ns ) . m begun 1000000
             = . m now 0
-            ( vec_push [i] . m seeds want )
-            ( vec_push [( Vec u )] . m worlds made )
+            ?? made {
+                T world → { ( vec_push [i] . m seeds want ) ( vec_push [( Vec u )] . m worlds world ) }
+                F → { ( vec_push [i] . m broken want ) ? > ( vec_len [i] . m broken ) 100 { : ?i _b2 ( vec_remove [i] . m broken 0 ) } {} }
+            }
             ? > ( vec_len [i] . m seeds ) KEPT { : ?i _s ( vec_remove [i] . m seeds 0 ) : ?( Vec u ) _w ( vec_remove [( Vec u )] . m worlds 0 ) } {}
         } )
     }
@@ -106,7 +108,7 @@ $ `fly_fit.nu`
     ? ( gk_ok kit ) {} { ( nurl_eprintln `world3d: no graphics card, and no C++ compiler to do without one` ) ^ 1 }
     : String page ( __page seed )
     : String here ( asked_names host names )
-    : ( Locked _Shelf ) shelf ( locked_new [_Shelf] @ _Shelf { ( vec_new [i] ) ( vec_new [( Vec u )] ) ( vec_new [i] ) 0 0 0 } )
+    : ( Locked _Shelf ) shelf ( locked_new [_Shelf] @ _Shelf { ( vec_new [i] ) ( vec_new [( Vec u )] ) ( vec_new [i] ) ( vec_new [i] ) 0 0 0 } )
     // (one world at a time is made, on a thread that does nothing else: who asks for a page, or for a
     // world that is there, is answered meanwhile)
     : ( Locked _Shelf ) shelf2 ( Locked_share [_Shelf] shelf )
@@ -136,12 +138,12 @@ $ `fly_fit.nu`
         : ~ String word ( string_from `none` )
         ( locked_update [_Shelf] shelf \ inout _Shelf m → v {
             : i k ( __index_of . m seeds want )
-            ? >= k 0 { = status 200 = world ( mem_dup ( vec_at [( Vec u )] . m worlds k ) ) } {
-                ? == . m now want {
-                    = word ( string_from `making ` )
-                    ( string_push_int word / - ( monotonic_ns ) . m begun 1000000 ) ( string_push_char word 32 ) ( string_push_int word . m took )
-                } { ? >= ( __index_of . m awaited want ) 0 { = word ( string_from `waiting` ) } {} }
-            }
+            ? >= k 0 { = status 200 = world ( mem_dup ( vec_at [( Vec u )] . m worlds k ) ) } { ? >= ( __index_of . m broken want ) 0 { = status 422 = word ( string_from `the map of this world cannot be read any more` ) } {
+                    ? == . m now want {
+                        = word ( string_from `making ` )
+                        ( string_push_int word / - ( monotonic_ns ) . m begun 1000000 ) ( string_push_char word 32 ) ( string_push_int word . m took )
+                    } { ? >= ( __index_of . m awaited want ) 0 { = word ( string_from `waiting` ) } {} }
+                } }
         } )
         : HttpResponse r ( response_new status )
         ? == status 200 { ( response_set_body_bytes r world ) } { ( response_set_body_str r ( string_data word ) ) }

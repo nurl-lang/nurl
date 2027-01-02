@@ -58,6 +58,9 @@ $ `contours.nu`
     ^ all
 }
 
+// Maps have a few dozen crosses; what has more is ruled paper, or worse.
+: i CROSSES_MOST 2000
+
 // How many places a kilometre is, by the crosses that maps have at every one; 0 where there are none.
 @ places_a_kilometre MapInks o → f {
     : i w . o w
@@ -78,7 +81,7 @@ $ `contours.nu`
                     = d + d 2
                 }
                 : b clear & & ! ( __dark o + * - y 5 w - x 5 ) ! ( __dark o + * - y 5 w + x 5 ) & ! ( __dark o + * + y 5 w - x 5 ) ! ( __dark o + * + y 5 w + x 5 )
-                ? & == arms 4 clear { ( vec_push [i] at + * y w x ) } {}
+                ? & == arms 4 clear { ( vec_push [i] at + * y w x ) ? > ( vec_len [i] at ) CROSSES_MOST { ^ 0.0 } {} } {}
             } {}
             = x + x 1
         }

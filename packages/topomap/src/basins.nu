@@ -146,7 +146,9 @@ $ `contours.nu`
     ~ < turn 8 {
         : f most_line ?? turn { 0 → 0.0 1 → 0.08 2 → 0.2 3 → 0.4 4 → 0.65 5 → 0.95 6 → 1.25 _ → 1.6 }
         : ~ b more T
-        ~ more {
+        : ~ i passes 0
+        ~ & more < passes 120 {
+            = passes + passes 1
             = more F
             : ( Vec _Joint ) now ( __gathered joints up many )
             = joints ( mem_dup now )

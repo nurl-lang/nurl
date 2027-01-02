@@ -43,7 +43,7 @@ $ `topomap.nu`
                 ( __dot out + k * w . o h ? wet ( v3 90.0 160.0 220.0 ) ( v3_all * 255.0 light ) )
                 = k + k 1
             }
-            : b _w ( image_save_png ( string_data ( vec_at [String] args 1 ) ) out )
+            ? ( image_save_png ( string_data ( vec_at [String] args 1 ) ) out ) {} { ( nurl_eprintln `topomap: the picture could not be written` ) ^ 1 }
             : ~ Image seen ( image_new w . o h 3 )
             = k 0
             ~ < k * w . o h {
@@ -70,7 +70,7 @@ $ `topomap.nu`
                 = k + k 1
             }
             ~ a ways { : ( Vec V2 ) line . a line : ~ i j 1 ~ < j ( vec_len [V2] line ) { : V2 p ( vec_at [V2] line - j 1 ) : V2 q ( vec_at [V2] line j ) : ~ i e 0 ~ <= e 8 { : f t / # f e 8.0 ( __dot seen + * # i ( f_lerp . p y . q y t ) w # i ( f_lerp . p x . q x t ) ? . a main ( v3 220.0 0.0 0.0 ) ( v3 0.0 120.0 0.0 ) ) = e + e 1 } = j + j 1 } }
-            ? > ( vec_len [String] args ) 2 { : b _v ( image_save_png ( string_data ( vec_at [String] args 2 ) ) seen ) } {}
+            ? > ( vec_len [String] args ) 2 { ? ( image_save_png ( string_data ( vec_at [String] args 2 ) ) seen ) {} { ( nurl_eprintln `topomap: the picture could not be written` ) ^ 1 } } {}
             ^ 0
         }
     }

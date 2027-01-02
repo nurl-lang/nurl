@@ -10,13 +10,16 @@
 // ── the tale ──
 const tale = { tent: null, wake: -1, done: false, time: 0, look: 0, hush: 0 }, WAKES = 4.8;
 function tell(words, secs) { const t = $('tale'); t.textContent = words; t.classList.add('on'); clearTimeout(tale.hush); tale.hush = setTimeout(() => t.classList.remove('on'), secs * 1000); }
+// Where the address says that the tent stands: ?tent=x,z and which way its door looks, in degrees from the north.
+function told_tent() { const t = (ask.get('tent') || '').split(','), v = t.map(Number); return t.length >= 2 && t.every(s => s.trim() !== '') && v.every(Number.isFinite) && Math.max(Math.abs(v[0]), Math.abs(v[1])) < HALF - 40 ? [v[0], v[1], Math.PI - (v[2] || 0) * Math.PI / 180] : null; }
+// As if there had been no tale, nor a tent.
+function untold() { houses = houses.filter(h => h.kind !== 4); Object.assign(tale, { tent: null, wake: -1, done: false, time: 0 }); me.near = tread_at = null; }
 // A tent is put up: what grew or lay there is not there any more.
 function pitch_tent([x, z, turn]) { houses = houses.filter(h => h.kind !== 4); const c = Math.cos(turn), s = Math.sin(turn); houses.push({ kind: 4, x, z, turn, y: Math.max(...[[0, 0], [-0.8, -1.25], [0.8, -1.25], [-0.8, 1.2], [0.8, 1.2], [-0.8, 0], [0.8, 0]].map(([u, v]) => land_at(x + u * c + v * s, z - u * s + v * c))) }); tale.tent = [x, z, turn]; stones.clear(); floors.clear(); logs.clear(); fallen.clear(); me.near = tread_at = null; }
 // Somewhere level, dry and open enough, under trees rather than on rock or bog, and two to four kilometres from the one
 // road there is; where there are more, as far from all of them as can be, up to 650 m.
 function camp() {
-    // (or where the address says: ?tent=x,z and which way its door looks, in degrees from the north)
-    const told = (ask.get('tent') || '').split(',').map(Number); if (told.length >= 2 && told.every(Number.isFinite) && Math.max(Math.abs(told[0]), Math.abs(told[1])) < HALF - 40) return [told[0], told[1], Math.PI - (told[2] || 0) * Math.PI / 180];
+    const told = told_tent(); if (told) return told;
     const one = W.roads.length === 1 ? W.roads[0] : null, most = 2 * (HALF - Math.min(420, HALF / 6)), inside = W.from !== undefined && W.roads.length !== 1 ? 0.55 : 1; for (let k = 0; k < 9000; k++) { const ease = k / 9000, x = (Math.random() - 0.5) * most, z = (Math.random() - 0.5) * most * inside; if (one && Math.abs(Math.hypot(x - one.x, z - one.z) - 3100) > 1100 + 3000 * ease) continue; const y = land_at(x, z), wood = wood_at(x, z); if (y - reads(Q, x, z) < 0.7 || y > W.tree_line - 15 || wood < 0.14 - 0.1 * ease || wood > 0.85 || rock_at(x, z) > 0.3 || soil_at(x, z)[1] > 0.68 + 0.08 * ease) continue;
         let high = 0; for (let a = 0; a < 8; a++) for (const r of [1.5, 3.5]) high = Math.max(high, Math.abs(land_at(x + r * Math.cos(a * 0.785), z + r * Math.sin(a * 0.785)) - y) / r); if (high > 0.055 + 0.10 * ease || near_people(x, z) < 9 || !one && W.roads.length && to_road(x, z) < 650 * (1 - ease) || room(x, z, 3) < 2.3 - 0.5 * ease) continue;
         // (the door looks where there is most room)
@@ -38,7 +41,7 @@ function waking(dt) {
 function to_road(x, z) { let far = 1e9; for (const r of W.roads) { if (r.round) far = Math.min(far, Math.max(0, Math.hypot(x - r.x, z - r.z) - r.round + 1)); const l = r.line; for (let k = 0; k + 3 < l.length; k += 2) { const a = l[k] / 10, b = l[k + 1] / 10, u = l[k + 2] / 10 - a, v = l[k + 3] / 10 - b, t = clamp(((x - a) * u + (z - b) * v) / (u * u + v * v || 1), 0, 1); far = Math.min(far, Math.hypot(x - a - u * t, z - b - v * t)); } } return far; }
 function go_on_telling(dt) {
     if (!walking || !tale.tent || tale.done || tale.wake >= 0) return; tale.time += dt; if ((tale.look -= dt) > 0) return; tale.look = 0.4; if (!me.on || to_road(me.p[0], me.p[2]) > 2.2) return;
-    tale.done = true; const h = Math.floor(tale.time / 3600), m = Math.round(tale.time / 60) % 60, km = v => (v / 1000).toFixed(1) + ' km'; tell('Gravel under your boots: a road. From here it leads home.' + String.fromCharCode(10) + 'You walked ' + km(me.far) + ' in ' + (h ? h + ' h ' : '') + m + ' min and ' + me.steps.toLocaleString('en') + ' steps. Your tent is ' + km(Math.hypot(tale.tent[0] - me.p[0], tale.tent[1] - me.p[2])) + ' away as the crow flies.', 24); keep_game();
+    tale.done = true; const all = Math.round(tale.time / 60), h = Math.floor(all / 60), m = all % 60, km = v => (v / 1000).toFixed(1) + ' km'; tell('Gravel under your boots: a road. From here it leads home.' + String.fromCharCode(10) + 'You walked ' + km(me.far) + ' in ' + (h ? h + ' h ' : '') + m + ' min and ' + me.steps.toLocaleString('en') + ' steps. Your tent is ' + km(Math.hypot(tale.tent[0] - me.p[0], tale.tent[1] - me.p[2])) + ' away as the crow flies.', 24); keep_game();
 }
 </script>
 `

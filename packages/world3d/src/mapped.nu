@@ -18,7 +18,7 @@ $ `fly.nu`
 : i FIRST_MAP 1099511627776
 
 // So many maps are kept at most, each of so many bytes and places at most.
-: i MAPS_KEPT 400
+: i MAPS_KEPT 200
 
 : i MAP_BYTES 10000000
 
@@ -35,7 +35,8 @@ $ `fly.nu`
 // The size that the head of a picture tells, w × h, before anything is made room for; 0 where it is no PNG or JPEG.
 @ _told_places ( Vec u ) b → i {
     : i n ( vec_len [u] b )
-    ? & > n 24 & == # i ( vec_at [u] b 0 ) 137 == # i ( vec_at [u] b 1 ) 80 { ^ * ( __big b 16 4 ) ( __big b 20 4 ) } {}
+    // (the decoder takes no PNG whose first piece is not its head, and none with two)
+    ? & & > n 24 & == # i ( vec_at [u] b 0 ) 137 == # i ( vec_at [u] b 1 ) 80 == ( __big b 12 4 ) 1229472850 { ^ * ( __big b 16 4 ) ( __big b 20 4 ) } {}
     ? & > n 24 & == # i ( vec_at [u] b 0 ) 255 == # i ( vec_at [u] b 1 ) 216 {
         : ~ i at 2
         ~ < + at 9 n {
@@ -73,14 +74,25 @@ $ `fly.nu`
     ? | < wide 700.0 > wide 8192.0 { ^ @ !i String { F ( string_from `the map has to show between 0.7 and 8.2 kilometres` ) } } {}
     ?? ( dir_create_all dir ) { T _ → {} F _ → { ^ @ !i String { F ( string_from `there is no place to keep maps` ) } } }
     : i many ?? ( dir_list dir ) { T all → ( vec_len [String] all ) F _ → 0 }
+    // (two files each)
     ? >= many * 2 MAPS_KEPT { ^ @ !i String { F ( string_from `there is no room for more maps` ) } } {}
     : i id + FIRST_MAP & ( rand_u64 ) 1125899906842623
     : ~ String note ( string_new )
     ( string_push_float note found ) ( string_push_str note `\n` ) ( string_append note ( _plain from ) ) ( string_push_str note `\n` )
-    : b a ?? ( write_file ( string_data ( __path_of dir id `.txt` ) ) ( string_data note ) ) { T _ → T F _ → F }
-    : b b2 ?? ( write_file_bytes ( string_data ( __path_of dir id `.part` ) ) bytes ) { T _ → T F _ → F }
-    : b c ?? ( fs_rename ( string_data ( __path_of dir id `.part` ) ) ( string_data ( __path_of dir id `.map` ) ) ) { T _ → T F _ → F }
-    ^ ? & & a b2 c @ !i String { T id } @ !i String { F ( string_from `the map could not be written down` ) }
+    : String part ( __path_of dir id `.part` )
+    : String beside ( __path_of dir id `.txt` )
+    : b written ?? ( write_file ( string_data beside ) ( string_data note ) ) {
+        T _ → ?? ( write_file_bytes ( string_data part ) bytes ) {
+            T _ → ?? ( fs_rename ( string_data part ) ( string_data ( __path_of dir id `.map` ) ) ) { T _ → T F _ → F }
+            F _ → F
+        }
+        F _ → F
+    }
+    ? written { ^ @ !i String { T id } } {}
+    // (nothing is left of what could not be written whole)
+    : b _a ?? ( file_delete ( string_data part ) ) { T _ → T F _ → F }
+    : b _b ?? ( file_delete ( string_data beside ) ) { T _ → T F _ → F }
+    ^ @ !i String { F ( string_from `the map could not be written down` ) }
 }
 
 @ map_is_kept s dir i id → b { ^ & >= id FIRST_MAP ( file_exists ( string_data ( __path_of dir id `.map` ) ) ) }
@@ -153,8 +165,8 @@ $ `fly.nu`
         : ~ ( Vec V3 ) way ( vec_new [V3] )
         ~ q line { ( vec_push [V3] way ( v3 * . m metre - . q x * 0.5 # f . m w 0.0 * . m metre - . q y * 0.5 # f . m h ) ) }
         : Road r ( road_along w way ? . a main 5.0 3.4 )
-        ( road_level w r )
         ( vec_push [Road] roads r )
     }
+    ( roads_level w roads )
     ^ ( _fly_of kit w ( places_of w 0.0 ) roads open ( string_data . kept from ) )
 }

@@ -87,7 +87,10 @@ $ `places.nu`
         }
         = turn + turn 1
     }
-    // (and never steeper than a road may be: from its end outwards)
+    // (level where one turns, and never steeper than a road may be: from its end outwards)
+    : f end_y ( vec_at [f] laid n )
+    = k n
+    ~ & >= k 0 < ( v3_dist ( vec_at [V3] line k ) end ) 15.0 { ( vec_put [f] laid k end_y ) = k - k 1 }
     = k - n 1
     ~ >= k 0 {
         : f most * GRADE ( v3_dist ( vec_at [V3] line k ) ( vec_at [V3] line + k 1 ) )
@@ -115,48 +118,82 @@ $ `places.nu`
 }
 
 // The ground under a road made even, as those did who built it.
-@ road_level World w Road r → v {
-    : i m ( vec_len [V3] . r line )
-    ? < m 2 { ^ } {}
+@ road_level World w Road r → v { : ~ ( Vec Road ) one ( vec_new [Road] ) ( vec_push [Road] one ( mem_dup r ) ) ( roads_level w one ) }
+
+// …under all roads of a land at once: where they meet, the nearest counts.
+@ roads_level World w ( Vec Road ) roads → v {
     : i n . . w plan n
     : f cell ( plan_cell . w plan )
     : f half * 0.5 . . w plan size
-    // (so far that every place of the grid that bears it is even)
-    : f flat + + * 0.5 . r wide 0.8 * 0.75 cell
-    : f bank ? > . r round 0.0 7.0 4.0
-    : ~ Box3 all ( box3_none )
-    ~ p . r line { = all ( box3_grow all p ) }
-    : f room + + . r round flat bank
-    : i x0 ( __grid_at - . . all lo x room cell half n )
-    : i x1 ( __grid_at + . . all hi x room cell half n )
-    : i z0 ( __grid_at - . . all lo z room cell half n )
-    : i z1 ( __grid_at + . . all hi z room cell half n )
-    : ~ i j z0
-    ~ <= j z1 {
-        : ~ i i0 x0
-        ~ <= i0 x1 {
-            : f x - * cell # f i0 half
-            : f z - * cell # f j half
-            : ~ f far 1.0e9
-            : ~ f y 0.0
-            : ~ i k 1
-            ~ < k m {
-                : V3 a ( vec_at [V3] . r line - k 1 )
-                : V3 d ( v3_sub ( vec_at [V3] . r line k ) a )
-                : f t ( f_clamp / + * - x . a x . d x * - z . a z . d z ( f_max + * . d x . d x * . d z . d z 1.0e-9 ) 0.0 1.0 )
-                : f is ( v3_len ( v3 - x + . a x * t . d x 0.0 - z + . a z * t . d z ) )
-                ? < is far { = far is = y + . a y * t . d y } {}
-                = k + k 1
+    // how far each place is from the edge of what has to be even, as a share of the bank beyond, and how high the road is
+    // there
+    : ~ ( Vec f32 ) share ( vec_with_cap [f32] * n n )
+    : ~ ( Vec f32 ) high ( vec_zeroed [f32] * n n )
+    ~ < ( vec_len [f32] share ) * n n { ( vec_push [f32] share # f32 1.0 ) }
+    ~ r roads {
+        : i m ( vec_len [V3] . r line )
+        // (so far that every place of the grid that bears it is even)
+        : f flat + + * 0.5 . r wide 0.8 * 0.75 cell
+        : f bank ? > . r round 0.0 7.0 4.0
+        : ~ i k 1
+        ~ < k m {
+            : V3 a ( vec_at [V3] . r line - k 1 )
+            : V3 b2 ( vec_at [V3] . r line k )
+            : V3 d ( v3_sub b2 a )
+            : f room + flat bank
+            : i x0 ( __grid_at - ( f_min . a x . b2 x ) room cell half n )
+            : i x1 ( __grid_at + ( f_max . a x . b2 x ) + room cell cell half n )
+            : i z1 ( __grid_at + ( f_max . a z . b2 z ) + room cell cell half n )
+            : ~ i j ( __grid_at - ( f_min . a z . b2 z ) room cell half n )
+            ~ <= j z1 {
+                : ~ i i0 x0
+                ~ <= i0 x1 {
+                    : f x - * cell # f i0 half
+                    : f z - * cell # f j half
+                    : f t ( f_clamp / + * - x . a x . d x * - z . a z . d z ( f_max + * . d x . d x * . d z . d z 1.0e-9 ) 0.0 1.0 )
+                    ( __nearer share high + * j n i0 / - ( v3_len ( v3 - x + . a x * t . d x 0.0 - z + . a z * t . d z ) ) flat bank + . a y * t . d y )
+                    = i0 + i0 1
+                }
+                = j + j 1
             }
-            // (the place to turn on is as even, and lies at the height of the road's end)
-            : f off - ( v3_len ( v3 - x . . r end x 0.0 - z . . r end z ) ) - . r round * 0.5 . r wide
-            ? & > . r round 0.0 < off far { = y ( f_lerp . . r end y y ( f_smoothstep 0.0 8.0 off ) ) = far off } {}
-            : f was # f ( vec_at [f32] . w land + * j n i0 )
-            ( vec_put [f32] . w land + * j n i0 # f32 ( f_lerp y was ( f_smoothstep flat + flat bank far ) ) )
-            = i0 + i0 1
+            = k + k 1
         }
-        = j + j 1
+        // the place to turn on lies at the height of the road's end, which the road comes to before it gets there
+        ? > . r round 0.0 {
+            : f room + + . r round flat bank
+            : i x0 ( __grid_at - . . r end x room cell half n )
+            : i x1 ( __grid_at + . . r end x + room cell cell half n )
+            : i z1 ( __grid_at + . . r end z + room cell cell half n )
+            : ~ i j ( __grid_at - . . r end z room cell half n )
+            ~ <= j z1 {
+                : ~ i i0 x0
+                ~ <= i0 x1 {
+                    : f far ( v3_len ( v3 - - * cell # f i0 half . . r end x 0.0 - - * cell # f j half . . r end z ) )
+                    ( __nearer share high + * j n i0 / - - far . r round * 0.75 cell bank . . r end y )
+                    = i0 + i0 1
+                }
+                = j + j 1
+            }
+        } {}
     }
+    : ~ i k 0
+    ~ < k * n n {
+        : f s2 # f ( vec_at [f32] share k )
+        ? < s2 1.0 {
+            : f was # f ( vec_at [f32] . w land k )
+            : f now ( f_lerp # f ( vec_at [f32] high k ) was ( f_smoothstep 0.0 1.0 s2 ) )
+            ( vec_put [f32] . w land k # f32 now )
+            // (where it is dry, the water that is thought of under the ground stays under it)
+            : f wet # f ( vec_at [f32] . w water k )
+            ? < wet was { ( vec_put [f32] . w water k # f32 ( f_min wet - now 4.0 ) ) } {}
+        } {}
+        = k + k 1
+    }
+}
+
+// A place takes the height of the road that it is nearest to.
+@ __nearer inout ( Vec f32 ) share inout ( Vec f32 ) high i k f s2 f y → v {
+    ? < s2 # f ( vec_at [f32] share k ) { ( vec_put [f32] share k # f32 s2 ) ( vec_put [f32] high k # f32 y ) } {}
 }
 
 @ __grid_at f a f cell f half i n → i { ^ # i ( f_clamp / + a half cell 0.0 # f - n 1 ) }

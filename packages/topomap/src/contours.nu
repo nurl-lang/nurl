@@ -320,6 +320,9 @@ $ `ink.nu`
     }
 }
 
+// So many ends are looked at to find which belong together.
+: i ENDS_MOST 24000
+
 // The contours of a map.
 @ contours_of MapInks o → MapContours {
     : i w . o w
@@ -329,10 +332,12 @@ $ `ink.nu`
     : ( Vec f32 ) toll ( __toll o )
     : ~ i gaps 0
     : ~ i round 0
+    // (a sheet has some thousand ends, where names and roads cut contours; what has more is not made whole)
     ~ < round 4 {
         : f most ?? round { 0 → 7.0 1 → 16.0 2 → 32.0 _ → 52.0 }
         ( _trimmed on w h )
         : ~ ( Vec _End ) ends ( _ends on w h )
+        ? > ( vec_len [_End] ends ) ENDS_MOST { = round 4 continue } {}
         : ~ ( Vec i32 ) whose ( vec_zeroed [i32] * w h )
         : ~ i k 0
         ~ < k ( vec_len [_End] ends ) {
