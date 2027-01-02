@@ -815,6 +815,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_etn_Rc 0
 : ~ i g_etn_Arc 0
 : ~ i g_etn_Shared 0
+: ~ i g_etn_FiberLocal 0
 : ~ i g_etn_Channel 0
 : ~ i g_etn_Locked 0
 : ~ i g_etn_RwLocked 0
@@ -856,6 +857,7 @@ unsafe @ lx_give i h → v {
 : i ETF_HANDLE 32  // a handle over one payload (ET_E1): `*` is the payload
 : i ETF_SHARED 64  // …whose copies reach the same payload (an Rc, an Arc, a Shared)
 : i ETF_ARC 128
+: i ETF_LOCK 16384  // a handle of a lock that guards its payload (a Locked, an RwLocked)
 : i ETF_ENUM 256
 : i ETF_STRUCT 512
 : i ETF_BOOL 1024  // the scalar `b`
@@ -911,6 +913,12 @@ unsafe @ lx_give i h → v {
 : ~ i g_chain_on 0  // 1 while the `;` chain runs (run_defers): its blocks' bindings outlive the blocks
 : ~ i g_chain_scopes 0  // …the offsets their scopes start at (scope_end's `from`)
 : ~ i g_chain_kept 0  // …the bindings kept, released after the chain
+: ~ i g_hx_held 0  // the `held` asked last by place (held_indexed), of g_sq's count …
+: ~ i g_hx_epoch 0
+: ~ i g_hx_asked 0  // …how often, HX_ASKS: it is indexed
+: ~ b g_hx_caller F  // does it hold what a parameter came with (held_from_caller)?
+: ~ i g_hx_head 0  // 4 * a place + HX_* → the first link of the chain there
+: ~ i g_hx_node 0  // the links, two words each: an entry's number, and the next link
 : ~ i g_hw_memo 0  // held set → its widened form + 1, for the function being read (held_widen)
 : ~ i g_jn_head 0  // 1: the join being made is a loop head's with a round (av_join, held_new)
 : ~ i g_ewl_memo -1  // callee name → eng_walk_lends' answer + 1, for the module (the walk's tables are final)
@@ -990,6 +998,7 @@ unsafe @ lx_give i h → v {
 : i LK_HELD 5  // what a parameter holds, the caller's to say
 : i LK_HELDIN 6  // what a closure parameter's captures hold
 : i LK_STALE 7  // a by-pointer capture's part, read before the body gave it a value
+: i LOOSE_MARK 2147400000  // …nor this one, of parameter 0, and those after it: on some way here nothing but the parameter holds what it came with (__join_loose)
 : i RAN_MARK 2147483001  // …nor this one: a closure of the caller's has run (__invokes_add)
 : i TEXT_MARK 2147483000  // a marker of this kind that is no closure's: the value views a text (text_marker)
 : ~ i g_texts_n 0  // the markers of a text made so far in the module: none, nothing asked
@@ -1068,6 +1077,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_fx_blkp -1  // …a value block's temporary: the parts of the block's own locals it was given a copy of (a set of places), for a call it is an argument of, which is lent the part itself
 : ~ i g_fx_lent -1  // …a call's temporary: the arguments the call may hand back whole (a sequence of operands)
 : ~ b g_own_ret F  // eng_param_names is asked for a value that is handed back
+: ~ i g_fx_box -1  // …a trait object made here: the type in the box + 1, where nothing else can be there; 0: not known
 : ~ i g_fx_tail -1  // …a value block's temporary: the variable its tail names + 1; a binding of a join: -1
 : ~ i g_fx_vsrc -1  // …a binding read out of a field of another: that binding + 1
 : ~ i g_fx_vpath -1  // …and the path of that field
@@ -1248,7 +1258,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_sm -1  // the summaries, SM_W words a function (by its number); each set a place in g_sm_w, 0 the empty one
 : ~ i g_sm_w -1  // …their sets: a count, then the words in order
 : ~ i g_sm_tmp -1
-: i SM_W 34
+: i SM_W 38
 : i SM_STATE 0  // 0 none yet, 1 made by the engine, 2 declared, 3 derived from the walk's tables
 : i SM_RES 1  // RES_*
 : i SM_LENDS 2  // (parameter, path, kind): the result is a handle of / a view into it
@@ -1281,12 +1291,17 @@ unsafe @ lx_give i h → v {
 : i SM_GIVES 30  // (capture by pointer, 0): the body gives away the value its binding held when it was run; (…, 1): it has given the capture's value away where it may unwind, so a caught panic leaves the binding without one (AGORA-1507); (…, 2), (`inout` parameter, 3): what a part of it owns may be taken out (__sm_may_empty)
 : i SM_RMOVES 29  // (where in the result + 2, `sink` parameter k): k's value is there whole, nothing of it changed since the call, so what it views of its own parts the result views of its own there; (1, k) a return where it is released whole at the function's exit, untouched, and nothing of it is in the result; (0, k) a return where neither holds. eng_rmoves, AGORA-869
 : i SM_AFTER 32  // the parameters, a closure's captures among them, that it may read once a closure that it was handed, or captured, has run (run_end)
-: i SM_RELEASES 33  // the parameters whose closures it may release: what those captured goes with them, and only the caller knows what that is
+: i SM_RETS 34  // the closure parameters of which the summary says something of what they hand back (ee_ret, __rets_of)
+: i SM_KNOT 35  // the parameters that take part where closures go further than the sets above say: one that was made is handed another, or makes one, or one of the callee's own goes to one that it was handed (__knot_tie)
+: i SM_VIRT 37  // 1: what the methods of a `dyn` callee say together, each walked (eng_virt): SM_STATE 3, but for what it releases, which they say
+: i SM_GIVEN 36  // …and the bodies of the callee's own closures that do
+: i SM_RELEASES 33  // (parameter, a part of it): the closures there it may release: what those captured goes with them, and only the caller knows what that is
 : i SM_HANDKEEPS 27  // the parameters it keeps in memory managed by hand without taking them over (the walk's keeps and handkeeps, not consumed): a caller hands such an argument over, codegen's @.__nurl_sink (AGORA-877)
 : i RES_NONE 0
 : i RES_OWN 1
 : i RES_LENT 2
 : i SK_VALUE 9  // a store of the argument's value itself (beside the LK_* kinds)
+: i TG_VK 48  // a raw string that a callee keeps (__view_kept)
 : i TG_CLO 27  // a closure body's marker
 : i TG_SHARE 28  // a closure's own share of a shared handle it captured
 : i TG_CLOMV 29
@@ -1330,6 +1345,8 @@ unsafe @ lx_give i h → v {
 : ~ i g_fc_dtor 0  // 1 while the function read is a `% Drop` method (`drop__T`): its receiver is its own
 : ~ i g_dt_fn -1  // a type → the destructor of the program's own its release runs + 2, 1 none (et_dtor_fn)
 : ~ i g_ht_memo -1  // the function's: a set of held entries → what held_tidy makes of it, + 1
+: ~ i g_ee_ret -1  // the step `->` (ee_ret)
+: ~ i g_ee_some -1  // the step `?` (ee_some)
 : ~ i g_ph_part -1  // the function's: (a parameter's placeholder variable, a part of it) → the loan of what is there, + 1 (ph_moved)
 : ~ i g_vw_has -1  // (a type, a view type, how many steps) → how many parts of that type it has within them, + 1 (et_view_count)
 : ~ i g_vw_at -1  // …where they are, as they are found (et_view_places)
@@ -1339,6 +1356,7 @@ unsafe @ lx_give i h → v {
 : ~ i g_vw_as -1  // (those types, a type, how many steps) → 1 + where in it a view of one of them may be of (et_viewed_as)
 : ~ i g_vw_opq -1  // (a type, how many steps) → 1 + what a closure of unknown body may change in it (et_opaque_changes)
 : ~ i g_dt_reach -1  // a type → 2 its release may run one (in it, in a field, an element, a payload), 1 not
+: ~ i g_et_has -1  // a type and another → 2: a value of the one may have one of the other in it, 1: not (et_has_in)
 : ~ i g_dt_clo -1  // a type → 2 a value of it may hold a closure, 1 not (et_reaches_clo)
 : ~ i g_rd_at -1  // per function: where the paths of its first parameter its body names begin in g_rd_w + 1, 0 none
 : ~ i g_rd_w -1  // …a count, then the paths (0: the parameter whole)
@@ -1384,9 +1402,16 @@ unsafe @ lx_give i h → v {
 : ~ i g_fc_loophead -1  // …→ what holds at its head once its rounds settled + 1: the run that reports starts there (loop_head_memo)
 : ~ i g_fc_loopseen -1  // a loop met outside every loop's rounds → 1 once it was met in this run of the function (loop_memo_key)
 : ~ i g_s_catches 0
+: ~ i g_fc_ret_var -1  // …and the variable that it is, -1 none
 : ~ i g_fc_ret_held 0  // what the value handed back holds, while the frame's own are released at the way out
 : ~ i g_s_after 0  // …the parameters it reads after a closure of its caller's has run (SM_AFTER)
+: ~ i g_f_loose_ix -1  // …the marks of its variables (__loose_mark), and how many
+: ~ i g_f_loose_n 0
+: ~ i g_f_loose 0  // the parameters that a function takes over and whose closures it may release, as a set (__join_loose)
+: ~ b g_join_ph F  // …may a variable hold what one of them came with on one of the two paths just joined only?
 : ~ i g_f_ran 0  // the marker + 1 that stands among the loans that ended where such a one may have run, 0: none has in this function
+: ~ i g_s_knot 0  // …the parameters in its knot, and its own closures there (SM_KNOT, SM_GIVEN)
+: ~ i g_s_given 0
 : ~ i g_s_releases 0  // …the parameters whose closures it may release (SM_RELEASES)
 : ~ i g_fc_reading -1  // the function being checked (its number), -1 none: whose reads of summaries are noted
 : ~ i g_sm_stamp -1  // per function: the last function that read its summary + 1 (so one check notes one edge once)
@@ -15859,7 +15884,7 @@ inline @ __ek_word ( Vec i ) plain i w → i {
     = g_etn_u64 ( __core_in `u64` ) = g_etn_i8p ( __core_in `i8*` )
     = g_etn_String ( __core_in `String` ) = g_etn_Vec ( __core_in `Vec` ) = g_etn_Box ( __core_in `Box` )
     = g_etn_Slice ( __core_in `Slice` ) = g_etn_Rc ( __core_in `Rc` ) = g_etn_Arc ( __core_in `Arc` )
-    = g_etn_Shared ( __core_in `Shared` ) = g_etn_Channel ( __core_in `Channel` )
+    = g_etn_Shared ( __core_in `Shared` ) = g_etn_Channel ( __core_in `Channel` ) = g_etn_FiberLocal ( __core_in `FiberLocal` )
     = g_etn_Locked ( __core_in `Locked` ) = g_etn_RwLocked ( __core_in `RwLocked` )
     = g_etn_Deque ( __core_in `Deque` ) = g_etn_Set ( __core_in `Set` )
     = g_etn_star ( __core_in `*` ) = g_etn_T ( __core_in `T` ) = g_etn_F ( __core_in `F` )
@@ -15869,7 +15894,7 @@ inline @ __ek_word ( Vec i ) plain i w → i {
 
 // The names of library types the engine reads by what they are.
 @ __etn_known i n → b {
-    ^ | | | | | | | | | | == n g_etn_String == n g_etn_Vec == n g_etn_Box == n g_etn_Rc == n g_etn_Arc == n g_etn_Shared
+    ^ | | | | | | | | | | | == n g_etn_FiberLocal == n g_etn_String == n g_etn_Vec == n g_etn_Box == n g_etn_Rc == n g_etn_Arc == n g_etn_Shared
     == n g_etn_Channel == n g_etn_Locked == n g_etn_RwLocked == n g_etn_Deque == n g_etn_Set
 }
 
@@ -16028,14 +16053,20 @@ inline @ __ek_word ( Vec i ) plain i w → i {
     ? & == base g_etn_Slice == ac 1 { ( wv_put g_et + * t ET_W ET_KIND EK_SLICE ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
     ( wv_put g_et + * t ET_W ET_KIND EK_NAMED )
     ? & != 0 g_frozen_impls ( __thr_marked `Frozen##` ty ( __lty_base_name ty ) ) { = flags | flags ETF_FROZEN } {}
+    // (A FiberLocal is a name of the value that each context has of its own, or from the one
+    // that started it, in another thread too. What is there is only copied out, and given a
+    // new value: no view of it is to be had, which a change of it could end.)
+    : b context & lib == base g_etn_FiberLocal
     : b shared & lib | | == base g_etn_Rc == base g_etn_Arc == base g_etn_Shared
-    : b of_one | shared & lib | | | | == base g_etn_Channel == base g_etn_Locked == base g_etn_RwLocked == base g_etn_Deque == base g_etn_Set
+    : b of_one | | context shared & lib | | | | == base g_etn_Channel == base g_etn_Locked == base g_etn_RwLocked == base g_etn_Deque == base g_etn_Set
     ? & == ac 1 | of_one & == 0 ( et_at t ET_CLS ) ! ( __et_plain_pair t ty ) {
         // a handle over one payload: `*` is the payload
         ( wv_put g_et + * t ET_W ET_E1 a0 )
         = flags | flags ETF_HANDLE
         ? shared { = flags | flags ETF_SHARED } {}
+        ? context { = flags | flags ETF_TSHARE } {}
         ? & lib == base g_etn_Arc { = flags | flags ETF_ARC } {}
+        ? & lib | == base g_etn_Locked == base g_etn_RwLocked { = flags | flags ETF_LOCK } {}
     } {
         ? != 0 ( et_at t ET_V_N ) { = flags | flags ETF_ENUM } {
             ? != 0 nf { = flags | flags ETF_STRUCT } {}
@@ -18965,13 +18996,58 @@ inline @ st_nextv i st i v → i {
     // paths, and the nodes the two states share are passed over whole)
     ( __st_level a b )
     = g_st_ep + g_st_ep 1
+    : i was ? != g_f_loose 0 ( st_copy a ) -1
+    = g_join_ph F
     ( wv_put a ST_ROOT ( __stn_join ( wv_at a ST_ROOT ) ( wv_at b ST_ROOT ) - ( wv_at a ST_DEPTH ) 1 onlya onlyb ) )
+    ? >= was 0 {
+        ? g_join_ph { ( __join_loose a was b ) } {}
+        ( st_free was )
+    } {}
+}
+
+// A parameter that the function takes over holds its closures together with whatever it stored
+// them in, and its own release then lets go of none (__held_beside). Where that is so on one of
+// the paths `a0` and `b` only, which `a` is the join of, the release after it does on the other:
+// LOOSE_MARK among the loans that ended says it. (check.py's join_loose)
+@ __join_loose i a i a0 i b → v {
+    : ~ i k 0
+    ~ < k ( sq_len g_f_loose ) {
+        : i pi ( sq_at g_f_loose k )
+        : i own ( fp_vid pi )
+        ? != ( __held_beside a0 own pi 0 T ) ( __held_beside b own pi 0 T ) { ( wv_put a ST_DEAD ( sq_add ( st_dead a ) ( __loose_mark pi 0 ) ) ) } {}
+        // (…and each that holds it on one of them)
+        : ~ i v 0
+        ~ < v g_f_nv {
+            : i x ( st_av a0 v )
+            : i y ( st_av b v )
+            ? && && != v own != x y != ( __held_of_param ? == x 0 0 ( av_held x ) pi ) ( __held_of_param ? == y 0 0 ( av_held y ) pi ) {
+                ( wv_put a ST_DEAD ( sq_add ( st_dead a ) ( __loose_mark pi + v 1 ) ) )
+            } {}
+            = v + v 1
+        }
+        = k + k 1
+    }
+}
+
+// Does just one of the values `x` and `y` (0: none) hold what a parameter of g_f_loose came with?
+@ __join_ph i x i y → b {
+    : i hx ? == x 0 0 ( av_held x )
+    : i hy ? == y 0 0 ( av_held y )
+    ? == hx hy { ^ F } {}
+    : ~ i k 0
+    ~ < k ( sq_len g_f_loose ) {
+        : i pi ( sq_at g_f_loose k )
+        ? != ( __held_of_param hx pi ) ( __held_of_param hy pi ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
 }
 
 // The join of a variable's value `x` on one path and `y` on the other
 // (they differ), with the loans ended on that path only, `onlya` and
 // `onlyb` (st_join_into).
 @ __st_join_word i x i y i onlya i onlyb → i {
+    ? && != g_f_loose 0 ! g_join_ph { = g_join_ph ( __join_ph x y ) } {}
     ? & == onlya 0 == onlyb 0 {
         ? == x 0 { ^ y } {}
         ? != y 0 { ^ ( av_join x y ) } {}
@@ -19078,51 +19154,163 @@ inline @ st_nextv i st i v → i {
 // by the whole) is held at the root.
 @ held_sub i held i path → i {
     ? | == held 0 == path 0 { ^ held } {}
-    : i n ( sq_len held )
     : i np ( ep_len path )
     : i tmp ( wv_new )
-    : ~ i k 0
-    ~ < k n {
-        : i he ( sq_at held k )
-        : i hp ( he_path he )
-        ? ( ep_prefix path hp ) { ( wv_push tmp ( he_make ( ep_drop hp np ) ( ph_moved ( he_loan he ) 0 ) ) ) } {
-            // (…a stand-in for what a whole value views of itself is none
-            // of a part's)
-            ? & ( ep_prefix hp path ) ! ( el_pself ( he_loan he ) ) { ( wv_push tmp ( he_make 0 ( ph_moved ( he_loan he ) ? == hp 0 path 0 ) ) ) } {}
-            // (…a closure, and what it holds, that is at a place around this part for
-            // any part of it, or for anything that the closure there holds: ep_fold,
-            // held_clos_widen. One at its own place has no parts but what it captured.)
-            : i in ( ep_in_at hp F )
-            ? && >= in 0 < in np { ? && ( ep_prefix ( ep_take hp in ) path ) || != ( ee_in_how ( ep_at hp in ) ) EE_AT ! ( ee_is_cap ( ep_at path in ) ) { ( wv_push tmp ( he_make ( ep_drop hp in ) ( he_loan he ) ) ) } {} } {}
+    ? ( held_indexed held ) {
+        : ~ i x ( hx_first HX_BELOW path )
+        ~ != x 0 { ( __sub_below ( sq_at held ( hx_entry x ) ) np tmp ) = x ( hx_next x ) }
+        : ~ i q path
+        ~ != q 0 {
+            = q ( ep_parent q )
+            = x ( hx_first HX_AT q )
+            ~ != x 0 { ( __sub_at ( sq_at held ( hx_entry x ) ) path tmp ) = x ( hx_next x ) }
+            : ~ i how ( hx_ways path q )
+            ~ != how 0 {
+                = x ( hx_first how q )
+                ~ != x 0 {
+                    : i he ( sq_at held ( hx_entry x ) )
+                    ? ( ep_prefix path ( he_path he ) ) {} { ( __sub_around he path np tmp ) }
+                    = x ( hx_next x )
+                }
+                = how ( hx_way_after how )
+            }
         }
-        = k + k 1
+    } {
+        : i n ( sq_len held )
+        : ~ i k 0
+        ~ < k n {
+            : i he ( sq_at held k )
+            : i hp ( he_path he )
+            ? ( ep_prefix path hp ) { ( __sub_below he np tmp ) } {
+                ? ( ep_prefix hp path ) { ( __sub_at he path tmp ) } {}
+                ( __sub_around he path np tmp )
+            }
+            = k + k 1
+        }
     }
     : i out ( sq_set_of_wv tmp )
     ( wv_drop tmp )
     ^ out
 }
 
+// What the entry `he` of a value is for its part at `path`, `np` steps long, pushed to `out`:
+// one that is held in the part, …
+@ __sub_below i he i np i out → v { ( wv_push out ( he_make ( ep_drop ( he_path he ) np ) ( ph_moved ( he_loan he ) 0 ) ) ) }
+
+// …one held by something around it, at a place on `path` (a stand-in for what a whole value
+// views of itself is none of a part's), …
+@ __sub_at i he i path i out → v {
+    ? ! ( el_pself ( he_loan he ) ) { ( wv_push out ( he_make 0 ( ph_moved ( he_loan he ) ? == ( he_path he ) 0 path 0 ) ) ) } {}
+}
+
+// …and a closure, or what it holds, that is at a place around this part for any part of it, or
+// for anything that the closure there holds: ep_fold, held_clos_widen. One at its own place has
+// no parts but what it captured.
+@ __sub_around i he i path i np i out → v {
+    : i in ( __clo_around ( he_path he ) path np )
+    ? >= in 0 { ( wv_push out ( he_make ( ep_drop ( he_path he ) in ) ( he_loan he ) ) ) } {}
+}
+
+// The step of `hp` into such a closure, for the part at `path`; -1 where it goes into none.
+@ __clo_around i hp i path i np → i {
+    : i in ( ep_in_at hp F )
+    ? || < in 0 >= in np { ^ -1 } {}
+    ^ ? && ( ep_prefix ( ep_take hp in ) path ) || != ( ee_in_how ( ep_at hp in ) ) EE_AT ! ( ee_is_cap ( ep_at path in ) ) in -1
+}
+
+// ── Ownership engine: what a value holds, by place ───────────────────
+// A value of some entries is looked through for what is at a place. One of thousands, a closure
+// that holds others that hold others, is asked about each place in it, by what runs them and by
+// what releases them, and that was the square of it. So one of more than HX_MANY entries that
+// is asked HX_ASKS times is indexed: for a place, the chain of the entries below it (itself
+// included), at it, and, for the first closure on their way, into one at its own place there
+// or into one that is somewhere there.
+: i HX_BELOW 0
+: i HX_AT 1
+: i HX_INTO 2
+: i HX_AROUND 3
+: i HX_MANY 24
+: i HX_ASKS 8
+
+@ held_indexed i held → b {
+    ? <= ( sq_len held ) HX_MANY { ^ F } {}
+    ? || != g_hx_held held != g_hx_epoch g_sq_epoch { = g_hx_held held = g_hx_epoch g_sq_epoch = g_hx_asked 0 } {}
+    ? < g_hx_asked HX_ASKS {
+        = g_hx_asked + g_hx_asked 1
+        // (it is there only once it is made: the making asks held_from_caller)
+        ? == g_hx_asked HX_ASKS { = g_hx_asked 0 ( __held_index held ) = g_hx_asked HX_ASKS } {}
+    } {}
+    ^ == g_hx_asked HX_ASKS
+}
+
+@ __held_index i held → v {
+    ? != g_hx_head 0 { ( wv_drop g_hx_head ) ( wv_drop g_hx_node ) } {}
+    = g_hx_caller ( held_from_caller held )
+    = g_hx_head ( im_new )
+    = g_hx_node ( wv_new )
+    // (from the last to the first, so that a chain goes forwards)
+    : ~ i k - ( sq_len held ) 1
+    ~ >= k 0 {
+        : i hp ( he_path ( sq_at held k ) )
+        ( __hx_put HX_AT hp k )
+        : i in ( ep_in_at hp F )
+        ? >= in 0 { ( __hx_put ? == ( ee_in_how ( ep_at hp in ) ) EE_AT HX_INTO HX_AROUND ( ep_take hp in ) k ) } {}
+        : ~ i q hp
+        ~ != q 0 { ( __hx_put HX_BELOW q k ) = q ( ep_parent q ) }
+        = k - k 1
+    }
+}
+
+@ __hx_put i how i q i k → v {
+    : i key + * q 4 how
+    ( wv_push g_hx_node k )
+    ( wv_push g_hx_node ( im_get g_hx_head key 0 ) )
+    ( im_put g_hx_head key - ( wv_len g_hx_node ) 1 )
+}
+
+// The chains at `q`, a place on the way to `path`, of entries that may be for the part there
+// (__clo_around): one in a closure at its own place only where `path` does not go into that.
+@ hx_ways i path i q → i { ^ ? ( ee_is_cap ( ep_at path ( ep_len q ) ) ) HX_AROUND HX_INTO }
+
+@ hx_way_after i how → i { ^ ? == how HX_INTO HX_AROUND 0 }
+
+// The first link of a chain, 0 for none; its entry, and the link after it.
+@ hx_first i how i q → i { ^ ( im_get g_hx_head + * q 4 how 0 ) }
+
+@ hx_entry i x → i { ^ ( wv_at g_hx_node - x 1 ) }
+
+@ hx_next i x → i { ^ ( wv_at g_hx_node x ) }
+
 // The placeholder of what a parameter came with (LK_HELD) says that the value
 // holds those views where the parameter does: it is the parameter's value, or a
 // copy of it. A value that is not, and holds some of them, holds another: what
 // was read at `path` of the parameter's value holds some of what that part of
 // it did, and a value put together, stored, or handed back by a call (path 0)
-// some of all, `*`. That one for the placeholder `l`; `l` itself if it is none.
+// some of all (ph_whole). That one for the placeholder `l`; `l` itself if it is none.
 // (check.py's ph_moved)
 @ ph_moved i l i path → i { ^ ? ( ph_in_place l ) ( ph_part ( pl_var ( el_place l ) ) path ) l }
 
-// …and, where `l` stands for a part already, for some of all just as well.
+// …and, where `l` stands for a part already, for some of all just as well. (What a closure
+// hands back, ee_ret, is no part of it.)
 @ ph_some i l → i {
+    ? && ( ph_moved_one l ) ( __of_ret ( pl_path ( el_place l ) ) ) { ^ l } {}
     ^ ? || ( ph_in_place l ) && ( ph_moved_one l ) != ( pl_path ( el_place l ) ) ( ph_moved_by_clo ) ( ph_part ( pl_var ( el_place l ) ) ( any_part ) ) l
 }
 
 // The path that says so, of a loan and in a summary: some of it, and not where in the place
 // that holds it.
-@ any_part → i { ^ ( ep_child 0 EE_ANY ) }
+@ any_part → i { ^ ( ep_child 0 ( ee_some ) ) }
+
+// The step that the marks of a placeholder begin with. No place has it: EE_ANY, some part of a
+// type that has too many to tell apart, is one that an effect may be on.
+@ ee_some → i {
+    ? < g_ee_some 0 { = g_ee_some ( ee_str `?` ) } {}
+    ^ g_ee_some
+}
 
 // …for the placeholder variable `v` (-1 - the parameter's).
 @ ph_part i v i path → i {
-    : i part ? == path 0 ( ep_child 0 EE_STAR ) ( ep_take path PATH_MAX )
+    : i part ? == path 0 ( ph_whole ) ( ep_take path PATH_MAX )
     : i key ( pl_make v part )
     : i have ( im_get g_ph_part key 0 )
     ? != have 0 { ^ - have 1 } {}
@@ -19190,13 +19378,20 @@ inline @ st_nextv i st i v → i {
     ^ out
 }
 
+// The function whose types held_at_part goes by, for a call of `name` under summary `sm`: none
+// where that is declared, which says it as it is.
+@ __sm_fn i sm i name → i {
+    : i state ( sm_word sm SM_STATE )
+    ^ ? == state 1 sm ? == state 3 ( ef_find name ) -1
+}
+
 // What `held` - what argument `k` of a call to function `f` holds at its part `path` - is for
 // the part `dpath` of the result, or of argument `j` (-1: of the result), that the callee says
 // holds it. The two are of one type: then it is held in the same parts of both. Else the
 // callee put there some part of a part, or some whole around it, and where in it what is held,
 // is not known. (check.py's held_at_part)
 @ held_at_part i held i f i k i path i j i dpath → i {
-    ? || || == held 0 < f 0 || != ( sm_word f SM_STATE ) 1 || >= k ( ef_nparams f ) >= j ( ef_nparams f ) { ^ held } {}
+    ? || || == held 0 < f 0 || >= k ( ef_nparams f ) >= j ( ef_nparams f ) { ^ held } {}
     : i dst ( eng_ty_at ? < j 0 ( ef_ret_ty f ) ( efp_ty f j ) dpath )
     // (…nor where the place was cut, which may be around the one that holds it)
     ? && != path ( any_part ) ! ( sum_path_cut dpath ) {
@@ -19209,12 +19404,60 @@ inline @ st_nextv i st i v → i {
 // The path `p` of a summary, where it names a part (any_part): else the whole.
 @ part_known i p → i { ^ ? == p ( any_part ) 0 p }
 
-@ ph_moved_by_clo → i { ^ ( ep_child ( ep_child 0 EE_STAR ) EE_STAR ) }
+// `held` without what it has of variable `vid`, whose own it becomes: that stays with the part
+// it is of.
+@ __held_but_own i held i vid → i {
+    : i tmp ( wv_new )
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        : i l ( he_loan he )
+        ? && ( el_is_loan l ) == ( pl_var ( el_place l ) ) vid {} { ( wv_push tmp he ) }
+        = k + k 1
+    }
+    : i out ( sq_set_of_wv tmp )
+    ( wv_drop tmp )
+    ^ out
+}
+
+@ ph_moved_by_clo → i { ^ ( ep_child ( ep_child 0 ( ee_some ) ) EE_STAR ) }
+
+// …of some of all that the parameter came with, each part where it was. (No path of a value: `*`
+// is an element.)
+@ ph_whole → i { ^ ( ep_child ( ep_child 0 ( ee_some ) ) ( ee_some ) ) }
 
 @ ph_in_place i l → b {
     ? ! ( el_is_loan l ) { ^ F } {}
     : i pl ( el_place l )
     ^ && && == ( el_kind l ) LK_HELD < ( pl_var pl ) 0 == ( pl_path pl ) 0
+}
+
+// The step to what a closure hands back. Of the placeholder of a parameter that is a closure
+// it says: whatever closures are in the result of a run of it, which a caller alone knows, who
+// knows the body. Who runs them, or hands them on, runs parameter `k` + the number of
+// parameters (clo_from_caller).
+@ ee_ret → i {
+    ? < g_ee_ret 0 { = g_ee_ret ( ee_str `->` ) } {}
+    ^ g_ee_ret
+}
+
+@ __of_ret i path → b { ^ && != path 0 == ( ep_first path ) ( ee_ret ) }
+
+// What a run of this function's parameters `roots` hands back, of type `ty`, where that may
+// have a closure in it.
+@ __ret_placeholder i roots i ty → i {
+    ? && != ty ET_NONE ! ( et_reaches_clo ty ) { ^ 0 } {}
+    : i np ( ef_nparams g_ec_f )
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len roots ) {
+        : i r ( sq_at roots k )
+        // (…and of what that hands back: the caller looks for both, __rets_of)
+        : i v ( fp_vid ? < r np r - r np )
+        = out ( sq_add out ( he_make 0 ( ph_part - -1 v ( ep_child 0 ( ee_ret ) ) ) ) )
+        = k + k 1
+    }
+    ^ out
 }
 
 // Is `l` such a one?
@@ -20047,6 +20290,8 @@ inline @ st_nextv i st i v → i {
     ? == path 0 { ^ ( eng_vname vid ) } {}
     : i e ( ep_last path )
     : s up ( __eng_pdesc vid ( ep_parent path ) )
+    // (what a trait object boxes is, to the reader, the object)
+    ? && == e EE_STAR >= vid 0 { ? ( __et_is_dyn ( eng_ty_at ( fv_ty vid ) ( ep_parent path ) ) ) { ^ up } {} } {}
     ? == e EE_STAR { ^ ( nurl_str_cat `an element of ` up ) } {}
     ? ( ee_is_pay e ) {
         : s arm ( nurl_str_cat3 ` (its '` ( eng_str ( ee_variant e ) ) `' arm)` )
@@ -20957,25 +21202,36 @@ inline @ st_nextv i st i v → i {
     // same place is typed otherwise outside that window)
     : i have ? ! g_capty ( im_get g_fc_tails place -1 ) -1
     ? >= have 0 { ^ have } {}
-    : i vid ( pl_var place )
-    : i path ( pl_path place )
-    : i n ( ep_len path )
     : i tmp ( wv_new )
-    : ~ i ty ( fv_ty vid )
-    : ~ i k 0
-    ~ & < k n != ty ET_NONE {
-        : i e ( ep_at path k )
-        ? & & == e EE_STAR == ( et_kind ty ) EK_NAMED ( et_flag ty ETF_SHARED ) {
-            ( wv_push tmp ty )
-            ( wv_push tmp ( ep_drop path + k 1 ) )
-        } {}
-        = ty ( eng_ty_at ( fv_ty vid ) ( ep_take path + k 1 ) )
-        = k + k 1
-    }
+    ( __tails_of ( fv_ty ( pl_var place ) ) ( pl_path place ) tmp )
     : i out ( sq_of_wv tmp 0 ( wv_len tmp ) )
     ( wv_drop tmp )
     ? ! g_capty { ( im_put g_fc_tails place out ) } {}
     ^ out
+}
+
+// …that `path` reaches through in a value of type `rt`, two words each onto `out`. Through a
+// trait object, those of each type that it may box.
+@ __tails_of i rt i path i out → v {
+    : i n ( ep_len path )
+    : ~ i ty rt
+    : ~ i k 0
+    ~ & < k n != ty ET_NONE {
+        : i e ( ep_at path k )
+        ? & & == e EE_STAR == ( et_kind ty ) EK_NAMED ( et_flag ty ETF_SHARED ) {
+            ( wv_push out ty )
+            ( wv_push out ( ep_drop path + k 1 ) )
+        } {}
+        ? && == e EE_STAR ( __et_is_dyn ty ) {
+            : i us ( __dyn_boxes ty )
+            : i rest ( ep_drop path + k 1 )
+            : ~ i u 0
+            ~ && != rest 0 < u ( wv_len us ) { ( __tails_of ( wv_at us u ) rest out ) = u + u 1 }
+            ^
+        } {}
+        = ty ( eng_ty_at rt ( ep_take path + k 1 ) )
+        = k + k 1
+    }
 }
 
 // A loan on `place` (eng_loan) that also keeps the deep tails `dt`: what
@@ -22492,7 +22748,9 @@ inline @ st_nextv i st i v → i {
     // or a `% Frozen` handle lends: nothing changes that, and what is lent out
     // of it stays. AGORA-1768)
     ? & & != 0 g_ek_opaque != eff EF_END ( eng_place_frozen place ) { ^ } {}
-    ? & >= ( fv_pidx vid ) 0 != eff EF_END {
+    // (Nor is a change of what a lock guards one that a caller can see: no view of that leaves
+    // the run that holds the lock, __lock_let_go.)
+    ? && & >= ( fv_pidx vid ) 0 != eff EF_END ! ( __behind_lock place ) {
         : i kept ( eff_path_t ( fv_ty vid ) path )
         = g_s_effects ( sq_add g_s_effects ( tp3 ( fv_pidx vid ) kept ( eff_cut path kept eff ) ) )
     } {}
@@ -22512,7 +22770,7 @@ inline @ st_nextv i st i v → i {
         : ~ i a 0
         ~ < a ( sq_len ts ) {
             : i ty ( sq_at ts a )
-            ? ! & own == a 0 {
+            ? && ! & own == a 0 ! ( __lock_below place - ( ep_len path ) ( ep_len ( sq_at ts + a 1 ) ) ) {
                 : i tail ( sq_at ts + a 1 )
                 : i kept ( eff_path ty tail )
                 = g_s_regions ( sq_add g_s_regions ( tp4 ty kept ( eff_cut tail kept eff ) ? == a 0 via 0 ) )
@@ -23106,6 +23364,7 @@ inline @ st_nextv i st i v → i {
 
 // Does `hd` hold what a parameter came with (its placeholder)?
 @ held_from_caller i hd → b {
+    ? && && == g_hx_held hd == g_hx_asked HX_ASKS == g_hx_epoch g_sq_epoch { ^ g_hx_caller } {}
     : ~ i k 0
     ~ < k ( sq_len hd ) {
         : i l ( he_loan ( sq_at hd k ) )
@@ -27641,7 +27900,7 @@ inline @ st_nextv i st i v → i {
 // Some of what a parameter came with (ph_moved), held at a path, may be in every
 // part below it: held_sub gives a part the same, so an entry for the part adds
 // nothing. Nor does an entry for one part of what the parameter came with where
-// some of all of it is held (`*`). Values that many calls move about between two
+// some of all of it is held (ph_whole). Values that many calls move about between two
 // parameters held each word at every path a call had stored it at: 81 entries
 // for 4 facts, and `run` of packages/lua took ten times as long. (check.py's
 // held_tidy)
@@ -27658,7 +27917,7 @@ inline @ st_nextv i st i v → i {
     : i l ( he_loan he )
     ? ! ( ph_moved_one l ) { ^ F } {}
     : i part ( pl_path ( el_place l ) )
-    : i star ( ep_child 0 EE_STAR )
+    : i star ( ph_whole )
     // (what a closure moved is said to no caller: neither one stands for the other. Some of
     // it somewhere stands for the others, and no other for that)
     : i none ? || == part ( any_part ) == part ( ph_moved_by_clo ) 1 0
@@ -27736,7 +27995,8 @@ inline @ st_nextv i st i v → i {
     // it holds it too
     : i tails ( shared_tails place )
     ? & != 0 ( sq_len tails ) != add2 0 {
-        : i rootheld ( held_from ( held_loans add2 ) 0 )
+        // (…somewhere in it, and a closure with what that holds)
+        : i rootheld ( held_somewhere add2 F )
         : ~ i t 0
         ~ < t ( sq_len tails ) {
             : i ws ( __vars_reaching ( sq_at tails t ) )
@@ -28628,6 +28888,53 @@ inline @ st_nextv i st i v → i {
     }
 }
 
+// …and those that the part of it at `path` is or has in it (that held_sub would show there), by
+// where they are in `held` itself: each has one place, whatever ways lead to it. Not those
+// that they hold: whoever runs such a one is asked what that runs.
+@ closures_at i held i path i out → v {
+    : i np ( ep_len path )
+    ? && != path 0 ( held_indexed held ) {
+        : ~ i x ( hx_first HX_BELOW path )
+        ~ != x 0 {
+            : i he ( sq_at held ( hx_entry x ) )
+            ? ( __clo_outermost he np ) { ( __clo_push he out ) } {}
+            = x ( hx_next x )
+        }
+        : ~ i q path
+        ~ != q 0 {
+            = q ( ep_parent q )
+            : ~ i how ( hx_ways path q )
+            ~ != how 0 {
+                = x ( hx_first how q )
+                ~ != x 0 {
+                    : i he ( sq_at held ( hx_entry x ) )
+                    ? && ! ( ep_prefix path ( he_path he ) ) >= ( __clo_around ( he_path he ) path np ) 0 { ( __clo_push he out ) } {}
+                    = x ( hx_next x )
+                }
+                = how ( hx_way_after how )
+            }
+        }
+    } {
+        : ~ i k 0
+        ~ < k ( sq_len held ) {
+            : i he ( sq_at held k )
+            ? ? ( ep_prefix path ( he_path he ) ) ( __clo_outermost he np ) >= ( __clo_around ( he_path he ) path np ) 0 { ( __clo_push he out ) } {}
+            = k + k 1
+        }
+    }
+}
+
+// Is the mark `he`, below a place `np` steps in, of a closure that no other one there holds?
+@ __clo_outermost i he i np → b {
+    ? ! ( he_is_clo he ) { ^ F } {}
+    : i base ( ep_parent ( he_path he ) )
+    ^ && != ( ee_in_how ( ep_last base ) ) EE_HELD < ( ep_in_at ( ep_parent base ) T ) np
+}
+
+@ __clo_push i he i out → v {
+    ? ( he_is_clo he ) { ( wv_push out ( ep_parent ( he_path he ) ) ) ( wv_push out ( el_place ( he_loan he ) ) ) } {}
+}
+
 // The type of variable `vid` as code writes it, where its values cannot be
 // copied; `` otherwise.
 @ __eng_nocopy_ty i vid → s {
@@ -28795,6 +29102,8 @@ inline @ st_nextv i st i v → i {
 }
 
 : ~ i g_rc_depth 0  // the runs under way, one in the other (run_begin)
+: ~ b g_rc_told F  // the run that begins is of a closure whose arguments are known: closure_arg_effects says what becomes of what its own closures hand back
+: ~ i g_rc_made -1  // …and of which closures of the run under way that was asked without them, once each
 : ~ i g_rc_met -1  // …the places whose closures ran in the run under way, each with what it held: once
 : ~ i g_rc_ran -1  // …what each closure that ran in it holds, …
 : ~ i g_rc_dead 0  // …the loans that had ended before it, …
@@ -28845,7 +29154,7 @@ inline @ st_nextv i st i v → i {
                 // this one, as a closure parameter run here may)
                 ? && ( ef_is_closure g_ec_f ) || ! known_clo != 0 ( clo_from_caller h2 T ) { ( clo_opaque_run st 0 0 0 line ) } {}
                 ? != 0 ( sm_n f SM_CLOENDS ) {
-                    ( eng_closure_ends f ik h2 roots + ik 1 `in a run of the closure, ` line 0 0 0 0 )
+                    ( eng_closure_ends f ik h2 0 roots + ik 1 `in a run of the closure, ` line 0 0 0 0 )
                 } {}
                 // …on what the body hands it of its captures
                 : i nca ( sm_n f SM_CLOARGS )
@@ -28872,7 +29181,7 @@ inline @ st_nextv i st i v → i {
                                     ( wv_trunc pls 0 )
                                     ~ <= ( wv_len pls ) pi { ( wv_push pls -1 ) }
                                     ( wv_put pls pi ap )
-                                    ( closure_arg_effects st ( wv_at cl + c2 1 ) pls h2 ( wv_at cl c2 ) line )
+                                    ( closure_arg_effects st ( wv_at cl + c2 1 ) pls 0 h2 ( wv_at cl c2 ) line )
                                     = c2 + c2 2
                                 }
                                 : i sv ( pl_var sp )
@@ -28935,7 +29244,7 @@ inline @ st_nextv i st i v → i {
 
 @ run_closures i st i held i wk i wa i line → v {
     ( check_live st 0 held wk wa line )
-    ? ! ( held_has_clo held ) { ^ } {}
+    ? ! ( held_has_clo held ) { = g_rc_told F ^ } {}
     ( __read_after st ( av_make OW_N 0 0 held F ) -1 )
     ( run_begin st )
     ( wv_push g_rc_ran held )
@@ -28953,7 +29262,7 @@ inline @ st_nextv i st i v → i {
 @ run_begin i st → v {
     ? < g_rc_stk 0 { = g_rc_stk ( wv_new ) } {}
     ( wv_push g_rc_stk g_rc_met ) ( wv_push g_rc_stk g_rc_ran ) ( wv_push g_rc_stk g_rc_dead ) ( wv_push g_rc_stk ? g_rc_said 1 0 )
-    ? == g_rc_depth 0 { = g_rc_met ( im_new ) } {}
+    ? == g_rc_depth 0 { = g_rc_met ( im_new ) = g_rc_made ( im_new ) } {}
     = g_rc_ran ( wv_new )
     = g_rc_dead ( st_dead st )
     = g_rc_said F
@@ -28976,7 +29285,7 @@ inline @ st_nextv i st i v → i {
             : i he ( sq_at held k )
             : i l ( he_loan he )
             : i hp ( he_path he )
-            ? && && && ( sq_has now l ) ( el_is_loan l ) && || == ( el_kind l ) LK_VIEW == ( el_kind l ) LK_HANDLE || == when RAN_LATE ( __read_late hp ) ! ( __ends_itself hp ) {
+            ? && && && ( sq_has now l ) ( el_is_loan l ) && || == ( el_kind l ) LK_VIEW == ( el_kind l ) LK_HANDLE || == when RAN_LATE ( __read_late hp ) || ! ( __ends_itself hp ) ( __another_ends st hp l ) {
                 ( eng_err_named line EG_CLOSURE ( nurl_str_cat4 ( eng_what wk wa ) `: a closure that runs here changes ` ( eng_pname ( el_place l ) ) `, and one that runs with it holds a view of that` ) ( eng_pname ( el_place l ) ) `` )
                 = g_rc_said T
             } {}
@@ -28988,7 +29297,7 @@ inline @ st_nextv i st i v → i {
     : i ran g_rc_ran
     : b said g_rc_said
     = g_rc_depth - g_rc_depth 1
-    ? == g_rc_depth 0 { ( wv_drop g_rc_met ) } {}
+    ? == g_rc_depth 0 { ( wv_drop g_rc_met ) ( wv_drop g_rc_made ) } {}
     : b was == ( wv_pop g_rc_stk ) 1
     = g_rc_said || said was
     = g_rc_dead ( wv_pop g_rc_stk )
@@ -29052,17 +29361,85 @@ inline @ st_nextv i st i v → i {
     ^ F
 }
 
+// …and may a body that runs in the same run, and is not that one, end loan `l` through a capture
+// of its own? What a body ends itself another may have ended before it read it. (Asked as the
+// run began: that loan has ended since.)
+@ __another_ends i st i hp i l → b {
+    : i now ( st_dead st )
+    ( wv_put st ST_DEAD g_rc_dead )
+    : b r ( __another_would st hp l )
+    ( wv_put st ST_DEAD now )
+    ^ r
+}
+
+@ __another_would i st i hp i l → b {
+    : i in ( ep_in_at hp T )
+    ? < in 0 { ^ F } {}
+    : i f0 ( ee_in_body ( ep_at hp in ) )
+    : i one ( sq_add 0 l )
+    : ~ i r 0
+    ~ < r ( wv_len g_rc_ran ) {
+        : i held ( wv_at g_rc_ran r )
+        : ~ i k 0
+        ~ < k ( sq_len held ) {
+            : i he ( sq_at held k )
+            : i h2 ( he_path he )
+            : i l2 ( he_loan he )
+            : i c ( ee_cap_no ( ep_last h2 ) )
+            : i in2 ( ep_last ( ep_parent h2 ) )
+            ? && && && && != h2 0 >= c 0 ( el_is_loan l2 ) ( ee_is_in in2 ) != ( ee_in_body in2 ) f0 {
+                : i f ( ee_in_body in2 )
+                : ~ i e 0
+                ~ && ( sm_have f ) < e ( sm_n f SM_EFFECTS ) {
+                    : i t ( sm_at f SM_EFFECTS e )
+                    : i eff ( tp_at t 3 2 )
+                    : i pl ( el_place l2 )
+                    ? && && == ( tp_at t 3 0 ) c || || || == eff EF_REPLACE == eff EF_REALLOC == eff EF_DROP == eff EF_TAKE ( would_kill st ( pl_make ( pl_var pl ) ( ep_take ( ep_cat ( pl_path pl ) ( tp_at t 3 1 ) ) PATH_MAX ) ) eff one 0 ) { ^ T } {}
+                    = e + e 1
+                }
+            } {}
+            = k + k 1
+        }
+        = r + r 2
+    }
+    ^ F
+}
+
+// Does `g` say what it runs its parameter `k`, a closure, on?
+@ __hands_to i g i k → b {
+    : ~ b r F
+    : ~ i e 0
+    ~ && ! r < e ( sm_n g SM_CLOARGS ) {
+        : i t ( sm_at g SM_CLOARGS e )
+        = r && == ( tp_at t 4 0 ) k != ( tp_at t 4 2 ) TEXT_MARK
+        = e + e 1
+    }
+    ^ r
+}
+
 @ __run_closures i st i held i wk i wa i line → v {
     // (what they end ended by a closure that runs here: eng_end_why)
     : i ek_was g_ek_ctx
     : i eka_was g_ek_arg
     = g_ek_ctx EC_CLO = g_ek_arg 0
+    : b told g_rc_told
+    = g_rc_told F
     : i cl ( wv_new )
     ( closures_in held cl )
     : ~ i c 0
     ~ < c ( wv_len cl ) {
         : i base ( wv_at cl c )
         : i f ( wv_at cl + c 1 )
+        ? && && ( sm_have f ) ! told || != 0 ( sm_n f SM_RETS ) != 0 ( sm_n f SM_KNOT ) {
+            : i met ( tp2 ( tp2 held base ) f )
+            ? == 0 ( im_get g_rc_made met 0 ) {
+                ( im_put g_rc_made met 1 )
+                : i none ( wv_new )
+                ( wv_fill none - ( ef_nparams f ) ( ef_ncap f ) -1 )
+                ( __handed_on st f none 0 held base `in a closure that runs here, ` line )
+                ( wv_drop none )
+            } {}
+        } {}
         ? ( sm_have f ) {
             : i ncap ( ef_ncap f )
             : i bl ( ep_len base )
@@ -29092,7 +29469,13 @@ inline @ st_nextv i st i v → i {
             // (…and the closures that the body releases, of what it captured)
             = k 0
             ~ && != 0 ( sm_n f SM_RELEASES ) < k ( wv_len caps ) {
-                ? ( sm_has f SM_RELEASES ( wv_at caps k ) ) { ( eng_closures_release st ( wv_at caps + k 1 ) line ) } {}
+                : ~ i x 0
+                ~ < x ( sm_n f SM_RELEASES ) {
+                    : i rel ( sm_at f SM_RELEASES x )
+                    : i cp ( wv_at caps + k 1 )
+                    ? && == ( tp_at rel 2 0 ) ( wv_at caps k ) ! ( __of_ret ( tp_at rel 2 1 ) ) { ( eng_closures_release st ( pl_make ( pl_var cp ) ( ep_take ( ep_cat ( pl_path cp ) ( tp_at rel 2 1 ) ) PATH_MAX ) ) line ) } {}
+                    = x + x 1
+                }
                 = k + k 2
             }
             // (what the body changes through one capture may end what another
@@ -29545,10 +29928,11 @@ inline @ st_nextv i st i v → i {
 // captured. `hand`: the body's parameter, the argument, the path in it, three words
 // each. `ops` (the arguments' from `o0` on) and `avs`: the call's. `k`: the argument
 // that holds the closure (-1: it is the one called, and clo_args_frozen has held its
-// captures against the arguments). `g`: the callee that runs it (-1 with that), whose
+// captures against the arguments). `nc`: how many of `ops` are no arguments, but what the
+// closure that runs this one captured (__callee_hands). `g`: the callee that runs it (-1 with that), whose
 // summary says what it runs it on beside something that reaches it, too. `who`: the
 // call, for the message. (check.py's clo_args_apart, AGORA-1980)
-@ __eng_clo_args_apart i st i g i f i held i base i hand i ops i o0 i avs i k s who i line → v {
+@ __eng_clo_args_apart i st i g i f i held i base i hand i ops i o0 i avs i k i nc s who i line → v {
     ? ! ( sm_have f ) { ^ } {}
     : i ncap ( ef_ncap f )
     : i n ( wv_len avs )
@@ -29559,7 +29943,7 @@ inline @ st_nextv i st i v → i {
         = e - e 1
         : i t ( sm_at g SM_CLOENDS e )
         ? && && == ( tp_at t 5 4 ) 2 == ( tp_at t 5 0 ) k ( __eng_changes_param f ( tp_at t 5 1 ) ) {
-            ( eng_err_h line EG_EXCL ( nurl_str_cat ( nurl_str_cat ( __cat2_int who `the closure in argument ` + k 1 ) ( nurl_str_cat3 ` changes its argument ` ( nurl_str_int + ( tp_at t 5 1 ) 1 ) `, which the call reaches by another way while the closure runs` ) ) `. Have the closure read it only, or hand the call a copy that owns its data (string_from, vec_clone, slice_to_vec).` ) )
+            ( eng_err_h line EG_EXCL ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat who ( __eng_clo_name k nc ) ) ( nurl_str_cat3 ` changes its argument ` ( nurl_str_int + ( tp_at t 5 1 ) 1 ) `, which the call reaches by another way while the closure runs` ) ) `. Have the closure read it only, or hand the call a copy that owns its data (string_from, vec_clone, slice_to_vec).` ) )
             = stop T
         } {}
     }
@@ -29578,6 +29962,9 @@ inline @ st_nextv i st i v → i {
             // number written into an element)
             ? && && == ( wv_at hand h ) pi >= place 0 && == 0 ( sq_len ( shared_tails place ) ) ! && && == eff EF_REPLACE ( ep_has_star ( pl_path place ) ) ( eng_place_scalar place ) {
                 : ~ i at ( sq_add 0 place )
+                // (…behind a lock: whoever has the handle has a name of what is there, and nobody
+                // else may be there while the lock is held)
+                : b locked ( __behind_lock place )
                 : i jal ( av_alias ( wv_at avs j ) )
                 : ~ i a 0
                 ~ < a ( sq_len jal ) {
@@ -29592,7 +29979,7 @@ inline @ st_nextv i st i v → i {
                     : i oty ? ( op_is_place om ) ( eng_ty_of om ) ET_NONE
                     : ~ b hit F
                     ? && != m k ! && != oty ET_NONE ( et_scalar oty ) {
-                        ? != m j {
+                        ? && ! locked != m j {
                             : i mine ? ( op_is_place om ) ( sq_add ( av_alias av ) om ) ( av_alias av )
                             = a 0
                             ~ && ! hit < a ( sq_len at ) {
@@ -29604,8 +29991,8 @@ inline @ st_nextv i st i v → i {
                         = hit || hit ( would_kill st place eff ? == m j ( held_loans ( av_held av ) ) ( av_all av ) 0 )
                     } {}
                     ? hit {
-                        : s what ? == m j ` a part of that argument views it` ( nurl_str_cat3 ` argument ` ( nurl_str_int + m 1 ) ` reaches it too` )
-                        ( eng_err_named line EG_EXCL ( nurl_str_cat4 who `the closure run on argument ` ( nurl_str_int + j 1 ) ( nurl_str_cat3 ` changes it, and` what `` ) ) ( eng_pname place ) `` )
+                        : s what ? == m j ` a part of that argument views it` ( nurl_str_cat ? < m nc ` what it captured` ( __cat_int ` argument ` - + m 1 nc ) ` reaches it too` )
+                        ( eng_err_named line EG_EXCL ( nurl_str_cat4 who `the closure run on argument ` ( nurl_str_int - + j 1 nc ) ( nurl_str_cat3 ` changes it, and` what `` ) ) ( eng_pname place ) `` )
                         = stop T
                     } {}
                     = m + m 1
@@ -29619,12 +30006,12 @@ inline @ st_nextv i st i v → i {
                     : i l ( he_loan he )
                     ? && && && == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base && ( ee_is_cap ( ep_last hp ) ) == 0 & ( ee_bits ( ep_last hp ) ) EE_FN ( el_is_loan l ) {
                         : ~ b hit ( would_kill st place eff ( sq_add 0 l ) 0 )
-                        ? && ! hit || != ( el_kind l ) LK_SHARE ( __shares_payload ( eng_ty_of ( el_place l ) ) ) {
+                        ? && && ! hit ! locked || != ( el_kind l ) LK_SHARE ( __shares_payload ( eng_ty_of ( el_place l ) ) ) {
                             = a 0
                             ~ && ! hit < a ( sq_len at ) { = hit ( pl_overlap ( sq_at at a ) ( el_place l ) ) = a + a 1 }
                         } {}
                         ? hit {
-                            ( eng_err_named line EG_EXCL ( nurl_str_cat4 who `the closure run on argument ` ( nurl_str_int + j 1 ) ` changes it, and also captured it or a view of it: two names for one value inside the body` ) ( eng_pname place ) `` )
+                            ( eng_err_named line EG_EXCL ( nurl_str_cat4 who `the closure run on argument ` ( nurl_str_int - + j 1 nc ) ` changes it, and also captured it or a view of it: two names for one value inside the body` ) ( eng_pname place ) `` )
                             = stop T
                         } {}
                     } {}
@@ -29636,6 +30023,40 @@ inline @ st_nextv i st i v → i {
         = e + e 1
     }
 }
+
+// A call's result `av` that views what a lock guards: the call let go of the lock, and any
+// thread may change that now. The views end here.
+@ __lock_let_go i st i av i line → v {
+    : i ls ( sq_union ( av_loans av ) ( held_loans ( av_held av ) ) )
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        ? && && ( el_is_loan l ) || == ( el_kind l ) LK_VIEW == ( el_kind l ) LK_HANDLE ( __behind_lock ( el_place l ) ) { ( eng_effect st ( el_place l ) EF_DROP line 0 ) } {}
+        = k + k 1
+    }
+}
+
+// Is `place` in what a lock of the library's guards, through its handle (a Locked, an RwLocked)?
+@ __behind_lock i place → b { ^ ( __lock_below place 0 ) }
+
+// …whose handle is at least `from` steps in?
+@ __lock_below i place i from → b {
+    : i path ( pl_path place )
+    : i n ( ep_len path )
+    : ~ i k from
+    ~ < k n {
+        ? == ( ep_at path k ) EE_STAR {
+            : i t ( eng_ty_of ( pl_make ( pl_var place ) ( ep_take path k ) ) )
+            ? && >= t 0 ( et_flag t ETF_LOCK ) { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The closure that is parameter `k` of what runs it, for a message: one of its arguments, or
+// one of the `nc` that it captured.
+@ __eng_clo_name i k i nc → s { ^ ? < k nc ( nurl_str_cat `a closure that it captured` `` ) ( __cat_int `the closure in argument ` - + k 1 nc ) }
 
 // The places that a closure is run on, by its parameters, into `pl` (-1: none): the
 // choice of number `turn` among those that `hand` has for each (__eng_clo_args_apart).
@@ -29674,10 +30095,608 @@ inline @ st_nextv i st i v → i {
     ^ ? < + turn 1 all + turn 1 -1
 }
 
+: ~ i g_handed_depth 0  // the __callee_hands under way, one in the other
+: ~ i g_handed_met -1  // …what each closure has handed on, by which of its captures or arguments, …
+: ~ i g_handed_run -1  // …and which closure was run on what: each once, whatever the ways to it
+
+// What callee `g` hands those of its parameters that are closures of its other ones: what such
+// a closure does to its own parameters it does there, and nothing else that the callee has may
+// reach what it changes. `n` parameters, of each in `ops` what it was given (a place, or none),
+// in `avs` its value, and in `roots` and `ats` the value that it is a part of, by what that
+// holds, and where in that. The first `nc` are what `g`, the body of a closure, captured:
+// `\ ( Vec i ) p → v { ( f p ) }` hands its `f`, as `( ap f p )` does.
+// (`np`: the callee's own, before what those hand back, __rets_of.)
+@ __callee_hands i st i g i n i np i nc i ops i avs i roots i ats s who i line → v {
+    ( __knot_run st g np nc ops avs roots ats who line )
+    : i nca ( sm_n g SM_CLOARGS )
+    ? == nca 0 { ^ } {}
+    : i knot ( __knot_of g np )
+    // (each once, by its place in the value that is run: a closure that is held folded onto
+    // itself is among those it captured. By what each holds, seen from there, a closure that
+    // two others captured was run twice, and a chain of n of them 2^n times.)
+    ? == g_handed_depth 0 { = g_handed_met ( im_new ) = g_handed_run ( im_new ) } {}
+    = g_handed_depth + g_handed_depth 1
+    : i pl ( wv_new )
+    : i cl ( wv_new )
+    : i hand ( wv_new )
+    : ~ i k 0
+    ~ < k n {
+        // (every argument the callee hands that closure, together: what
+        // the closure leaves one holding of another is between them)
+        ( wv_trunc hand 0 )
+        : ~ i e 0
+        ~ < e nca {
+            : i t ( sm_at g SM_CLOARGS e )
+            : i j ( tp_at t 4 2 )
+            ? && && == ( tp_at t 4 0 ) k && >= j nc < j n ( op_is_place ( wv_at ops j ) ) {
+                ( wv_push hand ( tp_at t 4 1 ) ) ( wv_push hand j ) ( wv_push hand ( tp_at t 4 3 ) )
+            } {}
+            = e + e 1
+        }
+        ? && != 0 ( wv_len hand ) ! && >= k np || ( sq_has knot - k np ) < ( wv_at ats k ) 0 {
+            : i root ( wv_at roots k )
+            : i at ( wv_at ats k )
+            : i kop ( wv_at ops k )
+            : i kav ( wv_at avs k )
+            // (…one that came back, ee_ret, by what that holds)
+            : i khd ? == kav g_av_none root ( av_held kav )
+            ( wv_trunc cl 0 )
+            ( closures_at root at cl )
+            : i from ( clo_from_caller khd T )
+            : ~ i c 0
+            ~ < c ( wv_len cl ) { ( __eng_clo_args_apart st g ( wv_at cl + c 1 ) root ( wv_at cl c ) hand ops 0 avs k nc who line ) = c + c 2 }
+            // (…run on one place here and on another there, each is one: every
+            // choice of a place for each of its parameters)
+            : ~ i turn 0
+            ~ >= turn 0 {
+                = turn ( __eng_hand_places hand ops 0 turn pl )
+                : ~ i on 0
+                = c 0
+                ~ < c ( wv_len pl ) { = on ( tp2 on ( sq_add 0 ( wv_at pl c ) ) ) = c + c 1 }
+                : i met ( tp2 ( tp2 ( tp2 g k ) ( tp2 root at ) ) on )
+                ? == 0 ( im_get g_handed_met met 0 ) {
+                    ( im_put g_handed_met met 1 )
+                    = c 0
+                    ~ < c ( wv_len cl ) {
+                        : i run ( tp2 ( tp2 ( wv_at cl + c 1 ) ( tp2 root ( wv_at cl c ) ) ) on )
+                        ? == 0 ( im_get g_handed_run run 0 ) {
+                            ( im_put g_handed_run run 1 )
+                            ( closure_arg_effects st ( wv_at cl + c 1 ) pl 0 root ( wv_at cl c ) line )
+                        } {}
+                        = c + c 2
+                    }
+                    // (…and to one this function was handed itself, or whose body
+                    // nothing here knows: what a call of it here does, and what
+                    // this function's callers are told. AGORA-1768)
+                    // (…or it may be either: one of two values that a `?` gives)
+                    ? || == 0 ( wv_len cl ) != 0 from {
+                        : i cty ? ( op_is_place kop ) ( eng_ty_of kop ) ? < k nc ( efp_ty g k ) ET_NONE
+                        ( __opaque_handed st cty ( sq_union ( __eng_param_roots kop kav ) from ) khd pl line )
+                    } {}
+                } {}
+            }
+            // (…the callers of this function hold its body against what else the
+            // callee is handed)
+            : i mine ( sq_union ( clo_from_caller khd F ) ? == 0 ( wv_len cl ) ( __eng_param_roots kop kav ) 0 )
+            = c ? == mine 0 ( wv_len hand ) 0
+            ~ < c ( wv_len hand ) {
+                : i j ( wv_at hand + c 1 )
+                : ~ i m nc
+                ~ < m n { ? && && != m k != m j ( __eng_reaches ops 0 avs j ( wv_at hand + c 2 ) m ) { ( __eng_note_reached mine ( wv_at hand c ) ) } {} = m + m 1 }
+                = c + c 3
+            }
+            ? != 0 ( sm_n g SM_CLOENDS ) { ( eng_closure_ends g k root at ( __eng_param_roots kop kav ) ? < k nc 0 - + k 1 nc who line ops 0 avs 0 ) } {}
+        } {}
+        = k + k 1
+    }
+    ( wv_drop pl ) ( wv_drop cl ) ( wv_drop hand )
+    = g_handed_depth - g_handed_depth 1
+    ? == g_handed_depth 0 { ( wv_drop g_handed_met ) ( wv_drop g_handed_run ) = g_handed_met -1 = g_handed_run -1 } {}
+}
+
+// ── Ownership engine: a knot of closures ─────────────────────────────
+// Who runs a closure that it was handed says which, on what, and what becomes of what that hands
+// back (SM_INVOKES, SM_CLOARGS, ee_ret): its callers know the body. What comes back may be a
+// closure that takes one and makes another of it, and so on, or one of the function's own may go
+// to one that it was handed. Each of those would be one more step for a summary to say. Instead
+// the parameters that take part are named together, with the function's own closures that do
+// (SM_KNOT, SM_GIVEN): a knot. A caller has the bodies of all of them, of what they captured and
+// of what any of them makes. Each is run on each place that is in the knot and of its parameter's
+// type, and what comes out of it holds all that is in it. (AGORA-2270)
+
+// A closure that is one of this function's parameters `roots` (or that one of those made, ee_ret)
+// is run on a value that holds `held`: both are in its knot.
+@ __knot_tie i roots i held → v {
+    : i np ( ef_nparams g_ec_f )
+    : i all ( sq_union roots ( clo_from_caller held F ) )
+    : ~ i k 0
+    ~ < k ( sq_len all ) { = g_s_knot ( sq_add g_s_knot % ( sq_at all k ) np ) = k + k 1 }
+    = k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        ? ( he_is_clo he ) { = g_s_given ( sq_add g_s_given ( el_place ( he_loan he ) ) ) } {}
+        = k + k 1
+    }
+}
+
+// Is one of the closures `roots` one that came back from a closure of this function's caller's?
+@ __knot_deep i roots → b {
+    : ~ b r F
+    : ~ i k 0
+    ~ && ! r < k ( sq_len roots ) { = r >= ( sq_at roots k ) ( ef_nparams g_ec_f ) = k + k 1 }
+    ^ r
+}
+
+// Is what such a closure is run on, of type `t`, in places `pls` and holding `held`, a part of a
+// parameter and no more: what SM_CLOARGS says?
+@ __knot_told i pls i held → b {
+    : ~ i own 0
+    : ~ i k 0
+    ~ < k ( sq_len pls ) {
+        : i p ( fv_pidx ( pl_var ( sq_at pls k ) ) )
+        // (nor of what a closure captured: no argument of whoever runs it)
+        ? < p g_f_ncap { ^ F } {}
+        = own ( sq_add own p )
+        = k + k 1
+    }
+    ? || == own 0 ( held_has_clo held ) { ^ F } {}
+    : i from ( clo_from_caller held F )
+    = k 0
+    ~ < k ( sq_len from ) { ? ! ( sq_has own ( sq_at from k ) ) { ^ F } {} = k + k 1 }
+    ^ T
+}
+
+// The parameters of `g`, of `n`, that are in its knot: those that its summary names, and those
+// that go to them, or that they go to. 0: none.
+@ __knot_of i g i n → i {
+    ? == 0 ( sm_n g SM_KNOT ) { ^ 0 } {}
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sm_n g SM_KNOT ) { = out ( sq_add out ( sm_at g SM_KNOT k ) ) = k + k 1 }
+    : ~ i was 0
+    ~ != was out {
+        = was out
+        = k 0
+        ~ < k ( sm_n g SM_CLOARGS ) {
+            : i t ( sm_at g SM_CLOARGS k )
+            : i q % ( tp_at t 4 0 ) n
+            : i j ( tp_at t 4 2 )
+            ? && < j n || ( sq_has out q ) ( sq_has out j ) { = out ( sq_add ( sq_add out q ) j ) } {}
+            = k + k 1
+        }
+    }
+    ^ out
+}
+
+// All that is in the knot `ps` of `g`, somewhere in one value: what those parameters hold (the
+// lists are __clo_lists'), the closures that `g` put in, and those that any of them makes. The
+// places that it reaches, onto `at`, and the bodies of the closures whose captures it does not
+// know, onto `made`.
+@ __knot_held i g i ps i nc i ops i avs i roots i ats i at i made → i {
+    : ~ i out 0
+    : ~ i pls 0
+    : ~ i k 0
+    ~ < k ( sq_len ps ) {
+        : i p ( sq_at ps k )
+        : i held ( held_sub ( wv_at roots p ) ( wv_at ats p ) )
+        = out ( sq_union out ( held_somewhere held F ) )
+        ? >= p nc { = pls ( sq_union pls ( av_alias ( wv_at avs p ) ) ) } {}
+        ? ( op_is_place ( wv_at ops p ) ) { = pls ( sq_add pls ( wv_at ops p ) ) } {}
+        : ~ i e 0
+        ~ < e ( sq_len held ) {
+            : i l ( he_loan ( sq_at held e ) )
+            : i kind ( el_kind l )
+            // (what an environment took over is its own, and no part of what it came from: but for
+            // what a handle in it shares)
+            ? && && ( el_is_loan l ) && != kind LK_HELD != kind LK_HELDIN || != kind LK_SHARE ( __shares_payload ( eng_ty_of ( el_place l ) ) ) { = pls ( sq_add pls ( el_place l ) ) } {}
+            = e + e 1
+        }
+        = k + k 1
+    }
+    = k 0
+    ~ < k ( sq_len pls ) {
+        : i p ( sq_at pls k )
+        : i t ? < ( pl_var p ) 0 ET_NONE ( eng_ty_of p )
+        ? && >= ( pl_var p ) 0 || == t ET_NONE ! ( et_scalar t ) { ( wv_push at p ) } {}
+        = k + k 1
+    }
+    : i todo ( wv_new )
+    = k 0
+    ~ < k ( sq_len out ) {
+        : i he ( sq_at out k )
+        ? && ( he_is_clo he ) ! ( __wv_has todo ( el_place ( he_loan he ) ) ) { ( wv_push todo ( el_place ( he_loan he ) ) ) } {}
+        = k + k 1
+    }
+    : i known ( wv_len todo )
+    = k 0
+    ~ < k ( sm_n g SM_GIVEN ) { : i f ( sm_at g SM_GIVEN k ) ? ! ( __wv_has todo f ) { ( wv_push todo f ) } {} = k + k 1 }
+    = k 0
+    ~ < k ( wv_len todo ) {
+        : i f ( wv_at todo k )
+        : ~ i e 0
+        ~ && ( sm_have f ) < e ( sm_n f SM_RCLOS ) { : i g2 ( tp_at ( sm_at f SM_RCLOS e ) 2 1 ) ? ! ( __wv_has todo g2 ) { ( wv_push todo g2 ) } {} = e + e 1 }
+        = e 0
+        ~ && ( sm_have f ) < e ( sm_n f SM_GIVEN ) { : i g2 ( sm_at f SM_GIVEN e ) ? ! ( __wv_has todo g2 ) { ( wv_push todo g2 ) } {} = e + e 1 }
+        ? >= k known {
+            ( wv_push made f )
+            = out ( sq_add out ( he_make ( ep_child ( ep_child 0 ( ee_in EE_AROUND f ) ) ( ee_str `^f` ) ) ( clo_marker f ) ) )
+        } {}
+        = k + k 1
+    }
+    ( wv_drop todo )
+    ^ out
+}
+
+// The closures of the knot of `g`, of `n` parameters, run: what any of them does to a parameter,
+// or to what it captured where that is not known, it may do to each place of the knot that is of
+// that type or has one in it, and what it leaves in one it may leave there.
+@ __knot_run i st i g i n i nc i ops i avs i roots i ats s who i line → v {
+    : i ps ( __knot_of g n )
+    ? == ps 0 { ^ } {}
+    : i at ( wv_new )
+    : i made ( wv_new )
+    : i cl ( wv_new )
+    : i held ( __knot_held g ps nc ops avs roots ats at made )
+    ( closures_in held cl )
+    : i weak_was g_fc_weak
+    : i ek_was g_ek_ctx
+    : i eka_was g_ek_arg
+    = g_ek_ctx EC_CLO = g_ek_arg 0
+    : ~ b said F
+    : ~ i c 0
+    ~ < c ( wv_len cl ) {
+        : i f ( wv_at cl + c 1 )
+        : i from ? ( __wv_has made f ) 0 ( ef_ncap f )
+        : ~ i e 0
+        ~ && ( sm_have f ) < e ( sm_n f SM_EFFECTS ) {
+            : i t ( sm_at f SM_EFFECTS e )
+            : i eff ( tp_at t 3 2 )
+            : i pt ( efp_ty f ( tp_at t 3 0 ) )
+            : ~ i a 0
+            ~ && >= ( tp_at t 3 0 ) from < a ( wv_len at ) {
+                : i p ( wv_at at a )
+                : i how ( __knot_fits ( eng_ty_of p ) pt )
+                ? != how 0 {
+                    : i q ? == how 1 ( pl_make ( pl_var p ) ( ep_take ( ep_cat ( pl_path p ) ( tp_at t 3 1 ) ) PATH_MAX ) ) p
+                    : i qeff ? == how 1 eff EF_DROP
+                    // (…nothing else that the callee has may reach that)
+                    : ~ i m 0
+                    ~ && ! said < m n {
+                        : i mav ( wv_at avs m )
+                        ? ( would_kill st q qeff ? == ( wv_at ops m ) p ( held_loans ( av_held mav ) ) ( av_all mav ) 0 ) {
+                            ( eng_err_named line EG_EXCL ( nurl_str_cat4 who `a closure that runs there changes ` ( eng_pname q ) ( nurl_str_cat3 ` and ` ? < m nc `what it captured` ( __cat_int `argument ` - + m 1 nc ) ` views it` ) ) ( eng_pname q ) `` )
+                            = said T
+                        } {}
+                        = m + m 1
+                    }
+                    = g_fc_weak 1
+                    ( eng_effect st q qeff line 0 )
+                    = g_fc_weak weak_was
+                } {}
+                = a + a 1
+            }
+            = e + e 1
+        }
+        = e 0
+        ~ && ( sm_have f ) < e ( sm_n f SM_STORES ) {
+            : i pt ( efp_ty f ( tp_at ( sm_at f SM_STORES e ) 5 0 ) )
+            : ~ i a 0
+            ~ < a ( wv_len at ) {
+                ? != 0 ( __knot_fits ( eng_ty_of ( wv_at at a ) ) pt ) { ( store_into st ( wv_at at a ) held 0 F 0 ) } {}
+                = a + a 1
+            }
+            = e + e 1
+        }
+        = e 0
+        ~ && && ( sm_have f ) ( __wv_has made f ) < e ( sm_n f SM_REGIONS ) {
+            : i rg ( sm_at f SM_REGIONS e )
+            ( region_effect st ( tp_at rg 4 0 ) ( tp_at rg 4 1 ) ( tp_at rg 4 2 ) 0 )
+            = e + e 1
+        }
+        = c + c 2
+    }
+    = g_ek_ctx ek_was = g_ek_arg eka_was
+    // (…and one of them may be this function's caller's, or nobody's here)
+    : ~ i mine ( clo_from_caller held F )
+    : ~ b any != mine 0
+    : ~ i k 0
+    ~ < k ( sq_len ps ) {
+        : i p ( sq_at ps k )
+        : i pav ( wv_at avs p )
+        : i phd ( held_sub ( wv_at roots p ) ( wv_at ats p ) )
+        : i pr ? < p nc 0 ( __eng_param_roots ( wv_at ops p ) pav )
+        ? && ! ( held_has_clo phd ) ( et_reaches_clo ( __knot_ty g p ( wv_at ops p ) ) ) { = any T = mine ( sq_union mine pr ) } {}
+        = k + k 1
+    }
+    ? any {
+        ( __invokes_add st mine )
+        ? != mine 0 {
+            ( __knot_tie mine held )
+            = k 0
+            ~ < k ( wv_len at ) { : i pi ( fv_pidx ( pl_var ( wv_at at k ) ) ) ? >= pi 0 { = g_s_knot ( sq_add g_s_knot pi ) } {} = k + k 1 }
+        } {}
+        = k 0
+        ~ < k ( wv_len at ) {
+            : i p ( wv_at at k )
+            ( eng_opaque_changes st p ( eng_ty_of p ) line != mine 0 - PATH_MAX ( ep_len ( pl_path p ) ) F )
+            ( eng_opaque_moves st p != mine 0 )
+            = k + k 1
+        }
+        ( eng_opaque_lends st at mine )
+    } {}
+    ( wv_drop at ) ( wv_drop made ) ( wv_drop cl )
+}
+
+// The type of parameter `p` of `g`, which was given place `op`.
+@ __knot_ty i g i p i op → i {
+    ? ( op_is_place op ) { ^ ( eng_ty_of op ) } {}
+    ^ ? || != ( sm_word g SM_STATE ) 1 >= p ( ef_nparams g ) ET_NONE ( efp_ty g p )
+}
+
+// May a closure's parameter of type `want` be a place of type `t`: 1 that, 2 something in it, 0 no.
+@ __knot_fits i t i want → i {
+    ? == t want { ^ 1 } {}
+    ^ ? || || == t ET_NONE == want ET_NONE ( et_has_in t want ) 2 0
+}
+
+// All that becomes of the closures that `g` was given, of `n` parameters in the lists `ls`
+// (__clo_lists), the first `nc` of them captured: what they are run on, what they hand back, and
+// what that is, where `g` runs, keeps and lets go of it. Answers what each hands back (__rets_of).
+@ __made_run i st i site i g i n i nc i ls i wk i wa s who i line → i {
+    ? && && == 0 ( sm_n g SM_CLOARGS ) == 0 ( sm_n g SM_RETS ) == 0 ( sm_n g SM_KNOT ) { ^ 0 } {}
+    : i rets ( __rets_of st site g n nc ( wv_at ls 0 ) ( wv_at ls 1 ) ( wv_at ls 2 ) ( wv_at ls 3 ) )
+    ( __rets_run st g n rets wk wa line )
+    ( __callee_hands st g ( wv_len ( wv_at ls 0 ) ) n nc ( wv_at ls 0 ) ( wv_at ls 1 ) ( wv_at ls 2 ) ( wv_at ls 3 ) who line )
+    ( __rets_released st g n rets line )
+    ^ rets
+}
+
+// `g` lets go of those that its summary says (SM_RELEASES, of what parameter `k` hands back):
+// what each environment took over goes with it, and its destructors run.
+@ __rets_released i st i g i n i rets i line → v {
+    : ~ i x 0
+    ~ && != rets 0 < x ( sm_n g SM_RELEASES ) {
+        : i rel ( sm_at g SM_RELEASES x )
+        : i k ( tp_at rel 2 0 )
+        ? && ( __of_ret ( tp_at rel 2 1 ) ) < k n {
+            : i held ( wv_at rets k )
+            = g_s_releases ( sq_union g_s_releases ( __released_held held ) )
+            ? && > g_f_nv 0 ( held_has_clo held ) {
+                // (It lies in no variable here: for as long as it goes, it is in one's place.)
+                : i was ( st_av st 0 )
+                : i eff0 g_s_effects
+                : i ek_was g_ek_ctx
+                : i eka_was g_ek_arg
+                = g_ek_ctx EC_CLO = g_ek_arg 0
+                ( st_put st 0 ( av_make OW_O 0 0 held F ) )
+                ( __eng_release st ( pl_make 0 0 ) ET_NONE T line )
+                ( st_put st 0 was )
+                = g_s_effects eff0
+                = g_ek_ctx ek_was = g_ek_arg eka_was
+            } {}
+        } {}
+        = x + x 1
+    }
+}
+
+// Closure body `f`, at `base` in `held`, run on `places` (`avs`: their values, 0 where they are
+// what the places hold), hands a closure that it captured, or that is in one of its arguments,
+// some of those arguments.
+@ __handed_on i st i f i places i avs i held i base s who i line → v {
+    ? && && == 0 ( sm_n f SM_CLOARGS ) == 0 ( sm_n f SM_RETS ) == 0 ( sm_n f SM_KNOT ) { ^ } {}
+    : i ls ( __clo_lists st f places avs held base )
+    : i rets ( __made_run st 0 f + ( ef_ncap f ) ( wv_len places ) ( ef_ncap f ) ls WK_CLO_CALLED 0 who line )
+    ? != rets 0 { ( wv_drop rets ) } {}
+    ( __lists_drop ls )
+}
+
+// The parameters of closure body `f`, at `base` in `held`, for a run on `places` (`avs`: their
+// values, 0 where they are what the places hold): what it captured first. Four lists of them:
+// the place of each, or -1; its value; what the value holds that it is a part of; and where in that.
+@ __clo_lists i st i f i places i avs i held i base → i {
+    : i nc ( ef_ncap f )
+    : i ops ( wv_new )
+    : i vals ( wv_new )
+    : i roots ( wv_new )
+    : i ats ( wv_new )
+    : ~ i k 0
+    ~ < k nc {
+        : i at ( ep_child base ( ee_cap k ) )
+        ( wv_push ops -1 )
+        ( wv_push vals ( av_make OW_N 0 ( __cap_places held at ) ( held_sub held at ) F ) )
+        ( wv_push roots held )
+        ( wv_push ats at )
+        = k + k 1
+    }
+    = k 0
+    ~ < k ( wv_len places ) {
+        : i p ( wv_at places k )
+        : i cur ? < p 0 0 ( st_av st ( pl_var p ) )
+        : i root ? != avs 0 ( av_held ( wv_at avs k ) ) ? == cur 0 0 ( av_held cur )
+        : i at ? || != avs 0 < p 0 0 ( pl_path p )
+        ( wv_push ops p )
+        ( wv_push vals ? != avs 0 ( wv_at avs k ) ? == cur 0 g_av_none ? == at 0 cur ( av_make OW_N 0 0 ( held_sub root at ) F ) )
+        ( wv_push roots root )
+        ( wv_push ats at )
+        = k + k 1
+    }
+    : i out ( wv_new )
+    ( wv_push out ops ) ( wv_push out vals ) ( wv_push out roots ) ( wv_push out ats )
+    ^ out
+}
+
+@ __lists_drop i ls → v {
+    : ~ i k 0
+    ~ < k 4 { ( wv_drop ( wv_at ls k ) ) = k + k 1 }
+    ( wv_drop ls )
+}
+
+: ~ i g_rets_depth 0  // the __rets_of under way, one in the other
+
+// What the closures among the `n` parameters of `g` hand back, for each that `g`'s summary says
+// something of what it does (SM_RETS), by what it runs them on (SM_CLOARGS): a list of what
+// that holds, 0 for the others; 0 for none at all. The lists become those of 2 n parameters,
+// what each hands back behind them (ee_ret). Of one in the knot of `g`, all that is in that; and
+// of any, where this goes round (a closure that is known somewhere in a value may be in itself).
+// (`ats` -1: no closure comes back.)
+@ __rets_of i st i site i g i n i nc i ops i avs i roots i ats → i {
+    : i nr ( sm_n g SM_RETS )
+    ? == nr 0 { ^ 0 } {}
+    : ~ i ps ( __knot_of g n )
+    ? > g_rets_depth 4 { : ~ i p 0 ~ < p n { = ps ( sq_add ps p ) = p + p 1 } } {}
+    : ~ i all 0
+    ? != ps 0 {
+        : i at ( wv_new )
+        : i made ( wv_new )
+        = all ( __knot_held g ps nc ops avs roots ats at made )
+        ( wv_drop at ) ( wv_drop made )
+    } {}
+    = g_rets_depth + g_rets_depth 1
+    : i out ( wv_new )
+    ( wv_fill out n 0 )
+    : ~ i nobody 0
+    : i cl ( wv_new )
+    : i hand ( wv_new )
+    : i pl ( wv_new )
+    : i nca ( sm_n g SM_CLOARGS )
+    : ~ i r 0
+    ~ < r nr {
+        : i k ( sm_at g SM_RETS r )
+        ? && < k n ( sq_has ps k ) { ( wv_put out k all ) } {}
+        ? && < k n ! ( sq_has ps k ) {
+            ( wv_trunc hand 0 )
+            : ~ i e 0
+            ~ < e nca {
+                : i t ( sm_at g SM_CLOARGS e )
+                : i j ( tp_at t 4 2 )
+                ? && && == ( tp_at t 4 0 ) k < j n ( op_is_place ( wv_at ops j ) ) { ( wv_push hand ( tp_at t 4 1 ) ) ( wv_push hand j ) ( wv_push hand ( tp_at t 4 3 ) ) } {}
+                = e + e 1
+            }
+            ( wv_trunc cl 0 )
+            ( closures_at ( wv_at roots k ) ( wv_at ats k ) cl )
+            : i kav ( wv_at avs k )
+            : i from ( sq_union ( clo_from_caller ( av_held kav ) T ) ? == 0 ( wv_len cl ) ( __eng_param_roots ( wv_at ops k ) kav ) 0 )
+            // (…what a closure makes that one of the caller's made is further than that)
+            ? ( __knot_deep from ) { ( __knot_tie from 0 ) } {}
+            : ~ i held ( __ret_placeholder from ET_NONE )
+            // (Of one whose body nothing here knows, it may be a view of all that it is run on.)
+            = e ? || == 0 ( wv_len cl ) != 0 from 0 ( wv_len hand )
+            ~ < e ( wv_len hand ) {
+                : i of ( wv_at ops ( wv_at hand + e 1 ) )
+                : i at ( pl_make ( pl_var of ) ( ep_take ( ep_cat ( pl_path of ) ( wv_at hand + e 2 ) ) PATH_MAX ) )
+                : i aty ( eng_ty_of at )
+                ? || == aty ET_NONE ! ( et_scalar aty ) { = held ( __view_held st site k at 0 held ) } {}
+                = e + e 3
+            }
+            // (…and where no body that it may be makes a closure, there is none to run: a method
+            // of another type would, were this one of that)
+            : ~ b none && == from 0 != 0 ( wv_len cl )
+            : ~ i c 0
+            ~ < c ( wv_len cl ) {
+                : i f ( wv_at cl + c 1 )
+                : i ft ( ef_ret_ty f )
+                = none && none ! || == ft ET_NONE ( et_reaches_clo ft )
+                : ~ i turn ? ( sm_have f ) 0 -1
+                ~ >= turn 0 {
+                    = turn ( __eng_hand_places hand ops 0 turn pl )
+                    ~ < ( wv_len pl ) - ( ef_nparams f ) ( ef_ncap f ) { ( wv_push pl -1 ) }
+                    = held ( sq_union held ( __one_hands_back st site f ( wv_at cl c ) ( wv_at roots k ) pl ) )
+                }
+                = c + c 2
+            }
+            ( wv_put out k held )
+            ? none { = nobody ( sq_add nobody k ) } {}
+        } {}
+        = r + r 1
+    }
+    ( wv_drop cl ) ( wv_drop hand ) ( wv_drop pl )
+    = g_rets_depth - g_rets_depth 1
+    : ~ i k 0
+    ~ < k n {
+        ( wv_push ops -1 ) ( wv_push avs g_av_none )
+        ( wv_push roots ( wv_at out k ) )
+        ( wv_push ats ? ( sq_has nobody k ) -1 0 )
+        = k + k 1
+    }
+    ^ out
+}
+
+// What closure body `f`, at `base` in `held`, hands back of a run on `places`.
+@ __one_hands_back i st i site i f i base i held i places → i {
+    : i nc ( ef_ncap f )
+    : i ls ( __clo_lists st f places 0 held base )
+    : i vals ( wv_new )
+    : ~ i k nc
+    ~ < k ( wv_len ( wv_at ls 1 ) ) { ( wv_push vals ( wv_at ( wv_at ls 1 ) k ) ) = k + k 1 }
+    : i rets ( __rets_of st site f + nc ( wv_len places ) nc ( wv_at ls 0 ) ( wv_at ls 1 ) ( wv_at ls 2 ) ( wv_at ls 3 ) )
+    : ~ i out ( __clo_hands_back st site f base held places 0 vals rets )
+    // (…and one that it captured, whole: `\ → ( @ v ) { ^ f }`; or a view: of a part of what it
+    // is run on, or one that is there)
+    : ~ i e 0
+    ~ < e ( sm_n f SM_LENDS ) {
+        : i t ( sm_at f SM_LENDS e )
+        : i p ( tp_at t 3 0 )
+        ? < p ( wv_len ( wv_at ls 1 ) ) {
+            : i kind ( tp_at t 3 2 )
+            : i of ( wv_at ( wv_at ls 0 ) p )
+            // (a parameter that is a view itself, handed back, is of what it was)
+            : i pty ( efp_ty f p )
+            : b same && && == ( tp_at t 3 1 ) 0 != pty ET_NONE ( et_is_view pty )
+            ? || same || == kind LK_HANDLE == kind LK_HELD { = out ( sq_union out ( held_sub ( av_held ( wv_at ( wv_at ls 1 ) p ) ) ( tp_at t 3 1 ) ) ) } {}
+            ? && && ! same == kind LK_VIEW ( op_is_place of ) { = out ( __view_held st site p of ( tp_at t 3 1 ) out ) } {}
+        } {}
+        = e + e 1
+    }
+    ? != rets 0 { ( wv_drop rets ) } {}
+    ( wv_drop vals )
+    ( __lists_drop ls )
+    ^ out
+}
+
+// `out`, and a view of the part at `path` of place `of`, parameter `p` of a closure.
+@ __view_held i st i site i p i of i path i out → i {
+    ( el_key4 TG_CR site p path )
+    ^ ( sq_add out ( he_make 0 ( eng_loan st ( pl_make ( pl_var of ) ( ep_take ( ep_cat ( pl_path of ) path ) PATH_MAX ) ) LK_VIEW ) ) )
+}
+
+// What `rets` has of what parameter `k` hands back, its part at `path` (from the step to it on),
+// held at `dpath`.
+@ __ret_held i rets i k i path i dpath → i {
+    ? || == rets 0 >= k ( wv_len rets ) { ^ 0 } {}
+    ^ ( held_root ( held_sub ( wv_at rets k ) ( ep_drop path 1 ) ) dpath )
+}
+
+// `g` runs those of them that its summary says (SM_INVOKES, of 2 `n` parameters).
+@ __rets_run i st i g i n i rets i wk i wa i line → v {
+    ? == rets 0 { ^ } {}
+    : ~ i k 0
+    ~ < k n {
+        : i held ( wv_at rets k )
+        ? && != held 0 ( sm_has g SM_INVOKES + n k ) {
+            ( run_closures st held wk wa line )
+            ( __invokes_add st ( clo_from_caller held F ) )
+        } {}
+        = k + k 1
+    }
+}
+
+// The places that what `held` has at `at`, a closure's capture, is a name of, or a handle on.
+@ __cap_places i held i at → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        : i l ( he_loan he )
+        ? && && == ( he_path he ) at ( el_is_loan l ) != ( el_kind l ) LK_VIEW { = out ( sq_add out ( el_place l ) ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 // The effects of closure body `f` on its own parameters, applied to the
 // places it is called with (`places`: a place a parameter, -1 none). The
-// closure sits at `base` in `held`, the value run.
-@ closure_arg_effects i st i f i places i held i base i line → v {
+// closure sits at `base` in `held`, the value run. `avs`: the arguments' values, 0 where they are what the places hold.
+@ closure_arg_effects i st i f i places i avs i held i base i line → v {
     ? ! ( sm_have f ) { ^ } {}
     : i ncap ( ef_ncap f )
     : i np ( wv_len places )
@@ -29696,6 +30715,13 @@ inline @ st_nextv i st i v → i {
     // run_cap_stores reads a capture's)
     : i ns ( sm_n f SM_STORES )
     : i was ( wv_new )
+    // (…and so is what the closures among them hand back)
+    : ~ i rets 0
+    ? && != ns 0 != 0 ( sm_n f SM_RETS ) {
+        : i ls ( __clo_lists st f places avs held base )
+        = rets ( __rets_of st 0 f + ncap np ncap ( wv_at ls 0 ) ( wv_at ls 1 ) ( wv_at ls 2 ) ( wv_at ls 3 ) )
+        ( __lists_drop ls )
+    } {}
     = e 0
     ~ < e ns {
         : i t ( sm_at f SM_STORES e )
@@ -29703,7 +30729,8 @@ inline @ st_nextv i st i v → i {
         : i b - ( tp_at t 5 2 ) ncap
         : i kind ( tp_at t 5 4 )
         : ~ i add 0
-        ? && && && != kind LK_VIEW != kind LK_HANDLE && >= a 0 < a np && && >= b 0 < b np && >= ( wv_at places a ) 0 >= ( wv_at places b ) 0 {
+        ? ( __of_ret ( tp_at t 5 3 ) ) { = add ( __ret_held rets ( tp_at t 5 2 ) ( tp_at t 5 3 ) ( tp_at t 5 1 ) ) } {}
+        ? && && && && ! ( __of_ret ( tp_at t 5 3 ) ) != kind LK_VIEW != kind LK_HANDLE && >= a 0 < a np && && >= b 0 < b np && >= ( wv_at places a ) 0 >= ( wv_at places b ) 0 {
             : i pb ( wv_at places b )
             : i sav ( st_av st ( pl_var pb ) )
             : i dpath ( tp_at t 5 1 )
@@ -29737,6 +30764,7 @@ inline @ st_nextv i st i v → i {
             : i hd ? == sav 0 0 ( held_sub ( av_held sav ) ( pl_path p ) )
             : i from ? == g_rc_depth 0 0 ( wv_len g_rc_ran )
             ? ( held_has_clo hd ) {
+                = g_rc_told ( __hands_to f ik )
                 ( run_closures st hd WK_CLO_CALLED 0 line )
                 ? != g_rc_depth 0 { ( __ran_as from f ik ) } {}
             } {}
@@ -29753,11 +30781,13 @@ inline @ st_nextv i st i v → i {
         : i a - ( tp_at t 5 0 ) ncap
         : i b - ( tp_at t 5 2 ) ncap
         : i cs ( tp_at t 5 2 )
-        ? & & & & & == ( tp_at t 5 4 ) LK_HELD < cs ncap == 0 & ( efp_flags f cs ) 8 >= a 0 < a np >= ( wv_at places a ) 0 {
+        : b made ( __of_ret ( tp_at t 5 3 ) )
+        ? && && && made >= a 0 < a np >= ( wv_at places a ) 0 { ( store_into st ( wv_at places a ) ( wv_at was e ) 0 F 0 ) } {}
+        ? & & & & & & ! made == ( tp_at t 5 4 ) LK_HELD < cs ncap == 0 & ( efp_flags f cs ) 8 >= a 0 < a np >= ( wv_at places a ) 0 {
             : i add ( held_root ( held_at_part ( clo_cap_held st held base cs ( part_known ( tp_at t 5 3 ) ) ) f cs ( tp_at t 5 3 ) + a ncap ( tp_at t 5 1 ) ) ( tp_at t 5 1 ) )
             ( store_into st ( wv_at places a ) add 0 F 0 )
         } {}
-        ? & & & & & >= a 0 < a np >= b 0 < b np >= ( wv_at places a ) 0 >= ( wv_at places b ) 0 {
+        ? & & & & & & ! made >= a 0 < a np >= b 0 < b np >= ( wv_at places a ) 0 >= ( wv_at places b ) 0 {
             : i pb ( wv_at places b )
             : i src ( pl_make ( pl_var pb ) ( ep_cat ( pl_path pb ) ( tp_at t 5 3 ) ) )
             : i kind ( tp_at t 5 4 )
@@ -29771,6 +30801,8 @@ inline @ st_nextv i st i v → i {
         } {}
         = e + e 1
     }
+    ? != rets 0 { ( wv_drop rets ) } {}
+    ( __handed_on st f places avs held base ? == avs 0 `in a closure that runs here, ` `in the call of the closure value, ` line )
     ( eng_inout_taken st takes 0 line )
     ( wv_drop takes )
     ( wv_drop was )
@@ -30249,6 +31281,7 @@ inline @ st_nextv i st i v → i {
     = g_call_mo 0 = g_call_mo_at 0
     : i out ( eng_call_mo st ( eng_apply_call_do st name sm ops site line dest ) dest line )
     = g_call_mo mo0 = g_call_mo_at at0
+    ( __lock_let_go st out line )
     // (…and what the callee may have stored into them before it unwound:
     // its summary's stores, applied - AGORA-1121)
     ? & ! ( st_bottom st ) ( unw_any_holder ) {
@@ -30375,7 +31408,7 @@ inline @ st_nextv i st i v → i {
 // The part of its parameter that a loan next to its placeholder, at `part`,
 // stands for (ph_moved), as the summary says it: 0 is all of it.
 // (One further in than a summary's three steps is in the part that those lead to, somewhere.)
-@ ph_part_said i part → i { ^ ? || == part ( ep_child 0 EE_STAR ) == part ( ph_moved_by_clo ) 0 ? > ( ep_len part ) 3 ( any_part ) part }
+@ ph_part_said i part → i { ^ ? || == part ( ph_whole ) == part ( ph_moved_by_clo ) 0 ? > ( ep_len part ) 3 ( any_part ) part }
 
 // What parameter `j` holding `he` adds to the summary's `stores`: a loan of
 // a parameter's part, by where in `j` it is held (SM_STORES).
@@ -32166,7 +33199,7 @@ inline @ st_nextv i st i v → i {
             // that destructor on each: what it does is done here, agora #712)
             ? | == eff EF_DROP & & == eff EF_REPLACE != epath 0 == ( ep_last epath ) EE_STAR {
                 : i lf ( ef_find name )
-                ? | < lf 0 != 0 & ( ef_at lf EF_FLAGS ) 1 {
+                ? || < lf 0 || == ( smb sb SM_STATE ) 2 != 0 & ( ef_at lf EF_FLAGS ) 1 {
                     : i dpl ( pl_make ( pl_var ok ) ( ep_take ( ep_cat ( pl_path ok ) epath ) PATH_MAX ) )
                     : i dty ( eng_ty_of dpl )
                     ( eng_dtor_release st dpl dty line )
@@ -32380,6 +33413,7 @@ inline @ st_nextv i st i v → i {
             : b caught ( smw_has ( smb sb SM_CATCHES ) k )
             = g_fc_weak ? caught 1 0
             : i from ( wv_len g_rc_ran )
+            = g_rc_told ( __hands_to sm k )
             ( run_closures st ( av_held av ) WK_CALL_CLO + k 1 line )
             ( __ran_as from sm k )
             = ran k
@@ -32416,57 +33450,21 @@ inline @ st_nextv i st i v → i {
         ? && == ( tp_at t 4 2 ) TEXT_MARK < ( tp_at t 4 0 ) n { ( __callee_hands_text ( wv_at ops ( tp_at t 4 0 ) ) ( wv_at avs ( tp_at t 4 0 ) ) t line ) } {}
         = e + e 1
     }
-    ? != nca 0 {
-        : i pl ( wv_new )
-        : i cl ( wv_new )
-        : i hand ( wv_new )
+    : ~ i rets 0
+    ? || || != nca 0 != 0 ( sm_n sm SM_RETS ) != 0 ( sm_n sm SM_KNOT ) {
+        : i ls ( wv_new )
+        = k 0
+        ~ < k 4 { ( wv_push ls ( wv_new ) ) = k + k 1 }
         = k 0
         ~ < k n {
-            // (every argument the callee hands that closure, together: what
-            // the closure leaves one holding of another is between them)
-            ( wv_trunc hand 0 )
-            = e 0
-            ~ < e nca {
-                : i t ( smw_at ( smb sb SM_CLOARGS ) e )
-                : i j ( tp_at t 4 2 )
-                ? & & == ( tp_at t 4 0 ) k < j n ( op_is_place ( wv_at ops j ) ) {
-                    ( wv_push hand ( tp_at t 4 1 ) ) ( wv_push hand j ) ( wv_push hand ( tp_at t 4 3 ) )
-                } {}
-                = e + e 1
-            }
-            ? != 0 ( wv_len hand ) {
-                : i khd ( av_held ( wv_at avs k ) )
-                ( wv_trunc cl 0 )
-                ( closures_in khd cl )
-                : ~ i c 0
-                ~ < c ( wv_len cl ) { ( __eng_clo_args_apart st sm ( wv_at cl + c 1 ) khd ( wv_at cl c ) hand ops 0 avs k ( eng_in_call name ) line ) = c + c 2 }
-                // (…run on one place here and on another there, each is one: every
-                // choice of a place for each of its parameters)
-                : ~ i turn 0
-                ~ >= turn 0 {
-                    = turn ( __eng_hand_places hand ops 0 turn pl )
-                    = c 0
-                    ~ < c ( wv_len cl ) { ( closure_arg_effects st ( wv_at cl + c 1 ) pl ( av_held ( wv_at avs k ) ) ( wv_at cl c ) line ) = c + c 2 }
-                    // (…and to one this function was handed itself, or whose body
-                    // nothing here knows: what a call of it here does, and what
-                    // this function's callers are told. AGORA-1768)
-                    ? == 0 ( wv_len cl ) { ( eng_opaque_handed st ( wv_at ops k ) ( wv_at avs k ) pl line ) } {}
-                }
-                // (…the callers of this function hold its body against what else the
-                // callee is handed)
-                : i roots ( sq_union ( clo_from_caller khd F ) ? == 0 ( wv_len cl ) ( __eng_param_roots ( wv_at ops k ) ( wv_at avs k ) ) 0 )
-                = c ? == roots 0 ( wv_len hand ) 0
-                ~ < c ( wv_len hand ) {
-                    : i j ( wv_at hand + c 1 )
-                    : ~ i m 0
-                    ~ < m n { ? && && != m k != m j ( __eng_reaches ops 0 avs j ( wv_at hand + c 2 ) m ) { ( __eng_note_reached roots ( wv_at hand c ) ) } {} = m + m 1 }
-                    = c + c 3
-                }
-                ? != 0 ( smw_n ( smb sb SM_CLOENDS ) ) { ( eng_closure_ends sm k ( av_held ( wv_at avs k ) ) ( __eng_param_roots ( wv_at ops k ) ( wv_at avs k ) ) + k 1 ( eng_in_call name ) line ops 0 avs 0 ) } {}
-            } {}
+            ( wv_push ( wv_at ls 0 ) ( wv_at ops k ) )
+            ( wv_push ( wv_at ls 1 ) ( wv_at avs k ) )
+            ( wv_push ( wv_at ls 2 ) ( av_held ( wv_at avs k ) ) )
+            ( wv_push ( wv_at ls 3 ) 0 )
             = k + k 1
         }
-        ( wv_drop pl ) ( wv_drop cl ) ( wv_drop hand )
+        = rets ( __made_run st site sm n 0 ls WK_CALL_CLO 0 ( eng_in_call name ) line )
+        ( __lists_drop ls )
     } {}
     // …and a callee the engine has not walked (its summary is the walk's
     // tables' or declared) does not say which of its arguments it hands a
@@ -32522,6 +33520,11 @@ inline @ st_nextv i st i v → i {
         : i dpath ( tp_at t 5 1 )
         : i sk ( tp_at t 5 2 )
         : i spath ( tp_at t 5 3 )
+        ? && && && < j n < sk n ( __of_ret spath ) ( op_is_place ( wv_at ops j ) ) {
+            ( store_into st ( wv_at ops j ) ( __ret_held rets sk spath dpath ) 0 F 0 )
+            = e + e 1
+            continue
+        } {}
         ? && && < j n < sk n && || == ( tp_at t 5 4 ) LK_VIEW == ( tp_at t 5 4 ) LK_HANDLE ( __op_text ( wv_at ops sk ) ( wv_at avs sk ) ) {
             : i oj ( wv_at ops j )
             ? && ( op_is_place oj ) ( __ty_views_text ( eng_ty_of ( pl_make ( pl_var oj ) ( ep_cat ( pl_path oj ) dpath ) ) ) ) {
@@ -32559,7 +33562,10 @@ inline @ st_nextv i st i v → i {
                         // the binding's own
                         = add ( held_root ( closure_owned ( av_held src ) ) dpath )
                     } {
-                        ? & | == sown OW_O == sown OW_P whole {
+                        // (…or a second name of one that the call has taken over by it)
+                        : b by_name && && == sown OW_L whole ( sq_has cmoved sk )
+                        : i ov ? && by_name != 0 ( av_alias src ) ( pl_var ( sq_at ( av_alias src ) 0 ) ) sv
+                        ? || by_name & | == sown OW_O == sown OW_P whole {
                             ( fresh_string_kept st op src ( nurl_str_cat ( eng_str name ) `, which keeps it` ) line )
                             : i pre ( st_av st sv )
                             ? ( eng_maybe_lent st sv ) { ( eng_maybe_lent_err line sv ( eng_fname name ) ! ( __eng_lib_callee name ) ) } {}
@@ -32573,7 +33579,7 @@ inline @ st_nextv i st i v → i {
                                     ? == ( tp_at mt 3 0 ) sk {
                                         = moved ( tp_at mt 3 1 )
                                         = g_fc_moved_own ( tp_at mt 3 2 )
-                                        = g_fc_moved_vid ? != g_fc_moved_own 0 sv -1
+                                        = g_fc_moved_vid ? != g_fc_moved_own 0 ov -1
                                     } {}
                                     = m + m 1
                                 }
@@ -32595,7 +33601,7 @@ inline @ st_nextv i st i v → i {
                                 ( mv_note sv line MV_KEEP name 0 )
                             }
                             = moved ( eng_reroot st moved ( pl_var oj ) ( ep_cat ( pl_path oj ) dpath ) )
-                            ( rehome_views st sv ( pl_make ( pl_var oj ) ( ep_take ( ep_cat ( pl_path oj ) dpath ) PATH_MAX ) ) )
+                            ( rehome_views st ov ( pl_make ( pl_var oj ) ( ep_take ( ep_cat ( pl_path oj ) dpath ) PATH_MAX ) ) )
                             = add ( held_root ( closure_owned ( av_held moved ) ) dpath )
                             ? & & & & & & != pre 0 == ( av_own pre ) OW_O != ( av_loans pre ) 0 ! ( av_call pre ) == ( fv_kind sv ) VK_LOCAL != svty ET_NONE ! ( et_is_view svty ) {
                                 // a binding that owns its value by a flag (a
@@ -32694,6 +33700,11 @@ inline @ st_nextv i st i v → i {
                                         = did T
                                     } {}
                                 } {}
+                                // (…by the call that takes it, where it does)
+                                ? && && ! did own_ty ( smw_has ( smb sb SM_CONSUMES ) sk ) {
+                                    = add ( held_root ( eng_held_of_own st src home pre ) dpath )
+                                    = did T
+                                } {}
                                 ? ! did {
                                     ? own_ty {
                                         ( eng_nocopy line src ( nurl_str_cat ( eng_fname name ) ` keeps a borrowed value that would have to be copied, and it cannot be copied` ) `` ( eng_fname name ) )
@@ -32708,7 +33719,10 @@ inline @ st_nextv i st i v → i {
                 }
             } {
                 ? == kind LK_HELDIN { = add ( held_root ( captured_held ( av_held src ) ) dpath ) } {
-                    ? == kind LK_HELD { = add ( held_root ( held_at_part ( held_stored ( held_of_copy ( av_held src ) ( smb sb SM_STATE ) ) spath j sk dpath ) sm sk spath j dpath ) dpath ) } {
+                    ? == kind LK_HELD {
+                        = add ( held_root ( held_at_part ( held_stored ( held_of_copy ( av_held src ) ( smb sb SM_STATE ) ) spath j sk dpath ) ( __sm_fn sm name ) sk spath j dpath ) dpath )
+                        ? == spath 0 { = add ( sq_union add ( __view_kept st op src ( eng_ty_at ( eng_ty_of oj ) dpath ) ( smb sb SM_STATE ) dpath ( __elt4 TG_VK site + * j 4096 sk dpath ) ) ) } {}
+                    } {
                         = add ( held_from ( av_loans src ) dpath )
                         : i al ( av_alias src )
                         : ~ i a 0
@@ -32722,7 +33736,12 @@ inline @ st_nextv i st i v → i {
                     }
                 }
             }
-            ( store_into st ( pl_make ( pl_var oj ) ( ep_cat ( pl_path oj ) dpath ) ) add 0 T ( pl_path oj ) )
+            : i into ( pl_make ( pl_var oj ) ( ep_cat ( pl_path oj ) dpath ) )
+            // (A function of memory managed by hand says `*` of any container. One that is a
+            // struct around its elements has none there: what it keeps is somewhere in it.)
+            ? && == ( smb sb SM_STATE ) 3 == ( eng_ty_of into ) ET_NONE { = add ( sq_union add ( held_somewhere ( __held_but_own add ( pl_var oj ) ) F ) ) } {}
+            ( store_into st into add 0 T ( pl_path oj ) )
+            ? isv { ( __loose_carry st ( pl_var op ) ( pl_var oj ) ) } {}
         } {}
         = e + e 1
     }
@@ -32809,6 +33828,11 @@ inline @ st_nextv i st i v → i {
         : i rk ( tp_at t 4 1 )
         : i rpath ( tp_at t 4 2 )
         : i kind ( tp_at t 4 3 )
+        ? ( __of_ret rpath ) {
+            = held ( sq_union held ( __ret_held rets rk rpath dpath ) )
+            = e + e 1
+            continue
+        } {}
         // (what a temporary handed back whole holds comes with it - the
         // result itself, `^ p`, or a field of a literal holding it whole,
         // `^ @ K { p }`: below, at that field - D4c, AGORA-995)
@@ -32828,7 +33852,12 @@ inline @ st_nextv i st i v → i {
                     // argument holds - vec_pop's `#T0 0 * held` of a Vec of
                     // Trees, AGORA-1364)
                     : b roomless & have_dest ( et_held_roomless ( eng_ty_at ( fv_ty dest ) dpath ) )
-                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_at_part ( held_stored ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) rpath 0 ? ( sum_path_cut dpath ) 0 1 dpath ) sm rk rpath -1 dpath ) dpath F F ) dpath ) ) } {}
+                    // (…and an argument that is a view itself is held there; where the result is
+                    // lent from it, it is known for that)
+                    : i wl ( smb sb SM_LENDS )
+                    : b lent || ( smw_has wl ( tp3 rk 0 LK_VIEW ) ) ( smw_has wl ( tp3 rk 0 LK_HANDLE ) )
+                    ? && && ! || roomless lent == rpath 0 ! && have_dest ( et_is_view ( fv_ty dest ) ) { = held ( sq_union held ( __view_kept st ok av ? have_dest ( eng_ty_at ( fv_ty dest ) dpath ) ET_NONE ( smb sb SM_STATE ) dpath ( __elt4 TG_VK site rk dpath ) ) ) } {}
+                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_at_part ( held_stored ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) rpath 0 ? ( sum_path_cut dpath ) 0 1 dpath ) ( __sm_fn sm name ) rk rpath -1 dpath ) dpath F F ) dpath ) ) } {}
                     ? & & & == rpath 0 == dpath 0 == ( av_own av ) OW_L have_dest {
                         ? ( et_is_view ( fv_ty dest ) ) {
                             // a copy of a view is that view
@@ -33013,7 +34042,7 @@ inline @ st_nextv i st i v → i {
                 : i ok ( wv_at ops lk )
                 ? == lkind LK_HELD {
                     // what the argument holds, handed back as the value itself
-                    : i back ( held_sub ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) lpath )
+                    : i back ? ( __of_ret lpath ) ( __ret_held rets lk lpath 0 ) ( held_sub ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) lpath )
                     // (A text among it is no loan: the result holds it, __texts_of_result.)
                     = loans ( sq_union loans ? ( held_has_text back ) ( sq_del ( held_loans back ) ( text_marker ) ) ( held_loans back ) )
                     // (…a slice: what is done through it is done where the
@@ -33031,8 +34060,9 @@ inline @ st_nextv i st i v → i {
                         ? ( sq_has cmoved lk ) { = g_call_mo_at ( sq_add g_call_mo_at ( tp3 lk 0 F ) ) } {}
                         = part T
                     } {
-                        ? && & & & & == lkind LK_HANDLE != lpath 0 ! ( ep_has_star lpath ) ( op_is_place ok ) == ( pl_path ok ) 0 && && == ( av_own av ) OW_O == ( fv_kind ( pl_var ok ) ) VK_TEMP ! ( __views_part ? have_dest ( fv_ty dest ) ET_NONE ( eng_ty_of ( pl_make ( pl_var ok ) lpath ) ) ) {
-                            // a part of an owned temporary the callee hands back
+                        ? && & & & & == lkind LK_HANDLE != lpath 0 ( op_is_place ok ) ( __only_boxes ( eng_ty_of ok ) lpath ) == ( pl_path ok ) 0 && && == ( av_own av ) OW_O == ( fv_kind ( pl_var ok ) ) VK_TEMP ! ( __views_part ? have_dest ( fv_ty dest ) ET_NONE ( eng_ty_of ( pl_make ( pl_var ok ) lpath ) ) ) {
+                            // a part of an owned temporary (or of what one boxes,
+                            // a trait object) the callee hands back
                             // - a field, a payload: not an element of its buffer
                             // - is taken out of it: the result owns the part,
                             // the rest goes with the temporary
@@ -33118,7 +34148,7 @@ inline @ st_nextv i st i v → i {
                                 }
                             }
                             : i lhs ( held_sub ( av_held av ) lpath )
-                            = held ( sq_union held ? && && have_dest != lhs 0 > ( sq_len al ) 0 ( __held_wrapped lhs ( eng_ty_of ( pl_make ( pl_var ( sq_at al 0 ) ) ( ep_take ( ep_cat ( pl_path ( sq_at al 0 ) ) lpath ) PATH_MAX ) ) ) ( fv_ty dest ) ) lhs )
+                            = held ( sq_union held ? && && have_dest != lhs 0 > ( sq_len al ) 0 ( __held_wrapped lhs ( __lent_ty ( pl_make ( pl_var ( sq_at al 0 ) ) ( ep_take ( ep_cat ( pl_path ( sq_at al 0 ) ) lpath ) PATH_MAX ) ) ( fv_ty dest ) ) ( fv_ty dest ) ) lhs )
                             // (…one that is this function's own on some calls goes on in the
                             // result, and its views of its own parts with it. AGORA-1842)
                             ? && && have_dest == lpath 0 && ( op_is_place ok ) && && == ( pl_path ok ) 0 == ( fv_kind ( pl_var ok ) ) VK_TEMP ( fx_has ( pl_var ok ) FX_CALL_MIXED ) {
@@ -34135,24 +35165,26 @@ inline @ st_nextv i st i v → i {
 // here, and where the closure is a parameter's this function's summary says
 // what it is run on.
 @ eng_opaque_handed i st i op i cav i pl i line → v {
-    : i cty ? ( op_is_place op ) ( eng_ty_of op ) ET_NONE
-    : ~ i roots 0
-    : ~ i as ( av_alias cav )
-    ? ( op_is_place op ) { = as ( sq_add as op ) } {}
+    // (…one that the value names, or that it is a copy of: clo_from_caller)
+    ( __opaque_handed st ? ( op_is_place op ) ( eng_ty_of op ) ET_NONE ( sq_union ( __eng_param_roots op cav ) ( clo_from_caller ( av_held cav ) T ) ) ( av_held cav ) pl line )
+}
+
+// …of type `cty`, which holds `chd`; of this function's parameters, those in `roots`.
+@ __opaque_handed i st i cty i roots i chd i pl i line → v {
     : ~ i a 0
-    ~ < a ( sq_len as ) {
-        : i pi ( fv_pidx ( pl_var ( sq_at as a ) ) )
-        ? >= pi 0 { = roots ( sq_add roots pi ) } {}
-        = a + a 1
-    }
     : ~ i i 0
     ~ < i ( wv_len pl ) {
         : i p ( wv_at pl i )
         ? >= p 0 {
             : i cur ( st_av st ( pl_var p ) )
-            ? && != g_texts_n 0 != cur 0 { ( __texts_run_on ( av_held cav ) roots i ( av_held cur ) ( pl_path p ) line ) } {}
+            ? && != g_texts_n 0 != cur 0 { ( __texts_run_on chd roots i ( av_held cur ) ( pl_path p ) line ) } {}
             : ~ i ps ( sq_add 0 p )
             ? & != cur 0 == ( pl_path p ) 0 { = ps ( sq_union ps ( av_alias cur ) ) } {}
+            : i pt ( eng_ty_of p )
+            ? && != roots 0 || == pt ET_NONE ( et_reaches_clo pt ) {
+                : i phd ? == cur 0 0 ( held_sub ( av_held cur ) ( pl_path p ) )
+                ? || ( __knot_deep roots ) ! ( __knot_told ps phd ) { ( __knot_tie ( sq_union roots ( __eng_param_roots p ? || == cur 0 != ( pl_path p ) 0 g_av_none cur ) ) phd ) } {}
+            } {}
             = a 0
             ~ < a ( sq_len ps ) {
                 : i q ( sq_at ps a )
@@ -34160,6 +35192,9 @@ inline @ st_nextv i st i v → i {
                 ? >= pj 0 {
                     : ~ i r 0
                     ~ < r ( sq_len roots ) { = g_s_cloargs ( sq_add g_s_cloargs ( tp4 ( sq_at roots r ) i pj ( ep_take ( pl_path q ) 3 ) ) ) = r + r 1 }
+                    // (What a closure captured is no argument of whoever runs it: it is found in
+                    // the closure, with the one that is run on it.)
+                    ? && < pj g_f_ncap != roots 0 { ( __knot_tie ( sq_add roots pj ) 0 ) } {}
                 } {}
                 = a + a 1
             }
@@ -34437,7 +35472,7 @@ inline @ st_nextv i st i v → i {
                 : i p1 ( tp_at t 4 3 )
                 : i a - j nc
                 : i a0 - j0 nc
-                : b known && && != ops 0 && >= a 0 < a ( wv_len avs ) && >= a0 0 < a0 ( wv_len avs )
+                : b known && && != ops 0 && >= a 0 < a ( wv_len avs ) && >= a0 0 && < a0 ( wv_len avs ) && != ( wv_at avs a ) g_av_none != ( wv_at avs a0 ) g_av_none
                 : b meet ? == j j0 || ( ep_prefix p0 p1 ) ( ep_prefix p1 p0 ) || ! known ( __eng_args_meet ( wv_at ops + a o0 ) ( wv_at avs a ) p1 ( wv_at ops + a0 o0 ) ( wv_at avs a0 ) p0 )
                 : ~ i x 0
                 ~ && && meet ! ends < x ( wv_len cl ) {
@@ -34502,19 +35537,19 @@ inline @ st_nextv i st i v → i {
 }
 
 // The callee, function `g` (`where`: a call of what), runs a closure, its parameter
-// `k` and the call's argument `arg`, and ends after that what the closure may have
-// left a view of (SM_CLOENDS): refused where the closure - one that `held` holds -
+// `k` and the call's argument `arg` (0: one it captured), and ends after that what the closure may have
+// left a view of (SM_CLOENDS): refused where the closure - one that `held` has at `at` -
 // does leave one there. One this function was handed, as its parameters `roots`:
 // its callers are told. `ops`, `o0`, `avs`, `nc`: the call's arguments, as
 // __eng_clo_ends_it has them.
 // (check.py's closure_ends, AGORA-1936)
-@ eng_closure_ends i g i k i held i roots i arg s where i line i ops i o0 i avs i nc → v {
+@ eng_closure_ends i g i k i held i at i roots i arg s where i line i ops i o0 i avs i nc → v {
     : i n ( sm_n g SM_CLOENDS )
     ? == n 0 { ^ } {}
     : i cl ( wv_new )
-    ( closures_in held cl )
+    ( closures_at held at cl )
     // (whose it may be beside the ones known here)
-    : i rs ? == 0 ( wv_len cl ) roots ( clo_from_caller held F )
+    : i rs ? == 0 ( wv_len cl ) roots ( clo_from_caller ( held_sub held at ) F )
     : ~ b said F
     : ~ i e 0
     ~ && ! said < e n {
@@ -34538,7 +35573,7 @@ inline @ st_nextv i st i v → i {
                     // there, nothing ends)
                     ? && != ( tp_at t 5 4 ) 2 && && && || == kind LK_VIEW == kind LK_HANDLE == - ( tp_at u 5 0 ) nf i && == - ( tp_at u 5 2 ) nf src || ( ep_prefix path end ) ( ep_prefix end path ) || == ( tp_at t 5 4 ) 0 ( __eng_clo_ends_it g k f src path ops o0 avs nc ) {
                         = said T
-                        ( eng_err_h line EG_EXCL ( nurl_str_cat ( nurl_str_cat ( __cat2_int where `the closure in argument ` arg ) ( nurl_str_cat3 ` leaves in its argument ` ( nurl_str_int + i 1 ) ` a view of its argument ` ) ) ( nurl_str_cat ( nurl_str_int + src 1 ) `, which the call changes after the closure has run. Have the closure store a copy that owns its data there (string_from, vec_clone, slice_to_vec), not a view.` ) ) )
+                        ( eng_err_h line EG_EXCL ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat where ( __eng_clo_name - arg 1 0 ) ) ( nurl_str_cat3 ` leaves in its argument ` ( nurl_str_int + i 1 ) ` a view of its argument ` ) ) ( nurl_str_cat ( nurl_str_int + src 1 ) `, which the call changes after the closure has run. Have the closure store a copy that owns its data there (string_from, vec_clone, slice_to_vec), not a view.` ) ) )
                     } {}
                     = x + x 1
                 }
@@ -34572,21 +35607,71 @@ inline @ st_nextv i st i v → i {
                 : i f ( ee_in_body ( ep_at hp in ) )
                 = runs || ! ( sm_have f ) ( sm_has f SM_INVOKES ( ee_cap_no ( ep_at hp + in 1 ) ) )
             } {}
-            ? && && runs >= pi 0 ( et_reaches_clo ( fv_ty vid ) ) { = out ( sq_add out pi ) } {}
+            // (…or of what that hands back)
+            : i what ? ( __of_ret ( pl_path ( el_place l ) ) ) + pi ( ef_nparams g_ec_f ) pi
+            ? && && runs >= pi 0 ( et_reaches_clo ( fv_ty vid ) ) { = out ( sq_add out what ) } {}
         } {}
         = k + k 1
     }
     ^ out
 }
 
+// What the value `av`, a view that borrows, of type `ty`, is a view of, held at `dpath`: read out
+// of a part that is one, `. o s`, it is of what that is, and not of where that lies.
+@ __view_is i st i av i ty i dpath → i {
+    : i ls ( av_loans av )
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len ls ) {
+        : i l ( sq_at ls k )
+        : i q ? && ( el_is_loan l ) || == ( el_kind l ) LK_HANDLE == ( el_kind l ) LK_VIEW ( el_place l ) -1
+        : i cur ? || < q 0 != ( eng_ty_of q ) ty 0 ( st_av st ( pl_var q ) )
+        : i held ? == cur 0 0 ( held_sub ( av_held cur ) ( pl_path q ) )
+        = out ? != held 0 ( sq_union out ( held_root held dpath ) ) ( sq_add out ( he_make dpath l ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+// What whoever keeps the argument `op` (its value `av`) at `dpath` holds there beside what that
+// holds, where it is a view itself: what it is a view of. A raw string that a binding owns is
+// one of the binding's buffer. But only where there is one of its type, at a place of type `dt`:
+// `slice_to_vec` keeps what the elements are views of, and not the slice. (A summary of state
+// `state` that was not made from a body says `dpath` of somewhere in it. `key`: the loan's.)
+@ __view_kept i st i op i av i dt i state i dpath b key → i {
+    : i ty ? ( op_is_place op ) ( eng_ty_of op ) ET_NONE
+    ? || == ty ET_NONE ! ( et_is_view ty ) { ^ 0 } {}
+    ? && && != dt ET_NONE != dt ty || == state 1 ! ( et_has_in dt ty ) { ^ 0 } {}
+    : i own ( av_own av )
+    ? == own OW_L { ^ ( __view_is st av ty dpath ) } {}
+    ? && || == own OW_O == own OW_P && == ( pl_path op ) 0 == ( et_kind ty ) EK_S { ^ ( sq_add 0 ( he_make dpath ( eng_loan st op LK_VIEW ) ) ) } {}
+    ^ 0
+}
+
+// The key of the next loan: four words. (An argument of the call that makes it.)
+@ __elt4 i a i b i c i d → b { ( el_key4 a b c d ) ^ T }
+
 // Is a call's result, of type `dt`, a raw string or a slice, and a part of type `pt` of an argument
 // that it is a lend of none: a view of that part, which it does not take out?
 @ __views_part i dt i pt → b { ^ && && != dt ET_NONE ( et_is_view dt ) && != pt ET_NONE ! ( et_is_view pt ) }
 
+// Does SM_RELEASES of `sm` say all that the callee releases: one that the engine walked, or the
+// methods of a `dyn` one together?
+@ __says_releases i sm → b { ^ || == ( sm_word sm SM_STATE ) 1 != 0 ( sm_word sm SM_VIRT ) }
+
 // May the callee whose summary is `sm` release the closures of its argument `k`? What one that
 // the engine walked says; of any other, that it takes the argument and it is nowhere after.
 @ __callee_releases i sm i k → b {
-    ? == ( sm_word sm SM_STATE ) 1 { ^ ( sm_has sm SM_RELEASES k ) } {}
+    ? ( __says_releases sm ) {
+        : i nr ( sm_n sm SM_RELEASES )
+        : ~ i x 0
+        ~ < x nr {
+            : i rel ( sm_at sm SM_RELEASES x )
+            ? && == k ( tp_at rel 2 0 ) ! ( __of_ret ( tp_at rel 2 1 ) ) { ^ T } {}
+            = x + x 1
+        }
+        ^ F
+    } {}
     : ~ b r ( sm_has sm SM_EFFECTS ( tp3 k 0 EF_DROP ) )
     ? || r ! ( sm_has sm SM_CONSUMES k ) { ^ r } {}
     = r ! || ( sm_has sm SM_HANDKEEPS k ) ( sm_has sm SM_DETACHES k )
@@ -34609,10 +35694,25 @@ inline @ st_nextv i st i v → i {
     ~ < k n {
         : i op ( wv_at ops + o0 k )
         : i held ( av_held ( wv_at avs k ) )
-        ? && && != held 0 ( op_is_place op ) ( __callee_releases sm + p0 k ) {
-            ? ( held_has_clo held ) { ( eng_closures_release st op line ) } {}
-            = g_s_releases ( sq_union g_s_releases ( __released_from_caller held ( eng_ty_of op ) ) )
-        } {}
+        : b goes && ( op_is_place op ) ( __callee_releases sm + p0 k )
+        // (…and one that the engine has not walked does not say what the destructors do that it
+        // runs: `vec_free` of a Vec of a type with a `% Drop`. Where it says that it drops the
+        // argument, that was done with its effects.)
+        : b dtors && && goes ! ( __says_releases sm ) && ( et_reaches_dtor ( eng_ty_of op ) ) ! ( sm_has sm SM_EFFECTS ( tp3 + p0 k 0 EF_DROP ) )
+        ? dtors { ( eng_dtor_release st op ( eng_ty_of op ) line ) } {}
+        // (the parts of it that it says; of one the engine did not walk, all)
+        : b parts && goes ( __says_releases sm )
+        : ~ i x 0
+        ~ && && goes != held 0 < x ? parts ( sm_n sm SM_RELEASES ) 1 {
+            : i rel ? parts ( sm_at sm SM_RELEASES x ) ( tp2 + p0 k 0 )
+            ? && == ( tp_at rel 2 0 ) + p0 k ! ( __of_ret ( tp_at rel 2 1 ) ) {
+                : i at ( pl_make ( pl_var op ) ( ep_take ( ep_cat ( pl_path op ) ( tp_at rel 2 1 ) ) PATH_MAX ) )
+                : i hd ( held_sub held ( tp_at rel 2 1 ) )
+                ? && ! dtors ( held_has_clo hd ) { ( eng_closures_release st at line ) } {}
+                = g_s_releases ( sq_union g_s_releases ( __released_from_caller hd ( eng_ty_of at ) ) )
+            } {}
+            = x + x 1
+        }
         = k + k 1
     }
     ? == dead0 ( st_dead st ) { ^ } {}
@@ -34666,6 +35766,83 @@ inline @ st_nextv i st i v → i {
     ? >= pi 0 { = g_s_after ( sq_add g_s_after pi ) } {}
 }
 
+// What the body `f` of a closure, at `base` in `held`, hands back of a run on the arguments
+// `ops` (from `o0` on), of values `avs`: what its summary says that holds of them, and of what
+// it captured. `rets`: what its captures and its arguments hand back that are closures
+// (__rets_of), 0 where it runs none for that.
+@ __clo_hands_back i st i site i f i base i held i ops i o0 i avs i rets → i {
+    : i ncap ( ef_ncap f )
+    : i n ( wv_len avs )
+    : ~ i out 0
+    // (the closure bodies its result may run: a closure the body
+    // builds and hands back runs on what it holds below - as a
+    // function's `rclos`; agora #838)
+    : ~ i e 0
+    ~ < e ( sm_n f SM_RCLOS ) {
+        : i t ( sm_at f SM_RCLOS e )
+        = out ( sq_add out ( he_make ( tp_at t 2 0 ) ( clo_marker ( tp_at t 2 1 ) ) ) )
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n f SM_RHOLDS ) {
+        : i t ( sm_at f SM_RHOLDS e )
+        : i dpath ( tp_at t 4 0 )
+        : i ai - ( tp_at t 4 1 ) ncap
+        : i rpath ( tp_at t 4 2 )
+        : i kind ( tp_at t 4 3 )
+        ? ( __of_ret rpath ) {
+            = out ( sq_union out ( __ret_held rets ( tp_at t 4 1 ) rpath dpath ) )
+            = e + e 1
+            continue
+        } {}
+        ? & & < ai 0 >= ( tp_at t 4 1 ) 0 == kind LK_HELD {
+            // (what a capture holds - the views a captured Vec's
+            // elements are - handed back: the result holds them,
+            // where the closure value holds them)
+            // (below the capture: not the closure's own handle of
+            // the binding it captured)
+            : i cbase ( ep_child base ( ee_cap ( tp_at t 4 1 ) ) )
+            : i chs held
+            : ~ i below 0
+            : ~ i hq 0
+            ~ < hq ( sq_len chs ) {
+                : i he ( sq_at chs hq )
+                // (…and a closure parameter's placeholder at the
+                // capture itself - a closure-typed capture handed
+                // back, `\ → ( @ v ) { ^ f }`: what it holds; agora
+                // #838)
+                : i hk ( el_kind ( he_loan he ) )
+                ? | > ( ep_len ( he_path he ) ) ( ep_len cbase ) & == ( he_path he ) cbase | == hk LK_HELD == hk LK_HELDIN { = below ( sq_add below he ) } {}
+                = hq + hq 1
+            }
+            = out ( sq_union out ( held_root ( held_at_part ( held_sub below ( ep_cat cbase ( part_known rpath ) ) ) f ( tp_at t 4 1 ) rpath -1 dpath ) dpath ) )
+        } {}
+        ? & >= ai 0 < ai n {
+            : i av ( wv_at avs ai )
+            ? == kind LK_HELD { = out ( sq_union out ( held_root ( held_at_part ( held_sub ( held_of_copy ( av_held av ) ( sm_word f SM_STATE ) ) ( part_known rpath ) ) f ( tp_at t 4 1 ) rpath -1 dpath ) dpath ) ) } {
+                ? | == kind LK_VIEW == kind LK_HANDLE {
+                    : i op ( wv_at ops + ai o0 )
+                    = out ( sq_union out ( held_from ( av_loans av ) dpath ) )
+                    : ~ i pls ( av_alias av )
+                    ? ( op_is_place op ) {
+                        : i oo ( st_own st ( pl_var op ) )
+                        ? | == oo OW_O == oo OW_P { = pls ( sq_add pls op ) } {}
+                    } {}
+                    : ~ i a 0
+                    ~ < a ( sq_len pls ) {
+                        : i pa ( sq_at pls a )
+                        ( el_key4 TG_CR site ai dpath )
+                        = out ( sq_add out ( he_make dpath ( eng_loan_sm st av pa rpath kind f ( tp_at t 4 1 ) ) ) )
+                        = a + a 1
+                    }
+                } {}
+            }
+        } {}
+        = e + e 1
+    }
+    ^ out
+}
+
 @ call_closure i st i ops i site i line i dest_ty → i {
     : i n - ( wv_len ops ) 1
     : i cop ( wv_at ops 0 )
@@ -34684,10 +35861,11 @@ inline @ st_nextv i st i v → i {
     : b frozen ( clo_args_frozen st cav ops avs line )
     : i dead0 ( st_dead st )
     ( run_begin st )
+    = g_rc_told T
     ( run_closures st ( av_held cav ) WK_CLO_CALLED 0 line )
     ? ! frozen { ( clo_args_ended st dead0 avs line ) } {}
     : i known ( wv_new )
-    ( closures_in ( av_held cav ) known )
+    ( closures_at ( av_held cav ) 0 known )
     : i places ( wv_new )
     : i cl2 ( wv_new )
     // what the body does to its parameters it does to these arguments
@@ -34700,8 +35878,8 @@ inline @ st_nextv i st i v → i {
         ( wv_trunc cl2 0 )
         = i 0
         ~ < i n { ? >= ( wv_at places i ) 0 { ( wv_push cl2 i ) ( wv_push cl2 i ) ( wv_push cl2 0 ) } {} = i + i 1 }
-        ( __eng_clo_args_apart st -1 f ( av_held cav ) ( wv_at known c ) cl2 ops 1 avs -1 `in the call of the closure value, ` line )
-        ( closure_arg_effects st f places ( av_held cav ) ( wv_at known c ) line )
+        ( __eng_clo_args_apart st -1 f ( av_held cav ) ( wv_at known c ) cl2 ops 1 avs -1 0 `in the call of the closure value, ` line )
+        ( closure_arg_effects st f places avs ( av_held cav ) ( wv_at known c ) line )
         ( clo_arg_clo_conflict st f ops avs line )
         ? ( sm_have f ) { ( __args_released st f ops 1 avs ( ef_ncap f ) n line ) } {}
         // …and a closure it is handed and runs does, here, what its own
@@ -34718,6 +35896,7 @@ inline @ st_nextv i st i v → i {
                     : b known_clo ( held_has_clo ahd )
                     ? known_clo {
                         : i from ( wv_len g_rc_ran )
+                        = g_rc_told ( __hands_to f ik )
                         ( run_closures st ahd WK_ARG_CLO + ai 1 line )
                         ( __ran_as from f ik )
                     } {}
@@ -34727,39 +35906,9 @@ inline @ st_nextv i st i v → i {
                     // closure called here directly)
                     : i roots ? known_clo ( clo_from_caller ahd F ) ( sq_union ( clo_from_caller ahd F ) ( __eng_param_roots ( wv_at ops + ai 1 ) ( wv_at avs ai ) ) )
                     ? != roots 0 {
-                        : ~ i a 0
                         ( __invokes_add st roots )
-                        : ~ i e2 0
-                        ~ < e2 ( sm_n f SM_CLOARGS ) {
-                            : i t ( sm_at f SM_CLOARGS e2 )
-                            : i src - ( tp_at t 4 2 ) ncap
-                            ? & & == ( tp_at t 4 0 ) ik >= src 0 < src n {
-                                : i sop ( wv_at ops + src 1 )
-                                : ~ i pls ( av_alias ( wv_at avs src ) )
-                                ? ( op_is_place sop ) { = pls ( sq_add pls sop ) } {}
-                                = a 0
-                                ~ < a ( sq_len pls ) {
-                                    : i pa ( sq_at pls a )
-                                    : i pj ( fv_pidx ( pl_var pa ) )
-                                    ? >= pj 0 {
-                                        : ~ i r 0
-                                        ~ < r ( sq_len roots ) {
-                                            = g_s_cloargs ( sq_add g_s_cloargs ( tp4 ( sq_at roots r ) ( tp_at t 4 1 ) pj ( ep_take ( ep_cat ( pl_path pa ) ( tp_at t 4 3 ) ) 3 ) ) )
-                                            = r + r 1
-                                        }
-                                    } {}
-                                    = a + a 1
-                                }
-                            } {}
-                            = e2 + e2 1
-                        }
                     } {}
                 } {}
-                = e + e 1
-            }
-            = e 0
-            ~ && < e n != 0 ( sm_n f SM_CLOENDS ) {
-                ( eng_closure_ends f + e ncap ( av_held ( wv_at avs e ) ) ( __eng_param_roots ( wv_at ops + e 1 ) ( wv_at avs e ) ) + e 1 `in the call of the closure value, ` line ops 1 avs ncap )
                 = e + e 1
             }
             = e 0
@@ -34767,21 +35916,6 @@ inline @ st_nextv i st i v → i {
                 : i t ( sm_at f SM_CLOARGS e )
                 : i ai - ( tp_at t 4 0 ) ncap
                 ? && == ( tp_at t 4 2 ) TEXT_MARK && >= ai 0 < ai n { ( __callee_hands_text ( wv_at ops + ai 1 ) ( wv_at avs ai ) t line ) } {}
-                : i pi ( tp_at t 4 1 )
-                : i src - ( tp_at t 4 2 ) ncap
-                ? & & & & >= ai 0 < ai n >= src 0 < src n ( op_is_place ( wv_at ops + src 1 ) ) {
-                    : i so ( wv_at ops + src 1 )
-                    ( wv_trunc cl2 0 )
-                    ( closures_in ( av_held ( wv_at avs ai ) ) cl2 )
-                    : ~ i c2 0
-                    ~ < c2 ( wv_len cl2 ) {
-                        ( wv_trunc places 0 )
-                        ~ <= ( wv_len places ) pi { ( wv_push places -1 ) }
-                        ( wv_put places pi ( pl_make ( pl_var so ) ( ep_cat ( pl_path so ) ( tp_at t 4 3 ) ) ) )
-                        ( closure_arg_effects st ( wv_at cl2 + c2 1 ) places ( av_held ( wv_at avs ai ) ) ( wv_at cl2 c2 ) line )
-                        = c2 + c2 2
-                    }
-                } {}
                 = e + e 1
             }
         } {}
@@ -34849,6 +35983,27 @@ inline @ st_nextv i st i v → i {
         : i roots ? any from ( sq_union from ( __eng_param_roots cop cav ) )
         : ~ i a 0
         ( __invokes_add st roots )
+        // (…it may run a closure that is handed to it: `( f \ → v { ( grow x ) } )`)
+        : i weak_was g_fc_weak
+        = i 0
+        ~ < i n {
+            : i ahd ( av_held ( wv_at avs i ) )
+            ? ( held_has_clo ahd ) { = g_fc_weak 1 ( run_closures st ahd WK_ARG_CLO + i 1 line ) = g_fc_weak weak_was } {}
+            = i + i 1
+        }
+        // (…and where a closure goes into it, or comes out of one that came back itself, that is
+        // further than a summary says)
+        : b deep ( __knot_deep roots )
+        ? && && deep != dest_ty ET_NONE ( et_reaches_clo dest_ty ) { ( __knot_tie roots 0 ) } {}
+        = i ? == roots 0 n 0
+        ~ < i n {
+            : i op ( wv_at ops + i 1 )
+            : i av ( wv_at avs i )
+            : i oty ? ( op_is_place op ) ( eng_ty_of op ) ET_NONE
+            : i pls ? ( op_is_place op ) ( sq_add ( av_alias av ) op ) ( av_alias av )
+            ? && && ( op_is_place op ) || == oty ET_NONE ( et_reaches_clo oty ) || deep ! ( __knot_told pls ( av_held av ) ) { ( __knot_tie ( sq_union roots ( __eng_param_roots op av ) ) ( av_held av ) ) } {}
+            = i + i 1
+        }
         // a closure the caller chose is run on these arguments: which of
         // this function's parameters they are parts of is its summary's
         : ~ i r 0
@@ -34912,6 +36067,7 @@ inline @ st_nextv i st i v → i {
         // MEMORY.md §7.5: it views nothing)
         : b copied && != dest_ty ET_NONE == ( et_kind dest_ty ) EK_S
         ? ! copied { = out ( clo_result_views st cav out ) } {}
+        = out ( sq_union out ( __ret_placeholder roots dest_ty ) )
         // …and views of what it is handed: a body nothing here says - `\
         // String x → ( Vec s ) { … ( string_data x ) … }` - may hand back a
         // holder of views of its arguments (agora #422, AGORA-877)
@@ -34921,9 +36077,13 @@ inline @ st_nextv i st i v → i {
                 : i op ( wv_at ops + i 1 )
                 : i oty ? ( op_is_place op ) ( eng_ty_of op ) ET_NONE
                 ? & & ( op_is_place op ) != oty ET_NONE ! ( et_scalar oty ) {
-                    ( el_key3 TG_CA site i )
-                    = out ( sq_add out ( he_make 0 ( eng_loan st op LK_VIEW ) ) )
-                    = out ( eng_lent_elements st out site i oty op ( wv_at avs i ) )
+                    : i av ( wv_at avs i )
+                    // (A view goes in as it is, not by where it lies: what it is a view of.)
+                    ? && && ( et_is_view oty ) == ( av_own av ) OW_L != ( av_loans av ) 0 { = out ( sq_union out ( __view_is st av oty 0 ) ) } {
+                        ( el_key3 TG_CA site i )
+                        = out ( sq_add out ( he_make 0 ( eng_loan st op LK_VIEW ) ) )
+                    }
+                    = out ( eng_lent_elements st out site i oty op av )
                 } {}
                 = i + i 1
             }
@@ -35006,67 +36166,17 @@ inline @ st_nextv i st i v → i {
                         = e + e 1
                     }
                 } {}
-                // (the closure bodies its result may run: a closure the body
-                // builds and hands back runs on what it holds below - as a
-                // function's `rclos`; agora #838)
-                : ~ i e 0
-                ~ < e ( sm_n f SM_RCLOS ) {
-                    : i t ( sm_at f SM_RCLOS e )
-                    = out ( sq_add out ( he_make ( tp_at t 2 0 ) ( clo_marker ( tp_at t 2 1 ) ) ) )
-                    = e + e 1
-                }
-                = e 0
-                ~ < e ( sm_n f SM_RHOLDS ) {
-                    : i t ( sm_at f SM_RHOLDS e )
-                    : i dpath ( tp_at t 4 0 )
-                    : i ai - ( tp_at t 4 1 ) ncap
-                    : i rpath ( tp_at t 4 2 )
-                    : i kind ( tp_at t 4 3 )
-                    ? & & < ai 0 >= ( tp_at t 4 1 ) 0 == kind LK_HELD {
-                        // (what a capture holds - the views a captured Vec's
-                        // elements are - handed back: the result holds them,
-                        // where the closure value holds them)
-                        // (below the capture: not the closure's own handle of
-                        // the binding it captured)
-                        : i cbase ( ep_child ( wv_at known c ) ( ee_cap ( tp_at t 4 1 ) ) )
-                        : i chs ( av_held cav )
-                        : ~ i below 0
-                        : ~ i hq 0
-                        ~ < hq ( sq_len chs ) {
-                            : i he ( sq_at chs hq )
-                            // (…and a closure parameter's placeholder at the
-                            // capture itself - a closure-typed capture handed
-                            // back, `\ → ( @ v ) { ^ f }`: what it holds; agora
-                            // #838)
-                            : i hk ( el_kind ( he_loan he ) )
-                            ? | > ( ep_len ( he_path he ) ) ( ep_len cbase ) & == ( he_path he ) cbase | == hk LK_HELD == hk LK_HELDIN { = below ( sq_add below he ) } {}
-                            = hq + hq 1
-                        }
-                        = out ( sq_union out ( held_root ( held_at_part ( held_sub below ( ep_cat cbase ( part_known rpath ) ) ) f ( tp_at t 4 1 ) rpath -1 dpath ) dpath ) )
-                    } {}
-                    ? & >= ai 0 < ai n {
-                        : i av ( wv_at avs ai )
-                        ? == kind LK_HELD { = out ( sq_union out ( held_root ( held_at_part ( held_sub ( held_of_copy ( av_held av ) ( sm_word f SM_STATE ) ) ( part_known rpath ) ) f ( tp_at t 4 1 ) rpath -1 dpath ) dpath ) ) } {
-                            ? | == kind LK_VIEW == kind LK_HANDLE {
-                                : i op ( wv_at ops + ai 1 )
-                                = out ( sq_union out ( held_from ( av_loans av ) dpath ) )
-                                : ~ i pls ( av_alias av )
-                                ? ( op_is_place op ) {
-                                    : i oo ( st_own st ( pl_var op ) )
-                                    ? | == oo OW_O == oo OW_P { = pls ( sq_add pls op ) } {}
-                                } {}
-                                : ~ i a 0
-                                ~ < a ( sq_len pls ) {
-                                    : i pa ( sq_at pls a )
-                                    ( el_key4 TG_CR site ai dpath )
-                                    = out ( sq_add out ( he_make dpath ( eng_loan_sm st av pa rpath kind f ( tp_at t 4 1 ) ) ) )
-                                    = a + a 1
-                                }
-                            } {}
-                        }
-                    } {}
-                    = e + e 1
-                }
+                : ~ i rets 0
+                ? != 0 ( sm_n f SM_RETS ) {
+                    ( wv_trunc places 0 )
+                    = i 0
+                    ~ < i n { : i o ( wv_at ops + i 1 ) ( wv_push places ? ( op_is_place o ) o -1 ) = i + i 1 }
+                    : i ls ( __clo_lists st f places avs ( av_held cav ) ( wv_at known c ) )
+                    = rets ( __rets_of st site f + ncap n ncap ( wv_at ls 0 ) ( wv_at ls 1 ) ( wv_at ls 2 ) ( wv_at ls 3 ) )
+                    ( __lists_drop ls )
+                } {}
+                = out ( sq_union out ( __clo_hands_back st site f ( wv_at known c ) ( av_held cav ) ops 1 avs rets ) )
+                ? != rets 0 { ( wv_drop rets ) } {}
             } {}
             = c + c 2
         }
@@ -35135,6 +36245,19 @@ inline @ st_nextv i st i v → i {
     ^ r
 }
 
+// Is `t` a container of the library's that is no handle and keeps its elements in memory of its
+// own, a HashMap: no field of it says what they are?
+@ __lib_container i t → b { ^ && && == ( et_kind t ) EK_NAMED ! ( et_flag t ETF_HANDLE ) ( __is_libh ( eng_str ( et_at t ET_NAME ) ) ) }
+
+// What such a one is a container of: type argument `a` of `t` (ET_NONE: a type that is not
+// followed), ET_END past the last.
+: i ET_END -99
+
+@ __container_of i t i a → i {
+    : s arg ( __inst_targ ( eng_str ( et_at t ET_NAME ) ) a )
+    ^ ? == 0 ( nurl_str_len arg ) ET_END ( et_of ( __core_in ( nurl_llty arg ) ) )
+}
+
 // The types of the parts that are released with a value of type `t`, onto `all`: each that
 // `met` does not have yet. (An owned slice's elements too, `[H`, not a `( Slice T )` view:
 // releasing one releases them - agora #931, AGORA-869. Of a library handle its payload, which
@@ -35149,6 +36272,18 @@ inline @ st_nextv i st i v → i {
         ~ < k ( et_at t ET_F_N ) { ( __et_met ( et_field_ty t k ) all met ) = k + k 1 }
     } {}
     ? ( et_flag t ETF_HANDLE ) { ( __et_met ( et_at t ET_E1 ) all met ) } {}
+    // (…of a container of the library's, a HashMap, what it is one of)
+    ? ( __lib_container t ) {
+        : ~ i a 0
+        : ~ i u ( __container_of t 0 )
+        ~ != u ET_END { ? >= u 0 { ( __et_met u all met ) } {} = a + a 1 = u ( __container_of t a ) }
+    } {}
+    // (…of a trait object, what it may box)
+    ? ( __et_is_dyn t ) {
+        : i us ( __dyn_boxes t )
+        : ~ i a 0
+        ~ < a ( wv_len us ) { ( __et_met ( wv_at us a ) all met ) = a + a 1 }
+    } {}
     ? ( et_flag t ETF_ENUM ) { ( __et_met_payloads t all met ) } {}
 }
 
@@ -35171,7 +36306,7 @@ inline @ st_nextv i st i v → i {
 // What the release under way goes by (eng_dtor_release):
 : ~ i g_dr_bases 0  // where in the value the closures are, and …
 : ~ i g_dr_runs 0  // …of those, the ones whose environment runs a destructor
-: ~ i g_dr_types 0  // the values released more than six steps in, by type and by what they hold: each once
+: ~ i g_dr_types 0  // a value released, by its type, what it holds and what had ended → what had ended after + 1
 : ~ i g_dr_ran 0  // how many destructors ran
 : ~ b g_dr_clos F  // only the closures of the value are released here (eng_closures_release): its type's destructors are another's to run
 : ~ i g_dr_met 0  // the closures that are released, or about to be: each once, whatever ways there are to it
@@ -35195,6 +36330,50 @@ inline @ st_nextv i st i v → i {
     ^ && && != ( ee_in_how ( ep_last base ) ) EE_AT ( ep_prefix at path ) ( et_reaches_clo t )
 }
 
+// May a value of type `t` have one of type `u` in it?
+@ et_has_in i t i u → b {
+    ? < t 0 { ^ F } {}
+    ? < g_et_has 0 { = g_et_has ( im_new ) } {}
+    : i key ( tp2 t u )
+    : i have ( im_get g_et_has key 0 )
+    ? != have 0 { ^ == have 2 } {}
+    : i all ( wv_new )
+    : i met ( im_new )
+    ( wv_push all t )
+    ( im_put met t 1 )
+    : ~ b r F
+    : ~ i k 0
+    ~ && ! r < k ( wv_len all ) {
+        ( __et_met_in ( wv_at all k ) all met )
+        = k + k 1
+        = r != 0 ( im_get met u 0 )
+    }
+    ( im_put g_et_has key ? r 2 1 )
+    ( wv_drop met )
+    ( wv_drop all )
+    ^ r
+}
+
+// The types that a value of type `u` has in it, one step in, onto `all`, each once.
+@ __et_met_in i u i all i met → v {
+    ( __et_met ( et_at u ET_E1 ) all met )
+    ( __et_met ( et_at u ET_E2 ) all met )
+    : ~ i j 0
+    ~ < j ( et_at u ET_F_N ) { ( __et_met ( et_field_ty u j ) all met ) = j + j 1 }
+    ( __et_met_payloads u all met )
+    // (…and of a container of the library's, a HashMap, what it is one of)
+    ? == ( et_kind u ) EK_NAMED {
+        : s ty ( eng_str ( et_at u ET_NAME ) )
+        : ~ i a 0
+        : ~ s arg ( __inst_targ ty 0 )
+        ~ != 0 ( nurl_str_len arg ) {
+            ( __et_met ( et_of ( __core_in ( nurl_llty arg ) ) ) all met )
+            = a + a 1
+            = arg ( __inst_targ ty a )
+        }
+    } {}
+}
+
 // May a value of type `t` hold a closure? (Asked once a type.)
 @ et_reaches_clo i t → b {
     ? < t 0 { ^ F } {}
@@ -35209,24 +36388,7 @@ inline @ st_nextv i st i v → i {
     ~ && ! r < k ( wv_len all ) {
         : i u ( wv_at all k )
         // (…a trait object whatever the one that it boxes does)
-        ? || == ( et_kind u ) EK_CLOSURE != 0 ( nurl_str_starts ( eng_str ( et_at u ET_NAME ) ) `%dyn.` ) { = r T } {
-            ( __et_met ( et_at u ET_E1 ) all met )
-            ( __et_met ( et_at u ET_E2 ) all met )
-            : ~ i j 0
-            ~ < j ( et_at u ET_F_N ) { ( __et_met ( et_field_ty u j ) all met ) = j + j 1 }
-            ( __et_met_payloads u all met )
-            // (…and of a container of the library's, a HashMap, what it is one of)
-            ? == ( et_kind u ) EK_NAMED {
-                : s ty ( eng_str ( et_at u ET_NAME ) )
-                : ~ i a 0
-                : ~ s arg ( __inst_targ ty 0 )
-                ~ != 0 ( nurl_str_len arg ) {
-                    ( __et_met ( et_of ( __core_in ( nurl_llty arg ) ) ) all met )
-                    = a + a 1
-                    = arg ( __inst_targ ty a )
-                }
-            } {}
-        }
+        ? || == ( et_kind u ) EK_CLOSURE != 0 ( nurl_str_starts ( eng_str ( et_at u ET_NAME ) ) `%dyn.` ) { = r T } { ( __et_met_in u all met ) }
         = k + k 1
     }
     ( im_put g_dt_clo t ? r 2 1 )
@@ -35259,8 +36421,10 @@ inline @ st_nextv i st i v → i {
 // has? The release of the value leaves it. (A lend only while its lender still holds the
 // value: one moved into the call that made the closure, a `sink`, is the environment's own.
 // And a loan on a place of another type is none of the part: it is what the part holds, at
-// the whole of it where the path is cut.)
+// the whole of it where the path is cut. Nor is a closure in a value, a field of a literal or a
+// capture, lent there: it is a copy, and what has no copy went along, MEMORY.md §7.5.)
 @ __dtor_lent i st i held i path i t → b {
+    ? && && >= t 0 == ( et_kind t ) EK_CLOSURE != path 0 { ^ F } {}
     : ~ i j 0
     ~ < j ( sq_len held ) {
         : i he ( sq_at held j )
@@ -35377,28 +36541,124 @@ inline @ st_nextv i st i v → i {
 @ eng_dtor_release i st i place i t i line → v {
     : i av ( st_av st ( pl_var place ) )
     : i from ( __released_from_caller ? == av 0 0 ( held_sub ( av_held av ) ( pl_path place ) ) t )
+    : i parts ( wv_new )
     : ~ i k 0
     ~ < k ( sq_len from ) {
-        : i pi ( sq_at from k )
-        ? ! ( __held_beside st ( pl_var place ) pi ) { = g_s_releases ( sq_add g_s_releases pi ) } {}
+        : i pi ( tp_at ( sq_at from k ) 2 0 )
+        : i of ( tp_at ( sq_at from k ) 2 1 )
+        // (…but one that moved there, or was stored, on some ways only is released here on the others)
+        : b some || && != av 0 == ( av_own av ) OW_X ( sq_has ( st_dead st ) ( __loose_mark pi 0 ) )
+        // (each part by itself: of two closures in a struct one may stay)
+        ( wv_trunc parts 0 )
+        // (…what a closure of it handed back is this function's own, and goes with this)
+        ? ( __of_ret of ) { = g_s_releases ( sq_add g_s_releases ( tp2 pi of ) ) } { ( __clo_places ( fv_ty ( fp_vid pi ) ) 0 0 parts ) }
+        : ~ i p 0
+        ~ < p ( wv_len parts ) {
+            : i part ( wv_at parts p )
+            ? && || ( ep_prefix of part ) ( ep_prefix part of ) || some ! ( __held_beside st ( pl_var place ) pi part == 1 ( wv_len parts ) ) {
+                = g_s_releases ( sq_add g_s_releases ( tp2 pi ? == 1 ( wv_len parts ) 0 part ) )
+            } {}
+            = p + p 1
+        }
         = k + k 1
     }
+    ( wv_drop parts )
     ( __eng_release st place t F line )
 }
 
-// Does anything but `vid`, or the value that is handed back, still hold what parameter `pi`
-// came with? A closure's environment goes with the last that holds the closure: a maker that
+// The parts of a value of type `t` that may be a closure or hold some, by path, onto `out`: a
+// container as a whole.
+@ __clo_places i t i path i depth i out → v {
+    ? ! ( et_reaches_clo t ) { ^ } {}
+    : i kind ? < t 0 EK_SCALAR ( et_kind t )
+    : b split || == kind EK_OPT || == kind EK_RES && && == kind EK_NAMED || ( et_flag t ETF_STRUCT ) ( et_flag t ETF_ENUM ) ! || ( et_flag t ETF_HANDLE ) ( __is_libh ( eng_str ( et_at t ET_NAME ) ) )
+    ? || ! split > depth 3 { ( wv_push out path ) ^ } {}
+    : i steps ( wv_new )
+    ( et_parts t steps )
+    : ~ i k 0
+    ~ < k ( wv_len steps ) { ( __clo_places ( wv_at steps + k 1 ) ( ep_child path ( wv_at steps k ) ) + depth 1 out ) = k + k 2 }
+    ( wv_drop steps )
+}
+
+// Does anything but `vid`, or the value that is handed back, still hold the part at `part` of
+// what parameter `pi` came with (`only`: the one part that has closures), whatever way led here?
+// A closure's environment goes with the last that holds the closure: a maker that
 // hands back `\ → { ( b ) }` lets go of `b`, and the one it made has it.
-@ __held_beside i st i vid i pi → b {
-    ? ( __held_of_param g_fc_ret_held pi ) { ^ T } {}
+// The parameter itself does not hold what was copied out of it: a closure's environment gives
+// the copy the values in it that have no copy (MEMORY.md §7.5), and they go with that.
+@ __held_beside i st i vid i pi i part b only → b {
+    ? && ( __held_part g_fc_ret_held pi part only ) ! ( __loose_has st pi g_fc_ret_var ) { ^ T } {}
     : ~ i v 0
     ~ < v g_f_nv {
-        : i av ? == v vid 0 ( st_av st v )
+        : i av ? || == v vid == v ( fp_vid pi ) 0 ( st_av st v )
         // (…a lend has nothing of its own)
-        ? && && != av 0 ! || ( __eng_gone_own ( av_own av ) ) == ( av_own av ) OW_L ( __held_of_param ( av_held av ) pi ) { ^ T } {}
+        ? && && != av 0 ! || ( __eng_gone_own ( av_own av ) ) == ( av_own av ) OW_L && ( __held_part ( av_held av ) pi part only ) ! ( __loose_has st pi v ) { ^ T } {}
         = v + v 1
     }
     ^ F
+}
+
+// Does `held` have that part, or the whole around it?
+@ __held_part i held i pi i part b only → b {
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i l ( he_loan ( sq_at held k ) )
+        // (…and not what a closure of it handed back, ee_ret)
+        ? && && || == ( el_kind l ) LK_HELD == ( el_kind l ) LK_HELDIN == ( pl_var ( el_place l ) ) - -1 ( fp_vid pi ) ! ( __of_ret ( pl_path ( el_place l ) ) ) {
+            : i q ( pl_path ( el_place l ) )
+            // (some of it, and not known which)
+            : b which || == q 0 != ( ep_first q ) ( ee_some )
+            ? || only && which || ( ep_prefix q part ) ( ep_prefix part q ) { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The mark that on some way to here variable `w` - 1 does not hold what parameter `pi` came
+// with, and on another it does; `w` 0: that on some way nothing but the parameter does.
+// (One number for each pair, from LOOSE_MARK on.)
+@ __loose_mark i pi i w → i {
+    ? < g_f_loose_ix 0 { = g_f_loose_ix ( im_new ) } {}
+    : i key ( tp2 pi w )
+    : ~ i n ( im_get g_f_loose_ix key 0 )
+    ? == n 0 {
+        // (…past the last number there is, all one: it says that one may let go)
+        = g_f_loose_n ? < g_f_loose_n 80000 + g_f_loose_n 1 g_f_loose_n
+        = n g_f_loose_n
+        ( im_put g_f_loose_ix key n )
+    } {}
+    ^ ( clo_marker + LOOSE_MARK n )
+}
+
+@ __loose_has i st i pi i v → b {
+    ? || || == g_f_loose 0 < v 0 < g_f_loose_ix 0 { ^ F } {}
+    ^ && != 0 ( im_get g_f_loose_ix ( tp2 pi + v 1 ) 0 ) ( sq_has ( st_dead st ) ( __loose_mark pi + v 1 ) )
+}
+
+// Variable `vid` is made of the operands of `rv`.
+@ __loose_from i st i rv i vid → v {
+    ? || == g_f_loose 0 < g_f_loose_ix 0 { ^ } {}
+    : i k ( ec rv )
+    : i from ? || == k RV_USE == k RV_PAYLOAD 1 ? == k RV_AGG 4 ? || == k RV_CALL == k RV_CLOSURE 3 ? == k RV_CALLIND 2 0
+    : i n ? == from 1 2 ( eng_rv_len rv )
+    : ~ i a ? == from 0 n from
+    ~ < a n {
+        : i op ( eng_op ( ec + rv a ) )
+        ? ( op_is_place op ) { ( __loose_carry st ( pl_var op ) vid ) } {}
+        = a + a 1
+    }
+}
+
+// Variable `dst` is given what `src` has, or a part of it, or holds it: on those ways only.
+@ __loose_carry i st i src i dst → v {
+    ? || || == g_f_loose 0 < g_f_loose_ix 0 || < src 0 < dst 0 { ^ } {}
+    : ~ i k 0
+    ~ < k ( sq_len g_f_loose ) {
+        : i pi ( sq_at g_f_loose k )
+        ? ( __loose_has st pi src ) { ( wv_put st ST_DEAD ( sq_add ( st_dead st ) ( __loose_mark pi + dst 1 ) ) ) } {}
+        = k + k 1
+    }
 }
 
 @ __held_of_param i held i pi → b {
@@ -35420,18 +36680,26 @@ inline @ st_nextv i st i v → i {
     ( __eng_release st place t T line )
 }
 
-// The parameters whose closures the release of a value of type `t` that holds `held` may
-// release: what it holds of what one came with (LK_HELD) is not known here. But not what a
+// The parameters, and the part of each (0: all), whose closures the release of a value of type
+// `t` that holds `held` may release: what it holds of what one came with (LK_HELD) is not known here. But not what a
 // closure in it was only lent, its handle beside it: the environment releases nothing of that.
-@ __released_from_caller i held i t → i {
-    ? || == held 0 ! ( et_reaches_clo t ) { ^ 0 } {}
+@ __released_from_caller i held i t → i { ^ ? || == held 0 ! ( et_reaches_clo t ) 0 ( __released_held held ) }
+
+// Is a closure at place `p`?
+@ __is_clo_place i p → b {
+    : i t ? < ( pl_var p ) 0 ET_NONE ( eng_ty_of p )
+    ^ && >= t 0 == ( et_kind t ) EK_CLOSURE
+}
+
+@ __released_held i held → i {
     : ~ i out 0
     : i n ( sq_len held )
     : ~ i k 0
     ~ < k n {
         : i he ( sq_at held k )
         : i l ( he_loan he )
-        ? && || == ( el_kind l ) LK_HELD == ( el_kind l ) LK_HELDIN < ( pl_var ( el_place l ) ) 0 {
+        // (…and LK_HELDIN is what the captures of its closures view: what those hand back is ee_ret's)
+        ? && == ( el_kind l ) LK_HELD < ( pl_var ( el_place l ) ) 0 {
             : i vid - -1 ( pl_var ( el_place l ) )
             : i pi ( fv_pidx vid )
             : i hp ( he_path he )
@@ -35439,10 +36707,14 @@ inline @ st_nextv i st i v → i {
             : ~ i j 0
             ~ && && ! lent < j n >= ( ep_flags hp ) EPF_IN {
                 : i h2 ( sq_at held j )
-                = lent && && == ( el_kind ( he_loan h2 ) ) LK_HANDLE ( ep_prefix ( he_path h2 ) hp ) >= ( ee_cap_no ( ep_last ( he_path h2 ) ) ) 0
+                : i l2 ( he_loan h2 )
+                = lent && && == ( el_kind l2 ) LK_HANDLE ( ep_prefix ( he_path h2 ) hp ) && >= ( ee_cap_no ( ep_last ( he_path h2 ) ) ) 0 ! ( __is_clo_place ( el_place l2 ) )
                 = j + j 1
             }
-            ? && && ! lent >= pi 0 ( et_reaches_clo ( fv_ty vid ) ) { = out ( sq_add out pi ) } {}
+            ? && && ! lent >= pi 0 ( et_reaches_clo ( fv_ty vid ) ) {
+                : i q ( pl_path ( el_place l ) )
+                = out ( sq_add out ( tp2 pi ? && != q 0 == ( ep_first q ) ( ee_some ) 0 q ) )
+            } {}
         } {}
         = k + k 1
     }
@@ -35532,15 +36804,24 @@ inline @ st_nextv i st i v → i {
     }
     : b clo == ( et_kind t ) EK_CLOSURE
     // (A type that holds itself has no end. Further in than paths are followed, what one
-    // value of a type reads and changes, another that holds the same does.)
+    // value of a type reads and changes, another that holds the same does, until something
+    // has ended between the two.)
     ? && > depth 6 ! clo {
         : i av ( st_av st vid )
-        : i key + * t 4294967296 ? == av 0 0 ( held_sub ( av_held av ) path )
-        ? != 0 ( im_get g_dr_types key 0 ) { ^ } {}
-        ( im_put g_dr_types key 1 )
+        : i key ( tp2 ( tp2 t ? == av 0 0 ( held_sub ( av_held av ) path ) ) ( st_dead st ) )
+        ? ( __dtor_again st key ) { ^ } {}
+        ( __dtor_value st place t line depth )
+        ( im_put g_dr_types key + ( st_dead st ) 1 )
+        ^
     } {}
+    ( __dtor_value st place t line depth )
+}
+
+@ __dtor_value i st i place i t i line i depth → v {
+    : i vid ( pl_var place )
+    : i path ( pl_path place )
     ( __dtor_closures st place t line depth )
-    ? clo { ^ } {}
+    ? == ( et_kind t ) EK_CLOSURE { ^ } {}
     : i f ? g_dr_clos -1 ( et_dtor_fn t )
     ? >= f 0 { ? != f g_ec_f {
             // (a destructor that may panic unwinds this frame from where
@@ -35553,6 +36834,7 @@ inline @ st_nextv i st i v → i {
         } {} } {}
     : i kind ( et_kind t )
     ? || || == kind EK_VEC == kind EK_BOX == kind EK_OPT {
+        ? == kind EK_VEC { ( __dtor_elems st vid ( ep_child path EE_STAR ) ( et_at t ET_E1 ) line depth ) ^ } {}
         : i e ? == kind EK_OPT ( ee_pay g_etn_T 0 ) EE_STAR
         ( __dtor_part st vid ( ep_child path e ) ( et_at t ET_E1 ) line depth )
         ^
@@ -35588,10 +36870,16 @@ inline @ st_nextv i st i v → i {
         }
         ^
     } {}
+    ? ( __et_is_dyn t ) { ( __dtor_boxed st vid ( ep_child path EE_STAR ) t line depth ) } {}
     // (…a container of the library's that is no handle, a HashMap: where in it a value is
-    // its type does not say, and so all that it holds goes. A closure's environment: what
-    // else its elements run, the library's own release of them says)
-    ? && && == kind EK_NAMED ! ( et_flag t ETF_HANDLE ) ( __is_libh ( eng_str ( et_at t ET_NAME ) ) ) { ( __dtor_every st place line depth ) } {}
+    // its type does not say, and so all that it holds goes: the closures there, and each
+    // type that it is a container of)
+    ? ( __lib_container t ) {
+        : ~ i a 0
+        : ~ i u ( __container_of t 0 )
+        ~ != u ET_END { ( __dtor_elems st vid ( ep_child path EE_STAR ) u line depth ) = a + a 1 = u ( __container_of t a ) }
+        ( __dtor_every st place line depth )
+    } {}
     // (a handle - an Rc, an Arc, a Box of the library's - released by what
     // may be its last share releases its payload: what the payload's own
     // `% Drop` changes inside a shared payload is changed; check.py's
@@ -35605,6 +36893,61 @@ inline @ st_nextv i st i v → i {
 // …its part at `path`, of type `t`, if anything runs there.
 @ __dtor_part i st i vid i path i t i line i depth → v {
     ? ( __dtor_runs path t ) { ( __dtor_release st ( pl_make vid path ) t line + depth 1 ) } {}
+}
+
+// …each element at `path`, of type `t`. What the destructor of one ends, that of the next may
+// read: where the first ended anything, another is released after it.
+@ __dtor_elems i st i vid i path i t i line i depth → v {
+    : i dead ( st_dead st )
+    ( __dtor_part st vid path t line depth )
+    ? != dead ( st_dead st ) { ( __dtor_part st vid path t line depth ) } {}
+}
+
+// What a trait object of type `t` boxes, at `path` of variable `vid`, is released with it: a
+// value of one of the types that it may box, and what holds after is what holds after any.
+@ __dtor_boxed i st i vid i path i t i line i depth → v {
+    // (Objects that box objects - a query's operators - make a tree of every shape: one that
+    // holds the same as one before it, with nothing ended between the two, does the same.)
+    : i av ( st_av st vid )
+    // (One of the types that it may box, or the one that is known to be there.)
+    : i only ? == path ( ep_child 0 EE_STAR ) - ( wv_at g_fx_box vid ) 1 -1
+    : i key ( tp2 ( tp2 ( tp2 t + only 1 ) ? == av 0 0 ( held_sub ( av_held av ) path ) ) ( st_dead st ) )
+    ? ( __dtor_again st key ) { ^ } {}
+    : i us ( __dyn_boxes t )
+    : i runs ( wv_new )
+    : ~ i k 0
+    ~ < k ( wv_len us ) {
+        : i u ( wv_at us k )
+        ? && || < only 0 == only u ( __dtor_runs path u ) { ( wv_push runs u ) } {}
+        = k + k 1
+    }
+    : i n ( wv_len runs )
+    : i from ? > n 1 ( st_copy st ) -1
+    = k 0
+    ~ < k n {
+        : i c ? == k 0 st ( st_copy from )
+        : i um ? > n 1 ( el_arm_begin ) 0
+        ( __dtor_part c vid path ( wv_at runs k ) line depth )
+        ? > n 1 { ( el_arm_end c um ) } {}
+        ? > k 0 { ( st_join_into st c ) ( st_free c ) } {}
+        = k + k 1
+    }
+    ? > n 1 { ( st_free from ) } {}
+    ( wv_drop runs )
+    ( im_put g_dr_types key + ( st_dead st ) 1 )
+}
+
+// Was a value that did the same released before (g_dr_types)? Then what it ended has ended
+// here, too: the other may have been on another way to here, a trait object's other type.
+@ __dtor_again i st i key → b {
+    : i have ( im_get g_dr_types key 0 )
+    ? == have 0 {
+        // (…and one of the same that it holds, until its own release is through)
+        ( im_put g_dr_types key + ( st_dead st ) 1 )
+        ^ F
+    } {}
+    ( wv_put st ST_DEAD - have 1 )
+    ^ T
 }
 
 // The destructor `f` runs on the value at `place`: what it reads of its
@@ -35658,6 +37001,16 @@ inline @ st_nextv i st i v → i {
         : i roots ( clo_from_caller hd F )
         ( __invokes_add st roots )
         ? && ( ef_is_closure g_ec_f ) || != 0 ( clo_from_caller hd T ) ! ( held_has_clo hd ) { ( clo_opaque_run st 0 0 0 line ) } {}
+        // (…and with what those hand back)
+        ? || != 0 ( sm_n sm SM_RETS ) != 0 ( sm_n sm SM_KNOT ) {
+            : i ls ( wv_new )
+            : i c0 ( wv_new ) : i c1 ( wv_new ) : i c2 ( wv_new ) : i c3 ( wv_new )
+            ( wv_push c0 place ) ( wv_push c1 ( av_make OW_N 0 0 hd F ) ) ( wv_push c2 hd ) ( wv_push c3 0 )
+            ( wv_push ls c0 ) ( wv_push ls c1 ) ( wv_push ls c2 ) ( wv_push ls c3 )
+            : i rets ( __made_run st 0 sm 1 0 ls WK_DROP vid `in a drop, ` line )
+            ? != rets 0 { ( wv_drop rets ) } {}
+            ( __lists_drop ls )
+        } {}
     } {}
     = e 0
     ~ < e ( sm_n sm SM_REGIONS ) {
@@ -35804,7 +37157,8 @@ inline @ st_nextv i st i v → i {
         ? || == ( fp_mode p ) PM_SINK ( fx_has ( fp_vid p ) FX_FRAME_DROPS ) {
             : i vid ( fp_vid p )
             : i av ( st_av st vid )
-            ? & != av 0 == ( av_own av ) OW_P { ( eng_dtor_release st ( pl_make vid 0 ) ( fv_ty vid ) line ) } {}
+            // (…or moved, or lent out of what it went into, on some ways only)
+            ? & != av 0 | | == ( av_own av ) OW_P == ( av_own av ) OW_X ( sq_has ( st_dead st ) ( __loose_mark p 0 ) ) { ( eng_dtor_release st ( pl_make vid 0 ) ( fv_ty vid ) line ) } {}
         } {}
         = p + p 1
     }
@@ -36858,6 +38212,24 @@ inline @ st_nextv i st i v → i {
     ^ g_av_none
 }
 
+// The type of place `pl`, of which a call lent a part as its result of type `rty`. What a map has
+// at `*` is a key or a value: the one that the result is, or is around.
+@ __lent_ty i pl i rty → i {
+    : i t ( eng_ty_of pl )
+    : i path ( pl_path pl )
+    ? || || != t ET_NONE == rty ET_NONE || == path 0 != ( ep_last path ) EE_STAR { ^ t } {}
+    : i up ( eng_ty_of ( pl_make ( pl_var pl ) ( ep_parent path ) ) )
+    ? || == up ET_NONE ! ( __lib_container up ) { ^ t } {}
+    : ~ i a 0
+    : ~ i u ( __container_of up 0 )
+    ~ != u ET_END {
+        ? || == u rty || == u ( et_at rty ET_E1 ) && == ( et_kind rty ) EK_RES == u ( et_at rty ET_E2 ) { ^ u } {}
+        = a + a 1
+        = u ( __container_of up a )
+    }
+    ^ t
+}
+
 // `held`, what a lent value of type `lty` holds, as a call's result of type `rty`
 // holds it: at the payload's place, where the result is an option or a result around
 // that value - `^ ( vec_get [T] v 0 )` lends the element, not an option.
@@ -37157,12 +38529,25 @@ inline @ st_nextv i st i v → i {
     ^ & != ty ET_NONE == ( et_kind ty ) EK_S
 }
 
+// The type + 1 that the trait object `rv` has in its box: of `( dyn Sh x )` that of `x`, of
+// another name of one what that has.
+@ __boxed_by i rv → i {
+    ? == ( ec rv ) RV_CALL {
+        : i op ? && == ( ec + rv 1 ) ( __core_in `dyn` ) == ( ec + rv 2 ) 1 ( eng_op ( ec + rv 3 ) ) -1
+        : i t ? ( op_is_place op ) ( eng_ty_of op ) ET_NONE
+        ^ ? == t ET_NONE 0 + t 1
+    } {}
+    : i src ( rv_use_var rv )
+    ^ ? < src 0 0 ( wv_at g_fx_box src )
+}
+
 @ stmt_let i st i at i ln → v {
     : i vid ( ec + at 1 )
     : i rv + at 2
     : i kind ( fv_kind vid )
     : i vty ( fv_ty vid )
     : i rk ( ec rv )
+    ? ( __et_is_dyn vty ) { ( wv_put g_fx_box vid ? ( fv_mut vid ) 0 ( __boxed_by rv ) ) } {}
     ? == rk RV_PAYLOAD {
         ( fx_set vid FX_PAYLOAD )
         // (…of a program enum - a binding's, a field path's, a matched
@@ -37556,6 +38941,17 @@ inline @ st_nextv i st i v → i {
 }
 
 // The `assign` at `at`, to a place.
+// A closure that a `?` or a `??` picks is a copy of the arm's (codegen's mem_clo_into_owner), but
+// for one that is made there: the join's temporary owns it, and holds what the arm's holds. What
+// has no copy went along, and goes where that does (MEMORY.md §7.5).
+@ __join_clo_own i st i vid → v {
+    : i vty ( fv_ty vid )
+    // (…nor is the value of a block, `{ a }`, a copy)
+    ? || || || != ( fv_kind vid ) VK_TEMP < vty 0 != ( et_kind vty ) EK_CLOSURE ( fx_has vid FX_BLOCK_TEMP ) { ^ } {}
+    : i av ( st_av st vid )
+    ? && && != av 0 == ( av_own av ) OW_L ! ( av_call av ) { ( st_put st vid ( av_make OW_O 0 0 ( av_held av ) F ) ) } {}
+}
+
 @ stmt_assign i st i at i target i ln → v {
     : i dead0 ( st_dead st )
     : i vid ( pl_var target )
@@ -38607,8 +40003,10 @@ inline @ st_nextv i st i v → i {
         ( eng_ret_site ( ec + at 2 ) copied av & whole ( fx_has ov FX_TEMP_NONE ) )
         = g_fc_ret_fresh | g_fc_ret_fresh fresh0
         = g_fc_ret_held ( av_held av )
+        = g_fc_ret_var ? ( op_is_place op ) ( pl_var op ) -1
         ( exit_drops st ln -1 )
         = g_fc_ret_held 0
+        = g_fc_ret_var -1
         // (…and what the frame's own releases do at the exit - a `% Drop`
         // that clears a shared payload the value handed back views - is done
         // before the caller gets it: the value must still be live after
@@ -39140,6 +40538,36 @@ inline @ st_nextv i st i v → i {
     ( wv_trunc list 0 )
 }
 
+// `--engine-trace2`: what each variable is known to have before the statement, for whoever works
+// on the engine: its ownership (OW_*), what it is lent from, and what it holds where; `+`: ended.
+@ __eng_dbg_state i st → v {
+    : ~ i v 0
+    ~ < v g_f_nv {
+        : i av ( st_av st v )
+        ? && != av 0 || != 0 ( av_loans av ) != 0 ( av_held av ) {
+            : ~ s out ( nurl_str_cat4 `  v` ( nurl_str_int v ) ` ` ( nurl_str_cat3 ( eng_vname v ) ` own=` ( nurl_str_int ( av_own av ) ) ) )
+            : ~ i k 0
+            ~ < k ( sq_len ( av_loans av ) ) { = out ( nurl_str_cat3 out ` lent ` ( __eng_dbg_loan st ( sq_at ( av_loans av ) k ) ) ) = k + k 1 }
+            = k 0
+            ~ < k ( sq_len ( av_held av ) ) {
+                : i he ( sq_at ( av_held av ) k )
+                = out ( nurl_str_cat3 out ` | ` ( nurl_str_cat3 ( __eng_path_str ( he_path he ) ) `: ` ( __eng_dbg_loan st ( he_loan he ) ) ) )
+                = k + k 1
+            }
+            ( nurl_eprintln out )
+        } {}
+        = v + v 1
+    }
+}
+
+@ __eng_dbg_loan i st i l → s {
+    : s ended ? ( sq_has ( st_dead st ) l ) `+` ``
+    : i pl ( el_place l )
+    ? == ( el_kind l ) LK_CLO { ^ ( __cat_int `closure ` pl ) } {}
+    ? ! ( el_is_loan l ) { ^ ( nurl_str_cat3 ended `kind ` ( nurl_str_int ( el_kind l ) ) ) } {}
+    ^ ( nurl_str_cat4 ended ( __cat_int `k` ( el_kind l ) ) ( __cat_int ` v` ( pl_var pl ) ) ( nurl_str_cat ` ` ( __eng_path_str ( pl_path pl ) ) ) )
+}
+
 // The statement at `at`, run on `st`; the statement after it.
 @ eng_stmt i st i at → i {
     : i op ( ec at )
@@ -39150,9 +40578,10 @@ inline @ st_nextv i st i v → i {
     // that moved: only a later statement can give the moved binding a new
     // value - rehome_views)
     = g_mo_vid -1
-    ? == g_eng_dbg 2 { ( nurl_eprintln ( nurl_str_cat3 ( nurl_str_cat3 `estmt ` ( nurl_str_int ln ) ` op=` ) ( nurl_str_int op ) ( __cat_int ` paths=` / ( wv_len g_ep ) 4 ) ) ) } {}
+    ? == g_eng_dbg 2 { ( nurl_eprintln ( nurl_str_cat3 ( nurl_str_cat3 `estmt ` ( nurl_str_int ln ) ` op=` ) ( nurl_str_int op ) ( __cat_int ` paths=` / ( wv_len g_ep ) 4 ) ) ) ( __eng_dbg_state st ) } {}
     ? == op CO_LET {
         ( stmt_let st at ln )
+        ( __loose_from st + at 2 ( ec + at 1 ) )
         // (a whole value handed on holds what it held)
         ? && != 0 g_mv_now != ( ec + at 2 ) RV_USE { ( moved_views_order st ) } {}
         : i lv ( ec + at 1 )
@@ -39197,6 +40626,8 @@ inline @ st_nextv i st i v → i {
             ^ ( eng_next at )
         } {}
         ( stmt_assign st at target ln )
+        ( __loose_from st + at 2 ( pl_var target ) )
+        ? == ( pl_path target ) 0 { ( __join_clo_own st ( pl_var target ) ) } {}
         ? && != 0 g_mv_now || != ( pl_path target ) 0 != ( ec + at 2 ) RV_USE { ( moved_views_order st ) } {}
         // (`=` of a binding by name links the target to what it names, and of a
         // `?` or a `??` to what its arms do)
@@ -39793,6 +41224,178 @@ inline @ st_nextv i st i v → i {
     ( wv_drop bufs )
 }
 
+// ── Ownership engine: what a generic signature says ──────────────────
+// A function that is generic in A has its A's from its arguments alone, and can do nothing with
+// one but put it somewhere, hand it back, or hand it to a closure that takes one. So where the
+// body is raw memory, which nothing here reads, and no summary is declared, its signature says
+// what may have become of a value (AGORA-2270):
+//   - one that it takes over went into another argument with A's in it, if there is one;
+//   - a closure that takes an A is run on those that the other arguments are or have in them;
+//   - what such a closure hands back is in the result, where that has one;
+//   - and so may be any that an argument is or has in it.
+// Parameter `k` of the source `src` of a generic function, from its first on: where its type
+// begins and ends, two words each into `out`. (`→` ends them.)
+@ __sig_params s src i out → v {
+    : i n ( nurl_str_len src )
+    : ~ i at ( __sig_skip src 0 )
+    ~ && < at n && != 226 ( nurl_str_get src at ) != 123 ( nurl_str_get src at ) {
+        : i a ( __sig_type src at )
+        : i e ( __sig_end src a )
+        ( wv_push out a ) ( wv_push out e )
+        // (…and its name)
+        = at ( __sig_skip src ( __sig_end src ( __sig_skip src e ) ) )
+    }
+}
+
+@ __sig_skip s src i at → i {
+    : i n ( nurl_str_len src )
+    : ~ i k at
+    ~ && < k n <= ( nurl_str_get src k ) 32 { = k + k 1 }
+    ^ k
+}
+
+// Where the type that begins at `at` ends.
+@ __sig_end s src i at → i {
+    : i n ( nurl_str_len src )
+    : i c ? < at n ( nurl_str_get src at ) 0
+    ? == c 0 { ^ n } {}
+    // (`?A`, `*A`; `! A E` of two)
+    ? || == c 63 == c 42 { ^ ( __sig_end src ( __sig_skip src + at 1 ) ) } {}
+    ? == c 33 { ^ ( __sig_end src ( __sig_skip src ( __sig_end src ( __sig_skip src + at 1 ) ) ) ) } {}
+    : ~ i k at
+    : ~ i depth 0
+    ~ < k n {
+        : i d ( nurl_str_get src k )
+        ? == d 40 { = depth + depth 1 } {}
+        ? == d 41 { ? <= depth 1 { ^ ? == depth 1 + k 1 k } { = depth - depth 1 } } {}
+        ? && == depth 0 <= d 32 { ^ k } {}
+        = k + k 1
+    }
+    ^ n
+}
+
+// How the type from `a` to `b` has the type variable `v`: 0 not, 1 it is that, 2 in it.
+@ __sig_has s src i a i b s v → i {
+    : i n ( nurl_str_len v )
+    ? && == - b a n ( seq ( nurl_str_slice src a n ) v ) { ^ 1 } {}
+    : ~ i k a
+    ~ <= + k n b {
+        ? && && == ( nurl_str_get src k ) ( nurl_str_get v 0 ) ( seq ( nurl_str_slice src k n ) v )
+        && || == k a ! ( __sig_wordy ( nurl_str_get src - k 1 ) ) || == + k n b ! ( __sig_wordy ( nurl_str_get src + k n ) ) { ^ 2 } {}
+        = k + k 1
+    }
+    ^ 0
+}
+
+@ __sig_wordy i c → b { ^ || || && >= c 48 <= c 57 && >= c 65 <= c 90 || == c 95 && >= c 97 <= c 122 }
+
+@ __sig_is_clo s src i a → b { ^ && == ( nurl_str_get src a ) 40 == ( nurl_str_get src ( __sig_skip src + a 1 ) ) 64 }
+
+// Part `i` of the closure type at `a`, its result first: where it begins, -1 past the last.
+@ __sig_clo_part s src i a i i → i {
+    : ~ i at ( __sig_skip src + ( __sig_skip src + a 1 ) 1 )
+    : ~ i k 0
+    ~ < k i {
+        ? == ( nurl_str_get src at ) 41 { ^ -1 } {}
+        = at ( __sig_type src ( __sig_skip src ( __sig_end src at ) ) )
+        = k + k 1
+    }
+    ^ ? == ( nurl_str_get src at ) 41 -1 at
+}
+
+// Where the type of a parameter begins that is at `at`: past how it is passed.
+@ __sig_type s src i at → i {
+    : i e ( __sig_end src at )
+    : s w ( nurl_str_slice src at - e at )
+    ^ ? || || ( seq w `sink` ) ( seq w `inout` ) ( seq w `in` ) ( __sig_skip src e ) at
+}
+
+// Where in the type from `a` to `b`, which has `v` in it, that is, as far as it is known: a
+// payload, or an element.
+@ __sig_path s src i a i b s v → i {
+    ? == 1 ( __sig_has src a b v ) { ^ 0 } {}
+    ? == ( nurl_str_get src a ) 63 { ^ ( ep_child 0 ( ee_pay g_etn_T 0 ) ) } {}
+    ? == ( nurl_str_get src a ) 33 {
+        : i t ( __sig_skip src + a 1 )
+        ^ ( ep_child 0 ( ee_pay ? != 0 ( __sig_has src t ( __sig_end src t ) v ) g_etn_T g_etn_F 0 ) )
+    } {}
+    ^ ( ep_child 0 EE_STAR )
+}
+
+// What the signature of the generic function `tmpl`, of `n` parameters, says beside the walk's
+// answers: into `rholds`, `stores` and `cloargs`, as the summary's, and into `backs`
+// what its closures hand back (ee_ret).
+@ __sig_flows s tmpl i n i consumes i rholds i stores i cloargs i backs → v {
+    : s src ( nurl_sym_get2 g_generic_syms tmpl `__gsrc` )
+    : s vars ( nurl_sym_get2 g_generic_syms tmpl `__tparams` )
+    ? || == 0 ( nurl_str_len src ) == 0 ( nurl_str_len vars ) { ^ } {}
+    : i ps ( wv_new )
+    ( __sig_params src ps )
+    ? != ( wv_len ps ) * 2 n { ( wv_drop ps ) ^ } {}
+    // (…and the result's, after the arrow's three bytes)
+    : i r0 ( __sig_skip src + ( __sig_skip src ? == n 0 0 ( __sig_end src ( __sig_skip src ( wv_at ps - * 2 n 1 ) ) ) ) 3 )
+    : i r1 ( __sig_end src r0 )
+    : ~ s rest ( nurl_str_cat vars `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s v ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        : ~ i k 0
+        ~ < k n {
+            : i a ( wv_at ps * 2 k )
+            : i b ( wv_at ps + * 2 k 1 )
+            : b clo ( __sig_is_clo src a )
+            : i how ? clo 0 ( __sig_has src a b v )
+            ? && != how 0 != 0 ( __sig_has src r0 r1 v ) { ( wv_push rholds ( tp4 0 k 0 LK_HELD ) ) } {}
+            ? && != how 0 ( __wv_has consumes k ) {
+                : ~ i h 0
+                ~ < h n {
+                    : i ha ( wv_at ps * 2 h )
+                    ? && && != h k ! ( __wv_has consumes h ) && ! ( __sig_is_clo src ha ) == 2 ( __sig_has src ha ( wv_at ps + * 2 h 1 ) v ) {
+                        ? ! ( __sig_stored stores h k ) {
+                            ( wv_push stores ? == how 1 ( tp5 h ( ep_child 0 EE_STAR ) k 0 SK_VALUE ) ( tp5 h 0 k 0 LK_HELD ) )
+                        } {}
+                    } {}
+                    = h + h 1
+                }
+            } {}
+            : ~ i p ? != how 0 0 n
+            ~ < p n {
+                : i f ( wv_at ps * 2 p )
+                ? ( __sig_is_clo src f ) {
+                    : ~ i i 1
+                    : ~ i at ( __sig_clo_part src f 1 )
+                    ~ >= at 0 {
+                        ? == 1 ( __sig_has src at ( __sig_end src at ) v ) {
+                            ( wv_push cloargs ( tp4 p - i 1 k ( __sig_path src a b v ) ) )
+                        } {}
+                        = i + i 1
+                        = at ( __sig_clo_part src f i )
+                    }
+                } {}
+                = p + p 1
+            }
+            // (…and a closure that hands one back)
+            : i back ? clo ( __sig_clo_part src a 0 ) 0
+            ? && && clo != 0 ( __sig_has src r0 r1 v ) != 0 ( __sig_has src back ( __sig_end src back ) v ) {
+                ( wv_push backs ( tp4 ( __sig_path src r0 r1 v ) k ( ep_cat ( ep_child 0 ( ee_ret ) ) ( __sig_path src back ( __sig_end src back ) v ) ) LK_HELD ) )
+            } {}
+            = k + k 1
+        }
+    }
+    ( wv_drop ps )
+}
+
+// Do the walk's answers say already that argument `h` has the value of `k` after the call?
+@ __sig_stored i stores i h i k → b {
+    : ~ i e 0
+    ~ < e ( wv_len stores ) {
+        : i t ( wv_at stores e )
+        ? && && == ( tp_at t 5 0 ) h == ( tp_at t 5 2 ) k == ( tp_at t 5 4 ) SK_VALUE { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
 // The summary of the raw library function `f` (number `fi` in the
 // module) from the walk's answers.
 @ eng_derive i name i fi → i {
@@ -40028,6 +41631,18 @@ inline @ st_nextv i st i v → i {
         // buffer, which holds nothing of the arguments
         ( wv_trunc rholds 0 )
     } {}
+    : i cloargs ( wv_new )
+    : i backs ( wv_new )
+    : ~ i rets 0
+    ( __sig_flows tmpl n consumes rholds stores cloargs backs )
+    // (one whose type has nowhere to keep a view or a closure has none)
+    = k 0
+    ~ && && ! ret_scalar || ( et_view_capable ret ) ( et_reaches_clo ret ) < k ( wv_len backs ) {
+        : i bk ( wv_at backs k )
+        = rets ( sq_add rets ( tp_at bk 4 1 ) )
+        ? ret_view { ( wv_push lends ( tp3 ( tp_at bk 4 1 ) ( tp_at bk 4 2 ) LK_HELD ) ) } {}
+        = k + k 1
+    }
     ? & & ! ret_scalar ! ret_view ! ( et_view_capable ret ) {
         // a result whose type has nowhere to keep a view or a borrowed
         // handle holds none, whatever the raw code's provenance reached
@@ -40049,6 +41664,9 @@ inline @ st_nextv i st i v → i {
         ( wv_drop hl )
         ( wv_trunc rholds 0 )
     } {}
+    = k 0
+    ~ && != rets 0 && ! ret_view < k ( wv_len backs ) { ( wv_push rholds ( wv_at backs k ) ) = k + k 1 }
+    ( wv_drop backs )
     // The parameters the walk says it changes only through a handle that
     // synchronises itself (`syncd`: a Locked, a store behind its own mutex,
     // read out of them - the thread rules' answer): no change to the value
@@ -40101,6 +41719,9 @@ inline @ st_nextv i st i v → i {
     ( sm_put r SM_HANDKEEPS ( sm_keep ( sq_set_of_wv handkept ) ) )
     ( wv_drop handkept )
     ( sm_put r SM_INVOKES ( sm_keep ( sq_set_of_wv invokes ) ) )
+    ( sm_put r SM_CLOARGS ( sm_keep ( sq_set_of_wv cloargs ) ) )
+    ( sm_put r SM_RETS ( sm_keep rets ) )
+    ( wv_drop cloargs )
     ( sm_put r SM_REGIONS ( sm_keep ( sq_set_of_wv regions ) ) )
     // (the arguments it writes back into the slots they were read from)
     ( wv_trunc tmp 0 )
@@ -40183,6 +41804,68 @@ inline @ st_nextv i st i v → i {
     }
 }
 
+// The set `field` of the summary of `f`, a method of a boxed type, as of the object that boxes
+// it: what the method says of a part of its receiver, parameter 0, is of that part of what is
+// in the box.
+@ __virt_facts i f i field → i {
+    : i n ( sm_n f field )
+    // (where in an entry a parameter is, and its path; a store names two)
+    : i size ? || || == field SM_LENDS == field SM_EFFECTS == field SM_DEEP 3 ? || == field SM_RHOLDS == field SM_CLOARGS 4 ? == field SM_STORES 5 ? || == field SM_GONE == field SM_RELEASES 2 0
+    ? || == n 0 == size 0 { ^ ( sm_load f field ) } {}
+    : i at ? == field SM_RHOLDS 1 ? == field SM_CLOARGS 2 0
+    : i tmp ( wv_new )
+    : ~ i k 0
+    ~ < k n {
+        : i t ( sm_at f field k )
+        : i p0 ( tp_at t size at )
+        : i a ( __boxed_path p0 ( tp_at t size + at 1 ) )
+        ? == size 2 { ( wv_push tmp ( tp2 p0 a ) ) } {}
+        ? == size 3 { ( wv_push tmp ( tp3 p0 a ( tp_at t 3 2 ) ) ) } {}
+        ? == field SM_RHOLDS { ( wv_push tmp ( tp4 ( tp_at t 4 0 ) p0 a ( tp_at t 4 3 ) ) ) } {}
+        ? == field SM_CLOARGS { ( wv_push tmp ( tp4 ( tp_at t 4 0 ) ( tp_at t 4 1 ) p0 a ) ) } {}
+        ? == size 5 { ( wv_push tmp ( tp5 p0 a ( tp_at t 5 2 ) ( __boxed_path ( tp_at t 5 2 ) ( tp_at t 5 3 ) ) ( tp_at t 5 4 ) ) ) } {}
+        = k + k 1
+    }
+    : i out ( sq_set_of_wv tmp )
+    ( wv_drop tmp )
+    ^ out
+}
+
+// Does `path`, in a value of type `rt`, go through no element, but for what a trait object on
+// the way boxes?
+@ __only_boxes i rt i path → b {
+    ? ! ( ep_has_star path ) { ^ T } {}
+    : i n ( ep_len path )
+    : ~ i ty rt
+    : ~ i k 0
+    ~ < k n {
+        ? == ( ep_at path k ) EE_STAR {
+            ? ! ( __et_is_dyn ty ) { ^ F } {}
+            : i us ( __dyn_boxes ty )
+            : i rest ( ep_drop path + k 1 )
+            : ~ i u 0
+            ~ < u ( wv_len us ) { ? ( __only_boxes ( wv_at us u ) rest ) { ^ T } {} = u + u 1 }
+            ^ ! ( ep_has_star rest )
+        } {}
+        = ty ( eng_ty_at rt ( ep_take path + k 1 ) )
+        = k + k 1
+    }
+    ^ T
+}
+
+// (A mark, any_part or TEXT_MARK, is no path of a value, nor what a closure hands back, ee_ret.)
+@ __boxed_path i p i path → i {
+    ? || || != p 0 && != path 0 == ( ep_first path ) ( ee_some ) ( __of_ret path ) { ^ path } {}
+    ^ ( ep_take ( ep_cat ( ep_child 0 EE_STAR ) path ) PATH_MAX )
+}
+
+// Is `field` of a summary a set of what the function may do, so that one of several functions may
+// do what any of them may?
+@ __virt_field i field → b {
+    ? <= field SM_CREDITS { ^ != field SM_MIXED } {}
+    ^ || || || == field SM_KEEPS == field SM_HANDKEEPS == field SM_CATCHES || || == field SM_CLOENDS == field SM_AFTER || || || == field SM_DEEP == field SM_RELEASES == field SM_RETS || == field SM_KNOT == field SM_GIVEN
+}
+
 // What the impls of a `dyn` method say together: a record, -1 if none of
 // them has a summary.
 @ eng_virt i name → i {
@@ -40202,14 +41885,16 @@ inline @ st_nextv i st i v → i {
     : i r ? >= cached 0 cached ( sx_new )
     ( sm_put r SM_STATE 3 )
     : ~ i res RES_NONE
+    // (Every set that says what one may do. What one guarantees, SM_PUTBACK and SM_RMOVES, another
+    // need not.)
     : ~ i field SM_LENDS
-    ~ <= field SM_CREDITS {
-        ? != field SM_MIXED {
+    ~ < field SM_W {
+        ? ( __virt_field field ) {
             : ~ i set 0
             = k 0
             ~ < k ( wv_len impls ) {
                 : i f ( ef_find ( wv_at impls k ) )
-                ? & & >= f 0 ( ef_walked f ) ( sm_have f ) { = set ( sq_union set ( sm_load f field ) ) } {}
+                ? & & >= f 0 ( ef_walked f ) ( sm_have f ) { = set ( sq_union set ( __virt_facts f field ) ) } {}
                 = k + k 1
             }
             ( sm_put r field ( sm_keep set ) )
@@ -40235,49 +41920,7 @@ inline @ st_nextv i st i v → i {
         = k + k 1
     }
     ? & owns == res RES_LENT { = mixed 1 } {}
-    : ~ i kset 0
-    = k 0
-    ~ < k ( wv_len impls ) {
-        : i f ( ef_find ( wv_at impls k ) )
-        ? & & >= f 0 ( ef_walked f ) ( sm_have f ) { = kset ( sq_union kset ( sm_load f SM_KEEPS ) ) } {}
-        = k + k 1
-    }
-    ( sm_put r SM_KEEPS ( sm_keep kset ) )
-    // (…and what any of them keeps by hand)
-    : ~ i hkset 0
-    = k 0
-    ~ < k ( wv_len impls ) {
-        : i f ( ef_find ( wv_at impls k ) )
-        ? & & >= f 0 ( ef_walked f ) ( sm_have f ) { = hkset ( sq_union hkset ( sm_load f SM_HANDKEEPS ) ) } {}
-        = k + k 1
-    }
-    ( sm_put r SM_HANDKEEPS ( sm_keep hkset ) )
-    = kset 0
-    = k 0
-    ~ < k ( wv_len impls ) {
-        : i f ( ef_find ( wv_at impls k ) )
-        ? & & >= f 0 ( ef_walked f ) ( sm_have f ) { = kset ( sq_union kset ( sm_load f SM_CATCHES ) ) } {}
-        = k + k 1
-    }
-    ( sm_put r SM_CATCHES ( sm_keep kset ) )
-    // (…and whose closures any of them releases)
-    = kset 0
-    = k 0
-    ~ < k ( wv_len impls ) {
-        : i f ( ef_find ( wv_at impls k ) )
-        ? & & >= f 0 ( ef_walked f ) ( sm_have f ) { = kset ( sq_union kset ( sm_load f SM_RELEASES ) ) } {}
-        = k + k 1
-    }
-    ( sm_put r SM_RELEASES ( sm_keep kset ) )
-    // (…and what any of them lends below a cut, AGORA-1122)
-    = kset 0
-    = k 0
-    ~ < k ( wv_len impls ) {
-        : i f ( ef_find ( wv_at impls k ) )
-        ? & & >= f 0 ( ef_walked f ) ( sm_have f ) { = kset ( sq_union kset ( sm_load f SM_DEEP ) ) } {}
-        = k + k 1
-    }
-    ( sm_put r SM_DEEP ( sm_keep kset ) )
+    ( sm_put r SM_VIRT 1 )
     ( sm_put r SM_RES res )
     ( sm_put r SM_MIXED mixed )
     ( sm_put r SM_TWICE twice )
@@ -40342,7 +41985,7 @@ inline @ st_nextv i st i v → i {
     // in place where another handle reads it - the walk's `mutates` of the
     // parameter, its derived summary, read as such a change, AGORA-877)
     ( eng_prim `arc_free_with` `sink in` `none` `` `` `` `` `0` `` `` `1` `1 0 0 *` `` `` )
-    ( eng_prim `arc_downgrade` `in` `own` `` `` `` `` `` `` `` `` `` `` `` )
+    ( eng_prim `arc_downgrade` `in` `own` `` `- 0 - held` `` `` `` `` `` `` `` `` `` )
     ( eng_prim `arc_get` `in` `lent` `0 * handle` `` `` `` `` `0` `` `` `` `` `` )
     ( eng_prim `arc_new` `in` `own` `` `* 0 - held` `` `` `0` `` `` `` `` `0` `` )
     ( eng_prim `arc_strong` `in` `none` `` `` `` `` `` `` `` `` `` `` `` )
@@ -40362,10 +42005,12 @@ inline @ st_nextv i st i v → i {
     ( eng_prim `dyn` `in` `own` `` `* 0 - held` `` `` `0` `` `` `` `` `` `` )
     ( eng_prim `hash_string` `in` `none` `` `` `` `` `` `` `` `` `` `` `` )
     ( eng_prim `locked_new` `sink` `own` `` `* 0 - held` `` `` `0` `` `` `` `` `` `` )
-    ( eng_prim `map_get` `in in in in` `lent` `0 * handle` `` `` `` `` `0` `` `` `` `` `` )
+    // (It moves the entry to the front of the order of use, and lends the value.)
+    ( eng_prim `lru_get` `in in` `lent` `0 * handle` `` `` `` `` `0` `` `` `` `` `` )
+    ( eng_prim `map_get` `in in in in` `lent` `0 * handle` `` `` `` `` `0` `` `2 3` `2 0 1 - 3 0 0 * 3 1 1 -` `` `` )
     ( eng_prim `map_len` `in` `none` `` `` `` `` `` `` `` `` `` `` `` )
     ( eng_prim `map_new` `` `own` `` `` `` `` `` `` `` `` `` `` `` )
-    ( eng_prim `map_set` `in in in in in` `own` `` `#T0 0 * held` `0 - realloc 0 * replace` `0 * 1 - value 0 * 2 - value` `` `` `` `` `` `` `` )
+    ( eng_prim `map_set` `in in in in in` `own` `` `#T0 0 * held` `0 - realloc 0 * replace` `0 * 1 - value 0 * 2 - value` `` `` `` `3 4` `3 0 1 - 4 0 0 * 4 1 1 -` `` `` )
     ( eng_prim `mem_dup` `in` `own` `` `- 0 - held` `` `` `` `0` `` `` `` `` `` )
     ( eng_prim `nurl_eprint` `in` `none` `` `` `` `` `` `` `` `` `` `` `` )
     ( eng_prim `nurl_eprint_int` `in` `none` `` `` `` `` `` `` `` `` `` `` `` )
@@ -40400,7 +42045,7 @@ inline @ st_nextv i st i v → i {
     // weak_upgrade's new strong handle. Derived from the walk, the count's
     // store through the block read as a change of what the Rc holds,
     // AGORA-877)
-    ( eng_prim `rc_downgrade` `in` `own` `` `` `` `` `` `` `` `` `` `` `` )
+    ( eng_prim `rc_downgrade` `in` `own` `` `- 0 - held` `` `` `` `` `` `` `` `` `` )
     ( eng_prim `rc_get` `in` `lent` `0 * handle` `` `` `` `` `0` `` `` `` `` `` )
     ( eng_prim `rc_new` `in` `own` `` `* 0 - held` `` `` `0` `` `` `` `` `` `` )
     ( eng_prim `rc_set` `in in` `none` `` `` `0 * replace` `0 * 1 - value` `` `` `` `` `` `` `` )
@@ -40572,7 +42217,7 @@ inline @ st_nextv i st i v → i {
     = g_fc_unsup 0
     = g_fc_selfread 0 = g_fc_virt_used 0
     ? < g_fx 0 {
-        = g_fx ( wv_new ) = g_fx_nocopy ( wv_new ) = g_fx_agg ( wv_new ) = g_fx_copyof ( wv_new ) = g_fx_litp ( wv_new ) = g_fx_blkp ( wv_new ) = g_fx_lent ( wv_new ) = g_fx_tail ( wv_new ) = g_fx_vsrc ( wv_new ) = g_fx_vpath ( wv_new ) = g_fx_fetaken ( wv_new ) = g_fe_reading ( wv_new )
+        = g_fx ( wv_new ) = g_fx_nocopy ( wv_new ) = g_fx_agg ( wv_new ) = g_fx_copyof ( wv_new ) = g_fx_litp ( wv_new ) = g_fx_blkp ( wv_new ) = g_fx_lent ( wv_new ) = g_fx_tail ( wv_new ) = g_fx_box ( wv_new ) = g_fx_vsrc ( wv_new ) = g_fx_vpath ( wv_new ) = g_fx_fetaken ( wv_new ) = g_fe_reading ( wv_new )
         = g_fc_rets ( wv_new ) = g_fc_exits ( wv_new ) = g_fc_loops ( wv_new ) = g_fc_scopes ( wv_new ) = g_fc_defers ( wv_new )
         = g_fc_rets_ln ( wv_new ) = g_sm_lend_at ( im_new )
         = g_fc_dfe ( wv_new ) = g_fe_walking ( wv_new )
@@ -40582,7 +42227,7 @@ inline @ st_nextv i st i v → i {
     = g_fc_dtor ? != 0 ( nurl_str_starts ( eng_str ( ef_at f EF_NAME ) ) `drop__` ) 1 0
     = g_fx_tmp_pays 0
     ( wv_fill g_fx g_f_nv 0 ) ( wv_fill g_fx_nocopy g_f_nv 0 ) ( wv_fill g_fx_agg g_f_nv 0 ) ( wv_fill g_fx_copyof g_f_nv 0 )
-    ( wv_fill g_fx_litp g_f_nv 0 ) ( wv_fill g_fx_blkp g_f_nv 0 ) ( wv_fill g_fx_lent g_f_nv 0 ) ( wv_fill g_fx_tail g_f_nv 0 ) ( wv_fill g_fx_vsrc g_f_nv 0 ) ( wv_fill g_fx_vpath g_f_nv 0 ) ( wv_fill g_fx_fetaken g_f_nv 0 )
+    ( wv_fill g_fx_litp g_f_nv 0 ) ( wv_fill g_fx_blkp g_f_nv 0 ) ( wv_fill g_fx_lent g_f_nv 0 ) ( wv_fill g_fx_tail g_f_nv 0 ) ( wv_fill g_fx_box g_f_nv 0 ) ( wv_fill g_fx_vsrc g_f_nv 0 ) ( wv_fill g_fx_vpath g_f_nv 0 ) ( wv_fill g_fx_fetaken g_f_nv 0 )
     ( wv_trunc g_fc_rets 0 ) ( wv_trunc g_fc_rets_ln 0 ) ( wv_trunc g_fc_exits 0 ) ( wv_trunc g_fc_loops 0 ) ( wv_trunc g_fc_scopes 0 )
     ? >= g_fc_dvars 0 { ( wv_drop g_fc_dvars ) ( wv_drop g_fc_dbefore ) } {}
     = g_fc_dvars ( im_new )
@@ -40601,9 +42246,17 @@ inline @ st_nextv i st i v → i {
     ? < g_unw_memo 0 { = g_unw_memo ( wv_new ) } {}
     ( wv_fill g_unw_memo * 2 ( fp_n ) -1 )
     = g_s_invokes 0 = g_s_detaches 0 = g_s_shares 0
-    = g_s_stale 0 = g_s_credits 0 = g_s_cloargs 0 = g_s_cloends 0 = g_s_regions 0 = g_s_selfholds 0 = g_s_catches 0 = g_s_releases 0 = g_s_after 0 = g_s_deep 0
+    = g_s_stale 0 = g_s_credits 0 = g_s_cloargs 0 = g_s_cloends 0 = g_s_regions 0 = g_s_selfholds 0 = g_s_catches 0 = g_s_releases 0 = g_s_knot 0 = g_s_given 0 = g_s_after 0 = g_s_deep 0
     = g_s_rmoves 0 = g_fc_ret_pself 0 = g_fc_pself 0
     = g_fc_weak 0
+    = g_f_loose 0
+    ? >= g_f_loose_ix 0 { ( wv_drop g_f_loose_ix ) = g_f_loose_ix -1 } {}
+    = g_f_loose_n 0
+    : ~ i lp 0
+    ~ && != 0 g_user_drop_seen < lp ( fp_n ) {
+        ? && || == ( fp_mode lp ) PM_SINK ( fx_has ( fp_vid lp ) FX_FRAME_DROPS ) ( et_reaches_clo ( fv_ty ( fp_vid lp ) ) ) { = g_f_loose ( sq_add g_f_loose lp ) } {}
+        = lp + lp 1
+    }
     // the value block temporaries: made empty and given the block's tail
     // in the same run of statements (a join's is given its value inside
     // the arms) - found once per block
@@ -41378,11 +43031,47 @@ inline @ st_nextv i st i v → i {
     ? ( sm_merge f SM_KEEPS keeps ) { = changed T } {}
     ? ( sm_merge f SM_CATCHES g_s_catches ) { = changed T } {}
     ? ( sm_merge f SM_RELEASES g_s_releases ) { = changed T } {}
+    ? ( sm_merge f SM_KNOT g_s_knot ) { = changed T } {}
+    ? ( sm_merge f SM_GIVEN g_s_given ) { = changed T } {}
     ? ( sm_merge f SM_AFTER g_s_after ) { = changed T } {}
     ? ( sm_merge f SM_DEEP g_s_deep ) { = changed T } {}
+    ? ( sm_merge f SM_RETS ( __rets_named f ) ) { = changed T } {}
     ? ( sm_merge f SM_PUTBACK ( sq_union putback pbd ) ) { = changed T } {}
     ? changed { = g_sm_version + g_sm_version 1 } {}
     ^ changed
+}
+
+// The closure parameters of `f` of whose results its summary says something (SM_RETS).
+@ __rets_named i f → i {
+    : i np ( ef_nparams f )
+    : ~ i out 0
+    : ~ i e 0
+    ~ < e ( sm_n f SM_INVOKES ) { ? >= ( sm_at f SM_INVOKES e ) np { = out ( sq_add out - ( sm_at f SM_INVOKES e ) np ) } {} = e + e 1 }
+    = e 0
+    ~ < e ( sm_n f SM_CLOARGS ) {
+        : i k ( tp_at ( sm_at f SM_CLOARGS e ) 4 0 )
+        ? >= k np { = out ( sq_add out - k np ) } {}
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n f SM_RHOLDS ) {
+        : i t ( sm_at f SM_RHOLDS e )
+        ? ( __of_ret ( tp_at t 4 2 ) ) { = out ( sq_add out ( tp_at t 4 1 ) ) } {}
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n f SM_STORES ) {
+        : i t ( sm_at f SM_STORES e )
+        ? ( __of_ret ( tp_at t 5 3 ) ) { = out ( sq_add out ( tp_at t 5 2 ) ) } {}
+        = e + e 1
+    }
+    = e 0
+    ~ < e ( sm_n f SM_RELEASES ) {
+        : i t ( sm_at f SM_RELEASES e )
+        ? ( __of_ret ( tp_at t 2 1 ) ) { = out ( sq_add out ( tp_at t 2 0 ) ) } {}
+        = e + e 1
+    }
+    ^ out
 }
 
 // The set `add` joined to field `field` of `f`'s summary. T if it grew.
@@ -41428,6 +43117,8 @@ inline @ st_nextv i st i v → i {
     ( sm_put f SM_KEEPS 0 )
     ( sm_put f SM_CATCHES 0 )
     ( sm_put f SM_RELEASES 0 )
+    ( sm_put f SM_KNOT 0 )
+    ( sm_put f SM_GIVEN 0 )
     ( sm_put f SM_AFTER 0 )
     ( sm_put f SM_PUTBACK 0 )
     ( sm_put f SM_GIVES 0 )
@@ -41973,6 +43664,25 @@ inline @ st_nextv i st i v → i {
     }
 }
 
+// …the entries of its set `field`, a line each: `shape` says for each word of one whether it is a
+// number (`n`) or a path (`p`).
+@ __dump_set i f i field s name s shape → v {
+    : i n ( nurl_str_len shape )
+    : ~ i k 0
+    ~ < k ( sm_n f field ) {
+        : i t ( sm_at f field k )
+        : ~ s line ( nurl_str_cat3 `   ` name `` )
+        : ~ i w 0
+        ~ < w n {
+            : i x ? == n 1 t ( tp_at t n w )
+            = line ? == ( nurl_str_get shape w ) 110 ( nurl_str_cat3 line ` ` ( nurl_str_int x ) ) ( nurl_str_cat4 line ` (` ( __eng_path_str x ) `)` )
+            = w + w 1
+        }
+        ( nurl_eprintln line )
+        = k + k 1
+    }
+}
+
 // (`--engine-trace`) Each function the engine walked, on stderr: whether
 // it is trusted, its result, and how many entries each set of its
 // summary has.
@@ -41992,47 +43702,19 @@ inline @ st_nextv i st i v → i {
             = line ( __cat2_int line ` sclos=` ( sm_n f SM_SCLOS ) )
             = line ( __cat2_int line ` mixed=` ( sm_word f SM_MIXED ) )
             ( nurl_eprintln line )
-            : ~ i k 0
-            ~ < k ( sm_n f SM_CONSUMES ) {
-                ( nurl_eprintln ( __cat_int `   consumes ` ( sm_at f SM_CONSUMES k ) ) )
-                = k + k 1
-            }
-            = k 0
-            ~ < k ( sm_n f SM_LENDS ) {
-                : i t ( sm_at f SM_LENDS k )
-                ( nurl_eprintln ( nurl_str_cat ( nurl_str_cat4 `   lends ` ( nurl_str_int ( tp_at t 3 0 ) ) ` (` ( __eng_path_str ( tp_at t 3 1 ) ) ) ( __cat_int `) ` ( tp_at t 3 2 ) ) ) )
-                = k + k 1
-            }
-            = k 0
-            ~ < k ( sm_n f SM_RHOLDS ) {
-                : i t ( sm_at f SM_RHOLDS k )
-                ( nurl_eprintln ( nurl_str_cat ( nurl_str_cat4 `   rholds (` ( __eng_path_str ( tp_at t 4 0 ) ) `) ` ( nurl_str_int ( tp_at t 4 1 ) ) ) ( nurl_str_cat4 ` (` ( __eng_path_str ( tp_at t 4 2 ) ) `) ` ( nurl_str_int ( tp_at t 4 3 ) ) ) ) )
-                = k + k 1
-            }
-            = k 0
-            ~ < k ( sm_n f SM_SELFHOLDS ) {
-                : i t ( sm_at f SM_SELFHOLDS k )
-                ( nurl_eprintln ( nurl_str_cat ( nurl_str_cat3 `   selfholds (` ( __eng_path_str ( tp_at t 3 0 ) ) `) (` ) ( __cat2_int ( __eng_path_str ( tp_at t 3 1 ) ) `) ` ( tp_at t 3 2 ) ) ) )
-                = k + k 1
-            }
-            = k 0
-            ~ < k ( sm_n f SM_LENDS ) {
-                : i t ( sm_at f SM_LENDS k )
-                ( nurl_eprintln ( nurl_str_cat ( nurl_str_cat3 `   lends ` ( nurl_str_int ( tp_at t 3 0 ) ) ` (` ) ( __cat2_int ( __eng_path_str ( tp_at t 3 1 ) ) `) ` ( tp_at t 3 2 ) ) ) )
-                = k + k 1
-            }
-            = k 0
-            ~ < k ( sm_n f SM_EFFECTS ) {
-                : i t ( sm_at f SM_EFFECTS k )
-                ( nurl_eprintln ( nurl_str_cat ( nurl_str_cat3 `   effects ` ( nurl_str_int ( tp_at t 3 0 ) ) ` (` ) ( __cat2_int ( __eng_path_str ( tp_at t 3 1 ) ) `) ` ( tp_at t 3 2 ) ) ) )
-                = k + k 1
-            }
-            = k 0
-            ~ < k ( sm_n f SM_STORES ) {
-                : i t ( sm_at f SM_STORES k )
-                ( nurl_eprintln ( nurl_str_cat ( nurl_str_cat ( nurl_str_cat3 `   stores ` ( nurl_str_int ( tp_at t 5 0 ) ) ` (` ) ( __cat2_int ( __eng_path_str ( tp_at t 5 1 ) ) `) ` ( tp_at t 5 2 ) ) ) ( nurl_str_cat4 ` (` ( __eng_path_str ( tp_at t 5 3 ) ) `) ` ( nurl_str_int ( tp_at t 5 4 ) ) ) ) )
-                = k + k 1
-            }
+            ( __dump_set f SM_CONSUMES `consumes` `n` )
+            ( __dump_set f SM_LENDS `lends` `npn` )
+            ( __dump_set f SM_RHOLDS `rholds` `pnpn` )
+            ( __dump_set f SM_SELFHOLDS `selfholds` `ppn` )
+            ( __dump_set f SM_EFFECTS `effects` `npn` )
+            ( __dump_set f SM_STORES `stores` `npnpn` )
+            ( __dump_set f SM_INVOKES `invokes` `n` )
+            ( __dump_set f SM_CLOARGS `cloargs` `nnnp` )
+            ( __dump_set f SM_CLOENDS `cloends` `nnnpn` )
+            ( __dump_set f SM_RETS `rets` `n` )
+            ( __dump_set f SM_KNOT `knot` `n` )
+            ( __dump_set f SM_GIVEN `given` `n` )
+            ( __dump_set f SM_RELEASES `releases` `np` )
         } {}
         = f + f 1
     }
@@ -81630,6 +83312,8 @@ unsafe @ __src_drop_comment_lines s text → s {
     ( nurl_print `  ` ) ( nurl_print js ) ( nurl_print ` = alloca i8*\n` )
     ( nurl_print `  store i8* ` ) ( nurl_print env ) ( nurl_print `, ptr ` ) ( nurl_print js ) ( nurl_print `\n` )
     ( nurl_print `  call void @nurl_journal_push_drop2(ptr ` ) ( nurl_print js ) ( nurl_print `, ptr null, ptr @nurl_jdrop_cloenv)\n` )
+    // (It has no own flag. A slot of that name in a function before this one may have.)
+    ? != 0 g_user_drop_seen { ( nurl_sym_def g_fn_escapes ( nurl_str_cat js `__jtown` ) `` ) } {}
     ^ ( nurl_str_cat `j|` js )
 }
 
@@ -161752,6 +163436,40 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
         ( nurl_print `  ret ` ) ( nurl_print ( nurl_llty ret ) ) ( nurl_print ` %r\n}\n` ) }
 }
 
+// An object of trait `tname` may box a value of type `impl_llvm`, which its drop releases:
+// `dynbox##%dyn.Sh##0`, `…##1`, … (__dyn_box).
+@ __dyn_box_note s tname s impl_llvm → v {
+    : s key ( nurl_str_cat3 `dynbox##%dyn.` tname `##` )
+    : ~ i k 0
+    ~ != 0 ( nurl_sym_len g_impl_name_syms ( __cat_int key k ) ) { = k + k 1 }
+    ( nurl_sym_def g_impl_name_syms ( __cat_int key k ) impl_llvm )
+}
+
+// Is `t` a trait object, `dyn Trait`?
+@ __et_is_dyn i t → b { ^ && >= t 0 != 0 ( nurl_str_starts ( eng_str ( et_at t ET_NAME ) ) `%dyn.` ) }
+
+: ~ i g_dyn_boxes -1  // trait object type → the types that it may box and release (a table of them) + 1
+
+// The types that the trait object type `t` may box and release, a table. (Put together once: no
+// object is made once the engine walks.)
+@ __dyn_boxes i t → i {
+    ? < g_dyn_boxes 0 { = g_dyn_boxes ( im_new ) } {}
+    : i have ( im_get g_dyn_boxes t 0 )
+    ? != have 0 { ^ - have 1 } {}
+    : s key ( nurl_str_cat3 `dynbox##` ( eng_str ( et_at t ET_NAME ) ) `##` )
+    : i out ( wv_new )
+    : ~ i k 0
+    : ~ s ty ( nurl_sym_get g_impl_name_syms ( __cat_int key 0 ) )
+    ~ != 0 ( nurl_str_len ty ) {
+        : i u ( et_of ( __core_in ty ) )
+        ? >= u 0 { ( wv_push out u ) } {}
+        = k + k 1
+        = ty ( nurl_sym_get g_impl_name_syms ( __cat_int key k ) )
+    }
+    ( im_put g_dyn_boxes t + out 1 )
+    ^ out
+}
+
 // emit_dyn_vtable: emit the per-(trait,impl) vtable constant + its method
 // thunks + (if the concrete type owns resources) its destructor thunk. Only
 // for traits actually used as objects. Idempotent per (trait, impl type).
@@ -161764,6 +163482,7 @@ unsafe @ __lx_body_end i lex i at → i { ^ ( __src_body_end ( lx_src lex ) at )
     : ~ s slot0 `i8* null`
     ? ( __type_needs_drop impl_llvm syms )
     { ( queue_drop_for_type impl_llvm )
+        ( __dyn_box_note tname impl_llvm )
         : s dm ( __drop_mangle impl_llvm )
         ( emit_jdrop_thunk impl_llvm dm )
         = slot0 ( nurl_str_cat `i8* bitcast (void(i8*)* @__jdrop_` ( nurl_str_cat dm ` to i8*)` ) ) }

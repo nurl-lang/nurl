@@ -196,6 +196,217 @@ class Gen:
         return f"@ {name} → i {{\n" + "\n".join(self.out) + "\n    ^ s\n}\n"
 
 
+# ── closures that make closures (--made) ──
+# What a closure hands back may be a closure, or a view; what runs that, or keeps it, may be the
+# caller, a callee, another closure or a method of a trait object (AGORA-2270).
+TY = {"V": "( Vec i )", "Q": "( Rc ( Vec i ) )", "L": "( Slice i )", "A": "( @ v ( Vec i ) )", "M": "( @ ( @ v ( Vec i ) ) i )",
+      "D": "( @ ( @ v ( Vec i ) ) ( @ v ( Vec i ) ) )", "R": "( @ v ( @ v ( Vec i ) ) ( Vec i ) )", "S": "( @ ( Slice i ) ( Vec i ) )",
+      "N": "( @ ( @ ( Slice i ) ( Vec i ) ) i )", "E": "( @ ( @ ( @ v ( Vec i ) ) ( @ v ( Vec i ) ) ) i )",
+      "P": "( @ ( @ ( @ v ( Vec i ) ) i ) ( @ ( @ v ( Vec i ) ) i ) )", "U": "( @ v ( @ v ( Vec i ) ) )", "X": "%Act", "Y": "%Mkr"}
+KEYS = "\\ i k → i { ^ k } \\ i a i b → b { ^ == a b }"  # a map's hash and its equality
+HELD = "AMSL"  # what containers hold: o an option, v a Vec, h a struct, r an Rc, m a HashMap
+TY.update({k + e: f % TY[e] if "%" in f else f + e for e in HELD for k, f in
+           {"o": "? %s", "v": "( Vec %s )", "h": "H", "r": "( Rc %s )", "m": "( HashMap i %s )"}.items()})
+
+MADE = """$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/rc.nu`
+$ `stdlib/std/hashmap.nu`
+
+@ first ( Slice i ) v → i { ?? ( slice_get [i] v 0 ) { T x → { ^ x } F → { ^ -1 } } }
+@ mk i n → ( Vec i ) { : ( Vec i ) v ( vec_new [i] ) ( vec_push [i] v n ) ^ v }
+@ grow ( Vec i ) x → v { : ~ i k 0 ~ < k 200 { ( vec_push [i] x k ) = k + k 1 } }
+@ look ( Vec i ) x → v { ? == ( vec_len [i] x ) 12345 { ( nurl_println_int 1 ) } {} }
+@ coin → b { ^ > ( nurl_argc ) 0 }
+: Wr { ( Rc ( Vec i ) ) r }
+% Drop Wr { @ drop Wr d → v { ( rc_set [( Vec i )] . d r ( mk 3 ) ) } }
+@ writer sink Wr x → ( @ v ( Vec i ) ) { ^ \\ ( Vec i ) p → v { ( look p ) ? == ( rc_strong [( Vec i )] . x r ) 9999 { ( nurl_println_int 1 ) } {} } }
+% Act [T] { @ act T h ( Vec i ) x → v }
+% Mkr [T] { @ mkr T h i n → ( @ v ( Vec i ) ) }
+% Kpr [T] { @ kpr T h ( Vec ( @ v ( Vec i ) ) ) o sink ( @ v ( Vec i ) ) a b c → v }
+: Kp { i n }
+% Kpr Kp { @ kpr Kp h ( Vec ( @ v ( Vec i ) ) ) o sink ( @ v ( Vec i ) ) a b c → v { ? c { ( vec_push [( @ v ( Vec i ) )] o a ) } {} } }
+@ one sink ( @ v ( Vec i ) ) a sink ( @ v ( Vec i ) ) b b c → ( @ v ( Vec i ) ) { ^ ? c { a } { b } }
+""" + "".join(f": H{e} {{ {TY[e]} f i n }}\n" for e in HELD) + """
+% Act HA { @ act HA h ( Vec i ) x → v { : ( @ v ( Vec i ) ) g . h f ( g x ) } }
+% Act HM { @ act HM h ( Vec i ) x → v { : ( @ ( @ v ( Vec i ) ) i ) m . h f : ( @ v ( Vec i ) ) g ( m 3 ) ( g x ) } }
+% Mkr HA { @ mkr HA h i n → ( @ v ( Vec i ) ) { ^ . h f } }
+% Mkr HM { @ mkr HM h i n → ( @ v ( Vec i ) ) { : ( @ ( @ v ( Vec i ) ) i ) m . h f ^ ( m n ) } }
+
+"""
+
+
+class Made:
+    """A function of random statements, and those that it calls: every term made by its type."""
+
+    def __init__(self, r):
+        self.r, self.n, self.fns = r, 0, []
+        self.bud = r.choice([0, 1, 1, 1, 2])  # how many closures change what they are run on
+
+    def name(self, p):
+        self.n += 1
+        return f"{p}{self.n}"
+
+    def bind(self, t, x, env, out, mut=False):
+        q = self.name(t[-1].lower() + "q" if len(t) > 1 else t.lower())
+        out.append(f": {'~ ' if mut else ''}{TY[t]} {q} {x}")
+        env.append((q, t, mut))
+        return q
+
+    def var(self, t, env):
+        c = [n for n, k, _ in env if k == t]
+        return self.r.choice(c[-4:]) if c else None
+
+    def named(self, t, env, out, d):
+        """A name of type `t`: what a call, a field or a match begins with has to be one."""
+        v = self.var(t, env)
+        return v if v and self.r.random() < .6 else self.bind(t, self.term(t, env, out, d + 1), env, out)
+
+    def block(self, env, d, last=None):
+        """The body of a closure: a few statements, and what it hands back."""
+        env, out = list(env), []
+        for _ in range(self.r.choice([0, 0, 1])): self.stmt(env, out, d + 1)
+        x = self.term(last, env, out, d + 1) if last else None
+        return "{ " + " ".join(out + ([f"^ {x}"] if last else [])) + " }"
+
+    def plain(self, t, env, out):
+        if t == "L":
+            v = self.var("V", env) or self.bind("V", "( mk 5 )", env, out)
+            return f"( slice_from_vec [i] {v} )"
+        return {"A": "\\ ( Vec i ) p → v { ( look p ) }", "M": "\\ i n → ( @ v ( Vec i ) ) { ^ \\ ( Vec i ) p → v { ( look p ) } }",
+                "S": "\\ ( Vec i ) p → ( Slice i ) { ^ ( slice_from_vec [i] p ) }"}.get(t)
+
+    def term(self, t, env, out, d):
+        r = self.r
+        v = self.var(t, env)
+        if v and (d > 4 or r.random() < .35): return v
+        how = []
+        if t == "V": return v or "( mk 5 )"
+        if t == "Q": return v or "( rc_new [( Vec i )] ( mk 6 ) )"
+        if len(t) > 1:
+            k, e = t
+            x = self.term(e, env, out, d + 1)
+            if k == "o": return f"@ ? {TY[e]} {{ T {x} }}"
+            if k == "h": return f"@ H{e} {{ {x} 1 }}"
+            if k == "r": return f"( rc_new [{TY[e]}] {x} )"
+            if k == "v":
+                q = self.bind(t, f"( vec_new [{TY[e]}] )", env, out)
+                out.append(f"( vec_push [{TY[e]}] {q} {x} )")
+            if k == "m":
+                q = self.bind(t, f"( map_new [i {TY[e]}] )", env, out)
+                out.append(f"( map_set [i {TY[e]}] {q} 1 {x} {KEYS} )")
+            return q
+        if t in "XY":
+            e = r.choice("AM")
+            return f"( dyn {TY[t][1:]} @ H{e} {{ {self.term(e, env, out, d + 1)} 1 }} )"
+        if d > 5: return self.plain(t, env, out) or self.lam(t, env, d)
+        how += ["lam"] * (0 if t == "L" else 3) + ["fn"] * any(f[2] == t for f in self.fns)
+        if t in HELD: how += ["of"] * 3 + ["join"]
+        if t == "A": how += ["made", "deco", "mkr"] + ["drop"] * (self.bud > 0 and self.var("Q", env) is not None)
+        if t in "SDM": how += ["made"]
+        if t == "L": how += ["view", "seen", "seen"]
+        w = r.choice(how)
+        if w == "lam": return self.lam(t, env, d)
+        if w == "fn": return self.call(r.choice([f for f in self.fns if f[2] == t]), env, out, d)
+        if w == "made" and t == "M": return f"( {self.named('P', env, out, d)} {self.term('M', env, out, d + 1)} )"
+        if w == "made": return f"( {self.named({'A': 'M', 'S': 'N', 'D': 'E'}[t], env, out, d)} {r.randint(1, 9)} )"
+        if w == "drop":
+            # (its environment replaces what an Rc holds when it goes)
+            self.bud -= 1
+            return f"( writer @ Wr {{ ( rc_clone [( Vec i )] {self.var('Q', env)} ) }} )"
+        if w == "deco": return f"( {self.named('D', env, out, d)} {self.term('A', env, out, d + 1)} )"
+        if w == "mkr": return f"( mkr {self.named('Y', env, out, d)} 2 )"
+        if w == "view":
+            q = self.var("Q", env) if r.random() < .5 else None
+            return f"( slice_from_vec [i] ( rc_get [( Vec i )] {q} ) )" if q else f"( slice_from_vec [i] {self.named('V', env, out, d)} )"
+        if w == "seen": return f"( {self.named('S', env, out, d)} {self.named('V', env, out, d)} )"
+        if w == "join": return f"? ( coin ) {{ {self.term(t, list(env), out, d + 2)} }} {{ {self.term(t, list(env), out, d + 2)} }}"
+        k = r.choice("ovhrm")
+        c, other = self.named(k + t, env, out, d), self.var(t, env) or self.plain(t, env, out)
+        if other is None or k == "h": return f". {c} f" if k == "h" else self.lam(t, env, d)
+        if k == "r": return f"( rc_get [{TY[t]}] {c} )"
+        got = {"o": c, "v": f"( vec_get [{TY[t]}] {c} 0 )", "m": f"( map_get [i {TY[t]}] {c} 1 {KEYS} )"}[k]
+        y = self.name("y")
+        return f"?? {got} {{ T {y} → {{ {y} }} F → {{ {other} }} }}"
+
+    def lam(self, t, env, d):
+        ps = {"A": "V", "M": "i", "D": "A", "R": "AV", "S": "V", "N": "i", "E": "i", "P": "M", "U": "A"}[t]
+        names = [self.name("p") for _ in ps]
+        env = env + [(n, p, False) for n, p in zip(names, ps) if p != "i"]
+        back = {"M": "A", "D": "A", "S": "L", "N": "S", "E": "D", "P": "M"}.get(t)
+        if t == "A" and self.r.random() < .7:
+            bad = self.bud > 0 and self.r.random() < .6
+            self.bud -= bad
+            q = self.var("Q", env) if bad and self.r.random() < .3 else None
+            body = f"{{ ( rc_set [( Vec i )] {q} ( mk 4 ) ) }}" if q else f"{{ ( {'grow' if bad else 'look'} {names[0]} ) }}"
+        elif t == "S" and self.r.random() < .8: body = f"{{ ^ ( slice_from_vec [i] {names[0]} ) }}"
+        else: body = self.block(env, d, back)
+        if t == "R" and self.r.random() < .8: body = f"{{ ( {names[0]} {names[1]} ) }}"
+        ret = TY[back] if back else "v"
+        return "\\ " + "".join(f"{TY.get(p, p)} {n} " for n, p in zip(names, ps)) + f"→ {ret} {body}"
+
+    def call(self, f, env, out, d):
+        return f"( {f[0]} " + " ".join(self.term(t, env, out, d + 1) for t in f[1]) + " )"
+
+    def stmt(self, env, out, d):
+        r = self.r
+        w = r.choice(["run"] * 4 + ["runner", "user", "act", "act", "kept", "one"] + ["fn"] * (3 * bool(self.fns)) + ["keep"] * 3 + ["let"] * 2 + ["new"])
+        if w == "run": out.append(f"( {self.named('A', env, out, d)} {self.named('V', env, out, d)} )")
+        elif w == "runner": out.append(f"( {self.named('R', env, out, d)} {self.term('A', env, out, d + 1)} {self.named('V', env, out, d)} )")
+        elif w == "user": out.append(f"( {self.named('U', env, out, d)} {self.term('A', env, out, d + 1)} )")
+        elif w == "kept":
+            how = f"{self.named('vA', env, out, d)} {self.term('A', env, out, d + 1)} {r.choice('TF')}"
+            out.append(f"( kpr ( dyn Kpr @ Kp {{ 1 }} ) {how} )")
+        elif w == "one":
+            how = f"{self.term('A', env, out, d + 1)} {self.term('A', env, out, d + 1)} {r.choice('TF')}"
+            self.bind("A", f"( one {how} )", env, out)
+        elif w == "act": out.append(f"( act {self.named('X', env, out, d)} {self.named('V', env, out, d)} )")
+        elif w == "fn":
+            f = r.choice(self.fns)
+            x = self.call(f, env, out, d)
+            if f[2] == "v": out.append(x)
+            else: self.bind(f[2], x, env, out)
+        elif w == "let":
+            t = r.choice(["A", "M", "S", "L", "X", "Y"] + [k + e for k in "ovhrm" for e in HELD])
+            self.bind(t, self.term(t, env, out, d), env, out, mut=t[0] != "v" and r.random() < .4)
+        elif w == "keep":
+            c = [x for x in env if len(x[1]) > 1 and x[1][0] in "vrm" or len(x[1]) > 1 and x[1][0] == "h" and x[2]]
+            if not c: return
+            n, (k, e), _ = r.choice(c)
+            x = self.term(e, env, out, d + 1)
+            out.append({"v": f"( vec_push [{TY[e]}] {n} {x} )", "r": f"( rc_set [{TY[e]}] {n} {x} )", "h": f"= . {n} f {x}",
+                        "m": f"( map_set [i {TY[e]}] {n} 1 {x} {KEYS} )"}[k])
+        elif w == "new":
+            c = [x for x in env if x[2]]
+            if c:
+                n, t, _ = r.choice(c)
+                out.append(f"= {n} {self.term(t, env, out, d + 1)}")
+
+    def function(self, name):
+        r, text = self.r, ""
+        for i in range(r.randint(0, 3)):
+            ts = [r.choice(["V", "V", "A", "A", "M", "M", "D", "D", "E", "P", "U", "R", "S", "L", "X", "Y", "Q"] + [k + e for k in "ovhr" for e in HELD]) for _ in range(r.randint(1, 3))]
+            ps = [(self.name("a"), t, False) for t in ts]
+            env, out, back = list(ps), [], r.choice(["v", "v", "A", "A", "M", "D", "S", "L", "oA", "vA", "hA", "hM"])
+            for _ in range(r.choice([1, 1, 2])): self.stmt(env, out, 2)
+            if back != "v": out.append(f"^ {self.term(back, env, out, 2)}")
+            sink = lambda t: "sink " if t not in "VQL" and r.random() < .3 else ""
+            text += f"@ {name}_{i} " + " ".join(f"{sink(t)}{TY[t]} {n}" for n, t, _ in ps) + f" → {TY.get(back, 'v')} {{\n    " + "\n    ".join(out) + "\n}\n"
+            self.fns.append((f"{name}_{i}", ts, back))
+        env, out = [], []
+        self.bind("V", "( mk 1 )", env, out)
+        self.bind("V", "( mk 2 )", env, out)
+        self.bind("Q", "( rc_new [( Vec i )] ( mk 3 ) )", env, out)
+        out.append(f": ( Slice i ) w1 ( slice_from_vec [i] {env[0][0]} )")
+        out.append(f": ( Slice i ) w2 ( slice_from_vec [i] ( rc_get [( Vec i )] {env[2][0]} ) )")
+        for _ in range(r.randint(1, 4)): self.stmt(env, out, 0)
+        last = self.term("L", env, out, 4) if r.random() < .4 else r.choice(["w1", "w1", "w2"])
+        if r.random() < .4:
+            last = self.bind("L", last, env, out)
+            self.stmt(env, out, 1)
+        return text + f"@ {name} → i {{\n    " + "\n    ".join(out) + f"\n    ^ ( first {last} )\n}}\n"
+
+
 def nurlc(root, path):
     exe = next(p for p in (root + "/build/nurlc", root + "/bin/nurlc") if os.access(p, os.X_OK))
     p = subprocess.run([exe, path], env=dict(os.environ, NURL_STDLIB=root), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -207,10 +418,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--count", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--made", action="store_true", help="closures that make closures and views, and who runs or keeps those")
     ap.add_argument("--base", metavar="REF|ROOT", help="another compiler to compare with")
     ap.add_argument("--keep", help="directory for the programs that are wrong")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     a = ap.parse_args()
+    gen, prelude = (Made, MADE) if a.made else (Gen, PRELUDE)
     work = tempfile.mkdtemp(prefix="clofuzz.")
     if a.base and os.path.isdir(a.base + "/stdlib"): a.base = os.path.abspath(a.base)
     elif a.base:
@@ -220,15 +433,15 @@ def main():
         open(a.base + "/stdlib/runtime.sqlite3", "w").close()
     # What every program begins with has to be accepted, or a run says nothing.
     for root in [ROOT] + ([a.base] if a.base else []):
-        with open(work + "/prelude.nu", "w") as f: f.write(PRELUDE + "@ main → i { ^ 0 }\n")
+        with open(work + "/prelude.nu", "w") as f: f.write(prelude + "@ main → i { ^ 0 }\n")
         ok, err = nurlc(root, work + "/prelude.nu")
         if not ok: sys.exit(f"clofuzz: {root} refuses what every program begins with:\n{err}")
-    fns = {k: Gen(random.Random(f"{a.seed}:{k}")).function(f"p{k}") for k in range(a.count)}
+    fns = {k: gen(random.Random(f"{a.seed}:{k}")).function(f"p{k}") for k in range(a.count)}
     ill = []
 
     def ask(k):
         path = f"{work}/p{k}.nu"
-        with open(path, "w") as f: f.write(PRELUDE + fns[k] + f"\n@ main → i {{ ( nurl_println_int ( p{k} ) ) ^ 0 }}\n")
+        with open(path, "w") as f: f.write(prelude + fns[k] + f"\n@ main → i {{ ( nurl_println_int ( p{k} ) ) ^ 0 }}\n")
         ok, err = nurlc(ROOT, path)
         if not ok and re.search(r"no type|is not declared|expected|cannot assign|unterminated|nothing in scope|internal error", err): ill.append((k, err.split("\n")[0]))
         return k, ok, nurlc(a.base, path)[0] if a.base else None
@@ -248,7 +461,7 @@ def main():
         root, ks = job
         name = f"{work}/b{ks[0]}{'h' if root == ROOT else 'o'}"
         with open(name + ".nu", "w") as f:
-            f.write(PRELUDE + "".join(fns[k] for k in ks) + "\n$ `stdlib/ext/env.nu`\n@ main → i {\n    : i which ( nurl_str_to_int ( nurl_argv 1 ) )\n"
+            f.write(prelude + "".join(fns[k] for k in ks) + "\n$ `stdlib/ext/env.nu`\n@ main → i {\n    : i which ( nurl_str_to_int ( nurl_argv 1 ) )\n"
                     + "".join(f"    ? == which {k} {{ ( nurl_println_int ( p{k} ) ) }} {{}}\n" for k in ks) + "    ^ 0\n}\n")
         sh = root + "/nurl.sh"
         b = subprocess.run([sh, name + ".nu", name], env=dict(os.environ, NURL_SAN="1", NURL_STDLIB=root, NURL_CACHE="0"),

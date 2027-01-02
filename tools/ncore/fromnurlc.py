@@ -32,7 +32,7 @@ SCALAR_NAMES = {"i64": "i", "i1": "b", "double": "f", "float": "f32", "void": "v
                 "u64": "u64"}
 # Library handles over one payload, and the ones whose copies share it.
 SHARED_HANDLES = {"Rc", "Arc", "Shared"}
-HANDLES_OF_ONE = SHARED_HANDLES | {"Channel", "Locked", "RwLocked", "Deque", "Set"}
+HANDLES_OF_ONE = SHARED_HANDLES | {"FiberLocal", "Channel", "Locked", "RwLocked", "Deque", "Set"}
 KINDS = {0: "param", 1: "local", 2: "temp", 3: "param"}
 VF_KNOWN = (1 << 16) - 1  # the flags of a variable docs/dev/CORE_IR.md lists
 IR_VERSION = 4  # what the rules here are read off: the IR of an older nurlc says less
@@ -152,6 +152,7 @@ class Reader:
         self.prog.containers = {}      # any other generic type of the library's -> its type arguments (a HashMap)
         self.prog.shared = set()       # …the ones whose copies share the payload
         self.prog.share_handles = set()  # library handles whose copy is a share of one object (`h`)
+        self.prog.locks = set()        # handles of a lock that guards its payload
         self.prog.thread_share = set() # handles a thread's closure captures as a share of its own (§6.5)
         self.prog.copy_answer = {}     # a Vec / Box / option / result type -> can a copy of it be made
         self.prog.arcs = set()         # …and the ones other threads may hold a copy of
@@ -338,8 +339,15 @@ class Reader:
                     self.prog.shared.add(name)
                 if info.base == "Arc":
                     self.prog.arcs.add(name)
+                if info.base == "FiberLocal":
+                    # (a name of the value that each context has of its own: what is there is
+                    # only copied out, and no change of it ends a view)
+                    self.prog.thread_share.add(name)
+                if info.base in ("Locked", "RwLocked"):
+                    self.prog.locks.add(name)
                 return ("named", name, ())
-            if info.targs and self.librarys(info):
+            if info.targs and self.librarys(info) and not all(self.in_fields(info, a) for a in info.targs):
+                # (no field of it says what its elements are: a HashMap. A Pair is a struct)
                 self.prog.containers[name] = [self.conv(a) for a in info.targs]
             if info.variants:
                 self.prog.enums[name] = [(v, list(pts)) for v, pts in info.variants]
@@ -349,6 +357,14 @@ class Reader:
                 self.prog.structs[name] = [(self.conv(ft), fn) for fn, ft in info.fields]
             return ("named", name, ())
         return ("i",)
+
+    def in_fields(self, info, want, seen=()):
+        """Has the struct or enum `info` a field of type `want`, or one in a field?"""
+        for ft in [ft for _, ft in info.fields] + [ft for _, fts in info.variants for ft in fts]:
+            sub = self.types.get(ft)
+            if ft == want or sub is not None and ft not in seen and self.in_fields(sub, want, (*seen, ft)):
+                return True
+        return False
 
     def plain_pair(self, info):
         # a library struct that is no handle: the payload itself beside numbers
@@ -475,6 +491,7 @@ class Reader:
                 v.aggcopy = bool(flags & 64)     # a literal codegen copied every field into that it was given lent (AGORA-1577)
                 v.aggpcopy = bool(flags & 2048)  # …and the parameters it names whole
                 v.aggdyn = bool(flags & 8192)    # a returned literal over a parameter named whole and other lends, copied where the function takes that one over
+            v.second = bool(flags & 32)  # a closure binding given an owner's closure that stays that one's: a second name of it
             v.unlinked = bool(flags & 4096)  # a binding of a call's result codegen linked to no owner: no store hands it an old value (AGORA-1005)
             v.kept = bool(flags & 16384)   # a call's temporary codegen keeps to the end of the scope: a field with no copy read out of it is a lend of it (AGORA-1475); a raw string binding whose string codegen owns on every run (AGORA-1757)
             v.cpcopy = bool(flags & 512)   # a value codegen copied into a by-pointer capture where its call lent (agora #872, #884); a raw string binding codegen gave a copy of its own (AGORA-953)

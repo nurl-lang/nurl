@@ -52,7 +52,7 @@ SCALARS = {"i", "u", "f", "b", "i8", "i16", "i32", "u16", "u32", "u64", "f32",
 
 class Var:
     __slots__ = ("id", "name", "ty", "kind", "line", "depth", "mut", "blk", "byref", "carried",
-                 "handon", "slot", "kept", "cpcopy", "taken", "agglend", "aggcopy", "aggpcopy", "aggdyn", "envown", "unlinked", "given", "iocap", "flagcap")
+                 "handon", "slot", "kept", "cpcopy", "taken", "agglend", "aggcopy", "aggpcopy", "aggdyn", "envown", "unlinked", "second", "given", "iocap", "flagcap")
 
     def __init__(self, vid, name, ty, kind, line, depth):
         self.id, self.name, self.ty, self.kind, self.line, self.depth = vid, name, ty, kind, line, depth
@@ -62,6 +62,7 @@ class Var:
         self.carried = False  # a temporary of a join's arm that lives to the end of the join's statement
         self.handon = False   # the literal a `\` try hands its failure on in (nurlc's IR only)
         self.slot = False     # a call's option temporary whose payload codegen takes out of its slot (nurlc's IR only)
+        self.second = False  # a closure binding given an owner's closure that stays that one's: a second name of it
         self.unlinked = False  # a binding of a call's result codegen linked to no owner (nurlc's IR only, AGORA-1005)
         self.cpcopy = False   # a value codegen copied into a by-pointer capture where its call lent (nurlc's IR only, agora #884)
         self.taken = False    # a capture the closure's env takes over (nurlc's IR only: capture flag 4, agora #868, #887)
@@ -379,6 +380,9 @@ class Types:
             return self.has_udrop(ty[1])
         if k == "res":
             return self.has_udrop(ty[1]) or self.has_udrop(ty[2])
+        if k == "named" and any(self.has_udrop(a) for a in getattr(self.prog, "containers", {}).get(ty[1], ())):
+            # (a container of the library's that is no handle, a HashMap, by what it is one of)
+            return True
         return k == "named" and ty[1] in getattr(self.prog, "udrop", ())
 
     def shared_in(self, ty, seen=()):

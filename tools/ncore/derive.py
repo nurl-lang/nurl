@@ -13,8 +13,13 @@ written against docs/MEMORY.md and the probes).  `compare()` says where the two
 disagree.
 """
 
+import os
+import re
+
 from ir import Types
-from check import VIEW_TYPES
+from check import VIEW_TYPES, FnCheck
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 
 
 def _idx(ws, key, n):
@@ -38,6 +43,114 @@ def _place(w, n):
     if not w.isdigit() or int(w) >= n:
         return None
     return int(w), path, kind
+
+
+class _Types:
+    """The questions of the checker that are on types alone."""
+    dtor_parts, boxed, reaches_clo = FnCheck.dtor_parts, FnCheck.boxed, FnCheck.reaches_clo
+
+    def __init__(self, prog):
+        self.prog, self.T = prog, Types(prog)
+
+
+# What a generic signature says (AGORA-2270).  A function that is generic in A has its A's from its
+# arguments alone, and can do nothing with one but put it somewhere, hand it back, or hand it to a
+# closure that takes one.  Where the body is raw memory, which nothing here reads, the signature
+# says what may have become of a value.  nurlc reads the same off the text it keeps of a generic
+# (__sig_flows); this reads the declaration in the source.
+
+def _parse_type(ws, i):
+    """The type at word `i`, past how a parameter of it is passed: a word, or a tuple of an
+    operator and its parts; and where it ends."""
+    if ws[i] in ("sink", "inout", "in"):
+        i += 1
+    w = ws[i]
+    if w == "(":
+        parts, i = [], i + 1
+        while ws[i] != ")":
+            p, i = _parse_type(ws, i)
+            parts.append(p)
+        return ("(", *parts), i + 1
+    if w in ("?", "*"):
+        p, i = _parse_type(ws, i + 1)
+        return (w, p), i
+    if w == "!":
+        p, i = _parse_type(ws, i + 1)
+        q, i = _parse_type(ws, i)
+        return (w, p, q), i
+    return w, i + 1
+
+
+def signature(prog, name):
+    """(type variables, parameter types, result type) of the generic function that `name` is an
+    instance of, as it is declared; None where it is no generic."""
+    if not prog.fn_tmpl.get(name):
+        return None
+    try:
+        with open(os.path.join(ROOT, prog.fn_file[name]), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except OSError:
+        return None
+    text = "\n".join(line.split("//")[0] for line in lines[prog.fns[name].line - 1:][:40])
+    m = re.match(r"(?:\w+\s+)*@\s*([\w.]+)\s*\[([^]]*)\]", text)
+    if m is None or m.group(1) != prog.fn_tmpl[name]:
+        return None
+    ws = re.findall(r"→|[()?*!{}]|@|\w+", text[m.end():])
+    i, params = 0, []
+    while ws[i] != "→":
+        ty, i = _parse_type(ws, i)
+        params.append(ty)
+        i += 1  # (its name)
+    return re.sub(r":\s*\w+", "", m.group(2)).split(), params, _parse_type(ws, i + 1)[0]
+
+
+def _clo(ty):
+    """The parts of a closure type, its result first, or ()."""
+    return ty[2:] if isinstance(ty, tuple) and len(ty) > 1 and ty[0] == "(" and ty[1] == "@" else ()
+
+
+def _has(ty, v):
+    return ty == v or isinstance(ty, tuple) and any(_has(p, v) for p in ty[1:])
+
+
+def _where(ty, v):
+    """Where in a value of type `ty`, which has `v` in it, that is, as far as it is known."""
+    if ty == v:
+        return ()
+    if ty[0] == "?" or ty[0] == "!" and _has(ty[1], v):
+        return ("#T0",)
+    return ("#F0",) if ty[0] == "!" else ("*",)
+
+
+def sig_flows(prog, name, n, consumes, rholds, stores, cloargs):
+    """What the signature says beside the walk's answers, added to those sets; and what its
+    closures hand back: where in the result, by which, from where in that."""
+    sig = signature(prog, name)
+    backs = set()
+    if sig is None or len(sig[1]) != n:
+        return backs
+    vs, ps, ret = sig
+    for v in vs:
+        for k, ty in enumerate(ps):
+            clo = _clo(ty)
+            if clo:
+                if _has(ret, v) and _has(clo[0], v):
+                    backs.add((_where(ret, v), k, ("->",) + _where(clo[0], v), "held"))
+                continue
+            if not _has(ty, v):
+                continue
+            if _has(ret, v):
+                rholds.add(((), k, (), "held"))
+            if k in consumes:
+                # (one that it takes over went into another argument with a `v` in it)
+                for h, hty in enumerate(ps):
+                    if (h != k and h not in consumes and not _clo(hty) and hty != v and _has(hty, v)
+                            and not any(s[0] == h and s[2] == k and s[4] == "value" for s in stores)):
+                        stores.add((h, ("*",), k, (), "value") if ty == v else (h, (), k, (), "held"))
+            # (a closure that takes one is run on those that the other arguments are or have)
+            cloargs.update((p, i, k, _where(ty, v)) for p, fty in enumerate(ps)
+                           for i, a in enumerate(_clo(fty)[1:]) if a == v)
+    return backs
 
 
 def derive(prog, fn, ws):
@@ -176,11 +289,20 @@ def derive(prog, fn, ws):
         # the walk knows the result for a string of its own (`ret_owned`):
         # a fresh buffer, which holds nothing of the arguments
         rholds = set()
+    cloargs = set()
+    backs = sig_flows(prog, fn.name, n, consumes, rholds, stores, cloargs)
+    if ret_scalar or not (T.view_capable(fn.ret) or _Types(prog).reaches_clo(fn.ret)):
+        # (one whose type has nowhere to keep a view or a closure has none)
+        backs = set()
+    if ret_view:
+        lends |= {(k, path, kind) for (_, k, path, kind) in backs}
     if not ret_scalar and not ret_view and not T.view_capable(fn.ret):
         # a result whose type has nowhere to keep a view or a borrowed
         # handle holds none, whatever the raw code's provenance reached
         lends = {l for l in lends if l[2] == "handle"}
         rholds = set()
+    if not ret_view:
+        rholds |= backs
     if ret_scalar:
         res = "none"
     elif lends:
@@ -228,7 +350,8 @@ def derive(prog, fn, ws):
                 regions.add((ty, (), "realloc"))
     return {"modes": list(fn.modes), "res": res, "lends": sorted(lends), "rholds": sorted(rholds),
             "effects": sorted(effects), "stores": sorted(stores), "consumes": sorted(consumes),
-            "elems": [], "detaches": [], "invokes": sorted(invokes), "cloargs": [], "shares": [],
+            "elems": [], "detaches": [], "invokes": sorted(invokes), "cloargs": sorted(cloargs),
+            "rets": sorted({b[1] for b in backs}), "shares": [],
             "regions": sorted(regions), "putback": sorted(_idx(ws, "putback", n)), "derived": True}
 
 

@@ -23,6 +23,7 @@ bugs is [`FINDINGS.json`](FINDINGS.json).
 | `ownmatrix.py` | [ownership matrix](#ownership-matrix-ownmatrixpy): who owns a value, against another compiler | [nightly](../../.github/workflows/ownmatrix.yml); a sample in CI |
 | `clofuzz.py` | [closures in closures](#closures-in-closures-clofuzzpy): what they do when they run and when they are released, against another compiler | a sample in CI; more by hand before a release |
 | `partfuzz.py` | [views in parts of structs](#views-in-the-parts-of-structs-partfuzzpy): which value a view is of, once functions have moved it about | a sample in CI |
+| `containers.py` | [what leaves a container](#what-leaves-a-container-containerspy): each way an element leaves one of the library's containers | CI |
 | `owndiff.py` | [two compilers over ownership](#two-compilers-over-ownership-owndiffpy): do they refuse the same programs | by hand, for a change that means to change no verdict |
 | `holes/check.sh`, `holes/open_check.sh` | soundness probes, and the [holes known open](holes/open/README.md) | CI |
 | `mutate_delete.py` | [token deletion](#token-deletion-mutate_deletepy): the compiler must answer | by hand |
@@ -369,7 +370,13 @@ nurlc accepts is built with the sanitizers and run; a report is a hole.
 ```sh
 python3 tools/fuzz/clofuzz.py --count 5000 --seed 4                  # a sample
 python3 tools/fuzz/clofuzz.py --base v0.109.1 --keep /tmp/programs   # …and what v0.109.1 does with it
+python3 tools/fuzz/clofuzz.py --made --count 5000 --seed 4           # closures that make closures
 ```
+
+`--made` is another family: closures that make closures and views, that wrap one they are
+given, and makers of those, out of options, Vecs, structs, Rcs, HashMaps and trait objects,
+through functions made at random too. Every term is made by its type, and about a quarter of
+the programs are accepted.
 
 With `--base` it fails only for a program that the base refuses or has right, which is how CI
 runs it on a change of the compiler or the library.
@@ -385,6 +392,20 @@ printed. Nothing is run.
 ```sh
 python3 tools/fuzz/partfuzz.py --count 4000 --seed 2                 # a sample
 python3 tools/fuzz/partfuzz.py --base v0.109.1 --keep /tmp/programs  # …and what v0.109.1 says of it
+```
+
+## What leaves a container (`containers.py`)
+
+Each container and handle of the library, each of its functions by which an element leaves it,
+and three kinds of element whose release replaces a value that is viewed: a closure whose
+capture has a `% Drop`, a struct with such a closure, and a value with a `% Drop`. Then each
+container of views, whose value is given another before the view is read out. 508 programs;
+what nurlc has to say of each is known, and nothing is run. A new function of a container
+gets a line in `CONTAINERS`.
+
+```sh
+python3 tools/fuzz/containers.py                 # all of them, in seconds
+python3 tools/fuzz/containers.py '^map_' --keep /tmp/programs
 ```
 
 ## Ownership matrix (`ownmatrix.py`)

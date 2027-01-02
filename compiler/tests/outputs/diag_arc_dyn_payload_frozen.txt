@@ -4,10 +4,10 @@ compiler/tests/diag_arc_dyn_payload_frozen.nu:25:5: error: 'j' does not own its 
     ( bump j )
     ^
   note: the callee gives what it is handed 'inout' a new value, releasing the old one; this binding only borrows its value, whose owner would release it again (docs/MEMORY.md §2.4)
-compiler/tests/diag_arc_dyn_payload_frozen.nu:26:5: error: 'j' borrows from an element of 'a', which ended at line 25 — 'j' was passed to 'bump', which may give it a new value (an 'inout' parameter it replaces, or a field of one). A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'j' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup j ).
+compiler/tests/diag_arc_dyn_payload_frozen.nu:26:5: error: 'j' does not own its value: it borrows it from an element of 'a', and 'poke' gives what it is handed 'inout' a new value. Make 'j' a value of its own where it is bound — ': ~ T j ( mem_dup … )', or, for a match's payload, the value the match hands out: ': ~ T j ?? … { T v → v … }' — or hand 'poke' the owner itself.
     ( poke j )
     ^
-  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+  note: the callee gives what it is handed 'inout' a new value, releasing the old one; this binding only borrows its value, whose owner would release it again (docs/MEMORY.md §2.4)
 compiler/tests/diag_arc_dyn_payload_frozen.nu:29:5: error: 'hv' does not own its value: it borrows it from an element of 'h', and 'bump' gives what it is handed 'inout' a new value. Make 'hv' a value of its own where it is bound — ': ~ T hv ( mem_dup … )', or, for a match's payload, the value the match hands out: ': ~ T hv ?? … { T v → v … }' — or hand 'bump' the owner itself.
     ( bump . hv j )
     ^

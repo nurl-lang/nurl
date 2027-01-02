@@ -91,6 +91,7 @@ def verdict_nurlc(path):
                 memo[n] = derive.derive(prog, fn, derive.walk_answers(prog, n)) if prog.fn_flags[n] & 1 else None
         return memo[n]
     prog.derived = derived
+    prog.derived_fn = every.get  # …and its types
 
     def declared(n):
         return PRIMS.get(n) is not None or PRIMS.get(prog.fn_tmpl.get(n) or "") is not None

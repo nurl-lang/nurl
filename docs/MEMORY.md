@@ -1298,6 +1298,17 @@ on the captures: releasing a capture while the owner may
 still run the closure is an error. Dropping
 the closure's own environment at the end of its scope is not a use.
 
+What a closure hands back may be a closure too, or a view: of what it was
+handed, or of what it captured. Whoever gets it — the function that was
+handed the first one, a container it is put into, a caller further up —
+runs, holds and releases that as if it had been made there: what it does
+to what it is run on, and what the `% Drop`s of its captures do when it
+goes, is done at the call that leads to it. A closure that
+makes one that takes another and makes a third of it is followed in
+common: each closure that takes part may be run on each value there that
+is of its parameter's type, so a view of one of those values ends at the
+call where any of them would change it.
+
 A closure holds a copy of the handle of a value it captures by value —
 and so does one a call returns over an argument it captured without
 taking it over (`: f ( mkc x )`, an iterator from `iter_from_vec` or
@@ -2218,7 +2229,8 @@ frozen.
 
 *State threads share and change is a `Locked [T]`* (stdlib/std/thread.nu):
 a shared handle of its own over a mutex and the value, reached only
-through `locked_with` (runs a closure on the value with the lock held),
+through `locked_with` (runs a closure on the value with the lock held: no
+view of the value that it hands back or keeps outlives the call),
 `locked_get` (a copy), `locked_set`, and `locked_take` / `locked_restore`
 (the value checked out to one thread to change in place, every other
 operation waiting until it is back). The lock that guards the data is

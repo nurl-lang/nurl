@@ -176,7 +176,7 @@ def run(a, work):
             shutil.copy(f"{work}/p{k}.nu", f"{a.keep}/{a.seed}_{'hole' if wrong else 'refused'}_p{k}.nu")
     # (Most right programs are accepted. Next to none is a fault of the generator, or a
     # compiler that refuses everything, and no holes in such a run say nothing.)
-    if len(right) - len(refused) < len(right) // 2:
+    if 2 * (len(right) - len(refused)) < len(right):
         print(f"partfuzz: {len(refused)} of {len(right)} right programs are refused; p{refused[0][0]}: {refused[0][3].splitlines()[0][:200]}")
         return 1
     return 1 if new else 0

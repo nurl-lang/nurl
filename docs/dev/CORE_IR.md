@@ -504,7 +504,8 @@ a copy of a struct with owned raw-string or slice fields).
 `--engine-rawwalk` (with a mode that runs the engine) makes the engine
 read raw bodies itself instead of the walk's tables. `--engine-trace` names
 each function on stderr as the engine reads it, and prints the summaries
-it made.
+it made; `--engine-trace2` says too what each variable is known to hold
+before every statement.
 
 ### What `--engine` prints
 
