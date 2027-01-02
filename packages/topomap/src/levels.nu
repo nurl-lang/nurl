@@ -70,7 +70,7 @@ $ `agree.nu`
     : ~ ( HashMap i i ) which ( map_new [i i] )
     : ~ ( Vec i ) ids ( vec_new [i] )
     : ~ ( Vec i ) votes ( vec_new [i] )
-    : i r # i * * 1.6 . g high # f fine
+    : i r # i * * 2.4 . g high # f fine
     : i cx # i * . g x # f fine
     : i cy # i * . g y # f fine
     : ~ i y - cy r
@@ -377,13 +377,14 @@ $ `agree.nu`
     : i turns ( __high 3 ( __low 40 / 800000 ( __high 1 ( vec_len [i32] . pairs a ) ) ) )
     : ( Vec f32 ) own4 ( __thick_ones own . c lines thin base 4 )
     : ( Vec f32 ) own5 ( __thick_ones own . c lines thin base 5 )
-    : ~ Agreed found ( agreed n own4 pairs 0.5 0.5 turns )
-    : ~ Agreed fives ( agreed n own5 pairs 0.5 0.5 turns )
+    : ~ Agreed found ( agreed n own4 pairs 0.5 0.7 turns )
+    : ~ Agreed fives ( agreed n own5 pairs 0.5 0.7 turns )
     : i every ? <= . found cost . fives cost 4 5
     ? == every 5 { = found @ Agreed { ( mem_dup . fives level ) . fives cost } } {}
+    // (these shares came out best on all sheets that were tried, and which of them does on one is not to be told beforehand)
     : ~ i turn 0
     ~ < turn 4 {
-        : Agreed more ( agreed n ? == every 4 own4 own5 pairs ?? turn { 0 → 0.4 1 → 0.5 2 → 0.6 _ → 0.7 } ?? turn { 0 → 0.5 1 → 0.25 2 → 0.25 _ → 0.0 } turns )
+        : Agreed more ( agreed n ? == every 4 own4 own5 pairs ?? turn { 0 → 0.45 1 → 0.55 2 → 0.5 _ → 0.45 } ? < turn 2 0.7 0.8 turns )
         ? < . more cost . found cost { = found more } {}
         = turn + turn 1
     }

@@ -38,17 +38,8 @@ $ `fly.nu`
     : i n ( vec_len [u] b )
     // (the decoder takes no PNG whose first piece is not its head, and none with two)
     ? & & > n 24 & == # i ( vec_at [u] b 0 ) 137 == # i ( vec_at [u] b 1 ) 80 == ( __big b 12 4 ) 1229472850 { ^ * ( __big b 16 4 ) ( __big b 20 4 ) } {}
-    ? & > n 24 & == # i ( vec_at [u] b 0 ) 255 == # i ( vec_at [u] b 1 ) 216 {
-        : ~ i at 2
-        ~ < + at 9 n {
-            ? != # i ( vec_at [u] b at ) 255 { ^ 0 } {}
-            // (there may be more than one of these before a piece begins, as the decoder has it)
-            ~ & < + at 9 n == # i ( vec_at [u] b + at 1 ) 255 { = at + at 1 }
-            : i kind # i ( vec_at [u] b + at 1 )
-            ? & & >= kind 192 <= kind 207 & != kind 196 & != kind 200 != kind 204 { ^ * ( __big b + at 5 2 ) ( __big b + at 7 2 ) } {}
-            = at + + at 2 ( __big b + at 2 2 )
-        }
-    } {}
+    // (of a JPEG what its own decoder would make room for: two readers of its pieces could be told two things)
+    ? & > n 24 & == # i ( vec_at [u] b 0 ) 255 == # i ( vec_at [u] b 1 ) 216 { ^ ?? ( jpeg_info ( slice_from_vec [u] b ) ) { T f → * . . f pic width . . f pic height F → 0 } } {}
     ^ 0
 }
 

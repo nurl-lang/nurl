@@ -183,11 +183,11 @@ $ `thin.nu`
         : i here + 1 - to from
         ? & >= here 2 <= * 3 against here {
             = . c teeth + . c teeth here
-            // (the line goes on a little beyond its last tooth)
+            // (the line goes on a little beyond its last tooth: seven dots are not more than sixteen places)
             : V3 first ( vec_at [V3] line k0 )
             : V3 last ( vec_at [V3] line k1 )
-            : ~ i k 0
-            ~ < k n {
+            : ~ i k ? < k0 16 0 - k0 16
+            ~ & < k n <= k + k1 16 {
                 : V3 p ( vec_at [V3] line k )
                 ? & | >= k k0 < ( v3_len ( v3_sub p first ) ) 7.0 | <= k k1 < ( v3_len ( v3_sub p last ) ) 7.0 {
                     : i q ( vec_at [i] places k )

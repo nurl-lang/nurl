@@ -37,6 +37,7 @@ $ `marks.nu`
             // (a walk along one row, if asked for: each line met, its level, width and length)
             ? > ( vec_len [String] args ) 4 {
                 : i row ( nurl_str_to_int ( string_data ( vec_at [String] args 4 ) ) )
+                ? | < row 0 >= row . im height { ( nurl_eprintln `topomap: the picture has no such row` ) ^ 1 } {}
                 : ~ i q * * row . o fine . o w
                 : i end + q . o w
                 : ~ i was -9
