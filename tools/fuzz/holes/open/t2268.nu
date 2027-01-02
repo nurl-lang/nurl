@@ -1,5 +1,5 @@
-// right: drop 2 | 1 | drop 1
-// A local of a value block on an arm, where the block ends in a field of a parameter and a call takes the block
+// right: 1 | drop 1 | drop 2
+// The result of a call that took a named argument over into one struct of several, standing as an argument
 $ `stdlib/core/io.nu`
 
 : H { i n }
@@ -10,12 +10,14 @@ $ `stdlib/core/io.nu`
 
 @ mk i n → H { ^ @ H { n } }
 
-@ id [A] A x → A { ^ x }
+: P { B p B q }
 
-@ f i c B a → H { ^ ? > c 1 . a f ( id [H] { : H z ( mk 2 ) . a f } ) }
+@ f H a → P { ^ @ P { @ B { a } @ B { ( mk 2 ) } } }
+
+@ see P x → v { ( nurl_println_int . . . x p f n ) }
 
 @ main → i {
-    : B l @ B { ( mk 1 ) }
-    ( nurl_println_int . ( f 0 l ) n )
+    : H l ( mk 1 )
+    ( see ( f l ) )
     ^ 0
 }
